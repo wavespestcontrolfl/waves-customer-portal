@@ -39,24 +39,28 @@ function CheckPhotoDialog({ check, adminFetch, onClose }) {
     </Dialog>
   );
 }
-function OrphanCheckDepositsCard({ orphans, busyId, choice, setChoice, onStartRecord, onDismiss, isMobile }) {
+// A question ("which check is this?") lists checks already marked paid; the other rows list open invoices.
+const candidateKey = (c) => (c.check_deposit_ids ? c.check_deposit_ids.join("+") : c.invoice_id);
+function OrphanCheckDepositsCard({ orphans, busyId, choice, setChoice, onStartRecord, onMatch, onDismiss, isMobile }) {
   if (!orphans.length) return null;
   const pending = busyId !== null;
   return (
     <Card data-testid="orphan-check-deposits-card" className="p-4 mb-5">
       <div className="mb-3 text-ui-field font-medium text-zinc-900">Unmatched bank check deposits ({orphans.length})</div>
       {orphans.map((o) => {
-        const candidates = Array.isArray(o.candidates) ? o.candidates : []; const pickedId = choice[o.id] || ""; const picked = candidates.find((c) => c.invoice_id === pickedId) || null;
+        const candidates = Array.isArray(o.candidates) ? o.candidates : []; const pickedId = choice[o.id] || ""; const picked = candidates.find((c) => candidateKey(c) === pickedId) || null;
+        const isQuestion = candidates.some((c) => c.check_deposit_ids);
+        const submit = () => (isQuestion ? onMatch(o, picked) : onStartRecord({ orphanId: o.id, expectedAmountCents: o.amount_cents, customerId: picked.customer_id, customerName: picked.customer_name, invoiceIds: [picked.invoice_id], receivedDate: o.txn_date }));
         return (
           <div key={o.id} className={`grid gap-3 items-center py-3 border-t border-zinc-200 ${isMobile ? "grid-cols-1" : "grid-cols-[minmax(0,1.2fr)_minmax(0,1.6fr)_auto]"}`}>
             <div className="min-w-0"><div className="font-medium text-zinc-900 u-nums">{fmtCents(o.amount_cents)} · {shortDate(o.txn_date) || "Recent deposit"}</div><div className="text-ui-meta text-ink-secondary break-words">{o.description || "Mobile Deposit"}{o.account_label ? ` · ${o.account_label}` : ""}</div></div>
             <div className="min-w-0">
-              <Select aria-label={`Select invoice for ${fmtCents(o.amount_cents)} bank deposit`} value={pickedId} onChange={(e) => setChoice((prev) => ({ ...prev, [o.id]: e.target.value }))} disabled={pending}>
-                <option value="">Choose an invoice…</option>
-                {candidates.map((c) => <option key={c.invoice_id} value={c.invoice_id}>{c.invoice_number} — {c.customer_name || "Customer"} ({fmtCents(c.amount_due_cents)})</option>)}
+              <Select aria-label={`Select ${isQuestion ? "check" : "invoice"} for ${fmtCents(o.amount_cents)} bank deposit`} value={pickedId} onChange={(e) => setChoice((prev) => ({ ...prev, [o.id]: e.target.value }))} disabled={pending}>
+                <option value="">{isQuestion ? "Which check is this?" : "Choose an invoice…"}</option>
+                {candidates.map((c) => <option key={candidateKey(c)} value={candidateKey(c)}>{c.invoice_number} — {c.customer_name || "Customer"} ({fmtCents(c.amount_due_cents)})</option>)}
               </Select>
             </div>
-            <div className="grid grid-cols-2 gap-2"><Button variant="ghost" className="w-full" disabled={pending} onClick={() => onDismiss(o)}>{busyId === o.id ? "Dismissing…" : "Dismiss"}</Button><Button className="w-full" disabled={pending || !picked} onClick={() => picked && onStartRecord({ orphanId: o.id, expectedAmountCents: o.amount_cents, customerId: picked.customer_id, customerName: picked.customer_name, invoiceIds: [picked.invoice_id], receivedDate: o.txn_date })}>Record check</Button></div>
+            <div className="grid grid-cols-2 gap-2"><Button variant="ghost" className="w-full" disabled={pending} onClick={() => onDismiss(o)}>Dismiss</Button><Button className="w-full" disabled={pending || !picked} onClick={() => picked && submit()}>{isQuestion ? "Match" : "Record check"}</Button></div>
           </div>
         );
       })}
@@ -120,12 +124,21 @@ export default function CheckDepositsSection({ adminFetch, adminUpload, showToas
     } catch (err) { showToast?.(err.message || "Could not dismiss unmatched check deposit.", "error"); await load(); }
     finally { busyRef.current = false; setBusyId(null); }
   };
+  const matchOrphan = async (o, picked) => {
+    if (busyRef.current) return;
+    busyRef.current = true; setBusyId(o.id);
+    try {
+      await adminFetch(`/admin/invoices/check-deposits/orphans/${encodeURIComponent(o.id)}/match`, { method: "POST", body: JSON.stringify({ checkDepositIds: picked.check_deposit_ids }) });
+      showToast?.("Deposit matched to the check.");
+    } catch (err) { showToast?.(err.message || "Could not match the deposit.", "error"); }
+    finally { await load(); busyRef.current = false; setBusyId(null); }
+  };
   const closeDialog = () => { setOrphanPrefill(null); onCloseModal?.(); };
   return (
     <>
       {confirmDialog}
       {error && <ActionFeedback error onRetry={load} className="mb-5">{error}</ActionFeedback>}
-      <OrphanCheckDepositsCard orphans={orphans} busyId={busyId} choice={choice} setChoice={setChoice} onStartRecord={setOrphanPrefill} onDismiss={dismissOrphan} isMobile={isMobile} />
+      <OrphanCheckDepositsCard orphans={orphans} busyId={busyId} choice={choice} setChoice={setChoice} onStartRecord={setOrphanPrefill} onMatch={matchOrphan} onDismiss={dismissOrphan} isMobile={isMobile} />
       <RecentCheckDepositsCard checks={checks} expanded={expanded} onToggle={() => setExpanded((e) => !e)} onViewPhoto={setPhotoCheck} isMobile={isMobile} />
       <CheckPhotoDialog check={photoCheck} adminFetch={adminFetch} onClose={() => setPhotoCheck(null)} />
       <RecordCheckDepositModal open={Boolean(modalOpen || orphanPrefill)} initialPrefill={orphanPrefill} adminFetch={adminFetch} adminUpload={adminUpload} onClose={closeDialog} onRecorded={(check) => { const count = check?.invoices?.length || 1; showToast?.(`Paper check recorded (${count} invoice${count === 1 ? "" : "s"} marked paid; no customer message sent).`); load(); onRefresh?.(); }} />

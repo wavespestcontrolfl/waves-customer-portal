@@ -1,0 +1,261 @@
+'use strict';
+// A bill marked "paid by check" waits for its bank deposit by itself (owner 2026-12-24 "fix checks"). The real payment writer, Undo and
+// hourly matcher run against real PostgreSQL in a private schema; every name and amount is made up.
+const SKIP = !process.env.DATABASE_URL;
+jest.mock('../models/db', () => {
+  const db = (...args) => db.connection(...args);
+  db.raw = (...args) => db.connection.raw(...args);
+  db.transaction = (...args) => db.connection.transaction(...args);
+  ['schema', 'fn', 'client'].forEach((key) => Object.defineProperty(db, key, { get: () => db.connection[key] }));
+  return db;
+});
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+
+const { randomUUID } = require('crypto');
+const { createIsolatedSchema } = require('./helpers/check-deposit-schema');
+const { etDateString, addETDays } = require('../utils/datetime-et');
+
+jest.setTimeout(60000);
+
+(SKIP ? describe.skip : describe)('a bill marked paid by check waits for its bank deposit', () => {
+  const ACCOUNT = 'cap-test-checking';
+  const day = (offset) => etDateString(addETDays(new Date(), offset));
+  let env; let knex; let recordManualPayment; let undoManualPayment; let reconcileCheckDeposits; let matchOrphanDeposit; let dismissOrphanDeposit; let raised;
+
+  beforeAll(async () => {
+    env = await createIsolatedSchema({ shared: true });
+    knex = env.knex;
+    require('../models/db').connection = knex;
+    ({ recordManualPayment } = require('../services/invoice-manual-payment'));
+    ({ undoManualPayment } = require('../services/invoice-manual-payment-undo'));
+    ({ reconcileCheckDeposits } = require('../services/check-deposit-reconciler'));
+    ({ matchOrphanDeposit, dismissOrphanDeposit } = require('../services/check-deposits'));
+  });
+  afterAll(async () => { if (env) await env.dispose(); });
+
+  beforeEach(async () => {
+    process.env.GATE_UNDO_MANUAL_PAYMENT = 'true';
+    raised = [];
+    const itemId = randomUUID();
+    await knex('plaid_items').insert({ id: itemId, item_id: `item-${itemId}`, institution_name: 'Capital One', access_token_enc: 'enc-test', status: 'active', last_synced_at: new Date() });
+    await knex('plaid_accounts').insert({ plaid_item_id: itemId, account_id: ACCOUNT, account_label: 'Capital One Checking 3965', account_type: 'bank', plaid_subtype: 'checking', sync_from: day(-60), enabled: true });
+  });
+  afterEach(async () => {
+    delete process.env.GATE_UNDO_MANUAL_PAYMENT;
+    for (const table of ['check_deposit_orphans', 'check_deposit_invoices', 'check_deposits', 'gl_journal_lines', 'gl_journal_entries', 'receipt_delivery_jobs', 'bank_transactions', 'plaid_accounts', 'plaid_items', 'payments', 'invoices', 'customers', 'notifications', 'audit_log']) await knex(table).del();
+  });
+
+  async function makeBill(total, { first = 'Avery', last = 'Example', customerId = null, ...over } = {}) {
+    const id = customerId || randomUUID();
+    if (!customerId) await knex('customers').insert({ id, first_name: first, last_name: last, phone: `+1555555${String(Math.floor(Math.random() * 1e4)).padStart(4, '0')}` });
+    const [invoice] = await knex('invoices').insert({ id: randomUUID(), token: randomUUID(), invoice_number: `WPC-TEST-${randomUUID().slice(0, 6)}`, customer_id: id, status: 'sent', subtotal: total, total, sent_at: new Date(), ...over }).returning('*');
+    return invoice;
+  }
+  const pay = (invoice, over = {}) => recordManualPayment(invoice.id, { method: 'check', reference: 'Check #1042', recordedBy: 'Synthetic Office', sendReceipt: false, ...over });
+  async function deposit(amount, offset = 0) {
+    const plaidId = `plaid-${randomUUID()}`;
+    const [row] = await knex('bank_transactions').insert({ id: randomUUID(), plaid_transaction_id: plaidId, plaid_account_id: ACCOUNT, row_hash: randomUUID().replaceAll('-', ''), status: 'unmatched', account_type: 'bank', direction: 'credit', source: 'plaid', amount, txn_date: day(offset), description: 'Mobile Deposit', account_label: 'Capital One Checking 3965' }).returning('*');
+    return row;
+  }
+  const reconcile = (over = {}) => reconcileCheckDeposits({
+    watchFrom: day(-60), database: knex, receiptMode: 'true', scheduleDrainFn: () => {}, resolvePayerFn: async () => ({ payerId: null }),
+    raiseAlertFn: async (_category, spec, opts) => { require('../services/admin-alert-compose').composeAdminAlert(spec); raised.push({ key: opts.dedupeKey, why: spec.why, action: spec.action }); return { id: 'alert' }; },
+    ...over,
+  });
+  const checks = () => knex('check_deposits').orderBy('created_at');
+  const orphans = () => knex('check_deposit_orphans');
+  const undo = async (invoice) => {
+    const marker = await knex('audit_log').where({ resource_id: invoice.id, action: 'invoice.manual_payment_recorded' }).orderBy('created_at', 'desc').first('metadata');
+    return undoManualPayment(invoice.id, { reason: 'typed the wrong invoice', undoneBy: 'Synthetic Office', paymentId: marker.metadata.paymentId });
+  };
+  async function postedTransfers() {
+    const { ensureSystemAccounts } = require('../services/accounting/coa-seed');
+    const { syncSubledgersToGl } = require('../services/accounting/sync-bridge');
+    await ensureSystemAccounts(knex);
+    const out = await syncSubledgersToGl({ fromDate: day(-1), toDate: day(1), dryRun: false, conn: knex });
+    expect(out.check_deposits.errors).toHaveLength(0);
+    return knex('gl_journal_lines as l').join('gl_journal_entries as e', 'e.id', 'l.entry_id').join('gl_accounts as a', 'a.id', 'l.account_id')
+      .where({ 'a.code': require('../services/accounting/coa-seed').SYSTEM_CODES.UNDEPOSITED_FUNDS, 'e.status': 'posted' }).orderBy('l.debit_cents').select('e.source_type', 'l.debit_cents', 'l.credit_cents')
+      .then((rows) => rows.map((r) => `${r.source_type} ${r.debit_cents}/${r.credit_cents}`));
+  }
+
+  test('the payment writes its own check, the deposit matches it, the books move once, and no receipt goes out with the gate on', async () => {
+    const bill = await makeBill(145);
+    await pay(bill);
+    const [check] = await checks();
+    expect(check).toMatchObject({ status: 'received', source: 'invoice_payment', amount_cents: 14500, check_number: '1042', customer_id: bill.customer_id });
+    expect(await knex('check_deposit_invoices')).toEqual([expect.objectContaining({ check_deposit_id: check.id, invoice_id: bill.id, amount_cents: 14500 })]);
+    expect((await knex('payments').first()).metadata.check_deposit_id).toBe(check.id);
+
+    const bank = await deposit(145);
+    expect((await knex('invoices').where({ id: bill.id }).first()).receipt_sent_at).toBeNull();
+    expect(await reconcile()).toMatchObject({ matched: 1, receiptsQueued: 0, orphansCreated: 0, ambiguousAlerts: 0 });
+    expect((await checks())[0]).toMatchObject({ status: 'deposited', bank_transaction_id: bank.id, receipt_gate_state: 'marked_paid_on_bill' });
+    expect(await knex('receipt_delivery_jobs')).toHaveLength(0);
+    expect(raised).toEqual([]);
+    const transfers = await postedTransfers();
+    expect(transfers.filter((t) => t.startsWith('check_deposit'))).toEqual(['check_deposit 0/14500']);
+    expect(transfers).toHaveLength(2);
+  });
+
+  test('a bill marked paid 10 days after its deposit still matches it', async () => {
+    await deposit(145, -10);
+    await pay(await makeBill(145));
+    expect((await reconcile()).matched).toBe(1);
+  });
+
+  test('one check for two bills of one customer, marked one by one, becomes one deposited check', async () => {
+    const first = await makeBill(60);
+    const second = await makeBill(40, { customerId: first.customer_id });
+    await pay(first);
+    await pay(second);
+    await deposit(100);
+    expect((await reconcile()).matched).toBe(1);
+    const rows = await checks();
+    const kept = rows.find((r) => r.status === 'deposited');
+    expect(kept.amount_cents).toBe(10000);
+    expect(rows.filter((r) => r.status === 'voided')).toHaveLength(1);
+    expect((await knex('check_deposit_invoices')).map((l) => l.check_deposit_id)).toEqual([kept.id, kept.id]);
+    expect((await knex('payments')).map((p) => p.metadata.check_deposit_id)).toEqual([kept.id, kept.id]);
+    expect((await postedTransfers()).filter((t) => t.startsWith('check_deposit'))).toEqual(['check_deposit 0/10000']);
+    await expect(undo(second)).rejects.toMatchObject({ code: 'check_deposit_linked' });
+  });
+
+  test('two checks of one amount and one deposit: a question by name, the pick matches it, the second deposit matches by itself', async () => {
+    const avery = await makeBill(117);
+    const jordan = await makeBill(117, { first: 'Jordan', last: 'Sample' });
+    await pay(avery);
+    await pay(jordan);
+    await deposit(117);
+    expect(await reconcile()).toMatchObject({ matched: 0, ambiguousAlerts: 1, orphansCreated: 0 });
+    const [question] = await orphans();
+    expect(question.candidates.map((c) => c.customer_name).sort()).toEqual(['Avery Example', 'Jordan Sample']);
+    expect(raised[0].why).toMatch(/Avery Example and Jordan Sample|Jordan Sample and Avery Example/);
+    expect(raised[0].action).toBe('pick the check for a $117.00 deposit');
+
+    const picked = question.candidates.find((c) => c.customer_name === 'Jordan Sample');
+    await expect(matchOrphanDeposit(question.id, { checkDepositIds: [randomUUID()], database: knex })).rejects.toMatchObject({ statusCode: 400 });
+    await matchOrphanDeposit(question.id, { checkDepositIds: picked.check_deposit_ids, database: knex, watchFrom: day(-60) });
+    expect((await knex('check_deposits').where({ customer_id: jordan.customer_id }).first()).status).toBe('deposited');
+    expect((await knex('check_deposits').where({ customer_id: avery.customer_id }).first()).status).toBe('received');
+    expect((await orphans())[0].status).toBe('resolved');
+
+    await deposit(117);
+    expect(await reconcile()).toMatchObject({ matched: 1, ambiguousAlerts: 0 });
+    expect((await checks()).every((c) => c.status === 'deposited')).toBe(true);
+  });
+
+  test('both deposits in: both checks match and the open question closes itself', async () => {
+    await pay(await makeBill(117));
+    await pay(await makeBill(117, { first: 'Jordan', last: 'Sample' }));
+    await deposit(117);
+    await reconcile();
+    await deposit(117);
+    expect(await reconcile()).toMatchObject({ matched: 2, ambiguousAlerts: 0 });
+    expect((await orphans()).map((o) => o.status)).toEqual(['resolved']);
+  });
+
+  test('a dismissed question is not asked again, and its checks still alert after 5 business days', async () => {
+    await pay(await makeBill(117));
+    await pay(await makeBill(117, { first: 'Jordan', last: 'Sample' }));
+    await deposit(117);
+    await reconcile();
+    await dismissOrphanDeposit((await orphans())[0].id, { database: knex });
+    raised = [];
+    await knex('check_deposits').update({ received_date: day(-9) });
+    expect(await reconcile()).toMatchObject({ matched: 0, ambiguousAlerts: 0, notDepositedAlerts: 2 });
+    expect(raised.map((r) => r.why)).toContain("Avery Example's $117.00 check has not shown up in Capital One after five business days.");
+  });
+
+  test('a question whose checks were both undone goes back to open bills and its own alert closes', async () => {
+    const bills = [await makeBill(117), await makeBill(117, { first: 'Jordan', last: 'Sample' })];
+    for (const bill of bills) await pay(bill);
+    const bank = await deposit(117);
+    await reconcile();
+    await knex('notifications').insert({ recipient_type: 'admin', category: 'payment', title: 'Synthetic question', metadata: JSON.stringify({ dedupeKey: `check-deposit-ambiguous:${bank.plaid_transaction_id}` }) });
+    for (const bill of bills) await undo(bill);
+    await reconcile({ selfPayFn: async () => true });
+    const [card] = await orphans();
+    expect(card.status).toBe('open');
+    expect(card.candidates.map((c) => c.invoice_id).sort()).toEqual(bills.map((b) => b.id).sort());
+    expect((await knex('notifications').where({ title: 'Synthetic question' }).first()).metadata.autoCleared).toBe(true);
+  });
+
+  test('Undo before the deposit voids the check, and the corrected payment gets a new one', async () => {
+    const bill = await makeBill(145);
+    await pay(bill);
+    await undo(bill);
+    expect((await checks()).map((c) => c.status)).toEqual(['voided']);
+    await deposit(145);
+    expect((await reconcile({ openInvoicesFn: async () => [] })).matched).toBe(0);
+    await pay(bill);
+    expect((await reconcile()).matched).toBe(1);
+    expect((await checks()).map((c) => c.status).sort()).toEqual(['deposited', 'voided']);
+  });
+
+  test('Undo after the deposit is refused and writes nothing', async () => {
+    const bill = await makeBill(145);
+    await pay(bill);
+    await deposit(145);
+    await reconcile();
+    await expect(undo(bill)).rejects.toMatchObject({ statusCode: 409, code: 'check_deposit_linked' });
+    expect((await knex('invoices').where({ id: bill.id }).first()).status).toBe('paid');
+    expect((await checks())[0].status).toBe('deposited');
+  });
+
+  test('a payment that fails leaves no check behind', async () => {
+    const bill = await makeBill(666);
+    await knex.raw('ALTER TABLE payments ADD CONSTRAINT refuse_test_amount CHECK (amount <> 666)');
+    try { await expect(pay(bill)).rejects.toThrow(/refuse_test_amount/); } finally { await knex.raw('ALTER TABLE payments DROP CONSTRAINT refuse_test_amount'); }
+    expect(await checks()).toHaveLength(0);
+    expect((await knex('invoices').where({ id: bill.id }).first()).status).toBe('sent');
+  });
+
+  test('a part payment by check waits for a deposit of the part', async () => {
+    process.env.GATE_PARTIAL_PAYMENTS = 'true';
+    try { await pay(await makeBill(100), { amountCents: 4000, owedCentsSeen: 10000 }); } finally { delete process.env.GATE_PARTIAL_PAYMENTS; }
+    expect(await checks()).toEqual([expect.objectContaining({ amount_cents: 4000, status: 'received' })]);
+    await deposit(40);
+    expect(await reconcile()).toMatchObject({ matched: 1, receiptsQueued: 0 });
+  });
+
+  test('only checks from real customers wait: another tender or the owner test customer writes none, and other words are no check number', async () => {
+    await pay(await makeBill(50), { method: 'zelle' });
+    await pay(await makeBill(50, { first: 'Adam', last: 'Martinez' }));
+    expect(await checks()).toHaveLength(0);
+    await pay(await makeBill(50), { reference: 'left at the front desk 12' });
+    await pay(await makeBill(50), { reference: '1042' });
+    await pay(await makeBill(50), { reference: '1042' });
+    expect((await checks()).map((c) => c.check_number)).toEqual([null, '1042', '1042']);
+  });
+
+  describe('a check payment from before this shipped (no check record)', () => {
+    async function payOldWay(total) {
+      const bill = await makeBill(total);
+      await pay(bill);
+      await knex('check_deposit_invoices').where({ invoice_id: bill.id }).del();
+      await knex('check_deposits').where({ customer_id: bill.customer_id }).del();
+      await knex('payments').where({ customer_id: bill.customer_id }).update({ metadata: knex.raw("metadata - 'check_deposit_id'") });
+    }
+
+    test('no open bill is suggested for its deposit, and a suggestion already on the page closes itself', async () => {
+      await makeBill(117, { first: 'Casey', last: 'Openbill' });
+      await deposit(117);
+      expect((await reconcile({ selfPayFn: async () => true })).orphansCreated).toBe(1);
+      await payOldWay(117);
+      expect((await reconcile({ selfPayFn: async () => true })).orphansCreated).toBe(0);
+      expect((await orphans()).map((o) => o.status)).toEqual(['resolved']);
+      // A second deposit of that amount is not explained by one payment.
+      await deposit(117);
+      expect((await reconcile({ selfPayFn: async () => true })).orphansCreated).toBe(1);
+    });
+
+    test('it competes with a waiting check: asked, never matched on a guess', async () => {
+      await payOldWay(117);
+      await pay(await makeBill(117, { first: 'Jordan', last: 'Sample' }));
+      await deposit(117);
+      expect(await reconcile()).toMatchObject({ matched: 0, ambiguousAlerts: 1 });
+      expect((await orphans())[0].candidates.map((c) => c.customer_name)).toEqual(['Jordan Sample']);
+    });
+  });
+});

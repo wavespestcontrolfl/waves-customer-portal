@@ -22,9 +22,9 @@ const {
   isPossibleReturnedCheckDebit,
   hasElapsedBusinessDays,
   computeDepositScanFloor,
-  buildUnambiguousMatches,
   reconcileCheckDeposits,
 } = require('../services/check-deposit-reconciler');
+const { planDeposits } = require('../services/check-deposit-plan');
 const { defaultLabel } = require('../services/plaid-sync');
 const { checkDepositReceiptsMode, checkDepositReceiptsLive, checkDepositReceiptsShadow } = require('../config/feature-gates');
 const { buildCheckDepositTransferEntry } = require('../services/accounting/posting-rules');
@@ -119,6 +119,7 @@ function makeDbStub(tables = {}) {
         return chain;
       },
       forUpdate() { return chain; },
+      orderBy() { return chain; },
       select() { return Promise.resolve(rows); },
       first() { return Promise.resolve(rows[0] || null); },
       insert(payload) {
@@ -228,16 +229,15 @@ describe('Capital One account scoping, classification, business days, and lookba
     // rolling 30-day cutoff would drop Dec 18, but computeDepositScanFloor extends back to Dec 15 so ambiguity stays intact!
     const floor = computeDepositScanFloor('2027-01-26', '2026-12-15', [{ id: 'chk-1', received_date: '2026-12-17' }]);
     expect(floor).toBe('2026-12-15');
-    const { matches, ambiguousDeposits } = buildUnambiguousMatches(
-      [
+    const { matches, questions } = planDeposits({
+      deposits: [
         { id: 'bt-a', plaid_transaction_id: 'p-a', amount: '200.00', txn_date: '2026-12-18' },
         { id: 'bt-b', plaid_transaction_id: 'p-b', amount: '200.00', txn_date: '2026-12-24' },
       ],
-      [{ id: 'chk-1', amount_cents: 20000, received_date: '2026-12-17' }],
-    );
+      checks: [{ id: 'chk-1', amount_cents: 20000, received_date: '2026-12-17', source: 'record_check' }],
+    });
     expect(matches).toHaveLength(0);
-    expect(ambiguousDeposits.has('p-a')).toBe(true);
-    expect(ambiguousDeposits.has('p-b')).toBe(true);
+    expect(questions.map((q) => q.deposit.plaid_transaction_id)).toEqual(['p-a', 'p-b']);
   });
 });
 

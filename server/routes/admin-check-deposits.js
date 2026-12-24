@@ -88,4 +88,14 @@ router.post('/orphans/:orphanId/dismiss', async (req, res, next) => {
   }
 });
 
+router.post('/orphans/:orphanId/match', async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.orphanId)) return res.status(400).json({ error: 'Invalid check deposit review id' });
+    res.json(await CheckDeposits.matchOrphanDeposit(req.params.orphanId, { checkDepositIds: req.body?.checkDepositIds, techId: req.technicianId || null }));
+  } catch (err) {
+    if ([400, 404, 409].includes(err.statusCode)) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
+});
+
 module.exports = router;

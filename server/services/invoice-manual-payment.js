@@ -107,6 +107,7 @@ const { recordAuditEvent } = require('./audit-log');
 const { assertInvoiceCollectible, INVOICE_UNCOLLECTIBLE_STATUSES, invoiceAmountDue, invoiceDepositCreditCents, visitRefusesSettlement, lockVisitForSettlement } = require('./invoice-helpers');
 const { partialPaymentsLive, ibRecordPaymentPartialLive } = require('../config/feature-gates');
 const { customerOnAutopay } = require('./autopay-eligibility');
+const { recordAutomaticCheck } = require('./check-deposit-auto');
 
 // Append the operator note to the invoice notes (don't clobber existing notes). Built from the LOCKED row's notes inside the
 // settlement transaction, so a note saved between the unlocked read and the lock is kept, not overwritten.
@@ -314,7 +315,11 @@ async function settleLockedInvoiceInTransaction(trx, locked, opts) {
   const pinFn = opts.recordCloseoutPinFn || require('./invoice-issued-closeout').recordApprovedPaidCloseoutTarget;
   await pinFn(locked.id, opts.approvedCloseoutTarget, { conn: trx, actorTechnicianId: techId, approvedVisit: opts.approvedCloseoutVisit });
 
-  const paymentRow = buildManualPaymentLedgerRow(row, locked, opts);
+  // A bill marked paid by check waits for its bank deposit by itself (check-deposit-auto.js). The Record check window brings its own id.
+  const checkDepositId = opts.checkDepositId || await recordAutomaticCheck(trx, {
+    method: opts.method, invoice: locked, amount: invoiceAmountDue(locked), reference: ref, recordedByTechnicianId: techId,
+  });
+  const paymentRow = buildManualPaymentLedgerRow(row, locked, { ...opts, checkDepositId });
   const [{ id: paymentId }] = await trx('payments').insert(paymentRow).returning('id');
 
   const auditMeta = {
@@ -325,7 +330,7 @@ async function settleLockedInvoiceInTransaction(trx, locked, opts) {
     recordedBy,
     previous: Object.fromEntries(PAID_FIELDS.map((field) => [field, locked[field] ?? null])),
   };
-  if (opts.checkDepositId) auditMeta.checkDepositId = opts.checkDepositId;
+  if (checkDepositId) auditMeta.checkDepositId = checkDepositId;
   await recordAuditEvent({
     actor_type: techId ? 'admin' : 'system',
     actor_id: techId,
@@ -775,6 +780,8 @@ async function recordManualPayment(id, {
         })
         .returning('*');
       if (!partRow) return null;
+      // The bank sees the part's amount, so a part paid by check waits for its deposit too.
+      const partCheckId = await recordAutomaticCheck(trx, { method, invoice: locked, amount: partAmount, reference: trimmedReference, recordedByTechnicianId });
       const [{ id: partPaymentId }] = await trx('payments').insert({
         customer_id: partRow.customer_id,
         amount: partAmount,
@@ -782,7 +789,7 @@ async function recordManualPayment(id, {
         description: `Invoice ${partRow.invoice_number} — ${method} (part payment)${trimmedReference ? ` (${trimmedReference})` : ''}`,
         payment_date: etDateString(),
         // Linked to the invoice so every "is there money on this invoice" read (void, edit, prepay and refund guards) sees it.
-        metadata: JSON.stringify({ invoice_id: partRow.id, partial_payment: true }),
+        metadata: JSON.stringify({ invoice_id: partRow.id, partial_payment: true, check_deposit_id: partCheckId || undefined }),
       }).returning('id');
       settledPaymentId = partPaymentId;
       settledAmount = partAmount;

@@ -352,7 +352,7 @@ describe('recordCheckDeposit (atomic settlement, privacy, & money/comms guards)'
     const dismissed = await dismissOrphanDeposit('orp-1', { techId: 'tech-1', database: db });
     expect(dismissed).toEqual({ ok: true, id: 'orp-1' });
     expect(db._state.check_deposit_orphans[0].status).toBe('dismissed');
-    expect(closeAdminAlertKeys).toHaveBeenCalledWith(db, ['check-deposit-orphan:plaid-310'], 'check deposit dismissed', {
+    expect(closeAdminAlertKeys).toHaveBeenCalledWith(db, ['check-deposit-orphan:plaid-310', 'check-deposit-ambiguous:plaid-310'], 'check deposit dismissed', {
       resolution: 'Dismissed on the Invoices page',
     });
   });

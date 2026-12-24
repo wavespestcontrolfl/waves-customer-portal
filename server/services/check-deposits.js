@@ -18,7 +18,7 @@ const {
   retireOpenPaymentIntentBeforeSettlement, settleLockedInvoiceInTransaction, runManualPaymentPostCommitEffects,
 } = require('./invoice-manual-payment');
 const { closeAdminAlertKeys } = require('./admin-alert-episodes');
-const { validateBankDepositForManualOrphan } = require('./check-deposit-reconciler');
+const { validateBankDepositForManualOrphan, matchDepositByPerson, depositAlertKeys } = require('./check-deposit-reconciler');
 const { rowIsSelfPayDue } = require('./open-balance');
 
 const CHECK_PHOTO_PREFIX = 'check-photos/';
@@ -458,14 +458,27 @@ async function dismissOrphanDeposit(orphanId, { techId = null, database = db } =
     .update({ status: 'dismissed', resolved_by_tech_id: techId, resolved_at: database.fn.now(), updated_at: database.fn.now() })
     .returning('*');
   if (!row) throw serviceError(404, 'Open check deposit review card not found');
-  await closeAdminAlertKeys(database, [`check-deposit-orphan:${row.plaid_transaction_id}`], 'check deposit dismissed', {
+  await closeAdminAlertKeys(database, depositAlertKeys(row.plaid_transaction_id), 'check deposit dismissed', {
     resolution: 'Dismissed on the Invoices page',
   }).catch((err) => logger.warn(`[check-deposits] dismiss alert close failed: ${err.message}`));
   return { ok: true, id: row.id };
 }
 
+// The office answered "which check is this?": only an answer the card offers, re-checked under the matcher's own locks.
+async function matchOrphanDeposit(orphanId, { checkDepositIds, techId = null, database = db, ...opts } = {}) {
+  const picked = [...new Set((Array.isArray(checkDepositIds) ? checkDepositIds : []).map(String))].sort();
+  const orphan = await database('check_deposit_orphans').where({ id: orphanId, status: 'open' }).first();
+  if (!orphan) throw serviceError(404, 'Open check deposit review card not found');
+  const offered = (Array.isArray(orphan.candidates) ? orphan.candidates : []).some((c) => [...(c.check_deposit_ids || [])].map(String).sort().join() === picked.join());
+  if (!picked.length || !offered) throw serviceError(400, 'Choose one of the checks listed for this deposit');
+  const deposit = orphan.bank_transaction_id ? await database('bank_transactions').where({ id: orphan.bank_transaction_id }).first() : null;
+  const matched = deposit && await matchDepositByPerson({ deposit, checkIds: picked, techId, database, ...opts });
+  if (!matched) throw serviceError(409, 'This deposit or check changed, so nothing was matched. Refresh the page.');
+  return { ok: true, id: orphan.id };
+}
+
 module.exports = {
   CHECK_PHOTO_PREFIX, MAX_CHECK_PHOTO_BYTES, CHECK_PHOTO_URL_TTL_SECONDS, toDateStr, normalizeCheckNumber,
   detectedPhotoMime, validateCheckPhoto, signedCheckPhotoUrl, resolveCheckSettlementAt,
-  recordCheckDeposit, listCheckDeposits, dismissOrphanDeposit,
+  recordCheckDeposit, listCheckDeposits, dismissOrphanDeposit, matchOrphanDeposit,
 };

@@ -132,6 +132,24 @@ describe("CheckDepositsSection & RecordCheckDepositModal", () => {
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith(DISMISS, { method: "POST" }));
   });
 
+  test("a deposit that fits two paid-by-check bills asks which one: nothing preselected, Match sends the picked check", async () => {
+    const MATCH = "/admin/invoices/check-deposits/orphans/orp-2/match";
+    const candidate = (id, name) => ({ check_deposit_ids: [id], invoice_number: `WPC-TEST-${id}`, customer_id: `cust-${id}`, customer_name: name, amount_due_cents: 11700 });
+    const question = { id: "orp-2", txn_date: "2026-12-21", amount_cents: 11700, description: "Mobile Deposit", candidates: [candidate("a", "Avery Example"), candidate("b", "Jordan Example")] };
+    const adminFetch = vi.fn(async (url) => (url.startsWith("/admin/invoices/check-deposits?") ? { checks: [], orphans: [question] } : { ok: true }));
+    const showToast = vi.fn();
+    render(<CheckDepositsSection adminFetch={adminFetch} adminUpload={vi.fn()} showToast={showToast} isMobile={true} />);
+    const select = await screen.findByLabelText("Select check for $117.00 bank deposit");
+    expect(select.value).toBe("");
+    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["Which check is this?", "WPC-TEST-a — Avery Example ($117.00)", "WPC-TEST-b — Jordan Example ($117.00)"]);
+    const match = screen.getByRole("button", { name: "Match" });
+    expect(match).toBeDisabled();
+    fireEvent.change(select, { target: { value: "b" } });
+    fireEvent.click(match);
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith(MATCH, { method: "POST", body: JSON.stringify({ checkDepositIds: ["b"] }) }));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith("Deposit matched to the check."));
+  });
+
   test("records multi-invoice check with optional front photo and handles 409 duplicate check confirmation retry", async () => {
     const adminFetch = vi.fn(async (url) => {
       if (url.startsWith("/admin/invoices/check-deposits?")) return { checks: [], orphans: [] };
