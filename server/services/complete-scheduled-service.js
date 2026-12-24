@@ -9558,15 +9558,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
               blackoutStatus: p.blackoutStatus || null,
             });
 
-            const deduction = await deductProductInventory(trx, {
-              product,
-              productInput: p,
-              serviceProduct,
-              serviceRecord: record,
-              scheduledService: svc,
-              overCeiling,
-            });
-            inventoryDeductions.push(deduction);
+            inventoryDeductions.push(await deductProductInventory(trx, {
+              product, productInput: p, serviceProduct, serviceRecord: record, scheduledService: svc, overCeiling,
+            }));
           }
         }
 
