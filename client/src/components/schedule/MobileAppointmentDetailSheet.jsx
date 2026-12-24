@@ -44,6 +44,7 @@ import { toldBadgeText } from './dayOnlyPromise';
 import EstimateProvenanceCard from './EstimateProvenanceCard';
 import BillingLaneCard from './BillingLaneCard';
 import PrepaidYearBox from './PrepaidYearBox';
+import SameDayJobs from './SameDayJobs';
 import VisitAgreementBanner from './VisitAgreementBanner';
 import ConsultationOutcomeSheet from '../ConsultationOutcomeSheet';
 import { canRecordConsultationOutcome } from '../../lib/consultationVisit';
@@ -846,7 +847,7 @@ export default function MobileAppointmentDetailSheet({
       />
 
       <div className="px-4 pt-4 mx-auto max-w-[560px] pb-[calc(140px+env(safe-area-inset-bottom,0px))]">
-        <ArrivalAlertHeader arrivalAlert={arrivalAlert} wrapAction={withSavedNote} savingNote={savingNote} />
+        <ArrivalAlertHeader arrivalAlert={arrivalAlert} wrapAction={withSavedNote} savingNote={savingNote} canMoveHere={canRainOut} onMoveHere={() => setShowRainOut(true)} />
         <div className={canCompleteService ? 'grid grid-cols-2 gap-2' : ''}>
         {canCompleteService && (
           <button
@@ -1044,8 +1045,7 @@ export default function MobileAppointmentDetailSheet({
           ))}
 
           <VisitTotalRow
-            total={amountText(total)}
-            prepaidCovered={prepaidCovered} siblingCoverage={siblingCoverage} siblingNeedsReview={siblingNeedsReview}
+            total={amountText(total)} prepaidCovered={prepaidCovered} siblingCoverage={siblingCoverage} siblingNeedsReview={siblingNeedsReview}
           />
 
           {visitInvoice && (
@@ -1076,6 +1076,8 @@ export default function MobileAppointmentDetailSheet({
             </div>
           )}
         </section>
+
+        <SameDayJobs visitId={service.id} onChanged={() => onAccessChanged?.()} />
 
         {/* Estimate provenance — quoted vs current, plus the exact payment
             posture (annual prepay / setup fee / deposit) from the estimate.

@@ -2,6 +2,7 @@
 import {
   ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, SearchInput, Select,
 } from "../../../components/ui";
+import { formatPhone } from "../../../lib/formatPhone";
 
 const RESULT = "block min-h-11 w-full cursor-pointer border-0 border-b border-solid border-hairline border-zinc-200 bg-surface-card px-3 py-2 text-left text-14 text-zinc-900 last:border-b-0 hover:bg-surface-hover disabled:opacity-50 u-focus-ring";
 
@@ -9,14 +10,15 @@ const RESULT = "block min-h-11 w-full cursor-pointer border-0 border-b border-so
 export const customerDisplayName = (c) =>
   [c.firstName, c.lastName].filter(Boolean).join(" ");
 
-// null = the search failed.
+// null = the search failed; "none" = it found nobody.
 export function CustomerResults({ customers, onPick, disabled }) {
   if (!customers) return <ActionFeedback error className="mt-2">Customers could not be searched. Change the text to try again.</ActionFeedback>;
+  if (customers === "none") return <ActionFeedback className="mt-2">No customers match this search</ActionFeedback>;
   if (!customers.length) return null;
   return <div className="mt-2 max-h-60 overflow-y-auto rounded-md border-hairline border-zinc-200">
     {customers.map((c) => (
       <button type="button" key={c.id} className={RESULT} disabled={disabled} onClick={() => onPick(c)}>
-        {customerDisplayName(c)} <span className="text-ink-secondary">({c.phone})</span>
+        {customerDisplayName(c)}{c.phone && <span className="text-ink-secondary"> · {formatPhone(c.phone)}</span>}
       </button>
     ))}
   </div>;
@@ -28,7 +30,9 @@ export function ConvertDialog({ draft, onDraft, search, onSearch, results, onPic
     <DialogBody className="space-y-4">
       <p className="m-0">Converting: {draft.name}</p>
       <div>
-        <SearchInput aria-label="Customer search" autoFocus value={search} onChange={(e) => onSearch(e.target.value)} />
+        <Field label="Friend's customer record">
+          <SearchInput aria-label="Friend's customer record" autoFocus value={search} onChange={(e) => onSearch(e.target.value)} />
+        </Field>
         <CustomerResults customers={results} onPick={onPick} />
       </div>
       <Field label="WaveGuard tier">
@@ -44,7 +48,7 @@ export function ConvertDialog({ draft, onDraft, search, onSearch, results, onPic
     </DialogBody>
     <DialogFooter>
       <Button variant="ghost" onClick={onClose} disabled={pending}>Cancel</Button>
-      <Button onClick={onConvert} disabled={pending}>{pending ? "Converting..." : "Convert"}</Button>
+      <Button onClick={onConvert} loading={pending}>Convert</Button>
     </DialogFooter>
   </Dialog>;
 }

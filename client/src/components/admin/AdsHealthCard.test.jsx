@@ -151,10 +151,14 @@ describe('AdsHealthCard', () => {
     expect(screen.getByText(/Meta: 108 sent/)).toBeInTheDocument();
   });
 
-  it('shows one muted line when the request fails', async () => {
+  it('a failed read says so and retries', async () => {
     reply({ error: 'boom' }, 500);
     render(<AdsHealthCard />);
-    expect(await screen.findByText('Ad health could not load: HTTP 500')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ad health could not load: HTTP 500');
+    reply(payload());
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Campaign paused')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('renders Search safeguards and Click quality campaign invalid-click totals', async () => {

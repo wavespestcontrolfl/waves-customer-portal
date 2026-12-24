@@ -163,6 +163,32 @@ function useInventoryProducts(serviceLine) {
   return { products, loading, failed };
 }
 
+// Another service's rate is shown only once the technician picks it: with no use for this kind of visit, nothing opens.
+const fitsLine = (site, serviceLine) => !serviceLine || !!site.serviceLines?.includes(serviceLine);
+
+function UseSitePicker({ sites, value, onPick }) {
+  return (
+    <label>
+      Use site
+      <select aria-label="Use site" className="tf-input" value={value} onChange={(e) => onPick(e.target.value)}>
+        {!value && <option value="">Pick a use</option>}
+        {sites.map((row) => <option key={row.site} value={row.site}>{row.siteLabel}</option>)}
+      </select>
+    </label>
+  );
+}
+
+function NoRateNote({ product, sites, onPick }) {
+  const note = sites.length ? 'No rate on file for this kind of visit. Check the label.' : 'Check product label for current application rate.';
+  return (
+    <div className="tf-stack" style={{ marginTop: 10 }}>
+      <div className="tf-alert">{product.rateNote || note}</div>
+      {sites.length > 0 && <UseSitePicker sites={sites} value="" onPick={onPick} />}
+      {product.burnOrSiteWarning && <div className="tf-alert tf-error">{product.burnOrSiteWarning}</div>}
+    </div>
+  );
+}
+
 function ProductSiteCalculator({ product, sites, site, setSiteKey, rate, setRate, inputs, setInputs, serviceLine }) {
   const inputMode = defaultInputForBasis(site);
   const result = useMemo(() => computeSiteMix({
@@ -179,14 +205,7 @@ function ProductSiteCalculator({ product, sites, site, setSiteKey, rate, setRate
 
   return (
     <div className="tf-stack" style={{ marginTop: 10 }}>
-      {sites.length > 1 && (
-        <label>
-          Use site
-          <select aria-label="Use site" className="tf-input" value={site.site} onChange={(e) => setSiteKey(e.target.value)}>
-            {sites.map((row) => <option key={row.site} value={row.site}>{row.siteLabel}</option>)}
-          </select>
-        </label>
-      )}
+      {(sites.length > 1 || !fitsLine(site, serviceLine)) && <UseSitePicker sites={sites} value={site.site} onPick={setSiteKey} />}
       <label>
         Rate ({site.unit} · label {site.rateMin === site.rateMax ? site.rateMin : `${site.rateMin}–${site.rateMax}`})
         <input type="number" step="0.001" className="tf-input" value={rate} onChange={(e) => setRate(e.target.value)} />
@@ -223,7 +242,7 @@ export default function TechProductMixTab({ serviceLine = null }) {
 
   const product = useMemo(() => filtered.find((p) => p.id === selectedId) || filtered[0] || null, [filtered, selectedId]);
   const sites = product?.useSiteRates || [];
-  const site = useMemo(() => sites.find((s) => s.site === siteKey) || product?.defaultSite || sites[0] || null, [sites, siteKey, product]);
+  const site = useMemo(() => sites.find((s) => s.site === siteKey) || sites.find((s) => fitsLine(s, serviceLine)) || null, [sites, siteKey, serviceLine]);
 
   useEffect(() => {
     if (!site) return;
@@ -253,12 +272,7 @@ export default function TechProductMixTab({ serviceLine = null }) {
             rate={rate} setRate={setRate} inputs={inputs} setInputs={setInputs} serviceLine={serviceLine}
           />
         )}
-        {product && !site && (
-          <div className="tf-stack" style={{ marginTop: 10 }}>
-            <div className="tf-alert">{product.rateNote || 'Check product label for current application rate.'}</div>
-            {product.burnOrSiteWarning && <div className="tf-alert tf-error">{product.burnOrSiteWarning}</div>}
-          </div>
-        )}
+        {product && !site && <NoRateNote product={product} sites={sites} onPick={setSiteKey} />}
       </div>
     </div>
   );

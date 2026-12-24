@@ -265,13 +265,11 @@ async function buildReserviceReport(service = {}, { serviceLine = null, knex = n
 // PDF carries the "You told us" / "What we did" card, so documents cached
 // before the flip re-render once under '-rcd1'. False (gate dark) appends
 // nothing — every existing key stays byte-identical.
-// The card's "Activity seen" word needs no key part (Codex r12): it is the
-// label PERSISTED on the record's score row, shown only when the report's
-// own gauge is (report-data.js), and every score write clears the cached
-// PDF (pest-pressure/store.js) while the Pest Pressure visibility settings
-// already ride the key's visibility signature.
+// The card's "Activity seen" word needs no key part (Codex r12): it names the
+// technician's own rating on the record, and the recap edit that can change
+// the rating clears the cached PDF.
 // `asksPart` (GATE_RESERVICE_ASKS, reservice-asks-report.js): the "Your
-// re-service" block REPLACES that card, so its part ('-ras1', '-ras1p') takes
+// re-service" block REPLACES that card, so its part ('-ras2', '-ras2p') takes
 // the card's place — and stands alone on a record whose copy block is null.
 // '' (gate dark, no block to show) changes nothing.
 function signatureFor(block, cardIncluded = false, asksPart = '') {
@@ -330,7 +328,7 @@ function reserviceReportCopyGateOn() {
  * PDF cache-key component for the TREND-EXCLUSION side of the gate: with
  * the gate on, REGULAR reports for a customer who has any callback record
  * render a different chart/baseline/trend than their cached pre-gate PDFs
- * (activity-scores-store / since-last-visit / pest-pressure display), so
+ * (activity-scores-store), so
  * their keys must move. Customers with no callback records — the vast
  * majority — keep '' and every existing key. A failed lookup returns a
  * distinct token so uncertainty re-renders instead of serving stale.

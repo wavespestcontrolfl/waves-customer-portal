@@ -4,7 +4,7 @@
 /**
  * Deterministic fail-open CI scope classifier for `.github/workflows/tests.yml`.
  * Outputs: mobile ('true'|'false'), client ('full'|'parity'|'false'),
- * server_db ('true'|'false'), server_unit ('true'|'false'), browser ('true'|'false').
+ * server_db ('true'|'false'), server_unit ('true'|'client'|'false'), browser ('true'|'false').
  * Fails open on empty/unreadable diffs, manifest edits, or unresolved imports.
  */
 
@@ -16,6 +16,9 @@ const MANIFEST_RE = /(^|\/)package(-lock)?\.json$/;
 const CLIENT_TEST_RE = /^client\/src\/.*\.test\.[^/]+$/;
 const SAFE_MOBILE_WITH_SERVER = /^(server|docs|\.claude|ops|video|wiki)\/|^[^/]+\.md$/;
 const SAFE_MOBILE_NO_SERVER = /^(docs|\.claude|ops|video|wiki)\/|^[^/]+\.md$/;
+// What the native builds read. The apps load the portal from the web, so screens and shared code are not in them
+// (client/capacitor.config.json `server.url`, webDir native-shell). A PR builds them only for these (owner 2026-12-24).
+const NATIVE_BUILD_RE = /^(scripts\/mobile\/|client\/(ios|android|resources|native-shell)\/|client\/(capacitor\.config\.|google-services\.json$)|scripts\/ci-scope-check\.js$|\.github\/workflows\/tests\.yml$|\.nvmrc$|(.*\/)?\.npmrc$)/;
 const SAFE_CLIENT_SKIP_RE = /^(server\/tests\/|docs\/.*\.md$|\.claude\/.*\.md$|scripts\/mobile\/|[^/]+\.md$)/;
 const SAFE_CLIENT_PARITY_RE = /^(server\/|docs\/.*\.md$|\.claude\/.*\.md$|scripts\/mobile\/|[^/]+\.md$)/;
 const SAFE_SERVER_DB_RE = /^(client\/|docs\/.*\.md$|\.claude\/.*\.md$|scripts\/mobile\/|[^/]+\.md$)/;
@@ -169,6 +172,11 @@ function classifyMobile(mobileFiles, runtimeDeps) {
   return false;
 }
 
+/** Main still builds both apps after any change under client/ or shared/ (classifyMobile), before a release uses it. */
+function classifyMobileForPr(files) {
+  return files.length === 0 || files.some((f) => MANIFEST_RE.test(f) || NATIVE_BUILD_RE.test(f));
+}
+
 function classifyClient(files, runtimeDeps) {
   if (!files || files.length === 0) return 'full';
   if (files.some((f) => MANIFEST_RE.test(f))) return 'full';
@@ -193,15 +201,13 @@ function classifyServerDb(files, dbTestClientRefs, dbClientUnresolved = false) {
   return false;
 }
 
-function classifyServerUnit(files, unitTestClientTestRefs) {
+/** 'client': a PR that changes only screen code (client/src) needs just the server tests that read it (unit-test-filter.js). */
+function classifyServerUnit(files, unitTestClientTestRefs, pullRequest) {
   if (!files || files.length === 0) return true;
   if (files.some((f) => MANIFEST_RE.test(f))) return true;
-  for (const f of files) {
-    if (f === 'docs/public-route-contracts.md') return true;
-    if (!SAFE_SERVER_UNIT_RE.test(f)) return true;
-    if (unitTestClientTestRefs.has(f)) return true;
-  }
-  return false;
+  const relevant = files.filter((f) => !SAFE_SERVER_UNIT_RE.test(f) || f === 'docs/public-route-contracts.md' || unitTestClientTestRefs.has(f));
+  if (relevant.length === 0) return false;
+  return pullRequest && relevant.every((f) => f.startsWith('client/src/')) ? 'client' : true;
 }
 
 function classifyBrowser(files) {
@@ -210,15 +216,15 @@ function classifyBrowser(files) {
   return files.some((f) => !SAFE_BROWSER_RE.test(f));
 }
 
-function classifyScope({ files, mobileFiles = files, runtimeDeps, dbTestClientRefs = new Set(), unitTestClientTestRefs = new Set(), dbClientUnresolved = false }) {
+function classifyScope({ files, mobileFiles = files, runtimeDeps, dbTestClientRefs = new Set(), unitTestClientTestRefs = new Set(), dbClientUnresolved = false, pullRequest = false }) {
   const norm = (list) => (Array.isArray(list) ? list.map(toPosix).filter(Boolean) : []);
   const mainFiles = norm(files);
   const mobFiles = norm(mobileFiles);
   return {
-    mobile: classifyMobile(mobFiles, runtimeDeps),
+    mobile: pullRequest ? classifyMobileForPr(mobFiles) : classifyMobile(mobFiles, runtimeDeps),
     client: classifyClient(mainFiles, runtimeDeps),
     server_db: classifyServerDb(mainFiles, dbTestClientRefs, dbClientUnresolved),
-    server_unit: classifyServerUnit(mainFiles, unitTestClientTestRefs),
+    server_unit: classifyServerUnit(mainFiles, unitTestClientTestRefs, pullRequest),
     browser: classifyBrowser(mainFiles),
   };
 }
@@ -288,7 +294,8 @@ function main() {
   const repo = process.env.REPO || '';
   let files = [];
   let mobileFiles = [];
-  if (eventName === 'pull_request') {
+  const pullRequest = ['pull_request', 'workflow_dispatch'].includes(eventName); // the second is a batch of PRs
+  if (pullRequest) {
     files = gitDiffFiles(repoRoot, `origin/${baseRef}...HEAD`);
     mobileFiles = files;
   } else if (eventName === 'push' && repo) {
@@ -298,7 +305,7 @@ function main() {
   }
   const runtimeDeps = collectRuntimeClientServerDeps(repoRoot);
   const { dbTestClientRefs, unitTestClientTestRefs, dbClientUnresolved } = collectServerClientRefs(repoRoot);
-  const result = classifyScope({ files, mobileFiles, runtimeDeps, dbTestClientRefs, unitTestClientTestRefs, dbClientUnresolved });
+  const result = classifyScope({ files, mobileFiles, runtimeDeps, dbTestClientRefs, unitTestClientTestRefs, dbClientUnresolved, pullRequest });
   if (process.env.GITHUB_OUTPUT) {
     fs.appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(result).map(([k, v]) => `${k}=${v}`).join('\n') + '\n');
   }

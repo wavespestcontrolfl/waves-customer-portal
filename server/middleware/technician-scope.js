@@ -82,6 +82,7 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/dictation$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/dictation\/tidy$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/dictation\/outcome$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/dictation\/when$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/field-lead(\/.*)?$/ },
   // Field Tech Hub Emergency SOS office alert & 1-tap field tip flag (owner 2026-11-28).
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/sos\/(alert|field-flag)$/ },
@@ -204,10 +205,11 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/(log|unread-count|link-library|agent-draft)$/ },
   { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/communications\/(sms|attach|messages\/read|send-prep|send-howto|send-welcome|rewrite-sms|ai-draft|name-check)$/ },
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/blocked-numbers$/ },
-  // Analyze photos a customer texted, and read the result (owner 2026-12-23); the router holds a technician to customers
-  // they may text and to these two routes (services/tech-photo-assessments.js).
+  // Analyze photos a customer texted, read the result (owner 2026-12-23), and send the report (owner 2026-12-24); the router holds a
+  // technician to customers they may text, to a send for their own route, and to these routes (services/tech-photo-assessments.js).
   { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/photo-assessments\/(lawn|pest|tree_shrub)$/ },
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/photo-assessments\/(lawn|pest|tree_shrub)\/[^/]+$/ },
+  { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/photo-assessments\/(lawn|pest)\/[^/]+\/send-report$/ },
   // The line a text to this number leaves from (the composer's server-chosen
   // sender); it returns one of the business's own lines, never customer data.
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/sender$/ },
@@ -278,6 +280,8 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-truck', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/tech\/truck-check$/ },
   // The Truck page: the route gives a technician only their own truck and visits.
   { bucket: 'own-truck', methods: READ, pattern: /^\/api\/tech\/truck-day$/ },
+  // Its Find gas and Add stop: the route plans only the login's own day, whatever the request names (tech-truck-day.js).
+  { bucket: 'own-truck', methods: ['POST'], pattern: /^\/api\/tech\/truck-day\/(gas|stops)$/ },
   // Sprayer calibration stays admin-only for now (owner 2026-10-03: not set
   // up yet; revisit when it is).
 ];

@@ -76,6 +76,7 @@ function resolveDraftCustomerId(context) {
 const { PRICING_BASIS: UNIT_BAND_PRICING_BASIS } = require('../pricing-engine/unit-band-pricing');
 const { sameStreetAddress } = require('./address-compare');
 const { scopeUnresolvedVerdict, businessReviewReasons } = require('./business-scope-engine');
+const { withNewTermiteBaitOffer } = require('../pricing-engine/new-termite-bait-offer');
 const {
   unitScopeGuardrailsEnabled,
   hasPrimaryStreetNumber,
@@ -391,9 +392,11 @@ function discussedPestVisitReason({ intent, engineInput, lines }) {
   return `pest visit count: ${discussed.name} (${discussed.perYear} a year) was discussed, and this draft prices quarterly (4 a year) — change the visit count before send if the customer wants ${discussed.name}`;
 }
 
-function lookupWaterEngineFields(lookupEnriched, isCommercial) {
+function lookupSiteEngineFields(lookupEnriched, isCommercial) {
   if (isCommercial || !lookupEnriched) return {};
-  const out = {};
+  // County wall lengths for the termite bait count (pricing-engine/termite-bait-length.js).
+  const { vouchForBaitWalls } = require('../pricing-engine/termite-bait-length');
+  const out = { termiteBaitWalls: vouchForBaitWalls(lookupEnriched.termiteBaitWalls) };
   const wp = lookupEnriched.waterProximity || lookupEnriched.nearWater;
   if (knownEnrichedValue(wp)) out.waterProximity = wp;
   if (knownEnrichedValue(lookupEnriched.waterDistance)) out.waterDistance = lookupEnriched.waterDistance;
@@ -438,7 +441,7 @@ function buildEngineInput({
     : (intent.services || {});
 
   return {
-    services: servicesWithTreeShrubPalms(quotedServices, { isCommercial, lookupEnriched }),
+    services: servicesWithTreeShrubPalms(withNewTermiteBaitOffer(quotedServices, { isCommercial }), { isCommercial, lookupEnriched }),
     isCommercial,
     category: intent.category || (isCommercial ? 'COMMERCIAL' : 'RESIDENTIAL'),
     // Freshly-resolved type (lookup/extraction) beats the profile's saved
@@ -592,7 +595,7 @@ function buildEngineInput({
     // "mosquito flat 10"): pass yard-touching water / county dock evidence
     // instead of the legacy 1.13x-1.75x multiplier override so phone drafts
     // price identically to Admin, Website, and Portal quotes.
-    ...lookupWaterEngineFields(lookupEnriched, isCommercial),
+    ...lookupSiteEngineFields(lookupEnriched, isCommercial),
     stories: positive(propertyFacts?.stories) || 1,
     // Provenance the story-sensitive pricers key their review reasons off —
     // a defaulted count on a 2-story home must carry storiesSource so

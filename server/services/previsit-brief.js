@@ -1079,7 +1079,6 @@ async function assembleGrounding(svc, dbh = db) {
       serviceType: cleanText(lastVisitRecord.service_type, 120),
       productNames: lastVisitProducts.map((p) => p.name).filter(Boolean),
       sinceLastVisit: sinceLastVisit ? {
-        pressureLine: sinceLastVisit.pressureLine || null,
         activityLine: sinceLastVisit.activityLine || null,
         actionLine: sinceLastVisit.actionLine || null,
       } : null,
@@ -1201,10 +1200,9 @@ function briefWatchItems(flags, sinceLastVisit) {
   ].filter(Boolean);
 }
 
-function briefLastVisit(lastVisit, sinceLastVisit) {
+function briefLastVisit(lastVisit) {
   if (!lastVisit) return null;
-  const line = `${lastVisit.serviceType || 'Visit'} on ${lastVisit.date || 'unknown date'}.`;
-  return sinceLastVisit?.pressureLine ? `${line} ${sinceLastVisit.pressureLine}.` : line;
+  return `${lastVisit.serviceType || 'Visit'} on ${lastVisit.date || 'unknown date'}.`;
 }
 
 function briefOpenScope({ sourceEstimate, pendingEstimate }) {
@@ -1222,7 +1220,7 @@ function templateBriefBody({ llmFacts, sinceLastVisit }) {
   return {
     priorities: sanitizeList(briefPriorities(llmFacts), 3),
     watch_items: sanitizeList(briefWatchItems(llmFacts.flags, sinceLastVisit), 6),
-    last_visit_summary: briefLastVisit(llmFacts.lastVisit, sinceLastVisit),
+    last_visit_summary: briefLastVisit(llmFacts.lastVisit),
     open_scope: briefOpenScope(llmFacts.openScope),
     customer_context: null,
   };

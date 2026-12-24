@@ -7,6 +7,7 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '../..');
 const { decide } = require('../../scripts/merge-ready/decide');
+const { testedCommit } = require('../../scripts/merge-ready/carry-over');
 const config = require('../../scripts/merge-ready/config');
 
 const HEAD = 'a'.repeat(40);
@@ -34,7 +35,7 @@ const pull = ({ head = HEAD, comments = [], reviews = [], threads = [], labels =
   comments: { nodes: comments }, reviews: { pageInfo: { hasPreviousPage: moreReviews }, nodes: reviews },
   reviewThreads: { nodes: threads },
 });
-const tests = (conclusion, n = 1, status = 'completed', minute = 10) => ({ id: n, run_number: n, status, conclusion, created_at: at(minute), run_attempt: 1 });
+const tests = (conclusion, n = 1, status = 'completed', minute = 10) => ({ id: n, run_number: n, status, conclusion, created_at: at(minute), updated_at: at(minute + 15), run_attempt: 1 });
 const green = [tests('success')];
 const noGit = Object.assign(() => { throw new Error('git was not needed'); }, { base: 'main', try: () => null });
 const answer = (pr, runs = green, git = noGit) => { const { state, code } = decide({ pr: pull(pr), runs, git }); return `${state} ${code}`; };
@@ -116,6 +117,44 @@ describe('a new commit after the pass', () => {
     expect(after(reviewed, git('rev-parse', 'HEAD').trim())).toBe('success CLEAN_EQUIV');
   });
 
+  describe('full tests on an earlier commit', () => {
+    const mergeMain = (file) => { mainMoves(file); git('merge', '-q', '--no-edit', 'main'); return git('rev-parse', 'HEAD').trim(); };
+    const tested = (head, runs) => {
+      const found = testedCommit({ git, head, base: 'main', runsOf: (sha) => runs[sha] || [] });
+      return `${found.carried ? 'carried' : 'own'} ${found.runs.map((r) => r.conclusion || r.status).join(' ') || 'none'}`;
+    };
+
+    test('count after one or more automatic merges of main', () => {
+      const sha = commit('server/b.js', lines(3));
+      expect(tested(mergeMain('server/c.js'), { [sha]: green })).toBe('carried success');
+      expect(tested(mergeMain('server/d.js'), { [sha]: green })).toBe('carried success');
+    });
+
+    test('never outrank a run on the final commit, and a red one carries as red', () => {
+      const sha = commit('server/b.js', lines(3));
+      const head = mergeMain('server/c.js');
+      expect(tested(head, { [sha]: green, [head]: [tests(null, 2, 'queued')] })).toBe('own queued');
+      expect(tested(head, { [sha]: green, [head]: [tests('failure', 2)] })).toBe('own failure');
+      expect(tested(head, { [sha]: green, [head]: [tests('skipped', 2)] })).toBe('carried success');
+      expect(tested(head, { [sha]: [tests('failure')] })).toBe('carried failure');
+    });
+
+    test('do not count after a new commit, a merge edited by hand or a merge of another branch', () => {
+      const sha = commit('server/b.js', lines(3));
+      expect(tested(commit('server/b.js', lines(4)), { [sha]: green })).toBe('own none');
+      const again = git('rev-parse', 'HEAD').trim();
+      mainMoves('server/c.js');
+      git('merge', '-q', '--no-commit', '--no-ff', 'main');
+      expect(tested(commit('server/b.js', lines(4, 'sneaky')), { [again]: green })).toBe('own none');
+      const third = git('rev-parse', 'HEAD').trim();
+      git('checkout', '-qb', 'other', base);
+      commit('server/e.js', lines(3));
+      git('checkout', '-q', 'work');
+      git('merge', '-q', '--no-edit', 'other');
+      expect(tested(git('rev-parse', 'HEAD').trim(), { [third]: green })).toBe('own none');
+    });
+  });
+
   test('an automatic merge does not revive a pass that a later review took back', () => {
     const reviewed = commit('server/b.js', lines(900));
     mainMoves('server/c.js');
@@ -195,19 +234,35 @@ describe('a new commit after the pass', () => {
 
 describe('posting', () => {
   // The real script against a stand-in `gh`: what does it stamp, and on which commit?
-  const post = ({ event, pulls, comments = [], early = [], runs = green }) => {
+  // `others`: open PRs this event is not about, with green tests that ended at minute 25. `stamps`: what their commit has,
+  // newest first. `meanwhile`: the stamps other checks post in the same moment as this one.
+  const post = ({ event, pulls, comments = [], early = [], runs = green, others = [] }) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-ready-post-'));
     const file = (name, text, mode) => { fs.writeFileSync(path.join(dir, name), text, { mode }); return path.join(dir, name); };
     const threads = { pageInfo: { hasNextPage: false }, nodes: [] };
     const withIds = (list, word) => ({ nodes: list.map((c, i) => ({ id: `${word}${i}`, ...c })) });
     const page = { ...pull(), comments: withIds(comments, 'late'), early: withIds(early, 'early'), state: 'OPEN', baseRefName: 'main', reviewThreads: threads };
-    file('data.json', JSON.stringify({ pulls, runs, page: [{ data: { repository: { pullRequest: page } } }] }));
+    const reply = (pullRequest) => [{ data: { repository: { pullRequest } } }];
+    const listed = others.map(({ sha, mergedFrom, stamps = [] }) => ({ headRefOid: sha, commits: { nodes: [{ commit: { parents: { nodes: (mergedFrom ? [mergedFrom, OLD] : [OLD]).map((oid) => ({ oid })) }, status: stamps[0] ? { context: { state: stamps[0].state.toUpperCase() } } : null } }] } }));
+    const pageOf = (sha, said) => { const p = pull({ head: sha, ...said }); return reply({ ...p, early: { nodes: [] }, comments: withIds(p.comments.nodes, 'other'), reviewThreads: { ...threads, ...p.reviewThreads } }); };
+    file('data.json', JSON.stringify({
+      pulls, runs, page: reply(page), open: { data: { repository: { pullRequests: { nodes: listed } } } },
+      others: others.map((o) => ({ runs: green, ...o, pull: { number: o.number, state: 'open', base: { ref: 'main' }, head: { sha: o.sha } }, page: pageOf(o.sha, o.said) })),
+    }));
     file('gh', `#!/usr/bin/env node
       const fs = require('fs'); const a = process.argv.slice(2).join(' '); const d = JSON.parse(fs.readFileSync(__dirname + '/data.json'));
+      const other = d.others.find((o) => a.endsWith('pr=' + o.number) || a.includes(o.sha) || a.includes(o.mergedFrom));
+      const stamped = other && fs.existsSync(__dirname + '/posted') && fs.readFileSync(__dirname + '/posted', 'utf8').split('\\n').find((l) => l.includes(other.sha));
       if (a.includes('/statuses/')) fs.appendFileSync(__dirname + '/posted', a + '\\n');
-      const out = a.includes('graphql') ? d.page : a.includes('/runs?') ? { workflow_runs: d.runs } : a.includes('/commits/') ? d.pulls : d.pulls[0];
+      const read = other ? { ...other, pulls: [other.pull] } : d;
+      const mine = () => ({ id: 99, context: 'ready to merge', state: 'success', description: stamped.match(/description=(.*) -f context/)[1] });
+      const out = a.includes('/statuses?') ? [...(stamped ? [mine(), ...(other.meanwhile || [])] : []), ...(other.stamps || [])]
+        : a.includes('pullRequests(') ? d.open : a.includes('graphql') ? read.page
+        : a.includes('status=success') ? { workflow_runs: d.others.map((o) => ({ head_sha: o.mergedFrom || o.sha })) }
+        : a.includes('/runs?') ? { workflow_runs: other?.mergedFrom && a.includes(other.sha) ? [] : read.runs } : a.includes('/commits/') ? read.pulls : d.pulls[0];
       console.log(JSON.stringify(out));`, 0o755);
-    file('git', '#!/bin/sh\necho main\n', 0o755);
+    file('merges', others.filter((o) => o.mergedFrom).map((o) => `${o.sha} ${o.mergedFrom} ${OLD}\n`).join(''));
+    file('git', '#!/bin/sh\ncase "$*" in *--parents*) for sha; do :; done; grep "^$sha " "$(dirname "$0")/merges" && exit;; esac\necho main\n', 0o755);
     execFileSync(process.execPath, [path.join(ROOT, 'scripts/merge-ready'), '--post'], {
       env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_EVENT_PATH: file('event.json', JSON.stringify({ repository: { default_branch: 'main' }, ...event })) }, stdio: 'pipe',
     });
@@ -245,6 +300,63 @@ describe('posting', () => {
     expect(post({ event: { workflow_run: finished }, pulls: [open()], early })).toMatch(/state=success/);
   });
 
+  describe('other PRs that wait for a machine', () => {
+    const READY = 'c'.repeat(40);
+    const own = { event: { issue: { number: 1 } }, pulls: [open()] }; // the PR this check is about has no review yet
+    const ready = { number: 2, sha: READY, said: { comments: [request(1), clean(READY, 5)] } };
+    const stamps = (others) => post({ ...own, others }).split('\n').map((l) => l.match(/statuses\/(\w)\w+ -f state=(\w+)/).slice(1).join(' '));
+    const stamp = (state, minute) => ({ id: minute, context: 'ready to merge', state, description: 'Full tests are still running.', created_at: at(minute) });
+
+    test.each([
+      ['no stamp yet', []],
+      ['a "no" from before its tests ended', [stamp('pending', 12)]],
+    ])('are stamped too when both halves passed, after this PR has its own answer: %s', (_name, before) => {
+      expect(stamps([{ ...ready, stamps: before }])).toEqual(['a pending', 'c success']);
+    });
+
+    test('are stamped too when main was merged in after their tests passed', () => {
+      expect(stamps([{ ...ready, mergedFrom: 'd'.repeat(40) }])).toEqual(['a pending', 'c success']);
+    });
+
+    test.each([
+      ['Codex has not passed it', { said: { comments: [request(1)] } }],
+      ['a newer test run failed', { runs: [tests('success', 1), tests('failure', 2, 'completed', 12)] }],
+      ['it has its stamp', { stamps: [stamp('success', 12)] }],
+      ['its own check said no after its tests ended: a run started that the list does not show', { stamps: [stamp('pending', 26)] }],
+    ])('are left alone when %s', (_why, change) => {
+      expect(stamps([{ ...ready, ...change }])).toEqual(['a pending']);
+    });
+
+    const byAnother = { ...stamp('success', 27), description: "Codex and the full tests passed on this commit. Stamped by another PR's check." };
+    test.each([
+      ['a "no" is put back', [stamp('failure', 26)], ['c failure']],
+      ['also when a third PR stamped after it', [byAnother, stamp('failure', 26)], ['c failure']],
+      ['a "no" its own check already took back stays gone', [stamp('success', 27), stamp('failure', 26)], []],
+    ])('when their own check answers in the same moment, %s', (_name, meanwhile, back) => {
+      expect(stamps([{ ...ready, stamps: [stamp('pending', 12)], meanwhile }])).toEqual(['a pending', 'c success', ...back]);
+    });
+  });
+
+  describe('a run on the commit before a merge of main', () => {
+    const MERGED = 'c'.repeat(40);
+    const said = { comments: [request(1), clean(MERGED, 5)] };
+    const on = (run, change) => post({
+      event: { workflow_run: { ...run, head_sha: OLD } }, pulls: [{ ...open(), number: 2, head: { sha: MERGED } }],
+      others: [{ number: 2, sha: MERGED, mergedFrom: OLD, runs: green, said, stamps: [{ id: 1, context: 'ready to merge', state: 'success', description: 'x', created_at: at(59) }], ...change }],
+    });
+
+    test.each([
+      ['a re-run that starts takes the stamp back', { ...tests(null, 1, 'in_progress'), run_attempt: 2 }, 'pending'],
+      ['a re-run that fails turns it red', { ...tests('failure', 1), run_attempt: 2 }, 'failure'],
+      ['a run that passes stamps it', { ...tests('success', 1), run_attempt: 2 }, 'success'],
+    ])('%s', (_name, run, state) => expect(on(run)).toMatch(new RegExp(`^\\S.*/statuses/${MERGED} -f state=${state} [^\\n]*$`)));
+
+    test('says nothing about a final commit with a run of its own', () => {
+      const ownRun = { mergedFrom: undefined };
+      expect(on({ ...tests('failure', 1), run_attempt: 2 }, ownRun)).toBe('');
+    });
+  });
+
   test('nothing is stamped for an older commit, a closed PR or a PR into another branch', () => {
     const event = { workflow_run: finished };
     for (const extra of [{ head: { sha: OLD } }, { state: 'closed' }, { base: { ref: 'other' } }]) expect(post({ event, pulls: [open(extra)] })).toBe('');
@@ -265,6 +377,28 @@ describe('workflow', () => {
     expect(workflow).not.toMatch(/^concurrency:/m);
     expect(workflow).toMatch(/^ {4}concurrency:\n {6}group: merge-ready-/m);
     expect(workflow).toContain('cancel-in-progress: false');
+  });
+
+  test('a tests run asks for one check when it is requested and one when it ends; a re-run also when it starts', () => {
+    const condition = workflow.match(/^ {4}if: >-\n((?: {6,}.+\n)+)/m)[1];
+    const starts = (action, run, on = '') => new Function('github', 'startsWith', 'vars', `return Boolean(${condition})`)(
+      { event_name: 'workflow_run', event: { action, issue: {}, workflow_run: { event: 'pull_request', conclusion: null, run_attempt: 1, ...run } } },
+      (text, start) => String(text).startsWith(start),
+      { MERGE_BATCH: on },
+    );
+    expect(starts('requested')).toBe(true);
+    expect(starts('in_progress')).toBe(false);
+    expect(starts('in_progress', { run_attempt: 2 })).toBe(true);
+    expect(starts('completed', { conclusion: 'success' })).toBe(true);
+    expect(starts('completed', { conclusion: 'failure', run_attempt: 2 })).toBe(true);
+    expect(starts('completed', { conclusion: 'skipped' })).toBe(false);
+    expect(starts('requested', { event: 'push' })).toBe(false);
+    const batch = { event: 'workflow_dispatch', head_branch: 'merge-batch/20261224-101010-1-2' };
+    expect(starts('completed', batch, 'on')).toBe(false); // merge-batch.yml stamps it
+    expect(starts('in_progress', { ...batch, run_attempt: 2 }, 'on')).toBe(true);
+    expect(starts('requested', batch, 'on')).toBe(false);
+    expect(starts('in_progress', { ...batch, run_attempt: 2 })).toBe(false);
+    expect(starts('completed', { ...batch, run_attempt: 2, head_branch: 'x' }, 'on')).toBe(false);
   });
 
   test('it follows the tests workflow by its real name', () => {

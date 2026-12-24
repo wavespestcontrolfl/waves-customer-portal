@@ -72,11 +72,14 @@ function patchRestoredProductRow(row, saved, meta = null) {
   const explicitMethod = meta ? (meta.methodInput || null) : (saved.applicationMethod || null);
   const explicitRate = meta ? meta.rateInput : null;
   const gallons = gallonsOf(saved);
+  const amountUnit = saved.amountUnit || row.amountUnit;
   return {
     ...row,
     active: true,
     ...(saved.totalAmount != null ? { totalAmount: String(saved.totalAmount) } : {}),
-    ...(saved.amountUnit ? { amountUnit: saved.amountUnit } : {}),
+    amountUnit,
+    // Bait saved by weight, before it was counted in blocks, stays a weight.
+    dimension: row.dimension === 'block' && amountUnit !== 'each' ? 'weight' : row.dimension,
     sprayedGallons: gallons ?? '',
     gallonsOther: gallons != null && !GALLON_CHOICES.some(([value]) => value === gallons),
     // With gallons, that rate is also the strength for any picked next.

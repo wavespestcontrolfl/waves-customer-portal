@@ -471,7 +471,7 @@ function excludeIdsForWrittenRow(w, callerExcluded) {
 /** The final state, in this transaction, must pass the app's occupancy predicate for every moved visit (the others at their new hours too). */
 async function assertNoClash(trx, deps, opts) {
   const { dateStr, techId, written, route, fresh, env, excludeServiceIds, verifyReturnCutoff, includeBookedExpiredHolds, includeInterviews, now } = opts;
-  const { sharedArrivalWindowsLive, isHardConflictRow } = require('../scheduling/shared-arrival-windows');
+  const { sharedArrivalWindowsLive, isHardConflictRow, allSameCustomer } = require('../scheduling/shared-arrival-windows');
   const sharedLive = sharedArrivalWindowsLive() && Boolean(route);
   const allowedIds = sharedLive ? new Set((route.order || []).map(String)) : null;
   const callerExcluded = Array.isArray(excludeServiceIds) ? excludeServiceIds.map(String).filter(Boolean) : [];
@@ -484,7 +484,7 @@ async function assertNoClash(trx, deps, opts) {
       ...(includeInterviews === true ? { includeInterviews: true } : {}),
     });
     if (!clashes.length) continue;
-    if (!sharedLive || clashes.some((c) => isHardConflictRow(c, techId) || !allowedIds.has(String(c.id)))) {
+    if (!sharedLive || !allSameCustomer(clashes, w.customer_id) || clashes.some((c) => isHardConflictRow(c, techId) || !allowedIds.has(String(c.id)))) {
       throw coded('SLOT_TAKEN', `visit ${w.id} would overlap another visit`);
     }
     sharedClashSeen = true;

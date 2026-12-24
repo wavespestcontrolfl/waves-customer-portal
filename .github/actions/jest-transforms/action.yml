@@ -1,0 +1,36 @@
+name: Restore Jest's prepared code
+description: >-
+  Restores the code Jest already prepared (Babel output) on main, so that a job does not prepare the same few thousand
+  server files again. Jest names each entry by the file's own text and settings, so a changed file is prepared afresh
+  and an old entry is never used for new code. Only main saves (the `server-unit` job in tests.yml).
+# Only the transform folder: Jest's cache also holds saved test times, which reorder the files in each shard. With those
+# restored, a server-unit worker crashed in most runs (#8175).
+outputs:
+  path:
+    description: The transform folder of Jest's cache
+    value: ${{ steps.parts.outputs.path }}
+  save-key:
+    description: Today's key when it has no saved copy yet, else empty
+    value: ${{ steps.restore.outputs.cache-hit != 'true' && steps.parts.outputs.key || '' }}
+runs:
+  using: composite
+  steps:
+    - name: Key and folder
+      id: parts
+      shell: bash
+      # One copy a day at most. The lockfile is in the key: it pins Babel and Jest.
+      run: |
+        base="jest-transforms-v1-${ImageOS:-unknown}-$(uname -m)-node$(node -v)-${{ hashFiles('package-lock.json', 'server/jest.config.js', 'server/jest.esm-transform.js') }}"
+        {
+          echo "base=$base"
+          echo "key=$base-$(date -u +%F)"
+          echo "path=$(node -p "require('os').tmpdir() + '/jest_' + process.getuid().toString(36)")/jest-transform-cache-*"
+        } >> "$GITHUB_OUTPUT"
+    - name: Restore
+      id: restore
+      continue-on-error: true
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.parts.outputs.path }}
+        key: ${{ steps.parts.outputs.key }}
+        restore-keys: ${{ steps.parts.outputs.base }}-

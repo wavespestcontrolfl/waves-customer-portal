@@ -53,7 +53,7 @@ describe('inventory bid kit product list setting', () => {
     const box = within(editor());
     expect(box.getByLabelText('Show on the Bid kit product list (bid work)')).not.toBeChecked();
     fireEvent.click(box.getByLabelText('Show on the Bid kit product list (bid work)'));
-    fireEvent.click(box.getByRole('button', { name: 'Save bid list' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true));
     const [url, init] = fetch.mock.calls.find(([, i]) => i?.method === 'PUT');
     expect(String(url)).toContain(`/admin/inventory/${productId}`);
@@ -68,10 +68,19 @@ describe('inventory bid kit product list setting', () => {
     const box = within(editor());
     expect(box.getByLabelText('Show on the Bid kit product list (bid work)')).toBeChecked();
     fireEvent.click(box.getByLabelText('Show on the Bid kit product list (bid work)'));
-    fireEvent.click(box.getByRole('button', { name: 'Save bid list' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true));
     const [, init] = fetch.mock.calls.find(([, i]) => i?.method === 'PUT');
     expect(JSON.parse(init.body)).toEqual({ bidList: false });
+  });
+
+  it("ticking Don't restock saves only that", async () => {
+    installFetch();
+    mount('admin');
+    fireEvent.click(await screen.findByLabelText(/^Don't restock/));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true));
+    expect(JSON.parse(fetch.mock.calls.find(([, i]) => i?.method === 'PUT')[1].body)).toEqual({ noRestock: true });
   });
 
   it('a technician sees no Bid kit product list control', async () => {

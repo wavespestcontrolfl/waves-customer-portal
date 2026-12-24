@@ -46,31 +46,76 @@ it("shows review code scans by office and badge once the counting rows exist", a
     String(input).includes("outreach-analytics") ? { ...analytics, reviewCodeScans } : { customers: [], items: [] },
   ))));
   const { unmount } = render(<ReviewVelocityEngine />);
-  expect(await screen.findByText("Reviews Landed")).toBeInTheDocument();
-  expect(screen.queryByText("Review Code Scans")).toBeNull();
+  expect(await screen.findByText("Reviews, last 90 days")).toBeInTheDocument();
+  expect(screen.queryByText("Code scans")).toBeNull();
   unmount();
 
   reviewCodeScans = { days: 90, scans: 3, offices: [{ name: "Parrish", scans: 3 }, { name: "Venice", scans: 0 }], badges: [{ tech: "sample", scans: 1 }] };
   render(<ReviewVelocityEngine />);
-  expect(await screen.findByText("Review Code Scans")).toBeInTheDocument();
+  expect(await screen.findByText("Code scans")).toBeInTheDocument();
   expect(screen.getByText("in last 90d · Parrish 3 · from badges: Sample 1")).toBeInTheDocument();
 });
 
-it("shows the Never asked list to the owner's login only", async () => {
+it("tells the page whose login it is, and the Never asked list refuses any login but the owner's", async () => {
   let catchUpList = false;
-  vi.stubGlobal("fetch", vi.fn((input) => Promise.resolve(response(
-    String(input).includes("catch-up") ? { days: 180, more: false, customers: [] } : { customers: [], items: [], catchUpList },
-  ))));
-  const { unmount } = render(<ReviewVelocityEngine />);
-  expect(await screen.findByRole("button", { name: /^Pipeline/ })).toBeInTheDocument();
-  await waitFor(() => expect(screen.queryByText(/Loading outreach/)).toBeNull());
-  expect(screen.queryByRole("button", { name: "Never asked" })).toBeNull();
+  vi.stubGlobal("fetch", vi.fn((input) => Promise.resolve(
+    String(input).includes("catch-up")
+      ? (catchUpList ? response({ days: 180, more: false, customers: [] }) : response({ error: "This list is limited to the owner account." }, 403))
+      : response({ customers: [], items: [], catchUpList }),
+  )));
+  const onOwnerList = vi.fn();
+  const { unmount } = render(<ReviewVelocityEngine view="never-asked" onOwnerList={onOwnerList} />);
+  expect(await screen.findByText(/This list is limited to the owner account/)).toBeInTheDocument();
+  expect(onOwnerList).toHaveBeenLastCalledWith(false);
   unmount();
 
   catchUpList = true;
-  render(<ReviewVelocityEngine />);
-  fireEvent.click(await screen.findByRole("button", { name: "Never asked" }));
+  render(<ReviewVelocityEngine view="never-asked" onOwnerList={onOwnerList} />);
   expect(await screen.findByText("Never asked for a review: 0")).toBeInTheDocument();
+  expect(onOwnerList).toHaveBeenLastCalledWith(true);
+});
+
+it("shows the last service on its own calendar day, and only filters a row can match", async () => {
+  // The office works in Eastern time; a visit day arrives as that day's first moment in UTC.
+  vi.stubEnv("TZ", "America/New_York");
+  vi.stubGlobal("fetch", vi.fn((input) => Promise.resolve(response(
+    String(input).includes("outreach-candidates")
+      ? { customers: [{ ...customer, lastServiceDate: "2026-12-20T00:00:00.000Z" }] }
+      : { items: [] },
+  ))));
+  try {
+    render(<ReviewVelocityEngine view="pipeline" />);
+    const row = (await screen.findByText("Taylor Example")).closest("tr");
+    expect(within(row).getByText(/^12\/20\/2026 · /)).toBeInTheDocument();
+    // A row is the customer with their office, the last service and whether they were asked.
+    expect(screen.getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["", "Customer", "Last Service", "Asked", "Actions"]);
+    expect(within(row).getByText("Sarasota")).toBeInTheDocument();
+    expect(row).not.toHaveTextContent(/unknown|Not Contacted|Asked|—/);
+    expect(within(row).queryByRole("progressbar")).toBeNull();
+    for (const name of ["Hot", "To ask", "Asked"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    // No row is ever marked reviewed or as an issue, so neither is offered as a filter.
+    expect(screen.getByRole("button", { name: "Reminded" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reviewed" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Issues" })).toBeNull();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("a row flags a low last rating and says how often the customer was asked", async () => {
+  vi.stubGlobal("fetch", vi.fn((input) => Promise.resolve(response(
+    String(input).includes("outreach-candidates")
+      ? { customers: [
+          { ...customer, id: "customer-low", name: "Riley Low", sentiment: "issue", askCount: 2 },
+          { ...customer, id: "customer-fine", name: "Jordan Fine", sentiment: "happy" },
+        ] }
+      : { items: [] },
+  ))));
+  render(<ReviewVelocityEngine view="pipeline" />);
+  const low = (await screen.findByText("Riley Low")).closest("tr");
+  expect(within(low).getByText("Low rating")).toBeInTheDocument();
+  expect(within(low).getByText("Asked 2×")).toBeInTheDocument();
+  expect(screen.getByText("Jordan Fine").closest("tr")).not.toHaveTextContent(/Low rating|happy|Asked/);
 });
 
 describe("Outreach dashboard when only the analytics read fails", () => {
@@ -88,7 +133,7 @@ describe("Outreach dashboard when only the analytics read fails", () => {
               funnel: { sent: 12, reviewed: 3, conversionRate: 25 },
               googleByLocation: [{ locationId: "sarasota", reviews: 4 }],
               byChannel: [{ channel: "sms", sent: 12, reviewed: 3 }],
-              byTemplate: [],
+              byTemplate: [{ templateKey: "day0_ask_tech_voice", sent: 9, reviewed: 3 }, { templateKey: null, sent: 3, reviewed: 0 }],
               velocity: [],
             });
       }
@@ -99,16 +144,27 @@ describe("Outreach dashboard when only the analytics read fails", () => {
     render(<ReviewVelocityEngine />);
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Outreach numbers could not be loaded: Synthetic analytics outage");
-    const landed = screen.getByText("Reviews Landed").parentElement;
+    const landed = screen.getByText("Reviews, last 90 days").parentElement;
     expect(landed).toHaveTextContent("—");
-    expect(screen.queryByText("No sends yet")).toBeNull();
-    expect(screen.queryByText("No Google reviews in the last 90 days yet.")).toBeNull();
-    expect(screen.getByText("In Pipeline").parentElement).toHaveTextContent("1");
+    // The asks and the offices show a dash too: an unread number is never drawn as zero.
+    const asks = screen.getByRole("list", { name: "Asks" });
+    expect(within(asks).getAllByText("—")).toHaveLength(4);
+    expect(asks).not.toHaveTextContent("0");
+    expect(screen.getByText("Sarasota").parentElement).toHaveTextContent("—");
+    expect(screen.getByText("Pipeline").parentElement).toHaveTextContent("1");
 
     analyticsDown = false;
     fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-    expect(screen.getByText("Reviews Landed").parentElement).toHaveTextContent("4");
+    expect(screen.getByText("Reviews, last 90 days").parentElement).toHaveTextContent("4");
+    // The asks read as bars on the scale of what was sent, each with its figure.
+    const loaded = within(screen.getByRole("list", { name: "Asks" })).getAllByRole("listitem");
+    expect(loaded.map((row) => row.textContent)).toEqual(["Sent12", "Opened0", "Rated0", "Went to Google3 · 25%"]);
+    expect(screen.getByText("Text").parentElement).toHaveTextContent("12 sent · 25%");
+    // A template is named in readable words, never by its stored key.
+    const templates = within(screen.getByRole("list", { name: "Templates" })).getAllByRole("listitem");
+    expect(templates.map((row) => row.textContent)).toEqual(["Day 0 ask tech voice9 sent · 33%", "Standard3 sent · 0%"]);
+    expect(screen.getByText("Sarasota").parentElement).toHaveTextContent("4 reviews");
   });
 });
 
@@ -140,7 +196,7 @@ describe("Review outreach interactions", () => {
     });
     vi.stubGlobal("fetch", fetch);
 
-    render(<ReviewVelocityEngine />);
+    render(<ReviewVelocityEngine view="pipeline" />);
     await waitFor(() =>
       expect(
         fetch.mock.calls.some(([url]) =>
@@ -148,9 +204,8 @@ describe("Review outreach interactions", () => {
         ),
       ).toBe(true),
     );
-    fireEvent.click(screen.getByRole("button", { name: /Pipeline/ }));
     const row = (await screen.findByText("Taylor Example")).closest("tr");
-    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Open" }));
 
     const sheet = await screen.findByRole("dialog", {
       name: "Review outreach for Taylor Example",
@@ -196,7 +251,16 @@ describe("review-ask hold decisions (GATE_REVIEW_ASK_TECH_VOICE)", () => {
       },
     }, true);
     expect(line).toContain("Ask held: the drafted text repeated an earlier one");
-    expect(line).toContain('Held text: "How are the ants?" — repeats step 1: "How are the ants doing"');
+    expect(line).toContain('Held text: "How are the ants?" repeats step 1: "How are the ants doing"');
+  });
+
+  it("says a paused cadence in plain words, never by a switch name", () => {
+    const off = decisionLine({ decision: {} }, false);
+    expect(off).toBe("Paused: cadences are switched off · Owner action: switch cadences on");
+    const unread = decisionLine({ parked: true }, null);
+    expect(unread).toContain("or their state could not be read");
+    expect(unread).toContain("(the held last text is then sent or cleared at the next check)");
+    expect(`${off} ${unread}`).not.toMatch(/GATE_|gate/i);
   });
 
   it("names a payment hold and what it saw", () => {
@@ -272,8 +336,7 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
       return Promise.resolve(response({ items: [] }));
     }));
 
-    render(<ReviewVelocityEngine />);
-    fireEvent.click(await screen.findByRole("button", { name: /Pipeline/ }));
+    render(<ReviewVelocityEngine view="pipeline" />);
     const row = (await screen.findByText("Taylor Example")).closest("tr");
 
     // Clicking Send opens confirm dialog — no POST yet.
@@ -320,10 +383,9 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
       return response({ items: [] });
     }));
 
-    render(<ReviewVelocityEngine />);
-    fireEvent.click(await screen.findByRole("button", { name: /Pipeline/ }));
+    render(<ReviewVelocityEngine view="pipeline" />);
     const row = (await screen.findByText("Taylor Example")).closest("tr");
-    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Open" }));
 
     const sheet = await screen.findByRole("dialog", { name: "Review outreach for Taylor Example" });
     // Empty placeholder sections are hidden.
@@ -362,8 +424,13 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     });
     vi.stubGlobal("fetch", fetchSpy);
 
-    render(<ReviewVelocityEngine />);
-    await screen.findByText("Review Routing");
+    // The Reviews page holds the open view; this stands in for it.
+    function Engine() {
+      const [view, setView] = React.useState("dashboard");
+      return <ReviewVelocityEngine view={view} onOpenPipeline={() => setView("pipeline")} />;
+    }
+    render(<Engine />);
+    await screen.findByText("Offices");
 
     // Clicking Venice GBP card navigates to Pipeline filtered to Venice only.
     fireEvent.click(screen.getByText("Venice"));
@@ -430,8 +497,7 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
       if (path.includes("outreach-candidates")) return response({ customers: [customer], reviewSequencesEnabled: true });
       return response({ items: [] });
     }));
-    render(<ReviewVelocityEngine />);
-    fireEvent.click(await screen.findByRole("button", { name: /^Pipeline/ }));
+    render(<ReviewVelocityEngine view="pipeline" />);
     await screen.findByText("Taylor Example");
     const search = screen.getByRole("searchbox", { name: "Search customers" });
 
@@ -459,8 +525,7 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
       if (path.includes("outreach-candidates")) return response({ customers: [customer], reviewSequencesEnabled: true });
       return response({ items: [] });
     }));
-    render(<ReviewVelocityEngine />);
-    fireEvent.click(await screen.findByRole("button", { name: /^Pipeline/ }));
+    render(<ReviewVelocityEngine view="pipeline" />);
     await screen.findByText("Taylor Example");
     const search = screen.getByRole("searchbox", { name: "Search customers" });
     fireEvent.change(search, { target: { value: "harper" } });

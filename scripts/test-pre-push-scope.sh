@@ -33,7 +33,7 @@ expect_low() {
   fi
 }
 
-expect_low "admin UI + Vitest + docs only" $'client/src/components/admin/FillOpenHoursPanel.jsx\nclient/src/components/admin/FillOpenHoursPanel.test.jsx\ndocs/public-route-contracts.md'
+expect_low "admin UI + Vitest + docs only" $'client/src/components/admin/AdminLink.jsx\nclient/src/components/admin/AdminLink.test.jsx\ndocs/public-route-contracts.md'
 expect_low "test files naming payment or auth" $'server/tests/stripe-webhook.test.js\nclient/src/pages/BillingPage.test.jsx'
 expect_high "DB migration" $'server/models/migrations/20261201000001_add_col.js\nclient/src/App.jsx'
 expect_high "auth / middleware" 'server/middleware/technician-scope.js'

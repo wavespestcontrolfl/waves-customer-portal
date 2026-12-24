@@ -28,6 +28,26 @@ describe('GlassesStatusPill', () => {
     expect(screen.getByText('To save a photo: open the visit, tap Photos, then Glasses.')).toBeTruthy();
   });
 
+  test('names the voice that speaks, and says nothing about it for an app without one', () => {
+    const { rerender } = render(<GlassesStatusPill key="new" forceVisible initialStatus={{ connected: true, voiceName: 'Apple Ava' }} />);
+    fireEvent.click(screen.getByRole('button', { name: /Waves Vision glasses controls/i }));
+    expect(screen.getByText('To hear the last alert in full: press the glasses’ button twice. Voice: Apple Ava.')).toBeTruthy();
+    rerender(<GlassesStatusPill key="old" forceVisible initialStatus={{ connected: true }} />);
+    fireEvent.click(screen.getByRole('button', { name: /Waves Vision glasses controls/i }));
+    expect(screen.queryByText(/Voice:/)).toBeNull();
+  });
+
+  test('Reconnect with paired glasses says so and is no error', async () => {
+    const postMessage = (msg) => window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
+      detail: { requestId: msg.requestId, status: 'ok', action: msg.type, message: 'The glasses are paired and connected.' },
+    }));
+    window.webkit = { messageHandlers: { wavesAdmin: { postMessage } } };
+    render(<GlassesStatusPill forceVisible initialStatus={{ connected: true }} />);
+    fireEvent.click(screen.getByRole('button', { name: /Waves Vision glasses controls/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
+    expect(await screen.findByText('The glasses are paired and connected.')).toBeTruthy();
+  });
+
   test('flips 720p POV Clip to Stop Clip on start, and toggles truck-case when supported', async () => {
     const posted = [];
     const onCaptureReady = vi.fn().mockResolvedValue(undefined);

@@ -39,33 +39,32 @@ const mapWith = (...numbers) => ({
 });
 
 // `maps`: what each load of the property's map answers, the last one again after that.
-async function open({ serviceKey = 'rodent_trapping', traps = 0, maps = null } = {}) {
+async function open({ serviceKey = 'rodent_trapping', trapsOut = false, maps = null } = {}) {
   const calls = [];
   const request = vi.fn(async (path, options) => {
     calls.push({ path, options });
-    if (path.endsWith('/rodent-trapping/fast-context')) return { enabled: true, eligible: true, reason: null, service: { ...VISIT, serviceKey }, wrapUp: false };
+    if (path.endsWith('/rodent-trapping/fast-context')) return { enabled: true, eligible: true, reason: null, service: { ...VISIT, serviceKey }, trapsOut, wrapUp: false };
     if (path.endsWith('/property-map') && maps) {
       const map = maps.length > 1 ? maps.shift() : maps[0];
       if (map instanceof Error) throw map;
       return map;
     }
-    if (path.endsWith('/property-map')) return { available: true, stations: Array.from({ length: traps }, (_, i) => ({ id: `t${i}`, number: i + 1, program: 'trapping' })) };
+    if (path.endsWith('/property-map')) return { available: true, stations: [] };
     if (path.endsWith('/complete')) return { success: true };
     return {};
   });
   render(<FastCompleteRodentTrappingSheet service={SERVICE} request={request} operatorId="tech-1" onClose={vi.fn()} onCompleted={vi.fn()} onFullForm={vi.fn()} />);
   await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
   await waitFor(() => expect(screen.queryByText(/Checking for an unfinished/)).toBeNull());
+  await waitFor(() => expect(screen.queryByText('Loading the traps…')).toBeNull());
   return {
     saved: () => JSON.parse(calls.findLast((call) => call.path.endsWith('/stations')).options.body),
     body: () => JSON.parse(calls.findLast((call) => call.path.endsWith('/complete')).options.body),
   };
 }
 const tap = (name) => fireEvent.click(screen.getByRole('button', { name }));
-const choice = (question, name) => within(screen.getByRole('heading', { name: question }).closest('section')).getByRole('button', { name });
-const answer = (question, name) => fireEvent.click(choice(question, name));
 const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
-const note = (value) => fireEvent.change(screen.getByPlaceholderText(/Where the traps are/), { target: { value } });
+const note = (value) => fireEvent.change(screen.getByPlaceholderText(/where the traps are/), { target: { value } });
 const footer = () => document.querySelector('.tech-visit-complete');
 const page = () => document.querySelector('.tech-visit-form-area').textContent;
 async function addPhoto(label) {
@@ -75,194 +74,165 @@ async function addPhoto(label) {
 const finish = async () => { fireEvent.click(footer()); await screen.findByText('Rodent trapping complete'); };
 const accepted = (values) => validateTypedFindings({ type: 'rodent_trapping', values, expectedType: 'rodent_trapping', enforceRequired: true });
 
+const NO_MAP = [new Error('network')];
+const values = (sent) => sent.structuredFindings.values;
+
 describe('rodent trapping short form', () => {
-  test('setting traps: each question holds in turn, and the record is one the server accepts', async () => {
-    const { body } = await open();
-    const holds = (text) => { expect(footer().disabled).toBe(true); expect(page()).toContain(text); };
-    note('Droppings in the attic. Reset the garage door. Set traps in the attic. Recommend sealing the roof gap.');
-    holds('Were you setting, checking or taking out traps?');
-    answer('Traps', 'Setting traps');
-    holds('How many traps did you set?');
+  test('a first visit asks only for the traps, and the record is one the server accepts', async () => {
+    const { body } = await open({ maps: NO_MAP });
+    for (const gone of ['Traps', 'Which rodent?', 'How active?']) expect(screen.queryByRole('heading', { name: gone })).toBeNull();
+    for (const gone of ['Customer declined', 'Add Anything else photo']) expect(screen.queryByRole('button', { name: gone })).toBeNull();
+    expect(page()).toContain('Signs or way in');
+    note('Roof rat droppings in the attic. Reset the garage door. Set traps in the attic. Recommend sealing the roof gap.');
+    expect(footer().disabled).toBe(true);
+    expect(page()).toContain('How many traps did you set?');
     type('Traps set', '0');
-    holds('How many traps did you set?');
+    expect(footer().disabled).toBe(true);
     type('Traps set', '8 traps');
-    holds('Which rodent is it?');
-    answer('Which rodent?', 'Roof rat');
-    holds('How active is it?');
-    answer('How active?', 'Medium');
-    expect(screen.queryByRole('button', { name: 'Traps reset' })).toBeNull(); // not work a setup can record
-    expect(footer().textContent).toBe('Add the 2 required photos');
+    // Photos are optional (owner 2026-12-24).
+    expect(footer().disabled).toBe(false);
+    expect(screen.queryByText(/take the photos/)).toBeNull();
     await addPhoto('Traps');
-    await addPhoto('Signs or way in');
     await finish();
 
     const sent = body();
     expect(sent.structuredFindings).toEqual({ type: 'rodent_trapping', quoted: ['trap_activity_locations', 'recommendations'], values: {
       species: 'Roof rat', evidence_observed: 'Droppings', trap_visit_type: 'Initial setup', traps_checked: '8',
-      trap_activity_locations: 'Droppings in the attic. Set traps in the attic.',
+      trap_activity_locations: 'Roof rat droppings in the attic. Set traps in the attic.',
     } });
-    expect(accepted(sent.structuredFindings.values)).toEqual({ ok: true, errors: [], missing: [] });
-    expect(sent).toMatchObject({ activityScore: 3, recommendations: ['Recommend sealing the roof gap.'], products: [] });
-    expect(sent.completionPhotos.map((photo) => photo.caption)).toEqual(['Traps', 'What we found']);
+    expect(accepted(values(sent))).toEqual({ ok: true, errors: [], missing: [] });
+    expect(sent).toMatchObject({ visitOutcome: 'completed', requestReview: true, recommendations: ['Recommend sealing the roof gap.'], products: [] });
+    expect(sent).not.toHaveProperty('activityScore');
     expect(sent).not.toHaveProperty('termiteStations');
+    expect(sent.completionPhotos.map((photo) => photo.caption)).toEqual(['Traps']);
   });
 
-  test('a booked check opens as one; None beside a catch and a missing count are reminders, not holds', async () => {
-    const { body } = await open({ serviceKey: 'rodent_trapping_followup' });
-    expect(choice('Traps', 'Checking traps').getAttribute('aria-pressed')).toBe('true');
+  test.each([
+    ['booked as a check', { serviceKey: 'rodent_trapping_followup' }],
+    ['after a visit that left traps out', { trapsOut: true }],
+  ])('a visit %s is a check; a missing count is a reminder, not a hold', async (_when, setup) => {
+    const { body } = await open({ ...setup, maps: NO_MAP });
     note('Reset the attic traps.');
-    answer('Which rodent?', 'More than one');
-    answer('How active?', 'None');
-    tap('Can’t take the photos?');
     expect(page()).toContain('No trap count yet.');
+    expect(footer().disabled).toBe(false);
     type('Traps checked', '8');
     type('Caught', '2');
-    expect(page()).toContain('You caught 2, but activity says None.');
-    expect(footer().disabled).toBe(false);
     await finish();
-    const { activityScore, structuredFindings: { values } } = body();
-    expect(activityScore).toBe(0);
-    expect(values).toEqual({ species: 'Mixed', trap_visit_type: 'Follow-up check', traps_checked: '8', captures: '2', trap_actions: 'Traps reset' });
-    expect(accepted(values)).toEqual({ ok: true, errors: [], missing: [] });
-  });
-
-  test('taking traps out warns when some on the map are left, and does not say all came out', async () => {
-    const { body } = await open({ traps: 8 });
-    await waitFor(() => expect(choice('Traps', 'Checking traps').getAttribute('aria-pressed')).toBe('true'));
-    answer('Traps', 'Taking traps out');
-    answer('Which rodent?', 'Not sure');
-    answer('How active?', 'None');
-    tap('Can’t take the photos?');
-    type('Traps taken out', '0');
-    expect(footer().disabled).toBe(true);
-    type('Traps taken out', '6');
-    expect(page()).toContain('Removed 6 of 8 traps');
-    expect(footer().disabled).toBe(false);
-    type('Traps taken out', '8');
-    expect(page()).not.toContain('of 8 traps');
-    await finish();
-    const { values } = body().structuredFindings;
-    expect(values).toEqual({ species: 'Unknown', trap_visit_type: 'Follow-up check', traps_removed: '8', trap_actions: 'All traps removed (final check)' });
-    expect(accepted(values)).toEqual({ ok: true, errors: [], missing: [] });
+    expect(values(body())).toEqual({ species: 'Unknown', trap_visit_type: 'Follow-up check', traps_checked: '8', captures: '2', trap_actions: 'Traps reset' });
+    expect(accepted(values(body()))).toEqual({ ok: true, errors: [], missing: [] });
   });
 });
 
 describe('the trap map on the form', () => {
   const trapCard = () => within(screen.getByRole('region', { name: 'Trap map' }));
-  const rest = () => { answer('Which rodent?', 'Roof rat'); answer('How active?', 'Low'); tap('Can’t take the photos?'); };
-  const value = (label) => screen.getByLabelText(label).value;
 
-  test('traps placed on a first visit are saved, counted as set, and sent as set', async () => {
+  test('the map is there without a tap; traps placed on a first visit are saved, counted and sent as set', async () => {
     const { body, saved } = await open({ maps: [mapWith(), mapWith(1, 2)] });
-    await trapCard().findByText('No traps on the map');
-    tap('Map');
     await screen.findByTestId('map');
+    expect(screen.queryByRole('button', { name: 'Map' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save map' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Close' }).disabled).toBe(false);
+    expect(page()).toContain('Add the traps to the map, or enter how many you set.');
+    tap('tap ground');
+    tap('tap ground');
     expect(screen.getByRole('button', { name: 'Close' }).disabled).toBe(true);
     expect(page()).toContain('Save or cancel the trap map first.');
-    tap('tap ground');
-    tap('tap ground');
     tap('Save map');
     await trapCard().findByText('2 traps on the map');
     expect(saved()).toMatchObject({ program: 'trapping', seen: { ids: [], nextNumber: 1 } });
     // The traps this visit placed do not turn it into a check.
-    expect(choice('Traps', 'Checking traps').getAttribute('aria-pressed')).toBe('false');
-    answer('Traps', 'Setting traps');
-    expect(value('Traps set')).toBe('2');
+    expect(screen.queryByLabelText('Traps set')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Trap 1' })).toBeNull();
-    rest();
     await finish();
-    expect(body().structuredFindings.values).toMatchObject({ trap_visit_type: 'Initial setup', traps_checked: '2' });
+    expect(values(body())).toMatchObject({ trap_visit_type: 'Initial setup', traps_checked: '2' });
     expect(body().termiteStations).toEqual([{ id: 't1', status: 'ok' }, { id: 't2', status: 'ok' }]);
   });
 
-  test('a check marks the trap with the catch; No access is not counted; Caught 0 beside a capture holds', async () => {
+  test('traps on the map make it a check, counted from the map; No access is not counted', async () => {
     const { body } = await open({ maps: [mapWith(1, 2, 3)] });
-    await waitFor(() => expect(value('Traps checked')).toBe('3'));
     tap('Trap 1');
     tap('Trap 3'); tap('Trap 3: Capture'); tap('Trap 3: Serviced');
-    expect(value('Traps checked')).toBe('2');
-    type('Caught', '0');
-    expect(page()).toContain('A trap is marked Capture, but Caught says 0.');
-    expect(footer().disabled).toBe(true);
-    type('Caught', '1');
-    rest();
+    expect(screen.queryByLabelText('Traps checked')).toBeNull();
+    note('Removed all the traps.');
     await finish();
     expect(body().termiteStations).toEqual([{ id: 't1', status: 'activity', touched: true }, { id: 't2', status: 'ok' }, { id: 't3', status: 'inaccessible', touched: true }]);
-    expect(body().structuredFindings.values).toMatchObject({ traps_checked: '2', captures: '1' });
+    expect(values(body())).toEqual({ species: 'Unknown', trap_visit_type: 'Follow-up check', traps_checked: '2', trap_actions: 'All traps removed (final check)' });
+    expect(accepted(values(body()))).toEqual({ ok: true, errors: [], missing: [] });
   });
 
-  test('a typed count that is not the map’s says nothing of the traps the tech did not tap', async () => {
-    const { body } = await open({ maps: [mapWith(1, 2, 3)] });
-    await waitFor(() => expect(value('Traps checked')).toBe('3'));
-    tap('Trap 1');
-    type('Traps checked', '2');
-    rest();
-    await finish();
-    expect(body().structuredFindings.values.traps_checked).toBe('2');
-    expect(body().termiteStations).toEqual([{ id: 't1', status: 'activity', touched: true }]);
-  });
-
-  test('retiring a trap asks first, and traps taken off the map today still count as left out', async () => {
+  test('retiring a trap asks first, and Cancel puts the map back', async () => {
     const { saved } = await open({ maps: [mapWith(1, 2), mapWith(1)] });
-    await trapCard().findByText('2 traps on the map');
-    tap('Map');
     await screen.findByTestId('map');
     tap('remove 2');
     expect(page()).toContain('Retire trap 2? Techs will stop checking it.');
     tap('Retire');
+    tap('Cancel');
+    expect(trapCard().getByText('2 traps on the map')).toBeTruthy();
+    tap('remove 2');
+    tap('Retire');
     tap('Save map');
     await trapCard().findByText('1 trap on the map');
     expect(saved().stations).toEqual([{ id: 't2', retire: true }]);
-    answer('Traps', 'Taking traps out');
-    rest();
-    type('Traps taken out', '1');
-    expect(page()).toContain('Removed 1 of 2 traps');
-  });
-
-  test('a map that did not load never holds the visit', async () => {
-    const { body } = await open({ serviceKey: 'rodent_trapping_followup', maps: [new Error('network')] });
-    await trapCard().findByText('Couldn’t load the trap map. You can complete without it.');
-    type('Traps checked', '4');
-    rest();
-    await finish();
-    expect(body().structuredFindings.values.traps_checked).toBe('4');
-    expect(body()).not.toHaveProperty('termiteStations');
   });
 });
 
-describe('how a trapping visit ended', () => {
-  test('Inspection only counts and sends just the traps tapped, and says nothing about billing', async () => {
+describe('Victor traps and inventory', () => {
+  const minus = () => tap('One less trap');
+
+  test('on a check, minus three puts three back; plus takes them off; a zero sends nothing', async () => {
     const { body } = await open({ maps: [mapWith(1, 2, 3)] });
-    await waitFor(() => expect(choice('Traps', 'Checking traps').getAttribute('aria-pressed')).toBe('true'));
-    answer('Visit', 'Inspection only');
-    expect(page()).toContain('0 of 3 traps checked');
-    expect(page()).not.toContain('won’t be billed');
-    tap('Trap 2');
-    expect(page()).toContain('1 of 3 traps checked');
-    expect(screen.queryByLabelText('Traps checked')).toBeNull();
-    answer('Which rodent?', 'Not sure');
-    answer('How active?', 'None');
-    tap('Can’t take the photos?');
+    minus(); minus(); minus();
+    expect(screen.getByLabelText('Victor traps').value).toBe('-3');
+    expect(page()).toContain('3 back in inventory');
     await finish();
-    expect(body()).toMatchObject({ visitOutcome: 'inspection_only', requestReview: true, termiteStations: [{ id: 't2', status: 'ok', touched: true }] });
-    expect(body().structuredFindings.values).toEqual({ species: 'Unknown', trap_visit_type: 'Follow-up check', traps_checked: '1' });
+    expect(body().trapsUsed).toBe(-3);
+    expect(values(body())).toMatchObject({ trap_visit_type: 'Follow-up check', traps_checked: '3' });
+
+    cleanup();
+    const second = await open({ serviceKey: 'rodent_trapping_followup', maps: NO_MAP });
+    tap('One more trap'); tap('One more trap');
+    expect(page()).toContain('2 off inventory');
+    minus(); minus();
+    await finish();
+    expect(second.body()).not.toHaveProperty('trapsUsed');
   });
 
-  test('Customer declined asks nothing about the traps or photos, claims no trap work, and asks for no review', async () => {
-    const { body } = await open({ maps: [mapWith(1, 2)] });
-    await waitFor(() => expect(choice('Traps', 'Checking traps').getAttribute('aria-pressed')).toBe('true'));
-    tap('Trap 1');
-    note('Reset the traps.');
-    answer('Visit', 'Customer declined');
-    expect(screen.queryByRole('heading', { name: 'Traps' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Traps reset' })).toBeNull();
-    answer('Which rodent?', 'Not sure');
-    answer('How active?', 'None');
+  test('a minus on what looked like a setup makes it a check', async () => {
+    const { body } = await open({ maps: NO_MAP });
+    type('Traps set', '-3');
+    expect(screen.getByLabelText('Victor traps').value).toBe('-3');
     await finish();
-    expect(body()).toMatchObject({ visitOutcome: 'customer_declined', requestReview: false, reviewSuppression: 'customer_declined' });
-    expect(body()).not.toHaveProperty('termiteStations');
-    const { values } = body().structuredFindings;
-    expect(values).toEqual({ species: 'Unknown', trap_visit_type: 'Follow-up check' });
-    expect(accepted(values)).toEqual({ ok: true, errors: [], missing: [] });
+    expect(body().trapsUsed).toBe(-3);
+    expect(values(body())).toEqual({ species: 'Unknown', trap_visit_type: 'Follow-up check' });
   });
+
+  test('a setup sends its count on the record only, and an inspection only has no box', async () => {
+    const { body } = await open({ maps: NO_MAP });
+    type('Traps set', '8');
+    tap('Inspection only');
+    expect(screen.queryByRole('button', { name: 'One less trap' })).toBeNull();
+    tap('Completed');
+    await finish();
+    expect(body()).not.toHaveProperty('trapsUsed');
+    expect(values(body())).toMatchObject({ trap_visit_type: 'Initial setup', traps_checked: '8' });
+  });
+});
+
+test('Inspection only needs no photo, sets no traps, and sends just the traps tapped', async () => {
+  const { body } = await open({ maps: [mapWith(1, 2, 3)] });
+  tap('Inspection only');
+  expect(page()).toContain('0 of 3 traps checked');
+  tap('Trap 2');
+  expect(page()).toContain('1 of 3 traps checked');
+  await finish();
+  expect(body()).toMatchObject({ visitOutcome: 'inspection_only', termiteStations: [{ id: 't2', status: 'ok', touched: true }] });
+  expect(values(body())).toEqual({ species: 'Unknown', trap_visit_type: 'Follow-up check', traps_checked: '1' });
+});
+
+test('Inspection only on a first visit is not a setup', async () => {
+  const { body } = await open({ maps: [mapWith()] });
+  tap('Inspection only');
+  await finish();
+  expect(values(body())).toEqual({ species: 'Unknown', trap_visit_type: 'Follow-up check' });
+  expect(accepted(values(body()))).toEqual({ ok: true, errors: [], missing: [] });
 });

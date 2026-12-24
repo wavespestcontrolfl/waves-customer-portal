@@ -42,12 +42,12 @@ function DashboardAccessState({ forbidden, children }) {
   );
 }
 
-function KeyNumbersView({ isMobile }) {
+function KeyNumbersView() {
   const { values, errors, refreshing, refresh } = useDashboardData("key", "");
   const rateLimited = Object.values(errors).some(isRateLimitError);
   return (
-    <DashboardAccessState forbidden={Object.values(errors).some(isForbiddenError)}>
-      <KeyNumbers values={values} errors={errors} phone={isMobile} onRetry={rateLimited || refreshing ? undefined : refresh} />
+    <DashboardAccessState forbidden={Object.entries(errors).some(([key, error]) => key !== "cashForecast" && isForbiddenError(error))}>
+      <KeyNumbers values={values} errors={errors} onRetry={rateLimited || refreshing ? undefined : refresh} />
     </DashboardAccessState>
   );
 }
@@ -66,7 +66,7 @@ export default function DashboardPage() {
     <UiSurface density="comfortable" className="dashboard-blackout mx-auto min-h-full max-w-[1300px] text-ui-body text-zinc-900">
       <AdminCommandHeader title="Dashboard" icon={LayoutDashboard} sections={VIEWS} activeKey={view} onSectionChange={selectView}
         ariaLabel="Dashboard views" navGridClassName="grid-cols-2" sticky={false} className="md:!pb-0" />
-      {view === "key" ? <KeyNumbersView isMobile={isMobile} /> : <DashboardPageV2 isMobile={isMobile} />}
+      {view === "key" ? <KeyNumbersView /> : <DashboardPageV2 isMobile={isMobile} />}
     </UiSurface>
   );
 }
@@ -95,7 +95,7 @@ function DashboardPageV2({ isMobile }) {
     isMobile ? mobileTab : "all", periodQS,
   );
   const {
-    data, kpis, compare, salesCapture, funnel, aging, mrrTrend, cohort, capAlloc,
+    data, kpis, compare, aging, mrrTrend, cohort, capAlloc,
     callsBySource, leadsBySource, channelMix, leadFunnel, serviceLines, mix,
     revenueByCity, reviewTrend, today, billing, alerts, kpiHistory, ebitda, officeCost, crossSell, opsMetrics,
     mrrBridge, recurringPlansBridge, revenueOverview, profitByZip, churnReasons, staleVisits, buyerView,
@@ -212,8 +212,6 @@ function DashboardPageV2({ isMobile }) {
           errors={errors}
           onRetry={retryFeed}
           compare={compare}
-          salesCapture={salesCapture}
-          funnel={funnel}
           revenueByCity={revenueByCity}
           capAlloc={capAlloc}
           callsBySource={callsBySource}

@@ -84,11 +84,6 @@ async function callbackMetadata(conn, metadata, customer) {
   return held ? { ...metadata, ...secondPhoneLinkStamp(customer) } : metadata;
 }
 
-// Who an automatic text about our own outbound call is written to. A call back to such a number reads as it did before
-// this link: a number we do not know yet, so no name on it and the way to opt out.
-const textedAs = (call, customer) => (isSecondPhoneLinked(call) ? { customerId: null, firstName: '' }
-  : { customerId: customer?.id || call?.customer_id || null, firstName: customer?.first_name || '' });
-
 // The recorder's customer lookup for one call, with the second phone as its last resort: only for the number that
 // called in, and never over a number several customers share.
 const callerLookup = (find, conn, call) => async (phone, extracted, opts = {}) => {
@@ -164,6 +159,6 @@ function callerBooking({ secondPhone, customerId, crmArgs, followUpPlan = null, 
 }
 
 module.exports = {
-  STAFF_SAVED_KEY, staffSavedPrefs, stampStaffSave, lockSecondPhone, secondPhoneSavedByStaff, customerBySecondPhone, callerMatch, textedAs, linkPatch,
+  STAFF_SAVED_KEY, staffSavedPrefs, stampStaffSave, lockSecondPhone, secondPhoneSavedByStaff, customerBySecondPhone, callerMatch, linkPatch,
   isSecondPhoneLinked, notHeldBySecondPhoneSql, callbackMetadata, callerLookup, linkCallBySecondPhone, secondPhoneState, callerBooking,
 };

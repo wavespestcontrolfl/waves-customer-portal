@@ -37,8 +37,7 @@ const { invalidateServiceReportPdfCache } = require('./service-report/pdf-storag
 const { buildReportIdentitySnapshot, canonicalProductId, resolveVisitAddress } = require('./service-report/report-identity-snapshot');
 const { approvedReportProductFacts } = require('./service-report/report-data');
 const { detectServiceLine } = require('./service-report/service-line-configs');
-const { loadActiveConfig: loadPestPressureConfig } = require('./pest-pressure/store');
-const { pestPressureConfigAllowsTechnicianRating } = require('./pest-pressure/technician-rating-gate');
+const { loadActivityRatingSettings, activityRatingAllowed } = require('./technician-activity-rating');
 const { isValidRateUnit } = require('./inventory-units');
 const { completionSuppliesOwedMarker } = require('./supplies-consumption');
 const { promoteStagedServicePhotos } = require('./service-photos');
@@ -339,6 +338,8 @@ function loadRecapCatalogProducts(knex = db, { extraColumns = [] } = {}) {
       // and the formulation that names a gel bait its name doesn't (Vendetta Plus),
       // so it is weighed in grams.
       'display_name', 'inventory_unit', 'inventory_on_hand', 'formulation', 'epa_reg_number',
+      // What one bait block weighs: the sheet counts Tomcat and Contrac in blocks.
+      'unit_weight_oz',
       ...extraColumns,
     )
     .then((rows) => rows.map((row) => ({ ...row, inventory_on_hand: numberOrNull(row.inventory_on_hand) })));
@@ -376,7 +377,8 @@ function loadRecapCatalogProducts(knex = db, { extraColumns = [] } = {}) {
 // read that fails counts as linked.
 async function sheetRecordFor(profile, svc, knex) {
   const none = { lane: null, typedType: null, boraCareField: {}, hasSheetRecord: false };
-  if (!profile || profile.projectBacked || profile.requiresProject) return none;
+  // An attached area add-on's product and area go on the full form (a visit that IS the add-on has its own lane).
+  if (!profile || profile.projectBacked || profile.requiresProject || svc.hasAreaAddOnRows) return none;
   const gates = require('../config/feature-gates');
   if (!gates.fastCompleteReportLive()) return none;
   if (require('./boracare-closeout').isBoraCareFastCompleteProfile(profile, svc.service_type)) {
@@ -1047,17 +1049,15 @@ async function submitRecap({
     // never block on it.
     let serviceRecordCols = {};
     try { serviceRecordCols = await trx('service_records').columnInfo(); } catch { serviceRecordCols = {}; }
-    // Staff-entered rating: stamp the technician source (and time) so Pest
-    // Pressure scores it as the report score, same as the completion form
-    // (owner ruling 2026-09-24). Without the stamp the null source reads as
-    // a customer rating and lands on the blended path.
+    // Staff-entered rating: stamp the technician source (and time), same as
+    // the completion form. Without the stamp the null source reads as a
+    // customer rating.
     // Same admin switch + service-line gate as the completion form: with
     // technician entry off, a stale or direct request's rating is ignored
     // rather than written with technician provenance.
     if (clientPestRating != null) {
-      const pestPressureConfig = await loadPestPressureConfig(trx).catch(() => null);
-      recapRatingAllowed = pestPressureConfigAllowsTechnicianRating({
-        pestPressureConfig,
+      recapRatingAllowed = activityRatingAllowed({
+        settings: await loadActivityRatingSettings(trx),
         serviceLine: detectServiceLine(locked?.service_type || svc.service_type || 'Pest Control'),
       });
     }
@@ -1982,15 +1982,6 @@ async function submitRecap({
     } catch (e) {
       logger.warn(`[pest-recap] card mint dispatch failed: ${e?.name || 'Error'}`);
     }
-  }
-
-  // A recap rating is the report score now (owner ruling 2026-09-24):
-  // rescore after the commit so the gauge and PDF never keep the old value.
-  // Best-effort, same as the completion flow — a scoring failure must not
-  // fail a committed recap.
-  if (clientPestRating != null && recapRatingAllowed) {
-    const { runAndSwallowErrors: rescorePestPressure } = require('./pest-pressure/orchestrate');
-    await rescorePestPressure(recordId, knex);
   }
 
   // Post-visit SMS re-draft revision (owner 2026-11-27, Decision 4D): fire on

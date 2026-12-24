@@ -12,8 +12,9 @@ function safeErrorSummary(err) {
 }
 const { qualifyNotificationLink } = require('./notification-links');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
-const { stampClaudeQueue, rescueClaudeFault, keepSentToClaude, isActivityOnlyClaudeQueue, SENT_TO_CLAUDE_CLASS } = require('./admin-alert-routing');
+const { stampClaudeQueue, rescueClaudeFault, keepSentToClaude, isActivityOnlyClaudeQueue } = require('./admin-alert-routing');
 const { alertLevel } = require('./admin-alert-levels');
+const { hideTurnedDown, listedColumn, forWhoOpenedTheGroup } = require('./alert-choice-scope');
 
 const CUSTOMER_PREFERENCE_KEYS = new Set([
   'appointment_confirmation',
@@ -249,7 +250,7 @@ async function customerPreferenceEnabled(customerId, preferenceKey, { scheduledS
       .where({ customer_id: customerId })
       .first(...(propertyOwned ? [...new Set([...PropertyTexts.PROPERTY_PREF_COLUMNS, preferenceKey])] : [preferenceKey]));
     if (propertyOwned) {
-      prefs = await PropertyTexts.prefsForVisit(prefs, customerId, scheduledServiceId, 'bell');
+      prefs = await PropertyTexts.prefsForVisit(prefs, customerId, scheduledServiceId, 'bell', db, { trackText: PropertyTexts.trackTextOf(preferenceKey) });
     }
     return !prefs || prefs[preferenceKey] !== false;
   } catch (err) {
@@ -676,20 +677,21 @@ const NotificationService = {
         try {
           const bellPolicy = require('./notification-bell-policy');
           if (bellPolicy.isBellPolicyEnabled()) {
-            const allowed = await bellPolicy.bellAllowed({
+            const alert = {
               category,
               triggerKey: metadata?.triggerKey || null,
               options: { bell, bellDefault },
               // A composed alert's declared customer contact / promise (the bell policy reads it).
               declared: { contact: metadata?.contact === true, promise: metadata?.promise === true },
-            });
+            };
+            const allowed = await bellPolicy.bellAllowed(alert);
             if (!allowed) {
               // Dropped Claude faults (services/admin-alert-routing.js): a fault the code marks "Claude fixes
               // this" is written to Claude's queue (Activity-only, who 'claude') instead of the drop below.
               const rescued = rescueClaudeFault({ category, metadata });
               if (!rescued) return silenceForBellPolicy({ category, title, metadata });
               rowMetadata = rescued;
-            }
+            } else rowMetadata = forWhoOpenedTheGroup(alert, rowMetadata);
           }
         } catch (err) {
           // Policy failure must never break notifications — fall through
@@ -743,14 +745,15 @@ const NotificationService = {
   // bell-only reminder or a Facebook message also sends its phone banner (bell-banners.js), after
   // the row commits.
   // bannerKind (optional): the phone-banner kind (bell-banners.js) for a row whose own metadata carries no triggerKey,
-  // so the row is written exactly as without it. Only the banner reads it.
+  // kept on the row as `choiceKey`, so each person's setting for that alert applies to it (alert-choice-scope.js).
   async notifyAdmin(category, title, body, opts = {}) {
     const { bannerKind = null, ...writeOpts } = opts;
+    if (bannerKind) writeOpts.metadata = { ...opts.metadata, choiceKey: bannerKind };
     // Off or the quiet list (admin-alert-levels.js), for every admin alert alike.
-    const level = alertLevel({ dedupeKey: opts.dedupeKey, metadata: opts.metadata, bell: opts.bell });
+    const level = alertLevel({ dedupeKey: opts.dedupeKey, metadata: bannerKind ? { ...opts.metadata, triggerKey: bannerKind } : opts.metadata, bell: opts.bell });
     if (level === 'off') return silenceForBellPolicy({ category, title, metadata: opts.metadata });
-    if (level === 'list') return this.writeAdmin(category, title, body, { ...writeOpts, bell: true, ringOnRefresh: false, metadata: { ...opts.metadata, level } });
-    const written = await this.writeAdmin(category, title, body, bannerKind ? writeOpts : opts);
+    if (level === 'list') return this.writeAdmin(category, title, body, { ...writeOpts, bell: true, ringOnRefresh: false, metadata: { ...writeOpts.metadata, level } });
+    const written = await this.writeAdmin(category, title, body, writeOpts);
     require('./bell-banners').bannerAfterWrite(written, { metadata: bannerKind ? { ...opts.metadata, triggerKey: bannerKind } : opts.metadata, trx: opts.trx });
     return written;
   },
@@ -1139,16 +1142,19 @@ const NotificationService = {
       role, technicianId,
     ));
     if (!fullAccess) query.whereRaw("COALESCE(metadata->>'ownerOnly', '') <> 'true'");
+    hideTurnedDown(query, technicianId);
     if (before) {
       const { rank } = before;
       query.whereRaw(`(${BELL_RANK_SQL} > ? OR (${BELL_RANK_SQL} = ? AND (created_at, id) < (?::timestamptz, ?::uuid)))`,
         [rank, rank, before.at, before.id]);
     }
-    const rows = await query
+    const stored = await query
       .select('*', db.raw(`${NOTIFICATION_VERSION_SQL} AS version`), db.raw('created_at::text AS created_at_cursor'),
-        db.raw(`${BELL_RANK_SQL} AS bell_rank`))
+        db.raw(`${BELL_RANK_SQL} AS bell_rank`), ...(technicianId ? [listedColumn(db, technicianId)] : []))
       .orderByRaw(`${BELL_RANK_SQL} ASC, created_at DESC, id DESC`)
       .limit(limit).offset(offset);
+    // Moved to this person's list: shown as read to them, still new to everyone else.
+    const rows = technicianId ? stored.map(({ listed, ...row }) => (listed && !row.read_at ? { ...row, read_at: row.created_at } : row)) : stored;
     if (!role || role === 'admin') return rows;
     // A non-admin reads a technician's copy of a row whose trigger names techOmit keys (call content, owner
     // 2026-11-04 D1 A). Lazy require, as in scopeAdminFeedToRole.
@@ -1166,83 +1172,7 @@ const NotificationService = {
     return row ? { done: row.done_at != null, version: row.version } : null;
   },
 
-  // One admin row for Claude-queue actions: the text the bell shows and its content version,
-  // role-scoped like the bell list. Null when the row is gone or out of scope.
-  async getAdminNotificationForExplainer(id, { role, technicianId = null } = {}) {
-    const row = await scopeAdminFeedToRole(
-      db('notifications').where({ id, recipient_type: 'admin' }),
-      role, technicianId,
-    ).first('id', 'category', 'title', 'body', 'detail', 'link', 'metadata', 'created_at', 'done_at',
-      db.raw(`${NOTIFICATION_VERSION_SQL} AS version`));
-    return row || null;
-  },
-
-  // "Send to Claude" (services/admin-alert-send-to-claude.js): merges `patch` (the Claude's-queue fields) into one admin
-  // row's metadata, only while the row is open, still in the bell and at the content version the admin saw. A keyed row
-  // takes its emitter's dedupe lock first, so a refresh of the same alert can never write over the send with metadata it
-  // read before it. Returns the rows written, 0 or 1.
-  async markAdminSentToClaude(id, version, patch) {
-    return db.transaction(async (trx) => {
-      const row = await trx('notifications').where({ id, recipient_type: 'admin' }).first(db.raw("metadata->>'dedupeKey' AS dedupe_key"));
-      if (!row) return 0;
-      if (row.dedupe_key) await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${row.dedupe_key}`]);
-      return excludeActivityOnlyFromBell(trx('notifications').where({ id, recipient_type: 'admin' }).whereNull('done_at'))
-        .whereRaw(`${NOTIFICATION_VERSION_SQL} = ?`, [version])
-        .update({ metadata: trx.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify(patch)]) });
-    });
-  },
-
-  // The undo for a "Send to Claude" (admin-alert-send-to-claude.js): puts the row back in the bell with the who and
-  // severity it had before the send (the stamp's `was`; a null value drops the key), and notes the undo. Same dedupe lock
-  // as the send. The row is locked and the fence re-checked inside the transaction: open, still in Claude's queue, the
-  // send stamped at `at`, and no Mac tab has stamped `startedAt`. Returns the rows written, 0 or 1.
-  async markAdminUnsentFromClaude(id, at, by) {
-    return db.transaction(async (trx) => {
-      const row = await trx('notifications').where({ id, recipient_type: 'admin' }).first(db.raw("metadata->>'dedupeKey' AS dedupe_key"));
-      if (!row) return 0;
-      if (row.dedupe_key) await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${row.dedupe_key}`]);
-      const fenced = () => trx('notifications').where({ id, recipient_type: 'admin' }).whereNull('done_at')
-        .whereRaw("metadata->>'claudeQueue' = ?", [SENT_TO_CLAUDE_CLASS])
-        .whereRaw("metadata->'sentToClaude'->>'at' = ?", [at])
-        .whereRaw("metadata->'sentToClaude'->>'startedAt' IS NULL");
-      const locked = await fenced().forUpdate().first(db.raw("metadata->'sentToClaude'->'was' AS was"));
-      if (!locked) return 0;
-      const was = locked.was && typeof locked.was === 'object' ? locked.was : {};
-      const restore = {
-        ...(typeof was.who === 'string' ? { who: was.who } : {}),
-        ...(typeof was.severity === 'string' ? { severity: was.severity } : {}),
-        ...(was.claudeQueue === 'ops-job' ? { claudeQueue: 'ops-job' } : {}),
-        unsentFromClaude: { at: new Date().toISOString(), by },
-      };
-      return fenced().update({
-        metadata: trx.raw(
-          "(COALESCE(metadata, '{}'::jsonb) - 'feed' - 'claudeQueue' - 'sentToClaude' - 'who' - 'severity') || ?::jsonb",
-          [JSON.stringify(restore)],
-        ),
-      });
-    });
-  },
-
-  // The 10-second Undo of an idea sent from the Intelligence Bar box (admin-claude-ideas.js), or of a guarded copy
-  // (`kind` 'guarded-copy', admin-alert-copy-to-claude.js): closes the row as done by the admin. Same dedupe lock as the
-  // send; the row is locked and the fence re-checked inside the transaction: open, still in Claude's queue, a send of
-  // that `kind` stamped at `at`, and no Mac tab has stamped `startedAt`. Returns the rows written, 0 or 1.
-  async markAdminIdeaCancelled(id, at, by, resolution, kind = 'owner-idea') {
-    return db.transaction(async (trx) => {
-      const row = await trx('notifications').where({ id, recipient_type: 'admin' }).first(db.raw("metadata->>'dedupeKey' AS dedupe_key"));
-      if (!row) return 0;
-      if (row.dedupe_key) await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${row.dedupe_key}`]);
-      const fenced = () => trx('notifications').where({ id, recipient_type: 'admin' }).whereNull('done_at')
-        .whereRaw("metadata->>'claudeQueue' = ?", [SENT_TO_CLAUDE_CLASS])
-        .whereRaw("metadata->'sentToClaude'->>'kind' = ?", [kind])
-        .whereRaw("metadata->'sentToClaude'->>'at' = ?", [at])
-        .whereRaw("metadata->'sentToClaude'->>'startedAt' IS NULL");
-      if (!(await fenced().forUpdate().first('id'))) return 0;
-      return fenced().update(doneColumns({ by, resolution, keepExisting: true, conn: trx }));
-    });
-  },
-
-  // Is this admin row owner-only (metadata.ownerOnly: an idea sent to Claude)? Role-scoped like the others; false when the
+  // Is this admin row owner-only (metadata.ownerOnly)? Role-scoped like the others; false when the
   // row is gone, out of scope or not owner-only.
   async isAdminOwnerOnly(id, { role, technicianId = null } = {}) {
     const row = await scopeAdminFeedToRole(
@@ -1293,6 +1223,7 @@ const NotificationService = {
     ))
       .whereNull('read_at');
     if (!fullAccess) query.whereRaw("COALESCE(metadata->>'ownerOnly', '') <> 'true'");
+    hideTurnedDown(query, technicianId, { counting: true });
     const [{ count }] = await query.count('* as count');
     return parseInt(count);
   },
@@ -1415,6 +1346,7 @@ const NotificationService = {
       role, technicianId,
     )).whereNull('done_at').whereNull('read_at');
     if (!fullAccess) query.whereRaw("COALESCE(metadata->>'ownerOnly', '') <> 'true'");
+    hideTurnedDown(query, technicianId, { counting: true }); // what is not new for this person stays new for the others
     await query.update({ read_at: new Date() });
   },
 

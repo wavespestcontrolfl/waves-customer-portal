@@ -7,7 +7,6 @@
 // paid AI call, and only what the tech plainly wrote is kept: a denied, doubtful
 // or unclear mention stays blank. Everything read is shown and can be tapped off.
 import shortForm from '../../../shared/termite-short-form.json';
-import methods from '../../../shared/termite-treatment-methods.json';
 import { lookupPretreatProduct, soilRunGallons } from './termitePretreatRates';
 import { submittedAmount } from './measure-units';
 import { hasAmount } from './fast-complete-products';
@@ -21,7 +20,7 @@ export const TERMITE_INSPECTION_TYPE = 'termite_inspection';
 // The work, as the tech taps it. `method` is the typed form's treatment_method,
 // `application` the way a product with no way of its own went down
 // (trench and rod is a soil treatment, as the termite protocol records it).
-// `soilRun` work treats soil along the foundation: feet, foundation and depth.
+// `soilRun` work treats soil along the foundation: feet and depth.
 export const WORK_CHOICES = [
   { value: 'trench', label: 'Trench', method: 'Trenching', application: 'soil_drench', soilRun: true },
   { value: 'rod', label: 'Rod', method: 'Rodding', application: 'soil_drench', soilRun: true },
@@ -33,17 +32,18 @@ export const WORK_CHOICES = [
 ];
 const workOf = (value) => WORK_CHOICES.find((choice) => choice.value === value) || WORK_CHOICES[0];
 export const isSoilRun = (work) => !!workOf(work).soilRun;
-export const FOUNDATIONS = methods.FOUNDATION_TYPES.map((value) => ({ value, label: value }));
 
-/** The trench as dug: 6 × 6 in on a slab until the tech changes it. How the soil was opened, never the treatment depth. */
-export function trenchSize({ work, foundation, trenchWidth, trenchDepth }) {
+// The protocol's usual trench, and the treatment depth a new trenching quote starts at (owner 2026-12-23: 1 ft).
+const USUAL_TRENCH_IN = '6';
+export const USUAL_DEPTH_FT = '1';
+/** The trench as dug: 6 × 6 in until the tech changes it. How the soil was opened, never the treatment depth. */
+export function trenchSize({ work, trenchWidth, trenchDepth }) {
   if (work !== 'trench') return null;
-  const usual = foundation === FOUNDATIONS[0].value ? '6' : '';
-  return { width: trenchWidth ?? usual, depth: trenchDepth ?? usual };
+  return { width: trenchWidth ?? USUAL_TRENCH_IN, depth: trenchDepth ?? USUAL_TRENCH_IN };
 }
 
-/** The label's gallons for the feet and depth, or null until the foundation is picked too. */
-export const labelGallons = ({ work, feet, foundation, depth }) => (isSoilRun(work) && foundation ? soilRunGallons(Number(feet), Number(depth)) : null);
+/** The label's gallons for the feet and depth. */
+export const labelGallons = ({ work, feet, depth }) => (isSoilRun(work) ? soilRunGallons(Number(feet), Number(depth)) : null);
 
 // The termite protocol's products (server/config/protocols.json), shown as tiles.
 export const PROTOCOL_PRODUCTS = [
@@ -103,7 +103,6 @@ function soilFindings(visit) {
   if (!isSoilRun(visit.work)) return {};
   const size = trenchSize(visit);
   return {
-    foundation_type: visit.foundation,
     treatment_depth_ft: String(visit.depth),
     ...(size?.width && size.depth ? { trench_size: `${size.width} in wide × ${size.depth} in deep` } : {}),
   };
@@ -194,6 +193,16 @@ const DENIED_AFTER = /\b(?:not|ruled\s+out|weren['’]?t|wasn['’]?t|couldn['�
 const TREATED = /\b(?:treated|trenched|rodded|drilled|foamed|injected|sprayed|applied)\b/i;
 const OBSERVED = /\b(?:saw|seen|found|noted|noticed|tubes?|tubing|damaged?|swarmers?|frass|pellets|live|activity|evidence)\b/i;
 
+// How the work went in, when the note says so (owner 2026-12-24: described there, not asked).
+const WORK_DONE = [
+  ['trench', /\btrench(?:ed)?\b/i],
+  ['rod', /\brodded\b/i],
+  ['drill', /\bdrilled\b/i],
+  ['foam', /\bfoamed\b|\b(?:injected|applied)\s+(?:the\s+)?(?:termidor\s+)?foam\b/i],
+  ['spot', /\bspot[\s-]*treat(?:ed|ments?)\b/i],
+  ['wood', /\bwood[\s-]*treat(?:ed|ments?)\b|\b(?:treated|sprayed)\s+(?:all\s+)?(?:the\s+)?(?:(?:bare|exposed|raw|attic)\s+)*(?:wood|framing|studs?|rafters?|trusses|joists?)\b/i],
+];
+
 export const sentencesOf = (note) => String(note || '').split(/[.;!?\n]+(?=\s|$)/);
 // A clause that opens with its own verb starts a new statement, so an earlier "no" does not reach it.
 const NEW_STATEMENT = /^\s*(?:(?:and|then|also|i|we)\s+)*(?:treated|trenched|rodded|drilled|foamed|injected|sprayed|applied|saw|found|noted|noticed|prevent)/i;
@@ -255,7 +264,10 @@ function termiteTypeIn(note, clauses) {
   return !mentioned && clauses.some((clause) => states(clause, PREVENTIVE)) ? UNKNOWN_TYPE : '';
 }
 
-/** `{ termite, evidence, areas }` as the note plainly states them; `off` holds what the tech tapped off. */
+// One way stated is the way it was done; none or several leaves the booked work.
+const onlyOne = (names) => (names.length === 1 ? names[0] : '');
+
+/** `{ termite, evidence, areas, work }` as the note plainly states them; `off` holds what the tech tapped off. */
 export function readTermiteNote(note, off = new Set()) {
   const text = String(note || '');
   const clauses = sentencesOf(text).flatMap(clausesOf);
@@ -265,6 +277,7 @@ export function readTermiteNote(note, off = new Set()) {
   return {
     termite: off.has(termite) ? '' : termite,
     evidence: evidence.filter((name) => !off.has(name)),
+    work: onlyOne(namesStated(clauses, WORK_DONE)),
     areas: namesStated(placeClauses(text, { did: TREATED, other: OBSERVED, areas: AREAS }), AREAS).filter((name) => !off.has(name)),
   };
 }

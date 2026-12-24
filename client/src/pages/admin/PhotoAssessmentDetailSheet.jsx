@@ -39,6 +39,7 @@ import {
   DialogFooter,
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
+import { formatETDateOnly } from "../../lib/timezone";
 import { stageOf } from "./PhotoAssessmentsPage";
 import { ReportEdits } from "./PhotoAssessmentReportEdits";
 
@@ -114,7 +115,8 @@ function SendReportDialog(props) {
   return props.open ? <SendReportForm {...props} /> : null;
 }
 
-function SendReportForm({ open, onClose, type, id, data, onSent }) {
+// contactLocked: a technician sends to the contact on file only (the server refuses any other).
+function SendReportForm({ open, onClose, type, id, data, onSent, contactLocked }) {
   const canText = data?.assessment?.can_text_report === true;
   const email = ownContact(data, "email");
   const phone = ownContact(data, "phone");
@@ -172,7 +174,7 @@ function SendReportForm({ open, onClose, type, id, data, onSent }) {
               return (
                 <div key={channel}>
                   <label htmlFor={`${fieldId}-${field}`} className="block text-[14px] font-medium text-zinc-500 mb-1">{label}</label>
-                  <Input id={`${fieldId}-${field}`} type={inputType} value={to[field]} disabled={busy} onChange={(e) => setTo({ ...to, [field]: e.target.value })} placeholder={placeholder} />
+                  <Input id={`${fieldId}-${field}`} type={inputType} value={to[field]} disabled={busy} readOnly={contactLocked} onChange={(e) => setTo({ ...to, [field]: e.target.value })} placeholder={contactLocked ? "None on file" : placeholder} />
                 </div>
               );
             })}
@@ -302,13 +304,26 @@ function LinkDialog({ open, onClose, type, id, onLinked, allowLead = true }) {
   );
 }
 
+// The new-sod date the assessment was given, and how much of the lawn it covers when that is on file.
+function SodRow({ sod }) {
+  if (!sod) return null;
+  const covers = { whole: "(whole lawn)", part: `(${sod.area || "part of the lawn"} only)` }[sod.covers];
+  return <Row label="Sod laid on">{[formatETDateOnly(sod.laid_on, { month: "short", day: "numeric", year: "numeric" }), covers].filter(Boolean).join(" ")}</Row>;
+}
+
 function LawnTechView({ contract }) {
   const findings = Array.isArray(contract?.diagnosis?.findings) ? contract.diagnosis.findings : [];
   if (!findings.length) {
-    return <div className="text-[14px] text-zinc-500">No defensible findings — the report released in minimal mode.</div>;
+    return (
+      <>
+        <SodRow sod={contract?.new_sod} />
+        <div className="text-[14px] text-zinc-500">No defensible findings — the report released in minimal mode.</div>
+      </>
+    );
   }
   return (
     <div className="space-y-3">
+      <SodRow sod={contract.new_sod} />
       {findings.map((f, i) => (
         <div key={f.finding_id || i} className="border border-hairline border-zinc-200 rounded-[14px] p-3">
           <div className="flex items-center gap-2 flex-wrap">
@@ -546,41 +561,13 @@ const TYPE_PANELS = {
   },
 };
 
-export default function PhotoAssessmentDetailSheet({ open, type, id, onClose, onChanged, readOnly }) {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [tab, setTab] = useState("report");
-  const [showSend, setShowSend] = useState(false);
-  const [showLink, setShowLink] = useState(false);
+// The office's ways to share the report by hand, and to link the assessment to a lead or customer.
+function LinkActions({ type, id, assessment, onMinted, onLink }) {
   const [copied, setCopied] = useState(false);
   const [minting, setMinting] = useState(false);
 
-  const load = useCallback(async () => {
-    if (!open || !type || !id) return;
-    setLoading(true);
-    try {
-      const r = await adminFetch(`/admin/photo-assessments/${type}/${id}`);
-      setData(r.ok ? await r.json() : null);
-    } catch {
-      setData(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [open, type, id]);
-
-  useEffect(() => { setTab("report"); setCopied(false); load(); }, [load]);
-
-  const assessment = data?.assessment;
-  const stage = assessment ? stageOf(assessment) : null;
-  // The server computes can_release with the SAME gate generate-link /
-  // send-report enforce (releasable status, claimed public-funnel rows only,
-  // and a type that has a customer report page — never tree & shrub yet).
-  const canRelease = assessment?.can_release === true;
-  const panels = TYPE_PANELS[type] ?? TYPE_PANELS.lawn;
-  const contactName = assessment ? [assessment.contact?.first_name, assessment.contact?.last_name].filter(Boolean).join(" ") : "";
-
   const copyLink = async () => {
-    if (!assessment?.report_url) return;
+    if (!assessment.report_url) return;
     await navigator.clipboard?.writeText(assessment.report_url);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
@@ -603,13 +590,53 @@ export default function PhotoAssessmentDetailSheet({ open, type, id, onClose, on
           // Clipboard can be denied — the link is minted either way and
           // shows via the reloaded detail's Copy link.
         }
-        load();
-        onChanged?.();
+        onMinted();
       }
     } finally {
       setMinting(false);
     }
   };
+
+  return (
+    <>
+      {assessment.report_url
+        ? <Button onClick={copyLink}>{copied ? "Copied" : "Copy"}</Button>
+        : assessment.can_release === true ? <Button onClick={generateLink} disabled={minting}>{copied ? "Copied" : minting ? "Getting link…" : "Get link"}</Button> : null}
+      <Button onClick={onLink}>Link…</Button>
+    </>
+  );
+}
+
+export default function PhotoAssessmentDetailSheet({ open, type, id, onClose, onChanged, readOnly }) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [tab, setTab] = useState("report");
+  const [showSend, setShowSend] = useState(false);
+  const [showLink, setShowLink] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!open || !type || !id) return;
+    setLoading(true);
+    try {
+      const r = await adminFetch(`/admin/photo-assessments/${type}/${id}`);
+      setData(r.ok ? await r.json() : null);
+    } catch {
+      setData(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [open, type, id]);
+
+  useEffect(() => { setTab("report"); load(); }, [load]);
+
+  const assessment = data?.assessment;
+  const stage = assessment ? stageOf(assessment) : null;
+  // The server computes can_release with the SAME gate generate-link /
+  // send-report enforce (releasable status, claimed public-funnel rows only,
+  // and a type that has a customer report page — never tree & shrub yet).
+  const canRelease = assessment?.can_release === true;
+  const panels = TYPE_PANELS[type] ?? TYPE_PANELS.lawn;
+  const contactName = assessment ? [assessment.contact?.first_name, assessment.contact?.last_name].filter(Boolean).join(" ") : "";
 
   return (
     <Sheet open={open} onClose={onClose} width="lg" ariaLabel={`${TYPE_LABELS[type] || 'Assessment'} details`}>
@@ -627,13 +654,12 @@ export default function PhotoAssessmentDetailSheet({ open, type, id, onClose, on
             </div>
             <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close" className="shrink-0">Close</Button>
           </div>
-          {assessment && !readOnly ? (
+          {assessment && (canRelease || !readOnly) ? (
             <div className="flex md:flex-wrap items-center gap-2 u-mobile-slider u-action-row" role="group" aria-label="Assessment actions">
               {canRelease ? <Button onClick={() => setShowSend(true)}>Send</Button> : null}
-              {assessment.report_url
-                ? <Button onClick={copyLink}>{copied ? "Copied" : "Copy"}</Button>
-                : canRelease ? <Button onClick={generateLink} disabled={minting}>{copied ? "Copied" : minting ? "Getting link…" : "Get link"}</Button> : null}
-              <Button onClick={() => setShowLink(true)}>Link…</Button>
+              {readOnly ? null : (
+                <LinkActions key={`${type}:${id}`} type={type} id={id} assessment={assessment} onMinted={() => { load(); onChanged?.(); }} onLink={() => setShowLink(true)} />
+              )}
             </div>
           ) : null}
         </div>
@@ -686,7 +712,8 @@ export default function PhotoAssessmentDetailSheet({ open, type, id, onClose, on
         type={type}
         id={id}
         data={data}
-        onSent={() => { load(); onChanged(); }}
+        contactLocked={readOnly}
+        onSent={() => { load(); onChanged?.(); }}
       />
       <LinkDialog
         open={showLink}

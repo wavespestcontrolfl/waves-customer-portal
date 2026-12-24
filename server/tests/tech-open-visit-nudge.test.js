@@ -383,8 +383,27 @@ describe('recipient, absence, and failure outcomes (Codex r1)', () => {
       read: false, dismissed_at: null, message: expect.stringContaining('1 visit from today still open.'),
     }));
     expect(PushService.sendToAdminUser).toHaveBeenCalledWith('tech-b', expect.objectContaining({
-      title: '1 visit from today still open', url: '/tech',
+      title: '1 visit from today still open', url: '/admin/dispatch?tab=schedule&notices=1',
     }));
+  });
+
+  test('while their shift runs, the one evening card also says to clock out', async () => {
+    TwilioService.isKnownOwnerPhone.mockReturnValue(false);
+    const rows = [visitRow({ id: 'v1', techId: 'tech-b', techPhone: '941-555-0144' })];
+    const notes = [];
+    const shift = chain({ first: jest.fn().mockResolvedValue({ id: 'shift-1' }) });
+    db.mockImplementation((table) => {
+      if (table === 'scheduled_services as s') return chain({ select: jest.fn().mockResolvedValue(rows) });
+      if (table === 'time_entries') return shift;
+      if (table === 'tech_notifications') { const c = chain(); notes.push(c); return c; }
+      return chain();
+    });
+    await runTechOpenVisitNudge({ now: new Date('2026-09-28T23:00:00Z') });
+    expect(shift.where).toHaveBeenCalledWith({ technician_id: 'tech-b', entry_type: 'shift', status: 'active' });
+    const [card] = notes.flatMap((c) => c.update.mock.calls).map(([patch]) => patch).filter((patch) => patch.payload);
+    expect(card.message).toMatch(/You are still clocked in\. Clock out when you are done\.$/);
+    expect(JSON.parse(card.payload)).toMatchObject({ clock_out: true });
+    expect(PushService.sendToAdminUser).toHaveBeenCalledWith('tech-b', expect.objectContaining({ body: 'Close them out, then clock out.' }));
   });
 
   test('a push that reaches no device still leaves the card — counted as sent, slot kept', async () => {
@@ -988,7 +1007,7 @@ describe('owner banner', () => {
     expect(r).toMatchObject({ sent: 1, skipped: 0 });
     expect(triggerNotification).not.toHaveBeenCalled();
     expect(TwilioService.sendSMS).not.toHaveBeenCalled();
-    expect(PushService.sendToAdminUser).toHaveBeenCalledWith('tech-a', expect.objectContaining({ url: '/tech' }));
+    expect(PushService.sendToAdminUser).toHaveBeenCalledWith('tech-a', expect.objectContaining({ url: '/admin/dispatch?tab=schedule&notices=1' }));
   });
 
   test('headlineText: the sentence the text and the banner share, for today and for carry-over only', () => {

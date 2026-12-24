@@ -42,7 +42,7 @@ const waveGuardWarning = (estimate, service) => estimate.marginWarnings.find((w)
 const RATES = {
   rodent_bait: { low: 45, healthy: 5 }, // at 12-min reporting drive, $35/hr stays >35% after Silver; $45/hr exercises the low-margin signal
   mosquito: { low: 120, healthy: ORIGINAL_LABOR_RATE },
-  termite_bait: { low: ORIGINAL_LABOR_RATE, healthy: 5 }, // monitoring cost already above list
+  termite_bait: { low: 45, healthy: 5 }, // 12 stations at 20 ft: $35/hr stays above 35% after Silver; $45/hr exercises the low-margin signal
 };
 
 describe.each(Object.keys(SERVICES))('%s report-only post-discount margin signal', (service) => {

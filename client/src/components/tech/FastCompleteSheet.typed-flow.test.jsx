@@ -13,6 +13,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { pickProduct } from './productLinesTestKit';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
@@ -67,14 +68,14 @@ const REPORT = 'WHAT WE FOUND\nGerman roaches behind the refrigerator.\n\nWHAT W
 function makeRequest({
   visit = VISIT, typedType = 'cockroach', typedFacts = READ, trace = { enabled: true, treatmentZone: null }, complete = { success: true },
   traceOnReport, followupBooking, scheduleFollowup = () => ({ appointment: { scheduledDate: '2026-10-15' } }),
-  defaultProducts = {}, dosageHints, propertySizedAutofill, topchoiceYearly, undoSend,
+  defaultProducts = {}, dosageHints, propertySizedAutofill, topchoiceYearly, undoSend, products = CATALOG,
 } = {}) {
   const calls = [];
   const request = vi.fn(async (path, options) => {
     calls.push({ path, options, body: options?.body ? JSON.parse(options.body) : null });
     if (path.split('?')[0].endsWith('/pest-recap/context')) {
       return {
-        ok: true, eligible: false, lane: null, ...(typedType ? { typedType } : {}), service: visit, products: CATALOG,
+        ok: true, eligible: false, lane: null, ...(typedType ? { typedType } : {}), service: visit, products,
         ...(traceOnReport === undefined ? {} : { traceOnReport }),
         ...(followupBooking === undefined ? {} : { followupBooking }),
         ...(dosageHints === undefined ? {} : { dosageHints }),
@@ -115,10 +116,8 @@ async function openSheet(request, service = SERVICE, props = {}) {
   await screen.findByRole('button', { name: 'Generate AI report' }, { timeout: 10000 });
 }
 
-function addProduct(name, amount) {
-  fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-  fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
-  fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: new RegExp(`^${name}\\b`) }));
+function addProduct(name, amount, { more = false } = {}) {
+  pickProduct(name);
   fireEvent.change(within(screen.getByRole('group', { name })).getByLabelText('How much?'), { target: { value: amount } });
 }
 
@@ -158,7 +157,7 @@ describe('the typed record on the sheet', () => {
     await openSheet(request);
     // Never the pest house mix, and no 1 to 5 rating: the form keeps its own
     // activity.
-    expect(screen.getByText('None selected')).toBeTruthy();
+    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
     expect(screen.queryByRole('group', { name: 'Pest activity' })).toBeNull();
     addProduct('Example Roach Gel', '1');
     await generate();
@@ -671,7 +670,7 @@ describe('counts and the technician\'s rating (step 4)', () => {
     expect(fullFormBtn).toBeTruthy();
     fireEvent.click(fullFormBtn);
     expect(onFullForm).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('None selected')).toBeTruthy();
+    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
 
     await generate('Final check, removed all 8 traps, 1 capture. I\'d call it a 1.');
     expect(within(trapCard()).getByLabelText('Traps removed (final check)').value).toBe('8');
@@ -742,7 +741,7 @@ describe('counts and the technician\'s rating (step 4)', () => {
       undoSend: { enabled: true, acceptNew: true, directAllowed: true, oneTapSend: true, holdSeconds: 60 },
     });
     await openSheet(guardedReq, { ...TRAPS, initialCustomerHome: 'not_home_partial_access', driveway });
-    expect(screen.getByText('None selected')).toBeTruthy();
+    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
     expect(screen.queryByTestId('product-sizing-badge')).toBeNull();
     expect(screen.queryByRole('group', { name: 'Tank size' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Protocol product options' })).toBeNull();
@@ -754,7 +753,7 @@ describe('counts and the technician\'s rating (step 4)', () => {
     expect(onCustomerHomeChange).toHaveBeenCalledWith('not_home_full_access');
     cleanup();
 
-    // Direct closeout with #9363 autofill context sends products: [] and offers Same-Driveway handoff button.
+    // Direct closeout with #9363 autofill context sends products: [] and opens the next service at the home by itself.
     const directReq = trapRequest(TRAP_READ, {
       propertySizedAutofill: true,
       dosageHints,
@@ -762,13 +761,12 @@ describe('counts and the technician\'s rating (step 4)', () => {
       defaultProducts: adversarialDefaults,
     });
     await openSheet(directReq, { ...TRAPS, driveway });
-    expect(screen.getByText('None selected')).toBeTruthy();
+    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
     await generate(TRAP_NOTE);
     await waitFor(() => expect(sendButton().disabled).toBe(false));
     fireEvent.click(sendButton());
     await screen.findByTestId('fast-complete-sent');
     expect(directReq.bodies('/complete')[0]).toMatchObject({ products: [] });
-    fireEvent.click(screen.getByRole('button', { name: 'Next: Quarterly Pest →' }));
     expect(onOpenNextAfterSave).toHaveBeenCalledTimes(1);
   });
 
@@ -892,5 +890,59 @@ describe('a typed visit already invoiced from the payment flow', () => {
     await screen.findByTestId('fast-complete-sent');
     fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
     expect(onCompleted).toHaveBeenCalledWith(response);
+  }, 20000);
+});
+
+// Owner 2026-12-24: palm injections left the Full form for this sheet.
+describe('a palm injection visit', () => {
+  const PALM_PRODUCTS = [
+    { id: 'jet', name: 'Example Palm-Jet', category: 'Micronutrient', application_method: 'trunk_injection', default_rate: '5-30', default_unit: 'ml/palm' },
+    { id: 'drench', name: 'Example Merit 2F', category: 'Insecticide' },
+  ];
+  const PALM_SCHEMA = {
+    type: 'palm_injection',
+    label: 'Palm Injection',
+    fields: [
+      { key: 'palm_species', label: 'Palm species', type: 'text', detail: true },
+      { key: 'palms_serviced', label: 'Palms serviced', type: 'count', detail: true },
+      { key: 'areas_treated', label: 'Palms treated', type: 'chips', options: ['Front landscape palms', 'Pool / lanai palms'] },
+      { key: 'palm_condition', label: 'Overall palm condition', type: 'select', required: true, options: ['Good', 'Fair', 'Poor', 'Declining'] },
+    ],
+    activity: null,
+  };
+  const PALM_VALUES = { palms_serviced: '3', areas_treated: 'Front landscape palms', palm_condition: 'Fair' };
+  const PALM = { ...SERVICE, serviceType: 'Palm Injection', typedType: 'palm_injection', typedSchema: PALM_SCHEMA };
+  const palmRequest = () => makeRequest({
+    visit: { ...VISIT, serviceType: 'Palm Injection', serviceKey: 'palm_injection_semiannual' },
+    typedType: 'palm_injection',
+    products: PALM_PRODUCTS,
+    typedFacts: { available: true, status: 'read', type: 'palm_injection', values: PALM_VALUES, heard: {}, unclearFields: [] },
+  });
+
+  test('sends the palm record, and an injected product as a trunk injection, never a spray', async () => {
+    const request = palmRequest();
+    await openSheet(request, PALM);
+    addProduct('Example Palm-Jet', '15', { more: true });
+    const ways = within(screen.getByRole('group', { name: 'Example Palm-Jet' })).getByRole('group', { name: 'How' });
+    expect(within(ways).getAllByRole('button').map((way) => way.textContent)).toEqual([
+      'Trunk injection', 'Soil drench', 'Foliar spray', 'Granular', 'Spot treatment', 'Broadcast spray',
+    ]);
+    await generate('Injected the three front palms. They look fair.');
+    await waitFor(() => expect(sendButton().disabled).toBe(false));
+    fireEvent.click(sendButton());
+    await screen.findByTestId('fast-complete-sent');
+    const body = request.bodies('/complete')[0];
+    expect(body.structuredFindings).toEqual({ type: 'palm_injection', values: PALM_VALUES });
+    expect(body.areasServiced).toEqual(['Front landscape palms']);
+    expect(body.products).toEqual([expect.objectContaining({ productId: 'jet', applicationMethod: 'trunk_injection' })]);
+  }, 20000);
+
+  test('offers the ways palm products go down, not a perimeter spray', async () => {
+    await openSheet(palmRequest(), PALM);
+    addProduct('Example Merit 2F', '2');
+    const ways = within(screen.getByRole('group', { name: 'Example Merit 2F' })).getByRole('group', { name: 'How' });
+    expect(within(ways).getByRole('button', { name: 'Soil drench' })).toBeTruthy();
+    expect(within(ways).getByRole('button', { name: 'Foliar spray' })).toBeTruthy();
+    expect(within(ways).queryByRole('button', { name: 'Perimeter spray' })).toBeNull();
   }, 20000);
 });

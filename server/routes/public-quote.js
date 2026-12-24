@@ -192,6 +192,7 @@ async function findPriorOpenWizardLeadId(dbh, { email, phone, address, serviceKe
   return prior ? prior.id : null;
 }
 const { COCKROACH_PACKAGE_VISITS, publicSelectableService, quoteServicesForKey, mergeKeyedRequestOptions, LAWN_TRACKS } = require('../services/public-services-menu');
+const { NEW_TERMITE_BAIT_OFFER, savedTermitePlanFields } = require('../services/pricing-engine/new-termite-bait-offer');
 const logger = require('../services/logger');
 const { generateEstimate, normalizeRoachType, constants: pricingConstants } = require('../services/pricing-engine');
 const { commercialLowConfidenceRequiresSiteQuote } = require('../services/estimate-delivery-options');
@@ -224,6 +225,8 @@ const { isSellableTreeShrubTier } = require('../services/pricing-engine/retired-
 const { PLUGGING_AREA_REQUIRED_REASON, MOSQUITO_LOT_AT_RECORD_CAP_TEXT } = require('../services/pricing-engine/service-pricing');
 // customQuoteReason the engine stamps on every top dressing line (estimate-engine.js).
 const TOP_DRESSING_QUOTE_ONLY_REASON = 'top_dressing_quote_only';
+const { isCountyBaitReview, vouchForBaitWalls, REASONS: COUNTY_BAIT_REASONS } = require('../services/pricing-engine/termite-bait-length');
+const sameMessage = (reasons, message) => Object.fromEntries(reasons.map((reason) => [reason, message]));
 const PALM_ASSESSMENT_REQUIRED_REASON = 'palm_injection_assessment_required';
 // Reasons the office prices by hand: a keyed quote-on-request product and top
 // dressing (quote-only since 2026-10-29, owner). Both reuse the existing
@@ -637,6 +640,8 @@ function stripWaivedRodentSetupFromDraft(estimateDataObj = {}) {
 
 function isManualQuoteLine(line = {}) {
   if (line?.quoteRequired === true || line?.requiresManualReview === true) return true;
+  // A bait count the county drawing and the photo do not settle: the office checks it before a price goes out.
+  if (isCountyBaitReview(line)) return true;
   // Priced commercial programs (commercial_lawn / commercial_tree_shrub /
   // commercial_pest auto_estimate — owner directive: ALL commercial auto-prices)
   // carry an annual and flow as normal priced recurring lines shown to the lead.
@@ -1354,6 +1359,7 @@ const RESIDENTIAL_VERIFICATION_REASONS = new Set([
   'low_confidence_turf_requires_field_verification',
   'unknown_grass_type_priced_st_augustine',
   'lawn_v13_bahia_no_program',
+  ...Object.values(COUNTY_BAIT_REASONS),
 ]);
 // The RESIDENTIAL Tree & Shrub open-parcel holds (Codex #6398 r22): a
 // lot-inferred bed with no server-trusted footprint, or a footprint over
@@ -1389,6 +1395,17 @@ const RESIDENTIAL_VERIFICATION_LABELS = Object.freeze({
   lawn_v13_bahia_no_program: 'Bahia grass needs manual review',
   open_parcel_basis_unconfirmed_footprint: 'needs home footprint check',
   open_parcel_basis_footprint_over_half_lot: 'needs planting-bed area check',
+  ...sameMessage(Object.values(COUNTY_BAIT_REASONS), 'termite station count needs check'),
+});
+// What a held website quote says, by reason; the reasons not listed here are worded in the /calculate answer.
+const MANUAL_QUOTE_MESSAGES = Object.freeze({
+  low_confidence_turf_requires_field_verification: 'Lawn pricing depends on your treatable turf area, and we could not measure it reliably from records alone — the Waves team will confirm it and send your exact price shortly.',
+  [PLUGGING_AREA_REQUIRED_REASON]: 'Lawn plugging is priced by the square feet that need plugs — the Waves team will confirm that area with you and send your exact price shortly.',
+  ...sameMessage(['unknown_grass_type_priced_st_augustine', 'lawn_v13_bahia_no_program'], 'Your grass type needs a quick look from our team before we finalize lawn pricing — we\'ll send your exact price shortly.'),
+  ...sameMessage(['lot_size_requires_verification', 'mosquito_treatable_area_unverified'], 'Your property\'s outdoor area needs a quick confirmation before we price this service — the Waves team will follow up with your exact price.'),
+  ...sameMessage(['home_size_above_public_limit', 'stories_estimated', 'flea_home_over_4000_sqft_review'], 'A home this size is priced by our team — we\'ll review it and send your exact price shortly.'),
+  ...sameMessage(Object.values(COUNTY_BAIT_REASONS), 'Termite stations are counted from the outside walls of your home, and we want to check that measurement first — we\'ll send your exact price shortly.'),
+  mosquito_lot_above_2_acres: 'Mosquito control for a property this size is priced by our team — we\'ll review your lot and send your exact price shortly.',
 });
 function residentialVerificationLabel(reason) {
   const key = String(reason || '').trim();
@@ -1421,6 +1438,7 @@ function publicDraftExtraLineFields(item) {
   const preserveKnobs = item?.pricingKnobs
     && (item.service === 'plugging' || item.service === 'area_addon' || item.service === 'area_addon_fire_ant_yard');
   return {
+    ...savedTermitePlanFields(item),
     ...(item?.addOnKey ? { addOnKey: item.addOnKey } : {}),
     ...(item?.visitContext ? { visitContext: item.visitContext } : {}),
     ...(item?.pluggingV2 === true ? { pluggingV2: true } : {}),
@@ -1669,7 +1687,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       try {
         // Scope decision: lookup-callers.js (public_quote: customer surface, never suite sizing).
         const { lookupOptionsFor } = require('../services/property-lookup/lookup-callers');
-        const serverLookup = await performPropertyLookup(parcelLookupAddress, lookupOptionsFor('public_quote', { cacheOnly: true, persist: false }));
+        const serverLookup = await performPropertyLookup(parcelLookupAddress, lookupOptionsFor('public_quote', { cacheOnly: true, persist: false, termiteBaitWalls: !normalizedAddress.line2 }));
         if (serverLookup?.enriched) {
           trustedTurf = serverLookup.enriched;
           trustedRecord = serverLookup.propertyRecord || null;
@@ -2166,17 +2184,14 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       };
     }
     if (services.termite) {
+      // The server's own cached lookup only, never the posted profile.
+      engineInput.termiteBaitWalls = vouchForBaitWalls(trustedTurf.termiteBaitWalls);
       engineInput.services.termite = {
-        // FORCED, not defaulted (codex P1): this route mints NEW quotes
-        // from an unauthenticated body, so a caller-supplied 'advance' /
-        // 'sentricon' must not buy an off-menu program — Trelona-only
-        // (owner 2026-07-28). Replay compatibility lives in the stored-
-        // estimate paths, never here.
-        system: 'trelona',
-        monitoringTier: 'basic',
-        // Station rental is the website's termite number (owner 2026-08-29);
-        // only the literal 'rent' passes, and only a keyed request sends it.
-        ...(String(services.termite.ownership || '').toLowerCase() === 'rent' ? { ownership: 'rent' } : {}),
+        // FORCED, not defaulted (codex P1): this route mints NEW quotes from an
+        // unauthenticated body, so nothing the caller sends (system, rental,
+        // bond, plan) picks the program. Replay compatibility lives in the
+        // stored-estimate paths, never here.
+        ...NEW_TERMITE_BAIT_OFFER,
       };
     }
     if (services.rodentBait) {
@@ -2517,9 +2532,10 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     // below) strips the setup from the draft AND from this outer total, so
     // the persisted estimates.onetime_total scalar and the API response
     // never show a waived setup (codex #3591 r27 P1).
+    const termiteSetupAmount = quoteRequired ? 0 : estimate.summary.installationTotal || 0;
     let oneTimeTotal = quoteRequired ? 0 : (
       Number(estimate?.summary?.oneTimeTotal || 0) +
-      Number(estimate?.summary?.specialtyTotal || 0)
+      Number(estimate.summary.specialtyTotal || 0) + termiteSetupAmount
     );
 
     if (!quoteRequired && !monthly && !annual && !oneTimeTotal) {
@@ -4083,7 +4099,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         // token attached this form to. The new-lead re-alert (new-lead-reminder.js intakeMarked) then counts a person's
         // contact from the lead's creation, not only from this bell, and only within 15 minutes of that creation.
         // bannerKind: a row that rings also sends ONE phone banner, at any hour, like a web form lead (bell-banners.js
-        // kind new_lead_quote). The option is never stored, so the bell row is written exactly as without it.
+        // kind new_lead_quote); the row keeps it as `choiceKey`, for that alert's own setting.
         { icon: '\u{1F4B0}', link: `/admin/leads?lead=${lead.id}`, bannerKind: 'new_lead_quote', metadata: { leadId: lead.id, ...(duplicateOfLeadId ? { duplicateOfLeadId } : { createdLead: lead.lead_type === 'quote_wizard' }) } }
       );
     } catch (e) {
@@ -4610,18 +4626,8 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
             : `${keyedService?.name || serviceInterest} is priced by our team, not the calculator — we'll send your estimate shortly.`)
           : quoteRequiredReason === 'unit_in_multi_unit_building'
           ? 'Condo and multi-unit pricing is set per unit, not per building — the Waves team will confirm the exact price for your unit.'
-          : quoteRequiredReason === 'low_confidence_turf_requires_field_verification'
-          ? 'Lawn pricing depends on your treatable turf area, and we could not measure it reliably from records alone — the Waves team will confirm it and send your exact price shortly.'
-          : quoteRequiredReason === PLUGGING_AREA_REQUIRED_REASON
-          ? 'Lawn plugging is priced by the square feet that need plugs — the Waves team will confirm that area with you and send your exact price shortly.'
-          : (quoteRequiredReason === 'unknown_grass_type_priced_st_augustine' || quoteRequiredReason === 'lawn_v13_bahia_no_program')
-          ? 'Your grass type needs a quick look from our team before we finalize lawn pricing — we\'ll send your exact price shortly.'
-          : (quoteRequiredReason === 'lot_size_requires_verification' || quoteRequiredReason === 'mosquito_treatable_area_unverified')
-          ? 'Your property\'s outdoor area needs a quick confirmation before we price this service — the Waves team will follow up with your exact price.'
-          : (quoteRequiredReason === 'home_size_above_public_limit' || quoteRequiredReason === 'stories_estimated' || quoteRequiredReason === 'flea_home_over_4000_sqft_review')
-          ? 'A home this size is priced by our team — we\'ll review it and send your exact price shortly.'
-          : quoteRequiredReason === 'mosquito_lot_above_2_acres'
-          ? 'Mosquito control for a property this size is priced by our team — we\'ll review your lot and send your exact price shortly.'
+          : MANUAL_QUOTE_MESSAGES[quoteRequiredReason]
+          ? MANUAL_QUOTE_MESSAGES[quoteRequiredReason]
           : (!RESIDENTIAL_VERIFICATION_REASONS.has(quoteRequiredReason) && isResidentialVerificationHold(quoteRequiredReason, manualQuoteLine))
           ? 'Tree & shrub pricing depends on your planting-bed area, and we could not confirm your home\'s footprint from records alone — the Waves team will confirm it and send your exact price shortly.'
           // A stale single-visit flea request (retired offer key) prices the
@@ -4663,6 +4669,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     if (setupFeeQuote?.kind === 'rodent_bait_setup' && Number(setupFeeQuote.amount) > 0 && draftEstimateId) {
       response.rodent_setup_amount = setupFeeQuote.amount;
     }
+    if (termiteSetupAmount) response.termite_setup_amount = termiteSetupAmount;
     const perApplication = derivePerApplication(estimate);
     if (perApplication) {
       response.per_application = perApplication.amount;

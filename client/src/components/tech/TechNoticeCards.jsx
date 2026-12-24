@@ -249,6 +249,7 @@ function OpenVisitsNotice({ n, view, tools, busy, onDismiss }) {
       {below > 0 && <p>{`${below} from earlier days: see Unfinished visit below.`}</p>}
       {named && !left.length && <p>Nothing left to finish here.</p>}
       {!named && <p>{bodyOf(n)}</p>}
+      {n.payload.clock_out && <StillClockedIn busy={busy} />}
     </NoticeCard>
   );
 }
@@ -282,6 +283,18 @@ function ClockNotice({ n, view, tools, busy, onDismiss }) {
   const punch = step && clockedIn === (step === 'out') && { ...PUNCH[step], run: () => punchClock(PUNCH[step].path, { location: true, after: onDismiss }) };
   const openClock = (!step || clockedIn === null) && tools.actions.clock();
   return <NoticeCard {...view} onDismiss={onDismiss}><NoticeButtons label={view.kind} actions={[punch, openClock]} busy={busy} /></NoticeCard>;
+}
+
+// The evening card's second half: gone once they clock out, here or anywhere else.
+function StillClockedIn({ busy }) {
+  const clockedIn = useClockedIn(true);
+  if (clockedIn !== true) return null;
+  return (
+    <div className="tf-notice-visit">
+      <p>You are still clocked in.</p>
+      <NoticeButtons label="your shift" actions={[{ ...PUNCH.out, run: () => punchClock(PUNCH.out.path, { location: true }) }]} busy={busy} />
+    </div>
+  );
 }
 
 // Work after the last stop (fuel, supplies): POST /api/tech/timetracking/report-missed-time logs it and tells the office.

@@ -118,6 +118,20 @@ it("reports today's visits for the time clock, and never another day's", async (
   expect(onToday).not.toHaveBeenCalled();
 });
 
+it("keeps the owner's waiting decisions inside Show more, and reads them only once it is open", async () => {
+  const feed = adminFetch.getMockImplementation();
+  adminFetch.mockImplementation(async (url, ...rest) => (url === '/admin/needs-me/between-stops'
+    ? { items: [{ kind: 'text', id: 'd1', name: 'Robin T.', text: 'Friday at 1 works.' }], failed: [] } : feed(url, ...rest)));
+  const reads = () => adminFetch.mock.calls.filter(([url]) => url === '/admin/needs-me/between-stops');
+  renderPage({ role: 'admin' });
+  const hero = within(await screen.findByTestId('route-focus'));
+  expect(reads()).toHaveLength(0);
+  fireEvent.click(hero.getByRole('button', { name: 'Show more' }));
+  fireEvent.click(await hero.findByRole('button', { name: '1 thing needs you' }));
+  expect(within(await screen.findByRole('dialog', { name: 'Between stops' })).getByText('Robin T.')).toBeInTheDocument();
+  expect(reads()).toHaveLength(1);
+});
+
 describe('DispatchPageV2 RouteFocus integration', () => {
   it('renders RouteFocus on today board, wires mobile Close out, Message, and More without extra writes', async () => {
     renderPage({ role: 'technician', isMobile: true });
@@ -193,14 +207,15 @@ describe('DispatchPageV2 RouteFocus integration', () => {
 
 
 describe('Today on an office phone', () => {
-  it.each(['admin', 'technician'])('shows the first scheduled visit once for %s, its safety warning showing and its other notes one tap away', async (role) => {
+  it.each(['admin', 'technician'])('shows the first scheduled visit once for %s, its warning and notes one tap away', async (role) => {
     appointments = [LATER, NEXT];
     renderPage({ role });
     const hero = within(await screen.findByTestId('route-focus'));
     expect(hero.getByText('Jordan Brooks')).toBeVisible();
-    expect(hero.getByText('No spray near the pond.')).toBeVisible();
-    expect(hero.queryByText('Dog in backyard. Use the front door.')).toBeNull();
+    const notes = ['No spray near the pond.', 'Dog in backyard. Use the front door.'];
+    notes.forEach((text) => expect(hero.queryByText(text)).toBeNull());
     fireEvent.click(hero.getByRole('button', { name: 'Show more' }));
+    expect(hero.getByText('No spray near the pond.')).toBeVisible();
     expect(hero.getByText('Dog in backyard. Use the front door.')).toBeVisible();
     expect(Array.from(document.querySelectorAll('[data-place-id]'), (el) => el.dataset.placeId)).toEqual(['visit-2']);
     expect(statusWrites()).toEqual([]);
@@ -214,6 +229,18 @@ describe('Today on an office phone', () => {
     expect(statusWrites()).toEqual([['/admin/schedule/visit-1/status', 'en_route']]);
   });
 
+  it("Go on a person's own stop uses the route that also moves their other visits in that driveway, and reads the day again", async () => {
+    appointments = [{ ...NEXT, technicianId: 'staff-admin' }];
+    renderPage({ role: 'admin' });
+    const go = await screen.findByRole('link', { name: 'Go' });
+    const reads = () => adminFetch.mock.calls.filter(([url]) => String(url).startsWith('/admin/schedule?date=')).length;
+    const before = reads();
+    fireEvent.click(go);
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    expect(adminFetch).toHaveBeenCalledWith('/tech/services/visit-1/en-route', { method: 'POST', keepalive: true });
+    expect(statusWrites()).toEqual([['/tech/services/visit-1/en-route', undefined]]);
+  });
+
   it('asks before leaving a stop still on site, and opens Maps only once the answer is yes', async () => {
     const opened = [];
     const onClick = (event) => { const link = event.target.closest('a[href*="maps"]'); if (link && !event.defaultPrevented) { opened.push(link.href); event.preventDefault(); } };
@@ -222,10 +249,10 @@ describe('Today on an office phone', () => {
       { ...ACTIVE_STOP, customerId: 'c2', customerName: 'Pat Open', address: '9 Elm St, Parrish', windowStart: '08:00', technicianId: null }];
     renderPage({ role: 'admin' });
     expect(fireEvent.click(await screen.findByRole('link', { name: 'Go' }))).toBe(false);
-    expect(await screen.findByText(/still marked On site/)).toBeVisible();
+    expect(await screen.findByText(/Leave Pat Open/)).toBeVisible();
     expect(statusWrites()).toEqual([]);
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByText(/still marked On site/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Leave Pat Open/)).toBeNull());
     expect([statusWrites(), opened]).toEqual([[], []]);
     await new Promise((resolve) => { setTimeout(resolve, 50); });
     fireEvent.click(screen.getByRole('link', { name: 'Go' }));

@@ -20,7 +20,9 @@ RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$=()=>{}; window.
 const React = (await import('/node_modules/.vite/deps/react.js')).default;
 const { createRoot } = (await import('/node_modules/.vite/deps/react-dom_client.js')).default;
 const Page = (await import('/src/pages/admin/ReviewsPage.jsx')).default;
-createRoot(document.getElementById('root')).render(React.createElement(Page));
+const source = await (await fetch('/src/pages/admin/ReviewsPage.jsx')).text();
+const { BrowserRouter } = await import(source.match(/from "([^"]*react-router-dom[^"]*)"/)[1]);
+createRoot(document.getElementById('root')).render(React.createElement(BrowserRouter, null, React.createElement(Page)));
 </script></body></html>`;
 
 const location = {
@@ -329,25 +331,21 @@ async function main() {
       await pipelineBadge.waitFor();
       assert.notEqual(await pipelineBadge.evaluate((node) => getComputedStyle(node).color), "rgb(255, 255, 255)");
 
-      await page
-        .getByRole("navigation", { name: "Reviews section", exact: true })
-        .getByRole("button", { name: "Outreach", exact: true })
-        .click();
       await page.getByRole("button", { name: "Requests", exact: true }).click();
-      await page.getByText("Review Routing", { exact: true }).waitFor();
+      await page.getByText("Offices", { exact: true }).waitFor();
       await capture("outreach-dashboard");
       await page.getByRole("button", { name: "Texts", exact: true }).click();
       await page.getByText("Held for payment", { exact: true }).waitFor();
       await page.getByText(/from the record: "Moisture under the kitchen sink"/).waitFor();
       await capture("tech-voice-texts");
       await page.getByRole("button", { name: "Requests", exact: true }).click();
-      await page.getByText("Review Routing", { exact: true }).waitFor();
+      await page.getByText("Offices", { exact: true }).waitFor();
       await page
         .getByRole("button", { name: /Pipeline/ })
         .last()
         .click();
       await page.getByText("Taylor Example", { exact: true }).waitFor();
-      await page.getByRole("button", { name: "Edit", exact: true }).click();
+      await page.getByRole("button", { name: "Open", exact: true }).click();
       const sheet = page.getByRole("dialog", {
         name: "Review outreach for Taylor Example",
       });
@@ -386,7 +384,7 @@ async function main() {
         .getByRole("button", { name: "Incentives", exact: true })
         .click();
       await page
-        .getByText("No eligible post-launch Google reviews yet.")
+        .getByText("Cap per technician", { exact: true })
         .waitFor();
       await capture("incentives");
       await Promise.all([
@@ -417,10 +415,10 @@ async function main() {
       await capture("gbp");
       const rating = page.getByRole("button", { name: /Sarasota/ }).getByText("4.9", { exact: true });
       assert.ok(await rating.evaluate((node) => getComputedStyle(node).color !== getComputedStyle(node.closest("button")).backgroundColor), "selected location rating must contrast with its button");
-      await page.getByRole("button", { name: "Profile", exact: true }).click();
+      await page.getByRole("button", { name: "Info", exact: true }).click();
       await page.getByLabel("Business Name", { exact: true }).fill("Waves Pest Control");
       await capture("gbp-profile");
-      await page.getByRole("button", { name: /^Updates/ }).first().click();
+      await page.getByRole("button", { name: "Queue", exact: true }).click();
       await capture("gbp-updates");
       await context.close();
     }

@@ -21,10 +21,11 @@ const ok = (body, status = 200) => ({ ok: true, status, json: async () => body }
 
 // Every create the dialog sends, and every other read the page makes.
 let created;
-function route(customers = () => ok({ customers: [CUSTOMER] })) {
+function route(customers = () => ok({ customers: [CUSTOMER] }), record = null) {
   created = [];
   adminFetch.mockImplementation(async (path, options = {}) => {
     if (path.startsWith("/admin/customers?")) return customers(path);
+    if (path === `/admin/customers/${CUSTOMER.id}/new-sod`) return ok({ newSod: { holdLines: [], record: record || {} } });
     if (options.method === "POST") {
       created.push({ path, body: options.body });
       return ok({ success: true, id: "aaaaaaaa-0000-4000-8000-000000000001", type: "lawn" }, 201);
@@ -99,6 +100,41 @@ it("with nobody picked the create is what it was: the typed contact and no custo
   const sent = await runAnalysis();
   expect(sent.body).not.toHaveProperty("customer_id");
   expect(sent.body.contact).toEqual({ first_name: "", last_name: "", email: "", phone: "" });
+});
+
+it("the saved sod date fills the box with its coverage and goes with the assessment", async () => {
+  route(undefined, { sod_laid_on: "2026-12-01T00:00:00.000Z", sod_covers: "part", sod_area: "front yard" });
+  await openDialogWithPhoto();
+  await pickCustomer();
+  await waitFor(() => expect(screen.getByLabelText("Sod laid on (optional)")).toHaveValue("2026-12-01"));
+  expect(screen.getByText(/From this customer's record: part of the lawn \(front yard\)\./)).toBeInTheDocument();
+  expect((await runAnalysis()).body.sod_laid_on).toBe("2026-12-01");
+});
+
+it("a cleared sod date is sent as none, and another customer starts over", async () => {
+  route(undefined, { sod_laid_on: "2026-12-01", sod_covers: "whole" });
+  await openDialogWithPhoto();
+  await pickCustomer();
+  await waitFor(() => expect(screen.getByLabelText("Sod laid on (optional)")).toHaveValue("2026-12-01"));
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  expect(screen.getByLabelText("Sod laid on (optional)")).toHaveValue("");
+  await pickCustomer();
+  await waitFor(() => expect(screen.getByLabelText("Sod laid on (optional)")).toHaveValue("2026-12-01"));
+  fireEvent.change(screen.getByLabelText("Sod laid on (optional)"), { target: { value: "" } });
+  expect((await runAnalysis()).body.sod_laid_on).toBe("");
+});
+
+it("the note says it is used for a lawn, and a pest ID asks for no sod date", async () => {
+  route();
+  await openDialogWithPhoto();
+  fireEvent.change(screen.getByLabelText("What should we know? (optional)"), { target: { value: "Fertilized last week." } });
+  fireEvent.change(screen.getByLabelText("Sod laid on (optional)"), { target: { value: "2026-12-05" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "" }), { target: { value: "pest" } });
+  expect(screen.queryByLabelText("Sod laid on (optional)")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Fertilized last week.");
+  const sent = await runAnalysis();
+  expect(sent.body.note).toBe("Fertilized last week.");
+  expect(sent.body).not.toHaveProperty("sod_laid_on");
 });
 
 it("a sound-alike customer is offered under Did you mean, never as an exact match", async () => {

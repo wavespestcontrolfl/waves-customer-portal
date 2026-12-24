@@ -181,9 +181,10 @@ async function relayCustomerTextToVisitTech({ from, body, mediaCount = 0, messag
       await require('./push-notifications').sendToAdminUser(tech.id, {
         title: `Text from ${senderName}`,
         body: snippet.slice(0, PUSH_SNIPPET_CHARS),
-        url: '/tech',
+        url: require('./field-links').NOTICES_URL,
         // The tag of the general banner for the same text (notification-triggers.js sms_reply): one text is one banner.
         tag: `waves-sms_reply-${messageSid}`,
+        techAlert: 'tech_customer_text',
         alertRef: require('./shown-alerts').alertRef('card', cardId),
         priority: 'high',
       });

@@ -31,6 +31,10 @@ packages:
     url: https://github.com/meta/meta-wearables-dat-ios
     from: "1.2.0"
 
+  # Voice A. VoiceKit/fetch-voice.sh (bootstrap.sh runs it) puts the pinned, patched package here.
+  FluidAudio:
+    path: Voice/FluidAudio
+
 targets:
   WavesPay:
     type: application
@@ -43,12 +47,17 @@ targets:
       # folder reference, so the .caf files land at the ROOT of the app bundle,
       # where iOS looks up the aps.sound name.
       - path: Resources/Sounds
+      # Voice A: the ready-made short lines, and the model files as one folder (fetched, not in git).
+      - path: Resources/Voice
+      - path: Voice/WavesVoice
+        type: folder
+        buildPhase: resources
     info:
       path: Resources/Info.plist
       properties:
         CFBundleDisplayName: Waves Admin
         CFBundleShortVersionString: "1.14"
-        CFBundleVersion: "16"
+        CFBundleVersion: "17"
         LSRequiresIPhoneOS: true
         UILaunchScreen:
           UIColorName: ""
@@ -75,6 +84,8 @@ targets:
         # Hand-off lock: Face ID (or the passcode) takes the phone back.
         NSFaceIDUsageDescription: "Waves Admin uses Face ID to unlock the admin screens when a customer hands the phone back."
         NSMicrophoneUsageDescription: "Record sound with service report videos and hands-free Meta glasses field notes."
+        # Spoken alerts stay silent while driving (SpokenAlerts.ParkedCheck).
+        NSMotionUsageDescription: "Waves Admin checks that you are parked before it reads an alert aloud in your glasses."
         NSPhotoLibraryUsageDescription: "Attach photos and videos to service reports."
         NSBluetoothAlwaysUsageDescription: "Waves Admin links to Meta AI glasses over Bluetooth for hands-free field tools and satisfies Stripe Terminal."
         NSBluetoothPeripheralUsageDescription: "Waves Admin links to Meta AI glasses over Bluetooth for hands-free field tools."
@@ -107,7 +118,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Resources/WavesPay.entitlements
         CODE_SIGN_STYLE: Automatic
         GENERATE_INFOPLIST_FILE: NO
-        CURRENT_PROJECT_VERSION: 16
+        CURRENT_PROJECT_VERSION: 17
         MARKETING_VERSION: "1.14"
         WAVES_META_APP_ID: "0"
         WAVES_META_CLIENT_TOKEN: "0"
@@ -133,7 +144,11 @@ targets:
       - package: MetaWearablesDAT
         product: MWDATInputs
       - package: MetaWearablesDAT
+        product: MWDATSpeech
+      - package: MetaWearablesDAT
         product: MWDATMockDevice
+      - package: FluidAudio
+        product: FluidAudio
 
   WavesPayGlassesTests:
     type: bundle.unit-test
@@ -142,6 +157,9 @@ targets:
     sources:
       - path: Tests/WavesPayGlassesTests.swift
       - path: Tests/WavesVoiceTests.swift
+      - path: Tests/KokoroSpeakerTests.swift
+      - path: Tests/SpokenAlertsTests.swift
+      - path: Tests/HouseNotesTests.swift
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES

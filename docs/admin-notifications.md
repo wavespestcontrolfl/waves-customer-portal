@@ -236,6 +236,13 @@ customer's message by this rule.
    text rewrites it (latest text as the body, "3 texts from Name" in the title, unread,
    moved to the top) and still pushes; the count restarts once the row was read or done.
    The link keeps its `?thread=<customerId>` prefix, which the thread-read matchers use.
+   One text keeps its own row instead (owner 2026-12-24): "sorry wrong number" from a customer on file
+   (`raiseWrongNumberCheck`, `server/services/messaging/unclear-wrong-number.js`, `dedupeKey`
+   `sms-wrong-number:<MessageSid>`, doneWhen `wrong_number_checked`). It quotes the text and says texts are still on, so
+   that text writes no thread row and only pushes. An answer by text does not close it. A person does, or the sweep class
+   `sms_wrong_number` once that number is suppressed (the 30-day ceiling below still applies). The opt-out alert
+   (`sms-opt-out:<MessageSid>`, `opt_out_reviewed`) closes by class `sms_opt_out` once the customer's own START clears
+   that number (both in `server/services/admin-alert-sms-consent-relevance.js`); a plain STOP alert stays open.
    A number with no customer record texting a website or van-wrap line is one subject too
    (owner screenshot 2026-11-04: two texts from one number rang two rows): its texts share
    one `new_lead` row (`dedupeKey` `sms-tracking-thread:<hash of the number>`, the same
@@ -305,38 +312,6 @@ customer's message by this rule.
    closes once a person called back, answered the customer's call, texted or emailed that
    customer after the bell (never the email-change bell).
    Details in `docs/gates-and-env.md`.
-   The alert clear-up agent (`server/services/alert-clear-agent.js`, owner 2026-11-26, `GATE_ALERT_CLEAR_AGENT=shadow`, PR 1 of 2)
-   watches the same four customer-contact bells (`inbound_sms`, `inbound_email`, `voicemail_callback`, `missed_call`) and, every 10
-   minutes, records in `alert_clear_verdicts` whether each open one is `answered`, `nothing_to_answer` or `still_owed`. SHADOW ONLY: it
-   closes, edits and rings no bell and sends no text, email or call; the verdicts are scored against what staff did for a week before
-   any live mode is built. It reads what came before the bell and every record created after it (texts, calls, visits, estimates,
-   email-thread messages). Plain rules go first: an unknown missed call with no voicemail, 24 hours of silence and no call from
-   Waves to the number (a bridged form callback counts by its `metadata.leadPhone`) is `nothing_to_answer` when the text-back for that call reached the caller (its claim says sent, or the
-   provider's receipt says delivered; a bounced or cancelled one did not), or the caller failed the
-   press-1 screen (a robocall; the bell's robodialer pattern markers alone do not count); a repeat call that the one-per-number
-   text-back skipped stays open; a delivered staff text, a sent staff email or a call a person answered, each by the repo's own witness
-   definitions above (never `message_type` manual or seconds alone), after the bell is `answered`, proof = that record. A bell that says we owe a quote, a callback or a promise
-   (title "we still owe", or `doneWhen: 'promise_fulfilled'`) is closed only by that rule or a sent estimate, never by the model.
-   Everything else is ONE Claude call (lane `alert_clear_agent`, tier `ALERT_CLEAR`, Sonnet class, paid API, 150 a day at most). The
-   model names the record that answers the bell; code checks it is in this bell's after-timeline, later than the bell, and a person's or
-   a real record (never an automated text, an expired link or an unsent Gmail draft). No plain rule closes a bare "ok" or "yes":
-   the model is shown the message it answers (whole, with when it was sent; for a text, the last one sent from the Waves line
-   the yes came to, to the number it came from (both numbers by the canonical address rule: the text's own text-log row
-   first), never an app push notice; a bell with no message id takes the newest text in from either message store, shows it to the model
-   with the time it came, and looks for the offer by that text's own numbers; for an email, the last Waves email sent to the address the reply came from, read from its HTML when it stored no
-   text, never a forward to staff) and says whether the yes accepts an offered day or time (`yes_to_offer`; a reply without it
-   counts as yes). An email reply is cut at quoted history and signatures first, so "Yes" over "Sent from my iPhone" is a bare yes.
-   A yes whose message was not shown whole (cut short, no words, or none found; a send whose Cc or Bcc was never captured stops
-   the look) stays owed by rule, with no model call: no reading and no booking can be checked against it. When the yes accepts an offer, the bell closes only when the
-   model names the booking or held staff move that puts the visit at the offered day and time (the match is the model's: offers
-   are free text, and each visit line gives the day with its weekday and the arrival window the customer is told; a visit waiting
-   for the customer to pick a time is no booking, and a visit the customer is told only the day of states its day alone, so it
-   proves no offered time; a failed read of what the customer was told skips the alert until the next sweep; a visit that has
-   since run is not read, and keeps the slot it ran in). An owed bell with a bare yes stays owed. A finished visit never answers a question about its result. A visit move (a new day or a new start)
-   answers only when a person at Waves made it and the visit still holds that day and start; a move by an automatic job or by the
-   customer, a hand-off for the customer to pick a time (no time is booked), or a move on a visit that now waits for the
-   customer's pick, is never an answer.
-   Any doubt, error or refusal is `still_owed`. A bell is judged again only when a new record appears after it or the rules change.
    A complaint-call bell (`Comms — call <name> about a complaint`, `doneWhen: 'complaint_answered'`, dedupe key
    `call-complaint:<call id>`) rings once per call, right after the call gets the final label `complaint_escalated`,
    for a known customer (never a test customer or a sandbox call) and only for a call that ended in the last 24 hours.
@@ -518,74 +493,14 @@ service-report failures (each is about one customer's report). A customer-tied a
 fails when a registry rule says `who: 'claude'` and neither list names it. On the owner's Mac, the notif-dispatch
 launcher opens one Claude tab per `broken` queue row.
 
-**Send to Claude from the bell** (owner 2026-11-02: "for the stuff that needs to be fixed ... we need to be able to send
-that back to terminal, open a terminal session, to have Claude fix that"; scope narrowed to "A" below;
-owner 2026-11-03: "this should have been for sending to terminal, and opening a session to
-fix issues we run into, errors, etc, it should be for any issue").
-Every bell row the list below permits carries a **Send to Claude** button, under its text, with an
-optional note (500 characters) and a 10-second Undo. The button shows only on an alert whose words our own code wrote (owner 2026-11-02, "A": a Claude terminal tab can change code, and
-a customer's words had reached alerts with no contact mark, such as a service request typed in the portal). Offered on:
-a system alert (`system`, `inventory`, `llm_cost`, `agents`, `token_alert`) or a Mac ops check digest (`ops_digest` with
-`source` `ops-crons`; the portal's own owner digests can quote customers, such as the unworked-comms digest) that names
-no customer record;
-an alert the code marks Claude's (`who = 'claude'`, severity `broken`, or a registry rule that says who `claude`); and the
-reviewed checks on a customer's records in `CHECK_CLASSES` (`admin-alert-send-to-claude.js`, by dedupe-key class: a visit
-auto-dispatch cannot place, a recurring visit with no slot or window or map location, an accepted plan whose visits do not
-match, prepaid coverage, an unpriced series, a combined booking, a rain move, a lawn visit with no watering instruction, a
-series price guard, an unbilled visit, first-application invoices that disagree). Each class's emitter was read first; a
-new class joins only after the same read. Never offered, whatever else the row says: the customer-contact categories,
-`review`, `internal_admin_alert`, and a row whose metadata or registry rule declares `contact: true` or `promise: true`.
-Everything else stays with the owner. The list route marks each such row `sendToClaude: true` for the admin role
-(`withSendToClaudeFields`). One tap and an optional note (`POST /api/admin/notifications/:id/send-to-claude`, owner login only (ib-access `ibFullAccess`; Codex security review on #7548),
-fenced on the version the bell served like Done) moves the row into Claude's queue: Activity-only, `who = 'claude'`, `claudeQueue` =
-`sent-to-claude`, severity `broken` if it was broken and `needs-you` otherwise, and a `sentToClaude` stamp that holds
-trusted facts only (Codex security reviews): when, who sent it, the alert's `kind` (its trigger key or dedupe-key class),
-the `customerId` and the ids of the records it names, the row's own who and severity, and the admin's own `note` when one
-was typed (cleaned of control and invisible characters; an admin login typed it, and the owner is the only admin). No alert
-text, no customer name and no summary go into the handoff: a customer sets their own name, and receipts, model output and record fields can carry
-any words. The Claude tab reads the alert, its summary and its customer itself, read-only, as data, and names the customer
-in its first line. `needs-me` shows a sent row by its kind only ("Sent to Claude from the bell (kind)"), and gives each
-alert's customer by id only, never by name. While the
-row is open, a refresh of the same alert updates its text but keeps it in Claude's queue (`keepSentToClaude` in
-`admin-alert-routing.js`); a refresh that rings after it was closed brings it back to the bell without the stamp. The
-write takes the alert's dedupe lock, so a refresh in flight can never undo the send. The Undo (`markAdminUnsentFromClaude`)
-takes the same lock and re-checks its fence inside the transaction: open, sent at the stamped time, no `startedAt`. On the owner's Mac, the
-notif-dispatch launcher opens one Claude tab per sent row (its own kind, not counted in the daily tab cap). Its prompt
-gets the stamp's ids only; it never texts, emails or calls a customer,
-never moves money, and closes the row with what fixed it when the fix is live. `needs-me` marks a sent row `sent: true`,
-so the queue tab leaves it to its own tab.
-
-**Send an idea to Claude from the Intelligence Bar box** (owner 2026-11-03: "it should be for any issue, even ones that dont
-have an issue mid day, but ideas"). The owner types or dictates an idea in the Cmd+K / mobile
-box and taps the free **Send to Claude** button beside Ask (no model call; Ask stays the paid path). `POST /api/admin/claude-ideas`
-(`server/services/admin-claude-ideas.js`) writes one row through `notifyAdmin`, not `raiseAdminAlert`: it is not an alert,
-it carries the owner's own words. Shape: category `system`, title `Idea for Claude`, body `An idea from the owner.`, no
-`detail`, link `/admin`, Activity-only (`feed` `activity`, `who` `claude`, `severity` `needs-you`, `claudeQueue`
-`sent-to-claude`), **`ownerOnly: true`**, and a `sentToClaude` stamp with `kind` `owner-idea`, `idea` (the full cleaned idea,
-4,000 characters at most; the words live here and nowhere else), `at`, `by`, `records` (UUID-shaped ids),
-`page.route` (a plain `/admin/...` path or null), `viewedDate`, `pasted` and `was`. The dedupe key is `owner-idea:<16 hex of
-sha1 of the lowercased, whitespace-collapsed idea>`, so the same idea while its row is open answers `duplicate` and writes
-nothing. The 10-second Undo (`POST /api/admin/claude-ideas/:id/cancel`, `markAdminIdeaCancelled`) closes the row as done by the
-admin ("Cancelled by the owner.") under the same dedupe lock unless `sentToClaude.startedAt` is set. An `ownerOnly` row (metadata) is for the owner login alone
-(`ibFullAccess`; Codex security review round 4): the Recently done list (`getAdminDoneNotifications`, `fullAccess`) and the
-Activity feed (`getActivity`, `fullAccess`, focus included) leave it out for any other login, and `PUT /:id/done` and
-`PUT /:id/reopen` answer such a login 404 `not_found`, as for an unknown row. The Mac's `markAdminDone` is not affected. The Mac launcher opens a
-Claude tab that scopes the idea and asks the owner.
-
-**Send a copy to Claude (step 3)** (owner 2026-11-03, decision 1 = A: "customer alerts = a COPY, read-only until approval").
-"Send to Claude" refuses a bell row that is customer contact or whose words our own code did
-not write (`customer_contact`, `not_system_written`). For those rows only, the owner login gets **Send a copy to Claude
-(read-only)** (`sendCopyToClaude: true` on the bell row; `POST /api/admin/notifications/:id/send-copy-to-claude`,
-`server/services/admin-alert-copy-to-claude.js`). The tap writes ONE new row through `notifyAdmin` with title `Copy for Claude`
-and a fixed body, Activity-only, `ownerOnly: true`, `claudeQueue` `sent-to-claude`, dedupe key `claude-copy:<parent id>`, and a
-`sentToClaude` stamp: `kind` `guarded-copy`, `guarded: true`, `parentId`, `parentKind`, `parentCategory`, `records` (UUID-shaped
-ids) and the owner's optional note. No customer word is in the row; the locked Mac tab (launcher v2b, outside this repo)
-reads the parent alert itself, as data. The parent STAYS in the bell, because a reply may be owed. A step 1 row still uses step 1;
-an alert that step 1 can send gets no copy button. The 10-second Undo (`POST /:id/cancel-copy`, on the copy's id)
-closes the copy under the same dedupe lock unless a Mac tab started. The tab writes a plan that comes back as an owner-only
-bell (the bell list, `getAdminNotifications` with `fullAccess`, hides `ownerOnly` rows from every other login, and the alert
-button route refuses them). The owner acts with his own words: step 1 for a system alert, step 2 (Intelligence Bar) for the rest.
-Nothing here sends anything to a customer or makes a model call.
+**Send to Claude was removed** (owner 2026-12-24, "remove this from code collectively", everywhere). The bell's **Send to Claude**
+and **Send a copy to Claude (read-only)** buttons, the Ask box's **Send to Claude** button and the line under a stuck answer are
+gone, with their routes. Nothing in the portal writes a `sent-to-claude` row any more. Rows sent before then keep
+`claudeQueue` `sent-to-claude` and a `sentToClaude` stamp until they are closed, so three guards stay: a refresh of an open
+sent row keeps it in Claude's queue (`keepSentToClaude` in `admin-alert-routing.js`; a ring after it was closed brings it back
+to the bell without the stamp), `needs-me` shows it by its kind only and never by its own words, and an `ownerOnly` row
+(metadata) is served to the owner login alone (`ibFullAccess`): the bell, the Recently done list and the Activity feed leave
+it out for any other login, and Done, Reopen and a row's own button answer such a login 404 `not_found`, as for an unknown row.
 
 ### Bell order and Area chip (owner 2026-11-05)
 
@@ -594,6 +509,23 @@ severity label (an older alert stays above known FYI rows); rank 2 is any other 
 first. Each row whose `metadata.area` is one of the nine Areas also shows one Area chip (`areaChip`). The list response says
 `order: 'needs-you-first'` and the bell keeps that order (no day groups). The paging cursor is `<rank>~<timestamp>~<id>`. A cursor of
 the other order (a two-part one, from a panel left open across a deploy) restarts at page 1 with `restart: true`, and the bell replaces its list. The unread count and the Recently done list do not change. See `docs/gates-and-env.md`.
+
+## Spoken alerts in the glasses (owner 2026-12-21)
+
+`server/services/spoken-alerts.js` decides what Waves says when the truck parks: texts and missed calls from that day's
+customers, at most 3 notes about the house, and an earlier report still open. `spoken-alert-words.js` writes the sentences,
+`spoken-alert-push.js` sends them and takes the phone's receipts.
+
+- It is its own push, sent after the text's own alert and never part of it: `interruption-level` passive with
+  `content-available`, no sound, one collapse id (`waves-spoken`). The screen shows counts only ("1 text, 2 house notes").
+- Only to an iPhone that signed up with `speaks: true`, only while that person's switch is on (the bell's gear,
+  `notification_preferences` key `spoken_alert`, off without a row, read at every send).
+- `speak`: `{ v: 1, id, sentAt (ms), exp (s), atStop, offAt? (s), items: [{ ids, say, more? }] }`. `id` is the `spoken_alerts` row,
+  `exp` is 90 s after the trip-end's own time (or after the text came in), `atStop` is true only when the truck was seen within 250 m of the house he has just reached.
+- A text with a gate, door or stored code, card, account or sign-in details, a longer number or a link is announced by its topic only;
+  its words stay on the phone. Only a truck event the webhook proved is sent, and the visits are read again right before the send.
+- An item is sent again at the next engine off until a receipt says it was heard. The open Waves Admin page carries the receipts
+  (`client/src/native/wavesAdminPush.js`). Rows, logs and receipts hold ids and codes, never a word of what was said.
 
 ## 6. What is enforced today
 
@@ -612,7 +544,6 @@ the other order (a two-part one, from a panel left open across a deploy) restart
 | Customer declaration (owner 2026-10-29, "small" E1): a registry `rule` or a composed spec may declare `contact: true` (a customer reached us) or `promise: true` (a follow-up we owe a customer): only `true`, never both, and only on a `needs-you` type for a person. A declared alert rings whatever the bell policy's later steps say (a site's explicit `bell: false` still wins), and a customer's failed invoice payment (`bill_payment_error`) rings beside `payment_failed` | `bellAllowed` in `server/services/notification-bell-policy.js` (step 1b), fed by `triggerNotification` (the type's rule; its bell write then carries `bell: true`) and `NotificationService.create` (the row's metadata); the shape is checked by `server/tests/admin-alert-catalog-contract.test.js` and `composeAdminAlert` | enforced (requires `GATE_ADMIN_BELL_POLICY`, the policy it changes) |
 | Body over 110 chars moves to `detail`, read from the bell's "Show full text" | `notification-service.js`, kill switch `ADMIN_BODY_GUARD_ALL` | enforced, all categories |
 | The bell names the customer a row is about (section 2) | `server/services/admin-alert-customer.js`, admin role only | enforced: the customer line always |
-| Send to Claude (section 5): a bell alert our own code wrote (system with no customer, marked Claude's, or a reviewed check class) can be moved to Claude's queue from the bell with an optional note, and un-sent for 10 seconds (`POST /api/admin/notifications/:id/unsend-from-claude`, while no Mac tab has started on it); fenced on the served version and the alert's dedupe lock; a refresh keeps an open sent row in Claude's queue; `needs-me` gives each alert's customer id and marks sent rows | `server/services/admin-alert-send-to-claude.js` behind `POST /api/admin/notifications/:id/send-to-claude` (admin only), `keepSentToClaude` in `server/services/admin-alert-routing.js`, `withCustomers` in `server/services/needs-me.js` | live (no explainer gate); `needs-me` adds customer ids |
 | Buttons (section 2, part 9): only a button the row carries runs; its handler reads the record again; a tap is admin only, claims the row against the version the bell served (one tap at a time), is recorded on the row, and closes it | `server/services/admin-alert-buttons.js` (`withAlertButtons`, `runAlertButton`) behind `POST /api/admin/notifications/:id/actions/:actionId`; the shape is checked by `composeAdminAlert` | enforced (`referral_inbound` and `call_back` always; `call_back` is the one kind that leaves its row open) |
 
 Alert sounds (owner 2026-11-03): a Waves Admin iPhone push plays a sound per alert type. The map from
@@ -621,6 +552,33 @@ missed-call re-push add the name to the push only when the admin's Sound switch 
 app bundle (`ios/WavesPay/Resources/Sounds`). iOS plays its default sound when the named file is missing, so an
 older app version still rings. A Sound switch set to off now holds on iOS too: `apns.js` sends no `aps.sound`
 for a `silent` push. A new alert type gets a sound by adding a line to the map and a file to the app.
+One sound per kind of alert, not per alert (owner 2026-12-24): Text, Call, Voicemail, Email, Lead, Money problem, Reminder,
+Urgent (someone needs you now: an upset or urgent caller, texts not sending, Leave now, a storm), Win (a sale, a review) and
+Route (a technician's visit added, moved or cancelled). A technician's push is not a registry trigger: its sender names the
+kind as `techAlert`, and `sendStaffAlert` in `push-notifications.js` adds the sound from `TECH_ALERT_SOUNDS` and keeps the
+kind off the phone. An event that reaches both roles plays the same sound for both.
+
+### What each person picks (owner 2026-12-24)
+
+The gear in the bell opens the alert settings in the same panel, for the office and technicians alike (`?bell=settings` opens it from a link;
+Today → More still shows them until that screen is removed): an Office lane and a Tech lane. Each alert is **Ring** (sound and banner), **List** (waits in the
+bell as read, no count) or **Off** (not shown to that person, important or not). Kinds that never ring sit under "Bell only" as groups:
+**All**, **Main** (the default: only what the bell policy allows) or **Off**. A tap saves at once. One switch at the top turns every phone
+and browser alert off for that person, on every device; the bell still fills and the picks come back with it. A technician login gets the Tech lane
+plus the office alerts a technician can receive.
+
+- Rows, names and groups live in `alert-settings-catalog.js`. A new trigger, technician kind or category needs a row there
+  (`alert-settings-catalog.test.js`).
+- Picks are per person: `notification_preferences.level`, read and saved by `alert-choices.js`. A row with no level was written by the
+  old Save button, which stored every switch; it counts only where it turned something down.
+- The alert row is still written once for everyone. `alert-choice-scope.js` hides it, or shows it as read, for the person who turned it
+  down. So one person's Off never costs another the alert, and turning it back on brings the open ones back.
+- Some alerts start on List until a person picks Ring (owner 2026-12-24): office `LIST_TRIGGERS`, technician `TECH_LIST_KINDS`
+  (`admin-alert-levels.js`). A technician's are heat or wind, customer photos, truck clock-ins, weekly recaps and
+  `tech_visit_later`: a visit change that touches neither today nor tomorrow. A stop that leaves today still rings.
+- Heat and wind each go out once a day per technician. A report or text that failed to send goes to the office only.
+- `GET` and `PUT /api/admin/push/alert-settings` refuse an alert the login may not see (owner-only, or office alerts for a technician).
+- The play button uses `client/public/audio/alerts/`, MP3 copies of the app's sounds. Replace both when a sound changes.
 
 Bell-only kinds that also push (owner 2026-11-03, "ok add", choices A and B): three
 kinds of alert reached only the portal bell and then also sent a phone banner when a write rings. A: `sms_operational_followup`
@@ -638,8 +596,25 @@ Quiet and off alerts (owner 2026-12-24): `server/services/admin-alert-levels.js`
 invoices, unsent drafts, untouched leads, the email digest, the Monday review, the weekly bad-call count, and a time request
 that closed because the customer booked. **List** writes the row already read, so it waits in the bell with no dot, count,
 sound or banner: visits left open or not closed out, truck kit, restock asks, job applications, a report or completion text
-that failed, and any alert with nothing left to do (`doneWhen: 'already_done'`), such as an accepted estimate that is booked
-and paid. An accepted estimate with a next step still rings.
+that failed, and any alert with nothing left to do (`doneWhen: 'already_done'`). An accepted estimate always rings
+(`estimate_accepted`: bell row plus one banner with the Win sound, no banner from 9:00 PM to 7:00 AM Eastern; one accepted
+overnight and still unread gets its banner at 8:00 AM, `sendOvernightBanners`), and so does a
+one-tap purchase (`one_tap_purchase_completed`).
+
+One alert instead of several (owner 2026-12-24):
+- **Ad spend:** `ads-spend:<month>` holds every spend problem (the monthly cap, a campaign over its cost limit, a campaign with
+  no wins). It rings again only for a problem, or a pause outcome, it did not show yet (`metadata.itemKeys`).
+- **Texts or calls not sending:** the third number that fails within an hour opens one alert (`twilio-outage:<channel>:<time>`)
+  that counts the rest without ringing, until it is marked done or 6 hours pass. A dead number, a landline, an opt-out or a
+  call nobody picked up is not an outage and stays its own alert.
+- **A technician's evening:** the open-visits card also says to clock out while the shift runs (`payload.clock_out`), and the
+  9 PM clock-out reminder then stays away.
+
+A technician's own number (owner 2026-12-24): `tech-line-call-alerts.js`, on the 2-minute missed-call sweep, sends one push per
+call nobody answered (`tech_line_call`, or `tech_line_voicemail` when the caller left a message). No card: the call is already
+listed in Messages. Nothing while `GATE_TECH_LINES` is off, on the technician's day off, for a stranger who hung up within 15 seconds or whom the
+office's own alert keeps quiet (silent voicemail, a likely robocall, a withheld number), or for an admin who
+holds a number (the office alert covers them).
 
 Two alerts that close themselves (owner 2026-12-24): a parked Auto Pay charge (`autopay-sca-parked:`) closes once its month
 is paid, only if the stuck charge was cancelled at Stripe; a blocked visit text (`property-prefs-unreadable:`) closes once a
@@ -661,7 +636,7 @@ Website quote banner (owner 2026-11-19, "do phase 1 first": the lead plan's "mis
 quote wizard's new-lead bell ("Calculator quote: ...", "Manual quote needed: ...", "Estimate requested: ...") reached
 only the portal bell, with no phone banner until the 15-minute re-alert. Each such bell
 row that rings now also puts ONE phone banner on admin-role phones at any hour, like a web form lead (kind
-`new_lead_quote`, the New lead sound, its own row in Push Settings). The writer (`routes/public-quote.js`) names the kind
+`new_lead_quote`, the New lead sound, its own row in Alert settings). The writer (`routes/public-quote.js`) names the kind
 with `notifyAdmin`'s `bannerKind` option, so the bell row is written exactly as before: one row per wizard run, a repeat
 run included, and one banner per row. A row the bell policy withholds sends none. The 15-minute new-lead re-alert
 (`new-lead-reminder.js`) is separate and unchanged: it reads only the bell row.
@@ -690,7 +665,7 @@ read is the last read before the handoff, so a Done or a new ring during the lea
 runs again before each device's handoff (the push service's `beforeHandoff`, passed through `triggerNotification`), so a
 Done, a contact or the hours closing while an earlier device's request runs stops the remaining devices. Neither reminder's stamp is part of the bell's content version (`NOTIFICATION_VERSION_SQL` leaves out
 `REMINDER_STAMP_KEYS`), so a stamp that lands after an admin opened the bell never refuses that admin's Done. The stamp is not a ring, so the 3-day quiet fall-off
-still counts from the bell's own event. The owner turns it off in Push Settings (Leads & Sales group, "Reminder: a lead
+still counts from the bell's own event. The owner turns it off in Alert settings (Leads & Sales group, "Reminder: a lead
 still waits for a call"). It sends nothing to a lead.
 
 New-lead re-alert (owner 2026-11-19, "do phase 1 first"; no gate: the push goes to admin users only): in the 12 weeks to
@@ -720,7 +695,7 @@ reaches the phones). A row that rang again after its stamp (a repeat form refres
 again, so after those 48 hours it can push for its new event. The stamp is the clock when it is written, and the hours
 and the late window are asked last, just before that write. As with the call-back reminder, it goes only while the row is
 still an open bell in the bell feed with exactly the stamped metadata, and while the lead still waits when judged again
-with fresh reads (a person who reached it, or a lead closed or quoted, since the sweep read it sends nothing). The owner turns it off in Push Settings (Leads & Sales group, "Reminder: a lead still waits for a
+with fresh reads (a person who reached it, or a lead closed or quoted, since the sweep read it sends nothing). The owner turns it off in Alert settings (Leads & Sales group, "Reminder: a lead still waits for a
 call"). "Reached" is judged on the lead, whatever the close gates say, and not only after the bell (a "New call lead" bell
 is written minutes after a call a person already answered): a deleted lead, a lead outside the shared open-lead predicate
 (`lead-statuses.js`: status new, contacted, estimate_sent or estimate_viewed, and not converted, so spam, cancelled, won, lost and the
@@ -765,7 +740,7 @@ a person: an alert row not done, severity `needs-you` or `broken`, `who` = perso
 counts (an alert row already echoes most of them). With nothing unread it sends nothing. It is the `waiting_summary`
 trigger, sent `pushOnly`: no bell row, admin-role phones only, and one banner per ET day (the send first takes a
 `sms_send_claims` row `morning_banner:<ET date>`, so a deploy overlap or a restart cannot send a second one; a
-day missed while the server was down is not made up). The owner turns it off in Push Settings (Alerts group,
+day missed while the server was down is not made up). The owner turns it off in Alert settings (Alerts group,
 "Morning summary: items waiting for you"). It sends nothing to a customer.
 
 The 9 AM "Call today" banner (owner 2026-11-19, plan page "Lead to Customer Plan", phase 1; no gate, an internal admin
@@ -796,14 +771,14 @@ phone offline past the day never shows an old count. The banner counts as sent o
 throw in its push path (`pushFailed`; it leaves `push: null`, like a push that is off): a throw in its recipient lookup, or in the push
 block before the first device's banner is built (the subscription lookup), reached no provider, so its claim is released; a throw after a
 device send began may have reached a phone, so its claim is kept. Both are failures. A count, claim or delivery failure
-throws inside the cron's `runExclusive` callback, so job health records the run as failed; a skip stays a success. The cron is `0 9 * * *` in `America/New_York` (`scheduler.js`). Each admin turns it off in Push Settings
+throws inside the cron's `runExclusive` callback, so job health records the run as failed; a skip stays a success. The cron is `0 9 * * *` in `America/New_York` (`scheduler.js`). Each admin turns it off in Alert settings
 (Alerts group, "Morning list: estimates to call today"). It sends nothing to a customer.
 
 The owner's open-visit banner (owner 2026-11-04, "banner"): the evening open-visit nudge
 (`server/services/tech-open-visit-nudge.js`; when it goes out: `evening-nudge-timing.js`, owner 2026-12-23) reaches the owner as a Waves Admin banner instead of a text. It is the
 `open_visits_nudge` trigger, sent `pushOnly` to his own admin user only (`onlyUserIds`): no bell row, one banner per ET day
 (the nudge's own per-technician claim), same words as the text, a tap opens `/tech`. It counts as delivered only when a phone
-accepted it; otherwise the text goes out (only with `GATE_TECH_OPEN_VISIT_NUDGE` on). The owner can turn the type off in Push Settings (Alerts group,
+accepted it; otherwise the text goes out (only with `GATE_TECH_OPEN_VISIT_NUDGE` on). The owner can turn the type off in Alert settings (Alerts group,
 "Evening nudge: visits still open"), which sends the text instead. It sends nothing to a customer.
 
 "Finish Dana P.?" (owner 2026-12-23; no gate): `server/services/truck-left-stop.js` runs on each truck position the
@@ -837,7 +812,7 @@ customer who asked for a call is never hidden behind an earlier stuck alert; a s
 does not ring (`metadata.decidingDay`), except the first request that day to talk to a person (`metadata.decidingCallDay`):
 that one rings and reopens a row the office had marked done. A tap with no reason raises nothing. It raises on a live quote with no send stamp too. A ring also sends a
 phone banner with the New lead sound (`bell-banners.js` kind `estimate_stuck`, 7:00 AM to 9:00 PM Eastern). The category
-rings by default and the owner can silence it under Push Settings ("Customers stuck or still deciding on an estimate"); while it is
+rings by default and the owner can silence it under Alert settings ("Customers stuck or still deciding on an estimate"); while it is
 silenced nothing raises or refreshes (notifyAdmin reads the mute only on a fresh insert) and the 5-minute pass closes the
 open rows. Bots, staff
 browsers and the office network never raise it. The 5-minute estimate tick closes a row once its estimate is accepted,
@@ -872,7 +847,7 @@ While a call in the card's word window still owes a read, or the call with the c
 read may take the yes back, and the tap refuses meanwhile), but its open row still follows the card quietly. A ring held this
 way is not spent: it goes out once the read ends.
 The time short is read by the clock after the card's lock. A claimed card (`in_progress`) keeps its row until it closes. Nothing rings while every active admin has the type's Bell switch off in
-Push Settings (no row, so no banner either; open rows are still rewritten and closed): the switch is read for each ring, under the
+Alert settings (no row, so no banner either; open rows are still rewritten and closed): the switch is read for each ring, under the
 card's lock, by the rule `triggerNotification` writes a shared bell row by (`bellWanted`); a card that rang nothing meanwhile
 rings once the switch is on again, if it is still open. Category `estimate` with
 `bell: true`, headline "Estimates — check <who>'s estimate" (the why says whether the caller said yes, no yes was heard, or the
@@ -992,7 +967,7 @@ row's own signals.
 `server/services/procurement/weekly-buy-alert.js`, job `weekly-buy-list`, Monday to Saturday 7:00 AM ET, no gate: it writes admin
 notifications only and orders, texts and charges nothing). ONE alert for everything to buy (owner 2026-12-22, "one combined alert"): a part for
 each technician (and for visits with no technician) with something to buy, a fertilizer-blackout hold or a warning for the Monday-to-Saturday
-week, then "Also low" (`low-stock-list.js`: products low by the schedule's own rule that no list names, with whole packs back to the low level),
+week, then "Also low" (`low-stock-list.js`: products low by the schedule's own rule that no list names, except one marked "Don't restock" in Inventory that no booked visit needs, with whole packs back to the low level),
 then up to 12 products missing a count, unit or container size, which never raise the alert by themselves. Raised under category `system` with
 `bell: true`, headline "Inventory — buy supplies, week of Dec 7" ("check" instead of "buy" when nothing is to be bought: only holds or
 warnings), why "<n> products to buy, preferred store <supply store>, about $<total>, <n> unpriced; <n> held for the fertilizer blackout; <n> warnings to
@@ -1085,6 +1060,11 @@ may do), and never resolve a `person` item.
 - Route: `GET /api/admin/needs-me?who=&area=&limit=` (`server/routes/admin-needs-me.js`),
   scoped to the caller's role like the bell list.
 - Intelligence Bar tool: `needs_me` (`server/services/intelligence-bar/needs-me-tools.js`).
+- One alert in full: `explain_alert` in the same file (`server/services/alert-explain.js`), behind **Explain** in a bell row's
+  More menu (office logins; owner 2026-12-23, "ok build steps"). It says who the alert is about, whether it is still true
+  (`no` only from a live rule of `admin-alert-relevance.js`, a live count or the saved close reason; `yes` only from a live
+  count; `not_settled` when a rule looked and found nothing that settles it; else `cannot_tell`), and one next step.
+  The tap sends fixed words and the alert's id, never its title: a title can hold a customer's words.
 - CLI: `railway run --service Postgres node ops/agents/needs-me.js --who claude`
   (`--json` for the full object). It always gives each alert's customer id ("Customer id:" under the row, `customer`
   in JSON), read from the record behind the alert; the route and the bar tool do so too. The id only (Codex security review): a customer sets their own name, so a session that reports on an alert

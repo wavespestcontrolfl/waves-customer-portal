@@ -79,13 +79,23 @@ function constantDeclarators(ast, source) {
   return out;
 }
 
-function referencedNames(node) {
+// One build follows the same shared helpers from hundreds of routes, and a parsed file never changes: what is read from
+// a syntax node alone is worked out once per node (most of the 155 s this script's test took, 2026-12-24).
+function oncePerNode(work) {
+  const known = new WeakMap();
+  return (node) => {
+    if (!known.has(node)) known.set(node, work(node));
+    return known.get(node);
+  };
+}
+
+const referencedNames = oncePerNode((node) => {
   const names = new Set();
   walk(node, (child, parent) => {
     if (child.type === 'Identifier' && !isPropertyName(child, parent)) names.add(child.name);
   });
   return names;
-}
+});
 
 function walk(node, visit, parent = null) {
   if (!node || typeof node !== 'object') return;
@@ -559,14 +569,14 @@ function sourceOf(info, node) {
 
 // Names a function declares inside its own body: calls to them run code the
 // walk below already reads in place.
-function nestedFunctionNames(fn) {
+const nestedFunctionNames = oncePerNode((fn) => {
   const names = new Set();
   walk(fn.body || fn, (node) => {
     if (node.type === 'FunctionDeclaration' && node.id) names.add(node.id.name);
     if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && isFunction(node.init)) names.add(node.id.name);
   });
   return names;
-}
+});
 
 // WHAT THE REVIEW FINGERPRINT COVERS. The code of the read path and the
 // constants defined beside it:
@@ -614,6 +624,13 @@ function largeConstants() {
   }).sort((a, b) => b.bytes - a.bytes);
 }
 
+// Every node of a function with its parent, in the order `walk` visits them.
+const nodesOf = oncePerNode((fn) => {
+  const out = [];
+  walk(fn.body || fn, (node, parent) => { out.push([node, parent]); });
+  return out;
+});
+
 function analyze(fn, info, depth, seen = new Set()) {
   const signals = new Set();
   if (!fn || seen.has(fn)) return signals;
@@ -622,7 +639,7 @@ function analyze(fn, info, depth, seen = new Set()) {
   if (!isConfigFile(info.file)) followedSources.add(`${path.relative(ROOT, info.file)}\n${info.source.slice(fn.start, fn.end)}`);
   collectConstants(fn, info);
   const ctx = { info, depth, seen, signals, sawResponse: false, nested: nestedFunctionNames(fn) };
-  walk(fn.body || fn, (node, parent) => visitNode(node, parent, ctx));
+  for (const [node, parent] of nodesOf(fn)) visitNode(node, parent, ctx);
   if (!ctx.sawResponse && depth === 0) flag(signals, 'no_json_response', info, fn);
   return signals;
 }

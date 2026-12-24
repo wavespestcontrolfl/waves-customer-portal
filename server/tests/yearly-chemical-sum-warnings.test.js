@@ -6,7 +6,7 @@
  *   1. Turf bifenthrin 7.9% (LESCO Crosscheck Plus 10404-120 + Atticus Talak 7.9 F 91234-145)
  *      cap 1.0 fl oz / 1,000 sq ft / calendar year, excluding structural pest / non-turf sprays.
  *   2. Combined sulfentrazone (Blindside + Dismiss + Dismiss NXT)
- *      cap 0.375 lb ai/acre/yr shared across formulations in the calendar year.
+ *      cap 0.375 lb ai/acre/yr shared across formulations over a rolling 365 days.
  *   3. Snapshot 2.5TG (EPA 62719-175)
  *      cap 13.774 lb / 1,000 sq ft (600 lb/acre) over a rolling 365-day window across
  *      scheduled T&S, manual T&S, and area_addon_bed_pre_emergent applications.
@@ -386,12 +386,21 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
     ['Heritage WDG', '100-1093', 'Azoxy 50WDG Select', '89442-35', 1.9, 'oz'],
     ['Medallion SC', '100-1448', 'Fludioxonil SC Fungicide', '42750-255', 3.1, 'fl_oz'],
     ['Sedgehammer Halosulfuron-methyl 75% Post Emergent Soluble Herbicide', '81880-1-10163', 'Halo 75WDG Select', '89442-34', 1.8, 'g'],
-  ])('%s and its generic share one yearly total', async (brand, brandEpa, generic, genericEpa, rate, unit) => {
+    ['Acelepryn Insecticide', '100-1489', 'Asenra Insecticide', '91234-365', 0.46, 'fl_oz'],
+    ['Acelepryn Insecticide', '100-1489', 'Acelepryn Xtra', '100-1680', 0.46, 'fl_oz', 0.92],
+    ['Gravex 20 EW', '91234-283', 'Quali-Pro Myclobutanil 20EW T&O', '53883-431', 7, 'fl_oz'],
+    ['Eagle 20EW Fungicide', '62719-463', 'Quali-Pro Myclobutanil 20EW T&O', '53883-431', 7, 'fl_oz'],
+    ['Fusilade II Post Emergent Liquid Herbicide', '100-1084', 'Vendra II Herbicide', '91234-309', 0.9, 'fl_oz'],
+    ['Dismiss 64 oz', '101563-284', 'Sulfentrazone 4SC Select', '89442-36', 0.18, 'fl_oz'],
+    ['Merit 2F', '101563-60', 'LESCO Bandit 2F', '432-1312', 0.42, 'fl_oz'],
+    ['LESCO Bandit 2F', '432-1312', 'Merit 2F', '101563-60', 0.42, 'fl_oz'],
+    ['Merit 2F', '101563-60', 'Quali-Pro Imidacloprid 2F T&O', '53883-514', 0.42, 'fl_oz'],
+  ])('%s and its generic share one yearly total', async (brand, brandEpa, generic, genericEpa, rate, unit, genericRate = rate) => {
     const product = { id: 'p-gen', name: generic, epa_reg_number: genericEpa, category: 'herbicide', moa_group: null };
     const brandDose = { id: 'b1', property_id: 'prop-1', application_date: '2026-03-15', application_rate: String(rate), rate_unit: unit, name: brand, epa_reg_number: brandEpa };
     const run = async (familyHistory) => {
       mockCheckDb({ product, familyHistory });
-      return applicationLimits.checkLimits('cust-1', product.id, new Date('2026-10-15T16:00:00Z'), db, { propertyId: 'prop-1', proposed: { ratePer1000: rate, unit } });
+      return applicationLimits.checkLimits('cust-1', product.id, new Date('2026-10-15T16:00:00Z'), db, { propertyId: 'prop-1', proposed: { ratePer1000: genericRate, unit } });
     };
     // One dose is about half the cap; the brand's dose takes it over. A warning, never a block.
     expect((await run([])).warnings).toEqual([]);
@@ -401,6 +410,76 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
     // The names alone find the same pair; a neighbour with another label does not.
     expect(matchChemicalSumFamily({ name: brand })?.family.key).toBe(matchChemicalSumFamily({ name: generic })?.family.key);
     for (const name of ['Heritage G', 'Artavia 2 SC (Azoxy)', 'Sedgehammer Plus Halosulfuron-Methyl 5% Post Emergent Soluble Herbicide']) expect(matchChemicalSumFamily({ name })).toBeNull();
+  });
+
+  test('a December sulfentrazone spray still counts in January, and a Merit 2F shrub drench never counts against the lawn', async () => {
+    const select = { id: 'p-gen', name: 'Sulfentrazone 4SC Select', epa_reg_number: '89442-36', category: 'herbicide', moa_group: null };
+    mockCheckDb({ product: select, familyHistory: [{ id: 's1', property_id: 'prop-1', application_date: '2026-12-10', application_rate: '0.2', rate_unit: 'oz/1000sf', name: 'Blindside Herbicide', epa_reg_number: '101563-327' }] });
+    const january = await applicationLimits.checkLimits('cust-1', select.id, new Date('2027-01-15T16:00:00Z'), db, { propertyId: 'prop-1', proposed: { ratePer1000: 0.18, unit: 'fl_oz' } });
+    expect(january).toMatchObject({ allowed: true, blocks: [] });
+    expect(january.warnings[0].message).toMatch(/in the last 365 days.*WOULD EXCEED/s);
+
+    const bandit = { id: 'p-gen', name: 'LESCO Bandit 2F', epa_reg_number: '432-1312', category: 'insecticide', moa_group: null };
+    mockCheckDb({ product: bandit, familyHistory: [{ id: 'd1', property_id: 'prop-1', application_date: '2026-03-15', application_rate: '0.42', rate_unit: 'fl_oz', name: 'Merit 2F', epa_reg_number: '101563-60', ss_service_type: 'Tree & Shrub Care' }] });
+    const lawn = await applicationLimits.checkLimits('cust-1', bandit.id, new Date('2026-10-15T16:00:00Z'), db, { propertyId: 'prop-1', proposed: { ratePer1000: 0.42, unit: 'fl_oz' } });
+    expect(lawn.warnings).toEqual([]);
+  });
+
+  describe('outside pest sprays: the amounts on one home in a calendar year against a yearly maximum by area', () => {
+    const demand = { id: 'p-dem', name: 'Demand CS', epa_reg_number: '100-1066', category: 'insecticide', moa_group: null };
+    // 200 ft around is a 1,200 sq ft band: Demand's 1.2 fl oz per 1,000 a year is 1.44 fl oz.
+    const spray = (flOz, extra = {}) => ({
+      property_id: 'home-1', name: 'Demand CS', epa_reg_number: '100-1066', application_date: '2026-06-01', application_method: 'perimeter_spray',
+      sp_total_amount: flOz, sp_amount_unit: 'fl_oz', sp_area_value: 200, sp_area_unit: 'linear_ft', ...extra,
+    });
+    const check = async (familyHistory, { product = demand, homes = [], opts = { propertyId: 'home-1', serviceType: 'Quarterly Pest Control' } } = {}) => {
+      mockCheckDb({ product, familyHistory });
+      const base = db.getMockImplementation();
+      db.mockImplementation((table) => (table === 'customer_properties' ? chain({ rows: homes }) : base(table)));
+      const res = await applicationLimits.checkLimits('cust-1', product.id, new Date('2026-12-22T16:00:00Z'), db, opts);
+      expect(res).toMatchObject({ allowed: true, blocks: [] });
+      return res.warnings.filter((w) => w.type === 'yearly_chemical_sum');
+    };
+
+    test('four visits at the starting rate are not over; a fifth is, and says so without blocking', async () => {
+      const four = [0.35, 0.35, 0.35, 0.35].map((flOz) => spray(flOz));
+      expect(await check(four)).toEqual([expect.objectContaining({ severity: 'info', current: 97.2 })]);
+      expect(await check([...four, spray(0.35)])).toEqual([expect.objectContaining({ severity: 'warning', matchValue: 'lambda_cyhalothrin_band', message: expect.stringContaining('yearly maximum (1.2 fl oz/1,000 sq ft a year)') })]);
+      expect(await check([spray(0.35), spray(0.35)])).toEqual([]);
+    });
+
+    test('Cyzmic counts with Demand, and a tsp amount is read as one', async () => {
+      const cyzmic = { name: 'Cyzmic CS', epa_reg_number: '53883-389' };
+      expect(await check([spray(0.8), spray(4.2, { ...cyzmic, sp_amount_unit: 'tsp' })])).toEqual([expect.objectContaining({ severity: 'warning', current: 104.2 })]);
+    });
+
+    test.each([['Scion Insecticide', '101563-363', 1.05], ['Temprid FX', '101563-165', 0.73]])('%s has its own maximum', async (name, epa, cap) => {
+      const product = { ...demand, name, epa_reg_number: epa };
+      const at = (share) => [spray(share * cap * 1.2, { name, epa_reg_number: epa })];
+      expect(await check(at(1.05), { product })).toEqual([expect.objectContaining({ severity: 'warning', current: 105 })]);
+      expect(await check(at(0.7), { product })).toEqual([]);
+    });
+
+    test('spot work is spread over the size saved for the home; with no size it is not counted, and indoor work never is', async () => {
+      const spot = spray(1.6, { application_method: 'spot_treatment', sp_area_value: null, sp_area_unit: null });
+      expect(await check([spot], { homes: [{ id: 'home-1', linear_ft_perimeter: 200 }] })).toEqual([expect.objectContaining({ severity: 'warning' })]);
+      expect(await check([spot])).toEqual([]);
+      expect(await check([spray(5, { application_method: 'crack_crevice' })])).toEqual([]);
+    });
+
+    test('spot work recorded only in indoor areas is not counted; one outdoor area, or a perimeter spray, still is', async () => {
+      const homes = [{ id: 'home-1', linear_ft_perimeter: 200 }];
+      const at = (area, extra = {}) => check([spray(1.6, { application_method: 'spot_treatment', sp_area_value: null, sp_area_unit: null, sp_application_area: area, ...extra })], { homes });
+      expect(await at('Interior entry points')).toEqual([]);
+      expect(await at('Kitchen, Interior entry points')).toEqual([]);
+      expect(await at('Kitchen, Back yard')).toEqual([expect.objectContaining({ severity: 'warning' })]);
+      expect(await at('Garage', { application_method: 'perimeter_spray' })).toEqual([expect.objectContaining({ severity: 'warning' })]);
+    });
+
+    test('two homes of one customer are never added together', async () => {
+      const rows = [spray(0.8), spray(0.8, { property_id: 'home-2' })];
+      expect(await check(rows, { opts: { serviceType: 'Quarterly Pest Control' } })).toEqual([]);
+    });
   });
 
   test('matches EPA numbers even if product display name changed, and dedupes completion advisories', () => {

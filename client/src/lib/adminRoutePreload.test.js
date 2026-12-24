@@ -83,6 +83,24 @@ describe('adminRoutePreload', () => {
     expect(cancelIdle).toHaveBeenCalledWith(42);
   });
 
+  it('loads the first lists of the phone tabs that are not open', async () => {
+    const warm = { schedule: vi.fn(), messages: vi.fn(), customers: vi.fn() };
+    const loaders = Object.fromEntries(Object.entries(warm).map(([key, warmTab]) => [key, [async () => ({ warmTab })]]));
+    const run = (innerWidth) => {
+      scheduleDailyAdminPrefetch({
+        hasToken: () => true, nav: { onLine: true }, loaders,
+        win: { innerWidth, location: { pathname: '/admin/communications' }, requestIdleCallback: (cb) => cb(), cancelIdleCallback() {} },
+      });
+      return new Promise((resolve) => setTimeout(resolve));
+    };
+    await run(1440);
+    for (const fn of Object.values(warm)) expect(fn).not.toHaveBeenCalled();
+    await run(390);
+    expect(warm.schedule).toHaveBeenCalledTimes(1);
+    expect(warm.customers).toHaveBeenCalledTimes(1);
+    expect(warm.messages).not.toHaveBeenCalled();
+  });
+
   it('tracks speculative imports via trackStaffImport so a failed prefetch does not reload a customer page', async () => {
     let rejectPrefetch;
     const pendingLoader = vi.fn(() => new Promise((_, reject) => { rejectPrefetch = reject; }));

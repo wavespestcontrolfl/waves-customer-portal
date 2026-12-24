@@ -17266,7 +17266,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         subject: { type: 'estimate', id: estimate.id },
         doneWhen: notificationPayload.adminDoneWhen || 'already_done',
         who: 'person',
-      }, { icon: '\u2705', bell: true, fyiRow: true, detail: notificationPayload.adminBody, metadata: { estimateId: estimate.id, customerId, invoiceId } });
+      }, { icon: '\u2705', bell: true, fyiRow: true, detail: notificationPayload.adminBody, metadata: { triggerKey: 'estimate_accepted', estimateId: estimate.id, customerId, invoiceId } });
       if (customerId) {
         await NotificationService.notifyCustomer(customerId, 'account', notificationPayload.customerTitle, notificationPayload.customerBody, {
           icon: '\u2705',
@@ -21086,7 +21086,10 @@ function isAdminIp(ip) {
 // they must not recurse through the injection below, which consults them.
 function extractEngineInputs(estData, estimate, now) {
   const base = rawEngineInputs(estData);
-  if (!base) return null;
+  if (!base) {
+    return require('../services/lead-lawn-draft-inputs')
+      .replayLeadLawnDraft(estData, estimate, (data) => extractEngineInputs(data, estimate, now));
+  }
   // Saved floor-state replay (pre-push codex P0, round 9 on #2827): every
   // caller re-runs generateEstimate under the CURRENT mutable globals, so
   // the estimate's saved floor state (pricingMetadata stamps, or legacy row
@@ -22203,7 +22206,7 @@ function normalizeOneTimeBreakdown(estData) {
       .filter((item) => item && typeof item === 'object' && Number(item.installation?.price) > 0)
       .map((item) => ({
         service: `${item.service || 'service'}_installation`,
-        name: `${item.label || item.displayName || item.name || item.service || 'Service'} installation`,
+        name: item.installation.kind === 'setup' ? 'Station Setup' : `${item.label || item.displayName || item.name || item.service || 'Service'} installation`,
         price: Number(item.installation.price),
         detail: isTermiteBaitServiceName(item.service)
           ? formatTermiteBaitDetail(item, item.stations ? `${item.stations} stations` : null)
@@ -29906,6 +29909,14 @@ function closeAnnualPrepayOnBundle(payload) {
   };
 }
 
+// A plan with one cadence is called quarterly whatever it is, and the page titles itself from that ("Quarterly Termite
+// Bait"). The yearly bait plan sold alone says yearly. The key stays: accept matches on it.
+function withYearlyTermiteBaitLabel(payload, estData) {
+  if (require('../services/estimate-termite-program-rows').pricedTermiteProgram(estData) !== 'annual_monitoring') return payload;
+  if (acceptanceServiceLists(withSupplementedRecurringServices(estData)).recurringSvcList.length !== 1) return payload;
+  return { ...payload, frequencies: (payload.frequencies || []).map((f) => (f?.label === 'Quarterly' ? { ...f, label: 'Annual' } : f)) };
+}
+
 function finalizePricingBundle(payload = {}, estimate = {}, estData = {}, opts = {}) {
   // Engine-invocation path: the displayed frequencies were priced from a
   // freshly generated anchorEngineResult, NOT the stored estData (codex
@@ -29916,7 +29927,9 @@ function finalizePricingBundle(payload = {}, estimate = {}, estData = {}, opts =
   if (opts.anchorEngineResult) {
     payload.measuredBasisAnchor = buildMeasuredBasisAnchor(opts.anchorEngineResult);
   }
-  const alignedPayload = alignOneTimeChoiceBreakdown(stripStaleWaveGuardSetupFromBundle(payload, estData), estimate, estData);
+  const alignedPayload = withYearlyTermiteBaitLabel(
+    alignOneTimeChoiceBreakdown(stripStaleWaveGuardSetupFromBundle(payload, estData), estimate, estData), estData,
+  );
   let withQuoteState = attachQuoteRequirement(alignedPayload, estData);
   // Floor-capped prepay has no sellable incentive — mirror the SSR
   // showAnnualPrepayOption gate here so the React /data flow hides the
@@ -31368,7 +31381,6 @@ function cachedBundleServesAsIs(cached, estData, estimate, now = new Date()) {
 function fallbackPerAppRepairBlocked(estimate, estData) {
   const lowConfidence = commercialLowConfidenceRange(estData);
   return [
-    estimateDataHasRecurringLawn(estData),
     estimateDataHasQuoteRequirement(estData),
     estimateHasCommercialScope(estData),
     isCommercialOneTimePricedEstimate(estimate),
@@ -31388,6 +31400,7 @@ function repairFallbackPerApplicationBundle(bundle, estimate, estData) {
     .filter(Boolean);
   return withReconciledFallbackPerApplication(bundle, estimate, estData, {
     blocked: fallbackPerAppRepairBlocked(estimate, estData),
+    lawn: estimateDataHasRecurringLawn(estData),
     serviceKeyOf: recurringServiceKey,
     displayNameOf: recurringServiceDisplayName,
     tierDiscountEligibleOf: recurringServiceReceivesTierDiscount,
@@ -33684,7 +33697,7 @@ async function composeEstimateDataPayload(estimate, {
         // only when true so every other response stays byte-identical.
         ...(noGuaranteeClaims ? { noGuaranteeClaims: true } : {}),
         ...(noEstimateWideGuarantee ? { noEstimateWideGuarantee: true } : {}),
-        notes: estimate.notes || null,
+        ...require('../services/estimate-client-note').publicNotes(estimate.notes, estimateDataForIntelligence),
         licenseNumber: process.env.WAVES_FDACS_LICENSE || null,
         showOneTimeOption: !!estimate.show_one_time_option,
         isOneTimeOnly: defaultServiceMode === 'one_time',

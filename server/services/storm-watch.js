@@ -224,13 +224,11 @@ async function alreadyAlertedToday(jobId, technicianId, todayStr, type = NOTIFIC
   return !!existing;
 }
 
-// Track advisory hazard categories already sent today for this (job, tech) so
-// both Heat Advisory and Wind Advisory can notify independently when a second
-// hazard appears later in the day.
-async function sentAdvisoryCategoriesToday(jobId, technicianId, todayStr) {
+// Advisory hazard categories this technician already heard about today: heat once a day and wind once a day, whatever
+// the stop (owner 2026-12-24).
+async function sentAdvisoryCategoriesToday(technicianId, todayStr) {
   const query = db('tech_notifications')
     .where({ type: ADVISORY_NOTIFICATION_TYPE, technician_id: technicianId })
-    .whereRaw("payload->>'job_id' = ?", [String(jobId)])
     .whereRaw('created_at >= ?::date', [todayStr]);
   const rows = typeof query.select === 'function'
     ? await query.select('payload')
@@ -278,7 +276,10 @@ async function readFawnSafe(lat, lng, cache, readFawn) {
   return cache.get(key);
 }
 
-const BANNER_TITLE = { storm: 'Storm near your next stop', advisory: 'Weather warning' };
+const BANNER = {
+  storm: { title: 'Storm near your next stop', techAlert: 'tech_storm' },
+  advisory: { title: 'Weather warning', techAlert: 'tech_weather' },
+};
 const eventNames = (list) => (list.length ? list.map((a) => a.event) : undefined);
 
 async function sweep(now = new Date(), { readFawn } = {}) {
@@ -340,7 +341,7 @@ async function sweep(now = new Date(), { readFawn } = {}) {
       // Heat / wind advisories are alert-only safety banners — NEVER a rain-out reschedule prompt.
       // Evaluated independently of storm nudges so a simultaneous heat/wind advisory is not hidden
       // behind a storm card, and deduped per hazard category.
-      const sentCategories = await sentAdvisoryCategoriesToday(job.id, job.technician_id, todayStr);
+      const sentCategories = await sentAdvisoryCategoriesToday(job.technician_id, todayStr);
       const unseenAdvisories = signal.advisories.filter(
         (a) => !sentCategories.has('__legacy__') && !sentCategories.has(String(a.category || a.event)),
       );
@@ -367,7 +368,7 @@ async function sweep(now = new Date(), { readFawn } = {}) {
       try {
         await db('tech_notifications').insert(item.row);
         counts[item.kind] += 1;
-        await pushFieldTechnician(job.technician_id, { title: BANNER_TITLE[item.kind], body: item.row.message, tag: `${item.row.type}:${job.id}` });
+        await pushFieldTechnician(job.technician_id, { ...BANNER[item.kind], body: item.row.message, tag: `${item.row.type}:${job.id}` });
       } catch (err) {
         logger.error(`[storm-watch] ${item.kind} insert failed for job ${job.id}: ${err.message}`);
       }
@@ -384,5 +385,5 @@ module.exports = {
   sweep,
   NOTIFICATION_TYPE,
   ADVISORY_NOTIFICATION_TYPE,
-  _test: { peakRainChance, stormSignal, stormMessage, upcomingStops, RAIN_CHANCE_THRESHOLD, THUNDER_CHANCE_THRESHOLD, displayTime },
+  _test: { peakRainChance, stormSignal, stormMessage, upcomingStops, RAIN_CHANCE_THRESHOLD, THUNDER_CHANCE_THRESHOLD, displayTime, sentAdvisoryCategoriesToday },
 };

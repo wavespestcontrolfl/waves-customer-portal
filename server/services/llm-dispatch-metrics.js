@@ -93,7 +93,8 @@ const EPISODIC_LANE_RE = /:(?:sealed|backfill|replay)$/;
 // window.
 //   visitBrief        pre-visit brief rewrite, removed 2026-10-03 (#5835)
 //   jobCardParagraph  job card paragraph rewrite, removed 2026-10-03 (#5752)
-const RETIRED_POLICIES = new Set(['visitBrief', 'jobCardParagraph']);
+//   callResearch      nightly call-research miner, removed 2026-12-24 (#10961)
+const RETIRED_POLICIES = new Set(['visitBrief', 'jobCardParagraph', 'callResearch']);
 
 // Backup-only routes run only when another provider path fails, so a silent
 // day is their healthy state, never "may have stopped running". They are
@@ -118,24 +119,20 @@ const ON_DEMAND_POLICIES = new Set(['contentDraft']);
 //   imageScreen     blog hero-image screen (lane image_screen)
 //   visionAnalysis  hero-image alt text (hero_alt) + visit photo reads
 //   callExtraction  call transcript extraction, one run per recorded call
-//   callResearch    nightly call-research miner (03:05 ET), one run per new
-//                   recorded inbound call of the day before
 // The two image lanes run only on a day the content pipeline makes a hero
 // image. Prod 10-22, 10-31 and 11-06 had none: each alarmed "made ZERO calls
 // yesterday", and both lanes ran again the next day. callExtraction runs
 // only when a recorded call arrives: Sun 2026-11-22 had 0 inbound calls at
 // Twilio (Twilio = call_log in the weekly call audit) and alarmed the same
 // way. A recorded call that is never processed is the call stall watchdog's
-// alarm, not this one. callResearch mines the day before's new calls each
-// night: on 11-23 ET its 03:05 run (job_health success) had the 0 calls of
-// 11-22 to mine and alarmed "ZERO calls yesterday"; 11-24 made 10 calls.
+// alarm, not this one.
 // smsOperationalActions: runs only when a customer texts, so one quiet day is normal.
 // techSnapId: runs only when a technician snaps a field photo, so quiet days are normal.
 // estimateVision: runs only on live property lookups / quote vision legs; quiet weekend days with 0 lookups are normal.
 // fastStructuredInteractive: runs only on tech visit voice/lane/typed facts, unknown-sender SMS solicitation screening,
 //   and complex reschedule time parsing; quiet weekend days with 0 completed visits and 0 unknown-sender texts are normal.
 const EVENT_DRIVEN_POLICIES = new Set([
-  'imageScreen', 'visionAnalysis', 'callExtraction', 'callResearch',
+  'imageScreen', 'visionAnalysis', 'callExtraction',
   'smsOperationalActions', 'techSnapId', 'estimateVision', 'fastStructuredInteractive',
 ]);
 
@@ -686,6 +683,7 @@ async function ledgerCall(provider, requestedModel, fn, { promptVersion = null, 
   try {
     value = await fn();
   } catch (err) {
+    if (err.notSent) throw err; // refused here before it went out (spoken-wallet.js): no provider call to record
     // The adapters' own reason (`<provider>_<status>`, `<provider>_timeout`),
     // plus `invalid_response` when a 200 body fails JSON decoding (`resp.json()`
     // throws SyntaxError) — llm/call.js requires this module, so its require is lazy.
@@ -711,7 +709,7 @@ async function ledgerCall(provider, requestedModel, fn, { promptVersion = null, 
     errorCode,
     usage: extractUsage(provider, value),
     latencyMs: Math.round(performance.now() - t0),
-    providerRef: provider === 'gemini' ? (value?.responseId || value?.id) : value?.id,
+    providerRef: (provider === 'gemini' && value?.responseId) || value?.id,
     promptVersion,
     laneId,
     policyLabel: policy,

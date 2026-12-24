@@ -27,8 +27,11 @@ import {
   Textarea,
 } from "../../components/ui";
 import ReviewCatchUpList from "../../components/admin/ReviewCatchUpList";
+import { CompactStatSummary } from "../../components/admin/CompactStatSummary";
+import { BarList, BarRow, ChartFigures } from "../../components/dashboard/chartPrimitives";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import useOutreachPipeline from "./useOutreachPipeline";
+import { formatETDateOnly } from "../../lib/timezone";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
@@ -352,13 +355,13 @@ const DECISION_LABELS = {
   smart_window: "Day-0 ask at the smart send window",
   after_report: "Day-0 ask about 10 minutes after the report text",
   operator_timing: "Day-0 ask at the time chosen on the completion panel",
-  customer_requested: "Customer asked for the link — next cadence tick",
+  customer_requested: "Customer asked for the link: next cadence tick",
   immediate: "First touch sending now",
   opener_in_flight: "Series final parked until the opener's send settles",
   follow_up_scheduled: "Follow-up scheduled",
   // The runner's 3-day-rule hold and its fail-closed re-check (owner ruling
   // 2026-09-07); a private check-in that kept its day never carries these.
-  spacing: "Held for the 3-day rule — next ask at last ask + 72 h",
+  spacing: "Held for the 3-day rule: next ask at last ask + 72 h",
   spacing_lookup_unavailable: "Re-checking the last ask (3-day rule)",
   send_window: "Held for the 8 AM–8 PM send window",
   provider_retry: "Provider retry",
@@ -382,7 +385,7 @@ function holdDetailText(d) {
   const x = d.detail;
   if (!x) return null;
   if (d.reason === "ask_held_repeat") {
-    return `Held text: "${x.heldBody || ""}" — repeats step ${Number(x.earlierStep) + 1}: "${x.earlierQuote || ""}"`;
+    return `Held text: "${x.heldBody || ""}" repeats step ${Number(x.earlierStep) + 1}: "${x.earlierQuote || ""}"`;
   }
   if (x.hold) return `Hold: ${HOLD_KIND_TEXT[x.hold] || String(x.hold).replace(/_/g, " ")}${x.heldSince ? ` since ${fmtETWhen(x.heldSince)}` : ""}`;
   return null;
@@ -414,12 +417,12 @@ export function decisionLine(seq, sequencesEnabled) {
   // 24h, clears) a parked one — so say that, not a Stop this page does not
   // have (codex #4140 r18 P2).
   if (sequencesEnabled !== true)
-    return `Paused — cadences are off (GATE_REVIEW_SEQUENCES / GATE_CRON_JOBS)${sequencesEnabled == null ? " or the gate state is unavailable" : ""} · Owner action: turn the gates on${seq.parked ? " — the parked final is redeemed by the next sweep" : ""}`;
+    return `Paused: cadences are switched off${sequencesEnabled == null ? " or their state could not be read" : ""} · Owner action: switch cadences on${seq.parked ? " (the held last text is then sent or cleared at the next check)" : ""}`;
   if (seq.sending) return "Sending now · Owner action: none";
   // Overdue by more than 7 days: the worker retires the row as stale at its
   // next pickup instead of sending (codex #4140 r24 P2) — no send time exists.
   if (seq.staleRetire)
-    return "Overdue over 7 days — retired as stale at the next tick, nothing sends · Owner action: re-enroll from a completion if a review ask is still wanted";
+    return "Overdue over 7 days: retired as stale at the next tick, nothing sends · Owner action: re-enroll from a completion if a review ask is still wanted";
   // A parked series final (deferred until the opener's send settles) is a
   // durable enrollment the redemption sweep redeems — not "no cadence"
   // (codex #4140 r12 P2). It needs no branch of its own: its stored
@@ -547,7 +550,8 @@ function apiToCustomer(row) {
     phone: row.phone || "",
     phoneF: fmtPh(row.phone || ""),
     email: "",
-    lastDate: svcDate ? fmtDate(svcDate) : "—",
+    // A visit day is a calendar day: read as a moment it shows the day before in Eastern time.
+    lastDate: formatETDateOnly(row.lastServiceDate) || "—",
     lastSvc: svc,
     // No technician in the candidates feed: the server resolves the tech
     // from the latest completed service when the drawer sends none.
@@ -689,8 +693,8 @@ function PipelineSearchNote({ search, empty }) {
 // ══════════════════════════════════════════════════════════════
 // MAIN COMPONENT
 // ══════════════════════════════════════════════════════════════
-export default function ReviewVelocityEngine() {
-  const [page, setPage] = useState("dashboard");
+// The Reviews page owns the view row: `view` is dashboard, pipeline, never-asked or log.
+export default function ReviewVelocityEngine({ view: page = "dashboard", onOpenPipeline, onOwnerList }) {
   const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -710,7 +714,6 @@ export default function ReviewVelocityEngine() {
   // GATE_REVIEW_SEQUENCES && GATE_CRON_JOBS as the candidates response reports
   // them; null until known.
   const [sequencesEnabled, setSequencesEnabled] = useState(null);
-  const [catchUpList, setCatchUpList] = useState(false); // the owner's login only
   const [drawerCustId, setDrawerCustId] = useState(null);
   const [sendingRowIds, setSendingRowIds] = useState({});
   const sendingRowIdsRef = useRef(new Set());
@@ -776,7 +779,7 @@ export default function ReviewVelocityEngine() {
     const candidates = adminFetch("/admin/reviews/outreach-candidates")
       .then((d) => {
         setCustomers((d.customers || []).map(apiToCustomer));
-        setCatchUpList(d.catchUpList === true);
+        onOwnerList?.(d.catchUpList === true); // the owner's login only
         // The gate rides with the rows (codex #4140 r15 P2); an absent value
         // stays unknown, which decisionLine treats as paused.
         setSequencesEnabled(
@@ -960,16 +963,6 @@ export default function ReviewVelocityEngine() {
     [eligible],
   );
 
-  const tabs = [
-    { key: "dashboard", label: "Dashboard" },
-    { key: "pipeline", label: "Pipeline", count: pipelineList.length },
-    ...(catchUpList ? [{ key: "never-asked", label: "Never asked" }] : []),
-    {
-      key: "log",
-      label: "Activity",
-    },
-  ];
-
   // ── Actions ──
   const quickSend = async (id) => {
     if (sendingRowIdsRef.current.has(id)) return;
@@ -1039,25 +1032,6 @@ export default function ReviewVelocityEngine() {
   };
   return (
     <div className="text-zinc-900">
-      {/* Nav tabs */}
-      <div className="flex justify-center mb-[20px]">
-        {" "}
-        <Card className="u-mobile-slider inline-flex flex-wrap items-center gap-[4px] p-[4px]">
-          {tabs.map((t) => (
-            <Button
-              key={t.key}
-              onClick={() => setPage(t.key)} aria-pressed={page === t.key}
-            >
-              {t.label}
-              {t.count !== undefined && (
-                <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] rounded-md text-ui-body font-medium ml-[6px]">
-                  {t.count}
-                </span>
-              )}
-            </Button>
-          ))}
-        </Card>{" "}
-      </div>
       {/* Load banner */}
       {loading && (
         <Card className="p-[14px] text-ui-body text-zinc-900 mb-[14px]">
@@ -1084,7 +1058,7 @@ export default function ReviewVelocityEngine() {
           onRetryAnalytics={loadAnalytics}
           onSelectLocation={(locId) => {
             setLocationFilter(locId);
-            setPage("pipeline");
+            onOpenPipeline?.();
           }}
         />
       )}
@@ -1167,14 +1141,21 @@ export default function ReviewVelocityEngine() {
 
 // Review asks nobody sends: the QR on digital business cards (/l, kind 'card'), and the /rv codes on printed cards,
 // badges and the staff app. Each tile shows only once there is something to count.
+// A stored template key in readable words ("day0_ask_tech_voice" reads "Day 0 ask tech voice"); a stored channel in staff words.
+const templateName = (key) => {
+  const words = String(key || "standard").replace(/_/g, " ").replace(/^day(\d)/, "day $1");
+  return words[0].toUpperCase() + words.slice(1);
+};
+const CHANNEL_WORDS = { sms: "Text", email: "Email" };
+
 function scanKpis(analytics) {
   const { cardScans, reviewCodeScans: codes } = analytics || {};
   const kpis = [];
   if (cardScans?.cards > 0) {
     kpis.push({
-      label: "Card QR Scans",
+      label: "Card scans",
       value: cardScans.windowScans ?? 0,
-      desc: `from ${cardScans.cards} digital cards (${cardScans.days ?? 90}d) · ${cardScans.scans} all-time`,
+      sub: `from ${cardScans.cards} digital cards (${cardScans.days ?? 90}d) · ${cardScans.scans} all-time`,
     });
   }
   if (codes) {
@@ -1183,9 +1164,9 @@ function scanKpis(analytics) {
     // A badge scan is already in its office's count.
     const badges = list(codes.badges.map(({ tech, scans }) => [`${tech[0].toUpperCase()}${tech.slice(1)}`, scans]));
     kpis.push({
-      label: "Review Code Scans",
+      label: "Code scans",
       value: codes.scans,
-      desc: [`in last ${codes.days}d`, offices, badges && `from badges: ${badges}`].filter(Boolean).join(" · "),
+      sub: [`in last ${codes.days}d`, offices, badges && `from badges: ${badges}`].filter(Boolean).join(" · "),
     });
   }
   return kpis;
@@ -1215,56 +1196,27 @@ function Dashboard({
     0,
   );
   const kpis = [
-    {
-      label: "In Pipeline",
-      value: customers.length,
-      desc: "Active customers without a review",
-    },
-    {
-      label: "Requests Sent",
-      value: f.sent ?? "—",
-      desc: "review asks sent (90d)",
-    },
-    {
-      label: "Reviews Landed",
-      value: shown(reviewsLanded),
-      desc: "Google reviews in last 90d",
-    },
-    {
-      label: "Click→Google",
-      value: f.conversionRate != null ? `${f.conversionRate}%` : "—",
-      desc: analytics
-        ? `${f.reviewed ?? 0} of ${f.sent ?? 0} asks converted`
-        : "asks converted",
-    },
+    { label: "Pipeline", value: customers.length },
+    { label: "Reviews, last 90 days", value: shown(reviewsLanded) },
     ...scanKpis(analytics),
   ];
-  // Conversion funnel stages + channel split for the reporting strip.
-  const funnelStages = [
-    {
-      label: "Sent",
-      value: shown(f.sent ?? 0),
-    },
-    {
-      label: "Opened",
-      value: shown(f.opened ?? 0),
-      rate: f.openRate,
-    },
-    {
-      label: "Rated",
-      value: shown(f.rated ?? 0),
-    },
-    {
-      label: "Click→Google",
-      value: shown(f.reviewed ?? 0),
-      rate: f.conversionRate,
-    },
-  ];
-  const byChannel = analytics?.byChannel || [];
+  // The asks of the last 90 days, step by step, on the scale of what was sent.
+  const funnel = [
+    ["Sent", f.sent],
+    ["Opened", f.opened, f.openRate],
+    ["Rated", f.rated],
+    ["Went to Google", f.reviewed, f.conversionRate],
+  ].map(([label, count, rate]) => ({
+    label, amount: count ?? 0, value: shown(`${count ?? 0}${rate == null ? "" : ` · ${rate}%`}`),
+  }));
+  const sentRate = (row) => `${row.sent} sent · ${row.sent > 0 ? Math.round((row.reviewed / row.sent) * 100) : 0}%`;
   const byTemplate = (analytics?.byTemplate || [])
     .slice()
     .sort((a, b) => b.sent - a.sent)
-    .slice(0, 5);
+    .slice(0, 5)
+    .map((t) => ({ label: templateName(t.templateKey), value: sentRate(t), amount: t.sent }));
+  const reviewsAt = (id) => (analytics?.googleByLocation || []).find((r) => r.locationId === id)?.reviews ?? 0;
+  const mostReviews = Math.max(...GBP_LOCATIONS.map((loc) => reviewsAt(loc.id)), 1);
   return (
     <div>
       {analyticsError && (
@@ -1279,237 +1231,46 @@ function Dashboard({
           <Button onClick={onRetryAnalytics}>Retry</Button>
         </Card>
       )}
-      {/* KPIs */}
+      <CompactStatSummary className="mb-[20px]" items={kpis} />
       <div className="mb-[20px]">
-        {" "}
-        <div className="flex justify-between items-center mb-[10px]">
-          {" "}
-          <div className="text-ui-body font-medium">Review Pipeline</div>{" "}
-          <SectionLabel>Last 90 Days</SectionLabel>{" "}
-        </div>{" "}
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
-          {kpis.map((k) => (
-            <Card
-              key={k.label}
-              className="relative overflow-hidden px-[10px] py-3 sm:px-[18px] sm:py-4"
-            >
-              {" "}
-              <div className="text-[28px] font-medium mb-[2px]">{k.value}</div>{" "}
-              <div className="text-ui-body font-medium text-zinc-900 mb-[4px]">
-                {k.label}
-              </div>{" "}
-              <div className="text-ui-body text-zinc-900">{k.desc}</div>{" "}
-            </Card>
-          ))}
-        </div>{" "}
-      </div>
-      {/* Conversion Funnel + channel/template performance */}
-      <div className="mb-[20px]">
-        <div className="text-ui-body font-medium mb-[10px]">
-          Conversion Funnel
-        </div>
+        <div className="text-ui-body font-medium mb-[10px]">Asks, last 90 days</div>
         <div className="grid grid-cols-1 gap-3 sm:[grid-template-columns:1.4fr_1fr]">
-          {/* Funnel bars */}
           <Card className="p-[16px]">
-            {funnelStages.map((s, i) => {
-              const top = Number(funnelStages[0].value) || 0;
-              const pct = top > 0 ? Math.round((s.value / top) * 100) : 0;
-              return (
-                <div
-                  key={s.label}
-                  className={
-                    i < funnelStages.length - 1 ? "mb-[10px]" : undefined
-                  }
-                >
-                  <div className="flex justify-between mb-[4px]">
-                    <span className="text-ui-body font-medium text-zinc-900">
-                      {s.label}
-                    </span>
-                    <span className="text-ui-body font-medium">
-                      {s.value}
-                      {s.rate != null && (
-                        <span className="text-zinc-900 font-medium">
-                          {" "}
-                          · {s.rate}%
-                        </span>
-                      )}
-                    </span>
-                  </div>
-                  <progress
-                    className="h-2 w-full accent-[var(--waves-ocean)]"
-                    value={pct}
-                    max="100"
-                    aria-label={`${s.label} conversion`}
-                  />
-                </div>
-              );
-            })}
+            <BarList label="Asks" rows={funnel} max={funnel[0].amount} />
           </Card>
-          {/* Channel + top templates */}
-          <Card className="p-[16px]">
-            <SectionLabel>By Channel</SectionLabel>
-            {byChannel.length === 0 ? (
-              <div className="text-ui-body text-zinc-900 mb-[10px]">
-                {analytics ? "No sends yet" : "Unavailable"}
-              </div>
-            ) : (
-              <div className="flex gap-[8px] flex-wrap mb-[12px]">
-                {byChannel.map((ch) => (
-                  <div
-                    key={ch.channel}
-                    className="flex-[1] min-w-[90px] bg-white rounded-md px-[10px] py-2"
-                  >
-                    <div className="text-ui-body text-zinc-900">
-                      {ch.channel}
-                    </div>
-                    <div className="text-ui-body font-medium">{ch.sent}</div>
-                    <div className="text-ui-body text-zinc-900">
-                      {ch.sent > 0
-                        ? Math.round((ch.reviewed / ch.sent) * 100)
-                        : 0}
-                      % converted
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-            <SectionLabel>Top Templates</SectionLabel>
-            {byTemplate.length === 0 ? (
-              <div className="text-ui-body text-zinc-900">
-                {analytics ? "No sends yet" : "Unavailable"}
-              </div>
-            ) : (
-              byTemplate.map((t) => (
-                <div
-                  key={t.templateKey}
-                  className="flex justify-between border-b border-hairline border-zinc-200 py-[3px] text-ui-body"
-                >
-                  <span className="text-zinc-900">{t.templateKey}</span>
-                  <span className="text-zinc-900">
-                    {t.sent} sent ·{" "}
-                    {t.sent > 0 ? Math.round((t.reviewed / t.sent) * 100) : 0}%
-                  </span>
-                </div>
-              ))
-            )}
-            <div className="mt-[10px] flex flex-wrap gap-3">
-              <div className="text-ui-body text-zinc-900">
-                Active cadences:{" "}
-                <span className="font-medium text-zinc-900">
-                  {shown(analytics?.activeSequences ?? 0)}
-                </span>
-              </div>
-              <div className="text-ui-body text-zinc-900">
-                Win-back pool:{" "}
-                <span className="font-medium text-zinc-900">
-                  {winback.length}
-                </span>
-              </div>
-              <div className="text-ui-body text-zinc-900">
-                In queue:{" "}
-                <span className="font-medium text-zinc-900">
-                  {queue.length}
-                </span>
-              </div>
-            </div>
+          <Card className="grid content-start gap-[14px] p-[16px]">
+            <SectionLabel>Templates</SectionLabel>
+            <BarList label="Templates" rows={byTemplate} />
+            <ChartFigures items={[
+              ...(analytics?.byChannel || []).map((ch) => [CHANNEL_WORDS[ch.channel] || ch.channel, sentRate(ch)]),
+              ["Cadences", shown(analytics?.activeSequences ?? 0)],
+              ["Queued", queue.length],
+              ["Win-back", winback.length],
+            ]} />
           </Card>
         </div>
       </div>
-      {/* GBP Cards */}
       <div className="mb-[20px]">
-        {" "}
-        <div className="flex justify-between items-center mb-[10px]">
-          {" "}
-          <div className="text-ui-body font-medium">Review Routing</div>{" "}
-        </div>{" "}
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
+        <div className="text-ui-body font-medium mb-[10px]">Offices</div>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           {GBP_LOCATIONS.map((loc) => {
-            const locCusts = customers.filter((c) => c.gbpId === loc.id);
-            // Reviewed + asked now come from real analytics (audit O1), not the
-            // candidate pool. "Reviewed" = actual Google reviews landed for this
-            // GBP in 90d; "Asked" = review asks sent; Conv = clicked→Google.
-            const gbpRow = (analytics?.googleByLocation || []).find(
-              (r) => r.locationId === loc.id,
-            );
-            const locRow = (analytics?.byLocation || []).find(
-              (r) => r.locationId === loc.id,
-            );
-            const locReviewed = shown(gbpRow?.reviews ?? 0);
-            const locSent = locRow?.sent ?? 0;
-            const locConverted = locRow?.reviewed ?? 0;
-            const locQueue = locCusts.filter(
-              (c) => !c.suppressed && c.stage === "not_contacted",
-            ).length;
+            const reviews = reviewsAt(loc.id);
+            const asked = (analytics?.byLocation || []).find((r) => r.locationId === loc.id)?.sent ?? 0;
+            const toAsk = customers.filter((c) => c.gbpId === loc.id && !c.suppressed && c.stage === "not_contacted").length;
             return (
-              <Card
-                key={loc.id}
-                onClick={() => onSelectLocation(loc.id)}
-                className="cursor-pointer p-[14px] sm:p-[18px]"
-              >
-                {" "}
-                <div className="mb-[10px] flex flex-wrap items-start justify-between gap-x-2 sm:mb-[14px]">
-                  {" "}
-                  <div className="text-ui-body font-medium">
-                    {loc.name}
-                  </div>{" "}
-                  <Tag type="acc">{locCusts.length} {locCusts.length === 1 ? "customer" : "customers"}</Tag>{" "}
-                </div>
-                {/* Stat strip — 2×2 on phones, 4-col single row on desktop so each
-                    number gets more horizontal space and reads cleanly at a glance. */}
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {[
-                    {
-                      v: locReviewed,
-                      l: "Reviewed",
-                    },
-                    {
-                      v: shown(locSent),
-                      l: "Asked",
-                    },
-                    {
-                      v: locQueue,
-                      l: "In Queue",
-                    },
-                    {
-                      v: shown(`${locSent > 0 ? Math.round((locConverted / locSent) * 100) : 0}%`),
-                      l: "Conv Rate",
-                    },
-                  ].map((s) => (
-                    <div
-                      key={s.l}
-                      className="rounded-md bg-white px-1 py-2 text-center"
-                    >
-                      {" "}
-                      <div className="text-ui-body font-medium text-zinc-900">
-                        {s.v}
-                      </div>{" "}
-                      <div className="text-ui-body text-zinc-900 mt-[2px]">
-                        {s.l}
-                      </div>{" "}
-                    </div>
-                  ))}
-                </div>{" "}
-                <a
-                  href={loc.reviewUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => e.stopPropagation()}
-                  title={loc.reviewUrl}
-                  className="mt-[10px] inline-flex min-h-11 items-center border-b border-dotted border-zinc-200 text-ui-body text-zinc-900 no-underline"
-                >
-                  Open review link
-                </a>{" "}
+              <Card key={loc.id} onClick={() => onSelectLocation(loc.id)} className="cursor-pointer p-[14px]">
+                <BarRow label={loc.name} value={shown(`${reviews} review${reviews === 1 ? "" : "s"}`)} share={(reviews / mostReviews) * 100}>
+                  <div className="mt-1 text-14 text-ink-secondary u-nums">{shown(`${asked} asked`)} · {toAsk} to ask</div>
+                </BarRow>
               </Card>
             );
           })}
-        </div>{" "}
+        </div>
       </div>
       {/* Review Velocity — actual Google reviews landed per week (90d) */}
       <div className="mb-[20px]">
         {" "}
-        <div className="text-ui-body font-medium mb-[10px]">
-          Review Velocity
-        </div>{" "}
+        <div className="text-ui-body font-medium mb-[10px]">Weekly</div>{" "}
         {analytics ? (
           <VelocityChart velocity={analytics.velocity || []} />
         ) : (
@@ -1521,9 +1282,7 @@ function Dashboard({
       {/* Recent Activity */}
       <div>
         {" "}
-        <div className="text-ui-body font-medium mb-[10px]">
-          Recent Activity
-        </div>{" "}
+        <div className="text-ui-body font-medium mb-[10px]">Recent</div>{" "}
         <ActivityList log={activityLog} max={8} />{" "}
       </div>{" "}
     </div>
@@ -1653,27 +1412,19 @@ function Pipeline({
     },
     {
       key: "hot",
-      label: "Hot Leads",
+      label: "Hot",
     },
     {
       key: "not_contacted",
-      label: "Not Contacted",
+      label: "To ask",
     },
     {
       key: "sms_sent",
-      label: "SMS Sent",
+      label: "Asked",
     },
     {
       key: "reminded",
       label: "Reminded",
-    },
-    {
-      key: "reviewed",
-      label: "Reviewed",
-    },
-    {
-      key: "issue",
-      label: "Issues",
     },
     {
       key: "winback",
@@ -1706,7 +1457,6 @@ function Pipeline({
     <div>
       {dialog}
       {" "}
-      <div className="text-ui-body font-medium mb-[0px]">Review Pipeline</div>
       {/* Filter bar */}
       <div className="mb-[12px] flex flex-wrap items-center gap-2 border-b border-hairline border-zinc-200 py-3">
         {" "}
@@ -1768,12 +1518,8 @@ function Pipeline({
                 />
               </TH>
               <TH>Customer</TH>
-              <TH>Location / GBP</TH>
-              <TH>Score</TH>
-              <TH>Sentiment</TH>
-              <TH>Stage</TH>
               <TH>Last Service</TH>
-              <TH>Seq Step</TH>
+              <TH>Asked</TH>
               <TH>Actions</TH>
             </TR>
           </THead>
@@ -1798,36 +1544,13 @@ function Pipeline({
                       onChange={() => toggleSel(c.id)}
                     />
                   </TD>
-                  <TD data-label="Customer">
+                  <TD>
                     <div className="font-medium text-ui-body text-zinc-900">
                       {c.name}
                     </div>
-                  </TD>
-                  <TD data-label="Location / GBP">
-                    <div><Tag type="acc">{c.gbpName}</Tag></div>
-                  </TD>
-                  <TD data-label="Score">
-                    <div className="flex items-center gap-[6px]">
-                      <progress
-                        className="h-2 w-20 accent-[var(--waves-ocean)]"
-                        value={c.score}
-                        max="100"
-                        aria-label={`${c.score} review score`}
-                      />
-                      <span className="text-ui-body font-medium">
-                        {c.score}
-                      </span>
-                    </div>
-                  </TD>
-                  <TD data-label="Sentiment">
-                    <div><Tag type={SENTIMENT_TAGS[c.sentiment] || "acc"}>
-                      {c.sentiment}
-                    </Tag></div>
-                  </TD>
-                  <TD data-label="Stage">
-                    <div><Tag type={STAGES[c.stage]?.tag || "acc"}>
-                      {STAGES[c.stage]?.label || c.stage}
-                    </Tag></div>
+                    <div className="text-ui-body text-ink-secondary">{c.gbpName}</div>
+                    {/* Their last rating was 4 or lower: the one thing to know before asking. */}
+                    {c.sentiment === "issue" && <Tag type={SENTIMENT_TAGS.issue}>Low rating</Tag>}
                   </TD>
                   <TD data-label="Last service">
                     <div className="text-ui-body text-zinc-900">
@@ -1837,7 +1560,7 @@ function Pipeline({
                       {c.lastDate} · {c.daysAgo}d ago
                     </div>
                   </TD>
-                  <TD data-label="Step">
+                  <TD data-label={c.sequence || c.seqStep > 0 ? "Asked" : undefined}>
                     {c.sequence ? (
                       <>
                         <Tag type="blu">
@@ -1847,10 +1570,8 @@ function Pipeline({
                           {decisionLine(c.sequence, sequencesEnabled)}
                         </div>
                       </>
-                    ) : c.seqStep > 0 ? (
+                    ) : c.seqStep > 0 && (
                       <Tag type="acc">Asked {c.askCount}×</Tag>
-                    ) : (
-                      <span className="text-zinc-900 text-ui-body">—</span>
                     )}
                   </TD>
                   <TD className="whitespace-nowrap">
@@ -1933,7 +1654,7 @@ function Pipeline({
                         <Button
                           type="button"
                           disabled={isStartingCadence}
-                          title="Start a Day 0/3/4 review cadence"
+                          title="Start a review cadence"
                           onClick={(e) => {
                             e.stopPropagation();
                             quickStartSequence(c.id);
@@ -1951,7 +1672,7 @@ function Pipeline({
                         }}
                         className=""
                       >
-                        Edit
+                        Open
                       </Button>
                     </div>
                   </TD>
@@ -1979,10 +1700,6 @@ function ActivityLogPage({ activityLog, error, onRetry }) {
   return (
     <div>
       {" "}
-      <div className="flex justify-between items-center mb-[16px]">
-        {" "}
-        <div className="text-ui-body font-medium">Activity Log</div>{" "}
-      </div>{" "}
       {error && (
         <Card className="mb-[14px] flex items-center justify-between gap-3 p-[14px] text-ui-body text-alert-fg">
           <span>{error}</span>
@@ -1994,12 +1711,7 @@ function ActivityLogPage({ activityLog, error, onRetry }) {
   );
 }
 function ActivityList({ log, max }) {
-  if (!log.length)
-    return (
-      <p className="text-zinc-900 p-[20px] text-center text-ui-body">
-        No activity yet. Send your first review request!
-      </p>
-    );
+  if (!log.length) return null;
   const iconMap = {
     sent: "→",
     sms: "→",

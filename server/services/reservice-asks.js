@@ -37,7 +37,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const RESERVICE_SERVICE_KEYS = new Set(['pest_re_service', 'lawn_re_service']);
 const RODENT_FOLLOWUP_KEY = 'rodent_trapping_followup';
 // The columns reservice-office-request.js reads for the same rows.
-const SMS_COLUMNS = ['id', 'message_body', 'message_type', 'created_at'];
+const SMS_COLUMNS = ['id', 'message_body', 'message_type', 'created_at', 'metadata'];
 const CALL_COLUMNS = ['id', 'call_summary', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status', 'processing_status', 'call_outcome', 'answered_by', 'created_at'];
 
 const CALL_LEAD = 'On your call, you mentioned';

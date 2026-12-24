@@ -263,8 +263,7 @@ final class WavesPayGlassesTests: XCTestCase {
 
         let morning = Date(timeIntervalSince1970: 1_798_030_800) // morning ET
         let ev1 = mon.evaluate(GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: 65, chargingState: "notCharging", donState: "donned", thermalLevel: "none", phoneThermalLevel: "nominal", compatibility: "deviceUpdateRequired"), now: morning)
-        XCTAssertTrue(ev1.contains { $0.kind == "morningBatteryLow" })
-        XCTAssertTrue(ev1.contains { $0.kind == "firmwareUpdateRequired" })
+        XCTAssertEqual(ev1.map(\.kind), ["firmwareUpdateRequired"], "65% in the morning is no alert.")
 
         // Low 20% then Critical 10% (flushes & stops camera).
         let ev20 = mon.evaluate(GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: 20, chargingState: "notCharging", thermalLevel: "none"), now: morning.addingTimeInterval(600))
@@ -272,11 +271,68 @@ final class WavesPayGlassesTests: XCTestCase {
         let ev10 = mon.evaluate(GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: 10, chargingState: "notCharging", thermalLevel: "none"), now: morning.addingTimeInterval(900))
         XCTAssertTrue(ev10.contains { $0.kind == "batteryCritical10" && $0.shouldFlushAndStopCamera })
 
-        // Charging >=95% while connected fires batteryFull once.
+        // Charged is no alert.
         let evFull = mon.evaluate(GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: 96, chargingState: "charging", thermalLevel: "none"), now: morning.addingTimeInterval(1800))
-        XCTAssertTrue(evFull.contains { $0.kind == "batteryFull" })
-        let evFullRepeat = mon.evaluate(GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: 99, chargingState: "charging", thermalLevel: "none"), now: morning.addingTimeInterval(1900))
-        XCTAssertFalse(evFullRepeat.contains { $0.kind == "batteryFull" })
+        XCTAssertTrue(evFull.isEmpty)
+    }
+
+    private func worn(_ battery: Int, _ charging: String = "notCharging", don: String = "donned") -> GlassesHealthSnapshot {
+        GlassesHealthSnapshot(connected: true, deviceName: "HSTN", batteryLevel: battery, chargingState: charging, donState: don, thermalLevel: "none")
+    }
+
+    // iOS closes and starts the app many times a day.
+    func testABatteryAlertComesOnceAlsoWhenTheAppStartsAgain() {
+        let suite = "waves.test.battery.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let t0 = Date(timeIntervalSince1970: 1_798_030_800)
+        func afterAStart(_ snapshot: GlassesHealthSnapshot, mayAlert: Bool = true) -> [String] {
+            GlassesHealthMonitor(defaults: defaults).evaluate(snapshot, now: t0, mayAlert: mayAlert).map(\.kind)
+        }
+        XCTAssertEqual(afterAStart(worn(19), mayAlert: false), ["batteryLow20"])
+        XCTAssertEqual(afterAStart(worn(19)), ["batteryLow20"], "Not shown while signed out, so it was not sent yet.")
+        XCTAssertEqual(afterAStart(worn(18)), [])
+        XCTAssertEqual(afterAStart(worn(9)), ["batteryCritical10"])
+        XCTAssertEqual(afterAStart(worn(8)), [])
+        XCTAssertEqual(afterAStart(worn(12, "charging")), [])
+        XCTAssertEqual(afterAStart(worn(19)), ["batteryLow20"], "After charging it counts again.")
+    }
+
+    func testGlassesThatLieAroundAskOnceToBeCharged() {
+        let suite = "waves.test.charge.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let nine = Calendar(identifier: .gregorian).date(from: DateComponents(timeZone: TimeZone(identifier: "America/New_York"), year: 2026, month: 12, day: 28, hour: 9))!
+        // A new monitor each time: the app was started again.
+        func planned(_ snapshot: GlassesHealthSnapshot, minute: Double, authorized: Bool = true) -> Double? {
+            let mon = GlassesHealthMonitor(defaults: defaults), now = nine.addingTimeInterval(minute * 60)
+            _ = mon.evaluate(snapshot, now: now)
+            mon.refreshChargeReminder(authorized: authorized, now: now)
+            return mon.chargePlannedAt.map { $0.timeIntervalSince(nine) / 60 }
+        }
+        XCTAssertNil(planned(worn(70), minute: 0))
+        XCTAssertNil(planned(worn(100, don: "doffed"), minute: 1), "Full: nothing to charge.")
+        XCTAssertNil(planned(worn(70, "charging", don: "doffed"), minute: 2))
+        XCTAssertNil(planned(worn(70, don: "unknown"), minute: 3))
+        XCTAssertNil(planned(worn(70, don: "doffed"), minute: 4, authorized: false))
+        XCTAssertEqual(planned(worn(70, don: "doffed"), minute: 5), 20)
+        let started = GlassesHealthMonitor(defaults: defaults)
+        started.refreshChargeReminder(authorized: true, now: nine.addingTimeInterval(600))
+        _ = started.evaluate(GlassesHealthSnapshot(connected: false), now: nine.addingTimeInterval(601))
+        started.refreshChargeReminder(authorized: true, now: nine.addingTimeInterval(601))
+        XCTAssertNotNil(started.chargePlannedAt, "Just started: the glasses have not answered yet.")
+        XCTAssertEqual(planned(worn(69, don: "doffed"), minute: 12), 20, "A start in between does not move it.")
+        XCTAssertNil(planned(worn(69), minute: 14), "Back on: no alert.")
+        XCTAssertEqual(planned(worn(69, don: "doffed"), minute: 20), 35)
+        XCTAssertNil(planned(worn(68, don: "doffed"), minute: 40), "It came at 35. Not again while they lie there.")
+        XCTAssertNil(planned(worn(68, don: "doffed"), minute: 300))
+        XCTAssertNil(planned(worn(60), minute: 301))
+        XCTAssertEqual(planned(worn(60, don: "doffed"), minute: 302), 317)
+        XCTAssertNil(planned(worn(60), minute: 318))
+        XCTAssertEqual(planned(worn(60, don: "doffed"), minute: 320), 437, "Two hours after the last one.")
+        XCTAssertNil(planned(worn(60), minute: 330))
+        XCTAssertNil(planned(worn(60, don: "doffed"), minute: 530), "17:50 plus 15 minutes is after work.")
+        GlassesHealthMonitor(defaults: defaults).cancelPendingReminders()
     }
 
     func testHealthMonitorThermalCooldownAndLastSeenPinAndInCaseSuppress() {
@@ -325,18 +381,36 @@ final class WavesPayGlassesTests: XCTestCase {
         XCTAssertFalse(mon.inTruckCase)
     }
 
-    func testNightlyReminderRequiresEnrollmentAndAuthorizationAndHevcWriterWaitsForFormatHint() async throws {
+    func testLeavingTheLastStopRemindsHimToChargeAndHevcWriterWaitsForFormatHint() async throws {
         let suite = "waves.test.enroll.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let mon = GlassesHealthMonitor(defaults: defaults)
         XCTAssertFalse(mon.hasEnrolledGlasses)
-        XCTAssertFalse(mon.shouldScheduleNightlyChargeReminder(authorized: true), "Unenrolled staff must not receive 8 PM reminders.")
+        let noon = Calendar(identifier: .gregorian).date(from: DateComponents(timeZone: TimeZone(identifier: "America/New_York"), year: 2026, month: 12, day: 28, hour: 12))!
+        let place = CLLocationCoordinate2D(latitude: 27.4989, longitude: -82.5748)
+        func level(authorized: Bool = true, now: Date = noon) -> Int? { mon.levelToRemindWhenLeaving(authorized: authorized, now: now) }
+        mon.setLastStop(place, now: noon)
+        XCTAssertNil(level(), "Somebody without glasses gets no reminder.")
         mon.markGlassesEnrolled()
-        XCTAssertTrue(mon.shouldScheduleNightlyChargeReminder(authorized: true))
-        XCTAssertFalse(mon.shouldScheduleNightlyChargeReminder(authorized: false), "Signed-out sessions must not schedule reminders.")
+        XCTAssertNil(level(), "No battery reading today: quiet.")
+        _ = mon.evaluate(worn(63), now: noon)
+        XCTAssertEqual(level(), 60)
+        XCTAssertNil(level(authorized: false), "Signed-out sessions must not schedule reminders.")
+        XCTAssertNil(level(now: noon.addingTimeInterval(86_400)), "Yesterday's last stop says nothing.")
+        mon.setLastStop(nil, now: noon)
+        XCTAssertNil(level(), "Another visit is open.")
+        mon.setLastStop(place, now: noon)
+        _ = mon.evaluate(worn(63, "charging", don: "doffed"), now: noon)
+        XCTAssertNil(level(), "Charging.")
+        _ = mon.evaluate(worn(100, don: "doffed"), now: noon)
+        XCTAssertNil(level(), "Full.")
+        _ = mon.evaluate(worn(63), now: noon)
+        _ = mon.evaluate(GlassesHealthSnapshot(connected: false), now: noon)
+        XCTAssertEqual(level(), 60, "Out of reach: the last reading of today counts.")
+        XCTAssertEqual(GlassesHealthMonitor(defaults: defaults).levelToRemindWhenLeaving(authorized: true, now: noon), 60, "Also after the app was started again.")
         HandoffLock.shared.start()
-        XCTAssertFalse(mon.shouldScheduleNightlyChargeReminder(authorized: true), "Customer hand-off must block nightly reminders.")
+        XCTAssertNil(level(), "Customer hand-off must block reminders.")
         HandoffLock.shared.clear()
 
         let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("test-hevc-empty-\(UUID().uuidString).mp4")
@@ -487,7 +561,7 @@ final class WavesPayGlassesTests: XCTestCase {
         let log = PressLog(), bridge = pressBridge(log)
         bridge.setActiveStop(id: "svc-1", label: "412 Oak St")
         bridge.handleCapturePress("shortPress"); bridge.handleCapturePress("shortPress")
-        bridge.handleCapturePress("doublePress"); bridge.handleCapturePress("hold")
+        bridge.handleCapturePress("doublePress")
         await settle(bridge)
         XCTAssertEqual(log.shots, 2)
         XCTAssertEqual(log.maxRunning, 1, "Quick presses run one after the other.")
@@ -627,6 +701,7 @@ final class WavesPayGlassesTests: XCTestCase {
         let modes = info["UIBackgroundModes"] as? [String] ?? []
         XCTAssertTrue(modes.contains("external-accessory") && modes.contains("location") && modes.contains("audio"))
         XCTAssertTrue(modes.contains("remote-notification"), "Handled alerts leave the screen in the background.")
+        XCTAssertNotNil(info["NSMotionUsageDescription"], "Without it the motion question closes the app.")
         for key in ["WiFiAwareServices", "NSAccessorySetupKitSupports", "NSBonjourServices", "NSLocalNetworkUsageDescription"] {
             XCTAssertNil(info[key], key)
         }

@@ -13,7 +13,7 @@ import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/Schedul
  * clinical zinc). The `admin-shell-v2` className below is kept as a
  * stable selector for the shared admin theme and layout rules.
  */
-import { Fragment, Suspense, useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { Fragment, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { Outlet, useNavigate, useLocation, useNavigationType, Link } from "react-router-dom";
 import { consumeSnapshotOnMount } from "../lib/tapToPayReturn";
@@ -121,7 +121,7 @@ function MobileTabLinks({ location, navigate, unreadConversations }) {
       "aria-current": active ? "page" : undefined,
     };
     const { path } = item;
-    const targetPath = role === "admin" && item.id === "schedule" && !active ? "/admin/dispatch?tab=schedule" : path;
+    const targetPath = item.id === "schedule" && !active ? "/admin/dispatch?tab=schedule" : path;
     const warmTab = () => preloadAdminRouteOnIntent(targetPath);
     return (
       <Link
@@ -202,10 +202,23 @@ function useWorkspaceViewport(location) {
   return { isMobile, phoneTitle };
 }
 
+// .admin-main is the scroll container (the window never scrolls in this
+// shell), so the browser's scroll restoration can't reach it. Snap to the
+// top on navigation so pages don't open at the previous page's scroll
+// position. "instant" opts out of the shell's smooth scroll-behavior —
+// animating across a route change is disorienting. Drawn before the page so
+// it runs first: a phone list then returns to its own place (usePhoneListPosition).
+function StartAtTop({ mainRef }) {
+  const { pathname } = useLocation();
+  useLayoutEffect(() => { mainRef.current?.scrollTo({ top: 0, behavior: "instant" }); }, [mainRef, pathname]);
+  return null;
+}
+
 function MobilePageTitle({ title }) {
   return <>
     <div style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center" }}>
       {title ? <span className="admin-mobile-title">{title}</span> : null}
+      <span id="admin-mobile-title-status" aria-live="polite" className="ml-1 truncate text-14 text-ink-secondary" />
     </div>
   </>;
 }
@@ -234,13 +247,13 @@ function CodesButton({ user, sidebar = false }) {
 function WorkspaceOutlet({ pageBoundary: PageBoundary = Fragment, user, unreadConversations, needsReplyConversations, phoneTitle, isMobile }) {
   const location = useLocation();
   const navigation = useNavigationType();
-  const phoneLists = Boolean(isMobile && user?.id && user.role === "admin");
+  const phoneLists = Boolean(isMobile && user?.id);
   const returnTab = navigation === "PUSH" ? location.state?.returnTab : null;
   useTabTimingSession(user?.id);
   return (
     <AdminMobileTitleContext.Provider value={phoneTitle}>
       <OfficeButtonSlot user={user} pathname={location.pathname} />
-      <PageBoundary><Outlet context={{ user, unreadConversations, needsReplyConversations: phoneLists ? needsReplyConversations : null, phoneLists, returnTab }} /></PageBoundary>
+      <PageBoundary><Outlet context={{ user, unreadConversations, needsReplyConversations: phoneLists && user.role === "admin" ? needsReplyConversations : null, phoneLists, returnTab }} /></PageBoundary>
       <ScheduleSaveNotice />
     </AdminMobileTitleContext.Provider>
   );
@@ -285,7 +298,7 @@ function mergeAlertTapPath(currentLoc, tappedPath) {
 
 function PendingAlertBanner({ path, onOpen, onDismiss }) {
   if (!path) return null;
-  const isArrival = String(path).includes("alertVisit=");
+  const isArrival = /alertVisit=|alert=arrival/.test(path);
   return (
     <div
       role="status"
@@ -416,13 +429,7 @@ export default function AdminLayoutV2({ pageBoundary }) {
     }
   }, [user, location.pathname, navigate]);
 
-  // .admin-main is the scroll container (the window never scrolls in this
-  // shell), so the browser's scroll restoration can't reach it. Snap to the
-  // top on navigation so pages don't open at the previous page's scroll
-  // position. "instant" opts out of the shell's smooth scroll-behavior —
-  // animating across a route change is disorienting.
   const mainRef = useRef(null);
-  useEffect(() => { mainRef.current?.scrollTo({ top: 0, behavior: "instant" }); }, [location.pathname]);
 
   // First-party usage beacon (Settings → Portal Usage). Fire-and-forget,
   // dedup'd inside the lib; PostHog is banned from /admin so this is the
@@ -563,6 +570,7 @@ export default function AdminLayoutV2({ pageBoundary }) {
       )}
 
       <FieldViewStrip isMobile={isMobile} hold={fieldHold} />
+      <StartAtTop mainRef={mainRef} />
       <main id="admin-main" tabIndex={-1}
         style={{
           flex: 1,

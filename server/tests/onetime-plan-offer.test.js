@@ -271,7 +271,7 @@ describe('a job that passes every send rule and prices', () => {
     // A record of another customer that names this visit is not this visit's record.
     expect(joinSql).toContain('r.scheduled_service_id = s.id\n      AND r.customer_id = s.customer_id');
     expect(joinSql).toContain("COALESCE(r.structured_notes->>'visitOutcome', '') NOT IN (?, ?, ?)");
-    const notPerformed = require('../services/pest-pressure/first-visit').NON_PERFORMED_VISIT_OUTCOMES;
+    const notPerformed = require('../services/visit-history/performed-visits').NON_PERFORMED_VISIT_OUTCOMES;
     expect(joinBindings).toEqual(notPerformed);
     // The included follow-up: the same customer's row, linked to the job, completed, with a performed record.
     expect(followSql).toContain('LEFT JOIN LATERAL');

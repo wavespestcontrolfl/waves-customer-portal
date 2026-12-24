@@ -76,9 +76,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const open = async () => {
-  render(<GBPManagement />);
+// The Reviews page owns the view row, so a test names the view it opens.
+const open = async (view) => {
+  const page = render(<GBPManagement view={view} />);
   await screen.findByRole("button", { name: /Fixture Bradenton/ });
+  return page;
 };
 
 describe("plainGbpValue", () => {
@@ -95,9 +97,8 @@ describe("plainGbpValue", () => {
 describe("Google profile workspace", () => {
   it("saving a non-first location keeps it selected with its refreshed data", async () => {
     routes["PUT /admin/gbp/locations/:id"] = () => response({ location: {} });
-    await open();
+    await open("info");
     fireEvent.click(screen.getByRole("button", { name: /Fixture Bradenton/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
     const name = await screen.findByLabelText("Business Name");
     expect(name).toHaveValue("Fixture Bradenton");
 
@@ -117,11 +118,13 @@ describe("Google profile workspace", () => {
     expect(screen.getByRole("button", { name: /Fixture Bradenton Saved/, pressed: true })).toHaveClass("ui-btn-primary");
   }, 15000);
 
-  it("offers no push to Google; Overview and Profile say where to edit the live listing", async () => {
-    await open();
+  it("offers no push to Google; Overview and Info say where to edit the live listing", async () => {
+    const { rerender, container } = await open();
+    // The profile read carries no rating or review count: none is made up.
+    expect(container.textContent).not.toMatch(/\(0\)|reviews on Google/);
     expect(screen.queryByRole("button", { name: /Push to Google/ })).toBeNull();
     expect(screen.getByText(/To change the live listing, edit it in Google Business Profile/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
+    rerender(<GBPManagement view="info" />);
     await screen.findByLabelText("Business Name");
     expect(screen.queryByRole("button", { name: /Push to Google/ })).toBeNull();
     expect(screen.getByText(/To change the live listing, edit it in Google Business Profile/)).toBeInTheDocument();
@@ -139,10 +142,8 @@ describe("Google profile workspace", () => {
       });
     routes["PUT /admin/gbp/locations/:id/hours"] = () => response({ location: {} });
     routes["PUT /admin/gbp/locations/:id/special-hours"] = () => response({ location: {} });
-    render(<GBPManagement />);
+    render(<GBPManagement view="hours" />);
     await screen.findByRole("button", { name: /Fixture Sarasota/ });
-    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
-    fireEvent.click(screen.getByRole("button", { name: "Hours" }));
     fireEvent.click(await screen.findByRole("button", { name: "×" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
@@ -151,15 +152,14 @@ describe("Google profile workspace", () => {
   }, 15000);
 
   it("a History filter never hides pending decisions from the Queue", async () => {
-    await open();
-    fireEvent.click(screen.getByRole("button", { name: "Updates" }));
+    const { rerender } = await open("updates");
     expect(await screen.findByText("Pending Updates (1)")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    rerender(<GBPManagement view="history" />);
     fireEvent.click(await screen.findByRole("button", { name: "approved" }));
     await waitFor(() =>
       expect(calls.some((c) => c.path.includes("status=approved"))).toBe(true),
     );
-    fireEvent.click(screen.getByRole("button", { name: /^Queue/ }));
+    rerender(<GBPManagement view="updates" />);
     expect(await screen.findByText("Pending Updates (1)")).toBeInTheDocument();
     expect(screen.queryByText("All changes have been reviewed")).toBeNull();
   });
@@ -169,9 +169,7 @@ describe("Google profile workspace", () => {
       url.includes("status=approved")
         ? response({ error: "down" }, 503)
         : response({ updates: [PENDING] });
-    await open();
-    fireEvent.click(screen.getByRole("button", { name: "Updates" }));
-    fireEvent.click(await screen.findByRole("button", { name: "History" }));
+    await open("history");
     expect(await screen.findByText("Business Name")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "approved" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the change history: HTTP 503");
@@ -182,13 +180,12 @@ describe("Google profile workspace", () => {
     routes["GET /admin/gbp/locations"] = () => response({ error: "down" }, 503);
     routes["GET /admin/reviews/gbp-locations"] = () =>
       response({ locations: [{ id: "sarasota", name: "Fixture Sarasota", placeId: "fixture-place" }] });
-    render(<GBPManagement />);
+    const { rerender } = render(<GBPManagement view="info" />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Showing Places data only");
-    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
     expect(await screen.findByRole("button", { name: "Save" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Hours" }));
+    rerender(<GBPManagement view="hours" />);
     expect(await screen.findByRole("button", { name: "Save" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Services" }));
+    rerender(<GBPManagement view="services" />);
     expect(await screen.findByRole("button", { name: "Save" })).toBeDisabled();
     expect(screen.getByText(/The saved profile could not be loaded, so saving is off/)).toBeInTheDocument();
     expect(calls.some((c) => c.method === "PUT")).toBe(false);
@@ -227,17 +224,19 @@ describe("Google profile workspace", () => {
   it("with only the Places fallback, the Google listing links still name the location's Place ID", async () => {
     routes["GET /admin/gbp/locations"] = () => response({ error: "down" }, 503);
     routes["GET /admin/reviews/gbp-locations"] = () =>
-      response({ locations: [{ id: "sarasota", name: "Fixture Sarasota", placeId: "fixture-place" }] });
+      response({ locations: [{ id: "sarasota", name: "Fixture Sarasota", placeId: "fixture-place", rating: 4.8, totalReviews: 61 }] });
     render(<GBPManagement />);
     const listing = await screen.findByRole("link", { name: "Open Google Business" });
+    // The Places read does carry the rating and the count.
+    expect(screen.getByText("(61)")).toBeInTheDocument();
+    expect(screen.getByText("61 reviews on Google")).toBeInTheDocument();
     expect(listing).toHaveAttribute("href", "https://business.google.com/dashboard/l/fixture-place");
     expect(screen.getByRole("link", { name: "Create Google Post" }).getAttribute("href")).not.toContain("undefined");
   });
 
   it("a failed pending read is not shown as all reviewed", async () => {
     routes["GET /admin/gbp/updates"] = () => response({ error: "down" }, 503);
-    await open();
-    fireEvent.click(screen.getByRole("button", { name: "Updates" }));
+    await open("updates");
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load pending updates: HTTP 503");
     expect(screen.queryByText("All changes have been reviewed")).toBeNull();
   });
@@ -266,38 +265,30 @@ describe("Google profile workspace", () => {
       });
     routes["GET /admin/gbp/services/suggestions"] = () => response({ services: [] });
 
-    await open();
-    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
+    const { rerender } = await open("info");
     expect(await screen.findByLabelText("Description")).toHaveValue("Sarasota-only description");
     expect(screen.getByLabelText("Store Code")).toHaveValue("SRQ-1");
 
-    // Switch to Bradenton (gbp: null) -> Profile Info resets instead of keeping Sarasota's fields.
+    // Switch to Bradenton (gbp: null): the view stays open and resets instead of keeping Sarasota's fields.
     fireEvent.click(screen.getByRole("button", { name: /Fixture Bradenton/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
     expect(await screen.findByLabelText("Description")).toHaveValue("");
     expect(screen.getByLabelText("Store Code")).toHaveValue("");
     expect(screen.getByLabelText("Business Name")).toHaveValue("Fixture Bradenton");
 
     // Switch back to Sarasota, visit Hours, then switch to Bradenton -> Hours & Special Hours reset.
     fireEvent.click(screen.getByRole("button", { name: /Fixture Sarasota/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
-    fireEvent.click(screen.getByRole("button", { name: "Hours" }));
+    rerender(<GBPManagement view="hours" />);
     expect(await screen.findByDisplayValue("2026-12-25")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Fixture Bradenton/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
-    fireEvent.click(screen.getByRole("button", { name: "Hours" }));
     expect(await screen.findByText(/No special hours set/)).toBeInTheDocument();
 
     // Visit Services on Sarasota, then switch to Bradenton -> Services reset.
     fireEvent.click(screen.getByRole("button", { name: /Fixture Sarasota/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
-    fireEvent.click(screen.getByRole("button", { name: "Services" }));
+    rerender(<GBPManagement view="services" />);
     expect(await screen.findByText("Ant Control")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Fixture Bradenton/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
-    fireEvent.click(screen.getByRole("button", { name: "Services" }));
     expect(await screen.findByText("No services listed yet")).toBeInTheDocument();
     expect(screen.queryByText("Ant Control")).toBeNull();
   }, 15000);
@@ -326,30 +317,21 @@ describe("Google profile workspace", () => {
       });
     routes["GET /admin/gbp/services/suggestions"] = () => response({ services: [] });
 
-    render(<GBPManagement />);
+    const { rerender } = render(<GBPManagement />);
     await screen.findByText("Profile Summary");
     // External links with undefined place ID are hidden.
     expect(screen.queryByRole("link", { name: "Open Google Business" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Create Google Post" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
-    fireEvent.click(screen.getByRole("button", { name: "Hours" }));
+    rerender(<GBPManagement view="hours" />);
     expect(await screen.findByText(/No special hours set/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Services" }));
+    rerender(<GBPManagement view="services" />);
     expect(await screen.findByText("No services listed yet")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Photos" }));
+    rerender(<GBPManagement view="photos" />);
     expect(await screen.findByText("No photos found")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Manage on Google" })).toBeNull();
-  });
-
-  it("offers no Alerts or Bulk tab: Updates holds the queue and its history", async () => {
-    await open();
-    fireEvent.click(screen.getByRole("button", { name: "Updates" }));
-    expect(screen.getByRole("button", { name: "History" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Alerts" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Bulk" })).toBeNull();
   });
 
   it("UpdateQueueTab guards per-item Approve/Reject busy state and preserves selection when bulk-reject fails; ChangeHistoryTab wraps table in overflow-x-auto", async () => {
@@ -361,8 +343,7 @@ describe("Google profile workspace", () => {
     routes["POST /admin/gbp/updates/bulk-reject"] = () =>
       response({ error: "reject rejected" }, 500);
 
-    await open();
-    fireEvent.click(screen.getByRole("button", { name: "Updates" }));
+    const { rerender } = await open("updates");
     const approveBtn = await screen.findByRole("button", { name: "Approve" });
     fireEvent.click(approveBtn);
     fireEvent.click(approveBtn);
@@ -379,7 +360,7 @@ describe("Google profile workspace", () => {
     expect(screen.getByRole("button", { name: "Reject Selected (1)" })).toBeInTheDocument();
 
     // ChangeHistoryTab table is wrapped in overflow-x-auto.
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    rerender(<GBPManagement view="history" />);
     const table = await screen.findByRole("table");
     expect(table.parentElement).toHaveClass("overflow-x-auto");
   });

@@ -98,13 +98,33 @@ describe('the order cart', () => {
   it('opens from the alert link, adds everything low, and one product opens on its own page', async () => {
     low = [lowItem('a', 'Synthetic spray', 2), lowItem('b', 'Synthetic dust')];
     mount({ at: '/admin/schedule?cart=1' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Add all' }));
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Also low' })).toBeNull());
+    const names = within(await screen.findByRole('region', { name: 'Running low' })).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
+    expect(names).toEqual(['Add Synthetic spray', 'Add Synthetic dust']);
+    fireEvent.click(screen.getByRole('button', { name: 'Add all' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Running low' })).toBeNull());
     expect(posts()).toEqual([
       ['', { productId: 'a', count: 2, sizeKey: size.key }],
       ['', { productId: 'b', count: 1, sizeKey: size.key }],
     ]);
     expect(await screen.findByRole('region', { name: 'North Supply' })).toBeTruthy();
+  });
+
+  it('what booked visits need, what is running low and what no protocol names are three lists, and each product says which services use it', async () => {
+    low = [
+      { ...lowItem('a', 'Synthetic spray'), forVisits: true, services: { protocol: ['pest control', 'cockroach'], recorded: [] } },
+      { ...lowItem('e', 'Synthetic gel'), services: { protocol: ['flea'], recorded: [] } },
+      { ...lowItem('f', 'Synthetic yard sign'), services: null },
+      { ...lowItem('c', 'Synthetic lawn bag'), services: { protocol: [], recorded: [] } },
+      { ...lowItem('d', 'Synthetic bait'), services: { protocol: [], recorded: ['Lawn Care Service'] } },
+    ];
+    mount({ at: '/admin/schedule?cart=1' });
+    const needed = within(await screen.findByRole('region', { name: 'Needed for visits' }));
+    expect(needed.getByText(/For pest control, cockroach/)).toBeTruthy();
+    const running = within(screen.getByRole('region', { name: 'Running low' }));
+    expect(running.getAllByRole('link').map((link) => link.textContent)).toEqual(['Synthetic gel', 'Synthetic yard sign']);
+    const outside = within(screen.getByRole('region', { name: 'Not in a protocol' }));
+    expect(outside.getByText(/Used on Lawn Care Service/)).toBeTruthy();
+    expect(outside.getByRole('link', { name: 'Synthetic lawn bag' }).getAttribute('href')).toBe('/admin/inventory?tab=products&productId=c');
   });
 
   it('Bought marks every line of that store and only that store', async () => {

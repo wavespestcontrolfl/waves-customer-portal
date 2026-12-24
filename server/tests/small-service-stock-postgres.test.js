@@ -178,6 +178,47 @@ postgres('what a small service takes off stock', () => {
     }
   });
 
+  test('on a check, traps used come off and traps put back go on; nothing else moves stock', async () => {
+    const check = (trapsUsed, extra) => trapping({ trap_visit_type: 'Follow-up check', traps_checked: '8' }, { trapsUsed, ...extra });
+    const used = await trapVisit(15, check(2));
+    expect(used.left).toBe(13);
+    expect(used.movements.map((row) => row.movement_type)).toEqual(['usage']);
+
+    const back = await trapVisit(15, check(-3));
+    expect([back.left, back.lines, back.record.structured_notes.inventoryDeductions]).toEqual([18, [], []]);
+    expect(back.movements).toHaveLength(1);
+    expect(back.movements[0]).toMatchObject({ movement_type: 'correction', unit: 'each', service_record_id: back.record.id, customer_id: back.record.customer_id });
+    expect([back.movements[0].quantity, back.movements[0].stock_before, back.movements[0].stock_after].map(Number)).toEqual([3, 15, 18]);
+    const { isCountCorrection } = require('../services/inventory-count-guard');
+    expect(isCountCorrection(back.movements[0])).toBe(false);
+
+    for (const [stock, body] of [
+      [15, check(-3, { visitOutcome: 'inspection_only' })], [15, check(-300)], [15, check('-3')], [15, check(1.5)],
+      [null, check(-3)],
+    ]) {
+      const visit = await trapVisit(stock, body);
+      expect([visit.left, visit.movements]).toEqual([stock, []]);
+    }
+    // A setup's own count is what comes off, once.
+    expect((await trapVisit(15, setup(8, { trapsUsed: 8 }))).left).toBe(7);
+  });
+
+  test('traps put back are never taken for the box a receipt is logging', async () => {
+    const { findPossibleDuplicateMovement } = require('../services/purchase-receipts/receipt-processor');
+    const { TRAPS_RETURNED_SOURCE } = require('../services/trap-stock-usage');
+    const product = await mockPg('products_catalog').where({ name: TRAP, active: true }).first('id');
+    const trx = await mockPg.transaction();
+    try {
+      await trx('product_inventory_movements').where({ product_id: product.id }).del();
+      const add = (source) => trx('product_inventory_movements').insert({ product_id: product.id, movement_type: 'correction', quantity: 3, unit: 'each', metadata: { source } });
+      const found = () => findPossibleDuplicateMovement(trx, product.id, new Date(Date.now() - 1000));
+      await add(TRAPS_RETURNED_SOURCE);
+      expect(await found()).toBeUndefined();
+      await add('admin_manual_adjustment');
+      expect(await found()).toBeTruthy();
+    } finally { await trx.rollback(); }
+  });
+
   test('a setup booked with sealing takes its traps off too', async () => {
     const visit = await trapVisit(15, setup(6), { serviceKey: 'rodent_trapping_exclusion' });
     expect(visit.left).toBe(9);

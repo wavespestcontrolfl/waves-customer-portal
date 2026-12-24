@@ -327,6 +327,8 @@ describe('productMeasure', () => {
     [{ name: 'Talstar XTRA Granular', formulation: 'granular' }, 'weight'],
     [{ name: 'Mystery', inventory_unit: 'lbs' }, 'weight'],
     [{ name: 'Station', inventory_unit: 'each' }, 'count'],
+    [{ name: 'Bait Chunx', inventory_unit: 'lb', unit_weight_oz: '1.0000' }, 'block'],
+    [{ name: 'Bait Chunx', inventory_unit: 'lb', unit_weight_oz: null }, 'weight'],
     [{ name: 'Surfactant', rate_unit: 'oz/gal' }, 'liquid'],
     [{ name: 'Unknown thing' }, 'liquid'],
   ])('%p is %p', (row, expected) => {
@@ -434,6 +436,18 @@ describe('quantity and unit are checked together against what was said', () => {
     const many = one(product({ amount: 4, unit: 'fl_oz', heard: 'Taurus, four' }), 'Taurus, four');
     expect(many.products[0].amount).toBeNull();
     expect(withoutVisitOmission(many)).toEqual([{ heard: 'Taurus, four', reason: 'unclear_unit' }]);
+  });
+
+  test.each([
+    ['Placed eight blocks of Tomcat', 8, ['amount_said_not_filled']],
+    ['Placed Tomcat, two blocks a station, four stations', 2, ['amount_said_not_filled']],
+    ['Tomcat, same as last time, eight blocks', 8, ['amount_said_not_filled']],
+    ['Tomcat, same as last time, eight blocks', 0, []],
+  ])('a bait count is left to the tech, never read out of the note: %s, read as %p', (transcript, amount, reasons) => {
+    const bait = { id: 'p-tomcat', name: 'Tomcat Bait Chunx', fullName: 'Tomcat Bait Chunx', aliases: [], measure: 'block', units: ['each'] };
+    const out = validateFill(answer({ products: [product({ productId: 'p-tomcat', amount, unit: 'each', sameAsLast: /same/.test(transcript), heard: transcript })] }), { ...ctx, products: [...ctx.products, bait] }, transcript);
+    expect(out.products[0]).toMatchObject({ productId: 'p-tomcat', amount: null, unit: '', sameAsLast: false });
+    expect(withoutVisitOmission(out).map((u) => u.reason)).toEqual(reasons);
   });
 
   test('a spoken unit the sheet does not offer is unclear_unit, whatever the model chose', () => {

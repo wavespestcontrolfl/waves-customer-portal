@@ -8,20 +8,20 @@
  *   GET    /api/admin/push/notifications/unread   — unread count for badge
  *   POST   /api/admin/push/notifications/:id/read — mark one read
  *   POST   /api/admin/push/notifications/read-all — mark all read
- *   GET    /api/admin/push/preferences            — load this user's prefs
- *   PUT    /api/admin/push/preferences            — bulk update prefs
+ *   GET    /api/admin/push/alert-settings         — this login's alerts and what it picked
+ *   PUT    /api/admin/push/alert-settings         — save one pick { id, level }; id 'all' is the one switch
+ *   GET    /api/admin/push/spoken                 — spoken alerts in the glasses: on/off, and today's list
+ *   PUT    /api/admin/push/spoken                 — turn them on or off
+ *   POST   /api/admin/push/spoken/receipts        — what this user's iPhone did with each one
+ *   PUT    /api/admin/push/spoken/:id/not-useful  — mark one not useful
  *   POST   /api/admin/push/test                    — fire a test notification to current user
  */
 const express = require('express');
-const crypto = require('crypto');
 const router = express.Router();
 const db = require('../models/db');
-const { listTriggers, TRIGGER_REGISTRY } = require('../services/notification-triggers');
-const {
-  OVERRIDABLE_CATEGORY_SET, DEFAULT_ON_CATEGORIES,
-  clearOverrideCache, isBellPolicyEnabled, _private: bellPolicyPrivate,
-} = require('../services/notification-bell-policy');
+const { readAlertSettings, saveAlertChoice } = require('../services/alert-choices');
 const PushService = require('../services/push-notifications');
+const spokenPush = require('../services/spoken-alert-push');
 const { STAFF_APP_BUNDLE_ID } = require('../services/apns');
 const {
   adminAuthenticate,
@@ -186,7 +186,7 @@ const SIGN_UP_ID = /^[A-Za-z0-9-]{8,64}$/;
 
 async function nativeSubscribe(req, res, next) {
   try {
-    const { token, environment, reg, clearsAlerts } = req.body || {};
+    const { token, environment, reg, clearsAlerts, speaks } = req.body || {};
     if (typeof token !== 'string' || !DEVICE_TOKEN.test(token)) {
       return res.status(400).json({ error: 'device token required' });
     }
@@ -211,7 +211,7 @@ async function nativeSubscribe(req, res, next) {
         role: technician.role,
         platform: 'ios',
         device_token: token,
-        subscription_data: JSON.stringify({ token, topic: STAFF_APP_BUNDLE_ID, environment, reg, clears_alerts: clearsAlerts === true || undefined,
+        subscription_data: JSON.stringify({ token, topic: STAFF_APP_BUNDLE_ID, environment, reg, clears_alerts: clearsAlerts === true || undefined, speaks: speaks === true || undefined,
           session_exp: sessionExp ?? undefined, session_jti: req.staffToken?.jti, session_sid: req.staffToken?.sid }),
         device_info: 'Waves Admin (iPhone)',
         active: true,
@@ -239,6 +239,37 @@ router.post('/native-subscribe', nativeSubscribe);
 router.post('/handled-alerts', async (req, res, next) => {
   try { res.json({ handled: await require('../services/shown-alerts').handledAlerts(req.technicianId, req.body?.keys) }); }
   catch (err) { next(err); }
+});
+
+// Spoken alerts in the glasses, each staff member's own (services/spoken-alert-push.js).
+router.get('/spoken', async (req, res, next) => {
+  try { res.json(await spokenPush.speechSettings(req.technicianId)); } catch (err) { next(err); }
+});
+
+router.put('/spoken', async (req, res, next) => {
+  try {
+    if (typeof req.body?.on !== 'boolean') return res.status(400).json({ error: 'on must be true or false' });
+    await spokenPush.setOn(req.technicianId, req.body.on);
+    return res.json({ ok: true, on: req.body.on });
+  } catch (err) { return next(err); }
+});
+
+router.post('/spoken/receipts', async (req, res, next) => {
+  try {
+    // The app keeps at most this many. A longer list is refused whole: the page tells the phone to forget what was saved.
+    const receipts = req.body?.receipts;
+    if (!Array.isArray(receipts) || receipts.length > spokenPush.RECEIPTS_MAX) return res.status(400).json({ error: `receipts must be a list of at most ${spokenPush.RECEIPTS_MAX}` });
+    await spokenPush.saveReceipts(req.technicianId, receipts);
+    return res.json({ ok: true });
+  } catch (err) { return next(err); }
+});
+
+router.put('/spoken/:id/not-useful', async (req, res, next) => {
+  try {
+    if (!spokenPush.UUID_RE.test(req.params.id) || typeof req.body?.notUseful !== 'boolean') return res.status(400).json({ error: 'notUseful must be true or false' });
+    const updated = await spokenPush.markNotUseful(req.technicianId, req.params.id, req.body.notUseful);
+    return updated ? res.json({ ok: true }) : res.status(404).json({ error: 'Not found' });
+  } catch (err) { return next(err); }
 });
 
 // Sign-out on Waves Admin: the page releases this device's sign-up before its
@@ -283,7 +314,7 @@ async function unsubscribe(req, res, next) {
 router.post('/unsubscribe', unsubscribe);
 
 // Bell list/read endpoints live at /api/admin/notifications (admin-notifications.js).
-// This file owns push subscriptions + per-trigger preferences + test fire only.
+// This file owns push subscriptions + per-alert choices + test fire only.
 
 router.get('/subscription-status', async (req, res, next) => {
   try {
@@ -305,188 +336,22 @@ router.get('/subscription-status', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// A technician receives (and so can mute) only the alert types the registry
-// marks techVisible; the Push Settings page lists nothing else for a technician
-// login (owner 2026-11-04). An admin sees every type, as before.
-// Personal delivery only. Never register these with the shared admin broadcast dispatcher.
-const WIN_PREFERENCE = { key: 'tech_wins', label: 'Sales, reviews and commissions · Keep Bell on for browser alerts', group: 'Scoreboard', priority: 'low' };
-const techMayMute = (key) => key === WIN_PREFERENCE.key || TRIGGER_REGISTRY?.[key]?.techVisible === true;
+// The notification settings page (services/alert-choices.js): one login's lanes, and one pick saved per tap.
+const viewerOf = (req) => ({ role: req.techRole, fullAccess: ibFullAccess(req) });
 
-function rowUpdatedAtMs(row) {
-  if (!row?.updated_at) return 0;
-  const ms = new Date(row.updated_at).getTime();
-  return Number.isFinite(ms) ? ms : 0;
-}
-
-// Monotonic revision hash of an admin's persisted notification_preferences
-// rows (values + updated_at timestamps). Every accepted save advances
-// updated_at strictly past the prior max so even re-saving identical values
-// invalidates an earlier timed-out request carrying the old expectedVersion.
-function preferencesVersion(rows) {
-  const canonical = (rows || [])
-    .map((r) => `${r.trigger_key}:${r.push_enabled ? 1 : 0}:${r.bell_enabled ? 1 : 0}:${r.sound_enabled ? 1 : 0}:${rowUpdatedAtMs(r)}`)
-    .sort()
-    .join('|');
-  return crypto.createHash('sha256').update(canonical).digest('hex').slice(0, 32);
-}
-
-// Acquire the shared per-user advisory lock inside a read transaction so a
-// retry GET after a gateway timeout waits for any in-flight PUT transaction
-// to commit before loading rows and computing the revision hash.
-async function readAdminPreferencesRows(adminUserId) {
-  if (typeof db.transaction !== 'function') {
-    return db('notification_preferences').where({ admin_user_id: adminUserId });
-  }
-  return db.transaction(async (trx) => {
-    if (typeof trx.raw === 'function') {
-      await trx.raw('SELECT pg_advisory_xact_lock_shared(hashtext(?))', [`admin_push_prefs:${adminUserId}`]);
-    }
-    return trx('notification_preferences').where({ admin_user_id: adminUserId });
-  });
-}
-
-router.get('/preferences', async (req, res, next) => {
+router.get('/alert-settings', async (req, res, next) => {
   try {
-    const adminUserId = req.technicianId;
-    const denylisted = typeof isBellPolicyEnabled === 'function' && isBellPolicyEnabled()
-      ? (bellPolicyPrivate?.TRIGGER_BELL_DENYLIST || new Set())
-      : new Set();
-    const ownerAccess = ibFullAccess(req);
-    const visibleTriggers = listTriggers()
-      .filter((t) => !denylisted.has(t.key))
-      .filter((t) => !t.ownerOnly || ownerAccess);
-    const triggers = req.techRole === 'admin' ? visibleTriggers : visibleTriggers.filter((t) => techMayMute(t.key));
-
-    if (req.techRole === 'technician') triggers.push(WIN_PREFERENCE);
-    const rows = await readAdminPreferencesRows(adminUserId);
-
-    const byKey = new Map(rows.map((r) => [r.trigger_key, r]));
-    const merged = triggers.map((t) => {
-      const r = byKey.get(t.key);
-      // Absent row = the trigger's default, so the page shows the live state
-      // (quietByDefault triggers read OFF, not on).
-      const on = !t.quietByDefault;
-      return {
-        ...t,
-        push_enabled: r ? r.push_enabled !== false : on,
-        bell_enabled: r ? r.bell_enabled !== false : on,
-        sound_enabled: r ? r.sound_enabled !== false : on,
-      };
-    });
-    // Bell-category overrides ('category:<cat>' pseudo-keys) for the admin
-    // bell policy (GATE_ADMIN_BELL_POLICY). Default OFF — no row means the
-    // category stays silenced while the gate is on. ADMIN-ONLY on read as
-    // well as write: the PUT 403s category keys from techs, so returning
-    // them here would make the settings page unsavable for technicians
-    // (the client round-trips whatever it received).
-    const bellCategories = req.techRole === 'admin'
-      ? [...OVERRIDABLE_CATEGORY_SET].map((cat) => {
-        const r = byKey.get(`category:${cat}`);
-        return {
-          key: `category:${cat}`,
-          category: cat,
-          // Absent row = the policy default: off for most categories, ON for
-          // the default-on set (so the page shows the live state and a
-          // round-trip save cannot silently create an "off" override).
-          bell_enabled: r ? r.bell_enabled === true : DEFAULT_ON_CATEGORIES.has(cat),
-        };
-      })
-      : [];
-    res.json({ preferences: merged, bellCategories, version: preferencesVersion(rows) });
+    res.json(await readAlertSettings(req.technicianId, viewerOf(req)));
   } catch (err) { next(err); }
 });
 
-router.put('/preferences', async (req, res, next) => {
+router.put('/alert-settings', async (req, res, next) => {
   try {
-    const adminUserId = req.technicianId;
-    const updates = Array.isArray(req.body.preferences) ? req.body.preferences : [];
-    const expectedVersion = typeof req.body.expectedVersion === 'string' && req.body.expectedVersion
-      ? req.body.expectedVersion
-      : null;
-
-    // INSERT ... ON CONFLICT replaces the previous select-then-insert
-    // shape — two tabs saving the same trigger key simultaneously can't
-    // race past each other now (the unique constraint on
-    // (admin_user_id, trigger_key) is enforced atomically by Postgres).
-    // 'category:<cat>' pseudo-keys are the bell-policy category overrides —
-    // validate against the fixed list BEFORE writing anything so a typo'd
-    // key can't take a notification_preferences slot the policy then reads.
-    for (const u of updates) {
-      if (typeof u.key === 'string' && u.key.startsWith('category:')) {
-        const cat = u.key.slice('category:'.length);
-        if (!OVERRIDABLE_CATEGORY_SET.has(cat)) {
-          return res.status(400).json({ error: `Unknown bell category: ${cat}` });
-        }
-        // Category overrides re-open the SHARED admin bell — owner
-        // controls, admin role only. Techs keep their per-user push/sound
-        // preferences; they don't get to widen the global bell.
-        if (req.techRole !== 'admin') {
-          return res.status(403).json({ error: 'Bell category overrides require the admin role' });
-        }
-      }
+    const { id, level } = req.body || {};
+    if (!(await saveAlertChoice(req.technicianId, viewerOf(req), { id, level }))) {
+      return res.status(400).json({ error: 'That alert cannot be set that way.' });
     }
-    let touchedCategoryKey = false;
-    const outcome = await db.transaction(async (trx) => {
-      if (typeof trx.raw === 'function') {
-        await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin_push_prefs:${adminUserId}`]);
-      }
-      const prefsTable = trx('notification_preferences');
-      const currentRows = typeof prefsTable?.where === 'function'
-        ? await prefsTable.where({ admin_user_id: adminUserId })
-        : null;
-      if (expectedVersion) {
-        const currentVersion = preferencesVersion(currentRows || []);
-        if (currentVersion !== expectedVersion) {
-          return { conflict: true, version: currentVersion };
-        }
-      }
-      const prevMaxMs = (currentRows || []).reduce((max, r) => Math.max(max, rowUpdatedAtMs(r)), 0);
-      const saveAt = new Date(Math.max(Date.now(), prevMaxMs + 1));
-      const ownerAccess = ibFullAccess(req);
-      for (const u of updates) {
-        if (!u.key) continue;
-        // A technician mutes only the types it can receive; any other key is skipped.
-        if (req.techRole !== 'admin' && !techMayMute(u.key)) continue;
-        // Owner-only triggers (e.g. business card spend & regulatory alerts) are private to full-access owner logins.
-        if (TRIGGER_REGISTRY[u.key]?.ownerOnly && !ownerAccess) continue;
-        const isCategoryKey = typeof u.key === 'string' && u.key.startsWith('category:');
-        // Category rows only carry bell_enabled (push/sound are meaningless
-        // for the bell policy) — store the other flags as true so the
-        // /diagnose "disabled prefs" check doesn't flag them as muted pushes.
-        const row = isCategoryKey
-          ? { push_enabled: true, bell_enabled: !!u.bell_enabled, sound_enabled: true }
-          : {
-            push_enabled: !!u.push_enabled,
-            bell_enabled: !!u.bell_enabled,
-            sound_enabled: !!u.sound_enabled,
-          };
-        await trx('notification_preferences')
-          .insert({
-            admin_user_id: adminUserId,
-            trigger_key: u.key,
-            ...row,
-            created_at: saveAt,
-            updated_at: saveAt,
-          })
-          .onConflict(['admin_user_id', 'trigger_key'])
-          .merge({ ...row, updated_at: saveAt });
-        if (isCategoryKey) touchedCategoryKey = true;
-      }
-      if (!expectedVersion) return { conflict: false, version: null };
-      const afterRows = await trx('notification_preferences').where({ admin_user_id: adminUserId });
-      return { conflict: false, version: preferencesVersion(afterRows) };
-    });
-    if (outcome.conflict) {
-      return res.status(409).json({
-        error: 'Notification preferences changed on the server. Reload and try again.',
-        code: 'VERSION_CONFLICT',
-        version: outcome.version,
-      });
-    }
-    // Apply an override toggle immediately instead of after the policy's
-    // ~60s cache window.
-    if (touchedCategoryKey) clearOverrideCache();
-    res.json({ ok: true, ...(outcome.version ? { version: outcome.version } : {}) });
+    res.json({ ok: true });
   } catch (err) { next(err); }
 });
 
@@ -513,7 +378,7 @@ router.post('/test', async (req, res, next) => {
       body: preview === 'irrigation'
         ? 'Preview only: Your watering plan is ready. Check this week’s watering guidance in the Waves app.'
         : 'Push is working on this device.',
-      url: '/admin/today/more#notifications',
+      url: '/admin/dispatch?tab=schedule&bell=settings',
       tag: preview === 'irrigation' ? 'waves-irrigation-preview' : 'waves-test',
       priority: 'normal',
       vibrate: [150],

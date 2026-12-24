@@ -437,14 +437,15 @@ async function insertTechCard(conn, technicianId, { dedupeKey, headline, message
   return inserted.length > 0;
 }
 
-async function sendBestEffortPush(technicianId, { dedupeKey, headline }) {
+async function sendBestEffortPush(technicianId, { dedupeKey, headline, techAlert = 'tech_truck_clock' }) {
   try {
     const PushService = require('./push-notifications');
     await PushService.sendToAdminUser(technicianId, {
       title: headline,
-      body: 'Open Today for details.',
-      url: '/admin/today',
+      body: 'Open Waves for details.',
+      url: require('./field-links').NOTICES_URL,
       tag: dedupeKey,
+      techAlert,
       alertRef: await require('./shown-alerts').cardRefByKey(dedupeKey),
     });
   } catch (pushErr) {
@@ -665,6 +666,7 @@ async function alertIfReopenedAfterClockOut({ techId, shiftId, workDate, raise, 
   await sendNotice(techId, {
     dedupeKey: `tech_auto_clock_out_reopen:${shiftId}`,
     headline: 'New stop added after clock-out',
+    techAlert: 'tech_stop_added',
     message: 'A new stop is on your schedule after your automatic clock-out. Tap Clock in on Today or Report missed time below so your time is paid.',
     payload: { shift_id: shiftId, work_date: workDate },
   });

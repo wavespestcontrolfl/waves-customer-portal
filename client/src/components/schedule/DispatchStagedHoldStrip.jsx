@@ -3,8 +3,8 @@ import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import React, { useEffect, useMemo, useRef } from "react";
 import { BackgroundHoldStrip } from "../tech/SameDrivewayParts";
 import { isActiveBackgroundHold, useDrivewaySheetBridge } from "../../pages/tech/sameDrivewayFlow";
-import { wrapUpBilling } from "../../lib/fast-complete-wrap-up";
-import { completionBillingFacts } from "../../lib/completion-billing-facts";
+import { sortByWindow } from "./MobileDispatchList";
+import { canMarkEnRoute } from "./visitActions";
 import "../tech/tech-field.css";
 
 function techKeyOf(svc) {
@@ -63,16 +63,31 @@ export function findOtherOpenOnSiteStop(servicesOrData, targetService) {
   );
 }
 
-export async function confirmEnRouteWithOpenOnSiteStop(services, targetService, confirmFn) {
-  const openStop = findOtherOpenOnSiteStop(services, targetService);
-  if (!openStop) return true;
-  const openCustomer = String(openStop.customerName || openStop.customer_name || "Previous stop").trim();
-  const openSvc = String(openStop.serviceTypeDisplay || openStop.serviceType || openStop.service_type || "visit").trim();
-  const nextCustomer = String(targetService.customerName || targetService.customer_name || "the next stop").trim();
-  return confirmFn(
-    `${openCustomer} (${openSvc}) is still marked On site and not closed yet. Head to ${nextCustomer} anyway?`,
-    { confirmLabel: "Mark en route" },
-  );
+const dayOf = (svc) => String(svc.scheduledDate || svc.scheduled_date || "").slice(0, 10);
+
+// The same technician's other stops that day, in the order the schedule shows them. A visit with no time has no place in that order. A closeout in its 60 seconds is finished.
+function otherStopsOfDay(services, target) {
+  const others = services.filter((s) => s && String(s.id) !== String(target.id) && dayOf(s) === dayOf(target)
+    && techKeyOf(s) && techKeyOf(s) === techKeyOf(target)
+    && !isSamePremise(premiseKeyOf(s), premiseKeyOf(target)) && !isActiveBackgroundHold(s.activeStagedHold));
+  const ordered = sortByWindow([...others, target]);
+  return { others, earlier: ordered.slice(0, ordered.indexOf(target)).filter((s) => s.windowStart && canMarkEnRoute(s)) };
+}
+
+// What to ask before a stop goes en route, or null when it is simply the next one (owner 2026-12-24): En route messages the
+// customer at once, so a later stop, or one tapped while another is under way, asks first.
+export function enRouteQuestion(servicesOrData, target) {
+  const services = Array.isArray(servicesOrData) ? servicesOrData : servicesOrData?.services;
+  if (!Array.isArray(services) || !target) return null;
+  const { others, earlier } = otherStopsOfDay(services, target);
+  const underWay = findOtherOpenOnSiteStop(services, target) || others.find((s) => s.status === "en_route");
+  if (underWay) return `Leave ${String(underWay.customerName || underWay.customer_name || "the last stop").trim()}?`;
+  return earlier.length ? `Skip ${earlier.length} ${earlier.length === 1 ? "stop" : "stops"}?` : null;
+}
+
+export async function confirmEnRoute(services, targetService, confirmFn) {
+  const question = enRouteQuestion(services, targetService);
+  return !question || confirmFn(question, { confirmLabel: "En route" });
 }
 
 export function shouldMarkCompletionStatusDone(response) {
@@ -136,7 +151,7 @@ function finishedName(row) {
 // The day as its held closeouts stand now, which the last read of the day may not know yet: a finished stop is done, and
 // one whose send failed or was taken back, here or on another phone, is open again.
 function settledRow(row, hold, sent) {
-  if (sent || isActiveBackgroundHold(hold)) return { ...row, status: "completed" };
+  if (sent || hold?.status === "sent" || isActiveBackgroundHold(hold)) return { ...row, status: "completed" };
   if (!row.activeStagedHold) return row;
   return { ...row, activeStagedHold: hold ? { ...row.activeStagedHold, status: hold.status } : null };
 }
@@ -152,21 +167,16 @@ export function useScheduleHolds({ services, operatorId, request, onOpenService,
   // `sentVisit` is a row of the day it went out from, so it counts only until the day is read again.
   const day = useMemo(() => (services || []).map((row) => settledRow(row, holdsById[String(row.id)], row === sentVisit)), [services, holdsById, sentVisit]);
 
-  const sheetFields = (row) => {
-    const fields = bridge.fieldsFor(row);
-    const { onOneTapStaged, ...driveway } = fields.driveway || {};
-    // A visit that is collected at the door keeps its sheet open: the payment step opens there once it is sent.
-    if (wrapUpBilling(completionBillingFacts(row)).willInvoice) return { ...fields, driveway };
-    return { ...fields, driveway: { ...driveway, closeOnHold: true, onOneTapStaged: (staged) => { onOneTapStaged(staged); onRefresh(); } } };
-  };
   return {
-    sheetFields,
+    sheetFields: bridge.fieldsFor,
     day,
     strip: {
       holds: bridge.holds,
       onOpenService: bridge.reopenHeldService,
       onCancelHold: bridge.cancelHold,
       cancellingId: bridge.cancellingId,
+      request,
+      onDone: bridge.clearHold,
       // Someone else's closeout is theirs to take back.
       canCancel: (hold) => techKeyOf(hold.serviceRow) === String(operatorId || ""),
     },

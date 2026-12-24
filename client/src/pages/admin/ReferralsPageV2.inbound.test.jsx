@@ -69,11 +69,19 @@ describe("Referrals queue: inbound referrals", () => {
     expect(screen.getByText(/Confirm Fixture Referrer as the referrer\. Both accounts get the \$25 credit now\. The referrer gets one thank-you email at the next 9:00 AM ET, and no text\. A referrer's 3rd, 5th or 10th referral also sends the usual milestone text\./)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(await screen.findByText("Referral confirmed. $25 credited to both accounts.")).toBeInTheDocument();
+    expect(await screen.findByText("Referral confirmed. $25 credited to the referrer and $25 to the friend.")).toBeInTheDocument();
     expect(confirms()).toHaveLength(1);
     expect(confirms()[0][1].method).toBe("POST");
     expect(JSON.parse(confirms()[0][1].body)).toEqual({ referrerCustomerId: REFERRER });
     expect(confirms()[0][1].headers.Authorization).toBe("Bearer fixture-token");
+  });
+
+  it("the result names the amounts that posted, not a fixed $25", async () => {
+    confirmResponse = () => response({ success: true, converted: true, creditsNow: true, credited: { referrerDollars: 30, refereeDollars: 12.5 }, error: null });
+    await openQueue(/Queue \(1\)/);
+    fireEvent.click(screen.getByRole("button", { name: "Choose" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(await screen.findByText("Referral confirmed. $30 credited to the referrer and $12.50 to the friend.")).toBeInTheDocument();
   });
 
   it("with no completed plan visit, says the credits wait for the next one", async () => {
@@ -92,7 +100,7 @@ describe("Referrals queue: inbound referrals", () => {
     fireEvent.click(chooseButtons[chooseButtons.length - 1]);
     expect(screen.getByText(/Confirm Searched Neighbor as the referrer\./)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    await screen.findByText("Referral confirmed. $25 credited to both accounts.");
+    await screen.findByText("Referral confirmed. $25 credited to the referrer and $25 to the friend.");
     expect(JSON.parse(confirms()[0][1].body)).toEqual({ referrerCustomerId: OTHER });
   });
 
@@ -124,7 +132,9 @@ describe("Referrals queue: inbound referrals", () => {
     await openQueue(/Queue \(1\)/);
     fireEvent.click(screen.getByRole("button", { name: "Choose" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(await screen.findByText("Error: A referral already names this customer")).toBeInTheDocument();
+    // The reason shows on the card, and the choice is kept for another try.
+    expect((await screen.findByText("A referral already names this customer")).parentElement).toHaveAttribute("role", "alert");
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
   });
 
   it("opens the Queue tab straight from ?tab=queue", async () => {

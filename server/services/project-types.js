@@ -718,7 +718,7 @@ const PROJECT_TYPES = {
     photoCategories: ['front_yard', 'back_yard', 'side_yard', 'problem_area', 'weeds', 'disease', 'insects', 'other'],
     findingsFields: [
       { key: 'turf_type', detail: true, label: 'Turf type', type: 'select', section: 'Lawn condition', options: ['St. Augustine', 'Bahia', 'Zoysia', 'Bermuda', 'Centipede', 'Mixed', 'Unknown'] },
-      { key: 'lawn_condition', label: 'Lawn condition', type: 'select', section: 'Lawn condition', options: ['Excellent', 'Good', 'Fair', 'Poor', 'Recovering', 'Stressed'] },
+      { key: 'lawn_condition', detail: true, label: 'Lawn condition', type: 'select', section: 'Lawn condition', options: ['Excellent', 'Good', 'Fair', 'Poor', 'Recovering', 'Stressed'] },
       { key: 'turf_color', detail: true, label: 'Turf color', type: 'select', section: 'Lawn condition', options: ['Dark green', 'Moderate', 'Pale', 'Yellowing', 'Browning'] },
       { key: 'weed_pressure', detail: true, label: 'Weed pressure', type: 'select', section: 'Pressure observed', options: ['None observed', 'Light', 'Moderate', 'Heavy'] },
       { key: 'insect_pressure', detail: true, label: 'Insect pressure', type: 'select', section: 'Pressure observed', options: ['None observed', 'Suspected', 'Confirmed'] },
@@ -1030,7 +1030,8 @@ const PROJECT_TYPES = {
       // Foam, spot, drilled and wood work has no run of soil to measure (owner 2026-12-23).
       { key: 'linear_feet_or_stations', label: 'Linear feet / stations', type: 'textarea', requiredUnless: { field: 'treatment_method', values: TERMITE_NO_LENGTH_METHODS } },
       // The label's volume is per foot of treatment depth, never the size of the trench dug (owner 2026-12-23).
-      { key: 'foundation_type', label: 'Foundation type', type: 'select', options: FOUNDATION_TYPES, requiredUnless: { field: 'treatment_method', values: TERMITE_NO_DEPTH_METHODS }, tapOnly: true },
+      // The foundation is optional (owner 2026-12-24): the short form does not ask it.
+      { key: 'foundation_type', label: 'Foundation type', type: 'select', options: FOUNDATION_TYPES, tapOnly: true },
       { key: 'treatment_depth_ft', label: 'Treatment depth (ft)', type: 'text', placeholder: 'From grade to the top of the footing', requiredUnless: { field: 'treatment_method', values: TERMITE_NO_DEPTH_METHODS } },
       { key: 'trench_size', label: 'Trench dug', type: 'text', placeholder: 'e.g. 6 in wide × 6 in deep' },
       { key: 'gallons_or_amount', label: 'Gallons / amount applied', type: 'textarea' },

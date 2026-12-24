@@ -8,6 +8,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LeadsSection } from './LeadsTabs';
 import { addETDays, etDateString } from '../../lib/timezone';
+// Its own feed, errors and Retry are tested in quotes/QuoteCharts.test.jsx.
+vi.mock('./quotes/QuoteCharts', () => ({ EstimateResultsChart: () => null, LeadSpeedChart: () => null }));
 vi.mock('../../components/admin/customer360/CustomerSmsPanel', () => ({
   useCustomerSms: () => vi.fn(),
   CustomerSmsProvider: ({ children }) => children,

@@ -99,4 +99,88 @@ describeDb('missed calls on a technician\'s own number', () => {
     await call({ customer_id: id });
     expect((await list())[0]).toMatchObject({ caller: '(555) 555-0111', customerId: null });
   });
+
+  describe('the alert on the technician\'s phone', () => {
+    const push = jest.fn(async () => ({ sent: 1 }));
+    let off;
+    const gate = process.env.GATE_TECH_LINES;
+    const sweep = () => require('../services/tech-line-call-alerts').sweepTechLineCalls();
+    const old = { updated_at: new Date(Date.now() - 6 * 60e3) };
+    const pushed = () => push.mock.calls.map(([to, { title, techAlert }]) => [to, title, techAlert]);
+    beforeEach(() => {
+      process.env.GATE_TECH_LINES = 'true';
+      push.mockClear();
+      off = false;
+      jest.doMock('../services/push-notifications', () => ({ sendToAdminUser: push }));
+      jest.doMock('../services/tech-line', () => ({ ...jest.requireActual('../services/tech-line'),
+        technicianForLine: async () => trx('technicians').where({ id: tech }).first(), holderOffToday: async () => off }));
+    });
+
+    afterEach(() => { if (gate === undefined) delete process.env.GATE_TECH_LINES; else process.env.GATE_TECH_LINES = gate; });
+
+    test('nothing while technician numbers are switched off', async () => {
+      const id = await call(voicemail);
+      delete process.env.GATE_TECH_LINES;
+      await sweep();
+      expect(push).not.toHaveBeenCalled();
+      expect((await trx('call_log').where({ id }).first()).metadata.tech_line_alerted_at).toBeUndefined();
+    });
+
+    test('one push per missed call or voicemail, however often the sweep runs', async () => {
+      await call({ ...old, duration_seconds: 20 });
+      await call({ ...voicemail, from_phone: '+15555550112' });
+      await sweep();
+      await sweep();
+      expect(pushed().sort()).toEqual([
+        [tech, 'Missed call from (555) 555-0111', 'tech_line_call'],
+        [tech, 'Voicemail from (555) 555-0112', 'tech_line_voicemail'],
+      ]);
+    });
+
+    test.each([
+      ['a call that may still turn into a voicemail', { updated_at: new Date(), duration_seconds: 20 }],
+      ['a stranger who hung up at once', { ...old, duration_seconds: 4 }],
+      ['a stranger sent straight to silent voicemail who left nothing', { ...old, duration_seconds: 20, metadata: { spam_route: 'silent_voicemail' } }],
+      ['a call the office marked as a robocall', { ...old, duration_seconds: 20, metadata: { missed_call_spam_wave: 'screen_quiet' } }],
+      ['a number the spam check knows', { ...old, duration_seconds: 20, metadata: { addons: { results: { nomorobo_spamscore: { status: 'successful', result: { score: 1 } } } } } }],
+      ['a call the office answered', { ...old, answered_by: 'human', status: 'completed', duration_seconds: 90 }],
+      ['a call from this morning', { ...old, duration_seconds: 20, created_at: new Date(Date.now() - 3 * 3600e3) }],
+    ])('says nothing about %s', async (_, over) => {
+      await call(over);
+      await sweep();
+      expect(push).not.toHaveBeenCalled();
+    });
+
+    test('a caller who gave up at the press-1 screen stays quiet before the office pass has marked the call; a message rings', async () => {
+      const gates = require('../config/feature-gates');
+      jest.spyOn(gates, 'isEnabled').mockImplementation((name) => name === 'callPreconnectScreen');
+      if (gates.callPreconnectScreenLive) jest.spyOn(gates, 'callPreconnectScreenLive').mockReturnValue(true);
+      const id = await call({ ...old, duration_seconds: 20, metadata: { preconnect_screen: 'abandoned' } });
+      await sweep();
+      expect(push).not.toHaveBeenCalled();
+      await trx('call_log').where({ id }).update({ ...voicemail, metadata: JSON.stringify({ ...voicemail.metadata, preconnect_screen: 'failed' }) });
+      await sweep();
+      expect(pushed()).toEqual([[tech, 'Voicemail from (555) 555-0111', 'tech_line_voicemail']]);
+    });
+
+    test('a wave of robocalls never crowds out an older real call', async () => {
+      const spam = { addons: { results: { nomorobo_spamscore: { status: 'successful', result: { score: 1 } } } } };
+      await call({ ...old, duration_seconds: 20, created_at: new Date(Date.now() - 60 * 60e3) });
+      for (let n = 0; n < 20; n += 1) await call({ ...old, duration_seconds: 20, from_phone: `+155555502${10 + n}`, metadata: spam });
+      await sweep();
+      expect(pushed()).toEqual([[tech, 'Missed call from (555) 555-0111', 'tech_line_call']]);
+    });
+
+    test('stays quiet on a day off, and for an admin, who gets the office alert', async () => {
+      await call(voicemail);
+      off = true;
+      await sweep();
+      off = false;
+      await sweep();
+      await call({ ...voicemail, from_phone: '+15555550112' });
+      await trx('technicians').where({ id: tech }).update({ role: 'admin' });
+      await sweep();
+      expect(push).not.toHaveBeenCalled();
+    });
+  });
 });

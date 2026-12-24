@@ -16,10 +16,11 @@ import VisitPhotoReview from './VisitPhotoReview';
 import { customerMessagesFromContext } from './CustomerMessages';
 import {
   CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, RecoveredCompletion, SavedView, SheetHeader, TimeOnSite,
-  TipSection, VisitBody, VisitNote, detailsHandler, refusalWithoutContext, offersFullForm, submissionHolds, techTipsOf, toggleInSet, useDictationSources,
-  useFastCompleteCloseGuard, useTipLibrary, visitChangedSinceSchedule,
+  VisitBody, VisitNote, detailsHandler, refusalWithoutContext, offersFullForm, submissionHolds, toggleInSet, useDictationSources,
+  useFastCompleteCloseGuard, visitChangedSinceSchedule,
   SEND_LABEL,
 } from './FastCompleteParts';
+import VisitTipAndPost, { useTipAndPost } from './VisitTipAndPost';
 import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
@@ -29,11 +30,9 @@ import {
   fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
-import { reviewFieldsFor } from '../../lib/visit-outcome-choice';
 import { Button, ActionFeedback } from '../ui';
 import '../../styles/tech-workflow.css';
 
-const ADD_PHOTOS = 'Add the 2 required photos';
 const CUSTOMER_TEXT_FLAGS = { sendCompletionSms: true, requestReview: true, includePayLink: true, reviewTiming: 'auto' };
 
 // Why the live context can't be completed here, or '' when it can.
@@ -132,7 +131,7 @@ export function TermiteSheet({ work, contextPath, contextExtra, serviceLine = 't
     <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: [locked, dictationPending, mapOpen].some(Boolean) }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={sheetSuspended} dialogClassName="tech-lawn-sheet" {...frameProps}>
       <SheetHeader titleId={titleId} title={done ? `${work[0].toUpperCase()}${work.slice(1)} complete` : `Complete ${work}`} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={[submitting, wrapChecking, mapOpen].some(Boolean)} onFullForm={onFullForm} fullFormOffered={offersFullForm(ctx)} onClose={close} bodyContact />
       {done ? (
-        <SavedView service={service} notice={done.notice} response={done.response} onCompleted={() => onCompleted?.(done.response || null)}>
+        <SavedView collects={collectOnSheet} service={service} notice={done.notice} response={done.response} onCompleted={() => onCompleted?.(done.response || null)}>
           <GuidedQueueClearer serviceId={service?.id} response={done.response} />
           {collectOnSheet && <CollectPayment result={done.response} service={service} onPaymentOpen={setPaymentOpen} />}
         </SavedView>
@@ -172,7 +171,7 @@ function SheetBody({ form: Form, operatorId, ...props }) {
 
 /** The form's answers (`initial` are the sheet's own) and what `readNote(note, off)` finds in the note. */
 export function useTermiteForm({ service, initial, readNote }) {
-  const [form, setForm] = useState(() => ({ note: '', tipId: '', customTip: '', customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME, ...initial }));
+  const [form, setForm] = useState(() => ({ note: '', tipId: '', customTip: '', blogPost: null, customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME, ...initial }));
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
   const appendNote = useCallback((text) => {
     setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text }));
@@ -184,8 +183,6 @@ export function useTermiteForm({ service, initial, readNote }) {
   const toggleHeard = useCallback((name) => setOff((prev) => toggleInSet(prev, name)), []);
   return { form, setForm, setField, appendNote, said, heard, off, toggleHeard };
 }
-
-const hasRequiredPhotos = (slots, photos) => slots.every((slot) => !slot.required || photos.some((photo) => photo.slotKey === slot.key));
 
 function completionPhotosOf(slots, list) {
   return list.map((photo, index) => {
@@ -203,16 +200,14 @@ function completionPhotosOf(slots, list) {
 
 // What Complete waits for, and what it sends: the sheet's own `missing` hold and
 // `record()` fields, joined to the photos, wrap-up, add-ons and preview check.
-function useTermiteCompletion({ service, request, ctx, submission, locked, dictationPending, onWrapChecking, slots, form, missing, record, summary, visitOutcome = 'completed', applicationsRecorded = false, tips }) {
+function useTermiteCompletion({ service, request, ctx, submission, locked, dictationPending, onWrapChecking, slots, form, missing, record, summary, visitOutcome = 'completed', applicationsRecorded = false, tipAndPost }) {
   const base = `/admin/dispatch/${service?.id}`;
   const photos = usePhotoSlotState({ base, slots });
-  const [skipPhotos, setSkipPhotos] = useState(false);
   const previewGuard = usePreviewGuardCheck(ctx, locked);
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
-  const needsPhotos = !skipPhotos && visitOutcome !== 'customer_declined' && !hasRequiredPhotos(slots, photos.list);
   // The first thing Complete still waits for, or ''.
   const hold = [
-    dictationPending && 'Finish dictating before you complete.', photos.busy && 'Wait for the photo to finish loading.', missing, needsPhotos && ADD_PHOTOS,
+    dictationPending && 'Finish dictating before you complete.', photos.busy && 'Wait for the photo to finish loading.', missing,
   ].find(Boolean) || '';
   const missingReason = addonCheck.holdReason(previewGuard.missingReason(hold));
   const wrapUp = useWrapUp({
@@ -231,15 +226,14 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
         completionPhotos: completionPhotosOf(slots, photos.list),
         technicianNotes: addonCheck.withNote(form).note.trim(),
         customerInteraction: form.customerHome,
-        techTips: techTipsOf(form, !!tips),
+        ...tipAndPost.fields(),
         ...wrapUp.fields(CUSTOMER_TEXT_FLAGS),
-        ...reviewFieldsFor(visitOutcome),
         ...addonCheck.notDoneField(),
       }),
       summary,
     );
   };
-  return { photos, needsPhotos, skipPhotos: () => setSkipPhotos(true), previewGuard, addonCheck, wrapUp, missingReason, submit };
+  return { photos, previewGuard, addonCheck, wrapUp, missingReason, submit };
 }
 
 /**
@@ -254,8 +248,8 @@ export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, 
   const phase1 = ctx.fastCompletePhase1 === true;
   const { form, setField, off, toggleHeard } = state;
   const dictating = useDictationSources(props.onDictationPending);
-  const tips = useTipLibrary({ base: `/admin/dispatch/${service?.id}`, request });
-  const { photos, needsPhotos, skipPhotos, previewGuard, addonCheck, wrapUp, missingReason, submit } = useTermiteCompletion({ ...props, form, tips });
+  const tipAndPost = useTipAndPost({ service, request, form, setForm: state.setForm });
+  const { photos, previewGuard, addonCheck, wrapUp, missingReason, submit } = useTermiteCompletion({ ...props, form, tipAndPost });
 
   return (
     <div className="tech-visit-form-area">
@@ -269,14 +263,11 @@ export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, 
           <HeardSection title="The report will say" columns={1} names={reportLines} off={off} locked={locked} onToggle={toggleHeard} />
           <VisitPhotoReview visit={service} locked={locked} />
           <PhotosSection slots={slots} photos={photos} locked={locked || dictationPending} />
-          {needsPhotos && (
-            <button type="button" className="tech-visit-header-link tech-ts-skip" disabled={locked} onClick={skipPhotos}>Can’t take the photos?</button>
-          )}
           {children}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
-          <CloseoutExtras wrapUp={wrapUp} optional={[tips]}>
-            <VisitTip library={tips} state={state} locked={locked} mic={{ serviceId: service?.id, onPendingChange: dictating.tip }} />
+          <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional}>
+            <VisitTipAndPost offer={tipAndPost} serviceId={service?.id} locked={locked} onDictationPending={dictating.tip} />
           </CloseoutExtras>
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
@@ -285,7 +276,6 @@ export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, 
       <CompleteFooter
         submission={wrapUp.lock(submission)}
         missingReason={missingReason}
-        reasonInButton={missingReason === ADD_PHOTOS}
         // Only once the visit is otherwise ready: a reminder, never a hold.
         warnings={[!missingReason && !submission.retryPending && reminder].filter(Boolean)}
         statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={missingReason} />}
@@ -295,22 +285,6 @@ export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, 
       />
       {picker?.sheet}
     </div>
-  );
-}
-
-function VisitTip({ library, state: { form, setForm }, locked, mic }) {
-  if (!library) return null;
-  return (
-    <TipSection
-      quiet
-      library={library}
-      tipId={form.tipId}
-      customTip={form.customTip}
-      locked={locked}
-      onPick={(id) => setForm((prev) => ({ ...prev, tipId: prev.tipId === id ? '' : id, customTip: '' }))}
-      onCustom={(value) => setForm((prev) => ({ ...prev, customTip: value, tipId: value.trim() ? '' : prev.tipId }))}
-      mic={mic}
-    />
   );
 }
 

@@ -90,6 +90,12 @@ const CLAUDE_QUEUE_CLASSES = Object.freeze([
     meta: { terminalDue: 'claude' },
     severity: 'fyi',
   },
+  {
+    name: 'dictation-health',
+    // dictation-health.js: voice dictation keeps failing, dedupeKey 'dictation-health:<lane>:<day>' (owner 2026-12-24: Claude fixes it)
+    category: 'system',
+    dedupeKeyPrefix: 'dictation-health:',
+  },
 ]);
 
 const metaOf = (value) => {
@@ -193,8 +199,9 @@ const isStamped = (meta) => Boolean(meta && meta.claudeQueue && (
     && !isActivityOnlyClaudeQueue({ className: meta.claudeQueue, severity: meta.severity, feed: meta.feed }))
 ));
 
-// A bell row the owner sent to Claude with the bell's "Send to Claude" (
-// services/admin-alert-send-to-claude.js) carries this class, and `sentToClaude` says when, by whom and about whom.
+// A row the owner sent to Claude with the bell's or the Ask box's "Send to Claude" carries this class, and `sentToClaude`
+// says when, by whom and about whom. The buttons were removed 2026-12-24, so nothing here writes it any more; rows sent
+// before then keep it until they are closed.
 const SENT_TO_CLAUDE_CLASS = 'sent-to-claude';
 const SENT_FIELDS = ['feed', 'who', 'severity', 'claudeQueue', 'sentToClaude'];
 

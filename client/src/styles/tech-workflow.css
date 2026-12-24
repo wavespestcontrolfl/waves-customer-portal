@@ -183,10 +183,13 @@
 .tech-visit-tile-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; }
 /* Compact choice rows so the Fast Complete choices fit a typical phone
    screen: three- or four-across tiles, tighter section rhythm. */
+.tech-visit-stepper { display: grid; grid-template-columns: 64px minmax(0, 1fr) 64px; gap: 8px; margin-bottom: 8px; }
+.tech-visit-stepper .ui-control.tech-visit-control { text-align: center; }
 .tech-visit-tile-grid--1 { grid-template-columns: minmax(0, 1fr); }
 .tech-visit-tile-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .tech-visit-tile-grid--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .tech-visit-choice-section { margin-bottom: 12px; }
+.tech-visit-choice-section--quiet { margin-top: 12px; }
 .tech-visit-choice-section .tech-visit-tile-grid { margin-bottom: 0; }
 .tech-visit-amount-block { margin-bottom: 8px; }
 /* Fast Complete: the visit note leads the sheet, mic beside a multi-line box. */
@@ -378,8 +381,6 @@
 .ui-action.tech-visit-action.tech-visit-product--added { background: var(--tech-selected-bg); border-color: var(--tech-selected-border); color: var(--tech-selected-fg); }
 .ui-action.tech-visit-action.tech-visit-product--editing { background: var(--tech-card); color: var(--tech-text); border-color: var(--tech-focus); box-shadow: inset 0 0 0 1px var(--tech-focus); }
 /* A tracked stock at zero: /complete would refuse the whole visit. */
-.ui-action.tech-visit-action.tech-visit-product--stock { flex-direction: column; gap: 2px; border-color: var(--tech-warn-line); background: var(--tech-warn-bg); color: var(--tech-warn-text); }
-.tech-visit-stock-flag { display: inline-flex; align-items: center; gap: 4px; color: var(--tech-warn-text); font-size: 14px; font-weight: 500; }
 .tech-product-other { position: relative; margin-top: 8px; }
 
 /* An added product's editor, under the product grid. */
@@ -411,6 +412,25 @@
 .tech-product-search { position: relative; flex-shrink: 0; padding: 2px 18px 0; }
 /* Inline product search in the Products section: no dialog gutter; the results list sits under it. */
 .tech-product-search--inline { padding: 0; margin-top: 8px; }
+/* The bar holds the section's title and buttons as well as the search (ProductsHead.jsx). */
+.tech-product-bar { display: flex; align-items: center; padding-right: 4px; border: 1px solid var(--tech-border-strong); border-radius: var(--tech-control-radius); background: var(--tech-input-bg); }
+.tech-product-bar:focus-within:has(:is(input, textarea):focus) { outline: 2px solid var(--tech-focus); outline-offset: -1px; }
+/* Room for the mic a tapped search bar draws inside itself (FocusedBoxMic.jsx). */
+.tech-product-bar:not([data-own-mic]) .tech-product-bar-search input.ui-control:focus { padding-right: 44px !important; }
+.tech-product-bar > .tech-product-bar-search { flex: 1; }
+.tech-product-bar .tech-product-bar-search input.ui-control { padding-right: 8px !important; border: 0; background: transparent !important; box-shadow: none; outline: none; }
+.tech-product-bar > .tech-visit-head-actions { flex-shrink: 0; flex-wrap: nowrap; align-items: center; }
+.tech-product-bar .ui-action.tech-visit-action:not([aria-pressed='true']) { border-color: transparent; background: transparent; }
+/* The review and follow-up text type in the same bar. */
+.tech-product-bar--text { min-height: 50px; padding-left: 10px; }
+.tech-product-bar-face { flex-shrink: 0; }
+.tech-product-bar textarea.ui-control.tech-product-bar-text { flex: 1; min-width: 0; min-height: 0; padding: 12px 8px; border: 0; background: transparent !important; box-shadow: none; outline: none; font-size: 16px; line-height: 24px; resize: none; }
+/* Buttons shown only while their box is in use (TapBar.jsx). */
+.tech-tap-tools { display: none; }
+.tech-tap:focus-within > .tech-tap-tools, .tech-tap-tools[data-keep] { display: flex; }
+.tech-followup-visit { display: grid; gap: 8px; }
+.tech-product-bar .tech-product-bar-note { margin: 0; padding-right: 8px; white-space: nowrap; }
+.tech-product-bar:focus-within .tech-product-bar-note { display: none; }
 /* About five rows (56px each) and a half, so a longer list shows it scrolls; the list scrolls inside itself. */
 .tech-product-search--inline .tech-product-inline-results { margin-top: 8px; max-height: 308px; overflow-y: auto; overscroll-behavior: contain; }
 .tech-product-picker-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 12px; padding: 10px 18px 12px; }
@@ -423,7 +443,6 @@
 .tech-product-option-text { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .tech-product-option-name { font-size: 14px; font-weight: 500; line-height: 1.25; overflow-wrap: anywhere; }
 .tech-product-option-detail { color: var(--tech-muted); font-size: 14px; font-weight: 400; }
-.tech-product-pill { flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 0.5px solid var(--tech-warn-line); border-radius: 3px; background: var(--tech-warn-bg); color: var(--tech-warn-text); font-size: 14px; font-weight: 500; line-height: 1.3; }
 .tech-product-picker-foot { flex-shrink: 0; padding: 8px 18px 10px; border-top: 0.5px solid var(--tech-border); background: var(--tech-bg); }
 
 /* Fast Complete's footer stacks the reason above full-width actions (the
@@ -465,7 +484,6 @@
 .tech-ts-slot-figure figcaption { margin: 4px 0 0; }
 .tech-ts-slot-remove { position: absolute; top: 0; right: 0; display: flex; align-items: flex-start; justify-content: flex-end; width: 44px; height: 44px; padding: 6px; border: 0; background: transparent; cursor: pointer; }
 .tech-ts-slot-remove span { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: #111111; color: #ffffff; font-size: 18px; line-height: 1; }
-.tech-ts-skip { display: block; min-height: 44px; margin: -8px 0 12px; }
 .tech-ts-slot-image { display: block; width: 100%; height: 112px; border-radius: 6px; object-fit: cover; border: 0.5px solid var(--tech-border); }
 .tech-ts-findings { margin-top: 12px; }
 .tech-ts-finding { margin-bottom: 8px; }
@@ -584,8 +602,9 @@
 /* The mic inside the note's box (VisitNote micInside): bottom-right corner, with room so words never run under it. */
 .tech-visit-note-row--inside { position: relative; display: block; }
 .tech-visit-note-row--inside .tech-visit-note-field { position: relative; }
-.tech-visit-note-row--inside .tech-visit-note-mic { position: absolute; right: 8px; bottom: 8px; display: flex; align-items: center; justify-content: flex-end; gap: 6px; max-width: calc(100% - 16px); }
-.tech-visit-note-row--inside textarea.ui-control.tech-visit-control { padding-right: 60px; }
+.tech-visit-note-row--inside .tech-visit-note-mic { position: absolute; right: 8px; bottom: 8px; align-items: center; justify-content: flex-end; gap: 6px; max-width: calc(100% - 16px); }
+.tech-visit-note-row--inside textarea.ui-control.tech-visit-control { min-height: 56px; padding: 14px 108px 14px 14px; line-height: 26px; resize: none; }
+.tech-visit-note-row--inside textarea.ui-control.tech-visit-control:not(:focus, :disabled):placeholder-shown { padding-right: 16px; }
 .tech-lawn-sheet .tech-visit-note-row--inside textarea.ui-control.tech-visit-control { padding: 14px 60px 14px 14px; }
 .tech-lawn-sheet .ui-control.tech-visit-control:focus { border-color: var(--tech-focus); --tw-ring-color: var(--tech-focus); }
 .tech-lawn-sheet .ui-control.tech-visit-control.tech-product-amount-input { width: 120px; min-height: 48px; font-size: 16px; text-align: right; }
@@ -1026,6 +1045,19 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-brief-warning { margin: 8px 0; padding: 10px 14px; border: 1px solid var(--tech-warn-line); border-radius: var(--tech-card-radius); background: var(--tech-warn-bg); color: var(--tech-warn-text); font-size: 16px; font-weight: 600; line-height: 1.35; }
 .tech-product-search--inline + :is(.tech-brief-list, .tech-visit-wide) { margin-top: 8px; }
 .tech-product-lines { margin-top: 8px; }
+.tech-product-line { display: grid; gap: 8px; min-width: 0; }
+/* The line above already names the product. */
+.tech-product-line-editor .tech-product-editor { padding: 0; border: 0; background: none; box-shadow: none; }
+.tech-product-line-editor .tech-product-editor-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* Holds the focus after a product is removed; nothing to press, so no ring. */
+.tech-focus-target:focus { outline: none; }
+.tech-product-line-editor .tech-visit-amount-block,
+.tech-product-line-editor .tech-visit-amount-row { margin: 0; }
+.tech-visit-method-row > :last-child { grid-column: 2 / -1; }
+.tech-product-line-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.tech-product-line-editor { display: grid; gap: 4px; justify-items: start; padding: 0 0 6px; }
+.tech-product-line-editor > :first-child { width: 100%; min-width: 0; }
+.tech-product-lines .ui-action.tech-visit-action.tech-visit-product--editing { background: var(--tech-selected-bg); color: var(--tech-selected-fg); }
 /* A suggested product is waiting for a tap, not crossed off. */
 .tech-product-lines--suggested .ui-action.tech-visit-product--off { text-decoration: none; opacity: 1; }
 .tech-product-lines--suggested .tech-visit-product--off .tech-visit-product-amount { color: var(--tech-muted); font-weight: 400; }
@@ -1038,6 +1070,9 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 /* The bait station map in a visit (FastCompleteStationMap.jsx). The full form's map tool sizes its
    buttons and its own card inline for a desk; here the buttons are finger-sized and the visit's card is the card. */
 .tech-station-map, .tech-station-map-question { display: grid; gap: 12px; min-width: 0; }
+.tech-station-map--page:not(:last-child) { margin-bottom: 12px; }
+.tech-station-map--page > div:first-child > div:first-child { display: none !important; }
+.tech-station-map--page svg[data-in-use="false"] { touch-action: pan-y !important; }
 .tech-station-map > div:first-child { margin-top: 0 !important; padding: 0 !important; border: 0 !important; background: transparent !important; }
 .tech-station-map > div:first-child button { min-width: 44px !important; min-height: 44px !important; font-size: 14px !important; }
 /* The small way to the full form at the bottom of a bait station visit. */

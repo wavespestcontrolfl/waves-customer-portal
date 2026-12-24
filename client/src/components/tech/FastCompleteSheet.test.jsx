@@ -6,6 +6,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { dropProduct, isOnVisit, openLine, rateBox } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
@@ -62,27 +63,21 @@ describe('FastCompleteSheet', () => {
     const request = makeRequest();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
-    expect(await screen.findByRole('button', { name: /Taurus SC — 1¾ tsp/ })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: /Taurus SC — ¾ gal · 1¾ tsp/ })).toBeTruthy();
     // A liquid's bare "oz" is a fluid ounce, and a dose under 1 fl oz reads in
     // measuring spoons (0.125 fl oz = ¾ tsp) — never in mL.
-    expect(screen.getByRole('button', { name: /LESCO Crosscheck Plus — 1.25 fl oz/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /LESCO 90\/10 Nonionic Surfactant — ¾ tsp/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /LESCO Crosscheck Plus — .+ gal · 1.25 fl oz/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /LESCO 90\/10 Nonionic Surfactant — .+ gal · ¾ tsp/ })).toBeTruthy();
   });
 
-  test('tapping a prefilled tile strikes it through (off) instead of removing it; tapping again restores it', async () => {
-    const request = makeRequest();
-    render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
-
-    const taurus = await screen.findByRole('button', { name: /Taurus SC/ });
-    expect(taurus.getAttribute('aria-pressed')).toBe('true');
-
-    fireEvent.click(taurus);
-    expect(taurus.getAttribute('aria-pressed')).toBe('false');
-    // Still rendered — struck through, not gone.
-    expect(screen.getByRole('button', { name: /Taurus SC/ })).toBeTruthy();
-
-    fireEvent.click(taurus);
-    expect(taurus.getAttribute('aria-pressed')).toBe('true');
+  test('Didn’t use strikes a prefilled product through instead of removing it; tapping it again restores it', async () => {
+    render(<FastCompleteSheet service={SERVICE} request={makeRequest()} onClose={() => {}} />);
+    await screen.findByRole('button', { name: /Taurus SC/ });
+    expect(isOnVisit('Taurus SC')).toBe(true);
+    dropProduct('Taurus SC');
+    // Still rendered: struck through, not gone.
+    fireEvent.click(screen.getByRole('button', { name: 'Taurus SC — not used' }));
+    expect(isOnVisit('Taurus SC')).toBe(true);
   });
 
   test('submit is blocked until product, pest, where and activity are all set', async () => {
@@ -95,9 +90,7 @@ describe('FastCompleteSheet', () => {
     expect(screen.getByText('Select at least one pest.')).toBeTruthy();
 
     // Deselect every default product — now nothing is selected at all.
-    fireEvent.click(screen.getByRole('button', { name: /Taurus SC/ }));
-    fireEvent.click(screen.getByRole('button', { name: /LESCO Crosscheck Plus/ }));
-    fireEvent.click(screen.getByRole('button', { name: /LESCO 90\/10 Nonionic Surfactant/ }));
+    for (const name of ['Taurus SC', 'LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant']) dropProduct(name);
     expect(screen.getByText('Select at least one product.')).toBeTruthy();
     expect(submit.disabled).toBe(true);
 
@@ -217,14 +210,9 @@ describe('FastCompleteSheet', () => {
     expect(await screen.findByText('Re-service complete')).toBeTruthy();
     // The header names the visit, so no card repeats its address and time.
     expect(screen.queryByText('123 Main St · 2:00 PM')).toBeNull();
-    // The saved sheet can simply be dismissed, not only moved on from, and
-    // dismissing it refreshes the schedule the same way Next stop does.
-    expect(screen.getByRole('button', { name: 'Close' }).disabled).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    // Nothing left to do: it goes on by itself, once.
     expect(onCompleted).toHaveBeenCalledTimes(1);
-    onCompleted.mockClear();
-    fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
-    expect(onCompleted).toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Next stop' })).toBeNull();
   });
 
   function failFirstComplete(request, status) {
@@ -463,10 +451,10 @@ describe('FastCompleteSheet', () => {
     await screen.findByRole('button', { name: /Taurus SC/ });
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    openLine('Taurus SC', { mix: true });
     // The house default is the mix's 0.292 oz in the tank, not Taurus's 0.2-0.8
     // fl oz per gallon label, so there is no label maximum to be over.
-    expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.292');
+    expect(rateBox('Taurus SC').value).toBe('0.292');
     expect(screen.queryByText(/label max/)).toBeNull();
   });
 
@@ -475,12 +463,12 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
     await screen.findByRole('button', { name: /Taurus SC/ });
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    openLine('Taurus SC', { mix: true });
     // Spot treatment resolves Taurus's label band 0.2-0.8 fl oz/gal; the house
     // row opens at the house mix's 0.4 fl oz/gal.
-    expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
+    expect(rateBox('Taurus SC').value).toBe('0.4');
     expect(screen.queryByText(/label max/)).toBeNull();
-    fireEvent.change(screen.getByLabelText('Taurus SC rate'), { target: { value: '1.2' } });
+    fireEvent.change(rateBox('Taurus SC'), { target: { value: '1.2' } });
     expect(screen.getByText('> label max 0.8')).toBeTruthy();
   });
 

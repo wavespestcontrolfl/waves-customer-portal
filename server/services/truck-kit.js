@@ -512,12 +512,12 @@ async function toolGapIssue({ technicianId, serviceLine, serviceType, serviceKey
 
 // Today's visits of the technician that need a tool their truck lacks (the
 // Today page's Up next line), keyed by scheduled service.
-async function toolGapsForToday(technicianId, truck, { now = new Date(), conn = db } = {}) {
+async function toolGapsForToday(technicianId, truck, { date = etDateString(), conn = db } = {}) {
   // Identity as the job card reads it: the booking snapshot, else the live
   // catalog row (a legacy visit has no snapshot but still links its service).
   const visits = (await conn('scheduled_services as ss')
     .leftJoin('services as s', 'ss.service_id', 's.id')
-    .where({ 'ss.technician_id': technicianId, 'ss.scheduled_date': etDateString(now) })
+    .where({ 'ss.technician_id': technicianId, 'ss.scheduled_date': date })
     .whereIn('ss.status', LIVE_VISIT_STATUSES)
     .select('ss.id', 'ss.service_type', 'ss.service_key_snapshot', 'ss.service_category_snapshot', 's.service_key as live_service_key', 's.category as live_category'))
     .map((v) => ({ ...v, serviceKey: v.service_key_snapshot || v.live_service_key || null, serviceCategory: v.service_category_snapshot || v.live_category || null }));
@@ -553,7 +553,7 @@ async function truckKitStatus(technicianId, { now = new Date(), conn = db } = {}
   const truck = await truckForTechnician(technicianId, conn);
   if (!truck) return { enabled: true, truck: null, kit: [], lastCheck: null, due: false, intervalDays: CHECK_INTERVAL_DAYS, gaps: [] };
   const [kit, lastCheck, gaps] = await Promise.all([
-    kitForTruck(truck.id, conn), lastCheckForTruck(truck.id, conn), toolGapsForToday(technicianId, truck, { now, conn }),
+    kitForTruck(truck.id, conn), lastCheckForTruck(truck.id, conn), toolGapsForToday(technicianId, truck, { date: etDateString(now), conn }),
   ]);
   return {
     enabled: true, truck, kit, lastCheck,

@@ -372,7 +372,7 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
       },
     };
     render(<ServiceReportDocument data={data} token="tok123" />);
-    expect(screen.getByText(/Protected/)).toBeInTheDocument();
+    expect(screen.queryByText(/Protected/)).toBeNull();
     expect(screen.getByText(/Tied to interior moisture/)).toBeInTheDocument();
   });
 
@@ -720,20 +720,6 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
     expect(container.textContent).not.toMatch(/1 completed/);
   });
 
-  it('honours the Pest Pressure visibility flags the PDF cache key is hashed on', () => {
-    const pressure = { enabled: true, showOnCustomerReport: true, label: 'Very Low', displayScore: '0.9', maxScore: 5 };
-    render(<ServiceReportDocument data={{ ...BASE_DATA, pestPressure: pressure }} token="t" />);
-    expect(screen.getByText(/Very Low/)).toBeInTheDocument();
-    cleanup();
-
-    const hidden = render(<ServiceReportDocument data={{ ...BASE_DATA, pestPressure: { ...pressure, showOnCustomerReport: false } }} token="t" />);
-    expect(hidden.container.textContent).not.toMatch(/Pest Pressure/);
-    cleanup();
-
-    const off = render(<ServiceReportDocument data={{ ...BASE_DATA, pestPressure: { ...pressure, enabled: false } }} token="t" />);
-    expect(off.container.textContent).not.toMatch(/Pest Pressure/);
-  });
-
   it('carries the WaveGuard benefit but never a next-appointment line', () => {
     // stripLiveOnlyScheduleFields removes nextAppointment from every non-live
     // render so a reschedule can't fossilize in a cached PDF — the document
@@ -754,24 +740,22 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
     expect(container.textContent).not.toContain('Where we treated');
   });
 
-  it('reads primaryMove from the builders\' real fields (title/why/impact/dueLabel)', () => {
-    // buildPrimaryMove returns exactly these keys in pest-report-v2.js and
-    // mosquito-report-v2.js — a customerText/text lookup silently yields null.
+  it('prints no generated next step (owner 2026-12-24)', () => {
     const data = {
       ...BASE_DATA,
       pestReportV2: { primaryMove: { title: 'Clear the mulch bed', why: 'It holds moisture against the slab.', impact: 'Cuts ant harborage.', dueLabel: 'Before next service' } },
     };
     const { container } = render(<ServiceReportDocument data={data} token="tok123" />);
-    expect(container.textContent).toMatch(/Clear the mulch bed/);
-    expect(container.textContent).toMatch(/Before next service/);
+    expect(container.textContent).not.toMatch(/Clear the mulch bed/);
+    expect(container.textContent).not.toMatch(/Before next service/);
   });
 
   it('renders V2 defense / habitat items', () => {
-    const defense = { summary: 'Your property is in a strong position after this visit.', items: [
+    const defense = { summary: 'We are watching the garage.', items: [
       { key: 'perimeter_shield', label: 'Perimeter shield', status: 'active', detail: 'Exterior protection was applied today.' },
     ] };
     render(<ServiceReportDocument data={{ ...BASE_DATA, pestReportV2: { defense } }} token="t" />);
-    expect(screen.getByText(/strong position after this visit/)).toBeInTheDocument();
+    expect(screen.getByText(/We are watching the garage/)).toBeInTheDocument();
     expect(screen.getByText(/Exterior protection was applied today/)).toBeInTheDocument();
     cleanup();
     // mosquito stores the same shape under `habitat`
@@ -779,7 +763,7 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
     expect(hab.container.textContent).toMatch(/Perimeter shield/);
   });
 
-  it('prints the termite V2 status, station network, and primary move', () => {
+  it('prints the termite V2 status, and station network, and no generated next step', () => {
     const data = {
       ...BASE_DATA,
       termiteReportV2: {
@@ -795,7 +779,7 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
     expect(container.textContent).toMatch(/Station protection/);
     expect(container.textContent).toMatch(/No termite activity observed/);
     expect(container.textContent).toMatch(/12 inspected/);
-    expect(container.textContent).toMatch(/Keep mulch off the slab/);
+    expect(container.textContent).not.toMatch(/Keep mulch off the slab/);
   });
 
   it('prints the documented serviced count in the termite block (static PDFs draw no map)', () => {
@@ -882,13 +866,13 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
     const { container } = render(<ServiceReportDocument data={data} token="t" />);
     const text = container.textContent;
     // pest dashboard rows AND termite dashboard rows both print
-    expect(text).toMatch(/Protection status: Home protected/);
+    expect(text).not.toMatch(/Protection status|Home protected/);
     expect(text).toMatch(/Perimeter shield/);
-    expect(text).toMatch(/Clear the mulch bed/);
+    expect(text).not.toMatch(/Clear the mulch bed/);
     expect(text).toMatch(/Station protection: Termite activity observed at 2 stations/);
     expect(text).toMatch(/12 inspected · 2 with activity/);
     expect(text).toMatch(/Moderate bait feeding/);
-    expect(text).toMatch(/Pull mulch back from foundation/);
+    expect(text).not.toMatch(/Pull mulch back from foundation/);
     expect(text).toMatch(/Roach activity was light today/);
     expect(text).toMatch(/We treated the kitchen/);
     expect(text).toMatch(/Station protection/);

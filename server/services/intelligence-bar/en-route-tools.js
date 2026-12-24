@@ -63,6 +63,8 @@ async function visitRefusal(visit) {
 // The customer's own answer to on-the-way messages (Settings), read as the sender reads it (twilio.js sendTechEnRoute).
 async function messageSetting(visit) {
   if (visit.track_sms_sent_at && etDateString(new Date(visit.track_sms_sent_at)) === etDateString()) return 'already_sent';
+  // A text already sent today covers this visit (one-text-per-day.js): the sender stands down, so nobody is told again.
+  if (await require('../one-text-per-day').alreadyCovered(visit, 'en_route')) return 'already_sent';
   const prefs = await require('../twilio')._visitPrefsFor(visit.customer_id, visit.id, 'en_route');
   if (!prefs?.tech_en_route) return 'off';
   if (prefs.sms_enabled) return 'on';

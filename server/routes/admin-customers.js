@@ -7599,6 +7599,11 @@ function setServiceContactsFromBar({ customerId, slots, roles, verifyPlan, actor
   return runCustomerUpdateFromBar({ customerId, body: slots, verifyPlan, actor, ib: { ibServiceContactRoles: roles } });
 }
 // refund_payment: the same body the customer page's Refund form posts. The bar offers it to the owner login only.
+// The address box's Change (services/address-pick.js): only the address fields the customer page sends.
+function setCustomerAddressFromPick({ customerId, address, verifyPlan, actor }) {
+  const { line1: addressLine1, line2: addressLine2, city, zip } = address;
+  return runCustomerUpdateFromBar({ customerId, body: { addressLine1, addressLine2, city, zip }, verifyPlan, actor });
+}
 function refundPaymentFromBar({ customerId, paymentId, amount, actor }) {
   return new Promise((resolve, reject) => {
     const res = {
@@ -7615,5 +7620,6 @@ function refundPaymentFromBar({ customerId, paymentId, amount, actor }) {
 module.exports.refundPaymentFromBar = refundPaymentFromBar;
 module.exports.setCustomerBillToFromBar = setCustomerBillToFromBar;
 module.exports.setServiceContactsFromBar = setServiceContactsFromBar;
+module.exports.setCustomerAddressFromPick = setCustomerAddressFromPick;
 module.exports.reminder24hField = reminder24hField;
 module.exports.lineServiceCatalogMatch = lineServiceCatalogMatch;

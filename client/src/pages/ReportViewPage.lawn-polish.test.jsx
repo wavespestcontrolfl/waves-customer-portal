@@ -62,7 +62,7 @@ describe('the Water card, three states, on the real page', () => {
     const { container } = renderReport(clone(mixedBase));
     await waitForReport();
     expect(text(container)).toContain('Not on file');
-    expect(text(container)).toContain('we don’t have your watering schedule yet');
+    expect(text(container)).toContain('Add your watering schedule once and every report will count it too.');
     expect(screen.queryByTestId('lawn-water-schedule-on-file')).toBeNull();
   });
 
@@ -72,7 +72,6 @@ describe('the Water card, three states, on the real page', () => {
     expect(screen.getByTestId('lawn-water-schedule-on-file')).toHaveTextContent('45 min, Mondays');
     expect(text(container)).not.toContain('Not on file');
     expect(text(container)).not.toContain('Add your watering schedule');
-    expect(text(container)).toContain('Weekly inches not on file');
     expect(text(container)).toContain('Add your weekly inches in your portal →');
     // the banner and the card now say the same thing about the same schedule
     expect(text(container)).toContain('Run spray zones about 30 minutes and rotor zones about 80 minutes.');
@@ -138,33 +137,25 @@ describe('one label line per product card', () => {
 });
 
 describe('the status card keep-off line', () => {
-  it('gate off: the keep-off line prints under a result that is not the condition sentence (the stray line)', async () => {
-    const { container } = renderReport(clone(granularOn));
-    await waitForReport();
-    const hero = container.querySelector('#service-status');
-    expect(hero.textContent).toContain(KEEP_OFF);
-  });
-
-  it('gate on: it is left off the status card when another sentence is the result; "Your part" keeps condition and keep-off together', async () => {
-    const payload = { ...clone(granularOn), lawnPolish: true };
+  it.each([true, false])('the live layout (polish %s): the top card carries the short rule and "Your part" the full one, both watered in and dry', async (lawnPolish) => {
+    const payload = { ...clone(granularOn), lawnPolish };
     const { container } = renderReport(payload);
     await waitForReport();
-    expect(container.querySelector('#service-status').textContent).not.toContain(KEEP_OFF);
-    const yourPart = screen.getByTestId('lawn-your-part');
-    expect(yourPart).toHaveTextContent('Ready to walk on once today’s treatment has dried');
-    expect(yourPart).toHaveTextContent(KEEP_OFF);
+    const hero = container.querySelector('#service-status');
+    expect(hero.querySelector('.status-badge')).toHaveTextContent('OK once watered in and dry');
+    expect(hero.textContent).not.toContain(KEEP_OFF);
+    expect(screen.getByTestId('lawn-your-part')).toHaveTextContent('Keep people and pets off until the treatment is watered in and the grass is dry again. After that, it is fine to use.');
   });
 
-  it('gate on, no standard result of its own: the layout hero prints the lead\'s status headline, not the walk-on rule that Your part states', async () => {
+  it('no saved result of its own: the layout hero still says what was treated, not the walk-on rule that Your part states', async () => {
     const payload = { ...clone(granularOn), lawnPolish: true };
     payload.reportV2.todaysResult = null;
     const { container } = renderReport(payload);
     await waitForReport();
     const hero = container.querySelector('#service-status');
-    expect(hero.textContent).toContain(payload.reportV2.lead.headline);
+    expect(hero.querySelector('.smart-status-result')).toHaveTextContent('We applied insect control to your lawn and fed it.');
     expect(hero.textContent).not.toContain('Ready to walk on');
     expect(hero.textContent).not.toContain(KEEP_OFF);
-    expect(screen.getByTestId('lawn-your-part')).toHaveTextContent('Ready to walk on');
   });
 
   it('gate on, the standard page (no layout): the condition sentence is the result and the keep-off line follows it, once', async () => {
@@ -176,16 +167,6 @@ describe('the status card keep-off line', () => {
     expect(hero).toContain('Ready to walk on once today’s treatment has dried');
     expect(hero.split(KEEP_OFF).length - 1).toBe(1);
     expect(hero.indexOf('Ready to walk on')).toBeLessThan(hero.indexOf(KEEP_OFF));
-  });
-
-  it('gate off with no result of its own: unchanged (the headline substitution and the flag are gate only)', async () => {
-    const payload = clone(granularOn);
-    payload.reportV2.todaysResult = null;
-    const { container } = renderReport(payload);
-    await waitForReport();
-    const hero = container.querySelector('#service-status').textContent;
-    expect(hero).toContain('Ready to walk on');
-    expect(hero).toContain(KEEP_OFF);
   });
 });
 
@@ -261,10 +242,10 @@ describe('the Water card buttons and the longer-cycles line, on the real page', 
     expect(cta(container)).toHaveAttribute('href', '/?tab=property#irrigation');
   });
 
-  it('state C: today\'s words, the button aimed at the Irrigation section', async () => {
+  it('state C: one short ask, the button aimed at the Irrigation section', async () => {
     const { container } = renderReport(clone(nothingPolish));
     await waitForReport();
-    expect(text(container)).toContain('we don’t have your watering schedule yet');
+    expect(text(container)).toContain('Add your watering schedule once and every report will count it too.');
     expect(cta(container)).toHaveTextContent('Add your watering schedule →');
     expect(cta(container)).toHaveAttribute('href', '/?tab=property#irrigation');
   });

@@ -1,12 +1,9 @@
 // admin-ui-standard: v1
-import { useId, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
+import { useIntelligenceBarActions } from '../../hooks/useIntelligenceBarPageData';
+import { staffRoleFromToken } from '../../lib/adminAlertRow';
 import AuthenticatedCallAudio from './AuthenticatedCallAudio';
-
-const NOTE_MAX = 500;
-const COPY_LABEL = 'Send a copy to Claude (read-only)';
-const COPY_HINT = 'Your alert stays in your bell. A locked Claude tab reads a copy and writes a plan for you. It changes nothing.';
-const SEND_HINT = 'Moves it out of your bell. A Claude tab opens on the Mac within about 10 minutes.';
 
 // Close-only server actions share identical fenced close + commitment-settle
 // behavior with Done (server/services/admin-alert-buttons.js CLOSE_NOTES).
@@ -30,58 +27,27 @@ function stopEvent(e) {
   e.stopPropagation();
 }
 
-function ClaudeComposer({ n, copy, onSend, onClose }) {
-  const [note, setNote] = useState('');
-  const [state, setState] = useState(null);
-  const noteId = useId();
-  const sending = state === 'sending';
-
-  const submit = async () => {
-    setState('sending');
-    const result = await onSend(n, note.trim());
-    if (result === 'failed') setState('failed');
-    else onClose();
-  };
-
+// Explain: the Ask box at the top of the page answers, so the bell closes. A box in use keeps the bell open and says so.
+// The Ask bar's alert tool is office only, so a technician's bell has none.
+function ExplainButton({ n, onAsked, onInUse }) {
+  const { askAlertRef } = useIntelligenceBarActions();
+  if (!askAlertRef || staffRoleFromToken() !== 'admin') return null;
   return (
-    <div
-      className="admin-bell-claude-box"
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === 'Escape' && !sending) onClose();
-      }}
+    <button
+      type="button"
+      className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring"
+      onClick={() => (askAlertRef.current?.(n.id) ? onAsked?.() : onInUse())}
     >
-      <label htmlFor={noteId} className="admin-bell-claude-label">Note for Claude (optional)</label>
-      <textarea
-        id={noteId}
-        className="admin-bell-claude-input"
-        value={note}
-        maxLength={NOTE_MAX}
-        rows={3}
-        disabled={sending}
-        onChange={(e) => setNote(e.target.value)}
-      />
-      <div className="admin-bell-claude-hint" style={{ textAlign: 'right' }}>{note.length}/{NOTE_MAX}</div>
-      <div className="admin-bell-more-actions">
-        <button type="button" className="admin-bell-btn admin-bell-btn--primary waves-focus-ring" onClick={submit} disabled={sending}>
-          {sending ? 'Sending\u2026' : 'Send'}
-        </button>
-        <button type="button" className="admin-bell-btn admin-bell-btn--ghost waves-focus-ring" onClick={onClose} disabled={sending}>
-          Cancel
-        </button>
-      </div>
-      <div className="admin-bell-claude-hint">{copy ? COPY_HINT : SEND_HINT}</div>
-      {state === 'failed' && <div role="alert" className="admin-bell-error">Couldn&apos;t send it. Try again.</div>}
-    </div>
+      Explain
+    </button>
   );
 }
 
 function MoreMenuPanel({
   n, detailOpen, onToggleDetail, reportLink, onOpenReport,
-  canSendToClaude, canCopyToClaude, onSendToClaude, onSendCopyToClaude,
-  claudeOpen, setClaudeOpen, onCloseAll,
+  onClose, onAsked,
 }) {
-  const showCopy = !canSendToClaude && canCopyToClaude;
+  const [askInUse, setAskInUse] = useState(false);
   return (
     <div
       className="admin-bell-more-panel"
@@ -89,48 +55,31 @@ function MoreMenuPanel({
       onClick={stopEvent}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.key === 'Escape') onCloseAll();
+        if (e.key === 'Escape') onClose();
       }}
     >
-      {claudeOpen ? (
-        <ClaudeComposer
-          key={`send-${n.version}`}
-          n={n}
-          copy={showCopy}
-          onSend={showCopy ? onSendCopyToClaude : onSendToClaude}
-          onClose={onCloseAll}
-        />
-      ) : (
-        <div className="admin-bell-more-actions">
-          {/* Every card clamps its title, quote and body, so every row can show its full text. */}
+      <div className="admin-bell-more-actions">
+        {/* Every card clamps its title, quote and body, so every row can show its full text. */}
+        <button
+          type="button"
+          aria-expanded={detailOpen}
+          className="admin-bell-btn admin-bell-btn--ghost waves-focus-ring"
+          onClick={onToggleDetail}
+        >
+          {detailOpen ? 'Hide full text' : 'Show full text'}
+        </button>
+        <ExplainButton n={n} onAsked={onAsked} onInUse={() => setAskInUse(true)} />
+        {reportLink && (
           <button
             type="button"
-            aria-expanded={detailOpen}
-            className="admin-bell-btn admin-bell-btn--ghost waves-focus-ring"
-            onClick={onToggleDetail}
+            className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring"
+            onClick={(e) => onOpenReport(e, n, reportLink)}
           >
-            {detailOpen ? 'Hide full text' : 'Show full text'}
+            Full report
           </button>
-          {reportLink && (
-            <button
-              type="button"
-              className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring"
-              onClick={(e) => onOpenReport(e, n, reportLink)}
-            >
-              Full report
-            </button>
-          )}
-          {(canSendToClaude || showCopy) && (
-            <button
-              type="button"
-              className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring"
-              onClick={() => setClaudeOpen(true)}
-            >
-              {showCopy ? COPY_LABEL : 'Send to Claude'}
-            </button>
-          )}
-        </div>
-      )}
+        )}
+      </div>
+      {askInUse && <div role="status" style={{ fontSize: 14, lineHeight: 1.4 }}>The Ask box is in use. Clear it, then tap Explain again.</div>}
     </div>
   );
 }
@@ -311,17 +260,13 @@ function useRowActionRunner(onRunAction) {
 export default function AdminBellActions(props) {
   const {
     n, actions = [], replyHref, draftQuoteUrl, openHref, openLabel, fullText, reportLink, allowDone,
-    canSendToClaude, canCopyToClaude, moreOpen, setMoreOpen, detailOpen, setDetailOpen,
-    onReply, onRunAction, onDone, onOpenReport, onOpen, onSendToClaude, onSendCopyToClaude, keepOpen, doneBusy,
+    moreOpen, setMoreOpen, detailOpen, setDetailOpen,
+    onReply, onRunAction, onDone, onOpenReport, onOpen, onAsked, keepOpen, doneBusy,
   } = props;
-  const [claudeOpen, setClaudeOpen] = useState(false);
   const runner = useRowActionRunner(onRunAction);
 
   const confirming = runner.confirmId ? actions.find((a) => a.id === runner.confirmId) : null;
   const { mainActions, closeAction } = partitionAdminRowActions(actions);
-  // The header's More toggle can close the panel; a closed panel never reopens on the composer.
-  if (!moreOpen && claudeOpen) setClaudeOpen(false);
-  const closeMore = () => { setClaudeOpen(false); setMoreOpen(false); };
   const errorEl = runner.failed ? <div role="alert" className="admin-bell-error">Couldn&apos;t do that. Try again.</div> : null;
 
   if (confirming) {
@@ -358,9 +303,7 @@ export default function AdminBellActions(props) {
           n={n} detailOpen={detailOpen}
           onToggleDetail={() => setDetailOpen((v) => !v)}
           reportLink={reportLink} onOpenReport={onOpenReport}
-          canSendToClaude={canSendToClaude} canCopyToClaude={canCopyToClaude}
-          onSendToClaude={onSendToClaude} onSendCopyToClaude={onSendCopyToClaude}
-          claudeOpen={claudeOpen} setClaudeOpen={setClaudeOpen} onCloseAll={closeMore}
+          onClose={() => setMoreOpen(false)} onAsked={onAsked}
         />
       )}
       {errorEl}

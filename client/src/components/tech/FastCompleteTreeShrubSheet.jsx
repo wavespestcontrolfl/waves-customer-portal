@@ -18,7 +18,7 @@
 //
 // The screen mirrors the lawn sheet (owner 2026-12-22: "way too many fields"):
 //  1. the note, with the mic inside the box;
-//  2. photos: Front beds and Palm or feature plant (required), Problem spot
+//  2. photos: Front beds and Palm or feature plant , Problem spot
 //     (optional). They go in the body as completionPhotos, never through the
 //     staged photo manager. "Analyze photos" is an optional, paid read
 //     (assess-preview): it runs only on a tap, and shows what it flagged as
@@ -42,7 +42,6 @@
 // Context, visit identity and the catalog come from GET
 // /admin/dispatch/:id/tree-shrub/fast-context (404 {enabled:false} when the
 // gate is off: this visit then needs the full form).
-import { ProductPhotoById } from '../ProductPhoto';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import useIsMobile from '../../hooks/useIsMobile';
 import { bedFeedCountyLimitLine, bedFeedRatePer1000 } from '../../lib/bed-feed-rate';
@@ -56,17 +55,21 @@ import VisitPhotoReview from './VisitPhotoReview';
 import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
 import { defaultApplicationMethodForLine } from '../../lib/product-rate-prefill';
 import {
-  UNIT_CHOICES, amountText, categoryLabel, hasAmount, measureUnit, productUnits, seededAmount, stockHolds,
+  UNIT_CHOICES, amountText, hasAmount, measureUnit, productUnits, seededAmount, stockHolds,
 } from '../../lib/fast-complete-products';
 import { submittedAmount } from '../../lib/measure-units';
 import { customerMessagesFromContext } from './CustomerMessages';
+import { recordedDimension } from '../../lib/fast-complete-products';
 import { WarningIcon } from './FastCompleteProductPicker';
 import {
-  AmountEntry, CLOSED_VISIT_STATUSES, Chip, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, submissionHolds, ProductTileButton, SavedView,
-  SheetHeader, TimeOnSite, TipSection, VisitBody, VisitNote, fittingChoices, methodLabel, techTipsOf, toggleInSet, useDictationSources, useFastCompleteCloseGuard, useProductPicker, useTipLibrary,
+  AmountEntry, CLOSED_VISIT_STATUSES, Chip, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, submissionHolds, SavedView,
+  SheetHeader, TimeOnSite, VisitBody, VisitNote, fittingChoices, methodLabel, toggleInSet, useDictationSources, useFastCompleteCloseGuard, useProductPicker,
   visitChangedSinceSchedule, detailsHandler, offersFullForm,
   SEND_LABEL,
 } from './FastCompleteParts';
+import VisitTipAndPost, { useTipAndPost } from './VisitTipAndPost';
+import ProductList, { useOpenProduct } from './ProductList';
+import ProductsHead from './ProductsHead';
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import { PestCheckSection, usePestCheck } from './FastCompleteTreeShrubPestCheck';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
@@ -100,7 +103,7 @@ const DEFAULT_METHOD = 'foliar_spray';
 // The four customer-text flags the sheet posts while the Wrap-up is off.
 const CUSTOMER_TEXT_FLAGS = { sendCompletionSms: true, requestReview: true, includePayLink: true, reviewTiming: 'auto' };
 
-// The shots, as the lawn sheet lays them out: two required, one optional. The
+// The shots, as the lawn sheet lays them out, all optional (owner 2026-12-24); `required` marks the two the photo review reads. The
 // keys are the server's (config/tree-shrub-photo-slots.js), so last visit's
 // photo still shows beside the same shot.
 const PHOTO_SLOTS = [
@@ -113,7 +116,6 @@ const PHOTO_SLOTS = [
   { key: 'oldest_fronds', label: 'Oldest fronds', retired: true, caption: 'Taken earlier on this visit.' },
 ];
 const REQUIRED_SLOTS = PHOTO_SLOTS.filter((slot) => slot.required);
-const ADD_PHOTOS = 'Add the 2 required photos';
 const SLOT_KEYS = new Set(PHOTO_SLOTS.map((slot) => slot.key));
 
 // Last visit's photo per slot, as the server signed it: only a known slot with
@@ -170,12 +172,7 @@ function productRow(product, { method, last = null, added = false, bedSqft = nul
   // The 13-0-13 amount starts blank (its dose follows the treated square feet, not last time's bag).
   const seedFrom = needsBedArea(product) ? null : last;
   const lastAmount = Number(seedFrom?.totalAmount);
-  // Read last time's unit in the product's own measure first: a bare "oz" is a
-  // fluid ounce for a liquid and a weight ounce for a dry product. Only a unit
-  // that belongs to another measure (a "lb" on a liquid row) moves the row.
-  const lastDimension = measureUnit(seedFrom?.amountUnit, own.dimension)
-    ? own.dimension
-    : Object.keys(UNIT_CHOICES).find((name) => measureUnit(seedFrom?.amountUnit, name));
+  const lastDimension = recordedDimension(seedFrom?.amountUnit, own.dimension);
   let dimension = own.dimension;
   let seeded = { amount: '', unit: own.unit };
   if (lastDimension && lastAmount > 0) {
@@ -423,22 +420,6 @@ function stockState(rows, ctx) {
   return ctx.stockAdvisory ? { hold: undefined, notices: out } : { hold: out[0], notices: [] };
 }
 
-// The lines for the products at 0 in stock while the stock is advisory (none holds the send; the office gets an alert
-// for each), one each, and Check stock for a count the office has fixed since.
-function StockNotices({ rows, checking, locked, onCheck }) {
-  if (!rows.length) return null;
-  return (
-    <>
-      {rows.map((row) => (
-        <p key={row.productId} className="tech-visit-muted tech-visit-status--warn" role="status">
-          {`${row.name} shows 0 in stock. You can still send. The office will restock it.`}
-        </p>
-      ))}
-      {!locked && <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={checking} onClick={onCheck}>Check stock</Button>}
-    </>
-  );
-}
-
 function distinctPhotoCount(photos) {
   const unique = new Set();
   for (const photo of photos || []) {
@@ -457,7 +438,7 @@ function awayWatchPhotoMissingReason(awayWatch, photos) {
 
 const hasRequiredPhotos = (photos) => REQUIRED_SLOTS.every((slot) => photos.some((photo) => photo.slotKey === slot.key));
 
-function missingRequirement({ skipPhotos, rows, photos, photoBusy, ctx, dictationPending }) {
+function missingRequirement({ rows, photos, photoBusy, ctx, dictationPending }) {
   const active = rows.filter((row) => row.active);
   const outOfStock = stockState(rows, ctx).hold;
   const missingAmount = active.find((row) => !hasAmount(row));
@@ -471,15 +452,12 @@ function missingRequirement({ skipPhotos, rows, photos, photoBusy, ctx, dictatio
     [outOfStock, outOfStock && `${outOfStock.name} shows 0 in stock. Update inventory, then tap Check stock.`],
     [missingAmount, missingAmount && `Enter the amount for ${missingAmount.name}.`],
     [missingArea, missingArea && `Enter the treated square feet for ${missingArea.name}.`],
-    [!skipPhotos && !hasRequiredPhotos(photos), ADD_PHOTOS],
   ].find(([missing]) => missing) || [];
   return reason;
 }
 
-function closeoutWarnings({ skipPhotos, rows, photos, ctx, pestCheck, neonicCap }) {
+function closeoutWarnings({ rows, ctx, pestCheck, neonicCap }) {
   const warnings = [];
-  const hasAwayWatch = (Number(ctx.awayWatch?.requiredPhotos) || 0) > 0;
-  if (skipPhotos && !hasAwayWatch && !hasRequiredPhotos(photos)) warnings.push('This visit has fewer than 2 photos.');
   if (rows.some((row) => row.active && row.npBlackout)) warnings.push(NP_BLACKOUT_TEXT);
   if (pestCheck.evaluation.blockMessage) warnings.push(pestCheck.evaluation.blockMessage);
   warnings.push(...(neonicCap.holds || []).filter(Boolean));
@@ -509,7 +487,7 @@ function structuredFindingsValues({ form, active, ctx }) {
   };
 }
 
-function completionBody({ form, rows, photos, preview, previewCurrent, ctx, tipsAvailable, customerText }) {
+function completionBody({ form, rows, photos, preview, previewCurrent, ctx, tipFields, customerText }) {
   const active = rows.filter((row) => row.active);
   const result = previewCurrent ? preview.result : null;
   return {
@@ -553,7 +531,7 @@ function completionBody({ form, rows, photos, preview, previewCurrent, ctx, tips
     technicianNotes: form.note.trim(),
     // Who was home, as the pest and lawn sheets send it (the same field, the same values).
     customerInteraction: form.customerHome,
-    techTips: techTipsOf(form, tipsAvailable),
+    ...tipFields,
     // Same as the full form (owner ruling): the completion text, the review
     // ask and the pay link go out the way they do from there. The Wrap-up
     // section's choices stand in for these four.
@@ -616,7 +594,7 @@ function SheetBody({ service, operatorId, request, ctx, submission, locked, dict
   const visitIdentity = useMemo(() => buildVisitPhotoIdentity(service, ctx, operatorId), [service, ctx, operatorId]);
   if (submission.done) {
     return (
-      <SavedView service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+      <SavedView collects={collectOnSheet} service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         <GuidedQueueClearer serviceId={service?.id} response={submission.done.response} />
         {collectOnSheet && <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} />}
       </SavedView>
@@ -656,7 +634,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   const { rows } = products;
   const [form, setForm] = useState(() => ({
     note: '',
-    tipId: '', customTip: '',
+    tipId: '', customTip: '', blogPost: null,
     // Typed only for a palm fertilizer's dose.
     palmCount: '', palmLarge: '',
     customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME,
@@ -667,10 +645,8 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   const appendNote = useCallback((text) => {
     setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text }));
   }, []);
-  const tips = useTipLibrary({ base, request });
-  const tipsAvailable = !!tips;
+  const tipAndPost = useTipAndPost({ service, request, form, setForm });
   const photos = usePhotoSlots({ base, request });
-  const [skipPhotos, setSkipPhotos] = useState(false);
   const picker = useProductPicker({
     products: ctx.products,
     commonProducts: [],
@@ -691,11 +667,11 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   const previewGuard = usePreviewGuardCheck(ctx, locked);
   const insect = rows.some((row) => row.active && flagsOf(row.product).insectFamily);
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
-  const missingReason = addonCheck.holdReason(previewGuard.missingReason(missingRequirement({ skipPhotos, rows, photos: photoList, photoBusy: photos.busy, ctx, dictationPending })));
-  const advisoryWarnings = closeoutWarnings({ skipPhotos, rows, photos: photoList, ctx, pestCheck, neonicCap });
+  const missingReason = addonCheck.holdReason(previewGuard.missingReason(missingRequirement({ rows, photos: photoList, photoBusy: photos.busy, ctx, dictationPending })));
+  const advisoryWarnings = closeoutWarnings({ rows, ctx, pestCheck, neonicCap });
   // "Update inventory, then tap Check stock": the tech re-reads the stock here
   // instead of closing the sheet and losing the photos and note.
-  const { hold: stockRow, notices: stockNotices } = stockState(rows, ctx);
+  const { hold: stockRow } = stockState(rows, ctx);
   const [checkingStock, setCheckingStock] = useState(false);
   const checkStock = async () => {
     setCheckingStock(true);
@@ -714,7 +690,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
     if (wrapUp.needsCheck() && !(await wrapUp.check())) return;
     const names = rows.filter((row) => row.active).map((row) => row.name).join(', ');
     submission.submit(
-      () => ({ ...withPestCheck(completionBody({ form: addonCheck.withNote(form), rows, photos: photoList, preview: photos.preview, previewCurrent, ctx, tipsAvailable, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), insect ? pestCheck.payload : null), ...addonCheck.notDoneField() }),
+      () => ({ ...withPestCheck(completionBody({ form: addonCheck.withNote(form), rows, photos: photoList, preview: photos.preview, previewCurrent, ctx, tipFields: tipAndPost.fields(), customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), insect ? pestCheck.payload : null), ...addonCheck.notDoneField() }),
       names || 'Inspection',
     );
   };
@@ -735,25 +711,12 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside />
           <VisitPhotoReview visit={service} locked={locked} />
           <PhotosSection photos={photos} lastPhotos={ctx.lastVisitPhotos} previewCurrent={previewCurrent} locked={locked || dictationPending} />
-          {!skipPhotos && !hasRequiredPhotos(photoList) && (
-            <button type="button" className="tech-visit-header-link tech-ts-skip" disabled={locked} onClick={() => setSkipPhotos(true)}>Can’t take the photos?</button>
-          )}
           <ProductsSection ctx={ctx} products={products} form={form} setField={setField} neonicLines={neonicCap.lines} locked={locked} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} />
           {insect && <PestCheckSection state={pestCheck} locked={locked} onRemoveBlocked={removeBlocked} />}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
-          <CloseoutExtras wrapUp={wrapUp} optional={[tipsAvailable]}>
-            {tipsAvailable && (
-              <TipSection
-                quiet
-                library={tips} tipId={form.tipId}
-                customTip={form.customTip}
-                locked={locked}
-                onPick={(id) => setForm((prev) => ({ ...prev, tipId: prev.tipId === id ? '' : id, customTip: '' }))}
-                onCustom={(value) => setForm((prev) => ({ ...prev, customTip: value, tipId: value.trim() ? '' : prev.tipId }))}
-                mic={{ serviceId: service?.id, onPendingChange: dictating.tip }}
-              />
-            )}
+          <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional}>
+            <VisitTipAndPost offer={tipAndPost} serviceId={service?.id} locked={locked} onDictationPending={dictating.tip} />
           </CloseoutExtras>
         </fieldset>
         {advisoryWarnings.length > 0 && (
@@ -769,13 +732,11 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
       <CompleteFooter
         submission={wrapUp.lock(submission)}
         missingReason={missingReason}
-        reasonInButton={missingReason === ADD_PHOTOS}
         warn={!!stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={missingReason} />}
         label={SEND_LABEL}
         onSubmit={submit}
         coverProps={picker.coverProps}
       >
-        <StockNotices rows={stockNotices} checking={checkingStock} locked={locked} onCheck={checkStock} />
         {stockRow && !locked && (
           <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
         )}
@@ -911,14 +872,9 @@ function mixRowSummary(row) {
   return hasAmount(row) ? `${row.name} (${amountText(row.totalAmount, row.amountUnit)})` : row.name;
 }
 
-// "December protocol": the visit month whose products are suggested.
-function protocolLabel(day) {
-  const month = Number(/^\d{4}-(\d{2})-/.exec(String(day || ''))?.[1]);
-  return month ? `${new Date(Date.UTC(2000, month - 1, 1)).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' })} protocol` : 'This month’s protocol';
-}
-
 function ProductsSection({ ctx, products, form, setField, neonicLines, locked, other, popover, inlineSearch }) {
   const { rows, updateRow, removeRow } = products;
+  const [openId, setOpenId] = useOpenProduct(rows);
   const phase1 = ctx.fastCompletePhase1 === true;
   const sectionWarnings = ctx.warnings.filter((warning) => warning.productId == null);
   const eligibleMonthRows = phase1 ? rows.filter((row) => !row.added && !row.active && !row.npBlackout && !row.heldReason) : [];
@@ -927,11 +883,7 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
   };
   return (
     <section className="tech-visit-choice-section">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Products used</h3>
-        {rows.some((row) => !row.added) && <span className="tech-visit-muted">{protocolLabel(ctx.visit?.scheduledDate)}</span>}
-      </div>
-      {inlineSearch}
+      <ProductsHead search={inlineSearch} />
       {sectionWarnings.map((warning) => (
         <p key={`${warning.type}-${warning.productId}-${warning.message}`} className="tech-visit-warning" role="status"><WarningIcon /> {warning.message}</p>
       ))}
@@ -946,33 +898,26 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
           {`Apply this month’s mix: ${eligibleMonthRows.map(mixRowSummary).join(', ')}`}
         </Button>
       )}
-      <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-product-lines--suggested">
-        {rows.map((row) => (
-          <ProductTile key={row.productId} row={row} locked={locked} onClick={() => updateRow(row.productId, { active: !row.active })} />
-        ))}
-      </div>
-      {rows.filter((row) => row.active).map((row) => (
-        <ProductEditor
-          key={row.productId}
-          row={row}
-          suggestedDose={suggestedTreeShrubDose(row, {
-            bedSqft: ctx.bedSqft,
-            palmCount: form?.palmCount,
-            palmLarge: form?.palmLarge,
-            lastPalms: ctx.lastPalms,
-            palmSizes: ctx.palmSizes,
-          })}
-          form={form}
-          setField={setField}
-          warnings={ctx.warnings.filter((warning) => warning.productId != null && String(warning.productId) === String(row.productId))}
-          neonicLine={neonicLines[row.productId]}
-          heldLine={heldLine(row, ctx.monthProductHolds)}
-          locked={locked}
-          quickAmounts={phase1}
-          onChange={(patch) => updateRow(row.productId, patch)}
-          onRemove={() => removeRow(row.productId)}
-        />
-      ))}
+      <ProductList
+        suggested rows={rows} locked={locked} openId={openId} onOpen={setOpenId} detail={tileDetail}
+        onActive={(row, active) => updateRow(row.productId, { active })}
+        notice={(row) => (
+          <ProductNotices
+            row={row} neonicLine={neonicLines[row.productId]} heldLine={heldLine(row, ctx.monthProductHolds)}
+            warnings={ctx.warnings.filter((warning) => warning.productId != null && String(warning.productId) === String(row.productId))}
+          />
+        )}
+        editor={(row) => (
+          <ProductEditor
+            row={row}
+            suggestedDose={suggestedTreeShrubDose(row, {
+              bedSqft: ctx.bedSqft, palmCount: form?.palmCount, palmLarge: form?.palmLarge, lastPalms: ctx.lastPalms, palmSizes: ctx.palmSizes,
+            })}
+            form={form} setField={setField} locked={locked} quickAmounts={phase1}
+            onChange={(patch) => updateRow(row.productId, patch)} onRemove={() => removeRow(row.productId)}
+          />
+        )}
+      />
       {!inlineSearch && <OtherProductButton {...other} popover={popover} />}
     </section>
   );
@@ -981,21 +926,23 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
 // A product tile names what goes on the record. A suggestion starts off; a
 // product in the N/P summer blackout displays its warning and can still be
 // selected so the technician is never blocked from recording what was applied.
-function ProductTile({ row, locked, onClick }) {
-  let detail = 'Tap if applied';
-  if (row.active) detail = hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?';
-  else if (row.npBlackout) detail = NP_BLACKOUT_TEXT;
-  else if (row.heldReason) detail = `Held: ${String(row.heldReason).replace(/\.\s*$/, '')}`;
+function tileDetail(row) {
+  if (row.active) return hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?';
+  if (row.npBlackout) return NP_BLACKOUT_TEXT;
+  return row.heldReason ? `Held: ${String(row.heldReason).replace(/\.\s*$/, '')}` : 'Tap if applied';
+}
+
+// The label, county and held lines for a product on the visit: in sight whether or not its line is open.
+function ProductNotices({ row, neonicLine, heldLine: held, warnings }) {
   return (
-    <ProductTileButton
-      row={row}
-      detail={detail}
-      off={!row.active}
-      added={row.added && row.active}
-      ariaProps={{ 'aria-pressed': row.active }}
-      disabled={locked}
-      onClick={onClick}
-    />
+    <>
+      {neonicLine && <p className="tech-visit-muted" role="status">{neonicLine}</p>}
+      {held && <p className="tech-visit-muted" role="status">{held}</p>}
+      {row.npBlackout && <p className="tech-visit-warning" role="status"><WarningIcon /> {NP_BLACKOUT_TEXT}</p>}
+      {warnings.map((warning) => (
+        <p key={`${warning.type}-${warning.productId}-${warning.message}`} className="tech-visit-warning" role="status"><WarningIcon /> {warning.message}</p>
+      ))}
+    </>
   );
 }
 
@@ -1040,19 +987,13 @@ function PalmDoseHelper({ row, form, setField, locked }) {
 
 // An applied product: how much (blank until the tech enters it, or last
 // time's amount, labeled), how it went down, and the server's warnings for it.
-function ProductEditor({ row, suggestedDose = null, form = null, setField = null, warnings, neonicLine, heldLine, locked, quickAmounts = false, onChange, onRemove }) {
-  const nameId = useId();
+function ProductEditor({ row, suggestedDose = null, form = null, setField = null, locked, quickAmounts = false, onChange, onRemove }) {
   const amountId = useId();
   const areaId = useId();
   const methodId = useId();
   const choices = fittingChoices(METHOD_CHOICES, row.product, 'tree_shrub', [row.method]);
   return (
-    <div role="group" aria-labelledby={nameId} className="tech-product-editor">
-      <div className="tech-product-editor-head">
-        <ProductPhotoById productId={row.productId} size={44} />
-        <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
-        <span className="tech-visit-muted">{[categoryLabel(row.product), row.added ? 'added by you' : 'this month'].filter(Boolean).join(' · ')}</span>
-      </div>
+    <div className="tech-product-editor">
       <PalmDoseHelper row={row} form={form} setField={setField} locked={locked} />
       <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={suggestedDose} onChange={onChange} />
       {row.needsArea && (
@@ -1074,9 +1015,6 @@ function ProductEditor({ row, suggestedDose = null, form = null, setField = null
           {bedFeedLine(row) && <p className="tech-visit-muted" role="status">{bedFeedLine(row)}</p>}
         </div>
       )}
-      {neonicLine && <p className="tech-visit-muted" role="status">{neonicLine}</p>}
-      {heldLine && <p className="tech-visit-muted" role="status">{heldLine}</p>}
-      {row.fromLast && <p className="tech-visit-muted">last time</p>}
       {row.added ? (
         <div>
           <span id={methodId} className="tech-product-editor-label">How</span>
@@ -1087,14 +1025,8 @@ function ProductEditor({ row, suggestedDose = null, form = null, setField = null
           </div>
         </div>
       ) : (
-        <p className="tech-visit-muted">{`How: ${methodLabel(row.method)}`}</p>
+        <p className="tech-visit-muted">{[row.fromLast && 'Same as last time', methodLabel(row.method)].filter(Boolean).join(' · ')}</p>
       )}
-      {row.npBlackout && (
-        <p className="tech-visit-warning" role="status"><WarningIcon /> {NP_BLACKOUT_TEXT}</p>
-      )}
-      {warnings.map((warning) => (
-        <p key={`${warning.type}-${warning.productId}-${warning.message}`} className="tech-visit-warning" role="status"><WarningIcon /> {warning.message}</p>
-      ))}
       {row.added && (
         <div className="tech-product-editor-actions">
           <Button type="button" variant="secondary" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>

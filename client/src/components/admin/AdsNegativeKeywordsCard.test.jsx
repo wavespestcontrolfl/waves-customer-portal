@@ -82,10 +82,14 @@ describe('AdsNegativeKeywordsCard', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('shows one short error line for any other failure', async () => {
+  it('a failed read says so and retries', async () => {
     route({ 'GET /admin/ads/negatives': () => json({ error: 'boom' }, 500) });
     renderCard();
-    expect(await screen.findByText('Could not load the blocked search words.')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the blocked search words.');
+    handlers['GET /admin/ads/negatives'] = () => json(payload());
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Waiting for you')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('sends the admin token and renders waiting items with their numbers', async () => {
@@ -195,10 +199,10 @@ describe('AdsNegativeKeywordsCard', () => {
     await waitFor(() => expect(reads).toHaveLength(3));
     // The newest read (both words settled) answers first, then the older read (both still waiting) answers.
     reads[2](json(payload({ pending: [] })));
-    await waitFor(() => expect(screen.getByText('Nothing is waiting.')).toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('Waiting for you')).not.toBeInTheDocument());
     reads[1](json(payload()));
     await new Promise((r) => setTimeout(r, 20));
-    expect(screen.getByText('Nothing is waiting.')).toBeInTheDocument();
+    expect(screen.queryByText('Waiting for you')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add “free”' })).toBeNull();
   });
 

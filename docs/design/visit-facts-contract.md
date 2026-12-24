@@ -390,7 +390,7 @@ product facts and photos, plus:
 
 | fact | capture | storage | report section | when missing |
 |---|---|---|---|---|
-| `pest_activity_rating` | prefill, voice, tap | `service_records.client_pest_rating` | Activity rating / pest pressure | hidden |
+| `pest_activity_rating` | prefill, voice, tap | `service_records.client_pest_rating` | Activity rating | hidden |
 | `pests_found_where` ("Found") | voice | none | none | **gap** |
 
 ### One-time pest (`one_time_pest`)
@@ -469,7 +469,7 @@ one-time add-ons (`completion-lane-registry.js` `ONE_TIME_GENERIC_BY_DESIGN`)
 — the form doesn't branch UI by catalog key, so it carries the same basic
 form facts, product facts and photos as `one_time_pest`. It does not carry
 the pest activity rating: `detectServiceLine` reads "bora" as termite and the
-Pest Pressure rating is only enabled for its configured service lines
+technician's activity rating is only enabled for its configured service lines
 (default pest + mosquito), so a Bora-Care completion never captures one. Its beetle/wood-decay-fungi targets don't exist in
 `termite_treatment`'s option list and it doesn't share `one_time_pest`'s pest
 vocabulary or `lawn`'s condition vocabulary, so it stays its own basic-form
@@ -882,7 +882,7 @@ means the field is legal on a primary OR a companion submission.
 | `activity_locations` | Where activity was noted | chips | both | hidden | — |
 | `treatment_completed` | Treatment completed | chips | both | hidden | — |
 | `treatment_zones` | Treatment zones | chips | both | hidden | Areas treated (TYPED_AREA_FIELD_KEYS) (report-data.js) |
-| `standing_water` | Standing water found | select | both | required | — |
+| `standing_water` | Standing water found | select | both | hidden | — |
 | `breeding_sources` | Breeding sources noted | chips | both | hidden | — |
 | `source_reduction` | Source reduction completed | chips | both | hidden | — |
 | `sensitive_areas` | Sensitive areas present | chips | both | hidden | — |
@@ -897,7 +897,7 @@ means the field is legal on a primary OR a companion submission.
 | fact | label | type | applicability | when missing | also read by name in |
 |---|---|---|---|---|---|
 | `turf_type` | Turf type | select | both | hidden | — |
-| `lawn_condition` | Lawn condition | select | both | required | — |
+| `lawn_condition` | Lawn condition | select | both | hidden | — |
 | `turf_color` | Turf color | select | both | hidden | — |
 | `weed_pressure` | Weed pressure | select | both | hidden | — |
 | `insect_pressure` | Insect pressure | select | both | hidden | — |

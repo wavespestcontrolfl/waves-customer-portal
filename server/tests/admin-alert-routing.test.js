@@ -27,6 +27,7 @@ const CLASS_ROWS = {
   'gbp-sync-degraded': { category: 'review', metadata: { locationId: 'venice', reason: 'gbp_sync_degraded', cause: 'no_client' } },
   'gbp-sync-health-escalation': { category: 'review', metadata: { opsKey: 'gbp-sync-health', observedAt: '2026-10-26T10:00:00Z' } },
   'typed-decisions-review': { category: 'typed_decisions', metadata: { dedupeKey: 'typed-decisions-review:2026-11-02', lane: 'typed_decisions', severity: 'fyi', who: 'claude' } },
+  'dictation-health': { category: 'system', metadata: { dedupeKey: 'dictation-health:cleanup:2026-12-24', lane: 'cleanup', count: 3, area: 'Dictation' } },
   'content-terminal-due': { category: 'content', metadata: { dedupeKey: 'content-terminal-due:2026-11-02', terminalDue: 'claude', area: 'Content', severity: 'needs-you', who: 'claude' } },
 };
 // A fault is broken; the AI-test list the Claude labeler grades and the website drafts list the
@@ -369,5 +370,26 @@ describe('create(): a dropped Claude fault is written to the queue instead', () 
     const out = await NotificationService.create(make({ category: 'call_pipeline_drift', connection: conn }));
     expect(out).toMatchObject({ suppressed: true, reason: 'bell_policy' });
     expect(inserted).toHaveLength(0);
+  });
+});
+
+// Rows sent to Claude before the buttons were removed (2026-12-24) stay in Claude's queue until they are closed.
+describe('keepSentToClaude', () => {
+  const { keepSentToClaude, SENT_TO_CLAUDE_CLASS } = routing;
+  const sentMeta = {
+    dedupeKey: 'k', feed: 'activity', who: 'claude', severity: 'needs-you', claudeQueue: SENT_TO_CLAUDE_CLASS,
+    sentToClaude: { at: '2026-11-02T12:00:00.000Z', kind: 'accepted-schedule' },
+  };
+
+  test('an open sent row keeps the send\'s fields over a new emission; the emission\'s other fields still apply', () => {
+    const emission = { dedupeKey: 'k', count: 4, feed: null, who: 'person', severity: 'needs-you' };
+    expect(keepSentToClaude({ done_at: null }, sentMeta, emission)).toEqual({ ...sentMeta, count: 4 });
+  });
+
+  test('a done sent row, a row routed by class, and an unsent row keep nothing', () => {
+    const emission = { dedupeKey: 'k', count: 4 };
+    expect(keepSentToClaude({ done_at: '2026-11-02T12:00:00Z' }, sentMeta, emission)).toBe(emission);
+    expect(keepSentToClaude({ done_at: null }, { feed: 'activity', claudeQueue: 'sms-draft-canary', who: 'claude' }, emission)).toBe(emission);
+    expect(keepSentToClaude({ done_at: null }, { who: 'person' }, emission)).toBe(emission);
   });
 });

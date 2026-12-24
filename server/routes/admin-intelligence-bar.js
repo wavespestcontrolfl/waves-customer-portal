@@ -25,6 +25,7 @@ const IbThreads = require('../services/intelligence-bar/threads');
 const PriceReadBack = require('../services/intelligence-bar/price-read-back');
 const { HISTORY_TOOLS, executeHistoryTool } = require('../services/intelligence-bar/history-tools');
 const AuthorizationContract = require('../services/intelligence-bar/authorization-contract');
+const { plainCard } = require('../services/intelligence-bar/plain-card');
 const { gateEnvValue, ibCancelAppointmentLive, ibCancelWithEffectsLive, ibAcceptEstimateLive, ibSendEstimateLive, ibInvoiceEmailLive } = require('../config/feature-gates');
 const ModelFailure = require('../services/intelligence-bar/model-failure');
 const { dictatedAmountsNote } = require('../utils/spoken-money');
@@ -63,6 +64,7 @@ const { APIFY_OPS_TOOLS, executeApifyOpsTool } = require('../services/intelligen
 const { SOCIAL_OPS_TOOLS, executeSocialOpsTool } = require('../services/intelligence-bar/social-ops-tools');
 const { MANAGED_AGENTS_OPS_TOOLS, executeManagedAgentsOpsTool } = require('../services/intelligence-bar/managed-agents-ops-tools');
 const { JOB_HEALTH_TOOLS, executeJobHealthTool } = require('../services/intelligence-bar/job-health-tools');
+const { SWITCH_TOOLS, executeSwitchTool } = require('../services/intelligence-bar/switch-tools');
 const { NEEDS_ME_TOOLS, executeNeedsMeTool } = require('../services/intelligence-bar/needs-me-tools');
 const { CHOICE_TOOLS, executeChoiceTool, OFFER_CHOICES_TOOL_NAME } = require('../services/intelligence-bar/choice-tools');
 const { ADDRESS_TOOLS, executeAddressTool, CHECK_ADDRESS_TOOL_NAME } = require('../services/intelligence-bar/address-tools');
@@ -78,7 +80,6 @@ const { CUSTOMER_LINK_TOOLS, executeCustomerLinkTool } = require('../services/in
 const { REPRICE_VISITS_TOOLS, executeRepriceVisitsTool, repriceVisitsLive } = require('../services/intelligence-bar/reprice-visits-tools');
 const { BILLING_WRITE_TOOLS, executeBillingWriteTool } = require('../services/intelligence-bar/billing-write-tools');
 const { INVOICE_ACTION_TOOLS, executeInvoiceActionTool, invoiceActionsLive } = require('../services/intelligence-bar/invoice-action-tools');
-const { CALL_RESEARCH_TOOLS, executeCallResearchTool } = require('../services/intelligence-bar/call-research-tools');
 const { CUSTOMER_LIFECYCLE_TOOLS, executeCustomerLifecycleTool, mergeCustomersEnabled, deleteDuplicateCustomerEnabled } = require('../services/intelligence-bar/customer-lifecycle-tools');
 const {
   UI_GATED_WRITE_TOOL_NAMES, WRITE_TWO_STEP_TOOL_NAMES, CONFIRMED_ENDPOINT_WRITE_TOOL_NAMES,
@@ -97,7 +98,7 @@ const ModelContext = require('../services/intelligence-bar/model-context');
 const MultiCard = require('../services/intelligence-bar/multi-card');
 const { getBreaker } = require('../services/intelligence-bar/circuit-breaker');
 const { recordToolEvent } = require('../services/intelligence-bar/tool-events');
-const { gapReportPromptLine, createGapCollector, firstOpenGapId } = require('../services/agent-gap-reports');
+const { gapReportPromptLine, createGapCollector } = require('../services/agent-gap-reports');
 const ToolAdditions = require('../services/intelligence-bar/tool-additions');
 const { isUserFeatureEnabled } = require('../services/feature-flags');
 const { approvedAgentEstimateMemoryPrompt } = require('../services/agent-estimate-memory');
@@ -203,15 +204,18 @@ const BOUNCIE_OPS_TOOL_NAMES = new Set(BOUNCIE_OPS_TOOLS.map(t => t.name));
 const APIFY_OPS_TOOL_NAMES = new Set(APIFY_OPS_TOOLS.map(t => t.name));
 const SOCIAL_OPS_TOOL_NAMES = new Set(SOCIAL_OPS_TOOLS.map(t => t.name));
 const MANAGED_AGENTS_OPS_TOOL_NAMES = new Set(MANAGED_AGENTS_OPS_TOOLS.map(t => t.name));
-const JOB_HEALTH_TOOL_NAMES = new Set(JOB_HEALTH_TOOLS.map(t => t.name));
-const NEEDS_ME_TOOL_NAMES = new Set(NEEDS_ME_TOOLS.map(t => t.name));
+// Read-only tools about the portal itself, by name: a new one is a row here, not another branch below.
+const PORTAL_READERS = new Map([
+  ...JOB_HEALTH_TOOLS.map(t => [t.name, executeJobHealthTool]),
+  ...SWITCH_TOOLS.map(t => [t.name, executeSwitchTool]),
+  ...NEEDS_ME_TOOLS.map(t => [t.name, executeNeedsMeTool]),
+]);
 const BILLING_READER_TOOL_NAMES = new Set(BILLING_READER_TOOLS.map(t => t.name));
 const RECEIPT_RESEND_TOOL_NAMES = new Set(RECEIPT_RESEND_TOOLS.map(t => t.name));
 const CUSTOMER_LINK_TOOL_NAMES = new Set(CUSTOMER_LINK_TOOLS.map(t => t.name));
 const REPRICE_VISITS_TOOL_NAMES = new Set(REPRICE_VISITS_TOOLS.map(t => t.name));
 const BILLING_WRITE_TOOL_NAMES = new Set(BILLING_WRITE_TOOLS.map(t => t.name));
 const INVOICE_ACTION_TOOL_NAMES = new Set(INVOICE_ACTION_TOOLS.map(t => t.name));
-const CALL_RESEARCH_TOOL_NAMES = new Set(CALL_RESEARCH_TOOLS.map(t => t.name));
 const CUSTOMER_LIFECYCLE_TOOL_NAMES = new Set(CUSTOMER_LIFECYCLE_TOOLS.map(t => t.name));
 // Every infra module loads with EVERY admin context (any admin page can ask
 // about deploys, errors, or webhook health) and shares the admin-only guard
@@ -223,7 +227,7 @@ const INFRA_TOOLS = [
   ...GOOGLE_ADS_OPS_TOOLS, ...TOKEN_HEALTH_TOOLS, ...SENDGRID_OPS_TOOLS,
   ...DATAFORSEO_OPS_TOOLS, ...GBP_OPS_TOOLS, ...GA4_OPS_TOOLS,
   ...META_ADS_OPS_TOOLS, ...BOUNCIE_OPS_TOOLS, ...APIFY_OPS_TOOLS,
-  ...SOCIAL_OPS_TOOLS, ...MANAGED_AGENTS_OPS_TOOLS, ...JOB_HEALTH_TOOLS,
+  ...SOCIAL_OPS_TOOLS, ...MANAGED_AGENTS_OPS_TOOLS, ...JOB_HEALTH_TOOLS, ...SWITCH_TOOLS,
   // needs_me: read-only list of open admin alerts + standing conditions. Alert text
   // names customers, so it rides the admin-only infra set, not the base tools.
   ...NEEDS_ME_TOOLS,
@@ -251,10 +255,8 @@ const SEO_QUERY_TOOLS = SEO_TOOLS.filter(t => !SEO_CONFIRMED_ACTION_TOOL_NAMES.h
 // Base toolset for every admin context: core customer/schedule/revenue tools
 // plus read-only comms tools and the email read+reply subset, so SMS/call
 // history and the inbox are visible from any page — not just the
-// Communications/Email pages. Call-research rides here too: voice-of-customer
-// questions ("what do callers say about X?") come from any page, and the
-// tool surfaces only redacted text — no names, no customer ids.
-const BASE_TOOLS = [...TOOLS, ...COMMS_READ_TOOLS, ...EMAIL_SHARED_TOOLS, ...CALL_RESEARCH_TOOLS, ...CUSTOMER_LIFECYCLE_TOOLS];
+// Communications/Email pages.
+const BASE_TOOLS = [...TOOLS, ...COMMS_READ_TOOLS, ...EMAIL_SHARED_TOOLS, ...CUSTOMER_LIFECYCLE_TOOLS];
 
 const AGENT_ESTIMATE_TOOL_NAMES = require('../services/intelligence-bar/agent-estimate-policy');
 const apiToolDefinition = require('../services/intelligence-bar/tool-definition');
@@ -772,6 +774,18 @@ async function loadAppointmentPin(appointmentId) {
   };
 }
 
+// The city and technician a move card names. Words only: a failed read leaves them off the card.
+async function movePlace(toolName, params) {
+  if (toolName !== 'reschedule_appointment') return null;
+  try {
+    return await db('scheduled_services as ss')
+      .leftJoin('customers as c', 'c.id', 'ss.customer_id').leftJoin('technicians as t', 't.id', 'ss.technician_id')
+      .where('ss.id', params.appointment_id)
+      // The visit's own address first: a customer can have homes in two cities.
+      .first(db.raw('COALESCE(ss.service_address_city, c.city) as city'), 't.name as technician') || null;
+  } catch { return null; }
+}
+
 // Mirrors replyViaSms's own resolution order (customer_id → email link →
 // sender address → typed name) so the pin is the recipient the executor
 // would pick. A supplied email_id must exist before anything else resolves.
@@ -1007,6 +1021,18 @@ const PINNED_DISPLAY_BUILDERS = {
   convert_lead: (params, preview) => (preview?.preview === true && preview.tool === 'convert_lead'
     ? { lead: preview.lead_name, customer: preview.customer_name, phone_email_match: preview.matched_on, sends_to_customer: 'nothing' }
     : null),
+  // send_contract: the card names the document, the customer and the address it goes to.
+  send_contract: (params, preview) => (preview?.preview === true && preview.tool === 'send_contract'
+    ? { name: preview.name, document: preview.title, to: preview.recipient }
+    : null),
+  // new_contract: the card names the document, the customer and the address it goes to.
+  new_contract: (params, preview) => (preview?.preview === true && preview.tool === 'new_contract'
+    ? { name: preview.name, document: preview.title, to: preview.recipient }
+    : null),
+  // place_call: the card names who is called and the number dialed.
+  place_call: (params, preview) => (preview?.preview === true && preview.tool === 'place_call'
+    ? { name: preview.contact ? `${preview.contact} (for ${preview.name})` : preview.name, phone: preview.phone }
+    : null),
   // schedule_sms: the card names the customer, the number's last four, the From number, the exact text and the
   // send time in words; the lines ride the contract.
   schedule_sms: (params, preview) => (preview?.preview === true && preview.tool === 'schedule_sms'
@@ -1015,6 +1041,10 @@ const PINNED_DISPLAY_BUILDERS = {
   // split_visit: the card names the customer, the service that comes off and what stays.
   split_visit: (params, preview) => (preview?.preview === true && preview.tool === 'split_visit'
     ? { customer: preview.customer_name, service: preview.service, stays: preview.stays_at_stop.join(', ') }
+    : null),
+  // complete_visit: the card names the customer, the service and each product with its amount.
+  complete_visit: (params, preview) => (preview?.preview === true && preview.tool === 'complete_visit'
+    ? { customer: preview.customer_name, service: preview.service, products: preview.products.map((p) => `${p.name} ${p.amount}`).join(', ') }
     : null),
   // mark_en_route: the card names the customer, the visit and the technician; who is told rides the contract.
   mark_en_route: (params, preview) => (preview?.preview === true && preview.tool === 'mark_en_route'
@@ -1181,10 +1211,20 @@ const VERIFIED_VERSION_PARAMS = {
   cancel_payout: '_verified_payout_version',
   // switch_visit_to_annual_prepay binds the visit, the billing type and every figure the card showed (prepay-switch-tools.js _version).
   switch_visit_to_annual_prepay: '_verified_prepay_switch_version',
+  // place_call binds the person, the number, the staff phone that rings and any call already under way.
+  place_call: '_verified_place_call_version',
+  // send_contract binds the document and its last change, the customer, the recipient and the message.
+  send_contract: '_verified_contract_version',
+  // new_contract binds the whole document, every blank, the recipient and any open one like it.
+  new_contract: '_verified_new_contract_version',
+  // enter_expense binds every field, the category, the deductible amount and the look-alikes shown.
+  enter_expense: '_verified_expense_version',
   // schedule_sms binds the customer, the number, the From number, the text digest and the send time the card showed.
   schedule_sms: '_verified_schedule_sms_version',
   // split_visit binds the stop and every live service on it.
   split_visit: '_verified_split_visit_version',
+  // complete_visit binds the visit, everything sent to the completion, and the bill.
+  complete_visit: '_verified_complete_visit_version',
   // mark_en_route binds the visit, its technician, the customer's message setting and the other visits at the stop.
   mark_en_route: '_verified_en_route_version',
   // The invoice edit cards bind the invoice version (and, per card, the body, credit balance or visit) they showed.
@@ -2542,6 +2582,8 @@ async function storeProposalCard({ req, toolName, params, preview, context, task
     toolName, params, displayParams, preview, summary,
   });
   const contractHash = AuthorizationContract.contractHash(contract);
+  // The plain words ride beside the hashed contract: they say what it says and never change what Confirm binds.
+  const shownContract = { ...contract, plain: plainCard({ toolName, params, preview, contract, place: await movePlace(toolName, params) }) };
 
   const row = await PendingActions.createPendingAction({
     toolName,
@@ -2549,7 +2591,7 @@ async function storeProposalCard({ req, toolName, params, preview, context, task
     summary,
     requestedBy: getAdminActorId(req),
     context,
-    contract,
+    contract: shownContract,
     contractHash,
     // When this request started, on the platform-on and platform-off paths alike:
     // a request that finishes late must not out-rank one that started later.
@@ -2596,7 +2638,7 @@ async function storeProposalCard({ req, toolName, params, preview, context, task
       params: Object.fromEntries(Object.entries(displayParams || {}).filter(([k]) => !String(k).startsWith('_'))),
       // The authorization contract the card renders, and the hash the card
       // must echo on Confirm (exact-effect approval — owner ruling 8).
-      contract: row.contract || contract,
+      contract: row.contract || shownContract,
       contract_hash: row.contract_hash || contractHash,
       expiresAt: row.expires_at,
       // Server-computed remaining ms — the client countdown anchors on
@@ -3225,7 +3267,7 @@ TAX CAPABILITIES:
 - Filing calendar with overdue alerts
 - Quarterly estimated tax payment calculation
 - Profit & Loss statement for any period
-- AI Tax Advisor: run fresh analysis, view alerts, savings opportunities
+- Tax advisor: save a fresh report from portal records (no law search or savings ideas; the Tax page's own Run button does that), view saved alerts
 - Mileage summary with IRS deduction estimate (Bouncie GPS integration)
 - Accounts receivable aging
 
@@ -3380,6 +3422,7 @@ A handful of write actions exist now (owner ruling 2026-09-28) — resolve/ignor
 - Railway: get_railway_status (per-service deploy status), get_railway_deployments, get_railway_logs (filter supports Railway syntax like "@level:error"), get_railway_variable_names (variable NAMES only; values are never available). redeploy_railway_service / restart_railway_service prepare a confirmation card (owner-only). set_railway_gate prepares a preview card setting one known GATE_* variable to the literal value 'true' or 'false' (owner-only); only gates the portal already knows and has a description for are accepted — anything else is changed in the Railway dashboard. The value is the raw variable value, not "on/off": some gates are inverted (a name ending in _OFF or _DISABLED: 'true' turns the named thing OFF), so map what the operator wants to happen through the gate's meaning, and if that is unclear ask which value they want.
 - Sentry: get_sentry_top_issues / get_sentry_new_issues / get_sentry_issue_detail — PREFER Sentry over Railway logs for application errors (logs rotate; Sentry keeps stack traces). resolve_sentry_issue / ignore_sentry_issue / assign_sentry_issue prepare a confirmation card (owner-only).
 - Cloudflare: get_cloudflare_zones (domain status), get_cloudflare_pages_builds (spoke-site builds), get_cloudflare_edge_errors (edge 5xx rate for a zone). purge_cloudflare_cache / retry_cloudflare_pages_build prepare a confirmation card (owner-only).
+- One customer, "why didn't they get it?": trace_message (reminder, receipt, report, bill, estimate or any text or email: due, tried, arrived, what stopped it, and the tool that sends it again).
 - Twilio: get_twilio_alerts (carrier/webhook errors), get_twilio_failed_messages (failed/undelivered SMS — metadata only, never bodies).
 - Stripe: get_stripe_webhook_endpoints (subscriptions + status), get_stripe_webhook_failures (events the app may have missed), get_stripe_payment_intents (live payment attempts — the ONLY view of incomplete/abandoned drafts, which never reach the local database; requires_capture = card hold awaiting capture, not a draft). COMPLETED revenue questions use the revenue tools, not these.
 - GitHub: get_recent_merged_prs ("what shipped?", supports limit up to 100, offset pagination, and keyword query across PR titles/bodies/labels), get_commit_info (translate a Railway deploy SHA into a PR/commit with body and changed files). rerun_failed_github_checks / add_github_pr_label / request_codex_review prepare a confirmation card (owner-only); request_codex_review always posts the exact text "@codex review".
@@ -3392,7 +3435,9 @@ A handful of write actions exist now (owner ruling 2026-09-28) — resolve/ignor
 - Social: get_social_channel_status (per-channel flags + credential presence + dry-run/pause switches + recent posts). Token VALIDITY is token health; posting happens in the social studio.
 - Managed agents: get_managed_agent_runs (recent autonomous agent sessions — BI briefing, blog engine, backlink, lead response — with status and token usage). The "did last night's runs succeed?" check.
 - Open work: needs_me (everything open: unresolved admin alerts + the dashboard's standing counts, each with area, link, done-when and who may act; older unlabeled alerts come back separately as "unsorted" and are not counted as work). Read-only; never resolve a "person" item.
+- One alert: explain_alert (what a bell means, who it is about, whether it is still true, the next step). Use it for "what is this alert?"; pass alert_id when the page state has one.
 - Internal crons: get_scheduled_job_health (the portal's OWN scheduled jobs — pricing sweeps, syncs, reminder crons — last run/success, failure streaks, stuck-mid-run). The internal counterpart to the external checks above.
+- Switches: explain_switch (is a portal feature on or off, the switches its note names, and the owner's dated decision). Use it for every "why is this off?" or "why isn't it running?". Give a reason only when it returned one.
 - SendGrid: get_email_suppressions (recent bounces/blocks/spam reports), check_email_suppression (is ONE address suppressed). A suppressed address silently swallows every send.
 - Google Business Profiles: get_gbp_status (connection + verification/suspension + latest posts per location). Reviews use the review tools.
 - GA4: get_ga4_snapshot (live traffic + conversion events, lags ~1 day). Deeper trends live on the dashboard.
@@ -3521,8 +3566,7 @@ function toolsForContextUngated(context, isAdmin = false, fullAccess = false) {
   }
   if (context === 'comms') {
     // Full comms set already includes the read tools — don't double-load.
-    // Call-research re-added explicitly: this branch bypasses BASE_TOOLS.
-    return [...TOOLS, ...COMMS_TOOLS, ...(isAdmin ? [...EMAIL_SHARED_TOOLS, ...CUSTOMER_LIFECYCLE_TOOLS] : []), ...CALL_RESEARCH_TOOLS, ...infra];
+    return [...TOOLS, ...COMMS_TOOLS, ...(isAdmin ? [...EMAIL_SHARED_TOOLS, ...CUSTOMER_LIFECYCLE_TOOLS] : []), ...infra];
   }
   if (context === 'tax') {
     return [...base, ...TAX_TOOLS, ...infra];
@@ -3532,8 +3576,7 @@ function toolsForContextUngated(context, isAdmin = false, fullAccess = false) {
   }
   if (context === 'email') {
     // Full email set already includes the shared subset — don't double-load.
-    // Call-research re-added explicitly: this branch bypasses BASE_TOOLS.
-    return isAdmin ? [...TOOLS, ...COMMS_READ_TOOLS, ...EMAIL_TOOLS, ...CALL_RESEARCH_TOOLS, ...CUSTOMER_LIFECYCLE_TOOLS, ...infra] : base;
+    return isAdmin ? [...TOOLS, ...COMMS_READ_TOOLS, ...EMAIL_TOOLS, ...CUSTOMER_LIFECYCLE_TOOLS, ...infra] : base;
   }
   if (context === 'banking') {
     return [...base, ...(fullAccess ? BANKING_TOOLS : BANKING_QUERY_TOOLS), ...infra];
@@ -3661,11 +3704,8 @@ function executeToolByName(toolName, input, techContext, actionContext = {}) {
   if (MANAGED_AGENTS_OPS_TOOL_NAMES.has(toolName)) {
     return executeManagedAgentsOpsTool(toolName, input);
   }
-  if (JOB_HEALTH_TOOL_NAMES.has(toolName)) {
-    return executeJobHealthTool(toolName, input);
-  }
-  if (NEEDS_ME_TOOL_NAMES.has(toolName)) {
-    return executeNeedsMeTool(toolName, input, actionContext);
+  if (PORTAL_READERS.has(toolName)) {
+    return PORTAL_READERS.get(toolName)(toolName, input, actionContext);
   }
   if (toolName === OFFER_CHOICES_TOOL_NAME) {
     return executeChoiceTool(toolName, input);
@@ -3690,9 +3730,6 @@ function executeToolByName(toolName, input, techContext, actionContext = {}) {
   }
   if (INVOICE_ACTION_TOOL_NAMES.has(toolName)) {
     return executeInvoiceActionTool(toolName, input, actionContext);
-  }
-  if (CALL_RESEARCH_TOOL_NAMES.has(toolName)) {
-    return executeCallResearchTool(toolName, input);
   }
   if (CUSTOMER_LIFECYCLE_TOOL_NAMES.has(toolName)) {
     return executeCustomerLifecycleTool(toolName, input, actionContext);
@@ -3802,7 +3839,12 @@ RULES:
 - Invoice reminders and payment plans (when they are in your tools): pause_invoice_reminders, resume_invoice_reminders and stop_invoice_reminders change one invoice's automatic reminders and send nothing; send_invoice_reminder_now texts and emails the customer the next reminder, and schedule_invoice_send sends the invoice later at a set Eastern time (give send_at_et as YYYY-MM-DDTHH:MM); create_payment_plan records a plan of equal installments and emails the customer the plan confirmation but never charges a card; cancel_payment_plan cancels the active plan. Each shows a confirmation card first. Never promise a plan collects money on its own.
 - Scheduled texts: schedule_sms (when it is in your tools) queues ONE plain text to a customer for a later day and time behind a confirmation card, sent at that minute Eastern. Only 8:00 AM through 7:45 PM Eastern can be scheduled (owner ruling; texts go out on a five-minute check, within about 5 minutes after the time): a later or night time is refused. If the operator did not say AM or PM, ask which; never guess ("at 9" can be morning or evening). "Text them now" is send_sms, not this tool. To see or cancel a queued text use list_queued_messages and cancel_queued_message.
 - En route: mark_en_route (when it is in your tools) marks ONE of today's visits En route behind a confirmation card, and tells the customer their technician is on the way. Look the visit up first; with more than one match, ask which.
+- Documents: send_contract (when it is in your tools) sends ONE document that already exists for a customer, or reminds them about it, behind a confirmation card. Call it without contract_id to see their open documents. If it isn't clear which one, ask. It can't make or change a document.
+- New documents: new_contract (when it is in your tools) fills in ONE new document for a customer and sends it, behind a confirmation card. Call it without a document to see which ones it can make. It answers with the blanks it needs: ask the operator for each one. NEVER fill in a price, date, term or name the operator didn't say. If they give a price and the document has no blank for one, tell them it won't show the price.
+- Expenses: enter_expense (when it is in your tools) records ONE business expense, behind a confirmation card. Ask for the amount or the date if it wasn't said. Leave the category out unless the operator named one; it answers with the one Waves picked, and you call it again with that name.
+- Calling: place_call (when it is in your tools) calls ONE customer or lead, behind a confirmation card. Waves rings the operator's phone first and dials the person after they press 1. Look the person up first; with more than one match, ask which. Only numbers saved on their record can be called.
 - Splitting a stop: split_visit (when it is in your tools) separates ONE service from the others at its stop, behind a confirmation card. It can't be put back. If it isn't clear which service comes off, ask. Visits can't be grouped.
+- Completing a visit: complete_visit (when it is in your tools) completes ONE of today's regular pest visits or pest re-services, behind a confirmation card. Pass only products, amounts, units, methods and areas the operator said; when it answers with what is missing, ask them. NEVER fill in an amount yourself. Any other visit is completed from its own sheet.
 - When showing customer lists, include: name, city, tier, relevant dates, and the specific data point the query is about
 - Look up stored customer, property, service and product facts before asking the operator to retype them. If consequential identity or write scope remains ambiguous, ask one concise clarification. Never guess a write target.
 - Lead with the actual outcome or pending approval and a record link. Normally use at most 80 words; expand only when the operator asks or the effects need explanation.
@@ -3888,7 +3930,7 @@ function takesVoiceFastPath(req, images) {
 // A spoken command on the short path (services/intelligence-bar/voice-fast.js). The card is made by proposePendingWrite,
 // like every other, and always as a card: the owner's no-card edits stay with typed words. True = answered; false when
 // today's path must take the command (nothing was proposed then).
-async function answerSpokenCommand({ req, res, context, activeTask, taskContext, requestStartedAt, images, historyBase, priorThread }) {
+async function answerOnShortPath({ req, res, context, activeTask, taskContext, requestStartedAt, images, historyBase, priorThread }) {
   if (!takesVoiceFastPath(req, images)) return false;
   const VoiceFast = require('../services/intelligence-bar/voice-fast');
   const startedAt = Date.now();
@@ -3921,6 +3963,32 @@ async function answerSpokenCommand({ req, res, context, activeTask, taskContext,
   res.json(saved);
   return true;
 }
+
+// A command from the glasses (services/glasses-commands.js) asks its monthly limit before the long path starts. Past the
+// limit it ends here, with nothing proposed. True = answered.
+const spokenLimitReply = (activeTask, historyBase = []) => ({ response: 'This one needs your phone: long answers from the glasses reached their limit for this month. Ask it here.', spokenLimit: true,
+  toolActivity: [], pendingActions: [], conversationHistory: historyBase, taskId: activeTask.id, taskState: 'responded' });
+async function endAtSpokenLimit({ req, res, activeTask, historyBase }) {
+  if (!req.spokenBudget || await req.spokenBudget(activeTask.id)) return false;
+  const payload = spokenLimitReply(activeTask, historyBase);
+  await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, state: 'responded', response: payload });
+  res.json(payload);
+  return true;
+}
+
+// How a run that stopped on an error is saved. A round that had no money left (spoken-wallet.js) was never sent, so
+// nothing is unknown: the phone says why, and the cards made before it still wait.
+function stoppedTask(err, activeTask, proposals, failureTurn) {
+  if (!err?.notSent) return { state: 'outcome_unknown' };
+  const state = proposals.length ? 'awaiting_approval' : 'responded';
+  return { state, response: { ...spokenLimitReply(activeTask, failureTurn?.historyBase), taskState: state } };
+}
+
+const answerSpokenCommand = async (command) => await answerOnShortPath(command) || endAtSpokenLimit(command);
+
+// What the model is told about spoken words. The first line is for the ear only when the glasses asked.
+const FOR_THE_EAR = '\n\nSPOKEN THROUGH GLASSES:\nThe operator is outside and hears only the first line of your answer. Make it one short plain sentence that answers the request or asks the one thing you need: no list, no table, no colon, no code, no balance. Details go below it, for the phone.';
+const spokenNotes = (req, prompt) => (req.body.dictation_used === true ? `${dictatedAmountsNote(prompt)}${req.spokenBudget ? FOR_THE_EAR : ''}` : '');
 
 // How the words came in, kept with the saved task: a customer pick or a resume still asks about the dictated amount,
 // and still cards every write after pasted or dictated words (owner-direct.js, PASTED TEXT, DICTATED WORDS).
@@ -4140,7 +4208,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     if (ownerDirectCommits) systemPrompt += OwnerDirect.OWNER_DIRECT_TARGET_RULES_PROMPT;
     // A dictated message's amounts are read back (clear) or asked ($61.33 or $6,133).
     // Kept out of the cached system block so per-request amounts never bust the 1h prefix.
-    const dictatedNote = req.body.dictation_used === true ? dictatedAmountsNote(prompt) : '';
+    const dictatedNote = spokenNotes(req, prompt);
     // Live page data (current date, schedule stats, etc.) is injected on the
     // current user turn by buildUserMessageContent, NOT here — appending it to
     // the system prompt made the prefix unique per request and defeated
@@ -4165,7 +4233,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     // Select tools based on context and role (email tools are admin-only).
     // Red-tier tools additionally require full access (owner ruling
     // 2026-09-28) — never a card either way; see getToolsForContext.
-    let tools = (platformEnabled ? ActionRegistry.initialTools(context, actionScope)
+    let tools = (platformEnabled ? ActionRegistry.initialTools(context, { ...actionScope, pageData })
       : getToolsForContext(context, req.techRole === 'admin', ibFullAccess(req))).map(apiToolDefinition);
 
     // For tech context, default to WORKHORSE (Sonnet) instead of FLAGSHIP (Opus) to keep field coach low-cost (owner 2026-11-28)
@@ -4534,7 +4602,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
             }
           } catch (err) {
             logger.error(`[intelligence-bar] Tool ${toolUse.name} threw:`, err);
-            adminToolBreaker.recordFailure();
+            recordToolOutcome(adminToolBreaker, { failed: true });
             result = { error: err.message || 'Tool execution failed' };
             failed = true;
             errorMessage = err.message;
@@ -4615,7 +4683,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     // discover_capabilities loop there to gather signals from); the admin
     // platform collector already searches first, so passing it there too is
     // inert on every request that already gathered a signal.
-    const savedGaps = await gapCollector?.flush({ reply: finalResponse, ask: context === 'tech' ? prompt : undefined, stepLimitReached, noReply });
+    await gapCollector?.flush({ reply: finalResponse, ask: context === 'tech' ? prompt : undefined, stepLimitReached, noReply });
 
     // Phantom-card guard (2026-09-25 production case): the model can write
     // "awaiting your Confirm on the card below" in plain prose with no tool
@@ -4767,11 +4835,6 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
       // none, and dropped when this turn made a card or committed a direct
       // edit: a button must never sit beside a Confirm control or a receipt.
       ...(offeredChoices && !pendingProposals.length && !directActionIds.length ? { choices: offeredChoices } : {}),
-      // The bar searched its tools and changed nothing. Owner login on the admin platform
-      // only; the palette shows "Claude has this as gap #N." or a Send to Claude button. Absent otherwise.
-      ...(platformEnabled && ibFullAccess(req) && gapCollector?.searched()
-        && !pendingProposals.length && !directActionIds.length
-        ? { answerClaude: { stuck: true, gapId: firstOpenGapId(savedGaps) } } : {}),
       // Return the structured data from the last tool call for UI rendering
       structuredData: toolResults.length > 0 ? toolResults[toolResults.length - 1].result : null,
       // Pending write proposals for the client confirmation card. This is the
@@ -4836,7 +4899,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     if (ModelFailure.isModelCallError(err) && !res.headersSent
         && await answerModelFailure(req, res, { err, activeTask, pendingProposals: requestPendingProposals, failureTurn })) return;
     if (activeTask) {
-      try { await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, state: 'outcome_unknown' }); }
+      try { await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, ...stoppedTask(err, activeTask, requestPendingProposals, failureTurn) }); }
       catch { /* Existing action receipts remain authoritative. */ }
     }
     logger.error(`[intelligence-bar] Query failed (code=${err.code || 'unknown'})`);
@@ -5950,7 +6013,7 @@ router.get('/quick-actions', async (req, res, next) => {
       { id: 'equipment', group: 'Details', label: 'Depreciation', prompt: 'Which equipment is fully depreciated? Any Section 179 candidates?' },
       { id: 'mileage', group: 'Details', label: 'Mileage', prompt: 'Mileage deduction so far this year?' },
       { id: 'ar', group: 'Details', label: 'A/R Aging', prompt: "Who owes us money? Show me the accounts receivable aging." },
-      { id: 'advisor', group: 'Advise', label: 'Run Advisor', prompt: 'Run the AI tax advisor — check for savings opportunities and regulation changes.' },
+      { id: 'advisor', group: 'Advise', label: 'Run Advisor', prompt: 'Run the tax advisor and save a fresh report.' },
     ] });
   } else if (context === 'leads') {
     res.json({ actions: [
@@ -6059,6 +6122,9 @@ module.exports.CONFIRMED_ACTION_TOOL_NAMES = CONFIRMED_ACTION_TOOL_NAMES;
 module.exports.liveTeamPrompt = liveTeamPrompt;
 // Exposed for the idle-thread rollover identity test.
 module.exports.taskRequestsFor = taskRequestsFor;
+// The glasses' door runs the same two functions as /query and /confirm-action (services/glasses-commands.js).
+module.exports.queryHandler = runQueryWithConcurrency;
+module.exports.commitPendingAction = commitPendingAction;
 module.exports.startFreshWhenThreadIdle = startFreshWhenThreadIdle;
 module.exports.AGENT_ESTIMATE_TOOL_NAMES = new Set(AGENT_ESTIMATE_TOOLS.map((tool) => tool.name));
 // Exposed for the full-access tool-offering test (owner ruling 2026-09-28) —

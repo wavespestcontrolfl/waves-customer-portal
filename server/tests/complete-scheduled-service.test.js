@@ -21,7 +21,6 @@ jest.mock('../services/service-completion-profiles', () => ({
 }));
 jest.mock('../services/visit-groups', () => ({ lockStopForRow: jest.fn(async () => {}), stopBaseKey: jest.fn(() => 'fixture-stop') }));
 jest.mock('../services/feature-flags', () => ({ isUserFeatureEnabled: jest.fn(async () => false) }));
-jest.mock('../services/pest-pressure/store', () => ({ loadActiveConfig: jest.fn(async () => null) }));
 // The visit's area add-on rows: none in these fixtures (the suite's db fake has no scheduled_service_addons join).
 jest.mock('../services/area-addon-visit-rows', () => ({
   ...jest.requireActual('../services/area-addon-visit-rows'),
@@ -265,6 +264,9 @@ describe('customer-safe routine completion observations', () => {
     expect(shouldInsertNoActivityFinding({ ...visit, formObservations: [finding] })).toBe(false);
     expect(shouldInsertNoActivityFinding({ ...visit, observations: [finding] })).toBe(false);
     expect(shouldInsertNoActivityFinding(visit)).toBe(true);
+    // A re-service ask tapped "Treated" had activity; one checked and clear did not.
+    expect(shouldInsertNoActivityFinding({ ...visit, reserviceAsks: { answers: { a: { answer: 'treated' } } } })).toBe(false);
+    expect(shouldInsertNoActivityFinding({ ...visit, reserviceAsks: { answers: { a: { answer: 'checked_none' } } } })).toBe(true);
   });
 
   test.each(['Poor', 'Declining'])('rejects no visible plant stress with the typed %s landscape condition', async (landscapeCondition) => {

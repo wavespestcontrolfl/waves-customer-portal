@@ -32,6 +32,11 @@ html[data-glass-theme] .service-report-v1 .lawn-story-layout .lawn-your-part-act
 .service-report-v1 .lawn-story-layout .lawn-weekly-care-card .lawn-weekly-care-row + .lawn-weekly-care-row { margin-top: 20px; padding-top: 20px; border-top: 1px solid rgba(4, 57, 94, 0.14); }
 .service-report-v1 .lawn-story-layout .lawn-weekly-care-card .lawn-weekly-care-row h2 { font-size: 18px !important; }
 .service-report-v1 .lawn-story-layout .lawn-story-section[data-story-section="ask"] > * { position: static !important; }
+/* Product cards: the product, where it went, and one flat row that opens the label details (owner 2026-12-24). */
+.service-report-v1 .lawn-story-layout .treatment-story-card { padding: 14px 16px; }
+.service-report-v1 .lawn-story-layout .treatment-story-card .solution-detail,
+html[data-glass-theme] .service-report-v1 .lawn-story-layout .treatment-story-card .solution-detail { margin: 4px 0 0; background: none !important; border: 0 !important; box-shadow: none !important; }
+.service-report-v1 .lawn-story-layout .treatment-story-card .solution-detail > summary { min-height: 44px; padding: 8px 0; background: none; border: 0; box-shadow: none; }
 /* Keep each measurement and its label together when the horizontal row wraps. */
 .service-report-v1 .lawn-fact-list.lawn-water-facts { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
 .service-report-v1 .lawn-fact-list.lawn-mowing-facts { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
@@ -58,7 +63,6 @@ html[data-glass-theme] .service-report-v1 .lawn-story-layout .lawn-your-part-act
   .service-report-v1 .lawn-fact-list.lawn-water-facts { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
   .service-report-v1 .lawn-story-layout .service-status-card { padding: 18px; }
   .service-report-v1 .lawn-story-layout .smart-status-result { font-size: 19px; }
-  .service-report-v1 .lawn-story-layout .treatment-story-card { padding: 16px; }
 }
 @media (max-width: 340px) { .service-report-v1 .report-action-bar.report-action-bar-compact .report-action-buttons, .service-report-v1.customer-report-template .report-action-bar.report-action-bar-compact .report-action-buttons { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row; } }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {

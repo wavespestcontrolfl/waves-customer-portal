@@ -558,6 +558,15 @@ async function reconcilePublishedGroupSiblings(estimate, ordinaryGroupExpiry) {
   });
 }
 
+// What delivery's assertEstimateSendable refuses on a never-issued sibling, so the schedule hears it now (pre-push P1):
+// a barrel tile roof with no eave footage, or a termite station count nobody checked.
+function unreadySiblingCode(sibling) {
+  const data = parseEstimateData(sibling.estimate_data);
+  if (data?.proposal?.enabled !== true && estimateNeverIssued(sibling)
+    && require('../services/estimate-roof-style-replay').estimateHasUnmeasuredBarrelExclusion(data)) return 'BARREL_EAVE_FOOTAGE_REQUIRED';
+  return require('../services/termite-bait-length-source').siblingBaitUnchecked(sibling, data) ? 'BAIT_COUNT_UNCHECKED' : null;
+}
+
 async function findGroupSiblingBlockingSend(estimate, { database = db, autoSend = false, forUpdate = false, sendAt = null } = {}) {
   if (!estimate?.estimate_group_id) return null;
   // Two sets are judged (never re-claimed): the PUBLISHABLE siblings this
@@ -603,13 +612,8 @@ async function findGroupSiblingBlockingSend(estimate, { database = db, autoSend 
     // group claim would refuse it at delivery, so a schedule hears it now.
     if (['draft', 'scheduled', 'send_failed'].includes(sibling.status)) {
       try { assertSatellitePalmCountTyped(sibling, palmCountGateFor(sibling)); } catch (err) { return { sibling, statusCode: 409, code: err.code }; }
-      // …and a never-issued sibling with a barrel tile roof and no eave footage: delivery's assertEstimateSendable
-      // refuses it, so the schedule hears it now (pre-push P1).
-      const siblingData = parseEstimateData(sibling.estimate_data);
-      if (siblingData?.proposal?.enabled !== true && estimateNeverIssued(sibling)
-        && require('../services/estimate-roof-style-replay').estimateHasUnmeasuredBarrelExclusion(siblingData)) {
-        return { sibling, statusCode: 409, code: 'BARREL_EAVE_FOOTAGE_REQUIRED' };
-      }
+      const code = unreadySiblingCode(sibling);
+      if (code) return { sibling, statusCode: 409, code };
     }
     // A sibling under a clarify re-price hold blocks the group at REQUEST
     // time — schedule and immediate alike — so the operator hears it now,
@@ -656,6 +660,9 @@ function blockingSiblingMessage(blockingSibling, beforeWhat) {
   }
   if (['PALM_COUNT_REQUIRED', 'PALM_COUNT_MISMATCH'].includes(blockingSibling.code)) {
     return `Grouped estimate ${id} still prices a palm count from the satellite image that no admin count matches — rebuild it with the real palm count before ${beforeWhat}.`;
+  }
+  if (blockingSibling.code === 'BAIT_COUNT_UNCHECKED') {
+    return `Grouped estimate ${id} has a termite station count the county walls and the roof photo do not settle — check it, type the length in its termite bait "Perimeter LF Override" box and save before ${beforeWhat}.`;
   }
   if (blockingSibling.code === 'ADDRESS_UNVERIFIED') {
     return `Grouped estimate ${id} has a house number county records could not confirm — correct or confirm its address before ${beforeWhat}.`;
@@ -942,6 +949,19 @@ async function assertMoveEstimateSendable(conn, estimate) {
   }
 }
 
+// What staff must look at before a first send. The send dialog shows the message and sends once they confirm.
+function assertNoReviewPending(data) {
+  const messages = [];
+  if (data?.estimatorEngine?.lane === 'yellow') {
+    const reasons = (data.estimatorEngine.laneReasons || []).join('; ');
+    messages.push(`This AI draft is flagged for review${reasons ? ` (${reasons})` : ''}. Open AI Draft Review on the estimate, then confirm the send.`);
+  }
+  if (require('../services/termite-bait-length-source').uncheckedBaitLength(data)) {
+    messages.push('The county walls and the roof photo do not settle the termite station count. Check it on the photo, then confirm the send. To change it, type the length in the termite bait "Perimeter LF Override" box and save.');
+  }
+  if (messages.length) throw Object.assign(new Error(messages.join(' ')), { statusCode: 409, code: 'ENGINE_REVIEW_REQUIRED' });
+}
+
 function assertEstimateSendable(estimate, { engineReviewAcknowledged = false, requireShareLink = true, ...palmCountGate } = {}) {
   assertBidSendDate(estimate);
   if (estimate.archived_at) {
@@ -1013,16 +1033,7 @@ function assertEstimateSendable(estimate, { engineReviewAcknowledged = false, re
   // the first send — without this gate they read as ordinary priced drafts.
   // Green lanes stay one-click; a draft that already went out (sent_at) was
   // already reviewed, so resends/follow-ups don't re-prompt.
-  {
-    const engineReview = parseEstimateData(estimate.estimate_data || estimate.estimateData)?.estimatorEngine;
-    if (engineReview?.lane === 'yellow' && !estimate.sent_at && !engineReviewAcknowledged) {
-      const reasons = (engineReview.laneReasons || []).join('; ');
-      const err = new Error(`This AI draft is flagged for review${reasons ? ` (${reasons})` : ''}. Open AI Draft Review on the estimate, then confirm the send.`);
-      err.statusCode = 409;
-      err.code = 'ENGINE_REVIEW_REQUIRED';
-      throw err;
-    }
-  }
+  if (!estimate.sent_at && !engineReviewAcknowledged) assertNoReviewPending(parseEstimateData(estimate.estimate_data || estimate.estimateData));
   assertSatellitePalmCountTyped(estimate, palmCountGate);
   // Some rows have no share token (quote-wizard mirrors, legacy imports).
   // Without this gate the customer link is built by template literal and the
@@ -1870,6 +1881,8 @@ router.post('/', async (req, res, next) => {
       // Moving PR B1 / B-42: only an admin may start a new-home estimate or waive setup fees.
       moveAllowed: req.techRole === 'admin',
       waiveSetupFeeAllowed: req.techRole === 'admin',
+      // The lead's old estimate staff agreed to replace (LEAD_ESTIMATE_REPLACEABLE).
+      replaceEstimateId: req.body?.replaceEstimateId || null,
     });
     notifyPricingFallbackAfterCommit(estimate, pricingFallbackReason);
     res.status(reused ? 200 : 201).json({
@@ -2492,7 +2505,7 @@ async function sendEstimateHandler(req, res, next) {
         }
         // The typed palm count must match the row this schedule locks, not
         // only the pre-read (a revision may have landed in between).
-        assertSatellitePalmCountTyped(lockedRow, { confirmedPalmCount });
+        assertSatellitePalmCountTyped(lockedRow, { confirmedPalmCount }); require('../services/termite-bait-length-source').assertBaitReviewUnchanged(estimate, lockedRow);
         if (attachPdf && !normalizeProposal(lockedRow).enabled
           && !(await emailPdfCopy().deliveryPdfCopyDecision(lockedRow, trx, { attachPdf: true }))) {
           return { pdfUnavailable: true };
@@ -4945,6 +4958,13 @@ router.get('/win-loss-slices', async (req, res, next) => {
   }
 });
 
+// GET /api/admin/estimates/results: the Results card in Quotes, Estimates
+router.get('/results', async (_req, res, next) => {
+  try {
+    res.json(await require('../services/quote-charts').estimateResults());
+  } catch (err) { next(err); }
+});
+
 // GET /api/admin/estimates/source-performance — drafted→sent funnel, close
 // rate, send latency, and AI-draft edit stats per estimate source (learning
 // loop). Won/lost mirror win-loss-slices semantics; edit stats read the
@@ -6494,8 +6514,8 @@ router.get('/:id/schedule-source', async (req, res, next) => {
 // POST /:id/archive — tuck an estimate out of the default list. Allowed
 // for sent / viewed / declined / expired / accepted. Drafts can't be
 // archived (they should be deleted instead — DELETE /:id). Archiving a
-// sent or viewed estimate hides it from the admin queue but preserves the
-// public token so the customer can still open the link they were sent.
+// sent or viewed estimate hides it from the admin queue and turns off the
+// customer's link until it is unarchived.
 router.post('/:id/archive', async (req, res, next) => {
   try {
     const estimate = await db('estimates').where({ id: req.params.id }).first();
@@ -6506,104 +6526,11 @@ router.post('/:id/archive', async (req, res, next) => {
       });
     }
     if (estimate.archived_at) return res.json(estimate);  // idempotent
-    // Never park a LIVE estimate holding a received (unconsumed, unrefunded)
-    // acceptance deposit: archived rows are excluded from expiration, and
-    // sweepTerminalEstimateDeposits only scans declined/expired estimates —
-    // archiving would strand the customer's deposit money forever. Same rule
-    // as the converted-customer auto-archive sweep. Terminal rows (declined/
-    // expired/accepted) archive freely: the sweep already covers them.
-    if (['sent', 'viewed'].includes(estimate.status)) {
-      const heldDeposit = await db('estimate_deposits')
-        .where({ estimate_id: estimate.id, status: 'received' })
-        .first('id');
-      if (heldDeposit) {
-        return res.status(409).json({
-          error: 'This estimate holds a customer deposit. Decline it or let it expire first — the refund runs automatically from those states; archiving now would strand the deposit.',
-        });
-      }
-    }
-    const archiveUpdates = { archived_at: db.fn.now(), updated_at: db.fn.now() };
-    // Parking a LIVE courtship is a loss outcome too (estimator audit
-    // 2026-08-29 P0): an optional staff disposition in the body wins;
-    // otherwise the row is classified archived_unresolved so it never
-    // vanishes from the loss picture. Terminal rows already carry theirs.
-    if (['sent', 'viewed'].includes(estimate.status) && !estimate.disposition) {
-      const { staffDispositionUpdates } = require('../services/estimate-disposition');
-      const given = req.body?.disposition !== undefined || req.body?.declineReason !== undefined
-        ? staffDispositionUpdates(req.body)
-        : null;
-      if (given?.error) return res.status(400).json({ error: given.error });
-      let systemUpdates = null;
-      if (!given) {
-        // Before defaulting to a LOSS, apply the conversion sweep's own
-        // criteria (GH codex P1): evidence can land between sweep runs, and
-        // this write sets archived_at — the sweep only scans unarchived
-        // rows, so a false archived_unresolved here would be permanent.
-        // customerConvertedSince fails toward converted on lookup errors
-        // (guard-error), which must NOT mint a phantom conversion here.
-        let disposition = 'archived_unresolved';
-        try {
-          const { whereConversionEligibilitySignal, whereNoConversionBeforeEstimate } = require('../services/estimate-conversion-guard');
-          // EXACTLY the sweep's predicates (narrow paid-invoice/completed-
-          // service evidence + none-before disqualifiers) — a pending
-          // booking or customer stage must not mint a conversion here.
-          const convertedRow = await db('estimates')
-            .where({ id: estimate.id })
-            .whereNotNull('customer_id')
-            .modify(whereConversionEligibilitySignal)
-            .modify(whereNoConversionBeforeEstimate)
-            .first('id');
-          if (convertedRow) disposition = 'converted_other_path';
-        } catch { /* classification stays archived_unresolved */ }
-        systemUpdates = {
-          disposition,
-          disposition_source: 'system',
-          disposition_at: db.fn.now(),
-        };
-      }
-      Object.assign(archiveUpdates, given?.updates || systemUpdates);
-    }
-    // Predicate on the OBSERVED state, not just id (codex pre-push P1
-    // TOCTOU): a public decline / accept / conversion sweep committing
-    // after the pre-read must not be overwritten by this stale archive
-    // classification — the racing writer owns the row's story.
-    const [updated] = await db('estimates')
-      .where({ id: req.params.id, status: estimate.status })
-      .whereNull('archived_at')
-      .modify((q) => (estimate.disposition
-        ? q.where({ disposition: estimate.disposition })
-        : q.whereNull('disposition')))
-      .update(archiveUpdates)
-      .returning('*');
-    if (!updated) {
-      return res.status(409).json({ error: 'Estimate changed while you were archiving it. Refresh and retry.' });
-    }
-    // Post-write verification (GH codex P2): conversion evidence can commit
-    // between the classification SELECT and the archive UPDATE, and the
-    // sweep never rescans archived rows — so after a SYSTEM
-    // archived_unresolved stamp, re-run the same predicates once. Evidence
-    // seen now committed before this check and therefore effectively at
-    // archive time; evidence landing later genuinely postdates archival.
-    if (updated.disposition === 'archived_unresolved' && updated.disposition_source === 'system') {
-      try {
-        const { whereConversionEligibilitySignal, whereNoConversionBeforeEstimate } = require('../services/estimate-conversion-guard');
-        const convertedNow = await db('estimates')
-          .where({ id: updated.id })
-          .whereNotNull('customer_id')
-          .modify(whereConversionEligibilitySignal)
-          .modify(whereNoConversionBeforeEstimate)
-          .first('id');
-        if (convertedNow) {
-          const [upgraded] = await db('estimates')
-            .where({ id: updated.id, disposition: 'archived_unresolved' })
-            .update({ disposition: 'converted_other_path' })
-            .returning('*');
-          if (upgraded) return res.json(upgraded);
-        }
-      } catch { /* the unresolved stamp stands */ }
-    }
-    res.json(updated);
-  } catch (err) { next(err); }
+    res.json(await require('../services/estimate-archive').archiveEstimate(estimate, { given: req.body }));
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
 });
 
 // POST /:id/unarchive — pulls an archived estimate back into the default view.

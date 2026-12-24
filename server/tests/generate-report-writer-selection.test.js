@@ -5,7 +5,6 @@ let mockScheduledServiceType = 'General Pest Control';
 let mockProviderResult = { ok: true, text: 'WHAT WE DID\n\nRemoved webs from the recorded exterior areas.\n\nWHAT WE FOUND\n\nThe technician recorded web activity near the entry.' };
 const mockProvider = jest.fn(async () => mockProviderResult);
 jest.mock('../services/llm/call', () => ({ callOpenAI: (...args) => mockProvider(...args), callAnthropic: (...args) => mockProvider(...args) }));
-jest.mock('../services/pest-pressure/store', () => ({ loadActiveConfig: async () => null }));
 jest.mock('../services/service-completion-profiles', () => ({
   ...jest.requireActual('../services/service-completion-profiles'),
   resolveCompletionProfileForScheduledService: async () => {
@@ -75,7 +74,7 @@ test('the canonical pest fallback cannot borrow legacy document wording from a s
   expect(res.statusCode).toBe(200);
   expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
     fallback: true,
-    report: 'WHAT WE DID\n\nRecorded completed work: Removed exterior webs.\n\nWHAT WE FOUND\n\nNo separate technician finding was supplied with the structured details used for this fallback.',
+    report: 'WHAT WE DID\n\nRecorded completed work: Removed exterior webs.\n\nWHAT WE FOUND\n\nThe technician recorded no other findings at this visit.',
   }));
   expect(mockProvider).toHaveBeenCalledTimes(2);
   expect(mockProvider.mock.calls[0][0].system).toContain('RECURRING PEST CONTROL SERVICE MODULE');

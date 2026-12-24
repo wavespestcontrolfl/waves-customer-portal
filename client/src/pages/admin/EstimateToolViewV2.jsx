@@ -47,12 +47,14 @@ import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { ActionFeedback, Button, Badge, Card, Checkbox, Field, Input, SearchInput, Select, Textarea, UiSurface, cn } from "../../components/ui";
 import { hasIncludedReentryGuarantee } from "@estimate-purchased-warranty";
 import { buildLinePriceOverridesPayload } from "../../lib/linePriceOverrides";
+import AddressAskContent from "../../components/admin/AddressAskContent";
 import LinePriceOverridesCard from "../../components/admin/LinePriceOverridesCard";
 import "../../styles/estimate-workflow.css";
-import { addressAskNotice, filterAddressAsks } from "../../lib/addressAsks";
+import { addressAskQuery } from "../../lib/addressAsks";
 import { describeTurfProvenance } from "../../lib/turfProvenance";
 import { TurfProvenanceDetail, TurfProvenanceCallouts } from "../../components/estimates/TurfProvenanceNotice";
 import { useAutoPropertyLookup, useQuoteDraftAutosave } from "../../lib/quoteDraftAutosave";
+import EstimateViews from "../../components/estimates/EstimateViews";
 import { QuickTopPlansBar, RestoredQuoteDraftNotice } from "../../components/estimates/QuotePhoneControls";
 import PestProductionDiagnosticsPanel from "../../components/admin/PestProductionDiagnosticsPanel";
 import { ExternalLink } from "lucide-react";
@@ -903,6 +905,22 @@ async function scopeUnresolvedQuestion(response) {
   }
 }
 
+// Saves, and when the lead already has an estimate that a new one may replace
+// (409 LEAD_ESTIMATE_REPLACEABLE), asks staff and saves again naming it.
+// Returns the response, or null when staff keep the old estimate.
+async function saveOrReplaceLeadEstimate(send, ask) {
+  const response = await send();
+  if (response.status !== 409) return response;
+  const data = await response.clone().json().catch(() => null);
+  if (data?.code !== "LEAD_ESTIMATE_REPLACEABLE") return response;
+  const { estimateId, status } = data.metadata;
+  const live = status === "sent" || status === "viewed";
+  const question = `This lead already has ${live ? "an estimate the customer can open" : status === "expired" ? "an expired estimate" : "a declined estimate"}. Replace it?\n\n`
+    + `The old estimate is archived${live ? " and the customer's link to it stops working" : ""}. `
+    + "The new one is saved as a draft. Nothing is sent.";
+  return (await ask(question, { confirmLabel: "Replace" })) ? send({ replaceEstimateId: estimateId }) : null;
+}
+
 async function summarizeEstimateResponseFailure(response, fallbackLabel) {
   try {
     const data = await response.clone().json();
@@ -1034,7 +1052,7 @@ const PROPERTY_FORM_FIELDS = [
   "stingSpecies", "stingTier", "stingRemoval", "stingAggressive", "stingHeight", "stingConfined",
 ];
 const SEND_FIELDS = new Set(["scheduleSend", "scheduledAt"]);
-const DELIVERY_OPTION_FIELDS = new Set(["showOneTimeOption", "billByInvoice"]);
+const DELIVERY_OPTION_FIELDS = new Set(["showOneTimeOption", "billByInvoice", "notes", "clientNoteShown"]);
 
 // Good / Better / Best (GATE_ESTIMATE_OFFER_TIERS). The calculate result carries
 // offerTiersAvailable: true when the office may offer tiers on this estimate
@@ -2142,6 +2160,7 @@ const DRAFT_ENUM_ALLOWLIST = {
   roachType: new Set(["REGULAR", "GERMAN"]),
   germanRoachSeverity: new Set(["light", "moderate", "heavy"]),
   roachModifier: new Set(["NONE", "REGULAR", "GERMAN"]),
+  termitePlan: new Set(["quarterly", "annual_monitoring"]),
 };
 
 function hydratedDraftServicePrefillFields(d) {
@@ -2227,6 +2246,16 @@ function buildTermiteGenerateOptions(form, termiteRentalAvailable) {
   };
 }
 
+const TERMITE_LENGTH_SOURCE_LABELS = {
+  manual_override: "Length typed by staff",
+  county_walls: "Length from the county wall drawing",
+  property_perimeter: "Length from the Perimeter LF box",
+};
+
+function termiteLengthSource(tmBait) {
+  return TERMITE_LENGTH_SOURCE_LABELS[tmBait.measurements?.perimeterLF?.source] || "Length estimated from home size";
+}
+
 function termiteBaitCardDisplay(tmBait, fmtInt) {
   const tmSys = tmBait.selectedSystem === "advance" ? "advance" : "trelona";
   const isAnnualMon = tmBait.plan === "annual_monitoring";
@@ -2237,7 +2266,7 @@ function termiteBaitCardDisplay(tmBait, fmtInt) {
     installPrice,
     name: tmSys === "advance" ? "Advance (legacy)" : (isAnnualMon ? "Trelona (Annual)" : "Trelona"),
     detail: isAnnualMon
-      ? `${fmtInt(installPrice)} setup | ${tmBait.sta} stations | 1 annual check + bundled pest-visit check`
+      ? `${fmtInt(installPrice)} setup | ${tmBait.sta} stations | 1 station inspection a year`
       : `${fmtInt(installPrice)} install | ${tmBait.sta} stations | $${tmMon}/mo station check`,
     price: isAnnualMon ? `${fmtInt(tmAnnualFee)}/yr` : `$${Math.round((tmMon ?? 0) * 3)}/app`,
     footer: isAnnualMon
@@ -2428,7 +2457,7 @@ const NO_SEED = { form: null, unsaved: false, lookUpAddress: "", groupAnchorId: 
 // One builder per quote. A new hand-off and every "start new" button mount a fresh builder, so nothing of the
 // last quote can reach the next one; only `seed` carries something over. `shows` is the hand-off the builder on
 // screen stands for: a save moves it to the saved estimate and keeps the builder.
-export default function EstimateBuilder({ onBack, onStartNew, onDraftSaved, walkupScope = null, ...props }) {
+export default function EstimateBuilder({ onBack, onStartNew, onDraftSaved, walkupScope = null, sayIt = false, ...props }) {
   const arriving = handoffOf(props);
   const [job, setJob] = useState({ run: 0, arrived: arriving, shows: arriving, seed: NO_SEED });
   if (job.arrived !== arriving) {
@@ -2446,6 +2475,7 @@ export default function EstimateBuilder({ onBack, onStartNew, onDraftSaved, walk
         {...Object.fromEntries(JSON.parse(job.shows).map((value, i) => [HANDOFF_PROPS[i], value]))}
         seed={job.seed}
         walkupScope={walkupScope}
+        sayIt={sayIt}
         onBack={onBack}
         onStartNew={(seed) => {
           setJob((now) => ({ ...now, run: now.run + 1, shows: handoffOf({}), seed: { ...NO_SEED, ...seed } }));
@@ -2478,6 +2508,8 @@ function EstimateToolViewV2({
   // What "Next estimate", "Add another property" or an offline note starts this quote with (NO_SEED).
   seed,
   walkupScope,
+  // Start on the quick view (EstimateViews). An estimate the office reopens, a move and a grouped property start on the full form.
+  sayIt,
   onDraftSaved,
   onBack,
   onStartNew,
@@ -4082,35 +4114,28 @@ function EstimateToolViewV2({
   // the Triage Inbox knew, the estimate tool didn't (2026-09-02: a tenant's
   // bare complex address quoted as a 358-unit commercial property).
   // Read-only context, same fail-open contract as customerSpend.
-  const [openAddressAsks, setOpenAddressAsks] = useState([]);
-  const openAddressNotice = addressAskNotice(openAddressAsks);
+  // The server judges the address typed on THIS estimate, so ask again when it changes.
+  const [openAddressNotice, setOpenAddressNotice] = useState(null);
+  const addressNoticeCustomerId = isWalkupScope ? "" : existingCustomerMatch?.id || form.customerId;
   useEffect(() => {
-    setOpenAddressAsks([]);
-    const customerId = existingCustomerMatch?.id || form.customerId;
-    if (isWalkupScope || !customerId) return undefined;
+    setOpenAddressNotice(null);
+    if (!addressNoticeCustomerId) return undefined;
     let cancelled = false;
-    (async () => {
+    const timer = setTimeout(async () => {
       try {
-        const r = await adminFetch(
-          // active = open OR in_progress: a card the office already claimed
-          // is still an owed callback (pre-push codex P1).
-          `/admin/triage?address_confirmation=true&status=active&customer_id=${encodeURIComponent(customerId)}`,
-        );
+        const r = await adminFetch(`/admin/triage?${addressAskQuery({ customerId: addressNoticeCustomerId, serviceAddress: form.address })}`);
         if (!r.ok) return;
         const d = await r.json();
-        if (cancelled) return;
-        // Validation-ask cards only: the address_review lane also files
-        // multi-property / second-address / property-role / dropped-call
-        // cards, which are not "this address may be wrong" (codex r1 P2).
-        setOpenAddressAsks(filterAddressAsks(d.items));
+        if (!cancelled) setOpenAddressNotice(d.address_notice || null);
       } catch {
-        if (!cancelled) setOpenAddressAsks([]);
+        if (!cancelled) setOpenAddressNotice(null);
       }
-    })();
+    }, 400);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-  }, [existingCustomerMatch?.id, form.customerId]);
+  }, [addressNoticeCustomerId, form.address]);
   const [satelliteStatus, setSatelliteStatus] = useState({ type: "", msg: "" });
   const [satelliteData, setSatelliteData] = useState(null);
   const [lookupMeta, setLookupMeta] = useState(null);
@@ -4424,6 +4449,7 @@ function EstimateToolViewV2({
   }, []);
 
   const [discountPresets, setDiscountPresets] = useState([]);
+  const [discountsReady, setDiscountsReady] = useState(false);
   const [serviceCreditPresets, setServiceCreditPresets] = useState([]);
   const [fleaPricingConfig, setFleaPricingConfig] = useState(null);
   // Whether the SERVER will actually honor a rented-stations selection.
@@ -4535,27 +4561,6 @@ function EstimateToolViewV2({
       setSavedViewUrl(null);
     }
   }, [cageTwoSizes, form.poolCageSize, form._poolCageSizeEdited, form._manualFields, loadedCageSize, enrichedProfile, lookupMeta]);
-  useEffect(() => {
-    if (isWalkupScope) return;
-    (async () => {
-      try {
-        const r = await adminFetch("/admin/discounts");
-        if (!r.ok) return;
-        const rows = await r.json();
-        const manual = (rows || [])
-          .filter(isEstimatorManualDiscount)
-          .sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999));
-        const serviceCredits = (rows || [])
-          .filter(isServiceSpecificCredit)
-          .sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999));
-        setDiscountPresets(manual);
-        setServiceCreditPresets(serviceCredits);
-      } catch {
-        /* ignore */
-      }
-    })();
-  }, []);
-
   useEffect(() => {
     let active = true;
     (async () => {
@@ -4683,6 +4688,27 @@ function EstimateToolViewV2({
     return () => {
       active = false;
     };
+  }, []);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const r = await adminFetch(transport.discountsPath);
+        if (!r.ok) return;
+        const rows = await r.json();
+        const manual = (rows || [])
+          .filter(isEstimatorManualDiscount)
+          .sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999));
+        const serviceCredits = (rows || [])
+          .filter(isServiceSpecificCredit)
+          .sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999));
+        setDiscountPresets(manual);
+        setServiceCreditPresets(serviceCredits);
+        setDiscountsReady(true);
+      } catch {
+        /* ignore */
+      }
+    })();
   }, []);
 
   function applyDiscountPreset(key) {
@@ -5201,7 +5227,8 @@ function EstimateToolViewV2({
   }
 
   async function doGenerate(overrides = {}) {
-    const calcForm = overrides.form || form;
+    // The quick view passes `tell` to show what went wrong in place; the full form keeps its dialog.
+    const { form: calcForm, tell } = { form, tell: inform, ...overrides };
     if (editEstimateId && !editMode) return null;
     if (generating) return null;
     // An open scope question blocks pricing (the server refuses it too).
@@ -5209,7 +5236,7 @@ function EstimateToolViewV2({
     const wholeHomeBlock = wholeHomeRegenerateBlock(calcForm, exclusionWholeHomeAvailable)
       || roofStyleRegenerateBlock(calcForm, exclusionRoofStyleAvailable);
     if (wholeHomeBlock) {
-      await inform(wholeHomeBlock);
+      await tell(wholeHomeBlock);
       return null;
     }
     // Snapshot the invalidation version. Inputs stay editable while the
@@ -5268,11 +5295,11 @@ function EstimateToolViewV2({
       // null for a NONE type — so without this the estimate regenerated at
       // full price with no error and the discount vanished. Fail loudly.
       if (manualDiscountType === "NONE" && manualDiscountValue > 0) {
-        await inform("Pick a discount type (Percent % or Dollar $) — a discount amount with no type is not applied.");
+        await tell("Pick a discount type (Percent % or Dollar $) — a discount amount with no type is not applied.");
         return null;
       }
       if (manualDiscountType !== "NONE" && (form.manualDiscountPreset || manualDiscountValue > 0) && manualDiscountValue <= 0) {
-        await inform("Manual discount amount must be greater than zero.");
+        await tell("Manual discount amount must be greater than zero.");
         return null;
       }
       if (
@@ -5281,7 +5308,7 @@ function EstimateToolViewV2({
         (!selectedManualPreset || isCustomDiscountTemplate(selectedManualPreset)) &&
         !String(form.manualDiscountInternalReason || "").trim()
       ) {
-        await inform("Enter an internal reason for custom discounts.");
+        await tell("Enter an internal reason for custom discounts.");
         return null;
       }
       const manualDiscount = buildManualDiscountPayload({
@@ -5291,11 +5318,11 @@ function EstimateToolViewV2({
       });
       const firstVisitDiscountResolved = resolveOperatorFirstVisitDiscount(calcForm, isAdminOperator);
       if (firstVisitDiscountResolved.invalid) {
-        await inform("First-visit discount amount must be greater than zero.");
+        await tell("First-visit discount amount must be greater than zero.");
         return null;
       }
       if (firstVisitDiscountResolved.active && !firstVisitDiscountResolved.reason) {
-        await inform("Enter an internal reason for the first-visit discount.");
+        await tell("Enter an internal reason for the first-visit discount.");
         return null;
       }
       const operatorFirstVisitDiscount = firstVisitDiscountResolved.active
@@ -5353,7 +5380,7 @@ function EstimateToolViewV2({
       // intent schema.
       if (form.svcTs && String(form.palmCount || "").trim() !== ""
         && !(propertyPalmCount && propertyPalmCount <= 200)) {
-        await inform("Palm count must be a whole number between 1 and 200.");
+        await tell("Palm count must be a whole number between 1 and 200.");
         return null;
       }
       // Large palms (canopy wider than ~15 ft) are a subset of the palms
@@ -5361,7 +5388,7 @@ function EstimateToolViewV2({
       const largePalmRaw = String(form.largePalmCount ?? "").trim();
       if (form.svcTs && largePalmRaw !== ""
         && !(/^\d+$/.test(largePalmRaw) && Number(largePalmRaw) <= (propertyPalmCount || 0))) {
-        await inform("Large palms must be a whole number no greater than the palm count.");
+        await tell("Large palms must be a whole number no greater than the palm count.");
         return null;
       }
       // Tree count: a typed value must be a whole number (0 allowed — an
@@ -5369,23 +5396,23 @@ function EstimateToolViewV2({
       // with a 400, so surface it here before the request.
       if (form.svcTs && String(form.treeCount || "").trim() !== ""
         && !/^\d+$/.test(String(form.treeCount).trim())) {
-        await inform("Tree count must be a whole number (0 or more).");
+        await tell("Tree count must be a whole number (0 or more).");
         return null;
       }
       if (form.svcInjection) {
         if (hasInvalidPositiveInteger(form.palmCount) || hasInvalidPositiveInteger(form.palmTreatmentCount)) {
-          await inform("Palm count must be a positive whole number.");
+          await tell("Palm count must be a positive whole number.");
           return null;
         }
         if (!palmTreatmentCount) {
-          await inform("Palm count is required for palm injection pricing.");
+          await tell("Palm count is required for palm injection pricing.");
           return null;
         }
       }
       // Plugging is priced only from the area to plug, never the whole lawn
       // (owner 2026-10-31).
       if (form.svcPlugging && !(parseInt(form.plugArea, 10) > 0)) {
-        await inform("Enter the area to plug (sq ft).");
+        await tell("Enter the area to plug (sq ft).");
         return null;
       }
 
@@ -5414,7 +5441,7 @@ function EstimateToolViewV2({
       const standaloneRoachFeeOverrideRelevant =
         form.svcRoach && form.roachType === "REGULAR" && !standaloneRoachDuplicate;
       if (roachFeeOverrideRelevant && roachFeeOverrideRaw && !roachFeeOverride) {
-        await inform("Roach one-time fee override must be a positive dollar amount — leave it blank to use the engine price.");
+        await tell("Roach one-time fee override must be a positive dollar amount — leave it blank to use the engine price.");
         return null;
       }
       if (
@@ -5422,7 +5449,7 @@ function EstimateToolViewV2({
         standaloneRoachFeeOverrideRaw &&
         !standaloneRoachFeeOverride
       ) {
-        await inform("Standalone roach fee override must be a positive dollar amount — leave it blank to use the engine price.");
+        await tell("Standalone roach fee override must be a positive dollar amount — leave it blank to use the engine price.");
         return null;
       }
       // Per-line price overrides / upward-only price raises.
@@ -5430,7 +5457,7 @@ function EstimateToolViewV2({
         overrides.linePriceOverrides ?? form.linePriceOverrides,
       );
       if (linePriceOverridesBuilt.error) {
-        await inform(linePriceOverridesBuilt.error);
+        await tell(linePriceOverridesBuilt.error);
         return null;
       }
       const linePriceOverrides = linePriceOverridesBuilt.payload;
@@ -5738,7 +5765,7 @@ function EstimateToolViewV2({
       // Quotes priced without the home/lot footprint need no property data, so an
       // operator can quote them before a property lookup (lib/estimate-footprint.js).
       if (!isFootprintFreeSelection(selectedServices, form.areaAddOns) && profile.homeSqFt <= 0 && profile.lotSqFt <= 0) {
-        await inform("Enter home sq ft or lot size.");
+        await tell("Enter home sq ft or lot size.");
         return null;
       }
       const hasPricedTurfService =
@@ -5753,7 +5780,7 @@ function EstimateToolViewV2({
         !profile.estimatedTurfSf &&
         !profile.measuredTurfSf
       ) {
-        await inform("Enter lot size or run Property Lookup for lawn pricing.");
+        await tell("Enter lot size or run Property Lookup for lawn pricing.");
         return null;
       }
 
@@ -5769,7 +5796,7 @@ function EstimateToolViewV2({
         isAdminOperator,
       );
       if (setupFeeWaiver.active && !setupFeeWaiver.reason) {
-        await inform("Enter an internal reason to waive the $99 WaveGuard setup fee.");
+        await tell("Enter an internal reason to waive the $99 WaveGuard setup fee.");
         return null;
       }
       const operatorSetupFeeWaiver = setupFeeWaiver.active
@@ -5802,7 +5829,7 @@ function EstimateToolViewV2({
       }
       const result = await r.json();
       if (result.error) {
-        await inform(result.error);
+        await tell(result.error);
         setLookupStatus((s) => ({ ...s, type: "err", msg: result.error }));
         return null;
       }
@@ -5826,7 +5853,7 @@ function EstimateToolViewV2({
         setTermiteRentalAvailable(false);
         setForm((f) => ({ ...f, termiteOwnership: "own" }));
         setEstimate(null);
-        await inform("The server did not price this quote as a station rental (the rental option is off or not priceable for this configuration). The form has been reset to purchased stations — generate again to see the purchase quote.");
+        await tell("The server did not price this quote as a station rental (the rental option is off or not priceable for this configuration). The form has been reset to purchased stations — generate again to see the purchase quote.");
         return null;
       }
 
@@ -5844,7 +5871,7 @@ function EstimateToolViewV2({
           boracareAtticDifficulty: "standard",
         }));
         setEstimate(null);
-        await inform("Bora-Care attic v2 pricing is currently off on the server. The form has been reset to standard Bora-Care — generate again to see the standard quote.");
+        await tell("Bora-Care attic v2 pricing is currently off on the server. The form has been reset to standard Bora-Care — generate again to see the standard quote.");
         return null;
       }
       setBoraCareAtticV2Available(serverBoraCareV2Live);
@@ -5879,7 +5906,7 @@ function EstimateToolViewV2({
         // total with an unknown story count (footprintUnknown): what is
         // missing is the story count, which is what unlocks the footprint
         // (buildTurfRequestProfile) — ask for that (codex r2 P2).
-        await inform(profile.footprintUnknown === true
+        await tell(profile.footprintUnknown === true
           ? `Enter the number of stories. ${names} ${verb} priced by the home's footprint, and this property's home size is a building total with an unknown story count.`
           : `Enter home sq ft. ${names} ${verb} priced by the home's size, and without it the price is a guess at a 2,000 sq ft house.`);
         return null;
@@ -5913,7 +5940,7 @@ function EstimateToolViewV2({
       setLookupStatus((s) => ({ ...s, type: "ok" }));
       return result;
     } catch (e) {
-      await inform("Estimate calculation failed: " + e.message);
+      await tell("Estimate calculation failed: " + e.message);
       return null;
     } finally {
       setGenerating(false);
@@ -6087,14 +6114,11 @@ function EstimateToolViewV2({
       }
       // Edit mode revises the existing estimate in place; otherwise a
       // normal create.
-      const r = await transport.fetch(
+      const r = await saveOrReplaceLeadEstimate((extra) => transport.fetch(
         isEditRevision ? `/api/admin/estimates/${editMode.id}` : "/api/admin/estimates",
-        {
-          method: isEditRevision ? "PUT" : "POST",
-          headers: authHeaders,
-          body: JSON.stringify(payload),
-        },
-      );
+        { method: isEditRevision ? "PUT" : "POST", headers: authHeaders, body: JSON.stringify({ ...payload, ...extra }) },
+      ), ask);
+      if (!r) return null;
       if (!r.ok) {
         const openQuestion = await scopeUnresolvedQuestion(r);
         if (openQuestion) setScopeConflict(openQuestion);
@@ -6411,16 +6435,13 @@ function EstimateToolViewV2({
     <FormCtx.Provider value={formCtx}>
       <UiSurface density="comfortable" className="estimate-builder">
       {dialog}
-      <header className="pt-4 pb-3">
-        <Button variant="ghost" className="min-h-11 mb-2" onClick={async () => {
-          if (!dirty || await confirmLeave()) onBack?.();
-        }}>{transport.backLabel}</Button>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h1 className="ui-record-title">{editMode ? "Edit estimate" : "Create estimate"}</h1>
-          <span role="status" className="text-14 text-zinc-600">{saving ? "Saving…" : generating ? "Recalculating pricing…" : dirty ? "Unsaved changes" : editMode ? "Saved estimate loaded" : "New estimate"}</span>
-        </div>
-        <OfficeOnly hide={isWalkupScope}>{form.customerPhone && <Button variant="primary" className="mt-3" onClick={(event) => { event.currentTarget.focus(); void openEstimateMessages(form, openMessages); }}>Message contact</Button>}</OfficeOnly>
-      </header>
+      <EstimateViews sayIt={sayIt} startOnDetails={moveId || seed.groupAnchorId || (editEstimateId && !walkupScope)} restoredAt={restoredAt}
+        onDiscardDraft={() => startNew("Discard this restored quote draft?")} onBack={async () => { if (!dirty || await confirmLeave()) onBack?.(); }}
+        builder={{ form, set, toggle, ask, estimate, editMode, dirty, savedId, savedViewUrl, saveError, reopenNotice, lookupStatus, generating, saving, sending, isWalkup: isWalkupScope, quoteRequired: presentQuoteRequired,
+          generate: doGenerate, save: () => doSave(), send: reviewAndSend, openProposalBuilder, lookup: doLookup, busy: generateBusy, loadError: editLoadError, retryLoad: () => setEditLoadAttempt((n) => n + 1),
+          profile: enrichedProfile, lawnSqFt: effectiveTurfSqFt, commercial: commercialDetected, scopeQuestion, scopeStaleNotice: SCOPE_STALE_NOTICE, answerScope, discountPresets, discountsReady, applyDiscount: applyDiscountPreset, flags: { newServices: estimatorNewServicesV1Available, misting: mistingAvailability.available === true, deadAnimal: deadAnimalAvailable },
+          who: { search: customerSearch, setSearch: setCustomerSearch, customers, leads: leadMatches, status: customerSearchStatus, leadStatus: leadSearchStatus, canChange: canUnlink && !moveMode, canPickLead: canChangeLeadLink, pickCustomer: (row) => applyCustomerLink(row, { adoptAddress: true }), pickLead: applyLeadLink } }}>
+      <OfficeOnly hide={isWalkupScope}>{form.customerPhone && <Button variant="primary" className="mb-3" onClick={(event) => { event.currentTarget.focus(); void openEstimateMessages(form, openMessages); }}>Message contact</Button>}</OfficeOnly>
       <EstimateSections />
       {" "}
       <div
@@ -7083,17 +7104,8 @@ function EstimateToolViewV2({
               {openAddressNotice && (
                 <div className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900">
                   <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--waves-ocean)] mr-1.5 align-middle" />
-                  <strong>Address still being confirmed</strong>
-                  {" — "}
-                  {openAddressNotice.reason}
-                  {openAddressNotice.heard ? ` (heard as "${openAddressNotice.heard}")` : ""}
-                  {". "}
-                  {openAddressNotice.building ? `Unit needed for: ${openAddressNotice.building}. ` : ""}
-                  {openAddressNotice.candidates.length > 0
-                    ? `The caller more likely said: ${openAddressNotice.candidates.join("; ")}. `
-                    : ""}
-                  Callback pending in the Triage Inbox
-                  {openAddressNotice.unitOnly ? " — this lookup may be the whole building, not the unit." : "."}
+                  <AddressAskContent notice={openAddressNotice} customerId={addressNoticeCustomerId} serviceAddress={form.address}
+                    onAnswer={(next) => setOpenAddressNotice((now) => (now === openAddressNotice ? next : now))} />
                 </div>
               )}
               {/* Gated on the DATA, not on existingCustomerMatch — the
@@ -9318,7 +9330,7 @@ function EstimateToolViewV2({
             </section>
             <section tabIndex={-1} id="estimate-pricing" className="estimate-workflow-section space-y-4" aria-label="Pricing and terms">
             <h2 className="text-18 font-medium">Pricing & terms</h2>
-            <OfficeOnly hide={isWalkupScope}><Field label="Customer-visible notes" help="These notes appear on the customer estimate. Keep internal instructions in the lead activity record."><Textarea rows={4} value={form.notes || ""} onChange={(event) => set("notes", event.target.value)} /></Field></OfficeOnly>
+            <OfficeOnly hide={isWalkupScope}><Field label="Customer-visible notes" help="These notes appear on the customer estimate. Keep internal instructions in the lead activity record."><Textarea rows={4} value={form.notes || ""} onChange={(event) => { set("notes", event.target.value); if (!form.clientNoteShown) set("clientNoteShown", true); }} /></Field></OfficeOnly>
                 <div className="mb-3 p-3 border-hairline border-zinc-300 rounded-xs bg-zinc-50">
                   {" "}
                   <div className="text-14 font-medium text-zinc-900 mb-2">
@@ -10188,7 +10200,7 @@ function EstimateToolViewV2({
                                   })()}{" "}
                                 </TierGridV2>{" "}
                                 <div className="text-14 text-ink-secondary mt-1">
-                                  {termiteBaitCardDisplay(R.tmBait, fmtInt).footer}
+                                  {termiteBaitCardDisplay(R.tmBait, fmtInt).footer}. {termiteLengthSource(R.tmBait)}.
                                 </div>{" "}
                               </>
                             )}
@@ -10923,6 +10935,7 @@ function EstimateToolViewV2({
           </aside>{" "}
         </div>{" "}
       </div>{" "}
+      </EstimateViews>
       </UiSurface>
     </FormCtx.Provider>
   );

@@ -719,6 +719,14 @@
     "approval": null,
     "scope": "record"
   },
+  "trace_message": {
+    "module": "comms-tools.js",
+    "domain": "comms",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "record"
+  },
   "get_dataforseo_balance": {
     "module": "dataforseo-ops-tools.js",
     "domain": "dataforseo-ops",
@@ -1199,6 +1207,14 @@
     "approval": null,
     "scope": "scoped"
   },
+  "explain_switch": {
+    "module": "switch-tools.js",
+    "domain": "ops",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "broad"
+  },
   "get_scheduled_job_health": {
     "module": "job-health-tools.js",
     "domain": "job-health",
@@ -1517,7 +1533,8 @@
     "kind": "read",
     "role": "technician_or_admin",
     "approval": null,
-    "scope": "none"
+    "scope": "none",
+    "say_aloud": true
   },
   "get_zone_density": {
     "module": "schedule-tools.js",
@@ -1655,13 +1672,22 @@
     "approval": null,
     "scope": "broad"
   },
+  "explain_alert": {
+    "module": "needs-me-tools.js",
+    "domain": "ops",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "record"
+  },
   "offer_choices": {
     "module": "choice-tools.js",
     "domain": "ops",
     "kind": "read",
     "role": "admin",
     "approval": null,
-    "scope": "none"
+    "scope": "none",
+    "say_aloud": true
   },
   "optimize_all_routes": {
     "module": "schedule-tools.js",
@@ -1765,7 +1791,8 @@
     "kind": "read",
     "role": "admin",
     "approval": null,
-    "scope": "none"
+    "scope": "none",
+    "say_aloud": true
   },
   "query_top_pages": {
     "module": "seo-tools.js",
@@ -2006,14 +2033,6 @@
     "role": "admin",
     "approval": null,
     "scope": "none"
-  },
-  "search_call_research": {
-    "module": "call-research-tools.js",
-    "domain": "call-research",
-    "kind": "read",
-    "role": "admin",
-    "approval": null,
-    "scope": "broad"
   },
   "search_emails": {
     "module": "email-tools.js",
@@ -2335,6 +2354,38 @@
     "approval": "ui_confirm",
     "scope": "none"
   },
+  "enter_expense": {
+    "module": "enter-expense-tools.js",
+    "domain": "tax",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "place_call": {
+    "module": "place-call-tools.js",
+    "domain": "comms",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "send_contract": {
+    "module": "send-contract-tools.js",
+    "domain": "comms",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "new_contract": {
+    "module": "new-contract-tools.js",
+    "domain": "comms",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
   "schedule_sms": {
     "module": "schedule-sms-tools.js",
     "domain": "comms",
@@ -2353,6 +2404,14 @@
   },
   "split_visit": {
     "module": "split-visit-tools.js",
+    "domain": "schedule",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "complete_visit": {
+    "module": "complete-visit-tools.js",
     "domain": "schedule",
     "kind": "external_action",
     "role": "admin",

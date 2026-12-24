@@ -12,7 +12,7 @@
  *   2. Combined sulfentrazone (Blindside 101563-327 / 279-3411 at 0.23 oz/1,000,
  *      Dismiss 101563-284 / 279-3295 at 0.2755 fl oz/1,000, Dismiss NXT
  *      101563-315 / 279-3459 at 0.35 fl oz/1,000): 0.375 lb ai/acre/yr shared
- *      calendar-year turf cap across formulations.
+ *      turf cap across formulations, over a rolling 365 days.
  *   3. Snapshot 2.5TG (EPA 62719-175) + its generic Quali-Pro T/I 2.5 G (EPA 53883-435): 600 lb/acre = 13.774 lb / 1,000 sq ft
  *      over a rolling 365-day window across scheduled T&S, manual T&S, and
  *      area_addon_bed_pre_emergent applications.
@@ -23,6 +23,8 @@
  * recorded on the lawn against the label's yearly maximum for that lawn's size. A weed spot is recorded in gallons with no area
  * (owner 2026-12-21), so its rate per 1,000 sq ft says nothing about what the lawn took; the amount does.
  *
+ * And outside pest sprays (Demand + Cyzmic, Scion, Temprid FX): the year's amounts on a home against a yearly maximum by area.
+ *
  * Every finding returned by this module is a WARNING/INFO entry only; callers
  * append exclusively to `results.warnings` and never to `results.blocks`.
  */
@@ -32,6 +34,8 @@ const { etCalendarDayOf } = require('../utils/datetime-et');
 const { savepointScope } = require('../utils/savepoint-read');
 const { convertInventoryQuantity } = require('./inventory-units');
 const { worstPropertyTotal } = require('../utils/property-counts');
+const { flOzAmount } = require('../../shared/taurus-concentration.cjs');
+const AREA_SCOPES = require('../../shared/treatment-area-scopes.json');
 
 const APPROACHING_SHARE = 0.75;
 const ROLLING_365_DAYS = 365;
@@ -66,7 +70,8 @@ const SULFENTRAZONE_FAMILY = {
   key: 'sulfentrazone',
   label: 'combined sulfentrazone (Blindside + Dismiss / Dismiss NXT)',
   capSummary: '0.375 lb ai/A/yr',
-  window: 'calendar',
+  // Sulfentrazone 4SC Select's label counts 12 months from the first application, so a December spray still counts in January.
+  window: 'rolling365',
   turfOnly: false,
   readsServiceProducts: false,
   members: [
@@ -94,10 +99,11 @@ const SULFENTRAZONE_FAMILY = {
     },
     {
       key: 'dismiss',
-      epaRegs: ['101563-284', '279-3295'],
-      epaRe: epaTokenPattern(['101563-284', '279-3295']),
-      nameRe: /\bdismiss\b(?!\s*nxt\b)/i,
-      sqlNamePattern: '\\ydismiss\\y',
+      // Sulfentrazone 4SC Select (89442-36) is the same strength under the same 12 fl oz per acre limit.
+      epaRegs: ['101563-284', '279-3295', '89442-36'],
+      epaRe: epaTokenPattern(['101563-284', '279-3295', '89442-36']),
+      nameRe: /\bdismiss\b(?!\s*nxt\b)|\bsulfentrazone\s*4\s*sc\b/i,
+      sqlNamePattern: '\\y(?:dismiss|sulfentrazone\\s*4\\s*sc)\\y',
       cap: 0.2755,
       unit: 'fl_oz',
       useCatalogDefaultFallback: true,
@@ -129,24 +135,40 @@ const SNAPSHOT_ROLLING_FAMILY = {
 };
 
 // A brand and its generic: same active, same strength, same yearly cap on both labels, so their doses add up.
-const samePairFamily = (key, label, { cap, unit, capSummary, window = 'calendar' }, epaRegs, names) => ({
+const samePairFamily = (key, label, { cap, unit, capSummary, window = 'calendar', turfOnly = false }, epaRegs, names) => ({
   key,
   label,
   capSummary,
   window,
-  turfOnly: false,
+  turfOnly,
   readsServiceProducts: true,
   members: [{
     key, epaRegs, epaRe: epaTokenPattern(epaRegs), nameRe: new RegExp(`\\b(?:${names})\\b`, 'i'), sqlNamePattern: `\\y(?:${names})\\y`, cap, unit,
     useCatalogDefaultFallback: true, fallbackRate: null,
   }],
 });
+// All three labels: 0.5 lb of chlorantraniliprole per acre a year from any product. Acelepryn and Asenra hold 1.67 lb per gallon,
+// Acelepryn Xtra 0.835, so an ounce of Xtra counts half.
+const chlorantraniliprole = (key, cap, epaRegs, names) => samePairFamily(key, '', { cap, unit: 'fl_oz' }, epaRegs, names).members[0];
+const CHLORANTRANILIPROLE_FAMILY = {
+  ...samePairFamily('chlorantraniliprole', 'Acelepryn + Asenra + Acelepryn Xtra', { capSummary: '0.5 lb ai/A a year' }, [], ''),
+  members: [
+    chlorantraniliprole('acelepryn_xtra', 76.6 / 43.56, ['100-1680'], 'acelepryn\\s+xtra'),
+    chlorantraniliprole('acelepryn', 38.3 / 43.56, ['100-1489', '91234-365'], 'acelepryn(?!\\s+xtra)|asenra'),
+  ],
+};
 const GENERIC_PAIR_FAMILIES = [
   samePairFamily('mesotrione_40', 'Tenacity + Torocity', { cap: 16 / 43.56, unit: 'fl_oz', capSummary: '16 fl oz/A a year' }, ['100-1267', '91234-75'], 'tenacity|torocity'),
   samePairFamily('azoxystrobin_50_wdg', 'Heritage WDG + Azoxy 50WDG', { cap: 160 / 43.56, unit: 'oz', capSummary: '10 lb/A a year' }, ['100-1093', '89442-35'], 'heritage\\s*wdg|azoxy\\s*50\\s*wdg'),
   samePairFamily('fludioxonil_sc', 'Medallion SC + Fludioxonil SC', { cap: 6, unit: 'fl_oz', capSummary: '6 fl oz/1,000 sq ft a year' }, ['100-1448', '42750-255'], 'medallion\\s*sc|fludioxonil\\s*sc'),
   // SedgeHammer's label counts a 12-month period, Halo's a season.
   samePairFamily('halosulfuron_75', 'SedgeHammer 75% + Halo 75WDG', { cap: (16 / 3) / 43.56, unit: 'oz', capSummary: '5 1/3 oz/A in 12 months', window: 'rolling365' }, ['81880-1', '89442-34'], 'halo\\s*75\\s*wdg|sedgehammer\\s*(?:halosulfuron-methyl\\s*)?75'),
+  CHLORANTRANILIPROLE_FAMILY,
+  // Lawn only: tree and shrub drenches are measured by trunk or height, and tree-shrub-neonic-ledger.js counts those.
+  samePairFamily('imidacloprid_2f', 'Merit 2F + LESCO Bandit 2F + Quali-Pro Imidacloprid 2F on lawns', { cap: 25.6 / 43.56, unit: 'fl_oz', capSummary: '1.6 pt/A a year', turfOnly: true }, ['101563-60', '432-1312', '53883-514'], '(?:merit|bandit|imidacloprid)\\s*2\\s*f'),
+  samePairFamily('myclobutanil_20ew', 'Gravex + Eagle 20EW + Quali-Pro Myclobutanil', { cap: 13.8, unit: 'fl_oz', capSummary: '13.8 fl oz/1,000 sq ft a year' }, ['91234-283', '62719-463', '53883-431'], 'gravex|eagle\\s*20\\s*ew|myclobutanil\\s*20\\s*ew'),
+  // Both labels: 1.125 lb of fluazifop per acre a year from any product, 72 fl oz of either.
+  samePairFamily('fluazifop', 'Fusilade II + Vendra II', { cap: 72 / 43.56, unit: 'fl_oz', capSummary: '72 fl oz/A a year' }, ['100-1084', '91234-309'], 'fusilade|vendra'),
 ];
 
 // Caps in oz of product per 1,000 sq ft in 365 days. Celsius label: "7.4 oz (210 g) of product per acre (0.17 oz or 4.8 g of product
@@ -163,7 +185,18 @@ const lawnAmountFamily = (key, cap, epaRegs, names) => ({
 const CELSIUS_AMOUNT_FAMILY = lawnAmountFamily('celsius_lawn_amount', 0.17, ['101563-141', '432-1507'], 'celsius\\s*wg');
 const SULFOSULFURON_AMOUNT_FAMILY = lawnAmountFamily('sulfosulfuron_lawn_amount', 0.0573, ['59639-226', '91234-120'], 'certainty|sertay');
 
-const FAMILIES = [TURF_BIFENTHRIN_FAMILY, SULFENTRAZONE_FAMILY, SNAPSHOT_ROLLING_FAMILY, ...GENERIC_PAIR_FAMILIES, CELSIUS_AMOUNT_FAMILY, SULFOSULFURON_AMOUNT_FAMILY];
+// Outside pest sprays, fl oz per 1,000 sq ft in a calendar year (owner 2026-12-24). Demand's label sets its maximum for all uses;
+// Cyzmic (the same active and strength), Scion and Temprid print theirs for some uses only, and Waves holds the home to it as well.
+const bandAmountFamily = (key, label, cap, epaRegs, names) => ({
+  ...samePairFamily(key, label, { cap, unit: 'fl_oz', capSummary: `${cap} fl oz/1,000 sq ft a year` }, epaRegs, names), basis: 'bandAmount', capName: 'yearly maximum',
+});
+const BAND_AMOUNT_FAMILIES = [
+  bandAmountFamily('lambda_cyhalothrin_band', 'Demand CS + Cyzmic CS', 1.2, ['100-1066', '53883-389'], 'demand\\s*cs|cyzmic'),
+  bandAmountFamily('scion_band', 'Scion', 1.05, ['101563-363'], 'scion'),
+  bandAmountFamily('temprid_band', 'Temprid FX', 0.73, ['101563-165'], 'temprid'),
+];
+
+const FAMILIES = [TURF_BIFENTHRIN_FAMILY, SULFENTRAZONE_FAMILY, SNAPSHOT_ROLLING_FAMILY, ...GENERIC_PAIR_FAMILIES, CELSIUS_AMOUNT_FAMILY, SULFOSULFURON_AMOUNT_FAMILY, ...BAND_AMOUNT_FAMILIES];
 
 const NON_TURF_METHOD_RE = /\b(?:perimeter|crack|crevice|interior|dust|bait|mist|fog|trench|sub[- ]?slab|pre[- ]?slab|inject|injection|void|mound)\b/i;
 const TURF_CONTEXT_RE = /\b(?:lawn|turf|grass|sod|chinch|armyworm|army\s+worm|lawn\s+insect|fire\s+ant\s+yard)\b/i;
@@ -330,6 +363,7 @@ async function loadFamilyHistory({ family, customerId, startDay, endDay, databas
       'sp.product_name as sp_product_name',
       'sp.epa_reg_number as sp_epa_reg_number',
       'sp.application_method as sp_application_method',
+      'sp.application_area as sp_application_area',
       'sp.total_amount as sp_total_amount',
       'sp.amount_unit as sp_amount_unit',
       'sp.area_value as sp_area_value',
@@ -379,7 +413,7 @@ function buildSumWarning({ family, product, used, adds, unsized, estimated, sizi
   const when = family.window === 'rolling365' ? 'in the last 365 days' : 'this calendar year';
   const detail = sizingNote(unsized, estimated);
   const withThis = adds > 0 ? `; this application brings it to ${pct(total)}%` : '';
-  const base = `${product.name}: ${family.label} ${when} is ${pct(used)}% of the label cap (${family.capSummary})${withThis}`;
+  const base = `${product.name}: ${family.label} ${when} is ${pct(used)}% of the ${family.capName || 'label cap'} (${family.capSummary})${withThis}`;
   if (over) {
     const status = used >= 1 - 1e-9 ? 'LIMIT REACHED' : 'THIS APPLICATION WOULD EXCEED IT';
     return {
@@ -470,6 +504,58 @@ function lawnAmountWarning({ family, member, product, rows, sqft }) {
   };
 }
 
+const BAND_FT = 6;
+const INDOOR_METHOD_RE = /\b(?:crack|crevice|interior|void|bait)\b/i;
+const INDOOR_AREAS = new Set(AREA_SCOPES.interior.map((area) => area.toLowerCase()));
+
+// Indoor work by its method, or spot work whose every recorded area is indoors ("Kitchen, Interior entry points"). A spray around
+// the home is outside whatever else was ticked.
+function isIndoorWork(row) {
+  const method = normalizeWords([row.application_method, row.sp_application_method]);
+  if (INDOOR_METHOD_RE.test(method)) return true;
+  const areas = String(row.sp_application_area || '').toLowerCase().split(',').map((area) => area.trim()).filter(Boolean);
+  return !/perimeter/i.test(method) && areas.length > 0 && areas.every((area) => INDOOR_AREAS.has(area));
+}
+
+// The feet saved for each of the customer's homes. A failed read leaves only the feet each visit recorded.
+async function homeFeetOf(database, customerId) {
+  try {
+    const rows = await savepointScope(database, (k) => k('customer_properties').where({ customer_id: customerId }).select('id', 'linear_ft_perimeter'));
+    return new Map(rows.map((row) => [String(row.id), Number(row.linear_ft_perimeter) || 0]));
+  } catch (err) {
+    logger.warn(`[yearly-sum] home feet unavailable: ${err?.code || err?.name || 'Error'}`);
+    return new Map();
+  }
+}
+
+// The sq ft an outside spray's amount went on: the feet that visit recorded, a broadcast's own area, else the home's whole band
+// (a nest or a doorway is spread over the home). Null when none is known.
+function bandSqftOf(row, homeFeet) {
+  const linear = /^linear[\s._]*(?:ft|feet)$/i.test(String(row.sp_area_unit || '').trim()) ? Number(row.sp_area_value) : 0;
+  if (linear > 0) return linear * BAND_FT;
+  const broadcast = /broadcast/i.test(normalizeWords([row.application_method, row.sp_application_method])) ? areaSqftOf(row) : null;
+  return broadcast || (homeFeet > 0 ? homeFeet * BAND_FT : null);
+}
+
+// The visit's own product row is read first: a corrected amount is written there.
+const recordedFlOz = (row) => flOzAmount(row.sp_total_amount, row.sp_amount_unit) || flOzAmount(row.quantity_applied, row.quantity_unit);
+
+/** The year's outside sprays of one family on a home, as a share of its yearly maximum for the area. Quiet below three quarters. */
+async function bandAmountWarning({ database, customerId, family, product, rows, propertyId, sizingNote }) {
+  const feetById = await homeFeetOf(database, customerId);
+  const outside = rows.filter((row) => matchMember(family, row) && !isIndoorWork(row));
+  const entries = outside.map((row) => {
+    const home = row.property_id || row.visit_property_id || propertyId || null;
+    const sqft = bandSqftOf(row, feetById.get(String(home)));
+    const flOz = recordedFlOz(row);
+    return { treated_property_id: home, share: flOz && sqft ? flOz / (sqft / 1000) / matchMember(family, row).cap : null };
+  });
+  const sized = entries.filter((entry) => entry.share != null);
+  const used = propertyId || sized.length < 2 ? sized.reduce((sum, entry) => sum + entry.share, 0) : worstPropertyTotal(sized, (entry) => entry.share);
+  if (used < APPROACHING_SHARE) return null;
+  return buildSumWarning({ family, product, used, adds: 0, unsized: entries.length - sized.length, estimated: 0, sizingNote });
+}
+
 /**
  * Evaluate warn-only yearly chemical sum rules for `product`.
  * Returns an array of warning/info entries (never blocks).
@@ -492,9 +578,12 @@ async function yearlyChemicalSumWarnings({
   if (family.basis === 'lawnAmount' && !lawn) return [];
   const rows = await loadFamilyHistory({
     family, customerId, startDay, endDay, database, scopeHistoryToTreatment, opts: lawn ? { ...opts, propertyId: lawn.propertyId } : opts,
-  });
-  if (lawn) return [lawnAmountWarning({ family, member, product, rows: rows || [], sqft: lawn.sqft })].filter(Boolean);
-  const { used, unsized, estimated } = tallyShares(rows || [], family, opts.propertyId);
+  }) || [];
+  if (lawn) return [lawnAmountWarning({ family, member, product, rows, sqft: lawn.sqft })].filter(Boolean);
+  if (family.basis === 'bandAmount') {
+    return [await bandAmountWarning({ database, customerId, family, product, rows, propertyId: opts.propertyId, sizingNote })].filter(Boolean);
+  }
+  const { used, unsized, estimated } = tallyShares(rows, family, opts.propertyId);
   const adds = proposedShareFor(member, opts);
   const warning = buildSumWarning({ family, product, used, adds, unsized, estimated, sizingNote });
   return warning ? [warning] : [];

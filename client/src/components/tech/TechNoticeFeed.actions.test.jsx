@@ -163,12 +163,11 @@ it.each([['storm_watch_alert', 'weather_rain', true], ['follow_through_tracking'
   expect(sent('POST', '/read')).toHaveLength(clears ? 1 : 0);
 });
 
-it('En route marks the visit through the schedule, as Schedule does', async () => {
+it('En route goes through the technician route, which moves their other visits in that driveway too', async () => {
   const onVisitMoved = vi.fn();
   show(card('follow_through_tracking', WAITS), { onVisitMoved });
   await tap('En route');
-  await waitFor(() => expect(sent('PUT', '/admin/schedule/v1/status')).toHaveLength(1));
-  expect(JSON.parse(sent('PUT', '/status')[0].body)).toEqual({ status: 'en_route' });
+  await waitFor(() => expect(sent('POST', '/tech/services/v1/en-route')).toHaveLength(1));
   await waitFor(() => expect(onVisitMoved).toHaveBeenCalledTimes(1));
 });
 
@@ -176,9 +175,9 @@ it('En route asks first while another stop is still on site, and Cancel sends no
   answers['/admin/schedule?date='] = () => ({ services: [{ ...VISIT, technicianId: 't1' }, { ...VISIT, id: 'v0', technicianId: 't1', customerId: 'c0', customerName: 'Riley Example', address: '9 Other Rd', status: 'on_site' }] });
   show(card('follow_through_tracking', WAITS));
   await tap('En route');
-  expect(await screen.findByText(/Riley Example .* is still marked On site/)).toBeInTheDocument();
+  expect(await screen.findByText(/Leave Riley Example\?/)).toBeInTheDocument();
   await tap('Cancel');
-  expect(sent('PUT', '/status')).toHaveLength(0);
+  expect(sent('POST', '/en-route')).toHaveLength(0);
 });
 
 it('En route on a visit that changed says so and sends nothing', async () => {
@@ -186,7 +185,7 @@ it('En route on a visit that changed says so and sends nothing', async () => {
   show(card('follow_through_tracking', WAITS));
   await tap('En route');
   expect(await screen.findByRole('alert')).toHaveTextContent('This visit changed.');
-  expect(sent('PUT', '/status')).toHaveLength(0);
+  expect(sent('POST', '/en-route')).toHaveLength(0);
 });
 
 it('Photos shows them on the card', async () => {
@@ -254,6 +253,20 @@ it('the 7 PM alert lists each visit with its own Finish, and only counts what Un
   expect(notice).toHaveTextContent('1 from earlier days: see Unfinished visit below.');
   fireEvent.click(within(notice).getAllByRole('button', { name: 'Finish' })[1]);
   expect(where()).toBe(url('&completeService=v2&completeSheet=1'));
+});
+
+it('the evening alert also clocks out while the shift runs, and stays for the visits', async () => {
+  answers['/timetracking/status'] = () => ({ clockedIn: true });
+  show(card('tech_open_visit_nudge', { headline: '1 visit from today still open', visit_ids: ['v1'], clock_out: true }, [VISIT]));
+  expect(await screen.findByText('You are still clocked in.')).toBeInTheDocument();
+  await tap('Clock out');
+  await waitFor(() => expect(sent('POST', '/timetracking/clock-out')).toHaveLength(1));
+  expect(screen.getByRole('button', { name: 'Finish' })).toBeInTheDocument();
+  cleanup();
+  answers['/timetracking/status'] = () => ({ clockedIn: false });
+  show(card('tech_open_visit_nudge', { headline: '1 visit from today still open', visit_ids: ['v1'], clock_out: true }, [VISIT]));
+  await screen.findByRole('button', { name: 'Finish' });
+  expect(screen.queryByText('You are still clocked in.')).toBeNull();
 });
 
 it('the truck left an open stop: Close out opens that closeout with its minutes', async () => {

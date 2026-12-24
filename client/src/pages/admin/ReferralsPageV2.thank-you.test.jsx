@@ -94,16 +94,15 @@ describe("Referrals queue: thank-you notes to write", () => {
     expect(await screen.findByText("FL")).toBeInTheDocument();
     expect(screen.getByText("Mailing address is not complete")).toBeInTheDocument();
     expect(screen.queryByText("No mailing address on file")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Mark written" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
   });
 
-  it("Mark written posts that referral once, then reads the page again: the row leaves and the other row stays", async () => {
+  it("Done posts that referral once, then reads the page again: the row leaves and the other row stays", async () => {
     await openQueue();
-    const buttons = await screen.findAllByRole("button", { name: "Mark written" });
+    const buttons = await screen.findAllByRole("button", { name: "Done" });
     fireEvent.click(buttons[0]);
 
-    expect(await screen.findByText("Thank-you note for Fixture Member marked written")).toBeInTheDocument();
-    expect(writes()).toHaveLength(1);
+    await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0][0]).toBe(`/api/admin/referrals/thank-you-notes/${FIRST}/written`);
     expect(writes()[0][1].method).toBe("POST");
     await waitFor(() => expect(screen.queryByText("Fixture Member")).not.toBeInTheDocument());
@@ -120,19 +119,19 @@ describe("Referrals queue: thank-you notes to write", () => {
     expect(screen.getByText("Showing the oldest 1 of 2.")).toBeInTheDocument();
     expect(screen.queryByText("Second Member")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Mark written" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
 
     expect(await screen.findByText("Second Member")).toBeInTheDocument();
     expect(screen.getByText("Thank-you notes to write (1)")).toBeInTheDocument();
     expect(screen.queryByText("Fixture Member")).not.toBeInTheDocument();
     expect(screen.queryByText(/Showing the/)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Mark written" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByText(/Thank-you notes to write/)).not.toBeInTheDocument());
     expect(writes()).toHaveLength(2);
   });
 
-  it("Next page shows the later notes with no mark on an earlier one; First page goes back", async () => {
+  it("Next shows the later notes with no mark on an earlier one; First goes back", async () => {
     // Page 1 is one row that waits for an address; the notes behind it can be written today.
     batch = 1;
     owed = [
@@ -142,9 +141,9 @@ describe("Referrals queue: thank-you notes to write", () => {
     ];
     await openQueue();
     expect(await screen.findByText("Showing the oldest 1 of 3.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "First page" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "First" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
 
     // The card is that one page: the first page's row is not on it.
     expect(await screen.findByText("Second Member")).toBeInTheDocument();
@@ -155,14 +154,14 @@ describe("Referrals queue: thank-you notes to write", () => {
     expect(writes()).toHaveLength(0);
 
     // A mark on this page reads this page again: the note behind it moves up.
-    fireEvent.click(screen.getByRole("button", { name: "Mark written" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(await screen.findByText("Third Member")).toBeInTheDocument();
     expect(screen.queryByText("Second Member")).not.toBeInTheDocument();
     expect(screen.getByText("Thank-you notes to write (2)")).toBeInTheDocument();
     expect(listReads().at(-1)).toBe(`${LIST}?after=${encodeURIComponent(`after:${FIRST}`)}`);
-    expect(screen.queryByRole("button", { name: "Next page" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Next" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "First page" }));
+    fireEvent.click(screen.getByRole("button", { name: "First" }));
     expect(await screen.findByText("Fixture Member")).toBeInTheDocument();
     expect(screen.queryByText("Third Member")).not.toBeInTheDocument();
     expect(screen.getByText("Showing the oldest 1 of 2.")).toBeInTheDocument();
@@ -171,10 +170,10 @@ describe("Referrals queue: thank-you notes to write", () => {
   it("the last note of a later page is written: the card goes back to the oldest notes still owed", async () => {
     batch = 1;
     await openQueue();
-    fireEvent.click(await screen.findByRole("button", { name: "Next page" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Next" }));
     expect(await screen.findByText("Second Member")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Mark written" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
 
     expect(await screen.findByText("Fixture Member")).toBeInTheDocument();
     expect(screen.getByText("Thank-you notes to write (1)")).toBeInTheDocument();
@@ -192,7 +191,7 @@ describe("Referrals queue: thank-you notes to write", () => {
     owed = owed.filter((note) => note.referralId !== FIRST);
     expect(screen.getByText("Fixture Member")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
 
     // One page, the server's: the third note only, and the count is 2. The written note is not on the card.
     expect(await screen.findByText("Third Member")).toBeInTheDocument();
@@ -200,7 +199,7 @@ describe("Referrals queue: thank-you notes to write", () => {
     expect(screen.queryByText("Second Member")).not.toBeInTheDocument();
     expect(screen.getByText("Thank-you notes to write (2)")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "First page" }));
+    fireEvent.click(screen.getByRole("button", { name: "First" }));
     expect(await screen.findByText("Second Member")).toBeInTheDocument();
     expect(screen.getByText("Third Member")).toBeInTheDocument();
     expect(screen.queryByText("Fixture Member")).not.toBeInTheDocument();
@@ -217,10 +216,10 @@ describe("Referrals queue: thank-you notes to write", () => {
     const answer = notesResponse;
     let release;
     notesResponse = (url) => new Promise((resolve) => { release = () => resolve(answer(url)); });
-    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Mark written" })).toBeDisabled());
-    expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Mark written" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toBeDisabled());
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(writes()).toHaveLength(0);
     release();
     expect(await screen.findByText("Second Member")).toBeInTheDocument();
@@ -230,12 +229,13 @@ describe("Referrals queue: thank-you notes to write", () => {
     const saved = writtenResponse;
     let finish;
     writtenResponse = (url) => new Promise((resolve) => { finish = () => resolve(saved(url)); });
-    fireEvent.click(screen.getByRole("button", { name: "Mark written" }));
-    expect(await screen.findByRole("button", { name: "Saving..." })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "First page" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toHaveAttribute("aria-busy", "true"));
+    expect(screen.getByRole("button", { name: "Done" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "First" })).toBeDisabled();
     const reads = listReads().length;
-    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(listReads()).toHaveLength(reads);
     finish();
     expect(await screen.findByText("Third Member")).toBeInTheDocument();
@@ -250,9 +250,9 @@ describe("Referrals queue: thank-you notes to write", () => {
     const answer = notesResponse;
     notesResponse = () => response({ error: "down" }, 503);
 
-    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
 
-    expect(await screen.findByText("Could not load thank-you notes to write. This is not an empty list.")).toBeInTheDocument();
+    expect(await screen.findByText("Could not load thank-you notes to write.")).toBeInTheDocument();
     notesResponse = answer;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Second Member")).toBeInTheDocument();
@@ -266,9 +266,9 @@ describe("Referrals queue: thank-you notes to write", () => {
       return response({ error: "This referral has no thank-you note to write", code: "NO_NOTE_OWED" }, 404);
     };
     await openQueue();
-    fireEvent.click((await screen.findAllByRole("button", { name: "Mark written" }))[0]);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Done" }))[0]);
 
-    expect(await screen.findByText("Error: This referral has no thank-you note to write")).toBeInTheDocument();
+    expect((await screen.findByText("This referral has no thank-you note to write")).parentElement).toHaveAttribute("role", "alert");
     await waitFor(() => expect(screen.queryByText("Fixture Member")).not.toBeInTheDocument());
     expect(screen.getByText("Thank-you notes to write (1)")).toBeInTheDocument();
     expect(screen.getByText("Second Member")).toBeInTheDocument();
@@ -277,12 +277,12 @@ describe("Referrals queue: thank-you notes to write", () => {
   it("a mark that failed to save keeps the row for another try", async () => {
     writtenResponse = () => response({ error: "down" }, 503);
     await openQueue();
-    fireEvent.click((await screen.findAllByRole("button", { name: "Mark written" }))[0]);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Done" }))[0]);
 
-    expect(await screen.findByText("Error: down")).toBeInTheDocument();
+    expect((await screen.findByText("down")).parentElement).toHaveAttribute("role", "alert");
     // The page was read again and the server still holds the note.
     await waitFor(() => expect(listReads()).toHaveLength(2));
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Mark written" })[0]).toBeEnabled());
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Done" })[0]).toBeEnabled());
     expect(screen.getByText("Fixture Member")).toBeInTheDocument();
     expect(screen.getByText("Thank-you notes to write (2)")).toBeInTheDocument();
   });
@@ -301,7 +301,7 @@ describe("Referrals queue: thank-you notes to write", () => {
     notesResponse = () => response({ error: "down" }, 503);
     await openQueue();
 
-    expect(await screen.findByText("Could not load thank-you notes to write. This is not an empty list.")).toBeInTheDocument();
+    expect(await screen.findByText("Could not load thank-you notes to write.")).toBeInTheDocument();
     notesResponse = () => response({ notes: owed, total: owed.length, nextCursor: null });
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Thank-you notes to write (2)")).toBeInTheDocument();

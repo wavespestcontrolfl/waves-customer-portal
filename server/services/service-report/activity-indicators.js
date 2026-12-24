@@ -707,10 +707,12 @@ const CUSTOMER_VALUE_LABELS = {
 const REQUIRED_FINDINGS_FIELDS = {
   pest_inspection: ['severity'],
   one_time_pest_treatment: ['activity_level', 'work_completed'],
-  // No activity level: the owner dropped the question (2026-12-23). One that is sent still leads the report.
-  mosquito_event: ['standing_water'],
+  // No activity level (owner 2026-12-23) and no standing water (owner 2026-12-24): neither is asked. One that is sent
+  // still shows on the report.
+  mosquito_event: [],
   palm_injection: ['palm_condition'],
-  one_time_lawn_treatment: ['lawn_condition'],
+  // No lawn condition: the owner dropped the question (2026-12-24). One that is sent still shows on the report.
+  one_time_lawn_treatment: [],
   cockroach: ['species', 'activity_level'],
   // Owner spec §5: flea cooperation must be unmistakable — the aftercare
   // chips are part of the required core. activity_areas is conditionally
@@ -793,8 +795,9 @@ const REQUIRED_FINDINGS_FIELDS = {
 };
 
 // Types whose tech-set 0-5 activity score may be left out: a termite treatment
-// visit is not a rating of activity (owner 2026-12-23). A score still sent is kept.
-const ACTIVITY_SCORE_OPTIONAL_TYPES = Object.freeze(['termite_treatment']);
+// visit is not a rating of activity (owner 2026-12-23), and the rodent trapping form
+// does not ask for one (owner 2026-12-24). A score still sent is kept.
+const ACTIVITY_SCORE_OPTIONAL_TYPES = Object.freeze(['termite_treatment', 'rodent_trapping']);
 
 // The "Next steps" chip picker (per-type chip map, required-type set,
 // chip-to-sentence dictionary) was retired (owner ruling 2026-09-27) —
@@ -1100,13 +1103,13 @@ function validateRodentTrappingSetup(values, errors) {
 }
 
 // What a termite treatment's method makes required: the strength for a liquid
-// dilution, the feet for work with a length, the foundation and treatment depth
-// for soil treated along it (owner 2026-12-23).
+// dilution, the feet for work with a length, the treatment depth for soil
+// treated along the foundation (owner 2026-12-23). The foundation itself is
+// optional (owner 2026-12-24).
 function termiteMethodMissing(values, method) {
   const needs = {
     percent_solution: TERMITE_LIQUID_DILUTION_METHODS.includes(method),
     linear_feet_or_stations: !!method && !TERMITE_NO_LENGTH_METHODS.includes(method),
-    foundation_type: TERMITE_PERIMETER_METHODS.includes(method),
     treatment_depth_ft: TERMITE_PERIMETER_METHODS.includes(method),
   };
   return Object.keys(needs).filter((key) => needs[key] && String(values[key] ?? '').trim() === '');
@@ -3900,6 +3903,30 @@ function buildTodaysResult({
     };
   }
 
+  // One line of expectation-setting on a trap-setup visit: nothing has
+  // been checked yet, so the customer is told what happens next instead of
+  // reading a re-check story.
+  //
+  // Dropped when the tech recorded a capture on the same visit (codex P2
+  // on #3159): "we removed 1 capture" next to "we check them and record
+  // what they catch" reads as a contradiction. The capture is the tech's
+  // observed fact and stays; the forward-looking line is the part that no
+  // longer applies. Deliberately NOT a validation rejection — a completion
+  // is never blocked on copy, and a setup that catches something the same
+  // day is a real (if rare) state.
+  //
+  // Wording note: forward-looking only. An earlier draft opened with "the
+  // traps go out on this first visit", which contradicted the trend
+  // headline on a setup declared AFTER an earlier rodent-family visit —
+  // the main case the selector exists for (trapping that follows an
+  // inspection). Restating "the traps went out today" also just echoed the
+  // sentence before it, so the line now carries only what the customer
+  // does not already know.
+  const capturesRecorded = Number(values.captures) > 0;
+  const setupLine = initialTrapSetup && !capturesRecorded
+    ? ' We return to check them, record what they catch, and adjust placements from there.'
+    : '';
+
   if (indicator && activity && activity.score != null) {
     const noun = indicator.pestNoun;
     // Every gauge lane honours the tech's reviewed "Generate AI report"
@@ -3963,29 +3990,6 @@ function buildTodaysResult({
           && !activityLevelContradictions(rawGaugeBody, levelBandForScore(activity.score)).length))
       ? rawGaugeBody
       : null;
-    // One line of expectation-setting on a trap-setup visit: nothing has
-    // been checked yet, so the customer is told what happens next instead of
-    // reading a re-check story.
-    //
-    // Dropped when the tech recorded a capture on the same visit (codex P2
-    // on #3159): "we removed 1 capture" next to "we check them and record
-    // what they catch" reads as a contradiction. The capture is the tech's
-    // observed fact and stays; the forward-looking line is the part that no
-    // longer applies. Deliberately NOT a validation rejection — a completion
-    // is never blocked on copy, and a setup that catches something the same
-    // day is a real (if rare) state.
-    //
-    // Wording note: forward-looking only. An earlier draft opened with "the
-    // traps go out on this first visit", which contradicted the trend
-    // headline on a setup declared AFTER an earlier rodent-family visit —
-    // the main case the selector exists for (trapping that follows an
-    // inspection). Restating "the traps went out today" also just echoed the
-    // sentence before it, so the line now carries only what the customer
-    // does not already know.
-    const capturesRecorded = Number(values.captures) > 0;
-    const setupLine = initialTrapSetup && !capturesRecorded
-      ? ' We return to check them, record what they catch, and adjust placements from there.'
-      : '';
     // Story-lane trend visits keep their owner-mandated disclosures even
     // though the generic gauge path composes them (codex r61): the
     // exclusion remaining-concerns sentence and the inspection
@@ -4067,7 +4071,7 @@ function buildTodaysResult({
     // "Palm Injection Treatment completed today."
     // No trailing period — it's a headline, not a sentence (owner 2026-07-21).
     headline: `${reportTypeLabel.replace(/ Summary$/, '')} completed today`,
-    body: technicianReportBody || whatWeDid,
+    body: `${technicianReportBody || whatWeDid}${setupLine}`,
     nextStep,
     ...(technicianReportBody ? { bodySource: 'technician_report' } : {}),
   };

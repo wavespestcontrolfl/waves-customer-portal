@@ -18,6 +18,7 @@ import { CUSTOMER_SURFACE } from '../theme-customer';
 import { SolidBell } from './WavesIcons';
 import AdminBellPanel from './admin/AdminBellPanel';
 import useRecentlyDone from '../hooks/useRecentlyDone';
+import useBellSettings from '../hooks/useBellSettings';
 import {
   ACTIVITY_FEED_LINK_RE, CHANGED_NOTE, actionsFor, areaChipLabel, canMarkDone, customerNameFor, displayTitle,
   draftQuoteLinkFor, fullTextFor, linkFor, parsedMetadata, replyLinkFor, staffRoleFromToken,
@@ -35,13 +36,6 @@ function openBellLink(href, type, navigate, setOpen) {
   if (type === 'admin' && !confirmLeaveIfGuarded()) return;
   setOpen(false);
   navigateSpaOrFallback(navigate, href, redirectDocumentHref);
-}
-
-// Today → More mounts PushSettingsV2 for both staff roles. The server
-// scopes preferences to the signed-in account. Messages retired its tab.
-function notificationSettingsHref(type) {
-  const role = type === 'admin' ? staffRoleFromToken() : null;
-  return role === 'admin' || role === 'technician' ? '/admin/today/more#notifications' : null;
 }
 
 // Mirror a server-confirmed unread count onto the home-screen app icon
@@ -146,22 +140,23 @@ function takeAlertCall() {
 // runs, so a reload or Back never opens it again. Warm: the Waves Admin app sends the tap as a cancelable
 // 'wavesadmin:openlink' event (detail = { url }), which the layout answers with its own router navigation, so the bell
 // opens without cancelling it and clears the param once that navigation has landed.
+// ?bell=settings opens the same panel on the alert settings (the test alert's link).
 const OPEN_LINK_EVENT = 'wavesadmin:openlink';
+const BELL_VIEWS = ['open', 'settings'];
+const bellViewIn = (params) => BELL_VIEWS.find((view) => view === params.get('bell')) || null;
 function clearBellOpen() {
   let params;
-  try { params = new URLSearchParams(window.location.search); } catch { return false; }
-  if (params.get('bell') !== 'open') return false;
+  try { params = new URLSearchParams(window.location.search); } catch { return null; }
+  const view = bellViewIn(params);
+  if (!view) return null;
   params.delete('bell');
   const rest = params.toString();
   window.history.replaceState(window.history.state, '', `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`);
-  return true;
+  return view;
 }
 function linkOpensBell(url) {
-  try { return new URL(url, window.location.origin).searchParams.get('bell') === 'open'; } catch { return false; }
+  try { return bellViewIn(new URL(url, window.location.origin).searchParams); } catch { return null; }
 }
-
-const SENT_NOTE = 'Sent to Claude.';
-const COPY_SENT_NOTE = 'Copy sent to Claude.';
 
 // Staff get the solid bell of the Waves icon set, colored by admin-bell.css. The customer portal keeps its outline.
 const STAFF_TRIGGER = { className: 'admin-bell-trigger waves-focus-ring', icon: <SolidBell /> };
@@ -196,7 +191,6 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreFailed, setMoreFailed] = useState(false);
   const [actionNote, setActionNote] = useState(null); // status note after a row button (top of the list)
-  const [undoOffer, setUndoOffer] = useState(null); // { id, at }: the 10-second Undo after a Send to Claude
   // Web Push enable state — only relevant for admin bell. The strip
   // shows when the current device hasn't subscribed to push yet, and
   // hides itself once the user grants permission.
@@ -491,9 +485,8 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     setLoadingMore(false);
   };
 
-  const { setDoneOpen, refreshDone, doneProps } = useRecentlyDone({
-    open, basePath, requestJson, loadNotifications, fetchCount,
-  });
+  const { alertSettings, setSettingsOpen } = useBellSettings({ type, open, reload: () => { loadNotifications(); fetchCount(); } });
+  const { setDoneOpen, refreshDone, doneProps } = useRecentlyDone({ open, basePath, requestJson, loadNotifications, fetchCount });
 
   const handleOpen = () => {
     if (!open) { loadNotifications(); setDoneOpen(false); }
@@ -502,11 +495,6 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
 
   // The row-button status note lasts until the panel closes or another action runs.
   useEffect(() => { if (!open) setActionNote(null); }, [open]);
-  useEffect(() => {
-    if (!undoOffer) return undefined;
-    const timer = setTimeout(() => setUndoOffer(null), 10000);
-    return () => clearTimeout(timer);
-  }, [undoOffer]);
 
   // Full dialog contract via the shared hook: move focus into the panel,
   // trap Tab/Shift+Tab inside it, close on Escape, and restore focus to the
@@ -597,78 +585,6 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     refreshDone();
   };
 
-  // "Send to Claude" (SendToClaude): same content fence as Done, plus the admin's optional note. Success moves the row
-  // out of the bell like Done, shows "Sent to Claude." and offers Undo for 10 seconds (undoSend); a row that changed,
-  // closed or can no longer be sent re-reads the list with a note; any other failure keeps the row and the panel shows
-  // an inline error. Resolves 'sent' | 'refreshed' | 'failed'.
-  const sendRowToClaude = async (n, note) => {
-    setActionNote(null);
-    setUndoOffer(null);
-    let d;
-    try {
-      d = await requestJson(`${basePath}/${encodeURIComponent(n.id)}/send-to-claude`, {
-        method: 'POST', body: JSON.stringify({ version: n.version, ...(note ? { note } : {}) }),
-      });
-    } catch (err) {
-      if (err?.status !== 409 && err?.status !== 422 && err?.status !== 404) return 'failed';
-      loadNotifications();
-      setActionNote(err.data?.error === 'changed' ? CHANGED_NOTE : 'That alert was already handled or can\u2019t be sent to Claude.');
-      return 'refreshed';
-    }
-    if (d?.sent !== true) return 'failed';
-    removeDoneRow(n);
-    setActionNote(SENT_NOTE);
-    if (typeof d.at === 'string' && d.at) setUndoOffer({ id: n.id, at: d.at });
-    return 'sent';
-  };
-
-  // "Send a copy to Claude (read-only)" (SendToClaude with `copy`): same content fence, plus the optional note. Success keeps
-  // the row in the bell (a reply may be owed), says "Copy sent to Claude." and offers Undo for 10 seconds on the COPY's id
-  // (undoSend); a copy already with Claude says so; a row that changed or can no longer be copied re-reads the list with a
-  // note; any other failure keeps the panel with an inline error. Resolves 'sent' | 'refreshed' | 'failed'.
-  const sendRowCopyToClaude = async (n, note) => {
-    setActionNote(null);
-    setUndoOffer(null);
-    let d;
-    try {
-      d = await requestJson(`${basePath}/${encodeURIComponent(n.id)}/send-copy-to-claude`, {
-        method: 'POST', body: JSON.stringify({ version: n.version, ...(note ? { note } : {}) }),
-      });
-    } catch (err) {
-      if (err?.status !== 409 && err?.status !== 422 && err?.status !== 404) return 'failed';
-      loadNotifications();
-      setActionNote(err.data?.error === 'changed' ? CHANGED_NOTE : 'That alert was already handled or can\u2019t be copied to Claude.');
-      return 'refreshed';
-    }
-    if (d?.duplicate === true) {
-      setActionNote('A copy of this alert is already with Claude.');
-      return 'sent';
-    }
-    if (d?.sent !== true) return 'failed';
-    setActionNote(COPY_SENT_NOTE);
-    if (typeof d.at === 'string' && d.at && typeof d.id === 'string' && d.id) setUndoOffer({ id: d.id, at: d.at, copy: true });
-    return 'sent';
-  };
-
-  // The Undo beside "Sent to Claude." / "Copy sent to Claude.": puts the row back (a send) or cancels the copy (a copy) while
-  // no Claude tab has started on it. The offer ends after 10 seconds (the effect above) or on any other note.
-  const undoSend = async () => {
-    const offer = undoOffer;
-    if (!offer) return;
-    setUndoOffer(null);
-    const path = offer.copy ? 'cancel-copy' : 'unsend-from-claude';
-    try {
-      await requestJson(`${basePath}/${encodeURIComponent(offer.id)}/${path}`, { method: 'POST', body: JSON.stringify({ at: offer.at }) });
-    } catch (err) {
-      setActionNote(err?.status === 409 && err.data?.error === 'started' ? 'Claude already started on it.' : 'Couldn\'t undo. It stays with Claude.');
-      return;
-    }
-    loadNotifications();
-    fetchCount();
-    if (!offer.copy) refreshDone();
-    setActionNote(offer.copy ? 'Copy cancelled.' : 'Back in your bell.');
-  };
-
   // A row button the server set on this row (RowActions): same content fence
   // as Done. Success removes the row like Done and shows the server's message
   // (a step that leaves the row open keeps it and re-reads the list);
@@ -741,21 +657,21 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     };
   }, [sessionReady]);
 
-  // The 8 AM banner's tap (see clearBellOpen): the panel opens on the Account tab with the list read again. Admin
-  // staff only, once the staff session is verified, on the web admin and in the Waves Admin app alike.
+  // A link's ?bell= (see clearBellOpen) opens the panel with the list read again: staff only, once the session is verified.
   useEffect(() => {
     if (type !== 'admin' || !sessionReady) return undefined;
-    const showList = () => {
+    const show = (view) => {
+      if (!view) return false;
       setDoneOpen(false);
+      setSettingsOpen(view === 'settings');
       setOpen(true);
       loadNotifications();
+      return true;
     };
-    if (clearBellOpen()) showList();
+    show(clearBellOpen());
     let timer;
     const onOpenLink = (event) => {
-      if (!linkOpensBell(event?.detail?.url)) return;
-      showList();
-      timer = setTimeout(clearBellOpen, 0);
+      if (show(linkOpensBell(event?.detail?.url))) timer = setTimeout(clearBellOpen, 0);
     };
     window.addEventListener(OPEN_LINK_EVENT, onOpenLink);
     return () => {
@@ -823,7 +739,6 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   };
 
   const trigger = isAdmin ? STAFF_TRIGGER : CUSTOMER_TRIGGER;
-  const settingsHref = notificationSettingsHref(type);
   const adminHelpers = isAdmin ? {
     linkFor, digestKindChip, areaChipLabel, displayTitle, reportLinkFor,
     draftQuoteLinkFor, fullTextFor, actionsFor, replyLinkFor,
@@ -831,7 +746,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   } : null;
   const adminHandlers = isAdmin ? {
     markRead, openLink, openReply, openReport, runAction, markDone,
-    sendRowToClaude, sendRowCopyToClaude, logBellButtonTap,
+    logBellButtonTap,
   } : null;
   const adminDoneProps = isAdmin ? {
     isAdminRole: staffRoleFromToken() === 'admin',
@@ -884,9 +799,6 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
             pushError={pushError}
             handleEnablePush={handleEnablePush}
             actionNote={actionNote}
-            undoOffer={undoOffer}
-            canUndo={actionNote === SENT_NOTE || actionNote === COPY_SENT_NOTE}
-            undoSend={undoSend}
             loading={loading}
             loadFailed={loadFailed}
             notifications={notifications}
@@ -899,7 +811,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
             helpers={adminHelpers}
             handlers={adminHandlers}
             doneProps={adminDoneProps}
-            settingsHref={settingsHref}
+            alertSettings={alertSettings}
           />
         ) : isMobile ? (
           // Customer: floating glass sheet (data-glass="modal" picks up the

@@ -10,7 +10,7 @@ jest.mock('../services/bouncie', () => ({ getVehicles: jest.fn(async () => []) }
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 const bouncie = require('../services/bouncie');
 const { truckDay, _test } = require('../services/truck-day');
-const { etDateString } = require('../utils/datetime-et');
+const { etDateString, addETDays } = require('../utils/datetime-et');
 
 jest.setTimeout(30000);
 
@@ -35,14 +35,14 @@ postgres('truck day', () => {
     return row.id;
   }
 
-  async function visit(technicianId, { neighborhoodId = null, serviceType = 'Quarterly Pest Control Service', status = 'confirmed' } = {}) {
+  async function visit(technicianId, { neighborhoodId = null, serviceType = 'Quarterly Pest Control Service', status = 'confirmed', date = etDateString(now) } = {}) {
     const customerId = await insert('customers', { first_name: 'Sample', last_name: 'Client', phone: '+12025550199', email: `${randomUUID()}@example.invalid` });
     const propertyId = await insert('customer_properties', {
       customer_id: customerId, label: 'Primary', occupancy_type: 'owner_occupied', is_primary: true, address_line1: '200 Synthetic Blvd', city: 'Bradenton', zip: '34211',
       active: true, address_key: randomUUID(), neighborhood_id: neighborhoodId, neighborhood_source: neighborhoodId ? 'office' : null,
     });
     const id = await insert('scheduled_services', {
-      customer_id: customerId, property_id: propertyId, technician_id: technicianId, service_type: serviceType, scheduled_date: etDateString(now), window_start: '09:00:00', status,
+      customer_id: customerId, property_id: propertyId, technician_id: technicianId, service_type: serviceType, scheduled_date: date, window_start: '09:00:00', status,
     });
     return { id, customerId, propertyId };
   }
@@ -98,6 +98,22 @@ postgres('truck day', () => {
     expect(own.missingGateCodes).toEqual([samVisit.id]);
   });
 
+  test('the route is today until its visits are done, then the next day that has some, tools included', async () => {
+    const van = await insert('equipment', { name: 'Truck A', category: 'vehicle', status: 'active', assigned_to: sam });
+    await insert('equipment', { name: 'Sample tool', category: 'tool', status: 'active', assigned_vehicle_id: van, kit_key: 'sample_tool' });
+    await trx('equipment_checklists').where({ service_line: 'pest' }).delete();
+    await trx('equipment_checklists').insert({ service_line: 'pest', service_type: 'Sample', checklist_items: JSON.stringify([{ items: [{ item: 'Sample ladder', kit_key: 'sample_ladder' }] }]) });
+    const read = () => truckDay({ technicianId: sam, conn: trx, now });
+    const [today, soon] = [etDateString(now), etDateString(addETDays(now, 3))];
+    expect((await read()).date).toBe(today);
+    const first = await visit(sam);
+    const next = await visit(sam, { date: soon });
+    await visit(alex, { date: etDateString(addETDays(now, 1)) });
+    expect(await read()).toMatchObject({ date: today, trucks: [{ missingTools: [{ serviceId: first.id }] }] });
+    await trx('scheduled_services').where({ id: first.id }).update({ status: 'completed' });
+    expect(await read()).toMatchObject({ date: soon, trucks: [{ missingTools: [{ serviceId: next.id, tools: ['Sample ladder'] }] }] });
+  });
+
   test('a gate code is missing only behind a confirmed keypad gate with no code saved anywhere', async () => {
     const missing = async () => (await truckDay({ technicianId: sam, conn: trx, now })).missingGateCodes;
     await visit(sam);
@@ -145,6 +161,39 @@ postgres('truck day', () => {
     expect(await missing()).toEqual([today.id]);
     await trx('property_preference_overrides').insert({ customer_id: today.customerId, property_id: today.propertyId, overrides: JSON.stringify({ neighborhood_gate_code: '#5678' }) });
     expect(await missing()).toEqual([]);
+  });
+
+  test('a store is a stop only while an order bought there waits, never for one that ships, is received or was called off', async () => {
+    const tag = randomUUID(); // a store name is unique, and another suite may hold one like it
+    const stores = async () => (await truckDay({ technicianId: sam, conn: trx, now })).pickups.map((store) => store.name).filter((name) => name.endsWith(tag));
+    const ordered = async (vendor, status, evidence = {}, { ledger = { status: 'placed', placed_at: now }, metadata = {} } = {}) => {
+      const vendorId = await insert('vendors', { name: `${vendor} ${tag}`, website: 'store.example.com', active: true });
+      const productId = await insert('products_catalog', { name: `Synthetic ${randomUUID()}`, active: true, category: 'Synthetic', inventory_unit: 'oz' });
+      const requestId = await insert('product_restock_requests', { product_id: productId, status, source: 'admin_order_screen', requested_quantity: 1, unit: 'oz', metadata: JSON.stringify(metadata) });
+      await insert('vendor_orders', { restock_request_id: requestId, vendor_id: vendorId, adapter: 'synthetic', ...ledger, evidence: JSON.stringify(evidence) });
+    };
+    await ordered('Sticker Shop', 'ordered');
+    await ordered('Home Depot', 'received');
+    await ordered('Walmart', 'ordered', { revokedAt: now.toISOString() });
+    expect(await stores()).toEqual([]);
+    await ordered('SiteOne', 'ordered');
+    expect(await stores()).toEqual([`SiteOne ${tag}`]);
+    // An automatic order that never went out is no stop, until staff place it by hand.
+    const failed = { status: 'failed', placed_at: null };
+    await ordered('Lowes', 'ordered', {}, { ledger: failed });
+    expect(await stores()).toEqual([`SiteOne ${tag}`]);
+    await ordered('Tractor Supply', 'ordered', {}, { ledger: failed, metadata: { lastManualAction: { action: 'mark_ordered' } } });
+    expect(await stores()).toEqual([`SiteOne ${tag}`, `Tractor Supply ${tag}`]);
+  });
+
+  test('a later day has its own visits, without the gas and pickups of the next route; a past day is the next route', async () => {
+    const later = etDateString(addETDays(now, 3));
+    await visit(sam, { neighborhoodId: await community() });
+    const ahead = await visit(sam, { neighborhoodId: await community(), date: later });
+    bouncie.getVehicles.mockResolvedValue([{ imei: '900000000000001', fuelLevel: 20, lastUpdated: now.toISOString() }]);
+    const read = (day) => truckDay({ technicianId: sam, conn: trx, now, day });
+    expect(await read(later)).toMatchObject({ date: later, gas: {}, pickups: [], missingGateCodes: [ahead.id] });
+    expect(await read(etDateString(addETDays(now, -1)))).toMatchObject({ date: etDateString(now) });
   });
 
   test('gas shows only a recent, real reading, and a tracker failure leaves the page working', async () => {

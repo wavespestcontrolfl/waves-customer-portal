@@ -1014,10 +1014,10 @@ router.get('/service-lines', async (req, res, next) => {
       const ltvToCAC = b.recurringCount > 0 && costPerBookedJob > 0 ? round((b.ltvTotal / b.recurringCount) / costPerBookedJob, 1) : null;
 
       let verdict;
-      if (b.bucket === 'recurring') verdict = ltvToCAC > 10 ? 'Strong — high LTV justifies higher acquisition cost' : 'Monitor — LTV:CAC could improve';
-      else if (b.bucket === 'one_time_entry') verdict = roas >= 3 ? 'Good — fast close, decent margin. Push WaveGuard conversion.' : 'Marginal — review CPA and close rate';
-      else if (b.bucket === 'high_ticket_specialty') verdict = roas >= 4 ? 'High value — fewer leads but massive ticket. Worth the higher CPA.' : 'Low volume — expand keyword coverage';
-      else if (b.bucket === 'lawn_seasonal') verdict = roas >= 2 ? 'Seasonal opportunity — time-limited upside' : 'Marginal — better as upsell to existing customers than standalone ad target.';
+      if (b.bucket === 'recurring') verdict = ltvToCAC > 10 ? 'Strong: high LTV justifies higher acquisition cost' : 'Monitor: LTV:CAC could improve';
+      else if (b.bucket === 'one_time_entry') verdict = roas >= 3 ? 'Good: fast close, decent margin. Push WaveGuard conversion.' : 'Marginal: review CPA and close rate';
+      else if (b.bucket === 'high_ticket_specialty') verdict = roas >= 4 ? 'High value: fewer leads but massive ticket. Worth the higher CPA.' : 'Low volume: expand keyword coverage';
+      else if (b.bucket === 'lawn_seasonal') verdict = roas >= 2 ? 'Seasonal opportunity: time-limited upside' : 'Marginal: better as upsell to existing customers than standalone ad target.';
       else verdict = '';
 
       return {

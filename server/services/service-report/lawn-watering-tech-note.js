@@ -108,6 +108,7 @@ async function sendWateringTechNote({ record, svc, notes, noClaim }, deps) {
       title: noClaim.reason === 'water_in_conflict' ? CLASH_HEADLINE : TECH_NOTE_HEADLINE,
       body: techNoteMessage(noClaim),
       tag: `${TECH_NOTE_TYPE}:${svc.id}`,
+      techAlert: 'tech_watering',
     });
   }
   return 'tech_noted_no_instruction';

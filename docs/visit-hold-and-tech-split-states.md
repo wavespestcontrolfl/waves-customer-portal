@@ -39,7 +39,7 @@ stateDiagram-v2
 |---|---|---|
 | Holdable statuses | `pending`, `confirmed` | Live unstarted visits only (grouped stops and unclaimed estimate reservations refused with 409). |
 | Held sibling sentinel | `on_hold` | Non-anchor held siblings are counted by series sweeps but never moved. |
-| Day-14 call-back bell | `14` days (`BELL_DAY`) | Raises ONE office bell (`visit-hold-day14:<id>`); auto-closes when the hold ends. |
+| Day-14 call-back bell | `14` days (`BELL_DAY`) | Raises ONE office bell per customer, however many visits are held (`visit-hold-day14:<id>` of the visit held longest); auto-closes when the hold ends, and a visit still held then rings its own. |
 | Quiet series close | `skipped` | When the next recurring visit in the same plan series arrives first, the held visit closes as `skipped` with no customer text and no make-up visit. |
 | Slot-taken release fence | `409 SLOT_TAKEN` | While held, the hour counts as free; releasing checks occupancy and refuses if booked (office reschedules instead). |
 | Past-date release fence | `409 past_date` | If the original scheduled date is before today in Eastern time, `releaseVisitHold` refuses even if the slot is empty; staff must reschedule the visit to release the hold. |
@@ -60,8 +60,8 @@ Only three production files under `server/` may write `held_at` or
 ## Part 2 — Tech #2 Service-Line Split (Base Service-Line Map)
 
 > **Not in use.** On 2026-12-04 the owner replaced this split: Tech #2 covers every service.
-> `GATE_SERVICE_LINE_MAP` was removed from production on 2026-12-14. The split below is what the
-> code and handover script were built for. From Jan 18 the map is planned to name Tech #2 on every line. For the plan, read `docs/tech2-jan1-switchboard.md`.
+> `GATE_SERVICE_LINE_MAP` was removed from production on 2026-12-14. The split below is still
+> what the booking code was built for; the handover script now moves every line. From Jan 18 the map is planned to name Tech #2 on every line. For the plan, read `docs/tech2-jan1-switchboard.md`.
 
 The table below is the **base service-line map** across served ZIPs.
 Adam covers gaps on Tech #2's days off (Fri–Sun) or absences.
@@ -81,14 +81,16 @@ flowchart LR
 
 ### Base Service Lines (`CAPABILITY_CATEGORIES`)
 
+**Home Tech** is who takes the line's booked visits when `ops/agents/second-tech-handover.js` runs (`MOVABLE_LINES`): every line, by the owner's 2026-12-22 ruling that Tech #2 takes all visits and Adam takes the overflow. WDO inspections and Arborjet injections stay with Adam until Tech #2 is licensed and trained. The chart above and the rodent key split below show the older split still built into the booking code (owner 2026-11-21).
+
 | Line | Home Tech | Default Window | Catalog Categories (`CATALOG_CATEGORY_LINES`) |
 |---|---|---|---|
 | `general` | Tech #2 | Early morning (8–10 AM) | `pest_control` |
 | `mosquito` | Tech #2 | Early morning (8–10 AM) | `mosquito` |
 | `rodent` | Tech #2 | Early morning (8–10 AM) | `rodent` *(only trap/bait keys — see split below)* |
 | `termite` | Tech #2 | Early morning (8–10 AM) | `termite`, `wdo` |
-| `lawn` | Adam | Late morning (10 AM–12 PM) | `lawn_care`, `tree_shrub` |
-| `exclusion` | Adam | Early morning (8–10 AM) | *(by key/name: sealing, inspection, sanitation, first rodent visit)* |
+| `lawn` | Tech #2 | Late morning (10 AM–12 PM) | `lawn_care`, `tree_shrub` |
+| `exclusion` | Tech #2 | Early morning (8–10 AM) | *(by key/name: sealing, inspection, sanitation, first rodent visit)* |
 
 ### Rodent Key Split (`CATALOG_KEY_LINES`)
 

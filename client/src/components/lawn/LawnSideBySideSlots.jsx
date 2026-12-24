@@ -1,7 +1,7 @@
 // client/src/components/lawn/LawnSideBySideSlots.jsx
 //
 // Side-by-side previous visit vs. today lawn photo capture slots (owner 2026-12-18):
-// Front (required), Close-up (required), and Problem spot (optional).
+// Front, Close-up and Problem spot, each required or optional as the slot says.
 import React, { useEffect, useState } from "react";
 import useModalFocus from "../../hooks/useModalFocus";
 import { Button } from "../ui";
@@ -150,9 +150,10 @@ export default function LawnSideBySideSlots({
                     {shot.label}
                     {added ? " (added)" : (shot.required ? " · Required" : " · Optional")}
                   </div>
-                  <div className="text-14 leading-snug text-zinc-500">{shot.key === "front" && prior ? SAME_SPOT_HINT : shot.instruction}</div>
+                  <div className="sr-only">{shot.key === "front" && prior ? SAME_SPOT_HINT : shot.instruction}</div>
                 </div>
-                <Button
+                {/* Beside last visit's photo, "+ Today" is the add button. */}
+                {(!prior || today) && <Button
                   variant="secondary"
                   className={PILL_OUTLINE}
                   aria-label={`Add photo for ${shot.label}`}
@@ -160,7 +161,7 @@ export default function LawnSideBySideSlots({
                   onClick={onAdd}
                 >
                   Add
-                </Button>
+                </Button>}
               </header>
               <SideBySidePair
                 shot={shot}

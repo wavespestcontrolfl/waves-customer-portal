@@ -8,19 +8,18 @@
 // FastCompleteSheet.jsx composes them with the products and the /complete
 // submit it shares with the re-service sheet.
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import {
-  PROMISE_MARKS, STILL_LEFT_MAX, currentMark, promiseCountLabel, promiseSourceLabel, toggledMarks,
-} from '../schedule/PromiseCheck';
+import { promiseSourceLabel } from '../schedule/PromiseCheck';
+import TapBar from './TapBar';
 import { Chip, ChoiceSection } from './FastCompleteParts';
 import { blogPostPath, useBlogPostSearch } from '../schedule/BlogPostPicker';
 import MobilePaymentSheet from '../schedule/MobilePaymentSheet';
 import { ActionFeedback, Button, Field, Input, Textarea, cn } from '../ui';
-import { WavesFace } from '../WavesIcons';
 import OptionalOutlineReuseBanner from './OptionalOutlineReuseBanner';
 import NoteBoxPhotos from '../schedule/NoteBoxPhotos';
 import { reconcileDependentFindingSelections, specialtyCompletedWorkWithoutAction, specialtyFindingActionConflict } from '../../lib/service-completion-presets';
 import { rodentTrapCountOutWarning, typedFieldLabel, typedFieldRequiredNow } from '../../lib/typed-findings-rules';
 import { formatETDateOnly } from '../../lib/timezone';
+import { SETTLED_BILL, collectibleBill } from '../../lib/finished-visit-needs';
 import '../../styles/tech-workflow.css';
 
 // The full form's own three customer choices (its fourth, "Customer had
@@ -47,7 +46,7 @@ export function CustomerHomeSection({ value, locked, onChange, title = 'Customer
     ? ALL_CUSTOMER_HOME_CHOICES
     : CUSTOMER_HOME_CHOICES;
   return (
-    <ChoiceSection title={title} columns={1}>
+    <ChoiceSection title={title} columns={1} quietTitle>
       {choices.map((choice) => (
         <Chip disabled={locked} key={choice.value} label={choice.label} pressed={value === choice.value} onClick={() => onChange(choice.value)} />
       ))}
@@ -250,8 +249,8 @@ function TechNoteBoxPhotoFooter({ readFailed, removing, error, disabled, onRetry
 }
 
 export function TechNoteBoxPhotos({
-  serviceId, request, photos, disabled, readFailed, onAdd, onUpdate, onChanged, onRetry, onHold,
-  nudgeText = null, captionPresets = [], inlineCaptions,
+  serviceId, request, photos, disabled, readFailed, onUpdate, onChanged, onRetry, onHold,
+  captionPresets = [], inlineCaptions,
 }) {
   const [describing, setDescribing] = useState(false);
   const [savingCounts, setSavingCounts] = useState({});
@@ -285,12 +284,13 @@ export function TechNoteBoxPhotos({
   };
   return (
     <>
-      <NoteBoxPhotos
+      {/* The note's own plus adds photos, so with none yet there is nothing to show. */}
+      {photos.length > 0 && <NoteBoxPhotos
         photos={photos} max={10} inlineCaptions={Boolean(inlineCaptions)} disabled={globalBusy || !!removing}
         savingKeys={inlineCaptions ? savingCounts : null} palette={NOTE_PHOTO_PALETTE}
-        dictationServiceId={serviceId} addLockedWhileEditing onAdd={onAdd} onEditingChange={setDescribing}
+        dictationServiceId={serviceId} onEditingChange={setDescribing}
         onDescribeWithAi={aiDraft.onDescribeWithAi} describing={aiDraft.describing} describeError={aiDraft.describeError}
-        nudgeText={nudgeText} captionPresets={captionPresets}
+        captionPresets={captionPresets}
         onCaption={(index, caption) => {
           const photo = photos[index];
           return change(photo, { method: 'PATCH', body: JSON.stringify({ caption }) }, (list, answer) => list.map((each) => (
@@ -300,7 +300,7 @@ export function TechNoteBoxPhotos({
           )));
         }}
         onRemove={(index) => { setError(''); setRemoving(photos[index] || null); }}
-      />
+      />}
       <TechNoteBoxPhotoFooter
         readFailed={readFailed}
         removing={removing}
@@ -386,16 +386,17 @@ function BlogPostOption({ post, pressed = false, locked, onPick }) {
 // `quiet` (the lawn sheet): no "Search the Waves blog" label and no "Pick 1
 // (optional)" hint; the box keeps its name as an aria-label and the section keeps
 // the hint as its aria-description.
-export function BlogPostSection({ search, value, locked, onChange, quiet = false, pairedFromTip = false }) {
+export function BlogPostSection({ search, value, locked, onChange, quiet = false, pairedFromTip = false, serviceId }) {
   // The search's coverage and "Suggest a post" belong to the office form only
   // (owner 2026-10-03: the tech screen is going away and new work goes to the
   // admin UI), so this sheet keeps the plain list it had.
   const { query, setQuery, results, status } = useBlogPostSearch(search);
   return (
     <section className="tech-visit-choice-section" aria-label="Blog post" {...(quiet ? { 'aria-description': 'Pick 1 (optional)' } : {})}>
-      <div className="tech-visit-section-head">
+      {/* The search bar carries the title until a post is picked. */}
+      <div className={value ? 'tech-visit-section-head' : 'sr-only'}>
         <h3 className="tech-visit-section-title">Blog post</h3>
-        {(!quiet || value) && <span className="tech-visit-muted">{value ? (pairedFromTip ? 'Paired from tip' : '1 picked') : 'Pick 1 (optional)'}</span>}
+        {value && pairedFromTip && <span className="tech-visit-muted">Paired from tip</span>}
       </div>
       {value ? (
         <>
@@ -408,16 +409,7 @@ export function BlogPostSection({ search, value, locked, onChange, quiet = false
         </>
       ) : (
         <>
-          {quiet ? (
-            <div className="ui-field tech-visit-field relative">
-              <WavesFace className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 opacity-60" />
-              <Input className="tech-visit-control !pl-10 !pr-10" type="search" aria-label="Search the Waves blog" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} />
-            </div>
-          ) : (
-            <Field label="Search the Waves blog" className="tech-visit-field">
-              <Input className="tech-visit-control !pr-10" type="search" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} />
-            </Field>
-          )}
+          <TapBar title="Blog post" label="Search the Waves blog" value={query} locked={locked} serviceId={serviceId} onChange={setQuery} />
           <div className="tech-visit-tip-list">
             {results.map((post) => <BlogPostOption key={post.id} post={post} locked={locked} onPick={() => onChange(post)} />)}
             {status === 'searching' && <p className="tech-visit-muted">Searching…</p>}
@@ -430,47 +422,21 @@ export function BlogPostSection({ search, value, locked, onChange, quiet = false
   );
 }
 
-export function PromisesSection({ promises, total, marks, locked, onChange }) {
-  // Each mark keeps the wording version it was made against (PromiseCheck).
-  const setMark = (promise, mark) => onChange(toggledMarks(marks, promise, mark));
+// What we told this customer we would do, as a reminder near the top of the sheet: nothing to tap (owner 2026-12-24).
+export function PromiseReminders({ promises }) {
   return (
-    <section className="tech-visit-choice-section" aria-label="Promises we made">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Promises we made</h3>
-        <span className="tech-visit-muted">{promiseCountLabel(promises.length, total)}</span>
-      </div>
-      {promises.map((promise) => {
-        const entry = currentMark(marks, promise);
-        return (
-          <div key={promise.id} className="tech-visit-promise">
-            <p className="tech-visit-promise-text">{promise.description}</p>
-            <p className="tech-visit-muted">{promiseSourceLabel(promise)}</p>
-            <div className="tech-visit-tile-grid tech-visit-tile-grid--3" role="group" aria-label={`Mark: ${promise.description}`}>
-              {PROMISE_MARKS.map((option) => (
-                <Chip
-                  key={option.value}
-                  disabled={locked}
-                  label={option.label}
-                  pressed={entry?.mark === option.value}
-                  onClick={() => setMark(promise, option.value)}
-                />
-              ))}
-            </div>
-            {entry?.mark === 'partly' && (
-              <Field label="What’s still left?" className="tech-visit-field">
-                <Input
-                  className="tech-visit-control"
-                  value={entry.stillLeft || ''}
-                  maxLength={STILL_LEFT_MAX}
-                  disabled={locked}
-                  onChange={(e) => onChange({ ...marks, [promise.id]: { ...entry, stillLeft: e.target.value } })}
-                />
-              </Field>
-            )}
-          </div>
-        );
-      })}
-      <p className="tech-visit-muted">Promises left unmarked stay open and stay out of the report.</p>
+    <section aria-label="Promises we made" className="tech-visit-choice-section">
+      <h3 className="sr-only">Promises we made</h3>
+      <ul className="tech-brief-list">
+        {promises.map((promise) => (
+          <li key={promise.id} className="tech-brief-row">
+            <span className="tech-brief-text">
+              <strong>{`Reminder: ${promise.description}`}</strong>
+              <span className="tech-visit-muted">{promiseSourceLabel(promise)}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
@@ -634,6 +600,12 @@ const LANE_TITLES = {
   plugging: 'Plugging',
   top_dressing: 'Top dressing',
   lawn_soil_test: 'Soil test',
+  area_addon_bed_pre_emergent: 'Bed pre-emergent',
+  area_addon_fire_ant_yard: 'Fire ant yard',
+  area_addon_hardscape_weed: 'Hard-surface weed',
+  area_addon_lawn_insect_preventive: 'Lawn insect preventive',
+  area_addon_lawn_insect_spot: 'Lawn insect spot',
+  area_addon_web_sweep: 'Web sweep',
 };
 
 // The work the sheet offers: never the inspection-only or deferred choices,
@@ -1145,10 +1117,6 @@ function smsLine(result) {
   return SMS_RESULT[status]?.(reason) || `No text or app message went to the customer${reason ? `: ${reason}` : ''}.`;
 }
 
-// An invoice settled by the annual prepay keeps its total (status
-// 'prepaid'), so it is settled, never shown as due or collected.
-const SETTLED_BILL = new Set(['paid', 'prepaid', 'processing']);
-
 function billLine(result) {
   if (!result?.invoiceId) return null;
   if (SETTLED_BILL.has(result.invoiceStatus)) return null;
@@ -1199,6 +1167,28 @@ export function SentSummary({ result, doneMarks = [], base, request, followupBoo
         </p>
       ))}
       {booking && <FollowupBooking suggestion={result.followupSuggestion} base={base} request={request} />}
+    </div>
+  );
+}
+
+// After Complete: the exact text the server sent (its words, shown as sent),
+// or why none went. Nothing when the sheet never asked for one.
+// A held message's channel is only known once the replay picks it.
+function queuedLabel(channel) {
+  if (channel === 'push') return 'Queued for the customer\'s app';
+  if (channel === 'sms') return 'Text queued';
+  return 'Message queued';
+}
+
+export function CustomerTextResult({ outcome }) {
+  if (!outcome || outcome.sent) return null; // only a text that did not go is worth a line
+  const { queued, unverified, body, reason, channel } = outcome;
+  return (
+    <div data-testid="fast-complete-text-result">
+      {queued && <p className="tech-visit-muted">{queuedLabel(channel)}: {reason}.</p>}
+      {!queued && unverified && <p className="tech-visit-muted">Delivery not confirmed: {reason}.</p>}
+      {!queued && !unverified && <p className="tech-visit-muted">No text sent: {reason}.</p>}
+      {body && <blockquote data-testid="fast-complete-text-body">{body}</blockquote>}
     </div>
   );
 }
@@ -1259,20 +1249,6 @@ export function InspectionCreditToggle({ checked, locked, onChange }) {
       <p className="tech-visit-muted">Applies as account credit only if they book. Nothing is credited now.</p>
     </section>
   );
-}
-
-// A bill the completion says still needs collecting on the spot: an unpaid
-// invoice whose pay link did not go out with the report (a blocked text, no
-// phone). Requires invoiceId (never invoiceToken — technicians do not receive
-// public bearer pay tokens, and MobilePaymentSheet collects cards via Tap to
-// Pay / Card on File using invoiceId alone).
-const INVOICE_TEXT_TYPES = new Set(['service_complete_with_invoice', 'service_report_v1_with_invoice']);
-export function collectibleBill(result) {
-  const amount = Number(result?.invoiceTotal || 0);
-  const linkWent = INVOICE_TEXT_TYPES.has(result?.completionSmsType) && result?.completionSmsStatus === 'sent';
-  const owed = result?.invoiceId && amount > 0
-    && result?.invoicePaymentActionRequired !== false && !SETTLED_BILL.has(result?.invoiceStatus);
-  return owed && !linkWent ? { invoiceId: result.invoiceId, invoiceToken: result.invoiceToken || null, amount } : null;
 }
 
 // An accepted tender can still be pending. Some card flows return only an

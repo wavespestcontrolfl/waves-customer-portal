@@ -5,7 +5,7 @@ const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const TwilioService = require('../services/twilio');
 const logger = require('../services/logger');
 const { recordSuppression, clearSuppression } = require('../services/messaging/validators/suppression');
-const { detectSmsOptCommand } = require('../services/messaging/opt-out-detector');
+const { decideOptCommand, loggedOptCommand, raiseWrongNumberCheck } = require('../services/messaging/unclear-wrong-number');
 const { tryClaimInboundWebhook, releaseInboundWebhook } = require('../services/messaging/inbound-dedupe');
 const { updateByTwilioSid } = require('../services/conversations');
 const { onlyIfNotBehind } = require('../services/sms-delivery-status-order');
@@ -498,7 +498,7 @@ router.post('/sms', async (req, res) => {
     // here so it can fire on BOTH the early-return branches (opt-out/cancel —
     // the strongest churn signal) and the general inbound path.
     const fireEventRescore = (src) => {
-      if (!customer?.id) return;
+      if (!customer?.id || unclearWrongNumber) return;
       void require('../services/customer-intelligence/event-rescore')
         .rescoreOnInboundMessage(customer.id, { source: src })
         .catch(err => logger.debug(`[twilio-webhook] event rescore failed: ${err.message}`));
@@ -519,7 +519,7 @@ router.post('/sms', async (req, res) => {
     // cancelled instead of promoted. Awaited: an unstamped crash window
     // fails closed, a stamped one replays faithfully.
     const fireContactCorrection = async (smsLogId) => {
-      if (!correctionJobId || !customer?.id) return;
+      if (!correctionJobId || !customer?.id || unclearWrongNumber) return;
       // Marked synchronously so the route-level finally never cancels a
       // reservation a branch decided to run.
       correctionFired = true;
@@ -567,7 +567,9 @@ router.post('/sms', async (req, res) => {
     // below (this recruiting lookup, the STOP/HELP/START branches, the
     // visit-tech relay) treats it as an ordinary text. START and the other
     // opt-in keywords are unchanged.
-    const rawOptCommand = detectSmsOptCommand(Body || '');
+    // unclearWrongNumber: "sorry wrong number" from a customer on file. Not an opt-out: their texts stay on, the text
+    // gets ordinary handling and one office alert asks a person to check the number (owner 2026-12-24).
+    const { command: rawOptCommand, unclearWrongNumber, logMetadata: optLogMetadata } = await decideOptCommand({ body: Body, from: From, customer, isReaction: smsReaction, standaloneReply });
     const bareYesReply = rawOptCommand.action === 'opt_in' && rawOptCommand.sourceKeyword === 'YES'
       && require('../config/feature-gates').smsBareYesReplyLive?.() === true
       && await require('../services/messaging/bare-yes-reply').bareYesIsReply({ phone: normalizeE164(From) || From, customerId: customer?.id || null });
@@ -730,6 +732,8 @@ router.post('/sms', async (req, res) => {
     // claim suppresses retries even if the process dies during a model call.
     // On failure only STOP suppression may precede the retryable response.
     if (optCommand.action !== 'opt_out') requireInboxMessage();
+    // Raised before any branch can consume the text. Its row carries the text, so no second row is written for it.
+    const { alreadyAlerted, bellCustomer } = await raiseWrongNumberCheck({ unclearWrongNumber, customer, body: Body, messageSid: MessageSid });
     let solicitation = null;
     let verdictMessage = null;
     try {
@@ -1139,7 +1143,7 @@ router.post('/sms', async (req, res) => {
       ...((courtesyOnly || unifiedAlreadyRead || solicitationEnforced) ? { is_read: true } : {}),
       metadata: JSON.stringify({
         ...solicitationMeta, locationId: numberConfig.locationId, source: numberConfig.type, domain: numberConfig.domain,
-        media: inboundMedia, ...onSiteComms.standaloneMetadataPatch(standaloneReply), ...(courtesyOnly ? { courtesyOnly: true } : {}),
+        media: inboundMedia, ...onSiteComms.standaloneMetadataPatch(standaloneReply), ...(courtesyOnly ? { courtesyOnly: true } : {}), ...optLogMetadata,
       }),
     }).returning(['id', 'created_at']).catch(() => {
       sourcePersistenceFailed = true;
@@ -1321,9 +1325,8 @@ router.post('/sms', async (req, res) => {
           await fireContactCorrection(smsLogEntry.id);
           res.type('text/xml').send('<Response></Response>');
           void ringInboundNotifications({
-            customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
-            To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry,
-            skipAiLine: true,
+            customer: bellCustomer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
+            To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry, alreadyAlerted, skipAiLine: true,
           });
           return;
         }
@@ -1354,8 +1357,8 @@ router.post('/sms', async (req, res) => {
         // (a slow push must not hold the webhook open: Twilio retries a late ack). The bell never throws.
         res.type('text/xml').send('<Response></Response>');
         void ringInboundNotifications({
-          customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
-          To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry,
+          customer: bellCustomer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
+          To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry, alreadyAlerted,
         });
         return;
       }
@@ -1490,7 +1493,7 @@ router.post('/sms', async (req, res) => {
     res.type('text/xml').send('<Response></Response>');
     setImmediate(() => { void (async () => {
      try {
-    await ringInboundNotifications({ customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig, To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry, leadPreference: intakeLeadPreference });
+    await ringInboundNotifications({ customer: bellCustomer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig, To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry, leadPreference: intakeLeadPreference, alreadyAlerted });
     void require('../services/cold-text-auto-reply').maybeSendColdTextAutoReply({ from: From, to: To, body: Body, customer, complianceEligible, knownCallerRecord, knownCallerLookupFailed, staffSender, smsReaction, courtesyOnly, complianceCommand, solicitation, solicitationEnforced, recruitingReply, recruitingLedgerEvidence, recruitingLedgerLookupFailed, mediaCount: inboundMedia.length, smsLogEntry });
 
     // Van wrap tracking — new lead flow
@@ -1844,9 +1847,9 @@ router.post('/status', async (req, res) => {
                   .where('created_at', '>', scanFloor)
                   .orderBy('created_at', 'desc')
                   .limit(200)
-                  .select('message_body');
+                  .select('message_body', 'metadata');
                 const newestCommand = inbound
-                  .map((r) => detectSmsOptCommand(r.message_body || '').action)
+                  .map((r) => loggedOptCommand(r).action)
                   .find((a) => a === 'opt_in' || a === 'opt_out');
                 laterOptIn = newestCommand === 'opt_in';
               }
@@ -2244,22 +2247,22 @@ function bellLanded(stats) {
 }
 
 function shouldSendFallbackInboundAlert({
-  customer, hasContent, smsReaction, courtesyOnly, isTrackingLeadInbound, staffSender, knownInboundNotified, repeatUnknownSender, From, To,
+  customer, hasContent, smsReaction, courtesyOnly, isTrackingLeadInbound, staffSender, knownInboundNotified, alreadyAlerted, repeatUnknownSender, From, To,
 }) {
   return hasContent && !smsReaction && !courtesyOnly
     && (!isTrackingLeadInbound || staffSender || Boolean(customer))
-    && !knownInboundNotified && !repeatUnknownSender
+    && !knownInboundNotified && !alreadyAlerted && !repeatUnknownSender
     && !(From === process.env.ADAM_PHONE && To === process.env.ADAM_PHONE);
 }
 
 // The technician line a text came to, or null for an office line.
 const techLineOf = (numberConfig, To) => (numberConfig?.type === 'tech_line' ? To : null);
 
-async function ringKnownCustomerBell({ customer, From, MessageSid, Body, mediaCount, leadPreference, techLine }) {
+async function ringKnownCustomerBell({ customer, From, MessageSid, Body, mediaCount, leadPreference, techLine, pushOnly }) {
   try {
     const message = Body || `${mediaCount} photo${mediaCount === 1 ? '' : 's'}`;
     const stats = await ringSmsReplyBell({
-      customer, From, MessageSid, message, techLine,
+      customer, From, MessageSid, message, techLine, pushOnly,
       ...(leadPreference !== undefined ? { leadPreference } : {}),
     });
     return bellLanded(stats);
@@ -2285,7 +2288,7 @@ function scheduleRichLeadDraftIfEnabled(ctx) {
 async function ringInboundNotifications(ctx) {
   const {
     customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
-    To, From, MessageSid, Body, mediaCount = 0, smsLogEntry, leadPreference, skipAiLine = false, standaloneReply,
+    To, From, MessageSid, Body, mediaCount = 0, smsLogEntry, leadPreference, skipAiLine = false, standaloneReply, alreadyAlerted,
   } = ctx;
   if (skipAiLine && isAiNumber) return;
   const hasContent = Boolean(Body || mediaCount);
@@ -2299,7 +2302,7 @@ async function ringInboundNotifications(ctx) {
     });
     if (customer && ringable && TWILIO_NUMBERS.isCustomerFacingSmsLine(numberConfig, To)) {
       knownInboundNotified = await ringKnownCustomerBell({
-        customer, From, MessageSid, Body, mediaCount, leadPreference,
+        customer, From, MessageSid, Body, mediaCount, leadPreference, pushOnly: alreadyAlerted,
         techLine: techLineOf(numberConfig, To), // its holder gets a card and a banner from tech-line.js below
       });
     }
@@ -2311,7 +2314,7 @@ async function ringInboundNotifications(ctx) {
     const repeatUnknownSender = await isRepeatUnknownSender({ customer, hasContent, smsLogEntry, From, MessageSid });
     if (shouldSendFallbackInboundAlert({
       customer, hasContent, smsReaction, courtesyOnly, isTrackingLeadInbound, staffSender,
-      knownInboundNotified, repeatUnknownSender, From, To,
+      knownInboundNotified, alreadyAlerted, repeatUnknownSender, From, To,
     })) {
       await recordInboundTextAlert({ customer, From, MessageSid, Body, mediaCount });
     }
@@ -2322,7 +2325,7 @@ async function ringInboundNotifications(ctx) {
   noteTextForSpeech(MessageSid);
 }
 
-// What Waves would say in the glasses about this text (services/spoken-alerts.js, dry run: only written down). After
+// What Waves says in the glasses about this text (services/spoken-alerts.js): its own push, never part of this one. After
 // the text's own alert was handed off, never waited for, and a failure never reaches the alert. Every alerted text
 // comes through ringInboundNotifications except a loud tapback, which is never spoken.
 function noteTextForSpeech(messageSid) {

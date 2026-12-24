@@ -6,13 +6,14 @@
 import React from 'react';
 import { afterEach, describe, it, expect } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
+import { completionAdvisoriesOf } from '../../lib/finished-visit-needs';
 import * as Parts from './FastCompleteParts';
 import * as Sheet from './FastCompleteSheet';
 import useFastCompleteSubmit, * as Submit from '../../hooks/useFastCompleteSubmit';
 
 const PARTS = [
   'Chip', 'ChoiceSection', 'VisitNote', 'TipSection', 'useTipLibrary', 'techTipsOf', 'toggleInSet',
-  'FastCompleteFrame', 'SheetHeader', 'SavedView', 'completionAdvisoriesOf', 'CompleteFooter', 'AmountEntry', 'OtherProductButton', 'useProductPicker',
+  'FastCompleteFrame', 'SheetHeader', 'SavedView', 'CompleteFooter', 'AmountEntry', 'OtherProductButton', 'useProductPicker',
   'visitChangedSinceSchedule', 'customerNameOf', 'CLOSED_VISIT_STATUSES',
   'AmountRow', 'ProductTileButton', 'usePhotoManager', 'withFreshStock', 'isSendableRateUnit', 'methodLabel', 'unitLabel',
 ];
@@ -51,14 +52,13 @@ describe('Fast Complete shared parts', () => {
     expect(Parts.unitLabel('fl_oz')).toBe('fl oz');
   });
 
-  it('renders a product tile with the stock flag and its aria props', () => {
+  it('renders a product tile with its aria props and nothing about stock', () => {
     const row = { name: 'Taurus SC', active: true, added: false, product: { inventory_on_hand: 0, inventory_unit: 'oz' } };
     render(<Parts.ProductTileButton row={row} detail="4 fl oz" ariaProps={{ 'aria-pressed': true }} onClick={() => {}} />);
     const tile = screen.getByRole('button', { name: /Taurus SC/ });
     expect(tile.getAttribute('aria-pressed')).toBe('true');
-    expect(tile.className).toContain('tech-visit-product--stock');
     expect(tile.textContent).toContain('4 fl oz');
-    expect(tile.textContent).toContain('0 in stock');
+    expect(tile.textContent).not.toContain('in stock');
   });
 
   // The lawn sheet records no typed rate and gives AmountRow no rate unit; every
@@ -106,9 +106,9 @@ describe('SheetHeader access codes', () => {
 
   it('SavedView lists the server\'s completion advisories once each, and nothing for none', () => {
     const response = { completionAdvisories: ['Stock shortfall noted.', 'Stock shortfall noted.', '', 7, 'Ronstar is not for a home lawn.'] };
-    expect(Parts.completionAdvisoriesOf(response)).toEqual(['Stock shortfall noted.', 'Ronstar is not for a home lawn.']);
-    expect(Parts.completionAdvisoriesOf(null)).toEqual([]);
-    expect(Parts.completionAdvisoriesOf({ completionAdvisories: 'text' })).toEqual([]);
+    expect(completionAdvisoriesOf(response)).toEqual(['Stock shortfall noted.', 'Ronstar is not for a home lawn.']);
+    expect(completionAdvisoriesOf(null)).toEqual([]);
+    expect(completionAdvisoriesOf({ completionAdvisories: 'text' })).toEqual([]);
     const { container, rerender } = render(<Parts.SavedView service={{ address: '1 Main' }} summary="Saved." response={response} />);
     expect(screen.getByText('Stock shortfall noted.')).toBeTruthy();
     expect(screen.getByText('Ronstar is not for a home lawn.')).toBeTruthy();

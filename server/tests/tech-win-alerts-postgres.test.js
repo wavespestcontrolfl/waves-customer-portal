@@ -59,7 +59,7 @@ const log = require('../services/logger');
       create temp table tech_status(tech_id uuid, status text, location_updated_at timestamptz);
       create temp table time_entries(id serial, technician_id uuid, entry_type text, status text);
       create temp table scheduled_services(id uuid default gen_random_uuid(), scheduled_date date, customer_pick_by date, window_start time, en_route_at timestamptz, arrived_at timestamptz, updated_at timestamptz default '2027-01-11T16:00:00Z', source_estimate_id uuid, created_at timestamptz, technician_id uuid, status text, track_state text);
-      create temp table notification_preferences(admin_user_id uuid, trigger_key text, push_enabled boolean, sound_enabled boolean, bell_enabled boolean);
+      create temp table notification_preferences(admin_user_id uuid, trigger_key text, push_enabled boolean, sound_enabled boolean, bell_enabled boolean, level text);
       create temp table tech_notifications(id uuid default gen_random_uuid(), read boolean default false, technician_id uuid, type text, payload jsonb, message text, dedupe_key varchar(160) unique, created_at timestamptz default '2027-01-11T16:00:00Z', dismissed_at timestamptz);
       create temp table estimates(id uuid, source text, customer_id uuid, sold_by_technician_id uuid, sold_by_set_at timestamptz, status text, accepted_at timestamptz, archived_at timestamptz);
       create temp table commission_plan_events(accepted_on date, estimate_id uuid, technician_id uuid, customer_id uuid, quality_floor_applied boolean, is_recurring boolean, cancelled_on date, service_category text, locked_rate_bps int, ladder_tier text, created_at timestamptz);
@@ -92,7 +92,7 @@ const log = require('../services/logger');
     const [to, , { beforeHandoff }] = push.sendToAdminUser.mock.calls[0];
     const [banner] = banners;
     expect(to).toBe(id);
-    expect(banner).toMatchObject({ title: 'Estimate accepted', url: '/admin/today', ephemeral: true });
+    expect(banner).toMatchObject({ title: 'Estimate accepted', url: '/admin/dispatch?tab=schedule&notices=1', ephemeral: true });
     expect(JSON.stringify(banner)).not.toMatch(new RegExp(`[$%]|${customer}|${id}|${good}`));
     const view = await filterWinCards(conn, id, await cards(), now);
     expect(view[0].payload.scoreboard).toBe(false);
@@ -463,6 +463,15 @@ const log = require('../services/logger');
     await conn('tech_notifications').insert({ technician_id: id, type: 'visit_rescheduled',
       payload: { visit_id: randomUUID(), date: etDateString(now) } });
     expect(await push.sendToAdminUser.mock.calls[0][2].beforeHandoff(device)).toBe(false);
+  });
+
+  test('a schedule card the technician turned off holds nothing back', async () => {
+    await addSale();
+    await conn('tech_notifications').insert({ technician_id: id, type: 'visit_assigned',
+      payload: { visit_id: randomUUID(), date: etDateString(now) } });
+    await conn('notification_preferences').insert({ admin_user_id: id, trigger_key: 'tech_visit_assigned', level: 'off' });
+    await sweep();
+    expect(banners).toHaveLength(1);
   });
 
   test('a temporarily hidden review cannot replay after a newer win supersedes it', async () => {

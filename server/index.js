@@ -353,6 +353,9 @@ app.use('/api/public/visit-check', require('./routes/public-visit-check'));
 // other dark public routes use (codex P0 r1 on #5399). The route re-runs it.
 app.use('/api/booking/preferred-time', ...require('./routes/booking').preferredTimePreParserGuard);
 
+// Commands from the glasses (GATE_GLASSES_COMMANDS, dark): headers and the dark 404, in the same position.
+app.use('/api/glasses', ...require('./routes/glasses-commands').glassesDarkGuard);
+
 // Ahead of every staff route: a 502 or 504 would reach staff without its reason.
 app.use(['/api/admin', '/api/tech', '/api/ai/admin'], require('./middleware/keep-error-reason').keepErrorReason);
 
@@ -812,6 +815,9 @@ app.use('/api/mcp', ...require('./routes/mcp').mcpPreParsers);
 // rate limit BEFORE any body parsing, then a 64kb capped parse.
 app.use('/api/mcp-admin', ...require('./routes/mcp-admin').mcpAdminPreParsers);
 
+// Commands from the glasses: pass + limit for one pass BEFORE any body parsing, then a 16kb capped parse.
+app.use('/api/glasses', ...require('./routes/glasses-commands').glassesPreParsers);
+
 // Public MCP endpoint (anonymous agents): gate + rate limit BEFORE any body
 // parsing, then a 64kb capped parse — dark (404) until GATE_MCP_PUBLIC flips.
 app.use('/api/public/mcp', ...require('./routes/public-mcp').publicMcpPreParsers);
@@ -1155,6 +1161,7 @@ app.use('/api/admin/schedule/reminders', require('./routes/admin-calendar-remind
 app.use('/api/admin/schedule/blocks', require('./routes/admin-schedule-blocks'));
 app.use('/api/admin/schedule/:visitId/visit-notes', require('./routes/admin-visit-notes'));
 app.use('/api/admin/schedule/:visitId/prepaid-year', require('./routes/admin-prepaid-year'));
+app.use('/api/admin/schedule/:visitId/same-day-jobs', require('./routes/admin-same-day-jobs'));
 app.use('/api/admin/schedule', require('./routes/admin-schedule'));
 // Standalone technicians list — used by CreateAppointmentModal and other components.
 // Assignable rows only: the modal's picker feeds the save-time eligibility
@@ -1230,6 +1237,10 @@ app.use('/api/integrations/commitments-worker', require('./routes/integrations-c
 app.use('/api/mcp', require('./routes/mcp'));
 // Owner MCP admin reads — Intelligence Bar read tools under an mcp_read key, gated.
 app.use('/api/mcp-admin', require('./routes/mcp-admin'));
+// Commands from the glasses: the pass of one iPhone, gated.
+app.use('/api/glasses', require('./routes/glasses-commands'));
+// The signed-in page and the glasses pass of its iPhone, gated.
+app.use('/api/admin/glasses', require('./routes/admin-glasses'));
 // External ops-cron findings → ops_digest bell rows — machine auth
 // (OPS_DIGEST_INGEST_TOKEN); 404 until the token is set.
 app.use('/api/ops/digest', require('./routes/ops-digest-ingest'));
@@ -1241,7 +1252,6 @@ app.use('/api/integrations/vendor-price-worker', require('./routes/integrations-
 app.use('/api/admin/kb', require('./routes/admin-kb'));
 app.use('/api/admin/company-facts', require('./routes/admin-company-facts'));
 app.use('/api/admin/notifications', require('./routes/admin-notifications'));
-app.use('/api/admin/claude-ideas', require('./routes/admin-claude-ideas'));
 app.use('/api/admin/needs-me', require('./routes/admin-needs-me'));
 app.use('/api/customer-notifications', require('./routes/customer-notifications'));
 // GATE_PORTAL_MESSAGES: the customer's Messages page (their portal thread with the office); 404 while dark.
@@ -1283,7 +1293,6 @@ app.use('/api/admin/prospects', require('./routes/admin-prospects'));
 // Trip link summary (staff only, read only).
 app.use('/api/admin/trip-link', require('./routes/admin-trip-link'));
 app.use('/api/admin/pricing-config', require('./routes/admin-pricing-config'));
-app.use('/api/admin/pest-pressure', require('./routes/admin-pest-pressure'));
 app.use('/api/admin/pricing-proposals', require('./routes/admin-pricing-proposals'));
 app.use('/api/admin/pricing-reality-check', require('./routes/admin-pricing-reality-check'));
 app.use('/api/admin/rate-review', require('./routes/admin-rate-review'));

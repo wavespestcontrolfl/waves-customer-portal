@@ -10,6 +10,7 @@ import EquipmentCalibrationPanel from "./EquipmentCalibrationPanel";
 import EquipmentList from "./EquipmentList";
 import { vehicleLabel } from "./EquipmentListFilters";
 import { showForm } from "./inventoryCompactHelpers";
+import ItemFinds from "./InventoryItemFinds";
 import "./inventoryCompact.css";
 // admin-ui-standard: v1
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -377,7 +378,7 @@ function EquipmentTab({
       {!loading && !loadError && items.length === 0 && <Card className="mb-3 p-6 text-zinc-500">
           No equipment recorded.{canEdit && " Use Add to record one."}
         </Card>}
-      <EquipmentList items={items} vehicles={vehicles} canEdit={canEdit} saving={saving} editingId={editing?.id} form={form} onEdit={e => setEditing(editableRow(e))} />
+      <EquipmentList items={items} vehicles={vehicles} canEdit={canEdit} saving={saving} editingId={editing?.id} form={form} onEdit={e => setEditing(editableRow(e))} onPhoto={reload} showToast={showToast} />
     </div>;
 }
 // Add and Edit, open in the list where Inventory opens its product form.
@@ -429,6 +430,7 @@ function EquipmentForm({
         {e.receipt_line_id && <p className="mb-3 text-sm text-zinc-600">This save files a purchase receipt line under the item.</p>}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {field("name", "Name *")}
+          {!e.id && <div className="col-span-full"><ItemFinds kind="equipment" name={[e.make, e.model, e.name].filter(Boolean).join(" ")} /></div>}
           {field("category", "Category", "text", withCurrent(categories, e.category))}
           {field("make", "Make")}
           {field("model", "Model")}

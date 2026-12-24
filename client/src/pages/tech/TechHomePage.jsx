@@ -40,7 +40,7 @@
 //   the day's route re-fetch / re-render correctly? Stale rows are
 //   common here.
 import { Suspense, useCallback, useEffect, useLayoutEffect, useState, useRef } from 'react';
-import { Bell, ChevronRight, FileText } from 'lucide-react';
+import { ChevronRight, FileText } from 'lucide-react';
 import { lazyPanel } from '../../components/LazyPanel';
 import { useFieldPortalClass } from '../../components/tech/fieldPortal';
 import { createPortal } from 'react-dom';
@@ -72,7 +72,7 @@ import FastCompleteLawnSheet from '../../components/tech/FastCompleteLawnSheet';
 import FastCompleteAssessmentSheet from '../../components/tech/FastCompleteAssessmentSheet';
 import { BackgroundHoldStrip, DriveOffGuardModal } from '../../components/tech/SameDrivewayParts';
 import { TapPaidReviewCode } from '../../components/tech/VisitReviewCode';
-import { useDrivewaySheetBridge } from './sameDrivewayFlow';
+import { useDrivewaySheetBridge, useLeaveVisitPage } from './sameDrivewayFlow';
 import {
   fastCompleteSheetFor, isProjectBackedCompletion, projectReportClosed, shortFormKindOf,
 } from '../../lib/dispatchCompletionRouting';
@@ -80,6 +80,7 @@ import { lawnSheetService } from './lawnSheetService';
 import { carriesAreaAddOnWork } from '../../lib/areaAddOns';
 import { wrapUpSheetFields } from '../../lib/completion-billing-facts';
 import { accessSheetFields } from '../../lib/schedule-access';
+import { alsoFinishFields } from '../../lib/finish-with-pest';
 import ConsultationOutcomeSheet from '../../components/ConsultationOutcomeSheet';
 import MobilePaymentSheet from '../../components/schedule/MobilePaymentSheet';
 import RouteShiftNotice from '../../components/schedule/RouteShiftNotice';
@@ -91,7 +92,7 @@ import useSavedFastCompletions, { projectReportTool, savedAtLabel, withSavedComp
 import TechServicePhotosModal from '../../components/tech/TechServicePhotosModal';
 import { useGlassesActiveStop } from '../../hooks/useGlassesStopPhotos';
 import TechTreatmentZoneModal from '../../components/tech/TechTreatmentZoneModal';
-import { detectServiceCategory } from '../../lib/service-colors';
+import { zoneModalProps } from '../../components/tech/zoneModalProps';
 import TechTimeTrackingCard from '../../components/tech/TechTimeTrackingCard';
 import TechFollowThroughCards from '../../components/tech/TechFollowThroughCards';
 import TechTruckCheckCard from '../../components/tech/TechTruckCheckCard';
@@ -470,6 +471,7 @@ import {
 } from './routeStops';
 import useWavesBridgeCall from './useWavesBridgeCall';
 import useLockedConfirm from '../../hooks/useLockedConfirm';
+import { confirmEnRoute } from '../../components/schedule/DispatchStagedHoldStrip';
 import {
   ArrivalAlertSheets, buildArrivalAlertProps, buildCloseActiveDetailSheet, computeArrivalAlertView,
   isEnRouteShownInVisit, RainOutResultBanner, TodayEnRouteFeedbackToast, useTrackingFeedState, VisitArrivalBanner,
@@ -1018,7 +1020,7 @@ export default function TechHomePage({ section = 'today' }) {
   const selectedVisit = findSelectedStop(stops, selectedVisitKey);
   const selectedTargetService = resolveSelectedService(selectedVisit, selectedVisitKey);
   // The stop the tech is at: of the stops on site, the one arrived at last.
-  const fieldNextStop = useGlassesActiveStop(currentStopOf(stops), { loading, error: scheduleError });
+  const fieldNextStop = useGlassesActiveStop(currentStopOf(stops), { loading, error: scheduleError, services: myServices });
   // Reconcile FORWARD to the most advanced live member (codex r4): a sibling
   // that an admin/GPS signal already put on site pulls the whole stop to
   // on_site; the server's on-site path accepts an en_route primary.
@@ -1226,7 +1228,7 @@ export default function TechHomePage({ section = 'today' }) {
   // A saved attempt on this device opens the sheet that made it, before any
   // normal eligibility decision: a successful /complete may already have made
   // the row terminal while its saved body still needs the same-key retry.
-  const { resolveTap } = saved;
+  const { resolveTap, rescanIfUnread } = saved;
   const openServiceReport = useCallback(async (service) => {
     const tap = await resolveTap(service);
     if (!tap) return;
@@ -1249,15 +1251,15 @@ export default function TechHomePage({ section = 'today' }) {
     stops,
     operatorId: staffIdForDevice,
     request: sheetRequest,
-    rawHandleEnRoute: handleEnRoute,
+    rawHandleEnRoute: handleEnRoute, askFirst: (id) => confirmEnRoute(myServices, myServices.find((s) => String(s.id) === String(id)), confirm),
     openServiceReport,
     clearActiveSheets: closeFastSheetsBehindDetails,
     fetchSchedule,
+    onFinished: useLeaveVisitPage(selectedVisitKey, setSearchParams),
   });
   const backgroundHoldsStrip = (
-    <BackgroundHoldStrip holds={drivewayBridge.holds} onOpenService={drivewayBridge.reopenHeldService} onCancelHold={drivewayBridge.cancelHold} cancellingId={drivewayBridge.cancellingId} />
+    <BackgroundHoldStrip holds={drivewayBridge.holds} onOpenService={drivewayBridge.reopenHeldService} onCancelHold={drivewayBridge.cancelHold} cancellingId={drivewayBridge.cancellingId} request={sheetRequest} onDone={drivewayBridge.clearHold} />
   );
-  const { rescanIfUnread } = saved;
   const handleProjectQuickAction = useCallback(() => {
     rescanIfUnread();
     // With nothing to open, a tap after a failed read only scans again.
@@ -1302,7 +1304,7 @@ export default function TechHomePage({ section = 'today' }) {
     sheetService: (service) => routedSheetService(service, drivewayBridge.fieldsFor(service)),
     request: sheetRequest,
     operatorId: staffIdForDevice,
-    onCompleted: (service) => { drivewayBridge.clearHold(service.id); fetchSchedule(); },
+    onCompleted: (service) => drivewayBridge.finishVisit(service.id),
     onFullForm: (service) => openTypedCompletion(service, { onTerminal: notifyTerminalVisit }),
     suspended: !!detailService,
   };
@@ -1488,7 +1490,7 @@ export default function TechHomePage({ section = 'today' }) {
             ...wrapUpSheetFields(fastCompleteService),
             // The stop's gate and access codes for the sheet header.
             ...accessSheetFields(fastCompleteService),
-            ...drivewayBridge.fieldsFor(fastCompleteService),
+            ...drivewayBridge.fieldsFor(fastCompleteService), ...alsoFinishFields(fastCompleteService, schedule, { stationMapOff, stationSheetOn }),
             id: fastCompleteService.id,
             customerName: fastCompleteService.customer_name || fastCompleteService.customerName,
             serviceType: fastCompleteService.service_type || fastCompleteService.serviceType,
@@ -1539,7 +1541,7 @@ export default function TechHomePage({ section = 'today' }) {
             // routes from the live schedule instead of the same old row.
             if (options?.refresh) fetchSchedule();
           }}
-          onCompleted={() => { drivewayBridge.clearHold(fastCompleteService.id); setFastCompleteService(null); fetchSchedule(); }}
+          onCompleted={() => { drivewayBridge.finishVisit(fastCompleteService.id); setFastCompleteService(null); }}
           // "Full form" and "+ Other product" go to the full completion screen
           // (the Dispatch CompletionPanel deep link typed jobs already use): it
           // loads the live visit and records every product's method, amount,
@@ -1586,7 +1588,7 @@ export default function TechHomePage({ section = 'today' }) {
             setTreeShrubFastService(null);
             if (options?.refresh) fetchSchedule();
           }}
-          onCompleted={() => { drivewayBridge.clearHold(treeShrubFastService.id); setTreeShrubFastService(null); fetchSchedule(); }}
+          onCompleted={() => { drivewayBridge.finishVisit(treeShrubFastService.id); setTreeShrubFastService(null); }}
           // Take payment now on the saved view, as the report sheet offers it:
           // this page opens no payment prompt of its own (Dispatch does).
           collectOnSheet
@@ -1636,7 +1638,7 @@ export default function TechHomePage({ section = 'today' }) {
             setLawnFast(null);
             if (options?.refresh) fetchSchedule();
           }}
-          onCompleted={() => { drivewayBridge.clearHold(lawnFastService.id); setLawnFast(null); fetchSchedule(); }}
+          onCompleted={() => { drivewayBridge.finishVisit(lawnFastService.id); setLawnFast(null); }}
           // "Full form" and "+ Other product" with no catalog go to the full
           // completion screen (the Dispatch completion deep link).
           onFullForm={() => {
@@ -1689,33 +1691,7 @@ export default function TechHomePage({ section = 'today' }) {
       <DayPayment target={paymentTarget} onClose={() => setPaymentTarget(null)} onPaid={fetchSchedule} />
 
       {zoneTarget && (
-        <TechTreatmentZoneModal
-          serviceId={zoneTarget.id}
-          // The property the schedule row was loaded at: a save that lands
-          // after the office moved the visit is refused (Codex #5538).
-          expectedPropertyId={'propertyId' in zoneTarget ? (zoneTarget.propertyId ?? null) : undefined}
-          customerName={zoneTarget.customer_name || zoneTarget.customerName || 'Customer'}
-          address={zoneTarget.address || ''}
-          lat={zoneTarget.lat}
-          lng={zoneTarget.lng}
-          onClose={() => setZoneTarget(null)}
-          /* Shared category detection (mirrors server service-normalizer) —
-             a bare lawn|turf regex missed lawn jobs like Weed Control and
-             Dethatching (codex P1 #3038 r3). Mosquito uses the outline
-             workflow in YARD mode: the traced boundary is turf + landscape
-             beds, saved as captureMode 'yard' (owner 2026-08-11). The
-             feed's captionKey wins when present (codex P2 on #3354): a
-             mosquito ADD-ON rescuing an ineligible primary carries
-             'yardCoverage', which the primary's name cannot reveal. */
-          lawnMode={zoneTarget.traceVariant
-            ? zoneTarget.traceVariant === 'outline'
-            : ['lawn', 'mosquito'].includes(
-              detectServiceCategory(zoneTarget.service_type || zoneTarget.serviceType)
-            )}
-          yardMode={zoneTarget.traceCaptionKey
-            ? zoneTarget.traceCaptionKey === 'yardCoverage'
-            : detectServiceCategory(zoneTarget.service_type || zoneTarget.serviceType) === 'mosquito'}
-        />
+        <TechTreatmentZoneModal {...zoneModalProps(zoneTarget)} onClose={() => setZoneTarget(null)} />
       )}
 
       {outcomeTarget && (
@@ -1828,41 +1804,27 @@ function ProjectServicePicker({ services, recoveryServiceIds, onClose, onSelect 
 function MoreResources({ documentsAvailable, base, visitSearch }) {
   return (
     <>
-      <section className="tf-tools-group" aria-label="Resources">
-        <h2 className="tf-tools-group-title">Resources</h2>
-        <div className="tf-card tf-tool-group-card">
-          {documentsAvailable && (
+      {documentsAvailable && (
+        <section className="tf-tools-group" aria-label="Resources">
+          <div className="tf-card tf-tool-group-card">
             <Link className="tf-tool" to={`${base}/documents${visitSearch}`}>
               <span className="tf-tool-icon" aria-hidden="true"><FileText size={20} /></span>
               <span><strong>Staff documents</strong></span>
               <ChevronRight size={20} aria-hidden="true" />
             </Link>
-          )}
-          <AlertSettings />
-        </div>
-      </section>
+          </div>
+        </section>
+      )}
+      <div id="alert-settings" className="tf-card" style={{ padding: "8px 14px 14px", marginTop: 16 }}>
+        <Suspense fallback={<p role="status">Loading alert settings…</p>}><PushSettingsV2 /></Suspense>
+      </div>
     </>
   );
 }
 
-// Alert settings on More (owner 2026-11-04): the Push Settings page, which for a
-// technician login lists only the alert types a technician can receive and
-// saves a mute per type. The bell's "Notification settings" link lands here
-// (#notifications). Lazy and closed until opened, so nothing is read before.
+// Alert settings show on More without a tap (owner 2026-12-24). A technician login gets only the alerts a technician
+// can receive. The bell's settings link lands here (#notifications).
 const PushSettingsV2 = lazyPanel(() => import('../../components/admin/PushSettingsV2'));
-function AlertSettings() {
-  const [open, setOpen] = useState(() => typeof window !== 'undefined' && window.location.hash === '#notifications');
-  return (
-    <div id="alert-settings">
-      <button type="button" className="tf-tool" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        <span className="tf-tool-icon" aria-hidden="true"><Bell size={20} /></span>
-        <span><strong>{open ? 'Hide alert settings' : 'Alert settings'}</strong></span>
-        <ChevronRight size={20} aria-hidden="true" />
-      </button>
-      {open && <div className="tf-existing tf-resource-panel"><Suspense fallback={<p role="status">Loading alert settings…</p>}><PushSettingsV2 /></Suspense></div>}
-    </div>
-  );
-}
 
 // Quick Move sheet. Storm rolls in mid-route (or the day runs long) →
 // the tech picks where this visit (or the rest of today's route) goes.

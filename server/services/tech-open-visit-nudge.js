@@ -448,6 +448,37 @@ async function smsNudge(tech, cell, message) {
   }
 }
 
+// Their shift is still running: the card then says to clock out too, and the 9 PM reminder stays away (owner 2026-12-24,
+// one evening card). A read that fails says nothing about the clock, so the 9 PM reminder still goes.
+const VISITS_ONLY = Object.freeze({ lines: [], payload: {}, pushBody: 'Tap to close them out.' });
+const VISITS_AND_CLOCK = Object.freeze({
+  lines: ['You are still clocked in. Clock out when you are done.'], payload: { clock_out: true }, pushBody: 'Close them out, then clock out.',
+});
+async function clockPart(technicianId) {
+  try {
+    const shift = await db('time_entries').where({ technician_id: technicianId, entry_type: 'shift', status: 'active' }).first('id');
+    return shift ? VISITS_AND_CLOCK : VISITS_ONLY;
+  } catch (err) {
+    logger.warn(`[tech-open-visit-nudge] shift check failed for ${technicianId}: ${errTag(err)}`);
+    return VISITS_ONLY;
+  }
+}
+
+/** Today's evening card already told this technician to clock out. */
+async function toldToClockOut(technicianId, etDate) {
+  const row = await db('tech_notifications').where({ dedupe_key: dedupeKeyFor(technicianId, etDate) })
+    .whereRaw("payload->>'clock_out' = 'true'").first('id');
+  return Boolean(row);
+}
+
+function cardHeadline(visits, carry) {
+  const count = visits.length;
+  const carryNoun = allReserviceCarryovers(carry) ? 're-service' : 'visit';
+  return count
+    ? `${count} visit${count === 1 ? '' : 's'} from today still open`
+    : `${carry.length} ${carryNoun}${carry.length === 1 ? '' : 's'} from earlier days still open`;
+}
+
 // Every tech but the owner (tech-line.js / tech-visit-notifications.js
 // pattern — staff-only, never a customer thread): the day's marker row
 // becomes a tech-home card, kept until "Got it", then one best-effort push.
@@ -455,22 +486,24 @@ async function smsNudge(tech, cell, message) {
 // leaves the reminder on the tech home. `quiet` leaves out the push.
 async function cardNudge(tech, visits, etDate, carryovers = null, { quiet = false } = {}) {
   const carry = carryovers || [];
-  const count = visits.length;
-  const carryNoun = allReserviceCarryovers(carry) ? 're-service' : 'visit';
-  const headline = count
-    ? `${count} visit${count === 1 ? '' : 's'} from today still open`
-    : `${carry.length} ${carryNoun}${carry.length === 1 ? '' : 's'} from earlier days still open`;
+  const headline = cardHeadline(visits, carry);
+  const clock = await clockPart(tech.id);
   try {
     const updated = await db('tech_notifications')
       .where({ dedupe_key: dedupeKeyFor(tech.id, etDate), type: NOTIFICATION_TYPE })
       .update({
-        message: [`${headline}.`, ...bodyLines(visits, carry)].join('\n'),
-        payload: JSON.stringify({ headline, ...nudgePayload(visits, carryovers) }),
+        message: [`${headline}.`, ...bodyLines(visits, carry), ...clock.lines].join('\n'),
+        payload: JSON.stringify({ headline, ...nudgePayload(visits, carryovers), ...clock.payload }),
         read: false,
         dismissed_at: null,
         updated_at: new Date(),
       });
     if (!updated) return false;
+    // Sent after 9 PM: this card takes over from the clock-out reminder already on Today.
+    if (clock.payload.clock_out) {
+      await db('tech_notifications').where({ dedupe_key: `tech_clock_out_reminder:${tech.id}:${etDate}` })
+        .whereNull('dismissed_at').update({ dismissed_at: new Date() });
+    }
   } catch (err) {
     logger.error(`[tech-open-visit-nudge] card write failed for ${tech.id}: ${errTag(err)}`);
     await releaseClaim(tech.id, etDate);
@@ -481,9 +514,10 @@ async function cardNudge(tech, visits, etDate, carryovers = null, { quiet = fals
     const PushService = require('./push-notifications');
     await PushService.sendToAdminUser(tech.id, {
       title: headline,
-      body: 'Tap to close them out.',
-      url: '/tech',
+      body: clock.pushBody,
+      url: require('./field-links').NOTICES_URL,
       tag: `${NOTIFICATION_TYPE}-${etDate}`,
+      techAlert: 'tech_evening',
       alertRef: await require('./shown-alerts').cardRefByKey(dedupeKeyFor(tech.id, etDate)),
     });
   } catch (err) {
@@ -605,6 +639,7 @@ module.exports = {
   NOTIFICATION_TYPE,
   dedupeKeyFor,
   findOpenVisitsToday,
+  toldToClockOut,
   runTechOpenVisitNudge,
   _test: {
     findOpenVisitsToday,

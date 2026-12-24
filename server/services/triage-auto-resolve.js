@@ -134,6 +134,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { lockTriageCall, syncCallReviewStatus } = require('../utils/triage-locks');
 const { etCalendarDayOf } = require('../utils/datetime-et');
+const { mismatchedCallIds, ADDRESS_CONFIRMATION_REASONS } = require('./address-ask-notice');
 const { v2PrimaryLabelForCategory, composeWordsForV2Category } = require('../utils/lead-service-interest');
 
 const SPAM_AGE_DAYS = 7;
@@ -145,6 +146,8 @@ const QUIET_AGE_DAYS = 7;
 // The resolution_rule the quiet_aged sweep stamps on a card it dismisses. One
 // name for the rule table, the reopen code and the office-closed readers.
 const QUIET_AGED_RULE = 'quiet_aged';
+// Stamped by a person's Confirm on the address box (address-ask-confirm.js), never by this sweep.
+const ADDRESS_CONFIRMED_RULE = 'address_confirmed';
 // not_confirmed's bare-ask fallback (bookingCoversRequest below): how soon
 // after the CARD a live booking must be created to count as the call
 // finally getting scheduled. A booking weeks later is not evidence this
@@ -1322,6 +1325,10 @@ const CLASSIFY_RULES = [
       && ageDays(item.created_at, now) >= QUIET_AGE_DAYS && ageDays(item.updated_at, now) >= QUIET_AGE_DAYS },
 ];
 
+// The only rules that may close a card whose call heard a street that is none of the customer's homes: the caller was a
+// solicitor, or the record was corrected to the stated number.
+const MISMATCH_SAFE_RULES = new Set(['callback_spam', 'house_number_adopted']);
+
 // Pure classifier, exported for tests. `item` is a triage_items row joined
 // with its call's customer fields; `ctx.evidence` is the per-item proof map
 // loadEvidence() built (empty when GATE_TRIAGE_AUTO_RESOLVE_EVIDENCE is
@@ -1332,7 +1339,10 @@ function classifyTriageItem(item, ctx, { now = new Date() } = {}) {
   // A reviewed request needs a scheduling outcome, including during gate rollback.
   if (item.payload?.reschedule_proposal || item.payload?.cancel_proposal) return null;
   const ev = (ctx.evidence instanceof Map && ctx.evidence.get(item.id)) || null;
-  const hit = CLASSIFY_RULES.find(({ when }) => when(item, ev, now));
+  // A real address mismatch (owner 2026-12-24, an exception to quiet_aged): age, a booking or a finished visit never
+  // closes it. house_number_adopted stands: there the record already carries the street the caller stated.
+  const rules = ev?.address_mismatch ? CLASSIFY_RULES.filter(({ rule }) => MISMATCH_SAFE_RULES.has(rule)) : CLASSIFY_RULES;
+  const hit = rules.find(({ when }) => when(item, ev, now));
   return hit ? { action: hit.action, rule: hit.rule } : null;
 }
 
@@ -2948,6 +2958,10 @@ async function loadEvidence(conn, items, { ignoreGate = false, now = new Date() 
   // callback_spam evidence runs independently: the verdict's fallback must not
   // hide behind the general evidence gate.
   await loadCallbackSpamEvidence(conn, items.filter((i) => i.status === 'open'), flag);
+  // Ungated too: with the evidence gate off, the moot and age rules still run and must still leave a mismatch alone.
+  const addressCards = items.filter((i) => i.status === 'open' && ADDRESS_CONFIRMATION_REASONS.includes(i.reason_code));
+  const mismatched = await mismatchedCallIds(conn, addressCards.map((i) => i.call_log_id));
+  for (const card of addressCards) if (mismatched.has(card.call_log_id)) flag(card.id, 'address_mismatch');
   if (!ignoreGate && !isEnabled('triageAutoResolveEvidence')) return evidence;
   const candidates = items.filter((i) => EVIDENCE_CODES.has(i.reason_code) && i.status === 'open');
   if (!candidates.length) return evidence;
@@ -3306,6 +3320,7 @@ module.exports = {
   QUIET_AGE_CODES,
   QUIET_AGE_DAYS,
   QUIET_AGED_RULE,
+  ADDRESS_CONFIRMED_RULE,
   RULE_NOTES,
   SPAM_AGE_DAYS,
   ADVISORY_AGE_DAYS,

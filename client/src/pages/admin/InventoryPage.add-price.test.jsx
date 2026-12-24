@@ -37,15 +37,20 @@ async function openForm() {
   render(<MemoryRouter initialEntries={['/admin/inventory?tab=products&productId=p1']}><Routes>
     <Route element={<Host />}><Route path="/admin/inventory" element={<InventoryPage />} /></Route>
   </Routes></MemoryRouter>);
-  // The reorder vendor is another box on the same product, with the same names in it.
   await waitFor(() => expect(within(screen.getByLabelText('Vendor')).getByRole('option', { name: 'Synthetic Supply' })).toBeInTheDocument());
+  expect(screen.getByLabelText('Vendor')).toHaveValue('');
   fireEvent.change(screen.getByLabelText('Price'), { target: { value: '45.50' } });
   fireEvent.change(screen.getByLabelText('Quantity'), { target: { value: '32 oz' } });
-  return screen.getByRole('button', { name: 'Add Price' });
+  const button = screen.getByRole('button', { name: 'Add Price' });
+  expect(button).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Vendor'), { target: { value: 'v-new' } });
+  return button;
 }
 
-it('an untouched vendor box saves the first vendor still in use', async () => {
-  fireEvent.click(await openForm());
+it('a price needs a picked vendor, offers only vendors still in use, and saves under the one picked', async () => {
+  const button = await openForm();
+  expect(screen.queryByRole('option', { name: 'Retired Vendor' })).not.toBeInTheDocument();
+  fireEvent.click(button);
   await waitFor(() => expect(sent()).toHaveLength(1));
   expect(sent()[0]).toMatchObject({ vendorId: 'v-new', price: 45.5, quantity: '32 oz' });
   await waitFor(() => expect(screen.getByLabelText('Price')).toHaveValue(null));

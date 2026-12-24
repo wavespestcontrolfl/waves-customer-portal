@@ -25,7 +25,7 @@
 
 const logger = require('../logger');
 const {
-  lawnWateringSmsLive, lawnWateringRuleLive, lawnWateringForecastLive, lawnWateringTextForecastLive, lawnWateringEveryVisitLive, lawnWateringTextHoursLive, lawnWateringTextVoiceLive,
+  lawnWateringSmsLive, lawnWateringRuleLive, lawnWateringForecastLive, lawnWateringTextForecastLive, lawnWateringEveryVisitLive, lawnWateringTextHoursLive, lawnWateringTextVoiceLive, lawnWateringNoPhotosLive,
 } = require('../../config/feature-gates');
 const { etDateString } = require('../../utils/datetime-et');
 const { textForecastLine } = require('./lawn-watering-forecast');
@@ -281,6 +281,15 @@ function lawnWateringSmsPlan({
   return { send: true, vars: { watering_lines: [...lines, forecastLine].filter(Boolean).map(smsSafe).join(' ') } };
 }
 
+// The steps frozen at completion: the lawn report's, or for a visit with no confirmed photo read the ones made from its
+// products alone (report-relevance-context.js; the web report shows the same steps). Owner 2026-12-24: every lawn visit,
+// one-time or recurring, gets its watering text (GATE_LAWN_WATERING_NO_PHOTOS; off = the lawn report's steps only).
+function frozenVisitInstruction(notes) {
+  const reported = notes?.lawnWateringFreeze?.wateringInstruction || null;
+  if (reported || !lawnWateringNoPhotosLive()) return reported;
+  return notes?.reportRelevance?.wateringInstruction || null;
+}
+
 /**
  * Send the watering text for one completed visit, at most once.
  *
@@ -304,7 +313,7 @@ async function sendLawnWateringSms(args, deps) {
     if (!gateOn || !ruleGateOn) return { status: 'gate_off' };
 
     const { record, svc, notes } = args;
-    const instruction = notes?.lawnWateringFreeze?.wateringInstruction || null;
+    const instruction = frozenVisitInstruction(notes);
     const completedAt = instruction?.completedAt || null;
     const everyVisit = lawnWateringEveryVisitLive();
     const planInput = {
@@ -501,7 +510,7 @@ const NO_INSTRUCTION_WHY = {
     : `${a} needs watering that clashes with another product, so no watering text went out.`),
   same_day_too_late: ([a]) => `${a} must be watered in today, but the visit ended too late for a run.`,
   inputs_unreadable: () => 'The visit\'s products or watering settings could not be read, so no text went out.',
-  no_lawn_read: () => 'No lawn photo read was confirmed for this visit, so no watering text went out.',
+  no_lawn_read: () => 'Watering steps could not be made for this visit, so no watering text went out.',
   report_not_built: () => 'The lawn report for this visit could not be built, so no watering text went out.',
 };
 const WHY_MAX = 110;
@@ -523,7 +532,7 @@ const NO_INSTRUCTION_DETAIL = {
   water_in_conflict: (products) => `${products} ask for watering that cannot be done together`,
   same_day_too_late: (products) => `${products} must be watered in the same day, and the visit ended too late to fit a run that day`,
   inputs_unreadable: () => 'The visit\'s products or watering settings could not be read when the visit was completed',
-  no_lawn_read: () => 'No lawn photo read was confirmed when this visit was completed, and the watering steps are made only with one',
+  no_lawn_read: () => 'This visit has no confirmed lawn photos, and watering steps could not be made from its products alone',
   report_not_built: () => 'The lawn report for this visit could not be built when the visit was completed',
 };
 const RULE_FIX = 'Text the customer the watering steps from the product labels, then ask Claude to fix the product\'s watering rule.';

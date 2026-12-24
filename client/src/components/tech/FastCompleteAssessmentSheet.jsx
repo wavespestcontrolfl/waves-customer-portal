@@ -82,7 +82,7 @@ import {
 import { CustomerContact } from './FastCompleteLawnSheet';
 import { VisitCustomerMessages } from './CustomerMessages';
 import TechServicePhotosModal from './TechServicePhotosModal';
-import { ActionFeedback, Button, Field, Input, buttonStyles, useUiDensity } from '../ui';
+import { ActionFeedback, Button, Field, Input, Textarea, buttonStyles, useUiDensity } from '../ui';
 import '../../styles/tech-workflow.css';
 
 // The visit the tech tapped, in the keys the server compares under its row
@@ -211,12 +211,12 @@ function useVisitAssessment(serviceId, request) {
       setOffer((prev) => ({ photos: data.photos, max: data.max_photos, onSite: data.on_site === true, built: mergeBuilt(data.built, prev?.built) }));
     } catch { /* the last answer stands */ }
   }, [isAdmin, serviceId, request]);
-  const build = async (kind, photoIds) => {
+  const build = async (kind, photoIds, note) => {
     setRun({ state: 'building' });
     try {
       const created = await request(`/admin/photo-assessments/${kind}`, {
         method: 'POST',
-        body: JSON.stringify({ visit_photos: { scheduled_service_id: serviceId, photo_ids: photoIds } }),
+        body: JSON.stringify({ visit_photos: { scheduled_service_id: serviceId, photo_ids: photoIds }, ...(note ? { note } : {}) }),
       });
       setOffer((prev) => ({ ...prev, built: mergeBuilt([{ type: created.type, id: created.id }], prev.built) }));
       setRun({ state: 'idle' });
@@ -298,11 +298,12 @@ function BuildAssessmentForm({ assessment, beforeComplete }) {
   const [kind, setKind] = useState(null);
   // Null until the tech picks: the first photos then follow the list as it grows.
   const [chosen, setChosen] = useState(null);
+  const [note, setNote] = useState('');
   const picked = photos.map((photo) => photo.id).filter((id, index) => (chosen ? chosen.includes(id) : index < max));
   const building = run.state === 'building';
 
   const toggle = (id) => setChosen(picked.includes(id) ? picked.filter((each) => each !== id) : [...picked, id]);
-  const build = () => startBuild(kind, picked);
+  const build = () => startBuild(kind, picked, kind === 'lawn' ? note.trim() : '');
 
   const missing = (!kind && 'Pick lawn or pest.') || (!picked.length && 'Pick at least one photo.') || '';
   const limitNote = picked.length >= max && picked.length < photos.length ? ` Up to ${max} photos per assessment: drop one to pick another.` : '';
@@ -332,6 +333,11 @@ function BuildAssessmentForm({ assessment, beforeComplete }) {
           );
         })}
       </ul>
+      {kind === 'lawn' && (
+        <Field label="What should we know? (optional)" help="The customer never sees this. The analysis uses it: sod age, recent treatments, watering.">
+          <Textarea rows={2} maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} disabled={building} />
+        </Field>
+      )}
       <p className="tech-visit-muted" role="status">
         {building ? 'Reading the photos. This can take a minute.' : `${missing || `${picked.length} of ${photos.length} photos picked.`}${limitNote}`}
       </p>
@@ -433,7 +439,7 @@ function SheetBody({ service, request, recorded, submission, locked, photos, dic
   const assessment = useVisitAssessment(service?.id, request);
   if (submission.done) {
     return (
-      <SavedView reviewCode={false} service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+      <SavedView stay reviewCode={false} service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         <VisitAssessment title="Send assessment" assessment={assessment} />
       </SavedView>
     );

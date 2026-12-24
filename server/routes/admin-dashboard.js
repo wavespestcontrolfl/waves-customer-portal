@@ -12,6 +12,7 @@ const { whereNotSandboxCall } = require('../services/voice-agent/relay-protocol'
 const { computeOpsScoreboard } = require('../services/ops-scoreboard');
 const { bookedWinSql } = require('../services/estimate-disposition');
 const { whereNotInternalTestCustomer } = require('../services/internal-test-customers');
+const { classifyServiceLine } = require('../services/service-line');
 const {
   executeDashboardTool,
   INTERNAL_TEST_CUSTOMERS,
@@ -2396,6 +2397,43 @@ router.delete('/widgets/:id', requireAiChartsEnabled, async (req, res, next) => 
   }
 });
 
+// GET /api/admin/dashboard/revenue-by-month
+// Money collected in each of the last 12 ET months, this one so far: the same basis as /compare and Revenue MTD.
+router.get('/revenue-by-month', dashboardCache, async (_req, res, next) => {
+  try {
+    const today = etDateString();
+    const byMonth = new Map();
+    for (const { date, total } of await paidRevenueDaily(etMonthStart(new Date(), -11), today)) {
+      const month = `${date.slice(0, 7)}-01`;
+      byMonth.set(month, (byMonth.get(month) || 0) + total);
+    }
+    res.json({ today, months: [...byMonth].map(([month, total]) => ({ month, total: Math.round(total * 100) / 100 })) });
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/dashboard/revenue-by-service
+// Completed-visit revenue by service in each of the last 12 ET months: the same visits and service names as
+// /admin/revenue/overview. This is work done, not money collected. `unpriced` counts visits with no revenue recorded.
+router.get('/revenue-by-service', dashboardCache, async (_req, res, next) => {
+  try {
+    const today = etDateString();
+    const months = Array.from({ length: 12 }, (_, i) => ({ month: etMonthStart(new Date(), i - 11), services: {}, unpriced: 0 }));
+    const rows = await db('service_records').modify(whereNotInternalTestCustomer, 'service_records.customer_id')
+      .where({ status: 'completed' })
+      .where('service_date', '>=', months[0].month)
+      .where('service_date', '<=', today)
+      .select(db.raw("to_char(service_date, 'YYYY-MM-01') as month"), 'service_type', db.raw('COALESCE(SUM(revenue), 0) as revenue'), db.raw('COUNT(*) FILTER (WHERE revenue IS NULL) as unpriced'))
+      .groupByRaw("to_char(service_date, 'YYYY-MM-01'), service_type");
+    for (const row of rows) {
+      const entry = months.find(({ month }) => month === row.month);
+      const service = classifyServiceLine(row.service_type);
+      entry.services[service] = Math.round(((entry.services[service] || 0) + Number(row.revenue)) * 100) / 100;
+      entry.unpriced += Number(row.unpriced);
+    }
+    res.json({ today, months });
+  } catch (err) { next(err); }
+});
+
 // GET /api/admin/dashboard/recurring-plans-bridge?months=12
 // All active WaveGuard recurring plans across every billing lane (per-application,
 // annual prepay, monthly dues, per-visit). Distinct from MRR (#3669).
@@ -2437,6 +2475,7 @@ router.get('/cash-runway', requireFullAccess, cacheRoute(600), async (_req, res,
       opening: { ...forecast.opening, card_partial: cardPartial, card_owed_usd: forecast.opening.card_owed_usd || (cardPartial ? null : 0) },
       expected_available: forecast.expected_available,
       lowest: forecast.lowest,
+      week_ends: (forecast.weeks || []).map((week) => ({ week_start: week.week_start, booked: week.end_booked, expected: week.end_expected })),
       months_of_cash: monthsOfCash(forecast, cardPartial),
     });
   } catch (err) { next(err); }

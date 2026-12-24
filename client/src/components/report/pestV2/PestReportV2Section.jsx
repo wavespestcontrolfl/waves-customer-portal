@@ -6,13 +6,11 @@
 //
 // This is a visual ENHANCEMENT layer that sits ABOVE the existing report. It does
 // NOT re-render sections the legacy report already owns and keeps (Products
-// Applied + "why selected", Re-entry / readiness, the pest-pressure chart, Ask
-// Waves, photos, Report Tools). The hero's supporting metric is the at-a-glance
-// version of the pressure reading; the full interactive pressure chart stays below.
+// Applied + "why selected", Re-entry / readiness, Ask Waves, photos,
+// Report Tools). The hero's supporting metric is a typed visit's activity reading.
 
 import {
   PestStatusHero,
-  PestPrimaryMove,
   PestCustomerConcern,
   PestSpiderExpectation,
   PestWhatToExpect,
@@ -20,7 +18,7 @@ import {
 import { FourteenDayTimeline } from '../livingVisuals/LivingVisuals';
 import { reportSectionsForText } from '../ReportSections';
 export default function PestReportV2Section({
-  data, print = false, token = null, mode = 'live', tracedMap = null, pressureTrendSlot = null, reportSections = null, nextVisitLabel = null, hidePrimaryMove,
+  data, print = false, mode = 'live', tracedMap = null, reportSections = null, nextVisitLabel = null,
 }) {
   if (!data) return null;
   // The four-section report carries its own "What to expect"; the card would
@@ -33,13 +31,10 @@ export default function PestReportV2Section({
     <div style={{ marginTop: 20 }}>
       <PestStatusHero
         status={data.status}
-        statusSummary={data.statusSummary}
         supportingMetric={data.supportingMetric}
         aiSummary={data.aiSummary}
-        token={token}
         mode={mode}
         tracedMap={tracedMap}
-        pressureTrendSlot={pressureTrendSlot}
         reportSections={reportSections}
         nextVisitLabel={nextVisitLabel}
         protectionStreak={data.protectionStreak}
@@ -47,7 +42,6 @@ export default function PestReportV2Section({
       />
       {/* Only a recorded treatment map belongs in the hero. Older payloads
           may still carry defense rows; they no longer create a schematic. */}
-      <PestPrimaryMove primaryMove={hidePrimaryMove ? null : data.primaryMove} />
       {/* What the homeowner flagged during the visit — acknowledged as its own
           card so it never reads as ignored (owner audit 2026-07-29). */}
       {data.customerConcern ? <PestCustomerConcern concern={data.customerConcern} /> : null}

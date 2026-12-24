@@ -124,20 +124,21 @@ describe('the lawn layout page', () => {
     expect(hero).toHaveTextContent(PHONE);
   });
 
-  it('gate on: the applied card that repeats Today\'s result is gone; the hero result and the Visit Summary stay', async () => {
+  it('gate on: the applied card that repeats Today\'s result is gone; the hero says it in plain words and the Visit Summary stays', async () => {
     const { container } = renderReport(withStage1(mixedBase));
     await waitForReport();
     expect(appliedLabels(container)).toHaveLength(0);
-    expect(heroOf(container)).toHaveTextContent(RESULT);
+    expect(heroOf(container)).toHaveTextContent('We applied fungus control to your lawn and fed it.');
     expect(container.querySelector('#visit-summary')).not.toBeNull();
   });
 
-  it('the distinct applied sentence opens the explained products instead of its own card', async () => {
+  it('a plain line opens the explained products, not the applied sentence with its product names', async () => {
     const payload = withStage1(mixedBase, { result: 'We visited today.' });
     const { container } = renderReport(payload);
     await waitForReport();
     expect(appliedLabels(container)).toHaveLength(0);
-    expect(container.querySelector('#products-applied .treatment-story-intro')).toHaveTextContent(payload.reportV2.lead.applied);
+    expect(container.querySelector('#products-applied .treatment-story-intro')).toHaveTextContent('Each product we used on this visit, and where it went.');
+    expect(container.textContent).not.toContain(payload.reportV2.lead.applied);
   });
 });
 

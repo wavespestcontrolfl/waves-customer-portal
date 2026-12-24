@@ -2,9 +2,6 @@ import { docButton } from '../../../theme-doc';
 
 export const API_BASE = import.meta.env.VITE_API_URL || '/api';
 export const SERVICE_REPORT_TIME_ZONE = 'America/New_York';
-// No display floor (owner ruling 2026-09-24): a technician's 0 means no
-// pests and must read 0.0, matching the Pest Pressure gauge.
-export const PRESSURE_INDEX_DISPLAY_FLOOR = 0;
 // ADMIN PREVIEW (/admin/report-preview/:serviceId): placeholder token
 // registered in staffViewTokens for the whole page life.
 export const PREVIEW_REPORT_TOKEN = 'admin-preview';
@@ -70,18 +67,6 @@ export function formatTimelineDate(value) {
     day: 'numeric',
     year: 'numeric',
   });
-}
-
-export function pressureDisplayNumber(value) {
-  if (value == null || value === '') return null;
-  const n = Number(value);
-  if (!Number.isFinite(n)) return null;
-  return Math.round(Math.max(n, PRESSURE_INDEX_DISPLAY_FLOOR) * 10) / 10;
-}
-
-export function formatPressureIndex(value) {
-  const n = pressureDisplayNumber(value);
-  return n == null ? '—' : n.toFixed(1);
 }
 
 // Awaited variant for CTAs whose UI must only confirm on a RECORDED request
@@ -212,6 +197,22 @@ export function reserviceCardView(card) {
 }
 
 const textOf = (value) => (typeof value === 'string' ? value.trim() : '');
+
+// The re-service lead's rows and dated lines, for the live page and the PDF. No rows: the payload has no lead.
+export function reserviceLeadRows(report) {
+  const items = (Array.isArray(report?.items) ? report.items : [])
+    .map((item) => ({
+      label: textOf(item?.label),
+      words: textOf(item?.words),
+      line: textOf(item?.line),
+      why: textOf(item?.why?.text) ? { title: textOf(item.why.title), lines: textOf(item.why.text).split('\n').filter(Boolean) } : null,
+    }))
+    .filter((item) => item.label && item.line);
+  const steps = (Array.isArray(report?.expectationSteps) ? report.expectationSteps : [])
+    .map((step) => ({ when: textOf(step?.when), text: textOf(step?.text) }))
+    .filter((step) => step.when && step.text);
+  return { items, steps };
+}
 
 export function reserviceAsksView(report) {
   if (!report || typeof report !== 'object' || Number(report.version) !== 1) return null;

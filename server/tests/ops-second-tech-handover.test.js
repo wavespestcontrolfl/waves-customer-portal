@@ -9,7 +9,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const script = path.join(__dirname, '..', '..', 'ops', 'agents', 'second-tech-handover.js');
 const {
   buildPlan, parseArgs, defaultStart, isOpenVisit, isGroupedVisit, seriesTechnicianId, isBaitSeries, isTermiteBaitAddon,
-  printPlan, offCapabilityLines, MOVABLE_LINES,
+  printPlan, offCapabilityLines, MOVABLE_LINES, trainingLineOf,
 } = require(script);
 
 const OWNER = '00000000-0000-4000-8000-000000000001';
@@ -28,6 +28,8 @@ const MON_LATE = '2099-10-12';
 const FRI_LATE = '2099-10-09';
 // A run that leaves termite out (--lines general,rodent,mosquito): bait customers stay whole with the owner (2026-10-25 rule).
 const NO_TERMITE = ['general', 'rodent', 'mosquito'];
+// The four lines the day-60 run takes.
+const FOUR = ['general', 'rodent', 'mosquito', 'termite'];
 
 let seq = 0;
 const id = (p) => `${p}-${++seq}`;
@@ -74,17 +76,18 @@ describe('second-tech-handover planner', () => {
     expect(p.series.retemplate).toBe(1);
   });
 
-  test('rodent, mosquito and termite move too; lawn and rodent exclusion stay as other_line; a run without termite skips termite too', () => {
+  test('every line moves, lawn and rodent exclusion included (owner 2026-12-22); --lines leaves the others as other_line', () => {
     const rodent = parent({ line: 'rodent' });
     const mosq = parent({ line: 'mosquito' });
     const lawn = parent({ line: 'lawn' });
-    // Owner 2026-11-21 ("you seal, he traps"): the exclusion line stays with the owner in every run.
     const exclusion = parent({ line: 'exclusion' });
     const termite = parent({ line: 'termite' });
     const all = [rodent, mosq, lawn, exclusion, termite];
     const p = plan(all, all.map((s) => visit(s, MON)));
-    expect(p.would_change.by_line).toEqual({ rodent: { series: 1, visits: 1 }, mosquito: { series: 1, visits: 1 }, termite: { series: 1, visits: 1 } });
-    expect(p.skipped.other_line).toEqual({ series: 2, visits: 2 });
+    expect(p.would_change.by_line).toEqual({ rodent: { series: 1, visits: 1 }, mosquito: { series: 1, visits: 1 }, termite: { series: 1, visits: 1 },
+      lawn: { series: 1, visits: 1 }, exclusion: { series: 1, visits: 1 } });
+    expect(p.skipped.other_line).toBeUndefined();
+    expect(p.capability_lines).toEqual(['exclusion', 'lawn', 'mosquito', 'rodent', 'termite']);
     const noTermite = plan(all, all.map((s) => visit(s, MON)), { lines: NO_TERMITE });
     expect(noTermite.would_change.by_line).toEqual({ rodent: { series: 1, visits: 1 }, mosquito: { series: 1, visits: 1 } });
     expect(noTermite.skipped.other_line).toEqual({ series: 3, visits: 3 });
@@ -100,7 +103,7 @@ describe('second-tech-handover planner', () => {
     const unknownVisit = visit(termite, THU, { line: null });
     const trapVisit = visit(termite, MON_LATE, { line: 'rodent' });
     const all = [own, lawnVisit, exclusionVisit, unknownVisit, trapVisit];
-    const p = plan([termite], all);
+    const p = plan([termite], all, { lines: FOUR });
     expect(new Set(p.ids.visits)).toEqual(new Set([own.id, trapVisit.id]));
     expect(p.skipped.visit_other_line).toEqual({ series: 1, visits: 3 });
     expect(p.skipped.off_day_customer).toBeUndefined();
@@ -124,7 +127,7 @@ describe('second-tech-handover planner', () => {
     const baitStations = visit(pest, TUE, { line: 'general', addon_lines: ['rodent'] });
     const unknown = visit(pest, WED, { line: 'general', addon_lines: [null] });
     const plain = visit(pest, THU, { line: 'general', addon_lines: [] });
-    const p = plan([pest], [sealing, baitStations, unknown, plain]);
+    const p = plan([pest], [sealing, baitStations, unknown, plain], { lines: FOUR });
     expect(new Set(p.ids.visits)).toEqual(new Set([baitStations.id, plain.id]));
     expect(p.skipped.visit_other_line).toEqual({ series: 1, visits: 2 });
     expect(p.capability_lines).toEqual(['general', 'rodent']);
@@ -136,7 +139,7 @@ describe('second-tech-handover planner', () => {
     // An add-on on the PARENT row is copied onto each new visit. A lawn one keeps the series whole with the owner;
     // a rodent one moves, and the hire must take rodent work also when no visit moves now.
     const lawnTemplate = parent({ customer_id: 'C-addon-lawn', addon_lines: ['lawn'] });
-    const kept = plan([lawnTemplate], [visit(lawnTemplate, MON, { line: 'general' })]);
+    const kept = plan([lawnTemplate], [visit(lawnTemplate, MON, { line: 'general' })], { lines: FOUR });
     expect(kept.ids.retemplate).toEqual([]);
     expect(kept.skipped.addon_other_line).toEqual({ series: 1, visits: 1 });
     const rodentTemplate = parent({ customer_id: 'C-addon-rodent', addon_lines: ['rodent'] });
@@ -517,6 +520,152 @@ describe('second-tech-handover planner', () => {
   });
 });
 
+describe('second-tech-handover — he takes all visits, the owner takes the overflow (owner 2026-12-22)', () => {
+  const single = (date, o = {}) => ({ id: id('V'), customer_id: id('C'), line: 'general', scheduled_date: date, status: 'confirmed', track_state: null,
+    technician_id: OWNER, visit_id: null, group_status: null, ...o });
+  const oneTime = (date, o = {}) => { const v = single(date, o); return { ...v, series_id: v.id }; };
+  /** `n` pest customers on `date`, one an hour from 07:00. */
+  const fullDay = (n, date) => Array.from({ length: n }, (_, i) => {
+    const s = parent();
+    return { s, v: visit(s, date, { window_start: `${String(7 + i).padStart(2, '0')}:00:00` }) };
+  });
+  const text = (p) => {
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    printPlan(p, { list: false });
+    const out = log.mock.calls.map((c) => c[0]).join('\n');
+    log.mockRestore();
+    return out;
+  };
+
+  test('exactly 12 stops all move; the 13th stays that day only, and its series still changes technician', () => {
+    const twelve = fullDay(12, MON);
+    const at = plan(twelve.map((x) => x.s), twelve.map((x) => x.v));
+    expect(at.ids.visits).toHaveLength(12);
+    expect(at.skipped.over_day_target).toBeUndefined();
+    const days = fullDay(13, MON);
+    const last = days[12];
+    const later = visit(last.s, MON_LATE);
+    const p = plan(days.map((x) => x.s), [...days.map((x) => x.v), later]);
+    expect(p.ids.visits).not.toContain(last.v.id);
+    expect(p.ids.visits).toContain(later.id);
+    expect(p.ids.retemplate).toContain(last.s.id);
+    expect(p.skipped.over_day_target).toEqual({ series: 1, visits: 1 });
+    expect(p.days).toEqual([{ date: MON, stops: 12, kept_customers: 1, kept_visits: 1 }, { date: MON_LATE, stops: 1, kept_customers: 0, kept_visits: 0 }]);
+    expect(text(p)).toMatch(/2099-07-06 Mon: target 12 stops, owner keeps 1 customers \(1 visits\) that day/);
+  });
+
+  test('a customer is never split: two homes that do not both fit stay together; two services at one door are one stop', () => {
+    const eleven = fullDay(11, MON);
+    const s = parent();
+    const homes = ['1 A St', '2 B St'].map((service_address_line1) => visit(s, MON, { window_start: '19:00:00', service_address_line1 }));
+    const split = plan([...eleven.map((x) => x.s), s], [...eleven.map((x) => x.v), ...homes]);
+    expect(split.skipped.over_day_target).toEqual({ series: 1, visits: 2 });
+    expect(split.days[0]).toEqual({ date: MON, stops: 11, kept_customers: 1, kept_visits: 2 });
+    const sameDoor = homes.map((v) => ({ ...v, service_address_line1: '1 A St' }));
+    const one = plan([...eleven.map((x) => x.s), s], [...eleven.map((x) => x.v), ...sameDoor]);
+    expect(one.ids.visits).toHaveLength(13);
+    expect(one.days[0].stops).toBe(12);
+  });
+
+  test('two units at one street address are two stops; one address spelled two ways is one; with no street the property decides', () => {
+    const eleven = fullDay(11, MON);
+    const s = parent();
+    const pair = (a, b) => plan([...eleven.map((x) => x.s), s], [...eleven.map((x) => x.v), ...[a, b].map((o) => visit(s, MON, { window_start: '19:00:00', ...o }))]);
+    const at = { service_address_line1: '100 Main St', service_address_zip: '34205' };
+    const units = pair({ ...at, service_address_line2: 'Unit 1' }, { ...at, service_address_line2: 'Unit 2' });
+    expect(units.skipped.over_day_target).toEqual({ series: 1, visits: 2 });
+    expect(units.days[0].stops).toBe(11);
+    expect(pair(at, { ...at, service_address_zip: '34285' }).skipped.over_day_target).toEqual({ series: 1, visits: 2 });
+    expect(pair({ property_id: 'P-1' }, { property_id: 'P-2' }).skipped.over_day_target).toEqual({ series: 1, visits: 2 });
+    const same = pair({ ...at, service_address_line2: 'Apt 1' }, { service_address_line1: '100 Main Street #1', service_address_zip: '34205-1234' });
+    expect(same.skipped.over_day_target).toBeUndefined();
+    expect(same.days[0].stops).toBe(12);
+  });
+
+  test('one-time bait work marks its customer: a run that leaves termite out keeps them whole', () => {
+    const pest = parent({ customer_id: 'C-1x' });
+    const pestVisit = visit(pest, MON);
+    const combined = oneTime(TUE, { customer_id: 'C-1x', service_key_snapshot: 'pest_termite_bait_quarterly' });
+    const kept = plan([pest], [pestVisit], { oneTime: [combined], lines: NO_TERMITE });
+    expect(kept.ids.visits).toEqual([]);
+    expect(kept.one_time.stay).toEqual({ termite_bait_customer: 1 });
+    expect(kept.capability_lines).not.toContain('termite');
+    // The same mark from a bait add-on on a one-time pest visit.
+    const withAddon = oneTime(TUE, { customer_id: 'C-1x' });
+    expect(plan([pest], [pestVisit], { oneTime: [withAddon], baitAddonSeriesIds: [withAddon.series_id], lines: NO_TERMITE }).ids.visits).toEqual([]);
+    // A plain run moves them, and needs termite.
+    const moved = plan([pest], [pestVisit], { oneTime: [combined] });
+    expect(new Set(moved.ids.visits)).toEqual(new Set([pestVisit.id, combined.id]));
+    expect(moved.capability_lines).toEqual(['general', 'termite']);
+  });
+
+  test('the stops the hire already holds count first', () => {
+    const { s, v } = fullDay(1, MON)[0];
+    const toStops = Array.from({ length: 12 }, () => single(MON, { technician_id: HIRE }));
+    expect(plan([s], [v], { toStops }).ids.visits).toEqual([]);
+    expect(plan([s], [v], { toStops: toStops.slice(1) }).ids.visits).toEqual([v.id]);
+  });
+
+  test('a one-time visit moves on a work day, technician only; off days, weekend customers and other rules keep it, by count', () => {
+    const weekend = parent({ customer_id: 'C-wk' });
+    const moves = oneTime(TUE);
+    const rows = [moves, oneTime(SAT), oneTime(MON, { customer_id: 'C-wk' }), oneTime(MON, { visit_id: 'G', group_status: 'open' }), oneTime(MON, { line: 'wdo' })];
+    const p = plan([weekend], [visit(weekend, SAT)], { oneTime: rows });
+    expect(p.ids.visits).toEqual([moves.id]);
+    expect(p.ids.retemplate).toEqual([]);
+    expect(p.would_change).toMatchObject({ series: 0, visits: 1, by_line: { general: { series: 0, visits: 1 } } });
+    expect(p.one_time).toEqual({ visits: 5, move: 1, stay: { off_day: 1, off_day_customer: 1, grouped: 1, visit_other_line: 1 } });
+    // A weekend one-time visit does not make its customer a weekend customer.
+    const pest = parent({ customer_id: 'C-x' });
+    expect(plan([pest], [visit(pest, MON)], { oneTime: [oneTime(SAT, { customer_id: 'C-x' })] }).ids.retemplate).toEqual([pest.id]);
+    // It is in the PLAN ID and the capability check.
+    expect(plan([], [], { oneTime: [moves] }).planId).not.toBe(plan([], [], { oneTime: [] }).planId);
+    expect(plan([], [], { oneTime: [oneTime(TUE, { line: 'exclusion' })] }).capability_lines).toEqual(['exclusion']);
+  });
+
+  test('a lawn series on a weekend stays by itself; the same customer\'s weekday pest moves. A weekend pest series still keeps the whole customer', () => {
+    const lawn = parent({ customer_id: 'C-1', line: 'lawn' });
+    const pest = parent({ customer_id: 'C-1' });
+    const lawnMon = visit(lawn, MON);
+    const pestTue = visit(pest, TUE);
+    const p = plan([lawn, pest], [visit(lawn, SAT), lawnMon, pestTue]);
+    expect(p.ids.retemplate).toEqual([pest.id]);
+    expect(p.ids.visits).toEqual([pestTue.id]);
+    expect(p.skipped.off_day_series).toMatchObject({ series: 1, visits: 2 });
+    const q = plan([lawn, pest], [lawnMon, visit(pest, SAT)]);
+    expect(q.ids.retemplate).toEqual([]);
+    expect(q.skipped.off_day_customer).toMatchObject({ series: 2, customers: 1 });
+  });
+
+  test('WDO and Arborjet work stays, as a series, one visit or an add-on, and the dry run counts it; other termite and palm care move', () => {
+    const wdo = parent({ line: 'wdo' });
+    const injection = parent({ line: 'arborjet' });
+    const shrub = parent({ line: 'lawn' });
+    const withInjection = visit(shrub, MON, { line: 'lawn', addon_lines: ['arborjet'] });
+    const p = plan([wdo, injection, shrub], [visit(wdo, MON, { line: 'wdo' }), visit(injection, MON, { line: 'arborjet' }), withInjection, visit(shrub, TUE, { line: 'lawn' })]);
+    expect(p.ids.retemplate).toEqual([shrub.id]);
+    expect(p.would_change.visits).toBe(1);
+    expect(p.needs_training).toEqual({ wdo: 1, arborjet: 2 });
+    expect(text(p)).toMatch(/need the WDO license category, kept with the owner: 1\nVisits that need Arborjet training, kept with the owner: 2/);
+    const line = (serviceType, o = {}) => trainingLineOf({ serviceType, ...o });
+    expect(['WDO Inspection Service', 'Wood-Destroying Organism Inspection'].map((n) => line(n))).toEqual(['wdo', 'wdo']);
+    expect(line('Home Inspection', { catalog: { category: 'wdo' } })).toBe('wdo');
+    expect(line('Inspection', { serviceKey: 'wdo_inspection' })).toBe('wdo');
+    expect(['Semiannual Palm Injection Service', 'Arborjet Tree-Age', 'Tree Trunk Injection'].map((n) => line(n))).toEqual(['arborjet', 'arborjet', 'arborjet']);
+    expect(line('Palm care', { catalog: { service_key: 'palm_injection_semiannual', category: 'tree_shrub' } })).toBe('arborjet');
+    for (const other of ['Termite Spot Treatment Service', 'Termite Foam Service', 'Termite Foam Injection', 'Bi-Monthly Tree & Shrub Care Service', 'Palm Tree Nutritional Treatment Service', 'Rodent Exclusion']) expect(line(other)).toBeNull();
+  });
+
+  test('every work-day visit the owner holds is counted: it moves, or it stays for a named reason', () => {
+    const pest = parent();
+    const wk = parent({ customer_id: 'C-w' });
+    const vs = [visit(pest, MON), visit(pest, TUE, { visit_id: 'G', group_status: 'open' }), visit(wk, WED), visit(wk, SAT)];
+    const lost = single(THU); // held by the owner, in a series that belongs to someone else
+    const p = plan([pest, wk], vs, { held: [...vs, lost] });
+    expect(p.work_day_visits).toEqual({ total: 4, move: 1, stay: { grouped: 1, off_day_customer: 1, series_not_on_from: 1 } });
+  });
+});
+
 describe('second-tech-handover arguments and source', () => {
   test('defaultStart is the next Monday after today, ET', () => {
     expect(defaultStart(new Date('2099-07-01T16:00:00Z'))).toBe('2099-07-06'); // Wednesday
@@ -527,7 +676,7 @@ describe('second-tech-handover arguments and source', () => {
   test('parseArgs reads the flags and keeps the defaults', () => {
     const a = parseArgs(['--from', OWNER, `--to=${HIRE}`, '--start', START, '--lines', 'rodent,general', '--list', '--json']);
     expect(a).toMatchObject({ from: OWNER, to: HIRE, start: START, lines: ['rodent', 'general'], list: true, json: true });
-    expect(parseArgs(['--from', OWNER]).lines).toEqual(['general', 'rodent', 'mosquito', 'termite']);
+    expect(parseArgs(['--from', OWNER]).lines).toEqual(MOVABLE_LINES);
   });
 
   test('the planner file has no write path: --execute hands off to the execute file', () => {
@@ -681,6 +830,13 @@ describe('second-tech-handover execute flags and refusals', () => {
       payload: { headline: 'Visits moved to your schedule', visits: 12, customers: 9, series: 7 },
     });
     expect(summaryCard({ visits: 1, customers: 1, series: 1 }).message).toBe('You now have 1 visit across 1 customer. They are on your schedule.');
+  });
+
+  test('the planner and the day-60 file reach no sender either', () => {
+    for (const file of ['second-tech-handover.js', 'second-tech-handover-weekend.js']) {
+      const code = fs.readFileSync(path.join(__dirname, '..', '..', 'ops', 'agents', file), 'utf8').split('\n').filter((l) => !/^\s*(\/\/|\*)/.test(l)).join('\n');
+      expect(code).not.toMatch(/twilio|sendgrid|messaging\/|-email'|notification-service|sendTechNotification|push-notif|notifyAssignmentChange|fetch\(/i);
+    }
   });
 
   test('the execute file reaches no sender: no per-visit notice, push, text, email or board broadcast', () => {
@@ -838,11 +994,11 @@ describe('second-tech-handover — termite / WDO in every run', () => {
   const south = (o = {}) => parent({ zip: '34293', ...o });
   const termitePlan = (parents, visits, o = {}) => plan(parents, visits, { zips: ['34293'], territory, ...o });
 
-  test('the movable lines are the four lines services/territory.js names; lawn is not one of them', () => {
+  test('every capability line is movable; territory ownership stays the four lines', () => {
     const { TERRITORY_LINES } = require('../services/territory');
-    expect(new Set(MOVABLE_LINES)).toEqual(new Set(TERRITORY_LINES));
-    expect(MOVABLE_LINES).toEqual(['general', 'rodent', 'mosquito', 'termite']);
-    expect(MOVABLE_LINES).not.toContain('lawn');
+    const { CAPABILITY_CATEGORIES } = require('../services/auto-dispatch/service-category');
+    expect(new Set(MOVABLE_LINES)).toEqual(new Set(CAPABILITY_CATEGORIES));
+    expect(new Set(TERRITORY_LINES)).toEqual(new Set(FOUR));
   });
 
   test('a termite series moves in a --zips run: its template and its Mon-Thu visits', () => {
@@ -887,25 +1043,28 @@ describe('second-tech-handover — termite / WDO in every run', () => {
     expect(text).toMatch(/Termite bait customers kept whole with the owner \(this run leaves termite out\): 1 customers; held back by this rule: 1 series, 1 visits$/m);
   });
 
-  test('lawn never moves, even in a territory run', () => {
+  test('lawn moves in a territory run too, inside the listed ZIPs only', () => {
     const lawn = south({ line: 'lawn', service_type: 'Lawn Care Program' });
-    const p = termitePlan([lawn], [visit(lawn, MON)]);
-    expect(p.skipped.other_line).toEqual({ series: 1, visits: 1 });
-    expect(p.series.retemplate).toBe(0);
+    const north = parent({ zip: '34219', line: 'lawn' });
+    const p = termitePlan([lawn, north], [visit(lawn, MON), visit(north, MON)]);
+    expect(p.ids.retemplate).toEqual([lawn.id]);
+    expect(p.skipped.outside_zips).toMatchObject({ series: 1, visits: 1 });
   });
 
-  test('parseArgs: the default is the four lines with and without --zips; --lines takes any subset of them; lawn and exclusion exit 2', () => {
-    const four = ['general', 'rodent', 'mosquito', 'termite'];
-    expect(parseArgs(['--from', OWNER]).lines).toEqual(four);
-    expect(parseArgs(['--from', OWNER, '--zips', '34293']).lines).toEqual(four);
+  test('parseArgs: the default is every line, or four with --weekend-move; --lines takes any subset; an unknown line exits 2', () => {
+    expect(parseArgs(['--from', OWNER]).lines).toEqual([...FOUR, 'lawn', 'exclusion']);
+    expect(parseArgs(['--from', OWNER, '--zips', '34293']).lines).toEqual(MOVABLE_LINES);
+    expect(parseArgs(['--from', OWNER, '--lines', 'lawn,exclusion']).lines).toEqual(['lawn', 'exclusion']);
+    expect(parseArgs(['--from', OWNER, '--to', HIRE, '--weekend-move']).lines).toEqual(FOUR);
     expect(parseArgs(['--from', OWNER, '--zips', '34293', '--lines', 'general']).lines).toEqual(['general']);
     expect(parseArgs(['--from', OWNER, '--lines', 'termite']).lines).toEqual(['termite']);
     expect(parseArgs(['--from', OWNER, '--lines', 'general,termite']).lines).toEqual(['general', 'termite']);
     expect(parseArgs(['--from', OWNER, '--lines', 'general,rodent,mosquito']).lines).toEqual(NO_TERMITE);
     const exit = jest.spyOn(process, 'exit').mockImplementation((code) => { throw new Error(`exit ${code}`); });
     const err = jest.spyOn(console, 'error').mockImplementation(() => {});
-    expect(() => parseArgs(['--from', OWNER, '--lines', 'lawn'])).toThrow('exit 2');
-    expect(() => parseArgs(['--from', OWNER, '--lines', 'general,exclusion'])).toThrow('exit 2');
+    expect(() => parseArgs(['--from', OWNER, '--lines', 'wdo'])).toThrow('exit 2');
+    expect(() => parseArgs(['--from', OWNER, '--to', HIRE, '--weekend-move', '--lines', 'general,lawn'])).toThrow('exit 2');
+    expect(err.mock.calls.map((c) => c[0]).join(' ')).not.toMatch(/never handed over/);
     expect(err.mock.calls.map((c) => c[0]).join(' ')).not.toMatch(/--zips/);
     exit.mockRestore(); err.mockRestore();
   });

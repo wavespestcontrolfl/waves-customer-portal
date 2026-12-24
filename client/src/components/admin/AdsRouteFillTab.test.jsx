@@ -129,7 +129,7 @@ describe("AdsRouteFillTab", () => {
     const lawn = screen.getByTestId("route-fill-campaign-lawn");
     expect(within(lawn).getByText("$1/day · max click $10")).toBeInTheDocument();
     expect(within(lawn).getByText("Not checked yet")).toBeInTheDocument();
-    expect(screen.getByText("No live Google budget changes logged yet.")).toBeInTheDocument();
+    expect(screen.queryByText("Real Google budget changes")).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -217,7 +217,7 @@ describe("AdsRouteFillTab", () => {
     expect(await screen.findByText("Route Fill status")).toBeInTheDocument();
   });
 
-  it("renders stacked real Google budget changes with Show all toggle and zero sideways table", async () => {
+  it("renders stacked real Google budget changes with a Load button and zero sideways table", async () => {
     const changes = Array.from({ length: 6 }, (_, i) => ({
       createdAt: `2026-12-${String(10 + i).padStart(2, "0")}T15:00:00.000Z`,
       campaignName: `Route Fill ${i + 1}`,
@@ -234,8 +234,9 @@ describe("AdsRouteFillTab", () => {
     expect(await screen.findByText(/Route Fill 1/)).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
     expect(screen.queryByText(/Route Fill 6/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Show all 6" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
     expect(screen.getByText(/Route Fill 6/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load" })).not.toBeInTheDocument();
   });
 
   it("never shows the legacy 7-day Gap-fill editor even when GATE_ADS_GAP_RULE is on, and shows active manual holds release-only", async () => {
@@ -294,6 +295,7 @@ describe("AdsRouteFillTab", () => {
     render(<AdsRouteFillTab />);
     expect(await screen.findByText(/Held off until Dec 28/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Back to automatic" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Release hold" }));
     await waitFor(() => expect(screen.queryByText(/Held off until Dec 28/)).not.toBeInTheDocument());
   });
 

@@ -63,10 +63,23 @@ function renderAttention(overdueCount, compact) {
   return <span className="text-alert-fg">{compact && <AlertTriangle size={14} aria-hidden="true" />}{label}</span>;
 }
 
-function ServiceDate({ date, compact }) {
+// The phone row shows the next visit as a small calendar page beside the shield.
+function NextVisitDate({ date }) {
   if (!date) return null;
-  const next = formatETDateOnly(date, { month: "short", day: "numeric" });
-  return compact ? <span>Next {next}</span> : next;
+  const label = `Next visit ${formatETDateOnly(date, { month: "short", day: "numeric" })}`;
+  return <span role="img" aria-label={label} title={label} className="directory-date u-nums">
+    <span>{formatETDateOnly(date, { month: "short" })}</span>
+    <strong>{formatETDateOnly(date, { day: "numeric" })}</strong>
+  </span>;
+}
+
+// What a glance at the name tells: the score, the WaveGuard tier and, on a phone, the next visit.
+function CustomerMarks({ customer, showDate }) {
+  return <>
+    <CustomerHealthGrade score={customer.healthScore} />
+    <TierShield tier={resolveTier(customer.tier)} size={33} />
+    {showDate && <NextVisitDate date={customer.nextServiceDate} />}
+  </>;
 }
 
 function CustomerDirectoryCells({ customer, visible, compact, propertyId }) {
@@ -78,7 +91,7 @@ function CustomerDirectoryCells({ customer, visible, compact, propertyId }) {
       {maskedPhone && <span className="directory-phone"><Phone size={14} aria-hidden="true" />{maskedPhone}</span>}
     </TD>}
     {visible.has("nextService") && <TD data-label="Next service">
-      <ServiceDate date={customer.nextServiceDate} compact={compact} />
+      {customer.nextServiceDate && formatETDateOnly(customer.nextServiceDate, { month: "short", day: "numeric" })}
     </TD>}
     {visible.has("attention") && <TD data-label="Attention" className="customer-directory-attention">
       {renderAttention(customer.overdueInvoiceCount, compact)}
@@ -122,6 +135,7 @@ export default function CustomerDirectoryTable({ customers, onOpen, onEmail, can
     );
   };
   const visible = new Set(visibleColumns);
+  const showDateIcon = compact && visible.delete("nextService");
   const visibleColumnCount = 2 + ["property", "nextService", "attention"].filter((column) => visible.has(column)).length;
   const duplicateNames = compact && canEdit ? findDuplicateNames(customers) : null;
   useEffect(() => {
@@ -175,12 +189,11 @@ export default function CustomerDirectoryTable({ customers, onOpen, onEmail, can
         const canMessage = Boolean(customer.phone && canMessageCustomer(customer, canEdit));
         return <Fragment key={customer.id}>
           {isApproximateRow(customer) && !isApproximateRow(customers[at - 1]) && <TR className="customer-directory-did-you-mean"><TD colSpan={visibleColumnCount} className="p-0"><DidYouMean /></TD></TR>}
-          <TR className="customer-directory-record" data-place-id={customer.id} data-place-name={name}>
+          <TR className="customer-directory-record" data-place-id={customer.id}>
             <TD className="customer-directory-identity">
               <div className="flex items-center gap-2">
                 <button type="button" className="customer-directory-name u-focus-ring" aria-describedby={propertyId} onClick={() => onOpen(customer.id)} aria-label={`Open ${name} customer profile`}>{name}</button>
-                <CustomerHealthGrade score={customer.healthScore} />
-                <TierShield tier={resolveTier(customer.tier)} size={28} />
+                <CustomerMarks customer={customer} showDate={showDateIcon} />
               </div>
               {customer.profileLabel && customer.profileLabel !== "Primary" && <span>{customer.profileLabel}</span>}
             </TD>
