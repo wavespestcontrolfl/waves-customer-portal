@@ -86,8 +86,9 @@ function promptForRow(row, hasAmountFn, needsMethodFn) {
       dimension,
       measure: dimension,
       units,
-      prompt: `How much ${row.name} did you apply?`,
-      hint: 'Say the amount and unit (e.g. "1.5 gallons" or "4 oz")',
+      ...(dimension === 'block'
+        ? { prompt: `How many blocks of ${row.name} in all?`, hint: 'Say the count, like "eight blocks"' }
+        : { prompt: `How much ${row.name} did you apply?`, hint: 'Say the amount and unit (e.g. "1.5 gallons" or "4 oz")' }),
     };
   }
   if (typeof needsMethodFn === 'function' && needsMethodFn(row)) {

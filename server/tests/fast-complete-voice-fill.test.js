@@ -438,47 +438,12 @@ describe('quantity and unit are checked together against what was said', () => {
     expect(withoutVisitOmission(many)).toEqual([{ heard: 'Taurus, four', reason: 'unclear_unit' }]);
   });
 
-  describe('bait blocks', () => {
-    const one = (name, measure) => ({ id: name, name, fullName: name, aliases: [], measure, units: ['each'] });
-    const withBait = { ...ctx, products: [...ctx.products, one('Tomcat Bait Chunx', 'block'), one('Protecta Station', 'count')] };
-    const amountOf = (productId, transcript, amount) => validateFill(
-      answer({ products: [product({ productId, amount, unit: 'each', heard: transcript })] }), withBait, transcript,
-    ).products[0].amount;
-
-    test.each([
-      ['Placed four blocks of Tomcat', 4],
-      ['Placed Tomcat, eight blocks in four stations', 8],
-      ['Placed eight blocks of Tomcat in four EVO stations', 8],
-      ['Placed eight Tomcat blocks along the back wall', 8],
-      ['Placed eight bait blocks of Tomcat', 8],
-    ])('%s: %p blocks', (transcript, amount) => {
-      expect(amountOf('Tomcat Bait Chunx', transcript, amount)).toBe(amount);
-    });
-
-    test.each([
-      ['Placed Tomcat in four stations', 4],
-      ['Placed Tomcat, four blocks per station', 4],
-      ['Placed Tomcat, two blocks a station', 2],
-      ['Placed Tomcat, two blocks in each station', 2],
-      ['Placed Tomcat, two blocks each in four stations', 2],
-      ['Placed Tomcat in four stations, two blocks each', 2],
-      ['Each station got two blocks of Tomcat', 2],
-      ['Placed Tomcat in four EVO stations', 4],
-      ['Serviced four Tomcat bait stations', 4],
-      ['Two blocks of Tomcat a station, four stations', 2],
-      ['Tomcat, 2 blocks/station, 4 stations', 2],
-      ['Tomcat, two blocks times four stations', 2],
-      ['Placed two blocks of Tomcat in four stations', 2],
-      ['Placed four blocks of Tomcat each in three stations', 4],
-    ])('%s: never %p blocks in all', (transcript, amount) => {
-      expect(amountOf('Tomcat Bait Chunx', transcript, amount)).toBeNull();
-    });
-
-    test('a station placed one by one is still counted, and never by the blocks in it', () => {
-      expect(amountOf('Protecta Station', 'Placed four Protecta stations', 4)).toBe(4);
-      expect(amountOf('Protecta Station', 'Placed Protecta stations with eight blocks', 8)).toBeNull();
-      expect(amountOf('Protecta Station', 'Serviced Protecta stations, used two bait blocks', 2)).toBeNull();
-    });
+  test.each(['Placed eight blocks of Tomcat', 'Placed Tomcat, two blocks a station, four stations'])('a bait count is left to the tech, never read out of the note: %s', (transcript) => {
+    const bait = { id: 'p-tomcat', name: 'Tomcat Bait Chunx', fullName: 'Tomcat Bait Chunx', aliases: [], measure: 'block', units: ['each'] };
+    const amount = transcript.includes('eight') ? 8 : 2;
+    const out = validateFill(answer({ products: [product({ productId: 'p-tomcat', amount, unit: 'each', heard: transcript })] }), { ...ctx, products: [...ctx.products, bait] }, transcript);
+    expect(out.products[0]).toMatchObject({ productId: 'p-tomcat', amount: null, unit: '' });
+    expect(withoutVisitOmission(out)).toEqual([{ heard: transcript, reason: 'amount_said_not_filled' }]);
   });
 
   test('a spoken unit the sheet does not offer is unclear_unit, whatever the model chose', () => {

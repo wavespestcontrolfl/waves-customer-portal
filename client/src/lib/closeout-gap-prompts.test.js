@@ -15,6 +15,8 @@ describe('closeout-gap-prompts (Phase 2 deterministic gap prompts & slot answers
   });
 
   test('an answer about bait counts blocks, never the stations they went into', () => {
+    const [ask] = buildCloseoutGapPrompts({ activeRows: [{ productId: 'p1', name: 'Tomcat', measure: 'block', units: ['each'], totalAmount: '' }], hasAmountFn: (row) => Boolean(row.totalAmount) });
+    expect(ask.prompt).toBe('How many blocks of Tomcat in all?');
     const answer = (dimension, said) => parseDeterministicGapAnswer({ slot: 'amount', productId: 'p1', dimension, units: ['each'] }, said);
     expect(answer('block', 'eight blocks')).toMatchObject({ matched: true, patch: { totalAmount: '8', amountUnit: 'each' } });
     for (const said of ['four stations', 'four stations, two blocks']) expect(answer('block', said)).toEqual({ matched: false });

@@ -159,7 +159,7 @@ const UNIT_ALIASES = Object.freeze({
   g: 'g', gram: 'g', grams: 'g',
   oz: 'oz', ounce: 'oz', ounces: 'oz',
   lb: 'lb', lbs: 'lb', pound: 'lb', pounds: 'lb',
-  each: 'each', block: 'each', blocks: 'each',
+  each: 'each',
 });
 
 // A unit the model returned as one the sheet offers for this measure, or null.
@@ -579,7 +579,6 @@ const UNIT_WORDS = {
   pound: 'lb', pounds: 'lb', lb: 'lb', lbs: 'lb',
   teaspoon: 'tsp', teaspoons: 'tsp', tsp: 'tsp', tsps: 'tsp',
   each: 'each', bait: 'each', baits: 'each', station: 'each', stations: 'each', tube: 'each', tubes: 'each', placement: 'each', placements: 'each', can: 'each', cans: 'each',
-  block: 'block', blocks: 'block',
   // a distance (linear feet of perimeter), never a product amount
   foot: 'ft', feet: 'ft', ft: 'ft', lf: 'ft',
   // spoken, but not units the sheet offers
@@ -688,7 +687,6 @@ function readNumber(tokens, i) {
 function readUnit(tokens, i) {
   if ((tokens[i] === 'fl' || tokens[i] === 'fluid') && own(UNIT_WORDS, tokens[i + 1]) === 'oz') return { unit: 'fl_oz', length: 2 };
   if (tokens[i] === 'linear' && own(UNIT_WORDS, tokens[i + 1]) === 'ft') return { unit: 'ft', length: 2 };
-  if (tokens[i] === 'bait' && own(UNIT_WORDS, tokens[i + 1]) === 'block') return { unit: 'block', length: 2 };
   const unit = own(UNIT_WORDS, tokens[i]);
   return unit ? { unit, length: 1 } : { unit: null, length: 0 };
 }
@@ -1228,41 +1226,16 @@ function productRefusal(raw, product, heard, normTranscript, seen, evidence, wor
   return named.length && named.every((m) => isNegatedMention(m, world)) ? { reason: 'negated_product', text: heard } : null;
 }
 
-// A spoken unit as the sheet reads it for this product: a bare ounce on a liquid is a fluid
-// ounce, and "blocks" counts a bait block and nothing else.
-function heardUnit(spoken, product) {
-  const isBlock = product.measure === 'block';
-  if (isBlock !== (spoken === 'block')) return 'unsupported';
-  if (isBlock) return 'each';
-  return spoken === 'oz' && product.measure === 'liquid' ? 'fl_oz' : spoken;
-}
-
-// Bait goes out so many blocks to a station, and one sentence can hold both numbers. A number is
-// the visit's blocks only when the word is said with it ("eight blocks", "eight Contrac blocks") and
-// stations are named one way at most: "eight blocks in four stations". Any other mention of a
-// station, or a word like each or per, leaves the count to the tech.
-const BLOCKS_IN_STATIONS = /\bblocks?(?: of(?: \w+){1,4}?)? (?:in|into|across) (\w+) (?:\w+ )?(?:stations|boxes)\b/;
-const BLOCK_RATE = /\b(?:each|every|apiece|per|times|x|blocks? an?)\b/;
-const STATION_WORD = /\b(?:stations?|box(?:es)?|placements?)\b/;
-function countsBlocks(q, product, world) {
-  const { from, to } = sentenceSpan(q, world);
-  const sentence = world.tokens.slice(from, to).join(' ');
-  const stations = BLOCKS_IN_STATIONS.exec(sentence)?.[1];
-  if (stations && !(q.value >= readNumber([stations], 0)?.value)) return false; // "two blocks in four stations" is two in each
-  if (BLOCK_RATE.test(sentence) || STATION_WORD.test(sentence.replace(BLOCKS_IN_STATIONS, ''))) return false;
-  return q.unit === 'block'
-    || (q.unit === null && world.mentions.some((m) => m.id === product.id && m.start === q.end && world.tokens[m.end] === 'blocks'));
-}
-
 // Why a spoken unit word does not back the model's unit (null when it does).
 // No unit word: only a product that offers exactly one unit can be read as that
 // unit. A unit word the sheet does not offer ("tablespoons") is unclear_unit; a
-// different unit than the model chose is unit_not_heard.
+// different unit than the model chose is unit_not_heard. A bare ounce on a
+// liquid is a fluid ounce, as the sheet reads it.
 function unitVerdict(spoken, unit, product) {
   if (spoken === null) return product.units.length === 1 && product.units[0] === unit ? null : 'unclear_unit';
-  const heard = heardUnit(spoken, product);
-  if (heard === 'unsupported') return 'unclear_unit';
-  return heard === unit ? null : 'unit_not_heard';
+  if (spoken === 'unsupported') return 'unclear_unit';
+  const heardUnit = spoken === 'oz' && product.measure === 'liquid' ? 'fl_oz' : spoken;
+  return heardUnit === unit ? null : 'unit_not_heard';
 }
 
 // The amount and unit that survive the checks: a number said FOR THIS PRODUCT
@@ -1272,11 +1245,17 @@ function unitVerdict(spoken, unit, product) {
 function productAmount(raw, product, heard, unclear, world) {
   const none = { amount: null, unit: '' };
   const parsed = amountValue(raw.amount);
+  // Bait goes out so many blocks to a station, and a note can hold either number. A bait count is
+  // never read out of a note: the tech enters it, or answers "eight blocks" when asked.
+  if (product.measure === 'block') {
+    if (parsed.value !== undefined) pushUnclear(unclear, heard, 'amount_said_not_filled');
+    return none;
+  }
   if (parsed.reason) pushUnclear(unclear, heard, parsed.reason);
   if (parsed.value === undefined) {
     // a dose the tech said for this product that the model left blank is a Check
     // (in a unit the sheet offers; a bad or odd-unit amount already has its Check)
-    const offered = (q) => product.units.includes(heardUnit(q.unit, product));
+    const offered = (q) => product.units.includes(q.unit === 'oz' && product.measure === 'liquid' ? 'fl_oz' : q.unit);
     const said = productMentions(product, heard, world).flatMap((m) => mentionQuantities(m, world))
       .some((q) => !q.ambiguous && !q.retracted && !q.carrier && offered(q));
     if (said && !parsed.reason && !raw.sameAsLast) pushUnclear(unclear, heard, 'amount_said_not_filled');
@@ -1303,8 +1282,7 @@ function productAmount(raw, product, heard, unclear, world) {
     pushUnclear(unclear, heard, 'carrier_volume');
     return none;
   }
-  const verdicts = matches.filter((q) => !q.carrier).map((q) => (
-    product.measure === 'block' && !countsBlocks(q, product, world) ? 'unclear_unit' : unitVerdict(q.unit, unit, product)));
+  const verdicts = matches.filter((q) => !q.carrier).map((q) => unitVerdict(q.unit, unit, product));
   if (verdicts.includes(null)) return { amount: parsed.value, unit };
   pushUnclear(unclear, heard, verdicts[0]);
   return none;
