@@ -4717,25 +4717,19 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
 
       currentMessages = appendRoundMessages(currentMessages, response, results);
       if (activeTask) await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, messages: currentMessages });
-      // The cards say it all: end here, with no closing AI turn (card-ending.js).
-      if (CardEnding.saysItAll({ text: textBlocks, round, activity: toolActivity, results, readBack: dictatedNote })) {
-        finalResponse = CardEnding.words(pendingProposals.length);
-        limits.noteReply(finalResponse);
-      }
+      finalResponse = CardEnding.closingWords(limits, pendingProposals.length, { text: textBlocks, round, activity: toolActivity, results, readBack: dictatedNote });
     }
-    // finalResponse is still null only when every round was tool_use and the
-    // loop ran out — fail the round that ended it (Codex r12 on #4884).
-    const { stepLimitReached, noReply } = limits;
-    if (finalResponse === null && stepLimitReached) ledgerCallRejected(lastToolResponse, 'tool_loop_exhausted');
+    // Still null only when every round was tool_use and the loop ran out: fail the round that ended it (#4884).
+    if (finalResponse === null && limits.stepLimitReached) ledgerCallRejected(lastToolResponse, 'tool_loop_exhausted');
     // No answer: the real reason, and what was done. Buttons already offered keep a plain question.
-    if (noReply) finalResponse = limits.closing({ choices: offeredChoices, cards: pendingProposals.length, saved: directActionIds.length, uncertain: directOutcomeUncertain, partial: directOutcomePartial });
+    if (limits.noReply) finalResponse = limits.closing({ choices: offeredChoices, cards: pendingProposals.length, saved: directActionIds.length, uncertain: directOutcomeUncertain, partial: directOutcomePartial });
     // Gap reports: records only when this reply says the bar could not do
     // something. Awaited — flush() never rejects and writes nothing on an
     // ordinary request. `ask` is the tech-bar's fallback signal (no
     // discover_capabilities loop there to gather signals from); the admin
     // platform collector already searches first, so passing it there too is
     // inert on every request that already gathered a signal.
-    await gapCollector?.flush({ reply: finalResponse, ask: context === 'tech' ? prompt : undefined, stepLimitReached, noReply });
+    await gapCollector?.flush({ reply: finalResponse, ask: context === 'tech' ? prompt : undefined, stepLimitReached: limits.stepLimitReached, noReply: limits.noReply });
 
     // Phantom-card guard (2026-09-25 production case): the model can write
     // "awaiting your Confirm on the card below" in plain prose with no tool
@@ -4930,7 +4924,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     // The request finished on a model answer: a standing "model not answering"
     // bell is cleared here, never after a middle round a later round may still fail.
     // Only a real model answer (not the too-many-steps or empty-reply fallback) clears it.
-    if (!noReply) {
+    if (!limits.noReply) {
       // Deliberate fire-and-forget: the answer never waits on the bell close.
       void ModelFailure.closeFailureBellOnRecovery({ lane: context === 'tech' ? 'tech' : 'admin', answeredSince: attemptStartedAt })
         .catch(closeErr => logger.error(`[intelligence-bar] model failure bell close failed (code=${closeErr?.code || closeErr?.name || 'error'})`));

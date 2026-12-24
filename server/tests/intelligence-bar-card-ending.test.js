@@ -28,8 +28,12 @@ test('an empty or false warning field is not a warning', () => {
 });
 
 test('says how many cards wait, and keeps the mark from the operator', () => {
-  expect(CardEnding.words(1)).toBe('Check the card, then tap Confirm.');
-  expect(CardEnding.words(3)).toBe('Check the 3 cards, then tap Confirm on each one.');
+  const limits = { noteReply: jest.fn() };
+  expect(CardEnding.closingWords(limits, 1, base)).toBe('Check the card, then tap Confirm.');
+  expect(CardEnding.closingWords(limits, 3, base)).toBe('Check the 3 cards, then tap Confirm on each one.');
+  expect(limits.noteReply).toHaveBeenCalledTimes(2); // the question is answered
+  expect(CardEnding.closingWords(limits, 1, { ...base, text: [] })).toBeNull();
+  expect(limits.noteReply).toHaveBeenCalledTimes(2);
   expect(CardEnding.withoutMark(`${CardEnding.MARK} Done.`)).toBe('Done.');
   expect(CardEnding.withoutMark(' as written ')).toBe(' as written ');
 });

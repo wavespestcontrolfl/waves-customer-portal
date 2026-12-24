@@ -379,7 +379,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const { prompt, setPrompt, sentRef, dictationUsedRef, pastedRef } = useAskText(askDraft, loading);
   const [response, setResponse] = useState(null);
   const live = useAskLive(adminFetch); // the customer card and the words so far
-  const refreshCard = live.refresh;
   const [pendingActions, setPendingActions] = useState([]);
   // Tap-to-answer buttons from the live reply (payload `choices`, server
   // offer_choices): plain strings, each both the button text and the text a
@@ -503,8 +502,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   useEffect(() => {
     threadEpochRef.current += 1;
     pageResetsRef.current += 1;
-    submittingRef.current = false;
-    setLoading(false);
+    submittingRef.current = false; setLoading(false);
     setActiveTask(null);
     setChoices(null);
     // With threads on, the visible reply stays with the thread it belongs to:
@@ -574,8 +572,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     setActiveTask(null);
     try { localStorage.removeItem(dismissedThreadKey()); } catch { /* storage unavailable */ }
     setQuestion(lastTurnText(hist, "user"));
-    live.clear();
-    setResponse(lastTurnText(hist, "assistant"));
+    live.clear(); setResponse(lastTurnText(hist, "assistant"));
     return true;
   }, [holdThread]);
 
@@ -749,8 +746,8 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     setToolActivity(Array.isArray(data.toolActivity) ? data.toolActivity : []);
     knowledgeGaps.load(data.knowledgeMisses, taskId);
     setConversationHistory(data.conversationHistory || []);
-    if (data.receipts?.length) refreshCard();
-  }, [startNewConversation, refreshCard]);
+    live.changed(data.receipts);
+  }, [startNewConversation, live.changed]);
 
   const submit = useCallback(
     async (text, selectedTarget, about) => {
@@ -773,8 +770,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       knowledgeGaps.reset();
       const earlier = { onScreen: Boolean(activeTask || pendingActions.length), question };
       setQuestion(q);
-      setPanelOpen(true);
-      const onWords = live.ask(q, selectedTarget);
+      setPanelOpen(true); const onWords = live.ask(q, selectedTarget);
 
       // The request key outlives a dropped response: the same request
       // resubmitted replays the saved task instead of running it again.
@@ -847,8 +843,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       || (silent && (submittingRef.current || Boolean(taskSyncRef.current.pending)));
     if (!silent) {
       submittingRef.current = true;
-      setLoading(true);
-      live.follow(candidate, id === activeTaskId);
+      setLoading(true); live.follow(candidate, id === activeTaskId);
       // Cleared when the refresh starts, like submit: a failed refresh must not
       // bring the old buttons back under its error.
       setChoices(null);
@@ -917,8 +912,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     setPendingActions(previous => previous.map(item => item.id === action.id
       ? { ...item, receipt: body, resolvedStatus: decision === 'cancel' && (body.cancelled || body.outcome === 'canceled') ? 'cancelled' : undefined } : item));
     if (threadEpochRef.current !== actionEpoch) return;
-    setActiveTask(task => retainTaskReceipt(task, action, decision, body));
-    live.refresh();
+    setActiveTask(task => retainTaskReceipt(task, action, decision, body)); live.refresh();
     if (activeTaskId) void reconcileTask(activeTaskId, actionEpoch);
   };
   // A tap is the operator's next message: the same submit a typed prompt
@@ -988,13 +982,9 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       try { localStorage.setItem(dismissedThreadKey(), threadId); } catch { /* storage unavailable */ }
     }
     threadEpochRef.current += 1; // invalidate any inflight thread resume
-    submittingRef.current = false;
-    setLoading(false);
-    startNewConversation();
-    setResponse(null);
-    live.clear();
-    dictationUsedRef.current = false;
-    pastedRef.current = false;
+    submittingRef.current = false; setLoading(false);
+    startNewConversation(); setResponse(null); live.clear();
+    dictationUsedRef.current = false; pastedRef.current = false;
     setPrompt("");
     setPanelOpen(false);
     setShowThreads(false);
@@ -1028,15 +1018,13 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
 
   const fold = () => { setPanelOpen(false); setShowThreads(false); };
   // A followed answer link also closes the customer record open over the page: it would cover the page the link opened.
-  const followLink = () => { fold(); closeRecordRef?.current?.(); };
-  const answerLinks = { onNavigate: followLink, canCall: usesOfficeMessages(user) };
+  const answerLinks = { onNavigate: () => { fold(); closeRecordRef?.current?.(); }, canCall: usesOfficeMessages(user) };
   // Escape folds the answer and leaves the box. An open customer record under
   // it stays open (data-modal-escape-owned, see useModalFocus).
   const onBarKeyDown = (e) => {
     if (e.key !== "Escape") return;
     e.stopPropagation();
-    fold();
-    setOpen(false);
+    fold(); setOpen(false);
     document.activeElement?.blur?.();
   };
 
@@ -1081,7 +1069,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       <VoiceWaiting off={[!open, isTechnician, loading, showThreads]} currentTask={activeTask} onResolved={onActionResolved} />
       {panelShown && (
         <AskBarPanel title={showThreads ? "Previous conversations" : question} typed={prompt} loading={loading} onFold={fold} words={live.words} links={answerLinks}
-          card={!showThreads && <AskCustomerCard shown={live.shown} running={loading} asked={[activeTask?.candidates, choices, activeTask?.receipts, activeTask?.pendingActions, pendingActions]} onPick={live.pick} {...answerLinks} />}>
+          card={<AskCustomerCard shown={live.shown} hidden={showThreads} running={loading} task={activeTask} asked={[choices, pendingActions]} onPick={live.pick} {...answerLinks} />}>
           {showThreads ? <>
             {savedTasks.length > 0 && <SavedTasks tasks={savedTasks} onOpen={refreshTask} />}
             <ThreadList threads={threads} loading={threadsLoading} failed={historyFailed} openError={threadOpenError}

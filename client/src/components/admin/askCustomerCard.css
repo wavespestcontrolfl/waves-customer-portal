@@ -6,16 +6,13 @@
 .ask-card > strong { font-size: 16px; line-height: 22px; font-weight: 700; }
 .ask-card dl { display: grid; gap: 4px; margin: 0; }
 .ask-card dl > div { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; }
-.ask-card dt { color: var(--text-secondary, #52637a); }
-.ask-card dd { margin: 0; overflow-wrap: anywhere; }
+.ask-card dt { color: var(--text-secondary, #52637a); } .ask-card dd { margin: 0; overflow-wrap: anywhere; }
 .ask-card__actions { display: flex; gap: 8px; }
 .ask-card .ask-card__button, .ask-card .ask-card__pick {
   box-sizing: border-box; min-height: 44px; border: 1px solid var(--waves-gold-border, #e0bd00); border-radius: 10px;
   background-color: var(--waves-gold, #ffd700); color: var(--waves-gold-ink, #04395e); font: 500 14px/20px Roboto, Arial, sans-serif;
-  text-decoration: none; cursor: pointer;
-}
+  text-decoration: none; cursor: pointer; }
 .ask-card .ask-card__button { display: inline-flex; flex: 1 1 0; align-items: center; justify-content: center; max-width: 180px; padding: 0 12px; }
 .ask-card .ask-card__pick { display: grid; padding: 10px 14px; text-align: left; overflow-wrap: anywhere; }
 .ask-card__pick small { font-size: 14px; font-weight: 400; }
 .ask-card :is(.ask-card__button, .ask-card__pick):hover { background-color: var(--waves-gold-hover, #f2cb00); }
-.ask-card :is(.ask-card__button, .ask-card__pick):active { background-color: var(--waves-gold-active, #e5bf00); }

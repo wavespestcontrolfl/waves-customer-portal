@@ -15,9 +15,8 @@ function ibRequestedEffort(env = process.env) {
   return EFFORT_LEVELS.has(level) ? level : undefined;
 }
 
-// A reply that ran out of room can end inside a tool call, and a streamed one then hands back the half it could read ("change
-// the name" without the phone that followed). Such a turn does nothing at all: running only its whole calls could finish part
-// of a request, or bring a bulk change under the number that needs a card. The route asks again after an empty turn.
+// A reply that ran out of room can end inside a tool call, half read. Such a turn does nothing at all: running its whole calls
+// could finish part of a request, or bring a bulk change under the number that needs a card. The route then asks once more.
 const CUT_OFF = new Set(['max_tokens', 'model_context_window_exceeded']);
 const orNothing = message => (CUT_OFF.has(message?.stop_reason) && message.content.some(block => block.type === 'tool_use')
   ? { ...message, content: [] } : message);

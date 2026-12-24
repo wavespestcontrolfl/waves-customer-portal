@@ -26,12 +26,11 @@ const fullName = row => [row.first_name, row.last_name].filter(Boolean).join(' '
 // Whom the message is about. Words after a colon or a quote are a message to send, not a person asked about; "tell me
 // about Jane Doe" is one, so it reads as "for". Not in a message: "text Alex about Jane Doe" is to Alex.
 const CONTACTS = /\b(?:text|sms|message|e-?mail|call|send|reply|respond|remind|notify|write|ask|let(?!\s+me))\b/i;
-const clauseOf = prompt => TaskContext.normalizeName(TaskContext.withoutContacts( // an email address is not a name
-  TaskContext.targetClause(CONTACTS.test(prompt) ? prompt : prompt.replace(/\babout\b/gi, 'for'))));
+const askedOf = prompt => (CONTACTS.test(prompt) ? prompt : prompt.replace(/\babout\b/gi, 'for'));
+const clauseOf = prompt => TaskContext.normalizeName(TaskContext.withoutContacts(TaskContext.targetClause(askedOf(prompt)))); // an email address is not a name
 
-/** Every run of two to four words: a full name can stand anywhere in a question. */
 function phrasesOf(clause) {
-  const words = clause.split(' ').slice(0, 300);
+  const words = clause.split(' ').slice(0, 300); // a full name, two to four words, can stand anywhere in a question
   return [2, 3, 4].flatMap(length => words.slice(length - 1).map((_, i) => words.slice(i, i + length).join(' ')));
 }
 
@@ -58,10 +57,15 @@ const saidAlone = (clause, name) => clause.split(' ').some((word, i, words) => w
 const saidOf = (clause, row) => ` ${clause} `.includes(` ${TaskContext.normalizeName(fullName(row))} `)
   || [row.first_name, row.last_name].some(name => name && saidAlone(clause, TaskContext.normalizeName(name)));
 
-function soundsLike(row, said, prompt) {
+/** Today's stops whose name sounds like one that was said. Each sound is worked out once. */
+function soundingLike(stops, said, prompt) {
   const { soundOf } = require('./voice-fast'); // loaded on use: it brings the senders with it
-  return said.some(name => [fullName(row), ...(name.includes(' ') ? [] : [row.first_name, row.last_name])].some(own => own && soundOf(own) === soundOf(name))
-    && !insideLongerName(prompt, name));
+  const heard = new Map(said.map(name => [soundOf(name), name]));
+  const isHeard = (own, alone) => {
+    const name = own && heard.get(soundOf(own));
+    return Boolean(name) && name.includes(' ') !== alone && !insideLongerName(prompt, name);
+  };
+  return stops.filter(row => isHeard(fullName(row), false) || isHeard(row.first_name, true) || isHeard(row.last_name, true));
 }
 
 function todaysStops(req) {
@@ -82,14 +86,14 @@ async function peopleNamed(req, prompt) {
   // Two different people named: the question is about both, so neither card is the answer.
   if (new Set(full.map(row => TaskContext.normalizeName(fullName(row)))).size > 1 || full.length === MATCH_LIMIT) return [];
   // The bar's own name rules decide with it: a name they find only partly matched ("jon sampel tester") is nobody's card.
-  const checked = await TaskContext.namedCustomers(prompt);
+  const checked = await TaskContext.namedCustomers(askedOf(prompt));
   const named = full.length ? { ...checked, matches: full } : checked;
   if (named.multiple || !named.complete || !named.matches.every(row => saidOf(clause, row))) return [];
   // The office bar itself asks which of two same-name customers is meant, before any AI, and the pick comes back here.
   if (named.matches.length > 1 && !isTechnicianRequest(req)) return [];
   if (named.matches.length) return named.matches;
   const said = [...TaskContext.loneNames(prompt, clause.split(' ')).filter(name => saidAlone(clause, name)), ...phrases];
-  return said.length ? (await todaysStops(req)).filter(row => soundsLike(row, said, prompt)) : [];
+  return said.length ? soundingLike(await todaysStops(req), said, prompt) : [];
 }
 
 const onRoute = async (req, people) => {
@@ -98,13 +102,15 @@ const onRoute = async (req, people) => {
 };
 
 async function lastBill(req, customerId) {
-  const bills = db('invoices').where({ customer_id: customerId }).whereNotIn('status', NOT_A_BILL).orderBy('created_at', 'desc');
+  let bills = await db('invoices').where({ customer_id: customerId }).whereNotIn('status', NOT_A_BILL).orderBy('created_at', 'desc')
+    .select('id', 'status', 'total', 'paid_at', 'sent_at', 'sms_sent_at', 'email_sent_at');
   if (isTechnicianRequest(req)) {
+    // Read after the bills, so a bill made in between can never be missing from it.
     const payer = await loadLivePayerLinkage(customerId);
     if (payer.failed) return undefined; // who pays is not known: leave the line out rather than guess
-    bills.whereNotIn('id', [...payer.payerInvoiceIds]);
+    bills = bills.filter(row => !payer.payerInvoiceIds.has(String(row.id)));
   }
-  const bill = await bills.first('id', 'status', 'total', 'paid_at', 'sent_at', 'sms_sent_at', 'email_sent_at');
+  const [bill] = bills;
   if (!bill) return null;
   const paid = ['paid', 'prepaid'].includes(bill.status);
   const sent = [bill.sent_at, bill.sms_sent_at, bill.email_sent_at].filter(Boolean).map(at => new Date(at).getTime());

@@ -118,6 +118,12 @@ it.each([['fails', () => Promise.reject(new Error('offline'))], ['finds nobody',
   expect(result.current.shown).toBeNull();
 });
 
+it('shows nobody while the answer itself asks which customer, or over the list of old conversations', () => {
+  const { container } = show({ card: CARD }, { task: { candidates: [{ customer_id: 'one' }, { customer_id: 'two' }] } });
+  expect(container).toBeEmptyDOMElement();
+  expect(show({ card: CARD }, { hidden: true }).container).toBeEmptyDOMElement();
+});
+
 it('does not ask which customer beside names that are already on screen', () => {
   show({ choices: [{ customer_id: 'one', name: 'Alex Sample' }] }, { asked: [undefined, [{}]] });
   expect(screen.queryByText('Which customer?')).toBeNull();

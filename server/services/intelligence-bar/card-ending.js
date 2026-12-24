@@ -4,8 +4,7 @@
  *
  * Only the model knows whether the cards finish what was asked, so it says so with MARK in the turn that prepares them.
  * The server then checks what really happened: every call of that turn became a card, and no preview carries a warning
- * the operator has to read. Anything else (no mark, a refused call, a lookup beside the card, words dictated with
- * an amount to read back) runs the closing turn as before. Nothing is confirmed here: every card still waits for its tap.
+ * the operator has to read. Anything else runs the closing turn as before. Every card still waits for its tap.
  */
 const MARK = 'CARDS_FINISH_THIS';
 
@@ -34,4 +33,11 @@ const words = cards => (cards === 1 ? 'Check the card, then tap Confirm.' : `Che
 /** The mark is for the server only; it never reaches the operator. */
 const withoutMark = text => (text.includes(MARK) ? text.replaceAll(MARK, '').trim() : text);
 
-module.exports = { MARK, PROMPT, saysItAll, words, withoutMark };
+/** After a round of tools: the fixed closing words when its cards say it all (the question ends), or null to go on. */
+function closingWords(limits, cards, round) {
+  if (!saysItAll(round)) return null;
+  limits.noteReply(words(cards));
+  return words(cards);
+}
+
+module.exports = { MARK, PROMPT, saysItAll, closingWords, withoutMark };

@@ -147,8 +147,10 @@ test('a technician gets nothing for a customer who is not on their route, by nam
 test('a technician never sees a bill somebody else pays, and no bill line when that is not known', async () => {
   named([jon]);
   loadLivePayerLinkage.mockResolvedValue({ failed: false, payerInvoiceIds: new Set(['payer-bill']) });
-  await customerCard({ req: tech, prompt: 'Jon Sampel' });
-  expect(billCalls()[0].filters).toContainEqual(['whereNotIn', 'id', ['payer-bill']]);
+  mockRows.invoices = [{ id: 'payer-bill', status: 'sent', total: 900 }, { id: 'own-bill', status: 'sent', total: 180 }];
+  expect((await customerCard({ req: tech, prompt: 'Jon Sampel' })).card.last_bill.total).toBe(180);
+  mockRows.invoices = [{ id: 'payer-bill', status: 'sent', total: 900 }];
+  expect((await customerCard({ req: tech, prompt: 'Jon Sampel' })).card.last_bill).toBeNull();
   loadLivePayerLinkage.mockResolvedValue({ failed: true, payerInvoiceIds: new Set() });
   mockRows.invoices = [{ id: 'payer-bill', status: 'sent', total: 180, created_at: '2026-07-09T16:00:00Z' }];
   expect((await customerCard({ req: tech, prompt: 'Jon Sampel' })).card).not.toHaveProperty('last_bill');
@@ -179,7 +181,7 @@ test('a different surname is a different person, even when the first name sounds
 test('with the real name lookup, a name that goes on is not the person on file', async () => {
   TaskContext.namedCustomers.mockRestore();
   mockRows.customers = [jon];
-  expect(await customerCard({ req: office, prompt: 'text jon sampel tester' })).toEqual({});
+  for (const prompt of ['text jon sampel tester', 'tell me about jon sampel tester']) expect(await customerCard({ req: office, prompt })).toEqual({});
   for (const prompt of ['text jon sampel', "what is Jon Sampel's phone number", 'when is jon sampel due next']) {
     expect((await customerCard({ req: office, prompt })).card.customer_id).toBe(A);
   }

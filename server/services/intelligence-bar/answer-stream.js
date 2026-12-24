@@ -2,15 +2,10 @@
  * The answer on screen while it is being written (owner 2026-12-24). server/services/intelligence-bar/answer-stream.js
  *
  * Only a client that asks for it (Accept: application/x-ndjson) gets a stream; the glasses and older app builds get the
- * one JSON reply they always got. A stream is lines of JSON:
- *   {"text":"..."}      the next words
- *   {"reset":true}      those words led to another step, not to the answer: take them off the screen
- *   {"status":200,"body":{...}}  always last: exactly the JSON reply. It replaces the words shown, so what stays on
- *                       screen is what was saved, with every notice added after the model finished.
- *
- * Nothing is sent before there are words worth showing, so a refusal or an error before that is an ordinary reply. A phone
- * that drops the connection changes nothing here: the question runs to its end, is saved on its task, and the same
- * request_key gets that saved answer instead of a second run.
+ * one JSON reply they always got. Lines of JSON: {"text"} the next words; {"reset"} those words led to another step, take
+ * them off the screen; {"status","body"} always last, exactly the JSON reply. It replaces the words shown, so what stays
+ * on screen is what was saved. An error before any words is an ordinary reply. A phone that drops the connection changes
+ * nothing: the question runs to its end, and the same request_key gets the saved answer, never a second run.
  */
 const { MARK, withoutMark } = require('./card-ending');
 const { redactStaffCallRecordingUrls } = require('../../middleware/staff-call-recording-privacy');
@@ -19,10 +14,7 @@ const TYPE = 'application/x-ndjson';
 // A short line before a step ("Let me look that up") is held back; only words this long, or a finished turn, are shown.
 const HOLD_CHARS = 120;
 
-/**
- * Middleware, before anything that wraps `res.json`: the route and those wrappers keep answering with res.json, and once
- * words are on screen that reply becomes the last line. `res.answer` is what the model call writes to.
- */
+/** Middleware, before anything that wraps `res.json`: once words are on screen, that reply becomes the last line. */
 function streamWhenAsked(req, res, next) {
   if (!String(req.headers.accept || '').includes(TYPE)) return next();
   const json = res.json.bind(res);

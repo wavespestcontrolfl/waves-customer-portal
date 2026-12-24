@@ -65,7 +65,17 @@ export function useAskLive(request) {
   const refresh = useCallback(() => { if (read.current) load(read.current); }, [load]);
   /** "Which customer?" answered. */
   const pick = useCallback((customerId) => load({ customer_id: customerId }), [load]);
-  return { shown, words, ask, follow, refresh, pick, clear };
+  /** A reply with receipts says something was changed. */
+  const changed = useCallback((receipts) => { if (receipts?.length) refresh(); }, [refresh]);
+  return { shown, words, ask, follow, refresh, changed, pick, clear };
+}
+
+const BUTTON = "ask-card__button u-focus-ring";
+
+function CallButton({ card, canCall }) {
+  return canCall
+    ? <CallBridgeLink phone={card.phone} customerName={card.name} customerIdHint={card.customer_id} ownCell styledButton className={BUTTON}>Call</CallBridgeLink>
+    : <a className={BUTTON} href={`tel:${card.phone}`} aria-label={`Call ${card.name}`}>Call</a>;
 }
 
 function Facts({ card }) {
@@ -81,37 +91,41 @@ function Facts({ card }) {
 
 /**
  * "Which customer?" waits for the answer and only opens that person's card: it changes no answer and asks nothing again.
- * (Names are offered when no record has the name as said, or a technician has two customers by it.) `asked`: the names,
- * answer buttons, cards or receipts already on screen; it is never asked beside one.
+ * (Names are offered when no record has the name as said, or a technician has two customers by it.)
  */
-export default function AskCustomerCard({ shown, running, asked = [], onPick, onNavigate, canCall }) {
-  if (!shown) return null;
+function WhichCustomer({ choices, onPick }) {
+  return (
+    <div className="ask-card" role="group" aria-label="Which customer?">
+      <strong>Which customer?</strong>
+      {choices.map((person) => (
+        <button key={person.customer_id} type="button" className="ask-card__pick u-focus-ring" onClick={() => onPick(person.customer_id)}>
+          <span>{person.name}</span>{person.address && <small>{person.address}</small>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * `asked` (answer buttons, cards) and the open request's own (`task`) are on screen already: "Which customer?" is never
+ * asked beside one. While that request itself asks which customer is meant, no card is shown at all: it could be the
+ * other one's.
+ */
+export default function AskCustomerCard({ shown, hidden, running, task, asked = [], onPick, onNavigate, canCall }) {
+  if (!shown || hidden || task?.candidates?.length) return null;
   const { card, choices } = shown;
-  if (!card) {
-    return running || asked.some((list) => list?.length) ? null : (
-      <div className="ask-card" role="group" aria-label="Which customer?">
-        <strong>Which customer?</strong>
-        {choices.map((person) => (
-          <button key={person.customer_id} type="button" className="ask-card__pick u-focus-ring" onClick={() => onPick(person.customer_id)}>
-            <span>{person.name}</span>{person.address && <small>{person.address}</small>}
-          </button>
-        ))}
-      </div>
-    );
-  }
+  const busy = running || [task?.receipts, task?.pendingActions, ...asked].some((list) => list?.length);
+  if (!card) return busy ? null : <WhichCustomer choices={choices} onPick={onPick} />;
   const id = encodeURIComponent(card.customer_id);
   const phone = card.phone && encodeURIComponent(card.phone);
-  const button = "ask-card__button u-focus-ring";
   return (
     <section className="ask-card" aria-label={card.name}>
       <strong>{card.name}</strong>
       <Facts card={card} />
       <div className="ask-card__actions">
-        {phone && (canCall
-          ? <CallBridgeLink phone={card.phone} customerName={card.name} customerIdHint={card.customer_id} ownCell styledButton className={button}>Call</CallBridgeLink>
-          : <a className={button} href={`tel:${card.phone}`} aria-label={`Call ${card.name}`}>Call</a>)}
-        {phone && <Link className={button} to={`/admin/communications?phone=${phone}&customerId=${id}&action=sms#tab=sms`} onClick={onNavigate} aria-label={`Text ${card.name}`}>Text</Link>}
-        <Link className={button} to={`/admin/customers?customerId=${id}`} onClick={onNavigate} aria-label={`Open ${card.name}`}>Open</Link>
+        {phone && <CallButton card={card} canCall={canCall} />}
+        {phone && <Link className={BUTTON} to={`/admin/communications?phone=${phone}&customerId=${id}&action=sms#tab=sms`} onClick={onNavigate} aria-label={`Text ${card.name}`}>Text</Link>}
+        <Link className={BUTTON} to={`/admin/customers?customerId=${id}`} onClick={onNavigate} aria-label={`Open ${card.name}`}>Open</Link>
       </div>
     </section>
   );
