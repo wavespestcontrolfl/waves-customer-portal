@@ -1156,7 +1156,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
         callId={c.id}
         onJumpToQuote={c.transcription ? (quote) => jumpToQuote(c.id, quote) : null}
         onPlayAt={c.recording_available ? (ms) => playerRefs.current.get(c.id)?.seekTo(ms / 1000) : null}
-        defaultOpen
         onCallChanged={() => { waiting.retry(); return loadCalls(); }}
         refreshKey={[c.processing_status, c.processing_generation, c.updated_at].map((v) => v ?? "").join("|")}
       >
