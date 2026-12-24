@@ -142,6 +142,7 @@ describeDb('missed calls on a technician\'s own number', () => {
       ['a stranger who hung up at once', { ...old, duration_seconds: 4 }],
       ['a stranger sent straight to silent voicemail who left nothing', { ...old, duration_seconds: 20, metadata: { spam_route: 'silent_voicemail' } }],
       ['a call the office marked as a robocall', { ...old, duration_seconds: 20, metadata: { missed_call_spam_wave: 'screen_quiet' } }],
+      ['a number the spam check knows', { ...old, duration_seconds: 20, metadata: { addons: { results: { nomorobo_spamscore: { status: 'successful', result: { score: 1 } } } } } }],
       ['a call the office answered', { ...old, answered_by: 'human', status: 'completed', duration_seconds: 90 }],
       ['a call from this morning', { ...old, duration_seconds: 20, created_at: new Date(Date.now() - 3 * 3600e3) }],
     ])('says nothing about %s', async (_, over) => {

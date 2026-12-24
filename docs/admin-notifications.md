@@ -671,7 +671,7 @@ one-tap purchase (`one_tap_purchase_completed`).
 A technician's own number (owner 2026-12-24): `tech-line-call-alerts.js`, on the 2-minute missed-call sweep, sends one push per
 call nobody answered (`tech_line_call`, or `tech_line_voicemail` when the caller left a message). No card: the call is already
 listed in Messages. Nothing while `GATE_TECH_LINES` is off, on the technician's day off, for a stranger who hung up within 15 seconds or whom the
-office's own alert keeps quiet (silent voicemail, a likely robocall), or for an admin who
+office's own alert keeps quiet (silent voicemail, a likely robocall, a withheld number), or for an admin who
 holds a number (the office alert covers them).
 
 Two alerts that close themselves (owner 2026-12-24): a parked Auto Pay charge (`autopay-sca-parked:`) closes once its month
