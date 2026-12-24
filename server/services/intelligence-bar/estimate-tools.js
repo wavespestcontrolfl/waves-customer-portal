@@ -1676,6 +1676,17 @@ function optionalOperatorAdjustmentField(adjustment) {
   return adjustment ? { operatorPriceAdjustment: adjustment } : {};
 }
 
+// The engine input that gets SAVED carries the pest curve it was priced with: public/accept replays treat an UNSTAMPED
+// saved input as legacy v1, so its bi-monthly/monthly pest tiers would silently reprice on the retired curve (codex #2966
+// r3 P1). The compute_estimate answer carries no stamp: it is passed back unchanged to the draft, whose forbidden-key wall
+// refuses `version`.
+function withPestCurve(engineInput, estimate) {
+  const pest = engineInput?.services?.pest;
+  const version = (estimate.lineItems || []).find((line) => line?.service === 'pest_control')?.pricingVersion;
+  if (!version || !pest || typeof pest !== 'object' || pest.version) return engineInput;
+  return { ...engineInput, services: { ...engineInput.services, pest: { ...pest, version } } };
+}
+
 async function computeEstimate(rawInput, { includeRawEngineResult = false } = {}) {
   // The sanctioned operator adjustment rides its own param — pull it out
   // BEFORE the forbidden-input scan so the discount wall on engine inputs
@@ -1818,26 +1829,12 @@ async function computeEstimate(rawInput, { includeRawEngineResult = false } = {}
   const verifiedMarginLines = pricedLines.filter((line) => line.collected_margin != null);
   const belowTargetLines = verifiedMarginLines.filter((line) => line.margin_floor_ok === false);
 
-  // Stamp the pest curve this result was actually priced with into the engine
-  // input that gets SAVED: public/accept replays treat UNSTAMPED saved inputs
-  // as legacy v1, so an unstamped draft would silently reprice its
-  // bi-monthly/monthly pest tiers on the retired curve (codex #2966 r3 P1).
-  // The compute_estimate answer carries no stamp: it is passed back unchanged
-  // to the draft, whose forbidden-key wall refuses `version`.
-  const pricedPestVersion = (estimate.lineItems || [])
-    .find((line) => line?.service === 'pest_control')?.pricingVersion || null;
-  if (includeRawEngineResult && pricedPestVersion
-    && engineInput?.services?.pest && typeof engineInput.services.pest === 'object'
-    && !engineInput.services.pest.version) {
-    engineInput.services.pest.version = pricedPestVersion;
-  }
-
   // Capture the synced engine rate that generateEstimate actually priced with.
   const loadedLaborRate = readSyncedPricingLaborRate()
     ?? await resolveConfiguredLaborRate(db, { preferPricingConfig: true });
 
   return {
-    engine_input: engineInput,
+    engine_input: includeRawEngineResult ? withPestCurve(engineInput, estimate) : engineInput,
     monthly_total: Math.round(monthlyTotal * 100) / 100,
     annual_total: Math.round(annualTotal * 100) / 100,
     onetime_total: Math.round(oneTimeTotal * 100) / 100,

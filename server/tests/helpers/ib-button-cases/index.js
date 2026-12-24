@@ -12,7 +12,7 @@
  * customers), `sends` (texts the button really sends; 0 by default), `emails` (emails it really sends; 0 by default), `stripe` (the
  * exact Stripe writes it makes, with cents; none by default), `gates` (switches it needs on),
  * `env` (other settings it needs), `model(s)` (the answer of a second model call the button itself makes), `outcome` ('completed' by default).
- * The five owner-only buttons (owner-only.js) send `params(s)` to /execute instead of `ask`, `page` and `input`.
+ * The owner-only buttons (owner-only.js) send `params(s)` to /execute instead of `ask`, `page` and `input`.
  */
 module.exports = {
   ...require('./properties'),
