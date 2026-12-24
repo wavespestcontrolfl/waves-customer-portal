@@ -4494,6 +4494,15 @@ describe('public estimate one-time breakdown', () => {
     expect(single.lineItems).toHaveLength(1);
   });
 
+  test('invoice-mode accept keeps the same-day fee on its own line, with or without a discount on the work', () => {
+    const items = [{ service: 'dead_rodent_removal', label: 'Dead Rodent Removal', price: 594 }, { service: 'dead_rodent_same_day_fee', label: 'Same-Day Service Fee', price: 75, sameDayDate: '2026-12-24' }];
+    const lines = (total) => buildEstimateInvoiceModeDraft({
+      estimate: { id: 4, estimate_data: { result: { oneTime: { items } } } }, estData: {}, treatAsOneTime: true, effectiveOneTimeTotal: total, oneTimeList: items,
+    }).lineItems.map((li) => [li.description, li.unit_price]);
+    expect(lines(669)).toEqual([['Dead Rodent Removal', 594], ['Same-Day Service Fee', 75]]);
+    expect(lines(609.6)).toEqual([['Dead Rodent Removal', 534.6], ['Same-Day Service Fee', 75]]);
+  });
+
   test('invoice-mode recurring accept bills the frozen bait-station setup beside the first application (codex #3591 r15 P1)', () => {
     const draft = buildEstimateInvoiceModeDraft({
       estimate: { id: 3 },

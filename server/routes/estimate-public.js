@@ -1,4 +1,5 @@
 const express = require('express');
+const { stampSameDayFee, splitSameDayFee, soldSameDayFee } = require('../services/same-day-fee');
 const router = express.Router();
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
@@ -2665,7 +2666,7 @@ function buildEstimateInvoiceModeDraft({
     const itemize = billableRows.length > 1 && Math.abs(rowsTotal - amount) < 0.01;
     const lineItems = itemize
       ? billableRows.map((row) => ({ description: row.description, quantity: 1, unit_price: row.unit_price }))
-      : [{ description: serviceLabel, quantity: 1, unit_price: amount }];
+      : splitSameDayFee([{ description: serviceLabel, quantity: 1, unit_price: amount }], soldSameDayFee(estimate));
     const title = itemize
       ? `${billableRows.map((row) => row.description).join(' + ')} — one-time service`
       : `${serviceLabel} — one-time service`;
@@ -13764,7 +13765,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
             .where((builder) => {
               builder.whereNull('source_estimate_id').orWhere('source_estimate_id', estimate.id);
             })
-            .update(require('../services/same-day-fee').stampSameDayFee(updates, { estimate: acceptedEstimateForScheduling, serviceMode: treatAsOneTime ? 'one_time' : serviceMode, visitDate: lockedAdoptRow.scheduled_date }));
+            .update(stampSameDayFee(updates, { estimate: acceptedEstimateForScheduling, serviceMode: treatAsOneTime ? 'one_time' : serviceMode, visitDate: lockedAdoptRow.scheduled_date }));
           assertExistingAppointmentUpdateApplied(updatedCount);
           reservationCommitted = true;
           await writeAdoptedAreaAddOnRows(trx, {

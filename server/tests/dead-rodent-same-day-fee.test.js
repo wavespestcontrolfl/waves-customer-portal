@@ -83,10 +83,27 @@ describe('booking the visit', () => {
 
   test('the invoice line is split, to the cent, once', () => {
     const line = { client_id: 'v', description: 'Dead Rodent Removal & Sanitation', quantity: 1, unit_price: 609.6, amount: 609.6 };
-    const split = splitSameDayFee([line], 75);
+    const split = splitSameDayFee([line], { amount: 75 });
     expect(split.map((l) => [l.description, l.amount])).toEqual([['Dead Rodent Removal & Sanitation', 534.6], ['Same-Day Service Fee', 75]]);
-    expect(splitSameDayFee(split, 75)).toBe(split);
+    expect(splitSameDayFee(split, { amount: 75 })).toBe(split);
     expect(splitSameDayFee([line], null)).toEqual([line]);
-    expect(splitSameDayFee([{ ...line, unit_price: 75 }], 75)).toHaveLength(1);
+    expect(splitSameDayFee([{ ...line, unit_price: 75 }], { amount: 75 })).toHaveLength(1);
+  });
+
+  test('a customer is only offered that day, and a plan visit or an estimate without the fee keeps every day', () => {
+    const { sameDayFeeDates } = require('../services/same-day-fee');
+    expect(sameDayFeeDates(sold, 'one_time')).toEqual({ dateFrom: TODAY, dateTo: TODAY });
+    expect(sameDayFeeDates(sold, 'recurring')).toEqual({});
+    expect(sameDayFeeDates(estimate({ tier: 'attic' }), 'one_time')).toEqual({});
+  });
+
+  test('the office books the dead rodent visit on that day, or is told what to do; its other visits are left alone', () => {
+    const { stampStaffSameDayFee } = require('../services/same-day-fee');
+    const visit = (service_type, scheduled_date) => ({ service_type, scheduled_date });
+    expect(stampStaffSameDayFee(visit('Dead Rodent Removal & Sanitation', TODAY), sold).same_day_fee).toBe(75);
+    expect(() => stampStaffSameDayFee(visit('Dead Rodent Removal & Sanitation', '2026-12-25'), sold))
+      .toThrow('This price includes a same-day fee for a visit on Thursday, December 24. To book another day, take the fee off the estimate first.');
+    expect(stampStaffSameDayFee(visit('Pest Control', '2026-12-25'), sold)).toEqual(visit('Pest Control', '2026-12-25'));
+    expect(stampStaffSameDayFee(visit('Dead Rodent Removal', '2026-12-25'), null)).toEqual(visit('Dead Rodent Removal', '2026-12-25'));
   });
 });

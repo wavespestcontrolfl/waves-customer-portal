@@ -2764,7 +2764,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     err.code = 'ESTIMATE_EXPIRED';
     throw err;
   }
-
+  Object.assign(opts, require('./same-day-fee').sameDayFeeDates(estimate, userOpts.serviceMode));
   const serviceProfile = await resolveCatalogSlotProfile(estimate, userOpts);
   // LIVE line map: null with the gate off or shadow (no query), or no technician set for the held visit's line(s).
   const lineRanking = await lineOfferRankingFor(serviceProfile, estimate);

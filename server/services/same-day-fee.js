@@ -36,13 +36,30 @@ function stampSameDayFee(updates, { estimate, serviceMode, visitDate }) {
 }
 
 // The office can edit an invoice, and the edit keeps the line's category.
-const isSameDayFeeLine = (line) => line?.service_key === SAME_DAY_FEE_KEY || line?.category === SAME_DAY_FEE_NAME;
+const isSameDayFeeLine = (line) => line?.service_key === SAME_DAY_FEE_KEY || [line?.category, line?.description].includes(SAME_DAY_FEE_NAME);
 const sameDayFeeTotal = (lines) => lines.filter(isSameDayFeeLine).reduce((sum, line) => sum + cents(line.amount), 0) / 100;
 const isDeadRodentInvoiceLine = (line) => Boolean(deadRodentKeyForText([line.service_key, line.category, line.description].join(' ')));
 
+/** The only day a customer is offered for a price with the fee, as slot-search options; {} for any other estimate. */
+function sameDayFeeDates(estimate, serviceMode) {
+  const fee = serviceMode === 'one_time' ? soldSameDayFee(estimate) : null;
+  return fee ? { dateFrom: fee.date, dateTo: fee.date } : {};
+}
+
+/** The office booking a visit from an estimate: only the dead rodent visit itself holds the fee. */
+function stampStaffSameDayFee(visit, estimate) {
+  if (!estimate || !deadRodentKeyForText(visit.service_type)) return visit;
+  try {
+    return stampSameDayFee(visit, { estimate, serviceMode: 'one_time', visitDate: visit.scheduled_date });
+  } catch (err) {
+    err.message = `${err.message.split('. ')[0]}. To book another day, take the fee off the estimate first.`;
+    throw err;
+  }
+}
+
 /** The fee as its own line: taken out of the line that holds it, so the total does not move. */
-function splitSameDayFee(lineItems, amount) {
-  const fee = cents(amount);
+function splitSameDayFee(lineItems, sold) {
+  const fee = cents(sold?.amount);
   if (!(fee > 0) || lineItems.some(isSameDayFeeLine)) return lineItems;
   const at = lineItems.findIndex((line) => isDeadRodentInvoiceLine(line) && Number(line.quantity ?? 1) === 1 && cents(line.unit_price) > fee);
   if (at < 0) return lineItems;
@@ -55,7 +72,9 @@ function splitSameDayFee(lineItems, amount) {
 async function withVisitSameDayFee(database, visitId, lineItems) {
   if (!visitId || !lineItems.some(isDeadRodentInvoiceLine)) return lineItems;
   const visit = await database('scheduled_services').where({ id: visitId }).first('same_day_fee');
-  return splitSameDayFee(lineItems, visit?.same_day_fee);
+  return splitSameDayFee(lineItems, { amount: visit?.same_day_fee });
 }
 
-module.exports = { soldSameDayFee, stampSameDayFee, splitSameDayFee, withVisitSameDayFee, isSameDayFeeLine, sameDayFeeTotal };
+module.exports = {
+  soldSameDayFee, stampSameDayFee, stampStaffSameDayFee, sameDayFeeDates, splitSameDayFee, withVisitSameDayFee, isSameDayFeeLine, sameDayFeeTotal,
+};

@@ -11827,5 +11827,5 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
 // same kind of permanent no-booking state, never a taken slot.
 export function isAreaAddOnNoBookingCode(code) {
   return ['AREA_ADDONS_GATED', 'AREA_ADDON_YEARLY_LIMIT_REACHED', 'AREA_ADDON_HISTORY_UNAVAILABLE', 'AREA_ADDONS_ONE_TIME_ACCEPT_ONLY',
-    'MOSQUITO_MISTING_GATED', 'MOSQUITO_MISTING_ACCEPT_PENDING', 'MOSQUITO_MISTING_INSTALL_UNRESOLVED'].includes(code);
+    'MOSQUITO_MISTING_GATED', 'MOSQUITO_MISTING_ACCEPT_PENDING', 'MOSQUITO_MISTING_INSTALL_UNRESOLVED', 'SAME_DAY_FEE_OTHER_DAY'].includes(code);
 }
