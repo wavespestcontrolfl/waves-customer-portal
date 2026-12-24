@@ -530,6 +530,11 @@ describe('one open list, and how often Mark is asked', () => {
     const sendgrid = mailer();
     expect(await sendDraft(db, small.id, {}, { sendgrid })).toMatchObject({ ok: false, reason: 'too_soon', lastSentAt: stuck.claimed_at });
     expect(sendgrid.sendOne).not.toHaveBeenCalled();
+    // Cleared by hand after it was tried: still counts. Never tried, or longer ago than a month: does not.
+    Object.assign(stuck, { status: 'dismissed', send_attempted_at: new Date() });
+    expect(await sendDraft(db, small.id, {}, { sendgrid })).toMatchObject({ ok: false, reason: 'too_soon' });
+    Object.assign(stuck, { status: 'sending', claimed_at: new Date(Date.now() - 40 * 86400000), send_attempted_at: null });
+    expect((await sendDraft(db, small.id, {}, { sendgrid })).ok).toBe(true);
   });
 
   test('Mark is not emailed twice in a month, unless one item is worth $100 a year', async () => {

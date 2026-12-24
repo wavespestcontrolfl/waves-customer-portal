@@ -16,6 +16,7 @@ const { createDraft, emailOwnerNote, retireDrafts, DRAFTS_CHANGED } = require('.
 const { loadPastAsks, planAsks, withYearlySaving, answerKey } = require('./asks');
 const { selectAdapterKey, getAdapter } = require('./adapters/registry');
 const { quantityToOz } = require('./extract');
+const { isUnavailable } = require('./compare');
 const { getVendorLoginCredentials } = require('../vendor-credentials');
 const { invoiceSpendByProduct } = require('./invoice-check');
 const { addETDays, etDateString } = require('../../utils/datetime-et');
@@ -465,10 +466,14 @@ async function runWeeklyScan(opts = {}) {
   }
 }
 
-// The sellers that really answered this run, by product: a price we could read and check. Anything else (a failed fetch, a
-// blocked page, no price found) says nothing, so an open ask from that seller stays on the list.
+// The sellers that really answered this run, by product: a price we could compare with SiteOne's, or sold out. Anything
+// else (a failed fetch, a blocked page, no price or size found) says nothing, so an open ask from that seller stays.
 function answeredSellers(results) {
-  return new Set(results.flatMap((r) => (r.scan?.verified || []).map((entry) => answerKey(r.product?.name, entry.vendor))));
+  return new Set(results.flatMap(({ product, scan }) => {
+    const { baseline, ranked = [] } = scan?.opportunity || {};
+    const answers = [...(baseline?.landedPerOz != null ? ranked : []), ...(scan?.verified || []).filter((entry) => isUnavailable(entry))];
+    return answers.map((entry) => answerKey(product?.name, entry.vendor));
+  }));
 }
 
 // Stage this run's list as THE open draft, replacing the one still waiting. Nothing new worth asking and nothing

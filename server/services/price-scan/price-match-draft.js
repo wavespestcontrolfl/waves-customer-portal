@@ -219,10 +219,11 @@ async function tooSoonToAskMark(db, id, now = new Date()) {
   const draft = await getDraft(db, id);
   if (!draft || draft.status !== 'pending') return null; // the claim below answers these
   if (parseMatches(draft.matches).some((m) => m.yearlySaving >= MARK_ANYTIME_YEARLY)) return null;
-  // One read of both: a send can finish while this one asks. A send that never finished may have reached Mark too.
+  // One read of all: a send can finish while this one asks. One that never finished, or was cleared by hand after it was
+  // tried, may have reached Mark too.
   const since = addETDaysAtWallClock(now, -MARK_WAIT_DAYS);
-  const asked = (await db('price_match_drafts').whereIn('status', ['sent', 'sending']))
-    .filter((d) => d.status === 'sending' || new Date(d.sent_at) > since).map((d) => d.sent_at || d.claimed_at);
+  const asked = (await db('price_match_drafts').whereIn('status', ['sent', 'sending', 'dismissed']))
+    .map((d) => d.sent_at || d.send_attempted_at || (d.status === 'sending' && d.claimed_at)).filter((at) => at && new Date(at) > since);
   return asked.sort((a, b) => new Date(b) - new Date(a))[0] || null;
 }
 

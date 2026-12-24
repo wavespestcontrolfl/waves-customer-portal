@@ -9,6 +9,7 @@ const { runInvoiceCheck, invoiceSpendByProduct } = require('../services/price-sc
 const migration = require('../models/migrations/20261224070000_approved_product_generics');
 const buyOk = require('../models/migrations/20261224090000_approved_generics_buy_ok');
 const ownProduct = require('../models/migrations/20261224093000_approved_generics_own_product');
+const navigatorOk = require('../models/migrations/20261224131000_navigator_buy_ok');
 
 const TABLES = ['emails', 'email_attachments', 'products_catalog', 'product_aliases', 'vendors', 'vendor_pricing', 'price_snapshots'];
 const TAURUS_LINE = 'CSI-Pest Taurus SC Broad Spectrum Liquid Concentrate Termiticide/Insecticide 78 fl oz. Bottle (QGCY)';
@@ -98,9 +99,9 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
     const taurus = item(result, 'Taurus SC');
     expect(taurus.best).toMatchObject({ price: 88, vendor: 'SiteOne', generic: 'Navigator SC', action: 'ask_match' });
     // Only once Navigator is a product of its own and counts toward the yearly Taurus limit may it say "buy".
-    await knex('approved_product_generics').where({ generic_name: 'Navigator SC' }).update({ buy_ok: true });
+    await navigatorOk.up(knex);
     expect(item(await runInvoiceCheck({ conn: knex, now }), 'Taurus SC').best.action).toBe('buy');
-    await knex('approved_product_generics').where({ generic_name: 'Navigator SC' }).update({ buy_ok: false });
+    await navigatorOk.down(knex);
     expect(taurus.boughtInWindow).toBe(3); // 2 + 1, not 5
     expect(taurus.overpaidInWindow).toBe(36); // 3 x (100 - 88); the pending $70 is not a price
     expect(taurus.previous).toEqual({ price: 100, on: '2026-12-03' });

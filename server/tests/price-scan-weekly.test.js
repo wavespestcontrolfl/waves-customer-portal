@@ -261,6 +261,21 @@ describe('runWeeklyScan (injected deps)', () => {
     expect(r).toMatchObject({ ok: true, draftId: 12 });
   });
 
+  test('only a price we could compare, or sold out, takes a waiting ask off the list', async () => {
+    const pastAsks = { open: [{ id: 4, matches: [askedA()] }], settled: [] };
+    const run = async (verified, opportunity) => {
+      const retired = [];
+      const db = () => ({ whereIn: (col, ids) => ({ where: () => ({ update: async () => { retired.push(...ids); return ids.length; } }) }) });
+      const scanMany = async () => [{ product: specs[0].product, scan: { verified, skipped: [], opportunity: { isOpportunity: false, ...opportunity } } }];
+      await runWeeklyScan({ db, vendorByName: siteoneOnly, vendors: VENDORS, specs: [specs[0]], scanMany, pastAsks, attachLoginCredentials: async () => {}, mondayNote: async () => [], emailNote: async () => {} });
+      return retired;
+    };
+    const seller = { vendor: 'DoMyOwn', price: 99 };
+    expect(await run([seller], { baseline: { landedPerOz: 1.2 }, ranked: [] })).toEqual([]); // no size on the page
+    expect(await run([seller], { baseline: { landedPerOz: 1.2 }, ranked: [seller] })).toEqual([4]);
+    expect(await run([{ ...seller, availability: 'out_of_stock' }], { baseline: { landedPerOz: 1.2 }, ranked: [] })).toEqual([4]);
+  });
+
   test('a browser-unavailable batch failure is a clean skip, not a throw', async () => {
     const scanMany = jest.fn(async () => { throw new Error("Cannot find module 'playwright'"); });
     const r = await runWeeklyScan({ vendorByName: siteoneOnly, vendors: VENDORS, specs, scanMany });

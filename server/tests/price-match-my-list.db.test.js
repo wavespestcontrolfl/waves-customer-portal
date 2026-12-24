@@ -1,7 +1,7 @@
 // The Price Match week and the owner's decisions, through PostgreSQL. Every price here is made up.
 const { randomUUID } = require('crypto');
 const knexFactory = require('knex');
-const list = require('../models/migrations/20261224103000_price_match_list');
+const list = require('../models/migrations/20261224130000_price_match_list');
 const { loadWeek, decide, mondayNote } = require('../services/price-scan/my-list');
 const { runInvoiceCheck } = require('../services/price-scan/invoice-check');
 const { runPriceWatch } = require('../services/price-scan/price-watch');
