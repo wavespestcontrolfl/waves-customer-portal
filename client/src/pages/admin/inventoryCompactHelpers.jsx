@@ -28,6 +28,15 @@ export function adminFetch(path, options = {}) {
   });
 }
 
+export function safeExternalHref(value) {
+  try {
+    const url = new URL(String(value || ""));
+    return ["http:", "https:"].includes(url.protocol) ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 // A read that failed: the error and Retry, never "Loading..." forever.
 export function LoadRetry({ what, error, onRetry }) {
   return (

@@ -28,6 +28,7 @@ import VendorCancellationDialog from "../../components/admin/VendorCancellationD
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import { OrderAddCard } from "./InventoryOrderSection";
 import { editAmount, UsageForm, UsageLines, UsageServiceCard } from "./InventoryUsageSection";
+import VendorsTab from "./InventoryVendorsSection";
 import "./inventoryCompact.css";
 import { lazyPanel } from "../../components/LazyPanel";
 import {
@@ -42,6 +43,7 @@ import {
   ProductStock,
   UnitSelect,
   adminFetch,
+  safeExternalHref,
   unitText,
 } from "./inventoryCompactHelpers";
 import ProductPhoto from "../../components/ProductPhoto";
@@ -75,14 +77,6 @@ import {
 } from "../../components/ui";
 import useIsMobile from "../../hooks/useIsMobile";
 import { formatETDate, formatETDateOnly } from "../../lib/timezone";
-function safeExternalHref(value) {
-  try {
-    const url = new URL(String(value || ""));
-    return ["http:", "https:"].includes(url.protocol) ? url.href : null;
-  } catch {
-    return null;
-  }
-}
 function formatMoney(value, decimals = 2) {
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) return "—";
@@ -3383,110 +3377,6 @@ function RegistryTab({ showToast }) {
             </Card>
           );
         })}
-      </div>
-    </div>
-  );
-}
-
-// ══════════════════════════════════════════════════════════════
-// VENDORS TAB
-// ══════════════════════════════════════════════════════════════
-function VendorsTab({ showToast }) {
-  const [vendors, setVendors] = useState([]);
-  const [editing, setEditing] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const load = async () => {
-    // The read had no catch, so a non-2xx left "Loading vendors..." up
-    // forever (operations audit OP-10).
-    try {
-      const d = await adminFetch("/admin/inventory/vendors");
-      setVendors(d.vendors || []);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError(e?.message || "Request failed");
-    } finally {
-      setLoading(false);
-    }
-  };
-  useEffect(() => {
-    load();
-  }, []);
-  const save = async (id, form) => {
-    try {
-      await adminFetch(`/admin/inventory/vendors/${id}`, {
-        method: "PUT",
-        body: JSON.stringify(form),
-      });
-      showToast("Vendor updated");
-      setEditing(null);
-      load();
-    } catch (e) {
-      showToast("Failed: " + e.message);
-    }
-  };
-  if (loadError) return <LoadRetry what="vendors" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
-  if (loading) return <ActionFeedback>Loading vendors...</ActionFeedback>;
-  return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] items-start gap-3">
-      {vendors.map((v) => (
-        <Card key={v.id} className="grid content-start gap-2 p-4 text-ui-body text-ink-secondary">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-3">
-              <BrandLogo name={v.name} website={v.website} />
-              <div className="min-w-0">
-                <div className="break-words font-medium text-zinc-900">{v.name}</div>
-                <div>{v.type}</div>
-              </div>
-            </div>
-            <div className="flex gap-1">
-              {v.hasCredentials && <Badge tone="neutral">Login saved</Badge>}
-              {!v.active && <Badge tone="alert">Inactive</Badge>}
-            </div>
-          </div>
-          <div>{v.productCount} products · {v.bestPriceCount} best prices</div>
-          {v.website && (
-            <a href={v.website} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center break-all text-zinc-900 underline underline-offset-2">
-              {v.website}
-            </a>
-          )}
-          {editing === v.id ? (
-            <VendorEditForm vendor={v} onSave={save} onCancel={() => setEditing(null)} />
-          ) : (
-            <Button variant="primary" className="w-full" onClick={() => setEditing(v.id)}>Edit login</Button>
-          )}
-        </Card>
-      ))}
-    </div>
-  );
-}
-// A blank password keeps the saved one, so its box asks for a new password.
-const VENDOR_LOGIN_FIELDS = [
-  ["loginUsername", "Username"], ["loginEmail", "Email", { inputMode: "email" }],
-  ["loginPassword", "New password", { type: "password", autoComplete: "new-password" }],
-  ["accountNumber", "Account number"], ["loginUrl", "Login page", { inputMode: "url" }],
-];
-function VendorEditForm({ vendor, onSave, onCancel }) {
-  const [form, setForm] = useState(() => Object.fromEntries(
-    VENDOR_LOGIN_FIELDS.map(([key]) => [key, key === "loginPassword" ? "" : vendor[key] || ""]),
-  ));
-  const [saving, setSaving] = useState(false);
-  const save = async () => {
-    setSaving(true);
-    await onSave(vendor.id, form);
-    setSaving(false);
-  };
-  return (
-    <div className="grid gap-3">
-      {VENDOR_LOGIN_FIELDS.map(([key, label, input]) => (
-        <Field key={key} label={label}>
-          {/* A phone must not capitalise or correct a login. */}
-          <Input autoCapitalize="none" autoCorrect="off" value={form[key]} onChange={(e) => setForm((prev) => ({ ...prev, [key]: e.target.value }))} {...input} />
-        </Field>
-      ))}
-      <div className="grid grid-cols-2 gap-2">
-        <Button variant="ghost" className="w-full" onClick={onCancel}>Cancel</Button>
-        <Button variant="primary" className="w-full" disabled={saving} onClick={save}>Save login</Button>
       </div>
     </div>
   );
