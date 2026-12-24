@@ -2,10 +2,12 @@
 # Gets voice A (Kokoro-82M, voice af_heart) for the app: free, pinned, every file checked. Nothing here goes into git.
 # Makes ../Voice/FluidAudio (the package, with our patch) and ../Voice/WavesVoice (model files). It writes nowhere else.
 # Safe to run again: files that match are kept. The phone itself never downloads anything.
+# The files are for one setup only: KokoroAneManager(version: .v3) with .aneTailCpu, .float16, foldedGenerator: false,
+# ModelHub.offlineMode = true, and a copy of WavesVoice in a folder the app may write in (KokoroSpeaker.swift does that).
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT="$(dirname "$HERE")/Voice"
-if [[ -L "$OUT" ]] || { [[ -n "$(ls -A "$OUT" 2>/dev/null)" ]] && [[ ! -d "$OUT/.sources" ]]; }; then echo "✗ $OUT was not made by this script: move it away first" >&2; exit 1; fi
+if [[ -L "$OUT" || -L "$OUT/.sources" ]] || { [[ -n "$(ls -A "$OUT" 2>/dev/null)" ]] && [[ ! -d "$OUT/.sources" ]]; }; then echo "✗ $OUT was not made by this script: move it away first" >&2; exit 1; fi
 mkdir -p "$OUT/.sources"
 TAG=v0.18.8; COMMIT=7e73ea3099706a21cf06e478c4440d1e9cdd0830
 REPO=https://huggingface.co/FluidInference/kokoro-82m-coreml/resolve
@@ -36,21 +38,23 @@ get() { # sha256 bytes revision remote local
 export -f get; export SRC REPO
 grep -v '^#' "$HERE/voice-files.lock" | xargs -P 6 -L 1 bash -c 'set -eo pipefail; get "$@"' _
 
-# Only what is on the list goes into the app: a file from an older list is dropped.
-(cd "$SRC" && find . -type f | sed 's|^\./||') | while read -r f; do awk -v f="$f" '!/^#/ && $5 == f { found = 1 } END { exit !found }' "$HERE/voice-files.lock" || rm -f "$SRC/$f"; done
-find "$SRC" -mindepth 1 -type d -empty -delete
+# Only what is on the list goes into the app. The cache is read, never cleaned.
+STAGE="$OUT/stage.new"; rm -rf "$STAGE"
+grep -v '^#' "$HERE/voice-files.lock" | while read -r _ _ _ _ f; do mkdir -p "$STAGE/$(dirname "$f")"; cp "$SRC/$f" "$STAGE/$f"; done
+MANIFEST="$(awk '$4 == "ANE-v3/manifest.json" { print $5 }' "$HERE/voice-files.lock")"
+[[ -n "$MANIFEST" && -f "$STAGE/$MANIFEST" ]] || { echo "✗ The list needs exactly one ANE-v3/manifest.json" >&2; exit 1; }
 
 echo "▸ Compiling"
 NEW="$OUT/WavesVoice.new"; rm -rf "$NEW"; mkdir -p "$NEW"
-(cd "$SRC" && find . -name '*.mlpackage' -prune -o -type f ! -name '*.part' -print) | while read -r f; do mkdir -p "$NEW/$(dirname "$f")"; cp "$SRC/$f" "$NEW/$f"; done
-(cd "$SRC" && find . -name '*.mlpackage' -prune -print) | while read -r p; do
-  xcrun coremlcompiler compile "$SRC/$p" "$NEW/$(dirname "$p")" --platform ios --deployment-target 18.0 >/dev/null
+(cd "$STAGE" && find . -name '*.mlpackage' -prune -o -type f -print) | while read -r f; do mkdir -p "$NEW/$(dirname "$f")"; cp "$STAGE/$f" "$NEW/$f"; done
+(cd "$STAGE" && find . -name '*.mlpackage' -prune -print) | while read -r p; do
+  xcrun coremlcompiler compile "$STAGE/$p" "$NEW/$(dirname "$p")" --platform ios --deployment-target 18.0 >/dev/null
 done
-cp "$HERE/base-index-v3.json" "$(dirname "$(find "$NEW" -name manifest.json -path '*/en/*' | head -1)")/base-index-v3.json"
+cp "$HERE/base-index-v3.json" "$NEW/$(dirname "$MANIFEST")/base-index-v3.json"
 { echo "Waves voice: Kokoro-82M (hexgrad), voice af_heart, Core ML files by FluidInference, and the Swift package FluidAudio"
   echo "(changed: its last stage runs natively). All Apache License 2.0:"; echo; cat "$OUT/FluidAudio/LICENSE"; } > "$NEW/license.txt"
 echo "$STAMP" > "$NEW/version.txt"
-rm -rf "$OUT/WavesVoice"; mv "$NEW" "$OUT/WavesVoice"
+rm -rf "$OUT/WavesVoice" "$STAGE"; mv "$NEW" "$OUT/WavesVoice"
 made > "$OUT/.made"
 echo "$STAMP" > "$OUT/.stamp"
 echo "✓ Voice files ready: $(du -sh "$OUT/WavesVoice" | cut -f1)"
