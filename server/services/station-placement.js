@@ -13,6 +13,7 @@ const logger = require('./logger');
 const MODELS = require('../config/models');
 const llmCost = require('./llm-cost');
 const { extractUsage } = require('./llm-dispatch-metrics');
+const { geminiEnvelopeError } = require('./llm/call');
 const { geminiBatchKey, submitGeminiBatch, readGeminiBatch } = require('./llm/gemini-batch');
 const { resolveCompletionProfileForScheduledService } = require('./service-completion-profiles');
 const { stationSheetProgramFor } = require('./visit-station-facts');
@@ -85,8 +86,9 @@ const homeOf = (visit) => (visit.home_lat == null || visit.home_lng == null ? nu
 const profileOf = (visit) => resolveCompletionProfileForScheduledService(visit, db);
 
 const orderOf = (visit) => `${dateOnlyString(visit.scheduled_date)} ${visit.window_start || '99'} ${new Date(visit.created_at).toISOString()} ${visit.id}`;
-// They use the bait station form at a home whose stations are already in the ground, ours or not.
-const NEVER_INSTALLS = ['termite_monitoring', 'termite_cartridge_replacement'];
+// They use the bait station form at a home whose stations are already in the ground (services catalog). A termite install is
+// booked as termite_bait or termite_installation_setup.
+const NEVER_INSTALLS = ['termite_monitoring', 'termite_cartridge_replacement', 'termite_active_annual', 'termite_active_bait_quarterly'];
 const DONE_OR_UNDERWAY = ['completed', 'on_site', 'en_route'];
 
 // A visit with a second form on it (pest and stations in one) keeps the full form, which has no plan to show: it is not asked
@@ -117,7 +119,7 @@ async function installOf(row, now) {
 }
 
 // The number of stations on the visit's estimate, or null: from the mapped result, else the program's own line.
-const MAPPED = { termite: (results) => results?.tmBait?.sta, rodent: (results) => results?.rodBait?.stations };
+const MAPPED = { termite: (r) => r?.tmBait?.sta, rodent: (r) => (r?.rodBait || r?.rodentBait)?.stations };
 const LINES = { termite: /^termite_bait/, rodent: /^rodent_bait/ };
 function countIn(node, program) {
   if (!node || typeof node !== 'object') return null;
@@ -132,8 +134,8 @@ async function quotedCount(visit, program) {
   if (!visit.source_estimate_id) return null;
   const row = await db('estimates').where({ id: visit.source_estimate_id }).first('estimate_data', 'pricing_authority');
   // A repriced estimate keeps the old result beside the one that counts.
-  const result = storedEstimateContainer(row?.estimate_data, { pricingAuthority: row?.pricing_authority });
-  return Number(MAPPED[program](result?.results)) || countIn(result, program);
+  const result = storedEstimateContainer(row?.estimate_data, { pricingAuthority: row?.pricing_authority }) || row?.estimate_data;
+  return [result?.results, result].map((shape) => Number(MAPPED[program](shape))).find((n) => n > 0) || countIn(result, program);
 }
 
 // ── Telling the office ────────────────────────────────────────────────────
@@ -201,7 +203,9 @@ async function askAbout(visit, program, now) {
 
 // ── Reading the answers ───────────────────────────────────────────────────
 
+// Null for an answer that was cut off, blocked or is not JSON.
 const parsed = (response) => {
+  if (geminiEnvelopeError(response, MAX_OUTPUT_TOKENS)) return null;
   try { return JSON.parse(response.candidates[0].content.parts.filter((p) => !p.thought).map((p) => p.text || '').join('')); } catch { return null; }
 };
 
@@ -257,7 +261,7 @@ async function hasRow(visit, program) {
 async function takeOver(visit, program, now) {
   const paid = homeOf(visit) && await db(`${TABLE} as p`).leftJoin('scheduled_services as ss', 'ss.id', 'p.scheduled_service_id')
     .where({ 'p.home': homeOf(visit), 'p.program': program }).where('p.cost_cents', '>', 0)
-    .whereIn('p.status', ['submitted', 'planned', 'blank', 'unused'])
+    .whereNot('p.status', 'recorded')
     // Another customer's visit at the same point (two units of one building) keeps its own, unless it was called off.
     .where((q) => q.whereNull('ss.id').orWhere('p.status', 'unused').orWhere('ss.customer_id', visit.customer_id)
       .orWhereNotIn('ss.status', ['pending', 'confirmed', ...DONE_OR_UNDERWAY]))

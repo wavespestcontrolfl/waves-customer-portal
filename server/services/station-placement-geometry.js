@@ -15,6 +15,8 @@
 
 const CELL_FT = 0.5;
 const HALF_FT = 110;
+// A house or cage past this would have its line cut off at the grid's edge.
+const ROOM_FT = HALF_FT - 10;
 const SIZE = Math.round((HALF_FT * 2) / CELL_FT);
 const TERMITE_SPACING_FT = 15;
 const TERMITE_LABEL_FT = 20;
@@ -396,6 +398,7 @@ function placeRodent(route, house, count, { outside = route, blocked = [], paved
 }
 
 module.exports = {
+  ROOM_FT,
   TERMITE_SPACING_FT, TERMITE_OFFSET_FT, RODENT_OFFSET_FT,
   polygonArea, isSimplePolygon, pointInPolygon, distanceToPolygonEdge,
   edgeField, alignRings, slide,

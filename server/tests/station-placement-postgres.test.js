@@ -49,7 +49,7 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
 
   beforeAll(async () => {
     database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL });
-    services = Object.fromEntries((await database('services').whereIn('service_key', ['rodent_bait_quarterly', 'termite_bait', 'termite_monitoring', 'termite_cartridge_replacement'])).map((s) => [s.service_key, s]));
+    services = Object.fromEntries((await database('services').whereIn('service_key', ['rodent_bait_quarterly', 'termite_bait', 'termite_monitoring', 'termite_cartridge_replacement', 'termite_active_annual', 'termite_active_bait_quarterly'])).map((s) => [s.service_key, s]));
     const roof = await sharp({ create: { width: 260, height: 173, channels: 3, background: '#c8b8a8' } }).png().toBuffer();
     photo = await sharp({ create: { width: 866, height: 866, channels: 3, background: '#3c6e3c' } }).composite([{ input: roof, gravity: 'centre' }]).jpeg().toBuffer();
   });
@@ -318,10 +318,9 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     expect(await plans()).toMatchObject([{ quoted_count: 5 }]);
   });
 
-  test('monitoring and cartridge visits are never installs, and do not stand in for one that is booked', async () => {
+  test('a visit that services stations already there is never an install, and does not stand in for one that is booked', async () => {
     const customerId = await home();
-    await visit(customerId, { scheduled_date: day(1) }, 'termite_monitoring');
-    await visit(customerId, { scheduled_date: day(1) }, 'termite_cartridge_replacement');
+    for (const key of ['termite_monitoring', 'termite_cartridge_replacement', 'termite_active_annual', 'termite_active_bait_quarterly']) await visit(customerId, { scheduled_date: day(1) }, key);
     await runStationPlacement(NOON);
     expect(await plans()).toEqual([]);
     const install = await visit(customerId, {}, 'termite_bait');
@@ -349,11 +348,42 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     expect(await plans()).toHaveLength(2);
   });
 
-  test('an older termite estimate that keeps the count only in its mapped result', async () => {
-    const [{ id: estimate }] = await trx('estimates').insert({ estimate_data: JSON.stringify({ result: { results: { tmBait: { sta: 9 } } } }) }).returning('id');
-    await visit(await home(), { source_estimate_id: estimate }, 'termite_bait');
+  test('an older estimate that keeps the count only in its mapped result, in every shape it was saved in', async () => {
+    const shapes = [
+      ['termite_bait', { result: { results: { tmBait: { sta: 9 } } } }], ['termite_bait', { result: { tmBait: { sta: 9 } } }],
+      ['rodent_bait_quarterly', { result: { results: { rodentBait: { stations: 9 } } } }], ['rodent_bait_quarterly', { results: { rodBait: { stations: 9 } } }],
+    ];
+    for (const [key, data] of shapes) {
+      const [{ id: estimate }] = await trx('estimates').insert({ estimate_data: JSON.stringify(data) }).returning('id');
+      await visit(await home(), { source_estimate_id: estimate }, key);
+    }
     await runStationPlacement(NOON);
-    expect(await plans()).toMatchObject([{ quoted_count: 9 }]);
+    expect((await plans()).map((p) => p.quoted_count)).toEqual([9, 9, 9, 9]);
+  });
+
+  test('a run that died after the call: the rebooked visit does not pay again', async () => {
+    const customerId = await home();
+    const first = await visit(customerId);
+    await runStationPlacement(NOON);
+    await trx('station_placement_plans').update({ status: 'claimed', batch_name: null });
+    await trx('scheduled_services').where({ id: first }).update({ status: 'cancelled' });
+    const second = await visit(customerId);
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(1);
+    expect(await plans()).toMatchObject([{ scheduled_service_id: second, status: 'submitted', cost_cents: '1.950' }]);
+    await trx('station_placement_plans').update({ created_at: new Date(NOON.getTime() - 25 * 3600 * 1000) });
+    await runStationPlacement(NOON);
+    expect(await plans()).toMatchObject([{ status: 'blank', reason: 'no_answer' }]);
+    expect(google.posts).toHaveLength(1);
+  });
+
+  test('an answer that was cut off is paid for and leaves the map blank', async () => {
+    await visit(await home());
+    await runStationPlacement(NOON);
+    answered(answer());
+    google.reply.response.inlinedResponses.inlinedResponses[0].response.candidates[0].finishReason = 'MAX_TOKENS';
+    await runStationPlacement(NOON);
+    expect(await plans()).toMatchObject([{ status: 'blank', reason: 'bad_answer', cost_cents: '0.525' }]);
   });
 
   test('outside 7 AM to 8 PM nothing runs', async () => {

@@ -101,6 +101,9 @@ test('a roof that is not the booked home\'s is never used', () => {
   const read = (points) => readSpots({ home: 'one', hidden_tenths: 1, roof: points, areas: [], door: [], cover: [] },
     { frame: { lat: 27.44, lng: -82.46, photo: 'manatee_2026_rgb/27.44000,-82.46000', x: 0, y: 0 }, program: 'termite' });
   expect(read(roof(710, 400, 970, 600))).toEqual({ blank: 'other_roof' });
+  // A long home whose far end runs past the working grid: its line would be cut off inside the house.
+  const far = { frame: { lat: 27.44, lng: -82.46, photo: 'manatee_2026_rgb/27.44000,-82.46000', x: 55, y: 0 }, program: 'termite' };
+  expect(readSpots({ home: 'one', hidden_tenths: 1, roof: roof(100, 367, 900, 633), areas: [], door: [], cover: [] }, far)).toEqual({ blank: 'off_the_map' });
   expect(read(roof(300, 367, 700, 633)).spots.length).toBeGreaterThan(4);
   // A comb of a roof: its walls need more than the 80 stations a home's map holds.
   const teeth = Array.from({ length: 5 }, (_, i) => 40 + i * 190).flatMap((x) => [{ x, y: 30 }, { x: x + 80, y: 30 }, { x: x + 80, y: 900 }, { x: x + 190, y: 900 }]);

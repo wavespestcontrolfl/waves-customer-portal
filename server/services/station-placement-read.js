@@ -190,6 +190,7 @@ function readSpots(answer, { frame, program, quoted = null }) {
   if (!G.pointInPolygon(target, house) && G.distanceToPolygonEdge(target, house) > HOME_WITHIN_FT) return { blank: 'other_roof' };
   const count = quoted || rodentBaitBracketFor(G.polygonArea(house)).stations;
   const by = (kind) => answer.areas.filter((area) => area.kind === kind).map((area) => area.points.map(feet));
+  if ([house, ...by('cage')].flat().some((p) => Math.max(Math.abs(p.x), Math.abs(p.y)) > G.ROOM_FT)) return { blank: 'off_the_map' };
   const spots = spotsFor(program, { house, by, count, door: answer.door.map(feet), cover: answer.cover.map(feet) }).map((spot) => pinAt(frame, spot));
   if (!spots.length || (program === 'rodent' && spots.length < count)) return { blank: 'no_room' };
   if (spots.length > MAX_ACTIVE_STATIONS) return { blank: 'too_many' };
