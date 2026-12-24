@@ -24,6 +24,12 @@ function Section({ title, children }) {
   );
 }
 
+function FinalExterior({ open, children }) {
+  const [added, setAdded] = useState(false);
+  if (open || added) return <Section title="Final exterior treatment">{children}</Section>;
+  return <Button variant="ghost" className={FULL} onClick={() => setAdded(true)}>Add a final exterior treatment</Button>;
+}
+
 function ChemistryLine({ findings, onChange }) {
   const { epa_registration: epa, active_ingredient: ingredient, concentration_pct: strength } = findings;
   const facts = [`EPA ${epa}`, ingredient, has(strength) && `${String(strength).replace(/\s*%$/, '')}%`].filter(Boolean);
@@ -65,7 +71,6 @@ function Attestation({ field, value, onChange }) {
 
 export default function CertificateFields({ fields, findings, chemistry, dateBox, sticker, renderBox, onAnswer }) {
   const [editsChemistry, setEditsChemistry] = useState(false);
-  const [addsFinal, setAddsFinal] = useState(false);
   const { trenched, asksMethod, asksTrench, chemistryMissing, shows } = certificateBoxes(findings, fields);
   const byKey = Object.fromEntries(fields.map((field) => [field.key, field]));
   const box = (key, width = FULL, props = {}) => (
@@ -111,9 +116,7 @@ export default function CertificateFields({ fields, findings, chemistry, dateBox
         {box('additional_applications', FULL, { addLabel: 'Add another product' })}
       </Section>
       {BORATE_KEYS.some(shows) && <Section title="Bora-Care">{BORATE_KEYS.map((key) => boxIf(key))}</Section>}
-      {addsFinal || FINAL_KEYS.some(shows)
-        ? <Section title="Final exterior treatment">{FINAL_KEYS.map((key) => box(key))}</Section>
-        : <Button variant="ghost" className={FULL} onClick={() => setAddsFinal(true)}>Add a final exterior treatment</Button>}
+      <FinalExterior open={FINAL_KEYS.some(shows)}>{FINAL_KEYS.map((key) => box(key))}</FinalExterior>
       <Section title="Warranty">
         {box('warranty_type')}
         {boxIf('renewal_due', FULL, { type: renewalType })}
