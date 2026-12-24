@@ -139,7 +139,9 @@ postgres('one text for a run of homes', () => {
   test('rental first, then the own home, then a rental: one standard text, from the first stop', async () => {
     const c = await makeCustomer(['own_home', RENTAL, RENTAL]);
     const [a, b, d] = [await visit(c, 1, '08:00'), await visit(c, 0, '09:00', { route_order: 3 }), await visit(c, 2, '09:00', { route_order: 4 })];
-    for (const row of [a, b, d]) await enRoute(row);
+    const outcomes = [];
+    for (const row of [a, b, d]) outcomes.push((await enRoute(row)).smsOutcome);
+    expect(outcomes).toEqual(['sent', 'covered', 'covered']); // 'covered' = no office-side bell or push either
     expect(sentFor()).toEqual([a.id]);
     expect(sent()[0].body).toMatch(/^Hi Jordan, Alex.* from Waves is on the way\.\n\n/);
     expect(sent()[0].body).toContain(`/track/${a.track_view_token}`);

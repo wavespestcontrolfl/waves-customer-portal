@@ -415,9 +415,10 @@ const initEnRouteCoveredPhones = () => (require('./call-visit-recipient').onsite
 const enRouteOnSiteOpt = (coveredPhones) => (coveredPhones ? { onSiteCoveredPhones: coveredPhones } : {});
 
 // 'covered': the text from an earlier home of the same run already told the customer (first-stop-run.js), so, as for a
-// covered member of a grouped stop, no bell or push follows either.
-function enRouteOutcome(result) {
-  if (result?.coveredByRun) return 'covered';
+// covered member of a grouped stop, no bell or push follows either. A grouped stop keeps 'suppressed': its notice claim
+// settles only on an attempt's own outcome.
+function enRouteOutcome(result, grouped) {
+  if (result?.coveredByRun && !grouped) return 'covered';
   if (result == null || result.suppressed) return 'suppressed';
   return result.success ? 'sent' : 'retry';
 }
@@ -600,7 +601,7 @@ async function claimAndSendEnRoute({ svc, serviceId, opts, staleFieldClears = {}
 
       // undefined = deterministic opt-out (tech_en_route off / SMS disabled,
       // twilio.js sendTechEnRoute) — handled, not a retry (codex r9).
-      smsOutcome = enRouteOutcome(result);
+      smsOutcome = enRouteOutcome(result, Boolean(svc.visit_id));
       if (smsOutcome === 'suppressed' && svc.visit_id) {
         // Grouped row: stamp the attempt handled so later signals do not
         // reclaim and send a stale notice once the preference flips.
