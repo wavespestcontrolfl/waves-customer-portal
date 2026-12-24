@@ -12,7 +12,7 @@ import PriceMatchWeek from "./PriceMatchWeek";
 
 const paid = (price, on) => ({ price, on });
 const finding = (extra = {}) => ({
-  key: "p1", name: "Zorvex SC", itemNumber: "ZX-1", latest: paid(100, "2026-12-20"), lowest: paid(90, "2026-06-01"), overpaidPerUnit: 12, risePerUnit: 10, yearlySaving: 200,
+  key: "p1", name: "Zorvex SC", itemNumber: "ZX-1", title: "ZORVEX SC 32 fl oz. Bottle", size: "null|32", latest: paid(100, "2026-12-20"), lowest: paid(90, "2026-06-01"), overpaidPerUnit: 12, risePerUnit: 10, yearlySaving: 200,
   best: { price: 88, vendor: "SiteOne", generic: "Quillmark SC", action: "ask_match", url: null, shipping: null }, ...extra,
 });
 const week = (extra = {}) => ({
@@ -42,7 +42,7 @@ it("saves the choice with the price he saw and the price he wants, then reads th
   fireEvent.click(screen.getByRole("button", { name: "I bought the cheaper one" }));
   await waitFor(() => expect(adminFetch).toHaveBeenCalledTimes(3));
   expect(adminFetch.mock.calls[1][0]).toBe("/admin/price-match/list");
-  expect(JSON.parse(adminFetch.mock.calls[1][1].body)).toEqual({ key: "p1", name: "Zorvex SC", itemNumber: "ZX-1", seenPrice: 100, wantedPrice: 80, wantedFrom: "Seller", status: "bought" });
+  expect(JSON.parse(adminFetch.mock.calls[1][1].body)).toEqual({ key: "p1", name: "Zorvex SC, 32 fl oz", itemNumber: "ZX-1", size: "null|32", seenPrice: 100, wantedPrice: 80, wantedFrom: "Seller", status: "bought" });
 });
 
 it("says what a price went up from: Mark's price only when it is over that", async () => {
@@ -58,7 +58,7 @@ it("says what a price went up from: Mark's price only when it is over that", asy
 });
 
 it("shows his list, and keeps it on screen when a save fails", async () => {
-  await show(week({ myList: [{ key: "p2", name: "Bait", status: "asked", wantedPrice: 20, priceNow: 22, readOn: "2026-12-27" }] }));
+  await show(week({ myList: [{ id: "row-1", key: "p2", name: "Bait", status: "asked", wantedPrice: 20, priceNow: 22, readOn: "2026-12-27" }] }));
   const row = screen.getByRole("heading", { name: "Bait" }).closest("div").parentElement;
   expect(within(row).getByText("Asked Mark")).toBeInTheDocument();
   expect(within(row).queryByRole("button", { name: "I asked Mark" })).toBeNull();

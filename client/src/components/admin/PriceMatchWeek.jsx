@@ -10,6 +10,7 @@ const day = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { m
 
 // "Taurus SC 78 fl oz. Bottle" -> "78 fl oz". The size as the invoice prints it, when it prints one.
 const sizeOf = (title) => /\b\d[\d./]*\s*(?:fl\.?\s*oz|oz|lbs?|gal(?:lon)?s?|quarts?|pints?|qt|pt)\b/i.exec(title || "")?.[0].toLowerCase();
+const nameWithSize = ({ name, title }) => (sizeOf(title) ? `${name}, ${sizeOf(title)}` : name);
 
 const Quiet = ({ children }) => <p className="text-ui-body text-ink-secondary u-nums">{children}</p>;
 
@@ -47,7 +48,7 @@ function findingActions(finding, decide) {
   const { best, overpaidPerUnit } = finding;
   const cheaper = Boolean(best) && overpaidPerUnit > 0;
   const base = {
-    key: finding.key, name: finding.name, itemNumber: finding.itemNumber, seenPrice: finding.latest.price,
+    key: finding.key, name: nameWithSize(finding), itemNumber: finding.itemNumber, size: finding.size, seenPrice: finding.latest.price,
     wantedPrice: cheaper ? best.price : finding.lowest?.price, wantedFrom: cheaper ? best.vendor : null,
   };
   const choices = [["open", "Add to my list for Mark"], ["bought", "I bought the cheaper one"], ["skipped", "Skip"]];
@@ -64,10 +65,9 @@ function askFor({ best, lowest, overpaidPerUnit }) {
 
 function Finding({ finding, decide, busy }) {
   const { best, latest, lowest, overpaidPerUnit, risePerUnit, yearlySaving } = finding;
-  const size = sizeOf(finding.title);
   const ask = askFor(finding);
   return (
-    <Line name={size ? `${finding.name}, ${size}` : finding.name} actions={busy ? null : findingActions(finding, decide)}>
+    <Line name={nameWithSize(finding)} actions={busy ? null : findingActions(finding, decide)}>
       {yearlySaving > 0 && <Quiet>Could save about {dollars(yearlySaving)} a year</Quiet>}
       <Quiet>Paid {money(latest.price)} on {day(latest.on)}</Quiet>
       {risePerUnit > 0 && <p className="text-ui-body text-alert-fg u-nums">Up from {money(lowest.price)} on {day(lowest.on)}</p>}
@@ -92,7 +92,7 @@ function riseFrom({ up, quote, last, first }) {
 function Rise({ line, decide, busy }) {
   const before = riseFrom(line);
   const choice = {
-    key: line.key || `item:${line.itemNumber}`, name: line.name, itemNumber: line.itemNumber,
+    key: line.key || `item:${line.itemNumber}`, name: line.name, itemNumber: line.itemNumber, size: line.size,
     seenPrice: line.price, wantedPrice: before.price, wantedFrom: "SiteOne", status: "open",
   };
   return (
@@ -178,7 +178,7 @@ function WeekSections({ week, act }) {
       )}
       <Section title="My list for Mark" empty={week.myList.length ? null : "Nothing on your list. Mark sees nothing until you send it."}>
         {week.myList.length > 0 && <CardBody><Quiet>Emailed to you every Monday. Mark sees nothing until you send it.</Quiet></CardBody>}
-        {week.myList.map((row) => <Listed key={row.key} row={row} {...act} />)}
+        {week.myList.map((row) => <Listed key={row.id} row={row} {...act} />)}
       </Section>
       {week.points && (
         <Section title="SiteOne points">
