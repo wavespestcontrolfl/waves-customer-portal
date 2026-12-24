@@ -8,13 +8,13 @@
 const sharp = require('sharp');
 const R = require('./roof-imagery-geometry');
 const G = require('./station-placement-geometry');
+const { FRAME: MAP, photoName, countyFrameUrl } = require('./station-map-photo');
 const { rodentBaitBracketFor } = require('./pricing-engine/service-pricing');
 
 const CROP_METERS = 66;
 const FEET_PER_METER = 1 / 0.3048;
 const VIEW_FT = 150;
 const VIEW_PX = 1024;
-const MAP = Object.freeze({ width: 640, height: 340, zoom: 20 });
 const PIN_RADIUS = 0.035;
 const HIDDEN_TENTHS = 5;
 const MAX_OUTPUT_TOKENS = 4000;
@@ -68,8 +68,8 @@ const SCHEMA = {
 
 // ── The photo ─────────────────────────────────────────────────────────────
 
-async function fetchPhoto(source, lat, lng) {
-  const res = await fetch(R.exportRequestUrl(source, lat, lng, { cropMeters: CROP_METERS }), { signal: AbortSignal.timeout(20000) });
+async function fetchPhoto(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
   if (!res.ok) throw new Error(`county photo ${res.status}`);
   const buffer = Buffer.from(await res.arrayBuffer());
   const check = await R.inspectAerialBuffer(buffer);
@@ -105,12 +105,14 @@ async function homeOutline(photo, feetPerPixel, rings) {
   return rings.map((ring, i) => G.slide(ring, shifts[i])).find((ring) => G.pointInPolygon({ x: 0, y: 0 }, ring)) || null;
 }
 
-/** What to send for one home: { frame, request }, or null when there is no county photo to read. Throws when a fetch fails. */
+/** What to send for one home: { frame, request } and the picture its map will show (mapPhoto), or null when there is no county photo to read. Throws when a fetch fails. */
 async function buildRead({ lat: rawLat, lng: rawLng, county }) {
   const [lat, lng] = [R.roundCentre(rawLat), R.roundCentre(rawLng)];
   const source = sourceFor(county, lat, lng);
   if (!source) return null;
-  const [photo, rings] = await Promise.all([fetchPhoto(source, lat, lng), fetchOutlines(county, lat, lng)]);
+  const [photo, mapPhoto, rings] = await Promise.all([
+    fetchPhoto(R.exportRequestUrl(source, lat, lng, { cropMeters: CROP_METERS })), fetchPhoto(countyFrameUrl(source, { lat, lng })), fetchOutlines(county, lat, lng),
+  ]);
   const { width } = await sharp(photo).metadata();
   const feetPerPixel = (CROP_METERS * FEET_PER_METER) / width;
   const outline = await homeOutline(photo, feetPerPixel, rings);
@@ -124,7 +126,8 @@ async function buildRead({ lat: rawLat, lng: rawLng, county }) {
   const line = outline ? `<polygon points="${outline.map(at).join(' ')}" fill="none" stroke="#ff0" stroke-width="3"/>` : '';
   const image = await sharp(view).composite([{ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${VIEW_PX}" height="${VIEW_PX}">${line}</svg>`) }]).jpeg({ quality: 88 }).toBuffer();
   return {
-    frame: { lat, lng, source: source.source, x: centre.x, y: centre.y },
+    frame: { lat, lng, photo: photoName(source, { lat, lng }), x: centre.x, y: centre.y },
+    mapPhoto,
     request: {
       contents: [{ role: 'user', parts: [{ inline_data: { mime_type: 'image/jpeg', data: image.toString('base64') } }, { text: prompt(!!outline) }] }],
       generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, maxOutputTokens: MAX_OUTPUT_TOKENS, thinkingConfig: { thinkingLevel: 'LOW' } },
@@ -153,7 +156,7 @@ function pinAt(frame, spot) {
     cx: 0.5 + spot.x / feetPerPixel / MAP.width,
     cy: 0.5 + spot.y / feetPerPixel / MAP.height,
     r: PIN_RADIUS,
-    ref: { lat: frame.lat, lng: frame.lng, ...MAP, photo: frame.source },
+    ref: { lat: frame.lat, lng: frame.lng, ...MAP, photo: frame.photo },
   };
 }
 

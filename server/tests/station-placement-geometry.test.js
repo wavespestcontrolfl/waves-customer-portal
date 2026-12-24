@@ -5,7 +5,7 @@ const { readSpots } = require('../services/station-placement-read');
 const box = (x0, y0, x1, y1) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
 const HOUSE = box(-30, -20, 30, 20);
 const FT_PER_PX = ((2 * Math.PI * 6378137 * Math.cos((27.44 * Math.PI) / 180)) / (256 * 2 ** 20)) / 0.3048;
-const frame = { lat: 27.44, lng: -82.46, source: 'manatee_2026_rgb', x: 0, y: 0 };
+const frame = { lat: 27.44, lng: -82.46, photo: 'manatee_2026_rgb/27.44000,-82.46000', x: 0, y: 0 };
 const model = (shape) => shape.map((p) => ({ x: Math.round((p.x / 150 + 0.5) * 1000), y: Math.round((p.y / 150 + 0.5) * 1000) }));
 const answer = (areas = {}, over = {}) => ({
   home: 'one', hidden_tenths: 0, roof: model(HOUSE), door: model([{ x: 0, y: 20 }]), cover: [],
@@ -82,4 +82,15 @@ test('the building outline slides onto the roof in the photo', () => {
   const [shift] = G.alignRings([HOUSE], G.edgeField({ data, width: size, height: size, channels: 3 }), 0.25);
   expect(Math.abs(shift.dx - 2.5)).toBeLessThanOrEqual(1);
   expect(Math.abs(shift.dy - 2.5)).toBeLessThanOrEqual(1);
+});
+
+test('a map photo is named by its source and centre, and covers exactly the map\'s frame', () => {
+  const { photoName, countyFrameUrl, isPhotoName } = require('../services/station-map-photo');
+  const source = { source: 'manatee_2026_rgb', exportUrl: 'https://example.test/export' };
+  expect(photoName(source, { lat: 27.44, lng: -82.46 })).toBe('manatee_2026_rgb/27.44000,-82.46000');
+  for (const bad of ['../secret/27.44000,-82.46000', 'manatee_2026_rgb/27.44,-82.46', 'manatee_2026_rgb/27.44000,-82.46000/x', null]) expect(isPhotoName(bad)).toBe(false);
+  const url = new URL(countyFrameUrl(source, { lat: 27.44, lng: -82.46 }));
+  const [x0, y0, x1, y1] = url.searchParams.get('bbox').split(',').map(Number);
+  expect(((x1 - x0) * Math.cos((27.44 * Math.PI) / 180)) / 0.3048).toBeCloseTo(640 * FT_PER_PX, 0);
+  expect((x1 - x0) / (y1 - y0)).toBeCloseTo(640 / 340, 2);
 });

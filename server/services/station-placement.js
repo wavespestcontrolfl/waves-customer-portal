@@ -21,6 +21,7 @@ const { stampedDivergesSql } = require('./stamped-address');
 const { resolveRestrictionCounty } = require('../config/irrigation-restrictions');
 const { raiseAdminAlert } = require('./admin-alert-compose');
 const { buildRead, readSpots, MAX_OUTPUT_TOKENS } = require('./station-placement-read');
+const { saveStationPhoto } = require('./station-map-photo');
 const { etDateString, addETDays, parseETDateTime, dateOnlyString, etParts } = require('../utils/datetime-et');
 
 const TABLE = 'station_placement_plans';
@@ -155,6 +156,7 @@ async function askAbout(visit, program, now) {
   let read;
   try {
     read = visit.home_lat == null || visit.home_lng == null ? null : await buildRead({ lat: Number(visit.home_lat), lng: Number(visit.home_lng), county });
+    if (read) await saveStationPhoto(read.frame.photo, read.mapPhoto);
   } catch (err) { await tryLater(row, visit, now, err); return; }
   if (!read) { await leftBlank(row, visit, 'no_photo', { cost_cents: 0 }); return; }
   try {

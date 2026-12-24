@@ -17,6 +17,8 @@ jest.mock('../services/admin-alert-compose', () => {
   const actual = jest.requireActual('../services/admin-alert-compose');
   return { ...actual, raiseAdminAlert: async (category, spec, opts) => { mockAlerts.push({ ...actual.composeAdminAlert(spec), opts }); } };
 });
+const mockSaved = jest.fn(async () => {});
+jest.mock('../services/station-map-photo', () => ({ ...jest.requireActual('../services/station-map-photo'), saveStationPhoto: (...a) => mockSaved(...a) }));
 const mockLedger = jest.fn(async (_provider, _model, fn) => fn());
 jest.mock('../services/llm-dispatch-metrics', () => ({ ...jest.requireActual('../services/llm-dispatch-metrics'), ledgerCall: (...a) => mockLedger(...a) }));
 let mockPrice;
@@ -57,6 +59,7 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     mockConnection = trx;
     mockAlerts.length = 0;
     mockLedger.mockClear();
+    mockSaved.mockReset().mockResolvedValue();
     process.env.GEMINI_API_KEY = 'test-key';
     // Only this suite's own visits may be picked up.
     await trx('scheduled_services').whereIn('status', ['pending', 'confirmed']).update({ status: 'cancelled' });
@@ -88,6 +91,7 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     const id = await visit(await home());
     await runStationPlacement(NOON);
     await runStationPlacement(NOON);
+    expect(mockSaved.mock.calls).toEqual([['manatee_2026_rgb/27.44000,-82.46000', expect.any(Buffer)]]);
     expect(google.posts).toHaveLength(1);
     expect(await plans()).toMatchObject([{ scheduled_service_id: id, program: 'rodent', status: 'submitted', batch_name: 'batches/1' }]);
     answered(answer());
@@ -97,7 +101,7 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     // 2,000 in at $1.50 and 1,000 out at $7.50 a million, halved for the batch API.
     expect(Number(plan.cost_cents)).toBeCloseTo(0.525, 3);
     expect(plan.spots.length).toBeGreaterThanOrEqual(4);
-    for (const spot of plan.spots) expect(spot).toMatchObject({ type: 'circle', r: 0.035, ref: { lat: 27.44, lng: -82.46, zoom: 20, width: 640, height: 340, photo: 'manatee_2026_rgb' } });
+    for (const spot of plan.spots) expect(spot).toMatchObject({ type: 'circle', r: 0.035, ref: { lat: 27.44, lng: -82.46, zoom: 20, width: 640, height: 340, photo: 'manatee_2026_rgb/27.44000,-82.46000' } });
     expect(mockLedger).toHaveBeenCalledTimes(1);
     expect(await trx('termite_stations').where({ customer_id: (await trx('scheduled_services').where({ id }).first()).customer_id })).toEqual([]);
     expect(mockAlerts).toEqual([]);
@@ -155,7 +159,13 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     google.photoStatus = 503;
     await runStationPlacement(NOON);
     expect(await plans()).toEqual([]);
-    Object.assign(google, { photoStatus: 200, postStatus: 429 });
+    // Our copy of the photo could not be saved: nothing was paid either.
+    google.photoStatus = 200;
+    mockSaved.mockRejectedValueOnce(new Error('storage down'));
+    await runStationPlacement(NOON);
+    expect(google.posts).toEqual([]);
+    expect(await plans()).toEqual([]);
+    google.postStatus = 429;
     await runStationPlacement(NOON);
     expect(await plans()).toEqual([]);
     google.postStatus = 500;
