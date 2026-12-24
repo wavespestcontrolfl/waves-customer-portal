@@ -3729,7 +3729,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     // Traps stay in on sealing day: pulling them then would lock a rat inside with no trap.
     const exclusion = await card({ serviceType: 'Rodent Exclusion Service', serviceKey: 'rodent_exclusion_only' });
     expect(exclusion.visit.visit).toBe(3);
-    expect(exclusion.procedure.steps.join('\n')).toMatch(/Traps already set: .*leave them in until the final check/);
+    expect(exclusion.procedure.steps.join('\n')).toMatch(/Traps already set: .*rebait[^\n]*\nLeave them in until the final check/);
     expect(exclusion.procedure.steps.join('\n')).not.toMatch(/remove every trap/i);
     // The combined service places traps: its follow-up is a trap check.
     const combinedFollow = await card({ serviceType: 'Rodent Exclusion & Trapping Service', serviceKey: 'rodent_exclusion', isFollowup: true });
