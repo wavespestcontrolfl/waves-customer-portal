@@ -15,11 +15,12 @@ const ASKS = {
   did: [],
   products: [],
   expectation: 'It can take several days.',
+  expectationSteps: [{ when: 'After January 6', text: 'If you’re still seeing spiders, tell us.' }],
   stillSeeing: 'spiders',
 };
 const ITEM = {
-  label: 'You told us · Dec 13', words: '“Spiders inside.”', chip: 'Treated', line: 'We treated for spiders with Test Product.',
-  why: { title: 'Why Test Product', text: 'Spiders are listed on its EPA label.' },
+  label: 'You told us · Dec 13', words: '“Spiders inside.”', line: 'We treated for spiders with Test Product.',
+  why: { title: 'Why Test Product', text: 'Spiders are listed on its EPA label.\nIt keeps working.' },
 };
 const product = (name, category) => ({ id: name, product: { name, category, active_ingredient: 'Test', epa_reg: 'N/A' } });
 
@@ -45,7 +46,12 @@ describe('re-service lead report', () => {
     const container = await renderReport({ ...ASKS, items: [ITEM] });
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('we came back for the spiders');
     expect(screen.getByText(ITEM.line)).toBeInTheDocument();
-    expect(screen.getByText(ITEM.why.text)).toBeInTheDocument();
+    expect(screen.getByText('It keeps working.')).toBeInTheDocument();
+    expect(screen.getByText('After January 6').tagName).toBe('DT');
+    // The answer comes first: the report tools print after the products card.
+    const tools = container.querySelector('.report-action-bar');
+    expect(container.querySelector('#products-applied').compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(container.querySelectorAll('.report-action-bar')).toHaveLength(1);
     const details = container.querySelector('#products-applied details');
     expect(details).not.toHaveAttribute('open');
     expect([...details.querySelectorAll('.reservice-did-subject')].map((el) => el.textContent)).toEqual(['Test Product', 'Test Surfactant']);
@@ -58,5 +64,7 @@ describe('re-service lead report', () => {
     const container = await renderReport(ASKS);
     expect(container.querySelector('.reservice-lead-card')).toBeNull();
     expect(container.querySelector('#visit-summary')).not.toBeNull();
+    const tools = container.querySelector('.report-action-bar');
+    expect(tools.compareDocumentPosition(container.querySelector('#service-status')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
