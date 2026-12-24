@@ -10447,16 +10447,16 @@ function officeCartOrdersLive(env = process.env) {
 // GATE_OFFICE_CART_ORDERS reader, on its own line so gate PRs never conflict.
 module.exports.officeCartOrdersLive = officeCartOrdersLive;
 
-// GATE_FINISH_PEST_AND_BAIT read at CALL time (owner 2026-12-24, DARK by default). Strict `=== 'true'`. Changes customer texts and emails.
-function finishPestAndBaitLive(env = process.env) {
-  return env.GATE_FINISH_PEST_AND_BAIT === 'true';
-}
-// GATE_FINISH_PEST_AND_BAIT reader, on its own line so gate PRs never conflict.
-module.exports.finishPestAndBaitLive = finishPestAndBaitLive;
-
 // GATE_LINKED_JOBS_ONE_INVOICE read at CALL time (owner 2026-12-24, DARK by default). Strict `=== 'true'`.
 function linkedJobsOneInvoiceLive(env = process.env) {
   return env.GATE_LINKED_JOBS_ONE_INVOICE === 'true';
 }
 // GATE_LINKED_JOBS_ONE_INVOICE reader, on its own line so gate PRs never conflict.
 module.exports.linkedJobsOneInvoiceLive = linkedJobsOneInvoiceLive;
+
+// GATE_FINISH_PEST_AND_BAIT read at CALL time (owner 2026-12-24, DARK by default). Strict `=== 'true'`. Changes customer texts and emails.
+function finishPestAndBaitLive(env = process.env) {
+  return env.GATE_FINISH_PEST_AND_BAIT === 'true';
+}
+// GATE_FINISH_PEST_AND_BAIT reader, on its own line so gate PRs never conflict.
+module.exports.finishPestAndBaitLive = finishPestAndBaitLive;
