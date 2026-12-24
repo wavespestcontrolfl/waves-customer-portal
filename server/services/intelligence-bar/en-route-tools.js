@@ -119,7 +119,7 @@ async function buildPlan(input) {
     stays_behind: stop.filter((row) => !row.moves).map((row) => row.service),
     still_on_site: open?.customer || null,
     app_intro_email: intro,
-    _version: { id: visit.id, customer: visit.customer_id, technician: visit.technician_id || null, status: visit.status, day: dateOnlyString(visit.scheduled_date), start: visit.window_start || null, service: visit.service_type, message, stop: stop.map((row) => [row.id, row.moves]), open: open?.id || null, intro },
+    _version: { id: visit.id, customer: visit.customer_id, technician: visit.technician_id || null, visit: visit.visit_id || null, status: visit.status, day: dateOnlyString(visit.scheduled_date), start: visit.window_start || null, service: visit.service_type, message, stop: stop.map((row) => [row.id, row.moves]), open: open?.id || null, intro },
     note: 'PREVIEW ONLY: nothing was changed and nothing was sent.',
   };
 }
@@ -173,6 +173,9 @@ async function readBack(plan, messageOutcome) {
   return { success: true, appointment_id: visit.id, customer_name: plan.customer_name, ...message, ...(warning ? { warning } : {}) };
 }
 
+// The approved visit by column, which the handler compares again under the visit's row lock (admin-schedule.js lockApprovedVisit).
+const approvedVisit = (v) => ({ customer_id: v.customer, technician_id: v.technician, visit_id: v.visit, scheduled_date: v.day, window_start: v.start, service_type: v.service });
+
 async function commit(input, actionContext) {
   const pinned = input._verified_en_route_version;
   if (!pinned) return refusal('Use the confirmation card to approve this.', 'approval_required');
@@ -183,7 +186,7 @@ async function commit(input, actionContext) {
   }
   let messageOutcome = null;
   try {
-    const result = await require('../../routes/admin-schedule').markEnRouteFromBar({ visitId: plan.appointment_id, actor: actionContext.technicianId || null });
+    const result = await require('../../routes/admin-schedule').markEnRouteFromBar({ visitId: plan.appointment_id, actor: actionContext.technicianId || null, approved: approvedVisit(plan._version) });
     if (result.status !== 200) return { failed: true, code: 'not_marked', error: `Nothing was changed: ${result.json?.error || 'the visit could not be marked En route'}` };
     messageOutcome = result.messageOutcome;
   } catch (err) {

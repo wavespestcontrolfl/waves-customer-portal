@@ -8,7 +8,7 @@ jest.setTimeout(60000);
 
 postgres('mark_en_route on real Postgres', () => {
   const OFFICE = { isAdmin: true, fullAccess: false, technicianId: null };
-  let db; let tool; let twilio; let send; let today; const saved = {}; const made = [];
+  let db; let tool; let twilio; let send; let today; const saved = {}; const made = []; const techs = [];
   beforeAll(() => {
     process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
     for (const key of ['GATE_IB_PLATFORM', 'GATE_IB_EN_ROUTE']) { saved[key] = process.env[key]; process.env[key] = 'true'; }
@@ -21,6 +21,7 @@ postgres('mark_en_route on real Postgres', () => {
   afterEach(() => jest.restoreAllMocks());
   afterAll(async () => {
     await db('scheduled_services').whereIn('customer_id', made).del().catch(() => {});
+    await db('technicians').whereIn('id', techs).del().catch(() => {});
     for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
     await db.destroy();
   });
@@ -83,6 +84,49 @@ postgres('mark_en_route on real Postgres', () => {
     expect((await read(f)).track_sms_sent_at).toBeTruthy();
     expect((await read({ id: mate })).status).toBe('en_route');
     expect((await read({ id: waiting })).status).toBe('pending');
+  });
+
+  const twoTechs = async () => {
+    const pair = [randomUUID(), randomUUID()];
+    techs.push(...pair);
+    await db('technicians').insert(pair.map((id, i) => ({ id, name: `Fixture Tech ${i}` })));
+    return pair;
+  };
+  const waitUntilBlocked = async () => {
+    for (let i = 0; i < 200; i += 1) {
+      const { rows } = await db.raw("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
+      if (rows.length) return;
+      await new Promise((done) => { setTimeout(done, 25); });
+    }
+    throw new Error('Confirm never reached the row lock');
+  };
+
+  test('a reassignment that lands between the last check and the status write is refused, and nothing is sent', async () => {
+    const [first, second] = await twoTechs();
+    const f = await seed({ visit: { technician_id: first } });
+    const card = await run(f);
+    const dispatch = await db.transaction();
+    await dispatch('scheduled_services').where({ id: f.id }).update({ technician_id: second });
+    const confirming = run(f, card);
+    await waitUntilBlocked();
+    await dispatch.commit();
+    expect(await confirming).toMatchObject({ failed: true, code: 'not_marked' });
+    expect(await read(f)).toMatchObject({ status: 'confirmed', track_state: 'scheduled' });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  test('a reassignment that lands after the status write never names the other technician to the customer', async () => {
+    const [first, second] = await twoTechs();
+    const f = await seed({ visit: { technician_id: first } });
+    const card = await run(f);
+    const tracker = require('../services/track-transitions');
+    const real = tracker.markEnRoute;
+    jest.spyOn(tracker, 'markEnRoute').mockImplementationOnce(async (...args) => {
+      await db('scheduled_services').where({ id: f.id }).update({ technician_id: second });
+      return real(...args);
+    });
+    expect(await run(f, card)).toMatchObject({ success: true, message_sent: false, warning: expect.stringMatching(/customer was not told/) });
+    expect(send).not.toHaveBeenCalled();
   });
 
   test('a customer with these messages turned off is shown so on the card', async () => {
