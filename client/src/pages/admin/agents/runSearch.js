@@ -23,8 +23,9 @@ const STATUSES = [
 function windowOf(period, hours) {
   if (hours) return { hours, label: `Last ${hours} hours`, daysAgo: null };
   if (!period) return { hours: 24, label: "Last 24 hours", daysAgo: null };
-  if (period.skip) return { hours: 48, label: "Yesterday", daysAgo: 1 };
-  if (period.days === 0) return { hours: 24, label: "Today", daysAgo: 0 };
+  // An hour over: the day the clocks go back has 25. runMatches then keeps the ET day alone.
+  if (period.skip) return { hours: 49, label: "Yesterday", daysAgo: 1 };
+  if (period.days === 0) return { hours: 25, label: "Today", daysAgo: 0 };
   const days = Math.min(MAX_DAYS, period.days);
   return { hours: days * 24, label: `Last ${days} days`, daysAgo: null };
 }

@@ -12,8 +12,8 @@ describe("readRunSearch", () => {
     ["90 days", 336, "Last 14 days", [], []],
     ["past month", 336, "Last 14 days", [], []],
     ["999 hours", 336, "Last 336 hours", [], []],
-    ["blog today", 24, "Today", [], ["blog"]],
-    ["blocked yesterday", 48, "Yesterday", ["blocked"], []],
+    ["blog today", 25, "Today", [], ["blog"]],
+    ["blocked yesterday", 49, "Yesterday", ["blocked"], []],
     ["waiting for me", 24, "Last 24 hours", ["awaiting_review"], []],
     ["needs attention", 24, "Last 24 hours", ["failed", "blocked", "awaiting_review"], []],
     ["google reviews", 24, "Last 24 hours", [], ["google", "reviews"]],
@@ -50,5 +50,14 @@ describe("runMatches by day", () => {
   it("yesterday holds on the night the clocks change", () => {
     expect(runMatches(at("2026-11-01T17:00:00Z"), readRunSearch("yesterday"), new Date("2026-11-02T04:30:00Z"))).toBe(false); // still the 1st ET
     expect(runMatches(at("2026-11-01T17:00:00Z"), readRunSearch("yesterday"), new Date("2026-11-02T05:30:00Z"))).toBe(true);
+  });
+
+  it("reads far enough back for the whole of a 25 hour day", () => {
+    const start = new Date("2026-11-01T04:10:00Z"); // 12:10 AM ET on the day the clocks go back
+    for (const [text, now] of [["today", "2026-11-02T04:55:00Z"], ["yesterday", "2026-11-03T04:55:00Z"]]) {
+      const ask = readRunSearch(text);
+      expect(runMatches(at(start.toISOString()), ask, new Date(now))).toBe(true);
+      expect(new Date(now) - ask.hours * 3_600_000).toBeLessThanOrEqual(start.getTime());
+    }
   });
 });
