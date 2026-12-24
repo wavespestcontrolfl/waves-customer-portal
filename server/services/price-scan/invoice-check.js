@@ -16,9 +16,10 @@ const { eligibleVendorPricing } = require('../vendor-pricing-eligibility');
 const { loadMatchCatalog, matchTitleInCatalog } = require('../purchase-receipts/product-matcher');
 const siteOne = require('../purchase-receipts/siteone-invoices');
 const { countsContainers } = require('../purchase-receipts/sweep');
-const { parseMultipack, PACK_CLAIM_RE, PLURAL_CONTAINER_RE } = require('../purchase-receipts/receipt-processor');
+const { sizeClaimMatches, sizeUnit, parseSizeNumber, parseMultipack, PACK_CLAIM_RE, PLURAL_CONTAINER_RE } = require('../purchase-receipts/receipt-processor');
 const { extractSizeToken, quantityToOz, mapAvailability } = require('./extract');
 const { isUnavailable } = require('./compare');
+const { convertInventoryQuantity } = require('../inventory-units');
 const { addETDays, etDateString, startOfETDay } = require('../../utils/datetime-et');
 
 const HISTORY_DAYS = 365; // counting today, like the booked job cost (weekly-scan.js)
@@ -55,6 +56,10 @@ function invoiceLines(invoice, email) {
     .map((line) => ({ ...line, invoice: invoice.number, paidOn }));
 }
 
+const sameUom = (a, b) => a.uom === b.uom || a.uom == null || b.uom == null; // older invoices were read without a unit
+const isReturnOf = (credit, line) => itemKey(line.title) === itemKey(credit.title) && sameUom(line, credit)
+  && cents(line.unitPrice) === cents(credit.unitPrice);
+
 // A return takes its units, and the dollars credited for them, off the newest earlier purchase of the same item at the same
 // price. A credit that names no purchase (a job credit) changes nothing. `lines` are in date order.
 function withoutReturns(lines) {
@@ -63,7 +68,7 @@ function withoutReturns(lines) {
     if (line.quantity > 0) { kept.push({ ...line }); continue; }
     let left = -line.quantity;
     for (let i = kept.length - 1; i >= 0 && left > 0; i -= 1) {
-      if (itemKey(kept[i].title) !== itemKey(line.title) || cents(kept[i].unitPrice) !== cents(line.unitPrice)) continue;
+      if (!isReturnOf(line, kept[i])) continue;
       const off = Math.min(left, kept[i].quantity);
       kept[i].amount = cents(kept[i].amount + line.amount * (off / -line.quantity));
       kept[i].quantity -= off;
@@ -129,7 +134,7 @@ async function loadNewestByItem(conn) {
 // Something we can order now. The seller's own words count too: a "by request" or removed listing is not stock.
 const canOrder = (row) => !isUnavailable(row) && (row.available_quantity == null || Number(row.available_quantity) > 0)
   && !isUnavailable({ availability: mapAvailability(row.availability) })
-  && !/by request|not stocked|removed/i.test(row.availability || '');
+  && !/by[\s_-]*request|not[\s_-]*stocked|removed/i.test(row.availability || '');
 
 // Prices we could buy at today.
 async function loadPrices(conn, now) {
@@ -193,9 +198,9 @@ function pricesOf(product, prices, generics, catalog) {
 // its jobs would be recorded and counted right (approved_product_generics.buy_ok). When a product has a generic that is
 // not, a listing that names neither it nor the brand could be that generic.
 function whatToDo(row, product, generics) {
-  const known = genericsOf(product, generics);
+  const known = generics.filter((g) => !g.former_name && (g.product_id === product.id || isGenericProduct(product, g)));
   const buyable = (g) => g.active && g.buy_ok;
-  const generic = known.find((g) => g.generic_name === row.generic_name
+  const generic = known.find((g) => g.generic_name === row.generic_name || isGenericProduct(product, g)
     || compact(row.vendor_product_url).includes(compact(g.generic_name)));
   if (generic) return { generic: generic.generic_name, action: buyable(generic) ? 'buy' : 'ask_match' };
   return { generic: null, action: known.every(buyable) || namesBrand(row, product) ? 'buy' : 'ask_match' };
@@ -214,9 +219,23 @@ function bestFor(product, rows, generics, scoreVendorRows) {
   };
 }
 
-// One container a unit: not a case, and no pack or count wording ("2-Pack") that could mean several.
+// Ounces in the one size an item's name states, or null. The price reader's own parser first; receipts also know
+// SiteOne's "500 GM." and "2.5-Gallon".
+function ouncesIn(title) {
+  const known = quantityToOz(extractSizeToken(title));
+  if (known != null) return known;
+  const sizes = sizeClaimMatches(title).map(([, number, first, second]) => {
+    const unit = sizeUnit(`${first} ${second || ''}`.trim()) || sizeUnit(first);
+    return unit && ['oz', 'fl_oz'].map((to) => convertInventoryQuantity(parseSizeNumber(number), unit, to)).find((oz) => oz != null);
+  }).filter(Boolean);
+  return sizes.length === 1 ? sizes[0] : null;
+}
+
+const COUNT_RE = /\b\d+\s+[a-z]+s\b/i;
+// One container a unit: not a case, and no pack or count wording ("2-Pack", "2 stations") that could mean several.
 const isOneContainer = (line) => (line.uom == null || countsContainers(line.uom, line.title))
-  && !parseMultipack(line.title) && !PACK_CLAIM_RE.test(line.title) && !PLURAL_CONTAINER_RE.test(line.title);
+  && !parseMultipack(line.title) && !PACK_CLAIM_RE.test(line.title) && !PLURAL_CONTAINER_RE.test(line.title)
+  && !(line.ounces == null && COUNT_RE.test(line.title));
 
 // What one unit of this line would cost at the best price, unrounded. Null when the line is not one container, or its
 // size cannot be put on the best price's basis.
@@ -236,11 +255,10 @@ function gapOf(line, best) {
   return { perUnit: cents(gap), dollars: cents(line.amount - cents(price * line.quantity)), checkItem: false };
 }
 
-// Two lines sold the same way: one container each, of the same size and unit (older invoices were read without a unit).
+// Two lines sold the same way: one container each, of the same size and unit.
 // A size that could not be read is only the same when the whole item name is.
 const sameSize = (a, b) => (a.ounces == null && b.ounces == null ? itemKey(a.title) === itemKey(b.title) : a.ounces === b.ounces);
-const sameUnit = (a, b) => a === b || (isOneContainer(a) && isOneContainer(b) && sameSize(a, b)
-  && (a.uom === b.uom || a.uom == null || b.uom == null));
+const sameUnit = (a, b) => a === b || (isOneContainer(a) && isOneContainer(b) && sameSize(a, b) && sameUom(a, b));
 // Prices more than WRONG_ITEM_PCT apart are two different things under one name, not a price change.
 const closePrice = (a, b) => Math.min(a.unitPrice, b.unitPrice) >= Math.max(a.unitPrice, b.unitPrice) * (1 - WRONG_ITEM_PCT);
 
@@ -255,11 +273,17 @@ function savedOn(lines) {
   });
 }
 
+// Too cheap to be sure it is the same thing: check it. Not cheaper than what we pay: keep buying where we do.
+function actionOn(gap, best) {
+  if (gap.checkItem) return 'check_item';
+  return gap.perUnit > 0 ? best.action : 'keep';
+}
+
 // One product's (or one unmatched listing's) lines in date order -> what we pay now against the best and the past.
 function summarizeItem(key, lines, { best, product, fromDay }) {
   const latest = lines[lines.length - 1];
   const recent = lines.filter((l) => l.paidOn >= fromDay);
-  const alike = lines.filter((l) => sameUnit(l, latest) && closePrice(l, latest));
+  const alike = lines.filter((l) => l.generic === latest.generic && sameUnit(l, latest) && closePrice(l, latest));
   const before = alike.filter((l) => l.paidOn < latest.paidOn);
   const lowest = before.reduce((low, l) => (!low || l.unitPrice <= low.unitPrice ? l : low), null);
   const overpaid = gapOf(latest, best).perUnit;
@@ -273,7 +297,7 @@ function summarizeItem(key, lines, { best, product, fromDay }) {
     yearlySpend: cents(sumOf(lines, (l) => l.amount)),
     best: bestPrice == null ? null : {
       price: cents(bestPrice), vendor: best.vendor, generic: best.generic, shipping: best.shipping, url: best.url, checkedOn: best.checkedOn,
-      action: gapOf(latest, best).checkItem ? 'check_item' : best.action, // too cheap to be sure it is the same thing
+      action: actionOn(gapOf(latest, best), best),
     },
     checkItem: recent.some((l) => gapOf(l, best).checkItem),
     overpaidPerUnit: overpaid, risePerUnit: rise,
@@ -301,7 +325,9 @@ function groupLines(lines, lookup) {
     const product = productOf(line.title, lookup);
     const key = product ? String(product.id) : `title:${itemKey(line.title)}`;
     if (!groups.has(key)) groups.set(key, { product, lines: [] });
-    groups.get(key).lines.push({ ...line, ounces: quantityToOz(extractSizeToken(line.title)) });
+    // One product can hold the brand's listing and its generic's: each keeps its own price history.
+    const generic = lookup.generics.find((g) => itemKey(line.title).includes(compact(g.generic_name)))?.generic_name || null;
+    groups.get(key).lines.push({ ...line, generic, ounces: ouncesIn(line.title) });
   }
   return groups;
 }
@@ -324,7 +350,7 @@ async function runInvoiceCheck({ conn = dbModule, now = new Date(), days = DEFAU
   ]);
   const byId = new Map(catalog.products.map((p) => [p.id, p]));
   const fromDay = etDateString(addETDays(now, 1 - days));
-  const lookup = { catalog, listingKeys, byId };
+  const lookup = { catalog, listingKeys, byId, generics };
   const saved = totalSaved(allLines, lookup, generics);
   const yearStart = etDateString(yearBefore(now));
   const lines = allLines.filter((l) => l.paidOn >= yearStart);
@@ -354,7 +380,7 @@ async function invoiceSpendByProduct(conn = dbModule, { now = new Date() } = {})
     ]);
     const byId = new Map(catalog.products.map((p) => [p.id, p]));
     const spend = new Map();
-    for (const { product, lines: bought } of groupLines(lines, { catalog, listingKeys, byId }).values()) {
+    for (const { product, lines: bought } of groupLines(lines, { catalog, listingKeys, byId, generics: [] }).values()) {
       if (product) spend.set(product.id, cents(sumOf(bought, (l) => l.amount)));
     }
     return spend;

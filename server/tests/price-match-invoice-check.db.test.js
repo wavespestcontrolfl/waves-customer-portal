@@ -160,6 +160,25 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
       expect(await check(name)).toBeUndefined();
     });
 
+    test('a listing sold by request is no price, in any spelling', async () => {
+      const name = await product('Plumdrex One', 80, { availability: 'by_request' });
+      await invoice(next(), '2026-12-10', [[`${name} 16 oz.`, 1, 100]]);
+      expect(await check(name)).toBeUndefined();
+    });
+
+    test('a size written the SiteOne way ("0.125-Gallon") is read', async () => {
+      const name = await product('Plumdrex Two', 80);
+      await invoice(next(), '2026-12-10', [[`${name} 0.125-Gallon`, 1, 100]]);
+      expect(await check(name)).toMatchObject({ overpaidInWindow: 20, best: { price: 80, action: 'buy' } });
+    });
+
+    test('a price that went up is not a reason to buy where it costs more', async () => {
+      const name = await product('Plumdrex Three', 120);
+      await invoice(next(), '2026-12-01', [[`${name} 16 oz.`, 1, 90]]);
+      await invoice(next(), '2026-12-10', [[`${name} 16 oz.`, 1, 100]]);
+      expect(await check(name)).toMatchObject({ risePerUnit: 10, overpaidPerUnit: 0, best: { price: 120, action: 'keep' } });
+    });
+
     test('a saved price that includes sales tax is compared before tax', async () => {
       const name = await product('Zorvex Charlie', 100, { tax_rate: 0.07, landed_cost: 107 });
       await invoice(next(), '2026-12-10', [[`${name} 16 oz.`, 1, 105]]);
@@ -317,8 +336,8 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
     });
 
     test('sizes that cannot be read are never compared as the same size', async () => {
-      expect(await savedAfter(await product('Zorvex Xray', 88), [['2026-12-10', ['30 widgets', 1, 100]]], ['2026-12-26', ['20 widgets', 1, 88]])).toBe(0);
-      expect(await savedAfter(await product('Zorvex Yankee', 88), [['2026-12-10', ['20 widgets', 1, 100]]], ['2026-12-26', ['20 widgets', 1, 88]])).toBe(12);
+      expect(await savedAfter(await product('Zorvex Xray', 88), [['2026-12-10', ['Size 30', 1, 100]]], ['2026-12-26', ['Size 20', 1, 88]])).toBe(0);
+      expect(await savedAfter(await product('Zorvex Yankee', 88), [['2026-12-10', ['Size 20', 1, 100]]], ['2026-12-26', ['Size 20', 1, 88]])).toBe(12);
     });
 
     test('a longer name is another formulation, and a seller we switched off is not a seller', async () => {
@@ -348,6 +367,37 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
       const name = await product('Zorvex Birch', 30, { shipping_cost: null, landed_cost: null });
       await invoice(next(), '2026-12-10', [[`${name} 16 oz.`, 1, 100]]);
       expect((await check(name)).best).toMatchObject({ action: 'check_item', shipping: { amount: expect.any(Number), basis: expect.any(String) } });
+    });
+
+    test('a restricted generic is not something to buy on its own row either', async () => {
+      const brand = await product('Zorvex Cedar', 100);
+      const generic = await product('Quillmark Cedar', 80);
+      const [{ id }] = await knex('products_catalog').where({ name: brand }).select('id');
+      await knex('approved_product_generics').insert({ product_name: brand, product_id: id, generic_name: generic, approved_on: '2026-12-02' });
+      await invoice(next(), '2026-12-10', [[`${generic} 16 oz.`, 1, 100]]);
+      expect((await check(generic)).best).toMatchObject({ price: 80, generic, action: 'ask_match' });
+    });
+
+    test('a generic bought between two purchases of the brand is not a price rise', async () => {
+      const brand = await product('Zorvex Fir', 100);
+      const [{ id }] = await knex('products_catalog').where({ name: brand }).select('id');
+      await knex('approved_product_generics').insert({ product_name: brand, product_id: id, generic_name: 'Quillmark Fir', approved_on: '2026-12-02' });
+      await price(id, ids.siteone, 88, '16 fl oz', siteOneUrl('9999-quillmark-fir-16-oz')); // the generic's listing, saved on the brand
+      for (const [day, title, amount] of [['2026-12-08', brand, 96], ['2026-12-10', 'Quillmark Fir', 88], ['2026-12-12', brand, 100]]) {
+        await invoice(next(), day, [[`${title} 16 oz.`, 1, amount]]);
+      }
+      expect(await check(brand)).toMatchObject({ lowest: { price: 96, on: '2026-12-08' }, previous: { price: 96 }, risePerUnit: 4, boughtInWindow: 3 });
+    });
+
+    test('a count in the name is not one piece, and a case credit does not return a single', async () => {
+      const name = await product('Zorvex Dogwood', 10, { quantity: '1 station' });
+      await knex('products_catalog').where({ name }).update({ container_size: '1 station', unit_size_oz: null });
+      await invoice(next(), '2026-12-10', [[`${name} 2 stations`, 1, 14]]);
+      expect(await check(name)).toBeUndefined();
+      const single = await product('Zorvex Elm', 80);
+      await invoice(next(), '2026-12-10', [[`${single} 16 oz.`, 1, 100]]);
+      await invoice(next(), '2026-12-12', [[`${single} 16 oz.`, -1, 100, 'CS']], { tax: -7 });
+      expect(await check(single)).toMatchObject({ boughtInWindow: 1, overpaidInWindow: 20 });
     });
   });
 });
