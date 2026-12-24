@@ -82,6 +82,7 @@ const {
 const { FORMER_CUSTOMER_STAGES } = require('../services/customer-stages');
 const { seriesCustomerSkipReason, SERIES_CUSTOMER_COLUMNS } = require('../services/series-customer-eligibility');
 const MODELS = require('../config/models');
+const { counterpartServiceName } = require('../config/service-name-aliases');
 const { isAreaAddOnCatalogKey } = require('../services/pricing-engine/constants');
 const {
   PRICE_SERVICE_SERVICE_KEYS, PRICE_SERVICE_PRICE_KEYS, PRICE_SERVICE_OVERRIDE_KEYS,
@@ -9212,10 +9213,12 @@ function requestedServiceLines(serviceType, serviceId, serviceAddons) {
     : [])];
   const norm = (n) => String(n || '').trim().toLowerCase();
   const uniq = (xs) => [...new Set(xs.filter(Boolean))];
+  // A renamed service is the same line under either name.
+  const bothNames = (l) => [norm(l.name), norm(counterpartServiceName(l.name))];
   return {
     ids: uniq(lines.map((l) => (l.id ? String(l.id) : null))),
-    names: uniq(lines.map((l) => norm(l.name))),
-    idlessNames: uniq(lines.filter((l) => !l.id).map((l) => norm(l.name))),
+    names: uniq(lines.flatMap(bothNames)),
+    idlessNames: uniq(lines.filter((l) => !l.id).flatMap(bothNames)),
   };
 }
 
@@ -31665,6 +31668,7 @@ function blackoutDateString(value) {
 }
 
 router._test = {
+  requestedServiceLines,
   makeRecurringWelcomeCandidate, sendMakeRecurringWelcome,
   assertLockedEstimateAddOns, LINKED_ESTIMATE_COLUMNS, postedAreaAddOnLines, assertAreaAddOnEdit, requestedAreaAddOnServiceKeys,
   areaAddOnVisitIdsForFeed, AREA_ADDON_LOOKUP_FAILED, postedAreaAddOnTotals,

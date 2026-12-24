@@ -10,6 +10,8 @@ const { SERVICE_RENAMES, counterpartServiceName } = require('../config/service-n
 const { serviceNameCandidates } = require('../services/service-completion-profiles');
 const { filterAndRankServices } = require('../../shared/service-search.cjs');
 const TaxCalculator = require('../services/tax-calculator');
+const expectedMinutes = require('../services/scheduling/expected-service-minutes');
+const { requestedServiceLines } = require('../routes/admin-schedule')._test;
 const { resolveCloseoutRequirementsForJobs } = require('../services/service-closeout-requirements');
 const { normalizeBookingServiceKey, canonicalBookingServiceLabel } = require('../routes/booking')._internals;
 
@@ -99,6 +101,39 @@ describe('both names keep working', () => {
   test.each([OLD, NEW, 'Dead Rodent Removal & Odor Control'])('a booking request that only sends the label "%s" is accepted under the new name', (label) => {
     expect(normalizeBookingServiceKey(label)).toBe(KEY);
     expect(canonicalBookingServiceLabel(label)).toBe(NEW);
+  });
+
+  describe('scheduling minutes for a visit that only has a name', () => {
+    const row = (name, min = 45, max = 75) => ({ service_key: KEY, name, min_duration_minutes: min, max_duration_minutes: max });
+    const minutes = async (rows, serviceType) => {
+      expectedMinutes.clearExpectedServiceMinutesCache();
+      return expectedMinutes.expectedServiceMinutes(() => ({ select: async () => rows }), { serviceType, windowMinutes: 90 });
+    };
+    afterEach(() => expectedMinutes.clearExpectedServiceMinutesCache());
+
+    test.each([[OLD, NEW], [NEW, NEW], [NEW, OLD]])('"%s" reads the row named "%s"', async (visitName, rowName) => {
+      expect(await minutes([row(rowName)], visitName)).toBe(60);
+    });
+
+    test('a name two rows share still resolves to nothing, even when the other name has one row', async () => {
+      expect(await minutes([row(NEW), row(NEW)], OLD)).toBe(90);
+      expect(await minutes([row(OLD), row(OLD), row(NEW)], OLD)).toBe(90);
+    });
+  });
+
+  test('the double-booking check sees both names as the same service', () => {
+    const both = [OLD, NEW].map((n) => n.toLowerCase()).sort();
+    for (const name of [OLD, NEW]) {
+      const lines = requestedServiceLines(name, null, []);
+      expect([...lines.names].sort()).toEqual(both);
+      expect([...lines.idlessNames].sort()).toEqual(both);
+    }
+    expect(requestedServiceLines('Rodent Trapping Service', 'svc-9', []).names).toEqual(['rodent trapping service']);
+  });
+
+  test('typing the whole old name in the service picker still finds it', () => {
+    const rows = [{ name: NEW, service_key: KEY, category: 'rodent' }, { name: 'Rodent Trapping Service', service_key: 'rodent_trapping', category: 'rodent' }];
+    expect(filterAndRankServices(rows, OLD).map((r) => r.service_key)).toEqual([KEY]);
   });
 
   // The tax rule is found by looking for the visit's name inside the rule's label, so the label must keep the long name.
