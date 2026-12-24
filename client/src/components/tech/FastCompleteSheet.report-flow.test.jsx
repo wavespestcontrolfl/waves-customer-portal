@@ -627,7 +627,6 @@ describe('generate and read', () => {
     fireEvent.change(screen.getByLabelText('Search tips'), { target: { value: 'porch' } });
     fireEvent.click(screen.getByRole('button', { name: /Warm porch bulbs/ }));
     expect(screen.getByRole('button', { name: /Warm porch bulbs/ }).textContent).toContain('reduce night bugs and spider webs.');
-    expect(screen.getByText('Paired from tip')).toBeTruthy();
     expect(screen.getByText('Why Spiders Come Back After Treatment')).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
@@ -661,22 +660,20 @@ describe('generate and read', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
     // The service's tip is on BEFORE /blog-posts resolves
     expect((await screen.findByRole('button', { name: /Warm porch bulbs/ })).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.queryByText('Paired from tip')).toBeNull();
+    expect(screen.queryByText('Why Spiders Come Back After Treatment')).toBeNull();
 
     // Now resolve /blog-posts -> paired post appears automatically
     resolveBlog({ available: true, posts: [linkedPost] });
-    expect(await screen.findByText('Paired from tip')).toBeTruthy();
-    expect(screen.getByText('Why Spiders Come Back After Treatment')).toBeTruthy();
+    expect(await screen.findByText('Why Spiders Come Back After Treatment')).toBeTruthy();
 
     // Manually removing the blog post keeps it removed (even after previewing the report and returning)
-    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
-    await waitFor(() => expect(screen.queryByText('Paired from tip')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Remove blog' }));
+    await waitFor(() => expect(screen.queryByText('Why Spiders Come Back After Treatment')).toBeNull());
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
     await screen.findByText('What we found');
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     await screen.findByRole('button', { name: 'Remove tip' });
-    expect(screen.queryByText('Paired from tip')).toBeNull();
     expect(screen.queryByText('Why Spiders Come Back After Treatment')).toBeNull();
   });
 
@@ -705,7 +702,6 @@ describe('generate and read', () => {
       />,
     );
     expect(await screen.findByText('Ghost Ants in Sarasota Kitchens')).toBeTruthy();
-    expect(screen.queryByText('Paired from tip')).toBeNull();
     unmount();
 
     // Undo preserves saved blogPostId immediately even if the blog lookup fails
@@ -740,7 +736,6 @@ describe('generate and read', () => {
     );
     await screen.findByRole('button', { name: 'Remove tip' });
     expect(screen.queryByText('Why Spiders Come Back After Treatment')).toBeNull();
-    expect(screen.queryByText('Paired from tip')).toBeNull();
   });
 
   test('a photo read still landing after the manager closes holds the send', async () => {
@@ -1429,14 +1424,14 @@ describe('the Waves blog post', () => {
     expect(request.bodies('/complete')[0].blogPostId).toBe(POST.id);
   });
 
-  test('Remove takes the pick back off', async () => {
+  test('its × takes the pick back off', async () => {
     const request = makeRequest({ blog: offered });
     await openSheet(request);
     const editExtras = screen.queryByRole('button', { name: 'Edit Tip & blog post' });
     if (editExtras) fireEvent.click(editExtras);
     fireEvent.change(await screen.findByLabelText('Search the Waves blog'), { target: { value: 'ghost ants' } });
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(POST.title) }));
-    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove blog' }));
     expect(screen.getByLabelText('Search the Waves blog')).toBeTruthy();
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));

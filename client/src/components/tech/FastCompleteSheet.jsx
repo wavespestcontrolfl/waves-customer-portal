@@ -2778,7 +2778,6 @@ function VisitTipAndBlogSection({ tips, blog, form, setCustomTip, tipBlog, locke
           serviceId={mic?.serviceId}
           search={blog.search}
           value={form.blogPost}
-          pairedFromTip={Boolean(tipBlog.pairedPostId && form.blogPost?.id === tipBlog.pairedPostId)}
           locked={locked}
           onChange={tipBlog.changeBlog}
         />
