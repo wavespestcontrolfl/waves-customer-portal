@@ -689,14 +689,15 @@ async function wateringLineFor(svc) {
   }
 }
 
-// Where the visit is: its stamped address, with what the stamp leaves out (all of it, or the unit) from its own property,
+// Where the visit is: its stamped address, with what the stamp leaves out (all of it, the unit, the city) from its own property,
 // which may be a rental.
 async function withPropertyPlace(svc) {
-  if (svc.service_address_line2 || !svc.property_id) return svc;
+  if (!svc.property_id) return svc;
   const p = await db('customer_properties').where({ id: svc.property_id, customer_id: svc.customer_id }).first('address_line1', 'address_line2', 'city', 'zip');
   if (!p?.address_line1) return svc;
   const place = { service_address_line1: p.address_line1, service_address_line2: p.address_line2, service_address_city: p.city, service_address_zip: p.zip };
-  return svc.service_address_line1 ? inheritReferenceUnit(svc, place) : { ...svc, ...place };
+  if (!svc.service_address_line1) return { ...svc, ...place };
+  return { ...inheritReferenceUnit(svc, place), service_address_city: svc.service_address_city || p.city, service_address_zip: svc.service_address_zip || p.zip };
 }
 
 // "Before your lawn visit" card (owner 2026-11-14, no gate: a page card with no write). Additive: `{ lawnPrep: { petsOnFile,
