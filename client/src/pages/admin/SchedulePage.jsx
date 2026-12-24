@@ -101,6 +101,7 @@ import VisitPhotoReview from "../../components/tech/VisitPhotoReview";
 import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
 import StopLookFor from "../../components/admin/StopLookFor";
+import StopDocuments from "../../components/admin/StopDocument";
 import { visitProductRates, visitProtocolForAsk } from "../../lib/visit-product-rates";
 import { shownTanks } from "../../lib/pest-tanks";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
@@ -7412,7 +7413,6 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, s
       {pending && <span style={{ fontSize: 14, color: D.muted }}>Checking the amounts…</span>}
     </>
   );
-  const docLink = { ...D.action, flex: 1, boxSizing: "border-box", display: "inline-flex", alignItems: "center", justifyContent: "center", textDecoration: "none" };
   return (
     <Frame title={<span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}><ProductPhotoById productId={p.id} size={40} />{jobCardProductTitle(p)}</span>} right={right} aside={use && <JobCardUse name={p.name} use={use} D={D} />} summary={<JobCardRates rates={rates} pending={pending} D={D} />} defaultOpen={Boolean(p.governed)} D={D} domId={`job-card-product-${jobCardRowId(p)}`}>
       <div style={{ fontSize: 16, color: D.text, marginTop: 10, display: "grid", gap: 8 }}>
@@ -7432,12 +7432,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, s
         )}
         {p.stockNote && <div style={{ color: D.muted }}>{p.stockNote}</div>}
         {p.rotation && <div style={{ color: D.muted }}>{p.rotation}</div>}
-        {(p.labelUrl || p.sdsUrl) && (
-          <div style={{ display: "flex", gap: 8 }}>
-            {p.labelUrl && <a href={p.labelUrl} target="_blank" rel="noreferrer" style={docLink}>Label</a>}
-            {p.sdsUrl && <a href={p.sdsUrl} target="_blank" rel="noreferrer" style={docLink}>Safety sheet</a>}
-          </div>
-        )}
+        <StopDocuments product={p} D={D} />
         {/* While a tick is re-read the order is sized for the old selection, so there is no order button; it comes
             back idle (any open confirmation gone) with the new quantity. */}
         {!pending && <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={serviceId} D={D} />}

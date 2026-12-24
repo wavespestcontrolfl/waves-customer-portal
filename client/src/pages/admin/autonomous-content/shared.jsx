@@ -1,5 +1,7 @@
-import { Button, cn } from "../../../components/ui";
-import { ArrowLeft, ExternalLink } from "lucide-react";
+// admin-ui-standard: v1
+import React from "react";
+import { CompactStatItem, CompactStatSummary } from "../../../components/admin/CompactStatSummary";
+import { Badge, Button, Card, CardHeader, CardTitle, Field, Textarea, cn } from "../../../components/ui";
 
 export const ACTIVITY_STATUSES = {
   pending: "Queued",
@@ -11,7 +13,7 @@ export const ACTIVITY_STATUSES = {
 };
 
 export function formatDate(value) {
-  if (!value) return "—";
+  if (!value) return "";
   try {
     return new Date(value).toLocaleString(undefined, {
       timeZone: "America/New_York",
@@ -21,12 +23,12 @@ export function formatDate(value) {
       minute: "2-digit",
     });
   } catch {
-    return "—";
+    return "";
   }
 }
 
 export function gateTag(summary, qualityGate) {
-  if (!summary) return { tone: "neutral", label: "—" };
+  if (!summary) return { tone: "neutral", label: "" };
   // comparison_ok === false means the comparison-table gate failed (named
   // competitors); it previously wasn't checked here, so a failing draft
   // could show "Gate passed".
@@ -57,57 +59,20 @@ export function isNamedCompetitor(item) {
   return item?.skip_reason === "named_competitor_review";
 }
 
-export function PillTab({ active, onClick, children }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={cn(
-        "min-h-11 rounded-[10px] border px-1 sm:px-4 text-14 font-medium transition-colors u-focus-ring",
-        active
-          ? "border-[var(--waves-ice-border)] bg-[var(--waves-ice)] text-[var(--waves-ocean)]"
-          : "border-transparent text-[var(--text-secondary)] hover:bg-[var(--waves-ice)]",
-      )}
-    >
-      {children}
-    </button>
-  );
+export function KpiRow({ children }) {
+  return <CompactStatSummary columns={4} className="mb-4">{children}</CompactStatSummary>;
 }
 
-export function KpiRow({ children, cols = 4 }) {
-  return (
-    <div className={cn("mb-4 grid grid-cols-2 gap-2.5 sm:gap-3", cols === 3 ? "sm:grid-cols-3" : "sm:grid-cols-4")}>
-      {children}
-    </div>
-  );
+export function Kpi({ label, value }) {
+  return <CompactStatItem label={label} value={value} />;
 }
 
-export function Kpi({ label, value, emphasize }) {
+export function ListHeader({ title, count }) {
   return (
-    <div className="rounded-2xl border border-zinc-200 bg-white p-3 sm:p-4">
-      <div className="text-14 uppercase tracking-label text-[var(--text-secondary)]">{label}</div>
-      <div
-        className={cn(
-          "mt-1 text-22 leading-none tabular-nums sm:text-28",
-          emphasize ? "font-medium text-[var(--waves-ocean)]" : "text-zinc-900",
-        )}
-      >
-        {value}
-      </div>
-    </div>
-  );
-}
-
-export function ListHeader({ icon: Icon, title, count }) {
-  return (
-    <div className="mb-2.5 flex items-center gap-2">
-      <Icon size={15} strokeWidth={2} className="text-[var(--waves-ring-quality)]" />
-      <span className="text-14 uppercase tracking-label text-zinc-500">{title}</span>
-      {typeof count === "number" && (
-        <span className="rounded-full bg-zinc-100 px-2 text-14 tabular-nums text-zinc-500">{count}</span>
-      )}
-    </div>
+    <h2 className="m-0 mb-2 flex items-center justify-between gap-2 text-16 font-medium text-ink-primary">
+      {title}
+      {typeof count === "number" && <span className="u-nums text-14 text-ink-secondary">{count}</span>}
+    </h2>
   );
 }
 
@@ -118,10 +83,10 @@ export function RowCard({ active, onClick, children }) {
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        "w-full rounded-2xl border p-3 text-left transition-colors sm:p-4 u-focus-ring",
+        "ui-card w-full rounded-md border-hairline p-4 text-left u-focus-ring",
         active
           ? "border-[var(--waves-ocean)] bg-[var(--waves-ice)]"
-          : "border-zinc-200 bg-white hover:border-[var(--waves-ocean)]",
+          : "border-zinc-200 bg-white hover:bg-[var(--surface-hover)]",
       )}
     >
       {children}
@@ -130,74 +95,70 @@ export function RowCard({ active, onClick, children }) {
 }
 
 export function Panel({ children }) {
-  return <div className="overflow-hidden rounded-2xl border border-zinc-200 bg-white">{children}</div>;
+  return <Card className="overflow-hidden">{children}</Card>;
 }
 
-export function PanelHeader({ icon: Icon, title, onBack }) {
+// On phones the detail takes the list's place, so it carries the way back.
+export function PanelHeader({ title, onBack }) {
   return (
-    <div className="flex items-center gap-2 border-b border-zinc-200 px-4 py-3">
-      <button
-        type="button"
-        onClick={onBack}
-        className="-ml-1 inline-flex min-h-11 items-center gap-1 rounded-full px-1.5 text-14 text-zinc-600 hover:bg-zinc-100 lg:hidden u-focus-ring"
-      >
-        <ArrowLeft size={15} strokeWidth={2} /> Back
-      </button>
-      <Icon size={15} strokeWidth={2} className="text-[var(--waves-ring-quality)]" />
-      <span className="text-14 uppercase tracking-label text-zinc-500">{title}</span>
-    </div>
+    <CardHeader className="flex items-center justify-between gap-2">
+      <CardTitle>{title}</CardTitle>
+      <Button variant="ghost" className="lg:hidden" onClick={onBack}>Back</Button>
+    </CardHeader>
   );
 }
 
 export function Empty({ children }) {
-  return (
-    <div className="rounded-2xl border border-zinc-200 bg-white p-8 text-center text-14 text-[var(--text-secondary)]">{children}</div>
-  );
+  return <p className="m-0 px-4 py-8 text-center text-14 text-ink-secondary">{children}</p>;
 }
+
+const TAG_TONES = { forest: "accent", alert: "alert" };
 
 export function Tag({ tone = "neutral", className, children }) {
-  const cls = {
-    neutral: "bg-zinc-100 text-zinc-600",
-    green: "bg-[var(--waves-ice)] text-[var(--waves-ring-quality)]",
-    forest: "bg-[var(--waves-ice)] text-[var(--waves-ocean)]",
-    alert: "bg-[var(--waves-tint-alert-bg)] text-[var(--waves-ring-alert)]",
-  }[tone];
   return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-medium",
-        "text-14",
-        cls,
-        className,
-      )}
-    >
+    <Badge tone={TAG_TONES[tone] || "neutral"} className={cn(tone === "green" && "!text-[var(--waves-ring-quality)]", className)}>
       {children}
-    </span>
+    </Badge>
   );
 }
 
-export function Field({ label, value }) {
+// Label and value pairs. A pair with nothing to say is left out.
+export function Facts({ rows }) {
   return (
-    <div className="grid grid-cols-[84px_minmax(0,1fr)] gap-2 text-14">
-      <span className="text-[var(--text-secondary)]">{label}</span>
-      <span className="break-words text-zinc-900">{value}</span>
+    <div className="grid gap-2">
+      {rows.filter(([, value]) => value).map(([label, value]) => (
+        <div key={label} className="grid grid-cols-[84px_minmax(0,1fr)] gap-2 text-14">
+          <span className="text-ink-secondary">{label}</span>
+          <span className="text-ink-primary [overflow-wrap:anywhere]">{value}</span>
+        </div>
+      ))}
     </div>
   );
 }
 
+export function ReviewNote({ value, onChange }) {
+  return (
+    <Field label="Reviewer note (optional)">
+      <Textarea value={value} onChange={(event) => onChange(event.target.value)} rows={3} />
+    </Field>
+  );
+}
+
+// `ok` marks a section that passed or failed a check; leave it out otherwise.
 export function Section({ icon: Icon, ok, title, children }) {
   return (
-    <div className="border-t border-zinc-200 pt-4">
-      <div className="mb-2 flex items-center gap-2">
-        {Icon && (
+    <div className="border-t border-hairline border-zinc-200 pt-4">
+      <h4 className="m-0 mb-2 flex items-center gap-2 text-14 font-medium text-ink-primary">
+        {Icon && ok !== undefined && (
           <Icon
-            size={15}
+            size={16}
             strokeWidth={2}
-            className={ok === undefined ? "text-zinc-500" : ok ? "text-[var(--waves-ring-quality)]" : "text-[var(--waves-ring-alert)]"}
+            aria-hidden="true"
+            className={ok ? "text-[var(--waves-ring-quality)]" : "text-alert-fg"}
           />
         )}
-        <span className="text-14 uppercase tracking-label text-zinc-500">{title}</span>
-      </div>
+        {title}
+      </h4>
       {children}
     </div>
   );
@@ -210,9 +171,8 @@ export function ExternalAnchor({ href, label }) {
       target="_blank"
       rel="noreferrer"
       onClick={(event) => event.stopPropagation()}
-      className="inline-flex w-fit items-center gap-1.5 text-14 font-medium text-[var(--waves-ring-quality)] hover:underline"
+      className="inline-flex min-h-11 w-fit items-center text-14 font-medium text-[var(--waves-ocean)] u-focus-ring"
     >
-      <ExternalLink size={14} strokeWidth={2} />
       {label}
     </a>
   );
@@ -222,7 +182,7 @@ export function LinkContext({ title, value }) {
   if (!value) return null;
   return (
     <Section title={title}>
-      <div className="max-h-44 overflow-y-auto whitespace-pre-wrap rounded-md bg-[var(--surface-page)] p-3 text-14 leading-relaxed text-zinc-600">
+      <div className="max-h-44 overflow-y-auto whitespace-pre-wrap rounded-md bg-[var(--surface-page)] p-3 text-14 leading-relaxed text-ink-secondary">
         {value}
       </div>
     </Section>
@@ -239,24 +199,27 @@ export function scorePercent(value) {
 // "patch_candidate" reads "patch candidate".
 export const codeWords = (value) => String(value || "").replace(/_/g, " ");
 
+// A reason is a code or free text. Only a code is reworded; text may name a file.
+export const reasonText = (value) => (/^\w+$/.test(value || "") ? codeWords(value) : value);
+
 export function yesNo(value) {
   if (value === true) return "yes";
   if (value === false) return "no";
-  return "—";
+  return "";
 }
 
+// A set of answers, one of which can publish, so all of them stay in view:
+// a swipe row would hide Dismiss past the edge of a phone.
 export function DecisionButtons({ actions, allowed, pending, disabled = false, onDecision }) {
   return (
-    <div className="flex flex-wrap gap-2">
-      {actions.map(({ decision, label, icon: Icon, variant }) => (
+    <div role="group" aria-label="Review decisions" className="grid grid-cols-2 gap-2 sm:flex">
+      {actions.map(({ decision, label, quiet }) => (
         <Button
           key={decision}
-          variant={variant}
-          className="flex-1"
+          variant={quiet ? "ghost" : "primary"}
           disabled={disabled || !!pending || !allowed[`can_${decision}`]}
           onClick={() => onDecision(decision)}
         >
-          <Icon size={15} strokeWidth={2} />
           {pending === decision ? "Working…" : label}
         </Button>
       ))}

@@ -385,6 +385,16 @@ const TABS = [
 ];
 const VISIBLE_TABS = TABS.filter((t) => !t.hiddenFromNav);
 
+const AUTOPILOT_VIEWS = [
+  { key: "content", label: "Content" },
+  { key: "review", label: "Review" },
+  { key: "links", label: "Links" },
+  { key: "impact", label: "Impact" },
+];
+const AUTOPILOT_LOADING = (
+  <p className="m-0 py-8 text-center text-14 text-ink-secondary">Loading autopilot...</p>
+);
+
 // Post lifecycle statuses are a sub-filter inside the Posts tab (was four
 // separate top-level tabs: Published/Drafts/Queued/Ideas). Keys are the
 // actual blog_posts.status values; counts come from
@@ -432,19 +442,14 @@ function BlogPage() {
   // Posts, so legacy deep links (?tab=drafts|queued|ideas|published) resolve to
   // the Posts tab with the matching status instead of silently opening Published.
   const legacyPostStatus = LEGACY_POST_TAB[paramTab];
-  const tab = legacyPostStatus
-    ? "posts"
-    : TABS.some((t) => t.key === paramTab)
-      ? paramTab
-      : "posts";
+  const tab = !legacyPostStatus && TABS.some((t) => t.key === paramTab) ? paramTab : "posts";
 
   // Posts sub-filter (Published/Drafts) is URL-backed via ?status=
   // so it survives refresh / bookmark / share. Legacy ?tab=drafts|queued|ideas|
   // published links still resolve (via legacyPostStatus) and stay stable on
   // reload — no normalization needed, since postStatus is derived, not stored.
-  const VALID_POST_STATUSES = POST_STATUSES.map((s) => s.key);
   const paramStatus = searchParams.get("status");
-  const postStatus = VALID_POST_STATUSES.includes(paramStatus)
+  const postStatus = POST_STATUSES.some((s) => s.key === paramStatus)
     ? paramStatus
     : RETIRED_POST_STATUS[paramStatus] || legacyPostStatus || "published";
   const postId = searchParams.get("post");
@@ -465,7 +470,9 @@ function BlogPage() {
     [searchParams],
   );
 
-  const setTab = (next) =>
+  const [autopilotView, setAutopilotView] = useState("content");
+  const setTab = (next) => {
+    setAutopilotView("content");
     setSearchParams(
       (current) => {
         const params = new URLSearchParams(current);
@@ -474,6 +481,7 @@ function BlogPage() {
       },
       { replace: true },
     );
+  };
   const location = useLocation();
   const navigate = useNavigate();
   const [selectedPost, setSelectedPost] = useState(null);
@@ -571,6 +579,21 @@ function BlogPage() {
     );
   }
 
+  const subsections = {
+    posts: {
+      secondarySections: statusSections(counts),
+      secondaryActiveKey: postStatus,
+      onSecondaryChange: setPostStatus,
+      secondaryAriaLabel: "Post status",
+    },
+    autopilot: {
+      secondarySections: AUTOPILOT_VIEWS,
+      secondaryActiveKey: autopilotView,
+      onSecondaryChange: setAutopilotView,
+      secondaryAriaLabel: "Autopilot view",
+    },
+  }[tab];
+
   return (
     <>
       <AdminCommandHeader
@@ -581,28 +604,16 @@ function BlogPage() {
         onSectionChange={setTab}
         ariaLabel="Blog section"
         navGridClassName="grid-cols-2"
-        secondarySections={tab === "posts" ? statusSections(counts) : []}
-        secondaryActiveKey={postStatus}
-        onSecondaryChange={setPostStatus}
-        secondaryAriaLabel="Post status"
-        secondaryNavGridClassName="grid-cols-2"
+        {...subsections}
       />
       {tab === "audit" ? (
         <PostAudit />
       ) : tab === "autopilot" ? (
-        <Suspense
-          fallback={
-            <p className="m-0 py-8 text-center text-14 text-ink-secondary">Loading autopilot...</p>
-          }
-        >
-          <AutonomousContentReviewPage embedded />
+        <Suspense fallback={AUTOPILOT_LOADING}>
+          <AutonomousContentReviewPage view={autopilotView} />
         </Suspense>
       ) : (
-        <PostList
-          key={postStatus}
-          status={postStatus}
-          onSelectPost={openPost}
-        />
+        <PostList key={postStatus} status={postStatus} onSelectPost={openPost} />
       )}
     </>
   );
