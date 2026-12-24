@@ -186,8 +186,8 @@ describe('revive clears a staff loss reason', () => {
       status: 'viewed', disposition: null, disposition_source: null, disposition_at: null, disposition_note: null,
       competitor_name: null, competitor_price: null, decline_reason: null,
     });
-    // The locked read carries the loss columns the verdict needs.
-    expect(q.first).toHaveBeenCalledWith('estimate_data', 'disposition', 'disposition_source');
+    // The locked read carries the columns the loss and still-expired verdicts need.
+    expect(q.first).toHaveBeenCalledWith('status', 'expires_at', 'updated_at', 'archived_at', 'price_locked_at', 'pricing_authority', 'estimate_data', 'disposition', 'disposition_source');
   });
 
   test('a Pick reason saved after the snapshot (seen only on the locked row) is still cleared', async () => {

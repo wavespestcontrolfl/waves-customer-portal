@@ -20392,60 +20392,57 @@ router.post('/:token/measurement-review', measurementReviewLimiter, async (req, 
 // are indistinguishable), 5 req/hr rate limit, dark behind
 // GATE_ESTIMATE_EXTENSION_REQUEST.
 //
-// First click per estimate AUTO-GRANTS a 7-day extension (owner directive
-// 2026-07-10): the shared estimate-extension service pushes expires_at,
-// revives the sweep-expired status, and texts the customer the refreshed
-// link via the `estimate_extended` template (consent/opt-out/gate
-// enforcement inside sendCustomerMessage). The auto-grant is capped at ONE
-// per estimate for the row's lifetime (`estimate_data.extensionAutoGrantedAt`
-// — a public endpoint must not be an infinite self-serve snooze button);
-// later requests fall back to notify-office-only, and the office extends
-// manually via POST /api/admin/estimates/:id/extend on their own judgment.
-// Every path raises an in-app admin notification.
-// The notify-only extension claim: group lock (same lock proposal saves,
-// grouped sends, extensions and renewals take) → re-read the row FOR UPDATE
-// and confirm it is STILL in the group just locked → fixed-hold verdict on
-// that CONFIRMED group → dedupe claim pinned to that same membership, all in
-// one transaction. `blocked` is the generic-404 answer; `claimed` 0 without a
-// block is the ordinary 24h dedupe (GH codex P1 r5 on #4309).
-//
-// Lock-then-reread ordering matches the other estimate-group lock paths
-// (proposal saves, grouped sends, extensions): the initial read is only a
-// PEEK of the group to lock — an eligible sent/viewed row can be moved into or between groups
-// while this transaction waits on that group's advisory lock (or, for an
-// initially ungrouped row, no lock is taken at all), so the code re-reads
-// `estimate_group_id` FOR UPDATE after the lock and refuses to judge or
-// claim on the stale peek if membership changed underneath it. The final
-// update is predicated on that same confirmed membership so a membership
-// change between the verdict and the write makes the update match nothing
-// rather than committing the estimate into a fixed-validity sibling's group,
-// burning `extension_requested_at`, and paging the office instead of
-// returning the contract's generic 404 (GH codex P1 r6 on #4309). Exported
-// for tests.
-async function claimNotifyOnlyExtensionRequest(estimateId, dedupeOpen) {
-  return db.transaction(async (trx) => {
-    const initial = await trx('estimates').where({ id: estimateId }).first();
-    if (!initial) return { claimed: 0, blocked: true };
-    const groupId = initial.estimate_group_id || null;
-    if (groupId) {
-      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))',
-        ['estimate-group-send', String(groupId)]);
-    }
-    // Ungrouped proposal saves also take this row lock. Re-read after it so
-    // a newly added fixed hold or group move cannot slip past the claim.
-    const fresh = await trx('estimates').where({ id: estimateId }).forUpdate().first();
-    if (!fresh || (fresh.estimate_group_id || null) !== groupId) return { claimed: 0, blocked: true };
-    if (await require('../services/estimate-extension').fixedBidBlocksExtension(trx, fresh)) return { claimed: 0, blocked: true };
-    let query = trx('estimates').where({ id: estimateId });
-    query = groupId ? query.where({ estimate_group_id: groupId }) : query.whereNull('estimate_group_id');
-    const claimed = await query
-      .where(dedupeOpen)
-      .whereRaw(REPRICE_PENDING_ABSENT_SQL)
-      // …and the county-roll address block (codex #4667 r23 P1).
-      .whereRaw(ADDRESS_UNVERIFIED_ABSENT_SQL)
-      .update({ extension_requested_at: trx.fn.now() });
-    return { claimed, blocked: false };
-  });
+// Every tap on an EXPIRED, eligible estimate reopens it for 7 days (owner
+// 2026-07-10 made the click automatic; owner 2026-12-24 removed the
+// once-per-estimate cap a builder had added): the shared estimate-extension
+// service pushes expires_at, revives the sweep-expired status, and texts and
+// emails the customer the refreshed link (consent/opt-out/gate enforcement
+// inside sendCustomerMessage). The limit is the expiry itself: only a row
+// still expired under the extension's own row lock can be reopened
+// (`onlyIfExpired`), so two taps at once are one extension and one set of
+// messages. Every reopen raises an in-app admin notification.
+
+// Refusals that mean "this token has no reopen": a hold, fixed date or
+// pricing verdict that landed after the preflight answers the same generic
+// 404 the preflight gives (codex #4667 r30 P0).
+const REOPEN_BLOCKED_CODES = new Set(['FIXED_BID_VALIDITY', 'OFF_CUSTOMER_SURFACE', 'PRICING_AUTHORITY_NOT_SERVER']);
+
+// A tap on a row that is not expired. When another tap (a second tab, a second
+// phone) already reopened it, that one sent the messages and told the office,
+// and this customer hears the same good news with the same date. Anything else
+// (unknown, accepted, archived, a draft, never reopened, or a row a tap could
+// not reopen: a fixed date, a refused price) is the generic 404.
+async function answerNotExpired(res, estimate) {
+  const extension = require('../services/estimate-extension');
+  const reopened = estimate?.extension_auto_granted_at && isEstimateAcceptActive(estimate)
+    && !(await extension.fixedBidBlocksExtension(db, estimate))
+    && await extension.extensionDeliverableUnderGate(db, estimate);
+  if (!reopened) return res.status(404).json({ error: 'Estimate not found' });
+  return res.json({ success: true, autoExtended: true, expiresAt: estimate.expires_at, smsSent: false, emailSent: false });
+}
+
+// The office must hear about every self-serve reopen (AGENTS.md contract).
+// notifyAdmin swallows insert errors and returns null, so retry once; on a
+// double failure the reopen stands (the customer already has it and the row
+// carries extension_auto_granted_at), so log loudly rather than confusing the
+// customer with a failure they can't act on.
+async function tellOfficeReopened(estimate, { newExpiry, smsResult, emailResult }) {
+  const NotificationService = require('../services/notification-service');
+  const day = (value) => new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' });
+  const sentLine = (channel, result) => (result.sent ? `confirmation ${channel} sent` : `${channel} not sent (${result.reason || 'blocked'})`);
+  const expiredLine = estimate.expires_at ? `link expired ${day(estimate.expires_at)}` : 'link expired';
+  const notify = () => NotificationService.notifyAdmin(
+    'estimate',
+    `Extension auto-granted: ${estimate.customer_name}`,
+    `${estimate.address || 'no address'} — ${expiredLine}; customer self-served +7 days (through ${day(newExpiry)}); ${sentLine('SMS', smsResult)}; ${sentLine('email', emailResult)}`,
+    // bell: true — a required operator handoff. Under GATE_ADMIN_BELL_POLICY
+    // a suppression would return a truthy sentinel that the retry below reads
+    // as delivered.
+    { icon: '⏳', link: `/admin/estimates?estimateId=${estimate.id}`, metadata: { estimateId: estimate.id, customerId: estimate.customer_id }, bell: true },
+  );
+  if (!((await notify()) || (await notify()))) {
+    logger.error(`[estimate-extension-request] auto-grant admin notification failed twice for estimate ${estimate.id} — grant stands, office unnotified`);
+  }
 }
 
 router.post('/:token/extension-request', extensionRequestLimiter, async (req, res, next) => {
@@ -20453,7 +20450,7 @@ router.post('/:token/extension-request', extensionRequestLimiter, async (req, re
     if (!featureGates.isEnabled('estimateExtensionRequest')) {
       return res.status(404).json({ error: 'Estimate not found' });
     }
-    if (!req.params.token || !EXTENSION_REQUEST_TOKEN_RE.test(req.params.token)) {
+    if (!EXTENSION_REQUEST_TOKEN_RE.test(req.params.token)) {
       return res.status(404).json({ error: 'Estimate not found' });
     }
     const estimate = await db('estimates').where({ token: req.params.token }).first();
@@ -20462,30 +20459,17 @@ router.post('/:token/extension-request', extensionRequestLimiter, async (req, re
     // r9b): when estimate-side invalidation could not be written, the
     // block lives on the call, and these routes would keep serving the
     // wrong lead's content until the scheduler drained the queue.
-    if (estimate && await callSideBlockForEstimateData(db, parseEstimateDataSafe(estimate), { estimateStatus: estimate?.status })) {
+    // Judged as the open row a reopen makes it: some verdicts spare an expired one.
+    if (estimate && await callSideBlockForEstimateData(db, parseEstimateDataSafe(estimate), { estimateStatus: 'sent' })) {
       return res.status(404).json({ error: 'Estimate not found' });
     }
-    if (!estimate || !isEstimateExtensionRequestEligible(estimate)
-      || await require('../services/estimate-extension').fixedBidBlocksExtension(db, estimate)) {
+    if (!estimate || !isEstimateExtensionRequestEligible(estimate)) return await answerNotExpired(res, estimate);
+    if (await require('../services/estimate-extension').fixedBidBlocksExtension(db, estimate)) {
       return res.status(404).json({ error: 'Estimate not found' });
     }
-
-    const NotificationService = require('../services/notification-service');
-    const expiredLine = estimate.expires_at
-      ? `link expired ${new Date(estimate.expires_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' })}`
-      : 'link expired';
-
-    // Both stamps live in DEDICATED estimates columns (migration
-    // 20260711000001), NOT estimate_data — the blob has full read-modify-
-    // write writers (e.g. the membership-snapshot reconciler) that could
-    // silently erase jsonb stamps and un-burn the lifetime cap. Columns are
-    // immune to blob races and need no shape/format/cast guards.
-    const DEDUPE_OPEN = (b) => b.whereNull('extension_requested_at')
-      .orWhere('extension_requested_at', '<', db.raw("NOW() - interval '24 hours'"));
 
     // Engine-authoritative pricing gate (#3750; uncapped codex P0 r19): a
-    // row (or group link) the verdict refuses is INELIGIBLE here — judged
-    // before the auto-grant claim so nothing is burned, and answered with the
+    // row (or group link) the verdict refuses is INELIGIBLE here, answered with the
     // same generic 404 as every other ineligible/unknown token (no
     // row-existence oracle; docs/public-route-contracts.md). The admin
     // extension keeps extendEstimate's explicit 409.
@@ -20495,155 +20479,34 @@ router.post('/:token/extension-request', extensionRequestLimiter, async (req, re
         return res.status(404).json({ error: 'Estimate not found' });
       }
     }
-    // Step 1 — try to claim THE lifetime auto-grant. One conditional UPDATE
-    // checks the 24h dedupe AND the unburned cap AND records BOTH stamps, so
-    // the burn is atomic with the claim: concurrent POSTs can't double-grant,
-    // and there is no window where an extension exists without its burn.
-    // Burn-BEFORE-grant is the fail-closed direction.
-    const autoClaimed = await db('estimates')
-      .where({ id: estimate.id })
-      .whereNull('extension_auto_granted_at')
-      .where(DEDUPE_OPEN)
-      // A clarify re-price hold that landed after the eligibility read
-      // must not burn the grant (codex r7 P0 on #3804): the zero-row
-      // falls through to the notify-office path — a human hears, no link
-      // goes out.
-      .whereRaw(REPRICE_PENDING_ABSENT_SQL)
-      // …and the county-roll address block (codex #4667 r23 P1).
-      .whereRaw(ADDRESS_UNVERIFIED_ABSENT_SQL)
-      .update({
-        extension_requested_at: db.fn.now(),
-        extension_auto_granted_at: db.fn.now(),
+    let granted;
+    try {
+      const { extendEstimate } = require('../services/estimate-extension');
+      granted = await extendEstimate({
+        estimate,
+        days: 7,
+        onlyIfExpired: true,
+        entryPoint: 'public_estimate_extension_request',
+        workflow: 'public_estimate_extension_request',
+        smsMetadata: { original_message_type: 'estimate_extended_auto' },
       });
-
-    if (autoClaimed) {
-      // Auto-grant path: the EXTENSION is the deliverable.
-      let granted;
-      try {
-        const { extendEstimate } = require('../services/estimate-extension');
-        granted = await extendEstimate({
-          estimate,
-          days: 7,
-          entryPoint: 'public_estimate_extension_request',
-          workflow: 'public_estimate_extension_request',
-          smsMetadata: { original_message_type: 'estimate_extended_auto' },
-        });
-      } catch (err) {
-        // Errors known to be pre-write — validation 400s and the guarded
-        // write's 409, both thrown before or instead of any mutation
-        // (post-write SMS plumbing inside extendEstimate never throws; see
-        // its POST-WRITE INVARIANT) — release BOTH stamps: nothing happened,
-        // a later retry may auto-grant. Any other error is ambiguous (the
-        // expiry write may have committed), so the BURN stays — un-burning
-        // over a granted extension would let this token self-serve another
-        // "first" grant once it lapses — but the DEDUPE stamp is released so
-        // the customer's retry reaches the notify-office path below and a
-        // human sees it, instead of a false "alreadyRequested" for 24h with
-        // nothing delivered.
-        const knownPreWrite = err.statusCode === 400 || err.statusCode === 409;
-        if (!knownPreWrite) {
-          logger.error(`[estimate-extension-request] ambiguous auto-grant failure for estimate ${estimate.id} — keeping burn (fail closed)`);
-        }
-        await db('estimates').where({ id: estimate.id }).update(
-          knownPreWrite
-            ? { extension_requested_at: null, extension_auto_granted_at: null }
-            : { extension_requested_at: null },
-        ).catch((e) => logger.warn(`[estimate-extension-request] auto-claim release failed for estimate ${estimate.id}: ${e.message}`));
-        if (err.code === 'FIXED_BID_VALIDITY') return res.status(404).json({ error: 'Estimate not found' });
-        // A hold (the county-roll address block, a linkage invalidation)
-        // that raced in between the claim and the locked anchor read is
-        // the generic 404 every off-surface token answer carries (codex
-        // #4667 r30 P0).
-        if (err.code === 'OFF_CUSTOMER_SURFACE') return res.status(404).json({ error: 'Estimate not found' });
-        logger.error(`[estimate-extension-request] auto-grant failed for estimate ${estimate.id}: ${err.message}`);
-        return res.status(500).json({ error: 'extension_request_failed' });
+    } catch (err) {
+      if (REOPEN_BLOCKED_CODES.has(err.code)) return res.status(404).json({ error: 'Estimate not found' });
+      if (err.code === 'ESTIMATE_NOT_EXPIRED') {
+        return await answerNotExpired(res, await db('estimates').where({ id: estimate.id }).first());
       }
-
-      // The office must hear about every self-serve grant (AGENTS.md
-      // contract). notifyAdmin swallows insert errors and returns null, so
-      // retry once; on a double failure the grant stands (the customer
-      // already has it and the row carries extensionAutoGrantedAt), so log
-      // loudly rather than confusing the customer with a failure they can't
-      // act on.
-      const smsLine = granted.smsResult.sent
-        ? 'confirmation SMS sent'
-        : `SMS not sent (${granted.smsResult.reason || 'blocked'})`;
-      const emailLine = granted.emailResult?.sent
-        ? 'confirmation email sent'
-        : `email not sent (${granted.emailResult?.reason || 'blocked'})`;
-      const notifyAutoGrant = () => NotificationService.notifyAdmin(
-        'estimate',
-        `Extension auto-granted: ${estimate.customer_name}`,
-        `${estimate.address || 'no address'} — ${expiredLine}; customer self-served +7 days (through ${granted.newExpiry.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' })}); ${smsLine}; ${emailLine}`,
-        // bell: true — this is a required operator handoff (AGENTS.md: the
-        // office must hear about every self-serve grant). Under
-        // GATE_ADMIN_BELL_POLICY a suppression would return a truthy
-        // sentinel that the retry/claim logic below reads as delivered.
-        { icon: '⏳', link: `/admin/estimates?estimateId=${estimate.id}`, metadata: { estimateId: estimate.id, customerId: estimate.customer_id }, bell: true },
-      );
-      const autoNotification = (await notifyAutoGrant()) || (await notifyAutoGrant());
-      if (!autoNotification) {
-        logger.error(`[estimate-extension-request] auto-grant admin notification failed twice for estimate ${estimate.id} — grant stands, office unnotified`);
-        // Free the 24h dedupe window (the burn stays) so a retry during a
-        // notification outage reaches the notify-only fallback below and
-        // pages the office about the grant, instead of `alreadyRequested`
-        // hiding a self-serve extension nobody heard about for a day.
-        await db('estimates').where({ id: estimate.id }).update({ extension_requested_at: null })
-          .catch((e) => logger.warn(`[estimate-extension-request] dedupe release after alert failure failed for estimate ${estimate.id}: ${e.message}`));
-      }
-
-      return res.status(201).json({
-        success: true,
-        autoExtended: true,
-        expiresAt: granted.newExpiry.toISOString(),
-        smsSent: !!granted.smsResult.sent,
-        emailSent: !!granted.emailResult?.sent,
-      });
-    }
-
-    // Step 2 — cap already burned (or the auto claim lost a race and burned
-    // the dedupe window): try the plain 24h notify-only claim. The hold
-    // predicate rides this claim too (codex r10 P0 on #3804): a hold that
-    // landed after the eligibility read zero-rows the auto claim above and
-    // must not fall through to a 201 that pages the office — the row is off
-    // the surface, so the answer is the same generic 404 as an unknown
-    // token (no enumeration). A zero row is re-read to tell the two apart.
-    // Serialized and re-judged like the auto-grant inside extendEstimate
-    // (GH codex P1 r5 on #4309): a sibling can gain a fixed date between
-    // the preflight above and this claim, and the route contract answers a
-    // fixed-validity group with the generic 404 BEFORE any claim burns the
-    // window or pages the office.
-    const { claimed, blocked } = await claimNotifyOnlyExtensionRequest(estimate.id, DEDUPE_OPEN);
-    if (blocked) return res.status(404).json({ error: 'Estimate not found' });
-    if (!claimed) {
-      const fresh = await db('estimates').where({ id: estimate.id }).first('id', 'estimate_data');
-      if (!fresh || estimateOffCustomerSurface(fresh)) {
-        return res.status(404).json({ error: 'Estimate not found' });
-      }
-      return res.json({ success: true, alreadyRequested: true });
-    }
-
-    // Notify-office-only fallback. Here the notification IS the deliverable —
-    // check the value (NotificationService.create swallows errors into null).
-    // On failure, release the claim (else the retry is suppressed for 24h
-    // with nothing delivered) and 500 so the customer gets the "call us"
-    // fallback instead of a false "request sent".
-    const notification = await NotificationService.notifyAdmin(
-      'estimate',
-      `Extension requested (again): ${estimate.customer_name}`,
-      `${estimate.address || 'no address'} — ${expiredLine}; customer already used their self-serve extension and asked for more time`,
-      // bell: true — here the notification IS the deliverable: a policy
-      // suppression's truthy sentinel would keep the 24h claim and 201
-      // "request sent" with nothing delivered to anyone.
-      { icon: '⏳', link: `/admin/estimates?estimateId=${estimate.id}`, metadata: { estimateId: estimate.id, customerId: estimate.customer_id }, bell: true },
-    );
-    if (!notification) {
-      await db('estimates').where({ id: estimate.id }).update({ extension_requested_at: null })
-        .catch((e) => logger.warn(`[estimate-extension-request] claim release failed for estimate ${estimate.id}: ${e.message}`));
+      logger.error(`[estimate-extension-request] reopen failed for estimate ${estimate.id}: ${err.message}`);
       return res.status(500).json({ error: 'extension_request_failed' });
     }
 
-    res.status(201).json({ success: true, autoExtended: false });
+    await tellOfficeReopened(estimate, granted);
+    return res.status(201).json({
+      success: true,
+      autoExtended: true,
+      expiresAt: granted.newExpiry.toISOString(),
+      smsSent: !!granted.smsResult.sent,
+      emailSent: !!granted.emailResult.sent,
+    });
   } catch (err) { next(err); }
 });
 
@@ -23349,9 +23212,10 @@ function isEstimateExtensionRequestEligible(estimate = {}, now = new Date()) {
   // #3804); the extension writes carry the same predicate for the window
   // between this read and the claim.
   if (estimateOffCustomerSurface(estimate)) return false;
-  if (['accepted', 'declined'].includes(estimate.status)) return false;
-  if (UNPUBLISHED_ESTIMATE_STATUSES.includes(estimate.status)) return false;
+  if (['accepted', 'declined', ...UNPUBLISHED_ESTIMATE_STATUSES].includes(estimate.status)) return false;
   if (!estimate.sent_at && !estimate.viewed_at) return false;
+  // The office is resending it right now: that send sets the new date.
+  if (require('../utils/estimate-claim-sql').sendClaimLive(estimate, now)) return false;
   if (estimate.status === 'expired') return true;
   return !!(estimate.expires_at && new Date(estimate.expires_at) < now);
 }
@@ -33869,32 +33733,20 @@ async function composeEstimateDataPayload(estimate, {
     };
 }
 
-// Whether a tap on the expired card reopens the estimate by itself right now.
-// POST /:token/extension-request auto-grants only while the lifetime grant is
-// unused AND no request landed in the last 24 hours (its DEDUPE_OPEN); any
-// other tap only tells the office, so the card must not promise a reopen. The
-// claim's re-price hold and county-roll address checks need no copy here: they
-// already make the row ineligible (isEstimateExtensionRequestEligible →
-// estimateOffCustomerSurface).
-const EXTENSION_REQUEST_DEDUPE_MS = 24 * 60 * 60 * 1000;
-function extensionSelfServeNow(estimate, nowMs = Date.now()) {
-  if (estimate.extension_auto_granted_at) return false;
-  if (!estimate.extension_requested_at) return true;
-  const requestedMs = new Date(estimate.extension_requested_at).getTime();
-  return Number.isFinite(requestedMs) && nowMs - requestedMs >= EXTENSION_REQUEST_DEDUPE_MS;
-}
-
 // Body of the eligible-expired 404 on GET /:token/data. Only ever built for a
 // real, published estimate that died of expiry; every other 404 stays the bare
 // `{ error }` so unknown tokens remain indistinguishable (generic-404 contract).
+// extensionSelfServe is always true beside extensionRequestEligible: a tap on
+// any row that gets this body reopens it. Page bundles loaded before the
+// one-time cap was removed still read it to word the button.
 function expiredEstimateBody(estimate) {
   const body = {
     error: 'Estimate not found',
     extensionRequestEligible: true,
     expiresAt: estimate.expires_at || null,
+    extensionSelfServe: true,
   };
   if (estimate.sent_at) body.sentAt = estimate.sent_at;
-  if (extensionSelfServeNow(estimate)) body.extensionSelfServe = true;
   return body;
 }
 
@@ -33929,23 +33781,23 @@ async function recordExpiredOpen({ req, ip, estimate, extensionOffered, isPdfRen
   }
   // The office's "came back to an expired estimate" alert, not awaited so the page never waits on it
   // (estimate-stuck-alert.js; never throws).
-  require('../services/estimate-stuck-alert').noteExpiredReturn(estimate, {
-    offered: extensionOffered, selfServe: extensionSelfServeNow(estimate),
-  });
+  require('../services/estimate-stuck-alert').noteExpiredReturn(estimate, { offered: extensionOffered });
 }
 
 // The 404 body for an expired estimate that passes
 // isEstimateExtensionRequestEligible, and the record of the open. The card's button is offered only when POST
 // /:token/extension-request would act on a tap: the gate is on, no fixed bid
-// blocks it, and the pricing-authority verdict passes (that POST answers the
-// generic 404, no reopen and no office request, for any other row, so its
+// blocks it, the pricing-authority verdict passes, and the call behind it would
+// not block the reopened row (that POST answers the
+// generic 404, no reopen, for any other row, so its
 // button would only fail). Every row the button is not offered for gets the
 // bare body, byte-identical to an unknown token's.
 async function expiredEstimate404Body({ req, ip, estimate, isPdfRenderPass, docRenderPin, verifiedStaffPreview }) {
   const extension = require('../services/estimate-extension');
   const extensionOffered = featureGates.isEnabled('estimateExtensionRequest')
     && !(await extension.fixedBidBlocksExtension(db, estimate))
-    && await extension.extensionDeliverableUnderGate(db, estimate);
+    && await extension.extensionDeliverableUnderGate(db, estimate)
+    && !(await callSideBlockForEstimateData(db, parseEstimateDataSafe(estimate), { estimateStatus: 'sent' }));
   await recordExpiredOpen({ req, ip, estimate, extensionOffered, isPdfRenderPass, docRenderPin, verifiedStaffPreview });
   return extensionOffered ? expiredEstimateBody(estimate) : { error: 'Estimate not found' };
 }
@@ -34725,7 +34577,6 @@ module.exports.recurringServiceReceivesTierDiscount = recurringServiceReceivesTi
 module.exports.recurringServiceCountsTowardTier = recurringServiceCountsTowardTier;
 module.exports.adminDraftPreviewEligible = adminDraftPreviewEligible;
 module.exports.isEstimateExtensionRequestEligible = isEstimateExtensionRequestEligible;
-module.exports.claimNotifyOnlyExtensionRequest = claimNotifyOnlyExtensionRequest;
 module.exports.anchoredAnnualTotal = anchoredAnnualTotal;
 module.exports.clampLawnLadderEntry = clampLawnLadderEntry;
 module.exports.pricingBundleMissingRequiredSetupFee = pricingBundleMissingRequiredSetupFee;
