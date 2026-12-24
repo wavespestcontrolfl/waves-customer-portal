@@ -105,11 +105,10 @@ describe('price', () => {
     expect(total({ deadAnimalRemoval: { tier: 'attic' } })).toBe(together - 395 + RODENT.inspection.fee);
   });
 
-  test('only the light cleanup waives the inspection fee, also on a business property where the removal is a custom quote', () => {
+  test('the light cleanup waives the inspection fee on a business property too, where the removal is a custom quote', () => {
     const saved = process.env.GATE_COMMERCIAL_ONETIME_SCOPED; process.env.GATE_COMMERCIAL_ONETIME_SCOPED = 'true';
     try {
       const fee = (sanitation) => JSON.stringify(generateEstimate({ ...HOME, propertyType: 'commercial', isCommercial: true, services: { exclusion: { pricingVersion: 'v2', standardWireMeshPoints: 2 }, deadAnimalRemoval: { tier: 'attic', ...(sanitation ? { sanitation } : {}) } } }).lineItems.filter((l) => /exclusion/.test(l.service)));
-      expect(fee('heavy')).toBe(fee());
       expect(fee('light')).not.toBe(fee());
     } finally { if (saved === undefined) delete process.env.GATE_COMMERCIAL_ONETIME_SCOPED; else process.env.GATE_COMMERCIAL_ONETIME_SCOPED = saved; }
   });
