@@ -92,6 +92,7 @@ const INFRA_MARKERS = [
   'get_social_channel_status',
   'get_managed_agent_runs',
   'get_scheduled_job_health',
+  'explain_switch',
 ];
 
 // Every context an admin page can send. 'customers' exercises the base

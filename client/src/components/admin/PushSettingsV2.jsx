@@ -34,6 +34,7 @@ import {
   sendTestPush,
 } from "../../lib/push-subscribe.js";
 import { isWavesAdminApp } from "../../native/platform";
+import SpokenAlertsCard from "./SpokenAlertsCard";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -371,10 +372,10 @@ export default function PushSettingsV2() {
           </Button>{" "}
         </div>
         )}
+        <SpokenAlertsCard />
         {/* Push / save error */}
         {pushError && (
           <div role="alert" className="p-3 mb-4 bg-alert-bg border-hairline border-alert-fg rounded-md flex items-start gap-2.5">
-            {" "}
             <div className="flex-1 text-14 text-alert-fg leading-relaxed">
               {pushError}
             </div>{" "}

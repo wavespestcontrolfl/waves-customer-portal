@@ -70,7 +70,6 @@ async function main() {
         '/tech/truck-check': { due: false },
         '/tech/line': { enabled: false },
         '/tech/staff-documents/availability': { available: false },
-        '/admin/claude-ideas/status': { enabled: false },
         '/admin/intelligence-bar/tasks': { tasks: [] },
         '/admin/intelligence-bar/waiting': { waiting: [] },
       };
