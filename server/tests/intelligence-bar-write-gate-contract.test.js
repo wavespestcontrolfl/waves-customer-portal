@@ -430,7 +430,7 @@ const READ_ONLY = [
   // written server-side by agent-gap-reports.js, never by a model tool).
   'list_gap_reports',
   // needs-me-tools.js: read-only list over open admin alerts and standing conditions.
-  'needs_me',
+  'needs_me', 'explain_alert',
   // choice-tools.js: tap-to-answer buttons for a "which value?" question.
   // Display only: reads no rows, writes nothing, creates no pending action.
   'offer_choices',

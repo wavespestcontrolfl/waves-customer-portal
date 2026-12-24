@@ -376,7 +376,8 @@ function loadRecapCatalogProducts(knex = db, { extraColumns = [] } = {}) {
 // read that fails counts as linked.
 async function sheetRecordFor(profile, svc, knex) {
   const none = { lane: null, typedType: null, boraCareField: {}, hasSheetRecord: false };
-  if (!profile || profile.projectBacked || profile.requiresProject) return none;
+  // An attached area add-on's product and area go on the full form (a visit that IS the add-on has its own lane).
+  if (!profile || profile.projectBacked || profile.requiresProject || svc.hasAreaAddOnRows) return none;
   const gates = require('../config/feature-gates');
   if (!gates.fastCompleteReportLive()) return none;
   if (require('./boracare-closeout').isBoraCareFastCompleteProfile(profile, svc.service_type)) {

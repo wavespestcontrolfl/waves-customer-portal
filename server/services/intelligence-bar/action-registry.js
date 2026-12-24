@@ -355,6 +355,8 @@ function pageTools(context, scope) {
   if (context === 'revenue' || context === 'dashboard') { common.add('send_invoice'); common.add('record_payment'); common.add('create_invoice'); }
   // The Invoices page's edit-type actions (GATE_IB_INVOICE_EDITS) ride the Invoices / Revenue page and dashboard too.
   if (context === 'revenue' || context === 'dashboard') for (const name of ['edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice']) common.add(name);
+  // The bell's Explain button. Typed questions find the tool by discovery, so no page carries it all the time.
+  if (scope?.pageData?.alert_id) common.add('explain_alert');
   // reprice_future_visits (domain schedule) also rides the Customers page and dashboard (owner 2026-10-07).
   if (context === 'customers' || context === 'dashboard') common.add('reprice_future_visits');
   // switch_visit_to_annual_prepay (domain schedule) also rides the Customers page and dashboard (owner 2026-11-05).

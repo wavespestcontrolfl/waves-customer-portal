@@ -30,6 +30,7 @@ const { normalizeProspect } = require('./field-lead-gps');
 const { SQFT_SOURCES } = require('./estimator-engine/source-arbitration');
 const { roundMoney } = require('./billing-cadence');
 const Raises = require('./tech-estimate-price-raises');
+const { NEW_TERMITE_BAIT_OFFER } = require('./pricing-engine/new-termite-bait-offer');
 
 const ONE_TIME_HOLD_DOLLARS = 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -75,7 +76,7 @@ const ENGINE_SERVICES = deepFreeze({
   TERMITE_BAIT: {
     form: 'svcTermiteBait',
     line: 'termite_bait',
-    services: { termite: { system: 'trelona', monitoringTier: 'basic', scope: 'bait_monitoring_no_warranty', measurements: {} } },
+    services: { termite: { ...NEW_TERMITE_BAIT_OFFER, scope: 'bait_monitoring_no_warranty', measurements: {} } },
   },
 });
 const PEST_FREQUENCY_FORM_VALUE = '4';
@@ -294,6 +295,7 @@ function estimateBody({ subject, keys, facts: layered, engineInputs }) {
     stories: String(engineInputs.stories || 1),
     ...Object.fromEntries(keys.map((key) => [ENGINE_SERVICES[key].form, true])),
     ...(keys.includes('PEST') ? { pestFreq: PEST_FREQUENCY_FORM_VALUE } : {}),
+    ...(keys.includes('TERMITE_BAIT') ? { termitePlan: NEW_TERMITE_BAIT_OFFER.plan } : {}),
     ...(layered.perimeterLF !== undefined ? { termitePerimeterLF: String(layered.perimeterLF) } : {}),
     ...edited('homeSqFt'), ...edited('lotSqFt'), ...edited('stories'),
   };
