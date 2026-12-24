@@ -74,6 +74,15 @@ describe('inventory bid kit product list setting', () => {
     expect(JSON.parse(init.body)).toEqual({ bidList: false });
   });
 
+  it("ticking Don't restock saves only that", async () => {
+    installFetch();
+    mount('admin');
+    fireEvent.click(await screen.findByLabelText(/^Don't restock/));
+    fireEvent.click(screen.getByRole('button', { name: 'Save restock' }));
+    await waitFor(() => expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true));
+    expect(JSON.parse(fetch.mock.calls.find(([, i]) => i?.method === 'PUT')[1].body)).toEqual({ noRestock: true });
+  });
+
   it('a technician sees no Bid kit product list control', async () => {
     installFetch();
     mount('technician');

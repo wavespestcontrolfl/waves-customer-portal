@@ -10,7 +10,7 @@ jest.mock('../services/bouncie', () => ({ getVehicles: jest.fn(async () => []) }
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 const bouncie = require('../services/bouncie');
 const { truckDay, _test } = require('../services/truck-day');
-const { etDateString } = require('../utils/datetime-et');
+const { etDateString, addETDays } = require('../utils/datetime-et');
 
 jest.setTimeout(30000);
 
@@ -35,14 +35,14 @@ postgres('truck day', () => {
     return row.id;
   }
 
-  async function visit(technicianId, { neighborhoodId = null, serviceType = 'Quarterly Pest Control Service', status = 'confirmed' } = {}) {
+  async function visit(technicianId, { neighborhoodId = null, serviceType = 'Quarterly Pest Control Service', status = 'confirmed', date = etDateString(now) } = {}) {
     const customerId = await insert('customers', { first_name: 'Sample', last_name: 'Client', phone: '+12025550199', email: `${randomUUID()}@example.invalid` });
     const propertyId = await insert('customer_properties', {
       customer_id: customerId, label: 'Primary', occupancy_type: 'owner_occupied', is_primary: true, address_line1: '200 Synthetic Blvd', city: 'Bradenton', zip: '34211',
       active: true, address_key: randomUUID(), neighborhood_id: neighborhoodId, neighborhood_source: neighborhoodId ? 'office' : null,
     });
     const id = await insert('scheduled_services', {
-      customer_id: customerId, property_id: propertyId, technician_id: technicianId, service_type: serviceType, scheduled_date: etDateString(now), window_start: '09:00:00', status,
+      customer_id: customerId, property_id: propertyId, technician_id: technicianId, service_type: serviceType, scheduled_date: date, window_start: '09:00:00', status,
     });
     return { id, customerId, propertyId };
   }
@@ -96,6 +96,22 @@ postgres('truck day', () => {
     expect(own.trucks.map((truck) => truck.id)).toEqual([samTruck]);
     expect(Object.keys(own.gas)).toEqual([sam]);
     expect(own.missingGateCodes).toEqual([samVisit.id]);
+  });
+
+  test('the route is today until its visits are done, then the next day that has some, tools included', async () => {
+    const van = await insert('equipment', { name: 'Truck A', category: 'vehicle', status: 'active', assigned_to: sam });
+    await insert('equipment', { name: 'Sample tool', category: 'tool', status: 'active', assigned_vehicle_id: van, kit_key: 'sample_tool' });
+    await trx('equipment_checklists').where({ service_line: 'pest' }).delete();
+    await trx('equipment_checklists').insert({ service_line: 'pest', service_type: 'Sample', checklist_items: JSON.stringify([{ items: [{ item: 'Sample ladder', kit_key: 'sample_ladder' }] }]) });
+    const read = () => truckDay({ technicianId: sam, conn: trx, now });
+    const [today, soon] = [etDateString(now), etDateString(addETDays(now, 3))];
+    expect((await read()).date).toBe(today);
+    const first = await visit(sam);
+    const next = await visit(sam, { date: soon });
+    await visit(alex, { date: etDateString(addETDays(now, 1)) });
+    expect(await read()).toMatchObject({ date: today, trucks: [{ missingTools: [{ serviceId: first.id }] }] });
+    await trx('scheduled_services').where({ id: first.id }).update({ status: 'completed' });
+    expect(await read()).toMatchObject({ date: soon, trucks: [{ missingTools: [{ serviceId: next.id, tools: ['Sample ladder'] }] }] });
   });
 
   test('a gate code is missing only behind a confirmed keypad gate with no code saved anywhere', async () => {

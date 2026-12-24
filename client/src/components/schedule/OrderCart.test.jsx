@@ -98,13 +98,23 @@ describe('the order cart', () => {
   it('opens from the alert link, adds everything low, and one product opens on its own page', async () => {
     low = [lowItem('a', 'Synthetic spray', 2), lowItem('b', 'Synthetic dust')];
     mount({ at: '/admin/schedule?cart=1' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Add all' }));
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Also low' })).toBeNull());
+    fireEvent.click(await screen.findByRole('button', { name: 'Add all, Running low' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Running low' })).toBeNull());
     expect(posts()).toEqual([
       ['', { productId: 'a', count: 2, sizeKey: size.key }],
       ['', { productId: 'b', count: 1, sizeKey: size.key }],
     ]);
     expect(await screen.findByRole('region', { name: 'North Supply' })).toBeTruthy();
+  });
+
+  it('what booked visits need is apart from what is running low, and Add all adds only its own group', async () => {
+    low = [{ ...lowItem('a', 'Synthetic spray'), forVisits: true }, { ...lowItem('b', 'Synthetic gel'), forVisits: true }, lowItem('c', 'Synthetic lawn bag')];
+    mount({ at: '/admin/schedule?cart=1' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Add all, Needed for visits' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Needed for visits' })).toBeNull());
+    expect(posts().map(([, body]) => body.productId)).toEqual(['a', 'b']);
+    const running = within(screen.getByRole('region', { name: 'Running low' }));
+    expect(running.getByRole('link', { name: 'Synthetic lawn bag' }).getAttribute('href')).toBe('/admin/inventory?tab=products&productId=c');
   });
 
   it('Bought marks every line of that store and only that store', async () => {

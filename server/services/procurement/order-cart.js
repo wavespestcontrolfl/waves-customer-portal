@@ -78,9 +78,11 @@ async function buildOrderCart({ now = new Date() } = {}) {
 }
 
 const amount = (n, unit) => `${Number(Number(n).toFixed(2))} ${unitLabel(unit)}`;
+// Booked visits take more than there is and what is on its way. Anything else is only running low.
+const forVisits = (item) => item.needQty > item.onHand + (item.onOrder || 0);
 const noteOf = (item) => {
-  if (!(item.onHand > 0)) return 'Out of stock';
-  return item.why || !(item.shortQty > 0) ? `${amount(item.onHand, item.unit)} left` : `${amount(item.onHand, item.unit)} left, this week needs ${amount(item.needQty, item.unit)}`;
+  const left = item.onHand > 0 ? `${amount(item.onHand, item.unit)} left` : 'Out of stock';
+  return forVisits(item) ? `${left}, booked visits need ${amount(item.needQty, item.unit)}` : left;
 };
 
 // The week's lists are per technician; the cart buys once, so what each list buys of a product adds up.
@@ -130,9 +132,9 @@ async function currentCartSuggestions({ now = new Date() } = {}) {
   const low = items.filter((item) => orders.get(String(item.productId))?.orderSize).map((item) => {
     const order = orders.get(String(item.productId));
     const count = Math.max(1, Math.ceil(item.buyQty / order.orderSize.amountPerUnit - 1e-6));
-    return { productId: String(item.productId), name: item.name, note: noteOf(item), out: !(item.onHand > 0), count: Math.min(MAX_COUNT, count), order };
+    return { productId: String(item.productId), name: item.name, note: noteOf(item), forVisits: forVisits(item), out: !(item.onHand > 0), count: Math.min(MAX_COUNT, count), order };
   });
   return { readAt, refreshing: Boolean(value && running), low: low.sort((a, b) => Number(b.out) - Number(a.out) || a.name.localeCompare(b.name)) };
 }
 
-module.exports = { readCartLines, siteLink, officeOpen, buildOrderCart, currentCartSuggestions, suggestedItems };
+module.exports = { readCartLines, siteLink, officeOpen, buildOrderCart, currentCartSuggestions, suggestedItems, forVisits };

@@ -1,5 +1,5 @@
 /**
- * The Truck page (/admin/truck): what a truck is short of for today's route.
+ * The Truck page (/admin/truck): what a truck is short of for today's route, or the next day with visits once today's are done.
  * Read-only. Every answer comes from a record; one with no record is left out
  * (gas with no recent tracker reading, tools on a truck with no tool list),
  * because the page never guesses.
@@ -12,9 +12,11 @@ const communityGates = require('./community-gates');
 const { neighborhoodGateEntriesForVisits } = require('./neighborhood-access');
 const accessCodes = require('./access-code-capture');
 const { readEffectivePreferences } = require('./property-preferences-store');
-const { etDateString } = require('../utils/datetime-et');
+const { etDateString, addETDays } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 
 const DONE_STATUSES = ['completed', 'skipped', 'cancelled', 'canceled', 'no_show', 'rescheduled'];
+const NEXT_DAY_LIMIT = 7;
 const GAS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const GAS_CACHE_MS = 5 * 60 * 1000;
 const GAS_WAIT_MS = 4000;
@@ -79,10 +81,10 @@ async function visitsMissingGateCode(visits, conn = db) {
   return missing;
 }
 
-async function truckRow(truck, { conn, now }) {
+async function truckRow(truck, { conn, date }) {
   const [toolsListed, gaps] = await Promise.all([
     truckKit.truckHasKeys(truck.id, conn),
-    truck.technician_id ? truckKit.toolGapsForToday(truck.technician_id, truck, { now, conn }) : [],
+    truck.technician_id ? truckKit.toolGapsForToday(truck.technician_id, truck, { date, conn }) : [],
   ]);
   return {
     id: truck.id, name: truck.name, technicianId: truck.technician_id, technicianName: truck.technician_name,
@@ -90,17 +92,27 @@ async function truckRow(truck, { conn, now }) {
   };
 }
 
+// Visits still to do. A held time slot (no customer yet) is not a visit.
+const openVisits = (conn, technicianId) => conn('scheduled_services').whereNotIn('status', DONE_STATUSES).whereNotNull('customer_id').whereNotNull('technician_id')
+  .modify((q) => { if (technicianId) q.where({ technician_id: technicianId }); });
+
+// Today while it has visits left, else the next day that has some, so a truck can be loaded the night before.
+async function routeDate({ technicianId, now, conn }) {
+  const today = etDateString(now);
+  const row = await openVisits(conn, technicianId).whereBetween('scheduled_date', [today, etDateString(addETDays(now, NEXT_DAY_LIMIT))]).min('scheduled_date as day').first();
+  return row?.day ? dateOnlyString(row.day) : today;
+}
+
 /** `technicianId`: only that technician's truck and visits. Null (the office): every truck. */
 async function truckDay({ technicianId = null, now = new Date(), conn = db } = {}) {
-  const date = etDateString(now);
+  const date = await routeDate({ technicianId, now, conn });
   const [trucks, visits] = await Promise.all([
     truckKit.trucksOverview(conn, { technicianId }),
-    conn('scheduled_services').where({ scheduled_date: date }).whereNotIn('status', DONE_STATUSES)
-      .modify((q) => { if (technicianId) q.where({ technician_id: technicianId }); }),
+    openVisits(conn, technicianId).where({ scheduled_date: date }),
   ]);
   const holders = [...new Set([...trucks.map((truck) => truck.technician_id), ...visits.map((visit) => visit.technician_id)].filter(Boolean))];
   const [gas, missingGateCodes] = await Promise.all([gasByTechnician(holders, { conn, now }), visitsMissingGateCode(visits, conn)]);
-  return { date, trucks: await Promise.all(trucks.map((truck) => truckRow(truck, { conn, now }))), gas, missingGateCodes };
+  return { date, trucks: await Promise.all(trucks.map((truck) => truckRow(truck, { conn, date }))), gas, missingGateCodes };
 }
 
 module.exports = { truckDay, _test: { gasOf, visitsMissingGateCode, resetGas: () => { gasRead = null; } } };

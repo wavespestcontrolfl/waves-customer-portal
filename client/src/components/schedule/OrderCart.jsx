@@ -62,7 +62,8 @@ function StoreGroup({ group, readAt, stockOrders, onBought, onOrder, onBuy, pick
 }
 
 // What else is low and not on the list yet. `alone`: nothing is listed above it (an empty cart, the Truck page), so it
-// also says when there is nothing.
+// also says when there is nothing. What booked visits need comes first, apart from what is only running low. A name opens the
+// product in Inventory, where "Don't restock" keeps it out of Running low.
 export function LowGroup({ alone, stockOrders }) {
   const { data, error, reload } = useCart('/admin/inventory/order-cart/low', true, stockOrders.refused);
   const [adding, setAdding] = useState(false);
@@ -77,29 +78,30 @@ export function LowGroup({ alone, stockOrders }) {
   const waiting = data.low.map((item) => ({ ...item, ordersReadAt: data.readAt })).filter((item) => !stockOrders.stateOf(item).order?.onList);
   if (!waiting.length) return alone ? <div className="text-ink-secondary">Nothing to buy.</div> : null;
   const add = (item) => stockOrders.setCount(item, stockOrders.stateOf(item).order, item.count);
-  const addAll = async () => {
+  const addAll = async (items) => {
     setAdding(true);
-    for (const item of waiting) await add(item);
+    for (const item of items) await add(item);
     setAdding(false);
   };
-  const title = alone ? 'Low' : 'Also low';
-  return (
-    <section aria-label={title} className="order-cart-store">
+  const groups = [['Needed for visits', waiting.filter((item) => item.forVisits)], ['Running low', waiting.filter((item) => !item.forVisits)]];
+  return groups.filter(([, items]) => items.length).map(([title, items]) => (
+    <section key={title} aria-label={title} className="order-cart-store">
       <div className="flex items-center gap-2">
         <h3 className="order-cart-title">{title}</h3>
-        {waiting.length > 1 && <Button variant="primary" loading={adding} onClick={addAll}>Add all</Button>}
+        {items.length > 1 && <Button variant="primary" loading={adding} aria-label={`Add all, ${title}`} onClick={() => addAll(items)}>Add all</Button>}
       </div>
-      <ul className="m-0 list-none p-0">{waiting.map((item) => {
+      <ul className="m-0 list-none p-0">{items.map((item) => {
         const state = stockOrders.stateOf(item);
         return (
           <CartRow key={item.productId} photoUrl={item.order.photoUrl} name={item.name} error={state.error}
+            url={`/admin/inventory?tab=products&productId=${encodeURIComponent(item.productId)}`}
             note={<>{item.note}<br />{`Buy ${item.count} \u00d7 ${item.order.orderSize.label}`}</>}>
             <Button variant="primary" loading={state.busy} disabled={adding} aria-label={`Add ${item.name}`} onClick={() => add(item)}>Add</Button>
           </CartRow>
         );
       })}</ul>
     </section>
-  );
+  ));
 }
 
 function CartDialog({ cart, stockOrders, onClose }) {

@@ -774,6 +774,7 @@ function mapProduct(product, vendorPricing = []) {
     mowHoldDays: product.mow_hold_days ?? null,
     // Shown on the Bid kit product list under "Products proposed for bid work" (owner 2026-10-28).
     bidList: product.bid_list === true,
+    noRestock: product.no_restock === true,
     localRuleSensitivity: product.local_rule_sensitivity === true,
   };
 }
@@ -4022,12 +4023,12 @@ function postApplicationWateringPatch(body, actor) {
 }
 
 // products_catalog.bid_list — an admin ticks a product to print it on the Bid kit product list under "Products proposed for bid
-// work" (owner 2026-10-28). A real true or false only: anything else is a 400 before any write. Returns { skip } when the body
-// does not mention the field, { error } for a 400, else { value }.
-function bidListFlag(body) {
-  const raw = body?.bidList;
+// work" (owner 2026-10-28). products_catalog.no_restock: left out of Running low. A real true or false only: anything else is a
+// 400 before any write. Returns { skip } when the body does not mention the field, { error } for a 400, else { value }.
+function booleanFlag(body, field) {
+  const raw = body?.[field];
   if (raw === undefined) return { skip: true };
-  if (typeof raw !== 'boolean') return { error: 'Invalid bidList: must be true or false' };
+  if (typeof raw !== 'boolean') return { error: `Invalid ${field}: must be true or false` };
   return { value: raw };
 }
 
@@ -4284,9 +4285,11 @@ router.put('/:id', async (req, res, next) => {
     const mowHoldPatch = mowHoldDaysPatch(req.body);
     if (mowHoldPatch.error) return res.status(400).json({ error: mowHoldPatch.error });
     if (!mowHoldPatch.skip) upd.mow_hold_days = mowHoldPatch.value;
-    const bidListPatch = bidListFlag(req.body);
-    if (bidListPatch.error) return res.status(400).json({ error: bidListPatch.error });
-    if (!bidListPatch.skip) upd.bid_list = bidListPatch.value;
+    for (const [field, column] of [['bidList', 'bid_list'], ['noRestock', 'no_restock']]) {
+      const flag = booleanFlag(req.body, field);
+      if (flag.error) return res.status(400).json({ error: flag.error });
+      if (!flag.skip) upd[column] = flag.value;
+    }
     // The inline editor sends containerSize alone, and scoreVendorRows treats
     // a positive unit_size_oz as authoritative (Codex #3974 r3 P1): a
     // container edit without an explicit unitSizeOz re-derives it from the

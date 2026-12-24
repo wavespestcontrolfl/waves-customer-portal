@@ -30,7 +30,7 @@ describe('TruckPage', () => {
     window.innerWidth = 390;
     answers = {
       [`/admin/schedule?date=${etDateString()}`]: { services: [visit('1', 't1', 'Sam'), visit('2', 't2', 'Alex')] },
-      '/tech/truck-day': { trucks: [truck('t1', 'Truck A'), truck('t2', 'Truck B')], gas: { t1: { percent: 22, readAt: new Date().toISOString() } }, missingGateCodes: ['1'] },
+      '/tech/truck-day': { date: etDateString(), trucks: [truck('t1', 'Truck A'), truck('t2', 'Truck B')], gas: { t1: { percent: 22, readAt: new Date().toISOString() } }, missingGateCodes: ['1'] },
       '/admin/staff-chat/threads': { enabled: true, threads: [{ technicianId: 't1' }] },
       '/admin/inventory/order-cart': { readAt: 'a', lines: [] },
       '/admin/inventory/order-cart/low': { readAt: 'a', low: [] },
@@ -81,8 +81,21 @@ describe('TruckPage', () => {
     expect(adminFetch.mock.calls.map(([path]) => path).sort()).toEqual(['/admin/inventory/tech-cart', `/admin/schedule?date=${etDateString()}`, '/tech/truck-day']);
   });
 
+  it('one truck out is open already, on the next day with visits, with what to buy under its load', async () => {
+    const date = '2099-01-02';
+    answers = { ...answers, [`/admin/schedule?date=${date}`]: { services: [visit('1', 't1', 'Sam')] }, '/tech/truck-day': { date, trucks: [], gas: {}, missingGateCodes: [] } };
+    answers['/admin/inventory/order-cart/low'].low = [{ productId: 'p9', name: 'Lawn bag', note: 'Out of stock', forVisits: false, count: 1, order }];
+    mount('admin');
+    expect(await screen.findByText('Friday, Jan 2, 1 stop, first 8:00 AM')).toBeTruthy();
+    const load = await screen.findByRole('button', { name: 'Add Product A' });
+    const low = await screen.findByRole('region', { name: 'Running low' });
+    expect(load.compareDocumentPosition(low) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Needed for visits' })).toBeNull();
+  });
+
   it('leaves out what has no reading, and says so when nothing loads', async () => {
-    answers['/tech/truck-day'] = { trucks: [], gas: {}, missingGateCodes: [] };
+    answers['/tech/truck-day'] = { date: etDateString(), trucks: [], gas: {}, missingGateCodes: [] };
     const page = mount('admin', '/admin/dispatch?tab=truck&tech=t2');
     expect(await screen.findByText('No truck assigned.')).toBeTruthy();
     expect(screen.queryByText('Gas')).toBeNull();

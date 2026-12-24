@@ -11,7 +11,9 @@ import { amountText } from './truckDay';
 import '../../../components/schedule/phoneSchedule.css';
 
 const things = (n) => `${n} ${n === 1 ? 'thing' : 'things'}`;
-export const stopCount = (n) => `${n} ${n === 1 ? 'stop' : 'stops'}`;
+const stopCount = (n) => `${n} ${n === 1 ? 'stop' : 'stops'}`;
+// "5 stops, first 9:00 AM", with the day in front when it is not today's.
+export const routeText = ({ stops }, dayName) => [dayName, stopCount(stops.length), clock(stops[0].windowStart) && `first ${clock(stops[0].windowStart)}`].filter(Boolean).join(', ');
 const forStops = (stops) => `for ${stops.length === 1 ? 'stop' : 'stops'} ${stops.join(', ')}`;
 
 export function clock(time) {
@@ -90,7 +92,9 @@ function GateRow({ stop, isAdmin }) {
   );
 }
 
-export function ReadyView({ row, isAdmin }) {
+const noStops = (dayName) => (dayName ? `No stops ${dayName}.` : 'No stops left today.');
+
+export function ReadyView({ row, isAdmin, dayName }) {
   const stockOrders = useStockOrders();
   const items = new Map(row.stock.map((item) => [item.productId, item]));
   const planned = new Set(row.products.map((product) => product.productId));
@@ -100,7 +104,7 @@ export function ReadyView({ row, isAdmin }) {
   const bring = row.tools.length + row.gates.length > 0;
   return (
     <div className="space-y-4">
-      {!row.stops.length && <div className="text-ink-secondary">No stops left today.</div>}
+      {!row.stops.length && <div className="text-ink-secondary">{noStops(dayName)}</div>}
       {bring && (
         <Section title="Missing">
           {row.tools.map(({ tool, stops }) => <Row key={tool} title={tool} note={`Not on the truck, ${forStops(stops)}`} />)}
@@ -168,12 +172,12 @@ function StopCard({ stop }) {
   );
 }
 
-export function StopsView({ row }) {
-  if (!row.stops.length) return <div className="text-ink-secondary">No stops left today.</div>;
+export function StopsView({ row, dayName }) {
+  if (!row.stops.length) return <div className="text-ink-secondary">{noStops(dayName)}</div>;
   return <div className="space-y-3">{row.stops.map((stop) => <StopCard key={stop.key} stop={stop} />)}</div>;
 }
 
-export function TruckList({ rows, selectedId, onSelect }) {
+export function TruckList({ rows, selectedId, onSelect, dayName }) {
   return (
     <Card className="overflow-hidden">
       <ul className="m-0 list-none p-0" aria-label="Trucks">
@@ -184,7 +188,7 @@ export function TruckList({ rows, selectedId, onSelect }) {
               <span className="flex items-start justify-between gap-3">
                 <span className="min-w-0">
                   <span className="block break-words font-semibold text-zinc-900">{truckName(row)}</span>
-                  <span className="block text-ink-secondary">{row.stops.length ? [stopCount(row.stops.length), clock(row.stops[0].windowStart) && `first ${clock(row.stops[0].windowStart)}`].filter(Boolean).join(', ') : 'No stops left'}</span>
+                  <span className="block text-ink-secondary">{row.stops.length ? routeText(row, dayName) : 'No stops left'}</span>
                 </span>
                 <StateTag state={row.state} short={row.short} long />
               </span>

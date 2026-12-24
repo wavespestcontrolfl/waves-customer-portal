@@ -35,6 +35,7 @@ const NOTHING = { technicians: [], unassigned: { items: [] } };
     await add('Typed', { inventory_on_hand: 5, low_stock_threshold: 28 }, { used: false });
     await add('Forgotten', { inventory_on_hand: 0 }, { used: false });
     await add('Full', { inventory_on_hand: 9 });
+    await add('Not kept', { inventory_on_hand: 0, no_restock: true });
     await add('Coming', { inventory_on_hand: 1 });
     await ask('Coming', { status: 'ordered' });
     await add('Asked', { inventory_on_hand: 1 });

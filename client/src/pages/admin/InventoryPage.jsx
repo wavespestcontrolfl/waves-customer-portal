@@ -2540,20 +2540,18 @@ function ServiceLinesEditor({ product, showToast, onInventoryChanged }) {
     </DetailSection>
   );
 }
-// Whether the Bid kit product list prints this product under "Products proposed for bid work" (products_catalog.bid_list), for a
-// product the company proposes in bids but has not applied on a customer visit in the last 12 months. Saved on its own PUT,
-// like Service lines. The daily rebuild leaves the new list unsigned, so the owner signs it off again after a change.
-function BidListEditor({ product, showToast, onInventoryChanged }) {
-  const [onList, setOnList] = useState(product.bidList === true);
+// One yes or no about a product, saved on its own PUT, like Service lines.
+function FlagEditor({ product, showToast, onInventoryChanged, field, title, label, save, saved }) {
+  const [on, setOn] = useState(product[field] === true);
   const [saving, setSaving] = useState(false);
-  const saveBidList = async () => {
+  const saveFlag = async () => {
     setSaving(true);
     try {
       await adminFetch(`/admin/inventory/${product.id}`, {
         method: "PUT",
-        body: JSON.stringify({ bidList: onList }),
+        body: JSON.stringify({ [field]: on }),
       });
-      showToast?.("Saved. Sign off the bid kit product list again.");
+      showToast?.(saved);
       onInventoryChanged?.();
     } catch (e) {
       showToast?.(`Failed: ${e.message}`);
@@ -2562,18 +2560,20 @@ function BidListEditor({ product, showToast, onInventoryChanged }) {
     }
   };
   return (
-    <DetailSection title="Bid kit product list">
-      <Checkbox
-        label="Show on the Bid kit product list (bid work)"
-        checked={onList}
-        onChange={(e) => setOnList(e.target.checked)}
-      />
-      <Button onClick={saveBidList} disabled={saving} variant="primary" className="w-full md:w-auto">
-        {saving ? "Saving…" : "Save bid list"}
+    <DetailSection title={title}>
+      <Checkbox label={label} checked={on} onChange={(e) => setOn(e.target.checked)} />
+      <Button onClick={saveFlag} disabled={saving} variant="primary" className="w-full md:w-auto">
+        {saving ? "Saving…" : save}
       </Button>
     </DetailSection>
   );
 }
+// Left out of Running low and the weekly low-stock alert, unless a booked visit needs it (products_catalog.no_restock).
+const RESTOCK_FLAG = { field: "noRestock", title: "Restock", label: "Don't restock. List it only when a booked visit needs it", save: "Save restock", saved: "Saved" };
+// Whether the Bid kit product list prints this product under "Products proposed for bid work" (products_catalog.bid_list), for a
+// product the company proposes in bids but has not applied on a customer visit in the last 12 months. The daily rebuild
+// leaves the new list unsigned, so the owner signs it off again after a change.
+const BID_LIST_FLAG = { field: "bidList", title: "Bid kit product list", label: "Show on the Bid kit product list (bid work)", save: "Save bid list", saved: "Saved. Sign off the bid kit product list again." };
 // A browser menu shows words only, so the picked vendor's logo sits beside it.
 function VendorSelect({ label, vendors, children, ...select }) {
   const picked = vendors.find((v) => String(v.id) === String(select.value));
@@ -2741,7 +2741,7 @@ function ExpandedProduct({
           </DetailSection>
           <AutoReorderEditor {...shared} vendors={vendors} />
           <ServiceLinesEditor {...shared} />
-          <BidListEditor key={`bid-${product.id}-${product.bidList === true}`} {...shared} />
+          {[RESTOCK_FLAG, BID_LIST_FLAG].map((flag) => <FlagEditor key={`${flag.field}-${product.id}-${product[flag.field] === true}`} {...shared} {...flag} />)}
           {labelPipelineEnabled && <ProductLabelReview product={product} />}
           {labelRatesEnabled && <ProductLabelReview product={product} kind="rates" />}
         </div>

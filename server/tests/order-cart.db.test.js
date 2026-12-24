@@ -71,6 +71,24 @@ const SKIP = !process.env.DATABASE_URL;
     expect(found.Low).toMatchObject({ note: '1 oz left', count: 3, order: { orderSize: { key: 'pack:10:oz' } } });
   });
 
+  test('a route with no lawn visit leaves an empty lawn product under running low, and the pest mix it uses under visits', async () => {
+    const technician = randomUUID();
+    const customer = randomUUID();
+    await mockTrx('technicians').insert({ id: technician, name: 'Sam Sample', email: `${randomUUID()}@example.invalid`, role: 'technician', active: true });
+    await mockTrx('customers').insert({ id: customer, first_name: 'Sample', last_name: 'Client', phone: '+12025550199', email: `${randomUUID()}@example.invalid` });
+    const { resolveHouseMix } = require('../services/procurement/pest-house-mix');
+    const catalog = await mockTrx('products_catalog').where('active', true).orderBy('category').orderBy('name').orderBy('id').select('id', 'name', 'inventory_unit');
+    const mixed = resolveHouseMix(catalog).matched.find((m) => m.entry.key === 'crosscheck_plus').product;
+    await mockTrx('products_catalog').where({ id: mixed.id }).update({ inventory_on_hand: 0, inventory_unit: 'fl_oz', container_size: '1 gal', updated_at: new Date() });
+    const types = ['Pest Control Re-Service', 'Quarterly Pest Control Service', 'Quarterly Pest Control Service', 'Rodent Trapping Service', 'Cockroach Treatment'];
+    await mockTrx('scheduled_services').insert(types.map((service_type) => ({ id: randomUUID(), service_type, scheduled_date: etDateString(), status: 'confirmed', technician_id: technician, customer_id: customer })));
+    await currentCartSuggestions();
+    await settled();
+    const { low } = await currentCartSuggestions();
+    expect(low.find((item) => item.productId === String(mixed.id))).toMatchObject({ forVisits: true, note: expect.stringMatching(/^Out of stock, booked visits need /) });
+    expect(mine(low).Empty).toMatchObject({ forVisits: false, note: 'Out of stock' });
+  });
+
   test('a second read is served at once from the last list, a moved visit refreshes it, and orders stay live', async () => {
     const visit = { id: randomUUID(), service_type: 'Synthetic', scheduled_date: etDateString(), status: 'confirmed' };
     expect((await currentCartSuggestions()).refreshing).toBe(false);
@@ -89,7 +107,7 @@ const SKIP = !process.env.DATABASE_URL;
 
   test('the spare container the weekly list plans is in the count, with or without a shortage', () => {
     const { planGroups } = require('../services/procurement/weekly-buy-list');
-    const { suggestedItems } = require('../services/procurement/order-cart');
+    const { suggestedItems, forVisits } = require('../services/procurement/order-cart');
     const week = (onHand) => planGroups({
       techs: new Map([['a', { name: 'Alex Sample' }]]),
       products: new Map([['p1', { id: 'p1', name: 'Synthetic Liquid', unit: 'fl_oz', onHand, onOrder: 0, hold: false, picked: null, pack: { pack: 128 }, countOrder: false, packLabel: '1 gal', price: 100, packCents: 10000, floorKey: 'crosscheck_plus', catalogRow: {}, pricingRows: [] }]]),
@@ -97,5 +115,7 @@ const SKIP = !process.env.DATABASE_URL;
     });
     expect(suggestedItems([...week(0).values()])[0]).toMatchObject({ packs: 2, buyQty: 256 });
     expect(suggestedItems([...week(100).values()])[0]).toMatchObject({ packs: 1, shortQty: 0, buyQty: 128 });
+    // Visits outrun an empty shelf; with 100 on hand only the spare is missing.
+    expect([0, 100].map((onHand) => forVisits(suggestedItems([...week(onHand).values()])[0]))).toEqual([true, false]);
   });
 });
