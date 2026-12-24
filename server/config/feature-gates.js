@@ -280,6 +280,7 @@
  *   GATE_IB_RECORD_PAYMENT=true (the Intelligence Bar's record_payment write tool, owner ruling 2026-10-12 "yes to all recommendations" on the Stage 3 plan: an admin can record money ALREADY RECEIVED outside the portal (cash, check, Zelle, Venmo, PayPal or other) against one open invoice on a confirm card (never owner-direct), by running the Invoices page's own Record payment handler (POST /admin/invoices/:id/record-payment) in process. Settles the whole amount due and sends NO receipt (a receipt is the separate resend_receipt tool or the Invoices page). It never charges a card, creates a Stripe payment, refunds or voids; read at call time via ibRecordPaymentLive(), strict === 'true', dark by default, needs GATE_IB_PLATFORM; kill: unset)
  *   GATE_IB_RECORD_PAYMENT_PARTIAL=true (the Intelligence Bar's record_payment card may record PART of a bill (an amount less than the balance due) when GATE_PARTIAL_PAYMENTS is on too, owner 2026-10-28/29 "the bar does what the Invoices page does": the same recordManualPayment writer, a bar-only internal marker, the Invoices page's part-payment refusals, and the amount owed the card showed pinned and re-checked at Confirm. Never a receipt, never a card charge; read at call time via ibRecordPaymentPartialLive(), strict === 'true', dark by default; needs GATE_IB_RECORD_PAYMENT, GATE_IB_PLATFORM and GATE_PARTIAL_PAYMENTS; kill: unset)
  *   GATE_IB_VOICE_FAST=true (needs GATE_IB_PLATFORM; the Intelligence Bar's short path for SPOKEN commands, owner "yes" 2026-12-21 to glasses build 3. It has a gate because each spoken command is a paid model call, well under 1 cent on Haiku 5.5. The server checks a $25 a month limit for all glasses builds before each call (services/intelligence-bar/voice-spend.js); at the limit, on an error, or for an action the short path does not know, the command takes the usual path with the same words. Every result is a confirm card or one short question: a spoken command on this path never saves without the card. Typed text never takes it. Read at call time via ibVoiceFastLive(), strict 'true', dark by default; off = no read, no call, spoken commands as before. Kill: unset.)
+ *   GATE_GLASSES_COMMANDS=true (needs GATE_IB_PLATFORM; commands spoken into the glasses while the iPhone is locked, owner "yes" 2026-12-21, and "Yes." 2026-12-24 to the pass. It has a gate because it adds a way in without a staff sign-in and because a long answer is a paid model call: POST /api/glasses/command runs the words through the Intelligence Bar as spoken words, so every change is a confirm card, and the owner's iPhone holds a pass (services/glasses-pass.js) that opens the two glasses doors only and ends at sign-out, a password change, or a week without opening the app. Long answers share the $25 a month limit of voice-spend.js, with the last $2 kept for the short path. Read at call time via glassesCommandsLive(), strict 'true', dark by default; off = the doors answer 404 and no pass is given out. Kill: unset.)
  *   GATE_IB_ACCEPT_ESTIMATE=true (the Intelligence Bar's accept_estimate marks one sent or viewed estimate accepted from the bar, exactly as the estimate page's Mark accepted does (same handler, same conversion), always behind a confirm card that shows the service lines, the monthly bill before and after, the billing lane and tier, and every customer message; owner ruling 2026-10-07 Q5. Read at call time via ibAcceptEstimateLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, changing nothing.)
  *   GATE_IB_SEND_ESTIMATE=true (the Intelligence Bar's send_estimate sends ONE existing unsent draft estimate to the customer from the bar, through the same handler the estimate page's Send dialog uses (same preview, review pins, send attempt record and pricing-authority gate), always behind a confirm card that shows the recipient, channel, the exact message and the totals; owner ruling 2026-11-24. Read at call time via ibSendEstimateLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, sending nothing.)
  *   GATE_SERIES_MOVE_CARRIES_VISIT=true (staff whole-schedule moves carry each grouped visit partner to the new stop in the same transaction instead of refusing with VISIT_SERIES_MOVE_UNSUPPORTED; read at call time via seriesMoveCarriesVisitLive(), dark by default; customer self-serve moves unchanged; frozen visits still refuse)
@@ -4758,6 +4759,8 @@ const gates = {
   ibCancelWithEffects: process.env.GATE_IB_CANCEL_WITH_EFFECTS === 'true',
   // Intelligence Bar short path for spoken commands. For logGateStatus only; the call-time reader is ibVoiceFastLive() below.
   ibVoiceFast: process.env.GATE_IB_VOICE_FAST === 'true',
+  // Commands from the glasses. For logGateStatus only; the call-time reader is glassesCommandsLive() below.
+  glassesCommands: process.env.GATE_GLASSES_COMMANDS === 'true',
   // Intelligence Bar move of a recurring-plan visit together with its later visits (gap #22): the card lists every
   // visit's old and new date and Confirm runs the Dispatch board's own staff move. Ships DARK; also needs
   // GATE_ADMIN_COLLECTIVE_MOVE. For logGateStatus only; the call-time reader is ibSeriesMoveLive() below.
@@ -5399,6 +5402,12 @@ function customerTextToVisitTechLive() {
 // Strict `=== 'true'`, dark in every environment: each command is a paid model call.
 function ibVoiceFastLive() {
   return process.env.GATE_IB_VOICE_FAST === 'true';
+}
+
+// Commands from the glasses (routes/glasses-commands.js), read at CALL time. Strict `=== 'true'`, dark in every
+// environment; the monthly limit and the cards live on the Intelligence Bar platform path, so it needs that too.
+function glassesCommandsLive() {
+  return process.env.GATE_GLASSES_COMMANDS === 'true' && gateEnvValue('GATE_IB_PLATFORM');
 }
 
 // Intelligence Bar accept_estimate (services/intelligence-bar/estimate-accept-tools.js),
@@ -8037,6 +8046,8 @@ module.exports.moneyNoticeCatchupLive = moneyNoticeCatchupLive;
 module.exports.staffDocPrefillLive = staffDocPrefillLive;
 // GATE_IB_VOICE_FAST reader, on its own line.
 module.exports.ibVoiceFastLive = ibVoiceFastLive;
+// GATE_GLASSES_COMMANDS reader, on its own line.
+module.exports.glassesCommandsLive = glassesCommandsLive;
 // GATE_IB_ACCEPT_ESTIMATE reader, on its own line.
 module.exports.ibAcceptEstimateLive = ibAcceptEstimateLive;
 // GATE_IB_SEND_ESTIMATE reader, on its own line.
