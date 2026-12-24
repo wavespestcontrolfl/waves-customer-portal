@@ -528,7 +528,7 @@ describe('Customer360ProfileV2 profile state', () => {
       const newer = deferred();
       let reads = 0;
       vi.stubGlobal('fetch', vi.fn(url => {
-        if (!String(url).endsWith('/customer-a')) return response({ timeline: [], payers: [] });
+        if (!String(url).endsWith('/customers/customer-a')) return response({ timeline: [], payers: [] });
         reads += 1;
         if (pendingKind === 'earlier refresh' && reads === 1) return response(customerDetail('customer-a', 'Before'));
         return reads === (pendingKind === 'initial load' ? 1 : 2) ? older.promise : newer.promise;
