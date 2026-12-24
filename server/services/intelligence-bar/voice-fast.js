@@ -226,8 +226,11 @@ function readStock(fields, words, now) {
 
 const CODE_TALK = new RegExp(`\\b(?:the|a|an|is|to|his|her|their|new|now|changed|update|updated|set|save|front|back|side|main|driveway|property|house|gate|gates|garage|lockbox|keypad|door|code|codes|community|neighborhood|entry|for|oh|\\d+|${Words.NUMBER_WORDS.join('|')})\\b`, 'g');
 
-// Nothing but the name and words about the code itself: "Tom Nguyen's garage code changed". "It's the side gate" is a way in.
-const onlyTheCode = (text, fields) => !norm(text).replace(norm(fields.person), '').replace(CODE_TALK, '').trim();
+// Nothing but words about the code itself: "driveway gate", "Tom Nguyen's garage code changed". "Tom Nguyen's main entry is the back door" is a way in.
+function onlyTheCode(text, fields) {
+  const plain = norm(text);
+  return !(/\bcodes?\b/.test(plain) ? plain.replace(norm(fields.person), '') : plain).replace(CODE_TALK, '').trim();
+}
 
 function readAccess(fields, words) {
   const folded = Words.fold(words);
@@ -273,7 +276,7 @@ function alreadyBooked(fields, words, visits) {
 }
 
 // "Pull John Carver off my route for the 29th" takes him off that day: no move to it.
-const OFF_THE_ROUTE = /\b(?:off|from)\b.* (?:route|schedule|calendar|books?|list|board|sheet|run)\b/;
+const OFF_THE_ROUTE = /^(?=.*\b(?:off|from)\b).*\b(?:route|schedule|calendar|books?|list|board|sheet|run)\b/;
 
 const BUILD = {
   async move_visit(fields, { said, visit, words }) {

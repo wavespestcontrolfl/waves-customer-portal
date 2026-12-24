@@ -247,7 +247,7 @@ describe('off the route is no move', () => {
   });
 
   test('also when the day is another one than the visit is on', async () => {
-    for (const words of ['take John Carver in Venice off my pest control route for the 30th', 'remove John Carver in Venice from my Venice pest control route on the 30th']) {
+    for (const words of ['take John Carver in Venice off my pest control route for the 30th', 'remove John Carver in Venice from my Venice pest control route on the 30th', 'on my route for the 30th, take John Carver in Venice off']) {
       expect(await check(words, { day: '2026-12-30' })).toMatchObject({ kind: 'full_bar', reason: 'off_the_route' });
     }
   });
@@ -273,6 +273,8 @@ test('how to get in stays a note beside a code', async () => {
   const words = "Tom Nguyen's lockbox code is 4402, for entry it's the side gate";
   const heard = { action: 'save_access', person: 'Tom Nguyen', lockbox_code: '4402', access_note: "for entry it's the side gate" };
   expect((await check(words, heard)).toolUse.input).toEqual({ customer_id: 'tom', lockbox_code: '4402', access_notes: "for entry it's the side gate" });
+  const door = { ...heard, access_note: "Tom Nguyen's main entry is the back door" };
+  expect((await check("Tom Nguyen's lockbox code is 4402, Tom Nguyen's main entry is the back door", door)).toolUse.input.access_notes).toContain('back door');
   const both = { ...heard, access_note: "lockbox code is new, for entry it's the side gate" };
   expect((await check("Tom Nguyen's lockbox code is new, 4402, for entry it's the side gate", both)).toolUse.input.access_notes).toContain('the side gate');
 });
