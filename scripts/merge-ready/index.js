@@ -1,0 +1,91 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * Stamps "ready to merge" on a PR's final commit. Run by .github/workflows/merge-ready.yml, always from main.
+ *   node scripts/merge-ready <pr>            print the answer
+ *   node scripts/merge-ready --post          read the GitHub event, post the answer as a commit status
+ */
+
+const fs = require('node:fs');
+const { execFileSync } = require('node:child_process');
+const config = require('./config');
+const { decide } = require('./decide');
+
+const REPO = process.env.GITHUB_REPOSITORY || 'wavespestcontrolfl/waves-customer-portal';
+const AUTHOR = 'author{__typename login}';
+const QUERY = `query($owner:String!,$name:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$pr){
+  number state baseRefName headRefOid mergedAt labels(first:50){nodes{name}}
+  commits(last:1){nodes{commit{committedDate}}}
+  comments(last:100){nodes{createdAt body ${AUTHOR}}}
+  reactions(content:THUMBS_UP,last:20){nodes{createdAt user{login}}}
+  reviews(last:100){pageInfo{hasPreviousPage} nodes{submittedAt commit{oid} comments{totalCount} ${AUTHOR}}}
+  reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{isResolved isOutdated path
+    comments(first:1){nodes{createdAt body ${AUTHOR} originalCommit{oid}}}}}}}}`;
+
+const run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+const api = (...args) => JSON.parse(run('gh', ['api', ...args]));
+
+function fetchPr(number) {
+  const [owner, name] = REPO.split('/');
+  const pages = api('graphql', '--paginate', '--slurp', '-f', `query=${QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `pr=${number}`);
+  const pulls = pages.map((p) => p.data.repository.pullRequest);
+  return { ...pulls[0], reviewThreads: { nodes: pulls.flatMap((p) => p.reviewThreads.nodes) } };
+}
+
+function fetchRuns(sha, finished) {
+  const url = `repos/${REPO}/actions/workflows/${config.testsWorkflowFile}/runs?event=pull_request&per_page=100&head_sha=${sha}`;
+  const runs = api(url).workflow_runs;
+  // The list can lag a few seconds behind the event that says a run finished.
+  if (!finished || finished.head_sha !== sha) return runs;
+  const newer = runs.some((r) => r.id === finished.id && r.run_attempt > finished.run_attempt);
+  return newer ? runs : [...runs.filter((r) => r.id !== finished.id), finished];
+}
+
+function openGit(pr) {
+  const git = (...args) => run('git', args);
+  git.try = (...args) => { try { return git(...args); } catch { return null; } };
+  const ref = `refs/merge-ready/${pr.number}`;
+  git('fetch', '-q', '--no-write-fetch-head', 'origin', `+refs/pull/${pr.number}/head:${ref}/head`, `+refs/heads/${pr.baseRefName}:${ref}/base`);
+  git.base = git('rev-parse', `${ref}/base`).trim();
+  return git;
+}
+
+function check(number, finished) {
+  const pr = fetchPr(number);
+  return { pr, answer: decide({ pr, runs: fetchRuns(pr.headRefOid, finished), git: openGit(pr) }) };
+}
+
+function post(sha, { state, description }) {
+  const { GITHUB_SERVER_URL: server, GITHUB_RUN_ID: id } = process.env;
+  api('-X', 'POST', `repos/${REPO}/statuses/${sha}`, '-f', `state=${state}`, '-f', `description=${description}`,
+    '-f', `context=${config.statusContext}`, '-f', `target_url=${server}/${REPO}/actions/runs/${id}`);
+}
+
+function openPullsFor(event) {
+  if (event.issue) return [{ number: event.issue.number }];
+  return api(`repos/${REPO}/commits/${event.workflow_run.head_sha}/pulls`).filter((p) => p.state === 'open');
+}
+
+function postAll() {
+  const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+  for (const { number } of openPullsFor(event)) {
+    try {
+      const { pr, answer } = check(number, event.workflow_run);
+      console.log(`#${number} ${pr.headRefOid.slice(0, 9)} ${answer.state} ${answer.code}: ${answer.description}`);
+      if (pr.state === 'OPEN') post(pr.headRefOid, answer);
+    } catch (err) {
+      console.error(err.stderr || err);
+      process.exitCode = 1;
+      // An old "ready" must not outlive a check that broke.
+      post(api(`repos/${REPO}/pulls/${number}`).head.sha, { state: 'error', description: 'The merge check itself broke. Comment /ready to try again.' });
+    }
+  }
+}
+
+if (require.main === module) {
+  if (process.argv[2] === '--post') postAll();
+  else console.log(check(Number(process.argv[2])).answer);
+}
+
+module.exports = { fetchPr, fetchRuns, openGit };
