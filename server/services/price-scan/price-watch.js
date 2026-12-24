@@ -185,4 +185,4 @@ async function runPriceWatch({ conn = dbModule, now = new Date() } = {}) {
   };
 }
 
-module.exports = { runPriceWatch, itemsToRead, saveReadings, saveBid };
+module.exports = { runPriceWatch, itemsToRead, saveReadings, saveBid, newestByItem, READING_MAX_AGE_DAYS };

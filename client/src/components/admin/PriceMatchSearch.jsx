@@ -1,0 +1,131 @@
+// admin-ui-standard: v1
+// "Find a better price" (owner plan 2026-12-23): the prices we hold for one product and its approved generics, per ounce with
+// delivery counted. It asks no store and changes nothing.
+import { useRef, useState } from "react";
+import { adminFetch } from "../../utils/admin-fetch";
+import { safeExternalHref } from "../../pages/admin/inventoryCompactHelpers";
+import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader, SearchInput } from "../ui";
+
+const money = (value) => `$${Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const day = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+const Quiet = ({ children }) => <p className="text-ui-body text-ink-secondary u-nums">{children}</p>;
+
+function delivery({ price, shipping }) {
+  if (!shipping) return "delivery counted";
+  if (shipping.amount <= 0) return "no delivery cost";
+  return `${money(price)} plus ${shipping.estimated ? "about " : ""}${money(shipping.amount)} delivery${shipping.estimated ? ", our guess" : ""}`;
+}
+
+// Against the last price paid for the same number of ounces. Pennies either way are the same price.
+function against(lessThanPaid) {
+  if (lessThanPaid == null || Math.abs(lessThanPaid) < 0.5) return null;
+  return lessThanPaid > 0 ? `${money(lessThanPaid)} less than we last paid` : `${money(-lessThanPaid)} more than we last paid`;
+}
+
+// Why a cheap line is not the best one.
+function caution({ generic, approvedOn, action, seller }) {
+  if (generic && !approvedOn) return "Not an approved generic now. Do not buy it.";
+  if (generic && action !== "buy") return "Not ready to buy yet. Ask Mark to match it.";
+  if (action !== "buy") return "The listing does not say if it is the brand or a generic. Check it first.";
+  return seller ? `Sold by ${seller}, not by the store. Check it first.` : null;
+}
+
+function Offer({ offer, best, brand }) {
+  const href = safeExternalHref(offer.url);
+  const note = caution(offer);
+  const each = offer.rate ? `, ${money(offer.rate)} ${offer.per === "oz" ? "an oz" : "each"}` : "";
+  const compared = against(offer.lessThanPaid);
+  return (
+    <li className="border-b border-hairline border-zinc-200 p-4 last:border-b-0">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <h3 className="min-w-0 break-words text-ui-body font-medium">{offer.name}</h3>
+        {best && <Badge tone="strong">Best price</Badge>}
+      </div>
+      <p className="text-ui-body font-medium u-nums">{money(offer.delivered)} delivered{offer.pack ? ` for ${offer.pack}` : ""}{each}</p>
+      {compared && <p className="text-ui-body text-ink-primary u-nums">{compared}</p>}
+      <Quiet>{offer.store}{offer.branch ? `, ${offer.branch}` : ""} · {delivery(offer)} · checked {day(offer.checkedOn)}{offer.found ? " by the weekly check" : ""}</Quiet>
+      {offer.generic && offer.approvedOn && <Quiet>Generic, same ingredient{brand ? ` as ${brand}` : ""}. You approved it {day(offer.approvedOn)}.</Quiet>}
+      {note && <Quiet>{note}</Quiet>}
+      {href && <a className="inline-flex min-h-11 items-center text-ui-body text-zinc-900 underline underline-offset-2" href={href} target="_blank" rel="noopener noreferrer">Open at {offer.store}</a>}
+    </li>
+  );
+}
+
+function Result({ result: { product, offers, best, paid } }) {
+  const brand = product.genericOf[0] || product.name;
+  const onlyGenerics = offers.length > 0 && offers.every((offer) => offer.generic) && !product.genericOf.length;
+  return (
+    <Card className="min-w-0 overflow-hidden">
+      <CardHeader><h2 className="text-ui-body font-medium">{product.name}</h2></CardHeader>
+      <CardBody>
+        {product.genericOf.length > 0 && <Quiet>Approved generic for {product.genericOf.join(" and ")}</Quiet>}
+        {paid.map((line) => <Quiet key={`${line.title} ${line.on}`}>We last paid SiteOne {money(line.price)}{line.perOz ? ` (${money(line.perOz)} an oz)` : ""} for {line.name} on {day(line.on)}</Quiet>)}
+        {!paid.length && <Quiet>Not on a SiteOne invoice this year</Quiet>}
+        {!offers.length && <Quiet>We have no price for {product.name} from the last 90 days that we could buy at.</Quiet>}
+        {onlyGenerics && <Quiet>No other current price on file for {product.name} itself</Quiet>}
+        {offers.length > 0 && !best && <Quiet>No clear best price yet. See the note on each one.</Quiet>}
+      </CardBody>
+      {offers.length > 0 && <ul className="m-0 list-none p-0" aria-label="Prices">{offers.map((offer) => <Offer key={offer.id} offer={offer} best={offer.id === best} brand={brand} />)}</ul>}
+    </Card>
+  );
+}
+
+function Matches({ matches, result, onPick }) {
+  if (!matches.length) return result ? null : <Quiet>Nothing in inventory has that name or number.</Quiet>;
+  return (
+    <div>
+      <Quiet>{result ? "Also in inventory" : "Which one?"}</Quiet>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {matches.map((match) => <Button key={match.id} variant="secondary" className="text-left" onClick={() => onPick(match)}>{match.name}</Button>)}
+      </div>
+    </div>
+  );
+}
+
+export default function PriceMatchSearch() {
+  const [typed, setTyped] = useState("");
+  const [found, setFound] = useState(null);
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const turn = useRef(0); // only the newest search may answer
+
+  const search = async (query) => {
+    turn.current += 1;
+    const mine = turn.current;
+    setBusy(true);
+    setError(null);
+    setFound(null);
+    try {
+      const answer = await adminFetch(`/admin/price-match/search?${new URLSearchParams(query)}`);
+      if (mine === turn.current) setFound(answer);
+    } catch (err) {
+      if (mine === turn.current) setError(err.message || "The search did not finish. Try again.");
+    } finally {
+      if (mine === turn.current) setBusy(false);
+    }
+  };
+  const submit = (event) => {
+    event.preventDefault();
+    search({ q: typed.trim() });
+  };
+  const pick = ({ id, name }) => {
+    setTyped(name);
+    search({ id });
+  };
+
+  return (
+    <section className="mb-6 grid min-w-0 gap-4" aria-label="Find a better price">
+      <div>
+        <h2 className="text-ui-body font-medium">Find a better price</h2>
+        <Quiet>Looks through the prices we have on file. Type a name, EPA number or SiteOne number.</Quiet>
+      </div>
+      <form className="flex items-center gap-2" role="search" onSubmit={submit}>
+        <SearchInput className="flex-1" aria-label="Find a better price" value={typed} maxLength={100} onChange={(event) => setTyped(event.target.value)} />
+        <Button type="submit" variant="primary" disabled={busy || typed.trim().length < 2}>{busy ? "Looking…" : "Find"}</Button>
+      </form>
+      {error && <ActionFeedback error>{error}</ActionFeedback>}
+      {found?.result && <Result result={found.result} />}
+      {found && <Matches matches={found.matches} result={found.result} onPick={pick} />}
+    </section>
+  );
+}

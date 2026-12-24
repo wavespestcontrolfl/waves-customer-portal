@@ -378,7 +378,7 @@ function bySizes(lines, keyOf) {
 
 async function loadGenerics(conn) {
   return conn('approved_product_generics')
-    .select('product_name', 'product_id', 'generic_name', 'generic_product_id', 'former_name', 'buy_ok', 'active').orderBy('product_name');
+    .select('product_name', 'product_id', 'generic_name', 'generic_product_id', 'former_name', 'buy_ok', 'active', 'approved_on').orderBy('product_name');
 }
 
 /** Every item bought in the last year against the best and the past, with the lines behind it: one item a size.
@@ -448,4 +448,7 @@ async function invoiceSpendByProduct(conn = dbModule, { now = new Date() } = {})
   }
 }
 
-module.exports = { runInvoiceCheck, loadItems, itemKey, sizesIn, ouncesIn, isOneContainer, invoiceSpendByProduct, loadSiteOneLines, listingKey };
+module.exports = {
+  runInvoiceCheck, loadItems, itemKey, sizesIn, ouncesIn, isOneContainer, invoiceSpendByProduct, loadSiteOneLines, listingKey,
+  loadPrices, loadGenerics, pricesOf, whatToDo, isGenericProduct, beforeTax, // find-prices.js reads prices by the same rules
+};

@@ -1,0 +1,3 @@
+[
+  {"id":"fe7b1d948167c33880b91e81","module":"PriceMatchSearch.jsx","ui":{"file":"client/src/components/admin/PriceMatchSearch.jsx","line":99,"handler":"search"},"operation":{"method":"GET","endpoint":"/admin/price-match/search","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"e-3gcOVnm4ZdQHKy1Vs7Kt0sR6IyX97Ats2iUYTTUiU","exception":{"review":"client/src/components/admin/PriceMatchSearch.test.jsx; server/tests/price-match-find-prices.db.test.js","reason":"Read-only: the prices we hold for one product and its approved generics. Admin only. Changes nothing."}}
+]
