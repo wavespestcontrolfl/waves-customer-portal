@@ -5804,7 +5804,30 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "OtrVR6g2vD4xySX5E2_4SKUdWZ-91ReS7jBtTFLrgZE",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "OtrVR6g2vD4xySX5E2_4SKUdWZ-91ReS7jBtTFLrgZE",
+      "tools": [
+        "complete_visit"
+      ],
+      "domainOperation": "services/complete-scheduled-service completeScheduledService, the function behind POST /admin/dispatch/:serviceId/complete",
+      "permission": "Administrator only for the bar; action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_COMPLETE_VISIT, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct; marked irreversible. The visit's identity, the exact completion body and the predicted bill are pinned and derived again at Confirm; the completion checks the identity once more on the locked row.",
+      "inputsAndEffects": "appointment_id, products (name, amount, unit, method), areas, pests, report, customer_answers. Records the visit and its products, moves stock, makes the invoice or Auto Pay charge, texts the report and asks for a review when due. Missing details come back as a question.",
+      "review": "Regular pest visits and pest re-services on the visit day only (owner 2026-12-24); every other visit is refused to its own sheet.",
+      "verifiedScopes": [
+        "administrator: complete one of today's recurring pest visits or pest re-services with products applied"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "every other kind of visit, grouped stops, other days, already invoiced visits, visits with no product, photos and the form's optional fields",
+          "reason": "Refused with the reason, or not offered; they are completed from the visit's own sheet. Other visit types are added one at a time."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-complete-visit.test.js",
+        "server/tests/intelligence-bar-complete-visit-postgres.test.js",
+        "server/services/complete-scheduled-service.js"
+      ]
     },
     {
       "id": "2176e7f2d88c47065ed0a465",

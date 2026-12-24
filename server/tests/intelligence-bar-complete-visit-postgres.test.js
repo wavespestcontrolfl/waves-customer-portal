@@ -1,0 +1,175 @@
+/**
+ * IB complete_visit through the real completeScheduledService on a real Postgres. Self-skips without DATABASE_URL. The
+ * text, the review enrollment, Stripe and every outside service are faked; synthetic customers only; nothing is sent.
+ *
+ * Wiring copied from complete-scheduled-service-first-review-ask-postgres.test.js.
+ */
+jest.mock('../models/marker-db', () => () => require('../models/db'));
+jest.mock('../models/db', () => {
+  const db = (table, ...args) => mockPg(table, ...args);
+  for (const name of ['raw', 'transaction', 'queryBuilder', 'ref']) db[name] = (...args) => mockPg[name](...args);
+  for (const name of ['schema', 'fn']) Object.defineProperty(db, name, { get: () => mockPg[name] });
+  return db;
+});
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/weather-forecast', () => ({
+  ...jest.requireActual('../services/weather-forecast'), getDailyRainOutlookBounded: jest.fn(async () => null),
+}));
+jest.mock('../sockets', () => ({ getIo: jest.fn(() => null) }));
+jest.mock('../services/service-report/application-conditions', () => ({ fetchApplicationConditions: jest.fn(async () => null) }));
+jest.mock('../services/recap-visit-context', () => ({ buildRecapVisitContext: jest.fn(async () => '') }));
+jest.mock('../services/messaging/send-customer-message', () => ({
+  sendCustomerMessage: jest.fn(async () => ({ sent: true, channel: 'sms', providerMessageId: 'SM-fixture', sid: 'SM-fixture' })),
+}));
+jest.mock('../services/stripe', () => ({ chargeInvoiceWithSavedCard: jest.fn(),
+  savedCardChargeSuppressesAlternateCollection: jest.fn(() => false),
+  assertNoInvoiceChargeReconciliationPending: jest.fn(async () => {}),
+  retrievePaymentIntent: jest.fn(async () => null),
+  cancelPaymentIntent: jest.fn(async () => null),
+}));
+jest.mock('../services/feature-flags', () => ({ isUserFeatureEnabled: jest.fn(async () => false) }));
+jest.mock('../services/notification-triggers', () => ({ triggerNotification: jest.fn(async () => ({ suppressed: true })) }));
+jest.mock('../services/push-notifications', () => ({ sendToAdminUsers: jest.fn(async () => ({ sent: 0 })) }));
+jest.mock('../services/admin-unread', () => ({ getUnreadCountForAdmin: jest.fn(async () => ({ count: 0, at: Date.now() })) }));
+jest.mock('../services/customer-card', () => ({ ensureCardForCompletion: jest.fn(async () => {}) }));
+jest.mock('../services/tree-shrub-assessment', () => ({
+  ...jest.requireActual('../services/tree-shrub-assessment'),
+  scoreAndStoreTreeShrubAssessment: jest.fn(async () => null),
+}));
+jest.mock('../services/referral-engine', () => ({ creditReferralOnFirstService: jest.fn(async () => {}) }));
+jest.mock('../services/new-recurring-welcome-sms', () => ({
+  isNewRecurringSignupCandidate: jest.fn(async () => false), sendNewRecurringWelcome: jest.fn(async () => {}),
+}));
+jest.mock('../services/account-membership-email', () => ({ sendMembershipStarted: jest.fn(async () => {}), sendMembershipRenewalReminder: jest.fn(async () => {}) }));
+jest.mock('../services/tech-visit-notifications', () => ({ notifyTechVisitChange: jest.fn(async () => {}) }));
+jest.mock('../services/email-template-library', () => ({
+  sendTemplate: jest.fn(), loadTemplateByKey: jest.fn(async () => null), activeSuppressionFor: jest.fn(async () => null),
+}));
+jest.mock('../services/review-request', () => ({ ...jest.requireActual('../services/review-request'), reportTextAnchorForRecord: jest.fn(async () => null), reportTextAnchorForVisit: jest.fn(async () => null),
+  enrollPostService: jest.fn(async () => ({ started: true })), completionReviewDelay: jest.fn(() => undefined),
+  createInline: jest.fn(async () => ({ url: 'https://example.test/review-link', requestId: 'rr-fixture' })), markInlineDelivered: jest.fn(async () => {}),
+}));
+
+const knex = require('knex');
+const { randomUUID } = require('crypto');
+const { etDateString } = require('../utils/datetime-et');
+const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
+const ReviewService = require('../services/review-request');
+
+const postgres = process.env.DATABASE_URL ? describe : describe.skip;
+let mockPg;
+jest.setTimeout(120000);
+
+postgres('complete_visit on real Postgres', () => {
+  const GATES = ['GATE_IB_PLATFORM', 'GATE_IB_COMPLETE_VISIT', 'GATE_RESERVICE_ASKS'];
+  const saved = {}; const made = [];
+  const product = { id: randomUUID(), name: `Fixture Barrier ${randomUUID().slice(0, 8)}` };
+  let tool; let techId;
+
+  beforeAll(async () => {
+    process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+    process.env.DATA_HYGIENE_VAULT_KEY = 'synthetic-visit-summary-test-key';
+    for (const key of GATES) { saved[key] = process.env[key]; process.env[key] = 'true'; }
+    mockPg = knex({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 6 } });
+    tool = require('../services/intelligence-bar/complete-visit-tools').executeCompleteVisitTool;
+    techId = randomUUID();
+    await mockPg('technicians').insert({ id: techId, name: 'Fixture Technician', role: 'technician', active: true });
+    await mockPg('products_catalog').insert({ id: product.id, name: product.name, category: 'insecticide', formulation: 'SC', active: true, tech_selectable: true, inventory_on_hand: 50, inventory_unit: 'fl_oz' });
+  });
+  beforeEach(() => { sendCustomerMessage.mockClear(); ReviewService.enrollPostService.mockClear(); });
+  afterAll(async () => {
+    for (const customerId of made) {
+      const visits = await mockPg('scheduled_services').where({ customer_id: customerId }).pluck('id');
+      const records = await mockPg('service_records').where({ customer_id: customerId }).pluck('id');
+      await mockPg('property_application_history').where({ customer_id: customerId }).del().catch(() => {});
+      await mockPg('service_products').whereIn('service_record_id', records).del().catch(() => {});
+      await mockPg('service_completion_attempts').whereIn('service_id', visits).del().catch(() => {});
+      await mockPg('invoices').where({ customer_id: customerId }).del().catch(() => {});
+      await mockPg('service_records').where({ customer_id: customerId }).del().catch(() => {});
+      await mockPg('scheduled_services').where({ customer_id: customerId }).del().catch(() => {});
+      await mockPg('customer_properties').where({ customer_id: customerId }).del().catch(() => {});
+      await mockPg('customers').where({ id: customerId }).del().catch(() => {});
+    }
+    await mockPg('products_catalog').where({ id: product.id }).del().catch(() => {});
+    await mockPg('technicians').where({ id: techId }).del().catch(() => {});
+    for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    await mockPg.destroy();
+  });
+
+  async function seed(serviceKey, { price = null, visit = {} } = {}) {
+    const f = { customerId: randomUUID(), id: randomUUID() };
+    made.push(f.customerId);
+    const service = await mockPg('services').where({ service_key: serviceKey }).first('id', 'name');
+    await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Complete', phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`, email: `${f.customerId}@example.invalid`, property_type: 'residential', autopay_enabled: false, billing_mode: price ? 'per_application' : null, per_application_fee: price });
+    const [property] = await mockPg('customer_properties').insert({ customer_id: f.customerId, address_line1: '100 Fixture Street', city: 'Fixture City', zip: '34201', is_primary: true }).returning('*');
+    await mockPg('scheduled_services').insert({ id: f.id, customer_id: f.customerId, property_id: property.id, technician_id: techId, service_id: service.id, service_type: service.name, scheduled_date: etDateString(), window_start: '09:00', window_end: '10:00', status: 'confirmed', estimated_duration_minutes: 30, estimated_price: price, is_recurring: serviceKey !== 'pest_re_service', is_callback: serviceKey === 'pest_re_service', ...visit });
+    return f;
+  }
+  const input = (f, extra) => ({ appointment_id: f.id, products: [{ name: product.name, amount: 4, unit: 'oz', method: 'perimeter_spray' }], areas: ['Outside'], report: 'Treated the outside of the home for ants.', ...extra });
+  const run = (f, card, extra) => tool('complete_visit', { ...input(f, extra), ...(card ? { confirmed: true, _verified_complete_visit_version: JSON.parse(JSON.stringify(card._version)) } : {}) }, { isAdmin: true, fullAccess: false, technicianId: null });
+  const statusOf = async (f) => (await mockPg('scheduled_services').where({ id: f.id }).first('status')).status;
+  const stock = async () => Number((await mockPg('products_catalog').where({ id: product.id }).first('inventory_on_hand')).inventory_on_hand);
+
+  test('a regular visit: the card writes nothing; Confirm records it, takes stock, invoices what the card said and texts once', async () => {
+    const f = await seed('pest_general_quarterly', { price: 100 });
+    const before = await stock();
+    const card = await run(f);
+    expect(card).toMatchObject({ preview: true, bill: { invoice: expect.any(Number) }, products: [{ name: product.name, amount: '4 fl oz' }] });
+    expect(await statusOf(f)).toBe('confirmed');
+    expect(await mockPg('service_records').where({ customer_id: f.customerId })).toHaveLength(0);
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+
+    const done = await run(f, card);
+    expect(done).toMatchObject({ success: true, note: expect.stringMatching(/The report was texted to the customer/) });
+    expect(await statusOf(f)).toBe('completed');
+    const [record] = await mockPg('service_records').where({ customer_id: f.customerId });
+    expect(record.technician_notes).toBe('Treated the outside of the home for ants.');
+    const [line] = await mockPg('service_products').where({ service_record_id: record.id });
+    expect(line).toMatchObject({ product_name: product.name, amount_unit: 'fl_oz', application_method: 'perimeter_spray' });
+    expect(Number(line.total_amount)).toBe(4);
+    expect(await stock()).toBe(before - 4);
+    const invoices = await mockPg('invoices').where({ customer_id: f.customerId });
+    expect(invoices.map((row) => Number(row.total))).toEqual([card.bill.invoice]);
+    expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+    expect(ReviewService.enrollPostService).toHaveBeenCalledTimes(1);
+
+    expect(await run(f, card)).toMatchObject({ code: 'already_finished', preview_changed: true });
+    expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+  });
+
+  test('a re-service: asks about what the customer reported, bills nothing, and freezes the answer on the record', async () => {
+    const f = await seed('pest_re_service', { visit: { customer_request: 'Ants in the kitchen again', customer_request_source: 'text' } });
+    const asked = await run(f);
+    expect(asked).toMatchObject({ code: 'missing_answers' });
+    const extra = { customer_answers: asked.customer_reported.map((item) => ({ item_id: item.item_id, answer: 'treated', products: [product.name] })) };
+    const card = await run(f, null, extra);
+    expect(card).toMatchObject({ preview: true, pay_link: false, bill: { invoice: null } });
+    expect(await run(f, card, extra)).toMatchObject({ success: true, invoice_id: null });
+    expect(await statusOf(f)).toBe('completed');
+    expect(await mockPg('invoices').where({ customer_id: f.customerId })).toHaveLength(0);
+    const record = await mockPg('service_records').where({ customer_id: f.customerId }).first();
+    const frozen = (typeof record.service_data === 'string' ? JSON.parse(record.service_data) : record.service_data).reserviceAsks;
+    expect(frozen.answers).toEqual({ [asked.customer_reported[0].item_id]: { answer: 'treated', productIds: [product.id] } });
+  });
+
+  test.each(['pest_rodent_quarterly', 'pest_termite_bait_quarterly', 'pest_initial_german_knockdown', 'german_roach'])('%s is sent to its own sheet', async (key) => {
+    const f = await seed(key);
+    expect(await run(f)).toMatchObject({ code: 'wrong_visit_type' });
+  });
+
+  test('a visit reassigned between the last check and the completion is refused on the locked row', async () => {
+    const f = await seed('pest_general_quarterly');
+    const card = await run(f);
+    expect(card.preview).toBe(true);
+    const Completion = require('../services/complete-scheduled-service');
+    const real = Completion.completeScheduledService;
+    jest.spyOn(Completion, 'completeScheduledService').mockImplementationOnce(async (args) => {
+      await mockPg('scheduled_services').where({ id: f.id }).update({ technician_id: null });
+      return real(args);
+    });
+    expect(await run(f, card)).toMatchObject({ failed: true, code: 'not_completed' });
+    expect(await statusOf(f)).toBe('confirmed');
+    expect(await mockPg('service_records').where({ customer_id: f.customerId })).toHaveLength(0);
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+  });
+});
