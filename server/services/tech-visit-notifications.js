@@ -1077,7 +1077,7 @@ const sharedAlert = (alerts) => alerts.find((alert) => alert !== 'tech_visit_lat
 async function quietKinds(technicianId, rows) {
   const quiet = new Set();
   for (const alert of new Set(rows.map(heldAlert))) {
-    if (await require('./alert-choice-scope').technicianTurnedDown(technicianId, alert)) quiet.add(alert);
+    if (await require('./alert-choice-scope').turnedDown(technicianId, alert)) quiet.add(alert);
   }
   return quiet;
 }

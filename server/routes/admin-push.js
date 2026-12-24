@@ -9,7 +9,7 @@
  *   POST   /api/admin/push/notifications/:id/read — mark one read
  *   POST   /api/admin/push/notifications/read-all — mark all read
  *   GET    /api/admin/push/alert-settings         — this login's alerts and what it picked
- *   PUT    /api/admin/push/alert-settings         — save one pick { id, level }
+ *   PUT    /api/admin/push/alert-settings         — save one pick { id, level }; id 'all' is the one switch
  *   POST   /api/admin/push/test                    — fire a test notification to current user
  */
 const express = require('express');
