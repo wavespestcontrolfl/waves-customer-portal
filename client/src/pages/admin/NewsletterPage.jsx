@@ -397,85 +397,134 @@ function bulkActionNotice(action, requested, updated, failure) {
   return `${done} ${left} could not be updated and ${left === 1 ? "is" : "are"} still selected.`;
 }
 
-function EventInboxView() {
+// The route serves at most this many events per request.
+const EVENT_PAGE = 100;
+
+// Reads the pages from row `first` up to row `until`, stopping at a short page.
+async function readEventPages(params, first, until, controller) {
+  const rows = [];
+  let counts = {};
+  let more = true;
+  for (let offset = first; more && offset < until; offset += EVENT_PAGE) {
+    if (offset) params.set("offset", String(offset));
+    const page = await adminFetch(`/admin/newsletter/events/inbox?${params}`, { signal: controller.signal });
+    rows.push(...(page.events || []));
+    counts = page.counts || {};
+    more = (page.events || []).length === EVENT_PAGE;
+  }
+  return { rows, counts, more };
+}
+
+// The Events list and its ticks. A read is one of three kinds:
+//   "fresh": another queue or search. First page only, and the ticks go at
+//            once, so no button can act on rows that are no longer shown.
+//   "same":  after an action or on the timer. Every page already shown is
+//            read again in place; a tick stays only on a row still listed.
+//   "more":  the next page is added under the rows already shown.
+function useEventList(filters, searchQuery) {
   const [events, setEvents] = useState([]);
-  const { ask, dialog } = useAdminDialogs(events);
   const [counts, setCounts] = useState({});
-  const [sources, setSources] = useState([]);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [selected, setSelected] = useState(new Set());
+  const abortRef = useRef(null);
+  const requestRef = useRef(0);
+  const shown = useRef(0);
+  shown.current = events.length;
+  const searchRef = useRef(searchQuery);
+  searchRef.current = searchQuery;
+  const { status, freshness, zone } = filters;
+  const read = useCallback((kind = "fresh") => {
+    const request = ++requestRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const live = () => !controller.signal.aborted && request === requestRef.current;
+    if (kind === "fresh") { setLoading(true); setSelected(new Set()); }
+    setLoadingMore(kind === "more");
+    setLoadError("");
+    const params = new URLSearchParams({ limit: String(EVENT_PAGE) });
+    if (status && status !== "all") params.set("status", status);
+    if (freshness) params.set("freshness", freshness);
+    if (zone) params.set("zone", zone);
+    if (searchRef.current) params.set("q", searchRef.current);
+    const first = kind === "more" ? shown.current : 0;
+    const until = kind === "fresh" ? EVENT_PAGE : Math.max(shown.current, 1) + (kind === "more" ? EVENT_PAGE : 0);
+    return readEventPages(params, first, until, controller)
+      .then((answer) => {
+        if (!live()) return;
+        setCounts(answer.counts);
+        setHasMore(answer.more);
+        if (kind === "more") {
+          setEvents((current) => [...current, ...answer.rows.filter((row) => !current.some((event) => event.id === row.id))]);
+          return;
+        }
+        setEvents(answer.rows);
+        const listed = new Set(answer.rows.map((event) => event.id));
+        setSelected((current) => new Set([...current].filter((id) => listed.has(id))));
+      })
+      .catch((e) => {
+        if (request !== requestRef.current || e.name === "AbortError") return;
+        if (kind === "fresh") setEvents([]);
+        setLoadError("Events could not be loaded.");
+      })
+      .finally(() => {
+        if (live()) { setLoading(false); setLoadingMore(false); }
+      });
+  }, [freshness, status, zone]);
+  useEffect(() => {
+    void read();
+    return () => {
+      requestRef.current += 1;
+      abortRef.current?.abort();
+    };
+  }, [read]);
+  const cancel = useCallback(() => {
+    requestRef.current += 1;
+    abortRef.current?.abort();
+    setLoading(false);
+    setLoadingMore(false);
+  }, []);
+  return { events, counts, hasMore, loading, loadingMore, loadError, selected, setSelected, read, cancel };
+}
+
+function EventInboxView() {
+  const [sources, setSources] = useState([]);
   const [statusFilter, setStatusFilter] = useState("pending");
   const [freshnessFilter, setFreshnessFilter] = useState("");
   const [zoneFilter, setZoneFilter] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const searchQueryRef = useRef(searchQuery);
-  searchQueryRef.current = searchQuery;
-  const [selected, setSelected] = useState(new Set());
+  const { events, counts, hasMore, loading, loadingMore, loadError, selected, setSelected, read: fetchEvents, cancel: cancelPendingEventRead } =
+    useEventList({ status: statusFilter, freshness: freshnessFilter, zone: zoneFilter }, searchQuery);
+  // A yes counts for the ticked rows as they stood when it was asked.
+  const { ask, dialog } = useAdminDialogs(events.filter((e) => selected.has(e.id)).map((e) => `${e.id}:${e.adminStatus}`).join("|"));
   const [sourcesOpen, setSourcesOpen] = useState(false);
-  const eventsAbortRef = useRef(null);
-  const eventsRequestRef = useRef(0);
   const [actionStatus, setActionStatus] = useState("");
-  const [loadError, setLoadError] = useState("");
-  const fetchEvents = useCallback((background = false) => {
-    const request = ++eventsRequestRef.current;
-    eventsAbortRef.current?.abort();
-    const controller = new AbortController();
-    eventsAbortRef.current = controller;
-    if (!background) setLoading(true);
-    setLoadError("");
-    const params = new URLSearchParams({
-      limit: "100",
-    });
-    if (statusFilter && statusFilter !== "all")
-      params.set("status", statusFilter);
-    if (freshnessFilter) params.set("freshness", freshnessFilter);
-    if (zoneFilter) params.set("zone", zoneFilter);
-    if (searchQueryRef.current) params.set("q", searchQueryRef.current);
-    return adminFetch(`/admin/newsletter/events/inbox?${params}`, { signal: controller.signal })
-      .then((d) => {
-        if (controller.signal.aborted || request !== eventsRequestRef.current) return;
-        setEvents(d.events || []);
-        setCounts(d.counts || {});
-        const visibleIds = new Set((d.events || []).map((event) => event.id));
-        setSelected((current) => background
-          ? new Set([...current].filter((id) => visibleIds.has(id)))
-          : new Set());
-      })
-      .catch((e) => {
-        if (request !== eventsRequestRef.current) return;
-        if (e.name !== "AbortError") {
-          if (!background) setEvents([]);
-          setLoadError(e.message || "Events could not be loaded.");
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted && request === eventsRequestRef.current) setLoading(false);
-      });
-  }, [freshnessFilter, statusFilter, zoneFilter]);
   const fetchSources = useCallback(() => {
     return adminFetch("/admin/newsletter/events/sources")
       .then((d) => setSources(d.sources || []))
       .catch(() => {});
   }, []);
   useEffect(() => {
-    void fetchEvents();
     void fetchSources();
-    return () => {
-      eventsRequestRef.current += 1;
-      eventsAbortRef.current?.abort();
-    };
-  }, [fetchEvents, fetchSources]);
+  }, [fetchSources]);
+  // The timer re-reads only a list still on its first page; a longer one is
+  // re-read after each action instead.
   useVisiblePageRefresh(
     () => {
       if (loading || actionStatus === "Saving event…" || actionStatus.endsWith("in progress…")) return undefined;
-      return Promise.all([fetchEvents(true), fetchSources()]);
+      return Promise.all([fetchEvents("same"), fetchSources()]);
     },
-    { intervalMs: 120_000 },
+    { intervalMs: 120_000, enabled: events.length <= EVENT_PAGE && !loadingMore },
   );
   const doSearch = () => fetchEvents();
-  const cancelPendingEventRead = () => {
-    eventsRequestRef.current += 1;
-    eventsAbortRef.current?.abort();
-    setLoading(false);
+  // Asks about the ticked rows, and says so when they changed under the question.
+  const confirmSelected = async (message, confirmLabel) => {
+    const yes = await ask(message, { confirmLabel });
+    if (yes === null) setActionStatus("The selected events changed while you were asked. Nothing was done.");
+    return yes === true;
   };
   const patchEvent = async (id, body) => {
     cancelPendingEventRead();
@@ -486,18 +535,14 @@ function EventInboxView() {
         body: JSON.stringify(body),
       });
       setActionStatus("Event updated.");
-      fetchEvents();
+      fetchEvents("same");
     } catch (e) {
       setActionStatus("Event update failed: " + e.message);
     }
   };
   const bulkAction = async (action) => {
     if (selected.size === 0) return;
-    if (
-      action === "reject" &&
-      !(await ask(`Reject ${selected.size} selected event${selected.size === 1 ? "" : "s"}?`, { confirmLabel: "Reject events" }))
-    )
-      return;
+    if (action === "reject" && !(await confirmSelected(`Reject ${plural(selected.size, "selected event")}?`, "Reject events"))) return;
     cancelPendingEventRead();
     setActionStatus(`${action} in progress…`);
     // The route takes at most EVENT_BULK_BATCH ids, so a larger selection
@@ -520,7 +565,7 @@ function EventInboxView() {
     const remaining = ids.filter((id) => !updated.has(id));
     setSelected(new Set(remaining));
     setActionStatus(bulkActionNotice(action, ids.length, updated.size, failure));
-    fetchEvents(true);
+    fetchEvents("same");
   };
 
   // Merge duplicates. The survivor is chosen by a visible, deterministic rule
@@ -549,10 +594,10 @@ function EventInboxView() {
       );
       return;
     }
-    if (!(await ask(
+    if (!(await confirmSelected(
       `Keep "${primary.title}" and merge ${duplicateIds.length} duplicate${duplicateIds.length === 1 ? "" : "s"} into it?\n\n` +
         `Kept because it's the most complete (image / link). The others will be rejected (removed from the queue) and any planned calendars repointed to the kept event.`,
-      { confirmLabel: "Merge events" },
+      "Merge events",
     ))) return;
     cancelPendingEventRead();
     try {
@@ -564,7 +609,7 @@ function EventInboxView() {
       setActionStatus(
         `Merged ${plural(result.merged ?? 0, "duplicate")} into "${primary.title}".`,
       );
-      fetchEvents();
+      fetchEvents("same");
     } catch (e) {
       setActionStatus("Merge failed: " + e.message);
     }
@@ -769,7 +814,7 @@ function EventInboxView() {
       {loadError && (
         <div className="flex items-center justify-between gap-3 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-2 text-ui-body text-alert-fg">
           <span>{loadError}</span>
-          <Button type="button" onClick={() => fetchEvents()}>
+          <Button type="button" onClick={() => fetchEvents(events.length ? "same" : "fresh")}>
             Retry
           </Button>
         </div>
@@ -782,7 +827,7 @@ function EventInboxView() {
             Loading events...
           </div>
         ) : events.length === 0 ? (
-          <div className="p-8 text-center text-ui-body text-ink-tertiary">
+          !loadError && <div className="p-8 text-center text-ui-body text-ink-tertiary">
             No events match the current filters.
           </div>
         ) : (
@@ -955,6 +1000,9 @@ function EventInboxView() {
               ))}
             </TBody>
           </Table>
+        )}
+        {hasMore && !loading && !loadError && (
+          <div className="p-3"><Button className="w-full" disabled={loadingMore} onClick={() => fetchEvents("more")}>Load</Button></div>
         )}
       </div>
     </div>
