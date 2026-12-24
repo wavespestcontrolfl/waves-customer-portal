@@ -1,5 +1,6 @@
 /** The streamed ask bar reply: what a dropped phone, a late failure and a wrapped reply do. */
-const { streamWhenAsked, failStream, createStreamed, HOLD_CHARS } = require('../services/intelligence-bar/answer-stream');
+const { streamWhenAsked, failStream, HOLD_CHARS } = require('../services/intelligence-bar/answer-stream');
+const { createIbMessage } = require('../services/intelligence-bar/fast-mode');
 
 function streaming(accept = 'application/x-ndjson, application/json') {
   const lines = [];
@@ -72,7 +73,7 @@ test('a turn cut off part way through its calls does nothing; a finished one is 
   const call = (id, input) => ({ type: 'tool_use', id, name: 'update_customer', input });
   const answerOf = async (message) => {
     const anthropic = { messages: { stream: () => ({ on: jest.fn(), finalMessage: async () => message }) } };
-    return (await createStreamed(anthropic, {}, {}, { onText: jest.fn(), turnEnded: jest.fn() })).content.map(block => block.id);
+    return (await createIbMessage(anthropic, {}, {}, { onText: jest.fn(), turnEnded: jest.fn() })).content.map(block => block.id);
   };
   const content = [call('whole', { city: 'Venice' }), call('half', { first_name: 'Alex' })];
   expect(await answerOf({ stop_reason: 'max_tokens', content: [{ type: 'text', id: 'mark', text: 'CARDS_FINISH_THIS' }, ...content] })).toEqual([]);
@@ -82,5 +83,5 @@ test('a turn cut off part way through its calls does nothing; a finished one is 
 test('a model call that fails part way rejects with the same error', async () => {
   const failure = new Error('overloaded');
   const anthropic = { messages: { stream: () => ({ on: jest.fn(), finalMessage: () => Promise.reject(failure) }) } };
-  await expect(createStreamed(anthropic, {}, {}, { onText: jest.fn(), turnEnded: jest.fn() })).rejects.toBe(failure);
+  await expect(createIbMessage(anthropic, {}, {}, { onText: jest.fn(), turnEnded: jest.fn() })).rejects.toBe(failure);
 });

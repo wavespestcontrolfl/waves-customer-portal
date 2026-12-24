@@ -176,6 +176,15 @@ test('a different surname is a different person, even when the first name sounds
   expect((await customerCard({ req: office, prompt: 'Text John' })).card.customer_id).toBe(A);
 });
 
+test('with the real name lookup, a name that goes on is not the person on file', async () => {
+  TaskContext.namedCustomers.mockRestore();
+  mockRows.customers = [jon];
+  expect(await customerCard({ req: office, prompt: 'text jon sampel tester' })).toEqual({});
+  for (const prompt of ['text jon sampel', "what is Jon Sampel's phone number", 'when is jon sampel due next']) {
+    expect((await customerCard({ req: office, prompt })).card.customer_id).toBe(A);
+  }
+});
+
 test('with the real name lookup, one shared surname is not the person named', async () => {
   TaskContext.namedCustomers.mockRestore();
   mockRows.customers = [{ ...jon, first_name: 'Alice' }];

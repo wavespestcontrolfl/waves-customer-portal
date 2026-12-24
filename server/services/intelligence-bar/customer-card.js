@@ -81,7 +81,9 @@ async function peopleNamed(req, prompt) {
   if (full.some(row => insideLongerName(prompt, TaskContext.normalizeName(fullName(row))))) return [];
   // Two different people named: the question is about both, so neither card is the answer.
   if (new Set(full.map(row => TaskContext.normalizeName(fullName(row)))).size > 1 || full.length === MATCH_LIMIT) return [];
-  const named = full.length ? { matches: full, complete: true } : await TaskContext.namedCustomers(prompt);
+  // The bar's own name rules decide with it: a name they find only partly matched ("jon sampel tester") is nobody's card.
+  const checked = await TaskContext.namedCustomers(prompt);
+  const named = full.length ? { ...checked, matches: full } : checked;
   if (named.multiple || !named.complete || !named.matches.every(row => saidOf(clause, row))) return [];
   // The office bar itself asks which of two same-name customers is meant, before any AI, and the pick comes back here.
   if (named.matches.length > 1 && !isTechnicianRequest(req)) return [];

@@ -918,8 +918,8 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       ? { ...item, receipt: body, resolvedStatus: decision === 'cancel' && (body.cancelled || body.outcome === 'canceled') ? 'cancelled' : undefined } : item));
     if (threadEpochRef.current !== actionEpoch) return;
     setActiveTask(task => retainTaskReceipt(task, action, decision, body));
-    if (activeTaskId) void reconcileTask(activeTaskId, actionEpoch); // its reply reads the customer card again
-    else live.refresh();
+    live.refresh();
+    if (activeTaskId) void reconcileTask(activeTaskId, actionEpoch);
   };
   // A tap is the operator's next message: the same submit a typed prompt
   // takes (same thread, task and request key). The text also goes into the

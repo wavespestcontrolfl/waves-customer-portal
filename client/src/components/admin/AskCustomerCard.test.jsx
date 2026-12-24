@@ -96,7 +96,7 @@ it('a refresh of the same request keeps its card; another request drops it; a pi
   expect(JSON.parse(request.mock.calls.at(-1)[1].body)).toEqual({ customer_id: 'picked' });
 });
 
-it('reads the same customer again after a confirmed change, keeping the card up meanwhile', async () => {
+it('reads the same customer again after a confirmed change, with the old number gone at once', async () => {
   const answers = [{ card: CARD }, { card: { ...CARD, phone: '+19415550199' } }];
   const request = vi.fn(async () => answers.shift());
   const { result } = renderHook(() => useAskLive(request));
@@ -104,7 +104,7 @@ it('reads the same customer again after a confirmed change, keeping the card up 
   expect(request).not.toHaveBeenCalled(); // no card, nothing to read
   await act(async () => { result.current.ask('first'); });
   act(() => result.current.refresh());
-  expect(result.current.shown.card.name).toBe(CARD.name);
+  expect(result.current.shown).toBeNull();
   await waitFor(() => expect(result.current.shown.card.phone).toBe('+19415550199'));
   expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ customer_id: CARD.customer_id });
 });

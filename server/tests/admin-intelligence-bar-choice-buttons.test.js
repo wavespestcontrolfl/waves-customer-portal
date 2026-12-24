@@ -505,7 +505,7 @@ describe('offer_choices on /query', () => {
       expect(lines.at(-1).body.response).not.toContain(LONG);
     });
 
-    test('a cut-off turn runs none of its calls: no card, no save, and the bar asks once more', async () => {
+    test.each(['application/x-ndjson', 'application/json'])('a cut-off turn runs none of its calls (%s): no card, no save, and the bar asks once more', async (Accept) => {
       scriptModelTurns([[]]);
       mockMessagesCreate.mockReset()
         .mockResolvedValueOnce({ stop_reason: 'max_tokens', usage: {}, content: [
@@ -515,7 +515,7 @@ describe('offer_choices on /query', () => {
       let body;
       await withServer(async (baseUrl) => {
         const res = await fetch(`${baseUrl}/admin/intelligence-bar/query`, { method: 'POST', body: JSON.stringify({ prompt: 'Change both', context: 'customers' }),
-          headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json', Accept: 'application/x-ndjson' } });
+          headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json', Accept } });
         const last = JSON.parse((await res.text()).trim().split('\n').at(-1));
         body = last.body || last;
       });

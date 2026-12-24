@@ -41,8 +41,8 @@ export function useAskLive(request) {
   const newest = useRef(0);
   const read = useRef(null); // what the card on screen was read by
   const clear = useCallback(() => { newest.current += 1; read.current = null; setShown(null); setWords(""); }, []);
-  const load = useCallback((body, keep) => {
-    if (keep) newest.current += 1; else clear();
+  const load = useCallback((body) => {
+    clear();
     const mine = newest.current;
     read.current = body;
     request("/admin/intelligence-bar/customer-card", { method: "POST", body: JSON.stringify(body) })
@@ -61,8 +61,8 @@ export function useAskLive(request) {
     if (candidate) load({ customer_id: candidate.customer_id });
     else if (!sameRequest) clear();
   }, [clear, load]);
-  /** Something was changed: read the same customer again, so an old number or balance does not stay beside the receipt. */
-  const refresh = useCallback(() => { if (read.current) load(read.current, true); }, [load]);
+  /** Something was changed: the old card goes at once, so nobody calls an old number, and the same customer is read again. */
+  const refresh = useCallback(() => { if (read.current) load(read.current); }, [load]);
   /** "Which customer?" answered. */
   const pick = useCallback((customerId) => load({ customer_id: customerId }), [load]);
   return { shown, words, ask, follow, refresh, pick, clear };

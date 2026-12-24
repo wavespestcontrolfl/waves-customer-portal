@@ -70,20 +70,13 @@ function streamWhenAsked(req, res, next) {
 const failStream = (res, next) => err => (res.answer && res.headersSent && !res.writableEnded
   ? res.status(500).json({ error: 'Something went wrong. Ask again.' }) : next(err));
 
-// A reply that ran out of room can end inside a tool call, and the SDK then hands back the half it could read ("change the
-// name" without the phone that followed). Such a turn does nothing at all: running only its whole calls could finish part of
-// a request, or bring a bulk change under the number that needs a card. The route asks again after an empty turn.
-const CUT_OFF = new Set(['max_tokens', 'model_context_window_exceeded']);
-const orNothing = message => (CUT_OFF.has(message.stop_reason) && message.content.some(block => block.type === 'tool_use')
-  ? { ...message, content: [] } : message);
-
 /** One model call, its words passed on as they come. Same message back as messages.create. */
 async function createStreamed(anthropic, params, options, answer) {
   const stream = anthropic.messages.stream(params, options);
   stream.on('text', words => answer.onText(words));
   const message = await stream.finalMessage();
   answer.turnEnded(message);
-  return orNothing(message);
+  return message;
 }
 
 module.exports = { streamWhenAsked, failStream, createStreamed, HOLD_CHARS };
