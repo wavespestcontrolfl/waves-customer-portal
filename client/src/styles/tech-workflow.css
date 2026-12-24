@@ -1055,7 +1055,7 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-product-line-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .tech-product-line-editor { display: grid; gap: 4px; justify-items: start; padding: 0 0 6px; }
 .tech-product-line-editor > :first-child { width: 100%; min-width: 0; }
-.tech-product-lines .ui-action.tech-visit-action.tech-visit-product--editing { background: var(--tech-selected-bg); color: var(--tech-selected-text); }
+.tech-product-lines .ui-action.tech-visit-action.tech-visit-product--editing { background: var(--tech-selected-bg); color: var(--tech-selected-fg); }
 /* A suggested product is waiting for a tap, not crossed off. */
 .tech-product-lines--suggested .ui-action.tech-visit-product--off { text-decoration: none; opacity: 1; }
 .tech-product-lines--suggested .tech-visit-product--off .tech-visit-product-amount { color: var(--tech-muted); font-weight: 400; }

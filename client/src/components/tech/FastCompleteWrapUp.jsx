@@ -45,6 +45,7 @@ import { NEXT_VISIT_NOTE_MAX } from '../../lib/completion-next-visit-note';
 import { etDateString, formatETDateOnly } from '../../lib/timezone';
 import { useNextVisit, useReentrySteppers, useReviewPreview } from '../../hooks/useWrapUpReads';
 import { composerReplacesReviewTiming } from '../../lib/visit-followup-composer';
+import { isDictationPending } from '../../hooks/dictationPending';
 import VisitFollowUpComposer, { useVisitFollowUpComposerState } from './VisitFollowUpComposer';
 import { TimeOnSite } from './FastCompleteParts';
 import { onSiteMinutesOf } from '../../lib/on-site-time';
@@ -208,6 +209,8 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   useEffect(() => { setNotice(''); }, [choice.reviewTiming, choice.reviewCustomAt, choice.adjusted, choice.requestReview, composer.reviewCustomNote, composer.reviewDelayDays, composer.aiSkipReason, composer.aiBusy, composer.followups]);
 
   const runCheck = async () => {
+    // The review and follow-up bars have their own mics: what was just said has to land before it is sent.
+    if (isDictationPending()) return 'Finish dictating before you complete.';
     const early = wrapUpEarlyProblem(latest.current);
     if (early) return early;
     const schedulerStateKnown = typeof review.previewRef.current?.schedulerEnabled === 'boolean';

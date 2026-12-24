@@ -5,6 +5,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { setDictationPending } from '../../hooks/dictationPending';
 import FastCompleteWrapUp, { Visit1TrappingExclusionPrompt, useWrapUp } from './FastCompleteWrapUp';
 
 const FOUR_FLAGS = { sendCompletionSms: true, requestReview: true, includePayLink: true, reviewTiming: 'auto' };
@@ -113,6 +114,16 @@ describe('adjust time on site', () => {
     expect(ok).toBe(false);
     expect((await screen.findByRole('alert')).textContent).toBe('Adjusted time on site must be 1–720 minutes.');
   });
+});
+
+test('words still on their way from a mic stop the submit until they land', async () => {
+  await show();
+  const check = async () => { let ok; await act(async () => { ok = await wrapUp.check(); }); return ok; };
+  setDictationPending('bar', true);
+  expect(await check()).toBe(false);
+  expect(screen.getByRole('alert').textContent).toBe('Finish dictating before you complete.');
+  setDictationPending('bar', false);
+  expect(await check()).toBe(true);
 });
 
 describe('re-entry countdown', () => {

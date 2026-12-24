@@ -882,7 +882,7 @@ means the field is legal on a primary OR a companion submission.
 | `activity_locations` | Where activity was noted | chips | both | hidden | — |
 | `treatment_completed` | Treatment completed | chips | both | hidden | — |
 | `treatment_zones` | Treatment zones | chips | both | hidden | Areas treated (TYPED_AREA_FIELD_KEYS) (report-data.js) |
-| `standing_water` | Standing water found | select | both | required | — |
+| `standing_water` | Standing water found | select | both | hidden | — |
 | `breeding_sources` | Breeding sources noted | chips | both | hidden | — |
 | `source_reduction` | Source reduction completed | chips | both | hidden | — |
 | `sensitive_areas` | Sensitive areas present | chips | both | hidden | — |

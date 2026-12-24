@@ -88,6 +88,24 @@ test('a one-time spray with a changed amount and a dunk sends a typed record the
   expect(activityIndicators.validateTypedFindings({ ...structuredFindings, expectedType: 'mosquito_event', enforceRequired: true })).toEqual({ ok: true, errors: [], missing: [] });
 });
 
+test('a one-time spray whose note says nothing about water is a record the server accepts', async () => {
+  const { body } = await open({ typed: true });
+  note('Sprayed the shrubs.');
+  await finish();
+  const { structuredFindings } = body();
+  expect(structuredFindings.values).toEqual({ treatment_completed: 'Barrier treatment', treatment_zones: 'Shrubs & ornamentals' });
+  expect(activityIndicators.validateTypedFindings({ ...structuredFindings, expectedType: 'mosquito_event', enforceRequired: true })).toEqual({ ok: true, errors: [], missing: [] });
+});
+
+test('a plan visit whose note says nothing about water is one the server accepts', async () => {
+  const { body } = await open();
+  note('Sprayed the shrubs.');
+  await finish();
+  const sent = body();
+  expect(sent.structuredObservations).toEqual([]);
+  expect(closeouts.validateSpecialtyClosureCombination('mosquito_monthly', { observations: [], actions: sent.protocolActionsCompleted, productCount: 2, visitOutcome: 'completed' })).toBeNull();
+});
+
 test('with no size the tech types the gallons; a visit with no spray needs none', async () => {
   const { body } = await open({ yardSqft: null });
   expect(page()).toContain('How many gallons did you spray?');

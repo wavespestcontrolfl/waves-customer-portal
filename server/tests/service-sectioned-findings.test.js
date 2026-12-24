@@ -49,15 +49,19 @@ describe('next-step picker retirement (owner ruling 2026-09-27)', () => {
   });
 
   test('required fields exist and validate', () => {
-    expect(REQUIRED_FINDINGS_FIELDS.mosquito_event).toEqual(['standing_water']);
+    expect(REQUIRED_FINDINGS_FIELDS.mosquito_event).toEqual([]);
     expect(REQUIRED_FINDINGS_FIELDS.palm_injection).toEqual(['palm_condition']);
     expect(REQUIRED_FINDINGS_FIELDS.one_time_lawn_treatment).toEqual([]);
     expect(REQUIRED_FINDINGS_FIELDS.wildlife_trapping).toEqual(['target_animal']);
+    // The mosquito short form asks no water question: a note that names none still closes the visit.
+    expect(validateTypedFindings({
+      type: 'mosquito_event', values: { treatment_completed: 'Barrier treatment' }, expectedType: 'mosquito_event', enforceRequired: true,
+    })).toEqual({ ok: true, errors: [], missing: [] });
     const missing = validateTypedFindings({
-      type: 'mosquito_event', values: {}, expectedType: 'mosquito_event', enforceRequired: true,
+      type: 'palm_injection', values: {}, expectedType: 'palm_injection', enforceRequired: true,
     });
     expect(missing.ok).toBe(false);
-    expect(missing.missing).toEqual(['standing_water']);
+    expect(missing.missing).toEqual(['palm_condition']);
   });
 });
 
