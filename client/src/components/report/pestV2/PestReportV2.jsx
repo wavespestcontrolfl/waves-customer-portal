@@ -20,7 +20,6 @@ import { staffViewTokens } from '../panels/reportPanelUtils';
 import ForecastComparison from '../ForecastComparison';
 import { CUSTOMER_SURFACE } from '../../../theme-customer';
 import {
-  BarrierShieldSvg,
   ProtectionStreakChip,
   TechCareStrip,
 } from '../livingVisuals/LivingVisuals';
@@ -120,7 +119,7 @@ function TrendArrow({ trend }) {
 }
 
 // ── Hero: protection status first ───────────────────────────────────────────────
-export function PestStatusHero({ status, statusSummary, supportingMetric, aiSummary, token = null, mode = 'live', tracedMap = null, pressureTrendSlot = null, reportSections = null, nextVisitLabel = null, protectionStreak = null, techCareCard = null }) {
+export function PestStatusHero({ status, supportingMetric, aiSummary, token = null, mode = 'live', tracedMap = null, pressureTrendSlot = null, reportSections = null, nextVisitLabel = null, protectionStreak = null, techCareCard = null }) {
   const tracedLive = mode === 'live';
   // The embedded trend chart is built from the page's ORIGINAL payload — a
   // successful rating submit recalculates the score, so the chart's current
@@ -135,6 +134,8 @@ export function PestStatusHero({ status, statusSummary, supportingMetric, aiSumm
   const [metric, setMetric] = useState(supportingMetric);
   useEffect(() => { setMetric(supportingMetric); }, [supportingMetric]);
   if (!status) return null;
+  const narrative = aiSummary?.body;
+  if (![tracedMap, narrative, supportingMetric, pressureTrendSlot, protectionStreak, techCareCard].some(Boolean)) return null;
   const t = tone(status.tone);
   const refreshFromPestPressure = (pestPressure) => {
     if (!pestPressure) return;
@@ -152,24 +153,8 @@ export function PestStatusHero({ status, statusSummary, supportingMetric, aiSumm
   };
   return (
     <section data-glass="card" style={{ ...card, background: t.wash, border: `1px solid ${t.border}` }}>
-      <div className="wv-hero-head">
-        <div className="wv-hero-head-copy">
-          <div data-gt="eyebrow" style={eyebrow}>Today’s protection status</div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <span style={{ width: 12, height: 12, borderRadius: '50%', background: t.color, flexShrink: 0, boxShadow: `0 0 0 4px ${t.color}22` }} />
-            {/* sr-v2-hero-title marks this as the V2 hero so glass hides the
-                eyebrow above it (the ReportViewPage :has() rule) — lawn/tree get
-                this via a direct-sibling h2; here the h2 sits in a flex wrapper. */}
-            <h2 className="sr-v2-hero-title" style={{ fontFamily: FONTS.serif, fontWeight: 500, fontSize: 20, color: TEXT, margin: 0 }}>{status.label}</h2>
-          </div>
-          {statusSummary ? (
-            <p className="sr-v2-body" style={{ fontSize: 16, color: BODY, lineHeight: 1.5, margin: '10px 0 0' }}>{statusSummary}</p>
-          ) : null}
-        </div>
-        <div className="wv-hero-visual">
-          <BarrierShieldSvg tone={status.tone} live={tracedLive} variant="home" />
-        </div>
-      </div>
+      {/* What the visit found and did, in the technician's reviewed words. No status word, no "strong position"
+          line and no house badge (owner 2026-12-24). A four-section report brings its own headings. */}
       <ProtectionStreakChip streak={protectionStreak} />
       <TechCareStrip techCare={techCareCard} />
       {/* The score pill hides when the reading is still insufficient (score
@@ -191,16 +176,15 @@ export function PestStatusHero({ status, statusSummary, supportingMetric, aiSumm
         onRefreshed={refreshFromPestPressure}
         onSettled={() => setTrendStale(true)}
       />
-      {aiSummary?.body ? (
-        <ReportText
-          text={aiSummary.body}
-          sections={reportSections}
-          nextVisitLabel={nextVisitLabel}
-          className="sr-v2-body"
-          style={{ fontSize: 16, color: TEXT, lineHeight: 1.5, margin: '12px 0 0' }}
-          titleStyle={{ color: TEXT, fontSize: 18 }}
-        />
-      ) : null}
+      <ReportText
+        heading="What we found and did"
+        text={narrative}
+        sections={reportSections}
+        nextVisitLabel={nextVisitLabel}
+        className="sr-v2-body"
+        style={{ fontSize: 16, color: TEXT, lineHeight: 1.5, margin: '12px 0 0' }}
+        titleStyle={{ color: TEXT, fontSize: 18 }}
+      />
       {/* Where we sprayed — the tech-traced application, combined into the
           status card so status + narrative + map read as one story
           (owner 2026-07-21; short intro line owner 2026-07-30). */}
@@ -652,22 +636,6 @@ export function PestProtectionMap({ defense, print = false }) {
           );
         })}
       </div>
-    </section>
-  );
-}
-
-// ── Primary move: the one customer action ───────────────────────────────────────
-export function PestPrimaryMove({ primaryMove }) {
-  if (!primaryMove?.title) return null;
-  return (
-    <section data-glass="card" style={{ ...card, borderLeft: `4px solid ${COLORS.glassNavy}` }}>
-      <div data-gt="eyebrow" style={eyebrow}>Your next step</div>
-      <h3 style={{ fontFamily: FONTS.serif, fontWeight: 500, fontSize: 18, color: TEXT, margin: '0 0 6px' }}>{primaryMove.title}</h3>
-      {primaryMove.why ? <p style={{ fontSize: 14, color: BODY, lineHeight: 1.5, margin: '0 0 4px' }}>{primaryMove.why}</p> : null}
-      {primaryMove.impact ? <p style={{ fontSize: 14, color: MUTED, lineHeight: 1.5, margin: 0 }}>{primaryMove.impact}</p> : null}
-      {primaryMove.dueLabel ? (
-        <span style={{ display: 'inline-block', marginTop: 10, padding: '4px 10px', background: COLORS.blueLight, color: COLORS.glassNavy, borderRadius: 999, fontSize: 14, fontWeight: 700 }}>{primaryMove.dueLabel}</span>
-      ) : null}
     </section>
   );
 }

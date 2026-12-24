@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import {
-  epaOf, labelGallons, readTermiteNote, rowAmount, strengthOf, termiteFindings, termiteProductKind, termiteProducts,
+  epaOf, labelGallons, readTermiteNote, rowAmount, strengthOf, termiteFindings, termiteProductKind, termiteProducts, withSoilMix,
 } from './termite-short-form';
 import { validateTypedFindings } from '../../../server/services/service-report/activity-indicators.js';
 import { customerCopyViolations } from '../../../server/services/service-report/technician-report-copy.js';
@@ -25,6 +25,21 @@ describe('the record', () => {
       products_used: 'Termidor SC', epa_registration: '7969-210', gallons_or_amount: '64 gal', linear_feet_or_stations: '160 ft',
       treatment_method: 'Trenching', foundation_type: 'Slab-on-grade', treatment_depth_ft: '1', trench_size: '6 in wide × 6 in deep', percent_solution: '0.06%', posted_notice: 'Yes',
     });
+  });
+
+  test('a stronger soil mix is recorded as mixed; other work and products keep their usual strength', () => {
+    const NAVIGATOR = { id: 'nav', name: 'Navigator SC', epa_reg_number: '93182-23' };
+    const at = (product, work, soilStrength) => {
+      const rows = [withSoilMix(row(product, { gallons: '10', soilStrength }), work)];
+      const visit = { work, rows, feet: '25', foundation: 'Slab-on-grade', depth: '1', notice: 'Yes', heard: NOTHING };
+      return [termiteProducts(visit)[0].rate, termiteProducts(visit)[0].totalAmount, termiteFindings(visit).percent_solution];
+    };
+    expect(at(NAVIGATOR, 'trench', undefined)).toEqual([0.8, 8, '0.06%']);
+    expect(at(NAVIGATOR, 'trench', '0.09%')).toEqual([1.2, 12, '0.09%']);
+    expect(at(TERMIDOR, 'rod', '0.125%')).toEqual([1.6, 16, '0.125%']);
+    expect(at({ id: 'x', name: 'Gharda fipronil', epa_reg_number: '93182-23' }, 'trench', '0.125%')).toEqual([1.6, 16, '0.125%']);
+    for (const work of ['drill', 'foam', 'spot', 'wood']) expect(at(NAVIGATOR, work, '0.125%')).toEqual([0.8, 8, '0.06%']);
+    expect(at({ id: 'p', name: 'Talstar P' }, 'trench', '0.125%')).toEqual([1, 10, '0.06%']);
   });
 
   test('gallons are 4 per 10 ft for each foot of depth, and wait for the foundation and the depth', () => {

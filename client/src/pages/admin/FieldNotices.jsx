@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Star } from "lucide-react";
-import { Link, useOutletContext } from "react-router-dom";
+import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 import { adminFetch } from "../../utils/admin-fetch";
 import useStaffDocumentsAvailable from "../../hooks/useStaffDocumentsAvailable";
 import OnboardingCard from "../../components/staffDocuments/OnboardingCard";
@@ -24,6 +24,35 @@ function useTechLine() {
     return () => { live = false; };
   }, []);
   return line;
+}
+
+// A tapped phone alert (?notices=1) opens the cards and brings them into view, also when the page is already
+// on screen and scrolled down the route. The link is used once.
+function useOpenFromAlert() {
+  const [params, setParams] = useSearchParams();
+  const asked = params.get("notices") === "1";
+  const [open, setOpen] = useState(asked);
+  const top = useRef(null);
+  useEffect(() => {
+    if (!asked) return;
+    setOpen(true);
+    top.current?.scrollIntoView?.({ block: "start" });
+    setParams((now) => { const next = new URLSearchParams(now); next.delete("notices"); return next; }, { replace: true });
+  }, [asked, setParams]);
+  return [open, setOpen, top];
+}
+
+// An admin who runs a route has no cards above Schedule, so a tapped alert brings them.
+export function AlertCards({ onVisitMoved }) {
+  const [open, , top] = useOpenFromAlert();
+  const techLine = useTechLine();
+  const lock = useTechNavigationLock();
+  if (!open) return null;
+  return (
+    <div ref={top} className="tech-field tf-page tf-landing-notices">
+      <TechNoticeFeed techLine={techLine} onReplySending={lock?.setNavigationBusy} navigationBusy={Boolean(lock?.navigationBusy)} onVisitMoved={onVisitMoved} />
+    </div>
+  );
 }
 
 // This month's score and reviews, as the scoreboard shows them. It opens the board. The numbers fill in on a line that is
@@ -72,11 +101,11 @@ export default function FieldNotices({ hasScoreboard, onVisitMoved, today, onTod
   const mine = today?.filter((visit) => String(visit.technicianId) === String(user?.id));
   const techLine = useTechLine();
   const documentsAvailable = useStaffDocumentsAvailable(true);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen, top] = useOpenFromAlert();
   const [notices, setNotices] = useState({ total: 0, late: 0 });
   const [unfinished, setUnfinished] = useState(0);
   return (
-    <div className="tech-field tf-page tf-landing-notices" onClickCapture={holdLinks}>
+    <div className="tech-field tf-page tf-landing-notices" ref={top} onClickCapture={holdLinks}>
       <ClockLine services={mine} />
       {hasScoreboard && <ScoreLine />}
       <NoticeLine total={notices.total + unfinished} late={notices.late} open={open} onToggle={() => setOpen(!open)} />

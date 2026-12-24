@@ -263,6 +263,11 @@ describeOrSkip('taurus yearly count on PostgreSQL', () => {
     // Termite spot treatment, by key and by name alone -> excluded
     await application({ cust, property: propA, serviceType: 'Termite Spot Treatment Service', serviceKeySnapshot: 'termite_spot_treatment', applicationMethod: 'spot_treatment', rate: 0.8, unit: 'fl_oz/gal' });
     await application({ cust, property: propA, serviceType: 'Termite Spot Treatment Service', rate: 0.8, unit: 'fl_oz/gal' });
+    await application({ cust, property: propA, serviceType: 'Liquid Termite Perimeter', applicationMethod: 'soil_drench', rate: 0.8, unit: 'fl_oz/gal' });
+    await application({ cust, property: propA, serviceType: 'Termite Pretreatment Service', rate: 0.8, unit: 'fl_oz/gal' });
+    await application({ cust, property: propA, serviceType: 'Slab Pre-Treat Termite Service', rate: 0.8, unit: 'fl_oz/gal' });
+    // A treatment sold with a bond, by its key -> excluded
+    await application({ cust, property: propA, serviceType: 'Termite Liquid Treatment + 1-Year Bond', serviceKeySnapshot: 'termite_liquid', rate: 0.8, unit: 'fl_oz/gal' });
     // The two foam services, by key and by name alone -> excluded
     await application({ cust, property: propA, serviceKeySnapshot: 'foam_drill', rate: 0.8, unit: 'fl_oz/gal' });
     await application({ cust, property: propA, serviceType: 'Drill-and-Foam Termite', rate: 0.8, unit: 'fl_oz/gal' });

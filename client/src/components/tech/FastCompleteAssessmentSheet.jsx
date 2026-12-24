@@ -433,7 +433,7 @@ function SheetBody({ service, request, recorded, submission, locked, photos, dic
   const assessment = useVisitAssessment(service?.id, request);
   if (submission.done) {
     return (
-      <SavedView reviewCode={false} service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+      <SavedView stay reviewCode={false} service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         <VisitAssessment title="Send assessment" assessment={assessment} />
       </SavedView>
     );

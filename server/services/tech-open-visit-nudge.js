@@ -482,7 +482,7 @@ async function cardNudge(tech, visits, etDate, carryovers = null, { quiet = fals
     await PushService.sendToAdminUser(tech.id, {
       title: headline,
       body: 'Tap to close them out.',
-      url: '/tech',
+      url: require('./field-links').NOTICES_URL,
       tag: `${NOTIFICATION_TYPE}-${etDate}`,
       alertRef: await require('./shown-alerts').cardRefByKey(dedupeKeyFor(tech.id, etDate)),
     });
