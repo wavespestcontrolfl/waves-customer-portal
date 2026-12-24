@@ -7,7 +7,7 @@ import { Button } from '../ui';
 import { Checkbox } from '../ui/Checkbox';
 import { ReportBox, TwoAnswers } from './ReportBox';
 import StickerButton from './StickerButton';
-import { certificateBoxes, gallonsLine, has, slabFeet, trenchAnswers } from '../../lib/certificateAnswers';
+import { certificateBoxes, gallonsLine, has, slabFeet } from '../../lib/certificateAnswers';
 
 const CHEMISTRY_KEYS = ['epa_registration', 'active_ingredient', 'concentration_pct'];
 const BORATE_KEYS = ['framing_inspection_date', 'wood_base_plate_pct', 'borate_treatment_date'];
@@ -69,7 +69,7 @@ function Attestation({ field, value, onChange }) {
   );
 }
 
-export default function CertificateFields({ fields, findings, chemistry, dateBox, sticker, renderBox, onAnswer }) {
+export default function CertificateFields({ fields, findings, chemistry, dateBox, sticker, renderBox, onAnswer, onTrench }) {
   const [editsChemistry, setEditsChemistry] = useState(false);
   const { trenched, asksMethod, asksTrench, chemistryMissing, shows } = certificateBoxes(findings, fields);
   const byKey = Object.fromEntries(fields.map((field) => [field.key, field]));
@@ -106,7 +106,7 @@ export default function CertificateFields({ fields, findings, chemistry, dateBox
         {asksTrench && (
           <div className={FULL}>
             <ReportBox id="certificate-trench" label="Trenched around the outside?">
-              <TwoAnswers id="certificate-trench" options={['No', 'Yes']} value={trenched ? 'Yes' : 'No'} onChange={(answer) => Object.entries(trenchAnswers(findings, answer)).forEach(([key, value]) => onAnswer(key, value))} />
+              <TwoAnswers id="certificate-trench" options={['No', 'Yes']} value={trenched ? 'Yes' : 'No'} onChange={onTrench} />
             </ReportBox>
           </div>
         )}

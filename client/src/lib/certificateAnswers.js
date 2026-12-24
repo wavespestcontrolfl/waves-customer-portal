@@ -32,13 +32,11 @@ export function slabFeet(squareFootage) {
 const feetGuess = (squareFootage) => String(slabFeet(squareFootage)?.feet ?? '');
 
 // What changes along with an answer: the method follows the product, when the product settles it, and the worked-out
-// feet follow the slab's size. Feet that somebody picked or typed stay.
-export function followingAnswers(findings, key, value) {
+// feet (`feetGuessed`) follow the slab's size.
+export function followingAnswers(key, value, feetGuessed) {
   const method = key === 'product_name' && certificateMethod(value);
   if (method) return { treatment_method: method };
-  const guessed = key === 'square_footage' && has(findings.foundation_type)
-    && String(findings.linear_feet ?? '') === feetGuess(findings.square_footage);
-  return guessed ? { linear_feet: feetGuess(value) } : {};
+  return feetGuessed && key === 'square_footage' ? { linear_feet: feetGuess(value) } : {};
 }
 
 // The usual start for a trench around a slab. "No" clears all three: the certificate prints what these boxes hold.

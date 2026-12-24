@@ -1412,6 +1412,20 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
     expect(saved).toEqual([]);
   });
 
+  it.each([
+    ['typed', (input) => { fireEvent.change(input('linear_feet'), { target: { value: '21' } }); fireEvent.change(input('linear_feet'), { target: { value: '215' } }); }],
+    ['picked', () => fireEvent.click(screen.getByRole('button', { name: '215' }))],
+  ])('keeps feet somebody %s, even when they match the guess', async (_how, enter) => {
+    const { input } = openCertificate();
+    await waitFor(() => expect(input('gallons_applied')?.value).toBe('240'));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    await waitFor(() => expect(input('linear_feet').value).toBe('215'));
+    enter(input);
+    fireEvent.change(input('square_footage'), { target: { value: '1500' } });
+    await waitFor(() => expect(input('gallons_applied').value).toBe('236'));
+    expect(input('linear_feet').value).toBe('215');
+  });
+
   it('changes the method with the product, and asks the Bora-Care questions only for Bora-Care', async () => {
     const { input } = openCertificate();
     await waitFor(() => expect(input('product_name')?.value).toBe('Termidor SC'));

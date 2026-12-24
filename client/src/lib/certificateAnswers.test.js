@@ -36,13 +36,11 @@ describe('slab certificate boxes', () => {
     expect(certificateIssue({ trench_depth_ft: '2', linear_feet: '200' })).toBe('');
   });
 
-  it('moves the worked-out feet with the slab’s size, never the feet somebody entered', () => {
-    const trench = { square_footage: '2400', linear_feet: '215', foundation_type: 'Slab-on-grade' };
-    expect(followingAnswers(trench, 'square_footage', '1500')).toEqual({ linear_feet: String(slabFeet('1500').feet) });
-    expect(followingAnswers(trench, 'square_footage', '')).toEqual({ linear_feet: '' });
-    expect(followingAnswers({ ...trench, square_footage: '', linear_feet: '' }, 'square_footage', '2400')).toEqual({ linear_feet: '215' });
-    expect(followingAnswers({ ...trench, linear_feet: '190' }, 'square_footage', '1500')).toEqual({});
-    expect(followingAnswers({ square_footage: '' }, 'square_footage', '2400')).toEqual({});
+  it('moves the feet with the slab’s size only while they are its own guess', () => {
+    expect(followingAnswers('square_footage', '1500', true)).toEqual({ linear_feet: String(slabFeet('1500').feet) });
+    expect(followingAnswers('square_footage', '', true)).toEqual({ linear_feet: '' });
+    expect(followingAnswers('square_footage', '1500', false)).toEqual({});
+    expect(followingAnswers('product_name', 'Bora-Care', true)).toEqual({ treatment_method: 'Wood treatment (borate)' });
   });
 
   it('dates the renewal at the end of the plan, and only for a plan', () => {
