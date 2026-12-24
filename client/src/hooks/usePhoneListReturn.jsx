@@ -104,6 +104,12 @@ export function useKeepLastList(key, list, fresh) {
 }
 
 const stopTap = (event) => { event.preventDefault(); event.stopPropagation(); };
+// A long press or a key opens a menu without a click. The page still scrolls and Tab still moves.
+const stopPress = (event) => event.stopPropagation();
+const LOCKED = {
+  onClickCapture: stopTap, onContextMenuCapture: stopTap,
+  onPointerDownCapture: stopPress, onTouchStartCapture: stopPress, onKeyDownCapture: stopPress,
+};
 
 // The last list, readable at once. Nothing in it can be tapped until the server
 // has answered: an old row must never move a visit, text a customer or open a record.
@@ -113,7 +119,7 @@ export function HoldUntilFresh({ held, noted = false, children }) {
   const title = held && !noted && document.getElementById("admin-mobile-title-status");
   return (
     <fieldset disabled={held} aria-busy={held || undefined} data-held={held || undefined}
-      onClickCapture={held ? stopTap : undefined} className="phone-list-hold m-0 min-w-0 border-0 p-0">
+      {...(held ? LOCKED : null)} className="phone-list-hold m-0 min-w-0 border-0 p-0">
       {title && createPortal("Updating…", title)}
       {children}
     </fieldset>

@@ -1309,7 +1309,14 @@ it('shows the last week at once with its actions locked, until that week answers
   const week = (name) => ({ ok: true, json: async () => ({ startDate: '2026-12-21', days: [{ date: '2026-12-24', services: [{ ...SERVICE, customerName: name }] }] }) });
   fetch.mockResolvedValue(week('Old Name'));
   const onEdit = vi.fn();
-  const show = () => render(<MobileDispatchList mode="week" date="2026-12-24" onEdit={onEdit} technicians={[]} />);
+  const onOpenStopMenu = vi.fn();
+  const show = () => render(<MobileDispatchList mode="week" date="2026-12-24" onEdit={onEdit} onOpenStopMenu={onOpenStopMenu} technicians={[]} />);
+  const longPress = async (name) => {
+    vi.useFakeTimers();
+    fireEvent.pointerDown(screen.getByText(name), { button: 0, isPrimary: true, pointerType: 'touch' });
+    await act(async () => vi.advanceTimersByTime(600));
+    vi.useRealTimers();
+  };
   const first = show();
   await screen.findByText('Old Name');
   first.unmount();
@@ -1318,12 +1325,16 @@ it('shows the last week at once with its actions locked, until that week answers
   show();
   const old = screen.getByText('Old Name');
   expect(old.closest('fieldset')).toBeDisabled();
+  await longPress('Old Name');
   fireEvent.click(old);
+  expect(onOpenStopMenu).not.toHaveBeenCalled();
   expect(onEdit).not.toHaveBeenCalled();
   await act(async () => answer(week('New Name')));
   expect(screen.queryByText('Old Name')).toBeNull();
   fireEvent.click(screen.getByText('New Name'));
   expect(onEdit).toHaveBeenCalledTimes(1);
+  await longPress('New Name');
+  expect(onOpenStopMenu).toHaveBeenCalledTimes(1);
   forgetLastLists();
   vi.unstubAllGlobals();
 });

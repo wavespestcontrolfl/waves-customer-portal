@@ -13,7 +13,7 @@ import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/Schedul
  * clinical zinc). The `admin-shell-v2` className below is kept as a
  * stable selector for the shared admin theme and layout rules.
  */
-import { Fragment, Suspense, useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { Fragment, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { Outlet, useNavigate, useLocation, useNavigationType, Link } from "react-router-dom";
 import { consumeSnapshotOnMount } from "../lib/tapToPayReturn";
@@ -200,6 +200,18 @@ function useWorkspaceViewport(location) {
     ? ADMIN_NAV_ITEMS.more.label
     : ADMIN_NAV_ITEMS[getAdminWorkspaceSelection(location).itemId]?.label || UNLISTED_PAGE_TITLES[location.pathname] || "";
   return { isMobile, phoneTitle };
+}
+
+// .admin-main is the scroll container (the window never scrolls in this
+// shell), so the browser's scroll restoration can't reach it. Snap to the
+// top on navigation so pages don't open at the previous page's scroll
+// position. "instant" opts out of the shell's smooth scroll-behavior —
+// animating across a route change is disorienting. Drawn before the page so
+// it runs first: a phone list then returns to its own place (usePhoneListPosition).
+function StartAtTop({ mainRef }) {
+  const { pathname } = useLocation();
+  useLayoutEffect(() => { mainRef.current?.scrollTo({ top: 0, behavior: "instant" }); }, [mainRef, pathname]);
+  return null;
 }
 
 function MobilePageTitle({ title }) {
@@ -417,13 +429,7 @@ export default function AdminLayoutV2({ pageBoundary }) {
     }
   }, [user, location.pathname, navigate]);
 
-  // .admin-main is the scroll container (the window never scrolls in this
-  // shell), so the browser's scroll restoration can't reach it. Snap to the
-  // top on navigation so pages don't open at the previous page's scroll
-  // position. "instant" opts out of the shell's smooth scroll-behavior —
-  // animating across a route change is disorienting.
   const mainRef = useRef(null);
-  useEffect(() => { mainRef.current?.scrollTo({ top: 0, behavior: "instant" }); }, [location.pathname]);
 
   // First-party usage beacon (Settings → Portal Usage). Fire-and-forget,
   // dedup'd inside the lib; PostHog is banned from /admin so this is the
@@ -564,6 +570,7 @@ export default function AdminLayoutV2({ pageBoundary }) {
       )}
 
       <FieldViewStrip isMobile={isMobile} hold={fieldHold} />
+      <StartAtTop mainRef={mainRef} />
       <main id="admin-main" tabIndex={-1}
         style={{
           flex: 1,
