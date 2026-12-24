@@ -45,13 +45,18 @@ maybeDescribe('merging in a duplicate nobody ever touched (live Postgres)', () =
   const customerRow = (id) => db('customers').where({ id }).first();
   const prefsRow = (customerId) => db('notification_prefs').where({ customer_id: customerId }).first();
 
-  test('Auto Pay and "use my credit" stay on, and the merge says it changed neither', async () => {
-    const ids = await pair({ kept: { auto_apply_account_credit: true } });
-    expect(await customerRow(ids.loserId)).toMatchObject({ autopay_enabled: false, auto_apply_account_credit: false });
+  test.each([
+    ['nothing on record', () => {}],
+    ['only the rows the daily billing run writes for anyone it passes over', (id) => db('autopay_log').insert([
+      { customer_id: id, event_type: 'skipped_disabled' }, { customer_id: id, event_type: 'skipped_billing_mode' }])],
+  ])('Auto Pay stays on when the duplicate has %s, and the preview says so', async (_name, act) => {
+    const ids = await pair();
+    await act(ids.loserId);
+    expect(await customerRow(ids.loserId)).toMatchObject({ autopay_enabled: false });
     const preview = await dedupe.describeMergeEffects(db, await customerRow(ids.winnerId), await customerRow(ids.loserId));
     expect(preview.financial_effects.autopay_restrictions_inherited).toEqual({});
     const result = await merge(ids);
-    expect(await customerRow(ids.winnerId)).toMatchObject({ autopay_enabled: true, auto_apply_account_credit: true });
+    expect(await customerRow(ids.winnerId)).toMatchObject({ autopay_enabled: true });
     expect(result.repointed['customers.autopay_restrictions']).toBeUndefined();
   });
 
@@ -65,6 +70,12 @@ maybeDescribe('merging in a duplicate nobody ever touched (live Postgres)', () =
     expect(preview.financial_effects.autopay_restrictions_inherited).toEqual({ autopay_enabled: false });
     await merge(ids);
     expect(await customerRow(ids.winnerId)).toMatchObject({ autopay_enabled: false });
+  });
+
+  test('"use my credit" off on either record stays off: nothing records whether it was chosen', async () => {
+    const ids = await pair({ kept: { auto_apply_account_credit: true } });
+    await merge(ids);
+    expect(await customerRow(ids.winnerId)).toMatchObject({ autopay_enabled: true, auto_apply_account_credit: false });
   });
 
   test('a merge never turns Auto Pay on', async () => {

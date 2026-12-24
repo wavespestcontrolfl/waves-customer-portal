@@ -3765,13 +3765,13 @@ describe('inheritedAutopayRestrictions (pure rule shared by executeMerge and the
   it('loser autopay off, credit opt-out, and a longer future pause (with reason) all carry to the winner', () => {
     expect(dedupe.inheritedAutopayRestrictions(
       { autopay_enabled: true, auto_apply_account_credit: true, autopay_paused_until: '2026-10-01T00:00:00Z' },
-      { autopay_enabled: false, auto_apply_account_credit: false, account_credits: '5.00', autopay_paused_until: '2026-12-01T00:00:00Z', autopay_pause_reason: 'disputed charge' },
+      { autopay_enabled: false, auto_apply_account_credit: false, autopay_paused_until: '2026-12-01T00:00:00Z', autopay_pause_reason: 'disputed charge' },
       NOW,
     )).toEqual({ autopay_enabled: false, auto_apply_account_credit: false, autopay_paused_until: '2026-12-01T00:00:00Z', autopay_pause_reason: 'disputed charge' });
   });
-  it('a record that never had Auto Pay or credit leaves the winner\'s settings alone; its live pause still wins', () => {
-    const winner = { autopay_enabled: true, auto_apply_account_credit: true };
-    const untouched = { autopay_enabled: false, auto_apply_account_credit: false, account_credits: '0.00' };
+  it('a record that never had Auto Pay leaves the winner\'s alone; its live pause still wins', () => {
+    const winner = { autopay_enabled: true };
+    const untouched = { autopay_enabled: false };
     expect(dedupe.inheritedAutopayRestrictions(winner, untouched, NOW, { loserHadAutopay: false })).toEqual({});
     expect(dedupe.inheritedAutopayRestrictions(winner, { ...untouched, autopay_paused_until: '2026-12-01T00:00:00Z' }, NOW, { loserHadAutopay: false }))
       .toEqual({ autopay_paused_until: '2026-12-01T00:00:00Z' });

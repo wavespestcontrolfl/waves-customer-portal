@@ -6,6 +6,8 @@ const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+// The real one can call a paid model for a vendor nobody mapped.
+jest.mock('../services/expense-categorizer', () => ({ autoCategorizeExpense: jest.fn(async () => null), categoryDeductibleAmount: () => null }));
 
 maybeDescribe('a receipt sent to two inboxes (live Postgres)', () => {
   let db;
@@ -50,8 +52,23 @@ maybeDescribe('a receipt sent to two inboxes (live Postgres)', () => {
     expect(await book({ text: 'Thanks for your payment id of $20.00', html: '<p>order 2</p>' })).not.toBe(first);
   });
 
-  test('the same payment number a minute later is not taken for a copy', async () => {
+  test.each(['CLOUD K7QVZD', 'ch_1ABCdefGHIjklMNO', '990999999'])('the copy may land a second later (%s)', async (id) => {
+    const first = await book({ text: receipt(id), html: '<p>a</p>' });
+    expect(await book({ text: receipt(id), html: '<p>b</p>', second: 1 })).toBe(first);
+  });
+
+  test('the same text a day later is not taken for a copy', async () => {
     const first = await book({ text: receipt('8800-1122-3344'), html: '<p>a</p>' });
-    expect(await book({ text: receipt('8800-1122-3344'), html: '<p>b</p>', second: 30 })).not.toBe(first);
+    expect(await book({ text: receipt('8800-1122-3344'), html: '<p>b</p>', second: 86400 })).not.toBe(first);
+  });
+
+  test.each(['unknown', '0000000', 'CLOUD', 'pending'])('"Payment ID: %s" is no payment number', async (id) => {
+    const first = await book({ text: receipt(id), html: '<p>a</p>' });
+    expect(await book({ text: receipt(id), html: '<p>b</p>' })).not.toBe(first);
+  });
+
+  test('two copies whose own invoice numbers were read and differ stay two expenses', async () => {
+    const first = await book({ text: receipt('8800-1122-3344'), html: '<p>a</p>', number: 'INV-1001' });
+    expect(await book({ text: receipt('8800-1122-3344'), html: '<p>b</p>', number: 'INV-1002' })).not.toBe(first);
   });
 });

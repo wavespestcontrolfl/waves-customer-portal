@@ -2844,6 +2844,8 @@ const UNIQUE_COLLISION_HANDLERS = {
   // Partial unique one open/submitted move per customer: close the loser's
   // colliding live move instead of aborting the merge with 23505.
   customer_moves: repointCustomerMoves,
+  // UNIQUE(template_key, customer_id): both in one email automation: one enrollment stays, nothing is sent again.
+  automation_enrollments: require('./merge-automation-enrollments').repointAutomationEnrollments,
   // Partial unique redeemed promo code per (discount_id, customer): preserve
   // audit rows by detaching the duplicate nullable customer link on 23505.
   estimate_promo_codes: repointPromoCodesNullCollisions,
@@ -2910,15 +2912,15 @@ const REFERRAL_FOLD_COUNTERS = ['referral_balance_cents', 'total_earned_cents',
 //                                the loser's ledger and cached balance move
 //                                to the winner, so "don't apply my credit"
 //                                must survive on the surviving row. It defaults to
-//                                false too: a retired row with no credit has nothing
-//                                to withhold, so it does not switch the winner's off
+//                                false too, but nothing records who set it, so false
+//                                always wins (the credit is kept, never spent)
 //   autopay_paused_until       — a longer, still-future pause wins (+ its reason)
 function inheritedAutopayRestrictions(winner, loser, now = Date.now(), { loserHadAutopay = true } = {}) {
   const restrictions = {};
   if (loserHadAutopay && loser.autopay_enabled === false && winner.autopay_enabled !== false) {
     restrictions.autopay_enabled = false;
   }
-  if (loser.auto_apply_account_credit === false && winner.auto_apply_account_credit === true && Number(loser.account_credits) !== 0) {
+  if (loser.auto_apply_account_credit === false && winner.auto_apply_account_credit === true) {
     restrictions.auto_apply_account_credit = false;
   }
   const pauseTs = (v) => (v ? new Date(v).getTime() : null);
@@ -2931,12 +2933,13 @@ function inheritedAutopayRestrictions(winner, loser, now = Date.now(), { loserHa
   return restrictions;
 }
 
-// Whether anyone ever dealt with Auto Pay on this record: a saved card, or any autopay_log row (every turn-off commits
-// one with the state change). Read BEFORE the sweep moves both to the winner. A failed read throws: the merge stops
+// Whether anyone ever dealt with Auto Pay on this record: a saved card, or an autopay_log row (every turn-off commits
+// one with the state change). A `skipped_` row is not that: the daily billing run writes one for every customer it
+// passes over, enrolled or not (billing-cron.js). Read BEFORE the sweep moves both to the winner. A failed read throws: the merge stops
 // rather than guess about a charge setting.
 async function hadAutopayHistory(database, customerId) {
   const card = await database('payment_methods').where({ customer_id: customerId }).first('id');
-  return Boolean(card || await database('autopay_log').where({ customer_id: customerId }).first('id'));
+  return Boolean(card || await database('autopay_log').where({ customer_id: customerId }).whereRaw("NOT starts_with(event_type, 'skipped_')").first('id'));
 }
 
 // ---------------------------------------------------------------------------
