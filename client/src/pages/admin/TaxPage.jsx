@@ -692,12 +692,13 @@ function VehicleUseDialog({ vehicle, onCancel, onSave }) {
   );
 }
 
-const orToday = (day) => day ?? etDateString();
+// The date shows as today until the form is touched; a picked day is kept.
+const startsToday = (draft, key) => ({ ...draft, [key]: draft[key] ?? etDateString() });
 
 const blankEquipment = () => ({
   name: "",
   assetCategory: "equipment",
-  purchaseDate: null, // today until staff pick a day
+  purchaseDate: null,
   purchaseCost: "",
   depreciationMethod: "section_179",
   usefulLifeYears: "7",
@@ -715,7 +716,8 @@ export function EquipmentTab() {
   const read = useTaxRead("/admin/tax/equipment", setEquipment, "equipment");
   const reload = read.retry;
   const [showAdd, setShowAdd] = useState(false);
-  const [form, setForm] = useState(blankEquipment);
+  const [draft, setForm] = useState(blankEquipment);
+  const form = startsToday(draft, "purchaseDate");
   // Confirm a vehicle's business use inline (needed before its depreciation
   // computes — a vehicle is unconfirmed until the % is explicitly set).
   const confirmVehicleUse = async (id, pct, exempt) => {
@@ -748,13 +750,12 @@ export function EquipmentTab() {
     setPendingAction("handleAdd");
     setActionError("");
     try {
-      if (!form.name || form.purchaseDate === "" || !form.purchaseCost) { setActionError("Enter a name, a purchase date and a purchase cost."); return; }
+      if (!form.name || !form.purchaseDate || !form.purchaseCost) { setActionError("Enter a name, a purchase date and a purchase cost."); return; }
       try {
         await adminFetch("/admin/tax/equipment", {
           method: "POST",
           body: JSON.stringify({
             ...form,
-            purchaseDate: orToday(form.purchaseDate),
             purchaseCost: parseFloat(form.purchaseCost),
             usefulLifeYears: parseInt(form.usefulLifeYears),
             // The recovery LIFE is the operator's choice (drives the MACRS class);
@@ -915,7 +916,7 @@ export function EquipmentTab() {
             <Field label="Purchase date *" className="min-w-0">
               <Input
                 type="date"
-                value={orToday(form.purchaseDate)}
+                value={form.purchaseDate}
                 onChange={(e) =>
                   setForm((f) => ({
                     ...f,
@@ -1268,7 +1269,7 @@ const blankExpense = () => ({
   categoryId: "",
   description: "",
   amount: "",
-  expenseDate: null, // today until staff pick a day
+  expenseDate: null,
   vendorName: "",
   paymentMethod: "card",
 });
@@ -1279,7 +1280,8 @@ export function ExpensesTab() {
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
   const [showAdd, setShowAdd] = useState(false);
-  const [form, setForm] = useState(blankExpense);
+  const [draft, setForm] = useState(blankExpense);
+  const form = startsToday(draft, "expenseDate");
   const [yearFilter, setYearFilter] = useState(
     String(new Date().getFullYear()),
   );
@@ -1337,7 +1339,7 @@ export function ExpensesTab() {
     setPendingAction("handleAdd");
     setActionError("");
     try {
-      if (!form.description || !form.amount || form.expenseDate === "") { setActionError("Enter a description, an amount and a date."); return; }
+      if (!form.description || !form.amount || !form.expenseDate) { setActionError("Enter a description, an amount and a date."); return; }
       // Money-recording write — single-flight so a double click records one row.
       if (saving) return;
       setSaving(true);
@@ -1346,7 +1348,6 @@ export function ExpensesTab() {
           method: "POST",
           body: JSON.stringify({
             ...form,
-            expenseDate: orToday(form.expenseDate),
             amount: parseFloat(form.amount),
           }),
         });
@@ -1538,7 +1539,7 @@ export function ExpensesTab() {
             <Field label="Date *" className="min-w-0">
               <Input
                 type="date"
-                value={orToday(form.expenseDate)}
+                value={form.expenseDate}
                 onChange={(e) =>
                   setForm((f) => ({
                     ...f,
