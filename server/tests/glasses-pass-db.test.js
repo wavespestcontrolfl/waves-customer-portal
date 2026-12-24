@@ -378,6 +378,15 @@ suite('the glasses pass and the money of a long answer', () => {
       expect(call).not.toHaveBeenCalled();
     });
 
+    test('the dollar paid ahead is of its month: past midnight on the last day no call is made from it', async () => {
+      const ask = () => Wallet.beforeCall({ provider: 'anthropic', model: MODEL }, { laneId: 'someone_elses', request: 'x', maxTokens: 1 });
+      await inWallet(() => {
+        expect(ask).not.toThrow();
+        jest.useFakeTimers({ now: Date.now() + 32 * 86400e3, doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask'] });
+        try { expect(ask).toThrow('no money'); } finally { jest.useRealTimers(); }
+      });
+    });
+
     test('a tool that ran out of this money is not broken: the breaker for everybody stays closed', async () => {
       const { recordToolOutcome } = require('../services/intelligence-bar/outcomes');
       const breaker = { recordFailure: jest.fn(), recordSuccess: jest.fn() };
@@ -387,6 +396,9 @@ suite('the glasses pass and the money of a long answer', () => {
         expect(recordToolOutcome(breaker, await drafted())).toBe('refusal');
         expect(breaker.recordFailure).not.toHaveBeenCalled();
         expect(recordToolOutcome(breaker, { error: 'connect ETIMEDOUT' })).toBe('failure'); // the next tool, really broken
+        await drafted();
+        expect(recordToolOutcome(breaker, { success: true })).toBe('success'); // it found another way
+        expect(recordToolOutcome(breaker, { error: 'connect ETIMEDOUT' })).toBe('failure');
       });
       expect(recordToolOutcome(breaker, { failed: true })).toBe('failure'); // as the route does for a tool that threw
     });

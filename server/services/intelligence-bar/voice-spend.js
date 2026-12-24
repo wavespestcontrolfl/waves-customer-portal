@@ -41,10 +41,12 @@ async function reserve({ lane, model, maxInputTokens, maxOutputTokens, cached = 
   return claim.refused ? { refused: claim.refused } : { id: claim.id, price, reserved: claim.reserved };
 }
 
+const monthOf = (now) => etDateString(now).slice(0, 7);
+
 /** Reserve an amount inside the month's limit: { id, reserved } or { refused: 'limit' }. `keepUsd` stays free for other lanes. */
 async function reserveUsd({ lane, model, usd: amount, keepUsd = 0, taskId = null, now = new Date() }) {
   const reserved = round6(amount);
-  const month = etDateString(now).slice(0, 7);
+  const month = monthOf(now);
   return db.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['voice-command-spend', month]);
     const row = await trx(TABLE).where({ month }).select(trx.raw('COALESCE(SUM(COALESCE(spent_usd, reserved_usd)), 0) AS total')).first();
@@ -70,7 +72,9 @@ async function openWallet(wallet, taskId) {
   if (wallet.state) return false; // once: a wallet that was closed stays closed
   Object.assign(wallet, { taskId, left: Wallet.PAID_AHEAD_USD, state: 'opening' });
   const { map } = await llmCost.loadPrices(db);
-  wallet.mostFor = ({ provider, model, request, maxTokens }) => mostFor(llmCost.priceFor(map, model), { provider, maxInputTokens: mostTokens(request), maxOutputTokens: maxTokens, cached: provider === 'anthropic' });
+  const month = monthOf(new Date());
+  // The dollar counts in this month: after midnight on its last day no more is spent from it.
+  wallet.mostFor = ({ provider, model, request, maxTokens }) => (monthOf(new Date()) !== month ? null : mostFor(llmCost.priceFor(map, model), { provider, maxInputTokens: mostTokens(request), maxOutputTokens: maxTokens, cached: provider === 'anthropic' }));
   const claim = await reserveUsd({ lane: wallet.lane, model: 'paid ahead', usd: wallet.left, keepUsd: wallet.keepUsd, taskId });
   const opened = !claim.refused && wallet.state === 'opening';
   if (claim.refused) refuse(wallet, claim);
