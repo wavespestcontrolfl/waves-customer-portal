@@ -1,0 +1,98 @@
+[
+  {
+    "id": "1355a7419bba2f09d575d975",
+    "module": "SpokenAlertsCard.jsx",
+    "ui": {
+      "file": "client/src/components/admin/SpokenAlertsCard.jsx",
+      "line": 101,
+      "handler": "mark"
+    },
+    "operation": {
+      "method": "PUT",
+      "endpoint": "/admin/push/spoken/:param/not-useful",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "tfGnuptsWGunm5iBfS6uWrNrMUBjPsMMzGwfCeW7t9A",
+    "evidence": [
+      "client/src/components/admin/SpokenAlertsCard.test.jsx",
+      "server/tests/spoken-alerts.db.test.js"
+    ],
+    "exception": {
+      "review": "Spoken alerts in the glasses: source review plus SpokenAlertsCard.test.jsx (hidden without an iPhone that speaks, shows only what the server saved) and spoken-alerts.db.test.js (own rows only, off by default).",
+      "reason": "The signed-in staff member's own setting and own list for speech in their glasses. It changes no customer, visit or billing record and sends nothing to a customer. Not an Intelligence Bar action; parity remains unsupported and unverified."
+    }
+  },
+  {
+    "id": "92372f82a3f5902b4ffa9994",
+    "module": "SpokenAlertsCard.jsx",
+    "ui": {
+      "file": "client/src/components/admin/SpokenAlertsCard.jsx",
+      "line": 99,
+      "handler": "turn"
+    },
+    "operation": {
+      "method": "PUT",
+      "endpoint": "/admin/push/spoken",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "-ENADsEfGijVtJg2bgY6ZapjWnYLp3aaGS7u1sAZu8s",
+    "evidence": [
+      "client/src/components/admin/SpokenAlertsCard.test.jsx",
+      "server/tests/spoken-alerts.db.test.js"
+    ],
+    "exception": {
+      "review": "Spoken alerts in the glasses: source review plus SpokenAlertsCard.test.jsx (hidden without an iPhone that speaks, shows only what the server saved) and spoken-alerts.db.test.js (own rows only, off by default).",
+      "reason": "The signed-in staff member's own setting and own list for speech in their glasses. It changes no customer, visit or billing record and sends nothing to a customer. Not an Intelligence Bar action; parity remains unsupported and unverified."
+    }
+  },
+  {
+    "id": "9fa8712bf0f0c3845347686b",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/native/wavesAdminPush.js",
+      "line": 120,
+      "handler": "saveSpokenReceipts"
+    },
+    "operation": {
+      "method": "POST",
+      "endpoint": "/admin/push/spoken/receipts",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "h2kp0vGbFf-L3zsEB6u4wsKGblKQgc9Al3gJaLSWdJs",
+    "evidence": [
+      "client/src/native/wavesAdminPush.test.js",
+      "server/tests/spoken-alerts.db.test.js"
+    ],
+    "exception": {
+      "review": "Spoken alerts in the glasses: source review plus wavesAdminPush.test.js (saved receipts are forgotten by the app, unsaved ones stay) and spoken-alerts.db.test.js (another person's alert, an unknown answer and a taken-back \"spoken\" change nothing).",
+      "reason": "App-internal write: the Waves Admin iOS app reports what it did with each spoken alert of the signed-in person. It sends nothing to a customer. Not an Intelligence Bar action; parity remains unsupported and unverified."
+    }
+  },
+  {
+    "id": "bc12277a38a221db0f2de517",
+    "module": "SpokenAlertsCard.jsx",
+    "ui": {
+      "file": "client/src/components/admin/SpokenAlertsCard.jsx",
+      "line": 70,
+      "handler": "SpokenAlertsCard"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/push/spoken",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "vDE2WJenqTvlhjYvtcvCj1G9Qloy3Wxi8J_wm2AqC8w",
+    "evidence": [
+      "client/src/components/admin/SpokenAlertsCard.test.jsx",
+      "server/tests/spoken-alerts.db.test.js"
+    ],
+    "exception": {
+      "review": "Spoken alerts in the glasses: source review plus SpokenAlertsCard.test.jsx (hidden without an iPhone that speaks, shows only what the server saved) and spoken-alerts.db.test.js (own rows only, off by default).",
+      "reason": "The signed-in staff member's own setting and own list for speech in their glasses. It changes no customer, visit or billing record and sends nothing to a customer. Not an Intelligence Bar action; parity remains unsupported and unverified."
+    }
+  }
+]

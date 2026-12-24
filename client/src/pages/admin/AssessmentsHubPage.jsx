@@ -29,7 +29,7 @@ const VALID_TABS = Object.values(TABS);
 // funnel stats), so a signed-in non-admin (technician, CSR) gets the Field tab
 // only: the bare menu link and a ?tab=funnel deep link both open Field instead
 // of a tab whose list the server refuses. ?open=<type>:<id> still opens the one
-// assessment they made from a customer's photos, to read. An unknown role keeps the
+// assessment they made from a customer's photos, to read and send. An unknown role keeps the
 // admin layout; the server still guards the data.
 function isFieldOnlyRole() {
   const role = getAdminUser()?.role;

@@ -319,6 +319,11 @@ function requiresSqftForReportApplication(method, serviceLine = 'pest') {
   return serviceLine === 'lawn' && ['broadcast_spray', 'granular_broadcast'].includes(normalized);
 }
 
+// The technician tapped "Treated" on something the customer reported, so the visit was not one with no activity.
+function anyAskTreated(asks) {
+  return Object.values(asks?.answers || {}).some((answer) => answer?.answer === 'treated');
+}
+
 function shouldInsertNoActivityFinding({
   visitOutcome,
   observations = [],
@@ -326,11 +331,11 @@ function shouldInsertNoActivityFinding({
   recommendations = [],
   concernText = '',
   activityScore = null,
+  reserviceAsks,
 } = {}) {
   return visitOutcome === 'completed'
-    && !observations.length
-    && !formObservations.length
-    && !recommendations.length
+    && !anyAskTreated(reserviceAsks)
+    && ![...observations, ...formObservations, ...recommendations].length
     && !String(concernText || '').trim()
     // A non-zero activity rating means SOMETHING was seen — stamping "All
     // inspected zones were clear of pest activity" beside a 2/5 rating made
@@ -9337,7 +9342,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             // activityScore only arrives on typed completions (which are
             // already excluded above) — without the client rating the guard
             // never fired on ordinary visits (codex P1 #3043).
-            activityScore: activityScore ?? effectiveClientPestRating,
+            activityScore: activityScore ?? effectiveClientPestRating, reserviceAsks: reserviceAsksFrozen,
           })
         ) {
           await trx('service_findings').insert({
