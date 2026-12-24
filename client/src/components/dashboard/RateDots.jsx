@@ -23,7 +23,7 @@ export function RateDots({ rows, average, format }) {
           {rows.map((row, i) => (
             <li key={row.key} aria-label={`${row.label}: ${format(row.value)}`} className="absolute" style={{ left: `${x(i)}%`, bottom: `${up(row.value)}%` }}>
               <span className={cn("waves-chart-pop absolute -translate-x-1/2 -translate-y-1/2 rounded-full", i === last ? "h-4 w-4" : "h-3 w-3")} style={{ background: i === last ? TONE.main : TONE.navy, ...delay(i, rows.length) }} />
-              <span aria-hidden="true" className={cn("u-nums absolute -translate-x-1/2 text-14 text-ink-primary", dips(i) ? "top-2.5" : "bottom-2.5", i === last && "font-semibold")}>
+              <span aria-hidden="true" className={cn("u-nums absolute -translate-x-1/2 bg-[var(--surface-primary)] px-0.5 text-14 leading-none text-ink-primary", dips(i) ? "top-2.5" : "bottom-2.5", i === last && "font-semibold")}>
                 {i === last ? format(row.value) : format(row.value).replace("%", "")}
               </span>
             </li>
