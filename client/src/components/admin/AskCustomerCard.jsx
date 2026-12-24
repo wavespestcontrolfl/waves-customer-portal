@@ -106,13 +106,13 @@ function WhichCustomer({ choices, onPick }) {
   );
 }
 
+const asksWho = (task) => task?.taskState === "needs_information" && task.candidates?.length > 0;
 /**
  * `asked` (answer buttons, cards) and the open request's own (`task`) are on screen already: "Which customer?" is never
- * asked beside one. While that request itself asks which customer is meant, no card is shown at all: it could be the
- * other one's.
+ * asked beside one. While that request asks which customer is meant, no card is shown: it could be the other one's.
  */
 export default function AskCustomerCard({ shown, hidden, running, task, asked = [], onPick, onNavigate, canCall }) {
-  if (!shown || hidden || task?.candidates?.length) return null;
+  if (!shown || hidden || (!running && asksWho(task))) return null;
   const { card, choices } = shown;
   const busy = running || [task?.receipts, task?.pendingActions, ...asked].some((list) => list?.length);
   if (!card) return busy ? null : <WhichCustomer choices={choices} onPick={onPick} />;

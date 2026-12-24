@@ -119,9 +119,18 @@ it.each([['fails', () => Promise.reject(new Error('offline'))], ['finds nobody',
 });
 
 it('shows nobody while the answer itself asks which customer, or over the list of old conversations', () => {
-  const { container } = show({ card: CARD }, { task: { candidates: [{ customer_id: 'one' }, { customer_id: 'two' }] } });
-  expect(container).toBeEmptyDOMElement();
+  const task = { taskState: 'needs_information', candidates: [{ customer_id: 'one' }, { customer_id: 'two' }] };
+  expect(show({ card: CARD }, { task }).container).toBeEmptyDOMElement();
   expect(show({ card: CARD }, { hidden: true }).container).toBeEmptyDOMElement();
+});
+
+it('keeps the card when the answer settled who was meant, and for the next question asked meanwhile', () => {
+  const candidates = [{ customer_id: 'one' }];
+  show({ card: CARD }, { task: { taskState: 'responded', candidates } });
+  expect(screen.getByText(CARD.name)).toBeInTheDocument();
+  cleanup();
+  show({ card: CARD }, { running: true, task: { taskState: 'needs_information', candidates } });
+  expect(screen.getByText(CARD.name)).toBeInTheDocument();
 });
 
 it('does not ask which customer beside names that are already on screen', () => {

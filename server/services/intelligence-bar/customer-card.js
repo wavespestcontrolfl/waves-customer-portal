@@ -20,7 +20,7 @@ const { etDateString } = require('../../utils/datetime-et');
 
 const MAX_CHOICES = 6;
 const MATCH_LIMIT = 26;
-const NOT_A_BILL = ['draft', 'scheduled', 'void', 'voided', 'canceled', 'cancelled'];
+const NOT_A_BILL = ['draft', 'scheduled', 'sending', 'void', 'voided', 'canceled', 'cancelled'];
 const fullName = row => [row.first_name, row.last_name].filter(Boolean).join(' ');
 
 // Whom the message is about. Words after a colon or a quote are a message to send, not a person asked about; "tell me
