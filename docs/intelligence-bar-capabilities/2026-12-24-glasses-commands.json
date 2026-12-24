@@ -48,27 +48,27 @@
     }
   },
   {
-    "id": "5ddbc81644cfa8630281c2c3",
+    "id": "495d1f1d64e7553f919ae54e",
     "module": "shared admin",
     "ui": {
       "file": "client/src/hooks/useGlassesAnswer.js",
-      "line": 27,
+      "line": 48,
       "handler": "useGlassesAnswer"
     },
     "operation": {
       "method": "GET",
-      "endpoint": "/admin/glasses/last",
+      "endpoint": "/admin/glasses/last:param",
       "resolution": "literal_or_template"
     },
     "status": "reviewed_unmapped",
-    "reviewedFingerprint": "Q90LnVpoI8Ag61K8YtZjd-sB2k3skOxwAjg85qgtcxc",
+    "reviewedFingerprint": "Qbexx8ddEg6Bz5IVItq5vcrw-PAuRPTYkN-5u8XK85Q",
     "evidence": [
       "client/src/components/admin/GlobalCommandPalette.glasses-answer.test.jsx",
       "server/tests/glasses-pass-db.test.js"
     ],
     "exception": {
       "review": "Commands from the glasses, page part: source review plus GlassesCommandsCard.test.jsx and GlobalCommandPalette.glasses-answer.test.jsx; the routes in glasses-pass-db.test.js and glasses-commands-db.test.js (own passes only, off by default, full-access admin).",
-      "reason": "Finds the owner's newest spoken command, so Ask Waves can open the answer it already gave."
+      "reason": "Finds the spoken command a notification is about, or the newest, so Ask Waves can open the answer it already gave."
     }
   },
   {
