@@ -163,3 +163,24 @@ it.each([
   const row = [...document.querySelectorAll('.stop-brief-row')].find((el) => el.children[0].textContent === 'Visit');
   expect(row ? row.children[1].textContent : null).toBe(left);
 });
+
+it('names the service behind each reason and note on a stop with two, and shows shared words once', async () => {
+  const context = (text) => ({ facts: { visit_context: {
+    why: { source: 'call', at: '2026-12-20T15:00:00Z', text }, we_owe: [{ text: 'Check the lanai', since: '2026-12-21', source: 'sms' }], waiting: [], account_wide: false,
+  } } });
+  adminFetch.mockImplementation(async (path) => context(path.includes('/v1/') ? 'Ants in the kitchen.' : 'Brown spots in the lawn.'));
+  const mowing = { type: 'mowing', text: 'Mowed on Tuesdays' };
+  render(<MemoryRouter><StopBrief onOpenDetails={vi.fn()} services={[
+    { ...VISIT, serviceType: 'Pest Control', propertyAlerts: [mowing] },
+    { ...VISIT, id: 'v2', serviceType: 'Lawn Assessment', propertyAlerts: [mowing, { type: 'note', text: 'Bring the soil probe' }] },
+  ]} /></MemoryRouter>);
+  await act(async () => {});
+  showMore();
+  expect([...document.querySelectorAll('.stop-brief-row')].map((row) => [...row.children].map((cell) => cell.textContent))).toEqual([
+    ['Why', 'Ants in the kitchen.Pest Control, call, Dec 20'],
+    ['Why', 'Brown spots in the lawn.Lawn Assessment, call, Dec 20'],
+    ['We owe', 'Check the lanaitext, Dec 21'],
+    ['Mowing', 'Mowed on Tuesdays'],
+    ['Visit', 'Bring the soil probeLawn Assessment'],
+  ]);
+});

@@ -60,20 +60,40 @@ function accessRow(service) {
 const SOURCE_WORDS = { call: 'call', lead: 'quote request', sms: 'text', email: 'email' };
 const shortDay = (day) => formatETDateOnly(String(day).slice(0, 10), { month: 'short', day: 'numeric' });
 
-// Why we are here, what we promised and what the customer still waits for, each with where and when it was said. The words
-// are the customer's, so every member of the stop carries the same ones: the first answer speaks for all.
+// Rows that belong to one service of the stop (its reason, its note): the same words once, and named by service on a stop
+// with several, unless every service says them.
+function serviceRows(memberBits, rowsOf) {
+  const rows = new Map();
+  for (const member of memberBits) {
+    for (const row of rowsOf(member)) {
+      const seen = rows.get(row.key) || { row, types: [] };
+      seen.types.push(member.service.serviceTypeDisplay || member.service.serviceType);
+      rows.set(row.key, seen);
+    }
+  }
+  return [...rows.values()].map(({ row, types }) => (
+    types.length === memberBits.length ? row : { ...row, source: [types.filter(Boolean).join(' + '), row.source].filter(Boolean).join(', ') }));
+}
+
+// Why we are here, what we promised and what the customer still waits for, each with where and when it was said. Each
+// service has its own reason (the call that booked it); promises and requests are the customer's, so each shows once.
 function contextRows(memberBits) {
-  const context = memberBits.map((m) => m.facts?.visit_context).find(Boolean);
-  if (!context) return [];
-  const from = (source, day) => [SOURCE_WORDS[source], day && shortDay(day), context.account_wide && 'may be about another home'].filter(Boolean).join(', ');
-  const { why } = context;
-  const open = (label, items) => (items || []).map((item) => (
-    { key: `${label}: ${item.text}`, label, text: item.text, source: from(item.source, item.since) }));
-  return [
-    why && { key: 'why', label: 'Why', text: why.text, source: from(why.source, etDateString(new Date(why.at))) },
-    ...open('We owe', context.we_owe),
-    ...open('Waiting', context.waiting),
-  ].filter(Boolean);
+  const from = (context, source, day) => [SOURCE_WORDS[source], day && shortDay(day), context.account_wide && 'may be about another home'].filter(Boolean).join(', ');
+  const why = serviceRows(memberBits, ({ facts }) => {
+    const context = facts?.visit_context;
+    if (!context?.why) return [];
+    const { text, source, at } = context.why;
+    return [{ key: `Why: ${text}`, label: 'Why', text, source: from(context, source, etDateString(new Date(at))) }];
+  });
+  const open = new Map();
+  for (const [label, list] of [['We owe', 'we_owe'], ['Waiting', 'waiting']]) {
+    for (const context of memberBits.map((m) => m.facts?.visit_context).filter(Boolean)) {
+      for (const { text, source, since } of context[list] || []) {
+        open.set(`${label}: ${text}`, { key: `${label}: ${text}`, label, text, source: from(context, source, since) });
+      }
+    }
+  }
+  return [...why, ...open.values()];
 }
 
 // "About this home", kept off the card when the visit has moved to another customer since the answer.
@@ -100,12 +120,13 @@ function noteWithoutAsked(note, asked) {
   }).filter(Boolean).join('\n');
 }
 
-function visitRows(service, memberBits) {
+function visitRows(memberBits) {
   const asked = memberBits.flatMap((m) => m.facts?.customer_asked?.items || []).map((item) => item.text).filter(Boolean);
-  return (service.propertyAlerts || []).filter((a) => a?.text && (a.type === 'note' || a.type === 'mowing'))
+  return serviceRows(memberBits, ({ service }) => (service.propertyAlerts || [])
+    .filter((a) => a?.text && (a.type === 'note' || a.type === 'mowing'))
     .map(({ type, text }) => (type === 'note' ? { label: 'Visit', text: noteWithoutAsked(text, asked) } : { label: 'Mowing', text }))
     .filter((row) => row.text)
-    .map((row) => ({ key: `${row.label}: ${row.text}`, clamp: true, ...row }));
+    .map((row) => ({ key: `${row.label}: ${row.text}`, clamp: true, ...row })));
 }
 
 function lastVisitRow(service, memberBits) {
@@ -138,7 +159,7 @@ function briefRows(services, memberBits, byService) {
     homeNoteRow(services, byService),
     ...awayRows(services, byService),
     ...notes.filter((row) => !row.warn),
-    ...visitRows(primary, memberBits),
+    ...visitRows(memberBits),
     lastVisitRow(primary, memberBits),
     moneyRow(services),
   ].filter(Boolean);
