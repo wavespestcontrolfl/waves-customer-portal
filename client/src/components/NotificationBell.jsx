@@ -160,9 +160,6 @@ function linkOpensBell(url) {
   try { return new URL(url, window.location.origin).searchParams.get('bell') === 'open'; } catch { return false; }
 }
 
-const SENT_NOTE = 'Sent to Claude.';
-const COPY_SENT_NOTE = 'Copy sent to Claude.';
-
 // Staff get the solid bell of the Waves icon set, colored by admin-bell.css. The customer portal keeps its outline.
 const STAFF_TRIGGER = { className: 'admin-bell-trigger waves-focus-ring', icon: <SolidBell /> };
 const CUSTOMER_TRIGGER = {
@@ -196,7 +193,6 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreFailed, setMoreFailed] = useState(false);
   const [actionNote, setActionNote] = useState(null); // status note after a row button (top of the list)
-  const [undoOffer, setUndoOffer] = useState(null); // { id, at }: the 10-second Undo after a Send to Claude
   // Web Push enable state — only relevant for admin bell. The strip
   // shows when the current device hasn't subscribed to push yet, and
   // hides itself once the user grants permission.
@@ -502,11 +498,6 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
 
   // The row-button status note lasts until the panel closes or another action runs.
   useEffect(() => { if (!open) setActionNote(null); }, [open]);
-  useEffect(() => {
-    if (!undoOffer) return undefined;
-    const timer = setTimeout(() => setUndoOffer(null), 10000);
-    return () => clearTimeout(timer);
-  }, [undoOffer]);
 
   // Full dialog contract via the shared hook: move focus into the panel,
   // trap Tab/Shift+Tab inside it, close on Escape, and restore focus to the
@@ -595,78 +586,6 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     if (!n.read_at) setUnreadCount(prev => Math.max(0, prev - 1));
     fetchCount();
     refreshDone();
-  };
-
-  // "Send to Claude" (SendToClaude): same content fence as Done, plus the admin's optional note. Success moves the row
-  // out of the bell like Done, shows "Sent to Claude." and offers Undo for 10 seconds (undoSend); a row that changed,
-  // closed or can no longer be sent re-reads the list with a note; any other failure keeps the row and the panel shows
-  // an inline error. Resolves 'sent' | 'refreshed' | 'failed'.
-  const sendRowToClaude = async (n, note) => {
-    setActionNote(null);
-    setUndoOffer(null);
-    let d;
-    try {
-      d = await requestJson(`${basePath}/${encodeURIComponent(n.id)}/send-to-claude`, {
-        method: 'POST', body: JSON.stringify({ version: n.version, ...(note ? { note } : {}) }),
-      });
-    } catch (err) {
-      if (err?.status !== 409 && err?.status !== 422 && err?.status !== 404) return 'failed';
-      loadNotifications();
-      setActionNote(err.data?.error === 'changed' ? CHANGED_NOTE : 'That alert was already handled or can\u2019t be sent to Claude.');
-      return 'refreshed';
-    }
-    if (d?.sent !== true) return 'failed';
-    removeDoneRow(n);
-    setActionNote(SENT_NOTE);
-    if (typeof d.at === 'string' && d.at) setUndoOffer({ id: n.id, at: d.at });
-    return 'sent';
-  };
-
-  // "Send a copy to Claude (read-only)" (SendToClaude with `copy`): same content fence, plus the optional note. Success keeps
-  // the row in the bell (a reply may be owed), says "Copy sent to Claude." and offers Undo for 10 seconds on the COPY's id
-  // (undoSend); a copy already with Claude says so; a row that changed or can no longer be copied re-reads the list with a
-  // note; any other failure keeps the panel with an inline error. Resolves 'sent' | 'refreshed' | 'failed'.
-  const sendRowCopyToClaude = async (n, note) => {
-    setActionNote(null);
-    setUndoOffer(null);
-    let d;
-    try {
-      d = await requestJson(`${basePath}/${encodeURIComponent(n.id)}/send-copy-to-claude`, {
-        method: 'POST', body: JSON.stringify({ version: n.version, ...(note ? { note } : {}) }),
-      });
-    } catch (err) {
-      if (err?.status !== 409 && err?.status !== 422 && err?.status !== 404) return 'failed';
-      loadNotifications();
-      setActionNote(err.data?.error === 'changed' ? CHANGED_NOTE : 'That alert was already handled or can\u2019t be copied to Claude.');
-      return 'refreshed';
-    }
-    if (d?.duplicate === true) {
-      setActionNote('A copy of this alert is already with Claude.');
-      return 'sent';
-    }
-    if (d?.sent !== true) return 'failed';
-    setActionNote(COPY_SENT_NOTE);
-    if (typeof d.at === 'string' && d.at && typeof d.id === 'string' && d.id) setUndoOffer({ id: d.id, at: d.at, copy: true });
-    return 'sent';
-  };
-
-  // The Undo beside "Sent to Claude." / "Copy sent to Claude.": puts the row back (a send) or cancels the copy (a copy) while
-  // no Claude tab has started on it. The offer ends after 10 seconds (the effect above) or on any other note.
-  const undoSend = async () => {
-    const offer = undoOffer;
-    if (!offer) return;
-    setUndoOffer(null);
-    const path = offer.copy ? 'cancel-copy' : 'unsend-from-claude';
-    try {
-      await requestJson(`${basePath}/${encodeURIComponent(offer.id)}/${path}`, { method: 'POST', body: JSON.stringify({ at: offer.at }) });
-    } catch (err) {
-      setActionNote(err?.status === 409 && err.data?.error === 'started' ? 'Claude already started on it.' : 'Couldn\'t undo. It stays with Claude.');
-      return;
-    }
-    loadNotifications();
-    fetchCount();
-    if (!offer.copy) refreshDone();
-    setActionNote(offer.copy ? 'Copy cancelled.' : 'Back in your bell.');
   };
 
   // A row button the server set on this row (RowActions): same content fence
@@ -831,7 +750,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   } : null;
   const adminHandlers = isAdmin ? {
     markRead, openLink, openReply, openReport, runAction, markDone,
-    sendRowToClaude, sendRowCopyToClaude, logBellButtonTap,
+    logBellButtonTap,
   } : null;
   const adminDoneProps = isAdmin ? {
     isAdminRole: staffRoleFromToken() === 'admin',
@@ -884,9 +803,6 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
             pushError={pushError}
             handleEnablePush={handleEnablePush}
             actionNote={actionNote}
-            undoOffer={undoOffer}
-            canUndo={actionNote === SENT_NOTE || actionNote === COPY_SENT_NOTE}
-            undoSend={undoSend}
             loading={loading}
             loadFailed={loadFailed}
             notifications={notifications}

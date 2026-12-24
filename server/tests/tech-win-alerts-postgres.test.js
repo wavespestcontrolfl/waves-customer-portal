@@ -92,7 +92,7 @@ const log = require('../services/logger');
     const [to, , { beforeHandoff }] = push.sendToAdminUser.mock.calls[0];
     const [banner] = banners;
     expect(to).toBe(id);
-    expect(banner).toMatchObject({ title: 'Estimate accepted', url: '/admin/today', ephemeral: true });
+    expect(banner).toMatchObject({ title: 'Estimate accepted', url: '/admin/dispatch?tab=schedule&notices=1', ephemeral: true });
     expect(JSON.stringify(banner)).not.toMatch(new RegExp(`[$%]|${customer}|${id}|${good}`));
     const view = await filterWinCards(conn, id, await cards(), now);
     expect(view[0].payload.scoreboard).toBe(false);

@@ -2072,7 +2072,7 @@ async function getRestockQueue(input, actionContext) {
   // The Order screen lists these too: things a technician asked for that are not in Inventory or Equipment.
   const asks = actionContext.isAdmin === true && !input.request_id
     ? await require('../item-asks').listAsks({ isAdmin: true, status }) : [];
-  return { asks_not_listed: asks.map((ask) => ({ name: ask.name, kind: ask.kind, quantity: ask.quantity, reason: ask.reason,
+  return { asks_not_listed_total: asks.length, asks_not_listed: asks.slice(0, input.limit || 50).map((ask) => ({ name: ask.name, kind: ask.kind, quantity: ask.quantity, reason: ask.reason,
     status: ask.status, asked_by: ask.askedBy, similar_on_file: ask.onFile?.name || null, created: ask.createdAt })),
   requests: requests.map(row => ({
     id: row.id, product_id: row.productId, product: row.productName, category: row.productCategory,
@@ -2081,7 +2081,7 @@ async function getRestockQueue(input, actionContext) {
     vendor_sku: row.vendorSku, vendor_product_url: row.vendorProductUrl, order: row.order,
     needed_by: row.neededBy, reason: row.reason, source: row.source, created: row.createdAt,
   })), total: requests.length, status_filter: status,
-  note: 'Request status records staff workflow. The separate order field is the actual known vendor-order state. asks_not_listed are technician asks for things with no catalog product; the office answers them on the Order screen, not with a tool.' };
+  note: 'Request status records staff workflow. The separate order field is the actual known vendor-order state. total counts requests only; asks_not_listed (counted in asks_not_listed_total) are technician asks for things with no catalog product; the office answers them on the Order screen, not with a tool.' };
 }
 
 // The only approval authority is the server execution context and its fresh

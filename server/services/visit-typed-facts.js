@@ -50,8 +50,8 @@ const NOT_SAID = 'not_said';
 const MAX_COUNT = 9999;
 
 // The typed forms the reader reads (mockup v8, steps 3 to 5), and what the
-// prompt calls each visit. Tree, shrub and lawn belong to another lane of
-// work.
+// prompt calls each visit, and palm injections (owner 2026-12-24). Tree, shrub
+// and lawn belong to another lane of work.
 const VOICE_TYPES = {
   cockroach: 'cockroach treatment',
   german_roach_knockdown: 'German cockroach knockdown',
@@ -68,6 +68,7 @@ const VOICE_TYPES = {
   termite_bait_station: 'termite bait station check',
   termite_treatment: 'termite treatment',
   termite_inspection: 'termite inspection',
+  palm_injection: 'palm injection',
 };
 
 // Step 5's forms are read on the office's completion form for now: the

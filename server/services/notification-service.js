@@ -12,7 +12,7 @@ function safeErrorSummary(err) {
 }
 const { qualifyNotificationLink } = require('./notification-links');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
-const { stampClaudeQueue, rescueClaudeFault, keepSentToClaude, isActivityOnlyClaudeQueue, SENT_TO_CLAUDE_CLASS } = require('./admin-alert-routing');
+const { stampClaudeQueue, rescueClaudeFault, keepSentToClaude, isActivityOnlyClaudeQueue } = require('./admin-alert-routing');
 const { alertLevel } = require('./admin-alert-levels');
 const { hideTurnedDown, listedColumn, forWhoOpenedTheGroup } = require('./alert-choice-scope');
 
@@ -1172,83 +1172,7 @@ const NotificationService = {
     return row ? { done: row.done_at != null, version: row.version } : null;
   },
 
-  // One admin row for Claude-queue actions: the text the bell shows and its content version,
-  // role-scoped like the bell list. Null when the row is gone or out of scope.
-  async getAdminNotificationForExplainer(id, { role, technicianId = null } = {}) {
-    const row = await scopeAdminFeedToRole(
-      db('notifications').where({ id, recipient_type: 'admin' }),
-      role, technicianId,
-    ).first('id', 'category', 'title', 'body', 'detail', 'link', 'metadata', 'created_at', 'done_at',
-      db.raw(`${NOTIFICATION_VERSION_SQL} AS version`));
-    return row || null;
-  },
-
-  // "Send to Claude" (services/admin-alert-send-to-claude.js): merges `patch` (the Claude's-queue fields) into one admin
-  // row's metadata, only while the row is open, still in the bell and at the content version the admin saw. A keyed row
-  // takes its emitter's dedupe lock first, so a refresh of the same alert can never write over the send with metadata it
-  // read before it. Returns the rows written, 0 or 1.
-  async markAdminSentToClaude(id, version, patch) {
-    return db.transaction(async (trx) => {
-      const row = await trx('notifications').where({ id, recipient_type: 'admin' }).first(db.raw("metadata->>'dedupeKey' AS dedupe_key"));
-      if (!row) return 0;
-      if (row.dedupe_key) await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${row.dedupe_key}`]);
-      return excludeActivityOnlyFromBell(trx('notifications').where({ id, recipient_type: 'admin' }).whereNull('done_at'))
-        .whereRaw(`${NOTIFICATION_VERSION_SQL} = ?`, [version])
-        .update({ metadata: trx.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify(patch)]) });
-    });
-  },
-
-  // The undo for a "Send to Claude" (admin-alert-send-to-claude.js): puts the row back in the bell with the who and
-  // severity it had before the send (the stamp's `was`; a null value drops the key), and notes the undo. Same dedupe lock
-  // as the send. The row is locked and the fence re-checked inside the transaction: open, still in Claude's queue, the
-  // send stamped at `at`, and no Mac tab has stamped `startedAt`. Returns the rows written, 0 or 1.
-  async markAdminUnsentFromClaude(id, at, by) {
-    return db.transaction(async (trx) => {
-      const row = await trx('notifications').where({ id, recipient_type: 'admin' }).first(db.raw("metadata->>'dedupeKey' AS dedupe_key"));
-      if (!row) return 0;
-      if (row.dedupe_key) await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${row.dedupe_key}`]);
-      const fenced = () => trx('notifications').where({ id, recipient_type: 'admin' }).whereNull('done_at')
-        .whereRaw("metadata->>'claudeQueue' = ?", [SENT_TO_CLAUDE_CLASS])
-        .whereRaw("metadata->'sentToClaude'->>'at' = ?", [at])
-        .whereRaw("metadata->'sentToClaude'->>'startedAt' IS NULL");
-      const locked = await fenced().forUpdate().first(db.raw("metadata->'sentToClaude'->'was' AS was"));
-      if (!locked) return 0;
-      const was = locked.was && typeof locked.was === 'object' ? locked.was : {};
-      const restore = {
-        ...(typeof was.who === 'string' ? { who: was.who } : {}),
-        ...(typeof was.severity === 'string' ? { severity: was.severity } : {}),
-        ...(was.claudeQueue === 'ops-job' ? { claudeQueue: 'ops-job' } : {}),
-        unsentFromClaude: { at: new Date().toISOString(), by },
-      };
-      return fenced().update({
-        metadata: trx.raw(
-          "(COALESCE(metadata, '{}'::jsonb) - 'feed' - 'claudeQueue' - 'sentToClaude' - 'who' - 'severity') || ?::jsonb",
-          [JSON.stringify(restore)],
-        ),
-      });
-    });
-  },
-
-  // The 10-second Undo of an idea sent from the Intelligence Bar box (admin-claude-ideas.js), or of a guarded copy
-  // (`kind` 'guarded-copy', admin-alert-copy-to-claude.js): closes the row as done by the admin. Same dedupe lock as the
-  // send; the row is locked and the fence re-checked inside the transaction: open, still in Claude's queue, a send of
-  // that `kind` stamped at `at`, and no Mac tab has stamped `startedAt`. Returns the rows written, 0 or 1.
-  async markAdminIdeaCancelled(id, at, by, resolution, kind = 'owner-idea') {
-    return db.transaction(async (trx) => {
-      const row = await trx('notifications').where({ id, recipient_type: 'admin' }).first(db.raw("metadata->>'dedupeKey' AS dedupe_key"));
-      if (!row) return 0;
-      if (row.dedupe_key) await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${row.dedupe_key}`]);
-      const fenced = () => trx('notifications').where({ id, recipient_type: 'admin' }).whereNull('done_at')
-        .whereRaw("metadata->>'claudeQueue' = ?", [SENT_TO_CLAUDE_CLASS])
-        .whereRaw("metadata->'sentToClaude'->>'kind' = ?", [kind])
-        .whereRaw("metadata->'sentToClaude'->>'at' = ?", [at])
-        .whereRaw("metadata->'sentToClaude'->>'startedAt' IS NULL");
-      if (!(await fenced().forUpdate().first('id'))) return 0;
-      return fenced().update(doneColumns({ by, resolution, keepExisting: true, conn: trx }));
-    });
-  },
-
-  // Is this admin row owner-only (metadata.ownerOnly: an idea sent to Claude)? Role-scoped like the others; false when the
+  // Is this admin row owner-only (metadata.ownerOnly)? Role-scoped like the others; false when the
   // row is gone, out of scope or not owner-only.
   async isAdminOwnerOnly(id, { role, technicianId = null } = {}) {
     const row = await scopeAdminFeedToRole(

@@ -366,7 +366,7 @@ describe('notifyTechVisitChange', () => {
     expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', expect.objectContaining({
       title: 'You have a new visit on your route',
       body: 'Ana Ruiz · Pest Control\nThu Sep 10, 9–11 AM · 4312 Cortez Rd W',
-      url: '/tech', tag: 'visit-visit-1',
+      url: '/admin/dispatch?tab=schedule&date=2026-09-10&appointment=visit-1&alert=visit', tag: 'visit-visit-1',
     }));
   });
 
@@ -378,7 +378,7 @@ describe('notifyTechVisitChange', () => {
       promisedWindow: { start_at: '2026-09-10T13:00:00.000Z', end_at: '2026-09-10T15:00:00.000Z' },
       pushTitle: 'Arrival window passed',
       pushBody: 'Stale Name · Pest Control · Thu Sep 10, 9–11 AM',
-      url: '/admin/today?alertVisit=visit-1',
+      url: '/admin/dispatch?tab=schedule&date=2026-09-10&appointment=visit-1&alert=arrival',
       cardId: null,
     };
     await notices.pushTrackingNotice(tracking);
@@ -386,7 +386,7 @@ describe('notifyTechVisitChange', () => {
     expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', expect.objectContaining({
       title: 'Arrival window passed',
       body: 'Ana Ruiz · Pest Control · Thu Sep 10, 9–11 AM',
-      url: '/admin/today?alertVisit=visit-1',
+      url: '/admin/dispatch?tab=schedule&date=2026-09-10&appointment=visit-1&alert=arrival',
       tag: 'visit-visit-1',
     }));
     // Unverified device (no matching staff app iOS subscription) gets body stripped to ''.
@@ -397,7 +397,7 @@ describe('notifyTechVisitChange', () => {
       expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', expect.objectContaining({
         title: 'Arrival window passed',
         body: '',
-        url: '/admin/today?alertVisit=visit-1',
+        url: '/admin/dispatch?tab=schedule&date=2026-09-10&appointment=visit-1&alert=arrival',
       }));
     } finally {
       mockStaffAppRows = null;
@@ -407,7 +407,7 @@ describe('notifyTechVisitChange', () => {
   test('before the window ends the tracking push says to leave, and names the customer only on a verified staff phone', async () => {
     const end = new Date(Date.now() + 35 * 60000);
     const promisedWindow = { start_at: new Date(end.getTime() - 120 * 60000).toISOString(), end_at: end.toISOString() };
-    const mocks = { technicianId: 'tech-1', visitId: 'visit-1', stage: 1, promisedWindow, pushTitle: 'Leave now for your visit', url: '/admin/today?alertVisit=visit-1', cardId: null };
+    const mocks = { technicianId: 'tech-1', visitId: 'visit-1', stage: 1, promisedWindow, pushTitle: 'Leave now for your visit', url: '/admin/dispatch?tab=schedule&date=2026-09-10&appointment=visit-1&alert=arrival', cardId: null };
     await notices.pushTrackingNotice(mocks);
     const named = mockSendToAdminUser.mock.calls[0][1];
     expect(named.title).toBe('Leave now for Ana Ruiz');
@@ -666,7 +666,7 @@ describe('notifyTechVisitChange', () => {
   });
 
   test('a tracking push re-runs the detector\'s check at the provider boundary, stands down for a newer card, and fails CLOSED on recheck errors', async () => {
-    const tracking = { technicianId: 'tech-1', visitId: 'visit-1', pushTitle: 'Arrival window passed', url: '/admin/today?alertVisit=visit-1', cardId: 'card-t' };
+    const tracking = { technicianId: 'tech-1', visitId: 'visit-1', pushTitle: 'Arrival window passed', url: '/admin/dispatch?tab=schedule&date=2026-09-10&appointment=visit-1&alert=arrival', cardId: 'card-t' };
     // Current: detector says still overdue, no newer card → sent.
     const checkCurrent = jest.fn(async () => true);
     await notices.pushTrackingNotice(tracking, { checkCurrent });
@@ -745,7 +745,7 @@ describe('auto-dispatch: one push per run (owner ruling 2026-10-03)', () => {
     expect(mockSendToAdminUser).not.toHaveBeenCalled();
   });
 
-  test('the run sends ONE push per tech for exactly the cards it held, opening /admin/today; a second run starts from zero', async () => {
+  test('the run sends ONE push per tech for exactly the cards it held, opening the cards on Schedule; a second run starts from zero', async () => {
     notices._test.setCurrentAutoDispatchRun('run-9');
     const visitFor = (id, tech) => ({ ...VISIT, id, technician_id: tech });
     for (const [id, tech] of [['v-1', 'tech-1'], ['v-2', 'tech-1'], ['v-3', 'tech-2']]) {
@@ -756,7 +756,7 @@ describe('auto-dispatch: one push per run (owner ruling 2026-10-03)', () => {
 
     expect(await notices.pushAutoDispatchSummary({ runId: 'run-9' })).toEqual({ pushed: 2 });
     expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', {
-      title: 'Auto-dispatch moved 2 visits', body: '', url: '/admin/today', tag: 'auto-dispatch-run-9', priority: 'high', techAlert: 'tech_visit_rescheduled',
+      title: 'Auto-dispatch moved 2 visits', body: '', url: '/admin/dispatch?tab=schedule&notices=1', tag: 'auto-dispatch-run-9', priority: 'high', techAlert: 'tech_visit_rescheduled',
     });
     expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-2', expect.objectContaining({ title: 'Auto-dispatch moved 1 visit' }));
 
@@ -903,7 +903,7 @@ describe('bundled pushes for any other mover (owner 2026-10-22)', () => {
     expect(mockSendToAdminUser).not.toHaveBeenCalled();
   });
 
-  test('a burst of 17 moves for one tech sends ONE push once it goes quiet, opening /admin/today', async () => {
+  test('a burst of 17 moves for one tech sends ONE push once it goes quiet, opening the cards on Schedule', async () => {
     for (let i = 1; i <= 17; i += 1) await officeMove(`v-${i}`);
     expect(mockSendToAdminUser).not.toHaveBeenCalled();
     expect(await notices.flushBundledPushes({ now: quiet() })).toEqual({ pushed: 1 });
@@ -912,7 +912,7 @@ describe('bundled pushes for any other mover (owner 2026-10-22)', () => {
     const line = 'Ana Ruiz · Pest Control\nThu Sep 10, 9–11 AM · 4312 Cortez Rd W';
     expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', {
       title: '17 visits on your route moved', body: [line, line, line, '+14 more'].join('\n'),
-      url: '/admin/today', tag: `route-changes-${cardRows[0].id}`, priority: 'high', techAlert: 'tech_visit_rescheduled',
+      url: '/admin/dispatch?tab=schedule&notices=1', tag: `route-changes-${cardRows[0].id}`, priority: 'high', techAlert: 'tech_visit_rescheduled',
     });
     for (const r of cardRows) expect(r.payload).not.toHaveProperty('push_bundle');
     // Sent once: the next tick finds nothing.
@@ -977,7 +977,7 @@ describe('bundled pushes for any other mover (owner 2026-10-22)', () => {
     expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', {
       title: 'A visit on your route moved',
       body: 'Ana Ruiz · Pest Control\nThu Sep 10, 9–11 AM · 4312 Cortez Rd W\nWas Wed Sep 9, 1–3 PM',
-      url: '/tech', tag: 'visit-v-1', priority: 'high', techAlert: 'tech_visit_rescheduled',
+      url: '/admin/dispatch?tab=schedule&date=2026-09-10&appointment=v-1&alert=visit', tag: 'visit-v-1', priority: 'high', techAlert: 'tech_visit_rescheduled',
     });
     expect(mockSendOpts[mockSendOpts.length - 1]).toEqual(expect.objectContaining({ beforeHandoff: expect.any(Function) }));
   });
@@ -2040,7 +2040,7 @@ describe('recordTrackingNotice (dedupe_key revival for an auto-superseded row)',
     const stage2 = await recordTrackingNotice(mocks.trx, fullArgs);
     expect(stage2.pushTitle).toBe('Arrival window passed');
     expect(stage2.pushTitle).not.toMatch(/Jordan|Example/);
-    expect(stage2.url).toBe('/admin/today?alertVisit=visit-1');
+    expect(stage2.url).toBe('/admin/dispatch?tab=schedule&date=2026-09-10&appointment=visit-1&alert=arrival');
     expect(stage2.url).not.toMatch(/Jordan|Example/);
     expect(stage2.pushBody).toBe('Jordan Example · Quarterly Pest Control · Thu Sep 10, 9–11 AM');
     expect(stage2.stage).toBe(2);

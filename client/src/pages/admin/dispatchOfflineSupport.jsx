@@ -23,7 +23,6 @@ import {
   isOfflineNetworkError,
   loadOfflineOnSiteIds,
   replayOfflineOnSite,
-  queueOfflineOnSite,
 } from '../tech/offlineOnSite';
 import { stopDirectionsHref } from '../../lib/directionsHref';
 import { openExternalUrl } from '../../native/nativeLinks';
@@ -132,26 +131,16 @@ export function blockOfflineEnRoute(notify) {
   return true;
 }
 
-// The current stop's On site. A person's own stop goes through the same route as Today, which also moves the other
-// visits at that door and keeps the tap when there is no signal; the office marks someone else's stop on the schedule.
-// Resolves to the notice to show, if any.
-async function sendOnSite(service, staffId) {
-  if (String(service.technicianId ?? '') !== staffId) {
-    await adminFetch(`/admin/schedule/${service.id}/status`, { method: 'PUT', body: JSON.stringify({ status: 'on_site' }) });
-    return null;
-  }
-  try {
-    await adminFetch(`/tech/services/${encodeURIComponent(service.id)}/on-site`, { method: 'POST' });
-    return null;
-  } catch (err) {
-    if (err?.status !== undefined || !isOfflineNetworkError(err)) throw err;
-    if (!queueOfflineOnSite({ techId: staffId, date: etDateString(), serviceId: service.id }).saved) throw err;
-    return 'Saved. On site will send when signal returns.';
-  }
+// A person's own stop goes en route through the same route as Today, which also moves their other visits in that driveway;
+// the office marks someone else's stop on the schedule. Go leaves for Maps while this saves (keepalive).
+export function sendEnRoute(service, staffId, onOthersMoved) {
+  return staffId && String(service.technicianId ?? '') === staffId
+    ? adminFetch(`/tech/services/${encodeURIComponent(service.id)}/en-route`, { method: 'POST', keepalive: true }).then(onOthersMoved)
+    : adminFetch(`/admin/schedule/${service.id}/status`, { method: 'PUT', body: JSON.stringify({ status: 'en_route' }), keepalive: true });
 }
 
 // What the current stop's main button does on the way to it.
-export function stopStepsOf({ data, staffId, markEnRoute, onStatus, onRefresh }) {
+export function stopStepsOf({ data, markEnRoute }) {
   return {
     // The tap itself opens Maps, unless a question has to be answered here first: then the answer opens it.
     onGo: async (service, event) => {
@@ -160,20 +149,10 @@ export function stopStepsOf({ data, staffId, markEnRoute, onStatus, onRefresh })
       const marked = await markEnRoute(service);
       if (asksFirst && marked && service.address) openExternalUrl(stopDirectionsHref(service));
     },
-    onArrive: async (service) => {
-      try {
-        const notice = await sendOnSite(service, staffId);
-        onStatus(service.id, 'on_site');
-        if (notice) showScheduleSaveNotice(notice);
-        else onRefresh();
-      } catch (err) {
-        showScheduleSaveNotice(`On site failed: ${err.message}`);
-      }
-    },
   };
 }
 
-// Replays today's queued Today/Schedule "On site" arrival taps as soon as
+// Replays today's queued Today "On site" arrival taps as soon as
 // signal returns and silently refreshes the displayed Schedule day. Always uses
 // today's ET date so viewing tomorrow never wipes today's queued arrivals.
 export function useDispatchOnlineReplay({ staffId, date, onReplayed }) {

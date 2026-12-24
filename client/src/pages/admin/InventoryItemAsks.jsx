@@ -2,6 +2,7 @@
 // Asks for something that is not in Inventory or Equipment (owner 2026-12-23), as their own kind of line on the Order list:
 // the technician's own, and the office's side of them. Nothing here buys or adds anything by itself.
 import { useEffect, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Package, Wrench } from "lucide-react";
 import { StaffChatPhotos } from "../../components/admin/StaffChat";
 import { Button } from "../../components/ui";
@@ -16,6 +17,7 @@ const day = (value) => formatETDate(value, { month: "short", day: "numeric" });
 
 // Whether the office already has it. An answered ask was not looked up, so it says nothing.
 function whereItIs(ask) {
+  if (ask.added) return `now in ${HOME[ask.kind]}`;
   if (ask.status !== "open") return "";
   return `${ask.onFile ? "similar" : "not found"} in ${HOME[ask.kind]}`;
 }
@@ -25,15 +27,34 @@ function askSummary(ask, canAuthor) {
   return [`${ask.quantity}`, who, day(ask.createdAt), canAuthor && whereItIs(ask)].filter(Boolean).join(" \u00b7 ");
 }
 
-// What the office can open under a line: why, the photos, what is on file, and the rarer answer.
-function OfficeDetail({ ask, busy, onDecline }) {
+const addLink = (ask) => {
+  const params = new URLSearchParams({ tab: ask.kind === "equipment" ? "assets" : "products", new: "1", name: ask.name, item_ask: ask.id });
+  return `/admin/${ask.kind === "equipment" ? "equipment" : "inventory"}?${params}`;
+};
+
+// The new-product form opened from an ask: its name to start with, the field that ties the save to the ask, and the way back
+// to the list, where the item still has to be bought. Without an ask in the address all three do nothing.
+export const NO_ASK = { name: "", fields: {}, backToList: () => {} };
+export function useAskToAdd({ canAuthor, setShowAddForm, onSelectTab }) {
+  const [params] = useSearchParams();
+  const itemAskId = canAuthor ? params.get("item_ask") : null;
+  useEffect(() => { if (itemAskId) setShowAddForm(true); }, [itemAskId, setShowAddForm]);
+  if (!itemAskId) return NO_ASK;
+  return { name: params.get("name") || "", fields: { itemAskId }, backToList: () => onSelectTab("restock") };
+}
+
+// What the office can open under a line: why, the photos, what is on file, and the two rarer answers.
+function OfficeDetail({ ask, busy, onAdd, onDecline }) {
   return (
     <div className="col-span-full grid gap-2 py-2 text-ink-secondary">
       {ask.reason && <div>{ask.reason}</div>}
       <StaffChatPhotos photos={ask.photos} />
       {ask.onFile && <div>Similar in {HOME[ask.kind]}: {ask.onFile.name}.{ask.onFile.hidden && " Technicians cannot see it."}</div>}
       {ask.status === "open" && (
-        <div><Button variant="ghost" disabled={busy} onClick={onDecline}>Not buying</Button></div>
+        <div className="flex gap-2">
+          {!ask.added && <Button variant="ghost" disabled={busy} onClick={onAdd}>Add to {HOME[ask.kind]}</Button>}
+          <Button variant="ghost" disabled={busy} onClick={onDecline}>Not buying</Button>
+        </div>
       )}
     </div>
   );
@@ -48,7 +69,7 @@ function AskPicture({ ask }) {
 }
 
 // named: an alert opened the list for this ask, so it is open and in view.
-function ItemAskRow({ ask, canAuthor, named, busy, onAnswer, onDecline }) {
+function ItemAskRow({ ask, canAuthor, named, busy, onAnswer, onAdd, onDecline }) {
   const [open, setOpen] = useState(named);
   const line = useRef(null);
   useEffect(() => {
@@ -75,13 +96,14 @@ function ItemAskRow({ ask, canAuthor, named, busy, onAnswer, onDecline }) {
       ) : (
         <span className="text-ink-secondary">{STATE[ask.status]}{ask.closedAt ? ` ${day(ask.closedAt)}` : ""}</span>
       )}
-      {canAuthor && open && <OfficeDetail ask={ask} busy={busy} onDecline={() => onDecline(ask)} />}
+      {canAuthor && open && <OfficeDetail ask={ask} busy={busy} onAdd={() => onAdd(ask)} onDecline={() => onDecline(ask)} />}
     </li>
   );
 }
 
 export function ItemAskList({ asks, askId, canAuthor, askFirst, onChanged, showToast }) {
   const [busyId, setBusyId] = useState("");
+  const navigate = useNavigate();
   const hasPhotos = Boolean(asks?.some((ask) => ask.photos.length));
   const reload = useRef(onChanged);
   useEffect(() => { reload.current = onChanged; });
@@ -110,7 +132,7 @@ export function ItemAskList({ asks, askId, canAuthor, askFirst, onChanged, showT
     <ul className="m-0 list-none border-0 border-b border-solid border-zinc-200 p-0" aria-label={canAuthor ? "Asked for, not listed" : "My asks, not listed"}>
       {asks.map((ask) => (
         <ItemAskRow key={ask.id} ask={ask} canAuthor={canAuthor} named={ask.id === askId} busy={busyId === ask.id}
-          onAnswer={answer} onDecline={decline} />
+          onAnswer={answer} onDecline={decline} onAdd={() => navigate(addLink(ask))} />
       ))}
     </ul>
   );

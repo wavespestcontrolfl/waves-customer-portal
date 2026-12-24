@@ -207,6 +207,33 @@ describe('Your re-service in the PDF document', () => {
     expect(screen.queryByText(/Still seeing/)).toBeNull();
   });
 
+  it('prints the pest lead in place of the four cards when the payload carries it', () => {
+    const lead = {
+      headline: 'we came back for the spiders',
+      items: [{ label: 'You told us · Dec 13', words: '“Spiders inside.”', line: 'We treated for spiders with Product B.', why: { title: 'Why Product B', text: 'First line.\nSecond line.' } }],
+      expectationSteps: [{ when: 'By January 6', text: 'Sightings should taper off.' }],
+    };
+    const generic = {
+      reserviceReport: { serviceLine: 'pest', outcome: 'treated', result: 'Generic re-service sentence.', expectation: REPORT.expectation },
+      pestReportV2: { expectations: { whatToExpect: { lines: ['Generic barrier line.'] } } },
+      findings: [
+        { category: 'no_activity', title: 'No activity observed this visit', detail: 'All clear.' },
+        { category: 'conducive_condition', title: 'Gap at the back door', detail: 'Light shows under it.' },
+      ],
+      summary: 'Recorded applications: one. No separate technician finding was supplied with the structured details used for this fallback.',
+    };
+    render(<ServiceReportDocument data={{ ...BASE, ...generic, reserviceAsksReport: { ...REPORT, ...lead } }} token="tok123" />);
+    // Each thing prints once, and the record keeps a real finding.
+    expect(document.body.textContent).not.toMatch(/Generic|No activity observed|No separate technician finding/);
+    expect(document.body.textContent).toMatch(/Gap at the back door/);
+    expect(screen.getByText('You told us · Dec 13')).toBeInTheDocument();
+    expect(screen.getByText('We treated for spiders with Product B.')).toBeInTheDocument();
+    expect(screen.getByText('First line. Second line.')).toBeInTheDocument();
+    expect(screen.getByText('Sightings should taper off.')).toBeInTheDocument();
+    expect(screen.queryByText('1. What you told us')).toBeNull();
+    expect(screen.queryByText(REPORT.expectation)).toBeNull();
+  });
+
   it('no payload key: the document is unchanged', () => {
     const { container: without } = render(<ServiceReportDocument data={{ ...BASE }} token="tok123" />);
     const html = without.innerHTML;
