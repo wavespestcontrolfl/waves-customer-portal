@@ -101,6 +101,8 @@ const IRREVERSIBLE_TOOL_NAMES = new Set([
   'resolve_dispatch_alert',
   // An email cannot be unsent.
   'compose_email',
+  // Refunded money cannot be called back.
+  'refund_payment',
   // A charge can only be undone by a refund, a separate act the customer sees.
   'charge_saved_card',
   // An invoice sent to the customer cannot be unsent.
@@ -170,6 +172,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('propose_admin_edit');
 CURATED_PREVIEW_TOOL_NAMES.add('convert_lead');
 // void_invoice: its card lines come from its own preview (void-invoice-tools.js cardLines). It sends nothing.
 CURATED_PREVIEW_TOOL_NAMES.add('void_invoice');
+// refund_payment: its card lines come from its own preview (refund-tools.js cardLines). It moves money and emails the customer.
+CURATED_PREVIEW_TOOL_NAMES.add('refund_payment');
 // charge_saved_card: its card lines come from its own preview (charge-card-tools.js cardLines). It takes money and sends a receipt.
 CURATED_PREVIEW_TOOL_NAMES.add('charge_saved_card');
 // switch_visit_to_annual_prepay: its card lines come from its own preview (prepay-switch-tools.js cardLines). It sends nothing.
@@ -237,6 +241,7 @@ const BILLING_TOOL_NAMES = new Set([
   'record_payment',
   'create_payment_plan',
   'cancel_payment_plan',
+  'refund_payment',
   'charge_saved_card',
 ]);
 
@@ -275,6 +280,7 @@ const ACTION_LABELS = {
   propose_admin_edit: 'Edit an admin record',
   convert_lead: 'Convert a lead to a customer (sends nothing)',
   void_invoice: 'Void an invoice (sends nothing)',
+  refund_payment: 'Refund a payment to the customer',
   charge_saved_card: 'Charge a saved card or bank account',
   switch_visit_to_annual_prepay: 'Switch a customer to annual prepay (unpaid prepay invoice; sends nothing)',
   schedule_sms: 'Schedule a text to a customer',
@@ -355,12 +361,15 @@ const OWN_CARD_LINES = {
   // The old and new slot, the technician, each overlap, the later plan visits, and the text with its words or
   // "No text to the customer".
   quick_move: (p) => (p?.quick_move === true ? require('./quick-move-tools').cardLines(p) : []),
+  // Who gets the money, how much and what stays collected (the refund email is in PREVIEW_CONTACT_LABELS).
+  refund_payment: (p) => require('./refund-tools').cardLines(p),
   // The total, the method, the invoice, any credit, surcharge, billing dispute or payment plan.
   charge_saved_card: (p) => require('./charge-card-tools').cardLines(p),
 };
 
 // Tools that contact the customer only when their preview says so (notifies_customer), and how the card says it.
 const PREVIEW_CONTACT_LABELS = {
+  refund_payment: 'The customer is emailed a refund notice if they have an email on file',
   charge_saved_card: 'The customer gets a receipt once the payment clears',
   accept_estimate: 'Customer will be emailed (see the Message lines)',
   // The first visit's booking confirmation, unless the card says no texts (its own comms lines say which).

@@ -434,6 +434,8 @@ const SCOPE_SNAPSHOT = {
     // convert_lead carries lead_id + customer_id (validateRecordTarget binds both to the task customer).
     'convert_lead',
     'void_invoice',
+    // refund_payment carries customer_id: the payment it refunds is that customer's own (refund-tools.js choosePayment).
+    'refund_payment',
     // charge_saved_card carries invoice_id: the saved method must be that invoice's customer's.
     'charge_saved_card',
     // switch_visit_to_annual_prepay carries appointment_id (validateRecordTarget binds the visit to the task customer).

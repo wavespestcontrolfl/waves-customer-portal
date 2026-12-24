@@ -12,7 +12,7 @@ const {
 } = require('./write-gates');
 const { threadsEnabled } = require('./threads');
 const { mergeCustomersEnabled, deleteDuplicateCustomerEnabled } = require('./customer-lifecycle-tools');
-const { gateEnvValue, ibAcceptEstimateLive, ibBookPlanVisitsLive, ibQuickMoveLive, ibSendEstimateLive, ibLeadConvertLive, ibRecordPaymentLive, ibVoidInvoiceLive, ibChargeSavedCardLive, ibPrepaySwitchLive, ibScheduleSmsLive, ibInvoiceEditsLive, ibInvoiceRemindersLive, ibPaymentPlanLive, ibComposeEmailLive, ibSetBillToLive, ibUnblockSenderLive, ibAgentReviewDraftsLive } = require('../../config/feature-gates');
+const { gateEnvValue, ibAcceptEstimateLive, ibBookPlanVisitsLive, ibQuickMoveLive, ibSendEstimateLive, ibLeadConvertLive, ibRecordPaymentLive, ibVoidInvoiceLive, ibRefundPaymentLive, ibChargeSavedCardLive, ibPrepaySwitchLive, ibScheduleSmsLive, ibInvoiceEditsLive, ibInvoiceRemindersLive, ibPaymentPlanLive, ibComposeEmailLive, ibSetBillToLive, ibUnblockSenderLive, ibAgentReviewDraftsLive } = require('../../config/feature-gates');
 const { invoiceActionsLive } = require('./invoice-action-tools');
 const { repriceVisitsLive } = require('./reprice-visits-tools');
 const { adminReadLive, ADMIN_READ_FIND_TOOL, ADMIN_READ_DATA_TOOL } = require('./admin-read-tools');
@@ -80,6 +80,7 @@ const MODULES = [
   ['record-payment-tools', 'RECORD_PAYMENT_TOOLS', 'executeRecordPaymentTool'],
   ['lead-convert-tools', 'LEAD_CONVERT_TOOLS', 'executeLeadConvertTool'],
   ['void-invoice-tools', 'VOID_INVOICE_TOOLS', 'executeVoidInvoiceTool'],
+  ['refund-tools', 'REFUND_TOOLS', 'executeRefundTool'],
   ['charge-card-tools', 'CHARGE_CARD_TOOLS', 'executeChargeCardTool'],
   ['prepay-switch-tools', 'PREPAY_SWITCH_TOOLS', 'executePrepaySwitchTool'],
   ['schedule-sms-tools', 'SCHEDULE_SMS_TOOLS', 'executeScheduleSmsTool'],
@@ -166,6 +167,7 @@ const GATED_ACTIONS = {
   record_payment: () => ibRecordPaymentLive(),
   convert_lead: () => ibLeadConvertLive(),
   void_invoice: () => ibVoidInvoiceLive(),
+  refund_payment: () => ibRefundPaymentLive(),
   charge_saved_card: () => ibChargeSavedCardLive(),
   switch_visit_to_annual_prepay: () => ibPrepaySwitchLive(),
   schedule_sms: () => ibScheduleSmsLive(),

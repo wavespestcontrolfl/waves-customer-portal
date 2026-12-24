@@ -48,7 +48,7 @@ function movedServices(base, inputs) {
     }
   }
   // A saved retired Tree & Shrub program (4x light) opens as the standard program.
-  if (form.svcTs) form.tsTier = form.tsTier === "enhanced" ? "enhanced" : "standard";
+  if (form.svcTs && !["enhanced", "four_x"].includes(form.tsTier)) form.tsTier = "standard";
   return form;
 }
 

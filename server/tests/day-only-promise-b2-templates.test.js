@@ -62,10 +62,11 @@ describe('the day-only move rows', () => {
 
   test('the template registry requires the day (or the first date), never a window', () => {
     expect(REQUIRED_TEMPLATE_PLACEHOLDERS.appointment_rescheduled_day_v1).toEqual(['date', 'day']);
-    expect(REQUIRED_TEMPLATE_PLACEHOLDERS.rain_out_moved_day_v1).toEqual(['new_option']);
+    expect(REQUIRED_TEMPLATE_PLACEHOLDERS.rain_out_moved_day_v2).toEqual(['new_option']);
     expect(REQUIRED_TEMPLATE_PLACEHOLDERS.appointment_series_rescheduled_day_v1).toEqual(['start_date']);
     expect(REQUIRED_TEMPLATE_PLACEHOLDERS.appointment_recurring_placement_confirmed_day_v1).toEqual(['start_date']);
-    for (const t of SMS_TEMPLATES) {
+    // rain_out_moved_day_v1 was replaced by v2 and removed (20261224010000).
+    for (const t of SMS_TEMPLATES.filter((row) => row.key !== 'rain_out_moved_day_v1')) {
       const required = REQUIRED_TEMPLATE_PLACEHOLDERS[t.key];
       expect(required.every((name) => t.body.includes(`{${name}}`) && t.variables.includes(name))).toBe(true);
     }

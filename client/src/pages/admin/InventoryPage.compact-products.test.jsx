@@ -255,7 +255,7 @@ describe('Inventory compact layout and products controls', () => {
       expect(screen.getByRole('heading', { name: 'Inventory' })).toHaveClass('sr-only', 'md:not-sr-only');
       expect(nav).toHaveClass('inv-section-strip', 'u-scroll-strip');
       const productsBtn = screen.getByRole('button', { name: 'Products' });
-      const pricesBtn = screen.getByRole('button', { name: 'Prices' });
+      const vendorsBtn = within(nav).getByRole('button', { name: /^Vendors/ });
       expect(productsBtn).toHaveAttribute('aria-current', 'page');
       expect(scrollSpy).toHaveBeenCalledWith({ inline: 'center', block: 'nearest' });
       const addProductBtn = screen.getByRole('button', { name: 'Add Product' });
@@ -263,7 +263,6 @@ describe('Inventory compact layout and products controls', () => {
       expect(addProductBtn).toHaveClass('ui-command-action', 'ui-btn-primary', 'inv-add-btn');
       expect(addProductBtn.querySelector('svg')).toBeInTheDocument();
       expect(addProductBtn.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(screen.getByRole('button', { name: 'Vendors' })).toBeInTheDocument();
 
       // ArrowRight moves focus across the horizontal section strip. The Order list sits right after Products, so a
       // phone shows it without a swipe (owner 2026-12-21).
@@ -271,10 +270,10 @@ describe('Inventory compact layout and products controls', () => {
       fireEvent.keyDown(productsBtn, { key: 'ArrowRight' });
       expect(within(nav).getByRole('button', { name: /^Order/ })).toHaveFocus();
 
-      // Selecting Prices moves aria-current and hides Add Product on non-Products tabs.
+      // Selecting Vendors moves aria-current and hides Add Product on non-Products tabs.
       scrollSpy.mockClear();
-      fireEvent.click(pricesBtn);
-      await waitFor(() => expect(pricesBtn).toHaveAttribute('aria-current', 'page'));
+      fireEvent.click(vendorsBtn);
+      await waitFor(() => expect(vendorsBtn).toHaveAttribute('aria-current', 'page'));
       expect(scrollSpy).toHaveBeenCalledWith({ inline: 'center', block: 'nearest' });
       expect(screen.queryByRole('button', { name: 'Add Product' })).not.toBeInTheDocument();
 
@@ -283,8 +282,7 @@ describe('Inventory compact layout and products controls', () => {
       mount('tab=products', 'technician');
       await screen.findByText('Synthetic barrier concentrate');
       expect(screen.queryByRole('button', { name: 'Add Product' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Prices' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Vendors' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Vendors/ })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /4 Vendors/ })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Forecast' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /1 Order/ })).toBeInTheDocument();

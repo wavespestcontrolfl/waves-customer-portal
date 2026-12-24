@@ -114,7 +114,6 @@ const REQUIRED_STOP_LINE_KEYS = new Set(['lead_consultation_link', 'assessment_r
 const REQUIRED_TEMPLATE_PLACEHOLDERS = Object.freeze({
   // Custom Quick Move: the dispatcher's message, the new time, and the
   // link/reply clause are the three promises the flow makes.
-  rain_out_moved_custom_v1: Object.freeze(['custom_message', 'new_option', 'link_clause']),
   rain_out_moved_custom_v2: Object.freeze(['custom_lead', 'new_option', 'link_clause']),
   // Concise Quick Move standard move: new time and link/reply clause.
   rain_out_moved_v4: Object.freeze(['new_option', 'link_clause']),
@@ -122,7 +121,6 @@ const REQUIRED_TEMPLATE_PLACEHOLDERS = Object.freeze({
   // the reschedule link and the pick-by deadline ARE the hand-off. A body
   // without either would take the visit off the route and tell the customer
   // nothing they can act on; rain-out.js renders with this same list.
-  rain_out_customer_pick_v1: Object.freeze(['pick_url', 'pick_by']),
   rain_out_customer_pick_v2: Object.freeze(['pick_url', 'pick_by']),
   // The 72-hour reminder for a visit Auto-Dispatch booked after the customer
   // did not pick a day: the booked date and arrival window ARE the text.
@@ -143,7 +141,6 @@ const REQUIRED_TEMPLATE_PLACEHOLDERS = Object.freeze({
   // Part B2 (move notices): the new day and date ARE the promise of the reschedule text; the rain-out day row names the new
   // day (new_option); each series row names the first date. None requires a window.
   appointment_rescheduled_day_v1: Object.freeze(['date', 'day']),
-  rain_out_moved_day_v1: Object.freeze(['new_option']),
   rain_out_moved_day_v2: Object.freeze(['new_option']),
   appointment_series_rescheduled_day_v1: Object.freeze(['start_date']),
   appointment_recurring_placement_confirmed_day_v1: Object.freeze(['start_date']),
@@ -271,16 +268,26 @@ router.get('/', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /issues — recent SMS template render issues from audit_log (admin-only: cross-customer audit rows).
+// GET /issues — text templates that failed to render (admin-only: cross-customer audit rows). One row per template, its
+// newest failure in the last 30 days. Left out: a switched-off template (a choice, not a fault; logged only before
+// 2026-07-06) and a failure older than the template's last edit, which the edit answers. A new failure lists it again.
 router.get('/issues', requireAdmin, async (req, res, next) => {
   try {
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 25, 1), 100);
     if (!(await db.schema.hasTable('audit_log'))) return res.json({ issues: [] });
-    const rows = await db('audit_log')
-      .where({ action: 'notification_template.sms.render_issue' })
-      .orderBy('created_at', 'desc')
-      .limit(limit)
-      .select('id', 'metadata', 'created_at');
+    const { rows } = await db.raw(`
+      SELECT * FROM (
+        SELECT DISTINCT ON (a.metadata->>'template_key') a.id, a.metadata, a.created_at, t.name AS template_name
+        FROM audit_log a
+        LEFT JOIN sms_templates t ON t.template_key = a.metadata->>'template_key'
+        WHERE a.action = 'notification_template.sms.render_issue'
+          AND a.created_at > NOW() - INTERVAL '30 days'
+          AND a.metadata->>'event_type' IS DISTINCT FROM 'inactive_template'
+          AND (t.updated_at IS NULL OR t.updated_at < a.created_at)
+        ORDER BY a.metadata->>'template_key', a.created_at DESC
+      ) newest
+      ORDER BY created_at DESC
+      LIMIT ?`, [limit]);
     res.json({ issues: rows });
   } catch (err) { next(err); }
 });

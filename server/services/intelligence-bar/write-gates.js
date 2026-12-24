@@ -59,6 +59,7 @@ const FULL_ACCESS_TWO_STEP_TOOL_NAMES = new Set([
   // Capture-only owner Field Dev Inbox (Waves Vision Wave 2C): owner login only, always behind a confirmation card.
   'save_field_dev_note',
   // Money actions from the bar (owner ruling 2026-12-24): owner login only, always behind a confirmation card.
+  'refund_payment',
   'charge_saved_card',
 ]);
 
@@ -121,6 +122,8 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   // void_invoice (owner ruling 2026-10-12): the Invoices page's Void handler, run in process behind a card;
   // an invoice with nothing collected only, sends nothing.
   'void_invoice',
+  // refund_payment (owner ruling 2026-12-24): the customer page's Refund handler, run in process behind a card; owner login only.
+  'refund_payment',
   // charge_saved_card (owner ruling 2026-12-24): the Invoices Card on file charge, behind a card; owner login only.
   'charge_saved_card',
   // switch_visit_to_annual_prepay (owner request 2026-11-05): the Schedule on-site switch's own
