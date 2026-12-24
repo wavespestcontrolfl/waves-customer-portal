@@ -71,8 +71,8 @@ function linkedSet(jobs, others) {
 }
 
 // Why a job bills on its own, as today: the words the box shows in place of a price, or null.
-function ownInvoiceReason(job, { invoiced, sibling, annualCovered }) {
-  if (job.payer) return 'Billed to someone else';
+function ownInvoiceReason(job, { payer, invoiced, sibling, annualCovered }) {
+  if (payer) return 'Billed to someone else';
   if (invoiced || !['none', 'review'].includes(sibling)) return 'Invoiced';
   if (annualCovered || job.billing_mode === 'annual_prepay') return 'Annual prepay';
   const plain = LINKABLE_BILLING_MODES.includes(job.billing_mode) && ![job.property_type, job.home_type].some((type) => COMMERCIAL.includes(String(type || '').toLowerCase()));
@@ -108,7 +108,8 @@ async function markBilling(conn, jobs) {
   for (const job of jobs) {
     const annualCovered = await Prepay.annualCoverageVerdictForPrediction(job, conn, { deferredCustomerIds });
     const { coverage } = await siblingCoverageForSchedule({ svc: job, dbConn: conn });
-    job.ownInvoice = ownInvoiceReason(job, { invoiced: invoiced.has(String(job.id)), sibling: coverage.state, annualCovered: annualCovered === true });
+    const { payerId } = await require('./payer').resolveForInvoice({ database: conn, customerId: job.customer_id, scheduledServiceId: job.id, throwOnError: true });
+    job.ownInvoice = ownInvoiceReason(job, { payer: payerId, invoiced: invoiced.has(String(job.id)), sibling: coverage.state, annualCovered: annualCovered === true });
     job.free = freeIds.has(String(job.id));
   }
 }
@@ -129,7 +130,6 @@ function dayRows(conn, days) {
     conn.raw(`trim(case when s.service_address_line1 is not null then concat_ws(' ', s.service_address_line1, s.service_address_line2)
       when p.address_line1 is not null then concat_ws(' ', p.address_line1, p.address_line2)
       else concat_ws(' ', c.address_line1, c.address_line2) end) as address`),
-    conn.raw('coalesce(s.payer_id, case when coalesce(s.self_pay_override, false) then null else c.payer_id end) is not null as payer'),
     conn.raw("to_char(s.window_start, 'HH24:MI') as start"), conn.raw("to_char(s.window_end, 'HH24:MI') as end"),
     conn.raw("to_char(s.scheduled_date, 'YYYY-MM-DD') as day"));
 }
@@ -152,10 +152,10 @@ async function loadDays(conn, days, customerId = null) {
   });
 }
 
-/** The ids among a schedule feed's rows that carry the small "Linked" tag. */
+/** The ids among a schedule feed's rows that carry the small "Linked" tag, today and later. */
 async function linkedVisitIds(conn, days) {
   if (!live() || !days.length) return new Set();
-  const found = await loadDays(conn, [...new Set(days)]);
+  const found = await loadDays(conn, [...new Set(days)].filter((day) => day >= etDateString()));
   return new Set(found.flatMap((d) => [...d.linked]));
 }
 
