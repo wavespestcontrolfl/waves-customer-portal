@@ -282,13 +282,13 @@ const closePrice = (a, b) => Math.min(a.unitPrice, b.unitPrice) >= Math.max(a.un
 
 const sumOf = (lines, value) => lines.reduce((sum, line) => sum + value(line), 0);
 
-// What each purchase since SAVED_FROM saved on one item ({ on, dollars }), from invoices only: lower than the last price
+// What each purchase since SAVED_FROM saved on one item ({ on, dollars, size }), from invoices only: lower than the last price
 // paid before that day.
 function savedOn(lines) {
   const before = lines.filter((l) => l.paidOn < SAVED_FROM);
   return lines.filter((l) => l.paidOn >= SAVED_FROM).map((l) => {
     const old = before.filter((b) => sameUnit(b, l)).pop();
-    return { on: l.paidOn, dollars: old && closePrice(old, l) ? cents(cents(old.unitPrice * l.quantity) - l.amount) : 0 };
+    return { on: l.paidOn, size: containerOf(l), dollars: old && closePrice(old, l) ? cents(cents(old.unitPrice * l.quantity) - l.amount) : 0 };
   }).filter((saved) => saved.dollars > 0);
 }
 
@@ -358,7 +358,8 @@ function groupLines(lines, lookup) {
 }
 
 // Tells a product's listings apart: by size and by the brand's or a generic's. A case or a pack only goes with its own name.
-const sizeKey = (line) => `${line.generic}|${isOneContainer(line) && line.ounces != null ? line.ounces : `${itemKey(line.title)} ${line.uom}`}`;
+const containerOf = (line) => (isOneContainer(line) && line.ounces != null ? String(line.ounces) : `${itemKey(line.title)} ${line.uom}`);
+const sizeKey = (line) => `${line.generic}|${containerOf(line)}`;
 
 function bySizes(lines) {
   const sizes = new Map();

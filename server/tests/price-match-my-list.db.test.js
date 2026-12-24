@@ -110,9 +110,31 @@ describeDb('the Price Match week through PostgreSQL', () => {
     expect((await week()).savedFromList).toBe(12);
     await decide({ key: 'brand', name: 'Brand', status: 'asked' }, { conn: knex, now });
     expect((await week()).savedFromList).toBe(12);
-    await knex('price_match_list').del();
-    await decide({ key: 'item:ZX-1', name: 'Brand', itemNumber: 'ZX-1', status: 'asked' }, { conn: knex, now }); // from "Went up"
+    setFindings([], { saved, family: [['generic', 'brand']] }); // SiteOne's price was not read for a while
     expect((await week()).savedFromList).toBe(12);
+  });
+
+  test('a purchase of another size does not count as saved by the decision, a generic of that size does', async () => {
+    const saved = [['brand', [{ on: '2026-12-28', dollars: 12, size: '32' }, { on: '2026-12-28', dollars: 5, size: '16' }]]];
+    setFindings([], { saved });
+    await decide({ key: 'brand', name: 'Quart', size: 'null|32', status: 'bought' }, { conn: knex, now });
+    expect((await week()).savedFromList).toBe(12);
+    await decide({ key: 'brand', name: 'Pint', size: 'null|16', status: 'bought' }, { conn: knex, now });
+    expect((await week()).savedFromList).toBe(17);
+  });
+
+  test('one of two items with the same name clears: the note keeps the other on the list', async () => {
+    const earlier = new Date(now.getTime() - 7 * DAY);
+    for (const size of ['32', '16']) await decide({ key: 'p1', name: 'Zorvex', size, status: 'asked', wantedPrice: 60 }, { conn: knex, now: earlier });
+    setFindings([], { lines: [watched('ZX-1', { key: 'p1', size: '16', price: 60, boughtInYear: 0 }), watched('ZX-2', { key: 'p1', size: '32', price: 70, boughtInYear: 0 })] });
+    const note = await mondayNote({ conn: knex, now });
+    expect(note).toContain('Zorvex: asking Mark, wanted $60.00, SiteOne shows $70.00');
+    expect(note.slice(-2)).toEqual(['Back to the price you wanted:', 'Zorvex']);
+  });
+
+  test('a finding whose price rose again since we bought it says so', async () => {
+    setFindings([finding('p1', { size: '32' })], { lines: [watched('ZX-1', { key: 'p1', size: '32', price: 109, last: { price: 100, on: '2026-12-20' } })] });
+    expect((await mondayNote({ conn: knex, now })).join('\n')).toMatch(/p1: paid \$100\.00, SiteOne asks \$109\.00 now/);
   });
 
   test('without an item number, another size of the product does not clear the item', async () => {
@@ -123,7 +145,7 @@ describeDb('the Price Match week through PostgreSQL', () => {
     expect(read.myList).toMatchObject([{ name: 'Quart', priceNow: null }]);
     expect(await clearMatched(read, { conn: knex, now })).toEqual([]);
     setFindings([finding('p1', { size: '32' })], { lines: [pint, watched('QUART', { key: 'p1', size: '32', price: 79, readOn: '2026-12-28' })] });
-    expect(await clearMatched(await week(), { conn: knex, now })).toEqual(['Quart']);
+    expect(await clearMatched(await week(), { conn: knex, now })).toMatchObject([{ name: 'Quart' }]);
   });
 
   test('two sizes of one product have a decision each, and one never hides or replaces the other', async () => {

@@ -49,16 +49,14 @@ const only = (list) => (list.length === 1 ? list[0] : null);
 const pointsOf = (snapshot) => (snapshot?.points?.available == null ? null
   : { available: snapshot.points.available, readOn: snapshot.takenAt && !snapshot.points.carriedForward ? etDateString(new Date(snapshot.takenAt)) : null });
 
-// Saved by the list: only purchases since he acted on the item, only from invoices, and each one once.
-function savedByList(decisions, { savedByItem, familyOf, lineOf }) {
-  const actedOn = new Map(); // family -> the first day he acted on the brand or its generic
-  for (const row of decisions.filter((r) => r.actedAt)) {
-    const family = familyOf.get(row.key) ?? familyOf.get(lineOf(row)?.key);
-    const day = etDateString(new Date(row.actedAt));
-    if (!(actedOn.get(family) <= day)) actedOn.set(family, day);
-  }
-  const saved = [...actedOn].flatMap(([family, day]) => (savedByItem.get(family) || []).filter((purchase) => purchase.on >= day));
-  return Math.round(saved.reduce((sum, purchase) => sum + purchase.dollars, 0) * 100) / 100;
+// Saved by the list: only purchases of that size since he acted on the item, only from invoices, and each one once. The
+// brand and its generic are one family. An item we never bought (`item:<number>`) has no earlier price to save on.
+function savedByList(decisions, { savedByItem, familyOf }) {
+  const acted = decisions.filter((row) => row.actedAt && familyOf.has(row.key))
+    .map((row) => ({ family: familyOf.get(row.key), day: etDateString(new Date(row.actedAt)), size: row.size?.slice(row.size.indexOf('|') + 1) }));
+  const counts = (family, bought) => acted.some((a) => a.family === family && a.day <= bought.on && (!a.size || a.size === bought.size));
+  const saved = [...savedByItem].flatMap(([family, purchases]) => purchases.filter((bought) => counts(family, bought)));
+  return Math.round(saved.reduce((sum, bought) => sum + bought.dollars, 0) * 100) / 100;
 }
 
 /** Everything the Price Match page and the Monday note show. */
@@ -70,9 +68,10 @@ async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRo
   const { top, rest, checkItems, savedByItem, familyOf, ...totals } = check;
   const decisions = rows.map(toRow);
   const since = addETDays(now, -SKIP_DAYS);
-  // SiteOne's item number of a finding: the one listing whose last purchase is the finding's.
-  const numberOf = ({ key, size, latest }) => only(watch.lines.filter((line) => line.key === key && line.size === size && line.last?.on === latest.on && line.last.price === latest.price))?.itemNumber ?? null;
-  const findings = [...top, ...rest].map((finding) => ({ ...finding, itemNumber: numberOf(finding) })).filter((finding) => !isSettled(finding.latest, findItem(decisions, finding), since));
+  // The listing of a finding at SiteOne: the one whose last purchase is the finding's.
+  const listingOf = ({ key, size, latest }) => only(watch.lines.filter((line) => line.key === key && line.size === size && line.last?.on === latest.on && line.last.price === latest.price));
+  const findings = [...top, ...rest].map((finding) => ({ ...finding, itemNumber: listingOf(finding)?.itemNumber ?? null, priceNow: listingOf(finding)?.price ?? null }))
+    .filter((finding) => !isSettled(finding.latest, findItem(decisions, finding), since));
   const week = findings.filter((finding) => finding.yearlySaving >= TOP_MIN_YEARLY).slice(0, TOP_LINES);
   // SiteOne's price of today for a decision: never one of another size, sold another way, or only on request.
   const lineOf = (row) => only(watch.lines.filter((line) => !line.byRequest && sameItem(row, line) && (!row.size || row.size === line.size)));
@@ -82,7 +81,7 @@ async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRo
   const said = (line) => week.some((finding) => sameItem(finding, line));
   const isNews = (line) => !said(line) && !isSettled({ price: line.price, on: line.readOn }, findItem(decisions, line), since);
   return {
-    ...totals, savedFromList: savedByList(decisions, { savedByItem, familyOf, lineOf }), week, rest: findings.filter((finding) => !week.includes(finding)), checkItems, myList,
+    ...totals, savedFromList: savedByList(decisions, { savedByItem, familyOf }), week, rest: findings.filter((finding) => !week.includes(finding)), checkItems, myList,
     points: pointsOf(history[0]),
     watch: {
       readOn: watch.readOn, read: watch.read, notRead: watch.notRead, endingSoon: watch.endingSoon,
@@ -115,7 +114,7 @@ function replace(conn, before, row) {
   }).returning('*');
 }
 
-/** Clears what is on the list for a price SiteOne shows again. Returns the names cleared. */
+/** Clears what is on the list for a price SiteOne shows again. Returns the rows cleared. */
 async function clearMatched(week, { conn = dbModule, now = new Date() } = {}) {
   const matched = week.myList.filter((row) => row.wantedPrice != null && row.priceNow != null && row.priceNow <= row.wantedPrice
     && row.readOn >= etDateString(new Date(row.decidedAt)));
@@ -123,7 +122,7 @@ async function clearMatched(week, { conn = dbModule, now = new Date() } = {}) {
   for (const row of matched) { // only the decision that was read: he may have changed it since
     const [name] = await conn(TABLE).where({ id: row.id, status: row.status, wanted_price: row.wantedPrice, decided_at: row.decidedAt })
       .update({ status: 'cleared', decided_at: now, updated_at: now }).returning('name');
-    if (name) cleared.push(row.name);
+    if (name) cleared.push(row);
   }
   return cleared;
 }
@@ -133,6 +132,7 @@ function findingText(finding) {
   const { best, latest, lowest, risePerUnit, overpaidPerUnit, yearlySaving } = finding;
   const parts = [`paid ${money(latest.price)}`];
   if (risePerUnit > 0) parts.push(`up from ${money(lowest.price)}`);
+  if (finding.priceNow > latest.price) parts.push(`SiteOne asks ${money(finding.priceNow)} now`);
   if (best && overpaidPerUnit > 0) {
     parts.push(`${best.generic || 'the same'} is ${money(best.price)} at ${best.vendor}${/estimate/i.test(best.shipping?.basis || '') ? ' (shipping is an estimate)' : ''}`);
   }
@@ -159,8 +159,8 @@ function noteLines(week, cleared = []) {
     ['This week:', week.week.map(findingText)],
     ['Went up at SiteOne:', week.watch.wentUp.filter(bought).map(watchText)],
     ["Mark's price ends soon:", week.watch.endingSoon.map(watchText)],
-    ['On your list:', week.myList.filter((row) => !cleared.includes(row.name)).map(listText)],
-    ['Back to the price you wanted:', cleared],
+    ['On your list:', week.myList.filter((row) => !cleared.some(({ id }) => id === row.id)).map(listText)],
+    ['Back to the price you wanted:', cleared.map((row) => row.name)],
   ].filter(([, lines]) => lines.length);
   if (!sections.length) return [];
   const share = week.overpaidPct == null ? '' : ` (${(week.overpaidPct * 100).toFixed(1)}%)`;
