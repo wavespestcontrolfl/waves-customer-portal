@@ -132,3 +132,33 @@ it('termite treatment visit does not show perimeter-pest Taurus warnings when Ta
   expect(screen.queryByText(/yearly Taurus limit/i)).toBeNull();
   expect(screen.queryByText(/Taurus count is unavailable/i)).toBeNull();
 });
+
+// serviceType, serviceKey, the method the row starts with
+it.each([
+  ['Termite Spot Treatment Service', 'termite_spot_treatment', 'Spot treatment'],
+  ['Subterranean Termite Liquid Treatment', 'termite_liquid', 'Soil drench'],
+  ['Drill-and-Foam Termite', 'foam_drill', 'Spot treatment'],
+  ['Recurring Foam Treatment', 'foam_recurring', 'Spot treatment'],
+  ['Recurring Termite Foam Service', undefined, 'Spot treatment'],
+])('%s opens Navigator SC at 0.8 fl oz per gallon (0.06%%, the least its label allows)', async (serviceType, serviceKey, method) => {
+  stubFetch({ taurusYearly: FULL, programKey: 'termite', matchedVisit: { visit: 3, reason: 'termite_liquid', matched: true } });
+  await act(async () => {
+    render(<CompletionPanel
+      service={{ ...pestService(), serviceType, completionProfile: { serviceKey, requiresProducts: true } }}
+      products={[{ id: 'n1', name: 'Navigator SC', category: 'termiticide / insecticide', epa_reg_number: '93182-23', default_rate: '0.4-0.8', default_unit: 'fl_oz/gal' }]}
+      onClose={() => {}}
+      onSubmit={vi.fn().mockResolvedValue({})}
+    />);
+  });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Navigator' } });
+  fireEvent.click(await screen.findByText('Navigator SC'));
+  await waitFor(() => expect(screen.getByDisplayValue('0.8')).toBeTruthy());
+  expect(screen.getByDisplayValue(method)).toBeTruthy();
+  for (const wrong of ['0.4', '0.292', 'Station check', 'Perimeter spray']) expect(screen.queryByDisplayValue(wrong)).toBeNull();
+  expect(screen.queryByText(/share one yearly count/)).toBeNull();
+  const most = method === 'Soil drench' ? '1.6' : '0.8';
+  fireEvent.change(screen.getByDisplayValue('0.8'), { target: { value: most } });
+  expect(screen.queryByText(/the most its label allows/)).toBeNull();
+  fireEvent.change(screen.getByDisplayValue(most), { target: { value: '2' } });
+  expect(screen.getByText(new RegExp(`Navigator SC is over ${most} fl oz per gallon`))).toBeTruthy();
+});
