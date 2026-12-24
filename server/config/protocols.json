@@ -2239,7 +2239,7 @@
     "name": "Rodent Control Protocol",
     "notes": [
       "Inspection first: find and photograph the entry points. Traps and bait show where rats come from; exclusion ends it. Only a fully excluded home gets a guarantee.",
-      "Trapping: attic only, 8 traps at most, spread apart, never bunched. The catching traps point to the entry side (owner 2026-11-23).",
+      "Trapping: attic only. The number of traps fits the attic and the signs, 8 at most; the most rats caught on one job is 6 (owner 2026-12-24). Spread them apart, never bunched. The catching traps point to the entry side (owner 2026-11-23).",
       "Trap checks only on the customer's report of a sound or a dead-rat smell (owner 2026-11-23). When sealing is sold, seal first and trap on the same visit. If trapping came first, the traps stay in after sealing. The final check, about a week after sealing, removes every trap once there are no catches or fresh signs (owner 2026-12-24).",
       "Homes: Tomcat Bromethalin in a locked EVO station. Contrac Blox (or JT Eaton Bait Block 2G — second-generation; kills owls and pets that eat the rats): commercial sites only. No glue boards.",
       "Refer wildlife out (raccoons, opossums, squirrels, bats). Waves does the seal-up after the animal is gone."
@@ -2314,10 +2314,10 @@
       {
         "visit": 2,
         "month": "Any",
-        "primary": "Rodent Trapping Setup\nAttic only: set up to 8 Victor M326 expanded-trigger traps (numbered 1 to 8 / A1 to A8), spread across the attic, never bunched\nSet each on a top plate, joist, rafter, pipe or beam with rub marks or droppings; screw or zip-tie every trap\nOn a floor or ledge: the trap at a right angle to the wall, trigger end against it\nAsk about peanut allergies in the home before baiting\nBait each trap pea-size: rotate peanut butter, nut meat, raisin, prune; peanut allergy: Provoke Pro rat attractant (nut-free) or dried fruit\nMap each trap (A1 to A8), hang a dated hatch count tag at the attic hatch, and photograph traps in place",
+        "primary": "Rodent Trapping Setup\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nSet each on a top plate, joist, rafter, pipe or beam with rub marks or droppings; screw or zip-tie every trap\nOn a floor or ledge: the trap at a right angle to the wall, trigger end against it\nAsk about peanut allergies in the home before baiting\nBait each trap pea-size: rotate peanut butter, nut meat, raisin, prune; peanut allergy: Provoke Pro rat attractant (nut-free) or dried fruit\nMap each numbered trap, hang a dated tag with the number set at the attic hatch, and photograph traps in place",
         "secondary": "Outdoor activity: quote the bait-station service (its own card); no rodenticide bait on a trapping visit\nNo glue boards, and no open snap trap outdoors\nTell the customer: nobody in the attic, no children or pets near traps; call us on a snap or a dead-rat smell",
         "lineMeta": {
-          "Attic only: set up to 8 Victor M326 expanded-trigger traps (numbered 1 to 8 / A1 to A8), spread across the attic, never bunched": {
+          "Attic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2337,7 +2337,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Map each trap (A1 to A8), hang a dated hatch count tag at the attic hatch, and photograph traps in place": {
+          "Map each numbered trap, hang a dated tag with the number set at the attic hatch, and photograph traps in place": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2371,7 +2371,7 @@
       {
         "visit": 3,
         "month": "Any",
-        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves\nFoam alone, chicken wire and steel wool (it rusts) are not exclusion\nTraps already set: log catches by trap (A1 to A8), rebait and leave them in until the final check about a week after sealing",
+        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves\nFoam alone, chicken wire and steel wool (it rusts) are not exclusion\nTraps already set: log catches by trap number, rebait and leave them in until the final check about a week after sealing",
         "secondary": "Flag inaccessible or declined repairs in the customer note\nRats still active and no traps set: call the office to add trapping to this visit\nAn entry you cannot reach or find: do not call the home sealed; tell the office trapping must continue\nRecommend sanitation or trimming when pressure is recurring",
         "material_cost": "materials",
         "labor_cost": "scope",
@@ -2391,7 +2391,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Traps already set: log catches by trap (A1 to A8), rebait and leave them in until the final check about a week after sealing": {
+          "Traps already set: log catches by trap number, rebait and leave them in until the final check about a week after sealing": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2424,8 +2424,8 @@
       {
         "visit": 4,
         "month": "Any",
-        "primary": "Rodent Trap Check (on the customer's report, the final check after sealing, or a retainer's scheduled check)\nRemove each catch in nitrile gloves: spray 1 part bleach to 9 parts water, wait 5 minutes, double-bag\nRe-bait and reset each sprung trap\nLog which traps caught (A1 to A8)\nLast check (no new catches and the entries are sealed): count out and remove every trap against the hatch count tag, record Traps removed on closeout, and pull the hatch tag",
-        "secondary": "Repeat catches on one side mean an entry is still open: quote exclusion\nIf activity does not match rats or mice, refer wildlife out\nTrap-only retainer: the numbered 8-trap check and catch map each booked visit; traps come out when it ends",
+        "primary": "Rodent Trap Check (on the customer's report, the final check after sealing, or a retainer's scheduled check)\nRemove each catch in nitrile gloves: spray 1 part bleach to 9 parts water, wait 5 minutes, double-bag\nRe-bait and reset each sprung trap\nLog which trap numbers caught\nLast check (no new catches and the entries are sealed): count out and remove every trap against the hatch count tag, record Traps removed on closeout, and pull the hatch tag",
+        "secondary": "Repeat catches on one side mean an entry is still open: quote exclusion\nIf activity does not match rats or mice, refer wildlife out\nTrap-only retainer: the numbered trap check and catch map each booked visit; traps come out when it ends",
         "material_cost": "inventory",
         "labor_cost": "follow_up",
         "tiers": {
@@ -2440,7 +2440,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Log which traps caught (A1 to A8)": {
+          "Log which trap numbers caught": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2464,7 +2464,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Trap-only retainer: the numbered 8-trap check and catch map each booked visit; traps come out when it ends": {
+          "Trap-only retainer: the numbered trap check and catch map each booked visit; traps come out when it ends": {
             "scope": "interior",
             "treatmentApplied": false
           }
@@ -2534,10 +2534,10 @@
       {
         "visit": 6,
         "month": "Any",
-        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves\nAttic only: set up to 8 Victor M326 expanded-trigger traps (numbered 1 to 8 / A1 to A8), spread across the attic, never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each trap (A1 to A8) and hang a dated hatch count tag; the final check, about a week after sealing, counts out and removes every trap",
+        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each numbered trap and hang a dated hatch tag with the number set; the final check, about a week after sealing, counts out and removes every trap",
         "secondary": "Foam alone, chicken wire and steel wool are not exclusion\nTell the customer: call us on a snap or a dead-rat smell",
         "lineMeta": {
-          "Attic only: set up to 8 Victor M326 expanded-trigger traps (numbered 1 to 8 / A1 to A8), spread across the attic, never bunched": {
+          "Attic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2545,7 +2545,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Map each trap (A1 to A8) and hang a dated hatch count tag; the final check, about a week after sealing, counts out and removes every trap": {
+          "Map each numbered trap and hang a dated hatch tag with the number set; the final check, about a week after sealing, counts out and removes every trap": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2671,7 +2671,7 @@
         "month": "Any",
         "visit_type": "Rodent Trapping, Exclusion & Sanitation",
         "stepsOnly": true,
-        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings or saturate drywall\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 bat maternity blackout), then seal numbered entries with 1/4-in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar\nAttic trapping: ask about peanut allergies (use Provoke Pro nut-free lure or dried fruit if allergic), fasten up to 8 Victor M326 traps spread across attic (numbered A1 to A8), hang a dated hatch count tag, and photograph each trap and seal\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor spray to accessible soiled zones if needed (never mix with bleach) and document inaccessible limits",
+        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings or saturate drywall\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 bat maternity blackout), then seal numbered entries with 1/4-in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar\nAttic trapping: ask about peanut allergies (use Provoke Pro nut-free lure or dried fruit if allergic), fasten as many Victor M326 traps as this attic needs, 8 at most, spread out and numbered from A1, hang a dated hatch tag with the number set, and photograph each trap and seal\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor spray to accessible soiled zones if needed (never mix with bleach) and document inaccessible limits",
         "secondary": "Foam alone, chicken wire, and steel wool are not exclusion\nTell the customer: call on a snap or odor; the final check, about a week after sealing, removes every trap",
         "material_cost": "materials",
         "labor_cost": "scope",

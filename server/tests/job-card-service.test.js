@@ -3701,7 +3701,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     }
     const setup = await card({ serviceType: 'Rodent Trapping Service', serviceKey: 'rodent_trapping' });
     expect([setup.visit.visit, setup.lines]).toEqual([2, []]);
-    expect(setup.procedure.steps.join(' ')).toMatch(/up to 8 Victor M326/);
+    expect(setup.procedure.steps.join(' ')).toMatch(/as many Victor M326 .* as this attic needs, 8 at most/);
     // A trapping visit places no bait: the outdoor bait is the bait-station service's own card.
     expect([...setup.procedure.steps, ...setup.procedure.conditional].join(' ')).not.toMatch(/Tomcat|bromethalin|Contrac/i);
     // The combined service seals, then traps: steps only, no Victor product line.
