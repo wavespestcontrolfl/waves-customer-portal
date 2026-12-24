@@ -129,12 +129,6 @@ function dashboardFixture(api, method = 'GET') {
   if (api === '/admin/dashboard/report-engagement') return { total: { visits: 0, openRatePct: null, reservice14dCount: 0, reservice14dPct: null } };
   if (api === '/admin/dashboard/cash-runway') return { today: '2026-09-11', window_end: '2026-12-11', opening: { bank_usd: 15000, card_owed_usd: 1200, partial: false }, expected_available: true, lowest: { booked: { usd: 12000, week_start: '2026-10-05' }, expected: { usd: 14500, week_start: '2026-10-12' } } };
   if (api === '/admin/dashboard/recurring-plans-bridge') return { today: '2026-09-11', reconstructed: true, basis: 'customers_lifecycle', summary: { customers: 0, monthly: 0, byLane: {} }, months: [] };
-  if (api === '/admin/leads/analytics/lost') return { reasons: [{ reason: 'no_response', count: 3 }, { reason: 'price', count: 1 }] };
-  if (api === '/admin/leads/analytics/quote-paths') return { bookedDays: 14, paidDays: 30, minGroup: 30, existingCustomers: 2, rows: [
-    { path: 'form', label: 'Quote request', people: 80, stillOpen: 7, priceSeen: 20, linkSent: 24, booked: 16, assessment: 12, paid: 15, paidOf: 60, small: false },
-    { path: 'wizard', label: 'Quote wizard', people: 18, stillOpen: 3, priceSeen: 15, linkSent: 12, booked: 6, assessment: 1, paid: 3, paidOf: 13, small: true },
-  ] };
-  if (api === '/admin/consultations/stats') return { booked: 4, showed: 3, won: 1, warm: 1, cold: 0, lost_by_reason: { price: 1 }, won_by_via: { estimate_accept: 1 }, by_technician: [], by_source: [], median_days_to_close: 3 };
   if (api === '/admin/dashboard/widgets' && method === 'GET') return { widgets: [] };
   if (api === '/admin/dashboard/ai-chart/preview' && method === 'POST') return {
     spec: { title: 'Synthetic revenue', chartType: 'kpi', y: ['value'], yFormat: 'currency' },
