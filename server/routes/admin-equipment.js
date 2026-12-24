@@ -49,6 +49,15 @@ function conditionValue(raw) {
   return { value: rating };
 }
 
+// current_miles: undefined = leave alone; null or blank = clear; else a whole odometer reading.
+function milesValue(raw) {
+  if (raw === undefined) return { skip: true };
+  if (raw === null || raw === '') return { value: null };
+  const miles = Number(raw);
+  if (!Number.isInteger(miles) || miles < 0 || miles > 2000000) return { error: 'Miles must be a whole number from 0 to 2,000,000' };
+  return { value: miles };
+}
+
 // kit_key (PR 2): what the tool is, lowercase snake_case; blank clears it.
 function kitKeyValue(raw) {
   if (raw === undefined) return { skip: true };
@@ -86,6 +95,7 @@ async function custodyFields(body, { selfId = null } = {}) {
     ['asset_tag', optionalText(body.asset_tag, ASSET_TAG_MAX)],
     ['location', optionalText(body.location, LOCATION_MAX)],
     ['condition_rating', conditionValue(body.condition_rating)],
+    ['current_miles', milesValue(body.current_miles)],
     ['kit_key', kitKeyValue(body.kit_key)],
     ['assigned_vehicle_id', await vehicleTarget(body, selfId)],
   ];
