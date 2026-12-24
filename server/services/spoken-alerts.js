@@ -103,7 +103,7 @@ const routeOn = (now) => require('./visit-hold').excludeHeld(db('scheduled_servi
   .where('s.scheduled_date', etDateString(now)).whereNotIn('s.status', OFF_ROUTE_STATUSES)
   // A held slot, or a visit nobody has a customer for yet, would match every text from a number we do not know.
   .whereNotNull('s.customer_id').whereNull('s.reservation_expires_at'), 's')
-  .select('s.id', 's.visit_id', 's.customer_id', 's.technician_id', 's.status', 's.arrived_at', 'c.first_name', 'c.last_name', 'c.company_name',
+  .select('s.id', 's.visit_id', 's.customer_id', 's.property_id', 's.technician_id', 's.status', 's.arrived_at', 'c.first_name', 'c.last_name', 'c.company_name',
     's.lat as service_lat', 's.lng as service_lng', 's.service_address_line1', 's.service_address_city', 's.service_address_zip',
     'c.address_line1 as customer_address_line1', 'c.city as customer_city', 'c.zip as customer_zip',
     'c.latitude as customer_latitude', 'c.longitude as customer_longitude');
@@ -183,12 +183,12 @@ async function missedCalls(route, now, callLogId = null) {
 
 const named = ({ item, customerId, contact }, names) => ({ ...item, customer: customerId, who: whoTexted(contact, names.get(customerId)) });
 
-// Keyed by the home's customer, so two visits at one stop do not say it twice.
+// Keyed by the home, so two visits at one stop do not say it twice, and a customer's second home has its own say.
 async function houseItems(current) {
   const codes = await require('./tech-visit-texts').readStoredCodes(db, current.customer_id);
   const facts = (await require('./tech-instant-answers').houseFacts(db, current.id)).filter(({ say }) => !isPrivate(say, codes));
   return facts.slice(0, HOUSE_FACTS_MAX).map(({ code, say }) => (
-    { id: `house:${code}:${current.customer_id}`, code, customer: current.customer_id, say }));
+    { id: `house:${code}:${current.property_id || current.customer_id}`, code, customer: current.customer_id, say }));
 }
 
 // The visits he needs no reminder about: closed and waiting out the 60-second undo, or he already answered
@@ -249,9 +249,10 @@ async function stillTrue({ technician_id: technicianId, scheduled_service_id: he
   if (truck?.bouncie_imei !== imei || (engine ? engine.on && !(engine.atMs < offAtMs) : !offAtMs)) return false;
   const mine = (await routeOn(now)).filter((visit) => visit.technician_id === technicianId);
   const isOpen = (id, customer) => mine.some((visit) => visit.id === id && visit.customer_id === customer && visit.status !== 'completed');
-  if (dayIsDone(mine) || (atStop && !mine.some((visit) => visit.id === here && visit.status !== 'completed'))) return false;
+  const arrived = mine.find((visit) => visit.id === here && visit.arrived_at && visit.status !== 'completed');
+  if (dayIsDone(mine) || (atStop && !arrived)) return false;
   return items.every(({ id, customer }) => {
-    if (id.startsWith('house:')) return isOpen(here, customer);
+    if (id.startsWith('house:')) return arrived?.customer_id === customer;
     if (id.startsWith('report:')) return isOpen(id.slice('report:'.length), customer);
     return mine.some((visit) => visit.customer_id === customer);
   });

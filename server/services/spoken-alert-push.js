@@ -78,7 +78,7 @@ async function saveReceipt(technicianId, { id, outcome, heard, seconds, appStart
 
 // From the open Waves Admin page. A receipt this server cannot use is dropped, so the phone never sends it forever.
 async function saveReceipts(technicianId, receipts) {
-  const usable = receipts.filter((receipt) => UUID_RE.test(String(receipt?.id)) && RECEIPT_OUTCOMES.has(receipt.outcome));
+  const usable = receipts.filter((receipt) => typeof receipt?.id === 'string' && UUID_RE.test(receipt.id) && RECEIPT_OUTCOMES.has(receipt.outcome));
   for (const receipt of usable) await saveReceipt(technicianId, receipt);
 }
 

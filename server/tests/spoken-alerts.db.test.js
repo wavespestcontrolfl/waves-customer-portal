@@ -358,6 +358,19 @@ describeDb('spoken alerts dry run', () => {
     expect(await byTrip('trip-2')).toMatchObject({ outcome: 'nothing_to_say', items: [] });
   });
 
+  test('a customer with two homes: the second home has its own say', async () => {
+    const customer = await addCustomer('+12025550101');
+    await addPrefs(customer, { pet_count: 2 });
+    const homes = (await trx('customer_properties').insert([{ customer_id: customer }, { customer_id: customer }]).returning('id')).map((row) => row.id);
+    const first = await addVisit(customer, { property_id: homes[0], arrived_at: at(-900) });
+    await engineOff(await logTrip('trip-end', -890, 'trip-1'), at(-885));
+    await trx('scheduled_services').where({ id: first }).update({ status: 'completed' });
+    await addVisit(customer, { property_id: homes[1], arrived_at: at(-20) });
+    await engineOff(await logTrip('trip-end', -5, 'trip-2'));
+    expect(ids(await byTrip('trip-1'))).toEqual([`house:pet:${homes[0]}`]);
+    expect(ids(await byTrip('trip-2'))).toEqual([`house:pet:${homes[1]}`]);
+  });
+
   test('house facts: on arrival only, at most 3, once per visit, and no word or code in the row or the log', async () => {
     openVisitPromises.mockResolvedValue([{ description: `Look at the ${SECRET} shed` }]);
     const customer = await addCustomer('+12025550101');
@@ -617,7 +630,10 @@ describeDb('spoken alerts dry run', () => {
       expect(await rows()).toMatchObject([{ outcome: 'not_sent', sent_at: null }]);
     });
 
-    test('the house he stands at moved to somebody else before the send: his other visit of that customer does not carry its notes', async () => {
+    test.each([
+      ['moved to somebody else', (other) => ({ technician_id: other.id })],
+      ['is no longer arrived at', () => ({ arrived_at: null })],
+    ])('the house he stands at %s before the send: his other visit of that customer does not carry its notes', async (_, change) => {
       const customer = await addCustomer('+12025550101');
       await addPrefs(customer, { pet_count: 2 });
       await addVisit(customer, { status: 'completed' });
@@ -628,7 +644,7 @@ describeDb('spoken alerts dry run', () => {
       const real = spokenPush.sendSpoken;
       const send = jest.spyOn(spokenPush, 'sendSpoken');
       send.mockImplementation(async (...args) => {
-        await trx('scheduled_services').where({ id: visit }).update({ technician_id: other.id });
+        await trx('scheduled_services').where({ id: visit }).update(change(other));
         return real(...args);
       });
       try { await engineOff(await logTrip('trip-end', -5)); } finally { send.mockRestore(); }
@@ -838,6 +854,7 @@ describeDb('spoken alerts dry run', () => {
       await spokenPush.saveReceipts(other.id, [{ id: rowId, outcome: 'spoken', heard: [id], seconds: 1 }]);
       await receipt(rowId, 'The gate is open');
       await receipt('not-an-id', 'spoken');
+      await receipt([rowId], 'spoken');
       expect(await rows()).toMatchObject([{ outcome: 'sent', heard: null }]);
       await receipt(rowId, 'spoken', [id], { seconds: 9999 });
       await receipt(rowId, 'no_glasses');
