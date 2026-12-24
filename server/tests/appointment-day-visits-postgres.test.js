@@ -188,12 +188,26 @@ postgres('the appointment page lists a customer\'s day', () => {
     expect(await list(a, key)).toBeUndefined();
   });
 
-  test('two services of one grouped stop share the stop\'s arrival window', async () => {
+  test('a day with a grouped stop is not listed: the stop has one window and its own notices', async () => {
     const c = await makeCustomer();
     const [stop] = await mockPg('service_visits').insert({ customer_id: c.id, scheduled_date: TOMORROW, stop_base_key: `synthetic-${c.id}`, created_by: 'test' }).returning('id');
-    const grouped = { visit_id: stop.id };
-    const [a] = [await visit(c, 0, '09:00', grouped), await visit(c, 0, '10:00', { ...grouped, service_type: 'Lawn Care' }), await visit(c, 1, '14:00')];
-    expect((await list(a, await keyOf(a))).map((v) => v.arrivalWindow)).toEqual(['9:00 AM - 11:00 AM', '9:00 AM - 11:00 AM', '2:00 PM - 4:00 PM']);
+    const [a, b] = [await visit(c, 0, '09:00'), await visit(c, 1, '14:00')];
+    const key = await keyOf(a);
+    expect(await list(a, key)).toHaveLength(2);
+    await mockPg('scheduled_services').where({ id: b.id }).update({ visit_id: stop.id });
+    expect(await list(a, key)).toBeUndefined();
+  });
+
+  test('the linked visit gets a payer and is then cancelled: its link lists nobody\'s homes', async () => {
+    const c = await makeCustomer();
+    const [a] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00')];
+    const key = await keyOf(a);
+    await mockPg('scheduled_services').where({ id: a.id }).update({ status: 'cancelled' });
+    expect(await list(a, key)).toHaveLength(1);
+    const [payer] = await mockPg('payers').insert({ display_name: 'Synthetic Payer' }).returning('id');
+    made.payers.push(payer.id);
+    await mockPg('scheduled_services').where({ id: a.id }).update({ payer_id: payer.id });
+    expect(await list(a, key)).toBeUndefined();
   });
 
   test('GET: the linked lawn visit at a rental with no stamped address brings no prep card; at the home it does', async () => {

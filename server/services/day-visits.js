@@ -34,7 +34,9 @@ async function loadDayVisits(conn, customerId, day) {
   return require('./first-stop-run').drivingOrder(oneRoute ? rows : rows.map((r) => ({ ...r, route_order: null }))).day;
 }
 
-const holderAlone = (customer, visits) => require('./app-link-cards')
+// A link that lists the day may go out, or list it: the account's links reach the holder alone, and no visit is part of a
+// grouped stop (one stop, one window, its own notices: visit-groups). `visits` may hold more rows than the list shows.
+const dayMayBeListed = (customer, visits) => !visits.some((v) => v.visit_id) && require('./app-link-cards')
   .linkReachesOnlyAccountHolder(customer, [customer?.payer_id, ...visits.map((v) => v.payer_id)]);
 
 /**
@@ -47,11 +49,13 @@ async function listedDay(conn, svc, day, key, now = new Date()) {
   if (!require('./appointment-link').dayListKeyValid(svc, day, key)) return null;
   const customer = await conn('customers').where({ id: svc.customer_id }).first();
   const visits = await loadDayVisits(conn, svc.customer_id, day);
-  if (!holderAlone(customer, visits)) return null;
+  // This visit counts too when it is no longer one of the day's (cancelled, on hold): its payer has the same link.
+  const own = await conn('scheduled_services').where({ id: svc.id }).first('payer_id', 'visit_id');
+  if (!own || !dayMayBeListed(customer, [own, ...visits])) return null;
   // A booking the office has not reviewed yet is not told to the customer here either.
   const listed = visits.filter((v) => !require('./call-booking-source-actions').isUnreviewedDispatchOwned(v));
   if (!listed.some((v) => String(v.id) !== String(svc.id))) return null;
   return { customer, visits: listed };
 }
 
-module.exports = { live, loadDayVisits, holderAlone, listedDay };
+module.exports = { live, loadDayVisits, dayMayBeListed, listedDay };

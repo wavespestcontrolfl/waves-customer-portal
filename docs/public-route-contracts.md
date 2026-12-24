@@ -8874,7 +8874,8 @@ coordinates. `day` is an HMAC over this visit, the customer and the visit's date
 `dayListKeyValid`, `JWT_SECRET`); only the link in that day's one reminder text carries it, under its own short code
 (`appointment_day`), because the visit's token may have been given to a tenant or buyer who has since left the account. A
 missing, wrong or old key (another visit, another date) leaves `dayVisits` out and changes nothing else. It is also absent on an
-account with a service contact or a third-party payer (`linkReachesOnlyAccountHolder`, re-read on every load), on a failed read,
+account with a service contact or a third-party payer (`linkReachesOnlyAccountHolder`, re-read on every load, this visit's own
+payer included when it is cancelled), on a day with a grouped stop (`visit_id`), on a failed read,
 and when no other visit is left that day. When a later visit that day is a lawn treatment, `lawnPrep` (below) comes from that
 visit. Read-only; no new route.
 

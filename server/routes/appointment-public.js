@@ -789,15 +789,13 @@ async function dayVisitsField(svc, dayKey) {
     // One 24-hour text stands for the day, so every window it held back is shown from the day's earliest visit on, this
     // one included when it was cancelled since. This visit's own hour is judged as the rest of the page judges it: the
     // confirm must prove the hour shown.
-    // Services of one grouped stop share the stop's start, as in the page's header.
-    const stopStart = (v) => (v.visit_id ? listed.visits.filter((x) => x.visit_id === v.visit_id).map((x) => x.window_start).filter(Boolean).sort()[0] : v.window_start);
     const earliest = [svc, ...listed.visits].map((v) => v.window_start).filter(Boolean).sort()[0];
-    const dayOnly = await dayOnlyIds(db, listed.visits.map((v) => ({ ...v, window_start: v.window_start && (v.id === svc.id ? stopStart(v) : earliest) })));
+    const dayOnly = await dayOnlyIds(db, listed.visits.map((v) => ({ ...v, window_start: v.window_start && (v.id === svc.id ? svc.window_start : earliest) })));
     return {
       dayVisits: await Promise.all(listed.visits.map(async (v) => ({
         address: dayVisitAddress(v, listed.customer),
         service: await memberServiceLabel(v),
-        arrivalWindow: dayOnly.has(String(v.id)) ? null : arrivalWindowLabel(hhmm(stopStart(v))),
+        arrivalWindow: dayOnly.has(String(v.id)) ? null : arrivalWindowLabel(hhmm(v.window_start)),
         dayOnly: dayOnly.has(String(v.id)),
         state: dayVisitState(v),
         thisVisit: String(v.id) === String(svc.id),

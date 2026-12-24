@@ -78,9 +78,9 @@ const PRIMARY_CTA = {
 // says whether pets are on file, plus `wateringLine` (one server-chosen, owner-approved sentence that follows the live
 // watering rule; the key is absent when there is none, and the page never builds hour words itself). The pets ask and its link (the portal's Pets section; sign-in happens
 // there) show only while no pet is on file: once pets are added, the card carries no pets link (owner 2026-11-14).
-function LawnPrepCard({ prep }) {
-  if (!prep) return null;
-  const { petsOnFile, wateringLine } = prep;
+function LawnPrepCard({ data }) {
+  if (!data?.lawnPrep) return null;
+  const { petsOnFile, wateringLine } = data.lawnPrep;
   return (
     <Card data-testid="lawn-prep-card">
       <div data-gt="h3x" style={{ fontSize: 22, fontWeight: 700, fontFamily: FONTS.heading, lineHeight: 1.3, marginBottom: 8 }}>
@@ -303,17 +303,17 @@ function PlanNote({ plan, grouped }) {
 // links to lists every visit that day, in order. The server decides when; an absent key renders nothing.
 const DAY_VISIT_STATE = { en_route: 'On the way', on_property: 'Here now', complete: 'Done', past: 'This time has passed' };
 
-// Without `when` this visit is not coming up (cancelled, say): the rest of the day is what the customer needs to know.
-function dayVisitsHeading(visits, when, date) {
-  if (when) return `Your visits ${when}`;
-  const day = date ? `on ${formatDateLabel(date)}` : 'that day';
+// When this visit is not coming up (cancelled, say), the rest of the day is what the customer needs to know.
+function dayVisitsHeading({ dayVisits: visits, state, isTomorrow, appointment }) {
+  const date = appointment?.date ? `on ${formatDateLabel(appointment.date)}` : 'that day';
+  const day = state === 'upcoming' && isTomorrow ? 'tomorrow' : date;
   if (visits.some((v) => v.thisVisit)) return `Your visits ${day}`;
   const left = visits.filter((v) => !['complete', 'past'].includes(v.state)).length;
   if (!left) return `Your other visits ${day}`;
   return left > 1 ? `Your other visits ${day} are still on` : `Your other visit ${day} is still on`;
 }
 
-function DayVisitsCard({ data, when }) {
+function DayVisitsCard({ data }) {
   const visits = data?.dayVisits;
   if (!Array.isArray(visits) || !visits.length) return null;
   const windowsLater = visits.every((v) => !DAY_VISIT_STATE[v.state] && v.dayOnly);
@@ -322,7 +322,7 @@ function DayVisitsCard({ data, when }) {
   return (
     <Card data-testid="day-visits">
       <h2 data-gt="h3x" style={{ margin: 0, fontSize: 22, fontWeight: 700, fontFamily: FONTS.heading, lineHeight: 1.3 }}>
-        {dayVisitsHeading(visits, when, data.appointment?.date)}
+        {dayVisitsHeading(data)}
       </h2>
       {windowsLater ? <div style={{ fontSize: 14, color: S.body, marginTop: 4, lineHeight: 1.5 }}>Arrival windows come the day before.</div> : null}
       <ul style={{ listStyle: 'none', margin: '8px 0 0', padding: 0 }}>
@@ -359,7 +359,16 @@ function DayVisitIntro({ visits, isTomorrow }) {
   );
 }
 
-const confirmedNote = (visits) => `${ownDayVisit(visits) ? 'This visit is confirmed' : 'Confirmed'}. We'll see you then.`;
+// Plain-text confirmation (no chip, owner 2026-09-04): mounts when the Confirm POST flips `confirmed`, so the tap has
+// visible and announced feedback instead of a button that just disappears.
+function ConfirmedLine({ data }) {
+  if (!data.confirmed) return null;
+  return (
+    <div role="status" data-testid="appointment-confirmed" style={{ marginTop: 8, fontSize: 14, lineHeight: 1.5, color: S.muted }}>
+      {ownDayVisit(data.dayVisits) ? 'This visit is confirmed' : 'Confirmed'}. We&apos;ll see you then.
+    </div>
+  );
+}
 
 function moveNote(visits) {
   const own = ownDayVisit(visits);
@@ -520,13 +529,7 @@ function AppointmentPageInner({ token }) {
     const action = data?.state === 'past' && !grouped
       ? { href: `/reschedule/${token}`, label: 'Pick a new time' }
       : null;
-    return (
-      <Page>
-        <MessageCard title={copy.title} body={copy.body} action={action} />
-        <DayVisitsCard data={data} />
-        <LawnPrepCard prep={data?.lawnPrep} />
-      </Page>
-    );
+    return <Page><MessageCard title={copy.title} body={copy.body} action={action} /><DayVisitsCard data={data} /><LawnPrepCard data={data} /></Page>;
   }
 
   const appt = data.appointment || {};
@@ -554,14 +557,7 @@ function AppointmentPageInner({ token }) {
           Your {serviceLabel} is {isTomorrow ? 'tomorrow' : 'booked'}.
         </h1>
         <DayVisitIntro visits={data.dayVisits} isTomorrow={isTomorrow} />
-        {/* Plain-text confirmation (no chip, owner 2026-09-04): mounts when
-            the Confirm POST flips `confirmed`, so the tap has visible and
-            announced feedback instead of a button that just disappears. */}
-        {data.confirmed ? (
-          <div role="status" data-testid="appointment-confirmed" style={{ marginTop: 8, fontSize: 14, lineHeight: 1.5, color: S.muted }}>
-            {confirmedNote(data.dayVisits)}
-          </div>
-        ) : null}
+        <ConfirmedLine data={data} />
         {Array.isArray(data.service?.visit?.services) && data.service.visit.services.length > 1 && (
           /* Visit group: one link covers every service at this stop. */
           <div data-testid="visit-services" style={{ marginTop: 8, fontSize: 14, lineHeight: 1.5 }}>
@@ -665,7 +661,7 @@ function AppointmentPageInner({ token }) {
         ) : null}
       </Card>
 
-      <DayVisitsCard data={data} when={isTomorrow ? 'tomorrow' : formatDateLabel(appt.date)} />
+      <DayVisitsCard data={data} />
 
       {/* GATE_VISIT_PREP_PHOTOS: key absent (gate off) or eligible:false
           renders nothing — the page is byte-identical to before this lane. */}
@@ -678,7 +674,7 @@ function AppointmentPageInner({ token }) {
         </Card>
       ) : null}
 
-      <LawnPrepCard prep={data.lawnPrep} />
+      <LawnPrepCard data={data} />
 
       {canPickOnline ? (
         <Card>

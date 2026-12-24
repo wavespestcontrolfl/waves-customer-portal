@@ -45,7 +45,7 @@ it('lists every visit in order, with the hour only where the server sent one', a
 
 it('three days out: the date is in the heading and the missing hours are said once', async () => {
   renderPage({ isTomorrow: false, dayVisits: VISITS.slice(0, 2).map((v) => ({ ...v, arrivalWindow: null, dayOnly: true })) });
-  expect(await screen.findByRole('heading', { name: 'Your visits Sunday, December 27' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'Your visits on Sunday, December 27' })).toBeInTheDocument();
   expect(screen.getAllByText(/Arrival windows? comes? the day before/)).toHaveLength(1);
 });
 
