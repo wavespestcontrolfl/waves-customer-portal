@@ -8,6 +8,7 @@ const mockGates = [
   gate('GATE_RAIN_CHECK', { value: 'true', readsOn: true, summary: 'Reads the radar.', description: 'Reads the radar.' }),
   gate('GATE_PARTNER_LIST', { value: null, readsOn: false, summary: 'Partner logins.', description: 'Partner logins.' }),
   gate('GATE_SOLVER', { value: 'shadow', readsOn: false, summary: 'Plans several days.', description: 'Plans several days.' }),
+  gate('GATE_SALES_LADDER', { summary: 'Commission is 9 percent.', description: 'owner 2026-12-01: commission is 9 percent' }),
   gate('GATE_MYSTERY_BADGE', { set: false, value: null }),
 ];
 jest.mock('../services/gate-list', () => ({ listGates: () => mockGates, mentionedGates: (name, text) => (String(text || '').match(/GATE_[A-Z_]+/g) || []).filter((n) => n !== name) }));
@@ -61,4 +62,23 @@ test('switches still answer when the decisions cannot be read', async () => {
   const answer = await ask('rain mover');
   expect(answer.switches[0].is_on).toBe(false);
   expect(answer.decisions_unavailable).toBeTruthy();
+});
+
+test('a note about staff pay stays out of the answer', async () => {
+  const answer = await ask('GATE_SALES_LADDER');
+  expect(JSON.stringify(answer)).not.toMatch(/9 percent/);
+  expect(answer.switches[0]).toMatchObject({ is_on: false, note_withheld: expect.any(String) });
+});
+
+test('an exact name that no longer exists returns no look-alike', async () => {
+  const answer = await ask('GATE_RAIN_MOVER_OLD');
+  expect(answer.switches).toEqual([]);
+  expect(answer.note).toMatch(/no switch named GATE_RAIN_MOVER_OLD/);
+});
+
+test('decisions that cannot be read are not called missing', async () => {
+  mockFails = true;
+  const answer = await ask('GATE_MYSTERY_BADGE');
+  expect(answer.switches[0].why).toBeUndefined();
+  expect(answer.decisions_unavailable).toMatch(/a reason may exist/);
 });

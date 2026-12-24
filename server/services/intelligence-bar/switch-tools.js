@@ -53,13 +53,22 @@ function best(rows, asked, nameOf, textOf) {
 const PLAIN_WORD = /^(true|false|on|off|1|0|yes|no)?$/i;
 const isOn = (gate) => (gate.set && (gate.value === null || !PLAIN_WORD.test(gate.value.trim())) ? null : gate.readsOn);
 
+// The decisions list is hand-picked without these subjects, so a switch's own note about one stays out of the answer too.
+const PRIVATE = /\b(commissions?|bonus(es)?|rewards?|wages?|salary|payroll|pay ?(rate|sheet|stub|day)|(staff|tech|technician)('s)? pay|offer letters?|tax(es)?|legal|lawsuits?|attorneys?|passwords?)\b/i;
+const UNREAD = { decisions_unavailable: "The owner's decisions could not be read just now, so a reason may exist. Say that." };
+const NO_REASON = 'No reason is on file. Say you do not know why.';
+
+const forSwitch = (name, decisions) => (decisions || []).filter((d) => d.switches.includes(name)).map(({ date, summary }) => ({ date, summary }));
+
 function describeSwitch(gate, all, decisions) {
   const on = isOn(gate);
-  const note = gate.description ? gate.description.slice(0, NOTE_CHARS) : null;
-  const mine = decisions.filter((d) => d.switches.includes(gate.name)).map(({ date, summary }) => ({ date, summary }));
+  const hidden = PRIVATE.test(`${gate.name.replace(/_/g, ' ')} ${gate.description}`);
+  const note = gate.description && !hidden ? gate.description.slice(0, NOTE_CHARS) : null;
+  const mine = forSwitch(gate.name, decisions);
   return {
     switch: gate.name,
-    what_it_does: gate.summary,
+    what_it_does: hidden ? null : gate.summary,
+    ...(hidden ? { note_withheld: 'Its note is about a private subject such as staff pay. It is on the Settings page, under Features.' } : {}),
     is_on: on,
     ...(on === null ? { is_on_note: 'It is set to a mode, a date or a list, not plain on or off, so it may be running in part.' } : {}),
     ...(gate.inverted ? { caution: 'This switch turns something off: on means the thing is off.' } : {}),
@@ -68,13 +77,23 @@ function describeSwitch(gate, all, decisions) {
     related_switches: gateList.mentionedGates(gate.name, gate.description).filter((n) => all.has(n)).slice(0, MAX_FOUND).map((n) => ({ switch: n, is_on: isOn(all.get(n)) })),
     note_on_file: note,
     owner_decisions: mine,
-    ...(mine.length || note ? {} : { why: 'No reason is on file. Say you do not know why.' }),
+    ...(decisions && !hidden && !mine.length && !note ? { why: NO_REASON } : {}),
   };
 }
 
 async function loadDecisions() {
   const rows = await db('owner_decisions').orderBy('decided_on', 'desc').select('decided_on', 'summary', 'switches');
   return rows.map((r) => ({ date: dateOnlyString(r.decided_on), summary: r.summary, switches: r.switches || [] }));
+}
+
+/** An exact name no code reads now. Similar names are other features, so none are offered. */
+function unknownSwitch(name, decisions) {
+  return {
+    switches: [],
+    other_owner_decisions: forSwitch(name, decisions),
+    ...(decisions ? {} : UNREAD),
+    note: `The portal has no switch named ${name} now. It may have been removed or renamed. Do not say whether the feature is on or off.`,
+  };
 }
 
 async function explainSwitch({ about }) {
@@ -88,13 +107,15 @@ async function explainSwitch({ about }) {
     logger.warn('[intelligence-bar:switches] owner decisions could not be read', { code: err.code });
     return null;
   });
-  const exact = all.get(text.toUpperCase());
+  const name = text.toUpperCase();
+  const exact = all.get(name);
+  if (!exact && /^GATE_[A-Z0-9_]+$/.test(name)) return unknownSwitch(name, decisions);
   const found = exact ? [exact] : best(gates, asked, (g) => g.name, (g) => g.description);
   const others = best(decisions || [], asked, () => '', (d) => d.summary).filter((d) => !d.switches.some((name) => found.some((g) => g.name === name)));
   return {
-    switches: found.map((g) => describeSwitch(g, all, decisions || [])),
+    switches: found.map((g) => describeSwitch(g, all, decisions)),
     other_owner_decisions: others,
-    ...(decisions ? {} : { decisions_unavailable: "The owner's decisions could not be read just now." }),
+    ...(decisions ? {} : UNREAD),
     note: found.length || others.length
       ? 'Being on does not prove a feature is working, and a note says what a switch is for, not always why it is off. Give a reason only when a decision or note states it, with its date; otherwise say you do not know why.'
       : 'No switch or decision matches. Try once more with other words for the same feature. Not everything has a switch: if there is still no match, say you found none, not that the feature is off.',
