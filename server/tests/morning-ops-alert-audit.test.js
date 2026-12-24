@@ -48,6 +48,10 @@ describe('replies', () => {
       [answered(at('15:00'), { customerId: 'c2', phone: '2025550101' })]);
     expect(people.map((p) => p.open.length)).toEqual([1, 0]);
   });
+  test('a text with no customer id does not tie two customers who share a phone', () => {
+    const people = groupPeople([ask('text', at('14:00'), 'open', { ...pat, customerId: 'c1' }), ask('text', at('14:01'), 'open', pat), ask('text', at('14:05'), 'open', { ...pat, customerId: 'c2' })], []);
+    expect(people.map((p) => p.asks.length)).toEqual([2, 1]);
+  });
   test('a call back that is not due yet is not counted', () => {
     expect(groupPeople([ask('callback', at('14:00'), 'skip', pat)], [])).toEqual([]);
   });

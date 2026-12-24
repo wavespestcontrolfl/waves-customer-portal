@@ -16,7 +16,7 @@ const {
   NON_ACTIONABLE_INBOUND_TYPES, STAFF_ACTION_CONFIRMATION_SMS_TYPES, inboundNeedsResponse, loadPriorOutboundBodies, phoneIdentitySql,
 } = require('./sms-response-policy');
 const {
-  operatorReplySql, withoutProactiveDraftSql, smsDeliveredSql, personCallBackSql, connectedOutboundCallSql,
+  STAFF_CALL_SOURCES, operatorReplySql, withoutProactiveDraftSql, smsDeliveredSql, personCallBackSql, connectedOutboundCallSql,
 } = require('./staff-contact');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
@@ -28,6 +28,7 @@ const { fullName } = require('./admin-alert-names');
 
 const DIGITAL_LEAD_TYPES = ['form_submission', 'email_inquiry', 'voicemail', 'quote_wizard'];
 const SETTLED_LEAD_STATUSES = new Set(['duplicate', 'disqualified', 'lost', 'unqualified', 'spam']);
+const REQUEST_DONE = new Set(['resolved', 'closed', 'cancelled']);
 const AUTO_REPLY_TYPES = ['ai_assistant', 'ai_assistant_reply'];
 const QUOTE_TEXT_TYPES = STAFF_ACTION_CONFIRMATION_SMS_TYPES.filter((t) => t.startsWith('estimate_'));
 // A close that says nobody worked the alert: it only got old.
@@ -47,6 +48,8 @@ const isSignOff = (body, prior) => {
 // "Yep! We're here" to a question of ours: it waits only until the visit it was about is done.
 const isPlainYes = (body) => String(body || '').length <= 120 && YES_RE.test(body || '') && !REQUEST_RE.test(body || '');
 
+// The log's copy and the Messages copy of one text are written within this long of each other.
+const TWIN_MS = 2 * 60000;
 const ms = (v) => new Date(v).getTime();
 const uniq = (list) => [...new Set(list.filter(Boolean))];
 const idOf = (v) => (v ? String(v) : null);
@@ -90,8 +93,10 @@ async function loadTextAsks(conn, from, to) {
     return ask('text', r.created_at, open ? 'open' : 'settled', { customerId: r.customer_id, phone: r.from_phone });
   });
   // A waiting text the log rows above do not hold (its only copy is in Messages) still waits.
-  const have = new Set(rows.map((r) => phoneIdentityKey(r.from_phone)));
-  return asks.concat(pending.filter((r) => !have.has(r.peer) && ms(r.created_at) >= from.getTime() && ms(r.created_at) < to.getTime())
+  const words = (v) => String(v || '').trim();
+  const inLog = (p) => rows.some((r) => String(r.id) === String(p.id) || (phoneIdentityKey(r.from_phone) === p.peer
+    && Math.abs(ms(r.created_at) - ms(p.created_at)) < TWIN_MS && words(r.message_body) === words(p.message_body)));
+  return asks.concat(pending.filter((r) => !inLog(r) && ms(r.created_at) >= from.getTime() && ms(r.created_at) < to.getTime())
     .map((r) => ask('text', r.created_at, 'open', { customerId: r.customer_id, phone: r.peer, name: r.customer_name })));
 }
 
@@ -149,7 +154,8 @@ async function loadCallBackAsks(conn, from, to, now) {
   const cardIds = due.find((r) => r.callback_card_summary)?.all_ids || [];
   const cardCalls = cardIds.length ? await conn('call_commitments').whereIn('id', cardIds).pluck('call_log_id') : [];
   const dueCalls = new Set([...(due.find((r) => !r.callback_card_summary)?.all_ids || []), ...cardCalls].map(String));
-  const calls = await conn('call_log').where({ disposition: 'callback_task_created' }).modify((q) => whereNotSandboxCall(q))
+  // A due callback card counts whatever its call was filed as.
+  const calls = await conn('call_log').where((q) => q.where({ disposition: 'callback_task_created' }).orWhereIn('id', cardCalls)).modify((q) => whereNotSandboxCall(q))
     .where('created_at', '>=', from).where('created_at', '<', to)
     .select('id', 'customer_id', 'direction', 'from_phone', 'to_phone', 'duration_seconds', 'created_at');
   // They start to wait when the call that promised the call back ended.
@@ -164,7 +170,7 @@ async function loadLeadAndRequestAsks(conn, from, to, now) {
     conn('leads').whereNull('deleted_at').whereIn('lead_type', DIGITAL_LEAD_TYPES)
       .where('first_contact_at', '>=', from).where('first_contact_at', '<', to)
       .select('id', 'customer_id', 'first_name', 'last_name', 'phone', 'email', 'status', 'first_contact_at'),
-    conn('service_requests').where('created_at', '>=', from).where('created_at', '<', to).select('id', 'customer_id', 'created_at'),
+    conn('service_requests').where('created_at', '>=', from).where('created_at', '<', to).select('id', 'customer_id', 'status', 'created_at'),
   ]);
   const waitingLeads = new Set((unworked[0]?.all_ids || []).map(String));
   const waitingRequests = new Set((openRequests[0]?.all_ids || []).map(String));
@@ -172,7 +178,8 @@ async function loadLeadAndRequestAsks(conn, from, to, now) {
     ...leads.filter((l) => !SETTLED_LEAD_STATUSES.has(l.status))
       .map((l) => ask('lead', l.first_contact_at, waitingLeads.has(String(l.id)) ? 'open' : 'settled',
         { customerId: l.customer_id, phone: l.phone, email: l.email, name: fullName(l), leadId: l.id })),
-    ...requests.map((r) => ask('request', r.created_at, waitingRequests.has(String(r.id)) ? 'open' : 'settled', { customerId: r.customer_id })),
+    // Still open but inside its answer window (2 hours urgent, 24 hours routine): not due, so not settled either.
+    ...requests.map((r) => ask('request', r.created_at, waitingRequests.has(String(r.id)) ? 'open' : (REQUEST_DONE.has(r.status) ? 'settled' : 'skip'), { customerId: r.customer_id })),
   ];
 }
 
@@ -185,8 +192,9 @@ async function loadAnswers(conn, from) {
         OR message_type IN (${inList(QUOTE_TEXT_TYPES)}))`, QUOTE_TEXT_TYPES)
       .select('customer_id', 'to_phone', 'created_at'),
     conn('call_log').where('created_at', '>=', from).where('status', 'completed').modify((q) => whereNotSandboxCall(q))
-      .whereRaw(`((direction = 'outbound' AND COALESCE(answered_by, '') <> 'voicemail' AND (${personCallBackSql()} OR ${connectedOutboundCallSql()}))
-        OR (direction = 'inbound' AND answered_by = 'human'))`)
+      .whereRaw(`((direction = 'outbound' AND COALESCE(answered_by, '') <> 'voicemail' AND source IN (${inList(STAFF_CALL_SOURCES)})
+          AND (${personCallBackSql()} OR ${connectedOutboundCallSql()}))
+        OR (direction = 'inbound' AND answered_by = 'human'))`, STAFF_CALL_SOURCES)
       .select('customer_id', 'direction', 'from_phone', 'to_phone', 'created_at'),
     conn('emails as er').whereRaw(personSentFilter('er')).where('er.received_at', '>=', from)
       .select('er.gmail_id', 'er.gmail_thread_id', 'er.to_address', 'er.cc_address', 'er.bcc_address', 'er.received_at'),
@@ -245,7 +253,9 @@ function groupPeople(asks, answers) {
     if (item.state === 'skip' && !answers.some((x) => x.at > item.at && samePerson(x, item))) continue;
     const answeredAt = Math.min(...answers.filter((x) => x.at > item.at && samePerson(x, item)).map((x) => x.at));
     const judged = { ...item, answeredAt: Number.isFinite(answeredAt) ? answeredAt : null };
-    const person = people.find((p) => p.asks.some((a) => samePerson(a, item)));
+    // An ask with no customer id must not tie two customers who share a phone.
+    const person = people.find((p) => !(item.customerId && p.asks.some((a) => a.customerId && a.customerId !== item.customerId))
+      && p.asks.some((a) => samePerson(a, item)));
     if (person) person.asks.push(judged); else people.push({ asks: [judged] });
   }
   for (const p of people) {

@@ -62,4 +62,33 @@ postgres('alerts and replies on real tables', () => {
     expect(out).toContain('Yesterday 2 people wrote or called and needed an answer: 1 got one from a person (typical wait 30 min), 1 did not (Lee Synthetic). Still waiting from the last 7 days: 1.');
     expect(out).toContain('Lee Synthetic texted, waiting since Tue, Mar 4 11:00 AM. Next: answer the text.');
   });
+
+  test('an automated call is not an answer, a staff call is', async () => {
+    const [pat, lee] = [await customer('Pat', '+12025550141'), await customer('Lee', '+12025550142')];
+    const call = (c, source) => trx('call_log').insert({
+      customer_id: c.id, direction: 'outbound', from_phone: OURS, to_phone: c.phone, status: 'completed', duration_seconds: 90, source, twilio_call_sid: `CA${randomUUID()}`, created_at: at(1), updated_at: at(1),
+    });
+    for (const c of [pat, lee]) await text(c, 'inbound', 'Can you come Friday?', 0);
+    await call(pat, 'admin-click');
+    await call(lee, 'collections_voice');
+    expect((await lines())[0]).toContain('1 got one from a person (typical wait 1 hour), 1 did not (Lee Synthetic)');
+  });
+
+  test('a portal request still inside its 24 hours is neither settled nor waiting', async () => {
+    const pat = await customer('Pat', '+12025550141');
+    const request = (status) => trx('service_requests').insert({ customer_id: pat.id, category: 'other', subject: 'Synthetic', description: 'x', urgency: 'routine', status, created_at: at(0), updated_at: at(0) });
+    await request('new');
+    expect(await lines()).toEqual(['Nobody who wrote or called yesterday needed an answer. Nobody is waiting from the last 7 days.']);
+    await trx('service_requests').where({ customer_id: pat.id }).update({ status: 'resolved' });
+    expect((await lines())[0]).toContain('1 needed no reply in the end');
+  });
+
+  test('a waiting text that is only in Messages counts next to an older answered one', async () => {
+    const pat = await customer('Pat', '+12025550141');
+    await text(pat, 'inbound', 'Can you come Friday?', 0);
+    await text(pat, 'outbound', 'Yes, we can.', 0.5);
+    const [conversation] = await trx('conversations').insert({ customer_id: pat.id, channel: 'sms', our_endpoint_id: OURS, contact_phone: pat.phone, created_at: at(0) }).returning('id');
+    await trx('messages').insert({ conversation_id: conversation.id, channel: 'sms', direction: 'inbound', author_type: 'customer', body: 'Can you also do the garage?', twilio_sid: `SM${randomUUID()}`, created_at: at(2) });
+    expect((await lines())[1]).toMatch(/^Pat Synthetic texted, waiting since Tue, Mar 4 12:00 PM/);
+  });
 });
