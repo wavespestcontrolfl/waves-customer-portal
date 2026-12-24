@@ -234,6 +234,7 @@ const OVERRIDABLE_CATEGORIES = [
   'truck_photo_check',
   'access_codes',
   'payroll',
+  'inventory',
 ];
 const OVERRIDABLE_CATEGORY_SET = new Set(OVERRIDABLE_CATEGORIES);
 

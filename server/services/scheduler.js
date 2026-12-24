@@ -8219,17 +8219,16 @@ function initScheduledJobs() {
       // Best-effort, AFTER the engine's own work and outside its lock: close
       // hot-estimate bells whose estimate settled (ALERT_EPISODES). Never
       // fails or delays the tick's result.
-      try {
-        await require('./estimate-hot-view-alert').closeSettledHotViewAlerts();
-      } catch (err) {
-        logger.warn(`[est-engage] hot-view settle pass failed: ${err.message}`);
-      }
+      await require('./estimate-hot-view-alert').closeSettledHotViewAlerts()
+        .catch((err) => logger.warn(`[est-engage] hot-view settle pass failed: ${err.message}`));
       // The same for the stuck-booking alerts of estimates that settled (estimate-stuck-alert.js; never throws).
       await require('./estimate-stuck-alert').closeSettledStuckAlerts();
       // And the no-time-soon bells (estimate-no-time-soon-check.js; no picker run, never throws).
       await require('./estimate-no-time-soon-check').closeSettledNoTimeSoonAlerts();
       // And the first-visit request bells (GATE_ESTIMATE_APPROVE_PREFERRED_TIME) once their estimate is accepted, declined, expired or archived (never throws).
       await require('./estimate-first-visit-request').closeSettledRequestBells();
+      // Raise and clear the self-clearing bells: late bills, unsent and expiring estimates, low stock (attention-bells.js; never throws).
+      await runExclusive('attention-bells', () => require('./attention-bells').runAttentionBells());
     } catch (err) {
       logger.error(`[est-engage] cron failed: ${err.message}`);
     }
