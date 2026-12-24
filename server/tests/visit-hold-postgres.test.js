@@ -500,6 +500,46 @@ postgres('visit on hold on PostgreSQL', () => {
       expect(await bells()).toHaveLength(1);
     });
 
+    describe('day-14 bells of a customer with several held visits', () => {
+      const bells = () => trx('notifications').where({ recipient_type: 'admin' })
+        .whereRaw("starts_with(metadata->>'dedupeKey', 'visit-hold-day14:')").whereRaw("metadata->'subject'->>'id' = ANY(?)", [ids]);
+      const openIds = async () => (await bells().whereNull('done_at')).map((b) => b.metadata.subject.id);
+      const heldFor = (days) => new Date(Date.now() - days * 86400000);
+      let ids;
+      beforeEach(async () => {
+        ids = [await visit({ held_at: heldFor(17) }), await visit({ held_at: heldFor(16) }), await visit({ held_at: heldFor(15) })];
+      });
+
+      test('one bell rings for all of them, and marking it done keeps the rest quiet', async () => {
+        expect((await hold.runVisitHoldSweep({ conn: trx })).rang).toBe(1);
+        expect(await openIds()).toEqual([ids[0]]);
+        await bells().update({ done_at: new Date(), done_by: 'person' });
+        expect((await hold.runVisitHoldSweep({ conn: trx })).rang).toBe(0);
+        expect(await bells()).toHaveLength(1);
+      });
+
+      test('bells already repeated close down to one, and a cleared one rings again when that hold ends', async () => {
+        const { raiseAdminAlert } = require('../services/admin-alert-compose');
+        for (const id of ids) {
+          await raiseAdminAlert('schedule', {
+            area: 'Schedule', action: 'call Synthetic Hold to rebook', why: 'Synthetic Hold is still on hold.', severity: 'needs-you',
+            link: '/admin/schedule?view=on-hold', subject: { type: 'visit', id }, doneWhen: 'hold_ended', who: 'person',
+          }, { dedupeKey: `visit-hold-day14:${id}`, bellDefault: true, trx });
+        }
+        expect(await openIds()).toHaveLength(3);
+        const swept = await hold.runVisitHoldSweep({ conn: trx });
+        expect([swept.bellsClosed, swept.rang]).toEqual([2, 0]);
+        const [kept, ...more] = await openIds();
+        expect(more).toEqual([]);
+
+        await hold.releaseVisitHold({ visitId: kept, conn: trx });
+        expect((await hold.runVisitHoldSweep({ conn: trx })).rang).toBe(1);
+        expect(await openIds()).toEqual([ids.find((id) => id !== kept)]);
+        expect((await hold.runVisitHoldSweep({ conn: trx })).rang).toBe(0);
+        expect(await bells()).toHaveLength(3);
+      });
+    });
+
     test('gate off: the sweep does nothing', async () => {
       const { held } = await seriesOf(ymdOffset(-20), ymdOffset(0));
       await trx('scheduled_services').where({ id: held }).update({ held_at: new Date(Date.now() - 20 * 86400000) });
