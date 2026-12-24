@@ -80,9 +80,9 @@ describe('20261126130000 cockroach growth regulator: Gentrol Complete EC3 to Tek
   beforeEach(() => { mockRecordAuditEvent.mockClear(); log = jest.spyOn(console, 'log').mockImplementation(() => {}); });
   afterEach(() => { log.mockRestore(); });
 
-  test('the list it writes is the home cockroach card\'s own default products, and the amount is the card\'s rate', () => {
+  test('the list it writes is the home cockroach card\'s own products, its optional gel included, and the amount is the card\'s rate', () => {
     const cleanout = protocols.cockroach.visits.find((visit) => visit.visit === 1);
-    expect([...migration.LIST_AFTER].sort()).toEqual([...cleanout.completionDefaultProducts].sort());
+    expect([...migration.LIST_AFTER].sort()).toEqual([...cleanout.completionDefaultProducts, 'Advion Evolution Cockroach Gel Bait'].sort());
     expect(JSON.stringify(cleanout)).not.toContain('Gentrol');
     const line = Object.values(cleanout.lineMeta).find((meta) => meta.catalogProductHints.includes('Tekko Pro IGR'));
     expect(line.labelRatePerGallon).toMatchObject({ amount: 2, unit: 'fl_oz', epa: '53883-335' });

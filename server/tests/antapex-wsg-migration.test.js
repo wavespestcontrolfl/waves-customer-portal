@@ -187,6 +187,7 @@ describe('Atticus Antapex WSG name is the one protocols.json and the service lib
     // The Bee & Wasp card (C6b / D14) names it 4 more times: visits 1 and 2 (lineMeta + mixRates for overhead yellowjacket voids).
     // The American/Palmetto Roach card (2026-12-03 protocol gaps fix) names it 1 more time in mixRates.
     // Pest visit 3 (Trailing Ants) names it 1 more time in completionDefaultProducts.
-    expect((text.match(/"Atticus Antapex WSG"/g) || []).length).toBe(26);
+    // The German roach cleanout and the vehicle roach add-on (owner 2026-12-24) name it 3 more times: starting products twice, one line.
+    expect((text.match(/"Atticus Antapex WSG"/g) || []).length).toBe(29);
   });
 });

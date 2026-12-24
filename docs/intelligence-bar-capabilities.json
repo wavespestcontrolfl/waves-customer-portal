@@ -37729,7 +37729,7 @@
       "status": "reviewed_exception",
       "reviewedFingerprint": "9x4tVxG8fQCf6GGjtCRwS37jxlEZozhyDpXO2TW2lyo",
       "exception": {
-        "review": "Bid kit bid products 2026-10-28 (owner: \"fill gaps from all missing products\"): request and route traced in-session against server/routes/admin-inventory.js PUT /:id (requireAdmin; bidListFlag accepts a real true or false only, anything else is a 400 before any write); server test admin-inventory-bid-list.test.js, client test InventoryPage.bid-list.test.jsx.",
+        "review": "Bid kit bid products 2026-10-28 (owner: \"fill gaps from all missing products\"): request and route traced in-session against server/routes/admin-inventory.js PUT /:id (requireAdmin; flagPatch accepts a real true or false only, anything else is a 400 before any write); server test admin-inventory-bid-list.test.js, client test InventoryPage.bid-list.test.jsx.",
         "reason": "Admin-only catalog authoring: ticks a product to print it under \"Products proposed for bid work\" on the Bid kit product list (products_catalog.bid_list, default false). A one-time owner pass over the catalog in Inventory, not an Intelligence Bar action: no IB tool edits the product catalog's bid list flag. A tick leaves the list unsigned until the owner signs it off."
       }
     },
