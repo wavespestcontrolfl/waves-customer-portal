@@ -39,6 +39,7 @@ Use for: "make the ant post live", "approve the blog preview".`,
 ];
 
 const refusal = (error, code, extra = {}) => ({ error, code, ...extra });
+const CHANGED = () => refusal('The post changed after the card was shown, so nothing was done. Ask again for a fresh card.', 'preview_changed', { preview_changed: true });
 const publisher = () => require('../content-astro/astro-publisher');
 const LISTED = 8;
 const LIVE = ['live', 'merged'];
@@ -95,7 +96,12 @@ async function buildPreviewPlan(input) {
 }
 
 async function commitPreview(version) {
-  const outcome = await require('../../routes/admin-content-v2').openBlogPreview(version.post);
+  // Once the lease is held the editor can no longer save: what is read here is what the preview is made from.
+  const recheck = async () => {
+    const post = await db('blog_posts').where({ id: version.post }).first();
+    if (!post || fingerprint(post) !== version.text) throw Object.assign(new Error('post changed'), { code: 'preview_changed' });
+  };
+  const outcome = await require('../../routes/admin-content-v2').openBlogPreview(version.post, { recheck });
   if (outcome.status !== 200) return { failed: true, code: 'refused', error: `No preview was opened: ${outcome.body.error}` };
   return {
     success: true,
@@ -106,6 +112,7 @@ async function commitPreview(version) {
 
 // A failed preview never reaches the public website, so what is left to say is why.
 function previewFailed(err) {
+  if (err.code === 'preview_changed') return CHANGED();
   const { isBlogAuthorError } = require('../../routes/admin-content-v2');
   const why = isBlogAuthorError(err) || err.code === 'BLOG_PR_RETIRE_PENDING' ? err.message : 'the Blog page shows why';
   return { failed: true, code: err.code || 'preview_failed', error: `The preview did not open, and nothing went live: ${why}` };
@@ -169,7 +176,7 @@ async function commit(tool, input) {
   const plan = await tool.build(input);
   if (plan.error) return refusal(`Nothing was done: ${plan.error}`, plan.code, { preview_changed: true });
   if (JSON.stringify(plan._version) !== JSON.stringify(pinned)) {
-    return refusal('The post changed after the card was shown, so nothing was done. Ask again for a fresh card.', 'preview_changed', { preview_changed: true });
+    return CHANGED();
   }
   try {
     return await tool.commit(pinned);

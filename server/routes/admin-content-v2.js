@@ -884,8 +884,10 @@ async function withBlogLifecycleLease({ postId, label, applyAstroFilter, conflic
 const CLAIM_BLOCKING_ASTRO = ['pr_open', 'unpublish_pending'];
 
 // Open the preview PR of one post under the shared lease. Also called in
-// process by the Intelligence Bar (services/intelligence-bar/blog-publish-tools.js).
-function openBlogPreview(postId) {
+// process by the Intelligence Bar (services/intelligence-bar/blog-publish-tools.js),
+// whose `recheck` runs once the lease is held, when no save can change the post
+// any more; it throws to stop before anything is made.
+function openBlogPreview(postId, { recheck = null } = {}) {
   return withBlogLifecycleLease({
     postId,
     label: 'publish-astro',
@@ -896,6 +898,7 @@ function openBlogPreview(postId) {
         : 'Post is already being published.'
     ),
   }, async () => {
+    if (recheck) await recheck();
     const AstroPublisher = require('../services/content-astro/astro-publisher');
     return AstroPublisher.publishAstro(postId, { humanApproved: true });
   });

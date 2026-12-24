@@ -91,6 +91,20 @@ const owner = { fullAccess: true, isAdmin: true };
     expect(publisher.publishAstro).not.toHaveBeenCalled();
   });
 
+  test('a save that lands between the check and the lease stops it before anything is made', async () => {
+    const post = await put();
+    const card = await run('open_blog_preview', post);
+    const route = require('../routes/admin-content-v2');
+    const { openBlogPreview } = route;
+    jest.spyOn(route, 'openBlogPreview').mockImplementation(async (...args) => {
+      await mockTrx('blog_posts').where({ id: post.id }).update({ content: 'Saved just now' });
+      return openBlogPreview(...args);
+    });
+    expect(await confirm('open_blog_preview', post, card)).toMatchObject({ code: 'preview_changed', preview_changed: true });
+    expect(publisher.publishAstro).not.toHaveBeenCalled();
+    expect(await row(post.id)).toMatchObject({ content: 'Saved just now', publish_claimed_at: null });
+  });
+
   test('a preview the content checks refuse says why; any other failure does not read out its insides', async () => {
     const post = await put();
     const card = await run('open_blog_preview', post);
