@@ -14,7 +14,6 @@ const { latLngToWebMercatorPoint } = require('./service-report/map-projection');
 const FRAME = Object.freeze({ zoom: 20, width: 640, height: 340 });
 const NAME = /^([a-z0-9_]{1,40})\/(-?\d{2}\.\d{5}),(-?\d{2}\.\d{5})$/;
 const EARTH_AROUND_M = 2 * Math.PI * 6378137;
-const s3 = new S3Client({ region: config.s3.region, credentials: { accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey } });
 
 const isPhotoName = (value) => typeof value === 'string' && NAME.test(value);
 /** The part of a pin's `ref` that names its photo, for a saved shape: { photo }, or {} on any other picture. */
@@ -32,6 +31,7 @@ function countyFrameUrl(source, { lat, lng }) {
 }
 
 async function saveStationPhoto(name, buffer) {
+  const s3 = new S3Client({ region: config.s3.region, credentials: { accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey } });
   await s3.send(new PutObjectCommand({ Bucket: config.s3.bucket, Key: keyOf(name), Body: buffer, ContentType: 'image/jpeg' }));
 }
 

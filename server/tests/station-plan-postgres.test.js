@@ -192,7 +192,10 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
       const own = 'WHAT WE DID AND WHY\nWe installed 2 bait stations around the home.';
       expect(result(own)).toMatchObject({ body: own, bodySource: 'technician_report', headline: copy.todaysResult.headline });
       expect(result('We installed two bait stations. The stations will be checked every quarter.').bodySource).toBe('technician_report');
-      for (const wrong of ['We found heavy activity at the stations.', 'We checked 2 bait stations and all is well.', 'All stations were inspected.', 'We installed 8 bait stations.', 'We installed eight new rodent bait stations.']) {
+      expect(result('We inspected the outside walls in 2026. We installed 2 bait stations.').bodySource).toBe('technician_report');
+      for (const wrong of ['We found heavy activity at the stations.', 'We checked 2 bait stations and all is well.', 'All stations were inspected.', 'We installed 8 bait stations.', 'We installed eight new rodent bait stations.',
+        'We installed bait stations around the house, 8 in total.', 'Bait stations installed: 8.', 'We installed 2 bait stations. We checked them all.', 'We serviced 2 exterior rodent bait stations.',
+        'We installed 2 bait stations. All bait was intact, with no consumption.']) {
         expect(result(wrong)).toEqual(copy.todaysResult);
       }
       // One written for a pest visit finished with it stays on that visit's report.

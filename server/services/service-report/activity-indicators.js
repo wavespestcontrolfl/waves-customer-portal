@@ -1893,13 +1893,14 @@ const CHECK_FIELDS = ['stations_inaccessible', 'stations_with_activity', 'termit
 const installValues = (values) => values && Object.fromEntries(Object.entries(values)
   .filter(([key, value]) => key !== 'stations_checked' && !(CHECK_FIELDS.includes(key) && NOTHING.includes(String(value)))));
 // `reviewed`: the report the technician read before sending. It is the customer's unless it goes against the recorded facts.
-// Not when it says the new stations were checked, or gives another number of them than went in.
-const STATIONS_CHECKED_RE = /(?<!\bbe )\b(?:checked|inspected)\b[^.\n]*\bstations?\b|\bstations?\b[^.\n]*(?<!\bbe )\b(?:checked|inspected)\b/i;
-const STATION_COUNT_RE = /(\d+)\s+(?:[a-z-]+\s+){0,4}stations?\b/gi;
+// Strict, as the standard words stand in: no sentence about the stations or the bait may give another number than went in, or
+// say anything of their condition.
+const ABOUT_STATIONS_RE = /\b(?:stations?|bait|them)\b/i;
+const CONDITION_RE = /(?<!\bbe )\b(?:checked|inspected|serviced|monitored|refilled)\b|\b(?:consumption|feeding|intact)\b/i;
 function fitsInstall(snapshot, reviewed) {
-  const text = normalizeWordNumbers(reviewed);
-  return Boolean(text) && !STATIONS_CHECKED_RE.test(text)
-    && [...text.matchAll(STATION_COUNT_RE)].every(([, count]) => count === String(snapshot.values?.stations_checked))
+  const count = String(snapshot.values?.stations_checked);
+  const about = normalizeWordNumbers(reviewed).split(/[.!?](?=\s|$)|\n/).filter((sentence) => ABOUT_STATIONS_RE.test(sentence));
+  return Boolean(reviewed) && about.every((sentence) => !CONDITION_RE.test(sentence) && (sentence.match(/\d+/g) || []).every((n) => n === count))
     && !typedBodyContradictions(snapshot.type, snapshot.values, snapshot.activity?.score ?? 0, reviewed).length;
 }
 function asStationInstall(snapshot, reviewed = null) {
