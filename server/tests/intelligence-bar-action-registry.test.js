@@ -473,6 +473,8 @@ const SCOPE_SNAPSHOT = {
     'place_call',
     // send_contract carries customer_id: the document must be that customer's own.
     'send_contract',
+    // new_contract carries customer_id: the document is made for that customer.
+    'new_contract',
     // schedule_sms carries customer_id: the queued text is that customer's own.
     'schedule_sms',
     // mark_en_route carries appointment_id: the visit is that customer's own.

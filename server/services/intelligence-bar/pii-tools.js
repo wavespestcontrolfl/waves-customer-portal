@@ -69,6 +69,8 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'place_call',
   // send_contract previews name the customer and show their email or phone.
   'send_contract',
+  // new_contract previews name the customer and show the whole document.
+  'new_contract',
   // The invoice edit cards name the customer and the invoice (edit_invoice also its title and notes).
   'edit_invoice',
   'archive_invoice',

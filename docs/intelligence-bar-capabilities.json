@@ -21745,7 +21745,29 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "gsEM--VsIUkHH3RiNycfkCNtKC6bKRYg5kakbHIz0p4",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "gsEM--VsIUkHH3RiNycfkCNtKC6bKRYg5kakbHIz0p4",
+      "tools": [
+        "new_contract"
+      ],
+      "domainOperation": "routes/admin-document-templates.js POST /:key/contracts, as registered, through createDraftContractFromBar, then services/document-contract-delivery.js deliverDocumentRequestChannels",
+      "permission": "Administrator only for the bar; action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_NEW_CONTRACT, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct. The whole document, every blank, the recipient and any open one like it are pinned and derived again at Confirm.",
+      "inputsAndEffects": "customer_id, document, the blanks and email or sms. Makes the document as a draft, checks it is the text approved, then emails or texts the customer its link.",
+      "review": "Owner 2026-12-24. Request traced against the create handler.",
+      "verifiedScopes": [
+        "administrator: make and send one new document to the customer, with every blank given by the operator"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "a link without sending, unresolved blanks, a different service address, third parties, and the warranty, builder, termite program and marketing documents",
+          "reason": "Not offered, or refused; those are handled on the Contracts page or made from their certificate or estimate."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-new-contract-postgres.test.js",
+        "server/tests/intelligence-bar-new-contract.test.js"
+      ]
     },
     {
       "id": "82574d3cb477a1ddadea1720",

@@ -2375,6 +2375,14 @@
     "approval": "ui_confirm",
     "scope": "record"
   },
+  "new_contract": {
+    "module": "new-contract-tools.js",
+    "domain": "comms",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
   "schedule_sms": {
     "module": "schedule-sms-tools.js",
     "domain": "comms",
