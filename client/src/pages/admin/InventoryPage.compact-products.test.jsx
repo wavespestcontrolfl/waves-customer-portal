@@ -10,7 +10,7 @@ vi.mock('../../hooks/useRenderedTabBeacon', () => ({ default: () => {} }));
 
 const reply = (data) => ({ ok: true, json: async () => data });
 const STATS = {
-  products: { total: 12, priced: 9, needsPrice: 3, lowStock: 2 },
+  products: { total: 12, priced: 9, needsPrice: 3, inStock: 5, lowStock: 2 },
   vendors: { total: 4 },
   approvals: { pending: 2 },
   restockRequests: { open: 1 },
@@ -98,6 +98,16 @@ afterEach(() => {
 });
 
 describe('Inventory compact layout and products controls', () => {
+  it.each(['admin', 'technician'])('lists only what is in stock from the In Stock tab between All and Low Stock (%s)', async (role) => {
+    mount('tab=products', role);
+    const inStock = await screen.findByRole('button', { name: 'In Stock 5' });
+    expect(inStock.previousElementSibling).toHaveAccessibleName('All 12');
+    expect(inStock.nextElementSibling).toHaveAccessibleName('Low Stock 2');
+    fireEvent.click(inStock);
+    expect(inStock).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(fetch.mock.calls.some(([u]) => String(u).includes('&stock=in'))).toBe(true));
+  });
+
   it('keeps both queue shortcuts beside Low Stock at zero', async () => {
     const original = fetch.getMockImplementation();
     fetch.mockImplementation((url, opts) => String(url).includes('/inventory/stats')
@@ -245,7 +255,7 @@ describe('Inventory compact layout and products controls', () => {
       expect(screen.getByRole('heading', { name: 'Inventory' })).toHaveClass('sr-only', 'md:not-sr-only');
       expect(nav).toHaveClass('inv-section-strip', 'u-scroll-strip');
       const productsBtn = screen.getByRole('button', { name: 'Products' });
-      const pricesBtn = screen.getByRole('button', { name: 'Prices' });
+      const vendorsBtn = within(nav).getByRole('button', { name: /^Vendors/ });
       expect(productsBtn).toHaveAttribute('aria-current', 'page');
       expect(scrollSpy).toHaveBeenCalledWith({ inline: 'center', block: 'nearest' });
       const addProductBtn = screen.getByRole('button', { name: 'Add Product' });
@@ -253,7 +263,6 @@ describe('Inventory compact layout and products controls', () => {
       expect(addProductBtn).toHaveClass('ui-command-action', 'ui-btn-primary', 'inv-add-btn');
       expect(addProductBtn.querySelector('svg')).toBeInTheDocument();
       expect(addProductBtn.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(screen.getByRole('button', { name: 'Vendors' })).toBeInTheDocument();
 
       // ArrowRight moves focus across the horizontal section strip. The Order list sits right after Products, so a
       // phone shows it without a swipe (owner 2026-12-21).
@@ -261,10 +270,10 @@ describe('Inventory compact layout and products controls', () => {
       fireEvent.keyDown(productsBtn, { key: 'ArrowRight' });
       expect(within(nav).getByRole('button', { name: /^Order/ })).toHaveFocus();
 
-      // Selecting Prices moves aria-current and hides Add Product on non-Products tabs.
+      // Selecting Vendors moves aria-current and hides Add Product on non-Products tabs.
       scrollSpy.mockClear();
-      fireEvent.click(pricesBtn);
-      await waitFor(() => expect(pricesBtn).toHaveAttribute('aria-current', 'page'));
+      fireEvent.click(vendorsBtn);
+      await waitFor(() => expect(vendorsBtn).toHaveAttribute('aria-current', 'page'));
       expect(scrollSpy).toHaveBeenCalledWith({ inline: 'center', block: 'nearest' });
       expect(screen.queryByRole('button', { name: 'Add Product' })).not.toBeInTheDocument();
 
@@ -273,8 +282,7 @@ describe('Inventory compact layout and products controls', () => {
       mount('tab=products', 'technician');
       await screen.findByText('Synthetic barrier concentrate');
       expect(screen.queryByRole('button', { name: 'Add Product' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Prices' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Vendors' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Vendors/ })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /4 Vendors/ })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Forecast' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /1 Order/ })).toBeInTheDocument();

@@ -705,7 +705,7 @@ describe("PipelineAnalytics", () => {
 
     const tile = screen.getByRole("button", { name: /Sent/i });
     expect(tile).toHaveTextContent(expected.sub);
-    expect(tile.querySelector(".u-nums").textContent).toBe(expected.sent);
+    expect(tile.querySelector(".font-medium").textContent).toBe(expected.sent);
   });
 
   it("clears the active filter when its own tile is clicked again", () => {
@@ -987,6 +987,19 @@ describe("isCallTodayEstimate", () => {
     for (const [bucket, offer] of cases) {
       expect(bucket(offer, NOW_MS)).toBe(true);
       expect(bucket({ ...offer, undeliveredSelfServe: true }, NOW_MS)).toBe(false);
+    }
+  });
+
+  it("drops an offer from every follow-up bucket once the customer books (owner 2026-12-23)", () => {
+    const cases = [
+      [isCallTodayEstimate, viewedOffer(10)],
+      [isGoingColdEstimate, viewedOffer(72)],
+      [isFollowUpOverdueEstimate, viewedOffer(8 * 24)],
+      [isFollowUpOverdueEstimate, estimate({ status: "sent", sentAt: hoursAgo(80) })],
+    ];
+    for (const [bucket, offer] of cases) {
+      expect(bucket({ ...offer, bookedSinceSent: false }, NOW_MS)).toBe(true);
+      expect(bucket({ ...offer, bookedSinceSent: true }, NOW_MS)).toBe(false);
     }
   });
 

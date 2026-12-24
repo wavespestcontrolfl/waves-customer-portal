@@ -172,7 +172,6 @@ policy On Failure (10 retries), draining 30 s and overlap 0.
 In Railway → your service → "Shell" tab:
 ```bash
 cd server && npx knex migrate:latest
-npx knex seed:run  # only for demo data
 ```
 
 ### Step 7: Custom Domain

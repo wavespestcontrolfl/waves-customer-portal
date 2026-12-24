@@ -1,10 +1,8 @@
 // admin-ui-standard: v1
-// What each truck needs for the day (owner 2026-12-23). A technician sees their own truck; the office sees every one, and
+// What each truck needs for the day (owner 2026-12-23), as the Truck tab of Schedule. A technician sees their own truck; the office sees every one, and
 // opens a truck to the same two views.
 import { useEffect } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router-dom';
-import { Truck } from 'lucide-react';
-import AdminCommandHeader from '../../components/admin/AdminCommandHeader';
 import { useStaffChatRead } from '../../components/admin/StaffChat';
 import OrderCart, { LowGroup } from '../../components/schedule/OrderCart';
 import { StockOrdersProvider, useStockOrders } from '../../components/schedule/StockOrders';
@@ -89,10 +87,10 @@ function LoadState({ rows, error, reload }) {
   return rows ? null : <ActionFeedback>Loading</ActionFeedback>;
 }
 
-// On a phone the two views are tabs, once there is one truck to show: the technician's own, or the one the office opened.
+// On a phone the two views are a second row of tabs, once there is one truck to show: the technician's own, or the one the office opened.
 const hasTabs = ({ rows, isAdmin, openId, wide }) => !wide && Boolean(isAdmin ? rows?.some((row) => row.technicianId === openId) : rows?.length);
 
-export default function TruckPage() {
+export default function TruckPage({ renderHubHeader }) {
   const role = (useOutletContext()?.user || getAdminUser())?.role;
   const isAdmin = role === 'admin';
   const wide = !useIsMobile(1024);
@@ -100,14 +98,19 @@ export default function TruckPage() {
   const { rows, error, reload, recheck } = useTruckDay();
   const change = (changes) => setParams((had) => withParams(had, changes), { replace: true });
 
-  const view = params.get('tab') === 'stops' ? 'stops' : 'ready';
+  const view = params.get('view') === 'stops' ? 'stops' : 'ready';
   const openId = params.get('tech');
   return (
-    <UiSurface density="comfortable" className="mx-auto min-h-full max-w-[1400px] text-14 text-zinc-900 pb-36 md:pb-6">
-      <AdminCommandHeader title="Truck" icon={Truck} sections={hasTabs({ rows, isAdmin, openId, wide }) ? SECTIONS : []} activeKey={view} onSectionChange={(tab) => change({ tab: tab === 'ready' ? null : tab })} />
+    <UiSurface density="comfortable" className="min-h-full text-14 text-zinc-900 pb-36 md:pb-6">
+      {renderHubHeader({
+        secondarySections: hasTabs({ rows, isAdmin, openId, wide }) ? SECTIONS : [],
+        secondaryActiveKey: view,
+        onSecondaryChange: (next) => change({ view: next === 'ready' ? null : next }),
+        secondaryAriaLabel: 'Truck view',
+      })}
       <StockOrdersProvider isAdmin={isAdmin} onStale={recheck}>
         <LoadState rows={rows} error={error} reload={reload} />
-        {rows && isAdmin && <OfficeTrucks rows={rows} openId={openId} onOpen={(tech) => change({ tech, tab: null })} view={view} wide={wide} />}
+        {rows && isAdmin && <OfficeTrucks rows={rows} openId={openId} onOpen={(tech) => change({ tech, view: null })} view={view} wide={wide} />}
         {rows && !isAdmin && <TechnicianTruck row={rows[0]} view={view} wide={wide} />}
         <OrderCart />
       </StockOrdersProvider>

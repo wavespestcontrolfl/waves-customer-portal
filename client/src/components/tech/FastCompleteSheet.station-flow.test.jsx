@@ -55,7 +55,8 @@ const VISIT = {
 };
 const circle = { type: 'circle', cx: 0.4, cy: 0.5, r: 0.03 };
 const station = (n, program = 'termite', extra = {}) => ({ id: `st-${program}-${n}`, number: n, program, label: null, geometryImage: circle, staleMark: false, ...extra });
-const TERMITE_REGISTRY = { available: true, stationsLoaded: true, stations: [station(1), station(2), station(3), station(4)] };
+const IMAGE = { url: 'map.png', width: 640, height: 340, center: { lat: 27.4, lng: -82.5 }, zoom: 20 };
+const TERMITE_REGISTRY = { available: true, image: IMAGE, stationsLoaded: true, stations: [station(1), station(2), station(3), station(4)] };
 const NOTE = 'Station 2 had activity. I replaced the bait in 3.';
 const TERMITE_READ = {
   available: true, status: 'read', type: 'termite_bait_station', heard: {}, unclearFields: [],
@@ -245,13 +246,15 @@ describe('the map edited after the report is written', () => {
 
 describe('what holds the report until the stations are put right', () => {
   // Generate is held too, so the first report is never written without the
-  // station read; the footer says why and the header offers the Full form.
-  const heldWith = async (registry, message, request = makeRequest({ registry })) => {
+  // station read; the footer says why. The header offers the Full form only when the
+  // map that would put it right can't be shown.
+  const heldWith = async (registry, message, { fullForm = false } = {}) => {
+    const request = makeRequest({ registry });
     await openSheet(request);
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
     await waitFor(() => expect(screen.getAllByText(message).length).toBeGreaterThan(0), { timeout: 10000 });
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
-    expect(screen.getByRole('button', { name: /full form/i })).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: /full form/i })).toHaveLength(fullForm ? 1 : 0);
     expect(request.bodies('/typed-facts')).toEqual([]);
     expect(request.bodies('generate-report')).toEqual([]);
     return request;
@@ -263,15 +266,17 @@ describe('what holds the report until the stations are put right', () => {
   }, 20000);
 
   test('a registry that failed to load, or a map that is not available', async () => {
-    await heldWith(new Error('network'), 'Couldn’t load this property’s stations. Load them again.');
+    await heldWith(new Error('network'), 'Couldn’t load this property’s stations. Load them again.', { fullForm: true });
     cleanup();
-    await heldWith({ available: true, stationsLoaded: false, stations: [] }, 'Couldn’t load this property’s stations. Load them again.');
+    await heldWith({ available: true, stationsLoaded: false, stations: [] }, 'Couldn’t load this property’s stations. Load them again.', { fullForm: true });
     cleanup();
-    await heldWith({ available: false, reason: 'missing_coordinates' }, 'Couldn’t load this property’s stations. Load them again.');
+    await heldWith({ available: false, reason: 'missing_coordinates' }, 'Couldn’t load this property’s stations. Load them again.', { fullForm: true });
   }, 40000);
 
   test('a property with no station on record', async () => {
-    await heldWith({ available: true, stationsLoaded: true, stations: [] }, 'No stations on the map yet. Add them to the map.');
+    await heldWith({ available: true, image: IMAGE, stationsLoaded: true, stations: [] }, 'No stations on the map yet. Add them to the map.');
+    cleanup();
+    await heldWith({ available: true, stationsLoaded: true, stations: [] }, 'Couldn’t load a map to place this property’s stations on. Use the Full form.', { fullForm: true });
   }, 20000);
 
   test('only the visit\'s own program counts: a rodent station beside a termite visit is not on the sheet', async () => {
@@ -627,23 +632,44 @@ describe('a visit the tech closes as an inspection only', () => {
   }, 30000);
 });
 
-describe('the Full form stays reachable on a station visit', () => {
-  const fullFormButton = () => screen.queryByRole('button', { name: /full form/i });
+describe('a visit the customer declined', () => {
+  const decline = () => fireEvent.click(within(screen.getByRole('group', { name: 'Visit' })).getByRole('button', { name: 'Customer declined' }));
 
-  test('it is a link at the bottom of both steps, not in the header', async () => {
-    const request = makeRequest();
+  test('claims no station, asks for no review, and is not called billed or unbilled', async () => {
+    const request = makeRequest({ typedFacts: { ...TERMITE_READ, stationRead: undefined, stationExceptions: undefined } });
     await openSheet(request);
-    expect(fullFormButton().closest('header')).toBeNull();
-    await generate();
-    expect(within(stationsCard()).getByText('4 stations, 2 flagged, the rest OK')).toBeTruthy();
-    expect(fullFormButton().closest('header')).toBeNull();
+    decline();
+    expect(within(stationsCard()).getByText('No stations checked')).toBeTruthy();
+    expect(screen.queryByText(/won’t be billed/)).toBeNull();
+    await generate('Station 2 had activity last time. Customer sent me away today.');
+    expect(request.bodies('/typed-facts')[0]).not.toHaveProperty('stations');
+    expect(request.bodies('generate-report')[0]).not.toHaveProperty('stationChecks');
+    const body = await send(request);
+    expect(body).toMatchObject({ visitOutcome: 'customer_declined', requestReview: false, reviewSuppression: 'customer_declined', sendCompletionSms: true });
+    expect(body).not.toHaveProperty('termiteStations');
+    expect(body).not.toHaveProperty('stationRosterSeen');
+    expect(body.structuredFindings.values).toMatchObject({ total_stations: '4', stations_checked: '0', stations_inaccessible: '0', stations_with_activity: '0' });
   }, 30000);
 
-  test('a typed visit with no stations flow keeps the rule it had: no Full form until the sheet says it is needed', async () => {
-    const request = makeRequest({ typedFacts: { ...TERMITE_READ, stationRead: undefined, stationExceptions: undefined } });
-    await openSheet(request, { ...TERMITE, stationsFlow: false });
-    expect(fullFormButton()).toBeNull();
-  }, 20000);
+  test('stations that did not load do not hold it', async () => {
+    const request = makeRequest({ registry: new Error('network'), typedFacts: { ...TERMITE_READ, stationRead: undefined, stationExceptions: undefined } });
+    await openSheet(request);
+    decline();
+    await generate('Customer declined.');
+    const { values } = (await send(request)).structuredFindings;
+    expect(values.stations_checked).toBe('0');
+    expect(values).not.toHaveProperty('total_stations');
+  }, 30000);
+});
+
+describe('the Full form on a station visit', () => {
+  test('is not offered: the sheet has every way the visit can end', async () => {
+    const request = makeRequest();
+    await openSheet(request);
+    expect(screen.queryByRole('button', { name: /full form/i })).toBeNull();
+    await generate();
+    expect(screen.queryByRole('button', { name: /full form/i })).toBeNull();
+  }, 30000);
 });
 
 describe('a read that is refreshed or whose roster went stale', () => {

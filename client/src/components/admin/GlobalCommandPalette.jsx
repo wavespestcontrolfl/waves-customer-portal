@@ -168,7 +168,6 @@ function adminFetch(path, options = {}) {
 const ROUTE_CONTEXT_MAP = {
   "/admin/today": "schedule", // the technician field workspace: Today is grouped with Schedule
   "/admin/schedule": "schedule",
-  "/admin/truck": "schedule",
   "/admin/dispatch": "dispatch",
   "/admin/dashboard": "dashboard",
   "/admin": "dashboard",

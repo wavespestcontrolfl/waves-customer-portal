@@ -665,7 +665,7 @@ describe("isPerBasisUnit", () => {
       "fl_oz/gal", "g/gal", "ml/gal", "fl_oz/100gal", "oz/100gal", "g/spot",
       "ml/inch dbh", "g/inch dbh", "ml/palm", "oz/acre", "fl_oz/acre",
       "lb/acre", "gal/acre", "lb/100sf", "each/100sf", "each/acre",
-      "fl_oz/50ft", "each/20ft", "each/station", "each/placement",
+      "fl_oz/50ft", "each/15ft", "each/20ft", "each/station", "each/placement",
       "lb/gal", "gal/gal",
     ]) {
       expect(isPerBasisUnit(unit)).toBe(true);

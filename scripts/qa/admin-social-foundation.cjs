@@ -15,7 +15,10 @@ RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$=()=>{}; window.
 const React = (await import('/node_modules/.vite/deps/react.js')).default;
 const { createRoot } = (await import('/node_modules/.vite/deps/react-dom_client.js')).default;
 const Page = (await import('/src/pages/admin/SocialMediaPage.jsx')).default;
-createRoot(document.getElementById('root')).render(React.createElement(Page));
+const source = await (await fetch('/src/pages/admin/SocialMediaPage.jsx')).text();
+const routerPath = source.match(/from "([^"]*react-router-dom[^"]*)"/)[1];
+const { BrowserRouter } = await import(routerPath);
+createRoot(document.getElementById('root')).render(React.createElement(BrowserRouter, null, React.createElement(Page)));
 </script></body></html>`;
 
 function visibleTypography() {
@@ -78,7 +81,7 @@ async function main() {
             },
           };
         } else if (requestPath === "/api/admin/social-media/stats") body = { total: 8, published: 7, failed: 1, last7d: 3 };
-        else if (requestPath === "/api/admin/social-media/history?limit=20") body = { posts: [{ id: "post-1", title: "Synthetic social post", status: "published", created_at: "2026-09-11T14:00:00Z", platforms_posted: [{ platform: "facebook", success: true }] }] };
+        else if (requestPath === "/api/admin/social-media/history?limit=20") body = { posts: [{ id: "post-1", title: "Synthetic social post", status: "published", created_at: "2026-09-11T14:00:00Z", platforms_posted: [{ platform: "facebook", success: true }] }, { id: "post-2", title: "Synthetic failed post", status: "failed", source_url: "https://example.invalid/a-long-synthetic-address-for-one-post", created_at: "2026-09-10T14:00:00Z", platforms_posted: [{ platform: "gbp", location: "Venice", success: false, error: "Synthetic token for this location has expired" }] }] };
         else if (requestPath === "/api/admin/social-media/health") body = { checkedAt: "2026-09-11T14:00:00Z", credentials: [{ platform: "facebook", status: "healthy", details: { pageName: "Waves", linkedInstagramUsername: "waves" } }, { platform: "instagram", status: "healthy", details: { username: "waves", quotaUsage: 2 } }] };
         else if (requestPath === "/api/admin/social-media/alerts") body = { active: false };
         else if (requestPath === "/api/admin/social-media/autonomous/status") body = { enabled: true, globalAutomationEnabled: true, channels: ["gbp", "facebook"] };
@@ -123,6 +126,11 @@ async function main() {
       const previewWrite = report.requests.filter((item) => item.width === width && item.path.endsWith("/campaign-builder/preview")).at(-1);
       assert.equal(previewWrite.method, "POST");
       assert.equal(previewWrite.body.topic, "rodent pressure");
+
+      await page.getByRole("button", { name: "Posts", exact: true }).click();
+      await page.getByRole("button", { name: "History", exact: true }).click();
+      await page.getByText("Synthetic failed post", { exact: true }).waitFor();
+      await capture("history");
 
       await page.getByRole("button", { name: "Automation", exact: true }).click();
       await page.getByText("Blog RSS Feed", { exact: true }).waitFor();

@@ -130,6 +130,7 @@ export function StationZoomStack({ zoomLevel, canPan, disabled, onZoom, onReset 
 }
 
 export function StationSelectedControls({
+  noun = 'station',
   selected, showStatuses, statusEntries, statusLabel, statusOf, armedMoveKey,
   canUndoMove, disabled, dark, ink, mutedInk, hairline, accent, chipStyle,
   onSetStatus, onToggleArmMove, onNudge, onUndoMove, onRemove,
@@ -171,7 +172,7 @@ export function StationSelectedControls({
           >
             Move pin
           </button>
-          <span role="group" aria-label={`Fine-adjust station ${selected.number}`} style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+          <span role="group" aria-label={`Fine-adjust ${noun} ${selected.number}`} style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
             {STATION_NUDGE_BUTTONS.map(({ label, name, dx, dy }) => (
               <button key={name} type="button" aria-label={name} disabled={disabled} onClick={() => onNudge(dx, dy)} style={nudgeStyle}>
                 {label}
@@ -191,7 +192,7 @@ export function StationSelectedControls({
         onClick={onRemove}
         style={{ padding: '4px 12px', borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: disabled ? 'default' : 'pointer', background: 'transparent', color: dark ? '#f87171' : '#b91c1c', border: `1px solid ${dark ? '#7f1d1d' : '#fecaca'}`, opacity: disabled ? 0.5 : 1 }}
       >
-        {selected.id ? 'Retire station' : 'Remove'}
+        {selected.id ? `Retire ${noun}` : 'Remove'}
       </button>
     </>
   );

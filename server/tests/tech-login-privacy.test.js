@@ -81,7 +81,13 @@ describe('M4: a customer-text alert reaches a technician only for that technicia
     await triggerNotification('sms_reply', { ...ownText, message: 'The gate is open' });
     const stored = NotificationService.notifyAdmin.mock.calls.map((c) => c[3].metadata.payload);
     expect(JSON.stringify(stored[0])).not.toContain('123456789012');
-    expect(stored.map((p) => p.billing)).toEqual([true, undefined]);
+    expect(stored.map((p) => p.billing)).toEqual([true, false]);
+  });
+
+  test('a text the sender marked as billing (one piece of a card number) rings the office only', async () => {
+    await triggerNotification('sms_reply', { ...ownText, message: '4242', billing: true });
+    expect(pushedIds()).toEqual([['admin-1']]);
+    expect(NotificationService.notifyAdmin.mock.calls.at(-1)[3].metadata.payload.billing).toBe(true);
   });
 
   test.each(['My card is 4242 4242 4242 4242', 'My account number is changing'])('a text with card or account details rings the office only, gate on or off: %s', async (message) => {

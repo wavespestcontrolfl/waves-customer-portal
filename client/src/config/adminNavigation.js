@@ -105,16 +105,16 @@ export const ADMIN_NAV_ITEMS = {
     path: "/admin/schedule",
     sectionPaths: ["/admin/dispatch"],
     label: "Schedule",
-    keywords: ["dispatch", "calendar", "appointments", "board"],
+    keywords: ["dispatch", "calendar", "appointments", "board", "truck", "load", "low stock", "gas", "tools", "gate codes", "ready", "stops"],
     icon: Calendar,
   },
-  // What each truck needs for the day: a technician sees their own, the office every one (owner 2026-12-23).
+  // A Schedule section since 2026-12-24; metadata stays for usage history.
   truck: {
     id: "truck",
     path: "/admin/truck",
     label: "Truck",
-    keywords: ["load", "low stock", "gas", "tools", "gate codes", "ready", "stops"],
     icon: Truck,
+    hiddenFromMenu: true,
   },
   staff: {
     id: "staff",
@@ -396,7 +396,7 @@ const FIELD_OPS_ITEM_IDS = [
 ];
 
 const NAV_SECTION_DEFINITIONS = [
-  { section: "Daily", itemIds: ["alerts", "schedule", "truck", "communications", "pipeline", "customers", "dashboard", "today"] },
+  { section: "Daily", itemIds: ["alerts", "schedule", "communications", "pipeline", "customers", "dashboard", "today"] },
   { section: "Money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes"] },
   { section: "Field", itemIds: FIELD_OPS_ITEM_IDS },
   { section: "Growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"] },
@@ -488,7 +488,7 @@ const WORKSPACE_GROUPS = [
     label: "Daily",
     icon: Calendar,
     alwaysOpen: true,
-    itemIds: ["alerts", "schedule", "truck", "communications", "pipeline", "customers", "dashboard", "today"],
+    itemIds: ["alerts", "schedule", "communications", "pipeline", "customers", "dashboard", "today"],
     section: "Daily",
   },
   {
@@ -527,12 +527,13 @@ const WORKSPACE_GROUPS = [
 // are System links. Group ids are saved on each device, so they stay as they are.
 const MOBILE_BUSINESS_GROUPS = [
   { id: "money", label: "Money", icon: Landmark, itemIds: ["invoices", "alerts", "dashboard", "recovery", "payers", "banking", "taxes"] },
-  { id: "fieldOps", label: "Field", icon: Wrench, itemIds: ["truck", "today", ...FIELD_OPS_ITEM_IDS] },
+  { id: "fieldOps", label: "Field", icon: Wrench, itemIds: ["today", ...FIELD_OPS_ITEM_IDS] },
   { id: "growth", label: "Growth", icon: Megaphone, itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"] },
   { id: "team", label: "Company", icon: Users, itemIds: ["staff"] },
 ];
 // Sections of Schedule a technician's phone Menu also lists, so they are findable there.
 const TECH_SCHEDULE_LINKS = [
+  { id: "scheduleTruck", path: "/admin/dispatch?tab=truck", label: "Truck", icon: Truck },
   { id: "scheduleScoreboard", path: "/admin/dispatch?tab=scoreboard", label: "Scoreboard", icon: Star },
   { id: "scheduleProtocols", path: "/admin/dispatch?tab=protocols", label: "Protocols", icon: ClipboardList },
   { id: "scheduleReports", path: "/admin/dispatch?tab=reports", label: "Reports", icon: FileText },

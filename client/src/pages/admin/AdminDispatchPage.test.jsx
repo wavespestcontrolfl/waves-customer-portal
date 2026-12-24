@@ -55,6 +55,15 @@ vi.mock("./NeighborhoodGateCodesPage", () => ({
   ),
 }));
 
+vi.mock("./TruckPage", () => ({
+  default: ({ renderHubHeader }) => (
+    <div>
+      {renderHubHeader({ secondarySections: [{ key: "ready", label: "Ready" }, { key: "stops", label: "Stops" }], secondaryAriaLabel: "Truck view" })}
+      <div>Truck workspace</div>
+    </div>
+  ),
+}));
+
 vi.mock("./DispatchBoardPage", () => ({
   default: () => <div>Dispatch board workspace</div>,
 }));
@@ -232,6 +241,19 @@ describe("AdminDispatchPage", () => {
     expect(screen.getByRole("navigation", { name: "Gate codes view" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "+ New gate code" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add Appointment" })).not.toBeInTheDocument();
+  });
+
+  it.each(["admin", "technician"])("opens Truck as a Schedule tab under one header for %s, and leaves its truck and view behind", async (role) => {
+    localStorage.setItem("waves_admin_user", JSON.stringify({ role }));
+    renderSchedule("/admin/dispatch?tab=truck&tech=t1&view=stops");
+    expect(await screen.findByText("Truck workspace")).toBeInTheDocument();
+    expect(screen.getAllByRole("navigation", { name: "Schedule section" })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Truck" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("navigation", { name: "Truck view" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Add / })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Protocols" }));
+    expect(await screen.findByText("Shared protocol library workspace")).toBeInTheDocument();
+    expect(screen.getByTestId("location-search").textContent).toBe("/admin/dispatch?tab=protocols");
   });
 
   it("shows a technician what waits above Schedule, and holds the section while a reply is sending", async () => {

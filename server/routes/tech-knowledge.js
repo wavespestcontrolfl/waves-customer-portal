@@ -20,6 +20,7 @@ const { resolveProductUseSites } = require('../services/product-use-rates');
 const { photoFile } = require('../services/species-library-photos');
 const { approvedStaffEntry, lookAlikesOf, staffEntry } = require('../services/species-staff-entry');
 const { approvedPhotos, approvedPhotosOf } = require('../services/pest-id-photos');
+const { productDocumentUrl, readDocument } = require('../services/product-document-cache');
 const { GUIDE_PATHS, loadLawnGuides } = require('../services/lawn-guides');
 
 const RETIRED_MIRROR_SOURCES = ['auto-sync', 'wiki-sync', 'wiki-import'];
@@ -336,6 +337,22 @@ router.get('/species/:slug', async (req, res, next) => {
     const photos = await approvedPhotosOf(entry.slug).catch((err) => { logger.warn(`[tech-knowledge] Pest ID pictures not read: ${err.message}`); return []; });
     res.setHeader('Cache-Control', 'private, no-store');
     return res.json({ entry: { ...staffEntry(entry, photos), lookAlikes: lookAlikesOf(entry.slug) } });
+  } catch (err) { return next(err); }
+});
+
+// GET /api/tech/knowledge/products/:id/documents/:type   (label | sds)
+// A catalog product's own label or safety sheet as a PDF, for the viewer that opens over a stop. The address is always the
+// catalog's, never the caller's. 502: the maker's site did not hand it over, and the screen links to it instead.
+const PRODUCT_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+router.get('/products/:id/documents/:type', async (req, res, next) => {
+  const { id, type } = req.params;
+  try {
+    const url = PRODUCT_ID.test(id) ? await productDocumentUrl(id, type) : null;
+    if (!url) return res.status(404).json({ error: 'Document not found' });
+    const bytes = await readDocument(url).catch((err) => { logger.warn(`[tech-knowledge] ${type} of product ${id} not read: ${err.message}`); return null; });
+    if (!bytes) return res.status(502).json({ error: 'This document did not load from its site.' });
+    res.setHeader('Cache-Control', 'private, no-cache');
+    return res.type('application/pdf').send(bytes);
   } catch (err) { return next(err); }
 });
 

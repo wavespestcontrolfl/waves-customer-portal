@@ -1,5 +1,8 @@
 // admin-ui-standard: v1
 import { CompactStatSummary } from "../../../components/admin/CompactStatSummary";
+import {
+  BarList, CHART_ALERT, CHART_PRIOR, CHART_SUCCESS, CHART_WARN, ChartFigures, SplitBar,
+} from "../../../components/dashboard/chartPrimitives";
 import { CardBody, cn } from "../../../components/ui";
 import { Empty, ErrorRow, MilestoneTag, ROW, Section, StatusTag, fc, fd, friendName, promoterName } from "./parts";
 
@@ -9,15 +12,28 @@ function MonthSection({ month, failed, onRetry }) {
   if (failed) return <ErrorRow what="this month's referrals" onRetry={onRetry} />;
   if (!month) return <Empty>Loading this month...</Empty>;
   const { funnel, financial } = month;
-  return <Section title="This month"><CardBody><CompactStatSummary ariaLabel="Referrals this month" items={[
-    { label: "Clicks", value: funnel.clicks, sub: `${funnel.uniqueClicks} unique` },
-    { label: "Referrals", value: funnel.referrals, sub: `${funnel.clickToReferralRate}% click-to-ref` },
-    { label: "Converted", value: funnel.converted, sub: `${funnel.conversionRate}% rate` },
-    { label: "Lost", value: funnel.lost },
-    { label: "Pending", value: funnel.pending },
-    { label: "Monthly value", value: fd(financial.totalMonthlyValue), sub: "from converted refs" },
-    { label: "Est. annual revenue", value: fd(financial.estimatedAnnualRevenue) },
-  ]} /></CardBody></Section>;
+  // A referral the office has contacted, or a replaced one, is none of the three counts.
+  const other = Math.max(0, funnel.referrals - funnel.converted - funnel.pending - funnel.lost);
+  return <Section title="This month"><CardBody className="space-y-4">
+    <BarList label="Referrals this month" rows={[
+      { label: "Clicks", amount: funnel.clicks, value: `${funnel.clicks} · ${funnel.uniqueClicks} unique` },
+      { label: "Referrals", amount: funnel.referrals, value: `${funnel.referrals} · ${funnel.clickToReferralRate}% of unique clicks` },
+      { label: "Converted", amount: funnel.converted, value: `${funnel.converted} · ${funnel.conversionRate}% of referrals`, color: CHART_SUCCESS },
+    ]} />
+    {funnel.referrals > 0 && <div>
+      <h3 className="m-0 mb-2 text-ui-body font-medium text-ink-secondary">Where they stand</h3>
+      <SplitBar parts={[
+        { label: "Converted", amount: funnel.converted, color: CHART_SUCCESS },
+        { label: "Pending", amount: funnel.pending, color: CHART_PRIOR },
+        { label: "Lost", amount: funnel.lost, color: CHART_ALERT },
+        ...(other > 0 ? [{ label: "Other", amount: other, color: CHART_WARN }] : []),
+      ]} />
+    </div>}
+    <ChartFigures items={[
+      ["Monthly value", fd(financial.totalMonthlyValue)],
+      ["Est. annual revenue", fd(financial.estimatedAnnualRevenue)],
+    ]} />
+  </CardBody></Section>;
 }
 
 function TopPromoters({ promoters }) {

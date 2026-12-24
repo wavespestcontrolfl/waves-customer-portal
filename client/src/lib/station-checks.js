@@ -40,23 +40,28 @@ export const STATION_STATUS_UI = {
 export const STATION_PROGRAM_UI = {
   termite: {
     title: "Bait station map",
+    noun: "station",
     hint: "Every station starts as OK — tap a pin to flag activity, service, or no access.",
     activityLabel: "Activity",
     activityCounter: "with activity",
   },
   rodent: {
     title: "Rodent bait station map",
+    noun: "station",
     hint: "Every station starts as OK — tap a pin to flag consumption, service, or no access.",
     activityLabel: "Consumption",
     activityCounter: "with consumption",
   },
   trapping: {
     title: "Rodent trap map",
+    noun: "trap",
     hint: "Every trap starts as OK — tap a pin to record a capture, service, or no access.",
     activityLabel: "Capture",
     activityCounter: "with captures",
   },
 };
+// What one pin of a program is called.
+export const pinNoun = (program) => STATION_PROGRAM_UI[program].noun;
 export function stationStatusLabel(status, program) {
   if (status === "activity") return STATION_PROGRAM_UI[program]?.activityLabel || "Activity";
   return STATION_STATUS_UI[status]?.label || status;

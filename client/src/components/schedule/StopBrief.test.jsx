@@ -98,3 +98,91 @@ it('opens cut-off notes from the last visit in place with a tap, and leaves shor
   expect(screen.queryByRole('button', { name: /Treated the lanai/ })).toBeNull();
   long.mockRestore(); shown.mockRestore();
 });
+
+it('leads with why we are here and what we promised, each with where and when it was said', async () => {
+  adminFetch.mockResolvedValue({ facts: { past_visits: [], visit_context: {
+    why: { source: 'call', at: '2026-12-20T15:00:00Z', text: 'Fire ants by the front door.' },
+    we_owe: [{ text: 'Check the lanai', since: '2026-12-21', source: 'sms' }],
+    waiting: [{ text: 'Wants the lawn report', since: '2026-12-22', source: 'email' }],
+    emails: [{ text: 'Asks if the spray is safe for dogs.', since: '2026-12-19' }], account_wide: false,
+  } } });
+  render(show({ ...VISIT, propertyAlerts: [
+    { type: 'chemical', text: 'Asthma in the home' }, { type: 'pet', text: '[call 2026-12-20] Dog: uses front door' },
+    { type: 'special', text: '[call 2026-12-20] Community/HOA: Twin Rivers' }, { type: 'new_customer', text: 'New customer — first visit' },
+  ] }));
+  await act(async () => {});
+  expect(screen.queryByText('Fire ants by the front door.')).toBeNull();
+  showMore();
+  const rows = [...document.querySelectorAll('.stop-brief-row')].map((row) => [...row.children].map((cell) => cell.textContent));
+  expect(rows).toEqual([
+    ['Sensitivity', 'Asthma in the home'],
+    ['Why', 'Fire ants by the front door.call, Dec 20'],
+    ['We owe', 'Check the lanaitext, Dec 21'],
+    ['Waiting', 'Wants the lawn reportemail, Dec 22'],
+    ['Emailed', 'Asks if the spray is safe for dogs.Dec 19'],
+    ['Dog', 'uses front doorcall, Dec 20'],
+    ['Community/HOA', 'Twin Riverscall, Dec 20'],
+    ['Last visit', 'None yet, new customer'],
+  ]);
+});
+
+it('shows the home note, away lines, visit note and mowing days, and a booking note only once', async () => {
+  const answer = {
+    ...brief({ kind: 'booking_note', text: 'Text me first' }),
+    homeNote: { customerId: 'c1', note: { body: 'Spigot is behind the hedge' } }, awayWatch: { lines: ['Away until Jan 3'] },
+  };
+  adminFetch.mockResolvedValue(answer);
+  const visit = { ...VISIT, propertyAlerts: [
+    { type: 'note', text: 'Text me first' }, { type: 'note', text: 'Bring the ladder' }, { type: 'mowing', text: 'Mowed on Tuesdays' },
+  ] };
+  const { rerender } = render(show(visit));
+  showMore();
+  for (const text of ['Spigot is behind the hedge', 'Away until Jan 3', 'Bring the ladder', 'Mowed on Tuesdays', 'Text me first']) {
+    expect(await screen.findByText(text)).toBeVisible();
+  }
+  rerender(show({ ...visit, customerId: 'c2' }));
+  await act(async () => {});
+  expect(screen.queryByText('Spigot is behind the hedge')).toBeNull();
+});
+
+it('says the words may be about another home when the customer has several', async () => {
+  adminFetch.mockResolvedValue({ facts: { visit_context: { why: { source: 'lead', at: '2026-12-20T15:00:00Z', text: 'Lawn care' }, account_wide: true } } });
+  render(show(VISIT));
+  showMore();
+  expect(await screen.findByText('quote request, Dec 20, may be about another home')).toBeVisible();
+});
+
+it.each([
+  ['Text me first\nBring the ladder', 'Bring the ladder'],
+  ['Self-booked. Notes: Text me first — Unit: 5', 'Unit: 5'],
+  ['Self-booked. Notes: Text me first', null],
+  ['Text me first thing in the morning', 'Text me first thing in the morning'],
+])('takes only the words already under Customer asked out of the visit note %j', async (note, left) => {
+  adminFetch.mockResolvedValue(brief({ kind: 'booking_note', text: 'Text me first' }));
+  render(show({ ...VISIT, propertyAlerts: [{ type: 'note', text: note }] }));
+  await act(async () => {});
+  showMore();
+  const row = [...document.querySelectorAll('.stop-brief-row')].find((el) => el.children[0].textContent === 'Visit');
+  expect(row ? row.children[1].textContent : null).toBe(left);
+});
+
+it('names the service behind each reason and note on a stop with two, and shows shared words once', async () => {
+  const context = (text) => ({ facts: { visit_context: {
+    why: { source: 'call', at: '2026-12-20T15:00:00Z', text }, we_owe: [{ text: 'Check the lanai', since: '2026-12-21', source: 'sms' }], waiting: [], account_wide: false,
+  } } });
+  adminFetch.mockImplementation(async (path) => context(path.includes('/v1/') ? 'Ants in the kitchen.' : 'Brown spots in the lawn.'));
+  const mowing = { type: 'mowing', text: 'Mowed on Tuesdays' };
+  render(<MemoryRouter><StopBrief onOpenDetails={vi.fn()} services={[
+    { ...VISIT, serviceType: 'Pest Control', propertyAlerts: [mowing] },
+    { ...VISIT, id: 'v2', serviceType: 'Lawn Assessment', propertyAlerts: [mowing, { type: 'note', text: 'Bring the soil probe' }] },
+  ]} /></MemoryRouter>);
+  await act(async () => {});
+  showMore();
+  expect([...document.querySelectorAll('.stop-brief-row')].map((row) => [...row.children].map((cell) => cell.textContent))).toEqual([
+    ['Why', 'Ants in the kitchen.Pest Control, call, Dec 20'],
+    ['Why', 'Brown spots in the lawn.Lawn Assessment, call, Dec 20'],
+    ['We owe', 'Check the lanaitext, Dec 21'],
+    ['Mowing', 'Mowed on Tuesdays'],
+    ['Visit', 'Bring the soil probeLawn Assessment'],
+  ]);
+});

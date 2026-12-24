@@ -11,7 +11,7 @@
  */
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
-const { scrubPansDetailed, scrubSegments } = require('../utils/pan-scrub');
+const { scrubPansDetailed, scrubSegments, luhnValid } = require('../utils/pan-scrub');
 const { scrubNoteText } = require('../utils/note-secret-scrubber');
 const { scrubSecretText } = require('../utils/secret-text-scrubber');
 const { isSmsReaction } = require('./sms-intent');
@@ -140,6 +140,91 @@ function draftHasCardDetails(draft) {
 // What a technician reads in place of such a text. An admin who holds a technician line reads the text itself.
 const HIDDEN_NOTE = 'A message with card or account details. The office has it.';
 const textForTechnician = (body, role) => (role !== 'admin' && hasCardCredentials(body) ? HIDDEN_NOTE : String(body || '').trim());
+
+// A card number can come as several short texts, and no one of them reads as a card. Read with the same phone's other texts within
+// half an hour, a text is such a piece when together they hold a card number (sequenceHeldIds, or the digits of texts in a row with
+// any words between them), or when it is numbers only and another one is too or names card details ("CVV is"). One numbers-only
+// text alone (a gate code) is not a piece, and neither is an amount ("187.25").
+const NUMBERS_NEAR_MS = 30 * 60 * 1000;
+const HAS_NUMBER = /\d|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b/i;
+function isNumbersOnly(body) {
+  const text = normalizedBody(body).trim();
+  return /^[\d\s./#*-]+$/.test(text) && !/^\d{1,4}\.\d{2}$/.test(text) && text.replace(/\D/g, '').length >= 3;
+}
+
+const digitsKey = (phone) => String(phone || '').replace(/\D/g, '').slice(-10);
+const phoneForms = (phone) => [String(phone), `+1${digitsKey(phone)}`];
+
+// The logged texts near one text, without that text itself: by its sid, or with no sid (a saved card, trimmed and cut) the first with the same words.
+function nearbyTexts(text, logged) {
+  const near = logged.filter((row) => digitsKey(row.from_phone) === digitsKey(text.from)
+    && Math.abs(new Date(row.created_at) - new Date(text.at)) <= NUMBERS_NEAR_MS && !(text.sid && row.twilio_sid === text.sid));
+  const own = text.sid ? -1 : near.findIndex((row) => String(row.message_body || '').trim().startsWith(String(text.body || '').trim()));
+  return near.filter((_row, i) => i !== own);
+}
+
+// The digits of consecutive number-carrying texts, this one among them, make a card number (19 digits at most).
+function digitsJoinToCard(rows) {
+  const digits = rows.map((row) => ({ own: row.id === 'this', text: normalizedBody(row.message_body).replace(/\D/g, '') })).filter((row) => row.text);
+  const own = digits.findIndex((row) => row.own);
+  if (own < 0) return false;
+  for (let from = Math.max(0, own - 18); from <= own; from += 1) {
+    let joined = '';
+    for (let to = from; to < digits.length && joined.length < 19; to += 1) {
+      joined += digits[to].text;
+      if (to > from && to >= own && /^[2-6]\d{12,18}$/.test(joined) && luhnValid(joined)) return true;
+    }
+  }
+  return false;
+}
+
+function isPieceNear(text, logged) {
+  const others = nearbyTexts(text, logged);
+  if (isNumbersOnly(text.body) && others.some((row) => isNumbersOnly(row.message_body) || hasCardCredentials(row.message_body))) return true;
+  const asRow = (id, body, at) => ({ id, direction: 'inbound', message_body: body, created_at: new Date(at) });
+  const rows = [...others.map((row, i) => asRow(i, row.message_body, row.created_at)), asRow('this', text.body, text.at)].sort((a, b) => a.created_at - b.created_at);
+  return sequenceHeldIds(rows).has('this') || digitsJoinToCard(rows);
+}
+
+// Which of `texts` ({ from, body, at, sid }) are such pieces, as a list of true / false. Read from the text log and not from the
+// list at hand: the other pieces can be on another page, on another Waves number, or outside a search. A failed read counts every
+// text with a number in it as a piece.
+async function numberPieces(conn, texts) {
+  const asked = texts.filter((text) => text.from && HAS_NUMBER.test(normalizedBody(text.body)));
+  if (!asked.length) return texts.map(() => false);
+  const times = asked.map((text) => new Date(text.at).getTime());
+  try {
+    const logged = await conn('sms_log').where({ direction: 'inbound' }).whereIn('from_phone', [...new Set(asked.flatMap((text) => phoneForms(text.from)))])
+      .whereBetween('created_at', [new Date(Math.min(...times) - NUMBERS_NEAR_MS), new Date(Math.max(...times) + NUMBERS_NEAR_MS)])
+      .select('from_phone', 'message_body', 'created_at', 'twilio_sid');
+    return texts.map((text) => asked.includes(text) && isPieceNear(text, logged));
+  } catch {
+    return texts.map((text) => asked.includes(text));
+  }
+}
+
+// The same answer for texts known by an id (a saved alert holds only cleaned words): the ids that are pieces. `column` is
+// 'twilio_sid' or 'id'.
+async function numberPieceIds(conn, column, ids) {
+  if (!ids.length) return new Set();
+  try {
+    const rows = await conn('sms_log').where({ direction: 'inbound' }).whereIn(column, ids).select('id', 'from_phone', 'message_body', 'created_at', 'twilio_sid');
+    const pieces = await numberPieces(conn, rows.map((row) => ({ from: row.from_phone, body: row.message_body, at: row.created_at, sid: row.twilio_sid })));
+    return new Set(rows.filter((_row, i) => pieces[i]).map((row) => String(row[column])));
+  } catch {
+    return new Set(ids);
+  }
+}
+
+async function isPieceOfNumber(conn, { from, body, messageSid }) {
+  // An incoming text may not be in the log yet, so it never counts itself ('none' matches no logged sid).
+  const [piece] = await numberPieces(conn, [{ from, body, at: new Date(), sid: messageSid || 'none' }]);
+  return piece;
+}
+
+async function incomingTextForTechnician(conn, text, role) {
+  return role !== 'admin' && await isPieceOfNumber(conn, text) ? HIDDEN_NOTE : textForTechnician(text.body, role);
+}
 
 function parseMetadata(value) {
   if (!value) return {};
@@ -395,4 +480,4 @@ async function visitTexts(db, svc, { now = new Date(), sign = null, withPhotos =
   return { texts, hidden, since: etDateString(start) };
 }
 
-module.exports = { isTechnicianHiddenText, draftHasCardDetails, sequenceHeldIds, screenBodyForTechnician, readStoredCodes, textVerdict, hasCardCredentials, HIDDEN_NOTE, textForTechnician, hasLink, hasNumberRun, windowStart, lastServiceDay, textWindowStart, visitTexts, WINDOW_DAYS, MAX_WINDOW_DAYS, MAX_TEXTS, MAX_PAGES, PAGE_SIZE };
+module.exports = { isTechnicianHiddenText, draftHasCardDetails, sequenceHeldIds, screenBodyForTechnician, readStoredCodes, textVerdict, hasCardCredentials, HIDDEN_NOTE, textForTechnician, isPieceOfNumber, incomingTextForTechnician, numberPieces, numberPieceIds, hasLink, hasNumberRun, windowStart, lastServiceDay, textWindowStart, visitTexts, WINDOW_DAYS, MAX_WINDOW_DAYS, MAX_TEXTS, MAX_PAGES, PAGE_SIZE };
