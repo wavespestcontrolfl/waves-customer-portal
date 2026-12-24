@@ -779,6 +779,7 @@ describe('auto-dispatch: one push per run (owner ruling 2026-10-03)', () => {
       for (const r of cardRows) expect(r.payload).not.toHaveProperty('push_held_run');
       mockSendToAdminUser.mockClear();
       mockTurnedDown.add('tech_visit_later');
+      notices._test.setCurrentAutoDispatchRun('r'); // the summary closed the run
       await move('auto_dispatch');
       expect(await notices.pushAutoDispatchSummary({ runId: 'r' })).toEqual({ pushed: 0 });
       expect(mockSendToAdminUser).not.toHaveBeenCalled();
