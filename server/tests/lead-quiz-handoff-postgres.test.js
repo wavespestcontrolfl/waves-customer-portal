@@ -177,7 +177,6 @@ maybeDescribe('quiz hand-off: the price page continues the lead an attach token 
     address: ADDRESS, city: 'Bradenton', zip: '34202', homeSqFt: 1800, lotSqFt: 8000, stories: 1,
     services: { pest: { frequency: 'quarterly' } },
   });
-  const upsell = (contact, leadId) => post('/api/public/quote/upsell', { leadId, email: contact.email, addOns: ['mosquito'] });
   // A quiz page's submission to the lead webhook.
   const quizSubmission = () => ({
     name: 'Pat Synthetic', phone: syntheticPhone(), email: `pat.${randomUUID().slice(0, 8)}@example.com`, address: ADDRESS,
@@ -362,21 +361,15 @@ maybeDescribe('quiz hand-off: the price page continues the lead an attach token 
     }, 120000);
   });
 
-  describe('the price calculation and its add-on step, sent a lead id directly', () => {
-    test('an open web-form lead is priced in place, and the add-on step never writes it', async () => {
+  describe('the price calculation, sent a lead id directly', () => {
+    test('an open web-form lead is priced in place', async () => {
       const lead = await quizLead();
       const priced = await calculate(lead, lead.leadId);
       expect(priced).toMatchObject({ status: 200, json: { lead_id: lead.leadId } });
       expect((await leadsOnPhone(lead.phone)).map((row) => row.id)).toEqual([lead.leadId]);
-
-      const before = await leadRow(lead.leadId);
-      const added = await upsell(lead, lead.leadId);
-      expect(added).toEqual({ status: 404, json: { error: 'Lead not found.' } });
-      const after = await leadRow(lead.leadId);
-      expect([after.service_interest, after.updated_at]).toEqual([before.service_interest, before.updated_at]);
     }, 120000);
 
-    test.each(CLOSED)('a web-form lead the office %s is left alone: the run files its own lead, and the add-on step answers 404', async (_label, change) => {
+    test.each(CLOSED)('a web-form lead the office %s is left alone: the run files its own lead', async (_label, change) => {
       const lead = await quizLead();
       await db('leads').where({ id: lead.leadId }).update(change);
       const before = await leadRow(lead.leadId);
@@ -385,9 +378,6 @@ maybeDescribe('quiz hand-off: the price page continues the lead an attach token 
       expect(priced.status).toBe(200);
       expect(priced.json.lead_id).not.toBe(lead.leadId);
       expect((await leadRow(priced.json.lead_id)).lead_type).toBe('quote_wizard');
-
-      const added = await upsell(lead, lead.leadId);
-      expect(added).toEqual({ status: 404, json: { error: 'Lead not found.' } });
 
       const after = await leadRow(lead.leadId);
       expect([after.service_interest, after.updated_at, parsed(after.extracted_data)])
@@ -399,12 +389,7 @@ maybeDescribe('quiz hand-off: the price page continues the lead an attach token 
       const priced = await calculate(lead, lead.leadId);
       expect(priced).toMatchObject({ status: 200, json: { lead_id: lead.leadId } });
       expect(await stageOf(lead.leadId)).toBe('quote_calculated');
-
-      const added = await upsell(lead, lead.leadId);
-      expect(added).toMatchObject({ status: 200, json: { ok: true } });
-      const row = await leadRow(lead.leadId);
-      expect(row.service_interest).toContain('Mosquito');
-      expect(row.status).toBe('lost');
+      expect((await leadRow(lead.leadId)).status).toBe('lost');
     }, 120000);
   });
 

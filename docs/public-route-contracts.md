@@ -3265,7 +3265,7 @@ add-on carry, beside the existing fields: `addOnKey`, `catalogServiceKey` (`area
 (`server/services/estimate-one-time-copy.json`, `area_addon_*`); the row has no `applications`, `perApplication` or
 `maxPerYear` (one application per estimate; the yearly limit is stated by the catalog payload, below). The engine's `onSiteMinutes` is internal and stripped from the public rows
 (`sanitizePublicOneTimeBreakdown`). Several add-ons on one estimate are ONE visit: the `copy` visit bullet reads "Priced as its own visit" on the add-on that carries the drive, "Done on the same visit as your other add-on treatments" on the others of an own visit, and "Priced for the same visit as your other booked service" when the group rides a service; a row stored before `carriesVisitDrive` existed keeps "Priced as its own visit". An add-on row never unlocks a service-details packet
-(`GET/POST /:token/service-details/...`): the lawn guide still needs a recurring lawn line or a listed one-time lawn row.
+(`GET /:token/service-details/...`): the lawn guide still needs a recurring lawn line or a listed one-time lawn row.
 
 **Area add-on yearly limits (`GATE_AREA_ADDONS` on; owner ruling 2026-10-08, add-on-only).** The applications of an add-on's product at the property in any 12 months, program applications and add-on visits already booked and not done included, are limited per add-on (`AREA_ADDONS.items`: Snapshot 4 in 12 months and 60 days apart, Arena 2 and 56 days apart, Topchoice 1, Acelepryn 1, Roundup QuikPro SC 2, web sweep none). The limit only ever holds the ADD-ON; a program visit is never blocked. Three public effects, none of them for an estimate with no add-on:
 - A stored add-on row whose limit was reached when it was quoted is an unpriced custom-quote row in `pricing.oneTimeBreakdown` / `quoteRequiredItems` (the estimator's save only), with `customQuoteReason` `area_addon_yearly_limit_reached` (or `area_addon_history_unavailable` when the history could not be read) and a `detail` naming the last application date and the next allowed day. The customer page reads the reason as "This treatment was applied at your property too recently to repeat — Waves will confirm what can be scheduled and the price before it’s finalized." The dates are the property's own treatment history, shown to the person who holds the estimate link.
@@ -5939,8 +5939,7 @@ is a one-time lawn row (`one_time_lawn`, `plugging`, `dethatching`,
 data fails closed), and that estimate gets the ONE-TIME variant of the guide
 (no visit count, re-service, or recurring-program content). An estimate with
 BOTH a recurring lawn line and a one-time lawn row serves the recurring guide
-unless the request carries the one-time card's hint (`?scope=one_time` on the
-GET, `scope: 'one_time'` in the send body; the texted link keeps it) — the
+unless the request carries the one-time card's hint (`?scope=one_time`) — the
 hint only picks the variant when a one-time lawn row is present and never
 widens membership; specialty service guides (`bora_care`, `termite_trenching`,
 `pre_slab_termiticide`, `commercial_proposal`, `termite_foam`, `rodent`,
@@ -5949,8 +5948,7 @@ likewise unlock strictly for quotes carrying matching priced rows or an enabled
 commercial proposal (`wdo_inspection` and `palm_injection` stay 404/excluded),
 and the Bermuda-removal sections render only when
 the estimate carries the bermudaSuppression add-on with
-GATE_BERMUDA_SUPPRESSION on. The same membership rule gates
-`POST /api/estimates/:token/service-details/send` (404 `{ error: 'Estimate not found' }` when the gate is off, identical to a live unknown token, answered by `darkEstimateRoutePreGuard` before the global `/api/` limiter and this route's limiter);
+GATE_BERMUDA_SUPPRESSION on;
 60 req/min limit, `no-store`/`no-referrer` headers; non-blocking `audit_log`
 write (`action: 'estimate.service_details_pdf_opened'`, gated on
 `shouldCountView(req, clientIp(req), estimate)`, no response changes); the PDF contains the
@@ -6013,39 +6011,6 @@ with `Cache-Control: private, max-age=3600`, `Referrer-Policy: no-referrer`,
 cross-origin` (helmet defaults to same-origin, which would block the <img>
 when the SPA is built against a separate API origin via VITE_API_URL).
 Admin-only surfaces keep their direct URLs).
-`/api/estimates/:token/service-details/send` (write; emails or texts that
-same packet to the contact info ALREADY ON the estimate — the destination
-is NEVER caller-supplied (body carries only `service` + `channel`, plus
-the optional one-time lawn hint `scope: 'one_time'`, which only picks the
-lawn guide's one-time variant as described on the GET above), so
-the token cannot be used to spray documents at arbitrary addresses; same
-gate-404 + token format gate + customer-viewable + service-on-estimate
-checks as the GET, 6 req/hour limit, email sends idempotent per
-estimate+service+day (the lawn guide's one-time variant is its own packet:
-its idempotency key and SMS dedup claim carry a `:one_time` suffix and its
-texted link keeps `?scope=one_time`; every other guide keeps one key), suppression-blocked addresses return 409 with no
-send, generic errors — no PII in responses or logs; while
-GATE_SEND_REQUIRES_SERVER_PRICING is on, a row or group link that fails
-the engine-pricing-authority verdict (#3750) answers the same generic 404
-before either provider path — and, with the gate on or off, so does a row
-whose stored estimate-tool price the 2026-09-26 lookup guards refuse
-(legacy autofill hold, #4941: `rowHeldForLegacyAutofillPrice`; gate off it
-judges the row alone, read-free — its group siblings are judged only while
-the gate is on); both provider paths re-read the row and repeat
-the customer-viewable + call-side-hold check as the LAST step before the
-SendGrid/Twilio handoff, so a clarify hold or archive that lands during the
-PDF render withholds the packet with the same generic 404 and releases the
-SMS dedup claim so a later legitimate retap can send; every success or
-deduplicated response on either channel rechecks the annual guard
-(server/services/estimate-annual-guard.js) through one shared helper
-(withheldOr) before answering — the fresh-dispatch success, the in-process
-and cross-restart SMS dedup hits, the cross-process claim-loser's dedup
-hit, and the email per-day idempotency dedup all funnel through it, so a
-changed or never-delivered annual offer can never surface through a
-shortcut that skips the check — mapping a blocked verdict to the same
-generic 404, with the SMS dedup claim stamped/released exactly like the
-customer-viewable/call-side-hold case; the only request-shape addition
-is the optional `scope` hint above).
 `/api/estimates/:token/bond` (PUT; customer bond-term switcher on the
 estimate page — same contract family as the service-preferences toggles.
 Token IS the auth: slug-or-64-hex format gate rejects malformed probes
@@ -6473,7 +6438,7 @@ texted the link-holder about, and is never accepted as identity or pricing
 authority on any money path. The quiz hand-off's attach token (purpose
 `lead-attach`, see the property lookup above) is not a prefill token: this
 route answers it with the same 404, so it can never read a lead back).
-`/api/public/quote/calculate` (+ `/api/public/quote/upsell`) (write; public
+`/api/public/quote/calculate` (write; public
 instant estimate via the pricing engine — no auth, no token, 10 req/hour rate
 limit. Persists a quote/lead and may text the quote via a Twilio short-link;
 returns pricing and eligible booking handoffs. Optional `websiteFlow: true`
@@ -6516,9 +6481,7 @@ that lead passes the hand-off's rule: open, not deleted, not commercial
 ownership UPDATE). A refused lead matches zero rows, like a wrong id, and
 the run files its own `quote_wizard` lead. The run's later customer link
 (`customer_id`) repeats the rule, so a web-form lead the office converted
-or closed mid-request keeps its customer. `/upsell` never writes a
-web-form lead (its read excludes the type and answers 404): no page of the
-hand-off calls it. A `leadId` of any other lead type is held to its own
+or closed mid-request keeps its customer. A `leadId` of any other lead type is held to its own
 route's conditions only.
 Optional `heard_about` / `heard_about_prompt` (owner-approved 2026-10-30,
 "count customers from AI"): the wizard's self-reported "How did you hear
@@ -6946,8 +6909,7 @@ drops its own lead-stage `ad_service_attribution` row and the root's row
 is rebuilt when missing. Label ONLY: the route never selects, updates or
 reads the original for anything but re-validating the chosen target; the
 marker grants no access (a typed contact is not ownership evidence), the
-draft estimate stays mirrored to the run's own row, and `/upsell` reaches
-only the authenticated lead's draft. Resolving a repeat to its root at
+draft estimate stays mirrored to the run's own row. Resolving a repeat to its root at
 estimate acceptance / self-booking is PR B′ (services, not this route).
 Rollback: revert the PR — rows already labelled keep their marker.
 
