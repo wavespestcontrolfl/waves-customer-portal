@@ -1329,8 +1329,8 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   // adjustment metadata still claims otherwise. A manualDiscount already in
   // the stored inputs (admin-editor discounts) wins; internalReason is
   // audit-only and deliberately never injected.
-  require('./pricing-engine/operator-price-adjustments')
-    .applyAllowedOperatorReplayDiscounts(v1Input, estimateData, operatorAdjustmentsAllowed);
+  await require('./pricing-engine/tech-catalog-discount')
+    .applySavedDiscounts(v1Input, estimateData, operatorAdjustmentsAllowed, deps);
 
   // Saved Tree & Shrub knob state (v4.7), REPLAY PATHS ONLY. This recompute
   // is authoritative — membership-lapse reconciliation replaces the stored

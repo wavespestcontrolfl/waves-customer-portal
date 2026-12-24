@@ -11762,3 +11762,8 @@ Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown
 **Intelligence Bar split a visit (`GATE_IB_SPLIT_VISIT`, owner 2026-12-24): no public route changes.** `POST /api/admin/visits/:visitId/split` keeps its guard, body, responses and status codes; the Intelligence Bar calls the same `splitChild` for an admin. The new gate is read only by the Intelligence Bar.
 
 **Intelligence Bar complete a visit (`GATE_IB_COMPLETE_VISIT`, owner 2026-12-24): no public route changes.** `POST /api/admin/dispatch/:serviceId/complete` keeps its guard, body, responses and status codes; the Intelligence Bar calls the same `completeScheduledService` for an admin. The new gate is read only by the Intelligence Bar.
+
+Note to the customer (owner 2026-12-24). GET `/api/estimates/:token/data` carries `estimate.customerNote`
+(string) when the estimate's note was written or edited in the estimate tool's customer note box
+(`estimate_data.inputs.clientNoteShown === true`). The page and the PDF show it under "A note for you". It is
+absent otherwise: notes saved before this were never shown on the page, and stay that way. `estimate.notes` is unchanged.
