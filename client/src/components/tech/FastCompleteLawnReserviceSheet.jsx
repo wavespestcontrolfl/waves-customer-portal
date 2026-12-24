@@ -52,10 +52,11 @@ import { WrapUpClock, WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp'
 import CloseoutExtras from './CloseoutExtras';
 import FastCompleteReserviceAsks, { useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
 import {
-  amountText, categoryLabel, hasAmount, measureUnit, productUnits, recordedDimension, seededAmount, stockHolds,
+  UNIT_CHOICES, amountText, categoryLabel, hasAmount, measureUnit, productUnits, seededAmount, stockHolds,
 } from '../../lib/fast-complete-products';
 import { submittedAmount } from '../../lib/measure-units';
 import { prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
+import { recordedDimension } from '../../lib/fast-complete-products';
 import {
   LAWN_TARGET_SUGGESTIONS, NUTRITION_TARGET_SUGGESTIONS, productControlsTargets, productTargetsNutrition,
 } from '../../lib/lawn-targets';

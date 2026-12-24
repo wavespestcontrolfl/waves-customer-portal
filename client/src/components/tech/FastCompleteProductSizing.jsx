@@ -6,9 +6,10 @@
 import React from 'react';
 import { pestFeetInUse, pestGallonsPatches, pestTankPatches, pestTankRows, productSizingBadge, topchoiceLimitNote } from '../../lib/fast-complete-dosage';
 import { gallonsText, pestHomeSize, pickerFeet } from '../../lib/pest-tanks';
-import { amountText, hasAmount, rowAmount } from '../../lib/fast-complete-products';
+import { amountText, hasAmount } from '../../lib/fast-complete-products';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { gallonsPatch, perGallonOf } from '../../lib/spray-gallons';
+import { rowAmount } from '../../lib/fast-complete-products';
 import GallonsPicker from './GallonsPicker';
 import SlideRow from './SlideRow';
 import { Chip, isSendableRateUnit } from './FastCompleteParts';

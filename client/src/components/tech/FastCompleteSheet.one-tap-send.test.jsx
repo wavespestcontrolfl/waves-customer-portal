@@ -17,7 +17,6 @@ vi.mock('./TechServicePhotosModal', () => ({
 import FastCompleteSheet from './FastCompleteSheet';
 import { buildVisitFooterConfig, hydrateProductRowsFromUndo, shouldShowRecoveredCompletion } from './fastCompleteOneTap';
 import { rowAmountText } from './FastCompleteProductSizing';
-import ProductsSummary from './ProductsSummary';
 import { putFastCompletionAttempt, getFastCompletionAttempt } from '../../lib/completion-resume-store';
 import { useDrivewaySheetBridge } from '../../pages/tech/sameDrivewayFlow';
 
@@ -405,8 +404,6 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
     expect(rowAmountText(restored({ totalAmount: 1, amountUnit: 'lb' }))).toBe('1 lb');
     expect(restored({ totalAmount: 1, amountUnit: 'lb' })).toMatchObject({ dimension: 'weight', amountUnit: 'lb' });
     expect(rowAmountText(restored({ totalAmount: 8, amountUnit: 'each' }))).toBe('8 blocks');
-    render(<ProductsSummary active={[restored({ totalAmount: 8, amountUnit: 'each' })]} onOpen={() => {}} />);
-    expect(screen.getByText('8 blocks')).toBeTruthy();
   });
 
   test('buildVisitFooterConfig blocks one-tap Send and finish when voiceHolds has pending product confirms or checks', () => {

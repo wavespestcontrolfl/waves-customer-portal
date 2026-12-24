@@ -11,10 +11,10 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { useAdminPortalShellClass, useTechSurfacePortal } from './fieldPortal';
 import { createPortal } from 'react-dom';
 import { rankTechTips, techTipSubtext, techTipSentLabel } from '../../lib/tech-tips';
-import { blockText } from '../../lib/bait-blocks';
 import { UNIT_CHOICES, isOutOfStock } from '../../lib/fast-complete-products';
 import { elapsedSince } from '../../lib/on-site-time';
 import { isMlUnit } from '../../lib/measure-units';
+import { blockText } from '../../lib/bait-blocks';
 import { methodsForProduct, normalizeApplicationMethod } from '@application-method';
 import { accessLinesOf } from '../../lib/schedule-access';
 import { getAdminUser } from '../../lib/adminAuth';
