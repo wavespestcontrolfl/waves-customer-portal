@@ -129,7 +129,29 @@ describe("CheckDepositsSection & RecordCheckDepositModal", () => {
     expect(adminFetch.mock.calls.some(([url]) => url === DISMISS)).toBe(false);
     dismiss();
     fireEvent.click(question().getByRole("button", { name: "Dismiss" }));
-    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith(DISMISS, { method: "POST" }));
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith(DISMISS, { method: "POST", body: JSON.stringify({ checkDepositIds: [] }) }));
+  });
+
+  test("a deposit that fits two paid-by-check bills asks which one: nothing preselected, Match sends the picked check", async () => {
+    const MATCH = "/admin/invoices/check-deposits/orphans/orp-2/match";
+    const candidate = (id, name) => ({ check_deposit_ids: [id], invoice_number: `WPC-TEST-${id}`, customer_id: `cust-${id}`, customer_name: name, check_number: id === "a" ? "1042" : null, received_date: "2026-12-20", amount_due_cents: 11700 });
+    const question = { id: "orp-2", txn_date: "2026-12-21", amount_cents: 11700, description: "Mobile Deposit", candidates: [candidate("a", "Avery Example"), candidate("b", "Jordan Example")] };
+    const adminFetch = vi.fn(async (url) => (url.startsWith("/admin/invoices/check-deposits?") ? { checks: [], orphans: [question] } : { ok: true }));
+    const showToast = vi.fn();
+    render(<CheckDepositsSection adminFetch={adminFetch} adminUpload={vi.fn()} showToast={showToast} isMobile={true} />);
+    const select = await screen.findByLabelText("Select check for $117.00 bank deposit");
+    expect(select.value).toBe("");
+    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["Which check is this?", "WPC-TEST-a — Avery Example, #1042, Dec 20", "WPC-TEST-b — Jordan Example, Dec 20"]);
+    const match = screen.getByRole("button", { name: "Match" });
+    expect(match).toBeDisabled();
+    fireEvent.change(select, { target: { value: "b" } });
+    fireEvent.click(match);
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith(MATCH, { method: "POST", body: JSON.stringify({ checkDepositIds: ["b"] }) }));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith("Deposit matched to the check."));
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(await screen.findByText("Is the $117.00 deposit none of these checks? They will not be offered for it again.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "None of these" }));
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith(MATCH.replace("match", "dismiss"), { method: "POST", body: JSON.stringify({ checkDepositIds: ["a", "b"] }) }));
   });
 
   test("records multi-invoice check with optional front photo and handles 409 duplicate check confirmation retry", async () => {

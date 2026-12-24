@@ -3619,17 +3619,18 @@
       },
       "baselineFingerprint": "5Oo2p_wRu_6rjeKDBX8_7NB7REpM-RwCx_a6e4uAB2U",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "P-EONSybTXqH3czNZQ78OP8PYMcDqd1LlS9PD4hyMaQ",
+      "reviewedFingerprint": "zbtsjuhpk7eCKUsDT08FwXLDoHPQTYm5d3l3ZiwZPjM",
       "tools": [],
       "evidence": [
         "client/src/pages/admin/EstimateToolViewV2.move-estimate.test.jsx",
         "client/src/pages/admin/EstimateToolViewV2.setup-fee-waiver.test.jsx",
         "server/tests/calculate-estimate-move-waiver.test.js",
         "client/src/pages/admin/EstimateToolViewV2.first-visit-discount.test.jsx",
-        "server/tests/estimate-first-visit-discount.test.js"
+        "server/tests/estimate-first-visit-discount.test.js",
+        "server/tests/termite-operator-terms.test.js"
       ],
       "exception": {
-        "review": "Estimate tool price preview (doGenerate; owner rulings 2026-11-24, 2026-11-25, 2026-11-29). Staff only (adminAuthenticate + requireTechOrAdmin on the router). Adds optional top-level admin-only operatorSetupFeeWaiver and operatorFirstVisitDiscount ({ amount, label, internalReason }, required non-empty reason) alongside lead so the builder previews both admin levers identically to save.",
+        "review": "Estimate tool price preview (doGenerate; owner rulings 2026-11-24, 2026-11-25, 2026-11-29). Staff only (adminAuthenticate + requireTechOrAdmin on the router). Adds optional top-level admin-only operatorSetupFeeWaiver and operatorFirstVisitDiscount ({ amount, label, internalReason }, required non-empty reason) alongside lead so the builder previews both admin levers identically to save. 2026-12-24 (PR #11091): the same request may also carry the admin-only operatorTermiteTerms (free station setup and the price a home pays elsewhere).",
         "reason": "Existing pricing preview, POST /admin/estimator/calculate-estimate: it writes nothing, sends nothing and calls no AI. The change adds optional admin-only preview fields and no new domain operation or permission."
       }
     },
@@ -43751,7 +43752,7 @@
     {"id":"64f148ddd5223dcc1165b401","module":"CheckDepositsSection.jsx","ui":{"file":"client/src/components/admin/CheckDepositsSection.jsx","line":98,"handler":"CheckDepositsSection"},"operation":{"method":"GET","endpoint":"/admin/invoices/check-deposits","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"mtxGoMeiE1tB4DMy5xO-s7vDKuTG9xhN-1o7pJbzKic","exception":{"review":"PR 2 check deposit admin UI — reviewed intentionally unmapped from Intelligence Bar","reason":"Paper check entry, unmatched bank check deposit resolution, and private front check photo viewing are admin-only manual financial actions handled directly in Admin Invoices."}},
     {"id":"6c79a76928cce552332a504a","module":"RecordCheckDepositModal.jsx","ui":{"file":"client/src/components/admin/RecordCheckDepositModal.jsx","line":159,"handler":"useCustomerSearch"},"operation":{"method":"GET","endpoint":"/admin/invoices/customers/search","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"WoFcTmmt-iVxAY6WtoW2NBSJZgXzceHc-imccyHcW2A","exception":{"review":"PR 2 check deposit admin UI — reviewed intentionally unmapped from Intelligence Bar","reason":"Paper check entry, unmatched bank check deposit resolution, and private front check photo viewing are admin-only manual financial actions handled directly in Admin Invoices."}},
     {"id":"e1caf57519529959e0c5f694","module":"RecordCheckDepositModal.jsx","ui":{"file":"client/src/components/admin/RecordCheckDepositModal.jsx","line":203,"handler":"submit"},"operation":{"method":"GET","endpoint":"/admin/invoices/check-deposits","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"cL-kldT8VC3Ypdajnc5suEBGiNa31SzJswozYyBFs6Q","exception":{"review":"PR 2 check deposit admin UI — reviewed intentionally unmapped from Intelligence Bar","reason":"Paper check entry, unmatched bank check deposit resolution, and private front check photo viewing are admin-only manual financial actions handled directly in Admin Invoices."}},
-    {"id":"eab02035dfa6c9a5dcd518fe","module":"CheckDepositsSection.jsx","ui":{"file":"client/src/components/admin/CheckDepositsSection.jsx","line":113,"handler":"dismissOrphan"},"operation":{"method":"POST","endpoint":"/admin/invoices/check-deposits/orphans/:param/dismiss","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"dlWFI8636vaVlbmR-2HocemE428P78VumM4RblJJsYc","exception":{"review":"PR 2 check deposit admin UI — reviewed intentionally unmapped from Intelligence Bar","reason":"Paper check entry, unmatched bank check deposit resolution, and private front check photo viewing are admin-only manual financial actions handled directly in Admin Invoices."}},
+    {"id":"eab02035dfa6c9a5dcd518fe","module":"CheckDepositsSection.jsx","ui":{"file":"client/src/components/admin/CheckDepositsSection.jsx","line":113,"handler":"dismissOrphan"},"operation":{"method":"POST","endpoint":"/admin/invoices/check-deposits/orphans/:param/dismiss","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"IEB0mbRGBbi61N4mJVGaKU0oimfaKLDiHT7MvPzM0WA","exception":{"review":"PR 2 check deposit admin UI — reviewed intentionally unmapped from Intelligence Bar","reason":"Paper check entry, unmatched bank check deposit resolution, and private front check photo viewing are admin-only manual financial actions handled directly in Admin Invoices."}},
     {
       "id": "9d6bcd8b35c6027809105cae",
       "module": "shared admin",

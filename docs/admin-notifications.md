@@ -356,6 +356,12 @@ customer's message by this rule.
    (5 minutes on hold, or the staff phone hung up during the hold). It closes by itself like a voicemail callback, judged
    by the caller's number from the bell's time: a call back, a call a person answered or a person's text after the
    bell. The held call itself counts only until its hold went to voicemail, so it never closes its own bell.
+   A linked same-day jobs bell (`doneWhen: 'linked_jobs_sent'`, area Billing, `linked-day-alerts.js`) rings once per
+   customer and day: `linked-jobs-waiting:<group id>` at 7 AM when a day ended with finished jobs still waiting for a
+   linked one, and `linked-jobs-failed:<group id>` after three failed tries to send them. It opens the visit, where the
+   Same-day jobs box has Send. Both close once every finished job of the group has gone out. `linked-jobs-unsent:<invoice id>`
+   (`doneWhen: 'invoice_sent'`) rings when a waiting job went out but no text carried its invoice, still a draft. It opens the
+   invoice and closes within the hour once that is sent, paid or voided.
    A staff action also answers a text: a visit a person booked in the admin, or a payment a person recorded,
    for the text's customer (by customer id) within 24 hours after the text. The Messages
    reader counts the text as answered too, so the Unanswered filter and the evening digest agree.

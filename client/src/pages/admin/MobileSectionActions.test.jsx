@@ -31,7 +31,8 @@ it.each([
   ["team", /Add technician/],
   ["entries", /Add missed shift/i],
   ["documents", /^Upload$/],
-  ["subscribers", /Add Subscriber/],
+  // Subscribers has two up there, Add and Import; Add is the one looked for.
+  ["subscribers", /^Add$/],
 ])("places one mobile action before the %s navigation", async (tab, name) => {
   const newsletter = tab === "subscribers";
   render(<MemoryRouter initialEntries={["/?tab=" + tab]}>

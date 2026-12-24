@@ -204,8 +204,7 @@ async function loadActiveRecurringServiceRows(database, customerId) {
   // For per-property tier scoping: an unstamped row resolves its property via
   // the estimate that created it (codex #3244 r6) — or directly via its
   // customer_properties link (codex #3367 PR r8).
-  if (cols.source_estimate_id) selectCols.push('source_estimate_id');
-  if (cols.property_id) selectCols.push('property_id');
+  selectCols.push(...['source_estimate_id', 'property_id', 'recurring_pattern', 'recurring_interval_days'].filter((col) => cols[col]));
   const hasStampedAddress = !!cols.service_address_line1;
   if (hasStampedAddress) {
     selectCols.push('service_address_line1');
@@ -415,6 +414,35 @@ async function loadExistingQualifyingServiceKeys(database, customerId, { streetS
   return qualifyingKeysFromRows(await filterRowsToStreet(database, rows, streetScope));
 }
 
+// A custom schedule counts by its days, as the coverage and invoice screens read it.
+function isQuarterlyRow(row) {
+  const pattern = require('./recurring-appointment-seeder').normalizeRecurringPattern(row.recurring_pattern);
+  if (pattern !== 'custom') return pattern === 'quarterly';
+  return require('./annual-prepay-renewals')._private.cadenceFromIntervalDays(row.recurring_interval_days) === 'quarterly';
+}
+
+// Quarterly recurring pest at ONE address (termite-operator-terms.js). It moves a price, so only a live upcoming visit
+// counts (planGate: false checks that whatever the tier rollout says), placed by its own address, property or estimate,
+// never the customer's main address. A visit no one can place is skipped; a failed read throws.
+async function hasQuarterlyPestAtAddress(database, customerId, address) {
+  const estimateStreet = require('./estimate-property-linkage').normalizedEstimateStreet(address);
+  if (!customerId || !estimateStreet) return false;
+  const { normalizedStampedStreet, sameScopeKey } = require('./estimate-property-linkage');
+  const rows = (await loadExistingRecurringQualifyingRows(database, customerId, { strict: true, planGate: false }))
+    .filter((row) => qualifyingKeysForRow(row).includes('pest_control') && isQuarterlyRow(row));
+  for (const row of rows) {
+    // A street on the visit itself must agree: filterRowsToStreet lets the property or estimate replace one with no city or ZIP.
+    const stamped = normalizedStampedStreet(row.service_address_line1, row.service_address_line2, row.service_address_city, row.service_address_zip);
+    if (stamped && !sameScopeKey(stamped, estimateStreet)) continue;
+    const here = await filterRowsToStreet(database, [row], { estimateStreet, requireSharedLocality: true }).catch((err) => {
+      if (err.code === 'STREET_UNPROVABLE') return [];
+      throw err;
+    });
+    if (here.length) return true;
+  }
+  return false;
+}
+
 // Existing-customer qualifying evidence for an estimate, split by PURPOSE
 // (codex #3591 r34 P1) — one resolver for the save
 // (admin-estimate-persistence) and the estimator preview
@@ -485,6 +513,8 @@ async function resolveCustomerQualifyingEvidence(database, {
 // carries main's #3248 locality-qualified scope-key semantics (city/zip
 // segments, sameScopeKey wildcard-on-empty, locality-less stamped keys
 // re-resolved via the creating estimate).
+// The rows were read, but one cannot be placed at a street: a caller may tell this from a failed read.
+const unprovableStreet = (message) => Object.assign(new Error(message), { code: 'STREET_UNPROVABLE' });
 async function filterRowsToStreet(database, rows, streetScope) {
   if (!streetScope || !streetScope.estimateStreet) return rows;
   const { normalizedEstimateStreet, normalizedStampedStreet, sameScopeKey, scopeKeyLacksLocality, scopeKeysShareLocality } = require('./estimate-property-linkage');
@@ -521,7 +551,7 @@ async function filterRowsToStreet(database, rows, streetScope) {
       } else if (streetScope.requireSharedLocality && propKeyCache.has(row.property_id)) {
         // Linked to a property row that is missing or cannot be keyed —
         // unprovable premises for a strict scope.
-        throw new Error('property-linked row unresolvable for strict street scope');
+        throw unprovableStreet('property-linked row unresolvable for strict street scope');
       }
     }
     if ((!street || scopeKeyLacksLocality(street)) && row.source_estimate_id) {
@@ -535,7 +565,7 @@ async function filterRowsToStreet(database, rows, streetScope) {
         if (streetScope.requireSharedLocality) throw estErr;
       }
       if (streetScope.requireSharedLocality && (!street || scopeKeyLacksLocality(street))) {
-        throw new Error('estimate-linked row unresolvable for strict street scope');
+        throw unprovableStreet('estimate-linked row unresolvable for strict street scope');
       }
     }
     street = street || String(streetScope.customerPrimaryStreet || '');
@@ -552,7 +582,7 @@ async function filterRowsToStreet(database, rows, streetScope) {
       // where over-recognition is the documented safe direction) are
       // unchanged.
       if (streetScope.requireSharedLocality && !scopeKeysShareLocality(street, streetScope.estimateStreet)) {
-        throw new Error('recurring row locality unprovable for street scope');
+        throw unprovableStreet('recurring row locality unprovable for street scope');
       }
       kept.push(row);
     }
@@ -785,6 +815,7 @@ module.exports = {
   qualifyingKeysForRow,
   qualifyingKeysFromRows,
   loadExistingQualifyingServiceKeys,
+  hasQuarterlyPestAtAddress,
   resolveCustomerQualifyingEvidence,
   loadOwnedRecurringServiceKeys,
   ownershipKeysForRow,

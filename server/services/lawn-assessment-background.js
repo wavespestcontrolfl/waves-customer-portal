@@ -24,8 +24,10 @@ const { sodHolds, validateSodLaidOn } = require('./lawn-sod-holds');
 const { visitIsAtSodHome } = require('./lawn-sod-sheet');
 const { customerCopyViolations } = require('./service-report/technician-report-copy');
 const { etDateString } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 
 const STAFF_SOURCES = new Set(['admin', 'visit']);
+const isStaffSource = (source) => STAFF_SOURCES.has(source);
 
 /** The background for one assessment, or null when its source is not staff. */
 function staffBackground({ source, note, sod }) {
@@ -51,6 +53,8 @@ function sodFact(record, today, recorded) {
     covers: record.sod_covers ? holds.covers : null,
     area: holds.area,
     still_rooting: holds.weedKiller.held && holds.preEmergent.held,
+    // Only once a technician confirmed it: the card report's holds read it (lawn-cards/facts.js).
+    ...(record.sod_rooted_on ? { rooted_on: dateOnlyString(record.sod_rooted_on) } : {}),
     recorded,
   };
 }
@@ -160,5 +164,6 @@ function withoutBackground(summary, background) {
 }
 
 module.exports = {
-  staffBackground, resolveAssessmentSod, backgroundPrompt, withoutBackground,
+  isStaffSource,
+  staffBackground, resolveAssessmentSod, backgroundPrompt, withoutBackground, repeatsNote,
 };

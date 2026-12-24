@@ -5,7 +5,7 @@
 // Marketing sidebar group. Four tabs:
 //   - History       every send and its results
 //   - Subscribers   list + manage
-//   - Events        inbox + sources
+//   - Events        the events list and its queues
 //   - Automations   drip + trigger flows
 //
 // There is no manual composer or editorial calendar. Retired ?tab=dashboard,
@@ -23,28 +23,17 @@ import { useSearchParams } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { AdminMobileActionSlot } from "../../components/admin/AdminMobileActionSlot";
 import {
+  ActionFeedback,
   Badge,
   Button,
-  Select,
-  SearchInput,
-  Table,
-  THead,
-  TR,
-  TH,
+  Card,
   Checkbox,
-  TBody,
-  TD,
+  SearchInput,
   UiSurface,
 } from "../../components/ui";
-import {
-  MailPlus,
-  Check,
-  X,
-  Star,
-  GitMerge,
-} from "lucide-react";
+import { MailPlus } from "lucide-react";
 import { HistoryView, SubscribersView } from "./NewsletterTabs";
-import { WavesFace } from "../../components/WavesIcons";
+import { formatETDate } from "../../lib/timezone";
 import EmailAutomationsPanelV2 from "./EmailAutomationsPanelV2";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
@@ -69,6 +58,14 @@ const TABS = [
   { key: "events", label: "Events" },
   { key: "automations", label: "Automations" },
 ];
+// The queues of the Events list: the second row of sections while Events is open.
+const EVENT_QUEUES = [
+  { key: "pending", label: "Pending" },
+  { key: "approved", label: "Approved" },
+  { key: "rejected", label: "Rejected" },
+  { key: "featured", label: "Featured" },
+  { key: "all", label: "All" },
+];
 
 // Tabs that no longer exist. Old bookmarks, notification links and emailed
 // links to them open History, where the weekly issue and its results are.
@@ -91,57 +88,19 @@ function safeHttpUrl(raw) {
 
 // ── Event Inbox ──────────────────────────────────────────────────────
 
-const FRESHNESS_LABELS = {
-  fresh_one_time: "One-Time",
-  fresh_annual: "Annual",
-  fresh_limited_run_opening: "Opening Week",
-  fresh_limited_run_closing: "Closing Week",
-  fresh_series_launch: "Series Launch",
-  fresh_special_edition: "Special Edition",
-  stale_recurring: "Stale Recurring",
-  expired: "Expired",
-  needs_review: "Needs Review",
-};
-const STATUS_FILTERS = ["all", "pending", "approved", "rejected", "featured"];
-function FreshnessBadge({ status }) {
-  const label = FRESHNESS_LABELS[status] || status;
-  const isFresh = status?.startsWith("fresh_");
-  const isStale = status === "stale_recurring" || status === "expired";
-  const cls = isFresh
-    ? "bg-[var(--waves-tint-success-bg)] text-zinc-900"
-    : isStale
-      ? "bg-zinc-200 text-zinc-600"
-      : "bg-zinc-100 text-zinc-500 border border-dashed border-zinc-300";
-  return (
-    <span
-      className={`inline-block px-1.5 py-0.5 rounded text-ui-body font-medium ${cls}`}
-    >
-      {label}
-    </span>
-  );
-}
-function AdminStatusBadge({ status }) {
-  const highlighted = status === "approved" || status === "featured";
-  return (
-    <Badge tone={highlighted ? "accent" : "neutral"} className={status === "rejected" ? "line-through" : undefined}>
-      {status === "featured" && "★ "}
-      {status}
-    </Badge>
-  );
-}
+// A row is marked only for a freshness that needs a look.
+const FRESHNESS_MARKS = { stale_recurring: "Stale", expired: "Expired", needs_review: "Needs review" };
+// In the All queue a row says which queue it is in. Pending is the plain case.
+const EVENT_STATE_WORDS = { approved: "Approved", rejected: "Rejected", featured: "Featured" };
 // The bulk-action and merge routes refuse more ids than this per request.
 const EVENT_BULK_BATCH = 50;
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // The notice reports what the server actually updated, never the selection.
-function bulkActionNotice(action, requested, updated, failure) {
+function bulkActionNotice(requested, updated) {
   const left = requested - updated;
-  if (!failure && left === 0) return `${plural(updated, "event")} updated.`;
-  const done = `${updated} of ${plural(requested, "event")} updated.`;
-  if (failure) {
-    return `${done} Bulk ${action} failed: ${failure.message}. ${left} still selected.`;
-  }
-  return `${done} ${left} could not be updated and ${left === 1 ? "is" : "are"} still selected.`;
+  if (left === 0) return `${plural(updated, "event")} updated.`;
+  return `${updated} of ${plural(requested, "event")} updated. ${left} could not be updated and ${left === 1 ? "is" : "are"} still selected.`;
 }
 
 // The route serves at most this many events per request.
@@ -150,16 +109,14 @@ const EVENT_PAGE = 100;
 // Reads the pages from row `first` up to row `until`, stopping at a short page.
 async function readEventPages(params, first, until, controller) {
   const rows = [];
-  let counts = {};
   let more = true;
   for (let offset = first; more && offset < until; offset += EVENT_PAGE) {
     if (offset) params.set("offset", String(offset));
     const page = await adminFetch(`/admin/newsletter/events/inbox?${params}`, { signal: controller.signal });
     rows.push(...(page.events || []));
-    counts = page.counts || {};
     more = (page.events || []).length === EVENT_PAGE;
   }
-  return { rows, counts, more };
+  return { rows, more };
 }
 
 // The Events list and its ticks. A read is one of three kinds:
@@ -168,9 +125,8 @@ async function readEventPages(params, first, until, controller) {
 //   "same":  after an action or on the timer. Every page already shown is
 //            read again in place; a tick stays only on a row still listed.
 //   "more":  the next page is added under the rows already shown.
-function useEventList(filters, searchQuery) {
+function useEventList(queue, search) {
   const [events, setEvents] = useState([]);
-  const [counts, setCounts] = useState({});
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -180,32 +136,25 @@ function useEventList(filters, searchQuery) {
   const requestRef = useRef(0);
   const shown = useRef(0);
   shown.current = events.length;
-  // The box holds a draft until Enter. Every read of the rows shown uses the
-  // search they were listed for, never text typed since.
-  const searchRef = useRef(searchQuery);
-  searchRef.current = searchQuery;
-  const applied = useRef(searchQuery);
-  const { status, freshness, zone } = filters;
+  // Every read of the rows shown uses the queue and search they were listed
+  // for: a new one of either makes a new `read`, and the effect below starts fresh.
   const read = useCallback((kind = "fresh") => {
     const request = ++requestRef.current;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     const live = () => !controller.signal.aborted && request === requestRef.current;
-    if (kind === "fresh") { setLoading(true); setSelected(new Set()); applied.current = searchRef.current; }
+    if (kind === "fresh") { setLoading(true); setSelected(new Set()); }
     setLoadingMore(kind === "more");
     setLoadError("");
     const params = new URLSearchParams({ limit: String(EVENT_PAGE) });
-    if (status && status !== "all") params.set("status", status);
-    if (freshness) params.set("freshness", freshness);
-    if (zone) params.set("zone", zone);
-    if (applied.current) params.set("q", applied.current);
+    if (queue !== "all") params.set("status", queue);
+    if (search) params.set("q", search);
     const first = kind === "more" ? shown.current : 0;
     const until = kind === "fresh" ? EVENT_PAGE : Math.max(shown.current, 1) + (kind === "more" ? EVENT_PAGE : 0);
     return readEventPages(params, first, until, controller)
       .then((answer) => {
         if (!live()) return;
-        setCounts(answer.counts);
         setHasMore(answer.more);
         if (kind === "more") {
           setEvents((current) => [...current, ...answer.rows.filter((row) => !current.some((event) => event.id === row.id))]);
@@ -223,7 +172,7 @@ function useEventList(filters, searchQuery) {
       .finally(() => {
         if (live()) { setLoading(false); setLoadingMore(false); }
       });
-  }, [freshness, status, zone]);
+  }, [queue, search]);
   useEffect(() => {
     void read();
     return () => {
@@ -237,97 +186,121 @@ function useEventList(filters, searchQuery) {
     setLoading(false);
     setLoadingMore(false);
   }, []);
-  return { events, counts, hasMore, loading, loadingMore, loadError, selected, setSelected, read, cancel };
+  return { events, hasMore, loading, loadingMore, loadError, selected, setSelected, read, cancel };
 }
 
-function EventInboxView() {
-  const [sources, setSources] = useState([]);
-  const [statusFilter, setStatusFilter] = useState("pending");
-  const [freshnessFilter, setFreshnessFilter] = useState("");
-  const [zoneFilter, setZoneFilter] = useState("");
-  const [searchQuery, setSearchQuery] = useState("");
-  const { events, counts, hasMore, loading, loadingMore, loadError, selected, setSelected, read: fetchEvents, cancel: cancelPendingEventRead } =
-    useEventList({ status: statusFilter, freshness: freshnessFilter, zone: zoneFilter }, searchQuery);
+// One event: its name, when and where, a mark only for what needs a look, and its actions in one row that
+// swipes when it is too narrow. When the event has a page, the name and its facts are one link to it.
+function EventRow({ event: ev, showState, ticked, onTick, onPatch }) {
+  const page = safeHttpUrl(ev.eventUrl);
+  const Text = page ? "a" : "div";
+  const state = showState && EVENT_STATE_WORDS[ev.adminStatus];
+  const mark = FRESHNESS_MARKS[ev.freshnessStatus];
+  // The day is what an event is decided on, so a row without one says so.
+  const day = ev.startAt ? formatETDate(ev.startAt, { weekday: "short", month: "short", day: "numeric" }) : "No date";
+  return (
+    <li className="flex gap-3 border-b border-hairline border-zinc-200 px-4 py-3 last:border-b-0">
+      <Checkbox aria-label={ev.title} checked={ticked} onChange={onTick} className="mt-1" />
+      <div className="min-w-0 flex-1 md:flex md:items-center md:gap-3">
+        <Text {...(page ? { href: page, target: "_blank", rel: "noopener noreferrer" } : {})}
+          className="u-focus-ring group block min-h-[44px] min-w-0 flex-1 no-underline [overflow-wrap:anywhere]">
+          <div className="flex flex-wrap items-center gap-x-2 text-ui-body font-medium text-zinc-900 [&>.ui-tag]:whitespace-nowrap">
+            <span className={page ? "group-hover:underline" : undefined}>{ev.title}</span>
+            {state && <Badge tone="neutral">{state}</Badge>}
+            {mark && <Badge tone="warn">{mark}</Badge>}
+          </div>
+          <div className="text-ui-body text-ink-tertiary">{[day, ev.city, ev.venueName].filter(Boolean).join(" · ")}</div>
+        </Text>
+        <div className="u-scroll-strip -m-1 mt-1 flex gap-2 p-1 [&>*]:shrink-0 md:mt-0">
+          {ev.adminStatus !== "approved" && ev.adminStatus !== "featured" && <Button onClick={() => onPatch({ adminStatus: "approved" })}>Approve</Button>}
+          {ev.adminStatus !== "featured" && <Button onClick={() => onPatch({ adminStatus: "featured" })}>Feature</Button>}
+          {ev.adminStatus !== "rejected" && <Button variant="ghost" onClick={() => onPatch({ adminStatus: "rejected", suppressionReason: "manual_reject" })}>Reject</Button>}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function EventInboxView({ queue }) {
+  // The box holds what is typed. The list is read for it once the typing
+  // pauses, or at once on Enter.
+  const [typed, setTyped] = useState("");
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(typed.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [typed]);
+  const { events, hasMore, loading, loadingMore, loadError, selected, setSelected, read: fetchEvents, cancel: cancelPendingEventRead } =
+    useEventList(queue, search);
   // A yes counts for the ticked rows as they stood when it was asked: their
   // state, and the details a merge is decided on.
   const { ask, dialog } = useAdminDialogs(JSON.stringify(events.filter((e) => selected.has(e.id))
     .map((e) => [e.id, e.adminStatus, e.title, e.startAt, e.city, e.venueName, e.eventUrl, e.imageUrl])));
-  const [sourcesOpen, setSourcesOpen] = useState(false);
-  const [actionStatus, setActionStatus] = useState("");
-  const fetchSources = useCallback(() => {
-    return adminFetch("/admin/newsletter/events/sources")
-      .then((d) => setSources(d.sources || []))
-      .catch(() => {});
-  }, []);
-  useEffect(() => {
-    void fetchSources();
-  }, [fetchSources]);
+  // What the last action did: { text, error, busy }. `busy` holds the timer
+  // off while an action is still saving.
+  const [notice, setNotice] = useState(null);
   // The timer re-reads only a list still on its first page; a longer one is
   // re-read after each action instead.
   useVisiblePageRefresh(
-    () => {
-      if (loading || actionStatus === "Saving event…" || actionStatus.endsWith("in progress…")) return undefined;
-      return Promise.all([fetchEvents("same"), fetchSources()]);
-    },
+    () => (loading || notice?.busy ? undefined : fetchEvents("same")),
     { intervalMs: 120_000, enabled: events.length <= EVENT_PAGE && !loadingMore },
   );
-  const doSearch = () => fetchEvents();
   // Asks about the ticked rows, and says so when they changed under the question.
   const confirmSelected = async (message, confirmLabel) => {
     const yes = await ask(message, { confirmLabel });
-    if (yes === null) setActionStatus("The selected events changed while you were asked. Nothing was done.");
+    if (yes === null) setNotice({ text: "The selected events changed while you were asked. Nothing was done.", error: true });
     return yes === true;
   };
   const patchEvent = async (id, body) => {
     cancelPendingEventRead();
-    setActionStatus("Saving event…");
+    setNotice({ text: "Saving…", busy: true });
     try {
       await adminFetch(`/admin/newsletter/events/${id}`, {
         method: "PATCH",
         body: JSON.stringify(body),
       });
-      setActionStatus("Event updated.");
+      setNotice({ text: "Event updated." });
       fetchEvents("same");
-    } catch (e) {
-      setActionStatus("Event update failed: " + e.message);
+    } catch {
+      setNotice({ text: "The event was not saved. Try again.", error: true });
     }
   };
   const bulkAction = async (action) => {
     if (selected.size === 0) return;
     if (action === "reject" && !(await confirmSelected(`Reject ${plural(selected.size, "selected event")}?`, "Reject events"))) return;
     cancelPendingEventRead();
-    setActionStatus(`${action} in progress…`);
+    setNotice({ text: "Saving…", busy: true });
     // The route takes at most EVENT_BULK_BATCH ids, so a larger selection
     // goes in batches. Only ids the server reports as updated leave the
     // selection; the rest stay selected and the notice says so.
     const ids = [...selected];
     const updated = new Set();
-    let failure = null;
-    for (let i = 0; i < ids.length && !failure; i += EVENT_BULK_BATCH) {
+    let failed = false;
+    for (let i = 0; i < ids.length && !failed; i += EVENT_BULK_BATCH) {
       try {
         const result = await adminFetch("/admin/newsletter/events/bulk-action", {
           method: "POST",
           body: JSON.stringify({ action, ids: ids.slice(i, i + EVENT_BULK_BATCH) }),
         });
         (result.updatedIds || []).forEach((id) => updated.add(id));
-      } catch (e) {
-        failure = e;
+      } catch {
+        failed = true;
       }
     }
     const remaining = ids.filter((id) => !updated.has(id));
     setSelected(new Set(remaining));
-    setActionStatus(bulkActionNotice(action, ids.length, updated.size, failure));
+    setNotice({ text: bulkActionNotice(ids.length, updated.size), error: remaining.length > 0 });
     fetchEvents("same");
   };
 
   // Merge duplicates. The survivor is chosen by a visible, deterministic rule
-  // (most complete — has image, then has link — ties broken by table order),
+  // (most complete — has image, then has link — ties broken by list order),
   // NOT by click order, and the confirm names it so the admin can cancel if
   // it's not the one they meant to keep.
   const mergeSelected = async () => {
     if (selected.size < 2) return;
-    // events is in displayed table order; filter preserves it. Stable sort
-    // keeps table order for equally-complete rows.
+    // events is in displayed order; filter preserves it. Stable sort keeps
+    // that order for equally-complete rows.
     const chosen = events.filter((e) => selected.has(e.id));
     const completeness = (e) => (e.imageUrl ? 2 : 0) + (e.eventUrl ? 1 : 0);
     const primary = [...chosen].sort(
@@ -341,9 +314,7 @@ function EventInboxView() {
     // The merge route refuses more duplicates than one batch; say so before
     // the confirm instead of promising a merge of the whole selection.
     if (duplicateIds.length > EVENT_BULK_BATCH) {
-      setActionStatus(
-        `Merge up to ${EVENT_BULK_BATCH + 1} events at a time. ${selected.size} are selected.`,
-      );
+      setNotice({ text: `Merge up to ${EVENT_BULK_BATCH + 1} events at a time. ${selected.size} are selected.`, error: true });
       return;
     }
     if (!(await confirmSelected(
@@ -358,12 +329,10 @@ function EventInboxView() {
         body: JSON.stringify({ primaryId, duplicateIds }),
       });
       setSelected(new Set());
-      setActionStatus(
-        `Merged ${plural(result.merged ?? 0, "duplicate")} into "${primary.title}".`,
-      );
+      setNotice({ text: `Merged ${plural(result.merged ?? 0, "duplicate")} into "${primary.title}".` });
       fetchEvents("same");
-    } catch (e) {
-      setActionStatus("Merge failed: " + e.message);
+    } catch {
+      setNotice({ text: "The events were not merged. Try again.", error: true });
     }
   };
   const toggleSelect = (id) => {
@@ -378,391 +347,59 @@ function EventInboxView() {
     if (selected.size === events.length) setSelected(new Set());
     else setSelected(new Set(events.map((e) => e.id)));
   };
-  const fmtDate = (d) => {
-    if (!d) return "—";
-    return new Date(d).toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      weekday: "short",
-      timeZone: "America/New_York",
-    });
-  };
   return (
-    <div className="space-y-4 mt-4">
+    <Card className="p-0 overflow-hidden">
       {dialog}
-      {/* Source Health Strip */}
-      <div className="bg-white border-hairline border-zinc-200 rounded-sm">
-        <Button
-          type="button"
-          onClick={() => setSourcesOpen(!sourcesOpen)}
-          className="w-full text-left"
-          variant="ghost"
-        >
-          <span className="text-ui-body font-medium text-ink-primary">
-            Event Sources ({sources.length})
-          </span>
-          <span className="text-ui-body text-ink-tertiary">
-            {sourcesOpen ? "Hide" : "Show"}
-          </span>
-        </Button>
-        {sourcesOpen && (
-          <div className="px-4 pb-3 flex flex-wrap gap-2">
-            {sources.map((s) => {
-              // A source can "succeed" while yielding nothing for days —
-              // that's a broken feed, not a healthy one. Amber once the
-              // empty streak passes a week.
-              const zeroYieldDegraded =
-                s.lastPullStatus === "success" &&
-                (s.consecutiveZeroYields ?? 0) >= 7;
-              return (
-                <div
-                  key={s.id}
-                  title={
-                    zeroYieldDegraded
-                      ? `Pulls succeed but 0 events for ${s.consecutiveZeroYields} runs`
-                      : s.lastError || undefined
-                  }
-                  className="flex items-center gap-1.5 px-2 py-1 bg-zinc-50 border-hairline border-zinc-200 rounded text-ui-body"
-                >
-                  <span
-                    className={`inline-block w-1.5 h-1.5 rounded-full bg-current ${s.lastPullStatus === "error" ? "text-alert-fg" : zeroYieldDegraded ? "text-warn-fg" : s.lastPullStatus === "success" ? "text-green-500" : "text-zinc-300"}`}
-                  />
-                  <span className="text-ink-primary font-medium truncate max-w-[140px]">
-                    {s.name.split("—")[0].trim()}
-                  </span>
-                  <span className="text-ink-tertiary">{s.eventCount}</span>
-                </div>
-              );
-            })}
-          </div>
-        )}
+      <div className="border-b border-hairline border-zinc-200 p-4">
+        <div className="md:w-72">
+          <SearchInput value={typed} onChange={(e) => setTyped(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && setSearch(typed.trim())} aria-label="Search events" />
+        </div>
       </div>
-
-      {/* Filters */}
-      <div className="bg-white border-hairline border-zinc-200 rounded-sm p-4 space-y-3">
-        {/* Status tabs */}
-        <div className="u-mobile-slider flex flex-wrap gap-1">
-          {STATUS_FILTERS.map((s) => (
-            <Button
-              key={s}
-              type="button"
-              onClick={() => setStatusFilter(s)}
-              className="rounded-sm"
-              aria-pressed={statusFilter === s}
-            >
-              {s}
-              {counts[s] != null ? ` (${counts[s]})` : ""}
-            </Button>
-          ))}
-        </div>
-
-        {/* Secondary filters */}
-        <div className="flex flex-wrap gap-2 items-end">
-          <div>
-            <label className="block text-ui-body text-ink-tertiary mb-0.5">
-              Freshness
-            </label>
-            <Select
-              value={freshnessFilter}
-              onChange={(e) => setFreshnessFilter(e.target.value)}
-              className=""
-              aria-label="Freshness"
-            >
-              <option value="">All</option>
-              <option value="fresh">Fresh</option>
-              <option value="stale">Stale</option>
-              <option value="needs_review">Needs Review</option>
-            </Select>
-          </div>
-          <div>
-            <label className="block text-ui-body text-ink-tertiary mb-0.5">
-              Zone
-            </label>
-            <Select
-              value={zoneFilter}
-              onChange={(e) => setZoneFilter(e.target.value)}
-              className=""
-              aria-label="Zone"
-            >
-              <option value="">All zones</option>
-              <option value="south_sarasota">South Sarasota</option>
-              <option value="sarasota">Sarasota</option>
-              <option value="manatee">Manatee</option>
-              <option value="pinellas">Pinellas</option>
-              <option value="tampa">Tampa</option>
-            </Select>
-          </div>
-          <div className="flex-1 min-w-[160px]">
-            <label className="block text-ui-body text-ink-tertiary mb-0.5">
-              Search
-            </label>
-            <div className="flex gap-1">
-              <SearchInput
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && doSearch()}
-                className="flex-1"
-                aria-label="Search"
-              />
-              <Button
-                type="button"
-                onClick={doSearch}
-                aria-label="Search"
-                className=""
-              >
-                <WavesFace size={20} />
-              </Button>
-            </div>
-          </div>
-        </div>
-
-        {/* Bulk actions */}
-        {selected.size > 0 && (
-          <div className="flex items-center gap-2 pt-1">
-            <span className="text-ui-body text-ink-secondary">
-              {selected.size} selected
-            </span>
-            <Button size="sm" onClick={() => bulkAction("approve")}>
-              <Check size={12} className="mr-1" />
-              Approve
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => bulkAction("reject")}
-            >
-              <X size={12} className="mr-1" />
-              Reject
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => bulkAction("feature")}
-            >
-              <Star size={12} className="mr-1" />
-              Feature
-            </Button>
-            {selected.size >= 2 && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={mergeSelected}
-                title="Merge duplicates — the most complete event (image/link) is kept; the confirm names it"
-              >
-                <GitMerge size={12} className="mr-1" />
-                Merge {selected.size}
-              </Button>
+      {notice && <ActionFeedback error={notice.error} className="mx-4 mt-3">{notice.text}</ActionFeedback>}
+      {loadError && (
+        <ActionFeedback error onRetry={() => fetchEvents(events.length ? "same" : "fresh")} className="m-4">{loadError}</ActionFeedback>
+      )}
+      {loading ? (
+        <div className="p-6 text-center text-ui-body text-ink-secondary">Loading…</div>
+      ) : events.length === 0 ? (
+        !loadError && <div className="p-8 text-center text-ui-body text-ink-secondary">No events found.</div>
+      ) : (
+        <>
+          {/* Ticking a row turns "Select all" into the count, with what can be done to the ticked rows beside it.
+              The tick box stays at the left, over the rows' own, whether or not the row of buttons fits. */}
+          <div className="u-scroll-strip flex items-center justify-start gap-2 border-b border-hairline border-zinc-200 px-4 py-2 [&>*]:shrink-0">
+            <Checkbox label={selected.size ? `${selected.size} selected` : "Select all"}
+              checked={selected.size === events.length} onChange={toggleAll} />
+            {selected.size > 0 && (
+              <>
+                <Button onClick={() => bulkAction("approve")}>Approve</Button>
+                <Button onClick={() => bulkAction("feature")}>Feature</Button>
+                {selected.size >= 2 && <Button onClick={mergeSelected}>Merge</Button>}
+                <Button variant="ghost" onClick={() => bulkAction("reject")}>Reject</Button>
+              </>
             )}
           </div>
-        )}
-      </div>
-
-      {actionStatus && (
-        <div className="bg-zinc-50 border-hairline border-zinc-200 rounded-sm px-3 py-2 text-ui-body text-ink-secondary">
-          {actionStatus}
+          <ul className="m-0 list-none p-0">
+            {events.map((ev) => (
+              <EventRow key={ev.id} event={ev} showState={queue === "all"} ticked={selected.has(ev.id)}
+                onTick={() => toggleSelect(ev.id)} onPatch={(body) => patchEvent(ev.id, body)} />
+            ))}
+          </ul>
+        </>
+      )}
+      {hasMore && !loading && !loadError && (
+        <div className="border-t border-hairline border-zinc-200 px-5 py-4 text-center">
+          <Button disabled={loadingMore} onClick={() => fetchEvents("more")}>Load</Button>
         </div>
       )}
-
-      {loadError && (
-        <div className="flex items-center justify-between gap-3 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-2 text-ui-body text-alert-fg">
-          <span>{loadError}</span>
-          <Button type="button" onClick={() => fetchEvents(events.length ? "same" : "fresh")}>
-            Retry
-          </Button>
-        </div>
-      )}
-
-      {/* Event Table */}
-      <div className="bg-white border-hairline border-zinc-200 rounded-sm">
-        {loading ? (
-          <div className="p-8 text-center text-ui-body text-ink-tertiary">
-            Loading events...
-          </div>
-        ) : events.length === 0 ? (
-          !loadError && <div className="p-8 text-center text-ui-body text-ink-tertiary">
-            No events match the current filters.
-          </div>
-        ) : (
-          <Table layout="records" className="w-full text-left">
-            <THead>
-              <TR className="border-b border-zinc-100">
-                <TH className="px-3 py-2 text-ui-body font-medium text-ink-tertiary w-8">
-                  <Checkbox
-                    checked={
-                      selected.size === events.length && events.length > 0
-                    }
-                    onChange={toggleAll}
-                    className="shrink-0"
-                  />
-                </TH>
-                <TH className="px-3 py-2 text-ui-body font-medium text-ink-tertiary">
-                  Event
-                </TH>
-                <TH className="px-3 py-2 text-ui-body font-medium text-ink-tertiary w-24">
-                  Date
-                </TH>
-                <TH className="px-3 py-2 text-ui-body font-medium text-ink-tertiary w-24">
-                  City
-                </TH>
-                <TH className="px-3 py-2 text-ui-body font-medium text-ink-tertiary w-28">
-                  Freshness
-                </TH>
-                <TH className="px-3 py-2 text-ui-body font-medium text-ink-tertiary w-20">
-                  Status
-                </TH>
-                <TH className="px-3 py-2 text-ui-body font-medium text-ink-tertiary w-20">
-                  Score
-                </TH>
-                <TH className="px-3 py-2 text-ui-body font-medium text-ink-tertiary w-28">
-                  Actions
-                </TH>
-              </TR>
-            </THead>
-            <TBody>
-              {events.map((ev) => (
-                <TR
-                  key={ev.id}
-                  className={`border-b border-zinc-50 hover:bg-zinc-25 ${ev.adminStatus === "rejected" ? "opacity-50" : ""}`}
-                >
-                  <TD className="px-3 py-2">
-                    <Checkbox
-                      checked={selected.has(ev.id)}
-                      onChange={() => toggleSelect(ev.id)}
-                      className="shrink-0"
-                    />
-                  </TD>
-                  <TD data-label="Event" className="px-3 py-2">
-                    <div className="text-ui-body font-medium text-ink-primary leading-snug line-clamp-1">
-                      {(() => {
-                        const safe = safeHttpUrl(ev.eventUrl);
-                        return safe ? (
-                          <a
-                            href={safe}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="hover:underline"
-                          >
-                            {ev.title}
-                          </a>
-                        ) : (
-                          ev.title
-                        );
-                      })()}
-                    </div>
-                    {ev.venueName && (
-                      <div className="text-ui-body text-ink-tertiary mt-0.5 line-clamp-1">
-                        {ev.venueName}
-                      </div>
-                    )}
-                    <div className="text-ui-body text-ink-tertiary mt-0.5">
-                      {ev.sourceName?.split("—")[0]?.trim()}
-                    </div>
-                  </TD>
-                  <TD data-label="Date" className="px-3 py-2 text-ui-body text-ink-secondary">
-                    {fmtDate(ev.startAt)}
-                  </TD>
-                  <TD data-label="City" className="px-3 py-2 text-ui-body text-ink-secondary">
-                    {ev.city || "—"}
-                  </TD>
-                  <TD data-label="Freshness" className="px-3 py-2">
-                    <div><FreshnessBadge status={ev.freshnessStatus} /></div>
-                  </TD>
-                  <TD data-label="Status" className="px-3 py-2">
-                    <div className="flex items-center gap-1.5">
-                      <AdminStatusBadge status={ev.adminStatus} />
-                      {ev.approvedVia === "auto_curation" && (
-                        <span
-                          title={ev.curationNote || "Approved by auto-curation"}
-                          className="text-ui-body text-ink-tertiary border-hairline border-zinc-200 rounded px-1 py-0.5"
-                        >
-                          Auto
-                        </span>
-                      )}
-                      {!ev.approvedVia &&
-                        ev.curatedAt &&
-                        ev.adminStatus === "pending" && (
-                          <span
-                            title={
-                              ev.curationNote ||
-                              "Examined by auto-curation, left for human review"
-                            }
-                            className="text-ui-body text-ink-tertiary border-hairline border-zinc-200 rounded px-1 py-0.5"
-                          >
-                            Held
-                          </span>
-                        )}
-                    </div>
-                  </TD>
-                  <TD data-label="Score" className="px-3 py-2 text-ui-body text-ink-secondary u-nums">
-                    {ev.compositeScore ?? "—"}
-                  </TD>
-                  <TD className="px-3 py-2">
-                    <div className="flex items-center gap-1">
-                      {ev.adminStatus !== "approved" &&
-                        ev.adminStatus !== "featured" && (
-                          <Button
-                            type="button"
-                            onClick={() =>
-                              patchEvent(ev.id, {
-                                adminStatus: "approved",
-                              })
-                            }
-                            className=""
-                            title="Approve"
-                            aria-label="Approve"
-                          >
-                            <Check size={13} strokeWidth={2} />
-                          </Button>
-                        )}
-                      {ev.adminStatus !== "rejected" && (
-                        <Button
-                          type="button"
-                          onClick={() =>
-                            patchEvent(ev.id, {
-                              adminStatus: "rejected",
-                              suppressionReason: "manual_reject",
-                            })
-                          }
-                          className=""
-                          title="Reject"
-                          variant="ghost"
-                          aria-label="Reject"
-                        >
-                          <X size={13} strokeWidth={2} />
-                        </Button>
-                      )}
-                      {ev.adminStatus !== "featured" && (
-                        <Button
-                          type="button"
-                          onClick={() =>
-                            patchEvent(ev.id, {
-                              adminStatus: "featured",
-                            })
-                          }
-                          className=""
-                          title="Feature"
-                          aria-label="Feature"
-                        >
-                          <Star size={13} strokeWidth={2} />
-                        </Button>
-                      )}
-                    </div>
-                  </TD>
-                </TR>
-              ))}
-            </TBody>
-          </Table>
-        )}
-        {hasMore && !loading && !loadError && (
-          <div className="p-3"><Button className="w-full" disabled={loadingMore} onClick={() => fetchEvents("more")}>Load</Button></div>
-        )}
-      </div>
-    </div>
+    </Card>
   );
 }
 
 export default function NewsletterPage() {
   const [mobileActionSlot, setMobileActionSlot] = useState(null);
+  const [eventQueue, setEventQueue] = useState("pending");
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = useMemo(() => {
     const requested = searchParams.get("tab");
@@ -824,16 +461,12 @@ export default function NewsletterPage() {
     () => {
       if (sendsLoading) return undefined;
       const request = ++summaryRequest.current;
-      return Promise.allSettled([
-        adminFetch("/admin/newsletter/sends"),
-      ]).then(([sends]) => {
+      // A failed read clears the list, as the first read does.
+      const read = adminFetch("/admin/newsletter/sends").then((d) => d || { sends: [], counts: {} }, () => null);
+      return read.then((sends) => {
         if (request !== summaryRequest.current) return;
         setSendsLoading(false);
-        setSendsData(
-          sends.status === "fulfilled"
-            ? sends.value || { sends: [], counts: {} }
-            : null,
-        );
+        setSendsData(sends);
         setSendsReads((n) => n + 1);
       });
     },
@@ -873,6 +506,10 @@ export default function NewsletterPage() {
           activeKey={tab}
           onSectionChange={setTab}
           ariaLabel="Newsletter section"
+          secondarySections={tab === "events" ? EVENT_QUEUES : []}
+          secondaryActiveKey={eventQueue}
+          onSecondaryChange={setEventQueue}
+          secondaryAriaLabel="Events queue"
         />
         {/* Tab content */}
         {tab === "history" && (
@@ -884,7 +521,7 @@ export default function NewsletterPage() {
           />
         )}
         {tab === "subscribers" && <SubscribersView mobileActionTarget={mobileActionSlot} />}
-        {tab === "events" && <EventInboxView />}
+        {tab === "events" && <EventInboxView queue={eventQueue} />}
         {tab === "automations" && <EmailAutomationsPanelV2 />}
       </div>
     </UiSurface>

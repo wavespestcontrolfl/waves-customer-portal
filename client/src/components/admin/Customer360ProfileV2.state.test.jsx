@@ -174,7 +174,7 @@ describe('Customer360ProfileV2 profile state', () => {
     const view = render(tree('customer-b'));
     await screen.findAllByText('Before Customer');
     expect(document.querySelector('.c360-ask-slot')).toBeInTheDocument();
-    const reads = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/customer-a')).length;
+    const reads = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/customers/customer-a')).length;
     const before = reads(); name = 'After';
     fireEvent.click(screen.getByRole('button', { name: 'Saved fixture' }));
     expect(reads()).toBe(before);
@@ -300,7 +300,7 @@ describe('Customer360ProfileV2 profile state', () => {
     await screen.findByRole('heading', { name: 'Avery Customer' });
     container.querySelector('.c360-panel').scrollTo = vi.fn();
     fireEvent.click(screen.getByRole('tab', { name: 'Billing', exact: true }));
-    const profileReads = () => fetch.mock.calls.filter(([url]) => String(url).endsWith('/customer-a')).length;
+    const profileReads = () => fetch.mock.calls.filter(([url]) => String(url).endsWith('/customers/customer-a')).length;
     const before = profileReads();
     fireEvent.click(screen.getByRole('button', { name: 'Charge $100.00' }));
     await answer('Charge now?', 'Charge $100.00');
@@ -328,7 +328,7 @@ describe('Customer360ProfileV2 profile state', () => {
     await screen.findByRole('heading', { name: 'Avery Customer' });
     container.querySelector('.c360-panel').scrollTo = vi.fn();
     fireEvent.click(screen.getByRole('tab', { name: 'Billing', exact: true }));
-    const profileReads = () => fetch.mock.calls.filter(([url]) => String(url).endsWith('/customer-a')).length;
+    const profileReads = () => fetch.mock.calls.filter(([url]) => String(url).endsWith('/customers/customer-a')).length;
     const before = profileReads();
     fireEvent.click(screen.getByRole('button', { name: 'Charge $100.00' }));
     await answer('Charge now?', 'Charge $100.00');
@@ -404,7 +404,7 @@ describe('Customer360ProfileV2 profile state', () => {
     await waitFor(() => expect(field).toHaveValue(''), { timeout: 15000 });
     await waitFor(() => {
       expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/communications/sms'))).toHaveLength(1);
-      expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/customer-a'))).toHaveLength(2);
+      expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/customers/customer-a'))).toHaveLength(2);
       expect(fetchMock.mock.calls.filter(([url]) => String(url).split('?')[0].endsWith('/timeline'))).toHaveLength(2);
     }, { timeout: 15000 });
     await screen.findByRole('heading', { name: 'Updated Customer' }, { timeout: 15000 });
@@ -412,7 +412,7 @@ describe('Customer360ProfileV2 profile state', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Activity', exact: true }));
     expect(await screen.findByText('Saved message activity')).toBeInTheDocument();
     expect(fetchMock.mock.calls.filter(([url]) => String(url).split('?')[0].endsWith('/timeline'))).toHaveLength(2);
-    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/customer-a'))).toHaveLength(2);
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/customers/customer-a'))).toHaveLength(2);
   }, 25000);
 
   it('closes the message window and forgets its draft when the popup moves to another customer', async () => {
@@ -691,7 +691,7 @@ describe('Customer360ProfileV2 profile state', () => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
       expect(screen.getByText(events.length ? '1 event loaded' : '0 events loaded')).toBeInTheDocument();
       expect(screen.getByRole('heading', { name: 'Avery Customer' })).toBeInTheDocument();
-      expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/customer-a'))).toHaveLength(1);
+      expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/customers/customer-a'))).toHaveLength(1);
     },
   );
 
@@ -1288,7 +1288,7 @@ describe('Customer360ProfileV2 profile state', () => {
     await act(async () => { loadedB.resolve(await response(customerDetail('customer-b', 'Blair'))); });
     await screen.findAllByText('Blair Customer');
     expect(screen.queryByText('Avery Customer')).not.toBeInTheDocument();
-    expect(fetch.mock.calls.filter(([url, options]) => String(url).endsWith('/customer-a') && !options.method)).toHaveLength(1);
+    expect(fetch.mock.calls.filter(([url, options]) => String(url).endsWith('/customers/customer-a') && !options.method)).toHaveLength(1);
   });
 
   it('surfaces a failed refresh after a successful signup cancellation', async () => {

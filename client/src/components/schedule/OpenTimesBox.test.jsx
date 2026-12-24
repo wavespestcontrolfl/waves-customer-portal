@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The open-times box (calendar layout, owner 2026-12-22): the 3 best times, a
+// The open-times box (owner 2026-12-24): the best and closest times, a
 // calendar of open days, the shown day's hours, the Date field search, tech pick.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -30,22 +30,31 @@ const texts = (id) => screen.queryAllByTestId(id).map((el) => el.textContent);
 const starts = (hours) => hours.map((h) => `${h.date.slice(8)} ${h.start}`);
 
 describe('suggestedTimes', () => {
-  it('the best hour of the 3 best dates, least added drive first, the sooner date on a tie; never a closed day', () => {
-    expect(starts(suggestedTimes(DAYS))).toEqual(['02 08:00', '05 10:00', '01 14:00']);
+  it('the best hour of each open date, a day sooner worth a minute of driving; never a closed day', () => {
+    expect(starts(suggestedTimes(DAYS))).toEqual(['02 08:00', '01 14:00', '05 10:00', '04 17:00']);
+  });
+  it('a sooner day beats a slightly shorter drive, not a much shorter one', () => {
+    const pair = (soonMin, laterMin) => [day('2035-01-03', [hour('2035-01-03', '14:00', soonMin)]), day('2035-01-10', [hour('2035-01-10', '15:00', laterMin)])];
+    expect(suggestedTimes(pair(12, 8))[0].date).toBe('2035-01-03');
+    expect(suggestedTimes(pair(28, 8))[0].date).toBe('2035-01-10');
+  });
+  it('no more than 6', () => {
+    const many = Array.from({ length: 9 }, (_, i) => day(`2035-01-0${i + 1}`, [hour(`2035-01-0${i + 1}`, '09:00', 5)]));
+    expect(suggestedTimes(many)).toHaveLength(6);
   });
   it('an outdoor job: a wet hour (rain tier 2) loses to a dry one', () => {
     const wet = [day('2035-01-01', [hour('2035-01-01', '09:00', 1, { rainTier: 2 }), hour('2035-01-01', '15:00', 9, { rainTier: 0 })])];
     expect(starts(suggestedTimes(wet))).toEqual(['01 15:00']);
   });
-  it('a matching-family day wins within 3 min of driving, loses past it, and never beats the rain tier', () => {
+  it('a matching-family day wins when wait and drive are close, loses past it, and never beats the rain tier', () => {
     const pair = (a, b, tierB = null) => [
       day('2035-01-01', [hour('2035-01-01', '09:00', a, { serviceFamilyScore: -1.5, rainTier: tierB == null ? null : 0 })]),
       day('2035-01-02', [hour('2035-01-02', '09:00', b, { serviceFamilyScore: 1.5, rainTier: tierB })]),
     ];
     const first = (days) => suggestedTimes(days)[0];
-    expect(first(pair(10, 12)).date).toBe('2035-01-02');
+    expect(first(pair(10, 11)).date).toBe('2035-01-02');
     // The number on screen stays the real one.
-    expect(addedDrive(first(pair(10, 12)))).toBe('about +12 min');
+    expect(addedDrive(first(pair(10, 11)))).toBe('about +11 min');
     expect(first(pair(8, 12)).date).toBe('2035-01-01');
     expect(first(pair(10, 12, 1)).date).toBe('2035-01-01');
   });
@@ -62,7 +71,7 @@ describe('equal added drive', () => {
     const days = [day('2035-01-01', [hour('2035-01-01', '15:00', 33.6, late), hour('2035-01-01', '16:00', 34.2), hour('2035-01-01', '17:00', 34.2)])];
     expect(starts(dayHours(days, '2035-01-01').hours)).toEqual(['01 16:00', '01 17:00', '01 15:00']);
     expect(starts(suggestedTimes(days))).toEqual(['01 16:00']);
-    const sooner = [day('2035-01-01', [hour('2035-01-01', '15:00', 5, late)]), day('2035-01-02', [hour('2035-01-02', '09:00', 5)])];
+    const sooner = [day('2035-01-01', [hour('2035-01-01', '15:00', 5, late)]), day('2035-01-02', [hour('2035-01-02', '09:00', 4)])];
     expect(starts(suggestedTimes(sooner))).toEqual(['02 09:00', '01 15:00']);
   });
   it('a late arrival with less added drive still wins', () => {
@@ -102,12 +111,13 @@ describe('the added drive', () => {
 });
 
 describe('the box', () => {
-  it('3 suggestions, the open days in date order with their best minutes, and the shown day\'s hours', () => {
+  it('the suggestions, the open days in date order with their best minutes, and the shown day\'s hours', () => {
     render(box());
     expect(texts('open-time-row')).toEqual([
-      'Tue Jan 2, 8 AMabout +3 min',
-      'Fri Jan 5, 10 AMabout +3 min',
-      'Mon Jan 1, 2 PMabout +7 min',
+      'Tue Jan 28 AMabout +3 min',
+      'Mon Jan 12 PMabout +7 min',
+      'Fri Jan 510 AMabout +3 min',
+      'Thu Jan 45 PMabout +41 min',
     ]);
     expect(texts('open-day')).toEqual(['1+7', '2+3', '4+41', '5+3']);
     expect(screen.getByRole('img', { name: 'Wed Jan 3, no open times' })).toBeTruthy();
@@ -124,6 +134,20 @@ describe('the box', () => {
     render(box({ currentDate: '2035-01-03' }));
     expect(screen.getByRole('heading', { name: 'Tue Jan 2' })).toBeTruthy();
   });
+  it('two weeks of days show; More days opens the rest', () => {
+    const far = answer([...DAYS, day('2035-01-13', [hour('2035-01-13', '09:00', 9)]), day('2035-01-14', [hour('2035-01-14', '09:00', 9)])]);
+    render(box({ availability: far }));
+    expect(texts('open-day')).toEqual(['1+7', '2+3', '4+41', '5+3', '13+9']);
+    expect(screen.queryByText('Or pick a day')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'More days' }));
+    expect(texts('open-day')).toContain('14+9');
+    expect(screen.queryByRole('button', { name: 'More days' })).toBeNull();
+  });
+  it('a form date in a later week is never hidden', () => {
+    const far = answer([...DAYS, day('2035-01-20', [hour('2035-01-20', '09:00', 9)])]);
+    render(box({ availability: far, currentDate: '2035-01-20' }));
+    expect(texts('open-day')).toContain('20+9');
+  });
   it('a day only shows its hours; an hour fills the fields, then reads as taken', () => {
     const onPick = vi.fn();
     const { rerender } = render(box({ onPick }));
@@ -133,7 +157,7 @@ describe('the box', () => {
     fireEvent.click(screen.getAllByTestId('open-hour')[0]);
     expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ date: '2035-01-01', start: '14:00', end: '15:00', technicianId: 't1', pickTech: false }));
     rerender(box({ onPick, currentDate: '2035-01-01', currentStart: '14:00' }));
-    const taken = [screen.getAllByTestId('open-hour')[0], screen.getAllByTestId('open-time-row')[2]];
+    const taken = [screen.getAllByTestId('open-hour')[0], screen.getAllByTestId('open-time-row')[1]];
     for (const el of taken) {
       expect(el.getAttribute('aria-pressed')).toBe('true');
       expect(el.disabled).toBe(true);
@@ -157,7 +181,7 @@ describe('the box', () => {
   it('a suggestion fills the fields and shows its day', () => {
     const onPick = vi.fn();
     render(box({ onPick }));
-    fireEvent.click(screen.getAllByTestId('open-time-row')[1]);
+    fireEvent.click(screen.getAllByTestId('open-time-row')[2]);
     expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ date: '2035-01-05', start: '10:00' }));
     expect(screen.getByRole('heading', { name: 'Fri Jan 5' })).toBeTruthy();
   });
@@ -203,7 +227,7 @@ describe('the box', () => {
     expect(texts('open-hour')).toEqual(['9 AMabout +30 min']);
     expect(screen.getByTestId('open-hour').disabled).toBe(true);
     fireEvent.change(screen.getByRole('combobox', { name: 'Tech' }), { target: { value: 't2' } });
-    expect(texts('open-time-row')).toEqual(['Mon Jan 1, 9 AMabout +30 min']);
+    expect(texts('open-time-row')).toEqual(['Mon Jan 19 AMabout +30 min']);
     expect(texts('open-day')).toEqual(['1+30']);
     expect(texts('open-hour')).toEqual(['9 AMabout +30 min']);
     const third = { technicianId: 't3', technicianName: 'Third Fixture' };
@@ -214,7 +238,7 @@ describe('the box', () => {
   it('no technician name and no arrival time on any row', () => {
     const late = [day('2035-01-01', [hour('2035-01-01', '12:00', 4, { estimatedArrival: '13:55' }), hour('2035-01-01', '09:00', 6, { estimatedArrival: '10:30' })])];
     render(box({ availability: answer(late), currentDate: '2035-01-01' }));
-    expect(texts('open-time-row')).toEqual(['Mon Jan 1, 12 PMabout +4 min']);
+    expect(texts('open-time-row')).toEqual(['Mon Jan 112 PMabout +4 min']);
     expect(texts('open-hour')).toEqual(['12 PMabout +4 min', '9 AMabout +6 min']);
   });
   it('one Far stop note, only when every open time is far', () => {

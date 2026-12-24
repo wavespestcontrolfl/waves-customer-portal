@@ -1214,11 +1214,20 @@ function estimateHasPestPlan({ estimate_data: raw } = {}) {
     .some((rows) => Array.isArray(rows) && rows.some((row) => row?.service === 'pest_control'));
 }
 
+// A quote whose station setup is free never tells the customer they pay a setup fee.
+const SETUP_FEE_RE = /You pay a one-time setup fee and an annual protection fee/g;
+function estimateHasFreeStationSetup({ estimate_data: raw } = {}) {
+  const quoted = require('./estimate-result-container').storedEstimateContainer(raw);
+  return Boolean(quoted?.results?.tmBait?.termiteTermsApplied);
+}
+
 function resolveTermiteAnnualMonitoringCopy(serviceKey, copy, estimate) {
   const { annualMonitoring, ...standardCopy } = copy;
   if (serviceKey === 'termite_bait' && annualMonitoring && estimateTermitePlan(estimate) === 'annual_monitoring') {
-    const planCopy = estimateHasPestPlan(estimate) ? annualMonitoring
-      : JSON.parse(JSON.stringify(annualMonitoring).replace(PEST_VISIT_CHECK_RE, ''));
+    let text = JSON.stringify(annualMonitoring);
+    if (!estimateHasPestPlan(estimate)) text = text.replace(PEST_VISIT_CHECK_RE, '');
+    if (estimateHasFreeStationSetup(estimate)) text = text.replace(SETUP_FEE_RE, 'There is no setup charge. You pay an annual protection fee');
+    const planCopy = JSON.parse(text);
     return { ...standardCopy, ...planCopy };
   }
   return standardCopy;

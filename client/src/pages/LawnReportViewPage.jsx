@@ -5,6 +5,7 @@ import { estimateInnerBox, ESTIMATE_CARD_BORDER } from '../components/estimate/c
 import { CustomerColumn, PublicStateCard } from '../components/brand';
 import CustomerReportHeader from '../components/report/CustomerReportHeader';
 import LawnReportCards from '../components/report/LawnReportCards';
+import LawnPhotoCards, { LawnAssessmentHeader } from '../components/report/LawnPhotoCards';
 import { SectionCard, SectionTitle, StaffPreviewNote, TEXT, BODY } from '../components/report/photoReportCard';
 import usePhotoReport, { useStaffPreview } from '../hooks/usePhotoReport';
 import { useGlassSurface } from '../glass/glass-engine';
@@ -158,6 +159,32 @@ function tierPerApplication(tier = {}) {
   return null;
 }
 
+// The lead form: how to ask for a quote.
+function AskForQuote({ report, token, placeLabel, preview }) {
+  return (
+    <SectionCard>
+      <SectionTitle>Want us to take care of it?</SectionTitle>
+      <p style={{ margin: '0 0 14px', color: BODY, fontSize: 16, lineHeight: 1.55 }}>
+        Tell us how to reach you and we&apos;ll put together a free, no-pressure plan to get {placeLabel} where you want it.
+      </p>
+      <QuoteRequestForm token={token} firstName={report.first_name} disabled={preview} />
+    </SectionCard>
+  );
+}
+
+// A report made of photo cards.
+function CardReport({ report, token, placeLabel, preview }) {
+  return (
+    <Page template>
+      <LawnAssessmentHeader cards={report.cards} firstName={report.first_name} />
+      <LawnPhotoCards cards={report.cards} />
+      <AskForQuote report={report} token={token} placeLabel={placeLabel} preview={preview} />
+      <GuaranteeStrip />
+      <QuestionsEscapeHatch context="lawn_report" />
+    </Page>
+  );
+}
+
 // Staff preview (/lawn-report/<assessment id>?adminPreview=1) renders this same
 // page from the admin assessment detail. Read-only: the page makes no call to
 // the customer's token route.
@@ -211,6 +238,8 @@ export default function LawnReportViewPage() {
 
   const placeLabel = report.city ? `your ${report.city} lawn` : 'your lawn';
 
+  if (report.cards) return <CardReport report={report} token={token} placeLabel={placeLabel} preview={preview} />;
+
   const title = `Here's what we saw at ${placeLabel}`;
 
   return (
@@ -256,13 +285,7 @@ export default function LawnReportViewPage() {
       ) : null}
 
       {/* CTA */}
-      <SectionCard>
-        <SectionTitle>Want us to take care of it?</SectionTitle>
-        <p style={{ margin: '0 0 14px', color: BODY, fontSize: 16, lineHeight: 1.55 }}>
-          Tell us how to reach you and we&apos;ll put together a free, no-pressure plan to get {placeLabel} where you want it.
-        </p>
-        <QuoteRequestForm token={token} firstName={report.first_name} disabled={preview} />
-      </SectionCard>
+      <AskForQuote report={report} token={token} placeLabel={placeLabel} preview={preview} />
 
       <GuaranteeStrip />
       <QuestionsEscapeHatch context="lawn_report" />

@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 // The stop menu (More) with the field tools of the signed-in person's own stop: Photos, Zone, Flag and Estimate, the ones
-// Today's full brief had (owner 2026-12-24). Close out opens the report, so it has no row here. On site, the card itself has Photos.
+// Today's full brief had (owner 2026-12-24). Tapping the stop opens its report, so that has no row here.
 import { Suspense, useCallback, useRef, useState } from 'react';
 import { Camera, FileText, Flag, Map as MapIcon } from 'lucide-react';
 import { lazyPanel } from '../LazyPanel';
@@ -22,7 +22,7 @@ function EstimateSetup({ children }) {
 
 function toolsFor(visit, setup, open) {
   return [
-    visit.status !== 'on_site' && ['Photos', Camera],
+    ['Photos', Camera],
     visit.traceEligible !== false && ['Zone', MapIcon],
     ['Flag', Flag],
     setup && !DEAD_ASSIGNMENT_STATUSES.has(visit.status) && ['Estimate', FileText],

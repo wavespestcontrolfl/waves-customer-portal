@@ -201,6 +201,13 @@ postgres('sales check', () => {
       packet_id: packetId, scheduled_service_id: second.id, derived_idempotency_key: randomUUID(), status: 'done', invoice_id: invoiceId,
     });
     expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-15' });
+
+    // Or it is one of the customer's linked same-day jobs on another job's invoice.
+    await trx('visit_completion_packet_items').where({ packet_id: packetId }).del();
+    expect(await itemFor('2027-01-20', id)).toMatchObject(waiting);
+    const groupId = idOf((await trx('linked_day_groups').insert({ customer_id: second.customerId, service_date: '2027-01-14', status: 'sent' }).returning('id'))[0]);
+    await trx('linked_day_jobs').insert({ scheduled_service_id: second.id, group_id: groupId, state: 'sent', idempotency_key: 'k', request_hash: 'h', invoice_id: invoiceId });
+    expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-15' });
   });
 
   it('waits until every service done on the second visit day is paid', async () => {

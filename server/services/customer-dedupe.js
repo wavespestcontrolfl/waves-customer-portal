@@ -42,6 +42,7 @@
  */
 const db = require('../models/db');
 const { savepointRead: ledgerReferenceRead } = require('../utils/savepoint-read');
+const AutomationMerge = require('./merge-automation-enrollments');
 const logger = require('./logger');
 const { HOLD_FLAG, isDisputeHoldReason, embedPriorHoldReason, withoutPriorHoldReason, priorHoldReasonOf } = require('./collections/collection-hold');
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
@@ -1540,7 +1541,40 @@ const REPOINT_PK_COLUMNS = {
 const SINGLETON_BOOLEAN_SEMANTICS = { notification_prefs: 'and', property_preferences: 'or' };
 // Channel-choice stamps on notification_prefs: provenance, not SMS consent, so
 // they never pass through the boolean AND rule (each is settled on its own).
-const CHANNEL_CHOICE_STAMPS = new Set(['request_channel_explicit', 'appointment_confirmation_channel_explicit']);
+// NOTICE_CHOICE_COLUMNS: each `<column>_explicit` stamp says a person picked the
+// channel (migrations 20260829000001, 20261105020000); its default, false, says nobody did.
+const NOTICE_CHOICE_COLUMNS = ['service_reminder_24h_channel', 'service_reminder_72h_channel', 'en_route_channel',
+  'tech_arrived_channel', 'service_complete_channel', 'payment_receipt_channel'];
+const CHANNEL_CHOICE_STAMPS = new Set(['request_channel_explicit', 'appointment_confirmation_channel_explicit',
+  ...NOTICE_CHOICE_COLUMNS.map((col) => `${col}_explicit`)]);
+
+// The notice stamps after a merge: each says whether the person whose channel was kept chose it. Folding the stamp as
+// consent let a duplicate nobody touched erase the kept customer's own Text choice; and when both records say Text, the
+// duplicate's choice (possibly another person's) does not become the kept customer's.
+function mergedNoticeChoices(winnerRow, loserRow, updates) {
+  const stamps = {};
+  for (const col of NOTICE_CHOICE_COLUMNS) {
+    const stamp = `${col}_explicit`;
+    const chosen = (Object.hasOwn(updates, col) ? loserRow : winnerRow)[stamp] === true;
+    if (Object.hasOwn(winnerRow, stamp) && Boolean(winnerRow[stamp]) !== chosen) stamps[stamp] = chosen;
+  }
+  return stamps;
+}
+
+// The notification_prefs columns the fold must not touch:
+//  - billing delivery channels are native text[], not JSONB: mergedBillingChannelUpdates keeps their intersection or
+//    refuses incompatible choices
+//  - the choice stamps are settled on their own (mergedConfirmationChoice, mergedNoticeChoices, the request stamp)
+//  - payment receipts are always on after a merge
+//  - a loser value that is only the column's default may not overrule the kept customer's own setting: reports to a
+//    billing contact are off by default and mean nothing on a record with no billing contact, and an unstamped Text
+//    channel (the default) is no answer to a channel the kept customer chose
+function isSettledOutsideFold(col, winnerRow, loserRow) {
+  if (Object.values(BILLING_DELIVERY_FIELDS).includes(col) || CHANNEL_CHOICE_STAMPS.has(col) || col === 'payment_receipt') return true;
+  if (col === 'service_report_notify_billing') return !loserRow.billing_email;
+  return NOTICE_CHOICE_COLUMNS.includes(col) && loserRow[col] === 'sms'
+    && loserRow[`${col}_explicit`] === false && winnerRow[`${col}_explicit`] === true;
+}
 
 // The confirmation channel's choice stamp after a merge:
 // the kept row reads as chosen when either row was chosen or predates the stamp
@@ -1822,14 +1856,7 @@ async function mergeSingletonPrefRow(trx, table, column, winnerId, loserId, { co
   if (table === 'notification_prefs' && winnerRow.payment_receipt === false) updates.payment_receipt = true;
   for (const [col, loserVal] of Object.entries(loserRow)) {
     if (['id', column, 'created_at', 'updated_at'].includes(col)) continue;
-    // These columns are native text[], not JSONB. The shared merge rule
-    // above preserves their intersection or refuses incompatible choices.
-    if (table === 'notification_prefs' && Object.values(BILLING_DELIVERY_FIELDS).includes(col)) continue;
-    // Choice provenance is settled on its own (the request stamp follows its
-    // channel below, the confirmation stamp in mergedConfirmationChoice above).
-    if (table === 'notification_prefs' && CHANNEL_CHOICE_STAMPS.has(col)) continue;
-    // Settled above: receipts are always on after a merge.
-    if (table === 'notification_prefs' && col === 'payment_receipt') continue;
+    if (table === 'notification_prefs' && isSettledOutsideFold(col, winnerRow, loserRow)) continue;
     // The new-sod record and the sprinkler timer on file are each settled as one group below, never column by column.
     if (table === 'property_preferences' && WHOLE_RECORD_PREF_COLUMNS.has(col)) continue;
     const winnerVal = winnerRow[col];
@@ -1851,6 +1878,7 @@ async function mergeSingletonPrefRow(trx, table, column, winnerId, loserId, { co
       updates[col] = forUpdate(loserVal);
     }
   }
+  Object.assign(updates, mergedNoticeChoices(winnerRow, loserRow, updates));
   // The new-sod record (a fact about one home): on a same-home merge a winner with no sod date takes the
   // loser's whole record; a winner that has a date keeps its own record untouched. A different-homes merge
   // never copies it (the winner's primary home did not move).
@@ -2820,6 +2848,8 @@ const UNIQUE_COLLISION_HANDLERS = {
   // Partial unique one open/submitted move per customer: close the loser's
   // colliding live move instead of aborting the merge with 23505.
   customer_moves: repointCustomerMoves,
+  // UNIQUE(template_key, customer_id): both finished one email automation: one enrollment stays with the sends of both.
+  automation_enrollments: AutomationMerge.repointAutomationEnrollments,
   // Partial unique redeemed promo code per (discount_id, customer): preserve
   // audit rows by detaching the duplicate nullable customer link on 23505.
   estimate_promo_codes: repointPromoCodesNullCollisions,
@@ -2876,16 +2906,22 @@ const REFERRAL_FOLD_COUNTERS = ['referral_balance_cents', 'total_earned_cents',
 // INHERITS from the loser (applied by executeMerge under its locks; read by
 // the IB merge preview so the approval card shows them). Pure: same inputs,
 // same answer, on any row shape that carries the three columns.
-//   autopay_enabled=false      — a retired row that turned autopay off keeps it off
+//   autopay_enabled=false      — a retired row that turned autopay off keeps it off.
+//                                The column DEFAULTS to false (20260815000001), so
+//                                false alone is not a choice: `loserHadAutopay` false
+//                                (hadAutopayHistory) says nobody ever set it, and the
+//                                kept customer's own Auto Pay stays as it is
 //   auto_apply_account_credit  — the account-credit auto-apply opt-in (owner
 //                                ruling 2026-08-28) is consent the same way:
 //                                the loser's ledger and cached balance move
 //                                to the winner, so "don't apply my credit"
-//                                must survive on the surviving row
+//                                must survive on the surviving row. It defaults to
+//                                false too, but nothing records who set it, so false
+//                                always wins (the credit is kept, never spent)
 //   autopay_paused_until       — a longer, still-future pause wins (+ its reason)
-function inheritedAutopayRestrictions(winner, loser, now = Date.now()) {
+function inheritedAutopayRestrictions(winner, loser, now = Date.now(), { loserHadAutopay = true } = {}) {
   const restrictions = {};
-  if (loser.autopay_enabled === false && winner.autopay_enabled !== false) {
+  if (loserHadAutopay && loser.autopay_enabled === false && winner.autopay_enabled !== false) {
     restrictions.autopay_enabled = false;
   }
   if (loser.auto_apply_account_credit === false && winner.auto_apply_account_credit === true) {
@@ -2899,6 +2935,15 @@ function inheritedAutopayRestrictions(winner, loser, now = Date.now()) {
     if (loser.autopay_pause_reason) restrictions.autopay_pause_reason = loser.autopay_pause_reason;
   }
   return restrictions;
+}
+
+// Whether anyone ever dealt with Auto Pay on this record: a saved card now or once, or an `autopay_` row in its log
+// (every turn-off commits one with the state change). The log's other rows are written for customers who never enrolled
+// too: the daily billing run's skips, a declined manual charge, a new billing day. Read BEFORE the sweep moves both to the winner. A failed read throws: the merge stops
+// rather than guess about a charge setting.
+async function hadAutopayHistory(database, customerId) {
+  const card = await database('payment_methods').where({ customer_id: customerId }).first('id');
+  return Boolean(card || await database('autopay_log').where({ customer_id: customerId }).whereRaw("(starts_with(event_type, 'autopay_') OR starts_with(event_type, 'payment_method_'))").first('id'));
 }
 
 // ---------------------------------------------------------------------------
@@ -3308,6 +3353,8 @@ async function dbLevelMergeConflict(database, winner, loser) {
     }
     throw err;
   }
+  const automationConflict = await AutomationMerge.automationMergeConflict(database, winner.id, loser.id);
+  if (automationConflict) return automationConflict;
   // An incompatible winner address must be anchored before the property sweep.
   // ensurePrimaryProperty deliberately preserves an existing inactive primary,
   // so this state can never satisfy the executor's active-primary invariant.
@@ -3333,7 +3380,7 @@ async function dbLevelMergeConflict(database, winner, loser) {
   // special billing.
   const winnerMode = winner.billing_mode || null;
   const loserMode = loser.billing_mode || null;
-  if (winnerMode !== loserMode && (winnerMode === null || loserMode === null)) {
+  if ((winnerMode === null) !== (loserMode === null)) {
     const flippingSideId = winnerMode === null ? winner.id : loser.id;
     for (const table of ['scheduled_services', 'invoices']) {
        
@@ -4154,11 +4201,11 @@ async function executeMerge({ winnerId, loserId, performedBy, performedById = nu
     // Validate before the sweep moves them; when neither customer row names
     // a Stripe profile but the saved cards agree on one, derive it (same
     // spirit as the loser-only-profile transfer below).
-    const savedCards = await deriveSavedCardStripeCustomer(trx, winner, loser);
-    if (savedCards.conflict) {
+    const { derivedStripeCustomerId, stripeDerivedFrom, conflict: savedCardConflict } = await deriveSavedCardStripeCustomer(trx, winner, loser);
+    if (savedCardConflict) {
       throw new Error("executeMerge: saved cards belong to a different Stripe profile than the surviving customer's — resolve in Stripe first");
     }
-    const { derivedStripeCustomerId, stripeDerivedFrom } = savedCards;
+    const loserHadAutopay = await hadAutopayHistory(trx, loserId);
     // (Payer / billing-mode / per-application-fee refusals: rowLevelMergeConflict above.)
     // Deterministic refusals that need a query (legacy/special billing
     // modes with live billing history, a loser whose multi-property account
@@ -4850,11 +4897,9 @@ async function executeMerge({ winnerId, loserId, performedBy, performedById = nu
     }
 
     // Autopay consent is most-restrictive, like notification_prefs: an
-    // explicit opt-out or live pause on EITHER row survives the merge — the
-    // monthly cron must never charge a customer whose retired row said stop.
-    // autopay_log keeps the provenance; re-enabling is an operator action on
-    // the surviving row.
-    const autopayRestrictions = inheritedAutopayRestrictions(winner, loser);
+    // explicit opt-out or live pause on EITHER row survives the merge;
+    // re-enabling is an operator action on the surviving row.
+    const autopayRestrictions = inheritedAutopayRestrictions(winner, loser, Date.now(), { loserHadAutopay });
     // Journal the winner's ORIGINAL customer-level autopay fields for
     // exactly the columns this block overwrites (applied directly, not via
     // winner_backfills), so an undo can put the winner's own autopay state
@@ -8402,6 +8447,7 @@ async function predictFamilyCollisionFold(database, winnerId, loserId, details) 
 }
 
 async function predictExtraTableCollisionFolds(database, read, winnerId, loserId, details) {
+  await AutomationMerge.predictAutomationFolds(read, winnerId, loserId, details);
   const rawMoveRows = await read('customer_moves', ['customer_id', 'status']);
   const moveRows = (Array.isArray(rawMoveRows) ? rawMoveRows : [])
     .filter((r) => r.status === 'open' || r.status === 'submitted');
@@ -8572,7 +8618,7 @@ async function describeMergeEffects(database, winner, loser) {
     per_application_fee_adopted_from_loser: adoptsFee ? Number(loser.per_application_fee) : null,
     loser_plan_rate_rows_deleted: loserPlanRates,
     referral_fold: referral,
-    autopay_restrictions_inherited: inheritedAutopayRestrictions(winner, loser),
+    autopay_restrictions_inherited: inheritedAutopayRestrictions(winner, loser, Date.now(), { loserHadAutopay: await hadAutopayHistory(database, loser.id) }),
     // Fill-if-empty identity/address/contact/billing values the winner takes
     // from the loser (predictWinnerBackfills — the executor's own rule).
     winner_backfills: backfills,

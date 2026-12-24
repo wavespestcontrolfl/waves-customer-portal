@@ -7599,7 +7599,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           // The stations the station sheet checked, against the registry now (one
           // roster rule: visit-station-facts.js stationRosterMatches).
           await require('./visit-station-facts').assertStationRosterUnderLock(trx, {
-            customerId: svc.customer_id, profile: completionProfile, stationRosterSeen, termiteStations,
+            customerId: svc.customer_id, visitId: svc.id, visitOutcome, profile: completionProfile, stationRosterSeen, termiteStations,
           });
           // The photo descriptions the report was written from (Codex P2 on
           // #5701): one changed, added or removed from another device after
@@ -8632,7 +8632,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
             // completion's request-context screens rejected (codex r58).
             serviceData.technicianReportBodyRejected = technicianReportBodyRejection;
           }
-          let typedActivity = null;
+          typedActivityScore = require('./station-plan').scoreToKeep(typedActivityScore, { visitOutcome, entries: termiteStations, stationRosterSeen }); let typedActivity = null;
           let typedVisitSequence = 1;
           if (typedFindings) {
             if (typedIndicator && typedActivityScore != null && activityScoresAvailable) {
@@ -8688,7 +8688,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
               if (derivedWork.length) typedFindings.values.work_completed = derivedWork.join(', ');
               else delete typedFindings.values.work_completed;
             }
-            serviceData.typedReportSnapshot = ActivityIndicators.buildTypedReportSnapshot({
+            serviceData.typedReportSnapshot = require('./station-plan').reportSnapshot({
               projectType: typedFindingsType,
               values: typedFindings.values,
               serviceKey: completionProfile?.serviceKey || null,
@@ -8704,7 +8704,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
               // screens nor the render-time summary screen silently discard
               // the body a person reviewed and overrode.
               reconcileConfirmed: reportReconcileConfirmed === true,
-            });
+            }, { visitOutcome, entries: termiteStations, stationRosterSeen, body: completionInput.body });
           }
           // Companion typed sections: one immutable snapshot per validated
           // companion, each carrying its frozen delivery posture. Trend
@@ -9137,7 +9137,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
         // The station sheet's checks, in this transaction under the roster lock
         // (visit-station-facts.js); the full form's sync stays post-commit.
         await require('./visit-station-facts').writeSheetStationChecksInCompletion(trx, {
-          customerId: svc.customer_id, profile: completionProfile, serviceRecordId: record.id, visitOutcome, stationRosterSeen, termiteStations,
+          customerId: svc.customer_id, visitId: svc.id, profile: completionProfile, serviceRecordId: record.id, visitOutcome, stationRosterSeen, termiteStations,
         });
         // Invoice-issued closeout: the issued invoice's record link lands in
         // THIS transaction, beside the record it names (GitHub r3 P1 #4127).
@@ -11139,7 +11139,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
     // explicitStationEntry is defined beside stationBlanketSkip: the
     // inspection_only count reconciliation before the snapshot freezes
     // uses the same predicate as this sync.
-    if (Array.isArray(termiteStations) && termiteStations.length) {
+    if (require('./station-plan').syncsAfterCommit({ visitOutcome, entries: termiteStations, stationRosterSeen })) {
       if (stationBlanketSkip || !stationProgram) {
         logger.warn('[completion] station payload skipped', {
           serviceId: svc.id,

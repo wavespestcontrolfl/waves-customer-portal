@@ -90,7 +90,7 @@ import {
 } from "../../lib/typed-findings-rules";
 // The station labels and the typed station counts are shared with the Fast Complete
 // sheet (lib/station-checks.js): one copy of each rule.
-import { STATION_PROGRAM_UI, STATION_STATUS_UI, stationAutoCounts, stationStatusLabel } from "../../lib/station-checks";
+import { STATION_PROGRAM_UI, STATION_STATUS_UI, onStationPhoto, photoOf, stationAutoCounts, stationStatusLabel } from "../../lib/station-checks";
 // Typed findings rules live in lib/typed-findings-rules.js (shared with the
 // tech Fast Complete sheet, which never imports this module); re-exported
 // here for existing importers.
@@ -12886,7 +12886,7 @@ export function CompletionPanel({
     setStationRegistryState("loading");
     setStationPreloads([]);
     setStationNumberBase(1);
-    adminFetch(`/admin/dispatch/${service.id}/property-map`)
+    adminFetch(`/admin/dispatch/${service.id}/property-map`).then((loaded) => onStationPhoto(loaded, stationProgram))
       .then((res) => {
         if (cancelled) return;
         setPropertyMap(res || null);
@@ -15582,7 +15582,7 @@ export function CompletionPanel({
             center: propertyMap.image.center || null,
             zoom: propertyMap.image.zoom,
             width: propertyMap.image.width || 640,
-            height: propertyMap.image.height || 340,
+            height: propertyMap.image.height || 340, ...photoOf(propertyMap.image),
           }
           : null,
         // Bait station edits survive the billing-409 checkout detour like
@@ -18729,7 +18729,7 @@ export function CompletionPanel({
                 zoom: image.zoom,
                 width: image.width || 640,
                 height: image.height || 340,
-                capturedAt: new Date().toISOString(),
+                capturedAt: new Date().toISOString(), ...photoOf(image),
               }
               : null;
             const entries = [];

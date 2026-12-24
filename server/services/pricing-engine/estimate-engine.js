@@ -1593,9 +1593,11 @@ function resolveTermiteBaitPlanAndRental(requestedPlan, ownership, replayed, { p
   };
 }
 
-function buildTermiteBaitPricingArgs(termiteOptions, input, modifiers, gates) {
+function buildTermiteBaitPricingArgs(termiteOptions, input, modifiers, { activeServiceKeys, ...gates }) {
   const replayed = input?.termitePricingKnobs && typeof input.termitePricingKnobs === 'object' ? input.termitePricingKnobs : null;
   const resolved = resolveTermiteBaitPlanAndRental(String(termiteOptions.plan || '').toLowerCase(), termiteOptions.ownership, replayed, gates);
+  const quarterlyPestQuoted = activeServiceKeys.includes('pest_control')
+    && require('./service-pricing').normalizePestFrequency(input.services?.pest?.frequency).frequency === 'quarterly';
   return {
     ...termiteOptions,
     system: resolved.isAnnual ? 'trelona' : (termiteOptions.system || 'trelona'),
@@ -1604,6 +1606,7 @@ function buildTermiteBaitPricingArgs(termiteOptions, input, modifiers, gates) {
     plan: resolved.plan,
     modifiers,
     knobs: replayed,
+    operatorTerms: require('./termite-operator-terms').termiteTermsForPricing(input, resolved.plan, quarterlyPestQuoted),
   };
 }
 
@@ -2478,7 +2481,7 @@ function generateEstimate(rawInput, opts) {
       const result = priceTermiteBait(
         property,
         buildTermiteBaitPricingArgs(termiteOptions, input, modifiers, {
-          planGateOn: termiteAnnualPlanSelectionEnabled(),
+          activeServiceKeys, planGateOn: termiteAnnualPlanSelectionEnabled(),
           rentalGateOn: ['1', 'true', 'on'].includes(String(process.env.GATE_TERMITE_STATION_RENTAL || '').toLowerCase()),
         }),
       );

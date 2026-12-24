@@ -848,8 +848,6 @@ function visitPremiseFields(s) {
     // The customer's email bounced (email-bounce-notice markBouncedEmails):
     // the visit card asks for a new one. Present only when true.
     ...(s.email_bounced === true ? { emailBounced: true } : {}),
-    // First stop at this home, and the technician's Wrong house (first-visit-check.js). Day feed only.
-    ...(s.first_visit || s.wrong_house ? { firstVisit: true, wrongHouse: s.wrong_house === true } : {}),
   };
 }
 
@@ -7459,7 +7457,7 @@ router.get('/', async (req, res, next) => {
       )
       .orderByRaw('COALESCE(route_order, 999), window_start');
 
-    const addonsByServiceId = await loadAddonsByServiceId((await require('../services/first-visit-check').markFirstVisits(await require('../services/email-bounce-notice').markBouncedEmails(services))).map((s) => s.id));
+    const addonsByServiceId = await loadAddonsByServiceId((await require('../services/email-bounce-notice').markBouncedEmails(services)).map((s) => s.id));
     const projectCompletionContextByServiceId = await loadProjectCompletionContextByServiceId(services);
     // Neighborhood gate codes, pinned waypoints, and verified entry/exit gate guidance (fail-open).
     const {
@@ -29740,7 +29738,7 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
           // treatment categories the final typed snapshot records (codex r6).
           // PRIMARY path only: a shared products list can't be attributed
           // per line on combined visits. Best-effort, never blocks.
-          let effectiveTypedValues = typedValuesRaw;
+          let effectiveTypedValues = require('../services/visit-station-facts').writerValues(stationLines, typedValuesRaw);
           if (confirmedPrimaryType === 'tree_shrub' && Array.isArray(products) && products.length) {
             try {
               const { deriveTreeShrubTreatments } = require('../services/tree-shrub-closeout');
@@ -29759,7 +29757,7 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
               values: effectiveTypedValues,
               companionFindings: companionEntries,
               allowedCompanionTypes,
-              activityScore: typedActivityScoreNum,
+              activityScore: require('../services/visit-station-facts').writerScore(stationLines, typedActivityScoreNum),
               withholdProductRecord: writerRulesGate && writerRulesInScope(groundingServiceType, reportPromptContext),
               activityGauge: writerRulesGate && writerRulesInScope(groundingServiceType, reportPromptContext),
             });
@@ -29776,7 +29774,7 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
               typedFallbackObservations.push(...sections.observations.slice(0, 8));
               typedFallbackNextSteps.push(...sections.advice.slice(0, 6));
               typedProductNameGuards.push(...sections.productValues);
-              const scoreLine = typedActivityLine(confirmedPrimaryType, typedActivityScoreNum, { words: true });
+              const scoreLine = typedActivityLine(confirmedPrimaryType, require('../services/visit-station-facts').writerScore(stationLines, typedActivityScoreNum), { words: true });
               if (scoreLine) typedFallbackObservations.push(scoreLine);
               // Selected chips deliberately stay OUT of the fallback's
               // recommendations sentence — the typed renderer appends each

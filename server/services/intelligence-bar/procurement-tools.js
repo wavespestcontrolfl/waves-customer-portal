@@ -2191,4 +2191,4 @@ async function updateRestockRequest(input, actionContext) {
 }
 
 module.exports = { PROCUREMENT_TOOLS, executeProcurementTool, resolveInventoryWriteTarget, resolveStockWriteTarget, productChoicesFor, PRODUCT_CHOICE_LIMIT,
-  productChoiceCard, stockProposalTarget, productIsActive };
+  productChoiceCard, stockProposalTarget, productIsActive, GENERIC_PRODUCT_WORDS };

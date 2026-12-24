@@ -1,8 +1,6 @@
 // admin-ui-standard: v1
 // The visit's notes as short labeled rows, so the tech reads what to do at a
-// glance (owner 2026-12-22). Shared by the phone's next-visit card and the
-// desktop route summary.
-import './VisitNotes.css';
+// glance (owner 2026-12-22). Drawn by the stop's Brief.
 
 const TYPE_LABELS = {
   chemical: 'Sensitivity', service_pref: 'Service', pet: 'Pets', pet_plan: 'Pets', access: 'Access', special: 'Note',
@@ -38,20 +36,4 @@ export function visitNoteRows(service) {
   }
   const all = [...rows.values()];
   return [...all.filter((r) => r.warn), ...all.filter((r) => !r.warn)];
-}
-
-// Spans only: the phone card draws this inside its tap target.
-export default function VisitNotes({ rows }) {
-  if (!rows?.length) return null;
-  return (
-    <span className="visit-notes" data-testid="visit-notes">
-      {rows.map(({ key, label, text, warn }) => (
-        <span key={key} className={warn ? 'visit-note visit-note--warn' : 'visit-note'}>
-          <span className="visit-note-label">{label}</span>
-          {' '}
-          <span className="visit-note-text">{text}</span>
-        </span>
-      ))}
-    </span>
-  );
 }

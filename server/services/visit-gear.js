@@ -12,7 +12,7 @@ const logger = require('./logger');
 const protocols = require('../config/protocols.json');
 const truckKit = require('./truck-kit');
 const { matchServiceProtocol } = require('./protocol-matcher');
-const { equipmentPhotoFor } = require('./product-photos');
+const { productThumb } = require('./product-thumbs');
 
 // Gear key -> its short name and, where there is one, the name in Equipment or the picture file (product-thumbs.js) it is shown with.
 const GEAR = {
@@ -60,6 +60,7 @@ const GEAR = {
 const INSPECT = ['flashlight', 'probe', 'moisture_meter'];
 const LIGHT_AND_GLOVES = ['headlamp', 'gloves'];
 // Owner 2026-12-24: trapping is snap traps with peanut butter, and no Provoke. What fastens, marks and cleans goes with exclusion and sanitation.
+// Traps stay in after sealing (owner 2026-12-24), so the sealing and re-inspection visits carry peanut butter to rebait them.
 const TRAPS = ['rat_traps', 'peanut_butter', ...LIGHT_AND_GLOVES];
 const EXCLUDE = ['exclusion', 'driver', 'marker', 'safety_glasses', ...LIGHT_AND_GLOVES];
 const CLEAN = ['bleach', 'respirator', 'safety_glasses', ...LIGHT_AND_GLOVES];
@@ -75,8 +76,8 @@ const VISIT_GEAR = {
   'mosquito/1': { keys: ['eye_ear_protection'] }, 'mosquito/3': { keys: ['eye_ear_protection'] },
   'mosquito/5': only([]),
   'palm_injection/2': { keys: ['drill', 'injector'] }, 'palm_injection/4': { keys: ['drill', 'injector'] },
-  'rodent/1': { keys: LIGHT_AND_GLOVES }, 'rodent/2': { keys: TRAPS }, 'rodent/3': { keys: EXCLUDE }, 'rodent/4': { keys: TRAPS },
-  'rodent/5': { keys: ['station_key', 'gloves'] }, 'rodent/6': { keys: [...TRAPS, ...EXCLUDE] }, 'rodent/7': { keys: LIGHT_AND_GLOVES },
+  'rodent/1': { keys: LIGHT_AND_GLOVES }, 'rodent/2': { keys: TRAPS }, 'rodent/3': { keys: [...EXCLUDE, 'peanut_butter'] }, 'rodent/4': { keys: TRAPS },
+  'rodent/5': { keys: ['station_key', 'gloves'] }, 'rodent/6': { keys: [...TRAPS, ...EXCLUDE] }, 'rodent/7': { keys: [...LIGHT_AND_GLOVES, 'peanut_butter'] },
   'rodent/8': { keys: CLEAN }, 'rodent/9': { keys: CLEAN }, 'rodent/10': { keys: ['ladder', 'driver', 'gloves', 'safety_glasses'] },
   'rodent/11': { keys: [...TRAPS, ...EXCLUDE, ...CLEAN] },
   'termite/1': { keys: INSPECT }, 'termite/3': { keys: ['gloves', 'safety_glasses', 'spill_kit'] }, 'termite/6': { keys: INSPECT }, 'termite/8': { keys: INSPECT },
@@ -156,14 +157,7 @@ async function gearForVisit({ facts, products, conn = db }) {
   }
 }
 
-/** Gear key -> its picture, where there is one: a photo the office took of that machine, else the starter picture. */
-async function gearPhotos(conn = db) {
-  const rows = await conn('equipment').whereNotNull('photo_s3_key').whereNotIn('status', ['retired', 'sold', 'lost']).orderBy('name').select('name', 'kit_key', 'photo_s3_key');
-  const pairs = await Promise.all(Object.entries(GEAR).map(async ([key, { machine }]) => {
-    const own = rows.find((row) => row.name === machine) || rows.find((row) => row.kit_key === key);
-    return [key, await equipmentPhotoFor({ name: machine, photo_s3_key: own?.photo_s3_key || null })];
-  }));
-  return Object.fromEntries(pairs.filter(([, url]) => url));
-}
+/** Gear key -> its stock picture, where there is one. */
+const gearPhotos = () => Object.fromEntries(Object.entries(GEAR).map(([key, { machine }]) => [key, productThumb(machine)]).filter(([, url]) => url));
 
 module.exports = { gearFor, gearForVisit, gearPhotos, GEAR, VISIT_GEAR };

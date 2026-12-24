@@ -70,6 +70,23 @@ it('an address that is only on the estimate changes there, with no save to the c
   expect(adminFetch).not.toHaveBeenCalled();
 });
 
+it('a card opened the instant the box appears stays open', () => {
+  // The box is on screen before React runs its effects: a reset in an effect closed the card again.
+  const tapAtOnce = (box) => [...(box?.querySelectorAll('button') || [])].find((b) => b.textContent === 'Change to 412 Oak St')?.click();
+  render(<AddressAskBox notice={differs({ edit: 'estimate' })} where={{}} onSettled={vi.fn()} boxRef={tapAtOnce} />);
+  expect(screen.getByRole('button', { name: 'Save address' })).toBeTruthy();
+});
+
+it('another question starts fresh, without the card of the one before', () => {
+  const box = (cardId) => <AddressAskBox notice={differs({ edit: 'estimate', cardId })} where={{}} onSettled={vi.fn()} />;
+  const { rerender } = render(box('card-1'));
+  tap('Change to 412 Oak St');
+  rerender(box('card-1'));
+  expect(screen.getByRole('button', { name: 'Save address' })).toBeTruthy();
+  rerender(box('card-2'));
+  expect(screen.queryByRole('button', { name: 'Save address' })).toBeNull();
+});
+
 it('a unit is typed in place; a saved home is picked, not edited; a refusal is shown', async () => {
   adminFetch.mockRejectedValue(new Error('This address check changed since you opened it.'));
   show(differs({ kind: 'unit', choices: undefined, actions: ['unit'] }));

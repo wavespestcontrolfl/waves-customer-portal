@@ -151,6 +151,10 @@ function permissionNote(evidence, winner) {
     ? ` The permission to text the contacts of ${displayName(winner)} will be cleared, so they get no texts until the office confirms it again.` : "";
 }
 
+// Nearly every merge folds two rows of message settings into one, and the server refuses to undo that.
+const NO_ONE_TAP_UNDO = " This cannot be undone with one tap.";
+const MERGE_LABELS = ["Merge into kept", "Merge + keep address"];
+
 function fmtAddress(addr) {
   return [addr?.address_line1, addr?.address_line2, addr?.city, addr?.zip].filter(Boolean).join(", ");
 }
@@ -257,7 +261,7 @@ export default function DuplicateCustomersPage() {
 
   // No confirmText = a step the office can take back on the customer page (a tie to a home).
   const runAction = async ({ key, endpoint, method = "POST", body, confirmText, confirmLabel, successText, onResult }) => {
-    if (confirmText && !(await confirm(confirmText, { title: confirmLabel, confirmLabel }))) return;
+    if (confirmText && !(await confirm(confirmText + (MERGE_LABELS.includes(confirmLabel) ? NO_ONE_TAP_UNDO : ""), { title: confirmLabel, confirmLabel }))) return;
     loadSeq.current += 1;
     setActionKey(key);
     setActionError("");

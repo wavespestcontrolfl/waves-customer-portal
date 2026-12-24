@@ -159,6 +159,7 @@ it("Merge into kept names the kind, says which address stays and which is not sa
   expect(confirmText).toContain("keeps 1584 Sample Crest Loop, Sarasota, 34231");
   expect(confirmText).toContain("15-84 Sample Crest Loop, Sarasota, 34231 is NOT saved");
   expect(confirmText).toContain("phone number is saved as a contact");
+  expect(confirmText).toContain("This cannot be undone with one tap.");
   expect(await screen.findByText(/number \(941\) 555-0202 is saved as a contact on the kept customer/)).toBeInTheDocument();
   expect(screen.getByText(/held from automated texts — it has not agreed to receive them/)).toBeInTheDocument();
 });

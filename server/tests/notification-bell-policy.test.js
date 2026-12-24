@@ -269,18 +269,17 @@ describe('codex r1 — required emissions keep ringing', () => {
     })).resolves.toBe(true);
   });
 
-  test('gate on: extension-request path rings (bell:true) so the 24h claim logic is unaffected', async () => {
+  test('gate on: the reopen alert rings (bell:true), so its retry never reads a suppression as delivered', async () => {
     gateOn();
     const notifications = chainMock([{ id: 'r2' }]);
     mockTables({ notifications, notification_preferences: chainMock([]) });
 
-    // Mirrors the repeat extension-request emission in estimate-public.js —
-    // there the notification IS the deliverable; a policy suppression would
-    // keep the claim and 201 with nothing delivered.
+    // Mirrors the extension-request emission in estimate-public.js: the office
+    // must hear about every self-serve reopen.
     const result = await NotificationService.notifyAdmin(
       'estimate',
-      'Extension requested (again): Jane Doe',
-      'no address — expired 3 days ago; customer already used their self-serve extension and asked for more time',
+      'Extension auto-granted: Jane Doe',
+      'no address — link expired Nov 4; customer self-served +7 days (through Nov 14); confirmation SMS sent; confirmation email sent',
       { icon: '⏳', link: '/admin/estimates', metadata: { estimateId: 'e1' }, bell: true },
     );
 
@@ -293,7 +292,7 @@ describe('codex r1 — required emissions keep ringing', () => {
     const fs = require('fs');
     const path = require('path');
     const pub = fs.readFileSync(path.join(__dirname, '../routes/estimate-public.js'), 'utf8');
-    for (const marker of ['Extension auto-granted: ', 'Extension requested (again): ']) {
+    for (const marker of ['Extension auto-granted: ']) {
       const site = pub.slice(pub.indexOf(marker), pub.indexOf(marker) + 900);
       expect(site).toMatch(/bell:\s*true/);
     }

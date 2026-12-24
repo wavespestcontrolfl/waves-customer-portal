@@ -6,6 +6,8 @@
  *                      invoice or a payer-billed invoice; no paid flip, no receipt, no reminder stop
  * The real-Postgres suite (invoice-partial-payment-postgres.test.js) shows the same rules against the real tables.
  */
+// The automatic check record is proven on real Postgres (check-deposit-auto-postgres.test.js).
+jest.mock('../services/check-deposit-auto', () => ({ recordAutomaticCheck: jest.fn(async () => undefined) }));
 jest.mock('../models/db', () => {
   const fn = jest.fn();
   fn.transaction = jest.fn();

@@ -173,7 +173,9 @@ function mappedKeys(frontmatter) {
 // the card: customer-facing prices are per application or per job, never a combined "$X/mo" or
 // "$X/yr" plan total (AGENTS.md "Per application" price copy). Read from the
 // row's own `unit`, so a row that changes unit is handled without a list.
+// Termite bait is the one plan billed once a year (owner 2026-12-23): its yearly fee is a bill, not a total.
 const PLAN_TOTAL_UNIT = /\bper (?:month|year|mo|yr)\b/;
+const isPlanTotal = (row) => row.key !== 'termite_bait_monitoring' && PLAN_TOTAL_UNIT.test(String(row.unit || '').toLowerCase());
 
 // The feed's current card-presentable keys, or null when the feed cannot be
 // computed or is INCOMPLETE — a row whose sweep errored is missing from
@@ -187,7 +189,7 @@ function publishedPriceKeys() {
       return null;
     }
     return new Set((feed.services || [])
-      .filter((row) => !PLAN_TOTAL_UNIT.test(String(row.unit || '').toLowerCase()))
+      .filter((row) => !isPlanTotal(row))
       .map((row) => row.key));
   } catch (err) {
     logger.warn(`[price-range] public pricing feed unavailable: ${err.message}`);

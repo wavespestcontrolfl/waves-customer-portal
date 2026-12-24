@@ -109,7 +109,7 @@ async function emailReports(group, { count, url, recordId }) {
   const { technician_id: technicianId } = await db('service_records').where({ id: recordId }).first('technician_id');
   const { runtimeServiceReportFlag } = require('./complete-scheduled-service');
   if (!await runtimeServiceReportFlag({ technicianId }, 'service_report_email_delivery_enabled', 'SERVICE_REPORT_EMAIL_DELIVERY_ENABLED', false)) return;
-  const customer = await require('./customer-contact').withAccountPrimaryContact(await db('customers').where({ id: group.customer_id }).first());
+  const customer = await require('./customer-contact').withAccountPrimaryContactStrict(await db('customers').where({ id: group.customer_id }).first());
   const prefs = await db('notification_prefs').where({ customer_id: group.customer_id }).first() || {};
   if (prefs.email_enabled === false || prefs.service_completed === false) return;
   for (const recipient of await require('./contact-notification-prefs').reportEmailRecipients(customer, prefs, 'holder')) {
@@ -123,7 +123,8 @@ async function emailReports(group, { count, url, recordId }) {
       });
     } catch (err) {
       // The office switched the email off: a decision, not a failure.
-      if (err?.code !== 'EMAIL_TEMPLATE_DISABLED') throw err;
+      // A provider's own words can name the address, and this error is logged and saved.
+      if (err?.code !== 'EMAIL_TEMPLATE_DISABLED') throw new Error(`The reports email was not accepted (${err?.code || err?.name || 'error'})`);
     }
   }
 }

@@ -416,6 +416,14 @@ async function callSideBlockedUnderLock(trx, row) {
   return !!(await callSideBlockForEstimateData(trx, data, { estimateStatus: row.status }));
 }
 
+// A 'sending' claim this fresh is a send in flight, whatever expires_at says: a
+// staff resend refreshes expires_at only after the provider handoff. The claim
+// stamps updated_at. Sends finish in seconds; an older one is a crashed send.
+const SEND_CLAIM_LIVE_MS = 15 * 60 * 1000;
+function sendClaimLive(row, now = new Date()) {
+  return row.status === 'sending' && now - new Date(row.updated_at || 0) < SEND_CLAIM_LIVE_MS;
+}
+
 // Batch form of callSideBlockForEstimateData for LIST views (the admin
 // Pipeline cards decide whether the staff preview can render a row).
 // `entries` are { id, status, data } with data the parsed estimate_data.
@@ -639,6 +647,7 @@ module.exports = {
   callPassStillOwned,
   callSideBlockForEstimateData,
   callSideBlockedUnderLock,
+  sendClaimLive,
   callSideBlocksForEstimates,
   callDraftVerdict,
   quarantineQueueEntries,

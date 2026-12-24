@@ -86,7 +86,8 @@ const PLAN_VISIT = `ss.is_callback IS NOT TRUE AND ss.followup_included IS NOT T
   AND (ss.is_recurring OR (ss.is_recurring IS NULL AND ss.recurring_parent_id IS NOT NULL))`;
 
 const VISIT_INVOICE = `(i.scheduled_service_id = ss.id
-  OR i.id IN (SELECT k.invoice_id FROM visit_completion_packet_items k WHERE k.scheduled_service_id = ss.id))`;
+  OR i.id IN (SELECT k.invoice_id FROM visit_completion_packet_items k WHERE k.scheduled_service_id = ss.id)
+  OR i.id IN (SELECT ldj.invoice_id FROM linked_day_jobs ldj WHERE ldj.scheduled_service_id = ss.id))`;
 
 // The first two plan visit days on record for each plan, and the day each was paid: its own invoice, the shared invoice of
 // visits finished together, or money taken ahead that covers the whole price (complete-scheduled-service.js

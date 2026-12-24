@@ -162,7 +162,10 @@ function buildRodentTrappingStats({ stationMap, reports, commercialMode }) {
   const setupCountVerified = stationMap?.setupCountVerified !== false;
   const trapsChecked = findFieldValues(reports, ['traps_checked', 'stations_checked']);
   const captures = findFieldValues(reports, ['captures', 'trap_activity']);
-  const countLabel = formatTrappingCountLabel({ stationMap, initialSetup, setupCountVerified });
+  const summary = stationMap?.summary;
+  const countLabel = summary?.installed
+    ? `${summary.total} station${pluralSuffix(summary.total)} installed this visit`
+    : formatTrappingCountLabel({ stationMap, initialSetup, setupCountVerified });
 
   return {
     initialSetup,

@@ -468,6 +468,27 @@ postgres('production share credit', () => {
       expect(mine[0].refundCents + other.refundCents + mine[1].refundCents).toBe(1001);
     });
 
+    it('splits the one invoice of a customer\'s linked same-day jobs by their prices, never the whole of it to the first', async () => {
+      const a = await tech('Sample Alpha');
+      const c1 = await customer();
+      const jobs = [];
+      for (const estimated_price of ['100.00', '60.00', '40.00']) jobs.push(await stop(a, c1, W, { estimated_price }));
+      const shared = await invoice(c1, { scheduled_service_id: jobs[0], subtotal: '200.00', total: '200.00' });
+      const [group] = await trx('linked_day_groups').insert({ customer_id: c1, service_date: W, status: 'sent' }).returning('id');
+      for (const [i, id] of jobs.entries()) await trx('linked_day_jobs').insert({ scheduled_service_id: id, group_id: group.id, state: 'sent', idempotency_key: id, request_hash: 'h', invoice_id: shared, amount: [100, 60, 40][i] });
+      const split = async () => { const rows = await credits(a); return jobs.map((id) => byVisit(rows, id).creditCents); };
+      expect(await split()).toEqual([10000, 6000, 4000]);
+      // A price edited after the invoice was made moves nothing between the jobs.
+      await trx('scheduled_services').where({ id: jobs[2] }).update({ estimated_price: '400.00' });
+      expect(await split()).toEqual([10000, 6000, 4000]);
+      // The rate review credits the paid invoice the same way.
+      await trx('scheduled_services').whereIn('id', jobs).update({ is_recurring: true });
+      await trx('invoices').where({ id: shared }).update({ status: 'paid', paid_at: new Date(), stripe_payment_intent_id: 'pi_linked_jobs' });
+      await trx('payments').insert({ customer_id: c1, amount: '200.00', status: 'paid', payment_date: W, stripe_payment_intent_id: 'pi_linked_jobs' });
+      const reviewed = await require('../services/rate-review')._private.loadCompletedVisitRows(trx, [c1], { sinceYmd: W });
+      expect(jobs.map((id) => Number(reviewed.find((row) => row.id === id)?.paid_revenue))).toEqual([100, 60, 40]);
+    });
+
     it('flags the stops of a shared invoice that cannot be split, and keeps its refund visible instead of pricing them from the visit', async () => {
       const a = await tech('Sample Alpha');
       const c1 = await customer();
