@@ -174,20 +174,27 @@ function spotsFor(program, { house, by, door, cover, count }) {
   return G.placeRodent(wall, house, count, { outside, blocked: [...cages, ...patios], paved, cover, door }).map((d) => G.pointAt(wall, d));
 }
 
-/**
- * The model's answer as { spots } or { blank: reason }. Never a guess: a shared roof, a roof under trees, a bad answer or a
- * home that does not fit the map gives a blank map. `quoted` is the number on the estimate, or null.
- */
-function readSpots(answer, { frame, program, quoted = null }) {
+// The booked home's roof in feet, or why there is none to trust: a bad answer, a shared roof, one under trees or another home's.
+function houseIn(answer, frame, feet) {
   if (!validAnswer(answer)) return { blank: 'bad_answer' };
   const unread = answer.hidden_tenths >= HIDDEN_TENTHS ? 'roof_hidden' : { attached: 'shared_roof', hidden: 'roof_hidden' }[answer.home];
   if (unread) return { blank: unread };
-  const feet = (p) => ({ x: (p.x / 1000 - 0.5) * VIEW_FT + frame.x, y: (p.y / 1000 - 0.5) * VIEW_FT + frame.y });
   const house = answer.roof.map(feet);
   // Crossed walls or a sliver is not a house: spots around it would be nonsense.
   if (G.polygonArea(house) < MIN_HOUSE_SQFT || !G.isSimplePolygon(house)) return { blank: 'bad_answer' };
   const target = { x: frame.x, y: frame.y };
   if (!G.pointInPolygon(target, house) && G.distanceToPolygonEdge(target, house) > HOME_WITHIN_FT) return { blank: 'other_roof' };
+  return { house };
+}
+
+/**
+ * The model's answer as { spots } or { blank: reason }. Never a guess: a roof that can't be trusted or a home that does not
+ * fit the map gives a blank map. `quoted` is the number on the estimate, or null.
+ */
+function readSpots(answer, { frame, program, quoted = null }) {
+  const feet = (p) => ({ x: (p.x / 1000 - 0.5) * VIEW_FT + frame.x, y: (p.y / 1000 - 0.5) * VIEW_FT + frame.y });
+  const { house, blank } = houseIn(answer, frame, feet);
+  if (blank) return { blank };
   const count = quoted || rodentBaitBracketFor(G.polygonArea(house)).stations;
   const by = (kind) => answer.areas.filter((area) => area.kind === kind).map((area) => area.points.map(feet));
   if ([house, ...by('cage')].flat().some((p) => Math.max(Math.abs(p.x), Math.abs(p.y)) > G.ROOM_FT)) return { blank: 'off_the_map' };
