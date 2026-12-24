@@ -57,6 +57,32 @@ async function runClaimedAiOverviewCheck(kw, today) {
   return { reused: false, wrote: persisted.wrote, cited: persisted.cited };
 }
 
+// A stored row that says whether an AI Overview was on the page. The empty row
+// a failed check leaves behind says nothing either way.
+const AIO_CHECK_SQL = "(jsonb_exists(serp_features, 'ai_overview') OR COALESCE(ai_overview_sources, '[]'::jsonb) <> '[]'::jsonb)";
+
+function parseStored(value, fallback) {
+  if (typeof value !== 'string') return value || fallback;
+  try { return JSON.parse(value) || fallback; } catch { return fallback; }
+}
+
+// What a keyword's latest real check says. The weekly check sees that an AI
+// Overview is there but seldom reads its sources, so "not cited" is only
+// known when sourcesRead is true.
+function aiOverviewRow(kw, latest) {
+  const stored = parseStored(latest?.ai_overview_sources, []);
+  const sources = Array.isArray(stored) ? stored : [];
+  const sourcesRead = sources.length > 0;
+  return {
+    keyword: kw.keyword,
+    city: kw.primary_city,
+    aioPresent: sourcesRead || parseStored(latest?.serp_features, {}).ai_overview === true,
+    sourcesRead,
+    wavesCited: latest?.ai_overview_cited || false,
+    sources,
+  };
+}
+
 class AIOverviewTracker {
   async checkKeyword(kw, today) {
     // RankTracker runs at 5:05 AM ET Sunday and already parses AI Overviews from the same
@@ -116,7 +142,7 @@ class AIOverviewTracker {
 
   async getDashboard() {
     const hasTable = await db.schema.hasTable('seo_target_keywords');
-    if (!hasTable) return { total: 0, withAIO: 0, wavesCited: 0, geoScore: 0, results: [], citationCounts: {}, quickWins: [] };
+    if (!hasTable) return { total: 0, withAIO: 0, withSources: 0, wavesCited: 0, geoScore: 0, results: [], citationCounts: {}, quickWins: [] };
 
     const keywords = await db('seo_target_keywords').where('priority', 1);
     const results = [];
@@ -125,25 +151,15 @@ class AIOverviewTracker {
     for (const kw of keywords) {
       const rawLatest = await db('seo_rank_history')
         .where('keyword_id', kw.id)
-        .whereRaw("(COALESCE(serp_features->>'query_key', '') = '' OR serp_features->>'query_key' = ?)", [serpQueryKey(kw)])
+        .whereRaw(`(COALESCE(serp_features->>'query_key', '') = '' OR serp_features->>'query_key' = ?) AND ${AIO_CHECK_SQL}`, [serpQueryKey(kw)])
         .orderBy('check_date', 'desc')
         .first();
-      const latest = rawLatest && snapshotMatchesKeyword(rawLatest, kw) ? rawLatest : null;
-
-      let sources = [];
-      try { sources = typeof latest?.ai_overview_sources === 'string' ? JSON.parse(latest.ai_overview_sources) : (latest?.ai_overview_sources || []); } catch { /* corrupt json */ }
-
-      results.push({
-        keyword: kw.keyword,
-        city: kw.primary_city,
-        aioPresent: sources.length > 0,
-        wavesCited: latest?.ai_overview_cited || false,
-        sources,
-      });
+      results.push(aiOverviewRow(kw, rawLatest && snapshotMatchesKeyword(rawLatest, kw) ? rawLatest : null));
     }
 
     const total = results.length;
     const withAIO = results.filter(r => r.aioPresent).length;
+    const withSources = results.filter(r => r.sourcesRead).length;
     const wavesCited = results.filter(r => r.wavesCited).length;
 
     // Competitor citation counts (exclude explicitly uncited top-level aio.references metadata)
@@ -157,9 +173,10 @@ class AIOverviewTracker {
         });
     });
 
-    const quickWins = results.filter(r => r.aioPresent && !r.wavesCited);
+    // Only a page whose sources were read can show that Waves is missing from them.
+    const quickWins = results.filter(r => r.sourcesRead && !r.wavesCited);
 
-    return { total, withAIO, wavesCited, geoScore: total > 0 ? Math.round(wavesCited / total * 100) : 0, results, citationCounts, quickWins };
+    return { total, withAIO, withSources, wavesCited, geoScore: total > 0 ? Math.round(wavesCited / total * 100) : 0, results, citationCounts, quickWins };
   }
 }
 

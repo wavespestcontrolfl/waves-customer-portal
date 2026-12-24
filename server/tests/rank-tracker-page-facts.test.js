@@ -289,8 +289,46 @@ describe('checkKeyword', () => {
     expect(mockInserted).toHaveLength(0);
   });
 
-  test('getDashboard(7) anchors its comparison window to the latest snapshot consistently across Sun-Sat and mixed daily/weekly history', async () => {
+  // getDashboard() against stored history: rows per keyword id, newest first, filtered by the date bounds it asks for.
+  async function dashboardAt(isoNow, keywords, rowsByKw, days = 7) {
     const db = require('../models/db');
+    jest.useFakeTimers().setSystemTime(new Date(isoNow));
+    try {
+      db.mockImplementation((table) => {
+        if (table === 'seo_target_keywords') {
+          const q = { orderBy: jest.fn(() => q), then: (resolve) => resolve(keywords) };
+          return q;
+        }
+        if (table === 'seo_rank_history') {
+          let kwId = null;
+          const dateBounds = [];
+          const filterRows = () => (rowsByKw[kwId] || []).filter((r) => dateBounds.every(({ op, bound }) => {
+            if (op === '>=') return r.check_date >= bound;
+            if (op === '<=') return r.check_date <= bound;
+            if (op === '<') return r.check_date < bound;
+            return true;
+          }));
+          const q = {
+            where(col, a, b) {
+              if (col === 'keyword_id') kwId = a;
+              else if (col === 'check_date') dateBounds.push({ op: a, bound: b });
+              return q;
+            },
+            orderBy() { return q; },
+            first() { return Promise.resolve(filterRows()[0]); },
+            then(resolve) { return Promise.resolve(filterRows()).then(resolve); },
+          };
+          return q;
+        }
+        throw new Error(`unexpected table ${table}`);
+      });
+      return await tracker.getDashboard(days);
+    } finally {
+      jest.useRealTimers();
+    }
+  }
+
+  test('getDashboard(7) anchors its comparison window to the latest snapshot consistently across Sun-Sat and mixed daily/weekly history', async () => {
     const kwMixed = { id: 'kw-mix', keyword: 'pest control sarasota', primary_city: 'Sarasota', priority: 1 };
     const kwDeclining = { id: 'kw-dec', keyword: 'lawn care bradenton', primary_city: 'Bradenton', priority: 1 };
     const kwMissedWeek = { id: 'kw-missed', keyword: 'termite control venice', primary_city: 'Venice', priority: 2 };
@@ -314,79 +352,92 @@ describe('checkKeyword', () => {
       ],
     };
 
-    const runDashboardAt = async (isoNow, days = 7) => {
-      jest.useFakeTimers().setSystemTime(new Date(isoNow));
-      try {
-        db.mockImplementation((table) => {
-          if (table === 'seo_target_keywords') {
-            const q = { orderBy: jest.fn(() => q), then: (resolve) => resolve([kwMixed, kwDeclining, kwMissedWeek]) };
-            return q;
-          }
-          if (table === 'seo_rank_history') {
-            let kwId = null;
-            const dateBounds = [];
-            const filterRows = () => (rowsByKw[kwId] || []).filter((r) => dateBounds.every(({ op, bound }) => {
-              if (op === '>=') return r.check_date >= bound;
-              if (op === '<=') return r.check_date <= bound;
-              if (op === '<') return r.check_date < bound;
-              return true;
-            }));
-            const q = {
-              where(col, a, b) {
-                if (col === 'keyword_id') kwId = a;
-                else if (col === 'check_date') dateBounds.push({ op: a, bound: b });
-                return q;
-              },
-              orderBy() { return q; },
-              first() { return Promise.resolve(filterRows()[0]); },
-              then(resolve) { return Promise.resolve(filterRows()).then(resolve); },
-            };
-            return q;
-          }
-          throw new Error(`unexpected table ${table}`);
-        });
-        return await tracker.getDashboard(days);
-      } finally {
-        jest.useRealTimers();
-      }
-    };
+    const runDashboardAt = (isoNow, days = 7) => dashboardAt(isoNow, [kwMixed, kwDeclining, kwMissedWeek], rowsByKw, days);
 
     const onSunday = await runDashboardAt('2026-12-13T15:00:00Z');
     const onMonday = await runDashboardAt('2026-12-14T15:00:00Z');
     const oneDay = await runDashboardAt('2026-12-13T15:00:00Z', 1);
 
     const summarize = (res) => res.rankings.map((r) => ({
-      id: r.id, pos: r.currentPosition, delta: r.delta, trend: r.trend, history: r.history,
+      id: r.id, pos: r.currentPosition, delta: r.delta, movement: r.movement, history: r.history,
     }));
     const expected = [
       {
         id: 'kw-mix',
         pos: 3,
         delta: 7,
-        trend: 'improving',
+        movement: 'improving',
         history: [{ date: '2026-12-13', position: 3 }, { date: '2026-12-12', position: 1 }, { date: '2026-12-06', position: 10 }],
       },
       {
         id: 'kw-dec',
         pos: 9,
         delta: -4,
-        trend: 'declining',
+        movement: 'declining',
         history: [{ date: '2026-12-13', position: 9 }, { date: '2026-12-06', position: 5 }],
       },
       {
         id: 'kw-missed',
         pos: 6,
-        delta: 0,
-        trend: 'stable',
+        delta: null,
+        movement: 'single',
         history: [{ date: '2026-12-13', position: 6 }],
       },
     ];
     expect(summarize(onSunday)).toEqual(expected);
     expect(summarize(onMonday)).toEqual(expected);
-    expect(onMonday.summary).toEqual({ total: 3, improving: 1, declining: 1, stable: 1, inMapPack: 1 });
+    // One check in the window is nothing to compare: it is not counted as "stable".
+    expect(onMonday.summary).toEqual({ total: 3, checked: 3, onPageOne: 3, improving: 1, declining: 1, stable: 0, inMapPack: 1 });
     // Shorter explicit window (days=1) honors 1-day span (Dec 12 -> Dec 13 = -2) instead of expanding to 7 days.
-    expect(oneDay.rankings.find((r) => r.id === 'kw-mix')).toMatchObject({ currentPosition: 3, delta: -2, trend: 'declining' });
-    expect(oneDay.rankings.find((r) => r.id === 'kw-dec')).toMatchObject({ currentPosition: 9, delta: 0, trend: 'stable' });
+    expect(oneDay.rankings.find((r) => r.id === 'kw-mix')).toMatchObject({ currentPosition: 3, delta: -2, movement: 'declining' });
+    expect(oneDay.rankings.find((r) => r.id === 'kw-dec')).toMatchObject({ currentPosition: 9, delta: null, movement: 'single' });
+  });
+
+  test('getDashboard tells apart a keyword that left page one, one that entered it, one never on it, and a check that returned nothing', async () => {
+    const full = (features = {}) => JSON.stringify({ ai_overview: false, faq: false, ...features });
+    const row = (check_date, organic_position, serp_features = full()) => ({
+      check_date, organic_position, map_pack_position: null, serp_features, ai_overview_cited: false, competitor_positions: [],
+    });
+    const keywords = ['lost', 'new', 'never', 'same', 'failed', 'empty'].map((id) => (
+      { id: `kw-${id}`, keyword: `pest control ${id} town`, primary_city: 'Bradenton', priority: 1 }
+    ));
+    const rowsByKw = {
+      'kw-lost': [row('2026-12-20', null), row('2026-12-13', 9)],
+      'kw-new': [row('2026-12-20', 8), row('2026-12-13', null)],
+      'kw-never': [row('2026-12-20', null), row('2026-12-13', null)],
+      'kw-same': [row('2026-12-20', 5), row('2026-12-13', 5)],
+      // The newest row is what a check leaves behind when the provider returns nothing: no position, no page.
+      'kw-failed': [row('2026-12-20', null, null), row('2026-12-13', 4)],
+      'kw-empty': [row('2026-12-20', null, JSON.stringify({ query_key: 'pest control empty town|bradenton' })), row('2026-12-13', null, '{}')],
+    };
+
+    const dash = await dashboardAt('2026-12-20T15:00:00Z', keywords, rowsByKw);
+    const byId = Object.fromEntries(dash.rankings.map((r) => [r.id, r]));
+
+    expect(byId['kw-lost']).toMatchObject({ currentPosition: null, previousPosition: 9, delta: null, movement: 'lost', checkedOn: '2026-12-20' });
+    expect(byId['kw-new']).toMatchObject({ currentPosition: 8, previousPosition: null, delta: null, movement: 'new' });
+    expect(byId['kw-never']).toMatchObject({ currentPosition: null, delta: null, movement: 'unranked', checkedOn: '2026-12-20' });
+    expect(byId['kw-same']).toMatchObject({ currentPosition: 5, previousPosition: 5, delta: 0, movement: 'stable' });
+    // A failed check does not replace the last real one, and the row says how old that one is.
+    expect(byId['kw-failed']).toMatchObject({ currentPosition: 4, movement: 'single', checkedOn: '2026-12-13', history: [{ date: '2026-12-13', position: 4 }] });
+    expect(byId['kw-empty']).toMatchObject({ movement: 'unchecked', checkedOn: null, delta: null, history: [] });
+    expect(byId['kw-empty'].currentPosition).toBeUndefined();
+    // Entering page one counts as up, leaving it as down; "never" and "single" are neither.
+    expect(dash.summary).toEqual({ total: 6, checked: 5, onPageOne: 3, improving: 1, declining: 1, stable: 1, inMapPack: 0 });
+  });
+
+  test('getDashboard counts a Search Console stand-in position as page one only inside the first ten', async () => {
+    const standIn = (organic_position) => [{
+      check_date: '2026-12-20', organic_position, map_pack_position: null,
+      serp_features: JSON.stringify({ fallback: 'gsc' }), ai_overview_cited: false, competitor_positions: [],
+    }];
+    const keywords = ['far', 'near'].map((id) => ({ id: `kw-${id}`, keyword: `lawn care ${id} town`, primary_city: 'Bradenton', priority: 1 }));
+
+    const dash = await dashboardAt('2026-12-20T15:00:00Z', keywords, { 'kw-far': standIn(42), 'kw-near': standIn(7) });
+
+    // Both keep their number; only the one inside the first ten is counted as on page one.
+    expect(dash.rankings.map((r) => r.currentPosition)).toEqual([42, 7]);
+    expect(dash.summary).toMatchObject({ total: 2, checked: 2, onPageOne: 1 });
   });
 
   test('reuses an already-populated same-day snapshot without calling DataForSEO or counting as newly tracked', async () => {
@@ -571,6 +622,29 @@ describe('checkKeyword', () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('email'));
   });
 
+  test('a priority keyword that left page one is alerted first, in words, with the link to the SEO screen', async () => {
+    mockPersistedDrops = [
+      { keyword: 'termite control venice', city: 'Venice', prev: 4, curr: null, prev_date: '2026-12-13' },
+      { keyword: 'pest control bradenton', city: 'Bradenton', prev: 2, curr: 6, prev_date: '2026-12-13' },
+    ];
+
+    const alerts = await tracker._private.refreshDailyRankDropAlert('2026-12-20', { retryDelayMs: 0 });
+
+    expect(alerts[0]).toEqual({ keyword: 'termite control venice', city: 'Venice', from: 4, to: null, delta: null, prevDate: '2026-12-13' });
+    const alert = ownerAlerts.recordOwnerAlert.mock.calls[0][1];
+    expect(alert.why).toBe('2 priority keywords fell 3 or more places or left page one since the prior check.');
+    expect(alert.text).toBe('SEO Rank Drops:\n"termite control venice" 4→off page one (vs 2026-12-13)\n"pest control bradenton" 2→6 (↓4 vs 2026-12-13)\n\nCheck: /admin/seo');
+    expect(alert.link).toBe('/admin/seo');
+
+    // "Left page one" needs a full results page today, and both cases compare against the last real check:
+    // the empty row a failed check leaves behind is neither.
+    const db = require('../models/db');
+    const dropQuery = db.raw.mock.calls.find(([sql]) => String(sql).includes('SELECT k.keyword'))[0];
+    expect(dropQuery).toContain("t.organic_position IS NULL AND (t.serp_features IS NOT NULL AND (t.serp_features - 'query_key' - 'fallback') <> '{}'::jsonb");
+    expect(dropQuery).toContain("AND (h.organic_position IS NOT NULL OR (h.serp_features IS NOT NULL AND (h.serp_features - 'query_key' - 'fallback') <> '{}'::jsonb");
+    expect(dropQuery).toContain('AND p.organic_position IS NOT NULL');
+  });
+
   test('refreshDailyRankDropAlert retires today stale alert when corrected rankings leave zero drops', async () => {
     mockPersistedDrops = [];
 
@@ -741,8 +815,8 @@ describe('checkKeyword', () => {
       const dash = await tracker.getDashboard(7);
       expect(dash.rankings[0]).toMatchObject({
         currentPosition: 9,
-        delta: 0,
-        trend: 'stable',
+        delta: null,
+        movement: 'single',
         history: [{ date: '2026-12-20', position: 9 }],
       });
       // Unrelated metadata edits (notes/priority bumping updated_at) keep legacy unkeyed rows valid.
