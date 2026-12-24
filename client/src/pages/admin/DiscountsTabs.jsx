@@ -4,7 +4,6 @@ import {
   ActionFeedback,
   Badge,
   Card,
-  CardBody,
   CardHeader,
   CardTitle,
   Checkbox,
@@ -22,6 +21,10 @@ import {
   THead,
   TR,
 } from "../../components/ui";
+import { Exhibit } from "../../components/dashboard/exhibits";
+import { RankedWithRate } from "../../components/dashboard/RankedWithRate";
+import { dollars } from "../../lib/chartHeadlines";
+import { discountsTitle } from "../../lib/salesHeadlines";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { changedFields } from "../../lib/formChanges";
 import { OpenRecord } from "./service-library/CatalogTab";
@@ -153,21 +156,33 @@ function SectionLabel({ children }) {
   );
 }
 
-function MetricCard({ label, value }) {
-  return (
-    <Card>
-      <CardBody className="text-center">
-        <div className="text-ui-caption text-ink-secondary">{label}</div>
-        <div className="u-nums mt-1 text-22 font-medium text-zinc-950">
-          {value}
-        </div>
-      </CardBody>
-    </Card>
-  );
-}
-
 const fetchDiscounts = () =>
   af("/admin/discounts").then((data) => (Array.isArray(data) ? data : []));
+
+// Where the money went, and what each use costs. The table below has every discount.
+function DiscountChart({ stats }) {
+  const given = stats.discounts
+    .map(({ id, name, times_applied: uses, total_discount_given: total }) => ({ id, name, given: Number(total || 0), uses: uses || 0 }))
+    .filter((row) => row.given > 0)
+    .sort((a, b) => b.given - a.given);
+  const each = (row) => (row.uses > 0 ? row.given / row.uses : 0);
+  const byRate = [...given].sort((a, b) => each(b) - each(a));
+  // Ringed only when one use costs well above the next highest.
+  const dearest = byRate.length > 1 && each(byRate[0]) >= each(byRate[1]) * 1.5 ? byRate[0].id : null;
+  return (
+    <Exhibit title={discountsTitle({ rows: given, total: stats.totalGiven })}>
+      {given.length > 0 && (
+        <RankedWithRate
+          heads={["Total given", "Each time"]}
+          rows={given.slice(0, 6).map((row) => ({
+            key: row.id, label: row.name, amount: row.given, value: dollars(row.given),
+            rate: row.uses > 0 ? dollars(each(row)) : "—", mark: row.id === dearest,
+          }))}
+        />
+      )}
+    </Exhibit>
+  );
+}
 
 // Uses and totals for every discount, read each time the section opens.
 function DiscountStats() {
@@ -195,10 +210,7 @@ function DiscountStats() {
   if (!stats) return <ActionFeedback>Loading discount statistics…</ActionFeedback>;
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <MetricCard label="Total Applications" value={stats.totalApplied} />
-        <MetricCard label="Total Discounts Given" value={`$${stats.totalGiven.toFixed(2)}`} />
-      </div>
+      <DiscountChart stats={stats} />
       <Card className="overflow-hidden">
         <Table layout="records" aria-label="Discount statistics">
           <THead>

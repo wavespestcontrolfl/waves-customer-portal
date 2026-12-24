@@ -10,6 +10,10 @@ import {
   TH,
   TD,
 } from "../../components/ui";
+import { BarList, ChartFigures } from "../../components/dashboard/chartPrimitives";
+import { Exhibit, TONE } from "../../components/dashboard/exhibits";
+import { Waterfall } from "../../components/dashboard/Waterfall";
+import { consultationTitle } from "../../lib/salesHeadlines";
 
 // server/services/consultation-outcomes.js LOST_REASON_VALUES.
 const LOST_REASON_LABELS = {
@@ -40,14 +44,32 @@ function sortedEntries(obj) {
   return Object.entries(obj || {}).sort((a, b) => b[1] - a[1]);
 }
 
-function StatTile({ label, value, sub }) {
-  return (
-    <Card className="flex-[1_1_160px] min-w-[150px] p-4">
-      <div className="text-ui-body text-ink-secondary mb-[4px]">{label}</div>
-      <div className="text-[22px] font-medium text-zinc-900">{value}</div>
-      {sub && <div className="text-ui-body text-ink-secondary mt-[2px]">{sub}</div>}
-    </Card>
-  );
+const reasonLabel = (key) => LOST_REASON_LABELS[key] || humanize(key);
+
+// Every booked visit goes down one step. "No result" is a visit that was cancelled, moved, still to come or never recorded.
+function outcomeSteps({ booked, showed, noShow, lost, open, won }) {
+  const drops = [
+    ["noShow", "No-show", Math.min(noShow, booked - showed), TONE.rest],
+    ["before", "No result", booked - showed - Math.min(noShow, booked - showed), TONE.rest],
+  ];
+  const after = [
+    ["lost", "Lost", lost, TONE.bad],
+    ["open", "Still open", open, TONE.pale],
+    ["unrecorded", "No result", Math.max(0, showed - lost - open - won), TONE.rest],
+  ];
+  const steps = [];
+  let level = booked;
+  const drop = ([key, label, amount, color]) => {
+    if (amount <= 0) return;
+    steps.push({ key, label, from: level - amount, to: level, color });
+    level -= amount;
+  };
+  steps.push({ key: "booked", label: "Booked", from: 0, to: booked, color: TONE.navy, total: true });
+  drops.forEach(drop);
+  steps.push({ key: "showed", label: "Showed", from: 0, to: showed, color: TONE.navy, total: true });
+  after.forEach(drop);
+  steps.push({ key: "won", label: "Won", from: 0, to: won, color: TONE.main, total: true });
+  return steps;
 }
 
 function BreakdownCard({ title, entries, labelOf, emptyText }) {
@@ -60,19 +82,10 @@ function BreakdownCard({ title, entries, labelOf, emptyText }) {
       {entries.length === 0 ? (
         <div className="text-ink-secondary text-ui-body">{emptyText}</div>
       ) : (
-        <div className="grid gap-[6px]">
-          {entries.map(([key, count]) => (
-            <div
-              key={key}
-              className="flex items-center justify-between text-ui-body"
-            >
-              <span className="text-zinc-900">{labelOf(key)}</span>
-              <span className="text-ink-secondary">
-                {count} · {pct(count, total)}
-              </span>
-            </div>
-          ))}
-        </div>
+        <BarList
+          label={title}
+          rows={entries.map(([key, count]) => ({ key, label: labelOf(key), amount: count, value: `${count} · ${pct(count, total)}` }))}
+        />
       )}
     </Card>
   );
@@ -131,7 +144,12 @@ export default function ConsultationStatsPanel({ stats: s }) {
   const won = s.won || 0;
   const warm = s.warm || 0;
   const cold = s.cold || 0;
+  const noShow = s.no_show || 0;
   const lostReasons = sortedEntries(s.lost_by_reason);
+  // A no-show is stored as lost, and it already has its own step.
+  const lostAfter = lostReasons.filter(([key]) => key !== "no_show");
+  const lost = lostAfter.reduce((sum, [, count]) => sum + count, 0);
+  const topReason = lostAfter[0] && { label: reasonLabel(lostAfter[0][0]), count: lostAfter[0][1], total: lost };
   const wonByVia = sortedEntries(s.won_by_via);
   const byTechnician = (s.by_technician || []).map((t) => ({
     key: t.technician_id || "unassigned",
@@ -152,30 +170,20 @@ export default function ConsultationStatsPanel({ stats: s }) {
 
   return (
     <div>
-      <div className="flex gap-[16px] flex-wrap mb-[16px]">
-        <StatTile label="Booked" value={booked} />
-        <StatTile
-          label="Showed"
-          value={showed}
-          sub={`Show rate ${pct(showed, booked)}`}
+      <Exhibit card={false} className="mb-5" title={consultationTitle({ booked, won, open: warm + cold, noShow, topReason })}>
+        <Waterfall
+          steps={outcomeSteps({ booked, showed, noShow, lost, open: warm + cold, won })}
+          result={showed > 0 ? { from: "showed", value: `${Math.round((won / showed) * 100)}%`, label: "close" } : null}
         />
-        <StatTile
-          label="Won"
-          value={won}
-          sub={`Close rate ${pct(won, showed)}`}
-        />
-        <StatTile
-          label="Still open"
-          value={warm + cold}
-          sub={`Warm ${warm} · Cold ${cold}`}
-        />
-        <StatTile label="Median days to close" value={medianDays} />
-      </div>
+        <div className="mt-3">
+          <ChartFigures items={[["Warm", warm], ["Cold", cold], ["Usual time to close", medianDays]]} />
+        </div>
+      </Exhibit>
       <div className="flex gap-[16px] flex-wrap mb-[16px]">
         <BreakdownCard
           title="Lost by reason"
           entries={lostReasons}
-          labelOf={(k) => LOST_REASON_LABELS[k] || humanize(k)}
+          labelOf={reasonLabel}
           emptyText="No lost consultations yet"
         />
         <BreakdownCard

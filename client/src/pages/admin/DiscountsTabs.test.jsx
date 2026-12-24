@@ -150,7 +150,7 @@ describe("DiscountsSection", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Could not load discount statistics.",
     );
-    expect(screen.queryByText("Total Applications")).not.toBeInTheDocument();
+    expect(screen.queryByText(/we gave away|No discounts given/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(
       await screen.findByText("Loading discount statistics…"),
@@ -162,7 +162,7 @@ describe("DiscountsSection", () => {
       ok: true,
       json: async () => ({ totalApplied: 0, totalGiven: 0, discounts: [] }),
     });
-    expect(await screen.findByText("$0.00")).toBeInTheDocument();
+    expect(await screen.findByText("No discounts given yet")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(attempts).toBe(2);
   });
@@ -187,15 +187,15 @@ describe("DiscountsSection", () => {
         json: async () => ({ totalApplied: 2, totalGiven: 20, discounts: [] }),
       }),
     );
-    expect(await screen.findByText("$20.00")).toBeInTheDocument();
+    expect(await screen.findByText("We gave away $20 in discounts")).toBeInTheDocument();
     await act(async () =>
       pending[0]({
         ok: true,
         json: async () => ({ totalApplied: 1, totalGiven: 10, discounts: [] }),
       }),
     );
-    expect(screen.queryByText("$10.00")).not.toBeInTheDocument();
-    expect(screen.getByText("$20.00")).toBeInTheDocument();
+    expect(screen.queryByText("We gave away $10 in discounts")).not.toBeInTheDocument();
+    expect(screen.getByText("We gave away $20 in discounts")).toBeInTheDocument();
   });
 
   it("says when the discounts did not load, and reads them again on Try again", async () => {

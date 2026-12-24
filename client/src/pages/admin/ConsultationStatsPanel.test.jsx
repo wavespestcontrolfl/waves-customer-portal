@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import ConsultationStatsPanel from "./ConsultationStatsPanel";
 
@@ -46,23 +46,25 @@ const emptyStats = {
 it("renders counts and derived rates from the stats", async () => {
   render(<ConsultationStatsPanel stats={fullStats} />);
   // Booked / showed / won counts.
-  expect(screen.getByText("20")).toBeInTheDocument();
-  expect(screen.getByText("16")).toBeInTheDocument();
-  expect(screen.getByText("8")).toBeInTheDocument();
-
-  // Show rate 16/20 = 80.0%, close rate 8/16 = 50.0%.
-  expect(screen.getByText("Show rate 80.0%")).toBeInTheDocument();
-  expect(screen.getByText("Close rate 50.0%")).toBeInTheDocument();
+  expect(screen.getByText("8 of 20 booked consultations became customers, and 6 are still open")).toBeInTheDocument();
+  // Each step takes its visits away, so the last one lands on the wins.
+  const steps = screen.getByText("Booked").closest("ol");
+  expect(within(steps).getAllByRole("listitem").map((step) => step.textContent)).toEqual([
+    "Booked20", "No-show−2", "No result−2", "Showed16", "Lost−1", "Still open−6", "No result−1", "Won8",
+  ]);
+  // Close rate 8/16.
+  expect(screen.getByText("50%")).toBeInTheDocument();
 
   // Still-open warm/cold.
-  expect(screen.getByText("Warm 4 · Cold 2")).toBeInTheDocument();
+  expect(screen.getByText("Warm").parentElement).toHaveTextContent("Warm4");
+  expect(screen.getByText("Cold").parentElement).toHaveTextContent("Cold2");
 
   // Median days to close.
   expect(screen.getByText("4.5 days")).toBeInTheDocument();
 
   // Lost by reason + won by via labels.
   expect(screen.getByText("Price")).toBeInTheDocument();
-  expect(screen.getByText("No-show")).toBeInTheDocument();
+  expect(screen.getAllByText("No-show")).toHaveLength(2);
   expect(screen.getByText("Accepted estimate")).toBeInTheDocument();
   expect(screen.getByText("Office booking")).toBeInTheDocument();
 
@@ -86,10 +88,10 @@ it("shows a sparse-data empty state instead of zero-filled cards when nothing is
 });
 
 it("guards divide-by-zero when booked visits exist but none have shown yet", async () => {
-  // booked > 0 but showed = 0: show rate is a real 0.0% (denominator 3 is
-  // real), while close rate (won/showed) divides by zero and must read "—".
   const sparse = { ...emptyStats, booked: 3, by_technician: [], by_source: [] };
   render(<ConsultationStatsPanel stats={sparse} />);
-  expect(await screen.findByText("Show rate 0.0%")).toBeInTheDocument();
-  expect(screen.getByText("Close rate —")).toBeInTheDocument();
+  expect(await screen.findByText("0 of 3 booked consultations became customers")).toBeInTheDocument();
+  // No close rate can be worked out, so none is shown.
+  expect(screen.queryByText("close")).not.toBeInTheDocument();
+  expect(screen.queryByText(/NaN|Infinity/)).not.toBeInTheDocument();
 });
