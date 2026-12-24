@@ -2206,6 +2206,11 @@ async function matchesCustomerOrCallbackTarget(db, customer, normalizedTo, relat
 // POST /api/admin/communications/call — initiate an outbound call via Twilio.
 // Named so the bell's Call button runs this same handler (placeCallFromAlert below).
 // A technician's call rings their own cell or no phone at all, never the office's.
+// `ownCell` (a number tapped in an Ask answer, owner 2026-12-24) holds an office login to the same rule: with no cell
+// saved it is refused, not rung on the owner's phone. The owner's own login keeps that phone.
+const ringsOwnCellOnly = (req) => isTechnicianRequest(req)
+  || (req.body?.ownCell === true && !require('../services/intelligence-bar/ib-access').ibFullAccess(req));
+
 async function resolveCallBridgePhone({ relatedCommitmentId, technicianId, adminPhone, ownCellOnly = false }) {
   if (relatedCommitmentId || ownCellOnly) {
     const staff = await db('technicians').where({ id: technicianId, employment_status: 'active' }).first('id', 'phone');
@@ -2279,7 +2284,7 @@ async function callHandler(req, res, next) {
     if (toLast10 && adminPhoneKeys.has(toLast10)) {
       return res.status(400).json({ error: 'to must be a customer phone, not the admin bridge phone' });
     }
-    const bridgeResolved = await resolveCallBridgePhone({ relatedCommitmentId, technicianId: req.technicianId, adminPhone, ownCellOnly: isTechnicianRequest(req) });
+    const bridgeResolved = await resolveCallBridgePhone({ relatedCommitmentId, technicianId: req.technicianId, adminPhone, ownCellOnly: ringsOwnCellOnly(req) });
     if (bridgeResolved.errorStatus) return res.status(bridgeResolved.errorStatus).json({ error: bridgeResolved.error });
     const bridgePhone = bridgeResolved.bridgePhone;
     if (normalizePhone(to) === normalizePhone(bridgePhone)) {
