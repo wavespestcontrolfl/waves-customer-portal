@@ -52,6 +52,7 @@ const shareText = (part, whole) => {
 
 // Every area by cost, tokens, calls and failures; a row opens the area.
 export function AreaFigures({ usage, areas, areaOf, costed, onOpen }) {
+  if (usage.rows.length === 0) return <p className="m-0 text-14 text-ink-secondary">No calls {periodText(usage.period)}.</p>;
   const groups = groupBy(usage.rows, (r) => areaOf.get(r.lane));
   const label = new Map(areas.map((a) => [a.key, a.label]));
   const t = total(usage.rows);
