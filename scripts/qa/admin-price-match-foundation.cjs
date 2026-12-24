@@ -103,6 +103,8 @@ async function main() {
           body = { count: 0, conversations: 0 };
         else if (key === "POST /api/admin/usage/track") body = { ok: true };
         else if (key === "GET /api/admin/price-match/week") body = weekFixture();
+        else if (key === "GET /api/tech/dictation/availability") body = { available: false };
+        else if (key === "GET /api/admin/inventory/stats") body = { restockRequests: { open: 0 }, approvals: { pending: 0 } };
         else if (key === "GET /api/admin/price-match/drafts") {
           body = failList
             ? { error: "Synthetic list failure" }
@@ -288,7 +290,7 @@ async function main() {
       await page.getByRole("button", { name: "Retry", exact: true }).click();
       await page.getByText("No drafts in this view.").waitFor();
       const small = await page
-        .locator("main .ui-surface")
+        .locator("main .ui-surface .ui-surface")
         .evaluate((root) =>
           [...root.querySelectorAll("button")]
             .filter(
