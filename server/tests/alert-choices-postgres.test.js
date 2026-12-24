@@ -166,6 +166,32 @@ describeDb('alert choices', () => {
     expect(await levelIn(ann, OFFICE, 'sms_reply')).toBe('list');
   });
 
+  test('a switch turned down on the old page also holds in the bell', async () => {
+    const id = await raise('sms_reply', { triggerKey: 'sms_reply' });
+    const seen = async () => (await bell(ann)).find((row) => row.id === id);
+    const before = await unread(ann);
+    const [{ id: pref }] = await db('notification_preferences').insert({ admin_user_id: ann, trigger_key: 'sms_reply', push_enabled: false, bell_enabled: true, sound_enabled: true }).returning('id');
+    expect(await unread(ann)).toBe(before - 1);
+    expect(await seen()).toBeTruthy();
+    await db('notification_preferences').where({ id: pref }).update({ bell_enabled: false });
+    expect(await seen()).toBeUndefined();
+  });
+
+  test('a lead from an email follows its own setting, not the one for every new lead', async () => {
+    const lead = async (bannerKind) => {
+      const row = await NotificationService.notifyAdmin('new_lead', `QA ${randomUUID()}`, 'QA', { bell: true, ...(bannerKind && { bannerKind }) });
+      made.push(row.id);
+      return row.id;
+    };
+    const [email, other] = [await lead('new_lead_email'), await lead()];
+    const seen = async () => (await bell(ann)).map((row) => row.id).filter((id) => [email, other].includes(id));
+    await saveAlertChoice(ann, OFFICE, { id: 'new_lead_email', level: 'off' });
+    expect(await seen()).toEqual([other]);
+    await saveAlertChoice(ann, OFFICE, { id: 'new_lead_email', level: 'ring' });
+    await saveAlertChoice(ann, OFFICE, { id: 'new_lead', level: 'off' });
+    expect(await seen()).toEqual([email]);
+  });
+
   test('a read waits for a save still being written, then shows what it left', async () => {
     const viewer = { role: 'admin' };
     const id = 'customer_missed_call';
