@@ -37,6 +37,18 @@ describe('which jobs link', () => {
     expect(linked(pair, [job('x', '09:00', '10:00')])).toEqual([]);
   });
 
+  test("a second technician's job does not hide another customer in between", () => {
+    const day = [job('a', '08:00', '09:00'), job('b', '09:00', '10:00', { technician_id: 't2' }), job('c', '10:00', '11:00')];
+    expect(linked(day)).toEqual(['a', 'b', 'c']);
+    expect(linked(day, [job('x', '09:00', '10:00')])).toEqual(['a', 'b']);
+  });
+
+  test('jobs booked after a hand-made set join it only when they run back to back with it', () => {
+    const pair = [job('a', '08:00', '09:00', { choice: true }), job('b', '09:00', '10:00', { choice: true })];
+    expect(linked([...pair, job('c', '14:00', '15:00'), job('d', '15:00', '16:00'), job('e', '16:00', '17:00')])).toEqual(['a', 'b']);
+    expect(linked([...pair, job('c', '10:00', '11:00')])).toEqual(['a', 'b', 'c']);
+  });
+
   test('two technicians at once link; the longest run wins; a job with no time never links by itself', () => {
     expect(linked([job('a', '09:00', '10:00'), job('b', '09:00', '10:00', { technician_id: 't2' })])).toEqual(['a', 'b']);
     const day = [job('a', '08:00', '09:00'), job('b', '09:00', '10:00'), job('c', '13:00', '14:00'), job('d', '14:00', '15:00'), job('e', '15:00', '16:00')];
@@ -45,10 +57,10 @@ describe('which jobs link', () => {
   });
 
   test("the office's answer beats the automatic one, never for a job on its own invoice", () => {
-    const day = (over) => [job('a', '08:00', '09:00'), job('b', '09:00', '10:00', over), job('c', '14:00', '15:00', { choice: true })];
+    const day = (over) => [job('a', '08:00', '09:00', { choice: true }), job('b', '09:00', '10:00', over), job('c', '14:00', '15:00', { choice: true })];
     expect(linked(day({ choice: false }))).toEqual(['a', 'c']);
     expect(linked(day())).toEqual(['a', 'b', 'c']);
-    expect(linked(day({ choice: true, ownInvoice: 'Annual prepay' }))).toEqual([]);
+    expect(linked(day({ choice: true, ownInvoice: 'Annual prepay' }))).toEqual(['a', 'c']);
   });
 });
 
@@ -191,7 +203,7 @@ describeOrSkip('the Same-day jobs box', () => {
   });
 
   test('a job closed with nothing done, or marked free, adds nothing; one with no price hides the total', async () => {
-    await db('service_records').insert({ customer_id: ids.customer, scheduled_service_id: ids.a, technician_id: staff.tech.id, service_date: today, service_type: 'Quarterly Pest Control', status: 'completed', structured_notes: JSON.stringify({ visitOutcome: 'customer_declined' }) });
+    await db('service_records').insert({ customer_id: ids.customer, scheduled_service_id: ids.a, technician_id: staff.tech.id, service_date: today, service_type: 'Quarterly Pest Control', status: 'completed', structured_notes: JSON.stringify({ visitOutcome: 'incomplete' }) });
     await db('scheduled_services').where({ id: ids.a }).update({ status: 'completed' });
     expect(await box()).toMatchObject({ total: 50.5 });
     await db('visit_billing_dispositions').insert({ scheduled_service_id: ids.b, disposition: 'intentionally_free' });
@@ -218,6 +230,8 @@ describeOrSkip('the Same-day jobs box', () => {
     const [record] = await db('service_records').insert({ customer_id: ids.customer, scheduled_service_id: ids.b, technician_id: staff.tech.id, service_date: today, service_type: 'Quarterly Pest Control', status: 'completed' }).returning('id');
     const [bill] = await db('invoices').insert({ ...invoice, service_record_id: record.id }).returning('id');
     await db('visit_billing_dispositions').insert({ scheduled_service_id: ids.c, disposition: 'billed_elsewhere', invoice_id: bill.id });
+    expect((await box()).jobs.map((j) => j.ownInvoice)).toEqual([null, 'Invoiced', 'Invoiced']);
+    await db('invoices').where({ id: bill.id }).update({ status: 'refunded' });
     expect((await box()).jobs.map((j) => j.ownInvoice)).toEqual([null, 'Invoiced', 'Invoiced']);
     await db('invoices').where({ id: bill.id }).update({ status: 'void' });
     expect((await box()).jobs.map((j) => j.ownInvoice)).toEqual([null, null, null]);

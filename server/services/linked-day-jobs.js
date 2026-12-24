@@ -16,7 +16,7 @@
 const db = require('../models/db');
 const { RETAINED_HISTORY_STATUSES } = require('./visit-context/statuses');
 const { predictCompletionBilling, siblingCoverageForSchedule, UNBILLED_MONEY_GAP_REASONS } = require('./billing-lane');
-const { NON_PERFORMED_VISIT_OUTCOMES } = require('./visit-outcomes');
+const { NON_CHARGEABLE_CLOSEOUT_OUTCOMES } = require('./visit-outcomes');
 const { technicianCurrentVisitFilter } = require('./technician-visit-scope');
 const { etDateString } = require('../utils/datetime-et');
 
@@ -37,8 +37,10 @@ function orderOf(other, job) {
   return Math.sign(Number(other.route_order) - Number(job.route_order));
 }
 
-function otherCustomerBetween(prev, next, others) {
-  if (!prev.technician_id || !same(prev.technician_id, next.technician_id)) return false;
+// Another customer's job on the same technician's route since that technician's last job in the run.
+function otherCustomerBetween(run, next, others) {
+  const prev = run.findLast((j) => j.technician_id && same(j.technician_id, next.technician_id));
+  if (!prev) return false;
   return others.some((o) => same(o.technician_id, prev.technician_id) && orderOf(o, prev) >= 0 && orderOf(o, next) <= 0);
 }
 
@@ -48,7 +50,7 @@ function backToBack(jobs, others) {
   const runs = [];
   let end = null;
   timed.forEach((job, i) => {
-    const joins = i > 0 && minutes(job.start) - end <= MAX_GAP_MINUTES && !otherCustomerBetween(timed[i - 1], job, others);
+    const joins = i > 0 && minutes(job.start) - end <= MAX_GAP_MINUTES && !otherCustomerBetween(runs.at(-1), job, others);
     if (joins) runs.at(-1).push(job); else { runs.push([job]); end = null; }
     end = Math.max(end ?? 0, minutes(job.end || job.start));
   });
@@ -59,7 +61,10 @@ function backToBack(jobs, others) {
 
 /** Pure: the linked set after the office's own answers. A set of one is no set. */
 function linkedSet(jobs, others) {
-  const auto = backToBack(jobs, others);
+  let auto = backToBack(jobs, others);
+  // Beside a set the office made, a job booked later joins only when it runs back to back with that set.
+  const chosen = jobs.filter((j) => j.choice === true).map((j) => String(j.id));
+  if (chosen.length && !chosen.some((id) => auto.has(id))) auto = new Set();
   const ids = jobs.filter((j) => !j.ownInvoice && (j.choice ?? auto.has(String(j.id)))).map((j) => String(j.id));
   return new Set(ids.length > 1 ? ids : []);
 }
@@ -73,7 +78,8 @@ function ownInvoiceReason(job, { invoiced, sibling, annualCovered }) {
   return plain && sibling === 'none' ? null : 'Own invoice';
 }
 
-// The jobs a live invoice already bills, by any of the links an invoice has to a visit.
+// The jobs an invoice already bills, by any of the links an invoice has to a visit. A refunded one counts: those are
+// billed again by hand.
 async function invoicedIds(conn, ids) {
   const { rows } = await conn.raw(`
     with bills as (
@@ -82,7 +88,7 @@ async function invoicedIds(conn, ids) {
       union select scheduled_service_id, invoice_id from visit_completion_packet_items where scheduled_service_id = any(:ids::uuid[])
       union select scheduled_service_id, invoice_id from visit_billing_dispositions where scheduled_service_id = any(:ids::uuid[])
       union select id, first_application_invoice_id from scheduled_services where id = any(:ids::uuid[]))
-    select distinct b.job_id from bills b join invoices i on i.id = b.invoice_id where i.status not in ('void', 'refunded', 'canceled', 'cancelled')`, { ids });
+    select distinct b.job_id from bills b join invoices i on i.id = b.invoice_id where i.status not in ('void', 'canceled', 'cancelled')`, { ids });
   return new Set(rows.map((r) => String(r.job_id)));
 }
 
@@ -96,7 +102,7 @@ async function markBilling(conn, jobs) {
     select scheduled_service_id as id from visit_billing_dispositions where scheduled_service_id = any(:ids::uuid[]) and disposition = 'intentionally_free'
     union select id from (select distinct on (scheduled_service_id) scheduled_service_id as id, structured_notes::jsonb ->> 'visitOutcome' as outcome
       from service_records where scheduled_service_id = any(:ids::uuid[]) order by scheduled_service_id, created_at desc) r
-    where outcome = any(:notDone)`, { ids, notDone: [...NON_PERFORMED_VISIT_OUTCOMES] });
+    where outcome = any(:notDone)`, { ids, notDone: [...NON_CHARGEABLE_CLOSEOUT_OUTCOMES] });
   const freeIds = new Set(free.map((r) => String(r.id)));
   for (const job of jobs) {
     const annualCovered = await Prepay.annualCoverageVerdictForPrediction(job, conn, { deferredCustomerIds });
