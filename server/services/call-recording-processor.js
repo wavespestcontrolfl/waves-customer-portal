@@ -24591,8 +24591,7 @@ const CallRecordingProcessor = {
                       bookingAlertVariant.title,
                       `Phone-booked ${svc.service_type || 'visit'} on ${scheduledDate} at ${windowStart || '09:00'} ${conflictBits.join(' and ')} — review it on the dispatch board.`,
                       {
-                        link: '/admin/dispatch',
-                        bell: bookingAlertVariant.bell,
+                        link: '/admin/dispatch', bell: bookingAlertVariant.bell,
                         metadata: {
                           scheduledServiceId: svc.id,
                           followUpScheduledServiceId: followUpCreated?.id || null,
