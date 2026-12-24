@@ -130,10 +130,14 @@ function StockAdjustment({ product, showToast, onSaved }) {
 const movementLabel = (type) =>
   type === "damaged_lost" ? "Damaged/Lost" : String(type || "").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 
+// Read in the movement's own unit: the product's stock unit can have changed since.
+const shownThen = (movement, product, amount) => shownStock({ ...product, inventoryUnit: movement.unit }, amount);
+
 // The amount as it was recorded, signed by what it did to the stock. A use
 // recorded after a later count leaves the stock alone, so it carries no sign.
-function movementAmount({ stockBefore, stockAfter: left, quantity: moves, unit: movedIn }, product) {
-  const { amount: quantity, unit } = shownStock({ ...product, inventoryUnit: movedIn }, moves);
+function movementAmount(movement, product) {
+  const { stockBefore, stockAfter: left } = movement;
+  const { amount: quantity, unit } = shownThen(movement, product, movement.quantity);
   if (quantity == null) return "—";
   const moved = stockBefore == null || left == null ? 0 : Math.sign(left - stockBefore);
   const amount = moved ? `${moved > 0 ? "+" : "-"}${Math.abs(quantity)}` : quantity;
@@ -155,7 +159,7 @@ function MovementList({ movements, product }) {
             <span className="inv-line-meta u-nums">
               {[
                 m.createdAt && formatETDate(m.createdAt),
-                `${shownStock(product, m.stockBefore).amount ?? "—"} → ${shownStock(product, m.stockAfter).amount ?? "—"}`,
+                `${shownThen(m, product, m.stockBefore).amount ?? "—"} → ${shownThen(m, product, m.stockAfter).amount ?? "—"}`,
                 m.customerName || m.metadata?.reason || m.metadata?.note,
               ].filter(Boolean).join(" · ")}
             </span>

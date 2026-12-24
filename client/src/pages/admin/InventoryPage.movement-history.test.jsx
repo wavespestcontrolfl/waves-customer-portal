@@ -66,6 +66,20 @@ describe('movement history', () => {
     expect(row).toHaveTextContent('9 → 9 · Synthetic Customer');
   });
 
+  it('bait counted in ounces before its stock moved to pounds reads the same blocks', async () => {
+    product = { ...product, inventoryUnit: 'lb', unitWeightOz: 1 };
+    replies.movements = () => response({ movements: [
+      movement(1, { quantity: 0.5, unit: 'lb', stockBefore: 1, stockAfter: 0.5 }),
+      movement(2, { quantity: 8, unit: 'oz', stockBefore: 24, stockAfter: 16 }),
+    ] });
+    await openProduct();
+    const rows = await screen.findAllByRole('listitem');
+    expect(rows[0]).toHaveTextContent('-8 blocks');
+    expect(rows[0]).toHaveTextContent('16 → 8');
+    expect(rows[1]).toHaveTextContent('-8 blocks');
+    expect(rows[1]).toHaveTextContent('24 → 16');
+  });
+
   it('a failed read says so and offers Retry, never "no movements"', async () => {
     replies.movements = () => response({}, 503);
     await openProduct();

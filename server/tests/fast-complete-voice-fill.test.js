@@ -327,6 +327,8 @@ describe('productMeasure', () => {
     [{ name: 'Talstar XTRA Granular', formulation: 'granular' }, 'weight'],
     [{ name: 'Mystery', inventory_unit: 'lbs' }, 'weight'],
     [{ name: 'Station', inventory_unit: 'each' }, 'count'],
+    [{ name: 'Bait Chunx', inventory_unit: 'lb', unit_weight_oz: '1.0000' }, 'block'],
+    [{ name: 'Bait Chunx', inventory_unit: 'lb', unit_weight_oz: null }, 'weight'],
     [{ name: 'Surfactant', rate_unit: 'oz/gal' }, 'liquid'],
     [{ name: 'Unknown thing' }, 'liquid'],
   ])('%p is %p', (row, expected) => {
@@ -434,6 +436,35 @@ describe('quantity and unit are checked together against what was said', () => {
     const many = one(product({ amount: 4, unit: 'fl_oz', heard: 'Taurus, four' }), 'Taurus, four');
     expect(many.products[0].amount).toBeNull();
     expect(withoutVisitOmission(many)).toEqual([{ heard: 'Taurus, four', reason: 'unclear_unit' }]);
+  });
+
+  describe('bait blocks', () => {
+    const one = (name, measure) => ({ id: name, name, fullName: name, aliases: [], measure, units: ['each'] });
+    const withBait = { ...ctx, products: [...ctx.products, one('Tomcat Bait Chunx', 'block'), one('Protecta Station', 'count')] };
+    const amountOf = (productId, transcript, amount) => validateFill(
+      answer({ products: [product({ productId, amount, unit: 'each', heard: transcript })] }), withBait, transcript,
+    ).products[0].amount;
+
+    test.each([
+      ['Placed four blocks of Tomcat', 4],
+      ['Placed Tomcat, eight blocks in four stations', 8],
+    ])('%s: %p blocks', (transcript, amount) => {
+      expect(amountOf('Tomcat Bait Chunx', transcript, amount)).toBe(amount);
+    });
+
+    test.each([
+      ['Placed Tomcat in four stations', 4],
+      ['Placed Tomcat, four blocks per station', 4],
+      ['Placed Tomcat, two blocks a station', 2],
+      ['Placed Tomcat, two blocks in each station', 2],
+      ['Placed Tomcat, two blocks each in four stations', 2],
+    ])('%s: never %p blocks in all', (transcript, amount) => {
+      expect(amountOf('Tomcat Bait Chunx', transcript, amount)).toBeNull();
+    });
+
+    test('a station placed one by one is still counted', () => {
+      expect(amountOf('Protecta Station', 'Placed four Protecta stations', 4)).toBe(4);
+    });
   });
 
   test('a spoken unit the sheet does not offer is unclear_unit, whatever the model chose', () => {

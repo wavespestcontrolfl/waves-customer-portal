@@ -98,6 +98,7 @@ const UNITS_BY_MEASURE = Object.freeze({
   liquid: Object.freeze(['tsp', 'fl_oz', 'gal']),
   weight: Object.freeze(['g', 'oz', 'lb']),
   count: Object.freeze(['each']),
+  block: Object.freeze(['each']), // a bait block (client/src/lib/bait-blocks.js)
 });
 const ALL_UNITS = Object.freeze([...UNITS_BY_MEASURE.liquid, ...UNITS_BY_MEASURE.weight, ...UNITS_BY_MEASURE.count]);
 
@@ -133,8 +134,7 @@ const DRY_NAME_RE = /\b(granul\w*|dust|baits?|blox|pellets?|wsg|wdg|wg|wp|df|sg)
 const regexRule = (re, measure) => (text) => (re.test(text) ? measure : null);
 const MEASURE_RULES = [
   [['name', 'category', 'formulation'], regexRule(GEL_RE, 'weight')],
-  // A bait block is recorded by the block (client/src/lib/bait-blocks.js).
-  [['unit_weight_oz', 'inventory_unit'], regexRule(/^(?=.*[1-9])[\d.]+ (lb|pound|oz|ounce)s?$/i, 'count')],
+  [['unit_weight_oz', 'inventory_unit'], regexRule(/^(?=.*[1-9])[\d.]+ (lb|pound|oz|ounce)s?$/i, 'block')],
   [['inventory_unit'], unitMeasure],
   [['usual_unit'], unitMeasure],
   [['default_unit'], unitMeasure],
@@ -578,7 +578,9 @@ const UNIT_WORDS = {
   gram: 'g', grams: 'g', g: 'g', gm: 'g',
   pound: 'lb', pounds: 'lb', lb: 'lb', lbs: 'lb',
   teaspoon: 'tsp', teaspoons: 'tsp', tsp: 'tsp', tsps: 'tsp',
-  each: 'each', bait: 'each', baits: 'each', station: 'each', stations: 'each', tube: 'each', tubes: 'each', placement: 'each', placements: 'each', can: 'each', cans: 'each',
+  each: 'each', bait: 'each', baits: 'each', block: 'each', blocks: 'each', tube: 'each', tubes: 'each', can: 'each', cans: 'each',
+  // where bait goes: counts a product placed one by one, never the blocks inside (heardUnit)
+  station: 'place', stations: 'place', placement: 'place', placements: 'place',
   // a distance (linear feet of perimeter), never a product amount
   foot: 'ft', feet: 'ft', ft: 'ft', lf: 'ft',
   // spoken, but not units the sheet offers
@@ -774,7 +776,7 @@ function isRetracted(tokens, breaks, start, end, stops = []) {
 
 // "four ounces per gallon", "two ounces a gallon", "per thousand square feet": a
 // mixing rate, never the amount used.
-const RATE_BASES = new Set(['gallon', 'gallons', 'gal', 'thousand', 'k', 'square', 'sq', 'acre', 'acres', 'tank', 'liter', 'litre']);
+const RATE_BASES = new Set(['gallon', 'gallons', 'gal', 'thousand', 'k', 'square', 'sq', 'acre', 'acres', 'tank', 'liter', 'litre', 'station', 'placement']);
 // also "for every gallon", "for each gallon", "to the gallon" ("in a gallon" is the tank mix, the amount used)
 // Any "per" after a number is a rate. A transcriber does hear "ounces,
 // perimeter" as "ounces per meter", but "per minute" and "per meter" are also
@@ -783,9 +785,10 @@ const RATE_BASES = new Set(['gallon', 'gallons', 'gal', 'thousand', 'k', 'square
 const perRate = (tokens, end) => tokens[end] === 'per';
 const isRate = (tokens, end) => perRate(tokens, end)
   || (isArticle(tokens[end]) && RATE_BASES.has(tokens[end + 1]))
-  || ((tokens[end] === 'every' || tokens[end] === 'each') && RATE_BASES.has(tokens[end + 1]))
+  // "two blocks each in four stations" is what one station got
+  || (['every', 'each'].includes(tokens[end]) && (tokens[end + 1] === 'in' || RATE_BASES.has(tokens[end + 1])))
   // "in each / in every gallon", "for one gallon", "for 1 gallon"
-  || (tokens[end] === 'in' && (tokens[end + 1] === 'each' || tokens[end + 1] === 'every') && RATE_BASES.has(tokens[end + 2]))
+  || (tokens[end] === 'in' && ['every', 'each'].includes(tokens[end + 1]) && RATE_BASES.has(tokens[end + 2]))
   || (tokens[end] === 'for' && readSpokenNumber(tokens, end + 1) && RATE_BASES.has(tokens[readSpokenNumber(tokens, end + 1).next]))
   || (['for', 'to'].includes(tokens[end]) && ['every', 'each', 'the', 'a', 'an'].includes(tokens[end + 1]) && RATE_BASES.has(tokens[end + 2]));
 
@@ -1226,16 +1229,23 @@ function productRefusal(raw, product, heard, normTranscript, seen, evidence, wor
   return named.length && named.every((m) => isNegatedMention(m, world)) ? { reason: 'negated_product', text: heard } : null;
 }
 
+// A spoken unit as the sheet reads it for this product: a bare ounce on a liquid is a fluid
+// ounce; "four stations" is four of a product placed one by one, but no amount of bait blocks.
+function heardUnit(spoken, product) {
+  if (spoken === 'oz' && product.measure === 'liquid') return 'fl_oz';
+  if (spoken === 'place') return product.measure === 'block' ? 'unsupported' : 'each';
+  return spoken;
+}
+
 // Why a spoken unit word does not back the model's unit (null when it does).
 // No unit word: only a product that offers exactly one unit can be read as that
 // unit. A unit word the sheet does not offer ("tablespoons") is unclear_unit; a
-// different unit than the model chose is unit_not_heard. A bare ounce on a
-// liquid is a fluid ounce, as the sheet reads it.
+// different unit than the model chose is unit_not_heard.
 function unitVerdict(spoken, unit, product) {
   if (spoken === null) return product.units.length === 1 && product.units[0] === unit ? null : 'unclear_unit';
-  if (spoken === 'unsupported') return 'unclear_unit';
-  const heardUnit = spoken === 'oz' && product.measure === 'liquid' ? 'fl_oz' : spoken;
-  return heardUnit === unit ? null : 'unit_not_heard';
+  const heard = heardUnit(spoken, product);
+  if (heard === 'unsupported') return 'unclear_unit';
+  return heard === unit ? null : 'unit_not_heard';
 }
 
 // The amount and unit that survive the checks: a number said FOR THIS PRODUCT
@@ -1249,7 +1259,7 @@ function productAmount(raw, product, heard, unclear, world) {
   if (parsed.value === undefined) {
     // a dose the tech said for this product that the model left blank is a Check
     // (in a unit the sheet offers; a bad or odd-unit amount already has its Check)
-    const offered = (q) => product.units.includes(q.unit === 'oz' && product.measure === 'liquid' ? 'fl_oz' : q.unit);
+    const offered = (q) => product.units.includes(heardUnit(q.unit, product));
     const said = productMentions(product, heard, world).flatMap((m) => mentionQuantities(m, world))
       .some((q) => !q.ambiguous && !q.retracted && !q.carrier && offered(q));
     if (said && !parsed.reason && !raw.sameAsLast) pushUnclear(unclear, heard, 'amount_said_not_filled');

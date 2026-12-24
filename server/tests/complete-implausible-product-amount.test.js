@@ -54,7 +54,7 @@ describe('the fixed per-visit limit (a warning, never a refusal)', () => {
 
   // 50 lb on hand (the flag does not depend on the shelf: see the 500 lb case below). The row lock finds
   // no row, so the passed-in product is used; any write is recorded.
-  const deduct = async (products, index, onHand = 50) => {
+  const deduct = async (products, index, onHand = 50, row = catalog) => {
     const writes = [];
     // The product has never been counted: the count read answers no rows.
     const trx = () => ({
@@ -67,7 +67,7 @@ describe('the fixed per-visit limit (a warning, never a refusal)', () => {
       insert: (row) => ({ returning: async () => { writes.push(row); return [row]; } }),
     });
     const result = await deductProductInventory(trx, {
-      product: { ...catalog, inventory_on_hand: onHand }, productInput: products[index], serviceProduct: { id: 'sp-1' },
+      product: { ...row, inventory_on_hand: onHand }, productInput: products[index], serviceProduct: { id: 'sp-1' },
       serviceRecord: { id: 'record-1' }, scheduledService: { id: 'visit-1', customer_id: 'customer-1' }, allowNegative: false,
     });
     return { result, writes };
@@ -156,6 +156,19 @@ describe('the fixed per-visit limit (a warning, never a refusal)', () => {
     expect(mockCalls.map((c) => c.table)).toEqual(['products_catalog', 'products_catalog']); // one query: whereIn + select
     expect(mockCalls.filter((c) => c.table === 'products_catalog' && c.op === 'whereIn')).toHaveLength(1);
     expect(historyReads()).toEqual([]);
+  });
+
+  test('bait blocks count by their weight: 56 one-ounce blocks come off the stock, over 100 lb of them is still too much', async () => {
+    const bait = { ...catalog, name: 'Synthetic bait', unit_weight_oz: '1.0000' };
+    mockTables.products_catalog = [bait];
+    const products = line(56, 'each');
+    expect(await marked(products)).toEqual({ out: null, over: [false] });
+    expect(mockCalls.find((c) => c.table === 'products_catalog' && c.op === 'select').args).toContain('unit_weight_oz');
+    expect((await deduct(products, 0, 50, bait)).result).toMatchObject({ deductedAmount: 3.5, inventoryUnit: 'lb', remainingStock: 46.5 });
+    expect((await marked(line(1601, 'each'))).over).toEqual([true]);
+    // Blocks and pounds of one bait add up together: 50 lb and 51 lb.
+    const mixed = [...line(800, 'each'), { productId: CELSIUS, totalAmount: 51, amountUnit: 'lb', areaAddOnKey: 'x' }];
+    expect((await marked(mixed)).over).toEqual([true, true]);
   });
 
   test('exceedsVisitLimit is pure: the same line always gets the same answer', () => {
