@@ -16,15 +16,16 @@
  */
 const { TEXT_POLICIES } = require('../config/models');
 const { dispatchWithFallback } = require('./llm/call');
-const { etDateString } = require('../utils/datetime-et');
 const { countSegments } = require('./messaging/segment-counter');
 const { normalizeGsmPunctuation } = require('./messaging/gsm-normalize');
 const { firstNameFrom } = require('./customer-contact');
+const { phoneIdentityKey } = require('../utils/phone');
 const logger = require('./logger');
 
 const PRAISE_CARD_CATEGORY = 'review_praise_card';
 const PRAISE_DEDUPE_PREFIX = 'review_praise_card:sms:';
-const MAX_DAILY_CLASSIFIER_CALLS = 50;
+// 50 a day across restarts and servers. If the count cannot be read, no paid call is made.
+const CLASSIFIER_CAP = { bucket: 'review-praise-classifier', defaultMax: 50, failClosed: true };
 const PRAISE_COOLDOWN_DAYS = 90;
 const UNSOLICITED_EXPIRY_HOURS = 48;
 const CHECKIN_FALLBACK_HOURS = 24;
@@ -73,6 +74,9 @@ const OPEN_QUESTION_RE = /\b(?:can\s+you|could\s+you|would\s+you|when\s+(?:are|w
 
 const SUBSTANTIVE_PRAISE_RE = /\b(?:all\s+(?:clear|quiet|gone)|no\s+more\s+(?:ants?|bugs?|roaches?|rats?|mice|fleas?|wasps?|bees?|spiders?|mosquit|daubers?|activity|issues?|problems?)|(?:ants?|bugs?|roaches?|rats?|mice|fleas?|wasps?|bees?|spiders?|mosquit\w*|daubers?)\s+(?:just\s+|are\s+|have\s+)?(?:gone|disappeared|cleared|all\s+gone)|haven'?t\s+seen\s+(?:a\s+one|any|a\s+single)|worked\s+(?:great|well|wonders|like\s+a\s+charm)|very\s+effective|seems\s+(?:very\s+)?effective|looks?\s+(?:great|good|amazing|awesome|wonderful|fantastic|so\s+much\s+better|much\s+better)|everything\s+(?:was|is|looks?)\s+(?:great|excellent|awesome|wonderful|amazing|clear|quiet)|(?:great|awesome|amazing|wonderful|fantastic|excellent|outstanding|phenomenal|superb|stellar)\s+(?:job|work|service|tech|technician|team|crew|experience)|did\s+(?:a\s+|an\s+)?(?:great|awesome|amazing|wonderful|fantastic|excellent|thorough)\s+job|highly\s+recommend|love\s+(?:waves|you\s+guys|your\s+(?:service|team|company))|(?:so|very|super|really)\s+(?:happy|pleased|impressed|satisfied|grateful)|thank\s+you\s+so\s+much\s+for\s+(?:coming|taking\s+care|getting|helping|the\s+great|your\s+great)|appreciate\s+(?:you|you\s+guys|you\s+man|all\s+you)|best\s+(?:pest|lawn|service|company)|so\s+(?:polite|friendly|professional|thorough|courteous|helpful|kind|knowledgeable))\b/i;
 
+// The one link in the text is ours, added after this check: no other web address, and no {placeholder} the sender fills in.
+const LINK_OR_PLACEHOLDER_RE = /[{}]|\b[a-z0-9-]+\.(?:com|net|org|io|co|us|info|biz|ly|me|app)\b/i;
+
 const BANNED_CUSTOM_COPY_RE = /\b(?:google\s+review|5[\s-]*star|five[\s-]*star|positive\s+review|if\s+you(?:'re|\s+are)\s+happy|discount|credit|gift\s*card|free\s+visit|waves\s+pest\s+control)\b/i;
 
 const CLASSIFIER_SYSTEM_PROMPT = [
@@ -82,26 +86,6 @@ const CLASSIFIER_SYSTEM_PROMPT = [
   'Set is_praise=false for routine confirmations ("ok", "thanks", "got it", "see you Tuesday"), complaints, mixed feedback, or neutral replies.',
   'Set has_open_question=true if the text ALSO asks about scheduling, rescheduling, billing, invoices, prices, or needs a service callback.',
 ].join('\n');
-
-const dailyClassifierCounts = new Map();
-
-function countTodayClassifierCalls(now = new Date()) {
-  const day = etDateString(now);
-  for (const k of dailyClassifierCounts.keys()) {
-    if (k !== day) dailyClassifierCounts.delete(k);
-  }
-  return { day, count: dailyClassifierCounts.get(day) || 0 };
-}
-
-function recordClassifierCall(now = new Date()) {
-  const { day, count } = countTodayClassifierCalls(now);
-  dailyClassifierCounts.set(day, count + 1);
-  return Math.max(0, MAX_DAILY_CLASSIFIER_CALLS - (count + 1));
-}
-
-function resetClassifierCallsForTest() {
-  dailyClassifierCounts.clear();
-}
 
 /**
  * Deterministic $0 pre-filter (also serves as the offline keyword baseline).
@@ -146,13 +130,12 @@ async function invokePraiseClassifierModel(body, invokeModel) {
   return parseClassifierJson(raw?.parsed ?? raw?.text ?? raw);
 }
 
-async function classifyInboundPraise({ body, now = new Date(), invokeModel = null } = {}) {
+async function classifyInboundPraise({ body, invokeModel = null } = {}) {
   const pre = preScreenPraiseCandidate(body);
   if (!pre.candidate) return { isPraise: false, hasOpenQuestion: false, reason: pre.reason, usedModel: false };
-  if (countTodayClassifierCalls(now).count >= MAX_DAILY_CLASSIFIER_CALLS) {
+  if (!(await require('../middleware/public-llm-shared-cap').consumeSharedDailyCap(CLASSIFIER_CAP)).allowed) {
     return { isPraise: false, hasOpenQuestion: false, reason: 'daily_cap_reached', usedModel: false };
   }
-  recordClassifierCall(now);
   try {
     const parsed = await invokePraiseClassifierModel(body, invokeModel);
     const isPraise = parsed?.is_praise === true;
@@ -186,6 +169,7 @@ function renderAllPraiseTemplates(firstName = '') {
 function validatePraiseApprovalCopy(rawCopy) {
   const cleaned = normalizeGsmPunctuation(String(rawCopy || '').replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim());
   if (cleaned.length < 10) return { ok: false, error: 'Message is too short.' };
+  if (LINK_OR_PLACEHOLDER_RE.test(cleaned)) return { ok: false, error: 'Take out the web address or { } — the review link is added for you.' };
   if (BANNED_CUSTOM_COPY_RE.test(cleaned)) {
     return { ok: false, error: 'Keep the message natural — avoid "Google review", "5-star", discounts, or full company name.' };
   }
@@ -229,16 +213,13 @@ async function hasPraiseCardWithinCooldown(db, customerId, now = new Date()) {
       qb.where((done) => done.whereIn('resolution', ['praise_sent', 'praise_queued']).andWhere('done_at', '>=', since))
         .orWhere((claiming) => claiming.where({ resolution: 'praise_claiming' }).andWhere('done_at', '>=', leaseCutoff));
     })
-    .first('id')
-    .catch(() => null);
+    .first('id');
   if (sentAlert) return true;
   const sentReq = await db('review_requests')
     .where({ customer_id: customerId })
     .where('template_key', 'like', 'praise_%')
-    .whereNotNull('sent_at')
-    .where('sent_at', '>=', since)
-    .first('id')
-    .catch(() => null);
+    .where((qb) => qb.where('sent_at', '>=', since).orWhere('sms_sent_at', '>=', since))
+    .first('id');
   return Boolean(sentReq);
 }
 
@@ -272,22 +253,20 @@ function sanitizeAlertText(raw, maxLen) {
     .slice(0, maxLen);
 }
 
-async function resolveSmsRecipientFirstName(customer) {
-  try {
-    const { resolveServiceContactSmsRecipient } = require('./recipient-optin');
-    const contact = await resolveServiceContactSmsRecipient(customer);
-    const contactFirst = firstNameFrom(contact?.name || contact?.firstName);
-    if (contactFirst) return contactFirst;
-  } catch { /* fallback to account holder name */ }
-  return firstNameFrom(customer?.first_name || customer?.name) || 'Customer';
+// The person a review text to this customer would reach, only when they are the one who wrote the praise.
+async function praiseWriterContact(db, customer, smsLogId) {
+  const inbound = await db('sms_log').where({ id: smsLogId, direction: 'inbound' }).first('from_phone');
+  const contact = await require('./recipient-optin').resolveServiceContactSmsRecipient(customer);
+  const wrote = phoneIdentityKey(inbound?.from_phone);
+  return wrote && wrote === phoneIdentityKey(contact?.phone) ? contact : null;
 }
 
-async function buildAndRaisePraiseAlert({ db, customer, smsLogId, dedupeKey, body, receivedAt, now }) {
+async function buildAndRaisePraiseAlert({ db, customer, contact, smsLogId, dedupeKey, body, receivedAt, now }) {
   const warnings = await loadCustomerWarnings(db, customer.id, now);
   const activeSeq = await db('review_sequences').where({ customer_id: customer.id }).whereIn('status', ['active', 'deferred']).first('id').catch(() => null);
   const expiryHours = activeSeq ? CHECKIN_FALLBACK_HOURS : UNSOLICITED_EXPIRY_HOURS;
   const expiresAt = new Date(now.getTime() + expiryHours * 3600000).toISOString();
-  const firstName = await resolveSmsRecipientFirstName(customer);
+  const firstName = firstNameFrom(contact.name || customer.first_name || customer.name) || 'Customer';
   const customerName = String(`${customer.first_name || ''} ${customer.last_name || ''}`.trim() || customer.name || firstName);
   const quote = String(body).replace(/\s+/g, ' ').trim().slice(0, 220);
 
@@ -356,11 +335,13 @@ async function handleInboundSmsForPraise({
 
   const elig = await evaluateCustomerPraiseEligibility(db, customer, now);
   if (!elig.eligible) return { created: false, reason: elig.reason };
+  const contact = await praiseWriterContact(db, customer, smsLogId);
+  if (!contact) return { created: false, reason: 'writer_is_not_recipient' };
 
-  const verdict = await classifyInboundPraise({ body, now, invokeModel });
+  const verdict = await classifyInboundPraise({ body, invokeModel });
   if (!verdict.isPraise) return { created: false, reason: verdict.reason };
 
-  return buildAndRaisePraiseAlert({ db, customer, smsLogId, dedupeKey, body, receivedAt, now });
+  return buildAndRaisePraiseAlert({ db, customer, contact, smsLogId, dedupeKey, body, receivedAt, now });
 }
 
 function parseAlertMeta(raw) {
@@ -391,7 +372,9 @@ async function loadOpenPraiseCardContext(db, alertId, now = new Date()) {
   if (!customer) return { statusCode: 404, error: 'Customer not found.' };
   const elig = await evaluateCustomerPraiseEligibility(db, customer, now);
   if (!elig.eligible) return { statusCode: 409, error: `Cannot send praise review ask (${elig.reason}).` };
-  return { alert, meta, customer };
+  const contact = await praiseWriterContact(db, customer, meta.smsLogId);
+  if (!contact) return { statusCode: 409, error: 'This text would go to a different number than the one that wrote. Reply from the conversation instead.' };
+  return { alert, meta, customer, contact };
 }
 
 function resolveApprovalText(templateId, body, meta, customer) {
@@ -410,19 +393,21 @@ async function stopCustomerReviewSequences(db, customerId) {
   const rows = await db('review_sequences')
     .where({ customer_id: customerId })
     .whereIn('status', ['active', 'deferred'])
-    .select('id')
-    .catch(() => []);
-  for (const row of rows) {
-    if (row?.id) await ReviewService.stopReviewSequence(row.id, 'praise_card_approved').catch(() => {});
-  }
+    .select('id');
+  for (const row of rows) await ReviewService.stopReviewSequence(row.id, 'praise_card_approved');
 }
 
+// Closes the card, then stops the customer's scheduled asks. False when those could not be stopped (tried twice).
 async function finalizeApprovedPraiseCard(db, alertId, customerId, resolution) {
-  await stopCustomerReviewSequences(db, customerId);
   await db('notifications')
     .where({ id: alertId, recipient_type: 'admin', category: PRAISE_CARD_CATEGORY })
     .update({ resolution })
     .catch(() => {});
+  const stop = () => stopCustomerReviewSequences(db, customerId);
+  return stop().catch(stop).then(() => true, (err) => {
+    logger.error(`[review-praise-card] scheduled asks not stopped (alertId=${alertId}): ${err.message}`);
+    return false;
+  });
 }
 
 async function claimPraiseCardApproval(db, alertId, now) {
@@ -444,22 +429,27 @@ async function releasePraiseCardClaim(db, alertId) {
 function classifyApprovalSend(sendResult) {
   const outcome = sendResult?.outcome;
   const sent = outcome === 'sent';
-  const queued = outcome === 'deferred' || outcome === 'already_queued' || outcome === 'send_failed';
-  return { sent, queued, nextAllowedAt: queued ? (sendResult.nextAllowedAt || null) : null, requestId: sendResult?.requestId || null };
+  const queued = outcome === 'deferred' || outcome === 'send_failed';
+  // The phone company may already have it: the card stays closed, so nobody sends it twice.
+  const uncertain = sendResult?.code === 'SMS_DELIVERY_UNCERTAIN';
+  return { sent, queued, uncertain, nextAllowedAt: queued ? (sendResult.nextAllowedAt || null) : null, requestId: sendResult?.requestId || null };
 }
 
-async function sendAndFinalizeApproval({ db, alert, customer, chosenTemplate, cleanBody }) {
+async function sendAndFinalizeApproval({ db, alert, customer, contact, chosenTemplate, cleanBody }) {
   const ReviewService = require('./review-request');
   const sendResult = await ReviewService.sendGatedAsk({
     customerId: customer.id, customer, channel: 'sms', templateId: chosenTemplate, body: `${cleanBody}\n\n{review_url}`,
     triggeredBy: 'praise_card', strictChannel: true, skipLegacyFollowup: true, allowActiveSequence: true,
+    approvedPhone: contact.phone,
   });
   const outcome = classifyApprovalSend(sendResult);
-  if (!outcome.sent && !outcome.queued) {
+  if (!outcome.sent && !outcome.queued && !outcome.uncertain) {
     await releasePraiseCardClaim(db, alert.id);
     return { statusCode: 409, error: sendResult?.reason || sendResult?.outcome || 'Could not send review text.' };
   }
-  await finalizeApprovedPraiseCard(db, alert.id, customer.id, outcome.queued ? 'praise_queued' : 'praise_sent');
+  const stopped = await finalizeApprovedPraiseCard(db, alert.id, customer.id, outcome.sent ? 'praise_sent' : 'praise_queued');
+  if (outcome.uncertain) return { statusCode: 409, error: sendResult.reason };
+  if (!stopped) return { statusCode: 409, error: 'The review text is on its way, so do not send it again. The scheduled reminders could not be stopped: stop them on the Reviews page.' };
   return {
     statusCode: 200,
     payload: {
@@ -472,7 +462,7 @@ async function sendAndFinalizeApproval({ db, alert, customer, chosenTemplate, cl
 async function approvePraiseCard({ db = require('../models/db'), alertId, templateId, body, now = new Date() } = {}) {
   const ctx = await loadOpenPraiseCardContext(db, alertId, now);
   if (ctx.error) return ctx;
-  const { alert, meta, customer } = ctx;
+  const { alert, meta, customer, contact } = ctx;
   const lockKey = String(customer.id);
   if (activeCustomerApprovalClaims.has(lockKey)) {
     return { statusCode: 409, error: 'Approval already in progress for this customer.' };
@@ -484,7 +474,7 @@ async function approvePraiseCard({ db = require('../models/db'), alertId, templa
     if (!check.ok) return { statusCode: 400, error: check.error };
     claimed = await claimPraiseCardApproval(db, alert.id, now);
     if (!claimed) return { statusCode: 409, error: 'Praise card was already claimed.' };
-    return await sendAndFinalizeApproval({ db, alert, customer, chosenTemplate, cleanBody: check.clean });
+    return await sendAndFinalizeApproval({ db, alert, customer, contact, chosenTemplate, cleanBody: check.clean });
   } catch (err) {
     if (claimed) await releasePraiseCardClaim(db, alert.id);
     throw err;
@@ -498,6 +488,13 @@ function isUnexpiredPraiseAlert(row, nowMs) {
   if (!meta.expiresAt) return true;
   const exp = new Date(meta.expiresAt).getTime();
   return !Number.isFinite(exp) || exp > nowMs;
+}
+
+// Closes only an open praise card: any other alert id leaves that alert alone. 0 when nothing was closed.
+async function dismissPraiseCard({ db = require('../models/db'), alertId } = {}) {
+  const card = await db('notifications').where({ id: alertId, recipient_type: 'admin', category: PRAISE_CARD_CATEGORY }).whereNull('done_at').first('id');
+  if (!card) return 0;
+  return require('./admin-alert-episodes').closeAdminAlertIds(db, [card.id], 'praise_dismissed', { resolution: 'praise_dismissed' });
 }
 
 async function listOpenPraiseCards({ db = require('../models/db'), customerId = '', now = new Date() } = {}) {
@@ -536,7 +533,7 @@ module.exports = {
   PRAISE_CARD_CATEGORY,
   PRAISE_DEDUPE_PREFIX,
   PRAISE_TEMPLATES,
-  MAX_DAILY_CLASSIFIER_CALLS,
+  CLASSIFIER_CAP,
   PRAISE_COOLDOWN_DAYS,
   preScreenPraiseCandidate,
   classifyInboundPraise,
@@ -548,5 +545,5 @@ module.exports = {
   handleInboundSmsForPraise,
   listOpenPraiseCards,
   approvePraiseCard,
-  resetClassifierCallsForTest,
+  dismissPraiseCard,
 };

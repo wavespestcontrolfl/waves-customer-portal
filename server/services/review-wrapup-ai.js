@@ -14,11 +14,11 @@
  */
 const { TEXT_POLICIES } = require('../config/models');
 const { dispatchWithFallback } = require('./llm/call');
-const { etDateString } = require('../utils/datetime-et');
 const PostVisitFollowUp = require('./post-visit-followup');
 const logger = require('./logger');
 
-const MAX_DAILY_CALLS = 50;
+// 50 a day across restarts and servers. If the count cannot be read, no paid call is made.
+const DAILY_CAP = { bucket: 'review-wrapup-ai', defaultMax: 50, failClosed: true };
 const MAX_OPTIONS = 5;
 const MIN_CUE_CHARS = 2;
 const MAX_CUE_CHARS = 160;
@@ -39,26 +39,6 @@ const SYSTEM_PROMPT = [
   '6. Stay faithful to tech_cue: name the exact pest or work from tech_cue (fixing obvious typos like "cockraoch" to "cockroaches" or "roaches"). NEVER invent a location ("out back", "kitchen") or say "our crew" unless tech_cue mentions them.',
   '7. Bad-cue safety: If tech_cue mentions an angry/upset customer, damage, complaint, cancel, or unresolved bugs, return {"skip_reason": "<short plain reason>", "options": []}.',
 ].join('\n');
-
-const dailyCounts = new Map();
-
-function countTodayCalls(now = new Date()) {
-  const day = etDateString(now);
-  for (const k of dailyCounts.keys()) {
-    if (k !== day) dailyCounts.delete(k);
-  }
-  return { day, count: dailyCounts.get(day) || 0 };
-}
-
-function recordTodayCall(now = new Date()) {
-  const { day, count } = countTodayCalls(now);
-  dailyCounts.set(day, count + 1);
-  return Math.max(0, MAX_DAILY_CALLS - (count + 1));
-}
-
-function resetDailyCallsForTest() {
-  dailyCounts.clear();
-}
 
 function formatCustomReviewEmailPreview({ firstName = '', techName = '', middle = '' } = {}) {
   const greeting = PostVisitFollowUp.buildGreeting({ firstName, techName });
@@ -139,23 +119,21 @@ async function callRewriteModel({ userPrompt, invokeModel }) {
   }
 }
 
-function assertValidCueAndQuota(cue, now) {
+async function assertValidCueAndQuota(cue) {
   const cleanCue = PostVisitFollowUp.normalizeComposerText(cue);
   if (cleanCue.length < MIN_CUE_CHARS || cleanCue.length > MAX_CUE_CHARS) {
     throw makeStatusError(`Enter a short note (${MIN_CUE_CHARS}-${MAX_CUE_CHARS} characters) before tapping Write with AI.`, 400, 'invalid_cue');
   }
-  const { count } = countTodayCalls(now);
   if (NEGATIVE_CUE_RE.test(cleanCue)) {
     return {
       earlyReturn: {
         options: [],
         skipReason: 'This note sounds like an issue or complaint. Skip the review ask for this visit.',
-        dailyRemaining: Math.max(0, MAX_DAILY_CALLS - count),
       },
     };
   }
-  if (count >= MAX_DAILY_CALLS) {
-    throw makeStatusError(`Daily AI review rewrite limit reached (${MAX_DAILY_CALLS}/day). Type your note.`, 429, 'daily_cap_reached');
+  if (!(await require('../middleware/public-llm-shared-cap').consumeSharedDailyCap(DAILY_CAP)).allowed) {
+    throw makeStatusError(`Daily AI review rewrite limit reached (${DAILY_CAP.defaultMax}/day). Type your note.`, 429, 'daily_cap_reached');
   }
   return { cleanCue, earlyReturn: null };
 }
@@ -164,28 +142,26 @@ async function generateReviewMiddleOptions({
   cue, firstName = '', techName = '', serviceName = '', closing = '', delayDays = 0, now = new Date(),
   invokeModel = null,
 } = {}) {
-  const check = assertValidCueAndQuota(cue, now);
+  const check = await assertValidCueAndQuota(cue);
   if (check.earlyReturn) return check.earlyReturn;
   const userPrompt = buildRewritePromptPayload({ cleanCue: check.cleanCue, firstName, techName, serviceName, delayDays });
-  const dailyRemaining = recordTodayCall(now);
   const parsed = await callRewriteModel({ userPrompt, invokeModel });
   if (parsed?.skip_reason) {
-    return { options: [], skipReason: String(parsed.skip_reason).slice(0, 180), dailyRemaining };
+    return { options: [], skipReason: String(parsed.skip_reason).slice(0, 180) };
   }
   const options = filterVerifiedOptions(parsed?.options, { firstName, techName, closing, delayDays, now });
   if (!options.length) {
     throw makeStatusError('AI drafts did not pass Waves text rules. Try a simpler cue or type a short line.', 422, 'no_compliant_options');
   }
-  return { options, skipReason: null, dailyRemaining };
+  return { options, skipReason: null };
 }
 
 module.exports = {
-  MAX_DAILY_CALLS,
+  DAILY_CAP,
   MAX_OPTIONS,
   SYSTEM_PROMPT,
   NEGATIVE_CUE_RE,
   formatCustomReviewEmailPreview,
   filterVerifiedOptions,
   generateReviewMiddleOptions,
-  resetDailyCallsForTest,
 };
