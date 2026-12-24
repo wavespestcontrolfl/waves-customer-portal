@@ -6299,10 +6299,8 @@ function priceTermiteBait(property, options = {}) {
       laborMaterial: basis.laborMaterial,
       misc: basis.misc,
       installMultiplier: basis.installMultiplier,
-      // baitLength: the county wall length this quote counted on; absent on every other source.
-      baitLength: perimeterResolution.kept,
-      minStations: basis.minStations,
-      spacingFt: basis.spacingFt, lineAllowanceFt: basis.lineAllowanceFt,
+      baitLength: perimeterResolution.kept, // the county wall length it counted on; absent on every other source
+      minStations: basis.minStations, spacingFt: basis.spacingFt, lineAllowanceFt: basis.lineAllowanceFt,
       // The plan's own constants replay from day one (plan §A2 replay row).
       ...program.planKnobs,
     },

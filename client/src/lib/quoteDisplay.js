@@ -49,7 +49,7 @@ const FRIENDLY_QUOTE_REASONS = {
   termite_bait_photo_unavailable:
     "No roof photo was available to check the county wall lengths — check the station count before finalizing.",
   termite_bait_cage_unconfirmed:
-    "The county shows a pool cage the photo did not confirm — check the station count before finalizing.",
+    "The county drawing, the roof photo and the county's open permits do not agree on a pool cage — check the station count before finalizing.",
   termite_bait_length_unusual:
     "The county wall length is far from the usual length for a home this size — check the station count before finalizing.",
   foam_points_out_of_range:

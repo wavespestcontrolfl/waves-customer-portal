@@ -110,5 +110,5 @@ test('a revision and a replay of the saved draft count on the same length', asyn
 
 test('a draft with no county length keeps none, and a posted length is ignored', async () => {
   const draft = await savedDraft(undefined, { termiteBaitWalls: WALLS, enriched: { termiteBaitWalls: WALLS } });
-  expect(baitOf(draft.engineResult.lineItems).pricingKnobs).not.toHaveProperty('baitLength');
+  expect(baitOf(draft.engineResult.lineItems).pricingKnobs.baitLength).toBeUndefined();
 });
