@@ -13,6 +13,7 @@
  */
 
 const logger = require('../logger');
+const SpokenWallet = require('../intelligence-bar/spoken-wallet');
 const { OPENAI_EMBEDDING, EMBEDDING_DIMS } = require('../../config/models');
 
 const OPENAI_EMBEDDINGS_API = 'https://api.openai.com/v1/embeddings';
@@ -23,6 +24,8 @@ const DEFAULT_TIMEOUT_MS = 60 * 1000;
 const MAX_INPUTS_PER_REQUEST = 256;
 
 async function embedTexts(texts, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  // A long answer from the glasses pays for each call in its own monthly limit, and this one has no reserve there: word search.
+  if (SpokenWallet.current()) return { ok: false, reason: 'spoken_command' };
   if (!process.env.OPENAI_API_KEY) return { ok: false, reason: 'no_key' };
   const input = (texts || []).map((t) => String(t || '').slice(0, 24000));
   if (!input.length) return { ok: true, vectors: [], model: OPENAI_EMBEDDING };

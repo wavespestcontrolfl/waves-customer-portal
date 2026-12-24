@@ -59,6 +59,7 @@ async function settle(claim, usage) {
 
 // ── A long answer: the full bar makes several calls, and its tools may make their own ──
 
+const NOTHING_USED = { input_tokens: 0, output_tokens: 0 };
 const refuse = (wallet, claim) => { wallet.refused = claim.refused; };
 
 /** Pay one dollar ahead for calls from deeper down; every other call then pays for itself. False = no money for it. */
@@ -83,10 +84,14 @@ async function payForCall(params, call) {
     refuse(wallet, claim);
     throw Object.assign(new Error('The monthly limit for spoken commands is reached'), { code: 'SPOKEN_LIMIT' });
   }
+  if (wallet.state !== 'open') { // it ended while the reserve was being made
+    await settle(claim, NOTHING_USED);
+    throw Wallet.unpaid('This spoken command has ended');
+  }
   // One try only: the reserve covers one, and each try can be billed.
   const message = await call({ maxRetries: 0 }).catch(async (err) => {
     // Refused outright = nothing was billed. Anything else may follow an attempt that was: the reserve stays.
-    if (llmCost.REFUSED_STATUSES.includes(String(err?.status))) await settle(claim, { input_tokens: 0, output_tokens: 0 }).catch(() => {});
+    if (llmCost.REFUSED_STATUSES.includes(String(err?.status))) await settle(claim, NOTHING_USED).catch(() => {});
     throw err;
   });
   // Not settled = the reserve keeps counting; the answer is paid for and goes on.

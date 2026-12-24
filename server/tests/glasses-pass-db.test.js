@@ -282,6 +282,27 @@ suite('the glasses pass and the money of a long answer', () => {
       await Wallet.within(wallet, () => expect(Spend.payForCall(params, call)).rejects.toMatchObject(unpaid));
     });
 
+    test('an answer that ends while a reserve is being made: the call is not made and its money is free again', async () => {
+      const call = jest.fn(async () => message());
+      await inWallet(async () => {
+        const paying = Spend.payForCall(params, call);
+        wallet.state = 'closed';
+        await expect(paying).rejects.toMatchObject(unpaid);
+      });
+      expect(call).not.toHaveBeenCalled();
+      expect(Number((await log())[1].spent_usd)).toBe(0);
+    });
+
+    test('the knowledge search uses words only: an embedding call has no reserve', async () => {
+      const { embedQuery } = require('../services/llm/embed');
+      const realFetch = global.fetch;
+      global.fetch = jest.fn();
+      try {
+        await inWallet(async () => { expect(await embedQuery('chinch bugs')).toEqual({ ok: false, reason: 'spoken_command' }); });
+        expect(global.fetch).not.toHaveBeenCalled();
+      } finally { global.fetch = realFetch; }
+    });
+
     test('outside a spoken command nothing is reserved or stopped', async () => {
       await spent(25);
       const call = jest.fn(async () => message());
