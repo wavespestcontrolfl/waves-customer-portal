@@ -24,7 +24,7 @@ const gates = require('../services/intelligence-bar/write-gates');
 jest.setTimeout(60000);
 const ENV = {
   GATE_IB_PLATFORM: 'true', GATE_IB_SOCIAL_POST: 'true', SOCIAL_AUTOMATION_ENABLED: 'true', SOCIAL_FACEBOOK_ENABLED: 'true', SOCIAL_GBP_ENABLED: 'true',
-  SOCIAL_LINKEDIN_ENABLED: 'true', SOCIAL_DRY_RUN: '', FACEBOOK_ACCESS_TOKEN: 'stub', FACEBOOK_PAGE_ID: 'page-fixture',
+  SOCIAL_LINKEDIN_ENABLED: 'true', SOCIAL_TWITTER_ENABLED: 'true', ZERNIO_API_KEY: 'stub', SOCIAL_DRY_RUN: '', FACEBOOK_ACCESS_TOKEN: 'stub', FACEBOOK_PAGE_ID: 'page-fixture',
 };
 const owner = { fullAccess: true, isAdmin: true };
 const TEXT = 'We are closed on Monday.\nBack on Tuesday.';
@@ -67,7 +67,7 @@ const ALL = 'Lakewood Ranch, Parrish, Sarasota, Venice';
     const card = await run(input);
     expect(words(card)).toContain(`Post this publicly right now on Facebook, Google (${ALL})`);
     expect(words(card)).toContain(`The post: ${TEXT}`);
-    expect(words(card)).toContain('“Learn more” button');
+    expect(words(card)).toContain('The “Learn more” button on Google (Venice) opens https://www.wavespestcontrol.com/');
     expect(words(card)).toContain('No picture');
     expect(await rows()).toEqual([]);
     expect(facebook).not.toHaveBeenCalled();
@@ -119,6 +119,33 @@ const ALL = 'Lakewood Ranch, Parrish, Sarasota, Venice';
     expect(await run({ places: ['google'] })).toMatchObject({ code: 'not_ready' });
     process.env.SOCIAL_DRY_RUN = 'true';
     expect(await run()).toMatchObject({ code: 'test_mode' });
+  });
+
+  test('Google shows the page its button really opens, and a text X would cut is refused', async () => {
+    const opened = async (link) => {
+      gbp.createPost.mockClear();
+      const input = { places: ['google'], google_profiles: ['venice'], link };
+      const card = await run(input);
+      expect(await confirm(card, input)).toMatchObject({ success: true });
+      const [, body] = gbp.createPost.mock.calls[0];
+      expect(card._version.buttons).toEqual([body.callToAction.url]);
+      expect(words(card)).toContain(`opens ${body.callToAction.url.split('?')[0]}`);
+      expect(words(card)).not.toContain('With the link');
+      return body.callToAction.url;
+    };
+    expect(await opened('https://site.example.invalid/ants')).not.toContain('site.example.invalid');
+    expect(await opened('https://www.wavespestcontrol.com/blog/ants/')).toContain('/blog/ants/');
+    const link = 'https://site.example.invalid/ants';
+    const both = await run({ places: ['facebook', 'google', 'x'], link });
+    expect(words(both)).toContain(`With the link ${link} on Facebook, X`);
+    expect(await run({ places: ['x'], text: '蚁'.repeat(150), link })).toMatchObject({ code: 'text_refused' });
+    expect(await run({ places: ['x'], text: '蚁'.repeat(150) })).toMatchObject({ code: 'text_refused' });
+    expect(await run({ places: ['x'], text: '蚁'.repeat(100), link })).toMatchObject({ preview: true });
+    process.env.ZERNIO_API_KEY = '';
+    expect(await run({ places: ['facebook', 'x'] })).toMatchObject({ code: 'not_ready' });
+    process.env.ZERNIO_API_KEY = 'stub';
+    process.env.SOCIAL_TWITTER_ENABLED = '';
+    expect(await run({ places: ['facebook', 'x'] })).toMatchObject({ code: 'not_ready' });
   });
 
   test('changed words, or a pause after the card, post nothing', async () => {

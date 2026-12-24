@@ -70,11 +70,22 @@ function googleProfiles(input, places) {
   return WAVES_LOCATIONS.filter((loc) => !named || named.includes(loc.id));
 }
 
+// X counts some letters and emoji double and shortens a text over its limit: that would not be the text on the card.
+function xWouldShorten(text, link) {
+  const twitter = require('../twitter');
+  const { weightedTweetLength, TWEET_LIMIT } = twitter._test;
+  return link ? twitter.composeTweet(text, link) !== `${text}\n\n${link}` : weightedTweetLength(text) > TWEET_LIMIT;
+}
+
+// Where Google's button goes, per profile: publishing swaps a link that is not a page of ours for that city.
+const googleButtons = ({ text, link, profiles }) => profiles.map((loc) => social().resolveGbpCtaUrl(loc.id, link, text));
+
 // The same checks publishing runs, before the card: a text one page would refuse is fixed first, not posted on the others.
 async function firstProblem({ text, places, link, linkTitle, profiles }) {
   const { sanitizeShareContent, validateContent, assertSocialPublishingReady } = social();
   const clean = sanitizeShareContent({ title: linkTitle || text, description: '', customContent: { all: text }, link });
   if (clean.refused || clean.customContent?.all !== text) return refusal('Affiliate links can only be on the website, so this was not posted.', 'affiliate_link');
+  if (places.includes('x') && xWouldShorten(text, link)) return refusal('This text is too long for X, which would cut it. Make it shorter.', 'text_refused');
   for (const place of places) {
     const { issues } = validateContent(text, KEYS[place]);
     const onLink = link && place === 'linkedin' ? validateContent(linkTitle, 'linkedin').issues : [];
@@ -102,6 +113,8 @@ async function buildPlan(input) {
   if (problem) return problem;
   const { text, places, link, linkTitle, profiles } = post;
   const before = await postedBefore(link);
+  const buttons = googleButtons(post);
+  const linked = places.filter((place) => place !== 'google').map((place) => PLACES[place]);
   const names = places.map((place) => (place === 'google' ? `Google (${profiles.map((loc) => loc.name).join(', ')})` : PLACES[place]));
   return {
     preview: true,
@@ -110,13 +123,13 @@ async function buildPlan(input) {
     lines: [
       `Post this publicly right now on ${names.join(', ')}`,
       `The post: ${text}`,
-      link && `With the link ${link}`,
+      link && linked.length > 0 && `With the link ${link} on ${linked.join(', ')}`,
       link && places.includes('linkedin') && `LinkedIn shows the link as: ${linkTitle}`,
-      places.includes('google') && 'Google adds a “Learn more” button to our website',
+      ...profiles.map((loc, i) => `The “Learn more” button on Google (${loc.name}) opens ${buttons[i].split('?')[0]}`),
       'No picture',
       before && `This link was already posted on ${before}`,
     ].filter(Boolean),
-    _version: { text, places, link, title: linkTitle, profiles: profiles.map((loc) => loc.id) },
+    _version: { text, places, link, title: linkTitle, profiles: profiles.map((loc) => loc.id), buttons },
     note: 'PREVIEW ONLY: nothing was posted.',
   };
 }
