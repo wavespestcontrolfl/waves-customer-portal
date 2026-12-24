@@ -173,6 +173,17 @@ postgres('POST /:token/extension-request (PostgreSQL)', () => {
     expect((await rowOf(row)).expires_at.toISOString()).toBe(inSevenDays());
   });
 
+  test('a tap after another one already reopened it: the same date, no second extension or message', async () => {
+    const row = await seed();
+    await expectReopened(row, await tap(row));
+    const reopened = await rowOf(row);
+    expect(await tap(row)).toEqual({
+      status: 200, body: { success: true, autoExtended: true, expiresAt: inSevenDays(), smsSent: false, emailSent: false },
+    });
+    expect(await rowOf(row)).toEqual(reopened);
+    expectOneSetOfMessages();
+  });
+
   test('two homes on one link, both tapped at once: one extension, one set of messages; each can be reopened later', async () => {
     const group = { estimate_group_id: crypto.randomUUID() };
     const [a, b] = [await seed(group), await seed(group)];
@@ -188,7 +199,8 @@ postgres('POST /:token/extension-request (PostgreSQL)', () => {
     ['declined', { status: 'declined' }],
     ['archived', { archived_at: ago(DAY_MS) }],
     ['never sent', { sent_at: null, viewed_at: null }],
-    ['still open', { status: 'viewed', expires_at: new Date(Date.now() + DAY_MS) }],
+    ['accepted after a reopen', { status: 'accepted', extension_auto_granted_at: ago(DAY_MS), expires_at: new Date(Date.now() + DAY_MS) }],
+    ['still open and never reopened', { status: 'viewed', expires_at: new Date(Date.now() + DAY_MS) }],
     ['held for a new price', { estimate_data: JSON.stringify({ estimatorEngine: { reprice_pending_at: new Date().toISOString() } }) }],
     ['held on the county address check', { estimate_data: JSON.stringify({ addressUnverified: true }) }],
     ['a fixed-date bid', { estimate_data: JSON.stringify({ proposal: { enabled: true, validThrough: '2026-11-04' } }) }],

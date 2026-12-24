@@ -6089,8 +6089,10 @@ be expired once the extension holds its lock (the group's lock for a grouped
 estimate). Of two POSTs at once the first extends, sends and tells the office
 (201); the second writes and sends nothing and answers 200
 `{success, autoExtended: true, expiresAt, smsSent: false, emailSent: false}`
-with the date the first one set, read back from a row that is live for the
-customer. A hold, fixed date or pricing refusal (all judged again on the
+with the date the first one set. A POST that arrives after that gets the same 200:
+a row that is live for the customer and was reopened before
+(`extension_auto_granted_at` set) is already what the tap asks for, and `/data`
+serves it in full. A live row that was never reopened stays the generic 404. A hold, fixed date or pricing refusal (all judged again on the
 locked row), or a row that was accepted, declined, archived or unpublished
 since the preflight, is the generic 404; any other failure is a 500 and
 the card says to call. `extension_auto_granted_at` is when the estimate was

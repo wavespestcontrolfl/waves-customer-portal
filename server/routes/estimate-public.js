@@ -20397,6 +20397,17 @@ router.post('/:token/measurement-review', measurementReviewLimiter, async (req, 
 // 404 the preflight gives (codex #4667 r30 P0).
 const REOPEN_BLOCKED_CODES = new Set(['FIXED_BID_VALIDITY', 'OFF_CUSTOMER_SURFACE', 'PRICING_AUTHORITY_NOT_SERVER']);
 
+// A tap on a row that is not expired. When another tap (a second tab, a second
+// phone) already reopened it, that one sent the messages and told the office,
+// and this customer hears the same good news with the same date. Anything else
+// (unknown, accepted, archived, a draft, never reopened) is the generic 404.
+function answerNotExpired(res, estimate) {
+  if (!estimate?.extension_auto_granted_at || !isEstimateAcceptActive(estimate)) {
+    return res.status(404).json({ error: 'Estimate not found' });
+  }
+  return res.json({ success: true, autoExtended: true, expiresAt: estimate.expires_at, smsSent: false, emailSent: false });
+}
+
 // The office must hear about every self-serve reopen (AGENTS.md contract).
 // notifyAdmin swallows insert errors and returns null, so retry once; on a
 // double failure the reopen stands (the customer already has it and the row
@@ -20438,8 +20449,8 @@ router.post('/:token/extension-request', extensionRequestLimiter, async (req, re
     if (estimate && await callSideBlockForEstimateData(db, parseEstimateDataSafe(estimate), { estimateStatus: estimate?.status })) {
       return res.status(404).json({ error: 'Estimate not found' });
     }
-    if (!estimate || !isEstimateExtensionRequestEligible(estimate)
-      || await require('../services/estimate-extension').fixedBidBlocksExtension(db, estimate)) {
+    if (!estimate || !isEstimateExtensionRequestEligible(estimate)) return answerNotExpired(res, estimate);
+    if (await require('../services/estimate-extension').fixedBidBlocksExtension(db, estimate)) {
       return res.status(404).json({ error: 'Estimate not found' });
     }
 
@@ -20468,12 +20479,7 @@ router.post('/:token/extension-request', extensionRequestLimiter, async (req, re
     } catch (err) {
       if (REOPEN_BLOCKED_CODES.has(err.code)) return res.status(404).json({ error: 'Estimate not found' });
       if (err.code === 'ESTIMATE_NOT_EXPIRED') {
-        // Another tap reopened it first: that one sent the messages and told
-        // the office, and this customer's estimate is open too. Any other
-        // change (accepted, archived, back to a draft) has no reopen.
-        const fresh = await db('estimates').where({ id: estimate.id }).first();
-        if (!fresh || !isEstimateAcceptActive(fresh)) return res.status(404).json({ error: 'Estimate not found' });
-        return res.json({ success: true, autoExtended: true, expiresAt: fresh.expires_at, smsSent: false, emailSent: false });
+        return answerNotExpired(res, await db('estimates').where({ id: estimate.id }).first());
       }
       logger.error(`[estimate-extension-request] reopen failed for estimate ${estimate.id}: ${err.message}`);
       return res.status(500).json({ error: 'extension_request_failed' });
