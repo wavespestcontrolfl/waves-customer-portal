@@ -179,7 +179,7 @@ export const stopGlassesVoice = () => requestNative(GLASSES_EVENT, { type: 'glas
 export const consumePendingGlassesVoiceCommand = () => requestNative(GLASSES_EVENT, { type: 'glassesConsumeVoiceCommand' }, 4000);
 export const stopGlassesClip = () => requestNative(GLASSES_EVENT, { type: 'glassesStopClip' }, 25000);
 export const setGlassesInCase = (inCase) => requestNative(GLASSES_EVENT, { type: 'glassesSetInCase', inCase: Boolean(inCase) }, 5000);
-export const setGlassesActiveStop = ({ stopId = null, stopLabel = null } = {}) => requestNative(GLASSES_EVENT, { type: 'glassesSetActiveStop', stopId, stopLabel }, 5000);
+export const setGlassesActiveStop = ({ stopId = null, stopLabel = null, staffId = null, customerId = null } = {}) => requestNative(GLASSES_EVENT, { type: 'glassesSetActiveStop', stopId, stopLabel, staffId, customerId }, 5000);
 // App 1.12: while the photo window is on screen the page takes a press itself; else the app does.
 export const setGlassesPhotoWindow = (open) => requestNative(GLASSES_EVENT, { type: 'glassesSetPhotoWindow', open: Boolean(open) }, 5000);
 // App 1.14: the question opens the Meta AI app. The answer comes later, as `noteMicrophone` in the status.

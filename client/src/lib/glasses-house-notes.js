@@ -1,7 +1,7 @@
 // Notes spoken into the glasses (app 1.14) wait on the phone with their visit's id. Each one goes into that home's note
 // like "Speak note" does: under the note, against the note this page has just read. What cannot be saved stays on the phone.
 import { adminFetch } from '../utils/admin-fetch';
-import { getAdminAuthToken } from './adminAuth';
+import { getAdminAuthToken, getAdminUser } from './adminAuth';
 import { HOME_NOTE_MAX, HOME_NOTE_SAVED_EVENT, underNote, visitNotePath } from './home-note';
 import { deleteGlassesQueueItem, listGlassesQueue, markGlassesQueueItem, readGlassesQueueItem } from '../native/wavesAdminGlasses';
 
@@ -11,7 +11,9 @@ const TRIES = 3;
 async function queuedNotes() {
   const answer = await listGlassesQueue();
   const items = answer?.status === 'ok' && Array.isArray(answer.items) ? answer.items : [];
-  return items.filter((item) => item.kind === KIND && item.stopId);
+  // A note somebody else took on this phone waits, unseen, until they are signed in again.
+  const me = getAdminUser()?.id;
+  return items.filter((item) => item.kind === KIND && item.stopId && me && item.takenBy === me);
 }
 
 async function readWords(item) {
@@ -29,9 +31,10 @@ const put = (stopId, body, note, customerId) => adminFetch(visitNotePath(stopId)
 const changedMeanwhile = (err) => err?.status === 409 && (err.details || {}).code === 'note_changed';
 
 // Resolves to what Undo needs: the note as it is now, and the text before these words.
-async function addToHomeNote(stopId, words) {
+async function addToHomeNote({ stopId, customerId: takenFor }, words) {
   for (let attempt = 1; ; attempt += 1) {
     const { note, customerId, editable } = await adminFetch(visitNotePath(stopId));
+    if (customerId !== takenFor) throw Object.assign(new Error('other home'), { otherHome: true });
     if (editable === false) throw Object.assign(new Error('read only'), { status: 403 });
     const before = note?.body || '';
     // In the note already: an earlier save whose answer got lost, or somebody wrote the same. Nobody knows which, so no Undo.
@@ -50,6 +53,7 @@ async function addToHomeNote(stopId, words) {
 
 function whyNot(err) {
   if (err.full) return `This home's note is full (${HOME_NOTE_MAX} characters). Open the visit and shorten it, then try again.`;
+  if (err.otherHome) return 'This visit now belongs to another customer. Open the right home and write the note there.';
   if (err.status === 403) return 'You can no longer change this home\'s note. Send the words to the office.';
   if (err.status === 404 || err.status === 422) return 'This visit is gone, so there is no home to put the note with.';
   return 'Not saved yet. Waves tries again when you open the app with a signal.';
@@ -61,7 +65,7 @@ async function saveOne(item) {
   const shown = { id: item.id, stopId: item.stopId, home: item.note || '', words: '' };
   try {
     shown.words = await readWords(item);
-    const undo = await addToHomeNote(item.stopId, shown.words);
+    const undo = await addToHomeNote(item, shown.words);
     await markGlassesQueueItem(item.id, 'verified');
     await deleteGlassesQueueItem(item.id);
     announce(item.stopId);
@@ -83,12 +87,12 @@ async function saveAll() {
   return results;
 }
 
-let running = null;
-/** Saves every note on the phone, one run at a time: [{ id, stopId, home, words, saved, reason, undo }]. Never rejects. */
-export function saveHouseNotes() {
-  running = (running || Promise.resolve()).then(saveAll).catch(() => []);
-  return running;
-}
+// One at a time: a note that is being saved is never discarded in the middle.
+let running = Promise.resolve();
+const inTurn = (work) => { running = running.then(work, work); return running; };
+
+/** Saves every note on the phone: [{ id, stopId, home, words, saved, reason, undo }]. Never rejects. */
+export const saveHouseNotes = () => inTurn(() => saveAll().catch(() => []));
 
 /** Takes the words out again, unless somebody changed the note since. */
 export async function undoHouseNote({ stopId, undo }) {
@@ -96,4 +100,8 @@ export async function undoHouseNote({ stopId, undo }) {
   announce(stopId);
 }
 
-export const deleteHouseNote = ({ id }) => deleteGlassesQueueItem(id);
+/** True once the note is off the phone unsaved; false when it could not be, or was saved meanwhile. */
+export const deleteHouseNote = ({ id }) => inTurn(async () => {
+  const waiting = (await queuedNotes()).some((item) => item.id === id && item.status !== 'verified');
+  return waiting && (await deleteGlassesQueueItem(id))?.status === 'ok';
+}).catch(() => false);

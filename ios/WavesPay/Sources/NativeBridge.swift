@@ -233,7 +233,10 @@ final class NativeBridge {
             glasses.setInTruckCase((body["inCase"] as? Bool) ?? true)
             var d = glasses.statusPayload(); d["status"] = "ok"; d["action"] = type; reply(d)
         case "glassesSetActiveStop":
-            glasses.setActiveStop(id: body["stopId"] as? String, label: body["stopLabel"] as? String)
+            glasses.setActiveStop(
+                id: body["stopId"] as? String, label: body["stopLabel"] as? String,
+                staffId: body["staffId"] as? String, customerId: body["customerId"] as? String
+            )
             reply(["status": "ok", "action": type])
         case "glassesSetPhotoWindow":
             glasses.photoWindowOpen = (body["open"] as? Bool) ?? false

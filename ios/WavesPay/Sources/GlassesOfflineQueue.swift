@@ -8,6 +8,9 @@ struct GlassesQueuedCapture: Codable, Equatable, Sendable {
     let stopId, note: String?
     var status: String // saved_local | uploading | verified | failed
     var lastError: String?
+    // A house note only: who took it and for which customer, so it never goes in under another sign-in or another home.
+    var takenBy: String?
+    var customerId: String?
 
     func toPayload() -> [String: Any] {
         var out: [String: Any] = ["id": id, "kind": kind, "contentType": contentType, "byteCount": byteCount, "createdAtISO": createdAtISO, "status": status]
@@ -15,6 +18,8 @@ struct GlassesQueuedCapture: Codable, Equatable, Sendable {
         if let stopId, !stopId.isEmpty { out["stopId"] = stopId }
         if let note, !note.isEmpty { out["note"] = note }
         if let lastError, !lastError.isEmpty { out["lastError"] = lastError }
+        if let takenBy { out["takenBy"] = takenBy }
+        if let customerId { out["customerId"] = customerId }
         return out
     }
 }
@@ -43,7 +48,7 @@ final class GlassesOfflineQueue {
     func list() -> [GlassesQueuedCapture] { items }
 
     @discardableResult
-    func enqueue(data: Data, kind: String, contentType: String, durationMs: Int? = nil, stopId: String? = nil, note: String? = nil, now: Date = Date()) throws -> GlassesQueuedCapture {
+    func enqueue(data: Data, kind: String, contentType: String, durationMs: Int? = nil, stopId: String? = nil, note: String? = nil, takenBy: String? = nil, customerId: String? = nil, now: Date = Date()) throws -> GlassesQueuedCapture {
         guard !data.isEmpty else { throw NSError(domain: "WavesAdminGlassesQueue", code: 1, userInfo: [NSLocalizedDescriptionKey: "Cannot queue empty media."]) }
         while (items.count >= Self.maxItems || items.reduce(0) { $0 + $1.byteCount } + data.count > Self.maxTotalBytes),
               let idx = items.firstIndex(where: { $0.status == "verified" }) {
@@ -63,7 +68,7 @@ final class GlassesOfflineQueue {
             id: id, kind: cleanKind.isEmpty ? "photo" : cleanKind, contentType: contentType, fileName: fileName,
             createdAtISO: iso.string(from: now), byteCount: data.count, durationMs: durationMs,
             stopId: stopId?.trimmingCharacters(in: .whitespacesAndNewlines), note: note?.trimmingCharacters(in: .whitespacesAndNewlines),
-            status: "saved_local", lastError: nil
+            status: "saved_local", lastError: nil, takenBy: takenBy, customerId: customerId
         )
         items.append(entry)
         do {

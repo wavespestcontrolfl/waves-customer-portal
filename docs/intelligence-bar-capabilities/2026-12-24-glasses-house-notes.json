@@ -4,7 +4,7 @@
     "module": "shared admin",
     "ui": {
       "file": "client/src/lib/glasses-house-notes.js",
-      "line": 34,
+      "line": 36,
       "handler": "addToHomeNote"
     },
     "operation": {
@@ -27,7 +27,7 @@
     "module": "shared admin",
     "ui": {
       "file": "client/src/lib/glasses-house-notes.js",
-      "line": 25,
+      "line": 27,
       "handler": "put"
     },
     "operation": {

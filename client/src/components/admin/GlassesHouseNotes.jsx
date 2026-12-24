@@ -26,6 +26,11 @@ function NoteRow({ note, busy, onUndo, onClose, onRetry, onDelete }) {
   );
 }
 
+// Undo puts back the note from before its words, so it only works for the last ones added to a home.
+const onlyLatestUndo = (notes) => notes.map((note, i) => (
+  note.undo && notes.slice(i + 1).some((later) => later.undo?.customerId === note.undo.customerId) ? { ...note, undo: null } : note
+));
+
 export default function GlassesHouseNotes({ available }) {
   const [notes, setNotes] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -35,7 +40,7 @@ export default function GlassesHouseNotes({ available }) {
     if (document.visibilityState === 'hidden') return;
     const results = await saveHouseNotes();
     // A saved note stays on screen until he taps; the others are listed as they are on the phone now.
-    setNotes((prev) => [...prev.filter((old) => old.saved && !results.some((note) => note.id === old.id)), ...results]);
+    setNotes((prev) => onlyLatestUndo([...prev.filter((old) => old.saved && !results.some((note) => note.id === old.id)), ...results]));
   }, []);
   useEffect(() => {
     if (!available) return undefined;
@@ -58,7 +63,7 @@ export default function GlassesHouseNotes({ available }) {
   // The phone holds the only copy of these words.
   const remove = (note) => act(async () => {
     const sure = await confirm('Discard this note? These words are saved nowhere else.', { confirmLabel: 'Discard' });
-    if (sure && (await deleteHouseNote(note))?.status === 'ok') drop(note.id);
+    if (sure && await deleteHouseNote(note)) drop(note.id);
   });
 
   if (!notes.length) return null;

@@ -5,7 +5,7 @@ import XCTest
 @MainActor
 private final class FakeHearing: GlassesHearing {
     var isListening = false
-    var fails = false
+    var fails = false, failed = false
     var starts = 0, stops = 0
     // The words arrive after "Go ahead." was said, one line at a time.
     var lines: [(String, Bool)] = []
@@ -62,7 +62,7 @@ final class HouseNotesTests: XCTestCase {
         bridge.houseNotes.microphone.status = { .granted }
         bridge.houseNotes.firstWordWithin = 0.6
         bridge.houseNotes.silenceEnds = 0.3
-        bridge.setActiveStop(id: stop, label: stop.map { _ in "Test Home" })
+        bridge.setActiveStop(id: stop, label: stop.map { _ in "Test Home" }, staffId: "staff-1", customerId: "home-1")
         return Rig(bridge: bridge, hearing: hearing, voice: voice, log: log)
     }
 
@@ -89,11 +89,39 @@ final class HouseNotesTests: XCTestCase {
         XCTAssertEqual(item?.kind, "house_note")
         XCTAssertEqual(item?.stopId, "svc-1")
         XCTAssertEqual(item?.note, "Test Home")
+        XCTAssertEqual(item?.toPayload()["takenBy"] as? String, "staff-1")
+        XCTAssertEqual(item?.toPayload()["customerId"] as? String, "home-1")
         XCTAssertEqual(rig.voice.said, ["Go ahead.", "Note kept.", "The dog is in the back yard.", "Use the side"])
         XCTAssertEqual(rig.hearing.stops, 1)
         XCTAssertFalse(rig.bridge.isTakingNote)
         XCTAssertEqual(rig.log.events.last { $0["event"] as? String == "houseNote" }?["status"] as? String, "ok")
         for event in rig.log.events { XCTAssertFalse("\(event)".contains("dog"), "The page reads the words from the queue only.") }
+    }
+
+    func testAnErrorInTheMiddleKeepsNoHalfNote() async {
+        let rig = rig()
+        rig.hearing.lines = [("Do not use the", false)]
+        rig.voice.onGoAhead = { rig.hearing.talk(); rig.hearing.failed = true; rig.hearing.isListening = false }
+        await hold(rig)
+        XCTAssertEqual(notes(rig), [])
+        XCTAssertEqual(rig.log.failures, [HouseNotes.Failure.brokeOff.rawValue])
+    }
+
+    func testAVisitThatEndedWhileThePressWaitedTakesNoNote() async {
+        let rig = rig()
+        rig.bridge.handleCapturePress("hold")
+        rig.bridge.setActiveStop(id: "svc-2", label: "Next Home", staffId: "staff-1", customerId: "home-2")
+        await settle(rig)
+        XCTAssertEqual(rig.hearing.starts, 0)
+        XCTAssertEqual(rig.log.failures, [HouseNotes.Failure.away.rawValue])
+    }
+
+    func testWithoutASignedInPersonNothingListens() async {
+        let rig = rig()
+        rig.bridge.setActiveStop(id: "svc-1", label: "Test Home", staffId: nil, customerId: "home-1")
+        await hold(rig)
+        XCTAssertEqual(notes(rig), [])
+        XCTAssertEqual(rig.log.failures, [HouseNotes.Failure.notSignedIn.rawValue])
     }
 
     func testWithoutAVisitOrAwayFromItNothingListens() async {

@@ -5,15 +5,15 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import GlassesHouseNotes from './GlassesHouseNotes';
 import GlassesStatusPill from './GlassesStatusPill';
-import { saveHouseNotes } from '../../lib/glasses-house-notes';
+import { deleteHouseNote, saveHouseNotes } from '../../lib/glasses-house-notes';
 import { HOME_NOTE_SAVED_EVENT } from '../../lib/home-note';
 
-vi.mock('../../lib/adminAuth', async (original) => ({ ...(await original()), getAdminAuthToken: () => 'token' }));
+vi.mock('../../lib/adminAuth', async (original) => ({ ...(await original()), getAdminAuthToken: () => 'token', getAdminUser: () => ({ id: 'staff-1' }) }));
 
 // A small server: one home note per visit, with the real stale check.
 let queue, homes, saves, posted, beforeSave, words;
 const send = (detail, name = 'wavesadmin:glasses') => window.dispatchEvent(new CustomEvent(name, { detail }));
-const item = (id, stopId = 'visit-a') => ({ id, kind: 'house_note', stopId, note: 'Test Home', status: 'saved_local' });
+const item = (id, stopId = 'visit-a') => ({ id, kind: 'house_note', stopId, note: 'Test Home', status: 'saved_local', takenBy: 'staff-1', customerId: stopId.replace('visit', 'home') });
 const encode = (text) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
 const NATIVE = {
   glassesStatus: () => ({ connected: true }),
@@ -50,6 +50,25 @@ beforeEach(() => {
 afterEach(() => { cleanup(); delete window.webkit; vi.unstubAllGlobals(); });
 
 describe('notes spoken into the glasses', () => {
+  it('of somebody else on this phone wait for them, and are not shown', async () => {
+    queue = [{ ...item('1'), takenBy: 'staff-2' }, { ...item('2'), takenBy: undefined }];
+    words = { 1: 'Gate 1234', 2: 'Gate 5678' };
+    expect(await saveHouseNotes()).toEqual([]);
+    expect(queue).toHaveLength(2);
+    expect(saves).toEqual([]);
+    expect(posted.some((msg) => msg.type === 'glassesQueueRead')).toBe(false);
+  });
+
+  it('never go to another customer when the visit has moved', async () => {
+    queue = [item('1')];
+    words = { 1: 'Gate 1234' };
+    homes['visit-a'].customerId = 'home-b';
+    const [result] = await saveHouseNotes();
+    expect(result).toMatchObject({ saved: false, reason: expect.stringContaining('another customer') });
+    expect(saves).toEqual([]);
+    expect(queue).toHaveLength(1);
+  });
+
   it('go under the note of their own home, leave the phone, and tell the open visit', async () => {
     queue = [item('1'), item('2', 'visit-b')];
     words = { 1: 'The dog is in the back yard.', 2: 'Señora López: key under the mat' };
@@ -116,6 +135,25 @@ describe('notes spoken into the glasses', () => {
     expect(homes['visit-b'].note.body).toBe('Somebody wrote this.');
     fireEvent.click(screen.getByRole('button', { name: 'OK' }));
     expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('for the same home offer Undo only for the last one', async () => {
+    queue = [item('1'), item('2')]; words = { 1: 'Two cats inside.', 2: 'Wrong house' };
+    render(<GlassesHouseNotes available />);
+    await screen.findByText('Wrong house');
+    expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(homes['visit-a'].note.body).toBe('Two cats inside.'));
+  });
+
+  it('that are being saved are not discarded in the middle', async () => {
+    queue = [item('1')]; words = { 1: 'Two cats inside.' };
+    const saving = saveHouseNotes();
+    expect(await deleteHouseNote({ id: '1' })).toBe(false);
+    expect((await saving)[0].saved).toBe(true);
+    queue = [item('2')];
+    expect(await deleteHouseNote({ id: '2' })).toBe(true);
+    expect(queue).toEqual([]);
   });
 
   it('are saved right after a hold while the page is open, and a deleted one is gone', async () => {

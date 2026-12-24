@@ -10,6 +10,8 @@ import MWDATSpeech
 @MainActor
 protocol GlassesHearing: AnyObject {
     var isListening: Bool { get }
+    // The glasses reported an error, so words can be missing.
+    var failed: Bool { get }
     // Returns when the glasses listen, or throws. `onWords` gets the sentence so far, and whether it is complete.
     func start(onWords: @escaping @MainActor (String, Bool) -> Void) async throws
     func stop() async
@@ -20,7 +22,7 @@ final class MetaHearing: GlassesHearing {
     private let session: () async throws -> DeviceSession
     private var open: (session: DeviceSession, speech: Speech, tokens: [any AnyListenerToken])?
     private var state: SpeechState?
-    private var failed = false
+    private(set) var failed = false
 
     init(session: @escaping () async throws -> DeviceSession) { self.session = session }
 
@@ -95,7 +97,10 @@ final class HouseNotes {
 
     enum Failure: String, Error {
         case notAllowed = "Allow the microphone first. Open Waves Admin, tap the glasses, then Allow notes by voice."
+        case away = "You are away from the open visit. Start this visit, then hold the button again."
+        case notSignedIn = "Open Waves Admin on your phone, then hold the button again."
         case notListening = "The glasses are not listening. Hold the button and try again."
+        case brokeOff = "The glasses stopped listening, so the note was not kept. Hold the button and say it again."
         case noSound = "The glasses had no sound, so no note was taken."
         case droveOff = "You drove off, so the note was not kept. Hold the button again at the visit."
         case nothingHeard = "I heard nothing. Hold the button and try again."
@@ -137,8 +142,11 @@ final class HouseNotes {
             if quiet >= (words.changedAt == nil ? firstWordWithin : silenceEnds) { break }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
+        let brokeOff = hearing.failed
         await hearing.stop()
         guard stillCounts() else { return nil }
+        // Half a sentence can say the opposite of the whole one.
+        guard !brokeOff else { return .failure(.brokeOff) }
         let text = words.text(cueEndedAt: start)
         return text.isEmpty ? .failure(.nothingHeard) : .success(text)
     }

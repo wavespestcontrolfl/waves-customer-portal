@@ -322,6 +322,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private(set) var thermalStatus = "normal"
     private(set) var activeStopLabel: String?
     private(set) var activeStopId: String?
+    private var activeStopOwner: (staffId: String?, customerId: String?) = (nil, nil)
     private(set) var lastValidSpeedMps: Double?
     private(set) var lastSpeedAt: Date?
     private(set) var lastMovingAt: Date?
@@ -446,10 +447,11 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         houseNotes.microphone.onChange = { [weak self] in self?.emitDeviceStatePayload() }
     }
 
-    func setActiveStop(id: String?, label: String?) {
+    func setActiveStop(id: String?, label: String?, staffId: String? = nil, customerId: String? = nil) {
         let clean = id?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if clean != activeStopId { activeStopLocation = nil }
         activeStopId = clean.isEmpty ? nil : clean
+        activeStopOwner = clean.isEmpty ? (nil, nil) : (staffId, customerId)
         activeStopLabel = clean.isEmpty ? nil : label?.trimmingCharacters(in: .whitespacesAndNewlines)
         activeStopSetAt = activeStopId == nil ? nil : Date()
         syncStopLocation()
@@ -525,21 +527,25 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             return reportNote(stopId: nil, failure: "No visit is started. Start the visit, then hold the button again.")
         }
         do { try checkStillAtStop(stopId) } catch {
-            return reportNote(stopId: stopId, failure: "You are away from the open visit. Start this visit, then hold the button again.")
+            return reportNote(stopId: stopId, failure: HouseNotes.Failure.away.rawValue)
         }
         guard !isMovingForAudio else { return }
-        let home = activeStopLabel
+        let home = activeStopLabel, owner = activeStopOwner
+        // Without a name on it the page would never show the note.
+        guard owner.staffId != nil else { return reportNote(stopId: stopId, failure: HouseNotes.Failure.notSignedIn.rawValue) }
         isTakingNote = true
         inPressOrder { bridge, gen in
-            await bridge.takeHouseNote(stopId: stopId, home: home, gen: gen)
+            await bridge.takeHouseNote(stopId: stopId, home: home, owner: owner, gen: gen)
             bridge.isTakingNote = false
         }
     }
 
-    private func takeHouseNote(stopId: String, home: String?, gen: Int) async {
+    private func takeHouseNote(stopId: String, home: String?, owner: (staffId: String?, customerId: String?), gen: Int) async {
         let isHis: @MainActor () -> Bool = { [unowned self] in gen == generation && isSessionAuthorized && !HandoffLock.shared.isActive }
         let stillCounts: @MainActor () -> Bool = { [unowned self] in isHis() && !isMovingForAudio }
         guard isHis() else { return }
+        // A photo before it can take a while: the visit can be over by now.
+        do { try checkStillAtStop(stopId) } catch { return reportNote(stopId: stopId, failure: HouseNotes.Failure.away.rawValue) }
         let heard = await houseNotes.listen(say: { [unowned self] in await sayForNote($0, stillCounts) }, stillCounts: stillCounts)
         switch heard {
         case nil: if isHis() { reportNote(stopId: stopId, failure: HouseNotes.Failure.droveOff.rawValue) }
@@ -548,7 +554,10 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             let words = HouseNotes.noteText(said)
             guard !words.isEmpty else { return reportNote(stopId: stopId, failure: HouseNotes.Failure.nothingHeard.rawValue) }
             do {
-                _ = try offlineQueue.enqueue(data: Data(words.utf8), kind: HouseNotes.kind, contentType: "text/plain", stopId: stopId, note: home)
+                _ = try offlineQueue.enqueue(
+                    data: Data(words.utf8), kind: HouseNotes.kind, contentType: "text/plain", stopId: stopId, note: home,
+                    takenBy: owner.staffId, customerId: owner.customerId
+                )
             } catch { return reportNote(stopId: stopId, failure: HouseNotes.Failure.notSaved.rawValue) }
             notifyQueueChanged()
             reportNote(stopId: stopId, failure: nil)
