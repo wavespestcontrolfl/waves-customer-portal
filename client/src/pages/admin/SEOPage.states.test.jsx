@@ -332,6 +332,18 @@ describe("Links outreach board", () => {
     expect(await screen.findByText("one.example.org")).toBeInTheDocument();
   });
 
+  it("names every box of the add form", async () => {
+    route([board(() => respond({ items: [row(1, "one.example.org")] }))]);
+    renderPage("?view=backlinks&linksTab=prospects");
+    await screen.findByText("one.example.org");
+    fireEvent.click(screen.getAllByRole("button", { name: /Add prospect/ })[0]);
+    for (const name of ["Prospect URL", "Live URL", "Target page", "Planned anchor"]) {
+      expect(screen.getByRole("textbox", { name })).toBeInTheDocument();
+    }
+    expect(screen.getByRole("combobox", { name: "Link type" })).toHaveValue("editorial");
+    expect(screen.getByRole("combobox", { name: "Priority" })).toHaveValue("medium");
+  });
+
   it("keeps the view buttons when one view fails to load, so the other views can still be opened", async () => {
     route([
       board((status) => (status === "lost" ? outage() : respond({ items: [row(1, "one.example.org")] }))),
@@ -571,6 +583,13 @@ describe("Grid", () => {
     expect(within(row).getByRole("button", { name: "Export" })).toBeInTheDocument();
     expect(row).toHaveClass("u-scroll-strip");
     expect(row).not.toHaveClass("flex-wrap");
+  });
+
+  it("names its office and keyword pickers", async () => {
+    route([named, ["/admin/seo/geo-grid/heatmap", heat], ["/admin/seo/geo-grid", () => config()]]);
+    renderPage("?workspace=performance&view=geo-grid");
+    expect(await screen.findByRole("combobox", { name: "Office" })).toHaveValue("bradenton");
+    expect(screen.getByRole("combobox", { name: "Keyword" })).toHaveValue("pest control");
   });
 
   it("names the keyword box and shows no list of examples in it", async () => {

@@ -508,14 +508,14 @@ function GeoGridTab() {
     <div>
       <NamedSearchesTable data={named} />
       <div className="flex [gap:12px] items-center flex-wrap [margin-bottom:16px]">
-        <Select className="!w-auto" value={office} onChange={(e) => setOffice(e.target.value)}>
+        <Select className="!w-auto" aria-label="Office" value={office} onChange={(e) => setOffice(e.target.value)}>
           {cfg.offices.map((o) => (
             <option key={o.id} value={o.id}>
               {o.name}
             </option>
           ))}
         </Select>
-        <Select className="!w-auto" value={keyword} onChange={(e) => setKeyword(e.target.value)}>
+        <Select className="!w-auto" aria-label="Keyword" value={keyword} onChange={(e) => setKeyword(e.target.value)}>
           {cfg.keywords.map((k) => (
             <option key={k} value={k}>
               {k}
@@ -2287,7 +2287,7 @@ function LinkBuildingBoard({ canRun }) {
       {view !== "approvals" && adding && canRun && (
         <MobileInlineFormReveal><UiCard className="bg-white rounded-md [padding:14px] flex flex-wrap [gap:8px] items-center border-hairline border-zinc-200">
           <Input
-            placeholder="Prospect site/page URL (planned)"
+            placeholder="Prospect site/page URL (planned)" aria-label="Prospect URL"
             value={form.target_url}
             onChange={(e) =>
               setForm({
@@ -2298,7 +2298,7 @@ function LinkBuildingBoard({ canRun }) {
             className="[flex:1_1_220px]"
           />
           <Input
-            placeholder="Live URL — if link is already placed"
+            placeholder="Live URL — if link is already placed" aria-label="Live URL"
             value={form.live_url}
             onChange={(e) =>
               setForm({
@@ -2309,7 +2309,7 @@ function LinkBuildingBoard({ canRun }) {
             className="[flex:1_1_220px]"
           />
           <Input
-            placeholder="Our target page (money page URL)"
+            placeholder="Our target page (money page URL)" aria-label="Target page"
             value={form.target_page}
             onChange={(e) =>
               setForm({
@@ -2320,7 +2320,7 @@ function LinkBuildingBoard({ canRun }) {
             className="[flex:1_1_220px]"
           />
           <Input
-            placeholder="Planned anchor"
+            placeholder="Planned anchor" aria-label="Planned anchor"
             value={form.anchor_planned}
             onChange={(e) =>
               setForm({
@@ -2331,7 +2331,7 @@ function LinkBuildingBoard({ canRun }) {
             className="[flex:1_1_160px]"
           />
           <Select
-            className="!w-auto"
+            className="!w-auto" aria-label="Link type"
             value={form.link_type}
             onChange={(e) =>
               setForm({
@@ -2355,7 +2355,7 @@ function LinkBuildingBoard({ canRun }) {
             ))}
           </Select>
           <Select
-            className="!w-auto"
+            className="!w-auto" aria-label="Priority"
             value={form.priority}
             onChange={(e) =>
               setForm({
