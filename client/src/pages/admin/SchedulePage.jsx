@@ -207,6 +207,7 @@ import {
 } from "../../lib/protocol-completion-defaults";
 import {
   applyTaurusYearlyLimit,
+  productForVisit,
   productEpaRegNumber,
   taurusYearlyNote,
   taurusYearlyOf,
@@ -17416,7 +17417,7 @@ export function CompletionPanel({
 
   function buildSelectedProduct(catalogProduct, { applicationMethodOverride: methodOverride } = {}) {
     // A card-rate product (Tekko Pro on the cockroach card) keeps its card's rate and method however it lands on the form.
-    const { product, applicationMethodOverride, startRate } = cardRateRow(protocolCompletionDefaults, catalogProduct, methodOverride);
+    const { product, applicationMethodOverride, startRate } = cardRateRow(protocolCompletionDefaults, productForVisit(catalogProduct, service), methodOverride);
     // The protocol visit's own method for this line (e.g. Alpine WSG's
     // crack-and-crevice work on the German-roach protocol) wins over the
     // catalog-inferred default — Codex r2, PR #5049: Alpine WSG and
