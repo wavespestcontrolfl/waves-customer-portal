@@ -641,6 +641,10 @@ sound or banner: visits left open or not closed out, truck kit, restock asks, jo
 that failed, and any alert with nothing left to do (`doneWhen: 'already_done'`), such as an accepted estimate that is booked
 and paid. An accepted estimate with a next step still rings.
 
+Two alerts that close themselves (owner 2026-12-24): a parked Auto Pay charge (`autopay-sca-parked:`) closes once its month
+is paid, only if the stuck charge was cancelled at Stripe; a blocked visit text (`property-prefs-unreadable:`) closes once a
+person contacts that customer.
+
 Chargebacks (owner 2026-12-24): the `dispute` category rings by default (Settings can still turn it off). A chargeback that
 opens also sends one phone banner (kind `dispute_opened`, the payment sound, none from 9:00 PM to 7:00 AM Eastern). How a
 dispute ended, with nothing left to do, goes to the Feed without ringing; a won dispute that needs reconciling rings.

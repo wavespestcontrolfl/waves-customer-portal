@@ -749,12 +749,12 @@ describe('B16: retry rung answered with a 3DS demand', () => {
       link: '/admin/customers?customerId=cust-1',
       metadata: expect.objectContaining({ area: 'Billing', severity: 'needs-you', who: 'person', subject: { type: 'customer', id: 'cust-1' } }),
     });
-    // honest lifecycle: a person marks it done, nothing closes it
+    // honest lifecycle: closed once the month is paid (payment-failed-alert-close.js), or by a person
     expect(opts.metadata.doneWhen).toBe('collected_and_marked_done');
     expect(opts.detail).toMatch(/will not retry on its own/);
     expect(opts.detail).toMatch(/No message was sent to the customer/);
     expect(opts.detail).toMatch(/collect it by hand/);
-    expect(opts.detail).toMatch(/mark it done/);
+    expect(opts.detail).toMatch(/closes once the month is paid/);
 
     expect(mockHealthInserts).toHaveLength(0);
     expect(sendCustomerMessage).not.toHaveBeenCalled();
