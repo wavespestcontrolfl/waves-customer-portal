@@ -16,6 +16,8 @@ const { evaluateBookingSlotPolicy } = require('../services/scheduling/service-bo
 const { estimateVisitDurationSummary } = require('../services/pricing-engine/service-duration');
 const { oneTimeCopyKeyFor, resolveOneTimeServiceCopy } = require('../services/estimate-one-time-copy');
 const { classifyCatalogRow } = require('../config/completion-lane-registry');
+const { matchServiceProtocol } = require('../services/protocol-matcher');
+const protocols = require('../config/protocols.json');
 const TaxCalculator = require('../services/tax-calculator');
 const migration = require('../models/migrations/20261224230000_dead_rodent_sanitation_catalog');
 
@@ -105,6 +107,24 @@ describe('the sold line stays this service', () => {
     expect(onSiteMinutes).toBe(165);
   });
 
+  test.each([['reachable', 165, 180], ['attic', 210, 240]])('%s: the office slot fits the %i minutes sold (%i held)', (tier, minutes, held) => {
+    const engine = estimate({ tier, sanitation: 'light' });
+    for (const lines of [engine.lineItems, estimatePublic.normalizeOneTimeBreakdown({ result: mapV1ToLegacyShape(engine) }).items]) {
+      expect(estimateVisitDurationSummary({ lineItems: lines }, { serviceMode: 'one_time' })).toMatchObject({ onSiteMinutes: minutes, slotMinutes: held });
+    }
+  });
+
+  test.each(['attic', 'in_wall'])('%s: no copy of the row in the public price data shows the access tier or the minutes', (tier) => {
+    for (const service of ['sanitation', 'plain']) {
+      const items = estimatePublic.normalizeOneTimeBreakdown({ result: mapV1ToLegacyShape(estimate({ tier, ...(service === 'sanitation' ? { sanitation: 'light' } : {}) })) });
+      expect(JSON.stringify(items)).toMatch(/deadAnimalTier/);
+      const bundle = estimatePublic.stripInternalMarginFieldsDeep({
+        oneTimeBreakdown: items, quoteRequiredItems: items.quoteRequiredItems, services: [{ oneTimeContribution: { items: items.items } }],
+      });
+      expect(JSON.stringify(bundle)).not.toMatch(/deadAnimalTier|onSiteMinutes/);
+    }
+  });
+
   test('a booking link never offers the shorter plain removal for it', () => {
     expect(estimatePublic.bookingServiceFor(NAME).id).toBe('rodent');
     expect(estimatePublic.bookingServiceFor('Dead Rodent Removal').id).toBe('rodent_dead_animal_removal');
@@ -151,7 +171,24 @@ describe('catalog', () => {
     expect(Object.values(db).map((rows) => rows.length)).toEqual([1, 1, 1]);
     await migration.down(knex);
     expect(db.services[0].is_active).toBe(false);
+    await migration.up(knex);
+    expect(db.services[0].is_active).toBe(true);
     expect([db.service_completion_profiles.length, db.service_taxability.length]).toEqual([1, 1]);
+  });
+
+  test.each([[true], [false]])('a service staff already had (active: %p) is never switched by it', async (isActive) => {
+    const db = { ...empty(), services: [{ service_key: KEY, is_active: isActive, internal_notes: 'Added by staff' }] }; const knex = fakeKnex(db);
+    await migration.up(knex); await migration.down(knex); await migration.up(knex);
+    expect(db.services).toEqual([{ service_key: KEY, is_active: isActive, internal_notes: 'Added by staff' }]);
+  });
+
+  test('the technician gets one card with both jobs, not the removal card alone', () => {
+    for (const serviceKey of [KEY, null]) {
+      const visit = matchServiceProtocol(protocols, NAME, { serviceKey }).matchedVisit;
+      expect(visit.visit_type).toBe(NAME);
+      expect(visit.primary).toMatch(/pinpoint the odor source[\s\S]*Remove carcass, wetted droppings and nesting[\s\S]*Photograph accessible cleaned zones/);
+    }
+    expect(matchServiceProtocol(protocols, 'Dead Rodent Removal', { serviceKey: 'rodent_dead_animal_removal' }).matchedVisit.visit_type).toBe('Dead Rodent Removal');
   });
 
   test('catalog prices equal the engine, and customers cannot book or quote it themselves', () => {

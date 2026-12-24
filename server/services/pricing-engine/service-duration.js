@@ -437,6 +437,11 @@ function fixedOrExplicitMinutes(fallbackMin) {
   return (line = {}) => explicitLineMinutes(line) ?? fallbackMin;
 }
 
+// The sold access tier's minutes ride the row (legacy shape onSiteMinutes, raw engine line durationMin).
+function deadRodentSanitationMinutes(line = {}) {
+  return explicitLineMinutes(line) ?? positiveNumber(line.onSiteMinutes) ?? positiveNumber(line.durationMin) ?? 165;
+}
+
 function palmInjectionOnSiteMinutes(line = {}) {
   const palms = positiveNumber(line.palmCount) ?? positiveNumber(line.palms) ?? positiveNumber(line.quantity);
   if (palms) return Math.round(15 + Math.max(0, palms - 1) * 9);
@@ -524,7 +529,7 @@ const SERVICE_DURATION_HANDLERS = Object.freeze({
   bee_wasp_removal: fixedOrExplicitMinutes(30),
   mud_dauber_removal: fixedOrExplicitMinutes(30),
   rodent_dead_animal_removal: fixedOrExplicitMinutes(45),
-  rodent_dead_animal_sanitation: fixedOrExplicitMinutes(165),
+  rodent_dead_animal_sanitation: (line) => deadRodentSanitationMinutes(line),
   area_addon_web_sweep: fixedOrExplicitMinutes(20),
   area_addon_fire_ant_yard: fixedOrExplicitMinutes(30),
   fire_ant: fixedOrExplicitMinutes(30),

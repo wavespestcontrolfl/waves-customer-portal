@@ -2772,6 +2772,17 @@
         "material_cost": "materials",
         "labor_cost": "scope",
         "notes": "Combined trapping and sanitation (plus exclusion when sold): preserves biohazard PPE, bleach soak, and trap-map rules."
+      },
+      {
+        "visit": 12,
+        "month": "Any",
+        "visit_type": "Dead Rodent Removal & Sanitation",
+        "stepsOnly": true,
+        "primary": "Dead Rodent Removal & Sanitation\nInspect attic, crawl, garage, wall voids, and exterior with flashlight to pinpoint the odor source\nPut on biohazard PPE: nitrile gloves and eye protection; wear a fit-tested P100 half-mask respirator (never N95) for heavy attic cleanup\nWet carcass, droppings and soiled nesting thoroughly with 1 part bleach to 9 parts water and wait 5 minutes before handling (never oversaturate above drywall ceilings)\nRemove carcass, wetted droppings and nesting by hand into contractor bags and double-bag; never sweep or vacuum dry droppings\nAfter surfaces dry, apply Biokleen Bac-Out enzyme odor treatment to the spot where the carcass sat and accessible soiled framing only if odor persists (never mix bleach with enzymes, vinegar, or ammonia)\nPhotograph accessible cleaned zones, document inaccessible insulation or structural limits, and inspect nearby roofline and openings for active entry points",
+        "secondary": "Sold cleanup is the light scope, up to 300 sq ft: quote Rodent Sanitation separately for a larger area\nCarcass inside a sealed wall or inaccessible chase: do not cut drywall without written customer approval; note full service fee still applies with one 14-day recheck\nDo not promise complete odor elimination; tell the customer: keep clear of treated attic zones until dry; quote trapping or exclusion separately if new activity is found",
+        "material_cost": "materials",
+        "labor_cost": "standard",
+        "notes": "Dead rodent removal plus light sanitation in one visit: the steps of both cards. Never dry-sweep droppings; full fee applies if carcass is inaccessible/unfound (includes 14-day recheck)."
       }
     ]
   },

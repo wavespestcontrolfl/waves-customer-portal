@@ -8,11 +8,14 @@
  *  - Closeout, completion form and tax copy the plain removal's live rows. The tax label equals the name because
  *    TaxCalculator looks for the visit's name inside it.
  *
- * An existing row (same service_key) is left untouched. down() switches the service off and removes nothing, so a
- * visit, estimate or invoice that already names it keeps its report form and its tax rule.
+ * An existing row (same service_key) is left untouched. down() switches off only the service this migration added and
+ * removes nothing, so a visit, estimate or invoice that already names it keeps its report form and its tax rule. Running
+ * up() again switches back on only what down() switched off. The markers in internal_notes say which row that is.
  */
 const KEY = 'rodent_dead_animal_sanitation';
 const NAME = 'Dead Rodent Removal & Sanitation';
+const ADDED = '[dead_rodent_sanitation=added]';
+const ROLLED_BACK = '[dead_rodent_sanitation=rolled_back]';
 
 const SERVICE = Object.freeze({
   service_key: KEY,
@@ -49,7 +52,7 @@ const SERVICE = Object.freeze({
   requires_customer_signature: false,
   requires_customer_notice: false,
   closeout_requirements_source: 'dead_animal_no_application_v1',
-  internal_notes: 'Priced by priceDeadAnimalRemoval with sanitation light: removal ($199 easy reach, $299 attic) + light sanitation $395, no bundle discount; in a wall or ceiling = custom quote. Light scope only, up to 300 sq ft: for more, sell the plain removal and Rodent Sanitation separately. Staff-sold only.',
+  internal_notes: `${ADDED} Priced by priceDeadAnimalRemoval with sanitation light: removal ($199 easy reach, $299 attic) + light sanitation $395, no bundle discount; in a wall or ceiling = custom quote. Light scope only, up to 300 sq ft: for more, sell the plain removal and Rodent Sanitation separately. Staff-sold only.`,
 });
 
 const PROFILE = Object.freeze({
@@ -86,11 +89,18 @@ async function insertMissing(knex, table, row) {
 
 exports.ROWS = Object.freeze({ services: SERVICE, service_completion_profiles: PROFILE, service_taxability: TAXABILITY });
 
+// Swaps one marker for the other on the row that carries it, together with the on/off switch.
+async function switchOwnRow(knex, from, to, isActive) {
+  if (!(await knex.schema.hasTable('services'))) return;
+  const row = await knex('services').where({ service_key: KEY }).first();
+  if (!String(row?.internal_notes || '').includes(from)) return;
+  await knex('services').where({ service_key: KEY })
+    .update({ is_active: isActive, internal_notes: row.internal_notes.replace(from, to), updated_at: knex.fn.now() });
+}
+
 exports.up = async function up(knex) {
   for (const [table, row] of Object.entries(exports.ROWS)) await insertMissing(knex, table, row);
+  await switchOwnRow(knex, ROLLED_BACK, ADDED, true);
 };
 
-exports.down = async function down(knex) {
-  if (!(await knex.schema.hasTable('services'))) return;
-  await knex('services').where({ service_key: KEY }).update({ is_active: false, updated_at: knex.fn.now() });
-};
+exports.down = (knex) => switchOwnRow(knex, ADDED, ROLLED_BACK, false);
