@@ -35,12 +35,15 @@ export default function useBellInbox({ enabled, list }) {
   const [note, setNote] = useState(null);
   const factsSeq = useRef(0);
   const listSeq = useRef(0);
+  const shown = useRef(0); // rows a filter has on screen
+  useEffect(() => { shown.current = filtered.rows.length; }, [filtered]);
 
   const readGroup = useCallback(async (name, before = null) => {
     const seq = ++listSeq.current;
     if (before) setFiltered((was) => ({ ...was, state: 'more' }));
     try {
-      const page = await send(`?limit=30&group=${name}${before ? `&before=${encodeURIComponent(before)}` : ''}`);
+      // A quiet read covers every row on screen, as the bell's own list does; the next page is always 30.
+      const page = await send(`?limit=${before ? 30 : Math.max(30, shown.current)}&group=${name}${before ? `&before=${encodeURIComponent(before)}` : ''}`);
       if (seq !== listSeq.current) return;
       setFiltered((was) => {
         const kept = before ? was.rows : [];
@@ -65,6 +68,7 @@ export default function useBellInbox({ enabled, list }) {
   const pick = (name) => {
     if (name === group) return;
     listSeq.current += 1;
+    shown.current = 0;
     setFiltered({ ...NO_ROWS, group: name });
     setGroup(name);
   };

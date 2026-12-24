@@ -473,7 +473,7 @@ customer's message by this rule.
   `metadata.laterUntil` passes it is listed and counted unread again. No push is sent then, and nothing runs on a timer.
 - **Cleared, with Undo.** One line for the row that closed last in the past 10 minutes: this person's own Done, "Text sent" or
   "Estimate sent", or a close by a person's contact with the customer (`metadata.retired.undo`, and a returned missed call). A
-  button's own work and a follow-up promise are never offered. Undo is the reopen; it stamps `metadata.keptOpenAt`, and only
+  button's own work and a follow-up promise are never offered. Undo is the reopen; it ends the row's Later, stamps `metadata.keptOpenAt`, and only
   contact after that closes the row again. A returned missed call that was put back stays until Done.
 
 ### Self-clearing bells (owner 2026-12-24)

@@ -413,7 +413,7 @@ async function loadContact(rows, data, conn) {
     // unfinished-booking bell's is the drop-off (bookingBoundaryAt).
     const bellAt = BELL_EVENT_CLASSES.has(cls.key) ? bellEventAt(row)
       : (cls.key === 'portal_unfinished_booking' ? bookingBoundaryAt(row) : (row.created_at ? new Date(row.created_at) : null));
-    items.push({ id: row.id, kind: cls.contact, bellAt: bellAt && !Number.isNaN(bellAt.getTime()) ? bellAt : null, refs });
+    items.push({ id: row.id, kind: cls.contact, bellAt: bellAt && !Number.isNaN(bellAt.getTime()) ? bellAt : null, keptAt: parseMeta(row.metadata).keptOpenAt, refs });
   }
   if (!items.length) return;
   try {

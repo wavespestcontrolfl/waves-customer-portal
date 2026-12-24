@@ -37,7 +37,8 @@ beforeEach(() => {
     if (method !== 'GET') return answer({ success: true });
     const group = url.searchParams.get('group') || 'all';
     if (url.searchParams.get('before')) return answer({ notifications: [row('z', 'Older alert')], next: null });
-    return answer({ notifications: [...(feed[group] || [])], next: feed.next[group] || null });
+    const whole = Number(url.searchParams.get('limit')) > 30 && feed.next[group]; // enough for the second page too
+    return answer({ notifications: [...(feed[group] || []), ...(whole ? [row('z', 'Older alert')] : [])], next: whole ? null : feed.next[group] || null });
   });
 });
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
@@ -55,6 +56,22 @@ it('filters the list, shows how many each filter holds, and pages inside the fil
   expect(calls.at(-1)[1]).toBe('?limit=30&group=money&before=CUR');
   fireEvent.click(tab(/All/));
   expect(screen.getByText('Alert one')).toBeInTheDocument();
+});
+
+it('a quiet refresh keeps every page a filter has loaded', async () => {
+  feed.next.money = 'CUR';
+  feed.money = Array.from({ length: 30 }, (_, i) => row(`m${i}`, `Bill ${i}`));
+  await show();
+  await waitFor(() => tab(/Money/));
+  fireEvent.click(tab(/Money/));
+  fireEvent.click(await screen.findByRole('button', { name: 'Load' }));
+  await screen.findByText('Older alert');
+  fireEvent.click(screen.getAllByRole('button', { name: 'Later' })[0]);
+  await waitFor(() => expect(did('GET', '?limit=31&group=money')).toHaveLength(1));
+  expect(await screen.findByText('Older alert')).toBeInTheDocument();
+  // Another filter starts at its first page.
+  fireEvent.click(tab(/Visits/));
+  await waitFor(() => expect(did('GET', '?limit=30&group=visits')).not.toHaveLength(0));
 });
 
 it('says a filter did not load, and tries again', async () => {

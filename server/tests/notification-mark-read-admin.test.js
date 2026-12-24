@@ -206,7 +206,7 @@ describe('reopenAdminDone', () => {
     expect(db.__q.whereRaw).toHaveBeenCalledWith(REOPENABLE_CLOSE_SQL);
     // The done fields clear and a hold stamp (metadata.quietHoldFrom) lands in the same write.
     expect(db.__q.update).toHaveBeenCalledWith({ done_at: null, done_by: null, resolution: null, read_at: expect.any(String), metadata: expect.any(String) });
-    expect(db.raw).toHaveBeenCalledWith(expect.stringContaining("- 'retired') || ?::jsonb"), [expect.stringMatching(/^\{"quietHoldFrom":"\d{4}-/)]);
+    expect(db.raw).toHaveBeenCalledWith(expect.stringContaining("- 'retired' - 'laterFrom' - 'laterUntil') || ?::jsonb"), [expect.stringMatching(/^\{"quietHoldFrom":"\d{4}-/)]);
   });
 
   test('a reopened row goes through the older-key adoption in the same transaction; a refused reopen does not', async () => {

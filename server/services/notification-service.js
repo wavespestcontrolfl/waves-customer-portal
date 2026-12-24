@@ -15,7 +15,7 @@ const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { stampClaudeQueue, rescueClaudeFault, keepSentToClaude, isActivityOnlyClaudeQueue } = require('./admin-alert-routing');
 const { alertLevel } = require('./admin-alert-levels');
 const { hideTurnedDown, listedColumn, forWhoOpenedTheGroup } = require('./alert-choice-scope');
-const { LATER_SQL, UNREAD_SQL, CONTACT_CLOSE_SQL, inGroup } = require('./bell-inbox');
+const { LATER_SQL, UNREAD_SQL, CONTACT_CLOSE_SQL, LATER_READ_SQL, inGroup } = require('./bell-inbox');
 
 const CUSTOMER_PREFERENCE_KEYS = new Set([
   'appointment_confirmation',
@@ -1329,10 +1329,11 @@ const NotificationService = {
         .whereRaw(REOPENABLE_CLOSE_SQL)
         .update({
           ...DONE_CLEARED,
-          // An automatic close marked the row read at its own instant: nobody read it.
-          read_at: trx.raw(`CASE WHEN ${CONTACT_CLOSE_SQL} AND read_at = done_at THEN NULL ELSE read_at END`),
+          // An automatic close marked the row read at its own instant, and Later at its own: nobody read it. A row put
+          // back is back now, so its Later ends too.
+          read_at: trx.raw(`CASE WHEN (${CONTACT_CLOSE_SQL} AND read_at = done_at) OR ${LATER_READ_SQL} THEN NULL ELSE read_at END`),
           // keptOpenAt: contact before this no longer closes the row (bell-inbox.js contactSinceReopen).
-          metadata: trx.raw("(COALESCE(metadata, '{}'::jsonb) - 'retired') || ?::jsonb", [JSON.stringify({ [QUIET_HOLD_KEY]: now.toISOString(), keptOpenAt: now.toISOString() })]),
+          metadata: trx.raw("(COALESCE(metadata, '{}'::jsonb) - 'retired' - 'laterFrom' - 'laterUntil') || ?::jsonb", [JSON.stringify({ [QUIET_HOLD_KEY]: now.toISOString(), keptOpenAt: now.toISOString() })]),
         });
       if (reopened > 0) {
         await require('./sms-operational-actions').adoptOlderKeyAlerts(trx, { notificationIds: [notificationId], now });

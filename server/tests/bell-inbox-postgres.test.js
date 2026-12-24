@@ -136,6 +136,15 @@ maybeDescribe('admin bell inbox (live Postgres)', () => {
       expect(await isCleared(row)).toBe(false);
     });
 
+    test('Undo on an alert that cleared while it was put off brings it back now, not when its Later ends', async () => {
+      const row = await put({ metadata: { area: 'Comms' } });
+      await putOff(row.id);
+      await db('notifications').where({ id: row.id }).update({ done_at: ahead(), done_by: 'relevance', resolution: 'Answered by email', metadata: db.raw('metadata || ?::jsonb', [JSON.stringify({ retired: contact })]) });
+      expect(await service.reopenAdminDone(row.id, { expectedDoneAt: (await cleared()).done_at_token })).toBe('reopened');
+      expect(await shown(row.id)).toMatchObject({ read_at: null, done_at: null });
+      expect((await get(row.id)).metadata).not.toHaveProperty('laterUntil');
+    });
+
     test('names this person\'s own Done, and a missed call somebody returned', async () => {
       const mine = await closed({ done_by: ME });
       expect((await cleared()).id).toBe(mine.id);

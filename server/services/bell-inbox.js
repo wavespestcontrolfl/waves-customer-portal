@@ -100,16 +100,16 @@ async function lastCleared({ technicianId, fullAccess = false }) {
 
 /**
  * A bell a person put back after someone had already answered the customer: only contact after that counts. `contact` is
- * the row's witnesses (admin-alert-contact-witnesses.js). `shared` makes a text's rule read its own evidence, never
+ * the row's witnesses (admin-alert-contact-witnesses.js, whose estimate and staff action already count from then). `shared` makes a text's rule read its own evidence, never
  * "no reply needed".
  */
 function contactSinceReopen(contact, meta) {
   const keptAt = new Date(meta?.keptOpenAt || NaN);
   if (!contact || !(keptAt > contact.anchor)) return contact;
   return {
-    ...contact, anchor: keptAt, shared: contact.shared === null ? null : true, quote: false,
+    ...contact, anchor: keptAt, shared: contact.shared === null ? null : true,
     voicemailDoneAt: contact.voicemailDoneAt > keptAt ? contact.voicemailDoneAt : null,
   };
 }
 
-module.exports = { LATER_SQL, UNREAD_SQL, CONTACT_CLOSE_SQL, CALLER_REACHED, inGroup, groupCounts, laterTime, putLater, bringBack, lastCleared, contactSinceReopen };
+module.exports = { LATER_READ_SQL, LATER_SQL, UNREAD_SQL, CONTACT_CLOSE_SQL, CALLER_REACHED, inGroup, groupCounts, laterTime, putLater, bringBack, lastCleared, contactSinceReopen };
