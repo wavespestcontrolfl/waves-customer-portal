@@ -9,7 +9,7 @@ import {
   SheetBody,
   SheetHeader,
 } from "../../ui";
-import { IntegrationLogoTile } from "./IntegrationCard";
+import { BrandLogo } from "../BrandLogo";
 import { formatRelativeCheck } from "./integrationsHubCatalog";
 
 function resolveConnectAction(signin, part, oauth) {
@@ -176,7 +176,7 @@ function HealthCheckSection({ item, checking, checkError, healthLoadError, onRet
     : isSync ? "No sync yet" : "No check yet";
   const helpLine = item.syncOnly
     ? (item.id === "google_lsa"
-      ? "Last sync status only. Local Services Ads has no live key check."
+      ? "Last sync status only. Google LSA has no live key check."
       : "Last run status only. No live ping runs on check.")
     : isSync
       ? "Status reflects the latest scheduled sync."
@@ -226,7 +226,7 @@ export default function IntegrationDetailSheet({
         <>
           <SheetHeader className="gap-3">
             <div className="flex min-w-0 items-center gap-3">
-              <IntegrationLogoTile logo={item.logo} name={item.name} />
+              <BrandLogo logo={item.logo} name={item.name} />
               <div className="min-w-0">
                 <h2 className="truncate text-16 font-medium text-ink-primary">{item.name}</h2>
                 <p className="truncate text-ui-caption text-ink-tertiary">{item.categoryLabel}</p>

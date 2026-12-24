@@ -1,4 +1,6 @@
+const { Readable } = require('node:stream');
 const { google } = require('googleapis');
+const MailComposer = require('nodemailer/lib/mail-composer');
 const db = require('../../models/db');
 const logger = require('../logger');
 
@@ -261,6 +263,28 @@ function ownAddress() {
   return sanitizeHeaderValue(process.env.GMAIL_USER_EMAIL || 'contact@wavespestcontrol.com');
 }
 
+// Every file a message carries, with a loader for its bytes: each part that is not its text,
+// is marked as an attachment, or is text too long for Gmail to give with the message (the synced
+// row has none of it, so it goes along as a file). Inline pictures have a cid; a file sent without a name has no
+// filename. Read live: the synced rows skip unnamed files and do not record which are inline.
+async function listMessageFiles(messageId) {
+  const gmail = await getGmail();
+  const { data } = await gmail.users.messages.get({ userId: 'me', id: messageId, format: 'full' });
+  // An attached email is one file: what is inside it stays inside it.
+  const leaves = (part) => (/^multipart\//i.test(part.mimeType) ? (part.parts || []).flatMap(leaves) : [part]);
+  const header = (part, name) => (part.headers || []).find((h) => h.name.toLowerCase() === name)?.value || '';
+  const isFile = (part) => part.filename || !/^text\/(plain|html)$/i.test(part.mimeType) || part.body?.attachmentId
+    || /^\s*attachment/i.test(header(part, 'content-disposition'));
+  return leaves(data.payload).filter(isFile).map((part) => {
+    const cid = header(part, 'content-id').replace(/^\s*<|>\s*$/g, '');
+    return {
+      filename: part.filename || undefined, contentType: part.mimeType, size: part.body?.size || 0,
+      ...(cid && { cid, contentDisposition: /^\s*inline/i.test(header(part, 'content-disposition')) ? 'inline' : 'attachment' }),
+      load: async () => (part.body?.attachmentId ? getAttachment(messageId, part.body.attachmentId) : Buffer.from(part.body?.data || '', 'base64url')),
+    };
+  });
+}
+
 // The From header of every message this client sends (the Intelligence Bar's compose_email card shows it).
 function fromHeader() {
   return `Waves Pest Control <${ownAddress()}>`;
@@ -280,15 +304,18 @@ async function runBeforeSend(gmail, options) {
   await options.beforeSend();
 }
 
-// The base64url MIME message: our From, the recipient, an encoded subject,
-// HTML body, and In-Reply-To / References when it answers a message.
-function buildRawMessage(to, subject, body, inReplyTo) {
+// The base64url MIME message: our From, the recipients, an encoded subject,
+// HTML body, and In-Reply-To / References when it answers a message. Gmail
+// delivers to the Bcc header and removes it from every copy it sends out.
+function buildRawMessage(to, subject, body, inReplyTo, { cc, bcc } = {}) {
   const safeTo = sanitizeHeaderValue(to);
   if (!safeTo) throw new Error('Recipient (to) is required');
   const safeInReplyTo = sanitizeHeaderValue(inReplyTo);
+  const copies = [['Cc', sanitizeHeaderValue(cc)], ['Bcc', sanitizeHeaderValue(bcc)]].filter(([, line]) => line);
   const headers = [
     `From: ${fromHeader()}`,
     `To: ${safeTo}`,
+    ...copies.map(([name, line]) => `${name}: ${line}`),
     `Subject: ${encodeHeaderUtf8(subject)}`,
     'MIME-Version: 1.0',
     'Content-Type: text/html; charset=utf-8',
@@ -311,10 +338,24 @@ function markUncertainSendFailure(err) {
   return err;
 }
 
+// A message with files is uploaded as it is: the JSON request below is only for small ones.
+async function uploadRequest(to, subject, body, answers, { cc, bcc, forward, attachments = [] }) {
+  const mail = new MailComposer({ from: fromHeader(), to: sanitizeHeaderValue(to), cc, bcc, subject, html: body + (forward?.html || ''),
+    attachments: [...attachments, ...(forward?.attachments || [])],
+    ...(answers.inReplyTo && { inReplyTo: answers.inReplyTo, references: answers.inReplyTo }) }).compile();
+  // Gmail reads the Bcc header to deliver, then removes it.
+  mail.keepBcc = true;
+  return { requestBody: answers.threadId ? { threadId: answers.threadId } : {}, media: { mimeType: 'message/rfc822', body: Readable.from([await mail.build()]) } };
+}
+
+// options.cc / options.bcc (optional): comma-separated addresses.
+// options.forward (optional): forward-original.js's { html, attachments }.
+// options.attachments (optional): email-files.js's attachments, listed before a forwarded email's own.
 async function sendMessage(to, subject, body, threadId = null, inReplyTo = null, options) {
   const gmail = await getGmail();
-  const raw = buildRawMessage(to, subject, body, inReplyTo);
-  const params = { userId: 'me', requestBody: { raw, ...(threadId ? { threadId } : {}) } };
+  const params = { userId: 'me', ...(options?.forward || options?.attachments
+    ? await uploadRequest(to, subject, body, { threadId, inReplyTo: sanitizeHeaderValue(inReplyTo) }, options)
+    : { requestBody: { raw: buildRawMessage(to, subject, body, inReplyTo, options || {}), ...(threadId ? { threadId } : {}) } }) };
 
   await runBeforeSend(gmail, options);
   let res;
@@ -468,7 +509,20 @@ async function createDraft(to, subject, body, threadId = null, inReplyTo = null)
   const requestBody = { message: { raw } };
   if (threadId) requestBody.message.threadId = threadId;
   const res = await gmail.users.drafts.create({ userId: 'me', requestBody });
-  return res.data;
+  return { ...res.data, message_id: res.data?.message?.id };
+}
+
+/** A saved draft as Gmail has it now. `mime_type` is its outermost part's. */
+async function getDraft(draftId) {
+  const gmail = await getGmail();
+  const { data: { message } } = await gmail.users.drafts.get({ userId: 'me', id: draftId, format: 'full' });
+  return { ...parseMessage(message), mime_type: message.payload?.mimeType };
+}
+
+/** Permanent: Gmail does not put a deleted draft in Trash. */
+async function deleteDraft(draftId) {
+  const gmail = await getGmail();
+  await gmail.users.drafts.delete({ userId: 'me', id: draftId });
 }
 
 // The Gmail "send as" signature for the shared inbox (owner-controlled Gmail settings HTML). Cached 60 minutes, and only
@@ -476,12 +530,13 @@ async function createDraft(to, subject, body, threadId = null, inReplyTo = null)
 const SIGNATURE_CACHE_MS = 60 * 60 * 1000;
 let signatureCache = { value: '', at: 0 };
 
-async function getSendAsSignature() {
-  if (signatureCache.value && Date.now() - signatureCache.at < SIGNATURE_CACHE_MS) return signatureCache.value;
+// `fresh` skips the cache: the Email page's Refresh, after the owner edits the signature in Gmail.
+async function getSendAsSignature({ fresh = false } = {}) {
+  if (!fresh && signatureCache.value && Date.now() - signatureCache.at < SIGNATURE_CACHE_MS) return signatureCache.value;
   const gmail = await getGmail();
   const res = await gmail.users.settings.sendAs.get({ userId: 'me', sendAsEmail: ownAddress() });
   const signature = String(res?.data?.signature || '');
-  if (signature) signatureCache = { value: signature, at: Date.now() };
+  signatureCache = { value: signature, at: Date.now() };
   return signature;
 }
 
@@ -542,8 +597,11 @@ module.exports = {
   listMessages,
   getMessage,
   getAttachment,
+  listMessageFiles,
   sendMessage,
   createDraft,
+  getDraft,
+  deleteDraft,
   ensureLabel,
   getThread,
   getSendAsSignature,

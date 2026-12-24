@@ -6,11 +6,9 @@
 // takes the photos, the planned products are already on, and one tap completes.
 // The screen, top to bottom:
 //  1. "Tell me about the visit": the note with the mic (shared VisitNote);
-//  2. Lawn photos: the shot list and Analyze lawn; after the read, the four
-//     scores in one row (each one the technician may change until Confirm),
-//     Confirm assessment and Retake (the shared LawnAssessmentCompletionBlock
-//     in its compact mode: no Fungus control / Thatch condition tiles, no lawn
-//     evidence review; four named photo slots; the optional Lawn length box
+//  2. Lawn photos: the shot list beside last visit's photos, Confirm photos and
+//     Retake (the shared LawnAssessmentCompletionBlock in its compact mode: no
+//     score, no lawn evidence review; three named photo slots; the optional Lawn length box
 //     under the photos when the server asks for it). Confirm sends the default keep-all
 //     review, as the full form's button does;
 //  3. Products used: the plan's products, each with its method and amount
@@ -70,9 +68,9 @@
 //     access), then Tips from your tech (optional, one tip);
 //  5. Blog post for the customer (optional, GATE_REPORT_BLOG_POST);
 //  6. Treatment zone map (optional, a closed row that opens the tracer);
-//  7. one Complete lawn visit button. While it is off, its label says the one
-//     thing missing: Add a photo, Analyze the photos, Confirm the assessment,
-//     Add the products applied. The first three it does itself (the photo
+//  7. one Send and finish button. While it is off, its label says the one
+//     thing missing: Add a photo, Confirm photos, Add the products applied.
+//     The confirm it does itself (the photo
 //     step's own handlers, same disabled rules); the rest wait on the tech.
 // No Full form button, watering preview, findings picker or
 // evidence review: the report prints its own watering instructions, and
@@ -88,7 +86,7 @@
 // flags.
 //
 // What blocks Complete is only what the server enforces, said in plain words:
-//  - a CONFIRMED lawn assessment (photos, Analyze lawn, Confirm assessment);
+//  - a CONFIRMED lawn assessment (photos, then Confirm photos);
 //  - at least one product, a rule of this sheet (Add the products applied);
 //  - the lawn area for a sprayed or spread product (the server refuses a
 //    broadcast row without square feet; the planned row's own area, else the
@@ -105,16 +103,19 @@
 // is handed to the parent once through `onFullForm`; the sheet shows a Full
 // form button only when the server refused a saved attempt's retry there
 // (HandoffHeldView).
+import { ProductPhotoById } from '../ProductPhoto';
 import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import AdminLink from '../admin/AdminLink';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
+import CloseoutExtras from './CloseoutExtras';
 import { ClockHeader, CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, HotspotMemoryStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import useTipBlogPairing from './useTipBlogPairing';
 import useLawnFastDraft, { applyLawnProductDraft, readLawnFastDraft, serializeLawnProductEdits, useClearLawnDraftOnSave } from './useLawnFastDraft';
-import { LawnWrapUpFooter, TreatmentZoneMapSection, treatKnownArea, useFlushClearsBeforeSubmit } from './LawnFastCloseoutParts';
+import { TreatmentZoneMapSection, treatKnownArea, useFlushClearsBeforeSubmit } from './LawnFastCloseoutParts';
 import { initialCustomerHomeOf } from './SameDrivewayParts';
 import VisitPhotoReview from './VisitPhotoReview';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
@@ -122,21 +123,25 @@ import { VoiceFillReview, useLawnVoiceFill, useNoteClip } from './FastCompleteVo
 import { OneBreathCloseoutStrip, useOneBreathCloseout } from './OneBreathCloseoutAssist';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
+import lawnNamedWeeds from '@lawn-named-weeds';
 import LawnAssessmentCompletionBlock from '../lawn/LawnAssessmentCompletionBlock';
 import { useLawnTroubleAnchor } from './LawnTroubleAnchorStrip';
-import TechIrrigationCaptureCard from './TechIrrigationCaptureCard';
+import CustomerInfoCard from '../visit/CustomerInfoCard';
+import TechMowingDayCard from './TechMowingDayCard';
 import { LAWN_FINDINGS_TYPE } from '../../lib/lawn-fast-complete';
 import { detectServiceCategory } from '../../lib/service-colors';
 import { LAWN_DEFAULT_AREAS, recordedLawnArea } from '../../lib/lawn-completion';
-import { defaultApplicationMethodForLine, isPerBasisUnit, normalizeApplicationMethod, resolveRatePrefill } from '../../lib/product-rate-prefill';
+import { normalizeApplicationMethod } from '@application-method';
+import { defaultApplicationMethodForLine, isPerBasisUnit, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import {
   UNIT_CHOICES, categoryLabel, hasAmount, measureUnit, productUnits, seededAmount, stockHolds,
 } from '../../lib/fast-complete-products';
 import { isMlUnit, submittedAmount } from '../../lib/measure-units';
 import {
   AmountRow, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, MethodSection, OtherProductButton, useFastCompleteCloseGuard,
-  RecoveredCompletion, RecoveryOnlyView, SavedView, VisitBody, TimeOnSite, TipSection, VisitNote, methodChoicesOf, rateUnitForRecord, refusalWithoutContext, startMethodFor, submissionHolds,
+  RecoveredCompletion, RecoveryOnlyView, SavedView, VisitBody, TimeOnSite, TipSection, VisitNote, fittingChoices, methodChoicesOf, rateUnitForRecord, refusalWithoutContext, startMethodFor, submissionHolds,
   methodLabel, techTipsOf, unitLabel, useDictationSources, useProductPicker, useTipLibrary, visitChangedSinceSchedule, withFreshStock,
+  SEND_LABEL,
 } from './FastCompleteParts';
 import { BlogPostSection, CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, useBlogPostOffer } from './FastCompleteReport';
 import TechTreatmentZoneModal from './TechTreatmentZoneModal';
@@ -155,8 +160,10 @@ import PropertyServiceAreas from './PropertyServiceAreas';
 import CallBridgeLink from '../admin/CallBridgeLink';
 import { useCanAccessCalls } from '../../hooks/useStaffCallAccess';
 import { directionsHref } from '../../lib/directionsHref';
+import { useDictationOutcome } from '../../lib/dictationOutcome';
 import { useAdminPortalShellClass } from './fieldPortal';
 import { customerMessagesFromContext } from './CustomerMessages';
+import { VisitDetailsAction } from './FastCompleteHeaderParts';
 import CompleteServiceContactBlock, { visitCustomerId } from './CompleteServiceContactBlock';
 import { Button, ActionFeedback, Input } from '../ui';
 import '../../styles/tech-workflow.css';
@@ -212,7 +219,7 @@ const REFUSAL_MESSAGES = {
   lawn_fast_not_eligible: NOT_ON_THIS_SHEET_MESSAGE,
   visit_identity_changed: 'This visit changed since you opened it. Close it and open it again from the schedule.',
   lawn_fast_expected_visit_required: 'Close this sheet and open the visit again from the schedule. The sheet must confirm it is the same visit.',
-  lawn_fast_assessment_required: 'Analyze the lawn photos and confirm the assessment first.',
+  lawn_fast_assessment_required: 'Add the lawn photos and confirm them first.',
   lawn_assessment_unconfirmed: 'Confirm the lawn assessment, then tap Complete again.',
   completion_profile_lookup_failed: 'We could not check this visit type.',
   lawn_fast_visit_type_unavailable: 'We could not check this visit type.',
@@ -406,6 +413,7 @@ const optionalContextFields = (raw) => {
     hasCurrentTreatmentZone: data.hasCurrentTreatmentZone === true,
     hasPriorTreatmentZone: data.hasPriorTreatmentZone === true,
     reusableOutline: data.reusableOutline || null,
+    mowDayCapture: data.mowDayCapture === true,
     ...treatmentAddonsContextFrom(data),
   };
 };
@@ -490,6 +498,8 @@ function freshWeedMix(data) {
 // other request, so a sheet that was never refused sends exactly what it always did.
 const searchedIdsQuery = (refreshKey, idsRef, lead) => (refreshKey && idsRef?.current?.length ? `${lead}productIds=${idsRef.current.join(',')}` : '');
 const chinchNymphsQuery = (confirmed) => (confirmed ? '&confirmedChinchNymphs=1' : '');
+// The note's dictation outcome tracker. FastCompleteLawnSheet owns it because the form is gone by the time the visit is saved.
+const NoteOutcomeContext = createContext(null);
 const ChinchNymphsContext = createContext({ confirmed: false, setConfirmed: null, month: null });
 function ChinchNymphsProvider({ month, children }) {
   const [confirmed, setConfirmed] = useState(false);
@@ -536,7 +546,9 @@ const cardAllIds = (card) => [...card.productIds, ...cardPlaceEntries(card).flat
 const guideCardOk = (card) => !!card && GUIDE_KINDS.includes(card.kind) && typeof card.title === 'string' && Array.isArray(card.productIds) && Array.isArray(card.items);
 const guideMatches = (state, assessmentId, planKey, nymphs) => state.for === assessmentId && state.plan === planKey && state.nymphs === nymphs;
 // `planKey` counts the plan re-reads the sheet rebuilt from (the rooted tick): an answer read for an earlier plan is never kept.
-function useTreatmentGuide({ base, request, enabled, assessmentId, refreshKey = 0, planKey = 0, idsRef = null }) {
+// `weeds` are the weed keys the technician's note names (never its words). A changed set reads the guide again behind the
+// answer on screen, so typing never puts the sheet on hold; an answer for other weeds keeps every card but the weed one.
+function useTreatmentGuide({ base, request, enabled, assessmentId, refreshKey = 0, planKey = 0, idsRef = null, weeds = '' }) {
   const { confirmed: confirmedChinchNymphs } = useContext(ChinchNymphsContext);
   const [state, setState] = useState({ for: null, status: 'idle', guide: null, nymphs: false });
   useEffect(() => {
@@ -545,25 +557,26 @@ function useTreatmentGuide({ base, request, enabled, assessmentId, refreshKey = 
     let active = true;
     // A failed read keeps the answer the sheet has ONLY while that answer belongs to this same confirmed assessment, plan, and nymph confirmation;
     // for a new one it is a failed read like any other (the sheet then follows the context's opening values).
-    const failed = () => setState((prev) => (refreshKey && prev.status === 'answered' && guideMatches(prev, assessmentId, planKey, confirmedChinchNymphs) ? prev : { for: assessmentId, status: 'failed', guide: null, plan: planKey, nymphs: confirmedChinchNymphs }));
-    request(`${base}/lawn-fast/treatment-guide?assessmentId=${encodeURIComponent(assessmentId)}${searchedIdsQuery(refreshKey, idsRef, '&')}${chinchNymphsQuery(confirmedChinchNymphs)}`)
+    const failed = () => setState((prev) => (prev.status === 'answered' && guideMatches(prev, assessmentId, planKey, confirmedChinchNymphs) ? prev : { for: assessmentId, status: 'failed', guide: null, plan: planKey, nymphs: confirmedChinchNymphs }));
+    request(`${base}/lawn-fast/treatment-guide?assessmentId=${encodeURIComponent(assessmentId)}${searchedIdsQuery(refreshKey, idsRef, '&')}${chinchNymphsQuery(confirmedChinchNymphs)}${weeds ? `&weeds=${weeds}` : ''}`)
       .then((data) => {
         if (!active) return;
         if (data?.v === 1 && Array.isArray(data.cards)) {
-          setState({ for: assessmentId, status: 'answered', plan: planKey, nymphs: confirmedChinchNymphs, guide: { assessmentId, takeAllProductIds: Array.isArray(data.takeAllProductIds) ? data.takeAllProductIds : undefined, placeBlocked: freshPlaceBlocked(data), placeBlockedTypes: freshPlaceTypes(data), cards: data.cards.filter(guideCardOk), weedMix: freshWeedMix(data), chinch: freshChinch(data), blockedProductIds: Array.isArray(data.blockedProductIds) ? data.blockedProductIds : [], limitWarned: freshLimitWarned(data), unreadableProductIds: Array.isArray(data.unreadableProductIds) ? data.unreadableProductIds : [], unreadableNote: typeof data.unreadableNote === 'string' ? data.unreadableNote : '' } });
+          setState({ for: assessmentId, status: 'answered', weeds, plan: planKey, nymphs: confirmedChinchNymphs, guide: { assessmentId, takeAllProductIds: Array.isArray(data.takeAllProductIds) ? data.takeAllProductIds : undefined, placeBlocked: freshPlaceBlocked(data), placeBlockedTypes: freshPlaceTypes(data), cards: data.cards.filter(guideCardOk), weedMix: freshWeedMix(data), chinch: freshChinch(data), blockedProductIds: Array.isArray(data.blockedProductIds) ? data.blockedProductIds : [], limitWarned: freshLimitWarned(data), unreadableProductIds: Array.isArray(data.unreadableProductIds) ? data.unreadableProductIds : [], unreadableNote: typeof data.unreadableNote === 'string' ? data.unreadableNote : '' } });
         } else failed();
       })
       .catch(() => { if (active) failed(); });
     return () => { active = false; };
-  }, [base, request, enabled, assessmentId, refreshKey, planKey, confirmedChinchNymphs]);
+  }, [base, request, enabled, assessmentId, refreshKey, planKey, confirmedChinchNymphs, weeds]);
+  const guide = useMemo(() => (state.guide && state.weeds !== weeds ? { ...state.guide, noteUnread: true, cards: state.guide.cards.filter((card) => card.kind !== 'weeds') } : state.guide), [state, weeds]);
   if (!enabled || !assessmentId) return { guide: null, status: 'idle' };
   // An answer for an earlier plan or nymph confirmation is not shown while the new read is on its way: the guide is pending until it settles.
-  return guideMatches(state, assessmentId, planKey, confirmedChinchNymphs) ? { guide: state.guide, status: state.status } : { guide: null, status: 'pending' };
+  return guideMatches(state, assessmentId, planKey, confirmedChinchNymphs) ? { guide, status: state.status } : { guide: null, status: 'pending' };
 }
 
 // GATE_LAWN_REC_PREPARE (the context's `recPrepare`; report speed plan step 4, owner 2026-11-19): once the sheet can be
 // completed, name the products on it to the server, so the completion's lawn recommendation call runs before the Complete
-// tap. The server keeps the answer in memory and the completion uses it only when the saved visit has the same scores and
+// tap. The server keeps the answer in memory and the completion uses it only when the saved visit has the same notes and
 // products; else it makes the call itself, as it always did. Sent again when the product list changes, each time after
 // the list has stood still for PREPARE_SETTLE_MS, and never while the sheet is locked (a completion is being sent). A
 // failed request shows nothing: only the head start is lost.
@@ -581,8 +594,8 @@ function usePrepareRecommendations({ base, request, ctx, missingReason, locked, 
 }
 
 // The guide's cards and the tech's checks on them; a new assessment starts with nothing checked.
-function useTreatmentGuideState({ base, request, enabled, assessmentId, unusable, refreshKey, planKey, idsRef }) {
-  const { guide, status } = useTreatmentGuide({ base, request, enabled, assessmentId: unusable ? null : assessmentId, refreshKey, planKey, idsRef });
+function useTreatmentGuideState({ base, request, enabled, assessmentId, unusable, refreshKey, planKey, idsRef, weeds }) {
+  const { guide, status } = useTreatmentGuide({ base, request, enabled, assessmentId: unusable ? null : assessmentId, refreshKey, planKey, idsRef, weeds });
   const [checkedState, setCheckedState] = useState({ for: null, map: {} });
   const forId = guide?.assessmentId ?? null;
   const onGuideCheck = useCallback((kind, value) => setCheckedState((prev) => ({
@@ -1252,11 +1265,10 @@ function useProductRows(ctx, catalog, initialDraft = null) {
 
 // The three reasons that read as the button's own label (owner 2026-10-04, updated 2026-12-04).
 export const ADD_PHOTO = 'Add Front & Close-up photos';
-export const SCORE_LAWN = 'Score the lawn';
-export const CONFIRM_ASSESSMENT = 'Confirm the assessment';
+export const CONFIRM_ASSESSMENT = 'Confirm photos';
 // The full form's own wording for a visit with no product (SchedulePage).
 export const ADD_PRODUCTS = 'Products applied required';
-const LABEL_REASONS = new Set([ADD_PHOTO, 'Add Front photo', 'Add Close-up photo', SCORE_LAWN, CONFIRM_ASSESSMENT, ADD_PRODUCTS]);
+const LABEL_REASONS = new Set([ADD_PHOTO, 'Add Front photo', 'Add Close-up photo', CONFIRM_ASSESSMENT, ADD_PRODUCTS]);
 
 const unusableMessage = (reason) => (reason === 'property_check_failed' ? PROPERTY_CHECK_MESSAGE : PROPERTY_SCOPE_MESSAGE);
 // Optional: only a typed length outside the server's range holds Complete.
@@ -1273,10 +1285,10 @@ const heightProblem = (height) => height != null && !(height >= MIN_HEIGHT_IN &&
 // with no reason held against it; a busy step shows its busy text as the disabled
 // button's label. Otherwise it is Complete, held by the reason as before.
 function footerFor({ barAction, missingReason, submission, submit }) {
-  const complete = { missingReason, reasonInButton: LABEL_REASONS.has(missingReason), label: 'Complete service', onSubmit: submit };
+  const complete = { missingReason, reasonInButton: LABEL_REASONS.has(missingReason), label: SEND_LABEL, onSubmit: submit };
   if (!barAction || !missingReason || submission.failure || submission.retryPending) return complete;
   if (barAction.disabled) return { ...complete, missingReason: barAction.label, reasonInButton: true };
-  // The bar's own step (Analyze, Confirm, ...), not the completion: never relabelled as a save.
+  // The bar's own step (Confirm photos), not the completion: never relabelled as a save.
   return { missingReason: null, reasonInButton: false, label: barAction.label, onSubmit: barAction.onClick, isAction: true };
 }
 
@@ -1365,7 +1377,7 @@ const spotAsk = (row) => {
   return isWeedSpot(row) ? weedSpotAsk(row, amountAsk) : amountAsk;
 };
 
-function missingRequirement({ sodWait = '', tetrinoBusy, noProductOk = false, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photosReady, missingPhotoLabel, assessed, canConfirm, assessmentId, assessmentReady, ctx, unusable, typed, dictationPending, stockRow }) {
+function missingRequirement({ sodWait = '', tetrinoBusy, noProductOk = false, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photosReady, missingPhotoLabel, assessed, assessmentId, assessmentReady, ctx, unusable, typed, dictationPending, stockRow }) {
   // A method that needs an area needs a positive one, from the plan.
   const missingSpot = rows.find((row) => row.spotRule && !row.spotExempt && !(row.spotArea > 0) && !hasAmount(row));
   // GATE_LAWN_TROUBLE_AREAS: a spot row names its place. A missing place holds Complete; a place the maps do not take (a take-all
@@ -1381,7 +1393,6 @@ function missingRequirement({ sodWait = '', tetrinoBusy, noProductOk = false, fo
     [assessmentReady === false, 'Wait for the lawn check to finish.'],
     [unusable, unusableMessage(ctx.assessment?.unusableReason)],
     [!assessmentId && !assessed && !photosReady, missingPhotoLabel],
-    [!assessmentId && !canConfirm, SCORE_LAWN],
     [!assessmentId, CONFIRM_ASSESSMENT],
     // The server says the new sod holds every planned product, so an empty list is honest.
     [!rows.length && !noProductOk, ADD_PRODUCTS],
@@ -1524,25 +1535,20 @@ function completionBody({ newSod = null, form, rows, ctx, assessmentId, gaugeHei
 const INERT = { 'aria-hidden': true, inert: '' };
 
 // The top bar of the full form's mobile Complete service page (SchedulePage,
-// the sticky bar): a round back arrow, the centred title, and the Details pill.
-// Details opens the appointment details sheet (price edit, reschedule, cancel),
-// the same one the full form's button opens; it is shown when the parent passes
-// onViewDetails.
-function LawnSheetHeader({ titleId, title, showDetails, detailsDisabled, onDetails, backDisabled, onBack }) {
+// the sticky bar): a round back arrow, and the centred title.
+function LawnSheetHeader({ titleId, title, backDisabled, onBack }) {
   return (
     <header className="tech-lawn-header">
       <button type="button" className="tech-lawn-back" aria-label="Back" disabled={backDisabled} onClick={onBack}>←</button>
       <h2 id={titleId} className="tech-lawn-title">{title}</h2>
-      {showDetails
-        ? <button type="button" className="tech-lawn-details" disabled={detailsDisabled} onClick={onDetails}>Details</button>
-        : <span className="tech-lawn-details-spacer" aria-hidden="true" />}
+      <span className="tech-lawn-header-spacer" aria-hidden="true" />
     </header>
   );
 }
 
 // The lawn contexts omit email. Both admin lawn forms use this existing
 // customer read. Ignore a previous customer's result during a visit change.
-export function CustomerContact({ service, visit, request, onViewDetails }) {
+export function CustomerContact({ service, visit, request }) {
   const isAdminV2 = useAdminPortalShellClass();
   const svc = service || {};
   const customerId = visitCustomerId(visit, svc);
@@ -1560,10 +1566,10 @@ export function CustomerContact({ service, visit, request, onViewDetails }) {
   if (isAdminV2) {
     return <CompleteServiceContactBlock service={service} visit={visit} contact={contact} />;
   }
-  return <FieldCustomerContact svc={svc} visit={visit} customerId={customerId} email={contact?.email} onViewDetails={onViewDetails} />;
+  return <FieldCustomerContact svc={svc} visit={visit} customerId={customerId} email={contact?.email} />;
 }
 
-function FieldCustomerContact({ svc, visit, customerId, email, onViewDetails }) {
+function FieldCustomerContact({ svc, visit, customerId, email }) {
   const canCall = useCanAccessCalls();
   const name = visit?.customerName || svc.customerName || 'Customer';
   const serviceType = visit?.serviceType || svc.serviceType;
@@ -1571,12 +1577,10 @@ function FieldCustomerContact({ svc, visit, customerId, email, onViewDetails }) 
   return (
     <div className="tech-lawn-contact">
       {customerId
-        ? <a className="tech-lawn-name" href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`}>{name}</a>
+        ? <AdminLink className="tech-lawn-name" href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`}>{name}</AdminLink>
         : <div className="tech-lawn-name">{name}</div>}
       {serviceType ? (
-        onViewDetails
-          ? <button type="button" className="tech-visit-header-link" onClick={onViewDetails}>{serviceType}</button>
-          : <div className="tech-visit-muted">{serviceType}</div>
+        <VisitDetailsAction fallback={<div className="tech-visit-muted">{serviceType}</div>}>{serviceType}</VisitDetailsAction>
       ) : null}
       {address ? <a href={directionsHref(address, svc.gateWaypoint)} target="_blank" rel="noopener noreferrer">{address}</a> : null}
       {svc.customerPhone
@@ -1585,6 +1589,7 @@ function FieldCustomerContact({ svc, visit, customerId, email, onViewDetails }) 
           : <a href={`tel:${svc.customerPhone}`}>{svc.customerPhone}</a>)
         : null}
       {email ? <a href={`mailto:${email}`} style={{ wordBreak: 'break-word' }}>{email}</a> : null}
+      <VisitDetailsAction />
     </div>
   );
 }
@@ -1616,10 +1621,12 @@ export default function FastCompleteLawnSheet({ service, request, operatorId, ca
   const submitRequest = useMemo(() => plainErrors(request, reloadAreas, refreshPlaces), [request]);
   // `sheet` tags a saved attempt as this sheet's: its findings type matches the
   // lawn re-service sheet's, and Tech Home reopens this sheet by the tag.
+  const serviceId = service?.id;
   const submission = useFastCompleteSubmit({
-    base, request: submitRequest, serviceId: service?.id, operatorId, sheet: 'lawn_visit', invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: 'lawn', stageLoading: stageWaitingForContext(ctx, service),
+    base, request: submitRequest, serviceId, operatorId, sheet: 'lawn_visit', invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: 'lawn', stageLoading: stageWaitingForContext(ctx, service),
   });
   const { submitting, done } = submission;
+  const noteOutcome = useDictationOutcome('visit_note', { key: serviceId, submitted: submission.done, staged: submission.staged });
   // A recorded dictation clip is still being taken or transcribed. "+ Other
   // product" and Complete wait for it, so the words are not missed.
   const [dictationPending, setDictationPending] = useState(false);
@@ -1664,10 +1671,12 @@ export default function FastCompleteLawnSheet({ service, request, operatorId, ca
   const locked = submissionHolds(submission) || wrapChecking;
 
   return (
-    <FastCompleteFrame isMobile={isMobile} dialogRef={dialogRef} titleId={titleId} dialogClassName="tech-lawn-sheet" onDismiss={close} hiddenProps={overlay ? INERT : undefined} overlay={overlay} suspended={sheetSuspended} {...frameProps}>
-      <LawnSheetHeader titleId={titleId} title={done ? 'Service complete' : 'Complete service'} showDetails={!done && !!onViewDetails} detailsDisabled={submitting || wrapChecking || dictationPending} onDetails={() => onViewDetails?.()} backDisabled={submitting || wrapChecking} onBack={close} />
+    <FastCompleteFrame isMobile={isMobile} details={{ open: done ? undefined : onViewDetails, disabled: submitting || wrapChecking || dictationPending }} dialogRef={dialogRef} titleId={titleId} dialogClassName="tech-lawn-sheet" onDismiss={close} hiddenProps={overlay ? INERT : undefined} overlay={overlay} suspended={sheetSuspended} {...frameProps}>
+      <LawnSheetHeader titleId={titleId} title={done ? 'Service complete' : 'Complete service'} backDisabled={submitting || wrapChecking} onBack={close} />
       <ChinchNymphsProvider month={ctx.addOnsMonth}>
-        <SheetBody service={service} request={troubleAnchor.request} troubleAnchor={troubleAnchor} catalog={catalog} catalogError={catalogError} ctx={ctx} propertyAreas={propertyAreas} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onOverlay={setOverlay} onCompleted={onCompleted} onFullForm={onFullForm} onViewDetails={onViewDetails} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={setWrapChecking} collectOnSheet={collectOnSheet} onPaymentOpen={setPaymentOpen} />
+        <NoteOutcomeContext.Provider value={noteOutcome}>
+          <SheetBody service={service} request={troubleAnchor.request} troubleAnchor={troubleAnchor} catalog={catalog} catalogError={catalogError} ctx={ctx} propertyAreas={propertyAreas} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onOverlay={setOverlay} onCompleted={onCompleted} onFullForm={onFullForm} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={setWrapChecking} collectOnSheet={collectOnSheet} onPaymentOpen={setPaymentOpen} />
+        </NoteOutcomeContext.Provider>
       </ChinchNymphsProvider>
     </FastCompleteFrame>
   );
@@ -1726,7 +1735,7 @@ function waitingView(ctx, catalog, catalogError) {
         <>
           {message(ctx.loadError, true)}
           <div className="tech-visit-actions">
-            <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={ctx.retry}>Try again</Button>
+            <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={ctx.retry}>Retry</Button>
           </div>
         </>
       ),
@@ -1737,11 +1746,11 @@ function waitingView(ctx, catalog, catalogError) {
   return null;
 }
 
-function SheetBody({ service, request, troubleAnchor, catalog, catalogError, ctx, propertyAreas, submission, locked, dictationPending, onDictationPending, onOverlay, onCompleted, onFullForm, onViewDetails, isMobile, refreshPlaces, onWrapChecking, collectOnSheet, onPaymentOpen }) {
+function SheetBody({ service, request, troubleAnchor, catalog, catalogError, ctx, propertyAreas, submission, locked, dictationPending, onDictationPending, onOverlay, onCompleted, onFullForm, isMobile, refreshPlaces, onWrapChecking, collectOnSheet, onPaymentOpen }) {
   const savedRef = useClearLawnDraftOnSave(service, submission);
   if (submission.done) {
     return (
-      <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+      <SavedView service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         {collectOnSheet && <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} />}
       </SavedView>
     );
@@ -1769,7 +1778,7 @@ function SheetBody({ service, request, troubleAnchor, catalog, catalogError, ctx
   return (
     <StagedSheetBody submission={submission} driveway={service?.driveway} ctx={ctx}>
       <DrivewayProgressStrip driveway={service?.driveway} />
-      <LawnFastForm service={service} request={request} troubleAnchor={troubleAnchor} catalog={catalog} ctx={ctx} propertyAreas={propertyAreas} submission={submission} savedRef={savedRef} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onOverlay={onOverlay} onFullForm={onFullForm} onViewDetails={onViewDetails} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={onWrapChecking} />
+      <LawnFastForm service={service} request={request} troubleAnchor={troubleAnchor} catalog={catalog} ctx={ctx} propertyAreas={propertyAreas} submission={submission} savedRef={savedRef} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onOverlay={onOverlay} onFullForm={onFullForm} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={onWrapChecking} />
     </StagedSheetBody>
   );
 }
@@ -2033,14 +2042,15 @@ function DraftStatusNote({ restored, saved }) {
 
 function useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products, rows, form, setForm, setField, dictating, newSod, tetrinoScoutOnly, wrapUp, dictationPending, service, locked, initialDraft }) {
   const gate = ctx.oneBreathCloseout === true;
+  const noteOutcome = useContext(NoteOutcomeContext);
   const setNoteValue = useCallback((value) => setField('note', value), [setField]);
   const appendNote = useCallback((text) => setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text })), [setForm]);
   const updateFromGap = useCallback((id, patch) => products.updateRow(id, 'totalAmount' in patch ? { ...patch, amountPicked: true } : patch), [products]);
-  const noteClip = useNoteClip({ enabled: gate, request, serviceId, onText: appendNote, note: form.note, setNote: setNoteValue, onPendingChange: dictating.note });
+  const noteClip = useNoteClip({ enabled: gate, request, serviceId, onText: appendNote, note: form.note, setNote: setNoteValue, onPendingChange: dictating.note, outcome: noteOutcome });
   const voiceCtx = useMemo(() => ({ products: catalog, methods: sheetCtx.methods }), [catalog, sheetCtx.methods]);
   const lawnVoice = useLawnVoiceFill({ enabled: gate, request, serviceId, products, ctx: voiceCtx });
   const oneBreath = useOneBreathCloseout({
-    gate, serviceId, note: form.note, setNote: setNoteValue, productVoice: lawnVoice, activeRows: rows, needsProduct: !noProductOkOf(newSod) && !tetrinoScoutOnly, hasAmountFn: hasAmount, onUpdateRow: updateFromGap, wrapUp, dictationPending, defaultMethod: 'broadcast_spray', restoredFromUndo: service?.restoredFromUndo, initialOfficeNote: initialDraft?.form?.officeNote,
+    gate, serviceId, note: form.note, setNote: setNoteValue, noteOutcome, productVoice: lawnVoice, activeRows: rows, needsProduct: !noProductOkOf(newSod) && !tetrinoScoutOnly, hasAmountFn: hasAmount, onUpdateRow: updateFromGap, wrapUp, dictationPending, defaultMethod: 'broadcast_spray', restoredFromUndo: service?.restoredFromUndo, initialOfficeNote: initialDraft?.form?.officeNote,
   });
   useEffect(() => {
     if (oneBreath.officeNote !== (form.officeNote || '')) setField('officeNote', oneBreath.officeNote);
@@ -2049,7 +2059,7 @@ function useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products
     oneBreath,
     noteBlock: (
       <>
-        <VisitNote note={form.note} onChange={setNoteValue} onDictated={appendNote} onDictationPending={dictating.note} serviceId={serviceId} locked={locked || lawnVoice.filling} onClip={noteClip.onClip} noteClip={noteClip} micInside />
+        <VisitNote note={form.note} onChange={setNoteValue} onDictated={noteClip.onDictated} onDictationPending={dictating.note} serviceId={serviceId} locked={locked || lawnVoice.filling} onClip={noteClip.onClip} noteClip={noteClip} micInside />
         <VisitPhotoReview visit={{ id: serviceId }} locked={locked} />
         <OneBreathCloseoutStrip closeout={oneBreath} locked={locked} />
         <VoiceFillReview voice={lawnVoice} locked={locked} />
@@ -2058,7 +2068,7 @@ function useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products
   };
 }
 
-function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyAreas, submission, savedRef, locked, dictationPending, onDictationPending, onOverlay, onFullForm, onViewDetails, isMobile, refreshPlaces, onWrapChecking }) {
+function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyAreas, submission, savedRef, locked, dictationPending, onDictationPending, onOverlay, onFullForm, isMobile, refreshPlaces, onWrapChecking }) {
   const serviceId = service?.id;
   const base = `/admin/dispatch/${serviceId}`;
   const typed = ctx.findingsType === LAWN_FINDINGS_TYPE;
@@ -2136,7 +2146,8 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   // GATE_LAWN_TROUBLE_AREAS: the known areas the tech cleared on this sheet (and where the take-all ones were): the take-all card follows them at once.
   const [clearedAreas, setClearedAreas] = useState([]);
   const [clearedPlaces, setClearedPlaces] = useState([]);
-  const { guide: rawGuide, status: guideStatus, guideChecks, onGuideCheck } = useTreatmentGuideState({ base, request, enabled: ctx.treatmentGuide, assessmentId, unusable, refreshKey: placeTick + sodRereads, planKey: sodRereads, idsRef: searchedIds });
+  const [form, setForm] = useState(() => ({ ...defaultForm, ...initialDraft?.form }));
+  const { guide: rawGuide, status: guideStatus, guideChecks, onGuideCheck } = useTreatmentGuideState({ base, request, enabled: ctx.treatmentGuide, assessmentId, unusable, refreshKey: placeTick + sodRereads, planKey: sodRereads, idsRef: searchedIds, weeds: lawnNamedWeeds.namedWeedKeys(form.note).join(',') });
   const guide = useMemo(() => withClearedTakeAll(rawGuide, { known: placeCtx.troubleAreas?.known, clearedIds: clearedAreas, clearedPlaces }), [rawGuide, placeCtx, clearedAreas, clearedPlaces]);
   // What the latest decision offers and holds (it only warns: owner 2026-11-26).
   const { gov } = useGuideGovernance({ ctx: placeCtx, guide, status: guideStatus, checks: guideChecks });
@@ -2181,7 +2192,6 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   let areaHold = '';
   if (!propertyAreas.settled) areaHold = 'Checking the lawn area\u2026';
   else if (propertyAreas.refreshing) areaHold = propertyAreas.failed ? 'The property areas did not reload. Tap Retry, then Complete.' : 'Reloading the property areas\u2026';
-  const [form, setForm] = useState(() => ({ ...defaultForm, ...initialDraft?.form }));
   const [gaugeHeightIn, setGaugeHeightIn] = useState(() => initialDraft?.gaugeHeightIn ?? null);
   const draft = useLawnFastDraft({ service, defaults: defaultForm, form, gaugeHeightIn, visitArea: propertyAreas.visitArea, productEdits: products.productEdits, submission, savedRef, initialDraft, setVisitArea: propertyAreas.setVisitArea });
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
@@ -2285,7 +2295,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   return (
     <div className="tech-visit-form-area">
       <VisitBody service={service} ctx={ctx} {...picker.coverProps} showFieldContact
-        contact={<CustomerContact service={service} visit={ctx.visit} request={request} onViewDetails={onViewDetails} />}>
+        contact={<CustomerContact service={service} visit={ctx.visit} request={request} />}>
         <ClockHeader enabled={phase1} since={onSiteAt} service={service} standardMinutes={20}><TimeOnSite since={onSiteAt} /></ClockHeader>
         <DraftStatusNote restored={Boolean(initialDraft)} saved={draft.hasDraft} />
         <SodBanner newSod={newSod} onRooted={confirmSodRooted} locked={locked} dictationPending={dictationPending} />
@@ -2340,19 +2350,19 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
           )}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
-          {tipsAvailable && <TipSection quiet library={tips} tipId={form.tipId} customTip={form.customTip} locked={locked} onPick={tipBlog.pickTip} mic={{ serviceId, onPendingChange: dictating.tip }} />}
-          {(blog.available || form.blogPost) && <BlogPostSection quiet search={blog.search} value={form.blogPost} pairedFromTip={tipBlog.isPaired(form.blogPost)} locked={locked} onChange={tipBlog.changeBlog} />}
-          <LawnWrapUpFooter phase1={phase1} wrapUp={wrapUp} />
+          <CloseoutExtras wrapUp={wrapUp} optional={[tipsAvailable, blog.available, form.blogPost]}>
+            {tipsAvailable && <TipSection quiet library={tips} tipId={form.tipId} customTip={form.customTip} locked={locked} onPick={tipBlog.pickTip} mic={{ serviceId, onPendingChange: dictating.tip }} />}
+            {(blog.available || form.blogPost) && <BlogPostSection quiet search={blog.search} value={form.blogPost} pairedFromTip={tipBlog.isPaired(form.blogPost)} locked={locked} onChange={tipBlog.changeBlog} />}
+          </CloseoutExtras>
         </fieldset>
-        <TechIrrigationCaptureCard service={service} request={request} locked={locked} />
+        <CustomerInfoCard key={service.id} serviceId={service.id} customerId={visitCustomerId(ctx.visit, service)} request={request} sections={['sprinklers']} locked={locked} style={{ margin: '12px 0 0' }} /><TechMowingDayCard service={service} request={request} eligible={ctx.mowDayCapture === true} locked={locked} />
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}
       </VisitBody>
       <CompleteFooter
         submission={wrapUp.lock(submission)}
-        {...footerFor({ barAction, missingReason, submission, submit })}
-        warn={!!stockRow}
-        warnings={footerWarnings} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
+        {...footerFor({ barAction, missingReason, submission, submit })} warn={!!stockRow}
+        warnings={footerWarnings} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={missingReason} />}
         coverProps={picker.coverProps}
       >
         {(stockRow || submission.error === STOCK_LOCKOUT_MESSAGE) && !locked && (
@@ -2580,7 +2590,7 @@ function AddOnLine({ item, sod, onSheet, waiting, unreadableNote = '', locked, o
 }
 
 // What a guide-governed tap (and a held search row) says until the fresh guide has answered (the sheet's order is assessment first).
-const CONFIRM_FIRST = 'Confirm the assessment first.';
+const CONFIRM_FIRST = 'Confirm the photos first.';
 const NO_WAITING = [];
 
 // "Weed spots": the server's one entry for the weed mix (lib: lawn-weed-mix.js). One tap
@@ -2712,7 +2722,7 @@ function TreatmentGuide({ newSod = null, guide, checks, onCheck, rows, catalog, 
         <h4 id={titleId} className="tech-protocol-addons-title">Suggested from this lawn</h4>
         <p className="tech-visit-muted">From the photos you confirmed. Tap what you applied.</p>
       </div>
-      {!cards.length && <p className="tech-guide-empty tech-visit-muted" role="status">Nothing extra suggested from the photos.</p>}
+      {!cards.length && <p className="tech-guide-empty tech-visit-muted" role="status">{guide.noteUnread ? 'Nothing extra suggested from the photos.' : 'Nothing extra suggested from the photos or your note.'}</p>}
       {visible.map((card) => {
         const onSheet = cardOnSheet(card, on);
         return (
@@ -2859,10 +2869,11 @@ function ProductEditor({ row, methods, lawnSqft, locked, quickAmounts, note = nu
   return (
     <div role="group" aria-labelledby={nameId} className="tech-product-editor">
       <div className="tech-product-editor-head">
+        <ProductPhotoById productId={row.productId} size={44} />
         <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
         <span className="tech-visit-muted">{[categoryLabel(row.product), row.fromProtocol ? 'from the protocol' : row.added ? 'added by you' : 'planned'].filter(Boolean).join(' · ')}</span>
       </div>
-      <MethodSection row={row} methods={methods} locked={locked} onChange={onChange} layout="select" />
+      <MethodSection row={row} methods={fittingChoices(methods, row.product, 'lawn', [row.plannedMethod, row.method])} locked={locked} onChange={onChange} layout="select" />
       {/* Spot rules: the amount used comes first, right under How; the area is optional. */}
       {row.spotRule && amountBlock}
       {areaText && <p className="tech-visit-muted">{areaText}</p>}

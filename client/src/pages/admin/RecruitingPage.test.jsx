@@ -95,7 +95,7 @@ function buildFetchMock({ onPatch } = {}) {
 async function openInterviewStageDialog() {
   render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
   fireEvent.click(await screen.findByText('Jordan Lee'));
-  fireEvent.click(await screen.findByRole('button', { name: 'Interview' }));
+  fireEvent.click(within(await screen.findByRole('group', { name: 'Move to stage' })).getByRole('button', { name: 'Interview' }));
   await screen.findByRole('heading', { name: 'Move to Interview' });
   // Preview resolves async — wait for the templated controls to appear.
   await screen.findByLabelText(/Text \(941\)/);
@@ -140,18 +140,18 @@ describe('RecruitingPage — stage change dialog', () => {
     await waitFor(() => expect(fetchMock.mock.calls.some(([u, o]) => String(u).endsWith('/admin/careers/app-1/status') && o?.method === 'PATCH')).toBe(true));
     // the detail switches to applicant B while A's PATCH is still pending
     fireEvent.click(screen.getAllByText('Casey Kim')[0]);
-    await screen.findByText(/Casey Kim — /); // B's detail title
+    await screen.findByText(/Casey Kim, /); // B's detail title
     // A's request finally FAILS (Codex r22 P2): its error must not surface in B's context
     releasePatch({ ok: false, status: 500, json: vi.fn(async () => ({ error: 'Stage change failed for applicant A' })) });
     await new Promise((r) => setTimeout(r, 0));
     await new Promise((r) => setTimeout(r, 0));
     // B is still the open detail; A's failure never rendered over it
-    expect(screen.getByText(/Casey Kim — /)).toBeInTheDocument();
-    expect(screen.queryByText(/Jordan Lee — /)).not.toBeInTheDocument();
+    expect(screen.getByText(/Casey Kim, /)).toBeInTheDocument();
+    expect(screen.queryByText(/Jordan Lee, /)).not.toBeInTheDocument();
     expect(screen.queryByText(/Stage change failed for applicant A/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Text sent/)).not.toBeInTheDocument();
     // B's own stage workflow is usable (busy was reset on the switch)
-    fireEvent.click(await screen.findByRole('button', { name: 'Interview' }));
+    fireEvent.click(within(await screen.findByRole('group', { name: 'Move to stage' })).getByRole('button', { name: 'Interview' }));
     expect(await screen.findByRole('heading', { name: 'Move to Interview' })).toBeInTheDocument();
   });
 
@@ -362,7 +362,7 @@ describe('RecruitingPage — stage history and notes (audit R2)', () => {
 
     render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByText('Jordan Lee'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Reviewed' }));
+    fireEvent.click(within(await screen.findByRole('group', { name: 'Move to stage' })).getByRole('button', { name: 'Reviewed' }));
     await screen.findByRole('heading', { name: 'Move to Reviewed' });
     fireEvent.change(await screen.findByLabelText('Note'), { target: { value: 'Called back, strong fit' } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
@@ -425,14 +425,14 @@ describe('RecruitingPage — queue reads (audit R3)', () => {
     render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
     expect(await screen.findByText('Jordan Lee')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: /Rejected/ }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Application status' })).getByRole('button', { name: /Rejected/ }));
 
     expect(await screen.findByText('Failed to load applications')).toBeInTheDocument();
     expect(screen.queryByText('Jordan Lee')).not.toBeInTheDocument();
     expect(screen.queryByText(/No rejected applications/)).not.toBeInTheDocument();
 
     rejectedFails = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText(/No rejected applications/)).toBeInTheDocument();
     expect(screen.queryByText('Failed to load applications')).not.toBeInTheDocument();
   });
@@ -443,7 +443,7 @@ describe('RecruitingPage — queue reads (audit R3)', () => {
     render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
 
     expect(await screen.findByText('Failed to load applications')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
     expect(screen.queryByText(/No new applications/)).not.toBeInTheDocument();
   });
 });
@@ -542,7 +542,7 @@ describe('RecruitingPage — the same person\'s other records (same phone number
     fireEvent.click(screen.getByRole('button', { name: 'Open the New record of Jordan L' }));
 
     // The dialog now shows the phone-call record, which names the form record back.
-    expect(await screen.findByRole('heading', { name: 'Jordan L — Technician' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Jordan L, Technician' })).toBeInTheDocument();
     expect(screen.getByText(/^Jordan Lee · New · Online form · Sep 10, /)).toBeInTheDocument();
     expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/admin/careers/app-2'))).toHaveLength(1);
   });
@@ -553,7 +553,7 @@ describe('RecruitingPage — the same person\'s other records (same phone number
     render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByText('Jordan Lee'));
 
-    await screen.findByRole('heading', { name: 'Jordan Lee — Technician' });
+    await screen.findByRole('heading', { name: 'Jordan Lee, Technician' });
     expect(screen.queryByText('Same phone number')).not.toBeInTheDocument();
   });
 
@@ -573,29 +573,29 @@ describe('RecruitingPage — the same person\'s other records (same phone number
 
     render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByText('Jordan Lee'));
-    await screen.findByRole('heading', { name: 'Jordan Lee — Technician' });
+    await screen.findByRole('heading', { name: 'Jordan Lee, Technician' });
 
     // Start AI re-screen, then switch to applicant 2 before it settles.
     fireEvent.click(screen.getByRole('button', { name: 'Run AI screen' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open the New record of Jordan L' }));
-    expect(await screen.findByRole('heading', { name: 'Jordan L — Technician' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Jordan L, Technician' })).toBeInTheDocument();
 
     resolveRescreen(apiResponse({
       application: detailFixture({ ai_score: 91, ai_recommendation: 'strong_fit' }),
     }));
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Jordan L — Technician' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Jordan L, Technician' })).toBeInTheDocument();
     });
-    expect(screen.queryByRole('heading', { name: 'Jordan Lee — Technician' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Jordan Lee, Technician' })).not.toBeInTheDocument();
 
     // Open applicant 1, start contact save, close the dialog before it settles.
     fireEvent.click(screen.getByRole('button', { name: 'Open the New record of Jordan Lee' }));
-    await screen.findByRole('heading', { name: 'Jordan Lee — Technician' });
-    fireEvent.click(screen.getByRole('button', { name: 'Edit contact' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save contact' }));
+    await screen.findByRole('heading', { name: 'Jordan Lee, Technician' });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => {
-      expect(screen.queryByRole('heading', { name: 'Jordan Lee — Technician' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Jordan Lee, Technician' })).not.toBeInTheDocument();
     });
 
     resolveContact(apiResponse({
@@ -687,7 +687,7 @@ describe('RecruitingPage — triage flags and untouched banner', () => {
     expect(await screen.findByText('2 new applications untouched over 3 days')).toBeInTheDocument();
 
     // Switch to Reviewed and apply a search query that matches nothing.
-    fireEvent.click(screen.getByRole('tab', { name: /Reviewed/ }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Application status' })).getByRole('button', { name: /Reviewed/ }));
     const searchBox = screen.getByLabelText('Search applicants');
     fireEvent.change(searchBox, { target: { value: 'nobody' } });
     fireEvent.submit(searchBox.closest('form'));
@@ -847,7 +847,7 @@ describe('RecruitingPage — pre-hire verification checklist', () => {
     expect(search.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
 
-    fireEvent.click(screen.getByRole('tab', { name: /Reviewed/ }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Application status' })).getByRole('button', { name: /Reviewed/ }));
     fireEvent.change(search, { target: { value: 'Jordan' } });
     fireEvent.submit(search.closest('form'));
     fireEvent.click(toggle);
@@ -861,10 +861,10 @@ describe('RecruitingPage — pre-hire verification checklist', () => {
       expect(last).toContain('q=Jordan');
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(search).toHaveValue('Jordan');
     expect(screen.getByRole('combobox', { name: 'Filter by role' })).toHaveValue('');
-    expect(screen.getByRole('tab', { name: /Reviewed/ })).toHaveAttribute('aria-selected', 'true');
+    expect(within(screen.getByRole('navigation', { name: 'Application status' })).getByRole('button', { name: /Reviewed/ })).toHaveAttribute('aria-current', 'page');
     await waitFor(() => {
       const last = fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes('/admin/careers?')).at(-1);
       expect(last).toContain('status=reviewed');

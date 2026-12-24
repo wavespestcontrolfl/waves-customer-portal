@@ -238,6 +238,11 @@ postgres('Hired button on migrated PostgreSQL', () => {
     expect(refused.status).toBe(409);
     expect(refused.body.code).toBe('IDENTITY_LOCKED');
     expect(await row(withHistory.id)).toEqual(before);
+    // Message office messages count: the new person would open the old one's thread.
+    const withChat = await linkedTech();
+    await mockDatabase('staff_chat_messages').insert({ technician_id: withChat.id, sender: 'technician', sender_id: withChat.id, client_id: randomUUID(), body: 'Fixture question' });
+    expect((await call(`/technicians/${withChat.id}/hire/google`, { body: hireBody({ name: 'Someone Else', googleEmail: withChat.google }) })).body.code).toBe('IDENTITY_LOCKED');
+    await mockDatabase('staff_chat_messages').where({ technician_id: withChat.id }).del();
     // The same name (no rename) is fine even with history.
     const same = await call(`/technicians/${withHistory.id}/hire/google`, { body: hireBody({ name: before.name, googleEmail: withHistory.google }) });
     expect(same.status).toBe(200);

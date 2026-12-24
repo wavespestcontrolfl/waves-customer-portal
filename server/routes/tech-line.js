@@ -5,7 +5,8 @@
  *                   { line: null } when the caller holds no line (gate off,
  *                   no assignment, not assignable) — the brief panel then
  *                   keeps its tel:/sms: links from the personal phone.
- *   POST /sms     → { scheduledServiceId, body, replyToNoticeId? } — texts the
+ *   POST /sms     → { scheduledServiceId, body, mediaAttachments?, replyToNoticeId? } —
+ *                   words, photos (from /admin/communications/attach) or both. Texts the
  *                   visit's customer FROM the tech's line through
  *                   sendCustomerMessage (every guard applies: consent,
  *                   suppression, quiet hours — an operator entry point, so a
@@ -21,6 +22,9 @@
  *   GET  /replies?scheduledServiceIds=a,b → the customer's answer to the
  *                   newest set text for that stop (all its visits), when it
  *                   clearly belongs to it.
+ *   GET  /missed-calls → { calls } — unanswered calls and voicemails on the
+ *                   caller's own number only (services/tech-line-calls.js).
+ *   GET  /missed-calls/:id/voicemail → that voicemail's audio.
  *   POST /call    → { scheduledServiceId } — click-to-call through the shared
  *                   bridge (services/call-bridge.js): Twilio rings the tech's
  *                   cell first, they press 1, the customer is dialed with the
@@ -36,6 +40,8 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const { techLineContext } = require('../services/tech-line');
+const { listOwnMissedCalls, ownVoicemailUrl } = require('../services/tech-line-calls');
+const { fetchTwilioRecording } = require('../utils/twilio-recording-url');
 const { placeBridgeCall, activeBridgeCall } = require('../services/call-bridge');
 const crypto = require('crypto');
 const { normalizeGsmPunctuation } = require('../services/messaging/gsm-normalize');
@@ -48,6 +54,7 @@ const {
 } = require('../services/tech-line-texts');
 const { technicianVisitRowInScope } = require('../services/technician-visit-scope');
 const { resolveVisitContact } = require('../services/onsite-contact');
+const { resolveStaffTextMedia } = require('../services/sms-media');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 
@@ -91,12 +98,41 @@ router.get('/', async (req, res) => {
   }
 });
 
+router.get('/missed-calls', async (req, res) => {
+  try {
+    const ctx = await techLineContext(req.technicianId, { strict: true });
+    res.json({ calls: ctx ? await listOwnMissedCalls(req, ctx.line.number) : [] });
+  } catch (err) {
+    logger.error(`[tech-line] missed calls failed (${String(err?.code || err?.name || 'error')})`);
+    res.status(503).json({ error: 'Your missed calls could not be loaded', code: 'MISSED_CALLS_FAILED' });
+  }
+});
+
+router.get('/missed-calls/:id/voicemail', async (req, res) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(404).json({ error: 'Voicemail not found' });
+    const ctx = await techLineContext(req.technicianId, { strict: true });
+    const stored = ctx && await ownVoicemailUrl(req, ctx.line.number, req.params.id);
+    if (!stored) return res.status(404).json({ error: 'Voicemail not found' });
+    const audio = await fetchTwilioRecording(stored);
+    if (!audio) return res.status(502).json({ error: 'The voicemail could not be loaded' });
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.send(audio);
+  } catch (err) {
+    logger.error(`[tech-line] voicemail failed (${String(err?.code || err?.name || 'error')})`);
+    return res.status(500).json({ error: 'The voicemail could not be loaded' });
+  }
+});
+
 const resolveSmsRouteTarget = (req) => (req.body?.replyToNoticeId != null
   ? resolveReplyNoticeTarget(req, req.body.replyToNoticeId, req.body?.scheduledServiceId)
   : visitTarget(req, req.body?.scheduledServiceId, req.body?.target));
-const smsClaimKey = (target, body) => (target.target === 'onsite'
-  ? `tech-line-text:onsite:${target.visit.id}:${sentBodyHash(body)}`
-  : `tech-line-text:${target.customer.id}:${sentBodyHash(body)}`);
+// The photos are part of the text: two photo-only texts are not one double submit.
+const smsClaimKey = (target, body, media) => {
+  const hash = sentBodyHash([body, ...media.map((m) => m.key)].join('\n'));
+  return target.target === 'onsite' ? `tech-line-text:onsite:${target.visit.id}:${hash}` : `tech-line-text:${target.customer.id}:${hash}`;
+};
 const bridgeConflictQuery = (target, lineNumber) => (target.target === 'onsite'
   ? { source: 'tech-click', toPhone: target.to, fromPhone: lineNumber }
   : { source: 'tech-click', customerId: target.customer.id, fromPhone: lineNumber });
@@ -141,14 +177,16 @@ function bridgeCallPayload({ req, ctx, target }) {
 router.post('/sms', async (req, res, next) => {
   try {
     const body = String(req.body?.body || '').trim();
-    if (!body) return res.status(400).json({ error: 'Message is required' });
+    const photos = await resolveStaffTextMedia(req.body);
+    if (photos.error) return res.status(photos.status).json({ error: photos.error });
+    if (!body && !photos.media.length) return res.status(400).json({ error: 'Message or photo is required' });
     if (body.length > MAX_TEXT_CHARS) return res.status(400).json({ error: `Message must be ${MAX_TEXT_CHARS} characters or fewer` });
     const ctx = await techLineContext(req.technicianId, { strict: true });
     if (!ctx) return res.status(409).json({ error: 'You have no tech line assigned', code: 'NO_TECH_LINE' });
     const target = await resolveSmsRouteTarget(req);
     if (target.error) return res.status(target.status).json({ error: target.error, ...(target.code ? { code: target.code } : {}) });
 
-    const out = await sendClaimedText({ actor: req, ctx, target, body, claimKey: smsClaimKey(target, body) });
+    const out = await sendClaimedText({ actor: req, ctx, target, body, claimKey: smsClaimKey(target, body, photos.media), metadata: photos.media.length ? photos.metadata : null });
     res.status(out.status).json(out.json);
   } catch (err) { next(sanitized(err, 'text')); }
 });

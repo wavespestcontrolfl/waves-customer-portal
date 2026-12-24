@@ -7,6 +7,7 @@ const { DEAD_BELL_BASELINE_REL, checkDeadBellBaselineGrowth } = require('./lib/d
 const { PAID_SDK_BASELINE_REL, checkPaidSdkBaselineGrowth } = require('./lib/paid-sdk-guards');
 const { DIRECT_MOVE_BASELINE_REL, checkDirectVisitMoveBaselineGrowth } = require('./lib/direct-visit-move-guards');
 const { PRELAUNCH_BASELINE_REL, checkPrelaunchFenceBaselineGrowth } = require('./lib/prelaunch-fences');
+const { runCodeHealth } = require('./lib/code-health-fences');
 const { reportOutcome } = require('./lib/check-outcome');
 const GIT_OPTS = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] };
 const ZERO_SHA = '0000000000000000000000000000000000000000';
@@ -81,15 +82,16 @@ function runAiFenceChecks(opts) {
   const { violations: godViolations, acceptedHits: godAccepted } = checkGodFileDiff(cwd, mergeBase, headRef, opts, env);
   const diffErrors = opts.baselineAccepted ? [] : [...remoteErrors, ...baselineRefs.flatMap((ref) => checkBaselineDiff(cwd, ref, headRef, env))];
   const baselineErrors = [...new Set([...baseErrors, ...diffErrors])];
-  return { ok: godViolations.length === 0 && baselineErrors.length === 0, skipped: false, godViolations, godAccepted, baselineErrors };
+  const health = runCodeHealth(cwd, mergeBase, headRef, { env, skipSimilarity: opts.skipSimilarity });
+  return { ok: godViolations.length === 0 && baselineErrors.length === 0 && health.blocking === 0, skipped: false, godViolations, godAccepted, baselineErrors, health };
 }
 
 function outcomeOf(res) {
   if (res.skipped) return ['skipped', 'git found no base to compare with'];
   if (res.ok) return ['ran', 'passed'];
-  const checked = res.godViolations.length > 0 || res.baselineErrors.some((e) => !e.startsWith('cannot resolve '));
+  const checked = res.godViolations.length > 0 || res.health.blocking > 0 || res.baselineErrors.some((e) => !e.startsWith('cannot resolve '));
   return checked
-    ? ['blocked', `${res.godViolations.length + res.baselineErrors.length} code fence problem(s)`]
+    ? ['blocked', `${res.godViolations.length + res.baselineErrors.length + res.health.blocking} code fence problem(s)`]
     : ['skipped', `${res.baselineErrors[0]} (push stopped)`];
 }
 
@@ -124,6 +126,9 @@ function main() {
     res.baselineErrors.forEach((e) => console.error(`[ai-fences]   ${e}`));
     console.error('[ai-fences] Reuse an existing scheduler/public API, or set AI_FENCE_BASELINE_ACCEPTED="<reason>".');
   }
+  res.health?.notes.forEach((n) => console.log(`[code-health] ${n}`));
+  res.health?.messages.forEach((m) => console.log(`[code-health] ${res.health.blocking ? 'FOUND' : 'WARNING (does not stop the push)'} ${m}`));
+  if (res.health?.blocking) console.error(`[ai-fences] BLOCKED — ${res.health.blocking} new import(s) point the wrong way between layers (CODE_HEALTH_BLOCK=1).`);
   reportOutcome(...outcomeOf(res));
   if (!res.ok) process.exit(1);
 }

@@ -1,9 +1,10 @@
 // admin-ui-standard: v1
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { setDictationPending } from "../../hooks/dictationPending";
 import DictationTalkBar, { talkBarPhase } from "./DictationTalkBar";
+import { boxArea, fitsUncut, insideArea, isCovered, onScrollRest } from "../../lib/rideWithBox";
 
 /**
  * DictationButton — Waves talk-to-text mic for ask bars and dedicated fields.
@@ -11,8 +12,9 @@ import DictationTalkBar, { talkBarPhase } from "./DictationTalkBar";
  * Tap to start: the shared Claude-style Waves talk bar covers the ask line (or
  * docks along the bottom of a non-empty text box) with Cancel (X), a moving
  * sound wave, timer, and a yellow Check button. Tapping Check finishes the
- * recording so words land in the field; the caller's Ask / Send stays a
- * separate tap.
+ * recording so words land in the field. A caller that passes `onDone` hears
+ * once those words are in (a Waves AI box sends then); everywhere else Send
+ * stays a separate tap.
  */
 export function dictationButtonLabel({ starting, uploading, listening, title = "Dictate" }) {
   if (uploading) return "Transcribing";
@@ -20,64 +22,9 @@ export function dictationButtonLabel({ starting, uploading, listening, title = "
   return listening ? "Stop dictation" : title;
 }
 
-const BUBBLE_MAX_CHARS = 160;
-const WIDE_BUBBLE_MAX_CHARS = 320;
-const BUBBLE_LINE_PX = 20;
 const OVERLAY_Z = 10000;
 const SLIM_BAR_H = 54;
 const FIELD_BAR_H = 64;
-
-function bubbleText(text, maxChars = BUBBLE_MAX_CHARS) {
-  const clean = String(text || "").replace(/\s+/g, " ").trim();
-  return clean.length > maxChars ? `…${clean.slice(clean.length - maxChars).replace(/^\S*\s/, "")}` : clean;
-}
-
-// Retained for legacy HomeNoteSection live-words preview.
-export function LiveWordsBubble({ text, fullWidth = false }) {
-  const maxChars = fullWidth ? WIDE_BUBBLE_MAX_CHARS : BUBBLE_MAX_CHARS;
-  const box = fullWidth
-    ? {
-        display: "block",
-        boxSizing: "border-box",
-        width: "100%",
-        padding: "8px 12px",
-        borderRadius: 12,
-        fontSize: 14,
-        lineHeight: `${BUBBLE_LINE_PX}px`,
-        wordBreak: "break-word",
-      }
-    : {
-        display: "inline-flex",
-        flexDirection: "column-reverse",
-        overflow: "hidden",
-        boxSizing: "border-box",
-        height: BUBBLE_LINE_PX * 2 + 12,
-        maxWidth: "15rem",
-        padding: "6px 10px",
-        borderRadius: 12,
-        fontSize: 14,
-        lineHeight: `${BUBBLE_LINE_PX}px`,
-        verticalAlign: "middle",
-        wordBreak: "break-word",
-      };
-  return (
-    <span
-      data-testid="dictation-live-words"
-      data-focused-box-mic="true"
-      aria-live="off"
-      className="waves-dictation-card text-ui-body text-ink-secondary"
-      style={box}
-    >
-      {fullWidth ? (
-        <span style={{ display: "flex", flexDirection: "column-reverse", overflow: "hidden", maxHeight: BUBBLE_LINE_PX * 3 }}>
-          <span>{bubbleText(text, maxChars)}</span>
-        </span>
-      ) : (
-        <span>{bubbleText(text, maxChars)}</span>
-      )}
-    </span>
-  );
-}
 
 // The one mic drawing every staff talk-to-text button shows.
 export function MicGlyph({ size = 23 }) {
@@ -121,10 +68,7 @@ function overlayHostFor(el) {
   return modal || (typeof document !== "undefined" ? document.body : null);
 }
 
-function computeOverlayBox(anchorEl, barHeight) {
-  if (!anchorEl || typeof window === "undefined") return null;
-  const field = findCompanionField(anchorEl);
-  if (!field) return null;
+function computeOverlayBox(anchorEl, field, barHeight, { area, clippers }) {
   const fieldRect = field.getBoundingClientRect();
   if (fieldRect.width < 100 || fieldRect.height < 24) return null;
   const micRect = anchorEl.getBoundingClientRect();
@@ -141,7 +85,13 @@ function computeOverlayBox(anchorEl, barHeight) {
     ? fieldRect.bottom - barHeight
     : fieldRect.top + (fieldRect.height - barHeight) / 2;
   const top = Math.max(8, Math.min(viewBottom - barHeight - 8, rawTop));
-  return { style: { top, left, width, zIndex: OVERLAY_Z }, docked: hasDraft, host: overlayHostFor(field) };
+  // Over its box, the bar sits in the box's own area and scrolls with it. When the box is off screen, or something
+  // would cover the bar or cut it off, it floats over the page so a recording can always be finished.
+  const barBox = { top, left, width, height: barHeight };
+  if (top === rawTop && fitsUncut(clippers, barBox) && !isCovered({ area, clippers }, barBox)) {
+    return { style: { ...insideArea(area, { top, left }), width, margin: 0, zIndex: 3 }, docked: hasDraft, host: area, rides: true };
+  }
+  return { style: { top, left, width, zIndex: OVERLAY_Z }, docked: hasDraft, host: overlayHostFor(field), rides: false };
 }
 
 function useTalkOverlay(anchorRef, active, barHeight) {
@@ -151,13 +101,25 @@ function useTalkOverlay(anchorRef, active, barHeight) {
       setOverlay(null);
       return undefined;
     }
-    const update = () => setOverlay(computeOverlayBox(anchorRef.current, barHeight));
+    const field = findCompanionField(anchorRef.current);
+    if (!field) return undefined;
+    const spot = boxArea(field);
+    let rides = false;
+    const update = () => {
+      const next = computeOverlayBox(anchorRef.current, field, barHeight, spot);
+      rides = Boolean(next?.rides);
+      setOverlay(next);
+    };
+    const rest = onScrollRest(update);
+    const onScroll = () => (rides ? rest.moved() : update());
     update();
     window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
+      rest.stop();
+      spot.release();
       window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [anchorRef, active, barHeight]);
   return overlay;
@@ -169,7 +131,7 @@ function ActiveTalkBar({ spacerRef, size, overlay, barProps }) {
   const measuredFor = useRef(null);
   useLayoutEffect(() => {
     const host = overlay?.host;
-    if (!host || host === document.body || !portalRef.current) return;
+    if (!host || overlay.rides || host === document.body || !portalRef.current) return;
     const key = `${overlay.style.left},${overlay.style.top}`;
     if (measuredFor.current?.key === key && measuredFor.current.host === host) return;
     measuredFor.current = { key, host };
@@ -184,7 +146,7 @@ function ActiveTalkBar({ spacerRef, size, overlay, barProps }) {
   if (!overlay?.host) {
     return <span ref={spacerRef} className="inline-flex min-w-0 flex-1">{talkBar}</span>;
   }
-  const shift = nudge.host === overlay.host ? nudge : { x: 0, y: 0 };
+  const shift = nudge.host === overlay.host && !overlay.rides ? nudge : { x: 0, y: 0 };
   const style = { ...overlay.style, left: overlay.style.left + shift.x, top: overlay.style.top + shift.y };
   return (
     <>
@@ -195,7 +157,7 @@ function ActiveTalkBar({ spacerRef, size, overlay, barProps }) {
         style={{ width: size, height: size, visibility: "hidden", pointerEvents: "none" }}
       />
       {createPortal(
-        <div ref={portalRef} className="fixed" data-focused-box-mic="true" style={style}>
+        <div ref={portalRef} className={overlay.rides ? "absolute" : "fixed"} data-focused-box-mic="true" style={style}>
           {talkBar}
         </div>,
         overlay.host,
@@ -210,8 +172,23 @@ function useDictationPendingSync(pending, onPendingChange) {
   useEffect(() => { setDictationPending(pendingId, pending); return () => setDictationPending(pendingId, false); }, [pending, pendingId]);
 }
 
+// Calls `onDone` once per recording: the user tapped Check and its words have
+// landed. A cancel, or a recording that ended by itself, leaves the words in
+// the field for the user to read and send.
+function useDone(onDone, landed, setLanded, phase) {
+  const finishedRef = useRef(false);
+  useEffect(() => {
+    if (!landed || phase) return;
+    setLanded(false);
+    if (finishedRef.current) onDone?.();
+    finishedRef.current = false;
+  }, [landed, phase, onDone, setLanded]);
+  return finishedRef;
+}
+
 export default function DictationButton({
   onAppend,
+  onDone,
   title = "Dictate",
   size = 44,
   disabled = false,
@@ -219,17 +196,27 @@ export default function DictationButton({
   dictationContext,
   clipHandler,
   onPendingChange,
+  onActiveChange,
   resendWanted,
 }) {
   const spacerRef = useRef(null);
   const finishRef = useRef(null);
-  const dict = useSpeechDictation(onAppend, { uploadServiceId, clipHandler, dictationContext, resendWanted, micRef: finishRef });
+  const [landed, setLanded] = useState(false);
+  const append = (...args) => { onAppend?.(...args); setLanded(true); };
+  const dict = useSpeechDictation(append, { uploadServiceId, clipHandler, dictationContext, resendWanted, micRef: finishRef });
 
   const phase = talkBarPhase(dict);
+  const finishedRef = useDone(onDone, landed, setLanded, phase);
+  const start = (event) => { finishedRef.current = false; dict.toggle(event); };
+  const finish = (event) => { finishedRef.current = true; dict.toggle(event); };
+  // Running in either mode; `onPendingChange` covers uploaded recordings only.
+  const active = Boolean(phase);
+  useEffect(() => { onActiveChange?.(active); return () => onActiveChange?.(false); }, [active, onActiveChange]);
   useDictationPendingSync(Boolean(dict.mode === "upload" && phase), onPendingChange);
   useEffect(() => { if (disabled && dict.listening) dict.cancel(); }, [disabled, dict.listening, dict.cancel]);
 
-  const cancelActive = (phase === "starting" || dict.mode === "speech") ? dict.cancel : dict.abandon;
+  const stopActive = (phase === "starting" || dict.mode === "speech") ? dict.cancel : dict.abandon;
+  const cancelActive = useCallback(() => { finishedRef.current = false; stopActive(); }, [finishedRef, stopActive]);
   useEscapeAbandon(phase === "starting" || phase === "recording", cancelActive);
 
   const barSize = size >= 48 ? "default" : "slim";
@@ -242,13 +229,13 @@ export default function DictationButton({
         spacerRef={spacerRef}
         size={size}
         overlay={overlay}
-        barProps={{ phase, size: barSize, elapsedSeconds: dict.elapsedSeconds, audioLevel: dict.audioLevel, liveText: dict.liveText, onCancel: cancelActive, onFinish: dict.toggle, finishRef }}
+        barProps={{ phase, size: barSize, elapsedSeconds: dict.elapsedSeconds, audioLevel: dict.audioLevel, liveText: dict.liveText, onCancel: cancelActive, onFinish: finish, finishRef }}
       />
     );
   }
   const label = dictationButtonLabel({ starting: dict.starting, uploading: dict.uploading, listening: dict.listening, title });
   return (
-    <button ref={spacerRef} type="button" onClick={dict.toggle} disabled={disabled} title={label} aria-label={label} aria-pressed={false} className="ui-mic u-focus-ring" style={{ "--mic-size": `${size}px` }}>
+    <button ref={spacerRef} type="button" onClick={start} disabled={disabled} title={label} aria-label={label} aria-pressed={false} className="ui-mic u-focus-ring" style={{ "--mic-size": `${size}px` }}>
       <MicGlyph size={Math.round(size * 0.52)} />
     </button>
   );

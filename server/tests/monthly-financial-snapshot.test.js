@@ -143,9 +143,9 @@ describe('office cost math', () => {
 });
 
 describe('office categories', () => {
-  test('the list is exactly the five office categories; field and non-office costs are not in it', () => {
-    expect(svc.OFFICE_CATEGORIES).toEqual(['Legal & Professional', 'Office Expenses', 'Utilities', 'Software & Technology', 'Home Office']);
-    for (const out of ['Insurance', 'Vehicle', 'Advertising', 'Interest', 'Taxes & Licenses', 'Supplies', 'Depreciation']) {
+  test('the list is exactly the six office categories; field and non-office costs are not in it', () => {
+    expect(svc.OFFICE_CATEGORIES).toEqual(['Legal & Professional', 'Office Expenses', 'Utilities', 'Software & Technology', 'AI Tools', 'Home Office']);
+    for (const out of ['Insurance', 'Vehicle', 'Advertising', 'Interest', 'Taxes & Licenses', 'Supplies', 'Tools & Equipment', 'Uniforms', 'Depreciation']) {
       expect(svc.OFFICE_CATEGORIES).not.toContain(out);
     }
   });
@@ -303,9 +303,11 @@ describe('runMonthlyFinancialSnapshots', () => {
             select: () => Promise.resolve(rows),
             insert: (row) => { pending = row; return q; },
             onConflict: () => q,
-            merge: async () => {
+            merge: () => q,
+            returning: async () => {
               if (failOn && pending.month === failOn) throw new Error(`write of ${failOn} failed`);
               writes.push(pending);
+              return [pending];
             },
           };
           return q;
@@ -449,6 +451,43 @@ describe('runMonthlyFinancialSnapshots', () => {
     const pair = (at) => [fresh('2027-01-01', { computed_at: new Date(at) }), fresh('2026-12-01', { computed_at: new Date(at) })];
     expect((await svc.runMonthlyFinancialSnapshots({ now, catchUp: true, db: runDb({ rows: pair('2027-02-02T04:59:00Z') }).db })).skipped).toBeNull();
     expect((await svc.runMonthlyFinancialSnapshots({ now, catchUp: true, db: runDb({ rows: pair('2027-02-02T05:01:00Z') }).db })).skipped).toBe('already_written');
+  });
+});
+
+describe('runDailyFinancialSnapshots', () => {
+  const PNL = { revenue: { total: 900 }, netIncome: 100, netMargin: 0.11, coverage: { complete: true } };
+  // Counts the transactions: the pair run is one for both months, the books refresh one per month it looks at.
+  const dailyDb = ({ failFirst = false } = {}) => {
+    const state = { transactions: 0 };
+    const db = makeDb({ monthly_financial_snapshots: [] });
+    db.transaction = async (cb) => {
+      state.transactions += 1;
+      if (failFirst && state.transactions === 1) throw new Error('pair failed');
+      return cb(makeDb({
+        expenses: { first: { total: '100' } }, service_records: { first: { n: '10', revenue: '1000' } }, company_financials: { first: null },
+        // The write returns one row; the refresh finds none stored.
+        monthly_financial_snapshots: Object.assign([{}], { first: false }),
+      }));
+    };
+    return { db, state };
+  };
+
+  test.each([
+    ['the 1st', '2026-12-01T10:35:00Z', 3],
+    ['the 2nd: the pair, then the refresh', '2026-12-02T10:35:00Z', 4],
+    ['the 7th, pair missing: the catch-up, then the refresh', '2026-12-07T10:35:00Z', 4],
+    ['the 8th', '2026-12-08T10:35:00Z', 3],
+  ])('%s', async (_n, now, transactions) => {
+    mockBuildPnl.mockResolvedValue(PNL);
+    const { db, state } = dailyDb();
+    await svc.runDailyFinancialSnapshots({ now: new Date(now), db });
+    expect(state.transactions).toBe(transactions);
+  });
+
+  test('a failed pair run throws before any refresh', async () => {
+    const { db, state } = dailyDb({ failFirst: true });
+    await expect(svc.runDailyFinancialSnapshots({ now: new Date('2026-12-02T10:35:00Z'), db })).rejects.toThrow('pair failed');
+    expect(state.transactions).toBe(1);
   });
 });
 

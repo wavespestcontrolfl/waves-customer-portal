@@ -35,6 +35,7 @@ const { ROLES, STATUSES, lastTenDigits, CONTACT_PHONE_LAST_TEN_SQL } = require('
 const { isEnabled } = require('../config/feature-gates');
 const RecruitingComms = require('../services/recruiting-comms');
 const JobOffers = require('../services/job-offers');
+const { applyListSearch } = require('../services/list-search-sql');
 const { normalizePrehireChecks, applyPrehireCheckPatch } = require('../services/prehire-checks');
 const { computeTriageSignals } = require('../services/job-application-screen');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
@@ -172,20 +173,18 @@ async function samePhoneApplications(row) {
   }
 }
 
-function escapeLikePattern(value) {
-  return String(value).replace(/[\\%_]/g, '\\$&');
-}
-
+// Every typed word has to match, in any field, and a phone number matches by its digits.
 function applySearchFilter(query, rawQuery) {
   const q = typeof rawQuery === 'string' ? rawQuery.trim().slice(0, 100) : '';
-  if (!q) return query;
-  const pattern = `%${escapeLikePattern(q)}%`;
-  return query.where(function searchWhere() {
-    this.whereRaw("COALESCE(contact_snapshot->>'name', '') ILIKE ? ESCAPE '\\'", [pattern])
-      .orWhereRaw("COALESCE(contact_snapshot->>'phone', '') ILIKE ? ESCAPE '\\'", [pattern])
-      .orWhereRaw("COALESCE(contact_snapshot->>'email', '') ILIKE ? ESCAPE '\\'", [pattern])
-      .orWhereRaw("COALESCE(contact_snapshot->>'city', '') ILIKE ? ESCAPE '\\'", [pattern])
-      .orWhereRaw("COALESCE(ai_screen->>'summary', '') ILIKE ? ESCAPE '\\'", [pattern]);
+  return applyListSearch(query, q, {
+    textExprs: [
+      "(contact_snapshot->>'name')",
+      "(contact_snapshot->>'phone')",
+      "(contact_snapshot->>'email')",
+      "(contact_snapshot->>'city')",
+      "(ai_screen->>'summary')",
+    ],
+    phoneExprs: ["(contact_snapshot->>'phone')"],
   });
 }
 

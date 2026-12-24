@@ -334,7 +334,7 @@ async function ringUnknownOfficeText(args) {
   }
 }
 
-async function ringSmsReplyBell({ customer, From, MessageSid, message, afterRead, leadPreference, isReaction }) {
+async function ringSmsReplyBell({ customer, From, MessageSid, message, afterRead, leadPreference, isReaction, techLine }) {
   if (!customer && typeof afterRead !== 'function') throw new Error('Unknown SMS delivery requires read reconciliation');
   const { triggerNotification } = require('./notification-triggers');
   const unifiedStillUnread = () => db('messages').where({ channel: 'sms', twilio_sid: MessageSid }).first('is_read')
@@ -345,11 +345,13 @@ async function ringSmsReplyBell({ customer, From, MessageSid, message, afterRead
   let dedupeKey = `sms-reply:${MessageSid}`;
   let existingBell = null;
   const payload = { fromName: null, fromPhone: From, message, threadId: null, twilioSid: MessageSid, leadPreference };
+  // One piece of a longer number (a card sent in parts) is marked here: the alert sees only this one text.
+  payload.billing = await require('./tech-visit-texts').isPieceOfNumber(db, { from: From, body: message, messageSid: MessageSid });
   if (isReaction) {
     payload.message = formatLoudReactionPreview(message);
     payload.isReaction = true;
   }
-  const triggerOpts = { beforePush: unifiedStillUnread, dedupeKey };
+  const triggerOpts = { beforePush: unifiedStillUnread, dedupeKey, techLine };
   if (customer) {
     dedupeKey = threadBellKey(customer.id);
     const arrivedAtMs = await receivedAtMs(MessageSid);

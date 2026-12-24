@@ -50,7 +50,7 @@ const TRIGGER_BELL_ALLOWLIST = new Set([
   // alert list". The morning summary is the one non-customer phone banner the owner asked for. It is pushOnly, so it
   // never writes a bell row, but the policy still gates the push once per event.
   'waiting_summary',
-  // Owner 2026-11-04, "banner": the owner's 7 PM open-visit nudge arrives as a phone banner instead of a text. pushOnly
+  // Owner 2026-11-04, "banner": the owner's evening open-visit nudge arrives as a phone banner instead of a text. pushOnly
   // like the morning banner, so no bell row, but the policy still gates the push once per event.
   'open_visits_nudge',
   // Owner 2026-11-19 (plan page "Lead to Customer Plan", phase 1): the 9 AM "Call today" estimate banner, pushOnly like the
@@ -163,7 +163,9 @@ const CATEGORY_BELL_ALLOWLIST = new Set([
 // schedule_conflict (owner ruling 2026-11-27): dispatch slot clashes and
 // recurring scheduling conflicts ring by default while staying owner-silenceable
 // via Push Settings (category:schedule_conflict).
-const DEFAULT_ON_CATEGORIES = new Set(['estimate_change_request', 'customer_landline_from_call', 'visit_prep_photos', 'typed_decisions', 'llm_cost', 'review_low_rating', 'truck_kit', 'access_codes', 'payroll', 'estimate_stuck', 'schedule_conflict', 'truck_photo_check']);
+// email_digest, email_rescue_review (owner 2026-12-23): the only word on mail the spam agent held or blocked, and on a
+// known sender left in Gmail's Spam folder.
+const DEFAULT_ON_CATEGORIES = new Set(['email_digest', 'email_rescue_review', 'estimate_change_request', 'customer_landline_from_call', 'visit_prep_photos', 'typed_decisions', 'llm_cost', 'review_low_rating', 'truck_kit', 'access_codes', 'payroll', 'estimate_stuck', 'schedule_conflict', 'truck_photo_check']);
 
 const OVERRIDABLE_CATEGORIES = [
   // Owner ruling 2026-08-28: customer communication only. These no longer

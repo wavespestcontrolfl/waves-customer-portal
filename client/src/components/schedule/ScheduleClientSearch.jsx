@@ -16,7 +16,10 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { X } from 'lucide-react';
 import { adminFetch } from '../../utils/admin-fetch';
 import { etDateString, TIMEZONE } from '../../lib/timezone';
-import { cn, SearchInput } from '../ui';
+import { useIntelligenceBarActions } from '../../hooks/useIntelligenceBarPageData';
+import { Button, cn, SearchInput } from '../ui';
+import AskBarTools from '../admin/AskBarTools';
+import DictationButton from '../tech/DictationButton';
 import DidYouMean, { isApproximateRow } from '../admin/DidYouMean';
 import { formatTimeWindow } from './timeWindow';
 
@@ -54,11 +57,133 @@ function groupByCustomer(services) {
   return Array.from(groups.values());
 }
 
+// Debounced search. Omitting `status` lets the endpoint apply its default
+// (exclude cancelled/rescheduled) so only live upcoming appointments show.
+// `loadMore` adds the next page; `more` is its state: idle, loading or failed.
+const PAGE_SIZE = 50;
+const NO_VISITS = { results: [], total: 0, page: 0, loading: false, error: null, more: 'idle' };
+
+function fetchVisits(q, page, signal) {
+  return adminFetch(
+    `/admin/schedule/list?search=${encodeURIComponent(q)}&from=${etDateString()}&limit=${PAGE_SIZE}&page=${page}&suggest=1`,
+    { signal },
+  );
+}
+
+function useUpcomingVisits(query) {
+  const q = query.trim();
+  const [state, setState] = useState(NO_VISITS);
+  const requestRef = useRef(null);
+
+  useEffect(() => {
+    if (q.length < 2) {
+      setState(NO_VISITS);
+      return undefined;
+    }
+    const request = new AbortController();
+    requestRef.current = request;
+    setState({ ...NO_VISITS, loading: true });
+    const t = setTimeout(() => {
+      fetchVisits(q, 1, request.signal)
+        .then((d) => {
+          if (!request.signal.aborted) setState({ ...NO_VISITS, results: d.services || [], total: d.total || 0, page: 1 });
+        })
+        .catch((e) => {
+          if (!request.signal.aborted) setState({ ...NO_VISITS, error: e.message || 'Search failed' });
+        });
+    }, 250);
+    return () => {
+      request.abort();
+      clearTimeout(t);
+    };
+  }, [q]);
+
+  const loadMore = () => {
+    const { signal } = requestRef.current;
+    const page = state.page + 1;
+    setState((prev) => ({ ...prev, more: 'loading' }));
+    fetchVisits(q, page, signal)
+      .then((d) => {
+        if (signal.aborted) return;
+        setState((prev) => {
+          const seen = new Set(prev.results.map((svc) => svc.id));
+          const added = (d.services || []).filter((svc) => !seen.has(svc.id));
+          return { ...prev, results: [...prev.results, ...added], total: d.total || 0, page, more: 'idle' };
+        });
+      })
+      .catch(() => {
+        if (!signal.aborted) setState((prev) => ({ ...prev, more: 'failed' }));
+      });
+  };
+  return { ...state, loadMore };
+}
+
+// The server pages the results; this says how many are showing and gets the rest.
+function MoreVisits({ page, total, more, onMore }) {
+  if (page * PAGE_SIZE >= total) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+      <span role={more === 'failed' ? 'alert' : 'status'} className={cn('text-14', more === 'failed' ? 'text-alert-fg' : 'text-ink-secondary')}>
+        {more === 'failed' ? 'Could not load more. Try again.' : `Showing ${page * PAGE_SIZE} of ${total}`}
+      </span>
+      <Button type="button" density="comfortable" disabled={more === 'loading'} onClick={onMore}>
+        {more === 'loading' ? 'Loading…' : 'Load'}
+      </Button>
+    </div>
+  );
+}
+
+// The same box as Waves AI above the page: the face alone at rest; "Search", the
+// plus and the mic once it is tapped.
+const SEARCH_WORDS = { channel: 'search' };
+
+function VisitSearchBox({ inputRef, autoFocus, query, setQuery, onType, inUse, onClear }) {
+  const { askPhotoRef } = useIntelligenceBarActions();
+  const [note, setNote] = useState(null);
+  useEffect(() => { if (!inUse) setNote(null); }, [inUse]);
+  // This search reads names, not pictures: Waves AI takes the photo and the words.
+  const sendPhoto = (files) => {
+    if (!askPhotoRef?.current?.(files, query.trim())) {
+      setNote('Waves AI is busy. Add the photo again when it finishes.');
+      return;
+    }
+    setNote(null);
+    setQuery('');
+  };
+  return (
+    <section aria-label="Appointment search" className={cn('ask-bar !mb-0', inUse && 'ask-bar--active')}>
+      <div className="ask-bar__line">
+        <SearchInput
+          className="ask-bar__search"
+          data-own-mic="true"
+          ref={inputRef}
+          autoFocus={autoFocus}
+          value={query}
+          onChange={(e) => onType(e.target.value)}
+          aria-label="Search"
+        />
+        {query && (
+          <button type="button" onClick={onClear} aria-label="Clear search" className="ask-bar__quiet ask-bar__clear u-focus-ring">
+            <X size={18} aria-hidden />
+          </button>
+        )}
+        <AskBarTools shown={inUse} addAttachments={sendPhoto}>
+          <DictationButton
+            title="Tap to talk"
+            size={38}
+            dictationContext={SEARCH_WORDS}
+            onAppend={(words) => setQuery((prev) => (prev ? `${prev.trimEnd()} ${words}` : words))}
+          />
+        </AskBarTools>
+      </div>
+      {note && <div role="status" className="ask-bar__note">{note}</div>}
+    </section>
+  );
+}
+
 export default function ScheduleClientSearch({ onSelect, className, autoFocus = false }) {
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
+  const { results, total, page, loading, error, more, loadMore } = useUpcomingVisits(query);
   const [open, setOpen] = useState(false);
   const containerRef = useRef(null);
   const inputRef = useRef(null);
@@ -66,7 +191,8 @@ export default function ScheduleClientSearch({ onSelect, className, autoFocus = 
   // Dismiss the results panel on an outside click/tap.
   useEffect(() => {
     const handle = (e) => {
-      if (containerRef.current && !containerRef.current.contains(e.target)) {
+      // The recording strip is drawn outside this box and still belongs to it.
+      if (!containerRef.current?.contains(e.target) && !e.target.closest?.('[data-focused-box-mic="true"]')) {
         setOpen(false);
       }
     };
@@ -74,46 +200,13 @@ export default function ScheduleClientSearch({ onSelect, className, autoFocus = 
     return () => document.removeEventListener('pointerdown', handle, true);
   }, []);
 
-  // Debounced search. Omitting `status` lets the endpoint apply its default
-  // (exclude cancelled/rescheduled) so only live upcoming appointments show.
-  useEffect(() => {
-    const q = query.trim();
-    if (q.length < 2) {
-      setResults([]);
-      setError(null);
-      setLoading(false);
-      return;
-    }
-    const request = new AbortController();
-    setLoading(true);
-    const t = setTimeout(() => {
-      adminFetch(
-        `/admin/schedule/list?search=${encodeURIComponent(q)}&from=${etDateString()}&limit=50&suggest=1`,
-        { signal: request.signal },
-      )
-        .then((d) => {
-          if (request.signal.aborted) return;
-          setResults(d.services || []);
-          setError(null);
-          setLoading(false);
-        })
-        .catch((e) => {
-          if (request.signal.aborted) return;
-          setError(e.message || 'Search failed');
-          setResults([]);
-          setLoading(false);
-        });
-    }, 250);
-    return () => {
-      request.abort();
-      clearTimeout(t);
-    };
-  }, [query]);
-
   const clear = useCallback(() => {
     setQuery('');
     inputRef.current?.focus();
   }, []);
+
+  // Typing brings the results back after a press outside put them away.
+  const type = (text) => { setQuery(text); setOpen(true); };
 
   function handleSelect(svc) {
     setQuery('');
@@ -126,37 +219,20 @@ export default function ScheduleClientSearch({ onSelect, className, autoFocus = 
   const showPanel = open && trimmed.length >= 2;
   const groups = groupByCustomer(results);
 
+  // Keyboard users leave with Tab.
+  const onBlur = (e) => {
+    if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+  };
+
   // Leave space below the keyboard for the date, address and first result.
   useEffect(() => {
     if (showPanel && window.innerWidth < 768) containerRef.current?.scrollIntoView?.({ block: 'start' });
   }, [showPanel]);
 
   return (
-    <div ref={containerRef} className={cn('relative scroll-mt-4', className)}>
-      <div className="relative">
-        <SearchInput
-          className="[&_input]:!pr-11 [&_input::-webkit-search-cancel-button]:hidden"
-          ref={inputRef}
-          autoFocus={autoFocus}
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setOpen(true);
-          }}
-          onFocus={() => setOpen(true)}
-          aria-label="Search"
-        />
-        {query && (
-          <button
-            type="button"
-            onClick={clear}
-            aria-label="Clear search"
-            className="absolute right-0 top-1/2 -translate-y-1/2 inline-flex items-center justify-center h-11 w-11 bg-transparent border-0 text-ink-secondary hover:text-zinc-900 u-focus-ring rounded-xs"
-          >
-            <X size={16} strokeWidth={1.75} />
-          </button>
-        )}
-      </div>
+    <div ref={containerRef} className={cn('relative scroll-mt-4', className)} onFocus={() => setOpen(true)} onBlur={onBlur}>
+      <VisitSearchBox inputRef={inputRef} autoFocus={autoFocus} query={query} setQuery={setQuery} onType={type}
+        inUse={open || Boolean(query)} onClear={clear} />
 
       {showPanel && (
         <div className="relative mt-1 z-40 max-h-[50dvh] overflow-y-auto rounded-[12px] border border-solid border-[var(--waves-ice-border)] bg-white shadow-sm md:absolute md:left-0 md:right-0 md:top-full md:max-h-[60vh]">
@@ -202,6 +278,7 @@ export default function ScheduleClientSearch({ onSelect, className, autoFocus = 
                 ))}
               </div>
             ))}
+          <MoreVisits {...{ page, total, more }} onMore={loadMore} />
         </div>
       )}
     </div>

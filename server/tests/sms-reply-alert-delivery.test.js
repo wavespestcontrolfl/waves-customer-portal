@@ -234,6 +234,25 @@ describe('known-sender thread bell', () => {
   const lastCall = () => triggerNotification.mock.calls.at(-1);
   const openRow = (over = {}) => ({ read_at: null, done_at: null, metadata: { payload: { twilioSid: 'SM-1', textCount: 1 }, dedupeKey: 'sms-thread:cust-1' }, ...over });
 
+  test('a text to a technician\'s own line rings the office only: tech-line.js already told the technician', async () => {
+    await ring();
+    expect(lastCall()[2].techLine).toBeUndefined();
+    await delivery.ringSmsReplyBell({ customer, From: input.From, MessageSid: 'SM-3', message: 'Hi', techLine: '+19415550188' });
+    expect(lastCall()[2]).toMatchObject({ techLine: '+19415550188' });
+  });
+
+  test('one piece of a card number sent in parts is marked as billing; any other text is not', async () => {
+    const texts = require('../services/tech-visit-texts');
+    const piece = jest.spyOn(texts, 'isPieceOfNumber').mockResolvedValue(true);
+    try {
+      await ring('SM-4', '4242');
+      expect(piece).toHaveBeenCalledWith(expect.anything(), { from: input.From, body: '4242', messageSid: 'SM-4' });
+      expect(lastCall()[1].billing).toBe(true);
+    } finally { piece.mockRestore(); }
+    await ring();
+    expect(lastCall()[1].billing).toBe(false);
+  });
+
   test('keys the row on the customer and asks for an in-place refresh that bumps it, deciding the count under the lock', async () => {
     await ring();
     const [key, payload, options] = lastCall();

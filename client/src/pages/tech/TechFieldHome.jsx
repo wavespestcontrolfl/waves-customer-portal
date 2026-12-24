@@ -8,6 +8,7 @@ import { formatETTime } from '../../lib/timezone';
 import { interleaveWithReminders, techStopMinutes } from '../../components/schedule/inlineReminders';
 import EmailBouncedNote from '../../components/schedule/EmailBouncedNote';
 import { TechRouteReminderCard } from '../../components/schedule/InlineReminderCard';
+import { UnfinishedPriorVisitsStrip } from '../../components/tech/UnfinishedVisits';
 import { TechFieldWinCardSlot } from '../../components/techRewards/TechLeanScoreboardCards';
 
 // Today's tool gaps (/api/tech/truck-check `gaps`) by the
@@ -49,7 +50,7 @@ function FeaturedStopActions({ stop, sameCommunity, onOpen, disabled }) {
       {service.gateGuidance && <GateNavigationPanel key={service.id} service={service} sameCommunity={Boolean(sameCommunity)} />}
       <div className={showDirections ? 'tf-actions tf-actions-pair' : 'tf-actions'}>
         {showDirections && <a className="tf-button tf-btn-outline" href={stopDirectionsHref(service)} target="_blank" rel="noopener noreferrer"><Navigation aria-hidden="true" />Directions</a>}
-        <button type="button" className="tf-button tf-primary" onClick={() => onOpen(stop)} disabled={disabled}>Open visit <ArrowRight aria-hidden="true" /></button>
+        <button type="button" className="tf-button tf-primary" onClick={() => onOpen(stop)} disabled={disabled}>Open <ArrowRight aria-hidden="true" /></button>
       </div>
     </>
   );
@@ -207,41 +208,6 @@ function SideColumn({ handoffCards, scheduleChanges, truckCheck, timeClock, hide
   );
 }
 
-function UnfinishedPriorVisitsStrip({ visits = [] }) {
-  if (!Array.isArray(visits) || !visits.length) return null;
-  const onSite = visits.filter((v) => v.status === 'on_site');
-  const enRoute = visits.filter((v) => v.status === 'en_route');
-  const ordered = [...onSite, ...enRoute];
-  return (
-    <section className="tf-card" aria-label="Unfinished visits from prior days">
-      <div className="tf-card-top">
-        <strong>Unfinished visits ({ordered.length})</strong>
-        <span className="tf-muted">
-          {[onSite.length ? `${onSite.length} on site` : '', enRoute.length ? `${enRoute.length} en route` : ''].filter(Boolean).join(' · ')}
-        </span>
-      </div>
-      <div className="tf-list">
-        {ordered.map((visit) => {
-          const href = `/admin/dispatch?tab=schedule&date=${encodeURIComponent(visit.scheduledDate)}&completeService=${encodeURIComponent(visit.id)}&completeSheet=1`;
-          const badge = visit.status === 'on_site' ? 'On site' : 'En route';
-          return (
-            <div key={visit.id} className="tf-stop" style={{ cursor: 'default' }}>
-              <span className="tf-stop-copy">
-                <span className="tf-muted">
-                  <strong>{badge}</strong> · {visit.scheduledDate}{visit.windowStart ? ` · ${visit.windowStart}` : ''}
-                </span>
-                <strong>{visit.customerName}</strong>
-                <span className="tf-muted">{visit.serviceType}{visit.addressLine1 ? ` · ${visit.addressLine1}` : ''}</span>
-              </span>
-              <a className="tf-button tf-button-primary" href={href}>Finish</a>
-            </div>
-          );
-        })}
-      </div>
-    </section>
-  );
-}
-
 function MoreSection({ hideTimeClock, timecardSignoff, timekeeping }) {
   return (
     <div className="tf-page">
@@ -293,7 +259,7 @@ export default function TechFieldHome({ section, truckCheck, toolGaps, stops, in
   if (section === 'more') return <MoreSection hideTimeClock={hideTimeClock} timecardSignoff={timecardSignoff} timekeeping={timekeeping} />;
   // The saved-copy warning must sit above the visit view too: a reopen at a
   // persisted ?visit= URL lands here, never on the route list.
-  const savedNotice = notice && !error && <div role="status" className="tf-alert">{notice}<div><button type="button" className="tf-button" onClick={onRetry} disabled={loading || refreshing}>Try again</button></div></div>;
+  const savedNotice = notice && !error && <div role="status" className="tf-alert">{notice}<div><button type="button" className="tf-button" onClick={onRetry} disabled={loading || refreshing}>Retry</button></div></div>;
   if (visit) return <div className="tf-page">{savedNotice}{visit}</div>;
   const completed = stops.filter((stop) => stop.services.every((service) => service.status === 'completed')).length;
   const openCount = onSiteStopsOf(stops).length;
@@ -306,10 +272,10 @@ export default function TechFieldHome({ section, truckCheck, toolGaps, stops, in
       <TodayHeading loading={loading} refreshing={refreshing} error={error} completed={completed} stops={stops} serviceCount={serviceCount} openCount={openCount} onRetry={onRetry} />
       {onboarding}
       {rainChance >= 40 && <div className="tf-alert"><CloudRain size={18} aria-hidden="true" /> {rainChance}% rain today</div>}
-      {error && <div role="alert" className="tf-alert tf-error">{error}<div><button type="button" className="tf-button" onClick={onRetry}>Retry route</button></div></div>}
+      {error && <div role="alert" className="tf-alert tf-error">{error}<div><button type="button" className="tf-button" onClick={onRetry}>Retry</button></div></div>}
       {savedNotice}
       {reminders}
-      <UnfinishedPriorVisitsStrip visits={unfinishedPriorVisits} />
+      <UnfinishedPriorVisitsStrip visits={unfinishedPriorVisits} busy={busy} />
       {backgroundHolds}
       {heldVisits}
       {!loading && !error && stops.length > 0 && <div className="tf-progress" aria-hidden="true">{stops.map((stop) => <span key={stop.key} className={stop.services.every((s) => s.status === 'completed') ? 'done' : stop.key === nextStop?.key ? 'current' : stop.services.some((s) => s.status === 'on_site') ? 'open' : ''} />)}</div>}

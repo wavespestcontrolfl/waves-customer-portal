@@ -30,11 +30,15 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
   let server;
   let base;
 
+  // No number twice in a run: a call back closes every open voicemail from its number, so a repeat changes the count.
+  let nextPhone = 1000 + Math.floor(Math.random() * 1000);
+  const phone = () => `+1941555${nextPhone++}`;
+
   async function call(fields) {
     const [row] = await db('call_log').insert({
       direction: 'inbound',
       answered_by: 'voicemail',
-      from_phone: `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}`,
+      from_phone: phone(),
       transcription: `Hi, please call me back about ants (${RUN})`,
       recording_url: 'https://example.invalid/recording',
       ...fields,
@@ -43,7 +47,6 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
     return row.id;
   }
 
-  const phone = () => `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}`;
   // A staff call back that reached the person (staff-contact.js personCallBack).
   const reachedCall = (to, fields = {}) => call({
     direction: 'outbound', answered_by: 'human', to_phone: to, from_phone: '+19412975749', source: 'admin-callback',
@@ -187,6 +190,40 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
     expect(await count()).toBe(before + 2);
     expect((await returnedFor([answered, ai, missed, failed])).map(({ id, via }) => ({ id, via })).sort((x, y) => x.via.localeCompare(y.via)))
       .toEqual([{ id: ai, via: 'ai_answered' }, { id: answered, via: 'answered' }]);
+  });
+
+  test('?waiting=1 lists every call still to return: voicemail and missed calls, one per caller, until Done or returned', async () => {
+    const { whereVoicemailList } = require('../services/voicemail-inbox');
+    const waiting = async (list) => (await db('call_log as cl').whereIn('cl.id', list).orderBy('cl.created_at')
+      .modify(whereVoicemailList, { waiting: '1' }).pluck('cl.id'));
+    // Numbers no other test here draws: a shared one would be the same caller.
+    let last = 1000;
+    const caller = () => `+1941556${last += 1}`;
+    const HOUR = 60 * 60 * 1000;
+    const missedCall = (fields = {}) => call({ answered_by: 'missed', status: 'no-answer', from_phone: caller(), transcription: null, recording_url: null, created_at: ago(HOUR), ...fields });
+    const open = [await call({ from_phone: caller(), created_at: ago(3 * HOUR) }), await missedCall({ created_at: ago(2 * HOUR) }), await missedCall({ answered_by: null })];
+    // Not waiting: an answered call, one still ringing, a robocall stopped at the screen, dead air, one made by us, and one with a recording.
+    const never = [await call({ from_phone: caller(), answered_by: 'human' }), await missedCall({ answered_by: null, status: 'ringing', created_at: ago(1000) }),
+      await missedCall({ metadata: { preconnect_screen: 'gated' } }), await call({ from_phone: caller(), transcription: '[NO SPEECH]' }),
+      await missedCall({ direction: 'outbound' }), await missedCall({ recording_url: 'https://example.invalid/recording' })];
+    expect(await waiting([...open, ...never])).toEqual(open);
+
+    // The same caller tried twice: the later try stands for both, and Done on it leaves neither.
+    const twice = caller();
+    const [first, second] = [await missedCall({ from_phone: twice, created_at: ago(2 * HOUR) }), await missedCall({ from_phone: twice })];
+    expect(await waiting([first, second])).toEqual([second]);
+    const done = await fetch(`${base}/${second}/done`, { method: 'POST' });
+    expect((await done.json()).voicemail_done_by).toBe(mockActor);
+    expect(await waiting([first, second])).toEqual([]);
+    await fetch(`${base}/${second}/done`, { method: 'DELETE' });
+    expect(await waiting([first, second])).toEqual([second]);
+
+    // A voicemail keeps its own row beside a later missed call, and a call back settles both.
+    const both = caller();
+    const [message, after] = [await call({ from_phone: both, created_at: ago(2 * HOUR) }), await missedCall({ from_phone: both })];
+    expect(await waiting([message, after])).toEqual([message, after]);
+    await reachedCall(both);
+    expect(await waiting([message, after])).toEqual([]);
   });
 
   test('refuses a call that is not a voicemail, an unknown id and a bad id', async () => {

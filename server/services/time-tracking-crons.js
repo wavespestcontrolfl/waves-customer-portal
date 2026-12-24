@@ -13,10 +13,14 @@ const {
 } = require('../utils/staff-time-work-date');
 const { runExclusive } = require('../utils/cron-lock');
 const { shiftCloseReviewLive } = require('../config/feature-gates');
+const { isStaffMaintenanceEnabled } = require('../middleware/staff-maintenance');
 const { usableCell } = require('./tech-line');
-const { etDateString, formatETTime } = require('../utils/datetime-et');
+const { endOfETDay, etDateString, etParts, formatETTime } = require('../utils/datetime-et');
 
 const REMINDER_CARD_TYPE = 'tech_clock_out_reminder';
+const CLOCK_CARD_TYPE = 'tech_clock_notice';
+// The truck job may still start the shift in the first minutes of a stop.
+const CLOCK_IN_GRACE_MIN = 10;
 const AUTO_CLOSE_CARD_TYPE = 'tech_auto_clock_out';
 
 // Log tag for a caught error: never err.message, which can carry a recipient
@@ -27,7 +31,7 @@ function errTag(err) {
 
 /**
  * One staff notice for a technician (GATE_SHIFT_CLOSE_REVIEW on), the same
- * routing as the 7 PM open-visit nudge (tech-open-visit-nudge.js): the owner
+ * routing as the evening open-visit nudge (tech-open-visit-nudge.js): the owner
  * gets an internal text on their own cell (technicians.phone is the office
  * line, so it goes to ADAM_PHONE); every other technician gets a Today card
  * kept until "Got it" plus a best-effort push, and no SMS, because sendSMS
@@ -35,7 +39,7 @@ function errTag(err) {
  * The card row carries a unique dedupe_key, so a re-run never doubles it.
  * Returns true when something was delivered.
  */
-async function sendStaffNotice(tech, { type, dedupeKey, headline, message, payload = {} }) {
+async function sendStaffNotice(tech, { type, dedupeKey, headline, message, payload = {}, expiresAt }) {
   if (tech.phone && TwilioService.isKnownOwnerPhone(tech.phone)) {
     const cell = usableCell(tech) || usableCell({ id: tech.id, phone: process.env.ADAM_PHONE });
     if (!cell) return false;
@@ -61,6 +65,8 @@ async function sendStaffNotice(tech, { type, dedupeKey, headline, message, paylo
       body: 'Open Today for details.',
       url: '/tech',
       tag: dedupeKey,
+      alertRef: require('./shown-alerts').alertRef('card', inserted[0].id),
+      expiresAt,
     });
   } catch (err) {
     logger.warn(`[time-tracking-cron] push failed for ${tech.id} (card already written): ${errTag(err)}`);
@@ -78,13 +84,103 @@ async function remindToClockOut(shift, hoursIn) {
         type: REMINDER_CARD_TYPE,
         dedupeKey: `${REMINDER_CARD_TYPE}:${shift.technician_id}:${etDateString(new Date())}`,
         headline: 'Clock out when you are done',
-        message: `Hey ${shift.tech_name}, you've been clocked in for ${Math.round(hoursIn)} hours. ` +
-          `Don't forget to clock out when you're done! Your shift will auto-close at 11 PM if still active.`,
+        // The card drops the sentence that is its headline (TechNoticeCards.jsx); the owner's text has no headline.
+        message: `You have been clocked in for ${Math.round(hoursIn)} hours. Clock out when you are done. Your shift closes by itself at 11 PM.`,
       },
     );
     if (delivered) logger.info(`[time-tracking-cron] Sent clock-out reminder to technician ${shift.technician_id}`);
   } catch (noticeErr) {
     logger.error(`[time-tracking-cron] Failed to send reminder to technician ${shift.technician_id}: ${errTag(noticeErr)}`);
+  }
+}
+
+// A shift that counts today: one still running (also from before midnight), or one that ended today. A voided entry is none.
+const hasShiftSql = (technician) => `EXISTS (SELECT 1 FROM time_entries WHERE technician_id = ${technician} AND entry_type = 'shift'
+  AND (status = 'active' OR (status <> 'voided' AND ${STAFF_WORK_DATE_SQL} = ?)))`;
+
+// Technicians at work with no shift today (owner 2026-12-21): a stop of theirs has been under way for 10 minutes, or their
+// shift start on one of their own work days passed 10 to 70 minutes ago (a ride-along day has no stop of its own).
+// Employees only: the test login has no hire date. No work-days list means every day (Team tab). A day on the time-off list,
+// a day the office marked them out (Dispatch) and a day the company is closed are not work days. Shift start and work days
+// count only while their Team tab switches are on, as everywhere else (technician-eligibility.js).
+function techniciansNotClockedIn(now, closedToday) {
+  const { techShiftHoursLive, techWorkDaysLive } = require('../config/feature-gates');
+  const startCounts = Boolean(techShiftHoursLive?.()) && !closedToday;
+  const everyDay = !techWorkDaysLive?.();
+  const today = etDateString(now);
+  const { hour, minute, dayOfWeek } = etParts(now);
+  const sinceStart = '(? - EXTRACT(HOUR FROM t.shift_start) * 60 - EXTRACT(MINUTE FROM t.shift_start))';
+  return db('technicians as t')
+    .where({ 't.role': 'technician', 't.active': true })
+    .where('t.hire_date', '<=', today)
+    .whereRaw(`NOT ${hasShiftSql('t.id')}`, [today])
+    .whereRaw(`(EXISTS (SELECT 1 FROM scheduled_services s WHERE s.technician_id = t.id AND s.scheduled_date = ?
+        AND s.status IN ('en_route', 'on_site') AND COALESCE(s.en_route_at, s.arrived_at) <= ?)
+      OR (?::boolean AND (?::boolean OR t.work_days IS NULL OR ? = ANY(t.work_days)) AND ${sinceStart} BETWEEN ? AND ?
+        AND NOT EXISTS (SELECT 1 FROM payroll_time_off o WHERE o.technician_id = t.id AND o.work_date = ?)
+        AND NOT EXISTS (SELECT 1 FROM technician_absences a WHERE a.technician_id = t.id AND a.absence_date = ? AND a.cleared_at IS NULL)))`,
+    [today, new Date(now.getTime() - CLOCK_IN_GRACE_MIN * 60000), startCounts, everyDay, dayOfWeek, hour * 60 + minute, CLOCK_IN_GRACE_MIN, CLOCK_IN_GRACE_MIN + 60, today, today])
+    .select('t.id');
+}
+
+// The clock card's own rule (TechTimeTrackingCard clockSteps): the truck starts the shift on arrival at the first stop, so a
+// technician it tracks is reminded only after 10 minutes at a stop with no shift, or on a day with no stop of their own.
+async function truckWillStartShift(technicianId, now) {
+  if (!await require('./truck-clock-in').truckStartsShiftFor(technicianId)) return false;
+  // All of today's open stops, without held visits, unconfirmed addresses and slot holds.
+  const stops = await require('./tech-open-visit-nudge').findOpenVisitsToday(endOfETDay(now), technicianId);
+  const missed = (s) => s.status === 'on_site' && now - new Date(s.arrived_at) >= CLOCK_IN_GRACE_MIN * 60000;
+  return stops.length > 0 && !stops.some(missed);
+}
+
+// Shifts the truck started or moved today: the technician is told once. The pay write itself is truck-start-apply.js.
+function truckStartsToday(now) {
+  return db('truck_clock_in_shadow as s').join('technicians as t', 't.id', 's.technician_id')
+    .where({ 's.work_date': etDateString(now), 't.role': 'technician', 't.active': true })
+    .whereIn('s.applied_action', ['clocked_in', 'moved_earlier'])
+    .select('t.id', 's.event_at', 's.applied_action');
+}
+
+// A clock card goes by itself when it stops being true: today's reminder once a shift starts, both once their day (the end
+// of the key) is over.
+function clearOldClockCards(now, day) {
+  return db('tech_notifications as n').where('n.type', CLOCK_CARD_TYPE).whereNull('n.dismissed_at')
+    .whereRaw(`(RIGHT(n.dedupe_key, 10) < ? OR (RIGHT(n.dedupe_key, 10) = ? AND n.dedupe_key LIKE 'tech_clock_in:%' AND ${hasShiftSql('n.technician_id')}))`, [day, day, day])
+    .update({ dismissed_at: now });
+}
+
+// One card and one banner a day for each. The unique dedupe_key makes every later tick a no-op. Silent in staff maintenance,
+// like the rest of the tick: nobody can clock in then, and the day's one reminder would be used up.
+async function sendClockNotices(now = new Date()) {
+  if (isStaffMaintenanceEnabled()) return;
+  const day = etDateString(now);
+  await clearOldClockCards(now, day);
+  // A phone that was off must not say "You are not clocked in" hours later. The card stays.
+  const expiresAt = new Date(now.getTime() + 60 * 60000).toISOString();
+  for (const tech of await truckStartsToday(now)) {
+    const at = formatETTime(new Date(tech.event_at));
+    await sendStaffNotice({ id: tech.id }, {
+      type: CLOCK_CARD_TYPE,
+      dedupeKey: `tech_truck_start:${tech.id}:${day}`,
+      headline: tech.applied_action === 'clocked_in' ? `The truck clocked you in at ${at}` : `Your clock-in is now ${at}`,
+      message: 'The time comes from the truck. Tell the office if it is wrong.',
+      payload: { kind: 'truck_start' },
+      expiresAt,
+    });
+  }
+  const closedToday = await require('./scheduling/blackout-dates').isBlackoutDate(day);
+  for (const tech of await techniciansNotClockedIn(now, closedToday)) {
+    if (await truckWillStartShift(tech.id, now)) continue;
+    // Clocked in while the lookups and sends above ran: nothing to say.
+    if (!(await techniciansNotClockedIn(now, closedToday).where('t.id', tech.id)).length) continue;
+    await sendStaffNotice({ id: tech.id }, {
+      type: CLOCK_CARD_TYPE,
+      dedupeKey: `tech_clock_in:${tech.id}:${day}`,
+      headline: 'You are not clocked in',
+      message: 'Tap Clock in to start your shift.',
+      payload: { kind: 'not_clocked_in' },
+      expiresAt,
+    });
   }
 }
 
@@ -107,6 +203,16 @@ async function runTruckClockTick() {
   } catch (err) {
     logger.error(`[time-tracking-cron] truck clock-out tick failed: ${errTag(err)}`);
   }
+  await sendClockNotices().catch((err) => logger.error(`[time-tracking-cron] clock notices failed: ${errTag(err)}`));
+  await remindAboutOpenVisits().catch((err) => logger.error(`[time-tracking-cron] open-visit nudge failed: ${errTag(err)}`));
+}
+
+// The evening reminder waits for the truck to park, so it is asked on this tick (owner 2026-12-23). Held during staff
+// maintenance: nobody can close out then, and the day's one reminder would be used up.
+async function remindAboutOpenVisits(now = new Date()) {
+  if (isStaffMaintenanceEnabled()) return;
+  const result = await require('./tech-open-visit-nudge').runTechOpenVisitNudge({ now });
+  if (result.sent) logger.info(`[time-tracking-cron] open-visit nudge: ${JSON.stringify(result)}`);
 }
 
 /**
@@ -329,4 +435,4 @@ function initTimeTrackingCrons() {
   logger.info('[time-tracking-cron] All time tracking cron jobs initialized');
 }
 
-module.exports = { initTimeTrackingCrons };
+module.exports = { initTimeTrackingCrons, sendClockNotices };

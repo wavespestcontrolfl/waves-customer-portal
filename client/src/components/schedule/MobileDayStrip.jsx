@@ -74,7 +74,8 @@ function seedRange(iso) {
   return { start: shiftISO(iso, -DAYS_BACK), end: shiftISO(iso, DAYS_FORWARD) };
 }
 
-export default function MobileDayStrip({ date, onSelect, compact }) {
+// `tools` are the buttons that sit beside the month, above the days.
+export default function MobileDayStrip({ date, onSelect, tools }) {
   const [range, setRange] = useState(() => seedRange(date));
   const [visibleMonth, setVisibleMonth] = useState(() => monthLabel(date));
   const listRef = useRef(null);
@@ -203,12 +204,12 @@ export default function MobileDayStrip({ date, onSelect, compact }) {
   };
 
   return (
-    <div className={compact ? undefined : 'mb-4'}>
-      <div
-        className={cn('px-1 pb-1.5 text-14 font-medium text-[color:var(--waves-navy)] u-nums',
-          compact && visibleMonth === monthLabel(date) && 'sr-only')} aria-live="polite"
-      >
-        {visibleMonth}
+    <div className={tools ? undefined : 'mb-4'}>
+      <div className={cn('flex items-center px-1', tools ? 'min-h-11' : 'pb-1.5')}>
+        <span className={cn('flex-1 font-medium text-[color:var(--waves-navy)] u-nums', tools ? 'text-16' : 'text-14')} aria-live="polite">
+          {visibleMonth}
+        </span>
+        {tools}
       </div>
       <div
         ref={listRef}

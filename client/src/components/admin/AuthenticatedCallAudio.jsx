@@ -15,6 +15,14 @@ const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
 // Ask an <audio> to play; a browser that refuses (no source yet, or no tap to
 // allow sound) rejects the promise, which is ignored here.
+const recordingPath = (id, audioPath) => audioPath || `/admin/call-recordings/audio/${encodeURIComponent(id)}`;
+
+// The load button's text and accessible name: a caller's loadLabel is both, and a failure offers a retry.
+function loadButtonWords(retry, label, loadLabel) {
+  if (retry) return ["Retry recording", `Retry ${label.toLowerCase()}`];
+  return [loadLabel || "Load recording", loadLabel || `Load ${label.toLowerCase()}`];
+}
+
 function playQuietly(el) {
   const played = el?.play?.();
   if (played && typeof played.catch === "function") played.catch(() => {});
@@ -36,6 +44,9 @@ function playQuietly(el) {
  *   mounts — it does not try to play then: that would run after the fetch,
  *   outside any user gesture, and browsers reject audible autoplay there.
  *   The controls are visible at the seeked position; one press plays.
+ *
+ * `audioPath` reads the audio from another staff route that checks its own access
+ * (a technician's voicemails on their own number), in place of the admin-only one.
  *
  * Optional one-tap listening (the bell's voicemail row):
  * - `loadLabel` names the load button (its visible text and accessible name);
@@ -60,6 +71,7 @@ const AuthenticatedCallAudio = forwardRef(function AuthenticatedCallAudio(
     buttonStyle,
     playOnLoad = false,
     onLoadStart, active,
+    audioPath,
     ...audioProps
   },
   ref,
@@ -139,7 +151,7 @@ const AuthenticatedCallAudio = forwardRef(function AuthenticatedCallAudio(
     async function fetchRecording() {
       try {
         const response = await fetch(
-          `${API_BASE}/admin/call-recordings/audio/${encodeURIComponent(id)}`,
+          `${API_BASE}${recordingPath(id, audioPath)}`,
           {
             headers: {
               Accept: "audio/mpeg,audio/*;q=0.9",
@@ -177,20 +189,17 @@ const AuthenticatedCallAudio = forwardRef(function AuthenticatedCallAudio(
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [id, request]);
+  }, [id, request, audioPath]);
 
   const label = audioProps["aria-label"] || "Call recording";
 
   // Call audio is admin-only: a technician is shown no player at all (the
   // audio proxy would refuse the fetch).
-  if (!canAccessCalls) return null;
+  if (!canAccessCalls && !audioPath) return null;
 
   const ready = current.status === "ready";
   const retry = current.status === "error";
-  // The load button's text and accessible name: a caller's loadLabel is both, and a failure offers a retry.
-  const [buttonText, buttonName] = retry
-    ? ["Retry recording", `Retry ${label.toLowerCase()}`]
-    : [loadLabel || "Load recording", loadLabel || `Load ${label.toLowerCase()}`];
+  const [buttonText, buttonName] = loadButtonWords(retry, label, loadLabel);
 
   return (
     <div
@@ -217,7 +226,8 @@ const AuthenticatedCallAudio = forwardRef(function AuthenticatedCallAudio(
               ? (e) => onTimeUpdate(e.currentTarget.currentTime)
               : undefined
           }
-          style={{ width: "100%", height: "100%" }}
+          // Without a height on the wrapper, 100% is 0 in Chrome and the player would not show.
+          style={{ width: "100%", height: "100%", minHeight: 36 }}
         />
       )}
       {ready ? null : current.status === "loading" ? (

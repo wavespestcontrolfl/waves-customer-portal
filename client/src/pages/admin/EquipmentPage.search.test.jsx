@@ -49,12 +49,18 @@ function mountAssets(role = 'admin') {
     <Route element={<Shell role={role} />}><Route path="/" element={<EquipmentPage />} /></Route>
   </Routes></MemoryRouter>);
 }
-const cardOf = (name) => screen.getByText(name).closest('[class*="p-4"]');
+// The row, opened: its details and Edit show after a tap.
+const cardOf = (name) => {
+  const row = screen.getByText(name).closest('li');
+  const closed = within(row).queryByRole('button', { expanded: false });
+  if (closed) fireEvent.click(closed);
+  return row;
+};
 const openEdit = async (name) => {
   fireEvent.click(within(cardOf(name)).getByRole('button', { name: 'Edit' }));
   return within(await screen.findByRole('dialog'));
 };
-const names = () => [TRUCK, METER, DUSTER].filter((row) => screen.queryByText(row.name)).map((row) => row.name);
+const names = () => [TRUCK, METER, DUSTER].filter((row) => screen.queryByRole('button', { name: new RegExp(`^${row.name}`) })).map((row) => row.name);
 
 describe('the edit dialog shows the row as it is stored', () => {
   it('shows a category and a status that the fixed lists do not name', async () => {
@@ -113,7 +119,7 @@ describe('search', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
     fireEvent.change(screen.getByLabelText('Truck'), { target: { value: 'v1' } });
     expect(names()).toEqual([METER.name]);
-    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(names()).toEqual([TRUCK.name, METER.name, DUSTER.name]);
   });
 
@@ -132,13 +138,13 @@ describe('search', () => {
 });
 
 describe('empty list', () => {
-  it('points an admin at Add Equipment and a technician at nothing they lack', async () => {
+  it('points an admin at Add and a technician at nothing they lack', async () => {
     rows = [];
     mountAssets('technician');
     expect(await screen.findByText('No equipment recorded.')).toBeInTheDocument();
     cleanup();
     mountAssets('admin');
-    expect(await screen.findByText('No equipment recorded. Use Add Equipment to record an asset.')).toBeInTheDocument();
+    expect(await screen.findByText('No equipment recorded. Use Add to record one.')).toBeInTheDocument();
   });
 });
 
@@ -161,5 +167,23 @@ describe('toast', () => {
     expect(screen.getByText('Equipment updated')).toBeInTheDocument();
     await act(async () => { vi.advanceTimersByTime(3000); });
     expect(screen.queryByText('Equipment updated')).not.toBeInTheDocument();
+  });
+});
+
+describe('the list groups by where a thing is', () => {
+  it('puts what needs attention first, with its reason, and shows no status anywhere else', async () => {
+    const tool = (id, name, more) => ({ ...METER, id, name, status: 'active', location: 'van', assigned_vehicle_id: null, current_hours: 0, next_service_hours: null, ...more });
+    rows = [
+      tool('a', 'Synthetic reel', {}), tool('b', 'Synthetic spreader', { location: 'storage' }), tool('c', 'Synthetic pump', { current_hours: 95, next_service_hours: 100 }),
+      tool('d', 'Synthetic meter', { status: 'maintenance' }), tool('e', 'Synthetic probe', { status: 'lost', location: 'storage' }), tool('f', 'Synthetic old pump', { status: 'retired', current_hours: 95, next_service_hours: 100 }),
+      tool('g', 'Synthetic hose', { location: 'storage', assigned_vehicle_id: 'v1' }), tool('h', 'Synthetic late pump', { current_hours: 120, next_service_hours: 100 }),
+    ];
+    mountAssets();
+    await screen.findByText('Synthetic reel');
+    const groups = screen.getAllByRole('heading', { level: 3 }).map((title) => [title.textContent, within(title.nextSibling).getAllByRole('button').map((row) => row.querySelector('.text-ink-primary').textContent + (row.querySelector('.text-alert-fg') ? `: ${row.querySelector('.text-alert-fg').textContent}` : ''))]);
+    expect(groups).toEqual([
+      ['Needs attention', ['Synthetic pump: Service due in 5 hours', 'Synthetic meter: In repair', 'Synthetic probe: Lost', 'Synthetic late pump: Service overdue']],
+      ['On the van', ['Synthetic reel', 'Synthetic hose']], ['In storage', ['Synthetic spreader']], ['Retired or sold', ['Synthetic old pump']],
+    ]);
   });
 });

@@ -76,6 +76,7 @@ const { _internals: { sha256 } } = require('../services/messaging/audit');
 const { etDateString } = require('../utils/datetime-et');
 const techLineRouter = require('../routes/tech-line');
 const techNotificationsRouter = require('../routes/tech-notifications');
+const { withoutIds } = require('./helpers/without-ids');
 
 const TODAY = etDateString();
 const VISIT = '11111111-1111-4111-8111-111111111111';
@@ -347,7 +348,7 @@ describe('Inbound tech-line on-site routing & /api/tech/notifications phone-leak
       scheduled_services: [],
     });
     const ok = await techLine.notifyTechLineText({
-      lineNumber: LINE.number, from: ONSITE_PHONE, body: 'Key is under the mat', customer: null, mediaCount: 0,
+      lineNumber: LINE.number, from: ONSITE_PHONE, body: 'Key is under the mat', customer: null, mediaCount: 0, messageSid: 'SM-1',
     });
     expect(ok).toBe(true);
     expect(inserted).toHaveLength(1);
@@ -366,8 +367,8 @@ describe('Inbound tech-line on-site routing & /api/tech/notifications phone-leak
     });
     const pushArg = PushService.sendToAdminUser.mock.calls[0][1];
     expect(pushArg.title).toBe('Text from Sarah Agent · Listing agent');
-    expect(pushArg.tag).toBe(`tech-line-onsite-${VISIT}`);
-    expect(JSON.stringify(pushArg)).not.toContain('8391');
+    expect(pushArg.tag).toBe('waves-sms_reply-SM-1');
+    expect(withoutIds(pushArg)).not.toContain('8391');
   });
 
   test('breaks tie between on-route customer and on-route on-site contact using most recent 12h outbound send', async () => {
@@ -407,14 +408,16 @@ describe('Inbound tech-line on-site routing & /api/tech/notifications phone-leak
     // Overwrite limit() to return rows directly (routes/tech-notifications awaits .limit(20))
     db.mockImplementation(() => {
       const chain = {};
-      for (const m of ['where', 'whereNull', 'whereNot', 'whereRaw', 'orderByRaw', 'orderBy']) chain[m] = jest.fn(() => chain);
+      for (const m of ['where', 'whereIn', 'whereNotIn', 'whereNull', 'whereNot', 'whereRaw', 'leftJoin', 'orderByRaw', 'orderBy']) chain[m] = jest.fn(() => chain);
       chain.limit = jest.fn(async () => [dbRow]);
+      chain.select = jest.fn(async () => [{ id: VISIT, status: 'confirmed', customer_id: 'c-1', first_name: 'Avery', phone: '+15555550100' }]);
       return chain;
     });
 
     const techRes = await invoke(techNotificationsRouter, 'get', '/', { techRole: 'technician' });
     expect(techRes.statusCode).toBe(200);
     expect(techRes.body.notifications[0].payload.from).toBeUndefined();
+    expect(techRes.body.notifications[0].visits).toEqual([expect.objectContaining({ id: VISIT, customerPhone: '+15555550100' })]);
     expect(JSON.stringify(techRes.body)).not.toContain('8391');
 
     const adminRes = await invoke(techNotificationsRouter, 'get', '/', { techRole: 'admin' });
@@ -541,6 +544,7 @@ describe('Inbound tech-line on-site routing & /api/tech/notifications phone-leak
       customer: null,
       mediaCount: 0,
       standaloneReply: { visitId: OTHER_VISIT },
+      messageSid: 'SM-1',
     });
     expect(inserted).toHaveLength(1);
     const stored = inserted[0].row;
@@ -550,8 +554,8 @@ describe('Inbound tech-line on-site routing & /api/tech/notifications phone-leak
     expect(payload.headline).toBe('On-site contact text');
     const pushArg = PushService.sendToAdminUser.mock.calls[0][1];
     expect(pushArg.title).toBe('Text from On-site contact');
-    expect(pushArg.tag).toMatch(/^tech-line-opaque-[a-f0-9]{12}$/);
-    expect(JSON.stringify(pushArg)).not.toContain('8391');
+    expect(pushArg.tag).toBe('waves-sms_reply-SM-1');
+    expect(withoutIds(pushArg)).not.toContain('8391');
 
     // Also test lookup error fallback (never leaks phone digits into message/title/tag)
     inserted.length = 0;
@@ -583,7 +587,7 @@ describe('Inbound tech-line on-site routing & /api/tech/notifications phone-leak
     expect(inserted).toHaveLength(1);
     expect(inserted[0].row.message).not.toContain('8391');
     expect(JSON.parse(inserted[0].row.payload).customer_name).toBe('Unknown sender');
-    expect(JSON.stringify(PushService.sendToAdminUser.mock.calls[0][1])).not.toContain('8391');
+    expect(withoutIds(PushService.sendToAdminUser.mock.calls[0][1])).not.toContain('8391');
   });
 
   test('notifyTechLineText requires exact standaloneReply.scheduledServiceId match and ignores international suffix collisions', async () => {

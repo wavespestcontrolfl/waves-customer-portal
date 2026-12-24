@@ -76,8 +76,8 @@ function PendingPhotoRecovery({ photo, serviceId, uploading, deviceSaveState, re
       <p role="status" className="tech-visit-muted">{progress}</p>
       <p className="tech-visit-muted">{photo.file.name}</p>
       {!uploading && <div className="tech-visit-actions">
-        {!handedOff && <Button className="tech-visit-action tech-visit-primary" onClick={onRetry} disabled={discarding}>Retry upload</Button>}
-        {(handedOff || !hasUploadReceipt(photo)) && <Button variant="secondary" className="tech-visit-action" onClick={onDiscard} loading={discarding}>{handedOff ? 'Dismiss saved notice' : deviceSaveState === 'saved' ? 'Discard saved photo' : 'Discard selected photo'}</Button>}
+        {!handedOff && <Button className="tech-visit-action tech-visit-primary" onClick={onRetry} disabled={discarding}>Retry</Button>}
+        {(handedOff || !hasUploadReceipt(photo)) && <Button variant="secondary" className="tech-visit-action" onClick={onDiscard} loading={discarding}>{handedOff ? 'Dismiss' : 'Discard'}</Button>}
       </div>}
     </div>
     {handedOff && <p role="status" className="tech-visit-muted">The photo remains attached to this visit. The office owns the remaining report updates. Dismiss removes only this saved notice from this device.</p>}
@@ -148,7 +148,7 @@ function useBatchPhotoUpload({ photosCount, photoType, caption, visitSnapshot, v
 function GlassesPhotoButton({ glasses, disabled }) {
   if (!glasses.connected && !glasses.capturing) return null;
   return <>
-    <Button className="tech-visit-action tech-visit-primary tech-visit-wide mt-2.5" onClick={glasses.take} loading={glasses.cameraBusy} disabled={disabled}><Glasses size={18} aria-hidden="true" /> Take with glasses</Button>
+    <Button className="tech-visit-action tech-visit-primary tech-visit-wide mt-2.5" aria-label="Take with glasses" onClick={glasses.take} loading={glasses.cameraBusy} disabled={disabled}><Glasses size={18} aria-hidden="true" /> Glasses</Button>
     {glasses.capturing && <p role="status" className="tech-visit-muted">Starting the glasses camera…</p>}
   </>;
 }
@@ -195,7 +195,7 @@ function AttachedPhotos({ photos, loading, loadError, onReload, marksSupported, 
   if (loadError) return <>
     {title('')}
     <ActionFeedback error className="tech-visit-feedback">{loadError}</ActionFeedback>
-    <Button variant="secondary" className="tech-visit-action" onClick={onReload}>Retry photos</Button>
+    <Button variant="secondary" className="tech-visit-action" onClick={onReload}>Retry</Button>
   </>;
   return <>
     {title(` (${photos.length})`)}
@@ -207,9 +207,11 @@ function AttachedPhotos({ photos, loading, loadError, onReload, marksSupported, 
             <p className="tech-visit-photo-label">{photo.photo_type}{photo.staged ? ' · staged' : ''}</p>
             {photo.caption && <p className="tech-visit-photo-label">{photo.caption}</p>}
           </a>
-          {/* Existing marking gate and eligible photo types stay authoritative. */}
-          {marksSupported && MARKABLE_PHOTO_TYPES.has(photo.photo_type) && <Button variant="secondary" className="tech-visit-action" onClick={(event) => { event.currentTarget.focus(); onMark(photo); }}>Mark spots</Button>}
-          {photo.staged && <Button variant="ghost" className="tech-visit-action" disabled={locked} aria-label={`Delete ${photo.photo_type} photo`} onClick={() => { onError(''); remove(photo); }}>Delete</Button>}
+          <div className="flex flex-wrap gap-2">
+            {/* Existing marking gate and eligible photo types stay authoritative. */}
+            {marksSupported && MARKABLE_PHOTO_TYPES.has(photo.photo_type) && <Button variant="secondary" className="tech-visit-action" aria-label="Mark spots" onClick={(event) => { event.currentTarget.focus(); onMark(photo); }}>Mark</Button>}
+            {photo.staged && <Button variant="ghost" className="tech-visit-action" disabled={locked} aria-label={`Delete ${photo.photo_type} photo`} onClick={() => { onError(''); remove(photo); }}>Delete</Button>}
+          </div>
         </article>)}
       </div>
     )}
@@ -221,7 +223,34 @@ function initialPhotoTypeOf(value) {
   return PHOTO_TYPES.includes(value) ? value : 'after';
 }
 
-export default function TechServicePhotosModal({ serviceId, customerName, onClose, darkSurface, defaultPhotoType }) {
+// Treated-point marking (GATE_PHOTO_MARKS, dark). The probe 404s when the
+// gate is off, which leaves marksSupported false and the affordance absent —
+// no separate client-side flag to keep in sync.
+function useMarksSupported(serviceId) {
+  const [marksSupported, setMarksSupported] = useState(false);
+  // Probe whether this lane takes treated-point marks. Fail-soft in both
+  // directions: gate off returns 404 and any error leaves the affordance
+  // hidden, so a marks outage never blocks ordinary photo capture.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = getAdminAuthToken();
+        const res = await fetch(`${API}/api/tech/services/${serviceId}/photo-marks`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!cancelled) setMarksSupported(Boolean(data.supported));
+      } catch { /* affordance stays hidden */ }
+    })();
+    return () => { cancelled = true; };
+  }, [serviceId]);
+  return marksSupported;
+}
+
+// `onPhotoSaved({ id, staged, photoType, caption })` runs after each upload; `children` lead the window.
+export default function TechServicePhotosModal({ serviceId, customerName, onClose, darkSurface, defaultPhotoType, onPhotoSaved, children }) {
   const { portalClasses, inspectionAttr } = useTechSurfacePortal(darkSurface);
   const isMobile = useIsMobile();
   const [photos, setPhotos] = useState([]);
@@ -234,10 +263,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
   const [visitReadReady, setVisitReadReady] = useState(false);
   const [deviceIdentity] = useState(createServicePhotoDeviceIdentity);
   const loadSequence = useRef(0);
-  // Treated-point marking (GATE_PHOTO_MARKS, dark). The probe 404s when the
-  // gate is off, which leaves marksSupported false and the affordance absent —
-  // no separate client-side flag to keep in sync.
-  const [marksSupported, setMarksSupported] = useState(false);
+  const marksSupported = useMarksSupported(serviceId);
   const [markTarget, setMarkTarget] = useState(null);
   const fileInputRef = useRef(null);
 
@@ -269,12 +295,13 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
   }, [serviceId]);
   useEffect(() => { void load(); return () => { loadSequence.current += 1; }; }, [load]);
 
-  const uploadSucceeded = useCallback((data) => {
+  const uploadSucceeded = useCallback((data, photo) => {
     setStatusMsg(data.photo?.staged
       ? 'Photo saved — it will attach when the visit is completed'
       : 'Photo uploaded');
+    onPhotoSaved?.({ id: data.photo?.id, staged: Boolean(data.photo?.staged), photoType: photo.photoType, caption: photo.caption });
     setCaption('');
-  }, []);
+  }, [onPhotoSaved]);
   const uploadFailed = useCallback(() => setVisitReadReady(false), []);
   const {
     pendingPhoto,
@@ -317,25 +344,6 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
   const close = () => (!uploadInFlight.current && !batchUploading && (closeNeedsConfirmation
     ? void confirmAndRun(closeConfirmationMessage(pendingPhoto), { title: 'Close photos?', confirmLabel: 'Close anyway', cancelLabel: 'Keep open' }, () => onClose?.())
     : onClose?.()));
-
-  // Probe whether this lane takes treated-point marks. Fail-soft in both
-  // directions: gate off returns 404 and any error leaves the affordance
-  // hidden, so a marks outage never blocks ordinary photo capture.
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const token = getAdminAuthToken();
-        const res = await fetch(`${API}/api/tech/services/${serviceId}/photo-marks`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!cancelled) setMarksSupported(Boolean(data.supported));
-      } catch { /* affordance stays hidden */ }
-    })();
-    return () => { cancelled = true; };
-  }, [serviceId]);
 
   const handlePickFile = () => {
     if (uploadInFlight.current || pendingPhoto || restoring || !visitReadReady) return;
@@ -389,6 +397,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
           <Button variant="ghost" className="tech-visit-action tech-visit-close" onClick={close} disabled={uploading} aria-label="Close service photos">×</Button>
         </header>
         <div className="tech-visit-body">
+          {children && <div className="tech-visit-card">{children}</div>}
           <div className="tech-visit-card">
             <h3 className="tech-visit-section-title">Type</h3>
             <div className="tech-visit-photo-types" role="group" aria-label="Photo type">
@@ -398,7 +407,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
               <Input className="tech-visit-control" value={caption} onChange={(event) => setCaption(event.target.value)}
                 placeholder="e.g., Front yard before treatment" disabled={locked} />
             </Field>
-            <Button className="tech-visit-action tech-visit-primary tech-visit-wide" onClick={handlePickFile} loading={anyUploading} disabled={locked || !visitReadReady}><Camera size={18} aria-hidden="true" /> Add Photos ({photos.length}/{MAX_SERVICE_PHOTOS})</Button>
+            <Button className="tech-visit-action tech-visit-primary tech-visit-wide" onClick={handlePickFile} loading={anyUploading} disabled={locked || !visitReadReady}><Camera size={18} aria-hidden="true" /> Add ({photos.length}/{MAX_SERVICE_PHOTOS})</Button>
             <input ref={fileInputRef} type="file" accept="image/*" multiple={!completedVisit} onChange={handleFileSelected} disabled={locked || !visitReadReady} className="tech-visit-file-input" aria-label="Choose service photo" />
             <GlassesPhotoButton glasses={glasses} disabled={glassesBlocked} />
           </div>

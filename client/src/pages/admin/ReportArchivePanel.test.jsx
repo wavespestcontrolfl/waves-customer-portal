@@ -7,9 +7,6 @@ import ReportArchivePanel from "./ReportArchivePanel";
 import { adminFetch } from "../../lib/adminFetch";
 
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
-vi.mock("../../components/tech/DictationButton", () => ({
-  default: ({ onAppend }) => <button type="button" onClick={() => onAppend("venice")}>Dictate search</button>,
-}));
 
 const report = (n, customerName = "Dana Cole") => ({
   id: "r" + n, serviceDate: "2026-12-13", serviceType: "Quarterly Pest Control Service",
@@ -31,12 +28,13 @@ it("lists reports newest first as links to the report, with the visit day unshif
   expect(screen.getByRole("searchbox", { name: "Search reports" })).not.toHaveAttribute("placeholder");
 });
 
-it("searches what is typed or dictated and says when nothing matches", async () => {
+it("searches what is typed, leaves the mic to the shared in-field one, and says when nothing matches", async () => {
   adminFetch.mockImplementation(async url => page(url.includes("search=&") ? [report(1)] : []));
   render(<ReportArchivePanel />);
   await screen.findByRole("link", { name: /Dana Cole/ });
-  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "mosquito" } });
-  fireEvent.click(screen.getByRole("button", { name: "Dictate search" }));
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "mosquito venice" } });
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.getByRole("searchbox").closest("[data-own-mic]")).toBeNull();
   expect(await screen.findByText("No reports found.")).toBeVisible();
   expect(requested().at(-1)).toBe("/admin/report-archive?search=mosquito+venice&offset=0");
   expect(screen.queryByRole("link")).toBeNull();
@@ -48,9 +46,9 @@ it("adds the next page under the first and retries a failed load", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not load reports.");
   adminFetch.mockResolvedValueOnce(page([report(1)], true)).mockResolvedValueOnce(page([report(1), report(2, "Morgan Avery")]));
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Load" }));
   expect(await screen.findByRole("link", { name: /Morgan Avery/ })).toBeVisible();
   expect(screen.getAllByRole("link")).toHaveLength(2);
   expect(requested().at(-1)).toBe("/admin/report-archive?search=&offset=1");
-  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
 });

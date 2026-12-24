@@ -1,52 +1,25 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { Mail, MessageSquare, Phone } from 'lucide-react';
+import { CalendarClock, Mail, MessageSquare, Phone } from 'lucide-react';
 import { directionsHref } from '../../lib/directionsHref';
 import { formatPhone } from '../../lib/formatPhone';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
-import { resolveHeaderContact } from './FastCompleteHeaderParts';
+import { VisitDetailsAction, resolveHeaderContact } from './FastCompleteHeaderParts';
 import { buttonStyles } from '../ui/Button';
 import CallBridgeLink from '../admin/CallBridgeLink';
-import EmailComposer from '../../pages/admin/email/EmailComposer';
-import useEmailEditor from '../../pages/admin/email/useEmailEditor';
+import useEmailTo from '../../pages/admin/email/useEmailTo';
 
 const newTab = { target: '_blank', rel: 'noopener noreferrer' };
 const action = buttonStyles({ variant: 'primary', density: 'touch', className: 'waves-cs-contact-btn' });
 
-// Use the same draft, send protections and focus trap as Communications.
 function EmailAction({ email, userId, setNotice }) {
-  const editor = useEmailEditor(userId);
-  const prefilled = useRef(false);
-  const pending = editor.composeSending || editor.sendAttempts.compose ||
-    editor.scheduling === 'compose' || editor.scheduleUnconfirmed();
-  function open() {
-    if (pending) {
-      setNotice('Check the pending email in Communications before writing another.');
-      return;
-    }
-    if (editor.hasComposeDraft && editor.composeForm.to.trim().toLowerCase() !== email.toLowerCase()) {
-      setNotice('Finish or discard your existing draft in Communications before emailing this customer.');
-      return;
-    }
-    setNotice('');
-    prefilled.current = !editor.hasComposeDraft;
-    if (prefilled.current) editor.setComposeForm(form => ({ ...form, to: email }));
-    editor.setShowCompose(true);
-  }
-  function setShowCompose(visible) {
-    if (!visible && prefilled.current && !pending) {
-      // Closing an untouched prefill must not leave a recipient in the next email.
-      editor.setComposeForm(form => form.to === email && !form.subject && !form.body ? { ...form, to: '' } : form);
-    }
-    editor.setShowCompose(visible);
-  }
+  const { open, composer } = useEmailTo(userId, setNotice);
   return (
     <>
-      <button type="button" className={action} onClick={open} title={email} aria-label={`Email ${email}`}>
+      <button type="button" className={action} onClick={() => open(email)} title={email} aria-label={`Email ${email}`}>
         <Mail size={16} aria-hidden /><span className="md:hidden">Email</span><span className="hidden md:inline">{email}</span>
       </button>
-      {editor.showCompose && <EmailComposer active editor={{ ...editor, setShowCompose }}
-        onSent={() => setNotice('Email sent.')} />}
+      {composer}
     </>
   );
 }
@@ -73,7 +46,6 @@ function ContactActions({ customerId, name, phone, email, showNumber }) {
   const role = user?.role || techRole;
   const admin = role === 'admin';
   const href = textLink(role, phone, customerId);
-  if (!phone && !email) return null;
   return (
     <>
       <div role="group" aria-label="Contact customer" className="waves-cs-contact-actions u-mobile-slider">
@@ -91,6 +63,7 @@ function ContactActions({ customerId, name, phone, email, showNumber }) {
         {email && (admin && user?.id
           ? <EmailAction key={user.id} userId={user.id} email={email} setNotice={setNotice} />
           : <span>{email}</span>)}
+        <VisitDetailsAction className={action}><CalendarClock size={16} aria-hidden />Details</VisitDetailsAction>
       </div>
       {notice && <span role="status">{notice}</span>}
     </>

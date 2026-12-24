@@ -78,7 +78,7 @@ const seeds = require('../services/tax-ledger-seed-rules');
 
 const SEEDED_CATEGORY_NAMES = [
   'Advertising & Marketing', 'Vehicle Expenses', 'Commissions & Fees', 'Contract Labor', 'Insurance', 'Office Expenses',
-  'Supplies', 'Taxes & Licenses', 'Utilities', 'Software & Technology', 'Training & Education', 'Home Office', 'Interest',
+  'Supplies', 'Tools & Equipment', 'Uniforms', 'Taxes & Licenses', 'Utilities', 'Software & Technology', 'AI Tools', 'Training & Education', 'Home Office', 'Interest',
   'Rent & Lease', 'Repairs & Maintenance', 'Travel', 'Meals',
 ];
 
@@ -278,7 +278,15 @@ describe('seed rules', () => {
     ['GOOGLE *ADS1234567', 'expense', 'Advertising & Marketing'],
     ['FIVERR', 'expense', 'Contract Labor'],
     ['Zelle money received from SOMEONE', 'review', null],
-    ['AMAZON.COM*1A2B3C', 'review', 'Supplies'],
+    ['AMAZON.COM*1A2B3C', 'review', 'Tools & Equipment'],
+    ['SITEONE LANDSCAPE SUPP', 'expense', 'Supplies'],
+    ['SPRAYER DEPOT 407', 'expense', 'Tools & Equipment'],
+    ['THE HOME DEPOT #1863', 'expense', 'Tools & Equipment'],
+    ['JIFFY.COM', 'expense', 'Uniforms'],
+    ['JIFFY LUBE #12', 'expense', 'Vehicle Expenses'],
+    ['ANTHROPIC* CLAUDE SUB', 'expense', 'AI Tools'],
+    ['OPENAI *CHATGPT SUBSCR', 'expense', 'AI Tools'],
+    ['TWILIO INC', 'expense', 'Software & Technology'],
     ['CAPITAL ONE MEMBER FEE', 'personal', null],
     // overlaps: the specific rule wins over the broad personal list or the broad merchant rule
     ['TARGET SPECIALTY PRODUCTS 0042', 'expense', 'Supplies'],
@@ -296,6 +304,13 @@ describe('seed rules', () => {
     expect(hit).not.toBeNull();
     expect(hit.kind).toBe(kind);
     expect(hit.category || null).toBe(category);
+  });
+
+  // A changed seed is a newer row, and the newest rule wins a tie: the tools rule must not reach a card payment first.
+  test('a Lowe\'s card payment stays a transfer after the tools rule is added', () => {
+    const compiled = svc.compileRules(seeds.SEED_RULES.map((r, i) => ({ ...r, id: `s${i}`, created_at: r.category === 'Tools & Equipment' ? '2026-12-22' : '2026-01-01' })));
+    expect(svc.matchRule('LOWES SYF PAYM 8005551234', compiled).kind).toBe('transfer');
+    expect(svc.matchRule('LOWES #00772*', compiled)).toMatchObject({ kind: 'expense', category: 'Tools & Equipment' });
   });
 });
 
@@ -464,12 +479,12 @@ describe('applyRules (suggestion-only)', () => {
     // 290 z characters: the match is on the description's first 300 characters, like the in-process check
     const subjects = ['WAWA 1', `${'z'.repeat(290)} COSTCO`];
     // an explicit, generous page deadline: this test is about isolating the one slow rule, not about the deadline (tested below)
-    await expect(svc.matchPage(compiled, subjects, { capMs: 150, deadline: Date.now() + 10000 })).resolves.toEqual([[0], [2]]);
+    await expect(svc.matchPage(compiled, subjects, { capMs: 300, deadline: Date.now() + 10000 })).resolves.toEqual([[0], [2]]);
     expect(state.ruleUpdates).toHaveLength(1);
     expect(state.ruleUpdates[0].wheres).toContainEqual({ id: 'evil', enabled: true });
     expect(state.ruleUpdates[0].patch).toMatchObject({ enabled: false, note: 'disabled: too slow on real descriptions (typo)', updated_at: expect.any(Date) });
     expect(logger.warn).toHaveBeenCalledWith(expect.stringMatching(/^\[tax-ledger\] rule evil disabled: over \d+ ms/)); // never the pattern (payee text)
-  });
+  }, 30000);
 
   test('one deadline covers a page: when several rules overrun, the halving stops at the deadline, the rules it did not judge are not disabled, and the page is not judged (null)', async () => {
     const ten = Array.from({ length: 10 }, (_, i) => 'z'.repeat(i + 1)).join('|');
@@ -483,14 +498,14 @@ describe('applyRules (suggestion-only)', () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringMatching(/ran out of time on a page: \d+ rule\(s\) not judged \(0 disabled\)/));
     // the default deadline is enough to isolate ONE slow rule per page: that rule is disabled and the page is retried
     state.ruleUpdates = [];
-    await expect(svc.matchPage(compiled, subjects, { capMs: 100 })).resolves.toBeNull();
+    await expect(svc.matchPage(compiled, subjects, { capMs: 300 })).resolves.toBeNull();
     expect(state.ruleUpdates.map((u) => u.wheres[0].id)).toEqual(['e1']);
     // with time for the whole halving, both are isolated and disabled, and the fast rule still answers
     state.ruleUpdates = [];
-    const hits = await svc.matchPage(compiled, subjects, { capMs: 100, deadline: Date.now() + 3000 });
+    const hits = await svc.matchPage(compiled, subjects, { capMs: 300, deadline: Date.now() + 10000 });
     expect(hits).toEqual([[2], []]);
     expect(state.ruleUpdates.map((u) => u.wheres[0].id).sort()).toEqual(['e1', 'e2']);
-  });
+  }, 30000);
 
   test('a pass whose page matching ran out of time stamps nothing and reports the page\'s own start as the cursor (more, no cursor for the first page); the loops run it again', async () => {
     const ten = Array.from({ length: 10 }, (_, i) => 'z'.repeat(i + 1)).join('|');

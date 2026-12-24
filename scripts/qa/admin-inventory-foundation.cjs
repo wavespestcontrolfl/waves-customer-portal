@@ -17,11 +17,14 @@ const root = path.resolve(__dirname, "../..");
 const sections = [
   ["Products", "products"],
   ["Order", "restock"],
-  ["Prices", "price-sync"],
-  ["Approvals", "approvals"],
   ["Vendors", "vendors"],
   ["Forecast", "forecast"],
-  ["Product usage", "protocols"],
+  ["Usage", "protocols"],
+];
+// The second row, shown once Vendors is open.
+const vendorTabs = [
+  ["Approvals", "approvals"],
+  ["Needs mapping", "mapping"],
 ];
 const bookmarks = [
   ["Limits", "limits"],
@@ -285,6 +288,13 @@ async function openInventoryView(page, baseUrl, strip, current, leaf, key) {
     await page.waitForURL((url) => url.searchParams.get("tab") === key);
     await button.and(current).waitFor();
     assert.equal(await current.count(), 1);
+  } else if (vendorTabs.some(([, tab]) => tab === key)) {
+    const button = page.getByRole("navigation", { name: "Vendors section" })
+      .getByRole("button", { name: new RegExp(`^${leaf}(?: \\(\\d+\\))?$`) });
+    await button.click();
+    await page.waitForURL((url) => url.searchParams.get("tab") === key);
+    assert.equal(await button.getAttribute("aria-current"), "page");
+    assert.match(await current.innerText(), /^Vendors/);
   } else {
     await page.goto(`${baseUrl}/admin/inventory?source=synthetic&tab=${key}`);
     await strip.waitFor();
@@ -476,7 +486,7 @@ async function main() {
           .getByLabel("Category", { exact: true })
           .fill("Fixture category");
         await page
-          .getByRole("button", { name: "Save product", exact: true })
+          .getByRole("button", { name: "Save", exact: true })
           .click();
         await page.getByText("Product added", { exact: true }).waitFor();
       }
@@ -485,20 +495,21 @@ async function main() {
       const readyText = {
         Approvals: "Synthetic review",
         Vendors: vendor.name,
+        "Needs mapping": "All active products have verified mappings.",
         Forecast: "No forecasted WaveGuard product demand in this window.",
         Order: "Nothing to buy.",
-        "Product usage": "New service type",
+        "Usage": "New service type",
         Limits: "No products with use to suggest limits for.",
         Facts: "No products match this status.",
         Lawn: "No lawn content yet.",
       };
-      for (const [leaf, key] of [...sections.slice(1), ...bookmarks]) {
+      for (const [leaf, key] of [...sections.slice(1, 3), ...vendorTabs, ...sections.slice(3), ...bookmarks]) {
         await openInventoryView(page, server.baseUrl, strip, current, leaf, key);
         if (readyText[leaf]) await page.getByText(readyText[leaf], { exact: true }).first().waitFor();
         if (hasTouch && leaf === "Approvals") await checkPhoneDecisions(page);
-        if (leaf === "Prices" || leaf === "Registry") {
-          const initialButton = page.getByRole("button", { name: leaf === "Prices" ? /^Vendors \d/ : /^All \d/ });
-          const nextButton = page.getByRole("button", { name: leaf === "Prices" ? /^Needs mapping/ : /^Public/ });
+        if (leaf === "Registry") {
+          const initialButton = page.getByRole("button", { name: /^All \d/ });
+          const nextButton = page.getByRole("button", { name: /^Public/ });
           await initialButton.waitFor();
           assert.equal(await initialButton.getAttribute("aria-pressed"), "true");
           await nextButton.click();
@@ -546,7 +557,7 @@ async function main() {
           request.search.includes("limit=50"),
       ),
     );
-    assert.equal(report.leaves.length, 2 * (sections.length + bookmarks.length));
+    assert.equal(report.leaves.length, 2 * (sections.length + vendorTabs.length + bookmarks.length));
     report.passed = true;
   } finally {
     fs.writeFileSync(

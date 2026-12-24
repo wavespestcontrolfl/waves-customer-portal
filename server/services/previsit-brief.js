@@ -73,6 +73,7 @@ const { redactAccessCodes, customerSafeVisitNotes } = require('./context-aggrega
 const { normalizeServiceType, stripServiceSuffixes, detectServiceCategory, hasCompletedVisit } = require('../utils/service-normalizer');
 const { etDateString, etCalendarDayOf, parseETDateTime } = require('../utils/datetime-et');
 const { previewText } = require('../utils/visit-notes');
+const { loadPrefsForVisit } = require('./call-notes-by-house');
 
 // Exact stored type strings. WDO_BRIEF_TYPE mirrors
 // appointment-tagger.js triggerWDOPrep (pre_service_brief_type:
@@ -227,6 +228,32 @@ async function loadPastVisits(dbh, svc) {
   }
 }
 
+// Pets belong to a home: at a second home the brief shows the pets in effect there, as the day's alerts already do, with
+// the customer's codes hidden in them. If either read fails, the pets stay the main home's.
+async function withVisitHomePets(dbh, svc, prefs) {
+  if (!svc.property_id) return prefs;
+  try {
+    const home = await require('./property-preferences-store').readEffectivePreferences(dbh, svc.customer_id, svc.property_id);
+    if (!home?.isSecondary || !home.prefs) return prefs;
+    const redact = await require('./customer-code-redactor').customerCodeRedactor(dbh, svc.customer_id);
+    const { pet_details, pet_count, pets_secured_plan, pets_structured } = home.prefs;
+    const pets = Array.isArray(pets_structured) ? pets_structured.filter((pet) => pet && typeof pet === 'object') : [];
+    const place = await dbh('customer_properties').where({ id: svc.property_id, customer_id: svc.customer_id }).first('address_line1', 'address_line2', 'city', 'zip');
+    return {
+      ...prefs,
+      // Saved for this home, and the visit is stamped with its address: the label warnings can speak for these pets.
+      petsAtVisitHome: Array.isArray(home.explicitOverrides?.pets_structured) && require('./technician-visit-scope').visitStampMatchesHome(svc, place),
+      pet_details: redact(pet_details),
+      pet_count,
+      pets_secured_plan: redact(pets_secured_plan),
+      pets_structured: pets.map((pet) => Object.fromEntries(Object.entries(pet).map(([k, v]) => [k, typeof v === 'string' ? redact(v) : v]))),
+    };
+  } catch (err) {
+    logger.warn(`[previsit-brief] visit-facts home pets unreadable for customer ${svc.customer_id}: ${err.code || err.name || 'error'}`);
+    return prefs;
+  }
+}
+
 // Unlike brief GENERATION (strict-fail so an outage never overwrites a
 // valid cached brief), this is a read-path convenience with no cached
 // artifact to protect — every lookup is FAIL-SOFT and a partial answer
@@ -236,7 +263,7 @@ async function deterministicVisitFacts(svc, dbh = db, opts = {}) {
   let prefs = null;
   let prefsUnavailable = false;
   try {
-    prefs = await dbh('property_preferences').where({ customer_id: svc.customer_id }).first();
+    prefs = await withVisitHomePets(dbh, svc, await loadPrefsForVisit(dbh, await dbh('property_preferences').where({ customer_id: svc.customer_id }).first()));
   } catch (err) {
     prefsUnavailable = true;
     logger.warn(`[previsit-brief] visit-facts property_preferences unreadable for customer ${svc.customer_id}: ${err.message}`);
@@ -299,9 +326,8 @@ async function deterministicVisitFacts(svc, dbh = db, opts = {}) {
   // customer_asked: what the customer asked for about this visit (re-service reason and words, the self-booking
   // note, open portal requests). Only the Visit Brief route shows it, so only it asks. Fail-soft; the service never
   // throws and logs error codes only.
-  const customerAsked = opts.customerAsked
-    ? await require('./visit-customer-asked').customerAskedFacts(svc, dbh).catch(() => null)
-    : null;
+  // visit_context: why we are here and what is still open, under the same rules (visit-context.js reads both).
+  const customerWords = opts.customerAsked ? await require('./visit-context').customerWordsFacts(svc, dbh) : {};
   // history_unavailable: the service-history read failed, so a null last_visit
   // means "unknown", never "no earlier visit" (readers must not claim one).
   // past_visits is additive and absent on a read failure (readers fall back to last_visit).
@@ -311,7 +337,7 @@ async function deterministicVisitFacts(svc, dbh = db, opts = {}) {
     ...(pastVisits ? { past_visits: pastVisits } : {}),
     ...(history.available ? {} : { history_unavailable: true }),
     ...(customerFlagged ? { customerFlagged } : {}),
-    ...(customerAsked ? { customer_asked: customerAsked } : {}),
+    ...customerWords,
     ...(animalWarnings.length ? { labelAnimalWarnings: animalWarnings } : {}),
     ...(grassWarnings ? { labelGrassWarnings: grassWarnings } : {}),
     ...lawnPreSprayBriefField,
@@ -904,9 +930,9 @@ async function assembleGrounding(svc, dbh = db) {
   // overwrite a valid cached brief without gate codes or pet warnings.
   // Propagate instead; runSweep counts the visit failed and the prior
   // brief survives untouched.
-  const prefs = await dbh('property_preferences')
+  const prefs = await loadPrefsForVisit(dbh, await dbh('property_preferences')
     .where({ customer_id: svc.customer_id })
-    .first();
+    .first());
 
   const history = await loadRecentServiceRecords(dbh, svc.customer_id, svc.service_type);
   // available:false = history UNREADABLE, not empty. Continuing would hash

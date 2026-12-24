@@ -81,6 +81,7 @@ beforeEach(() => {
   routes = {
     "GET /admin/ads/route-fill": () => json(healthyPayload()),
     "GET /admin/ads/gap-rule": () => json({ error: "gap_rule_off" }, 404),
+    "GET /admin/ads/lsa-simulation": () => json(null),
   };
   vi.stubGlobal("localStorage", { getItem: () => "fixture-token" });
   vi.stubGlobal(
@@ -99,13 +100,21 @@ afterEach(() => {
 });
 
 describe("AdsRouteFillTab", () => {
+  it("a problem in the LSA simulation never hides the Route Fill status", async () => {
+    routes["GET /admin/ads/lsa-simulation"] = () => json({ error: "down" }, 500);
+    render(<AdsRouteFillTab />);
+    expect(await screen.findByText(/The LSA simulation did not load: down/)).toBeInTheDocument();
+    expect(screen.getByText("Route Fill status")).toBeInTheDocument();
+  });
+
   it("renders healthy watch-only state with honest Paused in Google status, $400 cost guard, and shared pool", async () => {
     render(<AdsRouteFillTab />);
     expect(await screen.findByText("Route Fill status")).toBeInTheDocument();
     expect(screen.getByText("Watch only")).toBeInTheDocument();
     expect(screen.getByText("Off (read-only watch)")).toBeInTheDocument();
     expect(screen.getByText("$2,140")).toBeInTheDocument();
-    expect(screen.getByText(/Google Ads \$940 · LSA \$1,200/)).toBeInTheDocument();
+    expect(screen.getByText("Google Ads $940")).toBeInTheDocument();
+    expect(screen.getByText("Google LSA $1,200")).toBeInTheDocument();
     expect(screen.getByText("38")).toBeInTheDocument();
     expect(screen.getByText("14")).toBeInTheDocument();
     expect(screen.getAllByText("Paused in Google")).toHaveLength(2);
@@ -204,7 +213,7 @@ describe("AdsRouteFillTab", () => {
     render(<AdsRouteFillTab />);
     expect(await screen.findByText(/Route Fill status did not load: db offline/)).toBeInTheDocument();
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Route Fill status")).toBeInTheDocument();
   });
 

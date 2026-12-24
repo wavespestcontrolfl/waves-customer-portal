@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
+const logger = require('../services/logger');
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const WikiQA = require('../services/knowledge/wiki-qa');
 const {
@@ -16,7 +17,11 @@ const {
 const { baseQuantityUnit, normalizeInventoryUnit } = require('../services/inventory-units');
 const { spreaderForMixRow, spreaderInfoForProduct } = require('../services/spreader-settings');
 const { resolveProductUseSites } = require('../services/product-use-rates');
-const { photoFile, photosForSpecies } = require('../services/species-library-photos');
+const { photoFile } = require('../services/species-library-photos');
+const { approvedStaffEntry, lookAlikesOf, staffEntry } = require('../services/species-staff-entry');
+const { approvedPhotos, approvedPhotosOf } = require('../services/pest-id-photos');
+const { productDocumentUrl, readDocument } = require('../services/product-document-cache');
+const { GUIDE_PATHS, loadLawnGuides } = require('../services/lawn-guides');
 
 const RETIRED_MIRROR_SOURCES = ['auto-sync', 'wiki-sync', 'wiki-import'];
 const isMlUnit = (unit) => normalizeInventoryUnit(baseQuantityUnit(unit)) === 'ml';
@@ -36,6 +41,7 @@ function matchesQuery(fields, query) {
 async function loadReferenceArticles(query) {
   const rows = await applyTechnicianKbScope(db('knowledge_base'))
     .where((b) => b.whereNull('source').orWhereNotIn('source', RETIRED_MIRROR_SOURCES))
+    .whereNotIn('path', GUIDE_PATHS) // shown once, as a guide with its live numbers
     .orderBy('category')
     .orderBy('title')
     .select('id', 'path', 'title', 'category', 'summary', 'content', 'tags', 'visible_to_techs', 'status', 'active', 'updated_at');
@@ -270,26 +276,16 @@ async function loadReferenceProducts(query, { isAdmin = false, serviceLine = nul
     ], query));
 }
 
-function loadReferenceSpecies(query) {
+async function loadReferenceSpecies(query) {
+  // Pictures are extra: the list still answers when they cannot be read.
+  const photos = await approvedPhotos().catch((err) => { logger.warn(`[tech-knowledge] Pest ID pictures not read: ${err.message}`); return []; });
   const catalog = require('../services/species-catalog');
   const { isApproved } = require('../services/species-catalog-approval');
   return catalog.listEntries()
     .filter(isApproved)
-    .map((e) => ({
-      id: e.slug,
-      title: e.scientific_name ? `${e.common_name} (${e.scientific_name})` : e.common_name,
-      category: e.site_category || e.group || 'species',
-      verdict: e.verdict || null,
-      urgency: e.urgency || null,
-      safetyLine: e.safety_line || null,
-      whatItMeans: e.copy?.what_it_means || null,
-      traits: Array.isArray(e.traits) ? e.traits : [],
-      techNotes: e.tech_notes ? technicianText(e.tech_notes) : null,
-      aliases: [...new Set([...(e.aliases || []), ...(e.aka || [])].map(clean).filter(Boolean))],
-      libraryPhotos: photosForSpecies(e.slug),
-    }))
+    .map((e) => staffEntry(e, photos))
     .filter((item) => matchesQuery([
-      item.title, item.category, item.verdict, item.whatItMeans, item.techNotes, item.aliases.join(' '),
+      item.title, item.category, item.verdict, item.whatItMeans, item.techNotes, item.aliases.join(' '), ...item.fieldChecks,
     ], query));
 }
 
@@ -307,14 +303,16 @@ router.get('/reference', async (req, res, next) => {
 
     const isAdmin = req.techRole === 'admin';
     const serviceLine = clean(req.query.serviceLine).toLowerCase() || null;
-    const [articles, products] = await Promise.all([
+    const [articles, products, guides] = await Promise.all([
       want('articles') ? loadReferenceArticles(query) : Promise.resolve([]),
       want('products') ? loadReferenceProducts(query, { isAdmin, serviceLine }) : Promise.resolve([]),
+      want('articles') ? loadLawnGuides() : Promise.resolve([]),
     ]);
     const protocols = want('protocols') ? loadReferenceProtocols(query) : [];
-    const species = want('species') ? loadReferenceSpecies(query) : [];
+    const species = want('species') ? await loadReferenceSpecies(query) : [];
 
     res.json({
+      guides,
       articles,
       protocols,
       products,
@@ -327,6 +325,35 @@ router.get('/reference', async (req, res, next) => {
       },
     });
   } catch (err) { next(err); }
+});
+
+// GET /api/tech/knowledge/species/:slug
+// One approved Pest ID entry with its pictures and look-alikes, for what a stop opens over its screen.
+router.get('/species/:slug', async (req, res, next) => {
+  try {
+    const entry = approvedStaffEntry(req.params.slug);
+    if (!entry) return res.status(404).json({ error: 'Not found' });
+    // Pictures are extra: the entry still answers when they cannot be read.
+    const photos = await approvedPhotosOf(entry.slug).catch((err) => { logger.warn(`[tech-knowledge] Pest ID pictures not read: ${err.message}`); return []; });
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ entry: { ...staffEntry(entry, photos), lookAlikes: lookAlikesOf(entry.slug) } });
+  } catch (err) { return next(err); }
+});
+
+// GET /api/tech/knowledge/products/:id/documents/:type   (label | sds)
+// A catalog product's own label or safety sheet as a PDF, for the viewer that opens over a stop. The address is always the
+// catalog's, never the caller's. 502: the maker's site did not hand it over, and the screen links to it instead.
+const PRODUCT_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+router.get('/products/:id/documents/:type', async (req, res, next) => {
+  const { id, type } = req.params;
+  try {
+    const url = PRODUCT_ID.test(id) ? await productDocumentUrl(id, type) : null;
+    if (!url) return res.status(404).json({ error: 'Document not found' });
+    const bytes = await readDocument(url).catch((err) => { logger.warn(`[tech-knowledge] ${type} of product ${id} not read: ${err.message}`); return null; });
+    if (!bytes) return res.status(502).json({ error: 'This document did not load from its site.' });
+    res.setHeader('Cache-Control', 'private, no-cache');
+    return res.type('application/pdf').send(bytes);
+  } catch (err) { return next(err); }
 });
 
 // GET /api/tech/knowledge/species-photos/:id?size=small

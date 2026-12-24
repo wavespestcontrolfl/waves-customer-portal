@@ -2,10 +2,20 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import Panel from "./EmailTemplatesPanelV2";
+import { messagesHash, templateNavigation } from "./messageTemplateViews";
 
-const EmailTemplatesPanelV2 = (props) => <MemoryRouter><Panel {...props} /></MemoryRouter>;
+// The page owns the view; this stands in for it.
+function EmailTemplatesPanelV2({ navigation, ...props }) {
+  const [hash, setHash] = useState("#tab=email_templates");
+  const views = templateNavigation("email_templates", hash, (tab, view) => {
+    navigation?.onTab?.(tab);
+    if (tab === "email_templates") setHash(messagesHash(hash, tab, view));
+  });
+  return <MemoryRouter><Panel {...props} navigation={{ ...navigation, ...views }} /></MemoryRouter>;
+}
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -22,7 +32,7 @@ it("refreshes send history without hiding it, and offers Retry after a failed ba
     return { ok: true, json: async () => ({ templates: [], groups: [] }) };
   }));
   render(<EmailTemplatesPanelV2 />);
-  fireEvent.click(await screen.findByRole("button", { name: "Send History" }));
+  fireEvent.click(await screen.findByRole("button", { name: "History" }));
   await screen.findByText("Synthetic delivery");
   expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
   await act(async () => window.dispatchEvent(new Event("focus")));
@@ -30,7 +40,7 @@ it("refreshes send history without hiding it, and offers Retry after a failed ba
   await act(async () => finish({ ok: false, status: 503, json: async () => ({ error: "History unavailable" }) }));
   expect(await screen.findByRole("alert")).toHaveTextContent("History unavailable");
   expect(screen.getByText("Synthetic delivery")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await act(async () => {});
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(reads).toBe(3);
@@ -38,7 +48,7 @@ it("refreshes send history without hiding it, and offers Retry after a failed ba
 
 it.each([
   {
-    button: "Send History",
+    button: "History",
     endpoint: "send-history",
     oldPayload: { messages: [{ id: "old-message", subject_snapshot: "Older history" }] },
     newPayload: { messages: [{ id: "new-message", subject_snapshot: "Newer history" }] },
@@ -79,7 +89,7 @@ it.each([
   expect(await screen.findByText(oldText)).toBeInTheDocument();
   fireEvent(window, new Event("focus"));
   await waitFor(() => expect(reads).toBe(2));
-  fireEvent.click(screen.getByRole("button", { name: "Templates" }));
+  fireEvent.click(screen.getByRole("button", { name: "Email" }));
   fireEvent.click(screen.getByRole("button", { name: button }));
   expect(await screen.findByText(newText)).toBeInTheDocument();
 
@@ -117,6 +127,8 @@ it("discards a stale template detail response when switching templates quickly",
   }));
 
   render(<EmailTemplatesPanelV2 />);
+  // Template A opens on its own. Click B only once A's request is out, so its answer is the late one.
+  await waitFor(() => expect(resolveFirst).toBeTypeOf("function"));
   fireEvent.click(await screen.findByText("Template B"));
   expect(await screen.findByDisplayValue("Subject B")).toBeInTheDocument();
 

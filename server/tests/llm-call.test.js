@@ -933,13 +933,25 @@ describe('dispatchWithFallback', () => {
   // adapter (a test double, or a future adapter bug) never honors the timeout
   // it was handed at all.
   describe('hardDeadline', () => {
+    // A fake clock, so a slow machine cannot use up the backup's share of the time. The whole budget then passes at once.
+    const dispatchThenWait = async (policy, payload, options) => {
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
+      try {
+        const pending = dispatchWithFallback(policy, payload, options);
+        await jest.advanceTimersByTimeAsync(payload.timeoutMs);
+        return await pending;
+      } finally {
+        jest.useRealTimers();
+      }
+    };
+
     test('bounds a leg whose adapter ignores its own timeoutMs entirely, and still reaches the fallback', async () => {
       // A fetch double that never settles and never even looks at the abort
       // signal — exactly what an adapter bug or a badly-behaved test double
       // ignoring `timeoutMs` looks like from the chain's side.
       jest.spyOn(global, 'fetch').mockImplementation(() => new Promise(() => {}));
       mockAnthropicCreate.mockResolvedValue({ content: [{ type: 'text', text: 'backup copy' }] });
-      const result = await dispatchWithFallback({
+      const result = await dispatchThenWait({
         primary: { provider: PROVIDER.OPENAI, model: 'openai-primary' },
         fallback: { provider: PROVIDER.ANTHROPIC, model: 'claude-backup' },
       }, { text: 'write', jsonMode: false, timeoutMs: 200 }, { reserveFallbackBudget: true, hardDeadline: true });
@@ -977,7 +989,7 @@ describe('dispatchWithFallback', () => {
       const onUnhandledRejection = (reason) => unhandled.push(reason);
       process.on('unhandledRejection', onUnhandledRejection);
       try {
-        const result = await dispatchWithFallback({
+        const result = await dispatchThenWait({
           primary: { provider: PROVIDER.OPENAI, model: 'openai-primary' },
           fallback: { provider: PROVIDER.ANTHROPIC, model: 'claude-backup' },
         }, { text: 'write', jsonMode: false, timeoutMs: 100 }, { reserveFallbackBudget: true, hardDeadline: true });

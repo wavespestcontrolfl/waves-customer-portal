@@ -187,7 +187,7 @@ describe("IntegrationsHubTab", () => {
     // Empty search state offers Clear search.
     fireEvent.change(search, { target: { value: "does-not-exist" } });
     expect(screen.getByText("No integrations match your search.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(screen.getByText("Meta Ads")).toBeInTheDocument();
   });
 
@@ -256,7 +256,7 @@ describe("IntegrationsHubTab", () => {
     expect(screen.queryByText(/Not configured/)).not.toBeInTheDocument();
 
     fail = false;
-    screen.getAllByRole("button", { name: "Try again" }).forEach((btn) => fireEvent.click(btn));
+    screen.getAllByRole("button", { name: "Retry" }).forEach((btn) => fireEvent.click(btn));
     await waitFor(() => expect(screen.queryByText(/GBP read failed/)).not.toBeInTheDocument());
     expect(screen.queryByText(/LinkedIn read failed/)).not.toBeInTheDocument();
   });
@@ -434,7 +434,7 @@ describe("IntegrationsHubTab", () => {
         {
           id: "google_lsa",
           category: "Advertising",
-          name: "Local Services Ads",
+          name: "Google LSA",
           health: { status: "connected", label: "Connected", lastCheckedAt: twoHoursAgo, checkMode: "sync", children: [] },
           env: [{ key: "GOOGLE_LSA_CUSTOMER_ID", present: true, required: true }],
           gates: [],
@@ -498,15 +498,15 @@ describe("IntegrationsHubTab", () => {
 
     mountHub();
     expect(await screen.findByText("Google Ads")).toBeInTheDocument();
-    expect(screen.getByText("Local Services Ads")).toBeInTheDocument();
+    expect(screen.getByText("Google LSA")).toBeInTheDocument();
     expect(screen.getByText("Bank feed")).toBeInTheDocument();
     expect(screen.getByText("1 bank active")).toBeInTheDocument();
     expect(screen.getByText("YouTube")).toBeInTheDocument();
     expect(screen.getByText("Search Console")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText("Local Services Ads"));
-    const lsaDialog = screen.getByRole("dialog", { name: "Local Services Ads details" });
-    expect(within(lsaDialog).getByText(/Last sync status only\. Local Services Ads has no live key check\./)).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Google LSA"));
+    const lsaDialog = screen.getByRole("dialog", { name: "Google LSA details" });
+    expect(within(lsaDialog).getByText(/Last sync status only\. Google LSA has no live key check\./)).toBeInTheDocument();
     expect(within(lsaDialog).queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
     fireEvent.click(within(lsaDialog).getByRole("button", { name: "Close" }));
 

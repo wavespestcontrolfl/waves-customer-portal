@@ -11,6 +11,7 @@ import {
   TR,
   UiSurface,
 } from "../../components/ui";
+import { SourceLabel } from "../../components/admin/brandMarks";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
   const body =
@@ -333,7 +334,7 @@ export default function WavesSEODashboard() {
           ? r.currentPosition + r.delta
           : null,
       mapPack: r.mapPackPosition || null,
-      mapPrev: null,
+      aiCited: Boolean(r.aiOverviewCited),
       // API returns history newest-first; Sparkline plots left-to-right (oldest to current).
       trend: [...(r.history || [])].reverse().map((h) => h.position).filter((p) => p != null),
       category: r.service_category || null,
@@ -649,7 +650,7 @@ export default function WavesSEODashboard() {
             <UiCard className="p-5 [margin-bottom:20px]">
               <SectionTitle>Keyword AI Tracking</SectionTitle>
               <div className="overflow-x-auto">
-                <Table className="[width:100%] [border-collapse:collapse] text-ui-body">
+                <Table layout="records" className="[width:100%] [border-collapse:collapse] text-ui-body">
                   <THead>
                     <TR className="border-b border-hairline border-zinc-200">
                       {[
@@ -677,7 +678,7 @@ export default function WavesSEODashboard() {
                         <TD className="[padding:10px_12px] font-medium text-zinc-900">
                           {kw.keyword}
                         </TD>
-                        <TD className="[padding:10px_12px]">
+                        <TD data-label="AI Overview" className="[padding:10px_12px]">
                           {kw.aio ? (
                             <span className="text-zinc-900 font-medium">
                               Yes
@@ -686,10 +687,10 @@ export default function WavesSEODashboard() {
                             <span className="text-ink-secondary">No</span>
                           )}
                         </TD>
-                        <TD className="[padding:10px_12px]">
+                        <TD data-label="Status" className="[padding:10px_12px]">
                           <StatusDot status={kw.status} />
                         </TD>
-                        <TD
+                        <TD data-label="Cited Instead"
                           className={`px-3 py-2.5 ${
                             kw.citedBy === "--"
                               ? "font-normal text-ink-tertiary"
@@ -698,8 +699,8 @@ export default function WavesSEODashboard() {
                         >
                           {kw.citedBy}
                         </TD>
-                        <TD className="[padding:10px_12px] text-ink-secondary">
-                          {kw.provider}
+                        <TD data-label="Provider" className="[padding:10px_12px] text-ink-secondary">
+                          <SourceLabel kind={kw.aio ? "google_ai_overview" : null}>{kw.provider}</SourceLabel>
                         </TD>
                       </TR>
                     ))}
@@ -896,21 +897,14 @@ export default function WavesSEODashboard() {
               Keyword Rankings
             </SectionTitle>
             <div className="overflow-x-auto">
-              <Table className="[width:100%] [border-collapse:collapse] text-ui-body">
+              <Table layout="records" className="[width:100%] [border-collapse:collapse] text-ui-body">
                 <THead>
                   <TR className="border-b border-hairline border-zinc-200">
-                    {[
-                      "Keyword",
-                      "Organic",
-                      "Map Pack",
-                      "Category",
-                      "City",
-                      "Trend",
-                    ].map((h, i) => (
+                    {["Keyword", "Organic", "Map Pack", "AI cited", "Category", "City", "Trend"].map((h, i) => (
                       <TH
                         key={i}
                         className={`whitespace-nowrap px-3 py-2.5 text-ui-body font-medium text-ink-secondary ${
-                          i >= 1 && i <= 2 ? "text-center" : "text-left"
+                          i >= 1 && i <= 3 ? "text-center" : "text-left"
                         }`}
                       >
                         {h}
@@ -927,7 +921,7 @@ export default function WavesSEODashboard() {
                       <TD className="[padding:10px_12px] font-medium text-zinc-900 whitespace-nowrap">
                         {kw.keyword}
                       </TD>
-                      <TD className="[padding:10px_12px] text-center">
+                      <TD data-label="Organic" className="[padding:10px_12px] text-center">
                         <PositionBadge pos={kw.organic} />
                         {kw.prev != null &&
                           kw.organic != null &&
@@ -940,18 +934,21 @@ export default function WavesSEODashboard() {
                             </span>
                           )}
                       </TD>
-                      <TD className="[padding:10px_12px] text-center">
+                      <TD data-label="Map Pack" className="[padding:10px_12px] text-center">
                         <PositionBadge pos={kw.mapPack} />
                       </TD>
-                      <TD className="[padding:10px_12px]">
+                      <TD data-label="AI cited" className="[padding:10px_12px] text-center">
+                        {kw.aiCited ? "Yes" : "—"}
+                      </TD>
+                      <TD data-label="Category" className="[padding:10px_12px]">
                         <span className="[padding:2px_8px] rounded-sm text-ui-body font-medium bg-zinc-100 text-ink-secondary">
                           {kw.category ? categoryLabel(kw.category) : "—"}
                         </span>
                       </TD>
-                      <TD className="[padding:10px_12px] text-ink-secondary text-ui-body">
+                      <TD data-label="City" className="[padding:10px_12px] text-ink-secondary text-ui-body">
                         {kw.city}
                       </TD>
-                      <TD className="[padding:10px_12px]">
+                      <TD data-label="Trend" className="[padding:10px_12px]">
                         <Sparkline data={kw.trend} />
                       </TD>
                     </TR>
@@ -959,7 +956,7 @@ export default function WavesSEODashboard() {
                   {filteredKeywords.length === 0 && (
                     <TR>
                       <TD
-                        colSpan={6}
+                        colSpan={7}
                         className="[padding:30px] text-center text-ink-secondary"
                       >
                         No keywords match filters

@@ -31,6 +31,7 @@ import AdminFieldViewEntry from "./AdminFieldViewEntry";
 import AdminIndexRedirect from "./AdminIndexRedirect";
 import TechNavigationLock from "./tech/TechNavigationLock";
 import { saveStaffOfflinePass } from "../lib/adminAuth";
+import { forgetFieldView } from "../lib/fieldViewRole";
 
 const ADMIN = { id: "acct-1", name: "Fixture Admin", role: "admin" };
 // The full shell signs out in a few steps, and a fresh sign-in mounts it
@@ -47,7 +48,7 @@ function TodayChild() {
   React.useEffect(() => {
     fetch("/api/fixture/today-data", { headers: { Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}` } });
   }, []);
-  return <div>Today content</div>;
+  return <div>Field page content</div>;
 }
 
 function response(status, body) {
@@ -75,6 +76,7 @@ function openAt(pathname) {
           <Route path="/admin" element={<AdminFieldViewEntry><AdminLayoutV2 /></AdminFieldViewEntry>}>
             <Route index element={<AdminIndexRedirect />} />
             <Route path="today" element={<TodayChild />} />
+            <Route path="dispatch" element={<TodayChild />} />
           </Route>
           <Route path="/admin/login" element={<LoginProbe />} />
         </Routes>
@@ -92,6 +94,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   localStorage.clear();
+  forgetFieldView();
 });
 
 it("a 401 from the login check after a Field view landing returns the sign-in to /admin", async () => {
@@ -101,7 +104,7 @@ it("a 401 from the login check after a Field view landing returns the sign-in to
   expect(await screen.findByText("Staff login /admin/login?next=%2Fadmin", undefined, SIGN_IN_WAIT)).toBeInTheDocument();
 }, SHELL_TEST_TIMEOUT);
 
-it("a 401 from a Today request after a Field view landing returns the sign-in to /admin (session guard)", async () => {
+it("a 401 from a page's request after a Field view landing returns the sign-in to /admin (session guard)", async () => {
   signedIn();
   vi.stubGlobal("fetch", vi.fn(async (url) => {
     if (String(url).includes("/admin/auth/me")) return response(200, ADMIN);
@@ -116,15 +119,15 @@ it("another tab signing out after a Field view landing returns this tab's sign-i
   signedIn();
   vi.stubGlobal("fetch", vi.fn(async (url) => (String(url).includes("/admin/auth/me") ? response(200, ADMIN) : response(200, {}))));
   openAt("/admin");
-  await screen.findByText("Today content", undefined, SIGN_IN_WAIT);
+  await screen.findByText("Field page content", undefined, SIGN_IN_WAIT);
   localStorage.removeItem("waves_admin_token");
   await act(async () => { window.dispatchEvent(new StorageEvent("storage", { key: "waves_admin_token" })); });
   expect(await screen.findByText("Staff login /admin/login?next=%2Fadmin", undefined, SIGN_IN_WAIT)).toBeInTheDocument();
 }, SHELL_TEST_TIMEOUT);
 
 // Pre-push P1 (round 2): no pass yet, so the shell checks at /admin and its
-// own index rule lands on Today; that landing is marked too.
-it("after a fresh sign-in (no offline pass yet) the shell's own Today landing returns a later sign-in to /admin", async () => {
+// own index rule lands on Schedule; that landing is marked too.
+it("after a fresh sign-in (no offline pass yet) the shell's own landing returns a later sign-in to /admin", async () => {
   signedIn(staffJwt(), { pass: false });
   vi.stubGlobal("fetch", vi.fn(async (url) => {
     if (String(url).includes("/admin/auth/me")) return response(200, ADMIN);

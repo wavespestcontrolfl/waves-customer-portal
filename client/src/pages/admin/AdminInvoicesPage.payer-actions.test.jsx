@@ -4,10 +4,11 @@
 // payment (record it on the payer statement); a withdrawn invoice refuses all.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminInvoicesPage from "./AdminInvoicesPage";
+import { IntelligenceBarPageDataProvider, useIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
 import { __resetDiscountStackingCache } from "../../hooks/useDiscountStacking";
 
 const customer = { id: "customer-example", first_name: "Avery", last_name: "Example", email: "avery@example.invalid", phone: "9415550100", property_type: "residential" };
@@ -54,11 +55,37 @@ async function expandInvoice(extra) {
   rows = [{ ...baseInvoice, ...extra }];
   render(<MemoryRouter initialEntries={["/admin/invoices"]}><AdminInvoicesPage /></MemoryRouter>);
   fireEvent.click(await screen.findByRole("button", { name: /Avery Example.*WPC-QA-001/ }));
-  await screen.findByRole("button", { name: "Copy link", exact: true });
+  await screen.findByRole("group", { name: "Invoice actions" });
 }
-const has = (name) => screen.queryByRole("button", { name, exact: true }) !== null;
+// What the open row offers, on its bar and inside its Payment and More lists.
+function offered() {
+  const bar = within(screen.getByRole("group", { name: "Invoice actions" }));
+  const words = (view) => view.queryAllByRole("button").map((button) => button.textContent);
+  const names = words(bar);
+  for (const menu of ["Payment", "More actions"]) {
+    const trigger = bar.queryByRole("button", { name: menu, exact: true });
+    if (!trigger) continue;
+    fireEvent.click(trigger);
+    names.push(...words(within(screen.getByRole("dialog"))));
+    fireEvent.click(screen.getByRole("button", { name: "Close actions menu" }));
+  }
+  return names;
+}
+const has = (name) => offered().includes(name);
+const barWords = () => [...screen.getByRole("group", { name: "Invoice actions" }).children].map((node) => node.textContent);
 const FIVE = ["Charge in person", "Add payment", "Apply credit", "Payment plan", "Charge card on file"];
 const STATEMENT_LINK = "Record payment on the payer statement";
+
+it("tells Ask Waves which invoice is open, and nothing once it closes", async () => {
+  rows = [baseInvoice];
+  const OpenId = () => <output aria-label="Open invoice">{useIntelligenceBarPageData()?.invoice_id || "none"}</output>;
+  render(<MemoryRouter initialEntries={["/admin/invoices"]}><IntelligenceBarPageDataProvider><AdminInvoicesPage /><OpenId /></IntelligenceBarPageDataProvider></MemoryRouter>);
+  const row = await screen.findByRole("button", { name: /Avery Example.*WPC-QA-001/ });
+  fireEvent.click(row);
+  await waitFor(() => expect(screen.getByLabelText("Open invoice")).toHaveTextContent(baseInvoice.id));
+  fireEvent.click(row);
+  await waitFor(() => expect(screen.getByLabelText("Open invoice")).toHaveTextContent("none"));
+});
 
 describe("invoice row actions for payer invoices", () => {
   it("a self-pay open invoice keeps every collection action", async () => {
@@ -92,5 +119,48 @@ describe("invoice row actions for payer invoices", () => {
     await expandInvoice({ scheduled_send_error: "payer_billed: moved to the payer statement" });
     for (const name of FIVE) expect(has(name), name).toBe(false);
     expect(screen.queryByRole("link", { name: STATEMENT_LINK })).not.toBeInTheDocument();
+  });
+});
+
+describe("invoice row bar", () => {
+  it.each([
+    ["draft", {}, ["Send", "Payment", "More"]],
+    ["sent", {}, ["Resend", "Payment", "More"]],
+    ["paid", { token: "synthetic" }, ["Receipt", "PDF", "More"]],
+    ["paid", { token: "synthetic", receipt_sent_at: "2026-09-08T12:00:00Z" }, ["Receipt", "PDF", "More"]],
+    ["prepaid", { token: "synthetic" }, ["PDF", "More"]],
+    ["void", {}, ["Unvoid", "Archive"]],
+    ["void", { archived_at: "2026-09-08T12:00:00Z" }, ["Unvoid", "Unarchive"]],
+    ["void", { active_payment_plan: { id: "plan-example" } }, ["Unvoid", "Archive", "More"]],
+    ["sent", { payer_id: "payer-example", payer_statement_id: "statement-example" }, ["Resend", "Statement", "More"]],
+  ])("a %s invoice %j shows %j", async (status, extra, words) => {
+    await expandInvoice({ status, ...extra });
+    expect(barWords()).toEqual(words);
+  });
+
+  it("keeps every other action in More, with Void last", async () => {
+    await expandInvoice({ token: "synthetic" });
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    const words = within(screen.getByRole("dialog", { name: "More" })).getAllByRole("listitem").map((node) => node.textContent);
+    expect(words).toEqual(["Edit", "Copy link", "Download PDF", "Edit address", "Annual prepay", "Void"]);
+  });
+
+  it("offers a technician no admin-only action", async () => {
+    localStorage.setItem("waves_admin_user", JSON.stringify({ id: "fixture-user", role: "technician" }));
+    await expandInvoice({ active_payment_plan: { id: "plan-example" } });
+    const names = offered();
+    for (const name of ["Charge card on file", "Edit address", "Cancel plan"]) expect(names).not.toContain(name);
+    expect(names).toContain("Add payment");
+  });
+
+  it("gives focus back to the button after a dialog opened from its list closes", async () => {
+    await expandInvoice({});
+    const trigger = screen.getByRole("button", { name: "Payment", exact: true });
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("button", { name: "Add payment", exact: true }));
+    await screen.findByRole("dialog", { name: "Add payment" });
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(trigger).toHaveFocus();
   });
 });

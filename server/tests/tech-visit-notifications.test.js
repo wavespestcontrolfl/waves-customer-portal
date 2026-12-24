@@ -360,7 +360,7 @@ describe('notifyTechVisitChange', () => {
       visitId: 'visit-1',
       stage: 1,
       promisedWindow: { start_at: '2026-09-10T13:00:00.000Z', end_at: '2026-09-10T15:00:00.000Z' },
-      pushTitle: 'Arrival window ending soon',
+      pushTitle: 'Arrival window passed',
       pushBody: 'Stale Name · Pest Control · Thu Sep 10, 9–11 AM',
       url: '/admin/today?alertVisit=visit-1',
       cardId: null,
@@ -368,7 +368,7 @@ describe('notifyTechVisitChange', () => {
     await notices.pushTrackingNotice(tracking);
     // Verified iOS Waves Admin device gets live customer full name + service + promised window.
     expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', expect.objectContaining({
-      title: 'Arrival window ending soon',
+      title: 'Arrival window passed',
       body: 'Ana Ruiz · Pest Control · Thu Sep 10, 9–11 AM',
       url: '/admin/today?alertVisit=visit-1',
       tag: 'visit-visit-1',
@@ -379,10 +379,28 @@ describe('notifyTechVisitChange', () => {
     try {
       await notices.pushTrackingNotice(tracking);
       expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', expect.objectContaining({
-        title: 'Arrival window ending soon',
+        title: 'Arrival window passed',
         body: '',
         url: '/admin/today?alertVisit=visit-1',
       }));
+    } finally {
+      mockStaffAppRows = null;
+    }
+  });
+
+  test('before the window ends the tracking push says to leave, and names the customer only on a verified staff phone', async () => {
+    const end = new Date(Date.now() + 35 * 60000);
+    const promisedWindow = { start_at: new Date(end.getTime() - 120 * 60000).toISOString(), end_at: end.toISOString() };
+    const mocks = { technicianId: 'tech-1', visitId: 'visit-1', stage: 1, promisedWindow, pushTitle: 'Leave now for your visit', url: '/admin/today?alertVisit=visit-1', cardId: null };
+    await notices.pushTrackingNotice(mocks);
+    const named = mockSendToAdminUser.mock.calls[0][1];
+    expect(named.title).toBe('Leave now for Ana Ruiz');
+    expect(named.body).toMatch(/^Pest Control · /);
+    mockSendToAdminUser.mockClear();
+    mockStaffAppRows = [];
+    try {
+      await notices.pushTrackingNotice(mocks);
+      expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', expect.objectContaining({ title: 'Leave now for your visit', body: '' }));
     } finally {
       mockStaffAppRows = null;
     }
@@ -632,7 +650,7 @@ describe('notifyTechVisitChange', () => {
   });
 
   test('a tracking push re-runs the detector\'s check at the provider boundary, stands down for a newer card, and fails CLOSED on recheck errors', async () => {
-    const tracking = { technicianId: 'tech-1', visitId: 'visit-1', pushTitle: 'Arrival window ending soon', url: '/admin/today?alertVisit=visit-1', cardId: 'card-t' };
+    const tracking = { technicianId: 'tech-1', visitId: 'visit-1', pushTitle: 'Arrival window passed', url: '/admin/today?alertVisit=visit-1', cardId: 'card-t' };
     // Current: detector says still overdue, no newer card → sent.
     const checkCurrent = jest.fn(async () => true);
     await notices.pushTrackingNotice(tracking, { checkCurrent });
@@ -1942,8 +1960,11 @@ describe('recordTrackingNotice (dedupe_key revival for an auto-superseded row)',
     expect(stage2.stage).toBe(2);
     expect(stage2.promisedStartAt).toBe('2026-09-10T13:00:00.000Z');
     const stage1 = await recordTrackingNotice(fakeTrx({ insertRows: [{ id: 'row-2' }] }).trx, { ...fullArgs, stage: 1 });
-    expect(stage1.pushTitle).toBe('Arrival window ending soon');
+    expect(stage1.pushTitle).toBe('Arrival window passed');
     expect(stage1.stage).toBe(1);
+    const open = { start_at: new Date(Date.now() - 85 * 60000).toISOString(), end_at: new Date(Date.now() + 35 * 60000).toISOString() };
+    const early = await recordTrackingNotice(fakeTrx({ insertRows: [{ id: 'row-3' }] }).trx, { ...fullArgs, stage: 1, payload: { ...fullArgs.payload, promised_window: open } });
+    expect(early.pushTitle).toBe('Leave now for your visit');
     // The identifying detail is still written to the row the tech feed renders.
     expect(mocks.insert.mock.calls[0][0].payload).toEqual(fullArgs.payload);
   });

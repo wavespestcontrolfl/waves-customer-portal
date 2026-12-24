@@ -14,6 +14,7 @@ const capAlloc = { headline: { blendedLtv: 1417, blendedCac: 166, blendedLtvCac:
 const feeds = {
   recurringPlansBridge: {
     summary: { monthly: 12340, customers: 142 },
+    kept: { pct: 88.4 },
     months: [
       month(10, { monthly: 11000, added: { count: 6 }, lost: { count: 2 } }),
       month(11, { monthly: 11800, added: { count: 4 }, lost: { count: 5 } }),
@@ -31,7 +32,6 @@ const feeds = {
       month(12, { recurringSharePct: 61, grossMarginPct: 47, ownerProfitPct: 14 }),
     ],
   },
-  kpis: { periodLabel: "Month to Date", retention: { pct: 97.2, lost: 4 } },
   capAlloc,
   opsMetrics: {
     errors: {},
@@ -63,7 +63,7 @@ describe("buildOwnerScorecard", () => {
     expect(row.routeFill).toMatchObject({ value: "180 of 240", sub: "next 4 weeks, 75% full" });
     expect(row.netCustomers).toMatchObject({ value: "+4", sub: "this month" });
     expect(row.netCustomers.series.map((p) => p.value)).toEqual([4, -1, 4]);
-    expect(row.retention).toMatchObject({ value: "97.2%", sub: "month to date" });
+    expect(row.retention).toMatchObject({ label: "Plan revenue kept", value: "88.4%", sub: "last 12 months" });
     expect(row.planHousehold).toMatchObject({ value: "$1,043", sub: "a year" });
     expect(row.recurringShare).toMatchObject({ value: "61%", sub: "of revenue · industry 74%" });
     expect(row.grossMargin.sub).toBe("5 of 12 months");
@@ -141,7 +141,7 @@ describe("OwnerScorecard", () => {
     const onRetry = vi.fn();
     render(<OwnerScorecard feeds={{ ...feeds, capAlloc: null }} errors={{ capAlloc: new Error("x") }} onRetry={onRetry} />);
     expect(screen.getByText("Some scorecard numbers could not be loaded.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Try again/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Retry$/ }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
@@ -149,7 +149,7 @@ describe("OwnerScorecard", () => {
     const onRetry = vi.fn();
     render(<OwnerScorecard feeds={{ ...feeds, opsMetrics: routeFillFailed }} onRetry={onRetry} />);
     expect(screen.getByText("Some scorecard numbers could not be loaded.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Try again/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Retry$/ }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });

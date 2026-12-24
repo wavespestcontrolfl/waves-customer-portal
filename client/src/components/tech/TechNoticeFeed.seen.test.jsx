@@ -94,14 +94,13 @@ describe('notices stay until seen', () => {
     delete document.elementFromPoint;
   });
 
-  it('an unseen storm card is not cleared or marked read after 30 minutes, and keeps its buttons', async () => {
+  it('an unseen storm card is not cleared or marked read after 30 minutes, and keeps its X', async () => {
     const calls = stubFeed([STORM]);
     mount();
     await screen.findByText(/Storm watch/);
     await advance(30 * MIN);
     expect(screen.getByText(/Storm watch/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Review options' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Working through it' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
     expect(calls.filter((c) => c.method === 'POST' && /\/(read|dismiss)$/.test(c.url))).toEqual([]);
   });
 
@@ -236,11 +235,11 @@ describe('notices stay until seen', () => {
     expect(screen.getByText('Storm near Ruiz')).toBeInTheDocument(); // unseen: still there
   });
 
-  it('tapping Working through it still clears an unseen card at once', async () => {
+  it('tapping the X still clears an unseen card at once', async () => {
     const calls = stubFeed([STORM]);
     mount();
     await screen.findByText(/Storm watch/);
-    fireEvent.click(screen.getByRole('button', { name: 'Working through it' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     await advance(0);
     expect(screen.queryByText(/Storm watch/)).not.toBeInTheDocument();
     expect(posts(calls, '/n-storm/dismiss')).toHaveLength(1);
@@ -374,14 +373,14 @@ describe('notices stay until seen', () => {
     expect(reads()).toBe(4);
   });
 
-  it('P1-3: weather_safety_advisory renders an alert-only card with Got it (no Rain Out button) and obeys seen-dwell auto-dismiss', async () => {
+  it('P1-3: weather_safety_advisory renders an alert-only card with an X (no Rain Out button) and obeys seen-dwell auto-dismiss', async () => {
     const advisory = n('n-adv', 'weather_safety_advisory', { job_id: 'job-9', city: 'Venice' }, 'Weather safety advisory (Heat Advisory) — no schedule move.');
     const calls = stubFeed([advisory]);
     mount();
     const card = await findCard(/Heat Advisory/);
     expect(screen.getByTestId('weather-advisory-notice')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Got it' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Review options' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Move' })).not.toBeInTheDocument();
     setView(card, 1);
     await advance(1500);
     await advance(5 * MIN + 1000);

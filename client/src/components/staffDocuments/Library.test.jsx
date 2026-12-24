@@ -180,7 +180,7 @@ test('field staff view uses compact Staff documents header and hides the admin h
   expect(search).toHaveClass('tf-input');
   expect(search).toHaveAttribute('inputmode', 'search');
   expect(search).not.toHaveAttribute('placeholder');
-  expect(search.parentElement.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+  expect(search.parentElement.querySelector('[data-icon="waves-face"]')).toHaveAttribute('aria-hidden', 'true');
   expect(screen.queryByText('Search documents')).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Document type'), { target: { value: 'form' } });
   expect(screen.getByText('No issued documents are available for this view.')).toBeInTheDocument();

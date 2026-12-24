@@ -23,14 +23,40 @@ const portalMessagesLive = () => Boolean(featureGates.portalMessagesLive?.());
 const answerByTextLive = () => Boolean(featureGates.portalAnswerTextLive?.());
 const portalInbox = require('../services/portal-inbox');
 const PortalMessages = require('../services/portal-messages');
+const { isTechnicianRequest } = require('../services/technician-visit-scope');
+const { officeMessagesAccess, bellRole, closedProfiles } = require('../services/tech-messages');
+const { textForTechnician, HIDDEN_NOTE } = require('../services/tech-visit-texts');
 
-router.use(adminAuthenticate, requireAdmin);
+// An admin, or a technician who may use office messages. A technician never sees an item with card or account details
+// (services/portal-inbox.js), so one named by id is unknown to them.
+router.use(adminAuthenticate, officeMessagesAccess);
+
+async function officeItem(req, res, kind, id, options) {
+  if (!isTechnicianRequest(req) || !(await portalInbox.isOfficeOnly(kind, id, options))) return false;
+  res.status(404).json({ error: 'The office has this one.' });
+  return true;
+}
+
+// An older message can carry card details: a technician reads a note in its place, without its photos.
+function messageForTechnician(req, message) {
+  const body = textForTechnician(message.body, req.techRole);
+  return { ...message, body, ...(body === HIDDEN_NOTE ? { photos: [] } : {}) };
+}
+
+async function withClosedProfiles(req, list) {
+  if (!isTechnicianRequest(req)) return list;
+  const closed = await closedProfiles(req, [...list.items, ...list.olderItems].map((item) => item.customer.id));
+  if (!closed.size) return list;
+  const mark = (item) => (closed.has(String(item.customer.id)) ? { ...item, customer: { ...item.customer, profileClosed: true } } : item);
+  return { ...list, items: list.items.map(mark), olderItems: list.olderItems.map(mark) };
+}
 
 // GET /api/admin/portal-inbox/summary -> { enabled, count } (open items, last 14 days)
 router.get('/summary', async (req, res, next) => {
   try {
     res.set('Cache-Control', 'private, no-store');
-    res.json({ enabled: true, replies: portalMessagesLive(), ...(await portalInbox.summary()) });
+    const counts = isTechnicianRequest(req) ? { count: (await portalInbox.listForTechnician()).total } : await portalInbox.summary();
+    res.json({ enabled: true, replies: portalMessagesLive(), ...counts });
   } catch (err) { next(err); }
 });
 
@@ -40,13 +66,14 @@ router.get('/summary', async (req, res, next) => {
 router.get('/', async (req, res, next) => {
   try {
     res.set('Cache-Control', 'private, no-store');
-    res.json({ enabled: true, replies: portalMessagesLive(), answerByText: answerByTextLive(), ...(await portalInbox.list()) });
+    const list = isTechnicianRequest(req) ? await portalInbox.listForTechnician() : await portalInbox.list();
+    res.json({ enabled: true, replies: portalMessagesLive(), answerByText: answerByTextLive(), ...await withClosedProfiles(req, list) });
   } catch (err) { next(err); }
 });
 
 // POST /api/admin/portal-inbox/close-older  { cutoff } -> { closed: { chats, requests } }
 // One transaction. No email, no text. Alerts for the closed items are marked Done.
-router.post('/close-older', async (req, res, next) => {
+router.post('/close-older', requireAdmin, async (req, res, next) => {
   try {
     const parsed = portalInbox.parseCloseCutoff((req.body || {}).cutoff);
     if (parsed.error) return res.status(400).json({ error: parsed.error });
@@ -78,15 +105,16 @@ router.post('/reply', async (req, res, next) => {
   const { value, error } = replySchema.validate(req.body || {});
   if (error) return res.status(400).json({ error: error.details[0].message });
   try {
+    if (await officeItem(req, res, value.kind, value.id, { answering: true })) return undefined;
     const result = await PortalMessages.staffReply({
       kind: value.kind,
       id: value.id,
       body: value.body,
       clientRequestId: value.requestId || null,
       shownByText: value.answerByText === true,
-      actor: { technicianId: req.technicianId, role: req.techRole },
+      actor: { technicianId: req.technicianId, role: bellRole(req) },
     });
-    res.json(result);
+    return res.json(result);
   } catch (err) {
     if (err instanceof PortalMessages.PortalMessageError) return res.status(err.status).json({ error: err.message, code: err.code });
     next(err);
@@ -104,7 +132,10 @@ router.get('/messages/:id', async (req, res, next) => {
   if (error) return res.status(400).json({ error: error.details[0].message });
   try {
     res.set('Cache-Control', 'private, no-store');
-    res.json(await PortalMessages.staffThread(req.params.id, { before: value.before ? value.before.toISOString() : null }));
+    const thread = await PortalMessages.staffThread(req.params.id, { before: value.before ? value.before.toISOString() : null });
+    res.json(isTechnicianRequest(req)
+      ? { ...thread, messages: thread.messages.map((m) => messageForTechnician(req, m)) }
+      : thread);
   } catch (err) {
     if (err instanceof PortalMessages.PortalMessageError) return res.status(err.status).json({ error: err.message, code: err.code });
     next(err);
@@ -123,9 +154,10 @@ router.post('/messages/:id/handled', async (req, res, next) => {
   const { error, value } = handledSchema.validate(req.body || {});
   if (error) return res.status(400).json({ error: error.message });
   try {
-    const result = await portalInbox.markMessageHandled(req.params.id, value.throughId, { technicianId: req.technicianId, role: req.techRole });
+    if (await officeItem(req, res, 'message', req.params.id)) return undefined;
+    const result = await portalInbox.markMessageHandled(req.params.id, value.throughId, { technicianId: req.technicianId, role: bellRole(req) });
     if (!result) return res.status(404).json({ error: 'This message is gone.' });
-    res.json(result);
+    return res.json(result);
   } catch (err) { next(err); }
 });
 

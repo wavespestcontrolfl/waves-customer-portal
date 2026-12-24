@@ -13,7 +13,7 @@ const PER_1000 = {
 describe('prefillRateCeiling', () => {
   it('has no ceiling for the pest house default, whatever the label basis', () => {
     const resolved = resolveRatePrefill(TAURUS, { applicationMethod: 'perimeter_spray', serviceLine: 'pest' });
-    expect(resolved).toMatchObject({ rate: 1.6, rateUnit: 'oz', usePestSprayDefault: true, perBasisUnit: true, labelMaxRate: 0.8 });
+    expect(resolved).toMatchObject({ rate: 0.292, rateUnit: 'oz', usePestSprayDefault: true, perBasisUnit: true, labelMaxRate: 0.8 });
     expect(prefillRateCeiling(resolved, TAURUS)).toBeNull();
   });
 
@@ -22,8 +22,8 @@ describe('prefillRateCeiling', () => {
     const perimeter = { applicationMethod: 'perimeter_spray', serviceLine: 'pest' };
     const crosscheck = { name: 'LESCO Crosscheck Plus', category: 'Insecticide' };
     const other = { name: 'Fixture pest liquid', category: 'Insecticide' };
-    expect(resolveRatePrefill(TAURUS, perimeter)).toMatchObject({ rate: 1.6, rateUnit: 'oz', amountUnit: 'oz' });
-    expect(resolveRatePrefill(crosscheck, perimeter)).toMatchObject({ rate: 2.5, rateUnit: 'oz', usePestSprayDefault: true });
+    expect(resolveRatePrefill(TAURUS, perimeter)).toMatchObject({ rate: 0.292, rateUnit: 'oz', amountUnit: 'oz' });
+    expect(resolveRatePrefill(crosscheck, perimeter)).toMatchObject({ rate: 1.25, rateUnit: 'oz', usePestSprayDefault: true });
     expect(resolveRatePrefill(other, perimeter)).toMatchObject({ rate: 4, rateUnit: 'oz', usePestSprayDefault: true });
     expect(prefillRateCeiling(resolveRatePrefill(crosscheck, perimeter), crosscheck)).toBeNull();
     // A catalog rate still wins over the house default, house-mix product or not.

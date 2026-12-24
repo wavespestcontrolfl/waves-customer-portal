@@ -4,10 +4,20 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import Panel from "./EmailTemplatesPanelV2";
+import { messagesHash, templateNavigation } from "./messageTemplateViews";
 
-const EmailTemplatesPanelV2 = (props) => <MemoryRouter><Panel {...props} /></MemoryRouter>;
+// The page owns the view; this stands in for it.
+function EmailTemplatesPanelV2({ navigation, ...props }) {
+  const [hash, setHash] = useState("#tab=email_templates");
+  const views = templateNavigation("email_templates", hash, (tab, view) => {
+    navigation?.onTab?.(tab);
+    if (tab === "email_templates") setHash(messagesHash(hash, tab, view));
+  });
+  return <MemoryRouter><Panel {...props} navigation={{ ...navigation, ...views }} /></MemoryRouter>;
+}
 
 const template = (letter, over = {}) => ({ id: `t-${letter}`, template_key: `tpl_${letter}`, name: `Template ${letter.toUpperCase()}`, mode: "service", status: "active", allowed_variables: [], ...over });
 const templates = [template("a"), template("b"), template("m", { mode: "marketing", description: "Spring lawn offer" })];
@@ -136,24 +146,24 @@ it("shows the list items of a version that cannot be edited", async () => {
   expect(await screen.findByText(/First example point/)).toHaveTextContent("Second example point");
 });
 
-it("scrolls the view row back to Templates when an Issues link opens a template", async () => {
+it("scrolls the view row back to Email when an Issues link opens a template", async () => {
   render(<EmailTemplatesPanelV2 />);
   await screen.findByDisplayValue("Subject A");
-  const row = screen.getByRole("navigation", { name: "Email template views" });
+  const row = screen.getByRole("navigation", { name: "Template views" });
   // The views are plain section words, not yellow action buttons.
   expect(row).toHaveClass("ui-workspace-subnav");
   expect(within(row).getByRole("button", { name: "Issues" })).toHaveClass("ui-workspace-nav-action");
   expect(within(row).getByRole("button", { name: "Issues" })).not.toHaveClass("ui-btn-primary");
   fireEvent.click(within(row).getByRole("button", { name: "Issues" }));
   expect(within(row).getByRole("button", { name: "Issues" })).toHaveAttribute("aria-current", "page");
-  // A phone-width row swiped to its far end: Templates sits left of the part in view.
+  // A phone-width row swiped to its far end: Email sits left of the part in view.
   Object.defineProperty(row, "scrollWidth", { configurable: true, value: 600 });
   Object.defineProperty(row, "clientWidth", { configurable: true, value: 300 });
   row.scrollLeft = 300;
   row.getBoundingClientRect = () => ({ left: 0, right: 300 });
-  within(row).getByRole("button", { name: "Templates" }).getBoundingClientRect = () => ({ left: -300, right: -200 });
+  within(row).getByRole("button", { name: "Email" }).getBoundingClientRect = () => ({ left: -300, right: -200 });
   fireEvent.click(await screen.findByRole("button", { name: "tpl_m" }));
-  await waitFor(() => expect(within(row).getByRole("button", { name: "Templates" })).toHaveAttribute("aria-current", "page"));
+  await waitFor(() => expect(within(row).getByRole("button", { name: "Email" })).toHaveAttribute("aria-current", "page"));
   expect(row.scrollLeft).toBe(0);
 });
 
@@ -189,6 +199,27 @@ it("asks before a link or another Messages section replaces unsaved text", async
   fireEvent.click(screen.getByRole("button", { name: "SMS" }));
   await act(async () => { fireEvent.click(question().getByRole("button", { name: "Discard changes" })); });
   expect(onSectionChange).toHaveBeenCalledWith("sms");
+});
+
+it("asks before Text or Automations replaces unsaved text, but not before the other email views", async () => {
+  const onTab = vi.fn();
+  render(<EmailTemplatesPanelV2 navigation={{ onTab }} />);
+  await typeSubject();
+  const views = within(screen.getByRole("navigation", { name: "Template views" }));
+  fireEvent.click(views.getByRole("button", { name: "Issues" }));
+  expect(await screen.findByText("Example issue")).toBeInTheDocument();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  fireEvent.click(views.getByRole("button", { name: "Email" }));
+  expect(screen.getByDisplayValue("Typed, not saved")).toBeInTheDocument();
+  for (const [name, tab] of [["Text", "templates"], ["Automations", "events"]]) {
+    onTab.mockClear();
+    fireEvent.click(views.getByRole("button", { name }));
+    await act(async () => { fireEvent.click(question().getByRole("button", { name: "Cancel" })); });
+    expect(onTab).not.toHaveBeenCalled();
+    fireEvent.click(views.getByRole("button", { name }));
+    await act(async () => { fireEvent.click(question().getByRole("button", { name: "Discard changes" })); });
+    expect(onTab).toHaveBeenCalledWith(tab);
+  }
 });
 
 it("switches without asking when nothing is unsaved", async () => {
@@ -229,7 +260,7 @@ it("finds a template of either kind by its words, and says when none matches", a
   // Searching keeps the open template.
   expect(screen.getByDisplayValue("Subject A")).toBeInTheDocument();
   fireEvent.change(search, { target: { value: "nothing like this" } });
-  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
   expect(screen.getAllByRole("button", { name: /^Open / })).toHaveLength(3);
 });
 
@@ -240,7 +271,7 @@ it("goes back to the list on a phone and opens the same template again without a
   fireEvent.change(await screen.findByDisplayValue("Subject B"), { target: { value: "Typed, not saved" } });
   const list = screen.getByRole("searchbox", { name: "Search email templates" }).closest(".xl\\:sticky");
   expect(list).toHaveClass("max-xl:hidden");
-  fireEvent.click(screen.getByRole("button", { name: "Back to email templates" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
   expect(list).not.toHaveClass("max-xl:hidden");
   fireEvent.click(screen.getByRole("button", { name: "Open Template B" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -252,7 +283,7 @@ it("leaves no timer behind when the panel closes right after Back", async () => 
   await screen.findByDisplayValue("Subject A");
   fireEvent.click(screen.getByRole("button", { name: "Open Template B" }));
   await screen.findByDisplayValue("Subject B");
-  const back = screen.getByRole("button", { name: "Back to email templates" });
+  const back = screen.getByRole("button", { name: "Back" });
   vi.useFakeTimers();
   try {
     fireEvent.click(back);

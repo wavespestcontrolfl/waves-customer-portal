@@ -14,7 +14,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { flaggedDeductionsOf, isFlaggedLine } = require('./flagged-product-lines');
-const { propertyServiceAreasEnabled, resolveVisitPropertyId, reviewedAreas } = require('./property-service-areas');
+const { propertyServiceAreasEnabled, resolveVisitPropertyId, reviewedAreas, savedPalmSizes } = require('./property-service-areas');
 const { resolveEligibility, recapServiceIdentity, loadRecapCatalogProducts } = require('./pest-recap');
 const { resolveMonthProducts } = require('./tree-shrub-month-products');
 const {
@@ -200,6 +200,12 @@ function buildLastPalms(history) {
     };
   }
   return null;
+}
+
+// The last palm count recorded at the visit's property, for the visit card. Null when none was.
+async function lastPalmCount(svc, knex = db) {
+  const history = await loadTreeShrubHistory(svc, knex, etCalendarDayOf(svc.scheduled_date));
+  return buildLastPalms(history)?.count ?? null;
 }
 
 function buildLastVisit(history) {
@@ -480,6 +486,18 @@ async function loadBedSqft(svc, knex) {
   }
 }
 
+// The small, medium and large palms saved for the property on the visit card, or null.
+async function loadPalmSizes(svc, knex) {
+  try {
+    const propertyId = await resolveVisitPropertyId(svc, knex);
+    const property = propertyId ? await knex('customer_properties').where({ id: propertyId, customer_id: svc.customer_id, active: true }).first() : null;
+    return property ? savedPalmSizes(property) : null;
+  } catch (err) {
+    logger.warn(`[ts-fast-context] palm sizes unavailable: ${err?.code || err?.name || 'Error'}`);
+    return null;
+  }
+}
+
 /**
  * True when this customer also has a live recurring mosquito service at THIS
  * property: the T&S protocol asks for a scale / sooty mold / mite check at every
@@ -611,6 +629,7 @@ async function buildTreeShrubFastContext(serviceId, knex = db) {
     ...(monthProductHolds.length && { monthProductHolds }),
     lastVisit: buildLastVisit(history),
     lastPalms: buildLastPalms(history),
+    palmSizes: await loadPalmSizes(svc, knex),
     lastVisitPhotos: await loadLastVisitPhotos(history, knex, serviceId),
     jointMosquitoAccount: await loadJointMosquitoAccount(svc, knex, serviceId),
     ...(awayWatch && { awayWatch }),
@@ -648,5 +667,7 @@ module.exports = {
   buildTreeShrubWarnings,
   buildLastVisit,
   buildLastPalms,
+  lastPalmCount,
+  dueKeyFor,
   lastAmountsByProduct,
 };

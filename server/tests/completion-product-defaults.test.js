@@ -517,6 +517,12 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
       completionApplicationMethod: 'spot_treatment',
       cardStartRate: 30,
     });
+    // The sprayers this card sends each product out of; the dust has none.
+    expect(res.cardSprayers).toEqual([
+      { id: 'antapex', sprayers: ['bg_1_gal'] },
+      { id: 'cc', sprayers: ['bg_1_gal', 'flowzone_4_gal'] },
+      { id: 'tau', sprayers: ['bg_1_gal'] },
+    ]);
   });
 });
 

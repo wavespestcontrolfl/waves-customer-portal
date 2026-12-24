@@ -87,30 +87,6 @@ function hasReviewComposerEdits(state) {
   );
 }
 
-function PestMentionChips({ chips, customNote, disabled, onSelect }) {
-  if (!Array.isArray(chips) || !chips.length) return null;
-  return (
-    <div className="tech-followup-chips" role="group" aria-label="Quick pest mentions">
-      <span className="tech-visit-muted" style={{ alignSelf: 'center', marginRight: 4 }}>Quick mention:</span>
-      {chips.map((chip) => {
-        const active = customNote.trim() === chip.middle;
-        return (
-          <button
-            key={chip.key || chip.label}
-            type="button"
-            disabled={disabled}
-            aria-pressed={active}
-            onClick={() => onSelect(active ? '' : chip.middle)}
-            className={active ? 'ui-choice-chip ui-choice-chip-selected tech-followup-chip' : 'ui-choice-chip tech-followup-chip'}
-          >
-            {chip.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 function ReviewComposerCard({ meta, state, reviewHint, disabled, request, onHide = null }) {
   const daysId = useId();
   const noteId = useId();
@@ -148,7 +124,6 @@ function ReviewComposerCard({ meta, state, reviewHint, disabled, request, onHide
       </div>
       <p className="tech-visit-muted">{scheduleLine}</p>
       {daysInvalid && <p className="tech-followup-err" role="alert">{`Wait days must be 0 to ${MAX_FOLLOWUP_DAYS}.`}</p>}
-      <PestMentionChips chips={meta.pestChips} customNote={state.reviewCustomNote} disabled={disabled} onSelect={state.setReviewCustomNote} />
       <label htmlFor={noteId} className="tech-visit-muted">Personal middle line (optional — Waves adds greeting &amp; link)</label>
       <textarea id={noteId} rows={2} disabled={disabled} className="ui-control tech-visit-control tech-followup-textarea" placeholder="e.g. Swept the spider webs around your lanai" value={state.reviewCustomNote} onChange={(e) => state.setReviewCustomNote(e.target.value)} />
       {check && (
@@ -191,7 +166,7 @@ function ReviewComposerSlot({ compactReview, meta, state, reviewHint, disabled, 
         disabled={disabled}
         onClick={() => setOpen(true)}
       >
-        Customize review text
+        Customize
       </Button>
     </div>
   );

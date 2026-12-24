@@ -78,7 +78,7 @@ describe('GateNavigationPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Report gate issue' }));
     fireEvent.change(screen.getByLabelText('Gate issue type'), { target: { value: 'closed' } });
     fireEvent.change(screen.getByLabelText('Gate issue note'), { target: { value: 'Construction barrier' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send report' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
     await waitFor(() => {
       expect(mockAdminFetch).toHaveBeenCalledWith(
@@ -126,7 +126,7 @@ describe('GateNavigationPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Report gate issue' }));
     fireEvent.change(screen.getByLabelText('Gate issue type'), { target: { value: 'verified_here' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send report' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(await screen.findByText(/first to pin this open gate/i)).toBeInTheDocument();
     expect(mockAdminFetch).not.toHaveBeenCalled();
 
@@ -134,7 +134,7 @@ describe('GateNavigationPanel', () => {
     render(<GateNavigationPanel service={GATED_SERVICE} />);
     fireEvent.click(screen.getByRole('button', { name: 'Report gate issue' }));
     fireEvent.change(screen.getByLabelText('Gate issue type'), { target: { value: 'verified_here' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send report' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => {
       expect(mockAdminFetch).toHaveBeenCalledWith(
         '/admin/community-gates/visits/visit-1/report',

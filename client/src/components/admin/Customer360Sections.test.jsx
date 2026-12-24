@@ -3,7 +3,7 @@ import React, { useState } from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS } from "./Customer360Sections";
+import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS, customerSectionsFor } from "./Customer360Sections";
 
 afterEach(cleanup);
 
@@ -30,12 +30,12 @@ it("makes every section reachable by keyboard with one selected tab in the tab o
 });
 
 it("keeps keyboard navigation inside the sections available to the role", () => {
-  render(<Sections sections={CUSTOMER_WORKSPACE_SECTIONS.filter((section) => !section.officeOnly)} />);
-  expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Summary", "Activity", "Property", "Contacts"]);
+  render(<Sections sections={customerSectionsFor(false)} />);
+  expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Summary", "Activity", "Billing", "Property", "Contacts"]);
   fireEvent.keyDown(screen.getByRole("tab", { name: "Summary" }), { key: "ArrowRight" });
   const activity = screen.getByRole("tab", { name: "Activity" });
   expect(activity).toHaveFocus();
   fireEvent.keyDown(activity, { key: "ArrowRight" });
-  expect(screen.getByRole("tab", { name: "Property" })).toHaveFocus();
-  expect(screen.getByRole("tabpanel")).toHaveTextContent("property");
+  expect(screen.getByRole("tab", { name: "Billing" })).toHaveFocus();
+  expect(screen.getByRole("tabpanel")).toHaveTextContent("billing");
 });

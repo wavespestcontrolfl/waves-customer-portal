@@ -20,8 +20,8 @@ export default function WorkdayOverview({ today, kpis, errors }) {
           <RowLink href="/admin/dispatch?tab=schedule" className="u-focus-ring flex min-h-11 items-center gap-2 text-14 font-bold text-zinc-900 no-underline">
             <strong className="text-20 u-nums">{remaining}</strong> Visits left today <ChevronRight size={16} aria-hidden />
           </RowLink>
-          <RowLink href="/admin/communications#tab=queue" className={buttonStyles({ variant: "primary", density: "comfortable" })}>
-            Work queue
+          <RowLink href="/admin/communications#tab=need" className={buttonStyles({ variant: "primary", density: "comfortable" })}>
+            Needs you
           </RowLink>
         </div>
         <div className="border-t border-hairline border-zinc-200 pt-3">

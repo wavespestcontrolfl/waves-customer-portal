@@ -7,6 +7,7 @@ import ProtocolIntelligenceBar from "./ProtocolIntelligenceBar";
 import { matchingProducts, productSearch } from "./fieldProductSearch";
 
 import { adminFetch } from "../../lib/adminFetch";
+import { DICTATED_EVENT, insertDictatedText } from "../../lib/dictationInsert";
 
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
 const services = [
@@ -57,7 +58,7 @@ it("opens Inventory's category link as a search, finds other services by name an
 
 function ask(value) {
   fireEvent.change(screen.getByRole("searchbox"), { target: { value } });
-  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  fireEvent.submit(screen.getByRole("form", { name: "Protocol search" }));
 }
 
 it("looks up a product without a service and matches site, pest and equipment on one quoted page", async () => {
@@ -223,6 +224,19 @@ it("keeps a compound site and method intact while matching individual listed pes
   }
 });
 
+it("answers dictated words at once, with no Search button to press", async () => {
+  render(<ProtocolIntelligenceBar searchParams={new URLSearchParams()} />);
+  await screen.findByText("Monthly service");
+  expect(screen.queryByRole("button", { name: "Search" })).toBeNull();
+  const box = screen.getByRole("searchbox");
+  expect(box.closest("[data-own-mic]")).toBeNull();
+  act(() => {
+    insertDictatedText(box, "Training A mix rate for ants on turf with backpack");
+    box.dispatchEvent(new Event(DICTATED_EVENT, { bubbles: true }));
+  });
+  expect(await screen.findByText("Reviewed passage")).toBeVisible();
+});
+
 const sop = { available: true, revision: "abc1234567", effectiveDate: "2026-10-01", grass: null, mainGoal: "Lower the count.",
   service: { ...services[0], month: null, visitTitle: "Barrier visit" },
   labels: { sections: ["Safety", "Steps", "If needed", "Notes"], notice: "Check the product label before use." },
@@ -271,7 +285,7 @@ it("recovers from a failed load by retry and by reconnecting", async () => {
   expect(within(dialog).queryByRole("button", { name: "Download PDF" })).toBeNull();
   online.mockReturnValue(true);
   adminFetch.mockRejectedValueOnce(new Error("server"));
-  fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Retry" }));
   expect(await within(dialog).findByText("Could not load this SOP.")).toBeVisible();
   adminFetch.mockImplementation(async url => (url.includes("services=1") ? catalogOf(services)() : json(sop)()));
   act(() => { window.dispatchEvent(new Event("online")); });

@@ -12,6 +12,7 @@ const { drawFieldMasthead, drawFieldFooter } = require('./pdf/field-pdf');
 const { PDF_COLORS: ink, PDF_TYPE } = require('./pdf/pdf-tokens');
 
 const { labelSections, searchAliases, referenceFor, catalogLabel, archivedReference } = require('./protocol-product-documents');
+const { asInstruction } = require('../config/protocol-step-instructions');
 
 const columns = ['id', 'service_key', 'name', 'category'];
 // These catalog identities still use the name rules on the job card. Never
@@ -28,7 +29,8 @@ const safeLink = url => typeof url === 'string' && /^https?:\/\/[^\s]+$/i.test(u
 const documentLink = url => typeof url === 'string' && /^\/labels\/[a-z0-9_-]+\.pdf$/i.test(url)
   ? 'https://portal.wavespestcontrol.com' + url : safeLink(url);
 
-function matchedProgram(protocols, service, key, { month, grass, visit }) {
+// `planned`: the lawn program and step the planner picked for a booked visit. The library itself shows the month's step.
+function matchedProgram(protocols, service, key, { month, grass, visit, planned }) {
   month = month || etParts().month;
   if (key === 'lawn') {
     const tracks = lawnProtocols();
@@ -36,7 +38,7 @@ function matchedProgram(protocols, service, key, { month, grass, visit }) {
     const programKey = shared || grass;
     if (!Object.hasOwn(tracks, programKey)) return {};
     const program = tracks[programKey];
-    return { programKey, program, step: monthVisit(program, month), grassKey: shared ? null : grass };
+    return { programKey, program, step: monthVisit(program, month), grassKey: shared ? null : grass, ...planned };
   }
   const match = matchServiceProtocol(protocols, service.name, { serviceKey: service.serviceKey, month });
   if (!match.matched || match.programKey !== key) return {};
@@ -119,7 +121,7 @@ async function loadFieldProduct(db, id) {
   return product;
 }
 
-async function productSources(db, rows, isTree) {
+async function productSources(db, rows, isTree, labelCheck) {
   if (!rows.length) return [];
   const catalog = await db('products_catalog').where({ active: true }).select(documents);
   const refs = [];
@@ -132,7 +134,7 @@ async function productSources(db, rows, isTree) {
     }
     return candidates.length === 1 ? candidates[0] : null;
   });
-  return withDirections(rows, matched, refs);
+  return withDirections(rows, matched, refs, labelCheck);
 }
 
 function validDirection(d, pageCount) {
@@ -158,8 +160,9 @@ function fieldDirection({ quote, page, useSite, targets, method, context }, sour
   return result;
 }
 
-async function withDirections(rows, matched, refs = []) {
-  const status = await checkReviewedRateSources([...new Set(matched.filter(Boolean))]).catch(() => ({}));
+// `labelCheck: false` never asks EPA (it can take 20 seconds, and it often fails): the products come without quoted label directions.
+async function withDirections(rows, matched, refs = [], labelCheck = true) {
+  const status = labelCheck ? await checkReviewedRateSources([...new Set(matched.filter(Boolean))]).catch(() => ({})) : {};
   return rows.map((row, i) => {
     const p = matched[i];
     if (!p && row.requireMatch) return null;
@@ -184,12 +187,15 @@ async function loadFieldServiceDetail(db, protocols, serviceId, options) {
   const guide = service.programKey === 'tree_shrub' && treeShrubFieldGuide(step);
   const sources = guide?.mixRates || step.mixRates || (service.isLawn ? lawnProducts(step) : []);
   // A product may appear once per application method. List its documents once.
-  const products = service.procedureOnly ? [] : await productSources(db, uniqueSources(sources), Boolean(guide));
+  const products = service.procedureOnly ? [] : await productSources(db, uniqueSources(sources), Boolean(guide), options.labelCheck);
   const body = { service, products, grass: service.isLawn ? program.name : null,
-    effectiveDate: step.effective_date || program.effective_date || null, primaryLines: lines(step.primary), secondaryLines: lines(step.secondary),
+    effectiveDate: step.effective_date || program.effective_date || null, primaryLines: lines(step.primary).map(asInstruction),
+    secondaryLines: lines(step.secondary).map(asInstruction),
     safetyRules: (program.safety_rules || []).map(clean).filter(Boolean), mainGoal: clean(step.main_goal),
     notes: [...lines(step.notes), ...(program.notes || []).map(clean).filter(Boolean)] };
-  const revision = createHash('sha256').update(JSON.stringify(body)).digest('hex').slice(0, 10);
+  // The revision is the SOP's own wording. The quoted label directions come and go with EPA's answer, so they are not part of it.
+  const wording = { ...body, products: products.map(p => ({ ...p, directions: [] })) };
+  const revision = createHash('sha256').update(JSON.stringify(wording)).digest('hex').slice(0, 10);
   return { ...body, available: true, revision, generatedDate: etDateString(), labels: pdfLabels(service, revision) };
 }
 

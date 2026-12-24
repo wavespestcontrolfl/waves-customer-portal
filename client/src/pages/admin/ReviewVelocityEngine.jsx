@@ -1,7 +1,9 @@
+// admin-ui-standard: v1
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Phone, MessageSquare, X } from "lucide-react";
 import {
+  ActionFeedback,
   Badge,
   Button,
   Checkbox,
@@ -24,7 +26,9 @@ import {
   TD,
   Textarea,
 } from "../../components/ui";
+import ReviewCatchUpList from "../../components/admin/ReviewCatchUpList";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
+import useOutreachPipeline from "./useOutreachPipeline";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
@@ -628,23 +632,6 @@ function Tag({ type, children }) {
           : "neutral";
   return <Badge tone={tone}>{children}</Badge>;
 }
-function Btn({ variant = "ghost", onClick, disabled, children }) {
-  const sharedVariant =
-    variant === "success"
-      ? "primary"
-      : variant === "danger"
-        ? "danger"
-        : variant === "warn"
-          ? "secondary"
-          : variant === "primary"
-            ? "primary"
-            : "secondary";
-  return (
-    <Button onClick={onClick} disabled={disabled} variant={sharedVariant}>
-      {children}
-    </Button>
-  );
-}
 const SENTIMENT_TAGS = {
   happy: "grn",
   issue: "red",
@@ -683,6 +670,22 @@ function SectionLabel({ children }) {
   );
 }
 
+const searchOutreachCandidates = (text) =>
+  adminFetch(`/admin/reviews/outreach-candidates?search=${encodeURIComponent(text)}`)
+    .then((d) => (d.customers || []).map(apiToCustomer));
+
+function PipelineSearchNote({ search, empty }) {
+  if (search.error) {
+    return <ActionFeedback error onRetry={search.retry}>Couldn't search all customers: {search.error}</ActionFeedback>;
+  }
+  if (!empty) return null;
+  return (
+    <div className="p-[40px] text-center text-zinc-900 text-ui-body">
+      {search.loading ? "Searching…" : "No customers match your filters"}
+    </div>
+  );
+}
+
 // ══════════════════════════════════════════════════════════════
 // MAIN COMPONENT
 // ══════════════════════════════════════════════════════════════
@@ -707,6 +710,7 @@ export default function ReviewVelocityEngine() {
   // GATE_REVIEW_SEQUENCES && GATE_CRON_JOBS as the candidates response reports
   // them; null until known.
   const [sequencesEnabled, setSequencesEnabled] = useState(null);
+  const [catchUpList, setCatchUpList] = useState(false); // the owner's login only
   const [drawerCustId, setDrawerCustId] = useState(null);
   const [sendingRowIds, setSendingRowIds] = useState({});
   const sendingRowIdsRef = useRef(new Set());
@@ -715,13 +719,11 @@ export default function ReviewVelocityEngine() {
   const batchRefreshSuppressedRef = useRef(false);
   const [toast, setToast] = useState("");
   const [batchModal, setBatchModal] = useState(false);
-  const drawerCust = useMemo(
-    () =>
-      drawerCustId
-        ? customers.find((c) => c.id === drawerCustId) || null
-        : null,
-    [customers, drawerCustId],
-  );
+  const { known, list: pipelineList, patchFound, server: serverSearch } = useOutreachPipeline({
+    customers, search: pipeSearch, location: locationFilter, filter: currentFilter, load: searchOutreachCandidates,
+  });
+  const { retry: refreshSearch } = serverSearch;
+  const drawerCust = drawerCustId ? known.find((c) => c.id === drawerCustId) || null : null;
   const activityRequest = useRef(0);
   const loadActivity = useCallback(() => {
     const request = ++activityRequest.current;
@@ -774,6 +776,7 @@ export default function ReviewVelocityEngine() {
     const candidates = adminFetch("/admin/reviews/outreach-candidates")
       .then((d) => {
         setCustomers((d.customers || []).map(apiToCustomer));
+        setCatchUpList(d.catchUpList === true);
         // The gate rides with the rows (codex #4140 r15 P2); an absent value
         // stays unknown, which decisionLine treats as paused.
         setSequencesEnabled(
@@ -782,6 +785,7 @@ export default function ReviewVelocityEngine() {
             : null,
         );
         setLoading(false);
+        refreshSearch();
       })
       .catch((err) => {
         // A failed reload must not keep an earlier success's gate verdict —
@@ -793,7 +797,7 @@ export default function ReviewVelocityEngine() {
         setLoading(false);
       });
     return Promise.all([candidates, loadAnalytics(), loadActivity()]);
-  }, [loadAnalytics, loadActivity]);
+  }, [loadAnalytics, loadActivity, refreshSearch]);
   useEffect(() => {
     loadCandidates();
   }, [loadCandidates]);
@@ -822,6 +826,7 @@ export default function ReviewVelocityEngine() {
     setTimeout(() => setToast(""), 3500);
   }, []);
   const updateCustomer = useCallback((id, updates) => {
+    patchFound(id, updates);
     setCustomers((prev) =>
       prev.map((c) =>
         c.id === id
@@ -832,7 +837,7 @@ export default function ReviewVelocityEngine() {
           : c,
       ),
     );
-  }, []);
+  }, [patchFound]);
 
   // Send a real review request via the server, using the chosen template/body
   // (audit O2). Handles the accurate send-status responses (sent / deferred /
@@ -955,40 +960,10 @@ export default function ReviewVelocityEngine() {
     [eligible],
   );
 
-  // ── Pipeline filtered list ──
-  const pipelineList = useMemo(() => {
-    let list = customers.filter((c) => !c.suppressed);
-    if (locationFilter !== "all")
-      list = list.filter((c) => c.gbpId === locationFilter);
-    if (currentFilter === "hot")
-      list = list.filter((c) => c.score >= 70 && c.stage === "not_contacted");
-    else if (currentFilter === "winback")
-      list = list.filter((c) => c.daysAgo >= 60 && c.askCount === 0);
-    else if (currentFilter !== "all")
-      list = list.filter((c) => c.stage === currentFilter);
-    if (pipeSearch) {
-      const q = pipeSearch.trim().toLowerCase();
-      if (q) {
-        list = list.filter(
-          (c) =>
-            c.name.toLowerCase().includes(q) ||
-            c.addr.toLowerCase().includes(q) ||
-            c.lastSvc.toLowerCase().includes(q),
-        );
-      }
-    }
-    return list.sort((a, b) => b.score - a.score);
-  }, [customers, locationFilter, currentFilter, pipeSearch]);
   const tabs = [
-    {
-      key: "dashboard",
-      label: "Dashboard",
-    },
-    {
-      key: "pipeline",
-      label: "Pipeline",
-      count: pipelineList.length,
-    },
+    { key: "dashboard", label: "Dashboard" },
+    { key: "pipeline", label: "Pipeline", count: pipelineList.length },
+    ...(catchUpList ? [{ key: "never-asked", label: "Never asked" }] : []),
     {
       key: "log",
       label: "Activity",
@@ -998,7 +973,7 @@ export default function ReviewVelocityEngine() {
   // ── Actions ──
   const quickSend = async (id) => {
     if (sendingRowIdsRef.current.has(id)) return;
-    const c = customers.find((x) => x.id === id);
+    const c = known.find((x) => x.id === id);
     if (!c) return;
     if (!c.sendable) {
       showToast(
@@ -1040,7 +1015,7 @@ export default function ReviewVelocityEngine() {
   };
   const quickStartSequence = async (id) => {
     if (startingCadenceIdsRef.current.has(id)) return;
-    const c = customers.find((x) => x.id === id);
+    const c = known.find((x) => x.id === id);
     if (!c) return;
     startingCadenceIdsRef.current.add(id);
     setStartingCadenceIds((prev) => ({ ...prev, [id]: true }));
@@ -1067,7 +1042,7 @@ export default function ReviewVelocityEngine() {
       {/* Nav tabs */}
       <div className="flex justify-center mb-[20px]">
         {" "}
-        <Card className="inline-flex flex-wrap items-center gap-[4px] p-[4px]">
+        <Card className="u-mobile-slider inline-flex flex-wrap items-center gap-[4px] p-[4px]">
           {tabs.map((t) => (
             <Button
               key={t.key}
@@ -1093,7 +1068,7 @@ export default function ReviewVelocityEngine() {
         <Card className="p-[14px] text-ui-body text-alert-fg mb-[14px] flex justify-between items-center">
           {" "}
           <span>Couldn't load candidates: {loadError}</span>{" "}
-          <Btn onClick={loadCandidates}>Retry</Btn>{" "}
+          <Button onClick={loadCandidates}>Retry</Button>{" "}
         </Card>
       )}
       {/* Pages */}
@@ -1123,6 +1098,7 @@ export default function ReviewVelocityEngine() {
           locationFilter={locationFilter}
           setLocationFilter={setLocationFilter}
           pipeSearch={pipeSearch}
+          serverSearch={serverSearch}
           setPipeSearch={setPipeSearch}
           quickSend={quickSend}
           quickStartSequence={quickStartSequence}
@@ -1135,6 +1111,7 @@ export default function ReviewVelocityEngine() {
           showToast={showToast}
         />
       )}
+      {page === "never-asked" && <ReviewCatchUpList />}
       {page === "log" && (
         <ActivityLogPage
           activityLog={activityLog}
@@ -1158,7 +1135,7 @@ export default function ReviewVelocityEngine() {
       {batchModal && (
         <BatchModal
           selectedIds={selectedIds}
-          customers={customers}
+          customers={known}
           onClose={() => setBatchModal(false)}
           addLog={addLog}
           showToast={showToast}
@@ -1186,6 +1163,32 @@ export default function ReviewVelocityEngine() {
       )}
     </div>
   );
+}
+
+// Review asks nobody sends: the QR on digital business cards (/l, kind 'card'), and the /rv codes on printed cards,
+// badges and the staff app. Each tile shows only once there is something to count.
+function scanKpis(analytics) {
+  const { cardScans, reviewCodeScans: codes } = analytics || {};
+  const kpis = [];
+  if (cardScans?.cards > 0) {
+    kpis.push({
+      label: "Card QR Scans",
+      value: cardScans.windowScans ?? 0,
+      desc: `from ${cardScans.cards} digital cards (${cardScans.days ?? 90}d) · ${cardScans.scans} all-time`,
+    });
+  }
+  if (codes) {
+    const list = (rows) => rows.filter(([, scans]) => scans).map((row) => row.join(" ")).join(", ");
+    const offices = list(codes.offices.map((office) => [office.name, office.scans]));
+    // A badge scan is already in its office's count.
+    const badges = list(codes.badges.map(({ tech, scans }) => [`${tech[0].toUpperCase()}${tech.slice(1)}`, scans]));
+    kpis.push({
+      label: "Review Code Scans",
+      value: codes.scans,
+      desc: [`in last ${codes.days}d`, offices, badges && `from badges: ${badges}`].filter(Boolean).join(" · "),
+    });
+  }
+  return kpis;
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -1234,18 +1237,8 @@ function Dashboard({
         ? `${f.reviewed ?? 0} of ${f.sent ?? 0} asks converted`
         : "asks converted",
     },
+    ...scanKpis(analytics),
   ];
-  // Digital business cards carry a passive review QR (/l kind='card');
-  // scans land here so card-driven asks are visible next to the active funnel.
-  const cardScans = analytics?.cardScans;
-  if (cardScans && cardScans.cards > 0) {
-    kpis.push({
-      label: "Card QR Scans",
-      value: cardScans.windowScans ?? 0,
-      desc: `from ${cardScans.cards} digital cards (${cardScans.days ?? 90}d) · ${cardScans.scans} all-time`,
-    });
-  }
-
   // Conversion funnel stages + channel split for the reporting strip.
   const funnelStages = [
     {
@@ -1283,7 +1276,7 @@ function Dashboard({
             Outreach numbers could not be loaded: {analyticsError}.
             {analytics ? " Showing the last numbers loaded." : ""}
           </span>
-          <Btn onClick={onRetryAnalytics}>Retry</Btn>
+          <Button onClick={onRetryAnalytics}>Retry</Button>
         </Card>
       )}
       {/* KPIs */}
@@ -1301,7 +1294,6 @@ function Dashboard({
               className="relative overflow-hidden px-[10px] py-3 sm:px-[18px] sm:py-4"
             >
               {" "}
-              <div className="absolute inset-x-0 top-0 h-[2px] bg-zinc-900" />{" "}
               <div className="text-[28px] font-medium mb-[2px]">{k.value}</div>{" "}
               <div className="text-ui-body font-medium text-zinc-900 mb-[4px]">
                 {k.label}
@@ -1344,7 +1336,7 @@ function Dashboard({
                     </span>
                   </div>
                   <progress
-                    className="h-2 w-full accent-zinc-900"
+                    className="h-2 w-full accent-[var(--waves-ocean)]"
                     value={pct}
                     max="100"
                     aria-label={`${s.label} conversion`}
@@ -1455,12 +1447,12 @@ function Dashboard({
                 className="cursor-pointer p-[14px] sm:p-[18px]"
               >
                 {" "}
-                <div className="mb-[10px] flex items-start justify-between sm:mb-[14px]">
+                <div className="mb-[10px] flex flex-wrap items-start justify-between gap-x-2 sm:mb-[14px]">
                   {" "}
                   <div className="text-ui-body font-medium">
                     {loc.name}
                   </div>{" "}
-                  <Tag type="acc">{locCusts.length} customers</Tag>{" "}
+                  <Tag type="acc">{locCusts.length} {locCusts.length === 1 ? "customer" : "customers"}</Tag>{" "}
                 </div>
                 {/* Stat strip — 2×2 on phones, 4-col single row on desktop so each
                     number gets more horizontal space and reads cleanly at a glance. */}
@@ -1577,7 +1569,7 @@ function VelocityChart({ velocity }) {
                   width="28"
                   height={Math.max(h, 3)}
                   rx="3"
-                  className="fill-zinc-900"
+                  className="fill-[var(--waves-ocean)]"
                 />
               </svg>
               <div className="text-ui-body text-zinc-900 mt-[4px]">
@@ -1614,12 +1606,12 @@ function ConfirmSendSmsDialog({ customer, busy, onCancel, onConfirm }) {
         </p>
       </DialogBody>
       <DialogFooter>
-        <Btn onClick={onCancel} disabled={busy}>
+        <Button variant="ghost" onClick={onCancel} disabled={busy}>
           Cancel
-        </Btn>
-        <Btn variant="success" onClick={onConfirm} disabled={busy}>
+        </Button>
+        <Button variant="primary" onClick={onConfirm} disabled={busy}>
           {busy ? "Sending…" : "Send SMS"}
-        </Btn>
+        </Button>
       </DialogFooter>
     </Dialog>
   );
@@ -1637,6 +1629,7 @@ function Pipeline({
   locationFilter,
   setLocationFilter,
   pipeSearch,
+  serverSearch,
   setPipeSearch,
   quickSend,
   quickStartSequence,
@@ -1735,7 +1728,7 @@ function Pipeline({
             </option>
           ))}
         </Select>
-        <div className="flex gap-[4px] flex-wrap">
+        <div className="u-mobile-slider flex gap-[4px] flex-wrap">
           {filters.map((f) => (
             <Button
               key={f.key}
@@ -1753,17 +1746,16 @@ function Pipeline({
           <span className="text-ui-body font-medium text-zinc-900">
             {selectedIds.size} selected
           </span>{" "}
-          <div className="w-[1px] h-[20px] bg-zinc-900" />{" "}
-          <Btn variant="primary" onClick={() => setBatchModal(true)}>
+          <Button variant="primary" onClick={() => setBatchModal(true)}>
             Batch Send
-          </Btn>{" "}
-          <Btn onClick={() => setSelectedIds(new Set())}>Clear</Btn>{" "}
+          </Button>{" "}
+          <Button variant="ghost" onClick={() => setSelectedIds(new Set())}>Clear</Button>{" "}
         </Card>
       )}
       {/* Table */}
-      <div className="overflow-x-auto">
+      <div>
         {" "}
-        <Table className="w-full">
+        <Table layout="records" className="w-full">
           <THead>
             <TR>
               <TH>
@@ -1806,18 +1798,18 @@ function Pipeline({
                       onChange={() => toggleSel(c.id)}
                     />
                   </TD>
-                  <TD>
+                  <TD data-label="Customer">
                     <div className="font-medium text-ui-body text-zinc-900">
                       {c.name}
                     </div>
                   </TD>
-                  <TD>
-                    <Tag type="acc">{c.gbpName}</Tag>
+                  <TD data-label="Location / GBP">
+                    <div><Tag type="acc">{c.gbpName}</Tag></div>
                   </TD>
-                  <TD>
+                  <TD data-label="Score">
                     <div className="flex items-center gap-[6px]">
                       <progress
-                        className="h-2 w-20 accent-zinc-900"
+                        className="h-2 w-20 accent-[var(--waves-ocean)]"
                         value={c.score}
                         max="100"
                         aria-label={`${c.score} review score`}
@@ -1827,17 +1819,17 @@ function Pipeline({
                       </span>
                     </div>
                   </TD>
-                  <TD>
-                    <Tag type={SENTIMENT_TAGS[c.sentiment] || "acc"}>
+                  <TD data-label="Sentiment">
+                    <div><Tag type={SENTIMENT_TAGS[c.sentiment] || "acc"}>
                       {c.sentiment}
-                    </Tag>
+                    </Tag></div>
                   </TD>
-                  <TD>
-                    <Tag type={STAGES[c.stage]?.tag || "acc"}>
+                  <TD data-label="Stage">
+                    <div><Tag type={STAGES[c.stage]?.tag || "acc"}>
                       {STAGES[c.stage]?.label || c.stage}
-                    </Tag>
+                    </Tag></div>
                   </TD>
-                  <TD>
+                  <TD data-label="Last service">
                     <div className="text-ui-body text-zinc-900">
                       {c.lastSvc}
                     </div>
@@ -1845,7 +1837,7 @@ function Pipeline({
                       {c.lastDate} · {c.daysAgo}d ago
                     </div>
                   </TD>
-                  <TD>
+                  <TD data-label="Step">
                     {c.sequence ? (
                       <>
                         <Tag type="blu">
@@ -1968,11 +1960,7 @@ function Pipeline({
             })}
           </TBody>
         </Table>
-        {customers.length === 0 && (
-          <div className="p-[40px] text-center text-zinc-900 text-ui-body">
-            No customers match your filters
-          </div>
-        )}
+        <PipelineSearchNote search={serverSearch} empty={customers.length === 0} />
       </div>{" "}
       <ConfirmSendSmsDialog
         customer={confirmSendCust}
@@ -1998,7 +1986,7 @@ function ActivityLogPage({ activityLog, error, onRetry }) {
       {error && (
         <Card className="mb-[14px] flex items-center justify-between gap-3 p-[14px] text-ui-body text-alert-fg">
           <span>{error}</span>
-          <Btn onClick={onRetry}>Retry</Btn>
+          <Button onClick={onRetry}>Retry</Button>
         </Card>
       )}
       <ActivityList log={activityLog} max={100} />{" "}
@@ -2177,8 +2165,7 @@ function CustomerDrawer({
         <Button
           onClick={onClose}
           disabled={sending || seqStarting}
-          variant="primary"
-          className="text-[18px]"
+          variant="ghost"
           aria-label="Close outreach details"
         >
           <X size={18} />
@@ -2192,13 +2179,13 @@ function CustomerDrawer({
             {" "}
             <div className="text-[32px] font-medium">{c.score}</div>{" "}
             <progress
-              className="h-2 flex-1 accent-zinc-900"
+              className="h-2 flex-1 accent-[var(--waves-ocean)]"
               value={c.score}
               max="100"
               aria-label="Review readiness score"
             />{" "}
           </div>{" "}
-          <div className="grid grid-cols-2 gap-1 text-ui-body">
+          <div className="grid gap-x-6 gap-y-1 text-ui-body sm:grid-cols-2">
             {[
               {
                 l: "Sentiment",
@@ -2336,10 +2323,10 @@ function CustomerDrawer({
                 Private check-in — bypasses the review ask cap/cooldown.
               </div>
             )}
-            <div className="flex gap-[6px] mt-[8px] flex-wrap">
+            <div className="flex gap-[6px] mt-[8px] u-mobile-slider">
               {" "}
-              <Btn
-                variant="success"
+              <Button
+                variant="primary"
                 onClick={sendSms}
                 disabled={sending || !canSendSelected}
               >
@@ -2348,8 +2335,8 @@ function CustomerDrawer({
                   : selectedIsNoLink
                     ? "Send Check-In"
                     : "Send Review Request"}
-              </Btn>{" "}
-              <Btn
+              </Button>{" "}
+              <Button
                 variant="primary"
                 disabled={!c.phone}
                 onClick={async () => {
@@ -2378,25 +2365,25 @@ function CustomerDrawer({
                 }}
               >
                 Call
-              </Btn>{" "}
+              </Button>{" "}
               {c.sequence ? (
-                <Btn disabled>
+                <Button variant="ghost" disabled>
                   In cadence ({c.seqStep}/{c.seqTotal})
-                </Btn>
-              ) : null}{" "}
-              {c.sequence ? (
-                <div className="text-ui-body text-zinc-900 mt-[6px]">
-                  {decisionLine(c.sequence, sequencesEnabled)}
-                </div>
+                </Button>
               ) : sequencesEnabled ? (
-                <Btn
+                <Button
                   onClick={startSequence}
                   disabled={seqStarting || !c.cadenceable}
                 >
                   {seqStarting ? "Starting…" : "Start Cadence"}
-                </Btn>
+                </Button>
               ) : null}{" "}
             </div>{" "}
+            {c.sequence && (
+              <div className="text-ui-body text-zinc-900 mt-[6px]">
+                {decisionLine(c.sequence, sequencesEnabled)}
+              </div>
+            )}
           </Card>{" "}
         </DrawerSection>{" "}
       </SheetBody>{" "}
@@ -2505,16 +2492,16 @@ function BatchModal({
         )}
         <DialogFooter>
           {" "}
-          <Btn onClick={onClose} disabled={sending}>
+          <Button variant="ghost" onClick={onClose} disabled={sending}>
             Cancel
-          </Btn>{" "}
-          <Btn
-            variant="success"
+          </Button>{" "}
+          <Button
+            variant="primary"
             onClick={confirm}
             disabled={sending || eligibleTargets.length === 0}
           >
             {sending ? "Sending…" : "Confirm & Send"}
-          </Btn>{" "}
+          </Button>{" "}
         </DialogFooter>
       </DialogBody>
     </Dialog>

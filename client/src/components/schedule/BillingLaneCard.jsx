@@ -10,13 +10,13 @@ import { siblingCoverageCopy } from '../../lib/siblingInvoiceCoverage';
 // Same visual family as EstimateProvenanceCard: neutral card, amber
 // operational heads-up (never the admin alert red).
 
-const NEUTRAL = { bg: '#F8FAFC', border: '#E2E8F0', ink: '#0F172A' };
-const WARN = { bg: '#FFFBEB', border: '#FDE68A', ink: '#92400E' };
+const NEUTRAL = { bg: 'var(--surface-hover, #F8FAFC)', border: 'var(--border-default, #E2E8F0)', ink: 'var(--text-primary, #0F172A)' };
+const WARN = { bg: 'var(--waves-tint-warn-bg, #FFFBEB)', border: 'var(--waves-tint-warn-border, #FDE68A)', ink: 'var(--waves-tint-warn-ink, #92400E)' };
 // Genuine alert red (billing hold = service is paused; running the visit
 // anyway is a real mistake) — distinct from the amber operational notes.
-const HOLD = { bg: '#FEF2F2', border: '#FECACA', ink: '#B91C1C' };
-const GREEN = '#166534';
-const MUTED = '#64748B';
+const HOLD = { bg: 'var(--waves-tint-alert-bg, #FEF2F2)', border: 'var(--waves-tint-alert-border, #FECACA)', ink: 'var(--waves-ring-alert, #B91C1C)' };
+const GREEN = 'var(--waves-tint-success-ink, #166534)';
+const MUTED = 'var(--text-secondary, #64748B)';
 
 const LANE_LABEL = {
   monthly_membership: 'Monthly membership',
@@ -106,11 +106,10 @@ function breakdownLines(prediction) {
     .map((item) => `${item.serviceType} ${money(item.amount)}`);
 }
 
-function adminMoneyState(billingLane, adminActions) {
+function planMoneyState(billingLane) {
   const balance = Number(billingLane.openBalance);
   const invoiceCount = Number(billingLane.openInvoiceCount);
   const showBalance = Number.isFinite(balance) && balance > 0 && invoiceCount > 0;
-  if (!adminActions) return { showRate: false, duesLine: null, showBalance };
   const isMember = billingLane.mode === 'monthly_membership';
   const rate = Number(billingLane.monthlyRate);
   let duesLine = null;
@@ -126,12 +125,12 @@ function adminMoneyState(billingLane, adminActions) {
   };
 }
 
-export default function BillingLaneCard({ billingLane, style, onSendCardLink, sendingCardLink, adminActions = true }) {
+export default function BillingLaneCard({ billingLane, style, onSendCardLink, sendingCardLink }) {
   if (!billingLane || !billingLane.mode) return null;
   const laneLabel = LANE_LABEL[billingLane.mode] || billingLane.mode;
   const rate = Number(billingLane.monthlyRate);
   const isMember = billingLane.mode === 'monthly_membership';
-  const { showRate, duesLine, showBalance } = adminMoneyState(billingLane, adminActions);
+  const { showRate, duesLine, showBalance } = planMoneyState(billingLane);
   const line = predictionLine(billingLane.prediction, billingLane.siblingCoverage);
   const conflict = !!billingLane.prediction?.conflictStampedPrice;
   const breakdown = breakdownLines(billingLane.prediction);
@@ -158,7 +157,7 @@ export default function BillingLaneCard({ billingLane, style, onSendCardLink, se
               border: `1px solid ${HOLD.border}`,
               borderRadius: 4,
               padding: '8px 10px',
-              fontSize: 13,
+              fontSize: 14,
               fontWeight: 500,
               color: HOLD.ink,
             }}
@@ -178,10 +177,10 @@ export default function BillingLaneCard({ billingLane, style, onSendCardLink, se
               color: WARN.ink,
             }}
           >
-            <div style={{ fontSize: 13, fontWeight: 500 }}>
+            <div style={{ fontSize: 14, fontWeight: 500 }}>
               Nothing will bill for this visit.
             </div>
-            <div style={{ fontSize: 12, marginTop: 2 }}>
+            <div style={{ fontSize: 14, marginTop: 2 }}>
               {gap.reason === 'no_invoice_will_mint'
                 ? (gap.noPaymentMethod === true
                   ? 'This visit is priced, but no invoice will be created on completion — and there is no card on file.'
@@ -199,10 +198,10 @@ export default function BillingLaneCard({ billingLane, style, onSendCardLink, se
                   marginTop: 8,
                   width: '100%',
                   padding: '9px 12px',
-                  fontSize: 13,
+                  fontSize: 14,
                   fontWeight: 500,
                   color: WARN.ink,
-                  background: '#FFFFFF',
+                  background: 'var(--surface-primary, #FFFFFF)',
                   border: `1px solid ${WARN.border}`,
                   borderRadius: 4,
                   opacity: sendingCardLink ? 0.6 : 1,
@@ -214,24 +213,24 @@ export default function BillingLaneCard({ billingLane, style, onSendCardLink, se
           </div>
         )}
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
-          <span style={{ fontSize: 11, fontWeight: 500, letterSpacing: '0.06em', textTransform: 'uppercase', color: MUTED, whiteSpace: 'nowrap' }}>
+          <span style={{ fontSize: 14, fontWeight: 500, color: MUTED, whiteSpace: 'nowrap' }}>
             Billing
           </span>
-          <span style={{ fontSize: 13, fontWeight: 500, color: NEUTRAL.ink }}>
+          <span style={{ fontSize: 14, fontWeight: 500, color: NEUTRAL.ink }}>
             {laneLabel}
             {showRate && (
               <span style={{ fontWeight: 400, color: MUTED }}> · {money(rate)}/mo dues</span>
             )}
           </span>
           {billingLane.source === 'inferred' && (
-            <span style={{ fontSize: 11, color: MUTED }}>(inferred — set it on the customer profile)</span>
+            <span style={{ fontSize: 14, color: MUTED }}>(inferred — set it on the customer profile)</span>
           )}
         </div>
         {/* The gap note already says "nothing will bill", and says it with the
             reason — the muted prediction line under it would repeat the same
             sentence in weaker words. */}
         {line && !gap && (
-          <div style={{ fontSize: 13, color: line.color, marginTop: 6 }}>
+          <div style={{ fontSize: 14, color: line.color, marginTop: 6 }}>
             {line.text}
           </div>
         )}
@@ -244,12 +243,12 @@ export default function BillingLaneCard({ billingLane, style, onSendCardLink, se
           </div>
         )}
         {duesLine && (
-          <div style={{ fontSize: 13, color: duesLine.color, marginTop: 4 }}>
+          <div style={{ fontSize: 14, color: duesLine.color, marginTop: 4 }}>
             {duesLine.text}
           </div>
         )}
         {showBalance && (
-          <div style={{ fontSize: 13, color: billingLane.hasOverdue ? WARN.ink : MUTED, marginTop: 4 }}>
+          <div style={{ fontSize: 14, color: billingLane.hasOverdue ? WARN.ink : MUTED, marginTop: 4 }}>
             Open balance: {money(balance)} across {invoiceCount} unpaid invoice{invoiceCount === 1 ? '' : 's'}
             {billingLane.hasOverdue ? ' — includes overdue' : ''}.
           </div>
@@ -263,7 +262,7 @@ export default function BillingLaneCard({ billingLane, style, onSendCardLink, se
               border: `1px solid ${WARN.border}`,
               borderRadius: 4,
               padding: '8px 10px',
-              fontSize: 12,
+              fontSize: 14,
               color: WARN.ink,
             }}
           >
@@ -279,7 +278,7 @@ export default function BillingLaneCard({ billingLane, style, onSendCardLink, se
               border: `1px solid ${WARN.border}`,
               borderRadius: 4,
               padding: '8px 10px',
-              fontSize: 12,
+              fontSize: 14,
               color: WARN.ink,
             }}
           >

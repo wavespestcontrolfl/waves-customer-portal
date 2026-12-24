@@ -68,7 +68,7 @@ it("keeps the newest register request and retries a failed one", async () => {
   pending[1].resolve({ status: 503, body: { error: "Register unavailable" } });
   expect(await screen.findByRole("alert")).toHaveTextContent("Register unavailable");
   pending[0].resolve(register("Old response"));
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(pending).toHaveLength(3));
   pending[2].resolve(register("Current response"));
   expect(await screen.findByText("Current response")).toBeVisible();
@@ -95,17 +95,17 @@ it("starts the deductible rate at the rate the subtype names and sends it", asyn
   const sent = serveForm();
   render(<ChartOfAccountsTab />);
   const form = await openForm();
-  const rate = form.getByLabelText("Tax Deductible %");
+  const rate = form.getByLabelText("Tax deductible %");
   expect(rate).toHaveValue(100);
-  fireEvent.change(form.getByLabelText("Account Subtype"), { target: { value: "nondeductible" } });
+  fireEvent.change(form.getByLabelText("Account subtype"), { target: { value: "nondeductible" } });
   expect(rate).toHaveValue(0);
-  fireEvent.change(form.getByLabelText("Account Subtype"), { target: { value: "operating_expense" } });
+  fireEvent.change(form.getByLabelText("Account subtype"), { target: { value: "operating_expense" } });
   expect(rate).toHaveValue(100);
-  fireEvent.change(form.getByLabelText("Account Subtype"), { target: { value: "meals" } });
+  fireEvent.change(form.getByLabelText("Account subtype"), { target: { value: "meals" } });
   expect(rate).toHaveValue(50);
 
-  fireEvent.change(form.getByLabelText("Account Code"), { target: { value: "6420" } });
-  fireEvent.change(form.getByLabelText("Account Name"), { target: { value: "Client Lunches" } });
+  fireEvent.change(form.getByLabelText("Account code"), { target: { value: "6420" } });
+  fireEvent.change(form.getByLabelText("Account name"), { target: { value: "Client Lunches" } });
   fireEvent.click(form.getByRole("button", { name: "Create account" }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]).toMatchObject({ code: "6420", subType: "meals", deductiblePct: 50 });
@@ -115,17 +115,17 @@ it("keeps a rate typed by hand, resets it when the account type changes, and nee
   const sent = serveForm();
   render(<ChartOfAccountsTab />);
   const form = await openForm();
-  const rate = form.getByLabelText("Tax Deductible %");
-  fireEvent.change(form.getByLabelText("Account Subtype"), { target: { value: "meals" } });
-  fireEvent.change(form.getByLabelText("Account Type"), { target: { value: "asset" } });
+  const rate = form.getByLabelText("Tax deductible %");
+  fireEvent.change(form.getByLabelText("Account subtype"), { target: { value: "meals" } });
+  fireEvent.change(form.getByLabelText("Account type"), { target: { value: "asset" } });
   expect(rate).toHaveValue(100);
   expect(rate).toBeRequired();
 
-  fireEvent.change(form.getByLabelText("Account Type"), { target: { value: "expense" } });
-  fireEvent.change(form.getByLabelText("Account Subtype"), { target: { value: "meals" } });
+  fireEvent.change(form.getByLabelText("Account type"), { target: { value: "expense" } });
+  fireEvent.change(form.getByLabelText("Account subtype"), { target: { value: "meals" } });
   fireEvent.change(rate, { target: { value: "80" } });
-  fireEvent.change(form.getByLabelText("Account Code"), { target: { value: "6425" } });
-  fireEvent.change(form.getByLabelText("Account Name"), { target: { value: "Crew Meals On The Road" } });
+  fireEvent.change(form.getByLabelText("Account code"), { target: { value: "6425" } });
+  fireEvent.change(form.getByLabelText("Account name"), { target: { value: "Crew Meals On The Road" } });
   fireEvent.click(form.getByRole("button", { name: "Create account" }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]).toMatchObject({ subType: "meals", deductiblePct: 80 });
@@ -135,10 +135,10 @@ it("creates an owner draws account under the subtype the reports read", async ()
   const sent = serveForm();
   render(<ChartOfAccountsTab />);
   const form = await openForm();
-  fireEvent.change(form.getByLabelText("Account Type"), { target: { value: "equity" } });
-  fireEvent.change(form.getByLabelText("Account Subtype"), { target: { value: "owner_draw" } });
-  fireEvent.change(form.getByLabelText("Account Code"), { target: { value: "3150" } });
-  fireEvent.change(form.getByLabelText("Account Name"), { target: { value: "Second Owner Draws" } });
+  fireEvent.change(form.getByLabelText("Account type"), { target: { value: "equity" } });
+  fireEvent.change(form.getByLabelText("Account subtype"), { target: { value: "owner_draw" } });
+  fireEvent.change(form.getByLabelText("Account code"), { target: { value: "3150" } });
+  fireEvent.change(form.getByLabelText("Account name"), { target: { value: "Second Owner Draws" } });
   fireEvent.click(form.getByRole("button", { name: "Create account" }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0].subType).toBe("owner_draw");
@@ -149,8 +149,8 @@ it("keeps the new-account popup open while it saves and opens it again without t
   const sent = serveForm(() => new Promise((resolve) => { finish = resolve; }));
   render(<ChartOfAccountsTab />);
   const form = await openForm();
-  fireEvent.change(form.getByLabelText("Account Code"), { target: { value: "1500" } });
-  fireEvent.change(form.getByLabelText("Account Name"), { target: { value: "Second Vehicle Account" } });
+  fireEvent.change(form.getByLabelText("Account code"), { target: { value: "1500" } });
+  fireEvent.change(form.getByLabelText("Account name"), { target: { value: "Second Vehicle Account" } });
   fireEvent.click(form.getByRole("button", { name: "Create account" }));
   await waitFor(() => expect(sent).toHaveLength(1));
 
@@ -165,5 +165,5 @@ it("keeps the new-account popup open while it saves and opens it again without t
 
   const reopened = await openForm();
   expect(reopened.queryByRole("alert")).toBeNull();
-  expect(reopened.getByLabelText("Account Code")).toHaveValue("1500");
+  expect(reopened.getByLabelText("Account code")).toHaveValue("1500");
 });

@@ -7,14 +7,14 @@
  * notification into Claude's queue (a Mac launcher opens a Claude tab for it). It never touches the Ask path: not
  * /intelligence-bar/query, not the thread, not the recent prompts, not the request identity. Ten seconds of Undo follow a send.
  *
- * Shared by the desktop modal and the mobile sheet in GlobalCommandPalette.jsx.
+ * Used by the Ask Waves box in GlobalCommandPalette.jsx.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminFetch } from '../../utils/admin-fetch';
 
 const UNDO_MS = 10000;
 export const IDEA_HELP = 'Ask uses the paid AI. Send to Claude opens a tab on the Mac at no cost.';
-const ID_KEYS = ['customer_id', 'property_id', 'estimate_id', 'appointment_id', 'product_id', 'viewed_date'];
+const ID_KEYS = ['customer_id', 'property_id', 'estimate_id', 'appointment_id', 'product_id', 'invoice_id', 'lead_id', 'viewed_date'];
 
 // The record ids a send carries: only the known id keys of the page data.
 export const pickIds = (pageData) => Object.fromEntries(ID_KEYS.filter((key) => pageData?.[key]).map((key) => [key, pageData[key]]));
@@ -183,17 +183,6 @@ export function SendToClaudeNote({ claude, variant = 'desktop', showHelp = true 
         </div>
       )}
     </>
-  );
-}
-
-// The desktop modal's row under the composer: the button, the help line and the answer to the last tap.
-export function SendToClaudeRow({ claude, hidden = false }) {
-  if (!claude?.enabled || hidden) return null;
-  return (
-    <div style={{ padding: '8px 18px 0' }}>
-      <SendToClaudeButton claude={claude} variant="desktop" />
-      <SendToClaudeNote claude={claude} variant="desktop" />
-    </div>
   );
 }
 

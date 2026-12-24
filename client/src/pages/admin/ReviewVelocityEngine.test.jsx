@@ -39,6 +39,40 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("shows review code scans by office and badge once the counting rows exist", async () => {
+  const analytics = { funnel: {}, googleByLocation: [], byChannel: [], byTemplate: [], velocity: [] };
+  let reviewCodeScans = null;
+  vi.stubGlobal("fetch", vi.fn((input) => Promise.resolve(response(
+    String(input).includes("outreach-analytics") ? { ...analytics, reviewCodeScans } : { customers: [], items: [] },
+  ))));
+  const { unmount } = render(<ReviewVelocityEngine />);
+  expect(await screen.findByText("Reviews Landed")).toBeInTheDocument();
+  expect(screen.queryByText("Review Code Scans")).toBeNull();
+  unmount();
+
+  reviewCodeScans = { days: 90, scans: 3, offices: [{ name: "Parrish", scans: 3 }, { name: "Venice", scans: 0 }], badges: [{ tech: "sample", scans: 1 }] };
+  render(<ReviewVelocityEngine />);
+  expect(await screen.findByText("Review Code Scans")).toBeInTheDocument();
+  expect(screen.getByText("in last 90d · Parrish 3 · from badges: Sample 1")).toBeInTheDocument();
+});
+
+it("shows the Never asked list to the owner's login only", async () => {
+  let catchUpList = false;
+  vi.stubGlobal("fetch", vi.fn((input) => Promise.resolve(response(
+    String(input).includes("catch-up") ? { days: 180, more: false, customers: [] } : { customers: [], items: [], catchUpList },
+  ))));
+  const { unmount } = render(<ReviewVelocityEngine />);
+  expect(await screen.findByRole("button", { name: /^Pipeline/ })).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText(/Loading outreach/)).toBeNull());
+  expect(screen.queryByRole("button", { name: "Never asked" })).toBeNull();
+  unmount();
+
+  catchUpList = true;
+  render(<ReviewVelocityEngine />);
+  fireEvent.click(await screen.findByRole("button", { name: "Never asked" }));
+  expect(await screen.findByText("Never asked for a review: 0")).toBeInTheDocument();
+});
+
 describe("Outreach dashboard when only the analytics read fails", () => {
   it("shows the failure with a Retry and dashes, never zeros, while candidates stay usable", async () => {
     let analyticsDown = true;
@@ -383,5 +417,57 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>Bad Gateway</html>", { status: 502 })));
     render(<ReviewVelocityEngine />);
     expect(await screen.findByText(/Couldn't load candidates: HTTP 502/)).toBeInTheDocument();
+  });
+
+  it("Pipeline search finds a customer the page did not load, who can be opened and stays out of the unsearched list", async () => {
+    const far = { ...customer, id: "customer-900", name: "Harper Faraway", firstName: "Harper", phone: "+19415550900" };
+    let down = false;
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const path = String(url);
+      if (path.includes("outreach-candidates?search=")) {
+        return down ? response({ error: "Synthetic outage" }, 503) : response({ customers: path.includes("0900") ? [far] : [] });
+      }
+      if (path.includes("outreach-candidates")) return response({ customers: [customer], reviewSequencesEnabled: true });
+      return response({ items: [] });
+    }));
+    render(<ReviewVelocityEngine />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Pipeline/ }));
+    await screen.findByText("Taylor Example");
+    const search = screen.getByRole("searchbox", { name: "Search customers" });
+
+    fireEvent.change(search, { target: { value: "941-555-0117" } });
+    expect(screen.getByText("Taylor Example")).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "941-555-0900" } });
+    expect(await screen.findByText("Harper Faraway")).toBeInTheDocument();
+    expect(screen.queryByText("Taylor Example")).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "" } });
+    expect(screen.queryByText("Harper Faraway")).not.toBeInTheDocument();
+    expect(screen.getByText("Taylor Example")).toBeInTheDocument();
+
+    down = true;
+    fireEvent.change(search, { target: { value: "nobody" } });
+    expect(await screen.findByText(/Couldn't search all customers: Synthetic outage/)).toBeInTheDocument();
+    expect(screen.queryByText("No customers match your filters")).not.toBeInTheDocument();
+  });
+
+  it("Pipeline search drops an earlier found customer the server no longer returns", async () => {
+    const far = { ...customer, id: "customer-901", name: "Harper Faraway", firstName: "Harper" };
+    let eligible = true;
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const path = String(url);
+      if (path.includes("outreach-candidates?search=")) return response({ customers: eligible ? [far] : [] });
+      if (path.includes("outreach-candidates")) return response({ customers: [customer], reviewSequencesEnabled: true });
+      return response({ items: [] });
+    }));
+    render(<ReviewVelocityEngine />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Pipeline/ }));
+    await screen.findByText("Taylor Example");
+    const search = screen.getByRole("searchbox", { name: "Search customers" });
+    fireEvent.change(search, { target: { value: "harper" } });
+    expect(await screen.findByText("Harper Faraway")).toBeInTheDocument();
+    eligible = false;
+    fireEvent.change(search, { target: { value: "harper f" } });
+    expect(await screen.findByText("No customers match your filters")).toBeInTheDocument();
+    expect(screen.queryByText("Harper Faraway")).not.toBeInTheDocument();
   });
 });

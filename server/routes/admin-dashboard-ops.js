@@ -1,13 +1,15 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
-const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
+const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { hideRecruitingThreadsFromNonAdmin, isRecruitingMessageType } = require('../utils/recruiting-thread-scope');
 const { sendManualCustomerSms } = require('../services/messaging/send-manual-customer-sms');
 const { paidCallbacks } = require('../services/ads/paid-callbacks');
 const { websiteLineRefusal } = require('../services/website-line-contact');
 
-router.use(adminAuthenticate, requireTechOrAdmin);
+// Office only (owner 2026-12-22): the inbox here lists every customer's texts, so a technician
+// login never reaches it, whatever GATE_STAFF_DEFAULT_DENY says. Their own inbox is Communications.
+router.use(adminAuthenticate, requireAdmin);
 
 /* ── 1. GET /inbox — last 20 inbound SMS with customer context ──
  * Reads unified `messages` since PR 2. Channel filter keeps the dashboard
@@ -138,42 +140,6 @@ router.post('/inbox/:id/reply', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-/* ── 4. GET /recent-photos — last 15 service photos with context ── */
-router.get('/recent-photos', async (req, res, next) => {
-  try {
-    const hasTable = await db.schema.hasTable('service_photos');
-    if (!hasTable) return res.json({ photos: [] });
-
-    const photos = await db('service_photos')
-      .leftJoin('service_records', 'service_photos.service_record_id', 'service_records.id')
-      .leftJoin('customers', 'service_records.customer_id', 'customers.id')
-      .leftJoin('technicians', 'service_records.technician_id', 'technicians.id')
-      .select(
-        'service_photos.id', 'service_photos.filepath', 'service_photos.caption',
-        'service_photos.qa_status', 'service_photos.created_at',
-        'service_records.service_type', 'service_records.service_date',
-        'customers.first_name', 'customers.last_name',
-        'technicians.name as tech_name'
-      )
-      .orderBy('service_photos.created_at', 'desc')
-      .limit(15);
-
-    res.json({
-      photos: photos.map(p => ({
-        id: p.id,
-        filepath: p.filepath,
-        caption: p.caption,
-        qaStatus: p.qa_status || 'pending',
-        createdAt: p.created_at,
-        serviceType: p.service_type,
-        serviceDate: p.service_date,
-        customerName: p.first_name ? `${p.first_name} ${p.last_name}` : null,
-        techName: p.tech_name,
-      })),
-    });
-  } catch (err) { next(err); }
-});
-
 /* ── 5. POST /photos/:id/flag — flag a photo for QA review ── */
 router.post('/photos/:id/flag', async (req, res, next) => {
   try {
@@ -231,7 +197,7 @@ router.get('/field-leads', async (req, res, next) => {
 
 // GET /api/admin/dashboard-ops/paid-callbacks — overdue call-back promises to paid ad leads. Admin only: it names
 // ad campaigns, and the router-level guard above also lets technicians in.
-router.get('/paid-callbacks', requireAdmin, async (req, res, next) => {
+router.get('/paid-callbacks', async (req, res, next) => {
   try {
     res.json({ items: await paidCallbacks(db, new Date()) });
   } catch (err) { next(err); }

@@ -129,7 +129,7 @@ function ReminderCard({ item, selectedDate, isAdmin, busyId, onApprove, onStatus
           )}
           {item.notes && <p className="mt-1 text-[14px] text-ink-secondary">{item.notes}</p>}
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="u-mobile-slider flex flex-wrap items-center gap-1.5">
           {isPending && isAdmin && (
             <>
               <Button density="comfortable"
@@ -354,7 +354,7 @@ function AddReminderForm({
       <ReminderFormFields state={form} setField={setField} allowReassign={allowReassign} teammates={teammates} />
       {needsApproval && <div role="note" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[14px] text-warn-fg">Assigning to a teammate sends this to the office bell for approval first.</div>}
       {error && <div role="alert" className="text-14 text-alert-fg">{error}</div>}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="u-mobile-slider flex flex-wrap items-center gap-2">
         <Button type="submit" disabled={submitting || !form.title.trim()}>{submitText}</Button>
         <Button variant="ghost" disabled={submitting} onClick={onCancel}>Cancel</Button>
         {onDismiss && <Button variant="ghost" disabled={submitting} onClick={onDismiss} className="ml-auto">Dismiss</Button>}
@@ -502,6 +502,23 @@ export function patchCalendarReminder(request, id, patch) {
     method: "PATCH",
     body: JSON.stringify(patch),
   });
+}
+
+// "new" opens an empty form: a technician cannot open Add Appointment, so Schedule gives them this one (owner 2026-12-21).
+export function ReminderModal({ reminder, ...props }) {
+  if (reminder !== "new") return <EditReminderModal reminder={reminder} {...props} />;
+  const { date, isAdmin, currentUserId, request, onSaved, onClose } = props;
+  return (
+    <Dialog open onClose={onClose}>
+      <DialogHeader className="px-4 py-3 border-[var(--border-default)]">
+        <DialogTitle className="font-semibold">Add Reminder</DialogTitle>
+      </DialogHeader>
+      <DialogBody className="p-4 max-md:portrait:pb-[140px]">
+        <ReminderModalPanel {...{ date, isAdmin, currentUserId, request }} onCancel={onClose}
+          onCreated={(saved) => { onSaved?.(saved); onClose(); }} />
+      </DialogBody>
+    </Dialog>
+  );
 }
 
 export function EditReminderModal({

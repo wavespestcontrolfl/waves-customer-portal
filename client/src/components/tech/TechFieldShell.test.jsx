@@ -6,6 +6,10 @@ import { BrowserRouter, Link, MemoryRouter, Route, Routes, useOutletContext } fr
 import { afterEach, expect, it, vi } from 'vitest';
 import TechFieldShell from './TechFieldShell';
 import TechNavigationLock from './TechNavigationLock';
+import { dispatchVoiceCommand } from './wavesVoiceCommands';
+import { adminFetch } from '../../utils/admin-fetch';
+
+vi.mock('../../utils/admin-fetch', async (original) => ({ ...(await original()), adminFetch: vi.fn() }));
 const unmounted = vi.fn();
 function Visit() {
   const { setNavigationBusy } = useOutletContext();
@@ -43,7 +47,7 @@ it.each([
 ])('retains navigation and visit context at %s', (path, section, returnVisible) => {
   renderShell(`${path}?visit=row%3Atwo`);
   expect(screen.getByRole('link', { name: section, exact: true })).toHaveAttribute('aria-current', 'page');
-  expect(Boolean(screen.queryByRole('link', { name: 'Return to visit' }))).toBe(returnVisible);
+  expect(Boolean(screen.queryByRole('link', { name: 'Visit' }))).toBe(returnVisible);
   expect(screen.getByRole('link', { name: 'Today', exact: true })).toHaveAttribute('href', '/admin/today?visit=row%3Atwo');
   expect(screen.getByRole('link', { name: 'Tools' })).toHaveAttribute('href', '/admin/today/tools?visit=row%3Atwo');
   expect(screen.queryByText('Messages')).not.toBeInTheDocument();
@@ -127,4 +131,23 @@ it('opening a visit (?visit= only) scrolls the admin main back to the top (Codex
   const before = scrollTo.mock.calls.length;
   fireEvent.click(screen.getByRole('link', { name: 'Open stop' }));
   await waitFor(() => expect(scrollTo.mock.calls.length).toBeGreaterThan(before));
+});
+
+it.each([
+  ['the chat, once it is known to be on', (read) => read.resolve({ enabled: true, messages: [] }), 'Office'],
+  ['SOS, once it is known to be off', (read) => read.resolve({ enabled: false }), 'Emergency'],
+  ['SOS when that cannot be read', (read) => read.reject(new TypeError('Load failed')), 'Emergency'],
+  ['SOS when no answer comes in time', () => vi.advanceTimersByTime(4000), 'Emergency'],
+])('"Need office help" said as the app starts opens %s', async (_name, settle, opened) => {
+  vi.useFakeTimers();
+  const read = {};
+  adminFetch.mockImplementation(() => new Promise((resolve, reject) => { Object.assign(read, { resolve, reject }); }));
+  render(<TechNavigationLock><MemoryRouter initialEntries={['/admin/today']}><Routes>
+    <Route path="/admin/today" element={<TechFieldShell techRole="technician" documentsAvailable={false} />}><Route index element={null} /></Route>
+  </Routes></MemoryRouter></TechNavigationLock>);
+  act(() => { dispatchVoiceCommand('need_office_help'); });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await act(async () => { settle(read); });
+  expect(screen.getAllByRole('dialog').map((sheet) => sheet.getAttribute('aria-label'))).toEqual([opened]);
+  vi.useRealTimers();
 });

@@ -5,11 +5,13 @@ import { Tabs, TabList, Tab } from "../ui";
 export const CUSTOMER_WORKSPACE_SECTIONS = [
   { key: "overview", label: "Summary" },
   { key: "comms", label: "Activity" },
-  { key: "billing", label: "Billing", officeOnly: true },
+  { key: "billing", label: "Billing" },
   { key: "property", label: "Property" },
   { key: "contacts", label: "Contacts" },
   { key: "contracts", label: "Documents", officeOnly: true },
 ];
+
+export const customerSectionsFor = (isAdmin) => CUSTOMER_WORKSPACE_SECTIONS.filter((section) => isAdmin || !section.officeOnly);
 
 export default function Customer360Sections({ active, onChange, contentId, sections }) {
   const id = useId();

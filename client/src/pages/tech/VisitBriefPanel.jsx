@@ -37,6 +37,7 @@ import { DEAD_ASSIGNMENT_STATUSES, stopPropertyAlerts, TERMINAL_STATUSES } from 
 import { withPassLinks } from './passLinks';
 import CustomerAskedSection from './CustomerAskedSection';
 import VisitBriefOnSiteSection from './VisitBriefOnSiteSection';
+import LineTextBox from '../../components/tech/LineTextBox';
 import { canRecordConsultationOutcome } from '../../lib/consultationVisit';
 import { isProjectBackedCompletion, projectReportClosed } from '../../lib/dispatchCompletionRouting';
 import { isMlUnit, mlToFlOz } from '../../lib/measure-units';
@@ -57,9 +58,10 @@ import PropertyFertilizerMap from '../../components/tech/PropertyFertilizerMap';
 import useLockedConfirm from '../../hooks/useLockedConfirm';
 import VisitTextsSection from './VisitTextsSection';
 import { detectServiceCategory } from '../../lib/service-colors';
-import HomeNoteSection from './HomeNoteSection';
+import HomeNoteSection, { GOLD_FILL } from './HomeNoteSection';
 import PastVisitsSection from './PastVisitsSection';
 import LawnPreSprayPhotoCard from '../../components/tech/LawnPreSprayPhotoCard';
+import CustomerInfoCard from '../../components/visit/CustomerInfoCard';
 
 // Inside the field workspace (.tech-field, tech-field.css) these resolve to the
 // Waves Admin look; the fallbacks are the same light values, for a render
@@ -258,8 +260,8 @@ const alertRowStyle = (a, split) => {
 const FLAG_AMBER = { border: '#fcd34d', title: '#854d0e', badge: '#fef3c7' };
 const flagButtonStyle = (filled, busy) => ({
   minHeight: 44, flex: 1, padding: '8px 12px', borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: busy ? 'default' : 'pointer',
-  border: `1px solid ${filled ? DARK.teal : DARK.border}`, background: filled ? DARK.teal : 'transparent',
-  color: filled ? DARK.onAccent : DARK.text, opacity: busy ? 0.6 : 1,
+  opacity: busy ? 0.6 : 1,
+  ...(filled ? GOLD_FILL : { border: `1px solid ${DARK.border}`, background: 'transparent', color: DARK.text }),
 });
 
 function flagLine(status, saved) {
@@ -548,7 +550,7 @@ function VisitAccessCodes({ request, customerId, visitIds, shownCodes }) {
         <SectionLabel>Access codes</SectionLabel>
         <p role="alert" style={factRowStyle}>
           Could not load this stop's access codes.{' '}
-          <button type="button" onClick={() => setAttempt((n) => n + 1)}>Try again</button>
+          <button type="button" onClick={() => setAttempt((n) => n + 1)}>Retry</button>
         </p>
       </>
     );
@@ -1266,7 +1268,7 @@ function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead
           {/* A visit with an existing linked report continues it (in-place
               editor) instead of creating a duplicate; a sent/closed report
               or completed visit is terminal (openProjectOrContinue no-ops). */}
-          {closeoutAvailable ? 'Open closeout' : project?.status === 'sent'
+          {closeoutAvailable ? 'Closeout' : project?.status === 'sent'
             ? 'Sent'
             : project?.status === 'closed' || service.status === 'completed'
               ? 'Completed'
@@ -1280,7 +1282,7 @@ function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead
         {service.traceEligible !== false && (
           <button className="tf-button" onClick={() => onZone(service)} aria-label="Trace treatment zone" style={btn}><Map aria-hidden="true" />Zone</button>
         )}
-        <button className="tf-button" onClick={() => onLead(service)} style={btn}><Flag aria-hidden="true" />Flag opportunity</button>
+        <button className="tf-button" aria-label="Flag opportunity" onClick={() => onLead(service)} style={btn}><Flag aria-hidden="true" />Flag</button>
         {/* The technician estimate tool (GATE_TECH_ESTIMATES): present only when the tool's setup answered. */}
         {onEstimate && <button className="tf-button" onClick={() => onEstimate(service)} style={btn}><ClipboardList aria-hidden="true" />Estimate</button>}
         <ConsultationOutcomeAction service={service} onOutcome={onOutcome} style={btn} />
@@ -1290,114 +1292,18 @@ function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead
   );
 }
 
-// "Text from my line": a compose box under the action row (and under Reply on
-// Today's text card, TechNoticeFeed). The server texts the VISIT's customer
-// (never a number the client picks) from the tech's line; the office sees the
-// thread in /admin/communications.
-const LINE_TEXT_MAX = 600;
-// While a send is in flight the compose cannot be closed (nor collapsed
-// from the Text toggle — onBusyChange tells the panel): unmounting it
-// would drop the pending state and invite a second POST on a slow
-// connection, and the server has no idempotency key (codex #4072 r5 P2).
-export function LineTextCompose({ line, heading, onSend, onClose, onBusyChange }) {
-  const [body, setBody] = useState('');
-  const [state, setState] = useState({ busy: false, error: '', sent: false });
-  async function send() {
-    const text = body.trim();
-    if (!text || state.busy) return;
-    setState({ busy: true, error: '', sent: false });
-    onBusyChange?.(true);
-    try {
-      await onSend(text);
-      setState({ busy: false, error: '', sent: true });
-      setBody('');
-    } catch (err) {
-      setState({ busy: false, error: String(err?.message || err).slice(0, 160), sent: false });
-    } finally {
-      onBusyChange?.(false);
-    }
-  }
-  return (
-    <div data-testid="line-text-compose" style={{ marginTop: 8, padding: 10, borderRadius: 4, border: `1px solid ${DARK.border}`, background: DARK.bg }}>
-      <div style={{ ...factMutedStyle, margin: '0 0 6px' }}>{heading || `Text from your line ${line.formatted}`}</div>
-      <textarea
-        value={body}
-        onChange={(e) => setBody(e.target.value.slice(0, LINE_TEXT_MAX))}
-        placeholder="On my way — about 15 minutes out."
-        rows={3}
-        aria-label="Message"
-        style={{ width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 6, border: `1px solid ${DARK.border}`, background: DARK.card, color: DARK.text, fontSize: 16, resize: 'vertical' }}
-      />
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
-        <button type="button" onClick={send} disabled={state.busy || !body.trim()} style={{ minHeight: 48, minWidth: 88, padding: '8px 14px', borderRadius: 4, border: 'none', background: DARK.teal, color: DARK.onAccent, fontSize: 14, fontWeight: 500, cursor: 'pointer', opacity: state.busy || !body.trim() ? 0.6 : 1 }}>
-          {state.busy ? 'Sending…' : 'Send'}
-        </button>
-        <button type="button" onClick={onClose} disabled={state.busy} style={{ minHeight: 48, minWidth: 88, padding: '8px 14px', borderRadius: 4, border: `1px solid ${DARK.border}`, background: 'transparent', color: DARK.muted, fontSize: 14, cursor: 'pointer', opacity: state.busy ? 0.6 : 1 }}>Close</button>
-        <span style={{ ...factMutedStyle, margin: 0, marginLeft: 'auto' }}>{body.length}/{LINE_TEXT_MAX}</span>
-      </div>
-      {state.sent && <p role="status" style={{ ...factMutedStyle, color: DARK.ok, marginTop: 6 }}>Sent.</p>}
-      {state.error && <p role="alert" style={{ ...factMutedStyle, color: DARK.red, marginTop: 6 }}>{state.error}</p>}
-    </div>
-  );
-}
+const lineTextTo = (service, phone) => ({ customerId: service.customerId || service.customer_id, phone });
 
-// Set texts (GATE_TECH_SET_TEXTS): one tap texts the visit's customer fixed
-// wording from the tech's line. The panel names only the kind; the server
-// renders the words and keeps one duplicate check per visit and kind. The
-// confirm names the customer and the text first, like the line Call does.
 const setTextBtnStyle = {
   minHeight: 48, padding: '8px 12px', borderRadius: 4, border: `1px solid ${DARK.border}`,
   background: 'transparent', color: DARK.text, fontSize: 14,
 };
-function SetTextRow({ options, line, customerName, onSend, onBusyChange, onSent, confirm }) {
-  const [state, setState] = useState({ busyKind: '', sent: '', error: '' });
-  const sendLockRef = useRef(false);
-  async function send(option) {
-    if (state.busyKind || sendLockRef.current) return;
-    sendLockRef.current = true;
-    try {
-      const ok = await confirm(`Text ${customerName} "${option.label}" from ${line.formatted}?`, {
-        title: 'Send customer text?',
-        confirmLabel: 'Send text',
-      });
-      if (!ok) return;
-      setState({ busyKind: option.kind, sent: '', error: '' });
-      onBusyChange?.(true);
-      try {
-        const out = await onSend(option.kind);
-        setState({ busyKind: '', sent: out?.body || option.label, error: '' });
-        onSent?.();
-      } catch (err) {
-        setState({ busyKind: '', sent: '', error: String(err?.message || err).slice(0, 160) });
-      } finally {
-        onBusyChange?.(false);
-      }
-    } finally {
-      sendLockRef.current = false;
-    }
-  }
-  return (
-    <div data-testid="set-text-row" style={{ marginTop: 8 }}>
-      <div style={{ ...factMutedStyle, margin: '0 0 6px' }}>Set texts from your line</div>
-      <div className="u-scroll-strip" style={{ display: 'flex', gap: 8 }}>
-        {options.map((o) => (
-          <button key={o.kind} type="button" onClick={() => send(o)} disabled={Boolean(state.busyKind)} style={{ ...setTextBtnStyle, flex: '0 0 160px', whiteSpace: 'nowrap' }}>
-            {state.busyKind === o.kind ? 'Sending…' : o.label}
-          </button>
-        ))}
-      </div>
-      {state.sent && <p role="status" style={{ ...factMutedStyle, color: DARK.ok, marginTop: 6 }}>Sent: {state.sent}</p>}
-      {state.error && <p role="alert" style={{ ...factMutedStyle, color: DARK.red, marginTop: 6 }}>{state.error}</p>}
-    </div>
-  );
-}
-
 // Last reply: the customer's answer to the newest set text for THIS stop. All
 // the stop's visit ids go up, so the card holds when the member the panel
 // leads with finishes. The server shows a reply only when it cannot belong to
 // another visit of the same customer; otherwise it says so and the tech checks
-// the thread. Check again stays on the card: a customer often answers twice.
-function SetTextReply({ request, visitIds, customerName, refreshKey }) {
+// the thread. Check stays on the card: a customer often answers twice.
+function SetTextReply({ request, visitIds, customerName }) {
   const [tick, setTick] = useState(0);
   const [state, setState] = useState({ data: null, error: '' });
   const idsKey = visitIds.join(',');
@@ -1407,8 +1313,8 @@ function SetTextReply({ request, visitIds, customerName, refreshKey }) {
       .then((data) => { if (live) setState({ data, error: '' }); })
       .catch((err) => { if (live) setState({ data: null, error: String(err?.message || err).slice(0, 160) }); });
     return () => { live = false; };
-  }, [request, idsKey, refreshKey, tick]);
-  const again = <button type="button" onClick={() => setTick((t) => t + 1)} style={{ ...setTextBtnStyle, minHeight: 40, marginLeft: 8 }}>Check again</button>;
+  }, [request, idsKey, tick]);
+  const again = <button type="button" onClick={() => setTick((t) => t + 1)} style={{ ...setTextBtnStyle, minHeight: 40, marginLeft: 8 }}>Check</button>;
   if (state.error) return <p role="alert" style={{ ...factMutedStyle, color: DARK.amber, marginTop: 6 }}>Couldn't check for a reply.{again}</p>;
   const d = state.data;
   if (!d?.setText) return null;
@@ -1429,27 +1335,12 @@ function SetTextReply({ request, visitIds, customerName, refreshKey }) {
   );
 }
 
-// The set texts the line lists, for a visit still to be done, and the Last
-// reply card under them. Renders nothing while the gate is off (no list).
-function SetTextsSection({ line, service, visitIds, request, onBusyChange, confirm }) {
-  const [sends, setSends] = useState(0);
-  const options = Array.isArray(line.setTexts) ? line.setTexts : [];
-  if (!options.length || TERMINAL_STATUSES.has(service.status)) return null;
-  const customerName = service.customer_name || service.customerName || 'the customer';
-  return (
-    <>
-      <SetTextRow
-        options={options}
-        line={line.line}
-        customerName={customerName}
-        onSend={(kind) => request('/tech/line/set-text', { method: 'POST', body: JSON.stringify({ scheduledServiceId: service.id, kind }) })}
-        onBusyChange={onBusyChange}
-        onSent={() => setSends((n) => n + 1)}
-        confirm={confirm}
-      />
-      <SetTextReply request={request} visitIds={visitIds} customerName={customerName} refreshKey={sends} />
-    </>
-  );
+// The Last reply card for a visit still to be done. The set texts themselves go
+// out from the Waves Tech voice line; the brief has no buttons for them (owner
+// 2026-12-22). Renders nothing while GATE_TECH_SET_TEXTS is off (no list).
+function SetTextReplySection({ line, service, visitIds, request }) {
+  if (!line.setTexts?.length || TERMINAL_STATUSES.has(service.status)) return null;
+  return <SetTextReply request={request} visitIds={visitIds} customerName={service.customer_name || service.customerName || 'the customer'} />;
 }
 
 // After Twilio accepts a bridge the tech's phone rings for up to ~40s and
@@ -1525,6 +1416,29 @@ function customerFlaggedGroupsOf(memberBits, isDrivewayGroup) {
   return out;
 }
 
+// The home note, then one "Customer info" card per home on the stop (a same-driveway stop holds neighbours), opened on
+// that home's live visit.
+function HomeSections({ stop, byService, request, onSaved, onInfoChanged }) {
+  // A plain object: `Map` is an icon in this file.
+  const homes = {};
+  for (const member of stop.services.filter((m) => m.id)) {
+    const key = [member.customer_id || member.customerId, member.property_id || member.propertyId].filter(Boolean).join(':') || member.id;
+    if (!homes[key] || (TERMINAL_STATUSES.has(homes[key].status) && !TERMINAL_STATUSES.has(member.status))) homes[key] = member;
+  }
+  const members = Object.values(homes);
+  return (
+    <>
+      <HomeNoteSection request={request} stopKey={stop.key} services={stop.services} byService={byService} onSaved={onSaved} />
+      {members.map((member) => (
+        <div key={member.id}>
+          {members.length > 1 && <SectionLabel>{member.customerName || member.customer_name}</SectionLabel>}
+          <CustomerInfoCard request={request} serviceId={member.id} customerId={member.customer_id || member.customerId} onChanged={onInfoChanged} style={{ margin: '14px 0' }} />
+        </div>
+      ))}
+    </>
+  );
+}
+
 export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onProject, onZone, onLead, onSpotFlag, onOutcome = null, onEstimate = null, onTakePayment = null, techLine = null, request = null, onBusyChange = null, onGateChanged = null, leadAlertsShown }) {
   const isAdmin = useIsStaffAdmin();
   const service = stop.primary;
@@ -1541,11 +1455,11 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
   const [composeOpen, setComposeOpen] = useState(false);
   const [textBusy, setTextBusy] = useState(false);
   const [callState, setCallState] = useState({ busy: false, note: '', error: '' });
-  const [presetBusy, setPresetBusy] = useState(false); const [onSiteBusy, setOnSiteBusy] = useState(false);
+  const [onSiteBusy, setOnSiteBusy] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false); const [confirmAndRun, confirmDialog, confirm] = useLockedConfirm();
   const callLockTimer = useRef(null);
   useEffect(() => () => clearTimeout(callLockTimer.current), []);
-  const lineBusy = [textBusy, callState.busy, presetBusy, onSiteBusy].some(Boolean);
+  const lineBusy = [textBusy, callState.busy, onSiteBusy].some(Boolean);
   // …and the panel itself keeps the line mode the action started in while
   // it is in flight: a schedule refresh answering { line: null } (gate off,
   // assignment cleared) or a failed lookup mid-send must not unmount the
@@ -1659,15 +1573,15 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
       {line && callState.note && <p role="status" style={{ ...factMutedStyle, marginTop: 6 }}>{callState.note}</p>}
       {line && callState.error && <p role="alert" style={{ ...factMutedStyle, color: DARK.red, marginTop: 6 }}>{callState.error}</p>}
       {line && composeOpen && (
-        <LineTextCompose
-          line={line.line}
-          onSend={(body) => request('/tech/line/sms', { method: 'POST', body: JSON.stringify({ scheduledServiceId: service.id, body }) })}
+        <LineTextBox
+          heading={`Text from your line ${line.line.formatted}`} to={lineTextTo(service, phone)}
+          onSend={(text) => request('/tech/line/sms', { method: 'POST', body: JSON.stringify({ scheduledServiceId: service.id, ...text }) })}
           onClose={() => setComposeOpen(false)}
           onBusyChange={setTextBusy}
         />
       )}
-      {line && <SetTextsSection line={line} service={service} visitIds={stop.services.map((m) => m.id).filter(Boolean)} request={request} onBusyChange={setPresetBusy} confirm={confirm} />}
-      <HomeNoteSection request={request} stopKey={stop.key} services={stop.services} byService={byService} onSaved={onRetry} />
+      {line && <SetTextReplySection line={line} service={service} visitIds={stop.services.map((m) => m.id).filter(Boolean)} request={request} />}
+      <HomeSections stop={stop} byService={byService} request={request} onSaved={onRetry} onInfoChanged={() => { onRetry?.(); onGateChanged?.(); }} />
       <CustomerAskedSection memberBits={memberBits} />
       <AccessFlagsSection members={accessFlags} grouped={stop.services.length > 1} request={request} onChanged={onRetry} />
       <AccessSection alerts={alerts} access={access} gate={gateVisit ? { visitId: gateVisit.id, request, onChanged: onGateChanged, confirm } : null} leadAlertsShown={leadAlertsShown} />

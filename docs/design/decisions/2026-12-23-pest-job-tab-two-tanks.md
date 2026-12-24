@@ -1,0 +1,7 @@
+# 2026-12-23 — The pest Job tab gives two tanks: Taurus, then Crosscheck
+
+**Decision** A general pest stop's Job tab opens on two steps: Taurus for the foundation, then "Rinse the tank or switch tanks" and Crosscheck with the surfactant for the 6 ft band. Each tank's gallons come from the feet around the home at that label's spray volume (Taurus 2 qt per 160 ft; Crosscheck 1.5 gal per 1,000 sq ft), rounded down to a quarter gallon, and each amount down to what a spoon or cup measures; the strengths per gallon do not change. Feet on file are used, else they are worked out from the home's square feet. The Fast Complete close-out uses the same amounts and picker; the house mix it opens on is a 240 ft home (0.292, 1.25 and 0.125 fl oz), and the weekly buy list counts that. Taurus moves to Skip today when its yearly limit is reached or the count is not known. Spot products sit under Only if you see it.
+The size that tab showed, picked or the home's own, is what the close-out opens on, Fast Complete and the full form alike, for that stop, until the app reloads.
+**Why** The owner: "I want to make this so a tech doesn't have to think. He just does." The protocol approved 2026-12-02 says "two tanks or rinse between", so one shared 4 gal tank put Taurus on the whole band.
+**Superseded** The shared 3, 4, 6 or 8 gal tank and its totals (1.6, 2.5 and 0.25 fl oz) on the Job tab, the close-out and the buy list. Ant, tick and fire ant cards keep their product cards.
+**Revisit if** Technicians keep changing the size the tab picked, or run out before the band is done.

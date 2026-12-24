@@ -952,7 +952,7 @@ describe('always-on advisory occupancy probe', () => {
     expect(status).toBe(200);
     expect(body.updated).toEqual(['svc-1']);
     expect(body.failed).toEqual([]);
-    expect(body.overlapWarnings).toEqual([{ id: 'svc-1', warning: expect.stringContaining('2099-01-15') }]);
+    expect(body.overlapWarnings).toEqual([{ id: 'svc-1', warning: expect.stringContaining('Jan 15, 2099') }]);
     expect(updateChain.update).toHaveBeenCalled();
     // Rung 1: the date-wide occupancy advisory lock was taken in this trx.
     expect(trx.raw.mock.calls.some(([sql, bindings]) =>
@@ -995,7 +995,7 @@ describe('always-on advisory occupancy probe', () => {
       expect(status).toBe(200);
       expect(body.updated).toEqual(['svc-1']);
       expect(secondProbe.whereNotIn).toHaveBeenCalledWith('id', ['svc-1']);
-      expect(body.overlapWarnings).toEqual([{ id: 'svc-1', warning: expect.stringContaining('2099-01-15') }]);
+      expect(body.overlapWarnings).toEqual([{ id: 'svc-1', warning: expect.stringContaining('Jan 15, 2099') }]);
     } finally {
       delete process.env.GATE_MULTI_TECH_CONFIRM;
       delete process.env.GATE_SCHEDULING_CAPACITY;
@@ -1221,7 +1221,7 @@ describe('bulk reschedule route check', () => {
       reschedule_log: [chain()],
     });
     const { body } = await bulk({ action: 'reschedule', serviceIds: ['svc-1'], payload: { scheduledDate: '2099-01-15', windowStart: '10:00' } });
-    expect(body.overlapWarnings).toEqual([{ id: 'svc-1', warning: expect.stringContaining('overlaps another appointment') }]);
+    expect(body.overlapWarnings).toEqual([{ id: 'svc-1', warning: expect.stringContaining('Overlaps another appointment') }]);
     expect(body.routeWarnings).toEqual([{ id: 'svc-1', warning: ROUTE_WARNING }]);
   });
 });

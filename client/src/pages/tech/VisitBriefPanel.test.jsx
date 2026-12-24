@@ -5,6 +5,12 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import VisitBriefPanel from './VisitBriefPanel';
 import TechFieldVisit from './TechFieldVisit';
+// Reads its own facts (CustomerInfoCard.test.jsx); here it would only add to the request counts.
+const infoCard = vi.hoisted(() => ({ props: null }));
+vi.mock('../../components/visit/CustomerInfoCard', () => ({ default: (props) => { infoCard.props = props; return null; } }));
+
+// The call-notes box makes its own read; these tests count and order the panel's other requests (BeforeYouGoBox.test.jsx covers it).
+vi.mock('../../components/schedule/BeforeYouGoBox', () => ({ default: () => null }));
 
 afterEach(() => {
   cleanup();
@@ -125,6 +131,19 @@ describe('VisitBriefPanel', () => {
     expect(screen.getByText(/\$115 \/application/)).toBeInTheDocument();
     expect(screen.getByText(/\$89 \/mo/)).toBeInTheDocument();
     expect(screen.getByText(/Deposit paid \$100 · \$40 credit remaining/)).toBeInTheDocument();
+  });
+
+  it('reads the brief again when the Customer info card changes what is on file', () => {
+    const onRetry = vi.fn();
+    render(
+      <VisitBriefPanel
+        stop={stopOf({ ...BASE_SERVICE, customer_id: 'cust-1' })} detail={detailFor({})} request={vi.fn(async () => ({}))}
+        onRetry={onRetry} onPhotos={vi.fn()} onProject={vi.fn()} onZone={vi.fn()} onLead={vi.fn()}
+      />,
+    );
+    expect(infoCard.props).toMatchObject({ serviceId: 'svc-1', customerId: 'cust-1' });
+    infoCard.props.onChanged();
+    expect(onRetry).toHaveBeenCalledOnce();
   });
 
   it('unlinked estimate shows NO Quoted row — never a catalog price', () => {
@@ -686,7 +705,7 @@ describe('VisitBriefPanel', () => {
       visitCloseoutPacket: { id: 'packet', status: 'processing' } };
     const onProject = vi.fn();
     render(<VisitBriefPanel stop={stopOf(service)} detail={detailFor({})} onProject={onProject} />);
-    const open = screen.getByRole('button', { name: 'Open closeout' });
+    const open = screen.getByRole('button', { name: 'Closeout' });
     expect(open).toBeEnabled();
     fireEvent.click(open);
     expect(onProject).toHaveBeenCalledWith(service);
@@ -697,7 +716,7 @@ describe('VisitBriefPanel', () => {
       has_service_record: false, visitCloseoutPacket: null };
     const onProject = vi.fn();
     render(<VisitBriefPanel stop={stopOf(service)} detail={detailFor({})} onProject={onProject} />);
-    const open = screen.getByRole('button', { name: 'Open closeout' });
+    const open = screen.getByRole('button', { name: 'Closeout' });
     expect(open).toBeEnabled();
     fireEvent.click(open);
     expect(onProject).toHaveBeenCalledWith(service);
@@ -707,7 +726,7 @@ describe('VisitBriefPanel', () => {
     const onProject = vi.fn();
     render(<VisitBriefPanel stop={stopOf({ ...BASE_SERVICE, status })} detail={detailFor({})}
       onRetry={vi.fn()} onPhotos={vi.fn()} onProject={onProject} onZone={vi.fn()} onLead={vi.fn()} />);
-    const report = screen.getByRole('button', { name: /Report|Completed|Sent|Continue|Open closeout/ });
+    const report = screen.getByRole('button', { name: /Report|Completed|Sent|Continue|Closeout/ });
     expect(report).toBeDisabled();
     fireEvent.click(report);
     expect(onProject).not.toHaveBeenCalled();

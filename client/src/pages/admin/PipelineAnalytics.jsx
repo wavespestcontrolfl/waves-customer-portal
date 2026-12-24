@@ -135,9 +135,10 @@ export function resolutionDate(estimate) {
 // None of the three follow-up buckets lists a self-serve quote nobody delivered
 // (undeliveredSelfServe, from the server: plan restart, plan start, report
 // card): the customer opened it from the portal, and it carries a
-// zero-follow-up contract.
+// zero-follow-up contract. Nor one whose customer booked since it went out
+// (bookedSinceSent, owner 2026-12-23).
 export function isFollowUpOverdueEstimate(estimate, nowMs = Date.now()) {
-  if (estimate?.undeliveredSelfServe) return false;
+  if (estimate?.undeliveredSelfServe || estimate?.bookedSinceSent) return false;
   if (estimate?.status === "sent" && !estimate.viewedAt && estimate.sentAt) {
     const sentAt = new Date(estimate.sentAt).getTime();
     return !Number.isNaN(sentAt) && nowMs - sentAt > 72 * HOUR;
@@ -165,8 +166,8 @@ export function isSentGroupEstimate(estimate) {
 // offer crosses into follow-up-overdue too — so this is the complement slice,
 // disjoint from isFollowUpOverdueEstimate.
 export function isGoingColdEstimate(estimate, nowMs = Date.now()) {
-  if (estimate?.status !== "viewed" || estimate.undeliveredSelfServe)
-    return false;
+  if (estimate?.status !== "viewed") return false;
+  if (estimate.undeliveredSelfServe || estimate.bookedSinceSent) return false;
   const last = lastEngagementMs(estimate);
   if (last == null) return false;
   const age = nowMs - last;
@@ -455,7 +456,7 @@ function PricingRiskCard({
           </div>
           <div className="text-22 font-medium u-nums mt-1">{value}</div>
         </Button>
-        <div className="mt-2 flex gap-2 flex-wrap">
+        <div className="u-mobile-slider mt-2 flex gap-2 flex-wrap">
           <Button
             type="button"
             size="sm"
@@ -694,7 +695,7 @@ export default function PipelineAnalytics({
 
   return (
     <div>
-      <div className="flex gap-2 mb-5 flex-wrap items-center">
+      <div className="u-mobile-slider flex gap-2 mb-5 flex-wrap items-center">
         <div className="text-ui-body text-ink-tertiary">
           KPI/ROI range
         </div>
@@ -712,26 +713,6 @@ export default function PipelineAnalytics({
             </Button>
           );
         })}
-        {activeFilter && activeFilter !== "all" && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => onFilterChange("all")}
-          >
-            Clear filter
-          </Button>
-        )}
-        <Button
-          type="button"
-          size="sm"
-          onClick={() =>
-            onFilterChange(activeFilter === "archived" ? "all" : "archived")
-          }
-          aria-pressed={activeFilter === "archived"}
-        >
-          Archived
-        </Button>
       </div>
 
       <div className="flex gap-2 mb-5 flex-wrap">
@@ -832,7 +813,7 @@ export default function PipelineAnalytics({
                   />
                   <span>{row.label}</span>
                 </div>
-                <div className="u-nums text-zinc-900">{row.sent}</div>
+                <div className="u-nums text-zinc-900">{row.sent}<span className="md:hidden"> {row.sent === 1 ? "offer" : "offers"}</span></div>
                 <div className="flex items-center gap-2">
                   <progress
                     className="h-1 w-full accent-zinc-900"
@@ -840,7 +821,7 @@ export default function PipelineAnalytics({
                     max="100"
                     aria-label={`${row.label} acceptance rate`}
                   />
-                  <div className="text-ui-body text-ink-tertiary u-nums">
+                  <div className="shrink-0 whitespace-nowrap text-ui-body text-ink-tertiary u-nums">
                     {row.acceptancePct}% · {row.won}/{row.sent}
                   </div>
                 </div>

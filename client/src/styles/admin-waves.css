@@ -23,6 +23,19 @@ html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-fiel
   --text-secondary: #475569;
   --text-tertiary: #64748b;
   --waves-navy: #1b2c5b;
+  /* WaveGuard tier shields: the metal is the same in light and dark mode. */
+  --waveguard-bronze-light: #e3a26b;
+  --waveguard-bronze-dark: #a5602a;
+  --waveguard-bronze-ink: #4a2508;
+  --waveguard-silver-light: #f1f4f7;
+  --waveguard-silver-dark: #a9b2bd;
+  --waveguard-silver-ink: #2b3a4f;
+  --waveguard-gold-light: #ffe27a;
+  --waveguard-gold-dark: #dfa512;
+  --waveguard-gold-ink: #4a3300;
+  --waveguard-platinum-light: #e3f4ff;
+  --waveguard-platinum-dark: #6fb4de;
+  --waveguard-platinum-ink: #0b2f4f;
   --waves-ocean: #065a8c;
   --waves-ice: #e3f5fd;
   --waves-ice-border: #b8e3fa;
@@ -100,6 +113,7 @@ html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-fiel
 }
 @media (max-width: 359px) {
   .admin-shell-v2 .admin-mobile-title { font-size: 16px; }
+  .admin-shell-v2 .admin-mobile-topbar > img { display: none; }
 
 }
 .admin-shell-v2 .admin-mobile-topbar-action { color: var(--waves-navy); border-radius: 10px; }
@@ -123,29 +137,6 @@ html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-fiel
   font-weight: 600;
 }
 .admin-shell-v2 .admin-mobile-tab[aria-current="page"] svg { color: var(--waves-ocean); }
-
-/* Keep the rail visible from the first frame. A quick check never paints rows. */
-.admin-shell-v2 .phone-tab-progress::before {
-  content: "";
-  display: block;
-  height: 3px;
-  margin: -16px -16px 0;
-  background: linear-gradient(90deg, var(--waves-ocean) 29%, var(--waves-ice) 29%);
-}
-.admin-shell-v2 .phone-tab-rows {
-  margin-top: 15px;
-  padding: 0 16px;
-  background: var(--surface-primary);
-  border-radius: 12px;
-  animation: waves-phone-rows 1ms 150ms backwards;
-}
-@keyframes waves-phone-rows { from { opacity: 0; } }
-.admin-shell-v2 .phone-tab-row { display: flex; align-items: center; gap: 14px; min-height: 76px; }
-.admin-shell-v2 .phone-tab-row + .phone-tab-row { border-top: 1px solid var(--border-default); }
-.admin-shell-v2 .phone-tab-row > span { width: 34px; height: 34px; background: var(--border-default); border-radius: 50%; }
-.admin-shell-v2 .phone-tab-row > div > div { background: var(--border-default); border-radius: 8px; height: 11px; }
-.admin-shell-v2 .phone-tab-row > div > div + div { margin-top: 10px; width: 90%; height: 9px; opacity: 0.65; }
-.admin-shell-v2 .phone-tab-row:nth-child(2) > div > div + div { width: 72%; }
 
 /* Sidebar and workspace tabs */
 .admin-shell-v2 .admin-brand-header { border-color: var(--border-default); }
@@ -283,21 +274,26 @@ html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-fiel
 }
 .admin-shell-v2 .waves-section-row > nav { min-width: 0; }
 
+/* Section rows share the Taxes look (.money-nav-shell): white card, blue words, blue underline. */
 .admin-shell-v2 .ui-workspace-nav {
-  background: #eaf2f8;
+  padding: 0 8px;
+  background: var(--surface-primary);
   border-color: var(--border-default);
-  border-radius: 12px;
+  border-radius: 14px;
+  box-shadow: var(--waves-shadow-panel);
 }
-.admin-shell-v2 .ui-workspace-nav-action { color: var(--text-secondary); border-radius: 9px; }
+.admin-shell-v2 .ui-workspace-nav-action { flex: 1 0 auto; min-height: 46px; color: var(--text-secondary); border-radius: 0; }
+.admin-shell-v2 .ui-workspace-nav-action:hover { color: var(--waves-navy); }
 .admin-shell-v2 .ui-workspace-nav-action[aria-current="page"] {
-  background: var(--waves-ice);
-  border-color: var(--waves-ice-border);
+  background: transparent;
+  border-color: transparent;
   color: var(--waves-ocean);
   font-weight: 600;
+  box-shadow: inset 0 -3px var(--waves-ocean);
 }
 /* Second section row: plain 14px words, no box, a thin underline on the selected one. */
 .admin-shell-v2 div.waves-section-row > nav.ui-workspace-nav.ui-workspace-subnav {
-  justify-content: safe center; gap: 20px; padding: 0 8px; border: 0; border-radius: 0; background: transparent;
+  justify-content: safe center; gap: 20px; padding: 0 8px; border: 0; border-radius: 0; background: transparent; box-shadow: none;
 }
 .admin-shell-v2 .waves-section-row > nav.ui-workspace-nav.ui-workspace-subnav > .ui-workspace-nav-action {
   flex: 0 0 auto; padding: 0 4px; border-color: transparent; border-radius: 0; background: transparent;
@@ -306,6 +302,16 @@ html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-fiel
 .admin-shell-v2 .waves-section-row > nav.ui-workspace-nav.ui-workspace-subnav > .ui-workspace-nav-action[aria-current="page"] {
   border-color: transparent; background: transparent; color: var(--waves-ocean); font-weight: 600;
   box-shadow: inset 0 -2px var(--waves-ocean);
+}
+/* On a desktop the second row closes the same card. */
+@media (min-width: 768px) {
+  .admin-shell-v2 .waves-section-row:has(+ .waves-section-row) > nav.ui-workspace-nav {
+    border-bottom-color: var(--border-subtle); border-radius: 14px 14px 0 0; box-shadow: none;
+  }
+  .admin-shell-v2 .waves-section-row + div.waves-section-row > nav.ui-workspace-nav.ui-workspace-subnav {
+    border: 1px solid var(--border-default); border-top: 0; border-radius: 0 0 14px 14px;
+    background: var(--surface-primary); box-shadow: var(--waves-shadow-panel);
+  }
 }
 .admin-shell-v2 .ui-line-tab-list,
 html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .ui-line-tab-list { border-bottom-color: var(--border-default); }
@@ -400,10 +406,10 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .
     --waves-tint-alert-bg: rgba(248, 113, 113, 0.14);
     --waves-tint-alert-border: rgba(248, 113, 113, 0.38);
   }
-  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-workspace-nav { background: #14171a; }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-workspace-nav { background: var(--surface-primary); }
   html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-workspace-nav-action[aria-current="page"] {
-    background-color: var(--waves-ice);
-    border-color: var(--waves-ice-border);
+    background-color: transparent;
+    border-color: transparent;
     color: var(--waves-ocean);
   }
   html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-line-tab[aria-selected="true"],
@@ -500,16 +506,13 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .
   /* Keep the row height stable when the tabs scroll. */
   .admin-shell-v2 .waves-section-row > .ui-workspace-nav { scrollbar-width: none; }
   .admin-shell-v2 .waves-section-row > .ui-workspace-nav::-webkit-scrollbar { display: none; }
-  .admin-shell-v2 .ui-workspace-nav { padding: 0; background: var(--surface-primary); border-radius: 10px; gap: 0; }
-  .admin-shell-v2 .ui-workspace-nav-action { padding: 0 7px; border-radius: 0; }
+  .admin-shell-v2 .ui-workspace-nav { padding: 0; border-radius: 10px; box-shadow: none; gap: 0; }
+  .admin-shell-v2 .ui-workspace-nav-action { min-height: 44px; padding: 0 7px; }
   .admin-shell-v2 .ui-workspace-nav-action[aria-current="page"] {
-    color: var(--waves-ocean); background: transparent; border-color: transparent; box-shadow: inset 0 -3px #009cde;
+    box-shadow: inset 0 -3px #009cde;
   }
   /* Main section rows are words only; size sets them above the second row (owner 2026-12-20). */
   .admin-shell-v2 .waves-section-row .ui-workspace-nav-action { font-size: 16px; }
-  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .waves-section-row .ui-workspace-nav-action[aria-current="page"] {
-    background-color: transparent; border-color: transparent;
-  }
   .admin-shell-v2 .lead-queue-table[data-mode="phone"] .lead-queue-record {
     padding: 9px clamp(9px, 3vw, 14px) 12px;
     border-color: var(--border-default);
@@ -927,6 +930,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
     --cp-text: var(--text-primary);
     --cp-title: var(--waves-navy);
     --cp-selected-fg: #111315;
+    --cp-success: #6ee7b7;
     --cp-warn: #fcd34d;
     --cp-warn-bg: rgba(217, 119, 6, 0.2);
     --cp-error: #f87171;
@@ -957,6 +961,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
     display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px;
   }
   .admin-shell-v2 .comms-mobile-action-slot > button { width: 100%; }
+  .admin-shell-v2 .comms-mobile-action-slot:has(> .staff-message-tech) { flex-direction: row; }
 }
 
 /* Complete Service shares the admin contact actions across both forms. */
@@ -984,10 +989,11 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
   display: flex;
   align-items: center;
   max-width: 100%;
-  gap: 8px;
+  gap: 6px; /* Call, Text, Email and Details fit a 390px phone without a swipe. */
   margin-top: 5px;
   scroll-padding-inline: 0;
 }
+.admin-shell-v2 .waves-cs-contact-actions:empty { display: none; }
 @media (min-width: 768px) {
   .admin-shell-v2 .waves-cs-contact-actions { flex-wrap: wrap; }
 }
@@ -1019,9 +1025,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
 }
 /* Visit actions use gold. Choice chips retain their blue pressed states. */
 .admin-shell-v2:is(.tech-visit-surface, .waves-complete-panel) .ui-control.lawn-assessment-outline:not([aria-pressed]),
-.admin-shell-v2.tech-visit-surface .tech-lawn-sheet .tech-lawn-details,
-.admin-shell-v2.tech-visit-surface .tech-visit-header--compact .tech-visit-header-actions .tech-visit-action,
-.admin-shell-v2.waves-complete-panel .waves-cs-details {
+.admin-shell-v2.tech-visit-surface .tech-visit-header--compact .tech-visit-header-actions .tech-visit-action {
   border: 1px solid var(--waves-gold-border);
   border-radius: 10px;
   background: var(--waves-gold);
@@ -1029,11 +1033,10 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
   font-size: 14px;
   font-weight: 600;
 }
-.admin-shell-v2 .waves-cs-details { padding: 6px 12px; min-height: 44px; cursor: pointer; }
 
-/* Integrations hub: fixed white 40px logo tile in both light and dark themes, plus clickable card button. */
-.admin-shell-v2 .waves-integration-logo-tile,
-html.admin-app:has(.admin-shell-v2) .ui-dialog .waves-integration-logo-tile {
+/* Brand logo tile (BrandLogo.jsx): white in both light and dark themes, so every logo stays legible. */
+.admin-shell-v2 .waves-brand-logo,
+html.admin-app:has(.admin-shell-v2) .ui-dialog .waves-brand-logo {
   width: 40px;
   height: 40px;
   border-radius: 10px;
@@ -1043,16 +1046,28 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .waves-integration-logo-tile {
   display: grid;
   place-items: center;
   flex: none;
+  overflow: hidden;
   font-size: 16px;
+  line-height: 1;
   font-weight: 600;
 }
-.admin-shell-v2 .waves-integration-logo-img,
-html.admin-app:has(.admin-shell-v2) .ui-dialog .waves-integration-logo-img {
-  max-width: 26px;
-  max-height: 26px;
+.admin-shell-v2 .waves-brand-logo > img,
+html.admin-app:has(.admin-shell-v2) .ui-dialog .waves-brand-logo > img {
+  width: 26px;
+  height: 26px;
   object-fit: contain;
   display: block;
 }
+.admin-shell-v2 .waves-brand-logo-md,
+html.admin-app:has(.admin-shell-v2) .ui-dialog .waves-brand-logo-md { width: 28px; height: 28px; border-radius: 7px; font-size: 14px; }
+.admin-shell-v2 .waves-brand-logo-md > img,
+html.admin-app:has(.admin-shell-v2) .ui-dialog .waves-brand-logo-md > img { width: 20px; height: 20px; }
+.admin-shell-v2 .waves-brand-logo-sm,
+html.admin-app:has(.admin-shell-v2) .ui-dialog .waves-brand-logo-sm { width: 20px; height: 20px; border-radius: 5px; font-size: 14px; }
+.admin-shell-v2 .waves-brand-logo-sm > img,
+html.admin-app:has(.admin-shell-v2) .ui-dialog .waves-brand-logo-sm > img { width: 16px; height: 16px; }
+
+/* Integrations hub: clickable card button. */
 .admin-shell-v2 .waves-integration-card {
   background-color: var(--surface-primary);
   border: 1px solid var(--border-default);

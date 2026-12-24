@@ -66,7 +66,7 @@ describe("SettingsPage on mobile without ?tab=", () => {
   it("opens directly on General with full settings tabs instead of redirecting back to /admin/more", async () => {
     mountMobile("/admin/settings");
 
-    expect(await screen.findByText("Company info", { exact: true })).toBeInTheDocument();
+    expect(await screen.findByText("Signed in as", { exact: true })).toBeInTheDocument();
     expect(screen.queryByText("Redirected to More Menu")).not.toBeInTheDocument();
     expect(trackAdminPageView).toHaveBeenCalledWith({
       pathname: "/admin/settings",
@@ -85,7 +85,7 @@ describe("SettingsPage on mobile without ?tab=", () => {
     userRole = "technician";
     mountMobile("/admin/settings");
 
-    expect(await screen.findByText("Company info", { exact: true })).toBeInTheDocument();
+    expect(await screen.findByText("Signed in as", { exact: true })).toBeInTheDocument();
     expect(screen.queryByText("Redirected to More Menu")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Integrations" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Scheduling" })).not.toBeInTheDocument();
@@ -97,14 +97,14 @@ it("shows staff settings even if the separate system status read never returns",
   const respond = fetch.getMockImplementation();
   fetch.mockImplementation((url, ...args) => url === "/api/health" ? new Promise(() => {}) : respond(url, ...args));
   mountMobile("/admin/settings");
-  expect(await screen.findByText("Company info")).toBeInTheDocument();
+  expect(await screen.findByText("Signed in as")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Integrations" })).toBeInTheDocument();
 });
 
 it.each([["admin", 6], ["technician", 2]])("shows only the %s's settings tabs and reaches Usage without a picker", async (role, count) => {
   userRole = role;
   mountMobile("/admin/settings");
-  await screen.findByText("Company info");
+  await screen.findByText("Signed in as");
   expect(screen.queryByRole("combobox", { name: "Go to setting" })).not.toBeInTheDocument();
   const groups = within(screen.getByRole("navigation", { name: "Settings section" }));
   expect(groups.getAllByRole("button")).toHaveLength(count);

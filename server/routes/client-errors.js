@@ -125,7 +125,7 @@ const PAGE_SEGMENTS = new Set([
   'lawn-assessments', 'more', 'newsletter', 'payers', 'pipeline', 'ppc',
   'price-match', 'pricing-logic', 'projects', 'referrals', 'reviews',
   'schedule', 'seo', 'service-library', 'settings', 'social-media', 'tax',
-  'timetracking', 'tool-health',
+  'timetracking', 'tool-health', 'truck',
   // tech
   'field-lead', 'notifications', 'services', 'treatment', 'route', 'estimator',
   'protocols', 'recap', 'home', 'lawn-diagnostic', 'social-post',

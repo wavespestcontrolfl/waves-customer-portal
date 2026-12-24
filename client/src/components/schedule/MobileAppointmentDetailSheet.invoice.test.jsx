@@ -50,6 +50,34 @@ const ATTACHED_INVOICE_FIELDS = {
   ],
 };
 
+describe('what a technician sees of the money', () => {
+  // The sheet draws in a portal, so the whole page is read.
+  const show = (over = {}, props = {}) => { render(<MobileAppointmentDetailSheet adminActions={false} onClose={() => {}} service={{
+    ...BASE_SERVICE,
+    billingLane: { mode: 'per_application', prediction: { kind: 'invoice', amount: 115, breakdown: [{ serviceType: 'Lawn Care', amount: 40 }, { serviceType: 'Pest Control', amount: 75 }] } },
+    serviceAddons: [{ id: 'a1', serviceName: 'Wasp Treatment', estimatedPrice: 40 }], ...over,
+  }} {...props} />); return { container: document.body }; };
+
+  const amounts = (container) => container.textContent.match(/\$[\d.]+\d/g);
+
+  it('the same prices as the office, on any day', () => {
+    const technician = amounts(show().container);
+    cleanup();
+    expect(technician).toEqual(amounts(show({}, { adminActions: true }).container));
+    expect(technician).toEqual(expect.arrayContaining(['$75.00', '$40.00', '$115.00']));
+  });
+
+  it('what is prepaid', () => {
+    expect(show({ prepaidAmount: 115, prepaidMethod: 'card' }).container).toHaveTextContent('Prepaid $115.00 via card — no charge needed');
+  });
+
+  it('the lines of an invoice', () => {
+    const { container } = show(ATTACHED_INVOICE_FIELDS);
+    expect(container).toHaveTextContent('$214.00');
+    expect(container).toHaveTextContent('one-time setup fee');
+  });
+});
+
 describe('MobileAppointmentDetailSheet invoice-on-file block', () => {
   it('routes a no-charge project visit with an open invoice through checkout', () => {
     const onCompleteService = vi.fn();

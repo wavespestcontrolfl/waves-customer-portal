@@ -12,13 +12,14 @@ import { isBuyerViewPayload } from "./buyer-view-shape";
 
 // Operations go first. Four workers publish results individually, so a slow
 // analytics endpoint cannot hold today's actions behind a Promise.all wave.
-// The section column also keeps unopened mobile analytics off the network.
+// The section column also keeps unopened mobile analytics off the network: "key" is the Key numbers screen, and
+// "shared" feeds serve every report section.
 const REQUESTS = [
-  ["alerts", "/admin/dashboard/alerts", "today"],
-  ["today", "/admin/dashboard/today-completion", "today"],
-  ["staleVisits", "/admin/command-center/stale-visits", "today"],
+  ["alerts", "/admin/dashboard/alerts", ["today", "key"]],
+  ["today", "/admin/dashboard/today-completion", ["today", "key"]],
+  ["staleVisits", "/admin/command-center/stale-visits", ["today", "key"]],
   ["kpis", "/admin/dashboard/core-kpis", "shared", true],
-  ["buyerView", "/admin/dashboard/buyer-view", ["today", "cash"]],
+  ["buyerView", "/admin/dashboard/buyer-view", ["today", "cash", "key"]],
   ["opsScoreboard", "/admin/dashboard/ops-scoreboard", "today"],
   ["paidCallbacks", "/admin/dashboard-ops/paid-callbacks", "today"],
   ["kpiTargets", "/admin/kpi-targets", "shared"],
@@ -28,27 +29,33 @@ const REQUESTS = [
   ["salesCapture", "/admin/dashboard/sales-capture", "growth", true],
   ["funnel", "/admin/dashboard/funnel", "growth", true],
   ["revenueByCity", "/admin/dashboard/revenue-by-city", "growth", true],
-  ["capAlloc", "/admin/ads/capital-allocation?period=quarter", ["growth", "today"]],
+  ["capAlloc", "/admin/ads/capital-allocation?period=quarter", ["growth", "today", "key"]],
   ["callsBySource", "/admin/dashboard/calls-by-source", "growth", true],
   ["leadsBySource", "/admin/dashboard/leads-by-source", "growth", true],
   ["channelMix", "/admin/dashboard/channel-mix", "growth", true],
+  ["callsThisMonth", "/admin/dashboard/calls-this-month", "growth"],
+  ["callPipeline", "/admin/call-recordings/stats", "growth"],
+  ["routeCalibration", "/ai/admin/calls/route-calibration?days=30", "growth"],
   ["leadFunnel", "/admin/dashboard/lead-funnel", "growth", true],
   ["serviceLines", "/admin/dashboard/service-lines", "growth", true],
+  ["lostReasons", "/admin/leads/analytics/lost", "growth"],
+  ["quotePaths", "/admin/leads/analytics/quote-paths", "growth"],
+  ["consultations", "/admin/consultations/stats", "growth"],
   ["mix", "/admin/dashboard/service-mix", "profit", true],
   ["ebitda", "/admin/dashboard/ebitda-bridge", "profit"],
   ["officeCost", "/admin/dashboard/office-cost-per-stop?months=12", "profit"],
   ["crossSell", "/admin/dashboard/cross-sell?months=12", "profit"],
-  ["opsMetrics", "/admin/dashboard/ops-buyer-metrics", ["profit", "today"]],
+  ["opsMetrics", "/admin/dashboard/ops-buyer-metrics", ["profit", "today", "key"]],
   ["profitByZip", "/admin/dashboard/profit-by-zip", "profit"],
   ["revenueOverview", "/admin/revenue/overview?period=month", "profit"],
   ["mrrTrend", "/admin/dashboard/mrr-trend?months=12", "retention"],
   ["mrrBridge", "/admin/dashboard/mrr-bridge?months=6", "retention"],
-  ["recurringPlansBridge", "/admin/dashboard/recurring-plans-bridge?months=12", ["retention", "today"]],
+  ["recurringPlansBridge", "/admin/dashboard/recurring-plans-bridge?months=12", ["retention", "today", "key"]],
   ["churnReasons", "/admin/dashboard/churn-reasons?months=12", "retention"],
   ["cohort", "/admin/dashboard/retention-cohort?months=12", "retention"],
   ["reviewTrend", "/admin/dashboard/review-trend", "retention"],
   ["reportEngagement", "/admin/dashboard/report-engagement", "retention"],
-  ["aging", "/admin/dashboard/aging", "cash"],
+  ["aging", "/admin/dashboard/aging", ["cash", "key"]],
   ["billing", "/admin/billing-health", "cash"],
   ["cashForecast", "/admin/dashboard/cash-runway", "cash"],
 ];
@@ -66,6 +73,12 @@ const REQUIRED_SHAPE = {
   paidCallbacks: (value) => Array.isArray(value.items),
   data: (value) => isRecord(value.kpis),
   funnel: (value) => isRecord(value.funnel),
+  lostReasons: (value) => Array.isArray(value.reasons),
+  quotePaths: (value) => Array.isArray(value.rows),
+  callsThisMonth: (value) => Array.isArray(value.sources),
+  callPipeline: (value) => value.processing != null,
+  routeCalibration: (value) => Array.isArray(value.byAction),
+  consultations: (value) => typeof value.booked === "number",
   officeCost: (value) => Array.isArray(value.months),
   crossSell: (value) => Array.isArray(value.series) && isRecord(value.now),
   opsMetrics: (value) => isRecord(value.errors),
@@ -160,7 +173,7 @@ async function fetchDashboard(path, signal, cache) {
 
 export default function useDashboardData(section, periodQS) {
   const requests = useMemo(() => REQUESTS
-    .filter(([, , group]) => section === "all" || group === "shared" || (Array.isArray(group) ? group.includes(section) : group === section))
+    .filter(([, , group]) => section === "all" || (group === "shared" && section !== "key") || (Array.isArray(group) ? group.includes(section) : group === section))
     .map(([key, path, , periodDriven]) => [key, periodDriven ? `${path}?${periodQS}` : path, !!periodDriven]),
   [section, periodQS]);
   const [records, setRecords] = useState(() => readSeededDashboardRecords(requests));

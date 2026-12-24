@@ -79,11 +79,10 @@ describe('Schedule & Dispatch audit Batch 1 — Calendar, Detail & Modal UI', ()
     expect(await screen.findByRole('button', { name: 'Move appointment' })).toBeInTheDocument();
   });
 
-  it('P1-9: BillingLaneCard and EstimateProvenanceCard hide owner money (monthly rate, quote totals) while keeping balance due when adminActions is false', () => {
+  it('BillingLaneCard and EstimateProvenanceCard show a technician the plan rate, the balance and the quote', () => {
     render(
       <>
         <BillingLaneCard
-          adminActions={false}
           billingLane={{
             mode: 'monthly_membership',
             monthlyRate: 89.5,
@@ -105,12 +104,10 @@ describe('Schedule & Dispatch audit Batch 1 — Calendar, Detail & Modal UI', ()
     );
 
     expect(screen.getByText(/BILLING HOLD/i)).toBeInTheDocument();
-    expect(screen.queryByText(/\$89\.50/)).not.toBeInTheDocument();
-    // Owner ruling D2 A (2026-11-04) + 2026-11-30 2nd-tech audit: balance due
-    // stays visible to technicians while monthly rate and quote totals stay hidden.
+    expect(document.body).toHaveTextContent('$89.50/mo');
     expect(screen.getByText(/Open balance: \$179\.00 across 2 unpaid invoices\./i)).toBeInTheDocument();
-    expect(screen.queryByText(/\$540/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/\$135/)).not.toBeInTheDocument();
+    expect(document.body).toHaveTextContent('Quoted $135.00/application');
+    expect(screen.getByText('Quarterly Pest')).toBeInTheDocument();
   });
 
   it('P1-9: The technician customer sheet hides admin-only links and payment details', async () => {
@@ -288,7 +285,7 @@ describe('Schedule & Dispatch audit Batch 1 — Calendar, Detail & Modal UI', ()
     expect(await screen.findByText(/Couldn’t load video preview/i)).toBeInTheDocument();
     expect(fileCalls).toBe(1);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Retry preview' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(fileCalls).toBe(2));
 
     fireEvent.click(screen.getByRole('button', { name: /Approve & send/i }));

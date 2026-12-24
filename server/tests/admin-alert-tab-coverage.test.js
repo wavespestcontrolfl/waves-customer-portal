@@ -21,13 +21,13 @@ const ACCEPTED_PAGE_TABS = {
   'billing-recovery': new Set(['visits', 'drafts', 'unpaid', 'at-risk']),
   bids: new Set(['desk', 'kit', 'builders', 'restaurants', 'mail']),
   blog: new Set(['posts', 'calendar', 'audit', 'autopilot', 'published', 'drafts', 'queued', 'ideas']),
-  communications: new Set(['sms', 'calls', 'email', 'owed', 'triage', 'portal', 'messenger', 'templates', 'email_templates', 'call_routing', 'events']),
+  communications: new Set(['need', 'sms', 'calls', 'voicemail', 'email', 'owed', 'triage', 'portal', 'templates', 'email_templates', 'call_routing', 'events']),
   compliance: new Set(['dashboard', 'log', 'limits', 'licenses', 'credentials', 'field-ai']),
   contracts: new Set(['templates', 'requests']),
-  customers: new Set(['directory', 'map', 'intelligence', 'comms']),
-  dispatch: new Set(['board', 'schedule', 'protocols', 'gate-codes']),
+  customers: new Set(['directory', 'map', 'intelligence', 'comms', 'billing']),
+  dispatch: new Set(['scoreboard', 'board', 'schedule', 'protocols', 'gate-codes']),
   equipment: new Set(['assets', 'maintenance', 'analytics', 'tank-mixes', 'job-costs', 'calibrations', 'equipment', 'fleet', 'vehicles', 'mileage']),
-  inventory: new Set(['products', 'price-sync', 'approvals', 'vendors', 'forecast', 'limits', 'unit-review', 'restock', 'registry', 'lawnFacts', 'lawnContent', 'protocols']),
+  inventory: new Set(['products', 'mapping', 'approvals', 'vendors', 'forecast', 'limits', 'unit-review', 'restock', 'price-match', 'registry', 'lawnFacts', 'lawnContent', 'protocols']),
   knowledge: new Set(['articles', 'company-facts', 'health']),
   'lawn-assessments': new Set(['funnel', 'field']),
   newsletter: new Set(['dashboard', 'history', 'subscribers', 'events', 'automations']),
@@ -38,15 +38,18 @@ const ACCEPTED_PAGE_TABS = {
   reviews: new Set(['reviews', 'gbp', 'outreach', 'incentives', 'drafts']),
   'service-library': new Set(['catalog', 'protocols', 'discounts']),
   settings: new Set(['general', 'integrations', 'gates', 'link-library', 'service-reports', 'blackout-days', 'day-start', 'kpi-targets', 'operating-costs', 'system', 'usage']),
-  tax: new Set(['overview', 'rates', 'services', 'exemptions', 'equipment', 'expenses', 'bankimport', 'ledger', 'return', 'salestax', 'form1099', 'mileage', 'revenue', 'pnl', 'filings', 'advisor', 'exports', 'ar']),
-  timetracking: new Set(['dashboard', 'timesheet', 'approvals', 'entries', 'analytics', 'team', 'documents', 'protocol-audit', 'payroll', 'pay-stubs', 'scoreboard', 'scoreboard-preview']),
+  tax: new Set(['overview', 'rates', 'services', 'exemptions', 'equipment', 'expenses', 'bankimport', 'ledger', 'return', 'salestax', 'form1099', 'mileage', 'pnl', 'filings', 'advisor', 'exports']),
+  timetracking: new Set(['dashboard', 'recruiting', 'approvals', 'entries', 'analytics', 'team', 'documents', 'protocol-audit', 'payroll', 'pay-stubs', 'scoreboard-preview']),
 };
 
 // Tabs permanently deleted from the UI must never be emitted by server code.
 const RETIRED_PAGE_TABS = new Set([
   'pipeline:pricing',
+  'tax:revenue',
+  'tax:ar',
   'communications:csr',
   'communications:notifications',
+  'communications:queue',
   'agents:typed',
   'agents:hygiene',
   'agents:queue',
@@ -55,6 +58,9 @@ const RETIRED_PAGE_TABS = new Set([
   'dispatch:scorecard',
   'inventory:margins',
   'inventory:scrape',
+  'inventory:price-sync',
+  'timetracking:scoreboard',
+  'timetracking:timesheet',
 ]);
 
 const TAB_LINK_RE = /[`'"](?:https?:\/\/[^/\s`'"]+)?\/admin\/([a-z0-9-]+)(?:[^`'"\s]*?)(?:[?#&])tab=([a-z0-9_-]+)/gi;

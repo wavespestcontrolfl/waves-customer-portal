@@ -39,14 +39,17 @@ function pruneIdempotencyCache(now = Date.now()) {
   }
 }
 
-async function performGmailSend({ to, subject, body, threadId, inReplyTo }) {
+async function performGmailSend({ to, cc, bcc, subject, body, threadId, inReplyTo, forwardEmailId, files }) {
   try {
     const gmailClient = require('./gmail-client');
     const signed = await appendSavedGmailSignatureHtml(body, gmailClient, logger, 'send');
     if (!signed.ok) {
       return { status: 502, json: { status: 'failed', error: signed.error } };
     }
-    const result = await gmailClient.sendMessage(to, subject || '(no subject)', signed.html, threadId, inReplyTo);
+    const forward = await require('./forward-original').loadForward(forwardEmailId, gmailClient, { added: files });
+    const attachments = await require('./email-files').loadFiles(files);
+    const result = await gmailClient.sendMessage(to, subject || '(no subject)', signed.html, threadId, inReplyTo,
+      ...([cc, bcc, forward, attachments].some(Boolean) ? [{ cc, bcc, forward, attachments }] : []));
     // Log only the provider message id — no recipient address, even masked.
     if (!result?.id) return { status: 202, json: { status: 'outcome_unknown', error: 'Check the Sent folder before retrying.' } };
     logger.info(`[email] Sent email: ${result.id}`);
@@ -56,14 +59,14 @@ async function performGmailSend({ to, subject, body, threadId, inReplyTo }) {
     logger.error(`[email] Send outcome: ${unknown ? 'unknown' : 'failed'}`);
     return {
       status: unknown ? 202 : 502,
-      json: { status: unknown ? 'outcome_unknown' : 'failed', error: unknown ? 'Check the Sent folder before retrying.' : 'The email was not accepted. Try again.' },
+      json: { status: unknown ? 'outcome_unknown' : 'failed', error: unknown ? 'Check the Sent folder before retrying.' : err.operatorMessage || 'The email was not accepted. Try again.' },
     };
   }
 }
 
-async function sendEmailMessage({ to, subject, body, threadId, inReplyTo, idempotencyKey } = {}) {
+async function sendEmailMessage({ idempotencyKey, ...message } = {}) {
   const key = typeof idempotencyKey === 'string' && idempotencyKey.trim() ? idempotencyKey.trim() : null;
-  if (!key) return performGmailSend({ to, subject, body, threadId, inReplyTo });
+  if (!key) return performGmailSend(message);
 
   const now = Date.now();
   pruneIdempotencyCache(now);
@@ -75,7 +78,7 @@ async function sendEmailMessage({ to, subject, body, threadId, inReplyTo, idempo
     sendIdempotencyCache.delete(key);
   }
 
-  const promise = performGmailSend({ to, subject, body, threadId, inReplyTo }).then((outcome) => {
+  const promise = performGmailSend(message).then((outcome) => {
     if (outcome.json?.status === 'failed') {
       // Definite refusal: Gmail never accepted it, so release the key for retry.
       sendIdempotencyCache.delete(key);
@@ -146,6 +149,7 @@ module.exports = {
   encodeEmailBody,
   appendSavedGmailSignatureHtml,
   requireSavedGmailSignatureHtml,
+  hasVisibleSignatureContent,
   SIGNATURE_MISSING_ERROR,
   __resetIdempotencyCache,
 };

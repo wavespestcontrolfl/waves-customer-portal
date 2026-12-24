@@ -14,7 +14,7 @@
  *                     [from - 180d, to - 90d] (every member has had 90 days).
  *
  * The cost to win a customer is not split by line. It has one formula, all paid
- * marketing in the last 90 days over the customers it won, shown on the scorecard
+ * marketing in the last 90 days over the plan customers it won, shown on the scorecard
  * (dashboard plan step 2, owner 2026-12-20). Ad spend tied to single leads covers
  * too little of that spend to divide by line.
  *

@@ -2984,6 +2984,7 @@ async function notifyPaymentSuccess(paymentIntent) {
   }
   const paidInvoice = await db('invoices').where({ stripe_payment_intent_id: piId }).first();
   if (!paidInvoice?.customer_id) return;
+  await require('../services/tech-billing').alertTappedPrepay(paymentIntent, paidInvoice);
   const customer = await db('customers').where({ id: paidInvoice.customer_id }).first();
   await triggerNotification('payment_succeeded', {
     amount: (paymentIntent.amount_received || paymentIntent.amount || 0) / 100,

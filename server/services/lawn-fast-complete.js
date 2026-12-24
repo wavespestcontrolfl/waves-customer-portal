@@ -1222,6 +1222,7 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
   const chinchNymphs = confirmedChinchNymphsFrom({ confirmedChinchNymphs, tetrinoScout, assessment: assessmentRow });
   const { unavailable: plannedProductsUnavailable, troubleSeed, ...plannedProducts } = await loadPlannedProducts(svc, knex, visitType, readFailures, tetrinoScout, chinchNymphs);
   const turfHeightCapture = typed ? false : await loadTurfHeightCapture(technicianId, knex, readFailures);
+  const mowDayCapture = await require('./tech-mowing-day-capture').canShowTechMowDayCapture({ svc, knex });
   const reCheck = await loadReCheckNote(svc, knex);
   // The visit's new-sod holds, for a sod-aware sheet only (lawn-sod-sheet.js: `sodContextParts`).
   // An older sheet that did not send the signal: the legacy context exactly, no read of the sod record.
@@ -1242,6 +1243,7 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
     // The height-of-cut capture is a lawn-visit feature the typed lawn form
     // never renders (mirrors /complete's turfHeightApplicable).
     turfHeightCapture,
+    mowDayCapture,
     plannedProducts: sod.plannedProducts,
     // The banner, the held lines and the rooted tick, only for a home with a sod record that holds something today.
     ...sod.fields,
@@ -1389,7 +1391,7 @@ async function fungicideHolds({ svc, knex }) {
 }
 
 /**
- * GET /:serviceId/lawn-fast/treatment-guide?assessmentId=: the "Suggested from this lawn" cards for
+ * GET /:serviceId/lawn-fast/treatment-guide?assessmentId=&weeds=: (`weeds`: the known weed keys the note names) the "Suggested from this lawn" cards for
  * the visit's CONFIRMED assessment (GATE_LAWN_TREATMENT_GUIDE, lawn-treatment-guide.js). The sheet
  * asks once the technician confirms; the plan is read again here so the cards name the same add-ons
  * the sheet lists, each one's limits read fresh. Read-only; nothing is added or recorded.
@@ -1404,7 +1406,7 @@ async function fungicideHolds({ svc, knex }) {
  * not_found, not_eligible, not_confirmed, not_usable. A plan or limit read that fails throws (a 500:
  * the sheet then shows no cards and works as before).
  */
-async function buildLawnTreatmentGuide({ serviceId, assessmentId, knex = db, productIds = null, confirmedChinchNymphs }) {
+async function buildLawnTreatmentGuide({ serviceId, assessmentId, knex = db, productIds = null, confirmedChinchNymphs, namedWeeds }) {
   if (!featureGates.lawnTreatmentGuideLive()) return { ok: false, reason: 'disabled' };
   if (!isUuid(assessmentId)) return { ok: false, reason: 'invalid_assessment' };
   const base = await resolveLawnFastEligibility(serviceId, knex);
@@ -1450,6 +1452,7 @@ async function buildLawnTreatmentGuide({ serviceId, assessmentId, knex = db, pro
     month: visitMonthOf(svc),
     offers: { ...offers, chinch },
     weeds: guide.weedOffer(weedMix, sheet.addOns),
+    namedWeeds,
     // GATE_LAWN_TROUBLE_AREAS: the lawn's take-all areas on file (server-confirmed, active).
     troubleAreas: await takeAllAreasOn({ svc, knex }),
   }), weedMix, chinch, guideIds);

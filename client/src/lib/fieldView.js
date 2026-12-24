@@ -1,22 +1,12 @@
 import { getAdminAuthToken, loadStaffOfflinePass } from './adminAuth';
 import { readFieldViewAssets } from './fieldViewAssets';
+import { applyFieldView } from './fieldViewRole';
 
-// Field view (owner 2026-11-19): an admin login can make the phone open on
-// Today. The switch is saved on that phone, for that login only, with the
-// other saved menu settings (key `waves_admin_navigation:<accountId>`).
-// Everything here reads device storage only, so it can run before the admin
-// shell checks the login with the server.
+// Where Field view (fieldViewRole.js) and a technician login open, and keeping Today's files on the phone for no signal.
+// Everything here reads device storage only, so it can run before the admin shell checks the login with the server.
 
-export const adminNavigationPreferenceKey = (accountId) => `waves_admin_navigation:${accountId}`;
-
-// A missing, malformed or non-boolean value reads as off.
-export function readFieldViewPreference(accountId, storage) {
-  if (!accountId) return false;
-  try {
-    const saved = JSON.parse((storage || localStorage).getItem(adminNavigationPreferenceKey(accountId)) || '{}');
-    return saved?.fieldView === true;
-  } catch { return false; }
-}
+// Where a signed-in technician lands: their route (owner 2026-12-23).
+export const TECHNICIAN_HOME = '/admin/dispatch?tab=schedule';
 
 // The landing page of an open of /admin, before the shell checks the login.
 // That early move exists for one case: with no signal the shell can open
@@ -30,10 +20,10 @@ export function fieldViewLanding(pathname) {
   const target = String(pathname || '').toLowerCase().replace(/\/$/, '');
   if (target !== '/admin') return null;
   try {
-    const profile = loadStaffOfflinePass(getAdminAuthToken());
-    if (profile?.role === 'technician') return '/admin/today';
-    if (profile?.role !== 'admin') return null;
-    return readFieldViewPreference(profile.id) ? '/admin/today' : null;
+    const profile = applyFieldView(loadStaffOfflinePass(getAdminAuthToken()));
+    if (profile?.role !== 'technician') return null;
+    // Today's files are the ones kept on the phone, so a phone with no connection still opens there.
+    return navigator.onLine === false ? '/admin/today' : TECHNICIAN_HOME;
   } catch { return null; }
 }
 
@@ -61,9 +51,8 @@ const ADMIN_SHELL_URL = '/__waves/admin-shell';
 // A download that stalls on a weak signal must not hold the try open: after
 // 60 s the rest are cancelled, and the try reads false.
 const DOWNLOAD_MS = 60000;
-// The shell remounts the provider on every page change, and each mount asks
-// again. A failed try answers those calls for 5 minutes before one runs
-// again: with full storage, every try downloads the files it cannot store.
+// The admin frame asks again on every page change. A failed try answers those
+// calls for 5 minutes before one runs again: with full storage, every try downloads the files it cannot store.
 const RETRY_MS = 5 * 60 * 1000;
 let pageWarm = null;
 let failedAt = 0;

@@ -1,13 +1,13 @@
 // admin-ui-standard: v1
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { useOutletContext, useSearchParams } from "react-router-dom";
+import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { Navigate, useOutletContext, useSearchParams } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
+import { lazyPanel } from "../../components/LazyPanel";
 import StaffDocumentLibrary from "../../components/staffDocuments/Library";
 import useStaffDocumentsAvailable from "../../hooks/useStaffDocumentsAvailable";
 import PayrollSettings from "../../components/payroll/PayrollSettings";
 import ProtocolAudit from "../../components/techRewards/ProtocolAudit";
-import Scoreboard, { ScoreboardPreview } from "../../components/techRewards/Scoreboard";
-import useTechScoreboardAvailability from "../../hooks/useTechScoreboardAvailability";
+import { ScoreboardPreview } from "../../components/techRewards/Scoreboard";
 import usePayrollAvailable from "../../hooks/usePayrollAvailable";
 import TechPayStubs from "../../components/payroll/TechPayStubs";
 import useTechPayStubs from "../../hooks/useTechPayStubs";
@@ -20,26 +20,28 @@ import "./TimeTrackingPage.css";
 import { cn } from "../../components/ui";
 import { isErrorToastText, readStaffProfile } from "./staff/staffShared";
 import { DashboardTab } from "./staff/DashboardTab";
-import { TimesheetTab } from "./staff/TimesheetTab";
 import { EntriesTab } from "./staff/EntriesTab";
 import { AnalyticsTab } from "./staff/AnalyticsTab";
 import { TeamTab } from "./staff/TeamTab";
 import { DocumentsTab } from "./staff/DocumentsTab";
 import { ApprovalsTab } from "./staff/ApprovalsTab";
+import { staffMondayET } from "../../lib/staffTimeDate";
+
+// Its own chunk: a technician's Staff page never loads it.
+const RecruitingPage = lazyPanel(() => import("./RecruitingPage"));
 
 const STAFF_SECTIONS = [
   { key: "dashboard", label: "Dashboard" },
-  { key: "timesheet", label: "Timesheet" },
-  { key: "approvals", label: "Approvals" },
+  { key: "approvals", label: "Timesheets" },
   { key: "entries", label: "Entries" },
   { key: "analytics", label: "Analytics" },
   { key: "team", label: "Roster" },
   { key: "documents", label: "Documents" },
-  { key: "protocol-audit", label: "Protocol audit" },
+  { key: "protocol-audit", label: "Audit" },
   { key: "payroll", label: "Payroll" },
-  { key: "pay-stubs", label: "Pay stubs" },
-  { key: "scoreboard", label: "Scoreboard" },
-  { key: "scoreboard-preview", label: "Scoreboard preview" },
+  { key: "pay-stubs", label: "Paystubs" },
+  { key: "scoreboard-preview", label: "Rewards" },
+  { key: "recruiting", label: "Recruiting" },
 ];
 
 // Grouped by operational responsibility so Staff never nests "Team > Staff > Team > Team"
@@ -50,18 +52,19 @@ const TIMETRACKING_TAB_GROUPS = [
   {
     key: "time",
     label: "Time",
-    tabs: ["timesheet", "entries", "approvals", "analytics"],
+    tabs: ["approvals", "entries", "analytics"],
   },
   {
     key: "roster",
-    label: "Roster & Docs",
+    label: "Team",
     tabs: ["team", "documents"],
   },
   {
     key: "pay-rewards",
-    label: "Pay & Rewards",
-    tabs: ["payroll", "pay-stubs", "protocol-audit", "scoreboard", "scoreboard-preview"],
+    label: "Pay",
+    tabs: ["payroll", "pay-stubs", "protocol-audit", "scoreboard-preview"],
   },
+  { key: "recruiting", label: "Recruiting", tabs: ["recruiting"] },
 ];
 
 const STAFF_LEAF_BY_KEY = Object.fromEntries(
@@ -70,25 +73,24 @@ const STAFF_LEAF_BY_KEY = Object.fromEntries(
 
 // Office-only leaves read routes a technician login cannot reach
 // (docs/technician-reachable-routes.md), so a technician never sees them: its
-// Staff page is Dashboard, its own pay stubs, its scoreboard and the roster.
+// Staff page is Dashboard, its own pay stubs and the roster.
 const OFFICE_ONLY_STAFF_TABS = new Set([
-  "timesheet",
   "entries",
   "approvals",
   "analytics",
   "documents",
+  "recruiting",
   "protocol-audit",
   "scoreboard-preview",
 ]);
 
 // Resolve the LEAF the page will actually render for a ?tab= deep link.
-export function resolveStaffTab(rawTab, role, payrollAvailable = false, payStubsStatus = "off", scoreboardStatus = "off") {
+export function resolveStaffTab(rawTab, role, payrollAvailable = false, payStubsStatus = "off") {
   if (role !== "admin" && OFFICE_ONLY_STAFF_TABS.has(rawTab)) return "dashboard";
-  const gatedStatus = new Map([["pay-stubs", payStubsStatus], ["scoreboard", scoreboardStatus]]).get(rawTab);
-  if (gatedStatus !== undefined) {
-    if (gatedStatus === "ready") return rawTab;
-    if (gatedStatus === "loading") return null;
-    return role === "admin" ? "timesheet" : "dashboard";
+  if (rawTab === "pay-stubs") {
+    if (payStubsStatus === "ready") return rawTab;
+    if (payStubsStatus === "loading") return null;
+    return role === "admin" ? "approvals" : "dashboard";
   }
   if (rawTab === "payroll") {
     if (role !== "admin" || payrollAvailable === false) return "team";
@@ -104,21 +106,19 @@ function openStaffLeaves(group, leafOpen, role) {
 const AVAILABILITY_WORDS = {
   payroll: "Checking payroll availability…",
   "pay-stubs": "Checking pay stub availability…",
-  scoreboard: "Checking scoreboard availability…",
 };
 
 const LEGACY_TABS = new Set(["analytics", "team"]);
 // The tabs drawn with the new admin parts, outside the legacy styles. Each takes what it needs of the same props.
 const MODERN_TABS = {
   dashboard: DashboardTab,
-  timesheet: TimesheetTab,
   approvals: ApprovalsTab,
   entries: EntriesTab,
   "protocol-audit": ProtocolAudit,
   "scoreboard-preview": ScoreboardPreview,
   payroll: PayrollSettings,
   "pay-stubs": TechPayStubs,
-  scoreboard: Scoreboard,
+  recruiting: RecruitingPage,
 };
 
 function DocumentsTabView({ available, legacyDocsOpened, onOpenLegacyDocs, showToast, mobileActionTarget }) {
@@ -138,7 +138,7 @@ function DocumentsTabView({ available, legacyDocsOpened, onOpenLegacyDocs, showT
   return (
     <>
       {!legacyDocsOpened && (
-        <AdminMobileAction target={mobileActionTarget} label="Upload document" onClick={openLegacyForUpload} />
+        <AdminMobileAction target={mobileActionTarget} label="Upload" onClick={openLegacyForUpload} />
       )}
       <StaffDocumentLibrary manage />
       <details
@@ -201,6 +201,12 @@ function StaffToast({ toast }) {
   );
 }
 
+// Links already sent or saved still open the right screen.
+const MOVED_TABS = new Map([
+  ["scoreboard", () => "/admin/dispatch?tab=scoreboard"],
+  ["timesheet", () => `/admin/timetracking?tab=approvals&weekStart=${staffMondayET(new Date())}`],
+]);
+
 export default function TimeTrackingPage() {
   const outletContext = useOutletContext();
   const staffProfile = useMemo(() => outletContext?.user || readStaffProfile(), [outletContext?.user]);
@@ -208,17 +214,12 @@ export default function TimeTrackingPage() {
   const controlledDocumentsAvailable = useStaffDocumentsAvailable();
   const payrollAvailable = usePayrollAvailable(staffRole === "admin");
   const payStubs = useTechPayStubs();
-  const scoreboard = useTechScoreboardAvailability();
   const [searchParams, setSearchParams] = useSearchParams();
   const rawTab = STAFF_LEAF_BY_KEY[searchParams.get("tab")] ? searchParams.get("tab") : "dashboard";
   const payrollGateOpen = payrollAvailable === true && staffRole === "admin";
-  const tab = resolveStaffTab(rawTab, staffRole, payrollAvailable, payStubs.status, scoreboard.status);
+  const tab = resolveStaffTab(rawTab, staffRole, payrollAvailable, payStubs.status);
   const ModernTab = MODERN_TABS[tab];
-  const leafOpen = {
-    payroll: payrollGateOpen,
-    "pay-stubs": payStubs.status === "ready",
-    scoreboard: scoreboard.status === "ready",
-  };
+  const leafOpen = { payroll: payrollGateOpen, "pay-stubs": payStubs.status === "ready" };
   const visibleLeaves = (group) => openStaffLeaves(group, leafOpen, staffRole);
   const setTab = (value, weekStart = null) => {
     const next = new URLSearchParams(searchParams);
@@ -226,6 +227,7 @@ export default function TimeTrackingPage() {
     if (weekStart) next.set("weekStart", weekStart);
     else if (value !== "approvals") next.delete("weekStart");
     if (value !== "documents") { next.delete("document"); next.delete("version"); }
+    if (value !== "recruiting") next.delete("stage");
     setSearchParams(next);
   };
   const activeGroup = TIMETRACKING_TAB_GROUPS.find((g) => g.tabs.includes(tab ?? rawTab)) || TIMETRACKING_TAB_GROUPS[0];
@@ -254,6 +256,8 @@ export default function TimeTrackingPage() {
     .map((g) => ({ key: g.key, label: g.label }));
   const secondaryLeaves = visibleLeaves(activeGroup);
 
+  const movedTo = MOVED_TABS.get(searchParams.get("tab"));
+  if (movedTo) return <Navigate to={movedTo()} replace />;
   return (
     <div className="staff-foundation mx-auto max-w-[1500px]">
       <AdminMobileActionSlot slotRef={setMobileActionSlot} />
@@ -292,7 +296,7 @@ export default function TimeTrackingPage() {
           mobileActionTarget={mobileActionSlot}
         />
       )}
-      {ModernTab && <ModernTab showToast={showToast} onOpenApprovals={(w) => setTab("approvals", w)} stubs={payStubs} weekStartParam={searchParams.get("weekStart")} mobileActionTarget={mobileActionSlot} />}
+      {ModernTab && <Suspense fallback={<p role="status" className="m-0 text-ui-body text-ink-secondary">Loading…</p>}><ModernTab showToast={showToast} onOpenApprovals={(w) => setTab("approvals", w)} stubs={payStubs} weekStartParam={searchParams.get("weekStart")} mobileActionTarget={mobileActionSlot} /></Suspense>}
       {tab === null && <p role="status" className="m-0 text-ui-body text-ink-secondary">{AVAILABILITY_WORDS[rawTab] || "Checking availability…"}</p>}
       <StaffToast toast={toast} />
     </div>

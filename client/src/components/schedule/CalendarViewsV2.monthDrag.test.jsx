@@ -113,3 +113,16 @@ describe('MonthViewV2 drag keeps the stored window', () => {
     expect(body).toMatchObject({ newDate: '2026-07-07', newWindow: null });
   });
 });
+
+it('names a day by its visits, opens it, and carries the month summary at every width', async () => {
+  const payload = monthPayload({ id: 'svc-1', customerName: 'Pat Sample', status: 'confirmed', windowStart: '09:00', windowEnd: '10:00' });
+  payload.summary.byTech = { 'Fixture Tech': 1 };
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => payload })));
+  const onDateClick = vi.fn();
+  render(<MonthViewV2 date="2026-07-06" onDateClick={onDateClick} />);
+  fireEvent.click(await screen.findByText('visit', { selector: '.sr-only' }));
+  expect(onDateClick).toHaveBeenCalledWith('2026-07-06');
+  for (const text of ['Total Services', 'Fixture Tech']) {
+    expect(screen.getByText(text).closest('.hidden')).toBeNull();
+  }
+});

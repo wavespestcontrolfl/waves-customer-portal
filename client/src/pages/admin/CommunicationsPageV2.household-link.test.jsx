@@ -48,7 +48,7 @@ it("auto-linked household thread hides Mark spam and confirms via POST /househol
   render(<SmsTab active />, { wrapper: MemoryRouter });
   fireEvent.click(await screen.findByText("Can you spray Saturday?"));
   expect(await screen.findByText(/Auto-linked to Alex Rivera/)).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /Mark spam/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Spam$/ })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /^Confirm$/ }));
   await vi.waitFor(() => expect(calls.some((c) => c.path.endsWith("/household-link") && c.method === "POST")).toBe(true));
   const postCall = calls.find((c) => c.path.endsWith("/household-link"));
@@ -132,7 +132,7 @@ it("unlinking reconciles older retained messages so stale householdContact never
   const { within } = await import("@testing-library/react");
   fireEvent.click(within(question).getByRole("button", { name: "Unlink" }));
   await vi.waitFor(() => expect(screen.queryByText(/Household contact on Alex Rivera's account/)).not.toBeInTheDocument());
-  expect(screen.getByRole("button", { name: /Mark spam/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^Spam$/ })).toBeInTheDocument();
   expect(calls.some((c) => c.path.endsWith("/household-link") && c.body?.action === "unlink")).toBe(true);
 });
 

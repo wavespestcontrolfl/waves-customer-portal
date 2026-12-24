@@ -96,7 +96,7 @@ export function ViewModeSelectorV2({ viewMode, onViewModeChange, allowed }) {
     : ALL_MODES;
 
   return (
-    <div className="inline-flex flex-wrap gap-1.5">
+    <div className="u-mobile-slider inline-flex flex-wrap gap-1.5">
       {modes.map((m) => (
         <button
           key={m.id}
@@ -351,7 +351,7 @@ function MonthDayCell({ day, di, onDateClick, onViewCustomer }) {
         </span>
         {day.count > 0 && (
           <span className="u-nums text-14 font-semibold text-[color:var(--waves-ocean)]">
-            {day.count}
+            {day.count} <span className="sr-only">{day.count === 1 ? 'visit' : 'visits'}</span>
           </span>
         )}
       </div>
@@ -531,9 +531,9 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
   ];
 
   return (
-    <div>
-      {/* Month summary stats — desktop only; mobile goes straight to the grid */}
-      <div className="hidden md:grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+    // On a phone the calendar comes first and the summary follows it (order-1).
+    <div className="flex flex-col">
+      <div className="order-1 mt-4 grid grid-cols-2 gap-3 md:order-none md:mt-0 md:mb-4 md:grid-cols-4">
         {SUMMARY_STATS.map((stat) => (
           <Card key={stat.label}>
             <CardBody className="p-4 text-center">
@@ -546,9 +546,9 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
         ))}
       </div>
 
-      {/* Category breakdown — desktop only */}
+      {/* Category breakdown */}
       {Object.keys(summary.byCategory || {}).length > 0 && (
-        <div className="hidden md:flex gap-2 mb-4 flex-wrap">
+        <div className="order-1 mt-4 flex flex-wrap gap-2 md:order-none md:mt-0 md:mb-4">
           {Object.entries(summary.byCategory)
             .sort(([, a], [, b]) => b - a)
             .map(([cat, count]) => (
@@ -618,9 +618,9 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
         onCancel={cancelReschedule}
       />
 
-      {/* Tech workload for the month — desktop only */}
+      {/* Tech workload for the month */}
       {Object.keys(summary.byTech || {}).length > 0 && (
-        <Card className="hidden md:block mt-4">
+        <Card className="order-1 mt-4 md:order-none">
           <CardBody className="p-4">
             <div className="text-14 font-medium text-[color:var(--text-secondary)] mb-3">
               Tech Workload — {viewData.monthName}

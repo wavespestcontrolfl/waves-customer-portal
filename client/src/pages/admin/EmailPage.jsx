@@ -1,9 +1,10 @@
 // admin-ui-standard: v1
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { UiSurface } from "../../components/ui/UiSurface";
 import { Button } from "../../components/ui/Button";
+import { cn } from "../../components/ui/cn";
 import { ActionFeedback } from "../../components/ui/ActionFeedback";
 import EmailComposer from "./email/EmailComposer";
 import useEmailInbox from "./email/useEmailInbox";
@@ -11,6 +12,7 @@ import useEmailEditor from "./email/useEmailEditor";
 import { EmailSummary, EmailInbox, BlockedSenders } from "./email/EmailMailbox";
 import { useScheduledSection } from "./email/useScheduledEmails";
 import ScheduledEmails from "./email/ScheduledEmails";
+import UndoSend from "./email/UndoSend";
 
 const EMAIL_SECTIONS = [
   { key: "inbox", label: "Inbox" },
@@ -18,31 +20,19 @@ const EMAIL_SECTIONS = [
 ];
 const NAV_GRID = { 2: "grid-cols-2", 3: "grid-cols-3" };
 
-function defaultDesktopExpanded() {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
-  return window.matchMedia("(min-width: 768px)").matches;
-}
-
-function EmailActivityDisclosure({ mailbox }) {
-  const [open, setOpen] = useState(defaultDesktopExpanded);
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return undefined;
-    const mq = window.matchMedia("(min-width: 768px)");
-    const onChange = (event) => { if (event.matches) setOpen(true); };
-    if (typeof mq.addEventListener === "function") {
-      mq.addEventListener("change", onChange);
-      return () => mq.removeEventListener("change", onChange);
-    }
-    return undefined;
-  }, []);
+// Counts for the day, folded under the mail so the inbox starts at the top. On smaller
+// screens an open email has the page to itself, but a failure and its retry always show.
+function EmailActivityDisclosure({ mailbox, pane }) {
+  const [open, setOpen] = useState(false);
   const hasActivityError = Boolean(mailbox.statsState?.error || mailbox.digestState?.error);
   const effectiveOpen = open || hasActivityError;
+  const reading = pane === "inbox" && mailbox.selectedEmail && !hasActivityError;
   const showMeta = !effectiveOpen && mailbox.stats && !mailbox.statsState?.error;
   return (
     <details
       open={effectiveOpen}
       onToggle={(event) => setOpen(event.currentTarget.open)}
-      className="group mb-5 rounded-md border-hairline border-zinc-200 bg-white"
+      className={cn("mt-5 rounded-md border-hairline border-zinc-200 bg-white", reading && "max-xl:hidden")}
     >
       <summary className="u-focus-ring flex min-h-[44px] cursor-pointer items-center justify-between gap-2 px-4 py-3 text-14 font-medium">
         <span>Email activity</span>
@@ -71,21 +61,21 @@ function EmailWarnings({ editor, connected, pane, mailbox }) {
   const { replies, compose } = editor.sendFeedback;
   const visibleId = connected && pane === "inbox" && !mailbox.messageState.error ? mailbox.selectedEmail?.id : null;
   const hiddenError = Object.values(replies || {}).some((reply) => reply.error && reply.messageId !== visibleId);
-  return <>
+  // The email may be far from view by the time its send fails: bring the warning to it.
+  const composeError = Boolean(compose?.error) && !editor.showCompose;
+  const warningRef = useRef(null);
+  useEffect(() => { if (hiddenError || composeError) warningRef.current?.scrollIntoView?.({ block: "center" }); }, [hiddenError, composeError]);
+  return <div ref={warningRef}>
     {compose && (!connected || !editor.showCompose) &&
       <ActionFeedback error={compose.error} className="mb-4">{compose.message}</ActionFeedback>}
     {hiddenError && <ActionFeedback error className="mb-4">{mailbox.messageState.error ? "A reply needs attention. Reopen the original email to review it." : "A reply in another conversation needs attention. Open the original email to review it."}</ActionFeedback>}
-  </>;
+  </div>;
 }
 
 function InboxWithFeedback({ active, mailbox, editor }) {
   const reply = editor.sendFeedback.replies?.[mailbox.selectedEmail?.id];
   const sendFeedback = { ...editor.sendFeedback, reply };
-  return <>
-    {editor.draftError && editor.draftError.messageId === mailbox.selectedEmail?.id &&
-      <ActionFeedback error className="mb-4">Could not create an AI draft. Your text is still here.</ActionFeedback>}
-    <EmailInbox active={active} mailbox={mailbox} editor={{ ...editor, sendFeedback }} />
-  </>;
+  return <EmailInbox active={active} mailbox={mailbox} editor={{ ...editor, sendFeedback }} />;
 }
 
 export default function EmailPage({ navigation, active }) {
@@ -93,15 +83,18 @@ export default function EmailPage({ navigation, active }) {
   const editor = useEmailEditor(user.id);
   const mailbox = useEmailInbox(active, editor.clearDraftResult);
   const { status, statusState, actionFeedback, tab, setTab, connecting, handleConnectGmail } = mailbox;
-  const { setShowCompose, hasDrafts, hasComposeDraft, storageError, recoveryNotice } = editor;
+  const { setShowCompose, hasDrafts, hasComposeDraft, storageError, recoveryNotice, sendHeldNow } = editor;
   const connected = !statusState.error && Boolean(status?.connected);
   // Schedule send: the arrow menu and the Scheduled tab appear once the
   // Scheduled list has loaded. The list loads even
   // with Gmail disconnected, so queued emails can still be cancelled.
   const { scheduled, sections, pane, mailEditor } = useScheduledSection({ active, tab, editor, baseSections: EMAIL_SECTIONS });
+  // Another Communications tab hides Undo, so the email goes now.
+  useEffect(() => { if (!active) sendHeldNow(); }, [active]);
   const action = connected ? {
     key: "compose",
     label: hasComposeDraft ? "Resume draft" : "New email",
+    disabled: editor.composeSending,
     onClick: (event) => {
       event.currentTarget.focus({ preventScroll: true });
       setShowCompose(true);
@@ -129,13 +122,14 @@ export default function EmailPage({ navigation, active }) {
         <ScheduledWhileDisconnected scheduled={scheduled} editor={editor} mailbox={mailbox} />
       </div> : <>
         {(hasDrafts || storageError) && <ActionFeedback error={storageError} className="mb-4">{recoveryNotice}</ActionFeedback>}
-        <EmailActivityDisclosure mailbox={mailbox} />
         {{
           blocked: () => <BlockedSenders mailbox={mailbox} />,
           scheduled: () => <ScheduledEmails scheduled={scheduled} editor={editor} mailbox={mailbox} />,
           inbox: () => <InboxWithFeedback active={active} mailbox={mailbox} editor={mailEditor} />,
         }[pane]()}
+        <EmailActivityDisclosure mailbox={mailbox} pane={pane} />
       </>}
     <EmailComposer active={active && connected} editor={mailEditor} onSent={mailbox.loadStats} />
+    <UndoSend editor={editor} />
   </UiSurface>;
 }

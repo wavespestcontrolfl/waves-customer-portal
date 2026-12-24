@@ -1,4 +1,5 @@
 import { releaseInAppPush } from '../native/wavesAdminPush';
+import { applyFieldView } from './fieldViewRole';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -16,9 +17,9 @@ export const TECH_OFFLINE_ONSITE_KEY = 'waves_tech_offline_onsite';
 // another login) or an expired token never matches, so no stale profile —
 // and no stale route — opens offline.
 export const STAFF_OFFLINE_PASS_KEY = 'waves_tech_offline_pass';
-// Ask (Intelligence Bar) prompt text saved on the device: the palette's recent
-// prompts (`${ASK_RECENTS_KEY}:<staff id>`, and the older key shared by every
-// login) and the page bar's per-page recents (utils/ibStorage.js). A prompt
+// Ask (Intelligence Bar) prompt text saved on the device: the retired palette's
+// recent prompts (`${ASK_RECENTS_KEY}:<staff id>`, and the older key shared by
+// every login; no longer written) and the page bar's per-page recents (utils/ibStorage.js). A prompt
 // can name a customer or a private business question. The staff id is gone
 // by the time a session ends, so every login's prompts go, by key prefix.
 // Pinned prompts are deliberate saves kept per login (ib.pinned.<staff id>.*)
@@ -110,6 +111,13 @@ export function isSameStaffSessionRenewal(oldToken, newToken, verifiedUser = nul
   return typeof next.exp === 'number' && Number.isFinite(next.exp) && next.exp * 1000 > now;
 }
 
+// Whether the login read earlier as `token` is still the one signed in here: another window
+// can sign out or switch accounts while a request runs.
+export function isStillSignedInWith(token) {
+  const current = getAdminAuthToken();
+  return current === token || isSameStaffSessionRenewal(token, current);
+}
+
 function tokenUnexpired(token, now = Date.now()) {
   const expMs = parseTokenExpMs(token);
   return expMs !== null && expMs > now;
@@ -190,13 +198,18 @@ export function getAdminAuthToken() {
   return localStorage.getItem('waves_admin_token') || '';
 }
 
+// The signed-in profile as the screens read it: role 'technician' while Field view is on. Never write it back to storage.
 export function getAdminUser() {
   try {
     const raw = localStorage.getItem('waves_admin_user');
-    return raw ? JSON.parse(raw) : null;
+    return raw ? applyFieldView(JSON.parse(raw)) : null;
   } catch {
     return null;
   }
+}
+
+export function isAdminLogin() {
+  return getAdminUser()?.role === 'admin';
 }
 
 export function getAdminDisplayName(fallback = 'Tech') {

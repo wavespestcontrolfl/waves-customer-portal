@@ -2,7 +2,10 @@ const express = require('express');
 const { parse: parseCsvSync } = require('csv-parse/sync');
 const router = express.Router();
 const db = require('../models/db');
+const multer = require('multer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
+const { categoryGroup } = require('../services/product-category-groups');
+const productPhotos = require('../services/product-photos');
 const { eligibleVendorPricing } = require('../services/vendor-pricing-eligibility');
 const inventoryOperations = require('../services/inventory-operations');
 const { countActiveRestockRequests, restockMeta } = require('../services/inventory-restock-queue');
@@ -19,7 +22,7 @@ const { applyInventoryUnitFix, looksLiquidProduct } = require('../services/inven
 const {
   calcLandedCost,
   convertToOz,
-  costLineFromUsage,
+  costLineWithBlockWeight,
   countUnitsCompatible,
   normalizeQuantityToOz,
   parsePackCount,
@@ -55,7 +58,7 @@ const STAFF_INVENTORY_REQUEST = (req) => {
     // projection on GET / (codex P0). Techs use /tech/protocols for
     // protocol reference.
     return p === '/' || p === '/stats' || p === '/waveguard-forecast'
-      || p === '/unit-review' || p === '/restock-requests' || p === '/order-catalog';
+      || p === '/unit-review' || p === '/restock-requests' || p === '/order-catalog' || p === '/photos' || p === '/tech-cart';
     // NOTE: /restock-requests/:id/order-evidence (adapter checkout
     // screenshots — billing account, totals) is owner-only, like every
     // other cost-bearing read here; the tab shows its button to admins only.
@@ -66,7 +69,7 @@ const STAFF_INVENTORY_REQUEST = (req) => {
   // NOTE: POST /restock-requests/:id/action is admin-only (enforced here AND
   // on the route handler itself so technicians cannot act on requests even
   // when GATE_STAFF_DEFAULT_DENY is off).
-  if (req.method === 'POST' && p === '/restock-requests') return true;
+  if (req.method === 'POST' && (p === '/restock-requests' || ['/tech-cart/lines', '/tech-cart/order'].includes(p) || /^\/tech-cart\/[^/]+\/count$/.test(p))) return true;
   return /^\/[^/]+\/adjust$/.test(p)
     || /^\/waveguard-forecast\/[^/]+\/restock-request$/.test(p)
     || /^\/unit-review\/[^/]+\/fix$/.test(p);
@@ -702,9 +705,10 @@ function mapProduct(product, vendorPricing = []) {
     || null;
   return {
     id: product.id,
-    name: product.name,
+    // displayName is what staff read; name is the identity that protocols and records match on.
+    name: product.name, displayName: product.display_name,
     active: product.active !== false,
-    category: product.category,
+    category: product.category, categoryGroup: categoryGroup(product),
     subcategory: product.subcategory || null,
     activeIngredient: product.active_ingredient,
     moaGroup: product.moa_group,
@@ -948,7 +952,7 @@ function lawnFactReadiness(product) {
 
 function serviceLineForType(serviceType) {
   const value = String(serviceType || '').toLowerCase();
-  if (value.includes('termite') || value.includes('bora-care') || value.includes('bora care') || value.includes('termidor')) return 'termite';
+  if (/termite|bora[- ]care|termidor|foam drill/.test(value)) return 'termite';
   if (value.includes('mosquito')) return 'mosquito';
   if (value.includes('rodent') || value.includes('rat') || value.includes('mouse') || value.includes('mice')) return 'rodent';
   if (value.includes('lawn')) return 'lawn';
@@ -981,7 +985,7 @@ function hidePlaceholderPrices() {
 
 // One search word matches any of these. SKU and vendor are the owner's
 // (stripOwnerPricing hides both), so they never decide what a technician finds.
-const PRODUCT_SEARCH_COLUMNS = ['name', 'active_ingredient', 'category', 'subcategory', 'formulation', 'moa_group', 'epa_reg_number'];
+const PRODUCT_SEARCH_COLUMNS = ['name', 'display_name', 'active_ingredient', 'category', 'subcategory', 'formulation', 'moa_group', 'epa_reg_number'];
 function productMatchesWord(word, isAdminRequest) {
   const like = `%${word}%`;
   return function matchesWord() {
@@ -996,6 +1000,12 @@ function productMatchesWord(word, isAdminRequest) {
     });
   };
 }
+
+// The stock tabs: each list (GET /) and its count (GET /stats) read one rule.
+const STOCK_RULES = new Map([
+  ['in', 'inventory_on_hand > 0'],
+  ['low', 'inventory_on_hand IS NOT NULL AND low_stock_threshold IS NOT NULL AND inventory_on_hand <= low_stock_threshold'],
+]);
 
 function buildInventoryListQuery(params, isAdminRequest) {
   const { search, category, stock, sort = 'name' } = params;
@@ -1018,12 +1028,7 @@ function buildInventoryListQuery(params, isAdminRequest) {
   // flagged for a price review lists under Needs Price, even while an older
   // best_price remains (metrics audit 2026-11-01).
   if (needsPricing === 'false') query = query.where('needs_pricing', false);
-  if (stock === 'low') {
-    query = query
-      .whereNotNull('inventory_on_hand')
-      .whereNotNull('low_stock_threshold')
-      .whereRaw('inventory_on_hand <= low_stock_threshold');
-  }
+  if (STOCK_RULES.has(stock)) query = query.whereRaw(STOCK_RULES.get(stock));
   return query;
 }
 
@@ -1073,10 +1078,12 @@ router.get('/', async (req, res, next) => {
   });
 
     res.json({
-      products: products.map(p => {
-        const mapped = mapProduct(p, pricingMap[p.id] || []);
+      products: await Promise.all(products.map(async (p) => {
+        // Only the Products tab shows pictures; every picker reads this list too.
+        const photo = req.query.photos === '1' ? { photoUrl: await productPhotos.photoFor(p) } : {};
+        const mapped = { ...mapProduct(p, pricingMap[p.id] || []), ...photo };
         return isAdminRequest ? mapped : stripOwnerPricing(mapped);
-      }),
+      })),
       total: parseInt(totalCount),
     });
   } catch (err) { next(err); }
@@ -1237,6 +1244,20 @@ router.patch('/lawn-outline-facts/:id', async (req, res, next) => {
     });
     res.status(outcome.status).json(outcome.body);
   } catch (err) {
+    next(err);
+  }
+});
+
+// POST /:id/photo — the office's photo of a product, one image in the `photo` field (admin-only). Staff see it, never customers.
+const onePhoto = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024, files: 1 } }).single('photo');
+const readPhoto = (req, res, next) => onePhoto(req, res, (err) => (err instanceof multer.MulterError
+  ? res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'The photo is larger than 15 MB' : 'Send one photo' }) : next(err)));
+router.post('/:id/photo', requireAdmin, readPhoto, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid product id' });
+    res.json({ success: true, ...(await productPhotos.setProductPhoto(req.params.id, req.file)) });
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
     next(err);
   }
 });
@@ -2710,7 +2731,7 @@ router.get('/protocol-health', async (req, res, next) => {
       .join('products_catalog', 'service_product_usage.product_id', 'products_catalog.id')
       .select('service_product_usage.*', 'products_catalog.name as product_name',
         'products_catalog.best_price', 'products_catalog.cost_per_unit',
-        'products_catalog.cost_unit', 'products_catalog.unit_size_oz',
+        'products_catalog.cost_unit', 'products_catalog.unit_size_oz', 'products_catalog.unit_weight_oz',
         'products_catalog.container_size', 'products_catalog.inventory_unit')
       .orderBy('service_type');
 
@@ -2720,7 +2741,7 @@ router.get('/protocol-health', async (req, res, next) => {
       if (!summary[line]) return;
       servicesByLine[line] = servicesByLine[line] || new Set();
       servicesByLine[line].add(row.service_type);
-      const costLine = costLineFromUsage(row);
+      const costLine = costLineWithBlockWeight(row);
       summary[line].cogsRows += 1;
       summary[line].totalCost += costLine.cost || 0;
       if (costLine.warning) {
@@ -2831,14 +2852,14 @@ router.get('/service-usage', async (req, res, next) => {
       .select('service_product_usage.*', 'products_catalog.name as product_name',
         'products_catalog.best_price', 'products_catalog.best_vendor',
         'products_catalog.container_size', 'products_catalog.cost_per_unit',
-        'products_catalog.cost_unit', 'products_catalog.unit_size_oz', 'products_catalog.inventory_unit')
+        'products_catalog.cost_unit', 'products_catalog.unit_size_oz', 'products_catalog.unit_weight_oz', 'products_catalog.inventory_unit')
       .orderBy('service_type');
 
     // Group by service type
     const grouped = {};
     usage.forEach(u => {
       if (!grouped[u.service_type]) grouped[u.service_type] = { serviceType: u.service_type, products: [], totalCost: 0 };
-      const costLine = costLineFromUsage(u);
+      const costLine = costLineWithBlockWeight(u);
       const cost = costLine.cost || 0;
       grouped[u.service_type].products.push({
         id: u.id, productId: u.product_id, productName: u.product_name,
@@ -2934,7 +2955,8 @@ router.get('/stats', async (req, res, next) => {
       db.raw('COUNT(*) as total_products'),
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = false) as priced"),
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = true) as needs_price"),
-      db.raw('COUNT(*) FILTER (WHERE inventory_on_hand IS NOT NULL AND low_stock_threshold IS NOT NULL AND inventory_on_hand <= low_stock_threshold) as low_stock'),
+      db.raw(`COUNT(*) FILTER (WHERE ${STOCK_RULES.get('in')}) as in_stock`),
+      db.raw(`COUNT(*) FILTER (WHERE ${STOCK_RULES.get('low')}) as low_stock`),
       db.raw("AVG(best_price) FILTER (WHERE best_price > 0) as avg_price"),
     );
 
@@ -2971,6 +2993,7 @@ router.get('/stats', async (req, res, next) => {
           // The pricing flag is owner-only (A17): no priced / needs-price split.
           priced: null,
           needsPrice: null,
+          inStock: parseInt(productStats.in_stock || 0),
           lowStock: parseInt(productStats.low_stock || 0),
           avgPrice: null,
         },
@@ -2983,6 +3006,7 @@ router.get('/stats', async (req, res, next) => {
         total: parseInt(productStats.total_products),
         priced: parseInt(productStats.priced),
         needsPrice: parseInt(productStats.needs_price),
+        inStock: parseInt(productStats.in_stock || 0),
         lowStock: parseInt(productStats.low_stock || 0),
         avgPrice: productStats.avg_price,
       },
@@ -3194,6 +3218,55 @@ router.get('/order-catalog', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /photos — product pictures by id, and nothing else about a product (both roles).
+router.get('/photos', async (_req, res, next) => {
+  try {
+    res.json({ photos: await productPhotos.allProductPhotos() });
+  } catch (err) { next(err); }
+});
+
+// GET /order-cart — the open order list by store, with prices; /low adds what else is low (admin-only, read-only).
+router.get('/order-cart', requireAdmin, async (req, res, next) => {
+  try {
+    const { techCartOrdersLive, readOfficeApprovals, readOfficeOrders } = require('../services/procurement/tech-cart');
+    const cart = await require('../services/procurement/order-cart').buildOrderCart();
+    res.json({ ...cart, ...(techCartOrdersLive() ? { techs: await readOfficeApprovals() } : {}), ...await readOfficeOrders({ lines: cart.lines }) });
+  } catch (err) { next(err); }
+});
+router.get('/order-cart/low', requireAdmin, async (req, res, next) => {
+  try {
+    res.json(await require('../services/procurement/order-cart').buildCartSuggestions());
+  } catch (err) { next(err); }
+});
+
+// The technician's own cart (services/procurement/tech-cart.js), behind GATE_TECH_CART_ORDERS. Each route acts on the
+// signed-in technician's lines only; Approve and Decline are the office's.
+const techCartRoute = (work, live = 'techCartOrdersLive') => async (req, res, next) => {
+  try {
+    const techCart = require('../services/procurement/tech-cart');
+    if (!techCart[live]()) return res.status(404).json({ enabled: false });
+    const requestIds = Array.isArray(req.body?.requestIds) ? req.body.requestIds : [];
+    if (requestIds.length > 50 || !requestIds.every((id) => UUID_RE.test(id))) return res.status(400).json({ error: 'Invalid cart' });
+    return res.json(await work(techCart, req, requestIds));
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    return next(err);
+  }
+};
+// The office's own Order, behind GATE_OFFICE_CART_ORDERS: one store's lines at the total on the button.
+router.post('/order-cart/order', requireAdmin, techCartRoute((techCart, req, requestIds) => techCart.orderOfficeCart({ requestIds, shownCents: req.body.shownCents, branchId: req.body.branchId, adminId: req.technicianId }), 'officeCartOrdersLive'));
+router.get('/tech-cart', (req, res, next) => (require('../config/feature-gates').techCartOrdersLive() ? next() : res.json({ enabled: false })), techCartRoute((techCart, req) => techCart.readTechCart({ techId: req.technicianId })));
+// A line in the technician's own cart is not an ask yet, so the office hears nothing.
+router.post('/tech-cart/lines', techCartRoute((techCart, req) => require('../services/inventory-order-sizes').createOrderScreenRequest({
+  db, inventoryOperations, withoutOrderDetails, body: req.body, isAdmin: false,
+  actorId: req.technicianId, actorName: req.technician?.name, techSource: techCart.SOURCE_TECH_CART,
+})));
+router.post('/tech-cart/order', techCartRoute((techCart, req, requestIds) => techCart.orderCart({ requestIds, branchId: req.body.branchId, techId: req.technicianId, techName: req.technician?.name })));
+router.post('/tech-cart/decide', requireAdmin, techCartRoute((techCart, req, requestIds) => techCart.decideCart({ requestIds, approve: req.body.approve === true, adminId: req.technicianId })));
+router.post('/tech-cart/:id/count', techCartRoute((techCart, req) => techCart.changeTechLine({
+  requestId: req.params.id, techId: req.technicianId, count: req.body?.count, sizeKey: req.body?.sizeKey, expectedQuantity: req.body?.expectedQuantity,
+})));
+
 router.get('/restock-requests', async (req, res, next) => {
   try {
     const isAdmin = req.techRole === 'admin';
@@ -3232,11 +3305,24 @@ router.post('/restock-requests/:id/action', requireAdmin, async (req, res, next)
     const body = req.body || {};
     const action = String(body.action || '').toLowerCase();
     const result = await inventoryOperations.updateRestockRequest(req.params.id, {
-      action, note: body.note,
+      action, note: body.note, expectedQuantity: body.expectedQuantity,
       ...(action === 'receive' ? { quantity: body.quantity ?? undefined, unit: body.unit ?? undefined, confirm: body.confirm === true } : {}),
       ...(['receive', 'close_counted'].includes(action) && typeof body.confirmFingerprint === 'string' ? { confirmFingerprint: body.confirmFingerprint } : {}),
     }, { actorId: req.technicianId, source: 'restock_request_receive' });
     res.json({ success: true, request: result.request, ...(result.movement ? { movement: result.movement } : {}) });
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}), ...(err.details || {}) });
+    next(err);
+  }
+});
+
+// POST /restock-requests/:id/count — how many containers an open request asks for (admin-only). Nothing is ordered.
+router.post('/restock-requests/:id/count', requireAdmin, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid restock request id' });
+    const { count, sizeKey, expectedQuantity } = req.body || {};
+    const result = await inventoryOperations.changeRestockCount(req.params.id, { count, sizeKey, expectedQuantity }, { actorId: req.technicianId });
+    res.json({ success: true, request: result.request });
   } catch (err) {
     if (err.statusCode) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}), ...(err.details || {}) });
     next(err);
@@ -4087,7 +4173,7 @@ router.put('/:id', async (req, res, next) => {
     if (!product) return res.status(404).json({ error: 'Product not found' });
 
     const allowed = {
-      name: 'name', category: 'category', subcategory: 'subcategory',
+      name: 'name', displayName: 'display_name', category: 'category', subcategory: 'subcategory',
       activeIngredient: 'active_ingredient', moaGroup: 'moa_group',
       containerSize: 'container_size', formulation: 'formulation',
       defaultUnit: 'default_unit', defaultRate: 'default_rate', sku: 'sku',

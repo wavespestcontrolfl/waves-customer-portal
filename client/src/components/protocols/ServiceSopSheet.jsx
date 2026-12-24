@@ -34,7 +34,7 @@ function LoadError({ retry }) {
     <p className="m-0">{navigator.onLine === false
       ? "You are offline. This SOP opens when the connection is back."
       : "Could not load this SOP."}</p>
-    <Button variant="primary" density="touch" className="w-full" onClick={retry}>Try again</Button>
+    <Button variant="primary" density="touch" className="w-full" onClick={retry}>Retry</Button>
   </div>;
 }
 
@@ -45,7 +45,7 @@ function SopBody({ detail, retry, download }) {
   return <SopContent sop={detail.data} download={download} />;
 }
 
-export default function ServiceSopSheet({ service, inField, detail, retry, onClose, onDownload, saving, busy, message }) {
+export default function ServiceSopSheet({ service, inField, detail, retry, onClose, onDownload, saving, busy, message, after = null }) {
   const sop = detail.data?.available ? detail.data : null;
   const visit = sop && [sop.grass, sop.service.month, sop.service.visitTitle !== service.name && sop.service.visitTitle].filter(Boolean).join(" · ");
   return (
@@ -64,6 +64,7 @@ export default function ServiceSopSheet({ service, inField, detail, retry, onClo
           <Button variant="primary" density="touch" disabled={busy} onClick={onDownload} className="w-full sm:w-auto gap-1 px-4">
             {saving ? "Saving…" : "Download PDF"}<ArrowDownToLine className="shrink-0" size={16} aria-hidden />
           </Button>} />
+        {after}
       </SheetBody>
     </Sheet>
   );

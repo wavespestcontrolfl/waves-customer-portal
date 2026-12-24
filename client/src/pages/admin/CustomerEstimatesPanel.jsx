@@ -16,7 +16,6 @@ import {
   ChevronLeft,
   PhoneCall,
   User,
-  Mail,
   MapPin,
   Tag,
   Trash2,
@@ -31,8 +30,10 @@ import {
   buttonStyles,
   cn,
 } from "../../components/ui";
+import { TierMark } from "../../components/admin/TierShield";
 import { adminFetch } from "../../lib/adminFetch";
 import { formatETDate } from "../../lib/timezone";
+import { GmailMark, SourceMark } from "../../components/admin/brandMarks";
 import CallBridgeLink from "../../components/admin/CallBridgeLink";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 
@@ -276,11 +277,7 @@ export default function CustomerEstimatesPanel({
               {c.email && (
                 <div className="flex items-center gap-2">
                   {" "}
-                  <Mail
-                    size={14}
-                    strokeWidth={1.75}
-                    className="text-ink-tertiary flex-shrink-0"
-                  />{" "}
+                  <GmailMark size={16} />{" "}
                   <a
                     href={`mailto:${c.email}`}
                     className="text-zinc-900 hover:underline truncate"
@@ -308,8 +305,10 @@ export default function CustomerEstimatesPanel({
               {c.lead_source && (
                 <div className="flex items-center gap-2">
                   {" "}
-                  <Tag
-                    size={14}
+                  <SourceMark
+                    kind={c.lead_source}
+                    fallback={Tag}
+                    size={16}
                     strokeWidth={1.75}
                     className="text-ink-tertiary flex-shrink-0"
                   />{" "}
@@ -320,9 +319,7 @@ export default function CustomerEstimatesPanel({
                 </div>
               )}
               <div className="flex items-center gap-1.5 pt-2 flex-wrap">
-                {c.waveguard_tier && (
-                  <Badge tone="neutral">{c.waveguard_tier}</Badge>
-                )}
+                <TierMark tier={c.waveguard_tier} />
                 {c.property_type === "commercial" ||
                 c.property_type === "business" ? (
                   <Badge tone="neutral">Commercial</Badge>
@@ -554,11 +551,7 @@ function EstimateHistoryRow({ estimate: e, onDeleted }) {
         <div className="flex items-center gap-2 flex-wrap">
           <Badge tone={tone}>{label}</Badge>
           {e.archived_at && <Badge tone="neutral">Archived</Badge>}
-          {e.waveguard_tier && (
-            <span className="text-ui-body text-ink-secondary">
-              {e.waveguard_tier}
-            </span>
-          )}
+          <TierMark tier={e.waveguard_tier} />
           <span className="text-ui-body text-ink-tertiary">
             {timeAgo(anchorDate)}
           </span>
@@ -638,6 +631,7 @@ function formatLeadSource(src) {
   if (!src) return "";
   const map = {
     google: "Google",
+    google_lsa: "Google LSA",
     facebook: "Facebook",
     instagram: "Instagram",
     website: "Website",

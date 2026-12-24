@@ -68,10 +68,7 @@ const defaults = {
   },
   "/api/admin/tax/bank-import/status": { enabled: false },
   "/api/admin/tax/pnl": {},
-  "/api/admin/tax/accounts-receivable": {
-    summary: { total: 0, count: 0 },
-    invoices: [],
-  },
+  "/api/admin/billing-recovery/aging": { total_outstanding: 0, invoice_count: 0, aging: { over_90: 0 } },
   "/api/admin/tax/rates": { rates: [] },
   "/api/admin/tax/service-taxability": {
     services: [
@@ -134,6 +131,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  // the Taxes page keeps its open tab in the address: each test starts on the plain one
+  window.history.replaceState(null, "", "/");
 });
 function open(Component) {
   render(
@@ -157,13 +156,13 @@ const edit = (label, value) =>
 async function bankDialog() {
   open(BankingPage);
   const buttons = await screen.findAllByRole("button", {
-    name: "Standard Payout",
+    name: "Standard payout",
     exact: true,
   });
   await waitFor(() => expect(buttons.at(-1)).toBeEnabled());
   fireEvent.click(buttons.at(-1));
   return within(
-    await screen.findByRole("dialog", { name: "Transfer Stripe Balance" }),
+    await screen.findByRole("dialog", { name: "Transfer Stripe balance" }),
   );
 }
 async function taxSection(group, leaf) {
@@ -188,17 +187,17 @@ describe("Finance workflow preservation", () => {
     );
     open(BankingPage);
     const table = within(await screen.findByRole("table", { name: "Stripe payouts" }));
-    for (const status of ["failed", "canceled", "reversed"]) {
+    for (const status of ["Failed", "Canceled", "Reversed"]) {
       expect(await table.findByText(status)).toHaveClass("text-alert-fg");
     }
-    for (const status of ["paid", "pending", "in transit"]) {
+    for (const status of ["Paid", "Pending", "In transit"]) {
       expect(table.getByText(status)).not.toHaveClass("text-alert-fg");
     }
   });
-  it("keeps a single Standard Payout opener and returns focus to it when clicking does not focus it", async () => {
+  it("keeps a single Standard payout opener and returns focus to it when clicking does not focus it", async () => {
     open(BankingPage);
     const openers = await screen.findAllByRole("button", {
-      name: "Standard Payout",
+      name: "Standard payout",
       exact: true,
     });
     expect(openers).toHaveLength(1);
@@ -207,7 +206,7 @@ describe("Finance workflow preservation", () => {
     fireEvent.click(openers[0]);
     const dialog = within(
       await screen.findByRole("dialog", {
-        name: "Transfer Stripe Balance",
+        name: "Transfer Stripe balance",
       }),
     );
     fireEvent.click(
@@ -217,18 +216,18 @@ describe("Finance workflow preservation", () => {
   });
   it("keeps the payout amount and idempotency key on failed retry, with one in-flight write", async () => {
     const dialog = await bankDialog();
-    fireEvent.change(dialog.getByLabelText("Payout Amount"), {
+    fireEvent.change(dialog.getByLabelText("Payout amount"), {
       target: { value: "125" },
     });
     const key = "POST /api/admin/banking/payouts/standard",
       release = hold(key);
-    const submit = dialog.getByRole("button", { name: "Confirm Standard" });
+    const submit = dialog.getByRole("button", { name: "Confirm standard" });
     act(() => {
       fireEvent.click(submit);
       fireEvent.click(submit);
     });
     expect(requests.filter((r) => r.key === key)).toHaveLength(1);
-    expect(dialog.getByLabelText("Payout Amount")).toBeDisabled();
+    expect(dialog.getByLabelText("Payout amount")).toBeDisabled();
     expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
     await act(async () =>
       release(response({ error: "Payout unavailable" }, 503)),
@@ -236,7 +235,7 @@ describe("Finance workflow preservation", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Payout unavailable",
     );
-    expect(dialog.getByLabelText("Payout Amount")).toHaveValue(125);
+    expect(dialog.getByLabelText("Payout amount")).toHaveValue(125);
     const first = requests.find((r) => r.key === key).body;
     expect(first).toEqual({
       amount: 125,
@@ -251,13 +250,13 @@ describe("Finance workflow preservation", () => {
     const dialog = await bankDialog();
     const key = "POST /api/admin/banking/payouts/standard";
     overrides.set(key, () => response({ error: "Declined" }, 503));
-    fireEvent.click(dialog.getByRole("button", { name: "Confirm Standard" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Confirm standard" }));
     await screen.findByRole("alert");
     const first = requests.find((r) => r.key === key).body;
-    fireEvent.change(dialog.getByLabelText("Payout Amount"), {
+    fireEvent.change(dialog.getByLabelText("Payout amount"), {
       target: { value: "100" },
     });
-    fireEvent.click(dialog.getByRole("button", { name: "Confirm Standard" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Confirm standard" }));
     await waitFor(() =>
       expect(requests.filter((r) => r.key === key)).toHaveLength(2),
     );
@@ -265,12 +264,12 @@ describe("Finance workflow preservation", () => {
       requests.filter((r) => r.key === key)[1].body.idempotency_key,
     ).not.toBe(first.idempotency_key);
     await waitFor(() =>
-      expect(dialog.getByLabelText("Payout Amount")).toBeEnabled(),
+      expect(dialog.getByLabelText("Payout amount")).toBeEnabled(),
     );
     fireEvent.click(dialog.getByRole("button", { name: /Instant.*fee/ }));
     const instant = "POST /api/admin/banking/payouts/instant";
     overrides.set(instant, () => response({ error: "Declined" }, 503));
-    fireEvent.click(dialog.getByRole("button", { name: "Confirm Instant" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Confirm instant" }));
     await waitFor(() =>
       expect(requests.some((r) => r.key === instant)).toBe(true),
     );
@@ -283,18 +282,18 @@ describe("Finance workflow preservation", () => {
   const payoutsSent = () => requests.filter((r) => r.key === payoutKey).map((r) => r.body);
   const reads = (path) => requests.filter((r) => r.key === `GET /api/admin/banking/${path}`).length;
   const confirmPayout = async (dialog) => {
-    const button = dialog.getByRole("button", { name: "Confirm Standard" });
+    const button = dialog.getByRole("button", { name: "Confirm standard" });
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
   };
   async function reopenBankDialog() {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "Standard Payout", exact: true }));
-    return within(await screen.findByRole("dialog", { name: "Transfer Stripe Balance" }));
+    fireEvent.click(screen.getByRole("button", { name: "Standard payout", exact: true }));
+    return within(await screen.findByRole("dialog", { name: "Transfer Stripe balance" }));
   }
   it("sends the same request again from a reopened popup when the first answer never came", async () => {
     let dialog = await bankDialog();
-    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "125" } });
+    fireEvent.change(dialog.getByLabelText("Payout amount"), { target: { value: "125" } });
     overrides.set(payoutKey, () => Promise.reject(new TypeError("Load failed")));
     await confirmPayout(dialog);
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -307,11 +306,11 @@ describe("Finance workflow preservation", () => {
     await waitFor(() => expect(reads("payouts")).toBe(before.payouts + 1));
     dialog = await reopenBankDialog();
     // The reopened popup opens on the try that was never confirmed: its amount, and the note about it.
-    expect(dialog.getByLabelText("Payout Amount")).toHaveValue(125);
+    expect(dialog.getByLabelText("Payout amount")).toHaveValue(125);
     expect(dialog.getByRole("alert")).toHaveTextContent("Your last try at this amount was not confirmed.");
-    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "100" } });
+    fireEvent.change(dialog.getByLabelText("Payout amount"), { target: { value: "100" } });
     expect(screen.queryByText(/was not confirmed/)).toBeNull();
-    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "125" } });
+    fireEvent.change(dialog.getByLabelText("Payout amount"), { target: { value: "125" } });
     overrides.set(payoutKey, () => response({ payout_id: "po_example", amount: 125, status: "pending" }));
     await confirmPayout(dialog);
     await waitFor(() => expect(payoutsSent()).toHaveLength(2));
@@ -342,7 +341,7 @@ describe("Finance workflow preservation", () => {
     expect(payoutsSent()[1].amount).toBe(payoutsSent()[0].amount);
     expect(payoutsSent()[1].idempotency_key).not.toBe(payoutsSent()[0].idempotency_key);
     // A server error leaves the outcome open. A refusal that follows proves nothing about that first try.
-    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "200" } });
+    fireEvent.change(dialog.getByLabelText("Payout amount"), { target: { value: "200" } });
     for (const status of [502, 429, 400, 409]) {
       overrides.set(payoutKey, () => response({ error: `answer ${status}.` }, status));
       await confirmPayout(dialog);
@@ -368,36 +367,36 @@ describe("Finance workflow preservation", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(await screen.findByText("Instant: $0.00")).toBeInTheDocument();
     // Standard stays on for its open try. Instant has nothing to send and no open try: it stays off.
-    expect(pageButton("Standard Payout")).toBeEnabled();
-    expect(pageButton("Instant Payout")).toBeDisabled();
+    expect(pageButton("Standard payout")).toBeEnabled();
+    expect(pageButton("Instant payout")).toBeDisabled();
     dialog = await reopenBankDialog();
-    expect(dialog.getByLabelText("Payout Amount")).toHaveValue(1500);
+    expect(dialog.getByLabelText("Payout amount")).toHaveValue(1500);
     expect(dialog.getByRole("alert")).toHaveTextContent("Your last try at this amount was not confirmed.");
     // Another amount is a new payout: the empty balance still refuses it.
-    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "1400" } });
-    expect(dialog.getByRole("button", { name: "Confirm Standard" })).toBeDisabled();
-    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "1500" } });
+    fireEvent.change(dialog.getByLabelText("Payout amount"), { target: { value: "1400" } });
+    expect(dialog.getByRole("button", { name: "Confirm standard" })).toBeDisabled();
+    fireEvent.change(dialog.getByLabelText("Payout amount"), { target: { value: "1500" } });
     overrides.set(payoutKey, () => response({ payout_id: "po_example", amount: 1500, status: "pending" }));
     await confirmPayout(dialog);
     await waitFor(() => expect(payoutsSent()).toHaveLength(2));
     expect(payoutsSent()[1]).toEqual(payoutsSent()[0]);
     // Confirmed, and nothing left to send: the button is off again.
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(pageButton("Standard Payout")).toBeDisabled());
+    await waitFor(() => expect(pageButton("Standard payout")).toBeDisabled());
   });
   it("keeps Instant on offer for an instant try that was never confirmed, and comes back to its amount", async () => {
     const instantKey = "POST /api/admin/banking/payouts/instant";
     const instantSent = () => requests.filter((r) => r.key === instantKey).map((r) => r.body);
     const instantDialog = async () => {
-      await waitFor(() => expect(pageButton("Instant Payout")).toBeEnabled());
-      fireEvent.click(pageButton("Instant Payout"));
-      return within(await screen.findByRole("dialog", { name: "Transfer Stripe Balance" }));
+      await waitFor(() => expect(pageButton("Instant payout")).toBeEnabled());
+      fireEvent.click(pageButton("Instant payout"));
+      return within(await screen.findByRole("dialog", { name: "Transfer Stripe balance" }));
     };
     open(BankingPage);
     await screen.findByText("Instant: $500.00");
     let dialog = await instantDialog();
     overrides.set(instantKey, () => Promise.reject(new TypeError("Load failed")));
-    fireEvent.click(dialog.getByRole("button", { name: "Confirm Instant" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Confirm instant" }));
     await screen.findByText(/^Payout not confirmed: /);
     // It went through after all: nothing is left to send instantly.
     balanceNow(1000, 0);
@@ -405,15 +404,15 @@ describe("Finance workflow preservation", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await screen.findByText("Instant: $0.00");
     dialog = await instantDialog();
-    expect(dialog.getByLabelText("Payout Amount")).toHaveValue(500);
+    expect(dialog.getByLabelText("Payout amount")).toHaveValue(500);
     expect(dialog.getByRole("alert")).toHaveTextContent("Your last try at this amount was not confirmed.");
     // Another method and amount, then back: Instant is still offered, and lands on the open try.
     fireEvent.click(dialog.getByRole("button", { name: /Standard.*No instant fee/ }));
-    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "200" } });
+    fireEvent.change(dialog.getByLabelText("Payout amount"), { target: { value: "200" } });
     fireEvent.click(dialog.getByRole("button", { name: /Instant.*fee/ }));
-    expect(dialog.getByLabelText("Payout Amount")).toHaveValue(500);
+    expect(dialog.getByLabelText("Payout amount")).toHaveValue(500);
     overrides.set(instantKey, () => response({ payout_id: "po_example", amount: 500, status: "pending" }));
-    const confirm = dialog.getByRole("button", { name: "Confirm Instant" });
+    const confirm = dialog.getByRole("button", { name: "Confirm instant" });
     await waitFor(() => expect(confirm).toBeEnabled());
     fireEvent.click(confirm);
     await waitFor(() => expect(instantSent()).toHaveLength(2));
@@ -434,7 +433,7 @@ describe("Finance workflow preservation", () => {
   it("shows an instant payout's amount as what arrives, with the fee beside it and not taken out of it", async () => {
     const dialog = await bankDialog();
     fireEvent.click(dialog.getByRole("button", { name: /Instant.*fee/ }));
-    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "100" } });
+    fireEvent.change(dialog.getByLabelText("Payout amount"), { target: { value: "100" } });
     expect(dialog.getByText("Arrives at your bank").parentElement).toHaveTextContent("$100.00");
     expect(
       dialog.getByText("Instant fee estimate, from your Stripe balance").parentElement,
@@ -449,30 +448,25 @@ describe("Finance workflow preservation", () => {
     open(BankingPage);
     await screen.findByText(/Couldn't load balance/);
     screen
-      .getAllByRole("button", { name: "Standard Payout", exact: true })
+      .getAllByRole("button", { name: "Standard payout", exact: true })
       .forEach((button) => expect(button).toBeDisabled());
     expect(
-      screen.getByRole("button", { name: "Instant Payout", exact: true }),
+      screen.getByRole("button", { name: "Instant payout", exact: true }),
     ).toBeDisabled();
     overrides.delete("GET /api/admin/banking/balance");
     fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
     await waitFor(() =>
       expect(
         screen
-          .getAllByRole("button", { name: "Standard Payout", exact: true })
+          .getAllByRole("button", { name: "Standard payout", exact: true })
           .at(-1),
       ).toBeEnabled(),
     );
   });
   it("retains reconciliation values and its original payload after failure", async () => {
     open(BankingPage);
-    fireEvent.click(
-      within(
-        screen.getByRole("navigation", { name: "Banking section" }),
-      ).getByRole("button", { name: "Reconciliation" }),
-    );
-    await screen.findByLabelText("Actual Amount");
-    edit("Actual Amount", "119.50");
+    fireEvent.click(await screen.findByRole("button", { name: /^Payout 7\/19\/2026/ }));
+    edit("Actual amount", "119.50");
     edit("Notes", "Keep this note");
     const key = "POST /api/admin/banking/reconciliation/payout-example";
     overrides.set(key, () => response({ error: "Write unavailable" }, 503));
@@ -488,16 +482,11 @@ describe("Finance workflow preservation", () => {
   });
   it.each(["0", "-5", "0.001", "1e2"])("does not take %s as the amount the bank received", async (typed) => {
     open(BankingPage);
-    fireEvent.click(
-      within(
-        screen.getByRole("navigation", { name: "Banking section" }),
-      ).getByRole("button", { name: "Reconciliation" }),
-    );
-    await screen.findByLabelText("Actual Amount");
-    edit("Actual Amount", typed);
+    fireEvent.click(await screen.findByRole("button", { name: /^Payout 7\/19\/2026/ }));
+    edit("Actual amount", typed);
     expect(screen.getByRole("button", { name: "Reconcile", exact: true })).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent("Dollars and cents above $0");
-    edit("Actual Amount", "119.5");
+    edit("Actual amount", "119.5");
     expect(screen.getByRole("button", { name: "Reconcile", exact: true })).toBeEnabled();
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -506,16 +495,11 @@ describe("Finance workflow preservation", () => {
       response({ payouts: [{ ...defaults["/api/admin/banking/reconciliation"].payouts[0], amount: -45 }] }),
     );
     open(BankingPage);
-    fireEvent.click(
-      within(
-        screen.getByRole("navigation", { name: "Banking section" }),
-      ).getByRole("button", { name: "Reconciliation" }),
-    );
-    await screen.findByLabelText("Actual Amount");
-    edit("Actual Amount", "45");
+    fireEvent.click(await screen.findByRole("button", { name: /^Payout 7\/19\/2026/ }));
+    edit("Actual amount", "45");
     expect(screen.getByRole("button", { name: "Reconcile", exact: true })).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent("This payout took money out: type it with a minus sign");
-    edit("Actual Amount", "-45");
+    edit("Actual amount", "-45");
     const key = "POST /api/admin/banking/reconciliation/payout-example";
     overrides.set(key, () => response({ ok: true }));
     fireEvent.click(screen.getByRole("button", { name: "Reconcile", exact: true }));
@@ -523,13 +507,8 @@ describe("Finance workflow preservation", () => {
   });
   it("shows each reconciliation payout's arrival day", async () => {
     open(BankingPage);
-    fireEvent.click(
-      within(
-        screen.getByRole("navigation", { name: "Banking section" }),
-      ).getByRole("button", { name: "Reconciliation" }),
-    );
-    await screen.findByLabelText("Actual Amount");
-    expect(screen.getByText("7/21/2026")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /^Payout 7\/19\/2026/ }));
+    expect(screen.getByRole("group", { name: "Match the payout arriving 7/21/2026" })).toBeInTheDocument();
   });
   it("shows a failed cash-flow read as unavailable, and a real empty period as $0.00", async () => {
     const key = "GET /api/admin/banking/cash-flow";
@@ -543,10 +522,10 @@ describe("Finance workflow preservation", () => {
       ).getByRole("button", { name: "Cashflow" }),
     );
     await screen.findByText(/Couldn't load cash flow \(the cash-flow read failed\)/);
-    expect(screen.queryByText("Revenue In")).toBeNull();
+    expect(screen.queryByText("Revenue in")).toBeNull();
     overrides.delete(key);
     fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
-    const label = await screen.findByText("Revenue In");
+    const label = await screen.findByText("Revenue in");
     expect(label.parentElement).toHaveTextContent("$0.00");
   });
   it("keeps taxability confirmation and restores the enabled control after failure", async () => {
@@ -576,7 +555,7 @@ describe("Finance workflow preservation", () => {
     open(TaxPage);
     await taxSection("Expenses");
     fireEvent.click(
-      await screen.findByRole("button", { name: "+ Add Expense", exact: true }),
+      await screen.findByRole("button", { name: "+ Add expense", exact: true }),
     );
     edit("Description *", "Synthetic expense");
     edit("Amount *", "85.50");
@@ -616,13 +595,13 @@ describe("Finance workflow preservation", () => {
       "Could not load expenses",
     );
     expect(
-      screen.queryByText("Total Expenses", { exact: true }),
+      screen.queryByText("Total expenses", { exact: true }),
     ).not.toBeInTheDocument();
     overrides.delete("GET /api/admin/tax/expenses");
     fireEvent.click(
-      screen.getByRole("button", { name: "Try again", exact: true }),
+      screen.getByRole("button", { name: "Retry", exact: true }),
     );
-    await screen.findByText("Total Expenses", { exact: true });
+    await screen.findByText("Total expenses", { exact: true });
   });
   it.each([
     [{}, "0"],
@@ -655,7 +634,7 @@ describe("Finance workflow preservation", () => {
       expect(matched.getByText("—", { exact: true })).toBeInTheDocument();
       overrides.set(key, () => response({ enabled: true, counts }));
       fireEvent.click(
-        within(error).getByRole("button", { name: "Try again", exact: true }),
+        within(error).getByRole("button", { name: "Retry", exact: true }),
       );
       await waitFor(() =>
         expect(
@@ -921,7 +900,7 @@ describe("Finance workflow preservation", () => {
     );
     open(TaxPage);
     await taxSection("Expenses");
-    await screen.findByRole("button", { name: "+ Add Expense" });
+    await screen.findByRole("button", { name: "+ Add expense" });
     expect(
       screen.queryByRole("button", { name: "Import", exact: true }),
     ).not.toBeInTheDocument();
@@ -957,11 +936,8 @@ describe("Taxes overview", () => {
         ],
       }),
     );
-    overrides.set("GET /api/admin/tax/accounts-receivable", () =>
-      response({
-        summary: { total: 840, count: 6, over_90: 120 },
-        invoices: [],
-      }),
+    overrides.set("GET /api/admin/billing-recovery/aging", () =>
+      response({ total_outstanding: 840, invoice_count: 6, aging: { over_90: 120 } }),
     );
     open(TaxPage);
     expect(await screen.findAllByText("Quarterly return")).toHaveLength(1);
@@ -970,21 +946,9 @@ describe("Taxes overview", () => {
     expect(screen.queryByRole("combobox", { name: /section/i })).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Filings" }));
     expect(await screen.findByText("Synthetic filing")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Export tax package" }));
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Export tax package" }));
     expect(screen.getByRole("button", { name: "Exports" })).toHaveAttribute("aria-current", "page");
-  });
-
-  it("opens A/R tab from the Customer invoices summary tile", async () => {
-    overrides.set("GET /api/admin/tax/accounts-receivable", () =>
-      response({
-        summary: { total: 840, count: 6, over_90: 0 },
-        invoices: [],
-      }),
-    );
-    open(TaxPage);
-    fireEvent.click(await screen.findByRole("button", { name: /Customer invoices/ }));
-    expect(screen.getByRole("button", { name: "A/R" })).toHaveAttribute("aria-current", "page");
   });
 });
 
@@ -1036,14 +1000,14 @@ describe("Banking: Cash today card", () => {
     const summary = await screen.findByText("Cash today");
     expect(summary).toBeVisible();
     fireEvent.click(nav.getByRole("button", { name: "Cashflow" }));
-    expect(await screen.findByText("Revenue In")).toBeVisible();
+    expect(await screen.findByText("Revenue in")).toBeVisible();
     expect(summary).not.toBeVisible();
-    expect(screen.queryAllByRole("button", { name: /^(Standard|Instant) Payout$/ })).toHaveLength(0);
+    expect(screen.queryAllByRole("button", { name: /^(Standard|Instant) payout$/ })).toHaveLength(0);
     expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "instant" });
 
     fireEvent.click(nav.getByRole("button", { name: "Payouts" }));
     expect(summary).toBeVisible();
-    expect(screen.getByRole("button", { name: "Instant Payout" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Instant payout" })).toBeVisible();
     expect(requests.filter((r) => r.key === cashKey)).toHaveLength(1);
   });
 
@@ -1110,8 +1074,8 @@ describe("Banking: Cash today card", () => {
     );
     const dialog = await bankDialog();
     await waitFor(() => expect(requests.filter((r) => r.key === cashKey)).toHaveLength(1));
-    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "100" } });
-    fireEvent.click(dialog.getByRole("button", { name: "Confirm Standard" }));
+    fireEvent.change(dialog.getByLabelText("Payout amount"), { target: { value: "100" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Confirm standard" }));
     await waitFor(() => expect(requests.filter((r) => r.key === cashKey)).toHaveLength(2));
   });
 
@@ -1128,9 +1092,10 @@ describe("Banking: Cash today card", () => {
 
 describe("Banking: Cash forecast tab", () => {
   const nav = () => within(screen.getByRole("navigation", { name: "Banking section" }));
+  const views = async () => within(await screen.findByRole("navigation", { name: "Cash view" }));
   const inputsKey = "GET /api/admin/banking/cash-forecast/inputs";
 
-  it("lists the tab when the forecast inputs read answers, and opens it", async () => {
+  it("lists Forecast when the forecast inputs read answers, and opens it", async () => {
     overrides.set(inputsKey, () => response({ items: [], settings: { floor_cents: null, last_year_receipts: {}, updated_at: null }, kinds: ["other"], cadences: ["once"] }));
     overrides.set("GET /api/admin/banking/cash-forecast", () => response({
       fetched_at: "2026-11-05T15:00:00.000Z", today: "2026-11-05", window_end: "2027-01-31",
@@ -1138,7 +1103,8 @@ describe("Banking: Cash forecast tab", () => {
       lowest: { booked: null, expected: null, booked_with_hire: null, expected_with_hire: null }, method: {}, missing: [],
     }));
     open(BankingPage);
-    fireEvent.click(await nav().findByRole("button", { name: "Cash forecast" }));
+    fireEvent.click(nav().getByRole("button", { name: "Cashflow" }));
+    fireEvent.click((await views()).getByRole("button", { name: "Forecast" }));
     expect(await screen.findByText("Cash today (both checking accounts)")).toBeInTheDocument();
     expect(screen.getByText("$4,321")).toBeInTheDocument();
   });
@@ -1156,14 +1122,18 @@ describe("Banking: Cash forecast tab", () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText("Cash today (both checking accounts)")).toBeInTheDocument();
+    expect(nav().getByRole("button", { name: "Cashflow" })).toHaveAttribute("aria-current", "page");
+    expect((await views()).getByRole("button", { name: "Forecast" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("keeps the tab hidden when the inputs read answers 403", async () => {
+  it("keeps Forecast hidden when the inputs read answers 403", async () => {
     overrides.set(inputsKey, () => response({ error: "no" }, 403));
     open(BankingPage);
     await waitFor(() => expect(requests.some((r) => r.key === inputsKey)).toBe(true));
-    await screen.findByText("Deposited");
-    expect(nav().queryByRole("button", { name: "Cash forecast" })).not.toBeInTheDocument();
+    fireEvent.click(nav().getByRole("button", { name: "Cashflow" }));
+    expect(await screen.findByText("Revenue in")).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Cash view" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Forecast" })).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: /section/i })).not.toBeInTheDocument();
   });
 });
@@ -1184,7 +1154,7 @@ describe("Banking: sections, amounts and the export preview", () => {
 
   it("opens the section its link names, and keeps the rest of the address when the section changes", async () => {
     openAt("/admin/banking?tab=cashflow&from=bell");
-    expect(await screen.findByText("Revenue In")).toBeVisible();
+    expect(await screen.findByText("Revenue in")).toBeVisible();
     fireEvent.click(nav().getByRole("button", { name: "Exports" }));
     expect(screen.getByTestId("where").textContent).toBe("?tab=exports&from=bell");
     fireEvent.click(nav().getByRole("button", { name: "Payouts" }));
@@ -1211,14 +1181,20 @@ describe("Banking: sections, amounts and the export preview", () => {
   });
 
   it("puts the minus sign before the dollar sign", async () => {
+    overrides.set("GET /api/admin/banking/reconciliation", () => response({ payouts: [] }));
     overrides.set(listKey, () =>
-      response({ payouts: [{ id: "payout-a", amount: 120, status: "paid" }], total: 1, page: 1, pages: 1 }),
+      response({
+        payouts: [{ id: "payout-a", amount: 120, status: "paid", created_at_stripe: "2026-07-19T14:05:00.000Z" }],
+        total: 1,
+        page: 1,
+        pages: 1,
+      }),
     );
     overrides.set(`${listKey}/payout-a`, () =>
       response({ payout: {}, transactions: [{ type: "refund", description: "Synthetic refund", amount: -45, fee: 0, net: -45 }] }),
     );
     open(BankingPage);
-    fireEvent.click(await screen.findByRole("button", { name: "Payout payout-a" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Payout 7/19/2026, $120.00" }));
     expect(await screen.findAllByText("-$45.00")).toHaveLength(2);
     expect(screen.queryByText("$-45.00")).toBeNull();
   });
@@ -1226,16 +1202,23 @@ describe("Banking: sections, amounts and the export preview", () => {
   it("does not leave a payout open when its page of the list is left and opened again", async () => {
     overrides.set(listKey, () => {
       const page = new URLSearchParams(requests.at(-1).query).get("page");
-      return response({ payouts: [{ id: `payout-page-${page}`, amount: 120, status: "paid" }], total: 21, page: Number(page), pages: 2 });
+      return response({
+        payouts: [{ id: `payout-page-${page}`, amount: 120, status: "paid", created_at_stripe: `2026-07-0${page}T14:05:00.000Z` }],
+        total: 21,
+        page: Number(page),
+        pages: 2,
+      });
     });
     overrides.set(`${listKey}/payout-page-1`, () => response({ payout: {}, transactions: [] }));
     open(BankingPage);
-    fireEvent.click(await screen.findByRole("button", { name: "Payout payout-page-1" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Payout 7/1/2026, $120.00" }));
     expect(await screen.findByText("No transaction details available")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Next", exact: true }));
-    await screen.findByRole("button", { name: "Payout payout-page-2" });
-    fireEvent.click(screen.getByRole("button", { name: "Previous", exact: true }));
-    expect(await screen.findByRole("button", { name: "Payout payout-page-1" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("1–20 of 21 payouts")).toBeInTheDocument();
+    expect(screen.getByText("Page 1 of 2")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Next page", exact: true }));
+    await screen.findByRole("button", { name: "Payout 7/2/2026, $120.00" });
+    fireEvent.click(screen.getByRole("button", { name: "Previous page", exact: true }));
+    expect(await screen.findByRole("button", { name: "Payout 7/1/2026, $120.00" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("No transaction details available")).toBeNull();
   });
 
@@ -1253,10 +1236,10 @@ describe("Banking: sections, amounts and the export preview", () => {
     const previews = () => requests.filter((r) => r.key === listKey);
     expect(previews()[0].query).toContain("status=paid");
     const before = previews().length;
-    edit("Start Date", "");
+    edit("Start date", "");
     expect(screen.getByText("Pick a start date and an end date, start first.")).toBeInTheDocument();
     expect(screen.queryByText(/paid payouts? in the file/)).toBeNull();
-    expect(screen.getByRole("button", { name: "Generate & Download" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Generate & download" })).toBeDisabled();
     expect(previews()).toHaveLength(before);
   });
 
@@ -1266,20 +1249,23 @@ describe("Banking: sections, amounts and the export preview", () => {
     vi.setSystemTime(new Date("2027-01-01T02:00:00Z"));
     try {
       openAt("/admin/banking?tab=exports");
-      expect(await screen.findByLabelText("Start Date")).toHaveValue("2026-12-01");
-      expect(screen.getByLabelText("End Date")).toHaveValue("2026-12-31");
-      fireEvent.click(screen.getByRole("button", { name: "Last Month" }));
-      expect(screen.getByLabelText("Start Date")).toHaveValue("2026-11-01");
-      expect(screen.getByLabelText("End Date")).toHaveValue("2026-11-30");
-      fireEvent.click(screen.getByRole("button", { name: "This Quarter" }));
-      expect(screen.getByLabelText("Start Date")).toHaveValue("2026-10-01");
-      expect(screen.getByLabelText("End Date")).toHaveValue("2026-12-31");
-      fireEvent.click(screen.getByRole("button", { name: "YTD" }));
-      expect(screen.getByLabelText("Start Date")).toHaveValue("2026-01-01");
+      expect(await screen.findByLabelText("Start date")).toHaveValue("2026-12-01");
+      expect(screen.getByLabelText("End date")).toHaveValue("2026-12-31");
+      expect(screen.getByRole("button", { name: "This month" })).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(screen.getByRole("button", { name: "Last month" }));
+      expect(screen.getByRole("button", { name: "Last month" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "This month" })).toHaveAttribute("aria-pressed", "false");
+      expect(screen.getByLabelText("Start date")).toHaveValue("2026-11-01");
+      expect(screen.getByLabelText("End date")).toHaveValue("2026-11-30");
+      fireEvent.click(screen.getByRole("button", { name: "This quarter" }));
+      expect(screen.getByLabelText("Start date")).toHaveValue("2026-10-01");
+      expect(screen.getByLabelText("End date")).toHaveValue("2026-12-31");
+      fireEvent.click(screen.getByRole("button", { name: "Year to date" }));
+      expect(screen.getByLabelText("Start date")).toHaveValue("2026-01-01");
       vi.setSystemTime(new Date("2027-01-15T15:00:00Z"));
-      fireEvent.click(screen.getByRole("button", { name: "Last Month" }));
-      expect(screen.getByLabelText("Start Date")).toHaveValue("2026-12-01");
-      expect(screen.getByLabelText("End Date")).toHaveValue("2026-12-31");
+      fireEvent.click(screen.getByRole("button", { name: "Last month" }));
+      expect(screen.getByLabelText("Start date")).toHaveValue("2026-12-01");
+      expect(screen.getByLabelText("End date")).toHaveValue("2026-12-31");
     } finally {
       vi.useRealTimers();
     }
@@ -1288,5 +1274,158 @@ describe("Banking: sections, amounts and the export preview", () => {
   it("says so when no money moved between the cashflow dates", async () => {
     openAt("/admin/banking?tab=cashflow");
     expect(await screen.findByText("No money came in or went out between these dates.")).toBeInTheDocument();
+  });
+});
+
+describe("Banking: phone-first layout", () => {
+  const reconciled = (n, more) => ({
+    id: `done-${n}`,
+    amount: 100 + n,
+    actual_amount: 100 + n,
+    reconciled: true,
+    arrival_date: `2026-07-${String(n).padStart(2, "0")}T00:00:00.000Z`,
+    reconciled_at: "2026-07-20T15:00:00.000Z",
+    reconciled_by: "bank-import:synthetic-row",
+    reconciliation_notes: "row 17",
+    ...more,
+  });
+  const waiting = defaults["/api/admin/banking/reconciliation"].payouts[0];
+  const listKey = "GET /api/admin/banking/payouts";
+  // The list endpoint sends one page of payouts; the reconciliation endpoint sends every paid one.
+  const openPayouts = (paid, page = paid) => {
+    overrides.set("GET /api/admin/banking/reconciliation", () => response({ payouts: paid }));
+    overrides.set(listKey, () => response({ payouts: page, total: paid.length, page: 1, pages: 2 }));
+    render(
+      <MemoryRouter initialEntries={["/admin/banking?tab=reconciliation"]}>
+        <BankingPage />
+      </MemoryRouter>,
+    );
+  };
+  const payoutButtons = () => screen.getAllByRole("button", { name: /^Payout / }).map((button) => button.getAttribute("aria-label"));
+
+  it("puts the payout buttons above the section tabs, in the page header", async () => {
+    open(BankingPage);
+    const actions = await screen.findByRole("group", { name: "Payout actions" });
+    expect(within(actions).getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Standard payout",
+      "Instant payout",
+    ]);
+    const tabs = screen.getByRole("navigation", { name: "Banking section" });
+    expect(actions.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("puts what still needs matching first, even when it is older than the page, and lists it once", async () => {
+    const old = { ...waiting, id: "payout-old", amount: 80, created_at_stripe: "2026-03-02T15:00:00.000Z" };
+    const recent = reconciled(1, { created_at_stripe: "2026-07-20T15:00:00.000Z" });
+    openPayouts([recent, waiting, old], [recent, { ...waiting }]);
+    expect(await screen.findByText("2 payouts to match to the bank")).toBeInTheDocument();
+    expect(payoutButtons()).toEqual(["Payout 7/19/2026, $120.00", "Payout 3/2/2026, $80.00", "Payout 7/20/2026, $101.00"]);
+    expect(screen.getAllByText("To match")).toHaveLength(2);
+    // Open forms made the phone list long: none shows until a payout is opened.
+    expect(screen.queryByLabelText("Actual amount")).toBeNull();
+  });
+
+  it("matches a payout on its own row, sends it once, then reads both lists again", async () => {
+    let done = false;
+    overrides.set("GET /api/admin/banking/reconciliation", () =>
+      response({ payouts: [{ ...waiting, reconciled: done, reconciled_by: "staff-example", actual_amount: done ? 119.5 : null, reconciled_at: "2026-07-22T15:00:00.000Z" }] }));
+    overrides.set(listKey, () => response({ payouts: [{ ...waiting, reconciled: done }], total: 1, page: 1, pages: 1 }));
+    const key = "POST /api/admin/banking/reconciliation/payout-example";
+    const release = hold(key);
+    open(BankingPage);
+    fireEvent.click(await screen.findByRole("button", { name: "Payout 7/19/2026, $120.00" }));
+    edit("Actual amount", "119.50");
+    expect(screen.getByText(/^Difference:/)).toHaveTextContent("Difference: -$0.50");
+    const button = screen.getByRole("button", { name: "Reconcile", exact: true });
+    act(() => {
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
+    expect(requests.filter((r) => r.key === key).map((r) => r.body)).toEqual([{ actual_amount: 119.5, notes: "" }]);
+    done = true;
+    await act(async () => release(response({ ok: true })));
+    expect(await screen.findByText("Received $119.50")).toHaveClass("text-alert-fg");
+    expect(screen.queryByText("To match")).toBeNull();
+    expect(screen.queryByLabelText("Actual amount")).toBeNull();
+  });
+
+  it("keeps a typed amount with its payout when another one is opened", async () => {
+    openPayouts([waiting, { ...waiting, id: "payout-second", amount: 80 }]);
+    const second = await screen.findByRole("button", { name: "Payout 7/19/2026, $80.00" });
+    fireEvent.click(second);
+    edit("Actual amount", "79.5");
+    fireEvent.click(screen.getByRole("button", { name: "Payout 7/19/2026, $120.00" }));
+    expect(second).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getAllByLabelText("Actual amount")).toHaveLength(1);
+    expect(screen.getByLabelText("Actual amount")).toHaveValue(null);
+    fireEvent.click(second);
+    expect(screen.getByLabelText("Actual amount")).toHaveValue(79.5);
+  });
+
+  it("says how a payout was matched, and warns only when the bank amount differs", async () => {
+    openPayouts([
+      reconciled(1, { created_at_stripe: "2026-07-01T15:00:00.000Z" }),
+      reconciled(2, { created_at_stripe: "2026-07-02T15:00:00.000Z", amount: 50, actual_amount: 49.5, reconciled_by: "staff-example", reconciliation_notes: "Bank kept 50 cents" }),
+      reconciled(3, { created_at_stripe: "2026-07-03T15:00:00.000Z", actual_amount: null }),
+    ]);
+    fireEvent.click(await screen.findByRole("button", { name: "Payout 7/1/2026, $101.00" }));
+    expect(screen.getByText("Bank import on 7/20/2026")).toBeInTheDocument();
+    // The bank import writes row ids into its notes: they are not words for the screen.
+    expect(screen.queryByText(/row 17/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Payout 7/2/2026, $50.00" }));
+    expect(screen.getByText("Entered here on 7/20/2026 · Bank kept 50 cents")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Actual amount")).toBeNull();
+    // An amount never recorded counts as the expected one, so only the 50 cents is flagged.
+    expect(screen.getAllByText(/^Received /).map((el) => el.textContent)).toEqual(["Received $49.50"]);
+  });
+
+  it("warns that payouts may be hidden when the matches cannot be read, and still lists the page", async () => {
+    openPayouts([], [{ ...waiting }]);
+    cleanup();
+    overrides.set("GET /api/admin/banking/reconciliation", () => response({ error: "Read unavailable" }, 503));
+    open(BankingPage);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load reconciliation (Read unavailable). Payouts still to match may be hidden.");
+    fireEvent.click(screen.getByRole("button", { name: "Payout 7/19/2026, $120.00" }));
+    expect(screen.queryByLabelText("Actual amount")).toBeNull();
+  });
+
+  it("says why Instant cannot be chosen when there is nothing to send instantly", async () => {
+    overrides.set("GET /api/admin/banking/balance", () =>
+      response({ total_available: 1500, total_pending: 100, total_instant_available: 0 }),
+    );
+    const dialog = await bankDialog();
+    expect(dialog.getByRole("button", { name: /Instant.*Unavailable/ })).toBeDisabled();
+    expect(dialog.getByRole("button", { name: /Standard.*No instant fee/ })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("shows the forecast's Add a planned item above the section tabs on a phone, once, and opens its form", async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 390;
+    try {
+      overrides.set("GET /api/admin/banking/cash-forecast/inputs", () =>
+        response({ items: [], settings: { floor_cents: null, last_year_receipts: {}, updated_at: null }, kinds: ["other"], cadences: ["once"] }),
+      );
+      overrides.set("GET /api/admin/banking/cash-forecast", () => response({
+        fetched_at: "2026-11-05T15:00:00.000Z", today: "2026-11-05", window_end: "2027-01-31",
+        opening: { bank_usd: 4321, partial: false, card_owed_usd: 0 }, expected_available: false, weeks: [],
+        lowest: { booked: null, expected: null, booked_with_hire: null, expected_with_hire: null }, method: {}, missing: [],
+      }));
+      render(
+        <MemoryRouter initialEntries={["/admin/banking?tab=forecast"]}>
+          <BankingPage />
+        </MemoryRouter>,
+      );
+      const add = await screen.findByRole("button", { name: "Add a planned item" });
+      const tabs = screen.getByRole("navigation", { name: "Banking section" });
+      expect(add.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(screen.getAllByRole("button", { name: "Add a planned item" })).toHaveLength(1);
+      // the payout buttons belong to Payouts: they are not on this section
+      expect(screen.queryByRole("group", { name: "Payout actions" })).toBeNull();
+      fireEvent.click(add);
+      expect(await screen.findByLabelText("Amount ($)", { exact: true })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Add a planned item" })).toBeNull();
+    } finally {
+      window.innerWidth = width;
+    }
   });
 });

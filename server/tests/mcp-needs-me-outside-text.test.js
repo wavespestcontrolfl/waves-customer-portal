@@ -1,7 +1,7 @@
 'use strict';
 
 // The admin MCP `needs_me` never returns the body of an alert that can carry an outside sender's
-// words (a customer text, an unknown texter on a tracking line, an email subject, a Messenger message). Only categories whose
+// words (a customer text, an unknown texter on a tracking line, an email subject). Only categories whose
 // body our code writes keep `why`. No database, Twilio or model is reached.
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 jest.mock('../services/logger', () => ({ warn: jest.fn(), error: jest.fn(), info: jest.fn() }));

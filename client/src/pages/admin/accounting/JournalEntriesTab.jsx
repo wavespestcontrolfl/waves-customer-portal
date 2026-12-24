@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { PayeeName } from "../../../components/admin/BrandLogo";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   ActionFeedback,
@@ -47,7 +48,7 @@ function EntryDetails({ entry, onStartReverse }) {
             <tr key={line.id}>
               <td className="py-1 align-top">
                 {line.account_name} <span className="text-[var(--text-secondary)]">{line.account_code}</span>
-                {line.vendor_name ? <span className="block text-[var(--text-secondary)]">{line.vendor_name}</span> : null}
+                {line.vendor_name ? <span className="block text-[var(--text-secondary)]"><PayeeName of={line.vendor_name} /></span> : null}
               </td>
               <td className="py-1 pl-2 text-right align-top u-nums whitespace-nowrap">{line.debit_cents ? formatCents(line.debit_cents) : ""}</td>
               <td className="py-1 pl-2 text-right align-top u-nums whitespace-nowrap">{line.credit_cents ? formatCents(line.credit_cents) : ""}</td>
@@ -374,9 +375,10 @@ export default function JournalEntriesTab({ onChanged }) {
   }, [loadAccounts]);
 
   useEffect(() => {
-    const timer = setTimeout(() => { setOffset(0); setTerm(search.trim()); }, 250);
+    // Only new typing goes back to page one: on opening, this undid a quick tap on Next page.
+    const timer = search.trim() !== term && setTimeout(() => { setOffset(0); setTerm(search.trim()); }, 250);
     return () => clearTimeout(timer);
-  }, [search]);
+  }, [search, term]);
 
   const check = analyzeEntryLines(lines);
 
@@ -517,17 +519,17 @@ export default function JournalEntriesTab({ onChanged }) {
             ) : null}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="je-date">Entry Date (ET)</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="je-date">Entry date (ET)</label>
                 <Input id="je-date" type="date" required value={entryDate} onChange={(e) => { entryPost.clear(); setEntryDate(e.target.value); }} />
               </div>
               <div>
-                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="je-type">Entry Type</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="je-type">Entry type</label>
                 <Select id="je-type" value={entryType} onChange={(e) => setEntryType(e.target.value)}>
-                  <option value="adjusting">Adjusting Entry</option>
+                  <option value="adjusting">Adjusting entry</option>
                   <option value="operational">Operational</option>
                   <option value="depreciation">Depreciation</option>
-                  <option value="opening_balance">Opening Balance</option>
-                  <option value="closing">Period Closing</option>
+                  <option value="opening_balance">Opening balance</option>
+                  <option value="closing">Period closing</option>
                 </Select>
               </div>
               <div>
@@ -548,8 +550,8 @@ export default function JournalEntriesTab({ onChanged }) {
                 </Button>
               </div>
               {lines.map((line, idx) => (
-                <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                  <div className="sm:col-span-5">
+                <div key={idx} className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+                  <div className="min-w-0 basis-full sm:flex-1">
                     <Select
                       aria-label={`Account line ${idx + 1}`}
                       value={line.accountId}
@@ -557,11 +559,11 @@ export default function JournalEntriesTab({ onChanged }) {
                     >
                       <option value="">Select account...</option>
                       {accounts.map((a) => (
-                        <option key={a.id} value={a.id}>{a.code} — {a.name}</option>
+                        <option key={a.id} value={a.id}>{a.code} {a.name}</option>
                       ))}
                     </Select>
                   </div>
-                  <div className="sm:col-span-3">
+                  <div className="min-w-0 flex-1 sm:w-36 sm:flex-none">
                     <Input
                       aria-label={`Debit line ${idx + 1}`}
                       inputMode="decimal"
@@ -570,7 +572,7 @@ export default function JournalEntriesTab({ onChanged }) {
                       onChange={(e) => updateLine(idx, { debit: e.target.value, credit: e.target.value ? "" : line.credit })}
                     />
                   </div>
-                  <div className="sm:col-span-3">
+                  <div className="min-w-0 flex-1 sm:w-36 sm:flex-none">
                     <Input
                       aria-label={`Credit line ${idx + 1}`}
                       inputMode="decimal"
@@ -579,13 +581,13 @@ export default function JournalEntriesTab({ onChanged }) {
                       onChange={(e) => updateLine(idx, { credit: e.target.value, debit: e.target.value ? "" : line.debit })}
                     />
                   </div>
-                  <div className="sm:col-span-1 text-right">
-                    {lines.length > 2 ? (
+                  {lines.length > 2 ? (
+                    <div className="shrink-0">
                       <Button variant="ghost" size="sm" onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))}>
                         Remove
                       </Button>
-                    ) : null}
-                  </div>
+                    </div>
+                  ) : null}
                 </div>
               ))}
             </div>
@@ -626,17 +628,17 @@ export default function JournalEntriesTab({ onChanged }) {
               </div>
             </div>
             <div>
-              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="xf-from">From Account (Credit)</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="xf-from">From account (credit)</label>
               <Select id="xf-from" required value={xferFrom} onChange={(e) => setXferFrom(e.target.value)}>
                 <option value="">Select source account...</option>
-                {bsAccounts.map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
+                {bsAccounts.map((a) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}
               </Select>
             </div>
             <div>
-              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="xf-to">To Account / Card Paid (Debit)</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="xf-to">To account or card (debit)</label>
               <Select id="xf-to" required value={xferTo} onChange={(e) => setXferTo(e.target.value)}>
                 <option value="">Select destination account...</option>
-                {bsAccounts.map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
+                {bsAccounts.map((a) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}
               </Select>
             </div>
             <div>
@@ -663,7 +665,7 @@ export default function JournalEntriesTab({ onChanged }) {
               Original entries are never deleted. This posts an exact mirror entry swapping debits and credits.
             </p>
             <div>
-              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="rev-date">Reversal Date</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="rev-date">Reversal date</label>
               <Input id="rev-date" type="date" required value={reverseDate} onChange={(e) => { reversePost.clear(); setReverseDate(e.target.value); }} />
             </div>
             <div>

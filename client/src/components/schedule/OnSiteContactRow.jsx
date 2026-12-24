@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button, buttonStyles } from '../ui/Button';
 import CallBridgeLink from '../admin/CallBridgeLink';
 import CustomerSmsPanel from '../admin/customer360/CustomerSmsPanel';
+import BeforeYouGoBox from './BeforeYouGoBox';
 
 const TECH_CARD = { bg: '#FAFAFA', border: '#E4E4E7', text: '#18181B', muted: '#71717A' };
 
@@ -13,7 +14,6 @@ export function buildOnSiteMessageTarget(isAdminRole, svc, contact) {
   if (!isAdminRole || !svc?.id || !contact?.phone) return null;
   return {
     customer: { id: null, firstName: contact.name || 'On-site contact', lastName: '', phone: contact.phone },
-    greetingFirstName: null,
     onSiteVisitId: svc.id,
     subtitle: [contact.roleLabel || 'On-site contact', svc.serviceType || svc.service_type].filter(Boolean).join(' · '),
   };
@@ -23,11 +23,13 @@ export function buildOnSiteMessageTarget(isAdminRole, svc, contact) {
  * Shared admin-facing On-Site Contact block for JobDrawer, MobileAppointmentDetailSheet,
  * and ScheduleCustomerSidebar. Reserve alert text for the opt-out notice.
  */
-export default function OnSiteContactRow({ contact, visitId, onMessage, className = '' }) {
+export default function OnSiteContactRow({ contact, visitId, onMessage, nameButtons = false, className = '' }) {
   if (!contact || !contact.name) return null;
   const phone = contact.phone || '';
   const displayPhone = contact.formattedPhone || phone;
   const optedOut = contact.smsOptedOut === true;
+  // Today draws the customer's own Call and Text right below: the name says whose these are.
+  const whom = nameButtons ? ` ${contact.name.trim().split(/\s+/)[0]}` : '';
 
   return (
     <div
@@ -69,7 +71,7 @@ export default function OnSiteContactRow({ contact, visitId, onMessage, classNam
             styledButton
             className={buttonStyles({ density: 'touch', className: 'flex-1 !min-h-12' })}
           >
-            Call
+            {`Call${whom}`}
           </CallBridgeLink>
           {typeof onMessage === 'function' && (
             <Button
@@ -78,7 +80,7 @@ export default function OnSiteContactRow({ contact, visitId, onMessage, classNam
               onClick={() => onMessage(contact)}
               className="flex-1 !min-h-12"
             >
-              Text
+              {`Text${whom}`}
             </Button>
           )}
         </div>
@@ -88,8 +90,6 @@ export default function OnSiteContactRow({ contact, visitId, onMessage, classNam
 }
 
 export function OnSiteContactSection({ service, canMessage, onMessage, onClose, wrapMessage, className = '' }) {
-  const contact = resolveOnSiteContact(service);
-  if (!contact?.name) return null;
   const handleMessage = canMessage && typeof onMessage === 'function'
     ? (c) => {
       const open = () => { onClose?.(); onMessage(service, c); };
@@ -97,22 +97,30 @@ export function OnSiteContactSection({ service, canMessage, onMessage, onClose, 
       else open();
     }
     : undefined;
-  return (
-    <div className={className}>
-      <OnSiteContactRow contact={contact} visitId={service.id} onMessage={handleMessage} />
-    </div>
-  );
+  const row = (contact) => (contact?.name
+    ? <div className={className}><OnSiteContactRow contact={contact} visitId={service.id} onMessage={handleMessage} /></div>
+    : null);
+  if (!service?.id) return row(resolveOnSiteContact(service));
+  return <BeforeYouGoBox visitId={service.id} className={className}>{(saved) => row(resolveOnSiteContact(service) || saved)}</BeforeYouGoBox>;
 }
 
 export function JobOnSiteContactSection({ job }) {
+  if (!job?.id) return null;
+  return (
+    <BeforeYouGoBox visitId={job.id}>
+      {(saved) => <JobOnSiteContact job={job} contact={resolveOnSiteContact(job) || saved} />}
+    </BeforeYouGoBox>
+  );
+}
+
+export function JobOnSiteContact({ job, contact, nameButtons = false }) {
   const [smsOpen, setSmsOpen] = useState(false);
-  const contact = resolveOnSiteContact(job);
   useEffect(() => { setSmsOpen(false); }, [job?.id]);
   if (!contact?.name) return null;
   return (
     <>
       <div className="mb-3">
-        <OnSiteContactRow contact={contact} visitId={job.id} onMessage={() => setSmsOpen(true)} />
+        <OnSiteContactRow contact={contact} visitId={job.id} nameButtons={nameButtons} onMessage={() => setSmsOpen(true)} />
       </div>
       {contact.phone && smsOpen && (
         <CustomerSmsPanel
@@ -120,7 +128,6 @@ export function JobOnSiteContactSection({ job }) {
           customer={{ id: null, firstName: contact.name, lastName: '', phone: contact.phone }}
           subtitle={[contact.roleLabel || 'On-site contact', job.service_type].filter(Boolean).join(' · ')}
           onSiteVisitId={job.id}
-          quickReplies={null}
           layout="sheet"
           isAdmin
           markReadOnOpen

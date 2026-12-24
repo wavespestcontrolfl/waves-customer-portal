@@ -11,11 +11,21 @@
  * themselves, and unknown stays unknown (null) rather than being guessed at.
  */
 
-const HEARD_ABOUT_OPTIONS = new Set([
-  'google_search', 'google_maps', 'chatgpt', 'other_ai',
-  'facebook_instagram', 'facebook_group', 'nextdoor', 'yelp', 'friend_neighbor',
-  'truck_yard_sign', 'other',
-]);
+// Allowed answer -> the words staff see (HEARD_ABOUT_LABELS in LeadsTabs.jsx).
+const HEARD_ABOUT_LABELS = {
+  google_search: 'Google search',
+  google_maps: 'Google Maps / Business Profile',
+  chatgpt: 'ChatGPT',
+  other_ai: 'Another AI assistant',
+  facebook_instagram: 'Facebook or Instagram',
+  facebook_group: 'Facebook group',
+  nextdoor: 'Nextdoor',
+  yelp: 'Yelp',
+  friend_neighbor: 'Friend or neighbor',
+  truck_yard_sign: 'Truck or yard sign',
+  other: 'Other',
+};
+const HEARD_ABOUT_OPTIONS = new Set(Object.keys(HEARD_ABOUT_LABELS));
 
 function sanitizeHeardAbout(value) {
   const key = String(value || '').trim().toLowerCase();
@@ -49,8 +59,9 @@ function heardAboutFromBody(body) {
 }
 
 // SQL fragments for the "never overwrite a recorded answer" UPDATE: the
-// answer lands only while the row's heard_about is empty/NULL, and the prompt
-// rides the same condition so a stored answer never gains a mismatched prompt.
+// answer lands only while the row's heard_about is NULL. '' means staff cleared
+// the box, and that stays. The prompt rides the same condition so a stored
+// answer never gains a mismatched prompt.
 // UPDATE right-hand sides read the row's OLD values, so both columns see the
 // same pre-write state in one statement. Returns plain field updates for a knex
 // `.update()`; pass the knex instance as `db`. Empty object when nothing to
@@ -58,9 +69,9 @@ function heardAboutFromBody(body) {
 function heardAboutFillIfEmpty(db, { heardAbout, heardAboutPrompt } = {}) {
   if (!heardAbout) return {};
   return {
-    heard_about: db.raw("CASE WHEN COALESCE(heard_about, '') = '' THEN ?::text ELSE heard_about END", [heardAbout]),
+    heard_about: db.raw('CASE WHEN heard_about IS NULL THEN ?::text ELSE heard_about END', [heardAbout]),
     heard_about_prompt: db.raw(
-      "CASE WHEN COALESCE(heard_about, '') = '' THEN ?::text ELSE heard_about_prompt END",
+      'CASE WHEN heard_about IS NULL THEN ?::text ELSE heard_about_prompt END',
       [heardAboutPrompt || null],
     ),
   };
@@ -100,7 +111,39 @@ function heardAboutFromCallReferral(text) {
   return null;
 }
 
+// ── Staff edits (the "How did you find us?" box on a lead) ────────────────
+// The columns a save changes, for a lead read under its row lock. A cleared box
+// is stored as '' (NULL = never answered), so no text, call, email or form puts
+// the answer back. The follow-up ("What did you ask it?") belongs to the old
+// answer and goes with it.
+function staffHeardAboutUpdate(body, lead) {
+  const raw = body?.heard_about;
+  if (raw === undefined) return {};
+  const answer = raw === null ? '' : raw;
+  if (answer !== '' && !(typeof answer === 'string' && HEARD_ABOUT_OPTIONS.has(answer))) {
+    throw Object.assign(new Error('Choose an answer from the list'), { statusCode: 400, isOperational: true });
+  }
+  // The same answer picked again is recorded too: it is now the staff's own.
+  if (answer === (lead.heard_about || '')) return answer ? { heard_about: answer } : {};
+  return { heard_about: answer, heard_about_prompt: null };
+}
+
+const heardAboutLabel = (value) => HEARD_ABOUT_LABELS[value] || value || 'blank';
+const heardAboutHistory = (before, after) => (before === after
+  ? `How they found us: ${heardAboutLabel(after)}, confirmed`
+  : `How they found us: ${heardAboutLabel(before)} → ${heardAboutLabel(after)}`);
+
+// Undoing a rejected call never removes an answer staff picked, even when it is
+// the same answer the call wrote. Lead history is the record of a staff edit.
+// For an UPDATE of `leads` that already holds the row lock.
+const STAFF_EDITED_HEARD_ABOUT_SQL = `EXISTS (SELECT 1 FROM lead_activities
+  WHERE lead_activities.lead_id = leads.id AND jsonb_exists(lead_activities.metadata::jsonb, 'heard_about'))`;
+
 module.exports = {
+  STAFF_EDITED_HEARD_ABOUT_SQL,
+  staffHeardAboutUpdate,
+  heardAboutHistory,
+  HEARD_ABOUT_LABELS,
   HEARD_ABOUT_OPTIONS,
   HEARD_ABOUT_PROMPT_MAX,
   HEARD_ABOUT_PROMPT_KEYS,

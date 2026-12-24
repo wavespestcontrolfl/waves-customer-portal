@@ -95,7 +95,7 @@ function GapPromptMicButton({ prompt, serviceId, disabled, onAnswer }) {
   const busy = starting || uploading;
   return (
     <Button type="button" size="sm" variant="secondary" disabled={disabled || busy} onClick={toggle}>
-      {listening ? 'Stop' : busy ? 'Hearing…' : 'Speak answer'}
+      {listening ? 'Stop' : busy ? 'Hearing…' : 'Speak'}
     </Button>
   );
 }
@@ -235,7 +235,7 @@ function EstimateStageCard({ pending, locked, onDismiss, onConfirm }) {
       </div>
       <div className="flex items-center gap-2">
         <Button type="button" size="sm" variant="secondary" disabled={locked} onClick={onDismiss}>Dismiss</Button>
-        <Button type="button" size="sm" variant="primary" disabled={locked} onClick={onConfirm}>✓ Open bar</Button>
+        <Button type="button" size="sm" variant="primary" disabled={locked} onClick={onConfirm}>✓ Open</Button>
       </div>
     </div>
   );
@@ -280,7 +280,7 @@ export function OneBreathCloseoutStrip({ closeout, locked = false }) {
                   {chk.text}
                   {chk.heard && <span className="tech-visit-heard block mt-0.5">{`Heard: \u201C${chk.heard}\u201D`}</span>}
                 </span>
-                <Button type="button" variant="secondary" className="tech-visit-action" disabled={locked} onClick={() => closeout.dismissInternalCheck(idx)}>✓ Got it</Button>
+                <Button type="button" variant="secondary" className="tech-visit-action" disabled={locked} onClick={() => closeout.dismissInternalCheck(idx)}>✓ Done</Button>
               </li>
             ))}
           </ul>

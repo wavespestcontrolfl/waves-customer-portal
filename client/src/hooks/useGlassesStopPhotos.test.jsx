@@ -113,7 +113,7 @@ describe('top bar', () => {
     queue = [item('3')];
     act(() => { document.dispatchEvent(new Event('visibilitychange')); });
     fireEvent.click(await screen.findByRole('button', { name: /glasses controls/i }));
-    expect(await screen.findByText(/1 glasses photo is still on this phone/)).toBeInTheDocument();
+    expect(await screen.findByText(/Glasses photos still on this phone: 1\./)).toBeInTheDocument();
     expect(uploads).toHaveLength(2);
   });
 });
@@ -165,12 +165,12 @@ describe('photos in a finish form', () => {
     const good = fetch.getMockImplementation();
     fetch.mockImplementation(async () => { throw new Error('offline'); });
     render(<VisitPhotoReview visit={{ id: 'visit-a' }} />);
-    const retry = await screen.findByRole('button', { name: 'Retry photos' });
+    const retry = await screen.findByRole('button', { name: 'Retry' });
     fetch.mockImplementation(good);
     visits['visit-a'].photos = [photo];
     fireEvent.click(retry);
     expect(await screen.findByText('Photos on this visit (1)')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Retry photos' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   });
 
   it('shows nothing for a completed visit', async () => {

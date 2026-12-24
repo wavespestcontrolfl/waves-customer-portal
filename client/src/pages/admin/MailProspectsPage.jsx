@@ -13,8 +13,8 @@ import { formatETDate, formatETDateOnly } from "../../lib/timezone";
 
 const VIEWS = [
   { key: "live", label: "Homes" },
-  { key: "not_eligible", label: "Not eligible" },
-  { key: "unmatched", label: "No match yet" },
+  { key: "not_eligible", label: "Ineligible" },
+  { key: "unmatched", label: "Unmatched" },
 ];
 const GROUP_LABELS = { eligible: "Card", held_back: "Held back" };
 // One plain label for each reason the run writes (services/mail/new-home-list.js). An unknown code shows as it is.
@@ -258,8 +258,8 @@ export default function MailProspectsPage({ embedded = false }) {
           <div className="mb-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
             <CountCard label="Get a card" value={data.counts.eligible} />
             <CountCard label="Held back" value={data.counts.heldBack} note="No card: the comparison group" />
-            <CountCard label="Not eligible" value={data.counts.notEligible} />
-            <CountCard label="No match yet" value={data.counts.unmatched} />
+            <CountCard label="Ineligible" value={data.counts.notEligible} />
+            <CountCard label="Unmatched" value={data.counts.unmatched} />
           </div>
           <p className="mb-1 text-ui-body text-zinc-900">{runText(data)}</p>
           {data.priceCounts && <p className="mb-3 text-ui-body text-zinc-900">{priceCountsText(data.priceCounts)}</p>}

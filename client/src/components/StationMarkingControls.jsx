@@ -191,7 +191,7 @@ export function StationSelectedControls({
         onClick={onRemove}
         style={{ padding: '4px 12px', borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: disabled ? 'default' : 'pointer', background: 'transparent', color: dark ? '#f87171' : '#b91c1c', border: `1px solid ${dark ? '#7f1d1d' : '#fecaca'}`, opacity: disabled ? 0.5 : 1 }}
       >
-        {selected.id ? 'Retire station' : 'Remove pin'}
+        {selected.id ? 'Retire station' : 'Remove'}
       </button>
     </>
   );

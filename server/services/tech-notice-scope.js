@@ -5,7 +5,7 @@ const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 // Route notices expire at the end of the visit's ET day. Watering notes
 // follow the actual completion day. Keep disputes and standing notes.
-const DAY_SCOPED_NOTICE_TYPES_SQL = "'customer_visit_photos', 'tech_open_visit_nudge', 'tech_clock_out_reminder', 'schedule_block_reminder'";
+const DAY_SCOPED_NOTICE_TYPES_SQL = "'customer_visit_photos', 'tech_open_visit_nudge', 'tech_clock_out_reminder', 'tech_clock_notice', 'schedule_block_reminder', 'truck_left_stop'";
 const ISO_TS_PATTERN = '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}(:?[0-9]{2})?)$';
 
 function pastDayRouteNoticeSql(alias, today) {
@@ -41,6 +41,17 @@ function pastDayRouteNoticeSql(alias, today) {
   };
 }
 
+// A visit's arrival, to the microsecond. A moved visit keeps its row and gets a new one.
+const arrivalSql = (alias) => `to_char(${alias}.arrived_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS')`;
+// "Finish Dana P.?" goes by itself once the visit is closed, moved, arrived at again or someone else's.
+const LEFT_STOP_CLOSED_SQL = "(tech_notifications.type = 'truck_left_stop' AND NOT EXISTS (SELECT 1 FROM scheduled_services ls"
+  + ` WHERE ls.id = CASE WHEN tech_notifications.payload->>'visit_id' ~* '${UUID_PATTERN}' THEN (tech_notifications.payload->>'visit_id')::uuid END`
+  + " AND ls.technician_id = tech_notifications.technician_id AND ls.status = 'on_site'"
+  + ` AND ${arrivalSql('ls')} = tech_notifications.payload->>'arrival'))`;
+
+// Not asked yet: the truck left less than 5 minutes ago (truck-left-stop.js).
+const LEFT_STOP_WAITING_SQL = "(tech_notifications.type = 'truck_left_stop' AND COALESCE(tech_notifications.payload->>'waiting', '') = 'true')";
+
 // Apply exactly the same live rules to Today and to the space available
 // for a milestone. A disabled detector no longer clears old tracking cards.
 function scopeRouteNotices(q, conn, today, unreadOnly = true) {
@@ -48,6 +59,8 @@ function scopeRouteNotices(q, conn, today, unreadOnly = true) {
   for (const type of ['storm_watch_alert', 'weather_safety_advisory']) {
     q = q.where(function fresh() { this.whereNot({ type }).orWhereRaw("created_at >= now() - interval '6 hours'"); });
   }
+  // Four days covers a weekend off (tech-win-alerts.js recent).
+  q = q.whereRaw("(type NOT IN ('scoreboard_win', 'tech_win') OR created_at >= now() - interval '96 hours')");
   const photos = require('./visit-prep-tech-alert');
   if (!require('../config/feature-gates').gateEnvValue('GATE_NOSHOW_DETECTOR')) {
     q = q.whereNot({ type: 'follow_through_tracking' });
@@ -56,6 +69,7 @@ function scopeRouteNotices(q, conn, today, unreadOnly = true) {
   const hidden = hiddenVisitCardSql('tech_notifications', today);
   const past = pastDayRouteNoticeSql('tech_notifications', today);
   q = q.whereRaw('NOT ' + hidden.sql, hidden.bindings).whereRaw('NOT ' + past.sql, past.bindings);
+  q = q.whereRaw('NOT ' + LEFT_STOP_CLOSED_SQL).whereRaw(`NOT ${LEFT_STOP_WAITING_SQL}`);
   return unreadOnly ? q.where({ read: false }) : q;
 }
-module.exports = { scopeRouteNotices, UUID_PATTERN, FEED_LIMIT };
+module.exports = { scopeRouteNotices, arrivalSql, UUID_PATTERN, FEED_LIMIT };

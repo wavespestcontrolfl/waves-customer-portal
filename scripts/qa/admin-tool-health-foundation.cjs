@@ -191,9 +191,9 @@ async function main() {
       failHealth = true;
       await desktop.reload();
       await desktop.getByText('Failed to load: HTTP 503', { exact: true }).waitFor();
-      await desktop.getByRole('button', { name: 'Try again' }).waitFor();
+      await desktop.getByRole('button', { name: 'Retry', exact: true }).waitFor();
       failHealth = false;
-      await desktop.getByRole('button', { name: 'Try again' }).click();
+      await desktop.getByRole('button', { name: 'Retry', exact: true }).click();
       await desktop.getByText('Circuit breaker open', { exact: true }).waitFor();
     });
 

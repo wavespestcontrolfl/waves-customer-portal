@@ -172,7 +172,9 @@ describe('bank lines -> money out', () => {
     const { totals } = classifySpend([
       line({ account: 'card-f', amount: 120, category: 'Supplies' }),
       line({ account: 'checking-a', amount: 60, category: 'Vehicle Expenses' }),
-      line({ account: 'card-f', amount: 200, category: 'Software & Technology' }),
+      line({ account: 'card-f', amount: 170, category: 'Software & Technology' }),
+      line({ account: 'card-f', amount: 30, category: 'AI Tools' }),
+      line({ account: 'card-f', amount: 25, category: 'Tools & Equipment', description: 'SITEONE LANDSCAPE' }),
       line({ account: 'checking-b', amount: 10, description: 'ANTHROPIC API' }),
       line({ account: 'card-f', amount: 2675, description: 'RETURNED MOBILE ACH' }),
       line({ account: 'checking-a', amount: 800, description: 'MERCURY TRANSFER PAYROLL' }),
@@ -181,7 +183,7 @@ describe('bank lines -> money out', () => {
       line({ account: 'checking-a', amount: 5, day: '2026-11-02' }),
       line({ account: 'checking-a', amount: 7, direction: 'credit', description: 'ZELLE FROM SOMEONE' }),
     ], opts);
-    expect(totals).toEqual({ products_fuel: 180, ai_software: 210, card_payments_off_feed: 0, other_spending: 0 });
+    expect(totals).toEqual({ products_fuel: 180, ai_software: 210, card_payments_off_feed: 0, other_spending: 25 });
   });
 });
 
@@ -424,8 +426,15 @@ describe('computeForecast', () => {
     expect(r.method.products_fuel_per_visit_usd).toBe(10);
   });
 
+  // Payments to a card outside the feed, by day. $869.05 a month is $200 a week (x 84 / 365).
+  const MONTHLY_200_A_WEEK = 869.05;
+  const cardPayments = (byDay, description = 'CAPITAL ONE ONLINE PMT') => Object.entries(byDay).map(([day, amount]) => ({
+    id: `${description}-${day}`, day, account: 'checking-b', direction: 'debit', amount, description, category: null,
+  }));
+  const regularPayments = () => cardPayments({ '2026-09-04': MONTHLY_200_A_WEEK, '2026-10-05': MONTHLY_200_A_WEEK });
+
   test('a card payoff plan replaces the off-feed card payment line; without one the tab asks for it', () => {
-    const lines = [{ id: 'p', day: '2026-10-05', account: 'checking-b', direction: 'debit', amount: 1600, description: 'CAPITAL ONE ONLINE PMT', category: null }];
+    const lines = regularPayments();
     const without = computeForecast(base({ bankLines: lines }));
     expect(without.weeks[1].money_out.card_payments_off_feed).toBe(200);
     expect(without.missing).toContainEqual({ kind: 'card_payoff_plan', weekly_usd: 200 });
@@ -438,6 +447,36 @@ describe('computeForecast', () => {
     expect(withPlan.weeks[3].money_out.card_payments_off_feed).toBe(0);
     expect(withPlan.weeks[2].money_out.planned).toBe(500);
     expect(withPlan.missing.find((m) => m.kind === 'card_payoff_plan')).toBeUndefined();
+  });
+
+  // The trailing window ends Sun Nov 1. weekly = the line's weekly rate; left = what the tab lists as left out.
+  test.each([
+    ['one payoff with nothing before it', { '2026-10-20': 9000 }, 0, 9000],
+    ['a payoff on top of a regular monthly payment: only the regular part stays', { '2026-09-08': MONTHLY_200_A_WEEK, '2026-10-08': MONTHLY_200_A_WEEK, '2026-10-20': 9000 }, 200, 9000],
+    ['a payoff three weeks after the last regular payment does not hide the regular part', { '2026-09-01': MONTHLY_200_A_WEEK, '2026-10-01': MONTHLY_200_A_WEEK, '2026-10-23': 9000 }, 200, 9000],
+    ['a payoff between two regular payments', { '2026-09-01': MONTHLY_200_A_WEEK, '2026-09-22': 9000, '2026-10-01': MONTHLY_200_A_WEEK }, 200, 9000],
+    ['$100 every Friday stays $100 a week', { '2026-09-04': 100, '2026-09-11': 100, '2026-09-18': 100, '2026-09-25': 100, '2026-10-02': 100, '2026-10-09': 100, '2026-10-16': 100, '2026-10-23': 100, '2026-10-30': 100 }, 100, null],
+    ['$100 every Friday and one payoff', { '2026-09-04': 100, '2026-09-11': 100, '2026-09-18': 100, '2026-09-25': 100, '2026-10-02': 100, '2026-10-09': 100, '2026-10-16': 100, '2026-10-23': 100, '2026-10-28': 9000, '2026-10-30': 100 }, 100, 9000],
+    ['a big payoff, then a small payment a month later', { '2026-09-20': 9000, '2026-10-22': 86.905 }, 20, 8913.1],
+    ['payments that stopped more than 35 days ago', { '2026-08-20': 700, '2026-09-20': 700 }, 0, 700],
+    ['the longest regular gap, 35 days, newest payment 35 days before the window ends', { '2026-08-23': MONTHLY_200_A_WEEK, '2026-09-27': MONTHLY_200_A_WEEK }, 200, null],
+    ['the shortest regular gap, 25 days, three payments', { '2026-09-10': MONTHLY_200_A_WEEK, '2026-10-05': MONTHLY_200_A_WEEK, '2026-10-30': MONTHLY_200_A_WEEK }, 200, null],
+    ['a new card with two payments so far', { '2026-10-01': MONTHLY_200_A_WEEK, '2026-10-31': MONTHLY_200_A_WEEK }, 200, null],
+  ])('off-feed card payments, %s', (_name, byDay, weekly, left) => {
+    const r = computeForecast(base({ bankLines: cardPayments(byDay) }));
+    expect(r.weeks[1].money_out.card_payments_off_feed).toBeCloseTo(weekly, 2);
+    expect(r.method.weekly_usd.card_payments_off_feed).toBeCloseTo(weekly, 2);
+    const fact = r.missing.find((m) => m.kind === 'card_payments_left_out');
+    if (left === null) expect(fact).toBeUndefined();
+    else expect(fact.usd).toBeCloseTo(left, 1);
+  });
+
+  test('off-feed card payments are matched per payee: two payoffs to different cards never make a monthly cost', () => {
+    const r = computeForecast(base({ bankLines: [
+      ...cardPayments({ '2026-09-20': 9000 }, 'AMEX EPAYMENT ACH PMT'), ...cardPayments({ '2026-10-20': 5000 }),
+    ] }));
+    expect(r.weeks[1].money_out.card_payments_off_feed).toBe(0);
+    expect(r.missing).toContainEqual({ kind: 'card_payments_left_out', usd: 14000 });
   });
 
   test('a hire is its own line to its last date; a real check (maybe another employee) never cancels it, but asks', () => {
@@ -454,7 +493,7 @@ describe('computeForecast', () => {
   });
 
   test('after a payoff plan ends, the trailing card payment line comes back', () => {
-    const lines = [{ id: 'p', day: '2026-10-05', account: 'checking-b', direction: 'debit', amount: 1600, description: 'CAPITAL ONE', category: null }];
+    const lines = regularPayments();
     const r = computeForecast(base({ bankLines: lines, items: [
       { kind: 'card_payoff', label: 'Short plan', amount_cents: 50000, cadence: 'once', first_date: '2026-11-09', last_date: '2026-11-15', active: true },
     ] }));
@@ -463,17 +502,17 @@ describe('computeForecast', () => {
   });
 
   test('a one-time payoff with no last date covers its own day only, then the card payment line comes back', () => {
-    const lines = [{ id: 'p', day: '2026-10-05', account: 'checking-b', direction: 'debit', amount: 1400, description: 'CAPITAL ONE', category: null }];
+    const lines = regularPayments();
     const r = computeForecast(base({ bankLines: lines, items: [
       { kind: 'card_payoff', label: 'Lump payoff', amount_cents: 300000, cadence: 'once', first_date: '2026-11-10', last_date: null, active: true },
     ] }));
-    expect(r.weeks[1].money_out.card_payments_off_feed).toBe(150); // Nov 9-15 less Nov 10 (175 a week, 25 a day)
-    expect(r.weeks[2].money_out.card_payments_off_feed).toBe(175);
+    expect(r.weeks[1].money_out.card_payments_off_feed).toBeCloseTo(200 * 6 / 7, 2); // Nov 9-15 less Nov 10
+    expect(r.weeks[2].money_out.card_payments_off_feed).toBe(200);
     expect(r.weeks[1].money_out.planned).toBe(3000);
   });
 
   test('a payoff plan that has ended leaves the card payment line in', () => {
-    const lines = [{ id: 'p', day: '2026-10-05', account: 'checking-b', direction: 'debit', amount: 1600, description: 'CAPITAL ONE', category: null }];
+    const lines = regularPayments();
     const r = computeForecast(base({ bankLines: lines, items: [
       { kind: 'card_payoff', label: 'Old plan', amount_cents: 50000, cadence: 'monthly', first_date: '2026-08-01', last_date: '2026-10-31', active: true },
     ] }));

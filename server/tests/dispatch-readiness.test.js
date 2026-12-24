@@ -15,10 +15,10 @@ test('a weather caution and a stock shortage survive missing readings and a bloc
   ]));
 });
 
-test('stock uses inventory units and does not count unselected conditional products', () => {
+test('stock uses inventory units; an unselected conditional product is only a reminder (owner 2026-12-22)', () => {
   const enough = { ...line, planMix: { amount: 64, amountUnit: 'fl_oz' } };
   const optional = { ...line, selected: false, product: { ...product, id: 'optional', inventory_on_hand: 0 } };
-  expect(dispatchReadiness({ ...base, lines: [enough, optional] }).issues).toEqual([]);
+  expect(dispatchReadiness({ ...base, lines: [enough, optional] }).issues).toEqual([{ kind: 'stock', status: 'low', label: 'Out, if needed: Synthetic liquid' }]);
 });
 
 test('a product repeated by an add-on uses the same selected line as its Job Card', () => {
@@ -84,9 +84,9 @@ describe('the stock label names the products (owner 2026-12-21)', () => {
     // Exactly one tank is enough: low, not short.
     expect(labels(tank(2.5))).toEqual([['low', 'Low stock: Crosscheck, 2.5 fl oz left']]);
     expect(labels(tank(0))).toEqual([['hold', 'Out of stock: Crosscheck']]);
-    // The plan's own amount decides when there is one, and an "if needed" product never does.
+    // The plan's own amount decides when there is one, and an "if needed" product is only a reminder.
     expect(labels(tank(2, { planMix: { amount: 1.5, amountUnit: 'fl_oz' } }))).toEqual([['low', 'Low stock: Crosscheck, 2 fl oz left']]);
-    expect(labels(tank(1, { selected: false }))).toEqual([]);
+    expect(labels(tank(1, { selected: false }))).toEqual([['low', 'Low, if needed: Crosscheck, 1 fl oz left']]);
   });
 });
 
@@ -135,4 +135,40 @@ test('the rig is never a readiness issue; only a missing carrier from BOTH sourc
   expect(summary(dilution, noCarrier).issues.some(issue => issue.kind === 'carrier')).toBe(false);
   expect(summary({ ...dilution, planMix: { ratePer1000: 2 } }, noCarrier).issues).toContainEqual({ kind: 'carrier', status: 'unknown', label: 'No carrier rate' });
   expect(summary({ ...dilution, planMix: { ratePer1000: 2 } }, { calibrated: true, source: 'protocol_default' }).issues.some(issue => issue.kind === 'carrier')).toBe(false);
+});
+
+describe('the phone row gets each low product by itself (owner 2026-12-22)', () => {
+  const jug = (name, onHand, change = {}) => ({ selected: true, planMix: null, product: { ...product, id: name, name, inventory_on_hand: onHand, inventory_unit: 'fl_oz', low_stock_threshold: 128 }, ...change });
+  const tiles = (...lines) => dispatchReadiness({ ...base, lines }).stock.map((tile) => [tile.name, tile.status, tile.note]);
+
+  test('out and short come first and red, low says what is left, and enough is left out', () => {
+    expect(tiles(jug('Crosscheck', 128), jug('Celsius', 10, { planMix: { amount: 25.25, amountUnit: 'fl_oz' } }), jug('Taurus', 0), jug('Plenty', 900))).toEqual([
+      ['Celsius', 'hold', '10 fl oz left, needs 25.25'], ['Taurus', 'hold', 'Out of stock'], ['Crosscheck', 'low', 'Low stock, 128 fl oz left'],
+    ]);
+  });
+
+  test('the bar is what is left against what is needed, else against four times the low mark', () => {
+    const shares = (...lines) => dispatchReadiness({ ...base, lines }).stock.map((tile) => tile.share);
+    expect(shares(jug('Taurus', 0))).toEqual([0]);
+    expect(shares(jug('Celsius', 10, { planMix: { amount: 40, amountUnit: 'fl_oz' } }))).toEqual([0.25]);
+    expect(shares(jug('Crosscheck', 128))).toEqual([0.25]);
+    expect(shares(jug('Busy', 200, { outlook: { unit: 'fl_oz', onHand: 200, onOrder: 0, need: 400, lowAt: 64 } }))).toEqual([0.5]);
+    expect(shares(jug('Blindside', 64, { selected: false }))).toEqual([0.125]);
+  });
+
+  test('an "if needed" product is never red, and one the visit also plans is said once', () => {
+    expect(tiles(jug('Blindside', 0, { selected: false }))).toEqual([['Blindside', 'low', 'If needed: out of stock']]);
+    expect(tiles(jug('Snapshot', 20), jug('Snapshot', 20, { hosted: true, addOnKey: 'area_addon_bed', selected: false }))).toEqual([['Snapshot', 'low', 'Low stock, 20 fl oz left']]);
+    expect(tiles(jug('Snapshot', 0), jug('Snapshot', 0, { hosted: true, addOnKey: 'area_addon_bed' }))).toEqual([['Snapshot', 'hold', 'Out of stock']]);
+  });
+});
+
+test('the Truck page lists each product once, with both applications added up in stock units', () => {
+  const addOn = (planMix) => ({ ...line, hosted: true, addOnKey: 'bed', planMix });
+  const products = (lines) => dispatchReadiness({ ...base, lines }).products;
+  expect(products([line])).toEqual([{ productId: 'product', name: 'Synthetic liquid', need: 2, unit: 'gal' }]);
+  expect(products([line, addOn({ amount: 64, amountUnit: 'fl_oz' })])).toEqual([expect.objectContaining({ need: 2.5 })]);
+  expect(products([line, line])).toEqual([expect.objectContaining({ need: 2 })]);
+  expect(products([line, addOn(null)])).toEqual([expect.objectContaining({ need: null })]);
+  expect(products([{ ...line, selected: false }])).toEqual([]);
 });

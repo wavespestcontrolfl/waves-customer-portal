@@ -137,7 +137,7 @@ describe('callback cards', () => {
     adminFetch.mockImplementation(async (url) => url.includes('offset=100')
       ? { ...feed, commitments: [second] } : { ...feed, has_more: true, next_offset: 100 });
     render(<FollowThroughCards ui={ui} />);
-    fireEvent.click(await screen.findByText('Load more'));
+    fireEvent.click(await screen.findByText('Load'));
     await screen.findByText('Second page callback');
     adminFetch.mockClear();
     fireEvent(window, new Event('focus'));
@@ -152,7 +152,7 @@ describe('callback cards', () => {
       ? new Promise((resolve) => { releasePage = () => resolve({ ...feed, commitments: [{ ...row, id: 'callback-2', description: 'Second page callback' }] }); })
       : Promise.resolve({ ...feed, has_more: true, next_offset: 100 }));
     render(<FollowThroughCards ui={ui} />);
-    fireEvent.click(await screen.findByText('Load more'));
+    fireEvent.click(await screen.findByText('Load'));
     await waitFor(() => expect(releasePage).toBeTypeOf('function'));
     adminFetch.mockClear();
     fireEvent(window, new Event('focus'));
@@ -166,7 +166,7 @@ describe('callback cards', () => {
     adminFetch.mockResolvedValueOnce({ ...feed, has_more: true, next_offset: 100 })
       .mockResolvedValueOnce({ ...feed, commitments: [{ ...row, id: 'callback-2', description: 'Second page callback' }] });
     render(<FollowThroughCards ui={ui} onSummary={onSummary} />);
-    fireEvent.click(await screen.findByText('Load more'));
+    fireEvent.click(await screen.findByText('Load'));
     await waitFor(() => expect(onSummary).toHaveBeenLastCalledWith({ enabled: true, open: 1, overdue: 0, hasMore: true }));
     await screen.findByText('Second page callback');
     expect(adminFetch).toHaveBeenLastCalledWith(LIST.replace('offset=0', 'offset=100'));

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Banking → Cash forecast (owner only; owner 2026-11-04 "A A A A").
 // The next 13 weeks for both checking accounts as one pool: money in, money out, and two end balances
 // each week (booked work only; booked plus expected new money once last year's months are set). The
@@ -9,6 +10,8 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ActionFeedback, Button, Card, Field, Input, Select, Table, THead, TBody, TR, TH, TD, useConfirmDialog } from "../ui";
 import { adminFetch } from "../../lib/adminFetch";
+import ActionSlider from "./ActionSlider";
+import { MobileCreateAction, MobileInlineFormReveal } from "./AdminMobileActionSlot";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 
 // Is the tab available? Owner only: the Banking page asks once per load, and the forecast inputs read
@@ -88,7 +91,8 @@ const MISSING_WORDS = {
   card_balance_unavailable: () => "A card balance could not be read, so what it owes is not counted.",
   stripe_balance_unavailable: () => "Stripe's balance could not be read, so money already charged is not counted.",
   card_not_in_feed: (m) => `Card ••${lastFour(m.account)} is not in the bank feed (last statement row ${day(m.last_day)}; ${usd(m.debits_30d_usd)} of charges in its last 30 days). Its charges are not counted.`,
-  card_payoff_plan: (m) => `Payments to cards outside the feed average ${usd(m.weekly_usd)} a week. Add a card payoff plan below to replace that line.`,
+  card_payoff_plan: (m) => `Repeat payments to cards outside the feed come to about ${usd(m.weekly_usd)} a week. Add a card payoff plan below to replace that line.`,
+  card_payments_left_out: (m) => `${usd(m.usd)} paid to cards outside the feed did not repeat from one month to the next, so it is not counted as a weekly cost. If another payoff is coming, add it below.`,
   last_year_months: (m) => `Expected new money needs last year's money in for ${(m.months || []).map(monthWords).join(", ")}. Add it under Settings below.`,
   draft_invoices: (m) => `${m.count} draft invoices (${usd(m.usd)}) were never sent. They are not counted.`,
   completed_visits_not_billed: (m) => `${m.count} finished visits (${usd(m.usd)}) in the last 90 days have no invoice. They are not counted.`,
@@ -278,8 +282,12 @@ function ForecastWeeks({ forecast, hasHire }) {
   const cols = 4 + (forecast.expected_available ? 1 : 0) + (hasHire ? 1 : 0);
   return (
     <Card style={{ padding: 16, marginBottom: 16 }}>
-      <div style={heading}>Week by week</div>
-      <Table>
+      <div className="forecast-weeks-head">
+        <div style={heading}>Week by week</div>
+        {/* Names the one balance a closed week shows on a phone or tablet. */}
+        <span className="forecast-weeks-caption">{forecast.expected_available ? "End, expected" : "End, booked only"}</span>
+      </div>
+      <Table layout="records" containerClassName="forecast-weeks">
         <THead>
           <TR>
             <TH>Week of</TH>
@@ -293,7 +301,7 @@ function ForecastWeeks({ forecast, hasHire }) {
         <TBody>
           {forecast.weeks.map((w) => (
             <Fragment key={w.week_start}>
-              <TR onClick={() => toggle(w.week_start)} className="[&>td]:align-middle" style={{ cursor: "pointer" }}>
+              <TR onClick={() => toggle(w.week_start)} className="forecast-week [&>td]:align-middle" data-expanded={open === w.week_start} style={{ cursor: "pointer" }}>
                 <TD>
                   {/* The button opens the week from a keyboard or a screen reader; a tap anywhere on the row still works. */}
                   <Button
@@ -310,18 +318,18 @@ function ForecastWeeks({ forecast, hasHire }) {
                     {day(w.week_start)}{w.days < 7 ? ` (${w.days} days)` : ""}
                   </Button>
                 </TD>
-                <TD className="u-nums">{usd(total(w.money_in))}</TD>
-                <TD className="u-nums">{usd(total(w.money_out) - w.money_out.hire)}</TD>
-                <TD className="u-nums">{usd(w.end_booked)}</TD>
-                {forecast.expected_available && <TD className="u-nums">{usd(w.end_expected)}</TD>}
-                {hasHire && <TD className="u-nums">{usd(w[hireKey(forecast)])}</TD>}
+                <TD data-label="Money in" className="u-nums">{usd(total(w.money_in))}</TD>
+                <TD data-label="Money out" className="u-nums">{usd(total(w.money_out) - w.money_out.hire)}</TD>
+                {/* forecast-week-end: the one balance a closed week shows on a phone (the line the chart leads with) */}
+                <TD data-label="End, booked only" className={forecast.expected_available ? "u-nums" : "u-nums forecast-week-end"}>{usd(w.end_booked)}</TD>
+                {forecast.expected_available && <TD data-label="End, expected" className="u-nums forecast-week-end">{usd(w.end_expected)}</TD>}
+                {hasHire && <TD data-label="With the hire" className="u-nums">{usd(w[hireKey(forecast)])}</TD>}
               </TR>
               {open === w.week_start && <WeekDetail week={w} colSpan={cols} />}
             </Fragment>
           ))}
         </TBody>
       </Table>
-      <div style={{ ...muted, marginTop: 8 }}>Tap a week to see its lines.</div>
     </Card>
   );
 }
@@ -359,7 +367,6 @@ function RepeatingBills({ bills, onChanged }) {
   return (
     <Card style={{ padding: 16, marginBottom: 16 }}>
       <div style={heading}>Repeating bills</div>
-      <div style={muted}>Bills the bank feed shows about once a month, 3 times or more. Each one counts on its own day instead of in the weekly average. Mark each one business or household once; the mark is a label only.</div>
       {bills.length === 0 && <div style={{ ...muted, marginTop: 8 }}>No bill repeats monthly in the bank feed yet.</div>}
       {bills.map((b) => (
         <div key={`${b.key}-${b.day_of_month}-${b.amount_usd}`} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "8px 0", borderBottom: "1px solid var(--border-subtle)" }}>
@@ -419,8 +426,8 @@ function ItemForm({ inputs, initial, onSave, onCancel }) {
       <Field label="First date"><Input type="date" value={form.first_date} onChange={set("first_date")} /></Field>
       <Field label="Last date (optional)"><Input type="date" value={form.last_date} onChange={set("last_date")} /></Field>
       <div style={{ display: "flex", gap: 8 }}>
-        <Button type="submit" disabled={saving}>Save</Button>
-        {onCancel && <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>}
+        <Button type="submit" disabled={saving} className="max-md:flex-1">Save</Button>
+        {onCancel && <Button type="button" variant="ghost" onClick={onCancel} className="max-md:flex-1">Cancel</Button>}
       </div>
       {error && <div style={{ gridColumn: "1 / -1" }}><ActionFeedback error>{error}</ActionFeedback></div>}
     </form>
@@ -462,24 +469,27 @@ function PlannedItems({ inputs, onChanged }) {
   return (
     <Card style={{ padding: 16, marginBottom: 16 }}>
       <div style={heading}>Planned money out</div>
-      <div style={muted}>Insurance, a health plan, a tax account, ads, a card payoff plan, a hire. A card payoff plan takes the place of the line for payments to cards outside the bank feed, from its first date to its last.</div>
       {inputs.items.map((it) => (editing === it.id
         ? <ItemForm key={it.id} inputs={inputs} initial={asForm(it)} onSave={update(it.id)} onCancel={() => setEditing(null)} />
         : (
-          <div key={it.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "8px 0", borderBottom: "1px solid var(--border-subtle)" }}>
-            <div>
+          <div key={it.id} className="flex flex-col gap-2 py-2 md:flex-row md:items-center md:justify-between" style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+            <div className="min-w-0">
               <div style={{ color: "var(--text-primary)" }}>{it.label} · {KIND_WORDS[it.kind] || it.kind}</div>
               <div style={muted}>{usd(it.amount_cents / 100)} {(CADENCE_WORDS[it.cadence] || it.cadence).toLowerCase()} from {day(it.first_date)}{it.last_date ? ` to ${day(it.last_date)}` : ""}</div>
             </div>
-            <div style={{ display: "flex", gap: 8 }}>
-              <Button type="button" variant="ghost" disabled={removing === it.id} onClick={() => setEditing(it.id)}>Edit</Button>
-              <Button type="button" variant="ghost" disabled={removing === it.id} onClick={() => remove(it)}>Remove</Button>
-            </div>
+            <ActionSlider
+              label={`${it.label} actions`}
+              className="md:shrink-0"
+              actions={[
+                { key: "edit", label: "Edit", disabled: removing === it.id, onClick: () => setEditing(it.id) },
+                { key: "remove", label: "Remove", quiet: true, disabled: removing === it.id, onClick: () => remove(it) },
+              ]}
+            />
           </div>
         )))}
       {editing === "new"
-        ? <ItemForm inputs={inputs} initial={EMPTY_ITEM} onSave={create} onCancel={() => setEditing(null)} />
-        : <div style={{ marginTop: 8 }}><Button type="button" onClick={() => setEditing("new")}>Add a planned item</Button></div>}
+        ? <MobileInlineFormReveal><ItemForm inputs={inputs} initial={EMPTY_ITEM} onSave={create} onCancel={() => setEditing(null)} /></MobileInlineFormReveal>
+        : <div style={{ marginTop: 8 }}><MobileCreateAction type="button" onClick={() => setEditing("new")}>Add a planned item</MobileCreateAction></div>}
       {error && <ActionFeedback error className="mt-2">{error}</ActionFeedback>}
       {confirmDialog}
     </Card>
@@ -526,13 +536,17 @@ function ForecastSettings({ settings, missing, onChanged }) {
         <Field label="Floor: the lowest cash you want both accounts to hold ($)">
           <Input value={floor} onChange={(e) => setFloor(e.target.value)} inputMode="decimal" />
         </Field>
-        <div style={muted}>Last year's money in by month, from your bank statements or tax records. It shapes the expected line by season.</div>
-        {months.map((m) => (
-          <Field key={m} label={`${monthWords(m)} ($)`}>
-            <Input value={receipts[m] ?? ""} onChange={(e) => setReceipts({ ...receipts, [m]: e.target.value })} inputMode="decimal" />
-          </Field>
-        ))}
-        <div><Button type="submit" disabled={!!state?.saving}>Save settings</Button></div>
+        {months.length > 0 && (
+          <fieldset style={{ display: "grid", gap: 8, border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+            <legend style={{ ...muted, padding: 0, marginBottom: 8 }}>Last year's money in by month</legend>
+            {months.map((m) => (
+              <Field key={m} label={`${monthWords(m)} ($)`}>
+                <Input value={receipts[m] ?? ""} onChange={(e) => setReceipts({ ...receipts, [m]: e.target.value })} inputMode="decimal" />
+              </Field>
+            ))}
+          </fieldset>
+        )}
+        <div><Button type="submit" className="max-md:w-full" disabled={!!state?.saving}>Save settings</Button></div>
         {state?.saved && <ActionFeedback>Saved.</ActionFeedback>}
         {state?.error && <ActionFeedback error>{state.error}</ActionFeedback>}
       </form>
@@ -577,7 +591,7 @@ export default function CashForecastTab() {
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, marginBottom: 12 }}>
-        <div style={muted}>The next 13 weeks for both checking accounts as one pool. Read {formatETDateTime(forecast.fetched_at)}.</div>
+        <div style={muted}>As of {formatETDateTime(forecast.fetched_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ET</div>
         <Button type="button" variant="primary" onClick={load} disabled={loading}>Refresh</Button>
       </div>
       {error && <ActionFeedback error onRetry={load} className="mb-4">The forecast could not be read again: {error}. These numbers are from the last read.</ActionFeedback>}

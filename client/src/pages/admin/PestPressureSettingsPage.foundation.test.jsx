@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PestPressureSettingsPage from "./PestPressureSettingsPage";
@@ -94,7 +94,7 @@ describe("Pest Pressure settings new UI foundation", () => {
     mount();
     await screen.findByText("Synthetic customer");
     fireEvent.click(screen.getByRole("switch", { name: "Show component breakdown to customers" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Saved. 1 field updated.");
     const saveCall = fetch.mock.calls.find(([url, options]) => url === "/api/admin/pest-pressure/config" && options?.method === "PUT");
     expect(JSON.parse(saveCall[1].body).showComponentBreakdownToCustomer).toBe(true);
@@ -118,7 +118,7 @@ describe("Pest Pressure settings new UI foundation", () => {
     expect(screen.getByRole("dialog", { name: "Override Pest Pressure score" })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("New displayed score (0–5)"), { target: { value: "3.7" } });
     fireEvent.change(screen.getByLabelText(/Reason \(required, audited\)/), { target: { value: "Corrected from technician notes" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save override" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(fetch.mock.calls.some(([url, options]) =>
       url === "/api/admin/pest-pressure/scores/service-1/override" && options?.method === "PUT"
       && options.body === JSON.stringify({ displayedScore: 3.7, reason: "Corrected from technician notes" }))).toBe(true));
@@ -203,7 +203,7 @@ describe("Pest Pressure score actions and refreshes", () => {
 
   it("validates negative weights, blank frequency windows, overlapping trend thresholds, and formats server errors cleanly", async () => {
     mount();
-    const saveBtn = await screen.findByRole("button", { name: /Save changes/ });
+    const saveBtn = await screen.findByRole("button", { name: /^Save$/ });
     expect(saveBtn).not.toBeDisabled();
 
     // Negative weight + compensating positive weight totals 100%, must still be rejected.
@@ -262,7 +262,7 @@ describe("Pest Pressure score actions and refreshes", () => {
     const scoreInput = await screen.findByLabelText("New displayed score (0–5)");
     fireEvent.change(scoreInput, { target: { value: "" } });
     fireEvent.change(screen.getByPlaceholderText(/Why are you overriding this score/), { target: { value: "Blank check" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save override" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Score must be a number between 0 and 5.")).toBeInTheDocument();
     expect(fetch.mock.calls.filter(([url, opts]) => String(url).includes("/override") && opts?.method === "PUT")).toHaveLength(0);
   });

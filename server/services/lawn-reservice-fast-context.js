@@ -17,6 +17,7 @@ const { resolveEligibility, recapServiceIdentity, loadRecapCatalogProducts } = r
 const { detectServiceLine } = require('./service-report/service-line-configs');
 const { pestLabels } = require('./reservice-request');
 const { etCalendarDayOf } = require('../utils/datetime-et');
+const { normalizeApplicationMethod } = require('../../shared/application-method.cjs');
 
 const SERVICE_KEY = 'lawn_re_service';
 // The application methods the sheet offers on a lawn row, in screen order: the
@@ -67,8 +68,6 @@ async function lawnReserviceIneligibleReason(svc, profile, knex) {
   return null;
 }
 
-const normalizedMethod = (value) => require('./complete-scheduled-service').normalizeServiceReportApplicationMethod(value);
-
 const positiveOrNull = (value) => {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? n : null;
@@ -86,12 +85,11 @@ const quantityUnit = (unit) => {
 // load lazily: complete-scheduled-service is a very large module.
 function lawnMethodChoices() {
   const {
-    normalizeServiceReportApplicationMethod,
     requiresSqftForReportApplication,
     requiresLinearFtForReportApplication,
   } = require('./complete-scheduled-service');
   return LAWN_METHODS
-    .filter(({ value }) => normalizeServiceReportApplicationMethod(value) === value && !requiresLinearFtForReportApplication(value))
+    .filter(({ value }) => normalizeApplicationMethod(value) === value && !requiresLinearFtForReportApplication(value))
     .map(({ value, label, common }) => ({ value, label, common: common === true, requiresSqft: requiresSqftForReportApplication(value, 'lawn') }));
 }
 
@@ -172,7 +170,7 @@ async function loadLastVisit(svc, knex, visitDate, catalogIds, methodValues = ne
     if (!id || !catalogIds.has(id) || seen.has(id)) continue;
     seen.add(id);
     const unit = quantityUnit(row.amount_unit);
-    const recordedMethod = normalizedMethod(row.application_method);
+    const recordedMethod = normalizeApplicationMethod(row.application_method);
     const areaValue = positiveOrNull(row.area_value);
     products.push({
       productId: row.product_id,
@@ -271,6 +269,8 @@ async function buildLawnReserviceFastContext(serviceId, knex = db) {
     stockAdvisory: require('./complete-scheduled-service').isStockAdvisoryCompletion({ service_type: svc.service_type }),
     lastVisit,
     ...(grassProductWarnings ? { grassProductWarnings } : {}),
+    // The month's weed mix, for the "Weed spots" card (gallons sprayed); null, the sheet keeps its product boxes.
+    weedMix: await require('./lawn-weed-mix').reserviceWeedMix(svc, knex),
     // The sheet shows its Wrap-up section (a sheet from before the section was permanent still reads this key).
     wrapUp: true,
     // GATE_ONE_TAP_REPORT: the sheet reads no note for products (its "fill from the note" tap goes); the note's mic

@@ -21,14 +21,21 @@ Verification uses only the managed local frontend and synthetic intercepted APIs
 
 ## Recovery and focus behavior
 
-- Activity metrics and the digest remain above the inbox and expanded by default. Email row accessible names retain their sender, unread/draft status, category, time, subject and snippet.
+- Activity metrics and the digest sit folded under the mail (2026-12-22); a failed read opens them. Email row accessible names retain their sender, unread/draft status, category, time, subject and snippet.
 - Connection checks, inbox searches, blocked senders, linked messages and conversations expose loading and retryable failures separately from empty results. A failed refresh after returning to Email can be retried without losing the retained reply. HTTP-200 payload errors remain failures; failed activity/count reads show unavailable values.
 - Mail actions show inline outcomes and hold a pending-action lock. Rejected archive, trash, star, classification and blocking requests preserve the previous message, reply or entered address. Partial Gmail block warnings remain visible. Send cleanup requires the existing endpoint's success response and Gmail message id. Unknown outcomes retain drafts and block another send until an explicit Sent-folder verdict; accepted outcomes remain protected if refresh or storage fails. Opening, editing or discarding a compose draft clears its transient feedback without releasing the persisted send guard.
 - A late read or send for an earlier email cannot supersede the selected conversation's request. Manual selection invalidates pending linked-message reads immediately, and mark-read failure feedback belongs to the selected message. Draft revisions protect edits made during pending sends and AI drafts; unusable AI responses report failure without replacing the draft.
 - Back to inbox returns to the original inbox history entry after row browsing, including a reload and browser Back/Forward. Direct-linked conversations replace their own entry when closed. The inbox count describes matching results even when an off-list linked message is pinned.
+- Email history shows the last received message, our answers after it, and always the opened email. Older messages fold behind one button.
 - The composer remains mounted while hidden so pending Quick Links guide work survives. Its header action keeps a stable identity when its label changes from New email to Resume draft, allowing Escape to restore keyboard focus.
 - The IB census keeps its existing baseline. One reviewed exception records the connection-status hook's removed disconnected-on-error fallback; its authenticated GET and admin-only server contract are unchanged, and no Intelligence Bar parity is claimed.
 - Older email date labels use the Eastern calendar date even in a UTC browser. This behavior change is covered separately from the visual refresh by a browser fixture at a UTC/Eastern date boundary.
+
+## Reply screen, signature and dictation (December 22, 2026)
+
+- Below 768px the reply is its own full-screen dialog, opened by the fixed Reply (or Resume reply) button. A sent or queued reply closes it; a refused or unconfirmed one stays open with its text. Closing keeps the draft.
+- The reply and New email each own a mic (`DictationButton`, `data-own-mic`). Words join the text as it is when they arrive. Send, Close, Discard and AI draft wait for them.
+- `GET /signature` returns the signature a send appends, or an empty string when a send would be refused. `?fresh=1` skips the 60-minute cache, and the next send uses what it read.
 
 ## Local verification results
 

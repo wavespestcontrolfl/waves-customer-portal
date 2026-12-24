@@ -72,7 +72,7 @@ function renderFieldShell() {
 it('opens the Emergency SOS drawer with two-vehicle eye flush wording, 1-tap calls, and loud missing-SDS fallback', async () => {
   renderFieldShell();
   fireEvent.click(screen.getByRole('button', { name: 'SOS' }));
-  expect(screen.getByRole('dialog', { name: 'Emergency SOS' })).toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: 'Emergency' })).toBeInTheDocument();
   expect(screen.getAllByText(/fresh-water tank or nearest hose spigot/i).length).toBeGreaterThanOrEqual(2);
   expect(screen.queryByText(/eyewash|65-gal/i)).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Call 911' })).toHaveAttribute('href', 'tel:911');
@@ -86,7 +86,7 @@ it('renders verified 24/7 hospitals and core emergency contacts in Today SOS whe
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
   renderFieldShell();
   fireEvent.click(screen.getByRole('button', { name: 'SOS' }));
-  expect(screen.getByRole('dialog', { name: 'Emergency SOS' })).toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: 'Emergency' })).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Call 911' })).toHaveAttribute('href', 'tel:911');
   expect(screen.getByText('Lakewood Ranch Medical Center')).toBeInTheDocument();
   expect(screen.getByText('Sarasota Memorial Hospital – Sarasota')).toBeInTheDocument();
@@ -129,16 +129,4 @@ it('opens the Mix drawer with morning route loads and offline top-off/spreader t
   fireEvent.change(prodSelect, { target: { value: 'Heritage G' } });
   expect(screen.getByText(/No dial number at 4\.5 lb\/1,000/i)).toBeInTheDocument();
   expect(screen.getByText(/#10½ at 2 lb \(Label number\)/i)).toBeInTheDocument();
-});
-
-it('opens the Walk-up Quote QR drawer from the 1-tap Quote QR pill', async () => {
-  renderFieldShell();
-  fireEvent.click(screen.getByRole('button', { name: 'Quote QR' }));
-  expect(screen.getByRole('dialog', { name: 'Walk-up Quote QR' })).toBeInTheDocument();
-  await waitFor(() => {
-    expect(screen.getByRole('img', { name: 'QR code for walk-up quote form' })).toHaveAttribute(
-      'src',
-      'data:image/png;base64,MOCKQR',
-    );
-  });
 });

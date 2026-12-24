@@ -26,7 +26,7 @@ vi.mock('../../components/tech/TechServicePhotosModal', () => ({ default: ({ ser
 vi.mock('../../components/tech/TechTreatmentZoneModal', () => ({ default: () => null }));
 vi.mock('../../components/tech/FieldLeadModal', () => ({ default: () => null }));
 vi.mock('../../components/ServiceRecapModal', () => ({ default: () => <div>Existing recap form</div> }));
-vi.mock('../admin/ProjectsPage', () => ({ ProjectDetail: ({ projectId, onDirtyChange, onClose }) => <div data-testid="project-detail" data-project-id={projectId}>
+vi.mock('../admin/ProjectsPage', () => ({ ProjectDetail: ({ projectId, typesRegistry, onDirtyChange, onClose }) => <div data-testid="project-detail" data-project-id={projectId} data-fields={Object.keys(typesRegistry || {}).join(',')}>
   <button onClick={() => onDirtyChange(true)}>Edit report</button>
   <button onClick={() => onDirtyChange(false)}>Save report</button>
   <button onClick={onClose}>Close report</button>
@@ -40,6 +40,7 @@ vi.mock('./VisitBriefPanel', () => ({ default: ({ stop, detail, onRetry, onPhoto
 </div> }));
 vi.mock('../admin/SchedulePage', () => ({ ProtocolPanel: ({ service, onClose }) => <div data-testid="job-card-panel" data-service-id={service.id}><button onClick={onClose}>Close job card</button></div> }));
 vi.mock('../../components/admin/PushSettingsV2', () => ({ default: () => <div>Push settings fixture</div> }));
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 import TechHomePage from './TechHomePage';
 
 const row = (id, overrides = {}) => ({ id, technicianId: 'tech-fixture', customerName: `Fixture ${id}`, address: '100 Example Lane', serviceType: 'Lawn care', scheduledDate: '2099-01-01', status: 'confirmed', windowStart: '09:00:00', windowEnd: '10:00:00', ...overrides });
@@ -48,6 +49,7 @@ const PROJECT_VISIT = { serviceType: 'WDO Inspection', completionProfile: { cate
 let rows;
 let scheduleFails;
 let briefStatus;
+let reportFieldsStatus;
 let fetchMock;
 let followThrough;
 
@@ -75,6 +77,8 @@ beforeEach(() => {
   rows = [row('one'), row('two', { status: 'en_route' }), row('other', { technicianId: 'other-tech' })];
   scheduleFails = false;
   briefStatus = 200;
+  reportFieldsStatus = 200;
+  _resetAdminReadCacheForTests();
   followThrough = {};
   mocks.navigationBusy.mockClear();
   fetchMock = vi.fn(async (path, options = {}) => {
@@ -93,6 +97,10 @@ beforeEach(() => {
       status = briefStatus;
       data = status === 200 ? { facts: { access: { accessNotes: 'Use the side gate' } } } : { error: status === 404 ? 'Not found' : 'Brief unavailable' };
     }
+    if (path.endsWith('/admin/projects/types')) {
+      status = reportFieldsStatus;
+      data = status === 200 ? { types: { wdo_inspection: { label: 'WDO Inspection' } } } : { error: 'Report fields unavailable' };
+    }
     if (path.includes('/tech/line')) data = { line: null };
     if (path.includes('/admin/schedule/held-visits')) data = { heldVisits: [{ call_log_id: 'call-held', kind: 'confirmed', time_label: '11:00 AM', minutes: 660, caller_name: 'Riley Example', address: { line1: '12 Test Lane', city: 'Bradenton' }, service: 'General Pest Control' }] };
     return { ok: status === 200, status, json: async () => data };
@@ -107,8 +115,8 @@ describe('Tech field workspace uses the existing route workflow', () => {
   it('shows visits from calls that are not on the calendar to an admin login only', async () => {
     const heldReads = () => fetchMock.mock.calls.filter(([path]) => String(path).includes('/held-visits'));
     mount('/admin/today', { role: 'admin', techRole: 'admin' });
-    expect(await screen.findByText('11:00 AM · Riley Example')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open in Dispatch' })).toBeInTheDocument();
+    expect(await screen.findByText('Riley Example')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Dispatch' })).toBeInTheDocument();
     expect(screen.queryByText('Shift time')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'My hours' })).not.toBeInTheDocument();
     cleanup();
@@ -116,7 +124,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
     mount('/admin/today', { role: 'technician', techRole: 'technician' });
     expect(await screen.findByText('Fixture one')).toBeInTheDocument();
     expect(heldReads()).toHaveLength(0);
-    expect(screen.queryByText('11:00 AM · Riley Example')).not.toBeInTheDocument();
+    expect(screen.queryByText('Riley Example')).not.toBeInTheDocument();
     expect(screen.getByText('Shift time')).toBeInTheDocument();
   });
 
@@ -221,14 +229,14 @@ describe('Tech field workspace uses the existing route workflow', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Today' }));
     expect(screen.queryByText('Recap clips')).not.toBeInTheDocument();
-    fireEvent.click(await screen.findByRole('button', { name: 'Open visit' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open' }));
     await screen.findByText('Recap clips');
     expect(screen.getByRole('button', { name: 'Uploading… (1)' })).toBeDisabled();
     expect(document.querySelector('input[type="file"]')).toBeDisabled();
     await act(async () => rejectFirstPut(new Error('Field upload interrupted')));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('field-recovery.jpg');
-    fireEvent.click(screen.getByRole('button', { name: 'Retry upload' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(putCount).toBe(2));
     expect(fetchMock.mock.calls.filter(([path]) => path.endsWith?.('/recap-media/presign'))).toHaveLength(1);
     expect(fetchMock.mock.calls.filter(([path]) => path.endsWith?.('/recap-one/confirm'))).toHaveLength(1);
@@ -266,7 +274,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Spray — perimeter' }));
     await waitFor(() => expect(finishPut).toBeTypeOf('function'));
     fireEvent.click(screen.getByRole('button', { name: 'Today' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Open visit' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open' }));
     expect(await screen.findByText('uploading')).toBeInTheDocument();
 
     await act(async () => finishPut());
@@ -276,7 +284,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
 
   it('brings the active visit ahead of an earlier pending stop', async () => {
     mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Open visit' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open' }));
     expect(await screen.findByText('Property brief for two')).toBeInTheDocument();
   });
 
@@ -293,7 +301,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
     await screen.findByText('Property brief for one');
     expect(screen.queryByRole('button', { name: 'En route', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'On site', exact: true })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Sync stop' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sync' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(`/api/tech/services/one/${endpoint}`, expect.objectContaining({ method: 'POST' })));
     expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
   });
@@ -303,7 +311,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
     mount('/admin/today?visit=row%3Aone');
     await screen.findByText('Property brief for one');
     expect(screen.queryByRole('button', { name: 'En route' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Quick Move' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Move' })).not.toBeInTheDocument();
   });
 
   it('does not resolve a pasted URL for another technician or fetch its property detail', async () => {
@@ -342,7 +350,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
     expect(screen.queryByRole('button', { name: 'On site' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Protocols' })).not.toBeInTheDocument();
     scheduleFails = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Retry route' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('button', { name: 'On site' })).toBeEnabled();
   });
 
@@ -488,6 +496,23 @@ describe('Tech field workspace uses the existing route workflow', () => {
     expect(screen.queryByText('Discard unsaved report edits?')).not.toBeInTheDocument();
     await waitFor(() => expect(screen.queryByTestId('project-detail')).not.toBeInTheDocument());
     expect(nativeConfirm).not.toHaveBeenCalled();
+  });
+
+  // Without its fields a report shows no findings and looks finished. The overlay says why, and the
+  // same open report gets its fields once they load.
+  it("says a report's fields did not load, and loads them into the open report on Try again", async () => {
+    rows = [row('one', { linkedProject: { id: 'existing-report', status: 'draft' } })];
+    reportFieldsStatus = 503;
+    mount('/admin/today/tools');
+    fireEvent.click(await screen.findByRole('button', { name: /Project Report/ }));
+    expect(await screen.findByText('Could not load the report fields.')).toBeInTheDocument();
+    expect(await screen.findByTestId('project-detail')).toHaveAttribute('data-fields', '');
+
+    reportFieldsStatus = 200;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.getByTestId('project-detail')).toHaveAttribute('data-fields', 'wdo_inspection'));
+    expect(screen.queryByText('Could not load the report fields.')).not.toBeInTheDocument();
+    expect(screen.getByTestId('project-detail')).toHaveAttribute('data-project-id', 'existing-report');
   });
 
   it('preserves owner-only estimating and the social feature gate in Tools', async () => {

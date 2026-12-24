@@ -145,7 +145,7 @@ function EntryRow({ entry, busyKey, editing, formError, onAction, onEdit, onCanc
       <EntryForm
         idPrefix={`edit-${entry.id}`}
         initial={formFromEntry(entry)}
-        submitLabel="Save changes"
+        submitLabel="Save"
         busy={busy}
         error={formError}
         onSubmit={(body) => onSaveEdit(entry, body)}
@@ -343,7 +343,7 @@ function MergeIntoPanel({ neighborhood, initialTarget = null, busy, error, onSea
         </>
       )}
       {(localError || error) && <ActionFeedback error>{localError || error}</ActionFeedback>}
-      <div className="flex flex-wrap gap-2">
+      <div className="u-mobile-slider flex flex-wrap gap-2">
         {picked && <Button disabled={busy || !preview} onClick={() => onMerge(picked)}>Merge</Button>}
         {picked && <Button variant="ghost" disabled={busy} onClick={unpick}>Pick another</Button>}
         <Button variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
@@ -526,16 +526,16 @@ function gateCodeSections({ onlyNeighborhood, unplaced, unplacedFailed, tab, fou
   return [
     { key: "neighborhoods", label: "Neighborhoods" },
     ...(!onlyNeighborhood ? [
-      { key: "needs_confirm", label: "Needs confirm" },
-      { key: "missing_codes", label: "Missing codes" },
+      { key: "needs_confirm", label: "Review" },
+      { key: "missing_codes", label: "Missing" },
     ] : []),
-    ...(showUnplacedTab ? [{ key: "unplaced", label: unplaced.length ? `Homes not placed (${unplaced.length})` : "Homes not placed" }] : []),
-    { key: "gates", label: "Entrances & exits" },
-    ...(found.available ? [{ key: "found", label: `Found in messages (${found.total})` }] : []),
+    ...(showUnplacedTab ? [{ key: "unplaced", label: unplaced.length ? `Unplaced (${unplaced.length})` : "Unplaced" }] : []),
+    { key: "gates", label: "Entrances" },
+    ...(found.available ? [{ key: "found", label: `Found (${found.total})` }] : []),
   ];
 }
 
-function deriveGateCodesView({ onlyNeighborhood, tab, unplaced, unplacedFailed, found, query }) {
+function deriveGateCodesView({ onlyNeighborhood, tab, unplaced, unplacedFailed, found, query, searching }) {
   const activeTab = onlyNeighborhood && FILTER_TABS.has(tab) ? "neighborhoods" : tab;
   const filter = FILTER_TABS.has(activeTab) ? activeTab : "all";
   const matchingUnplacedCount = query && !onlyNeighborhood && activeTab === "neighborhoods"
@@ -547,7 +547,8 @@ function deriveGateCodesView({ onlyNeighborhood, tab, unplaced, unplacedFailed, 
     sections: gateCodeSections({ onlyNeighborhood, unplaced, unplacedFailed, tab: activeTab, found }),
     showSearch: !onlyNeighborhood && SEARCH_TABS.has(activeTab),
     matchingUnplacedCount,
-    hideSuggestions: Boolean(onlyNeighborhood) || FILTER_TABS.has(activeTab),
+    // A search shows its matches directly under the bar, never below the duplicates list.
+    hideSuggestions: Boolean(onlyNeighborhood) || FILTER_TABS.has(activeTab) || searching,
   };
 }
 
@@ -663,7 +664,7 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
 
   const {
     activeTab, filter, sections, showSearch, matchingUnplacedCount, hideSuggestions,
-  } = deriveGateCodesView({ onlyNeighborhood, tab, unplaced, unplacedFailed, found, query });
+  } = deriveGateCodesView({ onlyNeighborhood, tab, unplaced, unplacedFailed, found, query, searching: Boolean(search.trim()) });
   const readSeq = useRef(0);
   // What the rows on screen were loaded for. A first page for a different
   // view (search, filter or linked neighborhood) drops the old rows at once,

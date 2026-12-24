@@ -12,8 +12,8 @@
  * automation (which requires customer_id). No backfill existed.
  *
  * Linking rule mirrors findSingleCustomerByPhone in twilio-voice-webhook.js
- * exactly: PRIMARY-phone-only (service-contact slot phones never auto-link —
- * see KNOWN_CALLER_PHONE_COLS commentary there), soft-deleted customers
+ * exactly: the primary phone, else a second phone staff saved (call-second-phone.js; service-contact slot
+ * phones never auto-link — see KNOWN_CALLER_PHONE_COLS commentary there), soft-deleted customers
  * excluded, and only an UNAMBIGUOUS single match links; 2+ customers sharing
  * a number stay unlinked.
  *
@@ -38,10 +38,11 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const { toE164 } = require('../utils/phone');
+const { toE164, phoneIdentityKey } = require('../utils/phone');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { syncVoiceMessageForCall } = require('./conversations');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+const { callerMatch, linkPatch } = require('./call-second-phone');
 
 // How far back each hourly run scans. Generous: the run is idempotent and the
 // candidate set (unlinked calls with a usable number) is small.
@@ -157,15 +158,12 @@ async function relinkUnattributedCalls({ now = new Date(), conn = db } = {}) {
       // external contact — forwarding legs surface them as From/To, and
       // linking on one re-creates the phantom-customer collapse the
       // processor's unlink guard exists to stop.
-      if (TWILIO_NUMBERS.isInternalNumber(contactPhone)) {
+      if (TWILIO_NUMBERS.isInternalNumber(contactPhone) || !isLinkableKey(contactPhone)) {
         skipped += 1;
         continue;
       }
-      if (!isLinkableKey(contactPhone)) {
-        skipped += 1;
-        continue;
-      }
-      const key = phoneLookupKey(contactPhone);
+      // One group per number: another country's can share these ten digits, and a second phone links only its own.
+      const key = phoneIdentityKey(contactPhone);
       if (!byKey.has(key)) byKey.set(key, []);
       byKey.get(key).push(call);
     }
@@ -177,7 +175,8 @@ async function relinkUnattributedCalls({ now = new Date(), conn = db } = {}) {
   let ambiguousOrUnmatched = 0;
   for (const [key, groupCalls] of byKey) {
     const callIds = groupCalls.map((c) => c.id);
-    const customer = await findSingleCustomerByKey(conn, key);
+    const phone = pickContactPhone(groupCalls[0]);
+    const { customer, linkStamp } = await callerMatch(conn, phone, await findSingleCustomerByKey(conn, phoneLookupKey(phone)));
     if (!customer) {
       ambiguousOrUnmatched += callIds.length;
       continue;
@@ -199,7 +198,7 @@ async function relinkUnattributedCalls({ now = new Date(), conn = db } = {}) {
       .whereNull('customer_id'))
       .whereRaw('transcription IS DISTINCT FROM ?', [TRANSCRIPTION_REJECTED_SENTINEL])
       .whereRaw(NOT_EXPLICITLY_UNLINKED_SQL)
-      .update({ customer_id: customer.id, updated_at: new Date() });
+      .update({ customer_id: customer.id, ...linkPatch(conn, linkStamp), updated_at: new Date() });
     if (updated > 0) {
       linked += updated;
       logger.info(`[call-relink] Linked ${updated} call(s) on ${maskPhone(key)} to customer ${customer.id}`);

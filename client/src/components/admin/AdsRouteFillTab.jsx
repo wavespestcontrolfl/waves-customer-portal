@@ -1,7 +1,9 @@
 // admin-ui-standard: v1
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { ActionFeedback, Badge, Button, Card } from "../ui";
 import AdsGapRulePanel from "./AdsGapRulePanel";
+import AdsLsaSimulationPanel from "./AdsLsaSimulationPanel";
+import { SourceLabel } from "./brandMarks";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -18,7 +20,7 @@ const PORTFOLIO_TONE = { tripped: "text-alert-fg", sync_stale: "text-alert-fg", 
 const ROW_TONE = { alert: "text-alert-fg font-medium", ok: "text-green-700 font-medium", warn: "text-amber-700 font-medium", default: "text-ink-primary" };
 const MODE_LABEL = { base: "Normal", spent: "Spent", stop: "1% stop" };
 const TRIGGER_LABEL = { auto: "Auto", manual: "Manual", advisor: "Advisor" };
-const PLATFORMS = [["google_ads", "Google Ads"], ["google_lsa", "LSA"], ["facebook", "Meta"]];
+const PLATFORMS = [["google_ads", "Google Ads"], ["google_lsa", "Google LSA"], ["facebook", "Meta"]];
 
 const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`, "Content-Type": "application/json" });
 const fmtWhen = (iso) => (iso ? formatETDateTime(iso, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "Not recorded");
@@ -125,7 +127,7 @@ function SpendWatchCard({ portfolio }) {
       <div role="progressbar" aria-label="Monthly ad spend cap usage" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} className="h-2.5 w-full overflow-hidden rounded-full bg-zinc-200">
         <div className="waves-progress-fill h-full" style={{ width: `${pct > 0 ? Math.max(pct, 2) : 0}%` }} />
       </div>
-      {platforms.length > 0 && <div className="text-ui-body text-ink-secondary u-nums">{platforms.map((item) => `${item.label} ${fmtDollars(item.amount)}`).join(" · ")} · Warns at {fmtDollars(p.warnDollars ?? 3600)} (80%)</div>}
+      {platforms.length > 0 && <div className="text-ui-body text-ink-secondary u-nums">{platforms.map((item) => <Fragment key={item.key}><SourceLabel kind={item.key}>{item.label} {fmtDollars(item.amount)}</SourceLabel> · </Fragment>)}Warns at {fmtDollars(p.warnDollars ?? 3600)} (80%)</div>}
       {p.error && <div className="text-ui-body text-alert-fg">{p.error}</div>}
       <div className="text-ui-body text-ink-secondary">{p.scopeNote}</div>
     </Card>
@@ -291,6 +293,7 @@ export default function AdsRouteFillTab() {
           ))}
         </div>
       )}
+      <AdsLsaSimulationPanel pool={data.capacityPool} />
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <StatusCard data={data} />
         <SpendWatchCard portfolio={data.portfolio} />

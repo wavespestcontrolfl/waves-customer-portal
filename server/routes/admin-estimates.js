@@ -42,7 +42,7 @@ const { freezeRoofPointsForEstimate } = require('../services/estimate-roof-point
 const { freezeExclusionStudioForEstimate } = require('../services/exclusion-studio-snapshot');
 const { freezeWalkthroughPhotosForEstimate, walkthroughFreezeField } = require('../services/estimate-walkthrough-snapshot');
 const fieldFindingPub = require('../services/field-finding-publication');
-const { freezePhotoAssessmentForEstimate } = require('../services/estimate-photo-assessment');
+const { freezePhotoAssessmentForEstimate, sendPreviewOffer: photoAssessmentPreviewOffer, sendChoice: photoAssessmentSendChoice, assertSendChoiceReady: assertPhotoAssessmentReady, sendResultField: photoAssessmentResultField } = require('../services/estimate-photo-assessment');
 const { soldByLive, setEstimateSoldBy, listSellerCandidates, loadSoldByForList, soldByRowFields } = require('../services/estimate-sold-by');
 const {
   buildEstimatePricingAudit,
@@ -109,6 +109,7 @@ const {
   lastCalledAtByEstimateId,
   lastCallOutcomeByEstimateId,
   stillDecidingByEstimateId,
+  handledByEstimateId,
   callTodayFields,
 } = require('../services/estimate-call-list');
 const {
@@ -685,7 +686,7 @@ function scheduledSendReceipt(row) {
   return (Array.isArray(attempts) ? attempts : []).findLast((entry) => entry.scheduleReview?.scheduledAt === scheduledAt) || null;
 }
 
-function scheduledAttemptKeyFor(idempotencyKey, { acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf = false, attachServiceGuideKey = '', productDocs = [], customSmsText = null, priorAttempts, scheduledAtIso }) {
+function scheduledAttemptKeyFor(idempotencyKey, { acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf, attachServiceGuideKey, productDocs, customSmsText, photoAssessment, priorAttempts, scheduledAtIso }) {
   if (idempotencyKey) return idempotencyKey;
   const hadPriorSlotCc = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && entry.scheduleReview?.ccEmails?.length > 0);
   const hadPriorSlotPdf = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso
@@ -693,7 +694,8 @@ function scheduledAttemptKeyFor(idempotencyKey, { acknowledgedUncertainAttemptKe
   const hadPriorSlotGuide = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && !!entry.scheduleReview?.attachServiceGuideKey);
   const hadPriorSlotDocs = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && entry.scheduleReview?.productDocs?.length > 0);
   const hadPriorSlotCustomSms = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && !!entry.scheduleReview?.customSmsText);
-  if (acknowledgedUncertainAttemptKeys.length > 0 || pinnedPalmCount != null || ccList.length > 0 || hadPriorSlotCc || attachPdf === true || hadPriorSlotPdf || !!attachServiceGuideKey || hadPriorSlotGuide || productDocs.length > 0 || hadPriorSlotDocs || !!customSmsText || hadPriorSlotCustomSms) {
+  const hadPriorSlotPhotoAssessment = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && entry.scheduleReview?.photoAssessment !== undefined);
+  if (acknowledgedUncertainAttemptKeys.length > 0 || pinnedPalmCount != null || ccList.length > 0 || hadPriorSlotCc || attachPdf === true || hadPriorSlotPdf || !!attachServiceGuideKey || hadPriorSlotGuide || productDocs.length > 0 || hadPriorSlotDocs || !!customSmsText || hadPriorSlotCustomSms || photoAssessment.binding.length > 0 || hadPriorSlotPhotoAssessment) {
     return crypto.randomUUID();
   }
   return null;
@@ -2239,6 +2241,7 @@ async function sendPreviewHandler(req, res, next) {
     if (satellitePalmCount != null) preview.satellitePalmCount = satellitePalmCount;
     const onsiteOffer = await require('../services/onsite-assessment-treat-today').buildSendPreviewOffer(db, estimate);
     if (onsiteOffer) preview.onsiteAssessmentOffer = onsiteOffer;
+    Object.assign(preview, await photoAssessmentPreviewOffer(estimate));
     const yardFinding = await fieldFindingPub.buildYardFindingSendPreview(db, estimate);
     if (yardFinding) {
       preview.fieldFinding = yardFinding;
@@ -2341,6 +2344,8 @@ async function sendEstimateHandler(req, res, next) {
     const attachServiceGuideKey = typeof rawGuideKey === 'string' ? rawGuideKey.trim() : '';
     const onsiteOfferBinding = require('../services/onsite-assessment-treat-today').offerSendBinding(req.body);
     const offerTreatToday = onsiteOfferBinding.length > 0;
+    // The photo assessment box: applied at the freeze after a real handoff, never before (estimate-photo-assessment.js).
+    const photoAssessment = photoAssessmentSendChoice(req.body, req.technicianId);
 
     const basicErr = validateSendRequestBasics(sendMethod, attachPdf, attachServiceGuideKey, idempotencyKey);
     if (basicErr) return res.status(basicErr.status).json(basicErr.body);
@@ -2353,7 +2358,7 @@ async function sendEstimateHandler(req, res, next) {
     }
     const bindingDocs = parsedDocsBinding.items;
     const { customSmsText, customSmsField, binding: customSmsBinding } = assertValidCustomEstimateSms(req.body, sendMethod, estimate);
-    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...(attachServiceGuideKey ? [{ attachServiceGuideKey }] : []), ...(bindingDocs.length ? [{ productDocs: bindingDocs }] : []), ...onsiteOfferBinding, ...customSmsBinding, ...ccBinding]);
+    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...(attachServiceGuideKey ? [{ attachServiceGuideKey }] : []), ...(bindingDocs.length ? [{ productDocs: bindingDocs }] : []), ...onsiteOfferBinding, ...customSmsBinding, ...ccBinding, ...photoAssessment.binding]);
     const attempts = parseEstimateData(estimate.estimate_data)?.manualSendAttempts;
     const previousAttempt = (Array.isArray(attempts) ? attempts : []).find((entry) => entry.key === idempotencyKey);
     if (previousAttempt) {
@@ -2390,10 +2395,9 @@ async function sendEstimateHandler(req, res, next) {
       if (preview.messageVersion !== req.body.messageVersion) return res.status(409).json({ error: 'The delivery message changed. Close this dialog and review it again.', code: 'ESTIMATE_REVIEW_STALE' });
       reviewedMessages = preview.messages;
     }
-    const onsiteOfferErr = await require('../services/onsite-assessment-treat-today').assertSendOfferEligible(dbConn, {
-      offerTreatToday, scheduledAt, estimate, estData: parseEstimateData(estimate.estimate_data),
-    });
+    const onsiteOfferErr = await require('../services/onsite-assessment-treat-today').assertSendOfferEligible(dbConn, { offerTreatToday, scheduledAt, estimate, estData: parseEstimateData(estimate.estimate_data) });
     if (onsiteOfferErr) return res.status(onsiteOfferErr.status).json(onsiteOfferErr.body);
+    await assertPhotoAssessmentReady(photoAssessment.field, estimate);
     assertEstimateSendable(estimate, { engineReviewAcknowledged, confirmedPalmCount });
     await assertMoveEstimateSendable(dbConn, estimate);
     // A typed satellite palm count passed on this pre-read row (it equals
@@ -2486,7 +2490,7 @@ async function sendEstimateHandler(req, res, next) {
         const lockedData = parseEstimateData(lockedRow?.estimate_data) || {};
         const priorAttempts = Array.isArray(lockedData.manualSendAttempts) ? lockedData.manualSendAttempts : [];
         const effectiveAttemptKey = scheduledAttemptKeyFor(idempotencyKey, {
-          acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf, attachServiceGuideKey, productDocs, customSmsText, priorAttempts, scheduledAtIso: scheduledTime.toISOString(),
+          acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf, attachServiceGuideKey, productDocs, customSmsText, photoAssessment, priorAttempts, scheduledAtIso: scheduledTime.toISOString(),
         });
         const receipt = effectiveAttemptKey ? {
           key: effectiveAttemptKey, binding: attemptBinding, scheduleResult, channels: {},
@@ -2501,7 +2505,7 @@ async function sendEstimateHandler(req, res, next) {
             ...(attachServiceGuideKey ? { attachServiceGuideKey } : {}),
             ...(productDocs.length ? { productDocs } : {}),
             ...customSmsField,
-            ...ccField,
+            ...ccField, ...photoAssessment.field,
           },
         } : null;
         const nextScheduleEstimateData = await fieldFindingPub.prepareYardFindingScheduleData(trx, lockedRow, { lockedData, priorAttempts, receipt, reviewedMessages, ccEmails: ccList, historyMax: DELIVERY_HISTORY_MAX, scheduledAtIso: scheduledTime.toISOString() });
@@ -2673,7 +2677,7 @@ async function sendEstimateHandler(req, res, next) {
           ...(attachPdf ? { attachPdf: true } : {}),
           ...(attachServiceGuideKey ? { attachServiceGuideKey } : {}),
           ...(productDocs.length ? { productDocs } : {}),
-          ...customSmsField, ...ccField, ...extraOpts,
+          ...customSmsField, ...ccField, ...photoAssessment.field, ...extraOpts,
         },
       );
     } catch (e) {
@@ -4393,7 +4397,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
   // only while the estimate has no later handoff: if this write fails, the older copy is not shown. Each group sibling
   // takes its copy below, once this send has published it. A re-send replaces the copy; no confirmed points now deletes
   // it. Never throws, so it cannot fail the send.
-  const walkthroughFreeze = stampChannels.length > 0 ? (await Promise.all([freezeRoofPointsForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezeExclusionStudioForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezeWalkthroughPhotosForEstimate(estimate, { deliveredAt: lastDeliveredAt, capturedRef: options.leadShapeRef }), fieldFindingPub.freezeFieldFindingPhotoForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezePhotoAssessmentForEstimate(estimate, { deliveredAt: lastDeliveredAt })]))[2] : null;
+  const [, , walkthroughFreeze, , photoAssessmentFreeze] = stampChannels.length > 0 ? await Promise.all([freezeRoofPointsForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezeExclusionStudioForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezeWalkthroughPhotosForEstimate(estimate, { deliveredAt: lastDeliveredAt, capturedRef: options.leadShapeRef }), fieldFindingPub.freezeFieldFindingPhotoForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezePhotoAssessmentForEstimate(estimate, { deliveredAt: lastDeliveredAt, choice: options.photoAssessment })]) : [];
   // Use one handoff-anchored ordinary expiry for the navigation promise and
   // every ordinary sibling publication/reconciliation below. Recomputing
   // seven days later in the publication loop could leave the sibling's offer
@@ -4860,7 +4864,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
     ...(groupPublicationFailures > 0 ? { groupPublicationFailures } : {}),
     channels,
     sentChannels,
-    failedChannels, ...walkthroughFreezeField(walkthroughFreeze),
+    failedChannels, ...walkthroughFreezeField(walkthroughFreeze), ...photoAssessmentResultField(options.photoAssessment, photoAssessmentFreeze),
   };
 }
 
@@ -5140,6 +5144,13 @@ async function acceptanceRecordIdSet(estimates) {
   }
 }
 
+// A list enricher that could not be read: log it and carry on with no rows. Never err.message: a Knex error carries
+// the SQL with its bindings (customer phones).
+const noneOnFailedRead = (what) => (err) => {
+  logger.warn(`[estimates] ${what} read failed (${err?.code || 'no code'})`);
+  return new Map();
+};
+
 // GET /api/admin/estimates — list
 router.get('/', async (req, res, next) => {
   try {
@@ -5212,6 +5223,7 @@ router.get('/', async (req, res, next) => {
       lastCalledById,
       lastCallOutcomeById,
       stillDecidingById,
+      handledById,
     ] = await Promise.all([
       (async () => {
         if (!includePricingRisk || !estimates.length) return;
@@ -5229,19 +5241,14 @@ router.get('/', async (req, res, next) => {
       })(),
       acceptanceRecordIdSet(estimates),
       loadSoldByForList(db, estimates),
-      lastCalledAtByEstimateId(db, estimates).catch((err) => {
-        // Never err.message: a Knex error carries the SQL with its bindings (customer phones).
-        logger.warn(`[estimates] call-list lastCalledAt read failed (${err?.code || 'no code'})`);
-        return new Map();
-      }),
+      lastCalledAtByEstimateId(db, estimates).catch(noneOnFailedRead('call-list lastCalledAt')),
       lastCallOutcomeByEstimateId(db, ids).catch((err) => {
         logger.warn(`[estimates] call-list call outcome read failed (${err?.code || 'no code'})`);
         return null;
       }),
-      stillDecidingByEstimateId(db, ids).catch((err) => {
-        logger.warn(`[estimates] call-list still-deciding read failed (${err?.code || 'no code'})`);
-        return new Map();
-      }),
+      stillDecidingByEstimateId(db, ids).catch(noneOnFailedRead('call-list still-deciding')),
+      // On a failed read nothing reads as handled, so every row and its Follow up stay.
+      handledByEstimateId(db, estimates).catch(noneOnFailedRead('handled')),
     ]);
 
     res.json({
@@ -5307,6 +5314,8 @@ router.get('/', async (req, res, next) => {
           // call): one mapping shared with the 9 AM push (services/estimate-call-list.js callTodayFields).
           // undeliveredSelfServe also keeps the quote out of Going cold and Follow-up overdue, and its
           // mint stamp out of sentAt.
+          // lastStaffFollowUpAt and visitBooked: what staff already did about it.
+          ...handledById.get(e.id),
           ...callTodayFields(e, {
             lastClickedAt: clickStats.get(e.id)?.last_clicked_at,
             lastCalledAt: lastCalledById.get(e.id),
@@ -5406,23 +5415,6 @@ router.get('/', async (req, res, next) => {
       // list-derived KPIs may be incomplete instead of silently undercounting.
       truncated: estimates.length >= ESTIMATE_LIST_LIMIT,
     });
-  } catch (err) { next(err); }
-});
-
-// GET /api/admin/estimates/:id/acceptance — the recorded customer acceptance
-// (terms version + text, time, device, masked IP) for an accepted estimate.
-// Owner-only: the router's allowlist above only lets /:id and
-// /:id/schedule-source through to staff. 404 when there is no record
-// (staff "Mark Won" writes none).
-router.get('/:id/acceptance', async (req, res, next) => {
-  try {
-    const estimate = await db('estimates').where({ id: req.params.id }).first();
-    if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
-    // Strict: a failed read (or a record terms_version promises but the table lacks) is a server
-    // error, never the 404 that means no acceptance record was ever committed.
-    const record = await require('../services/estimate-acceptance-record').acceptanceRecordForEstimate(estimate, { strict: true });
-    if (!record) return res.status(404).json({ error: 'No acceptance record for this estimate' });
-    res.json({ acceptance: record });
   } catch (err) { next(err); }
 });
 
@@ -6341,6 +6333,21 @@ router.get('/:id/proposal.pdf', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /api/admin/estimates/:id/accepted — what the customer agreed to, how it was accepted and what they are billed
+// now (services/accepted-estimate-view.js). Prices read the lane the staff PDF reads: as sent, when a send froze one.
+router.get('/:id/accepted', async (req, res, next) => {
+  try {
+    const estimate = await db('estimates').where({ id: req.params.id }).first();
+    if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
+    if (estimate.status !== 'accepted') return res.status(409).json({ error: 'This estimate has not been accepted.' });
+    const billing = require('../services/estimate-proposal-billing');
+    const sent = parseEstimateData(estimate.estimate_data)?.sendSnapshot?.pricingBundle;
+    const context = await (sent ? billing.resolveFrozenBillingContext : billing.resolveProposalBillingContext)(estimate);
+    const { acceptedEstimateView } = require('../services/accepted-estimate-view');
+    res.json(await acceptedEstimateView(estimate, await adminPdfBillingOptions(billing, estimate, context)));
+  } catch (err) { next(err); }
+});
+
 // GET /:id/schedule-source — one estimate formatted exactly like a
 // /admin/customers/:id/schedule-estimates row, so the New Appointment modal can
 // surface a quote that has NO customer yet (a lead's estimate). This lets the
@@ -6361,7 +6368,7 @@ router.get('/:id/schedule-source', async (req, res, next) => {
       );
     if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
 
-    const { indexServicesForSchedule, scheduleLinesFromEstimate } = require('./admin-customers')._private;
+    const { indexServicesForSchedule, scheduleLinesFromEstimate, priceLikeOnlineAccept } = require('./admin-customers')._private;
     const serviceRows = await db('services')
       .where({ is_active: true })
       .select(
@@ -6371,7 +6378,7 @@ router.get('/:id/schedule-source', async (req, res, next) => {
       )
       .catch(() => []);
     const serviceIndex = indexServicesForSchedule(serviceRows);
-    const lines = scheduleLinesFromEstimate(estimate, serviceIndex);
+    const lines = await priceLikeOnlineAccept(estimate, scheduleLinesFromEstimate(estimate, serviceIndex));
 
     // Already linked to a live appointment?
     let linked = null;

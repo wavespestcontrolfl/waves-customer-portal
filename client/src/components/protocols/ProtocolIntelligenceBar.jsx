@@ -3,11 +3,12 @@ import { Button, SearchInput } from "../ui";
 import React, { useEffect, useState } from "react";
 import { ArrowDownToLine } from "lucide-react";
 import { adminFetch } from "../../lib/adminFetch";
+import { DICTATED_EVENT } from "../../lib/dictationInsert";
 import { productLabelLink } from "../../lib/product-label";
 import { etDateString } from "../../lib/timezone";
 import { productSearch, namedProduct, matchingProducts } from "./fieldProductSearch";
-import DictationButton from "../tech/DictationButton";
 import ServiceSopSheet from "./ServiceSopSheet";
+import { DOWNLOAD_ERROR, downloadSopPdf } from "./sopDownload";
 
 const API = "/admin/protocols/programs?";
 const topics = ["Mix rate", "This month", "Safety", "Label"];
@@ -39,20 +40,6 @@ function useLibraryData(params) {
     return () => controller.abort();
   }, [params]);
   return params && result.params === params ? result : {};
-}
-
-async function downloadServicePdf(params) {
-  const res = await adminFetch(API + params + "&pdf=1");
-  const filename = res.headers.get("Content-Disposition")?.match(/filename="([^"]+\.pdf)"/i)?.[1];
-  if (!res.ok || !filename || !res.headers.get("Content-Type")?.startsWith("application/pdf")) throw new Error();
-  const url = URL.createObjectURL(await res.blob());
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
 const linkStyle = "pg-link inline-flex items-center min-h-[44px] font-bold underline px-1";
@@ -215,7 +202,11 @@ function Filters({ catalog, grass, chooseGrass, children }) {
 
 function serviceSearch(services, query) {
   const needle = query.trim().toLowerCase();
-  const matches = services.filter(s => (s.name + " " + (groups[s.category] || "")).toLowerCase().includes(needle));
+  const words = needle.split(/\s+/);
+  const matches = services.filter(s => {
+    const text = (s.name + " " + (groups[s.category] || "")).toLowerCase();
+    return words.every(word => text.includes(word));
+  });
   const visible = needle && (matches.length || !topicFor(needle)) ? matches : services;
   return { needle, matches, visible };
 }
@@ -242,8 +233,6 @@ function useFieldLibrary({ month, grass, stage, selection, productId, onCatalogK
   }, []);
   return { catalog, services, products, reference, selected, detail, params, retry: () => setReload(n => n + 1) };
 }
-
-const DOWNLOAD_ERROR = "Could not download this file. Try again.";
 
 // Same request as the PDF without pdf=1, so the screen and the file carry one revision.
 function SopViewer({ service, query, inField, busy, download, onClose, setPageMessage }) {
@@ -288,7 +277,7 @@ function ServiceDownloads({ visible, selected, pick, params, setMessage }) {
   }, [viewing]);
   async function download(s, query, report) {
     setBusy(s.id); report("");
-    try { await downloadServicePdf(query); }
+    try { await downloadSopPdf(API + query + "&pdf=1"); }
     catch { report(DOWNLOAD_ERROR); }
     finally { setBusy(""); }
   }
@@ -297,6 +286,20 @@ function ServiceDownloads({ visible, selected, pick, params, setMessage }) {
       onView={e => setViewing({ service: s, query: params(s), inField: Boolean(e.currentTarget.closest(".tech-field")) })} />)}
     {viewing && <SopViewer {...viewing} {...{ busy, download }} setPageMessage={setMessage} onClose={() => setViewing(null)} />}
   </div>;
+}
+
+// Hands the box's text to `ask` when the shared in-field mic has put words in it.
+function useDictatedForm(ask) {
+  const [form, setForm] = useState(null);
+  const latest = React.useRef(ask);
+  latest.current = ask;
+  useEffect(() => {
+    if (!form) return undefined;
+    const onDictated = event => latest.current(event.target.value);
+    form.addEventListener(DICTATED_EVENT, onDictated);
+    return () => form.removeEventListener(DICTATED_EVENT, onDictated);
+  }, [form]);
+  return setForm;
 }
 
 // Inventory's ?category= link opens with that category already searched.
@@ -316,7 +319,7 @@ export default function ProtocolIntelligenceBar({ searchParams, query: sharedQue
   const { catalog, services, products, reference, selected, detail, params, retry } =
     useFieldLibrary({ month, grass, stage, selection, productId, onCatalogKeys });
   const choices = productSearch(products, query);
-  const { needle, matches, visible } = serviceSearch(services, query);
+  const { visible } = serviceSearch(services, query);
   const top = React.useRef(null);
   function pick(s) {
     top.current?.scrollIntoView?.({ block: "start" });
@@ -324,41 +327,42 @@ export default function ProtocolIntelligenceBar({ searchParams, query: sharedQue
     if (s !== selected) setStage("");
     reset();
   }
-  function openProduct(p) {
+  function openProduct(p, asked = query) {
     setSelection(""); setStage(""); setProductId(p.id);
-    const exact = namedProduct([p], query);
-    setAnswer({ topic: exact && topicFor(query) === "Mix rate" ? "Mix rate" : "Label", question: p.choiceQuestion ?? query });
+    const exact = namedProduct([p], asked);
+    setAnswer({ topic: exact && topicFor(asked) === "Mix rate" ? "Mix rate" : "Label", question: p.choiceQuestion ?? asked });
     setMessage(""); change("");
   }
-  function ask(e) {
-    e.preventDefault();
-    const kind = topicFor(query);
-    const exact = namedProduct(choices, query);
+  // Runs on the keyboard's Go key and as soon as dictated words arrive; there is no Search button (owner 2026-12-21).
+  function ask(asked) {
+    const kind = topicFor(asked);
+    const found = productSearch(products, asked);
+    const exact = namedProduct(found, asked);
+    const { needle, matches } = serviceSearch(services, asked);
     if (needle && matches.length === 1) pick(matches[0]);
     else if (exact && selected) setMessage("Select the product to leave this service.");
-    else if (exact) openProduct(exact);
-    else if (choices.length) setMessage("Choose the exact product.");
+    else if (exact) openProduct(exact, asked);
+    else if (found.length) setMessage("Choose the exact product.");
     else if (!matches.length && kind && (reference || selected?.available)) {
       top.current.scrollIntoView?.({ block: "start" });
-      setAnswer({ topic: reference && kind !== "Mix rate" ? "Label" : kind, question: query });
+      setAnswer({ topic: reference && kind !== "Mix rate" ? "Label" : kind, question: asked });
       setMessage(""); change("");
     } else setMessage("Choose a service or product.");
   }
+  const dictatedForm = useDictatedForm(ask);
   const type = value => { change(value); setMessage(""); setAnswer({}); };
   return <div ref={top} className="protocol-glance-root space-y-3 text-[14px]">
     <Answers {...{ catalog, selected, selection, detail, topic, question, reference }} retry={retry}
       choose={t => { setAnswer({ topic: t, question: query || question }); setMessage(""); change(""); }} />
     <Filters {...{ catalog, grass }}
       chooseGrass={value => { setGrass(value); reset(); }}>
-      <form data-own-mic="true" onSubmit={ask} className="flex w-full items-center gap-2" aria-label="Protocol search">
-        <SearchInput aria-label="Search protocols" value={query} density="comfortable" className="flex-1 min-h-12"
+      <form ref={dictatedForm} onSubmit={e => { e.preventDefault(); ask(query); }} className="w-full" aria-label="Protocol search">
+        <SearchInput aria-label="Search protocols" value={query} density="comfortable" className="min-h-12"
           onChange={e => type(e.target.value)} />
-        <DictationButton size={48} title="Dictate search" onAppend={said => type(query ? query + " " + said : said)} />
-        <Button type="submit" variant="primary" density="comfortable" className="min-h-12 shrink-0 px-4">Search</Button>
       </form>
     </Filters>
     {message && <p role="status" className="pg-muted">{message}</p>}
-    <ProductChoices products={choices} pick={openProduct} />
+    <ProductChoices products={choices} pick={p => openProduct(p)} />
     {catalog.data && !choices.length && !visible.length && <p className="pg-muted">No matching services.</p>}
     <ServiceDownloads {...{ visible, selected, pick, params, setMessage }} />
   </div>;

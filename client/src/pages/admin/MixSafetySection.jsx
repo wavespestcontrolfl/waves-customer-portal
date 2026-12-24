@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-// Services -> Mix safety (owner 2026-11-27): which products can share a tank. One rule names two products,
+// Services -> Mixing -> Safety (owner 2026-11-27): which products can share a tank. One rule names two products,
 // or a product and a product group. Every answer is a warning only: nothing here blocks a visit or a product.
 // Server: server/routes/admin-product-mix-rules.js + server/services/product-mix-rules.js.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -477,7 +477,7 @@ export default function MixSafetySection({ opened, saving, setSaving, onNotice }
         {!formOpen && (
           <TabList scrollable aria-label="Mix safety tools">
             <Tab value="rules">Rules</Tab>
-            <Tab value="tank">Tank check</Tab>
+            <Tab value="tank">Check</Tab>
           </TabList>
         )}
         <TabPanel value="rules">
@@ -518,7 +518,7 @@ export default function MixSafetySection({ opened, saving, setSaving, onNotice }
                 <div className="mt-2 border-t border-hairline border-zinc-200 pt-4">
                   {/* A phone does not always focus a tapped button; the question gives focus back to this one. */}
                   <Button variant="ghost" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); removeRule(editing); }}>
-                    Remove rule
+                    Remove
                   </Button>
                 </div>
               )}

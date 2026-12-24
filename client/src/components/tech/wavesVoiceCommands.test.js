@@ -31,6 +31,7 @@ describe('wavesVoiceCommands', () => {
     expect(matchSpokenVoiceCommand('Where was I?')).toBe('what_remains');
     expect(matchSpokenVoiceCommand('What did we promise them?')).toBe('what_did_we_promise');
     expect(matchSpokenVoiceCommand('Need office help on this lawn')).toBe('need_office_help');
+    expect(matchSpokenVoiceCommand('Message the office')).toBe('need_office_help');
     expect(matchSpokenVoiceCommand('Next stop please')).toBe('next_stop');
     expect(matchSpokenVoiceCommand('Mark me en route and text the customer')).toBeNull();
     expect(matchSpokenVoiceCommand('Give me the gate code')).toBeNull();

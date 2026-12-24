@@ -118,7 +118,7 @@ const where = (product, ...names) => {
   for (const name of names.length ? names : ['Front lawn']) fireEvent.click(within(whereGroup(product)).getByRole('button', { name }));
 };
 const wherePressed = (product) => within(whereGroup(product)).getAllByRole('button').filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent);
-const completeButton = () => screen.getByRole('button', { name: 'Complete lawn re-service' });
+const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 const completeBody = async (request) => {
   fireEvent.click(completeButton());
   await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
@@ -195,9 +195,6 @@ describe('products', () => {
     enterAmount('Headway G', 0);
     expect(completeButton().disabled).toBe(true);
     enterAmount('Headway G', 6);
-    // Headway recorded no usable method last time: the tech's tap is still owed.
-    expect(completeButton().disabled).toBe(true);
-    fireEvent.click(within(within(editorFor('Headway G')).getByRole('group', { name: 'How' })).getByRole('button', { name: 'Spot treatment' }));
     // A fungicide also owes what it was applied against.
     expect(screen.getByText('Pick what Headway G was for.')).toBeTruthy();
     forTarget('Headway G', 'Dollarweed');
@@ -274,7 +271,7 @@ describe('application method and area', () => {
       await readyVisit(makeRequest({ context: ctxWith() }));
       fireEvent.click(tile('Headway G'));
       expect(pressed('Headway G', 'Granular broadcast')).toBe('true');
-      expect(pressed('Headway G', 'Broadcast spray')).toBe('false');
+      expect(within(howGroup('Headway G')).getAllByRole('button').map((b) => b.textContent)).toEqual(['Granular broadcast']);
       fireEvent.click(tile('Talak 7.9%'));
       expect(pressed('Talak 7.9%', 'Broadcast spray')).toBe('true');
     });
@@ -287,15 +284,16 @@ describe('application method and area', () => {
     expect(pressed('Celsius WG', 'Spot treatment')).toBe('true');
     expect(pressed('Talak 7.9%', 'Broadcast spray')).toBe('true');
     expect(pressed('Talak 7.9%', 'Spot treatment')).toBe('false');
-    // The tech changes Celsius to granular: that is what goes to the server.
-    fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Granular broadcast' }));
+    // The tech changes Celsius to broadcast: that is what goes to the server.
+    fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Broadcast spray' }));
     forTarget('Talak 7.9%', 'Dollarweed');
     const body = await completeBody(request);
-    expect(body.products.map((p) => [p.productId, p.applicationMethod])).toEqual([['celsius', 'granular_broadcast'], ['talak', 'broadcast_spray']]);
+    expect(body.products.map((p) => [p.productId, p.applicationMethod])).toEqual([['celsius', 'broadcast_spray'], ['talak', 'broadcast_spray']]);
   });
 
   test('a method outside the three buttons is picked from More methods and sent as is', async () => {
-    const request = makeRequest();
+    // A foam has no usual way, so every way the sheet has stays open for it.
+    const request = makeRequest({ context: { ...CONTEXT, products: CATALOG.map((p) => (p.id === 'celsius' ? { id: 'celsius', name: 'Celsius WG', formulation: 'foam' } : p)) } });
     await readyVisit(request);
     const more = within(editorFor('Celsius WG')).getByLabelText('More methods for Celsius WG');
     expect(more.value).toBe('');
@@ -318,29 +316,30 @@ describe('application method and area', () => {
     expect(body.products.find((p) => p.productId === 'celsius')).toMatchObject({ applicationMethod: 'foliar_spray' });
   });
 
-  test('a last-visit tile with no usable recorded method has none selected, and Complete waits for a tap', async () => {
+  test('a granule with no usable recorded method starts on its one way, with nothing to tap', async () => {
     const request = makeRequest();
     await readyVisit(request);
     fireEvent.click(tile('Headway G'));
     enterAmount('Headway G', 6);
-    for (const label of ['Spot treatment', 'Broadcast spray', 'Granular broadcast']) expect(pressed('Headway G', label)).toBe('false');
-    expect(screen.getByText('Pick how Headway G went down.')).toBeTruthy();
-    expect(completeButton().disabled).toBe(true);
-    fireEvent.click(within(howGroup('Headway G')).getByRole('button', { name: 'Spot treatment' }));
+    expect(within(howGroup('Headway G')).getAllByRole('button').map((b) => b.textContent)).toEqual(['Granular broadcast']);
+    expect(pressed('Headway G', 'Granular broadcast')).toBe('true');
     forTarget('Headway G', 'Dollarweed');
     expect(completeButton().disabled).toBe(false);
     const body = await completeBody(request);
     expect(body.products.find((p) => p.productId === 'headway')).toEqual({
-      productId: 'headway', applicationMethod: 'spot_treatment', totalAmount: 6, amountUnit: 'oz', applicationArea: 'Front lawn', targets: ['Dollarweed'],
+      productId: 'headway', applicationMethod: 'granular_broadcast', totalAmount: 6, amountUnit: 'oz', applicationArea: 'Front lawn', targets: ['Dollarweed'], areaValue: 6400, areaUnit: 'sqft',
     });
   });
 
-  test('an added product has no default method', async () => {
-    const request = makeRequest();
+  test('an added product with more than one way has no default method, and Complete waits for a tap', async () => {
+    const request = makeRequest({ context: { ...CONTEXT, products: CATALOG.map((p) => (p.id === 'empty' ? { ...p, inventory_on_hand: '50.0000' } : p)) } });
     await readyVisit(request);
     fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: /Empty Jug Surfactant/ }));
-    for (const label of ['Spot treatment', 'Broadcast spray', 'Granular broadcast']) expect(pressed('Empty Jug Surfactant', label)).toBe('false');
+    for (const label of ['Spot treatment', 'Broadcast spray']) expect(pressed('Empty Jug Surfactant', label)).toBe('false');
+    enterAmount('Empty Jug Surfactant', 1);
+    expect(screen.getByText('Pick how Empty Jug Surfactant went down.')).toBeTruthy();
+    expect(completeButton().disabled).toBe(true);
     expect(screen.queryByLabelText('Area treated (sq ft)')).toBeNull();
   });
 
@@ -372,15 +371,16 @@ describe('application method and area', () => {
     fireEvent.click(tile('Talak 7.9%'));
     expect(areaInput('Talak 7.9%').value).toBe('5200');
     expect(within(editorFor('Talak 7.9%')).getAllByText('last time').length).toBeGreaterThan(0);
-    // Celsius recorded none: switching it to granular uses the property's lawn size.
+    // Celsius recorded none: switching it to a broadcast uses the property's lawn size.
     fireEvent.click(tile('Celsius WG'));
     expect(within(editorFor('Celsius WG')).queryByLabelText('Area treated (sq ft)')).toBeNull();
-    fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Granular broadcast' }));
+    fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Broadcast spray' }));
     expect(areaInput('Celsius WG').value).toBe('6400');
     expect(within(editorFor('Celsius WG')).getByText('lawn size')).toBeTruthy();
     // A typed area is the tech's own: the label goes and a method change keeps it.
     fireEvent.change(areaInput('Celsius WG'), { target: { value: '3000' } });
     expect(within(editorFor('Celsius WG')).queryByText('lawn size')).toBeNull();
+    fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Spot treatment' }));
     fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Broadcast spray' }));
     expect(areaInput('Celsius WG').value).toBe('3000');
   });
@@ -706,7 +706,7 @@ describe('+ Other product is lawn-aware', () => {
     expect(within(group('Lawn products')).getByRole('button', { name: /Wetting Agent X/ })).toBeTruthy();
     expect(within(picker).queryByText('Ant Bait Station')).toBeNull();
     expect(within(picker).queryByText('Yard Sign')).toBeNull();
-    fireEvent.click(within(picker).getByRole('button', { name: 'Show other products' }));
+    fireEvent.click(within(picker).getByRole('button', { name: 'More' }));
     expect(within(group('Other products')).getByRole('button', { name: /Ant Bait Station/ })).toBeTruthy();
     expect(within(picker).queryByText('Yard Sign')).toBeNull();
   });
@@ -861,7 +861,7 @@ describe('the /complete body', () => {
     expect(body.products[1]).toMatchObject({ productId: 'talak', totalAmount: 0.5, amountUnit: 'fl_oz', applicationMethod: 'broadcast_spray' });
   });
 
-  test('after Complete the saved view shows the summary, and Next stop closes the sheet', async () => {
+  test('after Complete the saved view lists no products, and Next stop closes the sheet', async () => {
     const onCompleted = vi.fn();
     const request = makeRequest();
     await openSheet(request, { onCompleted });
@@ -872,17 +872,20 @@ describe('the /complete body', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
     where('Celsius WG');
     fireEvent.click(completeButton());
-    expect(await screen.findByText('Celsius WG · Dollarweed')).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Lawn re-service complete' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Lawn re-service complete' })).toBeTruthy();
+    expect(screen.queryByText('Celsius WG · Dollarweed')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
     expect(onCompleted).toHaveBeenCalled();
   });
 });
 
 describe('full form and blocked visits', () => {
-  test('Full form calls onFullForm', async () => {
+  test('the header has no Full form; the perimeter spray line under a product\'s methods opens it', async () => {
     const onFullForm = vi.fn();
     await openSheet(makeRequest(), { onFullForm });
+    expect(screen.queryByRole('button', { name: 'Full form' })).toBeNull();
+    fireEvent.click(tile('Celsius WG'));
+    expect(screen.getByText(/Perimeter spray\?/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Full form' }));
     expect(onFullForm).toHaveBeenCalledTimes(1);
   });
@@ -892,6 +895,7 @@ describe('full form and blocked visits', () => {
     const onClose = vi.fn();
     render(<FastCompleteLawnReserviceSheet service={SERVICE} request={makeRequest({ context: err })} onClose={onClose} />);
     expect(await screen.findByText('This visit needs the full form.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Full form' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalledWith({ refresh: true });
   });
@@ -919,7 +923,7 @@ describe('full form and blocked visits', () => {
     render(<FastCompleteLawnReserviceSheet service={SERVICE} request={request} onClose={() => {}} />);
     expect(await screen.findByText('Couldn’t load this visit’s products. Try again.')).toBeTruthy();
     expect(screen.queryByText('This visit needs the full form.')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('button', { name: /^Celsius WG/ })).toBeTruthy();
   });
 });
@@ -1019,7 +1023,7 @@ describe('Phase 1 handoff, 60-second Undo Send, and Tech #2 30-day preview guard
       },
     });
     await readyVisit(request);
-    const completeBtn = screen.getByRole('button', { name: 'Complete lawn re-service' });
+    const completeBtn = screen.getByRole('button', { name: 'Send and finish' });
     expect(completeBtn.disabled).toBe(true);
     expect(screen.getByText('Confirm report details reviewed above before sending.')).toBeTruthy();
 
@@ -1028,10 +1032,81 @@ describe('Phase 1 handoff, 60-second Undo Send, and Tech #2 30-day preview guard
 
     fireEvent.click(completeBtn);
     await screen.findByRole('status', { name: 'Undo send countdown' });
-    expect(screen.getByRole('button', { name: 'Undo / Edit' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Send now' })).toBeTruthy();
     expect(request.calls.filter((c) => c.path.endsWith('/stage-complete'))).toHaveLength(1);
     expect(request.calls.filter((c) => c.path.endsWith('/complete'))).toHaveLength(0);
   }, 20000);
 });
 
+
+// Weed spots are measured in gallons sprayed (owner 2026-12-21), on the same card as the lawn Complete sheet.
+describe('the Weed spots card', () => {
+  const MIXES = [{
+    note: null,
+    items: [
+      { productId: 'celsius', name: 'Celsius WG', ratePer1000: 0.085, rateUnit: 'oz', carrierGalPer1000: 2 },
+      { productId: 'surf', name: 'Nonionic Surfactant', concentrationPct: 0.25, carrierGalPer1000: 2 },
+    ],
+  }, { note: 'Celsius yearly limit reached; Blindside is used in its place.', items: [{ productId: 'blind', name: 'Blindside', ratePer1000: 0.149, rateUnit: 'oz', carrierGalPer1000: 1 }] }];
+  const products = [...CATALOG, { id: 'surf', name: 'Nonionic Surfactant', category: 'adjuvant', formulation: 'SL' }, { id: 'blind', name: 'Blindside', category: 'herbicide', formulation: 'WDG' }];
+  const open = async (mixes = [MIXES[0]]) => {
+    const request = makeRequest({ context: { ...CONTEXT, products, weedMix: { mixes } } });
+    render(<FastCompleteLawnReserviceSheet service={SERVICE} request={request} onClose={() => {}} />);
+    await screen.findAllByRole('button', { name: /^Weed spots/ });
+    return request;
+  };
+  const cards = () => screen.getAllByRole('group', { name: 'Weed spots' });
+  const tap = (label, card = cards()[0]) => fireEvent.click(within(card).getByRole('button', { name: label }));
+  const answerRest = () => {
+    fireEvent.click(issue('Dollarweed'));
+    fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
+  };
+
+  test('starts off and empty: nothing comes over from the last visit, and one pick records gallons and amounts', async () => {
+    const request = await open();
+    // Celsius was on the last visit at 1.5 oz: it is not offered with that amount.
+    expect(screen.queryByRole('button', { name: /^Celsius WG/ })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Weed spots' })).toBeNull();
+    fireEvent.click(tile('Weed spots'));
+    const ask = within(cards()[0]).getByRole('group', { name: 'How many gallons did you spray at this stop?' });
+    expect(within(ask).getAllByRole('button').filter((b) => b.getAttribute('aria-pressed') === 'true')).toEqual([]);
+    expect(within(cards()[0]).queryByText(/ gal = /)).toBeNull();
+    answerRest();
+    tap('Dollarweed');
+    tap('Front lawn');
+    expect(completeButton().disabled).toBe(true);
+    expect(screen.getByText('Pick how many gallons you sprayed on the weed spots.')).toBeTruthy();
+    tap('3');
+    expect(within(cards()[0]).getByText('3 gal = 3.6 g Celsius, 0.96 fl oz surfactant.')).toBeTruthy();
+    await waitFor(() => expect(completeButton().disabled).toBe(false));
+    const sent = (await completeBody(request)).products;
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toMatchObject({ productId: 'celsius', applicationMethod: 'spot_treatment', sprayedGallons: 3, totalAmount: 3.615, amountUnit: 'g' });
+    expect(sent[1]).toMatchObject({ productId: 'surf', sprayedGallons: 3, totalAmount: 0.96, amountUnit: 'fl_oz' });
+    for (const row of sent) expect(row.areaValue ?? null).toBeNull();
+    expect(sent[0].rate ?? null).toBeNull();
+  });
+
+  test('a typed amount under "Different mix" stands over the worked-out one', async () => {
+    const request = await open();
+    fireEvent.click(tile('Weed spots'));
+    answerRest();
+    tap('Dollarweed'); tap('Front lawn'); tap('1'); tap('Different mix');
+    enterAmount('Celsius WG', 9);
+    tap('2');
+    await waitFor(() => expect(completeButton().disabled).toBe(false));
+    expect((await completeBody(request)).products[0]).toMatchObject({ productId: 'celsius', sprayedGallons: 2, totalAmount: 9, amountUnit: 'g' });
+  });
+
+  test('two mixes: two cards, each with its own gallons', async () => {
+    await open(MIXES);
+    for (const button of screen.getAllByRole('button', { name: /^Weed spots/ })) fireEvent.click(button);
+    tap('3', cards()[0]);
+    tap('½', cards()[1]);
+    expect(within(cards()[0]).getByText(/^3 gal = 3\.6 g Celsius/)).toBeTruthy();
+    expect(within(cards()[1]).getByText('½ gal = 2.1 g Blindside.')).toBeTruthy();
+    expect(within(cards()[1]).getByText(MIXES[1].note)).toBeTruthy();
+  });
+});

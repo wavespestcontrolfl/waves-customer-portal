@@ -28,6 +28,7 @@
  *
  * planCustomers: the customers among them on a recurring plan when the sync last
  * ran (is_recurring), for the dashboard's cost per new plan customer.
+ * planLifetimeValue: the part of lifetimeValue those plan customers bring.
  *
  * @param {Array} completedRows  ad_service_attribution rows, funnel_stage=completed
  *   (each: { lead_source, completed_revenue, gross_profit, projected_ltv_12mo, is_recurring,
@@ -75,7 +76,7 @@ function firstTouchKey(row) {
 function buildChannelAttribution(completedRows = [], platformSpendBySource, fixedCostBySource, jobsByCustomer = {}) {
   const bySource = {};
   const ensure = (src) => {
-    if (!bySource[src]) bySource[src] = { revenue: 0, grossProfit: 0, lifetimeValue: 0, jobs: 0, customers: new Set(), planCustomers: new Set() };
+    if (!bySource[src]) bySource[src] = { revenue: 0, grossProfit: 0, lifetimeValue: 0, planLifetimeValue: 0, jobs: 0, customers: new Set(), planCustomers: new Set() };
     return bySource[src];
   };
   // Normalize the cost-map keys ONCE so seeding and the per-source lookups
@@ -111,14 +112,17 @@ function buildChannelAttribution(completedRows = [], platformSpendBySource, fixe
       s.jobs += Number(jobsByCustomer[a.customer_id]) || 0;
     }
     // Recurring → projected 12-mo gross profit; otherwise realized gross profit.
-    s.lifetimeValue += (a.is_recurring && proj > 0) ? proj : gp;
+    const lifetimeValue = (a.is_recurring && proj > 0) ? proj : gp;
+    s.lifetimeValue += lifetimeValue;
     if (a.customer_id) {
       s.customers.add(a.customer_id);
-      if (a.is_recurring) s.planCustomers.add(a.customer_id);
+      if (a.is_recurring) {
+        s.planCustomers.add(a.customer_id);
+        s.planLifetimeValue += lifetimeValue;
+      }
     }
   }
-  // Seed channels that had spend (ad OR fixed) but no completed leads, so a
-  // money-losing channel shows up instead of vanishing.
+  // Seed channels with spend (ad OR fixed) but no completed leads, so a money-losing one still shows.
   for (const src of [...Object.keys(spendBySource), ...Object.keys(fixedBySource)]) ensure(src);
 
   const sources = Object.entries(bySource).map(([sourceKey, s]) => {
@@ -129,7 +133,6 @@ function buildChannelAttribution(completedRows = [], platformSpendBySource, fixe
     const grossProfit = round2(s.grossProfit);
     const lifetimeValue = round2(s.lifetimeValue);
     const customers = s.customers.size;
-    const jobs = s.jobs;
     return {
       sourceKey,
       revenue,
@@ -140,14 +143,15 @@ function buildChannelAttribution(completedRows = [], platformSpendBySource, fixe
       allInSpend,
       customers,
       planCustomers: s.planCustomers.size,
-      jobs, // completed costed visits credited to the channel — repeat visits count, unlike `customers`
+      planLifetimeValue: round2(s.planLifetimeValue),
+      jobs: s.jobs, // completed costed visits credited to the channel — repeat visits count, unlike `customers`
       roas: allInSpend > 0 ? round1(revenue / allInSpend) : null,
       // Lifetime gross-profit LTV:CAC at the channel level (all-in cost).
       ltvCac: allInSpend > 0 ? round1(lifetimeValue / allInSpend) : null,
       // null (not 0) when spend bought no customers — 0 would read as "free acquisition".
       cac: customers > 0 ? Math.round(allInSpend / customers) : (allInSpend > 0 ? null : 0),
       // Same null-vs-0 rule per JOB won: spend that closed nothing is null, free is 0.
-      costPerJob: jobs > 0 ? Math.round(allInSpend / jobs) : (allInSpend > 0 ? null : 0),
+      costPerJob: s.jobs > 0 ? Math.round(allInSpend / s.jobs) : (allInSpend > 0 ? null : 0),
     };
   }).sort((a, b) => b.revenue - a.revenue);
 

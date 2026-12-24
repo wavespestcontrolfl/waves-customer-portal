@@ -9,7 +9,9 @@
  *   draft     the working copy. The staff review shows the report built from it.
  *   released  the copy on the customer's link. Send report and Get link copy
  *             draft to released in the same update that releases the link
- *             (mintReportToken in routes/admin-photo-assessments.js), so an
+ *             (mintReportToken in routes/admin-photo-assessments.js), and so
+ *             does sending an estimate that carries the assessment
+ *             (services/estimate-photo-assessment.js), so an
  *             edit reaches a customer only through a send staff control, and
  *             a later edit does not change a page the customer already has
  *             until staff send again.
@@ -34,6 +36,10 @@ const { customerCopyViolations } = require('./service-report/technician-report-c
 const SUMMARY_MAX = 1000;
 const WORDING_REFUSED = 'That wording cannot go to a customer. Reword the summary.';
 const NOTHING_LEFT = 'Hiding every finding leaves nothing to report. Send the estimate on its own instead.';
+
+// The release itself, as SQL: the working draft becomes the copy on the customer's link (NULL stays NULL: no edits).
+// Run by a send staff control: Get link and Send report, and the send of an estimate that carries the assessment.
+const RELEASE_DRAFT_SQL = "jsonb_set(staff_edits, '{released}', COALESCE(staff_edits->'draft', 'null'::jsonb))";
 
 // pg returns jsonb parsed; a fixture or an older caller may hand over text.
 function parseObject(value) {
@@ -207,6 +213,7 @@ function describeEdits(type, row) {
 }
 
 module.exports = {
+  RELEASE_DRAFT_SQL,
   asIfReleased,
   describeEdits,
   lawnReportInForce,

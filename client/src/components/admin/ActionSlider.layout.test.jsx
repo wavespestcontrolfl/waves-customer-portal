@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, expect, test, vi } from "vitest";
@@ -46,7 +48,15 @@ test("a scrolling row gives every non-quiet action the same width, sized from th
   render(<ActionSlider label="Lead actions" actions={actions} />);
   const call = screen.getByRole("button", { name: "Call" });
   const estimate = screen.getByRole("button", { name: "Create estimate" });
-  expect(call.style.minWidth).toBe("max(120px, calc(12.75ch + 32px))");
+  expect(call.style.minWidth).toBe("max(88px, calc(12.75ch + 32px))");
   expect(estimate.style.minWidth).toBe(call.style.minWidth);
   expect(screen.getByRole("button", { name: "Remove" }).style.minWidth).toBe("");
+});
+
+// Equal-weight wrap and justify utilities come later in the built CSS and beat the plain slider class.
+test("a phone slider outranks wrapping utilities and keeps its first button reachable", () => {
+  const css = readFileSync(resolve(process.cwd(), "src/styles/tokens.css"), "utf8");
+  expect(css).toMatch(/\.u-mobile-slider\.u-mobile-slider\s*\{\s*flex-wrap:\s*nowrap/);
+  expect(css).toMatch(/\.u-mobile-slider\.justify-end\s*\{[^}]*safe flex-end/);
+  expect(css).toMatch(/\.u-mobile-slider\.justify-center\s*\{[^}]*safe center/);
 });

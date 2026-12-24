@@ -25,8 +25,9 @@ postgres('text-thread lead reader', () => {
   let database;
   let trx;
   const OUR_NUMBER = numbers.locations.parrish.number;
-  const TEXTER = '+19415550177';
-  const TEXTER10 = '9415550177';
+  // Not 941 numbers: other suites share this database and leave customers on random +1941555NNNN numbers.
+  const TEXTER = '+12395550177';
+  const TEXTER10 = '2395550177';
   const NOW = new Date();
   const ago = (minutes) => new Date(NOW.getTime() - minutes * 60_000);
 
@@ -145,7 +146,7 @@ postgres('text-thread lead reader', () => {
     await text('Are you coming today?', { minutesAgo: 10 });
     expect((await sweep()).counts).toEqual({ known_customer: 1 });
 
-    const other = '+19415550188';
+    const other = '+12395550188';
     await trx('leads').insert({ id: randomUUID(), phone: other, first_name: 'Web', last_name: 'Form', first_contact_channel: 'form', status: 'new' });
     await text('Following up on my web quote', { minutesAgo: 10, from: other });
     expect((await sweep()).counts).toEqual({ existing_lead: 1 });
@@ -157,7 +158,7 @@ postgres('text-thread lead reader', () => {
     modelSays(answer());
     await sweep();
     const [lead] = await leads();
-    await trx('leads').where({ id: lead.id }).update({ phone: '(941) 555-0177' });
+    await trx('leads').where({ id: lead.id }).update({ phone: '(239) 555-0177' });
 
     await text('Sam Example here', { minutesAgo: 6 });
     modelSays(answer({ first_name: 'Sam', last_name: 'Example' }));
@@ -168,7 +169,7 @@ postgres('text-thread lead reader', () => {
   });
 
   test('a customer known by a secondary number is skipped', async () => {
-    await trx('customers').insert({ id: randomUUID(), first_name: 'Known', last_name: 'Spouse', phone: '+19415550111', secondary_phone: TEXTER, email: `${randomUUID()}@example.invalid` });
+    await trx('customers').insert({ id: randomUUID(), first_name: 'Known', last_name: 'Spouse', phone: '+12395550111', secondary_phone: TEXTER, email: `${randomUUID()}@example.invalid` });
     await text('Is the tech still coming?', { minutesAgo: 10 });
     expect((await sweep()).counts).toEqual({ known_customer: 1 });
     expect(dispatchWithFallback).not.toHaveBeenCalled();
@@ -202,10 +203,10 @@ postgres('text-thread lead reader', () => {
     expect(lead.extracted_data).toBeNull();
 
     // A customer who took the number as a SECONDARY phone, under another name.
-    const other = '+19415550199';
+    const other = '+12395550199';
     await text('Need spider spray', { minutesAgo: 10, from: other });
     dispatchWithFallback.mockImplementationOnce(async () => {
-      await trx('customers').insert({ id: randomUUID(), first_name: 'Other', last_name: 'Name', phone: '+19415550122', secondary_phone: other, email: `${randomUUID()}@example.invalid` });
+      await trx('customers').insert({ id: randomUUID(), first_name: 'Other', last_name: 'Name', phone: '+12395550122', secondary_phone: other, email: `${randomUUID()}@example.invalid` });
       return { ok: true, json: answer() };
     });
     expect((await sweep()).counts).toEqual({ known_customer: 1 });
@@ -226,19 +227,19 @@ postgres('text-thread lead reader', () => {
     expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(2);
     expect(dispatchWithFallback).toHaveBeenCalledTimes(1);
 
-    const other = '+19415550166';
+    const other = '+12395550166';
     await text('Quote for fleas please', { minutesAgo: 10, from: other });
     modelSays(answer());
     NotificationService.notifyAdmin.mockRejectedValue(new Error('down'));
     for (let i = 0; i < 4; i += 1) await sweep();
-    const [run] = await trx('sms_lead_extractions').where({ phone_last10: '9415550166' });
+    const [run] = await trx('sms_lead_extractions').where({ phone_last10: '2395550166' });
     expect(run).toMatchObject({ status: 'bell_failed', attempts: 3 });
     expect(await trx('leads').where({ phone: other })).toHaveLength(1);
     NotificationService.notifyAdmin.mockReset();
   });
 
   test('a pitch, an out-of-scope service and a low-confidence read make no lead', async () => {
-    const senders = ['+19415550191', '+19415550192', '+19415550193'];
+    const senders = ['+12395550191', '+12395550192', '+12395550193'];
     for (const from of senders) await text('Hello there', { minutesAgo: 10, from });
     modelSays(
       answer({ kind: 'spam_or_solicitation', service_offered: false }),
@@ -270,8 +271,8 @@ postgres('text-thread lead reader', () => {
   test('an international number is not read, and never shares a US number\'s thread', async () => {
     // Same last 10 digits as TEXTER, different country — a sender and a customer.
     const intlCustomer = randomUUID();
-    await trx('customers').insert({ id: intlCustomer, first_name: 'Abroad', last_name: 'Customer', phone: '+449415550177', email: `${randomUUID()}@example.invalid` });
-    await text('Hello, quote please', { minutesAgo: 10, from: '+449415550177' });
+    await trx('customers').insert({ id: intlCustomer, first_name: 'Abroad', last_name: 'Customer', phone: '+442395550177', email: `${randomUUID()}@example.invalid` });
+    await text('Hello, quote please', { minutesAgo: 10, from: '+442395550177' });
     expect((await sweep()).candidates).toBe(0);
 
     await text('Sam Example, 100 Sample Ct', { minutesAgo: 10 });
@@ -284,14 +285,44 @@ postgres('text-thread lead reader', () => {
     expect(lead.customer_id).toBeNull();
   });
 
+  test('how the texter found us is saved when they say it, and an answer staff cleared never comes back', async () => {
+    await text('My neighbor told me about you. Can you quote ants?', { minutesAgo: 20 });
+    modelSays(answer({ referral_source: 'my neighbor' }));
+    await sweep();
+    let [lead] = await leads();
+    expect(lead.heard_about).toBe('friend_neighbor');
+
+    await trx('leads').where({ id: lead.id }).update({ heard_about: 'yelp' });
+    await text('Any time this week works', { minutesAgo: 14 });
+    modelSays(answer({ referral_source: 'my neighbor' }));
+    await sweep();
+    [lead] = await leads();
+    expect(lead.heard_about).toBe('yelp');
+
+    await trx('leads').where({ id: lead.id }).update({ heard_about: '' });
+    await text('Mornings are best', { minutesAgo: 8 });
+    modelSays(answer({ referral_source: 'my neighbor' }));
+    await sweep();
+    expect(dispatchWithFallback).toHaveBeenCalledTimes(3);
+    [lead] = await leads();
+    expect(lead.heard_about).toBe('');
+  });
+
+  test('nothing said about how they found us stays empty', async () => {
+    await text('Need a quote for ants', { minutesAgo: 10 });
+    modelSays(answer({ referral_source: null }));
+    await sweep();
+    expect((await leads())[0].heard_about).toBeNull();
+  });
+
   test('texts to the tech line are not candidates, even when routed as an office line', async () => {
     await text('Running late to the next stop', { minutesAgo: 10, metadata: { source: 'tech_line' } });
     // GATE_TECH_LINES off: the webhook stores the tech line's texts with source 'location'.
-    await text('Gate code for the next stop?', { minutesAgo: 10, from: '+19415550133', to: numbers.fieldTech[0].number, metadata: { source: 'location' } });
+    await text('Gate code for the next stop?', { minutesAgo: 10, from: '+12395550133', to: numbers.fieldTech[0].number, metadata: { source: 'location' } });
     expect((await sweep()).candidates).toBe(0);
 
     // The same person also texting an office line: only the office thread is read.
-    await text('Sending the photo of the ants', { minutesAgo: 10, from: '+19415550133' });
+    await text('Sending the photo of the ants', { minutesAgo: 10, from: '+12395550133' });
     modelSays(answer({ requested_service: 'ant control' }));
     await sweep();
     const prompt = dispatchWithFallback.mock.calls[0][1].text;

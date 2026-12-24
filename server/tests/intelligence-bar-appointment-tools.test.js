@@ -602,7 +602,7 @@ describe('create_appointment — shared admin window rules (scheduling/window-ru
         customer_id: 'cust-1', scheduled_date: '2099-01-15', service_type: 'Pest Control', time_window: '10:00 AM',
       });
       expect(result).toMatchObject({ success: true, appointment_id: 'appt-1' });
-      expect(result.warning).toMatch(/2099-01-15/);
+      expect(result.warning).toMatch(/Jan 15, 2099/);
       expect(insertChain.insert).toHaveBeenCalled();
     } finally { /* no env to restore — the probe is always on */ }
   });
@@ -697,7 +697,7 @@ describe('create_appointment — an overlap that is NEW since the card gets a fr
     const insertChain = wireClash();
     const result = await bookAt({ _booking_overlap: true });
     expect(result).toMatchObject({ success: true, appointment_id: 'appt-1' });
-    expect(result.warning).toMatch(/2099-01-15/);
+    expect(result.warning).toMatch(/Jan 15, 2099/);
     expect(insertChain.insert).toHaveBeenCalled();
   });
 
@@ -718,7 +718,7 @@ describe('create_appointment — an overlap that is NEW since the card gets a fr
     const insertChain = wireClashWithNames();
     const result = await bookAt({ _booking_overlap: true, _booking_overlap_facts: [OTHER_FACT] });
     expect(result).toMatchObject({ success: true, appointment_id: 'appt-1' });
-    expect(result.warning).toMatch(/2099-01-15/);
+    expect(result.warning).toMatch(/Jan 15, 2099/);
     expect(insertChain.insert).toHaveBeenCalled();
   });
 
@@ -757,7 +757,7 @@ describe('create_appointment — an overlap that is NEW since the card gets a fr
     const insertChain = wireClash();
     const result = await bookAt();
     expect(result).toMatchObject({ success: true, appointment_id: 'appt-1' });
-    expect(result.warning).toMatch(/2099-01-15/);
+    expect(result.warning).toMatch(/Jan 15, 2099/);
     expect(insertChain.insert).toHaveBeenCalled();
   });
 
@@ -2283,7 +2283,7 @@ describe('reschedule_appointment — always-on advisory slot-overlap probe', () 
       appointment_id: 'svc-1', new_date: '2099-01-15', new_time_window: '10:00 AM',
     });
     expect(result).toMatchObject({ success: true, new_date: '2099-01-15' });
-    expect(result.warning).toMatch(/2099-01-15/);
+    expect(result.warning).toMatch(/Jan 15, 2099/);
     expect(updateChain.update).toHaveBeenCalled();
   });
 
@@ -2349,7 +2349,7 @@ describe('reschedule_appointment — end-less rows: probe the DERIVED block, CAS
     });
     const result = await executeTool('reschedule_appointment', { appointment_id: 'svc-1', new_date: '2099-01-15' });
     expect(result).toMatchObject({ success: true });
-    expect(result.warning).toMatch(/2099-01-15/);
+    expect(result.warning).toMatch(/Jan 15, 2099/);
     expect(updateChain.update).toHaveBeenCalled();
   });
 
@@ -2680,7 +2680,7 @@ describe('advisory route check on the create and reschedule saves', () => {
       wire(realOverlap());
       const result = await bookAt();
       expect(result.success).toBe(true);
-      expect(result.warning).toMatch(/overlaps another appointment/);
+      expect(result.warning).toMatch(/Overlaps another appointment/);
       expect(result.warning).toContain(ROUTE_WARNING);
     });
 

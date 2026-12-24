@@ -320,6 +320,7 @@ function buildStripeFeeEntry({
   txnId,
   feeDate,
   feeCents,
+  expenseCode = SYSTEM_CODES.COGS_MERCHANT_FEES,
   customerId = null,
   invoiceId = null,
   reference = null,
@@ -333,12 +334,12 @@ function buildStripeFeeEntry({
   const invoiceRef = invoiceId ? String(invoiceId) : null;
   const lines = fee > 0
     ? [
-      { accountCode: SYSTEM_CODES.COGS_MERCHANT_FEES, debitCents: absFee, creditCents: 0, customerId, invoiceRef },
+      { accountCode: expenseCode, debitCents: absFee, creditCents: 0, customerId, invoiceRef },
       { accountCode: SYSTEM_CODES.STRIPE_CLEARING, debitCents: 0, creditCents: absFee, customerId, invoiceRef },
     ]
     : [
       { accountCode: SYSTEM_CODES.STRIPE_CLEARING, debitCents: absFee, creditCents: 0, customerId, invoiceRef },
-      { accountCode: SYSTEM_CODES.COGS_MERCHANT_FEES, debitCents: 0, creditCents: absFee, customerId, invoiceRef },
+      { accountCode: expenseCode, debitCents: 0, creditCents: absFee, customerId, invoiceRef },
     ];
 
   return {
@@ -351,6 +352,31 @@ function buildStripeFeeEntry({
     reference: reference || String(txnId),
     memo: memo || (fee > 0 ? `Stripe processing fee (${txnId})` : `Stripe fee reversal (${txnId})`),
     lines,
+  };
+}
+
+/**
+ * The owner testing our own checkout: no sale, but Stripe holds the money until it pays it
+ * out, so it is owner money in (negative amount = the test refunded).
+ */
+function buildOwnerTestChargeEntry({ txnId, day, amountCents, feeCents = 0 }) {
+  const lines = [
+    { accountCode: SYSTEM_CODES.STRIPE_CLEARING, cents: amountCents - feeCents },
+    { accountCode: SYSTEM_CODES.COGS_MERCHANT_FEES, cents: feeCents },
+    { accountCode: SYSTEM_CODES.OWNER_EQUITY, cents: -amountCents },
+  ];
+  return {
+    entryDate: day,
+    entryType: 'operational',
+    basisScope: 'both',
+    sourceType: 'stripe_fee',
+    sourceId: String(txnId),
+    idempotencyKey: `stripe-own-test:${txnId}`,
+    reference: String(txnId),
+    memo: 'Owner test payment on our own checkout',
+    lines: lines.filter((l) => l.cents !== 0).map(({ accountCode, cents }) => ({
+      accountCode, debitCents: Math.max(cents, 0), creditCents: Math.max(-cents, 0),
+    })),
   };
 }
 
@@ -1341,6 +1367,7 @@ module.exports = {
   buildMonthlyDuesAccrualEntry,
   buildPaymentEntry,
   buildStripeFeeEntry,
+  buildOwnerTestChargeEntry,
   buildRefundEntry,
   buildRefundReversalEntry,
   buildDepositRefundEntry,

@@ -40,6 +40,7 @@ import { useState, useEffect, useRef } from "react";
 import { SmsTemplateEditor } from "./SmsTemplateEditor";
 import { SmsTemplateIssues, SmsTemplateList } from "./SmsTemplateList";
 import { variantDraftId } from "./SmsTemplateVariants";
+import { isTextUnsaved, useReportUnsavedSms, variantDraftFrom } from "./unsavedSmsEdits";
 import {
   ActionFeedback,
   Button,
@@ -80,20 +81,20 @@ function canDeleteSmsTemplate(template) {
   return template?.category === "custom";
 }
 
-function variantDraftFrom(variant = {}) {
-  return {
-    variantKey: variant.variant_key || "",
-    name: variant.name || variant.variant_key || "",
-    body: variant.body || "",
-    weight: variant.weight ?? 1,
-    status: variant.status || "active",
-    isControl: !!variant.is_control,
+// ── SMS Templates Tab ───────────────────────────────────────────────
+
+// Scrolls the list to a template's row once the list is back on screen.
+// One pending scroll at a time, and none after the page has closed.
+function useRowScroll() {
+  const timer = useRef();
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return (key) => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => document.getElementById(`sms-template-row-${key}`)?.scrollIntoView({ block: "center", behavior: "instant" }), 80);
   };
 }
 
-// ── SMS Templates Tab ───────────────────────────────────────────────
-
-export function SmsTemplatesTabV2() {
+export function SmsTemplatesTabV2({ onUnsaved }) {
   const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(true);
   // Unsaved text by template id, so opening another template keeps it.
@@ -121,6 +122,8 @@ export function SmsTemplatesTabV2() {
   const [toggleError, setToggleError] = useState("");
   const [variantLoadErrors, setVariantLoadErrors] = useState({});
   const hashApplied = useRef(false);
+  const showRow = useRowScroll();
+  useReportUnsavedSms({ templates, drafts, variantsByKey, variantDrafts, variantEditing }, onUnsaved);
 
   useEffect(() => {
     adminFetch("/admin/sms-templates")
@@ -166,6 +169,7 @@ export function SmsTemplatesTabV2() {
         body: JSON.stringify({ body }),
       });
       setTemplates((prev) => prev.map((t) => (t.id === id ? { ...t, body } : t)));
+      setIssuesAttempt((n) => n + 1);
       // Text typed while the save ran stays open.
       setDrafts((prev) => (prev[id] === body ? { ...prev, [id]: undefined } : prev));
     } catch (err) {
@@ -341,17 +345,12 @@ export function SmsTemplatesTabV2() {
         method: "PUT",
         body: JSON.stringify({ is_active: !t.is_active }),
       });
-      setTemplates((prev) =>
-        prev.map((x) => (x.id === t.id ? { ...x, is_active: !t.is_active } : x)),
-      );
+      setTemplates((prev) => prev.map((x) => (x.id === t.id ? { ...x, is_active: !t.is_active } : x)));
+      setIssuesAttempt((n) => n + 1);
     } catch (err) {
       setToggleError(`Could not update ${t.name}: ${err.message || "Request failed"}`);
     } finally {
-      setTogglingIds((prev) => {
-        const next = { ...prev };
-        delete next[t.id];
-        return next;
-      });
+      setTogglingIds((prev) => ({ ...prev, [t.id]: false }));
     }
   };
 
@@ -360,9 +359,6 @@ export function SmsTemplatesTabV2() {
     setLoadAttempt((n) => n + 1);
   };
 
-  const showRow = (key) => {
-    window.setTimeout(() => document.getElementById(`sms-template-row-${key}`)?.scrollIntoView({ block: "center", behavior: "instant" }), 80);
-  };
   const openTemplate = (template) => {
     setSelectedId(template.id);
     loadVariants(template.template_key);
@@ -405,21 +401,21 @@ export function SmsTemplatesTabV2() {
       {toggleError ? <ActionFeedback error>{toggleError}</ActionFeedback> : null}
       {issuesError ? (
         <ActionFeedback error onRetry={() => setIssuesAttempt((n) => n + 1)}>
-          Recent template issues are unavailable.
+          Text template problems could not load.
         </ActionFeedback>
       ) : null}
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(280px,2fr)_minmax(0,3fr)]">
         {/* A phone or tablet shows the list or the open template; a desktop shows both. */}
         <div className={cn("flex min-w-0 flex-col gap-4", selected && "max-lg:hidden")}>
           {templateIssues.length ? (
-            <SmsTemplateIssues issues={templateIssues} onOpen={jumpToTemplate} onRefresh={() => setIssuesAttempt((n) => n + 1)} />
+            <SmsTemplateIssues issues={templateIssues} onOpen={jumpToTemplate} />
           ) : null}
           <SmsTemplateList
             templates={templates}
             search={search}
             onSearch={setSearch}
             selectedId={selectedId}
-            isUnsaved={(t) => drafts[t.id] !== undefined && drafts[t.id] !== t.body}
+            isUnsaved={(t) => isTextUnsaved(t, drafts)}
             togglingIds={togglingIds}
             onSelect={openTemplate}
             onToggle={toggleActive}
@@ -428,7 +424,7 @@ export function SmsTemplatesTabV2() {
         {selected ? (
           <div className="flex min-w-0 flex-col items-start gap-2 lg:sticky lg:top-40 lg:max-h-[calc(100vh-11rem)] lg:overflow-y-auto [&>*]:w-full">
             {/* Below desktop width, focus brings the top of the opened template into view. */}
-            <Button autoFocus variant="ghost" className="!w-auto scroll-mt-20 md:scroll-mt-40 lg:!hidden" onClick={backToList}>Back to text templates</Button>
+            <Button autoFocus variant="ghost" className="!w-auto scroll-mt-20 md:scroll-mt-40 lg:!hidden" onClick={backToList}>Back</Button>
             <SmsTemplateEditor
               template={selected}
               draft={drafts[selected.id]}
@@ -842,7 +838,7 @@ export function CSRCoachTabV2() {
                       disabled={busyTasks[t.id]}
                       onClick={() => handleTaskUpdate(t.id, "completed")}
                     >
-                      Mark Done
+                      Done
                     </Button>{" "}
                   </div>{" "}
                 </div>
@@ -859,7 +855,7 @@ export function CSRCoachTabV2() {
                 size="sm"
                 onClick={() => setShowAllTasks(true)}
               >
-                Show all
+                Load
               </Button>
             </div>
           )}

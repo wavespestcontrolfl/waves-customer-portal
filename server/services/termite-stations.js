@@ -335,6 +335,25 @@ function lockStationRoster(trx, customerId, program) {
   return trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`termite_stations:${customerId}:${normalizeProgram(program)}`]);
 }
 
+// Moves are judged by where every station ENDS, not by payload order: station A may
+// take the spot station B leaves in the same save, and two may swap. When every
+// destination is free of the others, of a new pin and of a station that stays, the
+// movers' old spots are vacated up front; otherwise nothing changes here and the
+// one-by-one occupancy check below refuses the clash.
+function vacateMovedPositions(entries, activeById, activeByPosition) {
+  const moves = entries.filter((entry) => entry?.id != null && entry.shape != null && activeById.has(String(entry.id)));
+  const movers = new Set(moves.map((entry) => activeById.get(String(entry.id))));
+  const keyOf = (entry) => positionKey(sanitizeStationShape(entry.shape));
+  const taken = new Set(entries.filter((entry) => entry?.id == null && entry?.shape != null).map(keyOf));
+  for (const entry of moves) {
+    const key = keyOf(entry);
+    const occupant = activeByPosition.get(key);
+    if (!key || taken.has(key) || (occupant && !movers.has(occupant))) return;
+    taken.add(key);
+  }
+  for (const [key, station] of [...activeByPosition]) if (movers.has(station)) activeByPosition.delete(key);
+}
+
 async function upsertStationsForCustomer(trx, { customerId, entries = [], program = 'termite' } = {}) {
   const summary = {
     created: 0, moved: 0, retired: 0, deduped: 0, skipped: [], stationIdByIndex: new Map(),
@@ -429,14 +448,12 @@ async function upsertStationsForCustomer(trx, { customerId, entries = [], progra
     // NEW pin in the same hole (in this same payload) is a replacement,
     // not a replay, and must insert a fresh row
     const retiredKey = positionKey(station.geometry_image);
-    if (retiredKey && activeByPosition.get(retiredKey) === station) {
-      activeByPosition.delete(retiredKey);
-    }
+    if (retiredKey && activeByPosition.get(retiredKey) === station) activeByPosition.delete(retiredKey);
     activeById.delete(String(station.id));
     activeCount -= 1;
     summary.retired += 1;
   }
-
+  vacateMovedPositions(entries, activeById, activeByPosition);
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i] || {};
     const hasId = entry.id != null && String(entry.id).trim() !== '';
@@ -1037,18 +1054,11 @@ async function stationMapPdfSignature(service, knex) {
     const checkPart = checkCount
       ? `c${checkCount}x${Number.isFinite(checkStamp) ? checkStamp : 0}`
       : '';
-    // DRIFT INPUTS: the printed cx/cy are resolved through
-    // resolveZoneRowsImageDrift against the CURRENT map center and zoom
-    // (report-data.js:2761-2765), so a re-geocode or a zoom change can move
-    // or drop pins with no station or check write at all. Hash the inputs the
-    // coordinates are derived from, not just the rows.
-    // Same row report-data resolves the zoom from: property_geometries,
-    // newest version first.
-    const geom = await knex('property_geometries')
-      .where({ customer_id: customerId })
-      .orderBy('version', 'desc')
-      .first('zoom', 'version')
-      .catch(() => null);
+    // DRIFT INPUT: the printed cx/cy are resolved through
+    // resolveZoneRowsImageDrift against the CURRENT map center, so a
+    // re-geocode can move or drop pins with no station or check write at
+    // all. Hash the center the coordinates are derived from, not just the
+    // rows. The zoom is a constant (20): property_geometries stores none.
     // Resolve coordinates HERE, with the report's OWN precedence expression.
     // Two reasons this can't come from the caller's row or from customers
     // directly: (1) the paths that compose this key load different column
@@ -1075,8 +1085,7 @@ async function stationMapPdfSignature(service, knex) {
     // shifts a pin measurably (and can push an edge pin out of frame), so
     // rounding here would leave a visibly stale PDF looking current.
     const centerPart = lat != null && lng != null ? `g${lat},${lng}` : '';
-    const zoomPart = geom ? `z${geom.zoom ?? 20}v${geom.version ?? 0}` : '';
-    return `-sm${count}x${Number.isFinite(stamp) ? stamp : 0}${checkPart}${centerPart}${zoomPart}${stationMapSatelliteSignaturePart()}`;
+    return `-sm${count}x${Number.isFinite(stamp) ? stamp : 0}${checkPart}${centerPart}${stationMapSatelliteSignaturePart()}`;
   } catch {
     return '';
   }

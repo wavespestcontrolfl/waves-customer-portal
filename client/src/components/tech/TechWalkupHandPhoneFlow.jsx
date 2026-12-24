@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import AddressAutocomplete, { sameAutocompleteAddress } from '../AddressAutocomplete';
 import { ActionFeedback, Button, Checkbox, Field, Input } from '../ui';
+import useBlockBackNavigation from '../../hooks/useBlockBackNavigation';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { WALKUP_INTAKE_DRAFT_PREFIX, getAdminAuthToken } from '../../lib/adminAuth';
 
@@ -75,21 +76,6 @@ function saveWalkupDraft(fields, staffId = '') {
   try {
     localStorage.setItem(`${WALKUP_INTAKE_DRAFT_PREFIX}${scope}`, JSON.stringify({ savedAt: Date.now(), staffId: scope, fields }));
   } catch { /* ignore quota errors */ }
-}
-
-function useBlockBackNavigation(active) {
-  useEffect(() => {
-    if (!active || typeof window === 'undefined' || !window.history?.pushState) return undefined;
-    try {
-      window.history.replaceState({ ...(window.history.state || {}), walkupLocked: true }, '');
-      window.history.pushState({ walkupLocked: true }, '');
-    } catch { return undefined; }
-    const onPopState = () => {
-      try { window.history.pushState({ walkupLocked: true }, ''); } catch { /* ignore */ }
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, [active]);
 }
 
 function trimOptional(value) {

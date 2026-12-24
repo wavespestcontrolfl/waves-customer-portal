@@ -58,7 +58,7 @@ const { customerId, accountState, sumMetricsByDay, mapPerformanceRow, tallyLeads
 const NO_LEADS = { total: 0, charged: 0, credited: 0, calls: 0, messages: 0, bookings: 0 };
 const NO_METRICS = { impressions: 0, clicks: 0, costMicros: 0, conversions: 0, conversionValue: 0 };
 const ACCOUNT = '7636809139';
-const ACCOUNT_ROW = { id: 'local-1', platform: 'google_lsa', platform_campaign_id: ACCOUNT, campaign_name: 'Local Service Ads', status: 'active' };
+const ACCOUNT_ROW = { id: 'local-1', platform: 'google_lsa', platform_campaign_id: ACCOUNT, campaign_name: 'Google LSA', status: 'active' };
 
 const GOOGLE_ENV = {
   GOOGLE_ADS_CLIENT_ID: 'cid',
@@ -318,7 +318,7 @@ describe('runDailySync', () => {
     expect(insertCalls.filter((c) => c.table === 'ad_campaigns')).toHaveLength(1);
     expect(accountInsert()).toMatchObject({
       platform: 'google_lsa', campaign_type: 'google_lsa', platform_campaign_id: ACCOUNT,
-      campaign_name: 'Local Service Ads', status: 'active', daily_budget_base: 25.5, daily_budget_current: 25.5,
+      campaign_name: 'Google LSA', status: 'active', daily_budget_base: 25.5, daily_budget_current: 25.5,
     });
     expect(JSON.parse(accountInsert().metadata)).toEqual({ lsa_customer_id: ACCOUNT });
   });
@@ -338,7 +338,7 @@ describe('runDailySync', () => {
     expect(accountUpdate()).toMatchObject({ status: 'active', daily_budget_current: 25.5 });
   });
 
-  test('a type edited while the sync did not own the row is set back, so the row returns to the Local Service Ads card', async () => {
+  test('a type edited while the sync did not own the row is set back, so the row returns to the Google LSA card', async () => {
     accountRowInDb = { ...ACCOUNT_ROW, campaign_type: 'other' };
     await GoogleLsa.runDailySync();
     expect(accountUpdate()).toMatchObject({ campaign_type: 'google_lsa' });

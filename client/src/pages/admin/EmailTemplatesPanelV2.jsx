@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import AdminLink from "../../components/admin/AdminLink";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -21,6 +22,7 @@ import { EmailTemplateTabs, EmailWritePane, RenderedEmail, SampleDataCard, asArr
 import { EmailTemplateList, EmailTemplatePanes, showEmailTemplateRow } from "./EmailTemplateList";
 import ActionSlider from "../../components/admin/ActionSlider";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { isEmailView } from "./messageTemplateViews";
 
 // Templates whose preview reports first-visit audience eligibility for an appointment.
 const AUDIENCE_PREVIEW_TEMPLATE_KEYS = ["app_intro"];
@@ -265,15 +267,6 @@ function SendHistoryPanel({ messages, loading }) {
 }
 
 // The five views: the second row of the Messages header, plain words with the picked one underlined.
-// The row slides on a phone and keeps the picked view in sight when a link elsewhere switches it.
-const TEMPLATE_VIEWS = [
-  { key: "templates", label: "Templates" },
-  { key: "history", label: "Send History" },
-  { key: "issues", label: "Issues" },
-  { key: "suppressions", label: "Suppressions" },
-  { key: "deliverability", label: "Deliverability" },
-];
-
 function TemplateIssuesPanel({ issues, loading, onOpenTemplate }) {
   return (
     <Card>
@@ -467,12 +460,12 @@ function SuppressionsPanel({
                       <td className="py-3 pr-4 whitespace-nowrap">
                         {s.customer ? (
                           <div>
-                            <a
+                            <AdminLink
                               href={`/admin/customers?customerId=${encodeURIComponent(s.customer.id)}`}
                               className="inline-flex min-h-11 min-w-11 items-center text-zinc-900 underline decoration-zinc-300 underline-offset-2 hover:decoration-zinc-500"
                             >
                               {[s.customer.first_name, s.customer.last_name].filter(Boolean).join(" ") || "Unnamed customer"}
-                            </a>
+                            </AdminLink>
                             {s.customer.phone ? (
                               <div className="text-ui-caption text-ink-tertiary">
                                 <a className="inline-flex min-h-11 min-w-11 items-center" href={`tel:${s.customer.phone}`}>{s.customer.phone}</a>
@@ -568,7 +561,7 @@ function DeliverabilityPanel({ data, loading }) {
                   <div className="divide-y divide-zinc-100 rounded-sm border-hairline border-zinc-200">
                     <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-14 text-ink-secondary">
                       <span>SendGrid status lives in Settings &gt; Integrations.</span>
-                      <a href="/admin/settings?tab=integrations&category=messaging" className="font-medium text-[var(--waves-ocean)] underline">Open Integrations</a>
+                      <AdminLink href="/admin/settings?tab=integrations&category=messaging" className="font-medium text-[var(--waves-ocean)] underline">Open Integrations</AdminLink>
                     </div>
                     {configItems.map(([label, value, ok]) => (
                       <div key={label} className="flex items-center justify-between gap-3 px-3 py-2">
@@ -1128,7 +1121,9 @@ function useLinkedEmailTemplate({ templates, routeHash, openTemplate, setSelecte
 }
 
 export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
-  const [activeView, setActiveView] = useState("templates");
+  // The page owns the view: it is in the address, and Text and Automations sit in the same row.
+  const activeView = navigation.secondaryActiveKey;
+  const showTemplates = () => navigation.onSecondaryChange("email_templates");
   const [templates, setTemplates] = useState([]);
   const { ask, dialog } = useAdminDialogs(templates);
   const [groups, setGroups] = useState([]);
@@ -1758,9 +1753,8 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   const header = (
     <AdminCommandHeader {...navigation}
       onSectionChange={(key) => leaveEdits(() => navigation.onSectionChange(key))}
-      secondarySections={TEMPLATE_VIEWS} secondaryActiveKey={activeView} onSecondaryChange={setActiveView}
-      secondaryAriaLabel="Email template views"
-      action={{ key: "new-template", label: "New Template", onClick: () => { setActiveView("templates"); setNewTemplateOpen(true); } }} />
+      onSecondaryChange={(key) => (isEmailView(key) ? navigation.onSecondaryChange(key) : leaveEdits(() => navigation.onSecondaryChange(key)))}
+      action={{ key: "new-template", label: "New Template", onClick: () => { showTemplates(); setNewTemplateOpen(true); } }} />
   );
 
   if (loading) {
@@ -1782,7 +1776,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
         <TemplateIssuesPanel
           issues={templateIssues}
           loading={templateIssuesLoading}
-          onOpenTemplate={(key) => key && openTemplate(key, () => setActiveView("templates"))}
+          onOpenTemplate={(key) => key && openTemplate(key, showTemplates)}
         />
       ) : activeView === "suppressions" ? (
         <SuppressionsPanel

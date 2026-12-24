@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { PayeeName } from "../../../components/admin/BrandLogo";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActionFeedback, Button, Field, Input, Sheet, SheetBody, SheetHeader, TablePagination } from "../../../components/ui";
 import { formatETDateOnly } from "../../../lib/timezone";
@@ -17,7 +18,7 @@ function RegisterRow({ row }) {
   return (
     <li className="flex items-start justify-between gap-3 border-0 border-t border-solid border-[var(--border-subtle)] py-2.5 text-14">
       <span className="min-w-0">
-        <span className="block font-medium text-[var(--text-primary)]">{row.memo}</span>
+        <span className="block font-medium text-[var(--text-primary)]"><PayeeName of={row.vendor_name || row.memo}>{row.memo}</PayeeName></span>
         <span className="block text-[var(--text-secondary)]">{meta.filter(Boolean).join(", ")}</span>
       </span>
       <span className="shrink-0 text-right u-nums">
@@ -28,8 +29,25 @@ function RegisterRow({ row }) {
   );
 }
 
-// Mount with key={account.id}, so another account starts clean.
-export default function AccountRegisterSheet({ account, initialFrom = "", initialTo = "", onClose }) {
+// With a start date the total is what happened in those dates, so it matches the statement it opened from.
+// A profit and loss register covers its dates only, so it has a total and no closing balance.
+function RegisterTotal({ register, dated, periodOnly }) {
+  const closing = formatCents(register.closing_balance_cents);
+  const showTotal = dated || periodOnly;
+  return (
+    <div>
+      <div className="text-14 text-[var(--text-secondary)]">{showTotal ? "Total for these dates" : "Closing balance"}</div>
+      <div className="u-nums text-28 font-semibold text-[var(--waves-navy)]">
+        {showTotal ? formatCents(register.closing_balance_cents - register.opening_balance_cents) : closing}
+      </div>
+      {showTotal && !periodOnly ? <div className="text-14 text-[var(--text-secondary)]">Closing balance {closing}</div> : null}
+    </div>
+  );
+}
+
+// Mount with key={account.id}, so another account starts clean. `statement` is the statement it was opened from:
+// the server then counts only the entries that statement counts.
+export default function AccountRegisterSheet({ account, statement, initialFrom = "", initialTo = "", onClose }) {
   const [draft, setDraft] = useState({ from: initialFrom, to: initialTo });
   const [query, setQuery] = useState({ from: initialFrom, to: initialTo, offset: 0 });
   const [register, setRegister] = useState(null);
@@ -43,6 +61,7 @@ export default function AccountRegisterSheet({ account, initialFrom = "", initia
     setError("");
     try {
       const params = new URLSearchParams({ limit: String(REGISTER_PAGE_SIZE), offset: String(query.offset) });
+      if (statement) params.set("statement", statement);
       if (query.from) params.set("from", query.from);
       if (query.to) params.set("to", query.to);
       const data = await getJson(`/accounts/${account.id}/register?${params}`);
@@ -54,7 +73,7 @@ export default function AccountRegisterSheet({ account, initialFrom = "", initia
     } finally {
       if (request === requestRef.current) setLoading(false);
     }
-  }, [account.id, query]);
+  }, [account.id, statement, query]);
 
   useEffect(() => {
     load();
@@ -73,12 +92,7 @@ export default function AccountRegisterSheet({ account, initialFrom = "", initia
         <Button variant="ghost" onClick={onClose}>Close</Button>
       </SheetHeader>
       <SheetBody className="space-y-4">
-        {register ? (
-          <div>
-            <div className="text-14 text-[var(--text-secondary)]">Closing balance</div>
-            <div className="u-nums text-28 font-semibold text-[var(--waves-navy)]">{formatCents(register.closing_balance_cents)}</div>
-          </div>
-        ) : null}
+        {register ? <RegisterTotal register={register} dated={Boolean(query.from)} periodOnly={statement === "pnl"} /> : null}
         <form
           className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[1fr_1fr_auto]"
           onSubmit={(event) => {

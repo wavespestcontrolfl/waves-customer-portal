@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-rou
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import AdminFieldViewEntry from './AdminFieldViewEntry';
 import { saveStaffOfflinePass } from '../lib/adminAuth';
+import { forgetFieldView } from '../lib/fieldViewRole';
 
 const shellMounts = vi.fn();
 function Shell() {
@@ -27,6 +28,7 @@ function staffJwt(exp = Math.floor(Date.now() / 1000) + 3600) {
 // A device a verified check left signed in: the token, its offline pass and
 // the login's saved switch.
 function open(pathname, { fieldView = true, role = 'admin', token = staffJwt() } = {}) {
+  forgetFieldView();
   localStorage.setItem('waves_admin_token', token);
   saveStaffOfflinePass(token, { id: 'acct-1', name: 'Fixture Admin', role });
   localStorage.setItem('waves_admin_navigation:acct-1', JSON.stringify({ version: 2, fieldView }));
@@ -40,31 +42,31 @@ function open(pathname, { fieldView = true, role = 'admin', token = staffJwt() }
 afterEach(() => { cleanup(); localStorage.clear(); shellMounts.mockClear(); });
 
 describe('AdminFieldViewEntry', () => {
-  it('opens Today without ever mounting the shell at /admin, marked as a Field view landing', () => {
+  it("opens a technician's landing page without ever mounting the shell at /admin, marked as a Field view landing", () => {
     open('/admin');
-    expect(screen.getByTestId('shell')).toHaveTextContent('/admin/today');
+    expect(screen.getByTestId('shell')).toHaveTextContent('/admin/dispatch');
     expect(screen.getByTestId('landing')).toHaveTextContent('true');
     expect(shellMounts).toHaveBeenCalledTimes(1);
   });
   it('does the same for /admin/', () => {
     open('/admin/');
-    expect(screen.getByTestId('shell')).toHaveTextContent('/admin/today');
+    expect(screen.getByTestId('shell')).toHaveTextContent('/admin/dispatch');
   });
-  it('reads the switch as saved now: turned off since, a later /admin opens the shell', () => {
+  it('once the switch is off and the app loaded again, /admin opens the shell', () => {
     open('/admin');
-    expect(screen.getByTestId('shell')).toHaveTextContent('/admin/today');
-    // The switch was turned off since; the shell's own index rule decides.
+    expect(screen.getByTestId('shell')).toHaveTextContent('/admin/dispatch');
     localStorage.setItem('waves_admin_navigation:acct-1', JSON.stringify({ version: 2, fieldView: false }));
+    forgetFieldView();
     fireEvent.click(screen.getByRole('button', { name: 'Home' }));
     expect(screen.getByTestId('shell')).toHaveTextContent(/^\/admin$/);
     expect(shellMounts).toHaveBeenCalledTimes(1);
   });
-  it('opens Today for a technician offline pass even with Field view off, and ignores non-staff roles or other paths', () => {
+  it('opens Schedule for a technician offline pass, and ignores non-staff roles or other paths', () => {
     open('/admin', { fieldView: false });
     expect(screen.getByTestId('shell')).toHaveTextContent(/^\/admin$/);
     cleanup();
     open('/admin', { role: 'technician', fieldView: false });
-    expect(screen.getByTestId('shell')).toHaveTextContent('/admin/today');
+    expect(screen.getByTestId('shell')).toHaveTextContent('/admin/dispatch');
     expect(screen.getByTestId('landing')).toHaveTextContent('true');
     cleanup();
     open('/admin', { role: 'customer', fieldView: true });

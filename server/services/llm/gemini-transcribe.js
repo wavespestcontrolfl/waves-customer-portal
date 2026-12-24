@@ -31,7 +31,7 @@ function parseGeminiTranscript(data) {
     || String(payload.output_text || payload.text || '').trim();
   const topWords = Array.isArray(payload.words) ? payload.words : [];
   const words = [...topWords, ...steps.flatMap(extractItemWords), ...outputs.flatMap(extractItemWords)];
-  return { text, hasWordConfidence: words.some((w) => Number.isFinite(w?.confidence) || Number.isFinite(w?.logprob)) };
+  return { text, status: payload.status, hasWordConfidence: words.some((w) => Number.isFinite(w?.confidence) || Number.isFinite(w?.logprob)) };
 }
 
 function buildTimeoutSignal(timeoutMs) {
@@ -39,11 +39,13 @@ function buildTimeoutSignal(timeoutMs) {
   return { signal: AbortSignal.timeout(timeoutMs) };
 }
 
-async function transcribeGeminiClip({ buffer, mimeType = 'audio/webm', customVocabulary = [], apiKey, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = fetch }) {
+async function transcribeGeminiClip({ buffer, model = GEMINI_TRANSCRIBE_MODEL, mimeType = 'audio/webm', customVocabulary = [], apiKey, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = fetch }) {
   if (!apiKey) throw new Error('Missing Gemini API key');
   const vocab = customVocabulary.map((v) => String(v || '').trim()).filter(Boolean).slice(0, 1000);
   const body = {
-    model: GEMINI_TRANSCRIBE_MODEL,
+    model,
+    // The Interactions API keeps every request (the audio included) for 55 days unless told not to.
+    store: false,
     input: [{ type: 'audio', data: buffer.toString('base64'), mime_type: mimeType }],
     generation_config: { transcription_config: { language_codes: ['en-US'], ...(vocab.length ? { custom_vocabulary: vocab } : {}) } },
   };

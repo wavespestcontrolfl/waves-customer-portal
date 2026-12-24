@@ -38,6 +38,10 @@
  *                               template), fired exclusively by the admin's
  *                               click (owner sends all comms).
  *
+ * Admin only, except that a technician may POST /:type with photos a customer
+ * texted and GET /:type/:id, for a customer they may text
+ * (services/tech-photo-assessments.js).
+ *
  * Assessments are standalone-but-linkable: unlock auto-links the lead the
  * public claim created; this API adds the manual link path and admin-created
  * rows (source='admin') that never touched the public funnel. The per-type
@@ -52,7 +56,7 @@ const router = express.Router();
 
 const db = require('../models/db');
 const logger = require('../services/logger');
-const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
+const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const featureGates = require('../config/feature-gates');
 const { sendAssessmentReportEmail } = require('../services/assessment-report-email');
 const { sendAssessmentReportText } = require('../services/assessment-report-text');
@@ -67,14 +71,19 @@ const {
   configFor,
   createAdminAssessment,
   loadAssessmentVisit,
+  builtFromVisit,
+  releaseRefusal,
 } = require('../services/photo-assessment-create');
 const staffEdits = require('../services/assessment-staff-edits');
+const {
+  technicianAssessmentRoutes, assessmentRequestFor, mayReadAssessment, assessmentDetailFor,
+} = require('../services/tech-photo-assessments');
 
 let PhotoService;
 try { PhotoService = require('../services/photos'); } catch { PhotoService = null; }
 const estimatePhotoAssessment = require('../services/estimate-photo-assessment');
 
-router.use(adminAuthenticate, requireAdmin);
+router.use(adminAuthenticate, requireTechOrAdmin, technicianAssessmentRoutes);
 
 const REPORT_TTL_DAYS = 30;
 // Types with a public lead-magnet funnel (teaser → claim → report). Only
@@ -298,7 +307,7 @@ router.get('/:type/:id', async (req, res, next) => {
     const config = typeConfig(req, res);
     if (!config) return undefined;
     const stored = await loadRow(config, req.params.id);
-    if (!stored) return res.status(404).json({ error: 'Assessment not found' });
+    if (!(await mayReadAssessment(req, stored))) return res.status(404).json({ error: 'Assessment not found' });
     // Staff review their working edits: customer_preview below is the page
     // the next Send report / Get link would release, not the one already out.
     const row = staffEdits.asIfReleased(stored);
@@ -317,7 +326,7 @@ router.get('/:type/:id', async (req, res, next) => {
         : null,
     ]);
 
-    res.json({
+    res.json(assessmentDetailFor(req, {
       assessment: {
         ...listRowShape(type, { ...row, photo_count: photos.length }),
         address: parseJson(row.address_snapshot, null),
@@ -353,7 +362,7 @@ router.get('/:type/:id', async (req, res, next) => {
       // for a type with no customer report page). The photo count feeds the
       // lawn report's "Based on N photos" line, as the public reader does.
       customer_preview: config.customerPreview(row, { photoCount: photos.length }),
-    });
+    }));
   } catch (err) {
     next(err);
   }
@@ -452,30 +461,6 @@ router.delete('/:type/:id/estimate/:estimateId', async (req, res, next) => {
   }
 });
 
-// The public /claim transaction is the ONLY writer of lead capture,
-// attribution, and the pricing snapshot — and it 409s once status='sent'.
-// Minting a token for a still-unclaimed public_funnel row would skip all of
-// that AND permanently lock the prospect's own unlock out, so admin minting
-// (Get link / Send report) requires the row to be claimed first. Admin-created
-// rows never claim and are always releasable.
-function isReleasable(row) {
-  return row.source !== 'public_funnel' || !!row.claimed_at;
-}
-const UNCLAIMED_ERROR = 'This prospect has not unlocked the report yet — sending now would skip lead capture and permanently block their claim. Link or create the lead via their unlock instead.';
-
-// The one release gate generate-link and send-report share: a type with no
-// customer report page, a non-releasable status, or an unclaimed public
-// funnel row all refuse (409) before anything is minted or sent. Returns
-// the refusal message, or null when the row may be released.
-function releaseRefusal(config, row, action) {
-  if (!config.reportPath) {
-    return `There is no customer report for ${config.label.toLowerCase()} yet — review it here and follow up directly.`;
-  }
-  if (!['analyzed', 'sent'].includes(row.status)) return `Cannot ${action} for a ${row.status} assessment`;
-  if (!isReleasable(row)) return UNCLAIMED_ERROR;
-  return null;
-}
-
 // POST /api/admin/photo-assessments/:type/:id/edits
 //   lawn { hidden_findings?: [finding name], summary?: text }
 //   pest { species_slug?: library slug }
@@ -528,7 +513,7 @@ async function mintReportToken(config, rowId) {
     report_expires_at: expiresAt,
     status: 'sent',
     // Staff's working edits go out with the link (NULL stays NULL: no edits).
-    staff_edits: db.raw("jsonb_set(staff_edits, '{released}', COALESCE(staff_edits->'draft', 'null'::jsonb))"),
+    staff_edits: db.raw(staffEdits.RELEASE_DRAFT_SQL),
     updated_at: db.fn.now(),
   }).returning(['report_token']);
   return { reportToken: updated?.report_token || candidateToken, expiresAt };
@@ -731,10 +716,12 @@ router.post('/:type/:id/send-report', async (req, res, next) => {
 });
 
 // GET /api/admin/photo-assessments/visit/:scheduledServiceId/photos
-// The photos on a Waves Assessment visit, for Send assessment on the Complete
-// assessment sheet (GATE_ASSESSMENT_ESTIMATE_PAGE). The sheet asks after every
-// assessment it completes, so the switch being off is an ordinary answer,
-// { enabled: false }, and the sheet shows no section. Any other visit answers
+// The photos on a Waves Assessment visit, for the Complete assessment sheet
+// (GATE_ASSESSMENT_ESTIMATE_PAGE): it builds an assessment while the visit is
+// on site (on_site) and after it completes. `built` lists what was already
+// built from the visit, so nothing is built and paid for twice by accident.
+// The sheet asks on every assessment, so the switch being off is an ordinary
+// answer, { enabled: false }, and the sheet shows no section. Any other visit answers
 // 404, as does an unknown one. Read-only: nothing is analyzed until POST /:type.
 router.get('/visit/:scheduledServiceId/photos', async (req, res, next) => {
   try {
@@ -744,7 +731,9 @@ router.get('/visit/:scheduledServiceId/photos', async (req, res, next) => {
     const photos = await Promise.all(loaded.photos.map(async (photo) => (
       { id: photo.id, caption: photo.caption || null, url: await signedViewUrl(photo.s3_key) }
     )));
-    return res.json({ enabled: true, photos, max_photos: MAX_PHOTOS });
+    return res.json({
+      enabled: true, photos, max_photos: MAX_PHOTOS, on_site: loaded.visit.status === 'on_site', built: await builtFromVisit(loaded.visit),
+    });
   } catch (err) {
     return next(err);
   }
@@ -767,7 +756,9 @@ router.post('/:type', async (req, res, next) => {
     if (fromVisit && !featureGates.assessmentEstimatePageLive()) {
       return res.status(403).json({ error: 'Sending an assessment from a visit is not turned on yet.', code: 'GATE_DARK' });
     }
-    const created = await createAdminAssessment({ ...(req.body || {}), type: req.params.type, source: fromVisit ? 'visit' : 'admin' });
+    const request = await assessmentRequestFor(req);
+    if (request.error) return res.status(request.status).json({ error: request.error });
+    const created = await createAdminAssessment({ ...request.body, type: req.params.type, source: fromVisit ? 'visit' : 'admin' });
     if (created.error) return res.status(created.status || 400).json({ error: created.error });
     return res.status(201).json({ success: true, id: created.id, type: created.type });
   } catch (err) {

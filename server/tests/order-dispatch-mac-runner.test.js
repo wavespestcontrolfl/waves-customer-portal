@@ -333,6 +333,9 @@ describe('the Mac run', () => {
     expect(liveStopReason({ ...on, SITEONE_BOT_DRY_RUN: 'true' }, launch)).toMatch(/changed since launch/);
     expect(liveStopReason({ ...on, SITEONE_BOT_DRY_RUN: 'false ' }, launch)).toMatch(/changed since launch/); // a dry run now: no trim
     expect(liveStopReason({ ...on, SITEONE_CART_ISOLATED: 'true' }, launch)).toMatch(/SITEONE_CART_ISOLATED changed/);
+    // Technician ordering switched off while the Mac is at the checkout stops that order.
+    expect(liveStopReason({ ...on, GATE_TECH_CART_ORDERS: 'false' }, { ...launch, GATE_TECH_CART_ORDERS: 'true' })).toMatch(/GATE_TECH_CART_ORDERS changed/);
+    expect(liveStopReason({ ...on, GATE_OFFICE_CART_ORDERS: 'false' }, { ...launch, GATE_OFFICE_CART_ORDERS: 'true' })).toMatch(/GATE_OFFICE_CART_ORDERS changed/);
     const capped = { ...launch, AUTO_ORDER_MAX_PER_ORDER_CENTS: '35000', AUTO_ORDER_MAX_MONTHLY_CENTS: '40000' };
     const liveCapped = { ...on, AUTO_ORDER_MAX_PER_ORDER_CENTS: '35000', AUTO_ORDER_MAX_MONTHLY_CENTS: '40000' };
     expect(liveStopReason(liveCapped, capped)).toBeNull();
@@ -356,5 +359,39 @@ describe('the Mac run', () => {
     const exclusive = jest.fn(async () => ({ skipped: true, reason: 'lease_held' }));
     withEnv({ SITEONE_ORDER_RUNNER: 'mac', SITEONE_CDP_URL: 'http://127.0.0.1:9222' });
     await expect(macRun({ adapters: { siteone: {} }, runExclusive: exclusive, dispatch: jest.fn() })).rejects.toThrow(/lease_held/);
+  });
+
+  test('each branch is its own pass: a closed Chrome at one fails the run after the other has ordered', async () => {
+    const was = { ...process.env };
+    Object.assign(process.env, { SITEONE_ORDER_RUNNER: 'mac', SITEONE_CDP_URL: 'http://127.0.0.1:9222', SITEONE_APPROVED_STORE_ID: '238', SITEONE_BRANCHES: '238|Lakewood Ranch;9|Sarasota|Sarasota,9|http://127.0.0.1:9223' });
+    try {
+      const runDispatch = jest.fn(async ({ env }) => { if (env.SITEONE_APPROVED_STORE_ID === '238') throw new Error('Chrome is not reachable'); return { results: [] }; });
+      await expect(macRun({ adapters: { siteone: {} }, runExclusive: async (n, fn) => fn(), dispatch: runDispatch })).rejects.toThrow('store 238: Chrome is not reachable');
+      expect(runDispatch.mock.calls.map(([{ env }]) => env.SITEONE_CDP_URL)).toEqual(['http://127.0.0.1:9222', 'http://127.0.0.1:9223']);
+    } finally {
+      for (const key of ['SITEONE_APPROVED_STORE_ID', 'SITEONE_BRANCHES']) if (was[key] === undefined) delete process.env[key]; else process.env[key] = was[key];
+    }
+  });
+
+  test("the adapter checks out in the pass's own branch", async () => {
+    const place = jest.fn(async () => ({}));
+    const branch = { SITEONE_APPROVED_STORE_ID: '9' };
+    await withLiveSwitches({ place }, { env: branch }).place({ beforeSubmit: jest.fn() });
+    expect(place.mock.calls[0][1].env).toBe(branch);
+  });
+});
+
+describe("a technician's cart line (source cart_order)", () => {
+  afterEach(() => { delete process.env.GATE_TECH_CART_ORDERS; });
+  const cartRequest = () => request({ source: 'cart_order', requested_quantity: '1', metadata: { vendorId: 'v-siteone', cart: { state: 'approved', at: NOW.toISOString(), maxCents: 24000 } } });
+  const claim = async (state, env) => {
+    const registry = { siteone: { configured: () => true, quotesAtPlace: true, packagedQuantity: true, place: jest.fn() } };
+    return dispatch.dispatchRestockOrder('r1', { conn: fakeConn(state), adapters: registry, now: NOW, env });
+  };
+  test('switched off, nothing is claimed and the office gets the order manually bell', async () => {
+    const state = baseState({ request: cartRequest() });
+    const out = await claim(state, {});
+    expect(out).toMatchObject({ skipped: 'vendor_gated' });
+    expect(state.inserts.filter((i) => i.table === 'vendor_orders')).toEqual([]);
   });
 });

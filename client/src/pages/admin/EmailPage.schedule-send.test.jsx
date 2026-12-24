@@ -69,6 +69,26 @@ async function writeEmail() {
 }
 
 describe("Email schedule send", () => {
+  it("an email stops saying Draft ready once its reply is scheduled", async () => {
+    const base = fetch.getMockImplementation(), waiting = () => ({ ...mail, draft_ready: scheduledRows.length === 0 });
+    fetch.mockImplementation((input, options = {}) => {
+      const path = new URL(input, "https://fixture.invalid").pathname;
+      if (path.endsWith("/inbox")) return response({ emails: [waiting()], total: 1 });
+      if (path.endsWith("/message/mail-a")) return response(waiting());
+      if (path.endsWith("/thread/thread-a")) return response({ thread: [mail] });
+      return base(input, options);
+    });
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: /^Open email/ }));
+    expect(screen.getByText("Draft ready")).toBeInTheDocument();
+    fireEvent.change(await screen.findByRole("textbox", { name: "Reply" }), { target: { value: "See you then" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Schedule reply options" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Tomorrow morning/ }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Reply" })).toHaveValue(""));
+    await waitFor(() => expect(screen.queryByText(/^Draft ready/)).toBeNull());
+    expect(posts("/email/schedule")).toHaveLength(1);
+  });
+
   it("queues the email for tomorrow morning with its plain text and an Eastern time", async () => {
     mount();
     await writeEmail();
@@ -533,7 +553,7 @@ describe("Email schedule send", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Scheduled (1)" }, { timeout: 3000 }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancel send" }));
     expect(await screen.findByText(/tap Show text to see it/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 
   it("does not schedule when the tab cannot save the safety key", async () => {

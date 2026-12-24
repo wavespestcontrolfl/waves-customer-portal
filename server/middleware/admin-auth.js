@@ -58,6 +58,15 @@ function verifyAccessToken(rawToken, allowExpired) {
     : jwt.verify(rawToken, config.jwt.secret);
 }
 
+// Field view (owner 2026-12-22): an admin's phone asks to be answered as a technician. Only ever lowers an admin to a
+// technician; no header value raises anyone. Account routes (sign-in, two-step, password) keep the real role.
+function fieldViewAccount(req, tech) {
+  if (tech.role !== 'admin' || req.headers['x-waves-field-view'] !== 'technician') return tech;
+  if (`${req.baseUrl || ''}${req.path || ''}`.toLowerCase().startsWith('/api/admin/auth/')) return tech;
+  // Office messages stay on: the admin reads them anyway, and it is how the owner checks what the switch gives.
+  return { ...tech, role: 'technician', can_manage_billing: false, can_use_office_messages: true };
+}
+
 async function adminAuthenticate(req, res, next) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -99,9 +108,9 @@ async function adminAuthenticate(req, res, next) {
       }
     }
 
-    req.technician = tech;
+    req.technician = fieldViewAccount(req, tech);
     req.technicianId = tech.id;
-    req.techRole = tech.role;
+    req.techRole = req.technician.role;
     req.staffToken = decoded;
     installStaffCallRecordingPrivacy(res);
     // Names the live client build on every signed-in staff answer, so an open
@@ -145,7 +154,7 @@ async function verifyStaffBearer(req) {
     if (await isStaffSessionRevoked(decoded)) return null;
     if (tech.must_change_password) return null;
     if (sessionMfaBlock(decoded, tech)) return null;
-    return tech;
+    return fieldViewAccount(req, tech);
   } catch {
     return null;
   }

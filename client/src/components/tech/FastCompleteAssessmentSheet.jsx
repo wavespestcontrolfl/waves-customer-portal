@@ -25,12 +25,13 @@
 //     the quote fields the row already holds ride through untouched;
 //   - the $75 inspection credit toggle, only where the full form shows it.
 //
-// Required before Complete: a note and an outcome pick. Nothing else blocks.
+// Required before Complete: a note and an outcome pick. Nothing else blocks. A visit
+// marked Incomplete (owner 2026-12-23) needs the note alone and records no outcome.
 //
-// Once the visit is saved, an admin login also gets "Send assessment"
-// (GATE_ASSESSMENT_ESTIMATE_PAGE): a lawn or pest photo assessment built from
-// this visit's own photos, with a link to its review in Assessments, where it
-// is checked, edited and sent. See SendAssessment below.
+// An admin login also gets a photo assessment (GATE_ASSESSMENT_ESTIMATE_PAGE):
+// a lawn or pest one built from this visit's own photos, before Complete while
+// the visit is on site or once it is saved, with a link to its review in
+// Assessments, where it is checked, edited and sent. See VisitAssessment below.
 //
 // ONE write. The read of the visit rides the /complete body as
 // `consultationOutcome` (the payload ConsultationOutcomeSheet's own
@@ -75,9 +76,10 @@ import { estimateLineOf } from '../../lib/assessment-fast-complete';
 import { offersInspectionCredit } from '../../lib/pest-fast-complete';
 import { InspectionCreditToggle, PhotoStripSection, useVisitPhotos } from './FastCompleteReport';
 import {
-  Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, RecoveredCompletion, RecoveryOnlyView, SavedView, SheetHeader, VisitNote, useFastCompleteCloseGuard,
+  Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, RecoveredCompletion, RecoveryOnlyView, SavedView, SheetHeader, VisitBody, VisitNote, useFastCompleteCloseGuard,
   refusalWithoutContext, submissionHolds, toggleInSet, usePhotoManager,
 } from './FastCompleteParts';
+import { CustomerContact } from './FastCompleteLawnSheet';
 import { VisitCustomerMessages } from './CustomerMessages';
 import TechServicePhotosModal from './TechServicePhotosModal';
 import { ActionFeedback, Button, Field, Input, buttonStyles, useUiDensity } from '../ui';
@@ -101,9 +103,10 @@ export function assessmentVisitIdentity(service) {
 // `offerCredit` is null when the toggle is not shown, and then the field is not
 // sent at all (the server's default-on applies, as for a hidden toggle on the
 // full form), so a value the tech never saw is never sent.
-export function assessmentCompletionBody({ note, offerCredit, expectedVisit, consultationOutcome }) {
+// `incomplete`: the assessment did not happen, so there is no read and no credit to send.
+export function assessmentCompletionBody({ note, offerCredit, expectedVisit, consultationOutcome, incomplete = false }) {
   return {
-    visitOutcome: 'completed',
+    visitOutcome: incomplete ? 'incomplete' : 'completed',
     ...(expectedVisit && Object.keys(expectedVisit).length ? { expectedVisit } : {}),
     // Null for a consultation that already converted (won): its read stays.
     ...(consultationOutcome ? { consultationOutcome } : {}),
@@ -184,24 +187,49 @@ function EstimateLine({ summary, service }) {
   );
 }
 
-// Send assessment, on the saved view. The server answers this visit's photos
-// only while the switch is on, only for an assessment visit and only to an
-// admin (a technician login never asks). Anything else, a failed read
-// included, shows no section: it is an extra and never holds the saved view.
-function useVisitAssessmentPhotos(serviceId, request) {
+// Build assessment: before Complete while the visit is on site, so the estimate
+// can carry it while Treat today is still open (owner 2026-12-22), and on the
+// saved view as Send assessment. The server answers this visit's photos only
+// while the switch is on, only for an assessment visit and only to an admin (a
+// technician login never asks). Anything else, a failed read included, shows no
+// section: it is an extra and never holds the sheet.
+//
+// Held above both views, so a run started before Complete is still the same run
+// after it. `built` is what the visit already has, the server's list first: a
+// sheet opened again offers the review, not a second paid build.
+function useVisitAssessment(serviceId, request) {
   const isAdmin = useIsStaffAdmin();
   const [offer, setOffer] = useState(null);
-  useEffect(() => {
-    if (!isAdmin) return undefined;
-    let current = true;
-    request(`/admin/photo-assessments/visit/${encodeURIComponent(serviceId)}/photos`)
-      .then((data) => {
-        if (current && data?.enabled === true && Array.isArray(data.photos)) setOffer({ photos: data.photos, max: data.max_photos });
-      })
-      .catch(() => {});
-    return () => { current = false; };
+  const [run, setRun] = useState({ state: 'idle' });
+  const latest = useRef(0);
+  const load = useCallback(async () => {
+    if (!isAdmin) return;
+    const mine = ++latest.current;
+    try {
+      const data = await request(`/admin/photo-assessments/visit/${encodeURIComponent(serviceId)}/photos`);
+      if (mine !== latest.current || data?.enabled !== true || !Array.isArray(data.photos)) return;
+      setOffer((prev) => ({ photos: data.photos, max: data.max_photos, onSite: data.on_site === true, built: mergeBuilt(data.built, prev?.built) }));
+    } catch { /* the last answer stands */ }
   }, [isAdmin, serviceId, request]);
-  return offer;
+  const build = async (kind, photoIds) => {
+    setRun({ state: 'building' });
+    try {
+      const created = await request(`/admin/photo-assessments/${kind}`, {
+        method: 'POST',
+        body: JSON.stringify({ visit_photos: { scheduled_service_id: serviceId, photo_ids: photoIds } }),
+      });
+      setOffer((prev) => ({ ...prev, built: mergeBuilt([{ type: created.type, id: created.id }], prev.built) }));
+      setRun({ state: 'idle' });
+    } catch (err) {
+      setRun({ state: 'failed', error: buildFailureText(err) });
+    }
+  };
+  return { offer, run, load, build };
+}
+
+function mergeBuilt(first, rest) {
+  const all = [...(Array.isArray(first) ? first : []), ...(rest || [])];
+  return all.filter((each, index) => all.findIndex((other) => other.id === each.id) === index);
 }
 
 const ASSESSMENT_KINDS = [['lawn', 'Lawn'], ['pest', 'Pest']];
@@ -221,51 +249,61 @@ function buildFailureText(err) {
 // Building runs the paid photo analysis, so nothing starts before the button:
 // lawn or pest must be picked, and the button holds while a run is out. The
 // photos are this visit's, the first five picked to begin with (the most one
-// assessment reads); past that, the rest wait until one is dropped.
-function SendAssessment({ service, request }) {
-  const offer = useVisitAssessmentPhotos(service?.id, request);
-  if (!offer) return null;
+// assessment reads); past that, the rest wait until one is dropped. `version`
+// moves when the visit's photos change, and the list is read again.
+function VisitAssessment({ title, assessment, version, beforeComplete = false }) {
+  const { offer, load } = assessment;
+  useEffect(() => { load(); }, [load, version]);
+  if (!offer || (beforeComplete && !offer.onSite)) return null;
   return (
-    <section className="tech-visit-choice-section tech-assess-send" aria-label="Send assessment">
-      <h3 className="tech-visit-section-title">Send assessment</h3>
-      {offer.photos.length
-        ? <SendAssessmentForm serviceId={service.id} request={request} photos={offer.photos} max={offer.max} />
-        : <p className="tech-visit-muted">No photos on this visit.</p>}
+    <section className="tech-visit-choice-section tech-assess-send" aria-label={title}>
+      <h3 className="tech-visit-section-title">{title}</h3>
+      {offer.built.length > 0 && <BuiltAssessments built={offer.built} beforeComplete={beforeComplete} />}
+      {!offer.built.length && !offer.photos.length && <p className="tech-visit-muted">{beforeComplete ? 'Add photos to this visit to build one.' : 'No photos on this visit.'}</p>}
+      {!offer.built.length && offer.photos.length > 0 && <BuildAssessmentForm assessment={assessment} beforeComplete={beforeComplete} />}
     </section>
   );
 }
 
-function SendAssessmentForm({ serviceId, request, photos, max }) {
+// Before Complete, Complete stays the one main button.
+const actionLook = (beforeComplete) => ({
+  variant: beforeComplete ? 'secondary' : 'primary',
+  className: `tech-visit-action tech-visit-wide${beforeComplete ? '' : ' tech-visit-complete'}`,
+});
+
+// Before Complete the review opens in a new tab: the note being typed is not lost.
+function BuiltAssessments({ built, beforeComplete }) {
   const density = useUiDensity();
+  const names = ASSESSMENT_KINDS.filter(([key]) => built.some(({ type }) => type === key)).map(([, name]) => name).join(' and ');
+  const label = beforeComplete ? 'Review assessment' : 'Review and send';
+  return (
+    <>
+      <p className="tech-visit-muted" role="status">{beforeComplete ? `${names} assessment ready. It can go out with the estimate.` : 'Assessment ready.'}</p>
+      {built.map(({ type, id }) => (
+        <Link
+          key={id}
+          className={buttonStyles({ density, ...actionLook(beforeComplete) })}
+          to={`/admin/lawn-assessments?open=${type}:${id}`}
+          {...(beforeComplete ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+        >
+          {built.length > 1 ? `${label} (${type})` : label}
+        </Link>
+      ))}
+    </>
+  );
+}
+
+function BuildAssessmentForm({ assessment, beforeComplete }) {
+  const { offer: { photos, max }, run, build: startBuild } = assessment;
   const [kind, setKind] = useState(null);
-  const [picked, setPicked] = useState(() => photos.slice(0, max).map((photo) => photo.id));
-  const [run, setRun] = useState({ state: 'idle' });
+  // Null until the tech picks: the first photos then follow the list as it grows.
+  const [chosen, setChosen] = useState(null);
+  const picked = photos.map((photo) => photo.id).filter((id, index) => (chosen ? chosen.includes(id) : index < max));
   const building = run.state === 'building';
 
-  const toggle = (id) => setPicked((prev) => (prev.includes(id) ? prev.filter((each) => each !== id) : [...prev, id]));
-  const build = async () => {
-    setRun({ state: 'building' });
-    try {
-      const created = await request(`/admin/photo-assessments/${kind}`, {
-        method: 'POST',
-        body: JSON.stringify({ visit_photos: { scheduled_service_id: serviceId, photo_ids: picked } }),
-      });
-      setRun({ state: 'built', href: `/admin/lawn-assessments?open=${created.type}:${created.id}` });
-    } catch (err) {
-      setRun({ state: 'failed', error: buildFailureText(err) });
-    }
-  };
+  const toggle = (id) => setChosen(picked.includes(id) ? picked.filter((each) => each !== id) : [...picked, id]);
+  const build = () => startBuild(kind, picked);
 
-  if (run.state === 'built') {
-    return (
-      <>
-        <p className="tech-visit-muted" role="status">Assessment ready.</p>
-        <Link className={buttonStyles({ density, className: 'tech-visit-action tech-visit-complete tech-visit-wide' })} to={run.href}>
-          Review and send
-        </Link>
-      </>
-    );
-  }
   const missing = (!kind && 'Pick lawn or pest.') || (!picked.length && 'Pick at least one photo.') || '';
   const limitNote = picked.length >= max && picked.length < photos.length ? ` Up to ${max} photos per assessment: drop one to pick another.` : '';
   return (
@@ -298,11 +336,21 @@ function SendAssessmentForm({ serviceId, request, photos, max }) {
         {building ? 'Reading the photos. This can take a minute.' : `${missing || `${picked.length} of ${photos.length} photos picked.`}${limitNote}`}
       </p>
       {run.state === 'failed' && <ActionFeedback error className="tech-visit-feedback">{run.error}</ActionFeedback>}
-      <Button className="tech-visit-action tech-visit-complete tech-visit-wide" onClick={build} loading={building} disabled={Boolean(missing)}>
-        Build assessment
+      <Button aria-label="Build assessment" {...actionLook(beforeComplete)} onClick={build} loading={building} disabled={Boolean(missing)}>
+        Build
       </Button>
     </>
   );
+}
+
+// The assessment reads no visit context: the contact block shows the schedule row's.
+const NO_CONTEXT = {};
+
+// The saved attempt's own words, so a retried or recovered one is still named for what it was.
+const INCOMPLETE_SUMMARY = 'Assessment · incomplete';
+function sheetTitle(done) {
+  if (!done) return 'Complete assessment';
+  return done.summary === INCOMPLETE_SUMMARY ? 'Visit marked incomplete' : 'Assessment complete';
 }
 
 export default function FastCompleteAssessmentSheet({ service, request, operatorId, onClose, onCompleted, onFullForm, onViewDetails, suspended = false }) {
@@ -341,6 +389,7 @@ export default function FastCompleteAssessmentSheet({ service, request, operator
   return (
     <FastCompleteFrame
       suspended={suspended}
+      details={{ open: done ? undefined : onViewDetails, disabled: locked || dictationPending }}
       isMobile={isMobile}
       dialogRef={dialogRef}
       titleId={titleId}
@@ -352,8 +401,9 @@ export default function FastCompleteAssessmentSheet({ service, request, operator
       )}
     >
       <SheetHeader
+        bodyContact
         titleId={titleId}
-        title={done ? 'Assessment complete' : 'Complete assessment'}
+        title={sheetTitle(done)}
         service={service}
         visit={null}
         done={!!done}
@@ -361,8 +411,7 @@ export default function FastCompleteAssessmentSheet({ service, request, operator
         dictationPending={dictationPending}
         submitting={submitting}
         onFullForm={onFullForm}
-        fullFormOffered={!service?.recoveryOnly}
-        onViewDetails={onViewDetails}
+        fullFormOffered={!service?.recoveryOnly && !!recorded.error}
         onClose={close}
       />
       <SheetBody
@@ -381,10 +430,11 @@ export default function FastCompleteAssessmentSheet({ service, request, operator
 }
 
 function SheetBody({ service, request, recorded, submission, locked, photos, dictationPending, onDictationPending, onCompleted }) {
+  const assessment = useVisitAssessment(service?.id, request);
   if (submission.done) {
     return (
-      <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
-        <SendAssessment service={service} request={request} />
+      <SavedView reviewCode={false} service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+        <VisitAssessment title="Send assessment" assessment={assessment} />
       </SavedView>
     );
   }
@@ -406,13 +456,76 @@ function SheetBody({ service, request, recorded, submission, locked, photos, dic
       submission={submission}
       locked={locked}
       photos={photos}
+      assessment={assessment}
       dictationPending={dictationPending}
       onDictationPending={onDictationPending}
     />
   );
 }
 
-function AssessmentForm({ service, request, row, submission, locked, photos, dictationPending, onDictationPending }) {
+// The consultation read: how it went, why when lost, what is recommended and the call-back date.
+// `locksOutcome` (a won consultation) says why it cannot change.
+function OutcomeSections({ form, locksOutcome, locked, followUpShown, onChange, onFollowUp }) {
+  if (locksOutcome) {
+    return (
+      <ChoiceSection title="How did it go" columns={1}>
+        <p className="tech-visit-muted" role="status">{locksOutcome}</p>
+      </ChoiceSection>
+    );
+  }
+  return (
+    <>
+      <ChoiceSection title="How did it go" columns={3}>
+        {OUTCOME_OPTIONS.map((option) => (
+          <Chip
+            key={option.value}
+            disabled={locked}
+            label={option.label}
+            pressed={form.outcome === option.value}
+            onClick={() => onChange({ outcome: option.value })}
+          />
+        ))}
+      </ChoiceSection>
+      {form.outcome === 'lost' && (
+        <ChoiceSection title="Why" columns={3}>
+          {LOST_REASON_OPTIONS.map((option) => (
+            <Chip
+              key={option.value}
+              disabled={locked}
+              label={option.label}
+              pressed={form.lostReason === option.value}
+              onClick={() => onChange({ lostReason: option.value })}
+            />
+          ))}
+        </ChoiceSection>
+      )}
+      <ChoiceSection title="Recommended" columns={2}>
+        {INTEREST_OPTIONS.map((option) => (
+          <Chip
+            key={option.value}
+            disabled={locked}
+            label={option.label}
+            pressed={form.interests.includes(option.value)}
+            onClick={() => onChange({ interests: [...toggleInSet(new Set(form.interests), option.value)] })}
+          />
+        ))}
+      </ChoiceSection>
+      {followUpApplies(form.outcome) && (
+        <Field label="Call back on" help={FOLLOW_UP_DEFAULT_HINT} className="tech-visit-field">
+          <Input
+            className="tech-visit-control"
+            type="date"
+            disabled={locked}
+            value={followUpShown}
+            onChange={(event) => onFollowUp(event.target.value)}
+          />
+        </Field>
+      )}
+    </>
+  );
+}
+
+function AssessmentForm({ service, request, row, submission, locked, photos, assessment, dictationPending, onDictationPending }) {
   // The outcome form starts from the recorded read (a tech who completes
   // again, or the office, may have recorded one already), so a soft quote or a
   // follow-up date saved earlier rides through the upsert unchanged.
@@ -421,10 +534,12 @@ function AssessmentForm({ service, request, row, submission, locked, photos, dic
   // rides as saved while the outcome is unchanged (followUpPayload).
   const [followUpTouched, setFollowUpTouched] = useState(false);
   const estimate = useAssessmentEstimate(service?.id, request);
+  const [incomplete, setIncomplete] = useState(false);
   const [note, setNote] = useState('');
   // The credit toggle: shown exactly where the full form shows it (an
   // inspection profile, the credit lane live, the profile read answered).
   const creditShown = offersInspectionCredit(service) && service?.completionProfileLookupFailed !== true;
+  const creditSent = creditShown && !incomplete;
   const [offerCredit, setOfferCredit] = useState(true);
   const visitPhotos = useVisitPhotos({ serviceId: service?.id, request, version: photos.version });
 
@@ -439,24 +554,22 @@ function AssessmentForm({ service, request, row, submission, locked, photos, dic
   const missingReason = (() => {
     if (dictationPending) return 'Finish dictating before you complete.';
     if (!note.trim()) return 'Tell me about the visit.';
-    return locksOutcome ? '' : validationErrorOf(outcomeForm) || '';
+    return incomplete || locksOutcome ? '' : validationErrorOf(outcomeForm) || '';
   })();
 
   const submit = () => {
     // A held completion (a retry) resends as it is.
-    if (submission.hasPendingBody()) {
-      submission.retry();
-      return;
-    }
+    if (submission.hasPendingBody()) { submission.retry(); return; }
     if (missingReason) return;
     submission.submit(
       () => assessmentCompletionBody({
         note,
-        offerCredit: creditShown ? offerCredit : null,
+        incomplete,
+        offerCredit: creditSent ? offerCredit : null,
         expectedVisit: assessmentVisitIdentity(service),
-        consultationOutcome: locksOutcome ? null : buildOutcomePayload(outcomeForm, { followUpTouched, loadedRow: row }),
+        consultationOutcome: incomplete || locksOutcome ? null : buildOutcomePayload(outcomeForm, { followUpTouched, loadedRow: row }),
       }),
-      `Assessment · ${locksOutcome ? 'won' : outcomeForm.outcome}`,
+      incomplete ? INCOMPLETE_SUMMARY : `Assessment · ${locksOutcome ? 'won' : outcomeForm.outcome}`,
     );
   };
 
@@ -469,74 +582,35 @@ function AssessmentForm({ service, request, row, submission, locked, photos, dic
 
   return (
     <div className="tech-visit-form-area">
-      <div className="tech-visit-body">
+      <VisitBody service={service} ctx={NO_CONTEXT} contact={<CustomerContact service={service} request={request} />}>
         <fieldset className="tech-visit-form" disabled={locked}>
           <VisitCustomerMessages serviceId={service?.id} request={request} />
           <VisitNote note={note} onChange={setNote} onDictated={appendNote} onDictationPending={onDictationPending} serviceId={service?.id} locked={locked} micInside />
           <PhotoStripSection photos={visitPhotos.photos} locked={formLocked} onOpen={photos.open} />
-          {locksOutcome ? (
-            <ChoiceSection title="How did it go" columns={1}>
-              <p className="tech-visit-muted" role="status">{locksOutcome}</p>
-            </ChoiceSection>
-          ) : (
-            <>
-              <ChoiceSection title="How did it go" columns={3}>
-                {OUTCOME_OPTIONS.map((option) => (
-                  <Chip
-                    key={option.value}
-                    disabled={locked}
-                    label={option.label}
-                    pressed={outcomeForm.outcome === option.value}
-                    onClick={() => setOutcome({ outcome: option.value })}
-                  />
-                ))}
-              </ChoiceSection>
-              {outcomeForm.outcome === 'lost' && (
-                <ChoiceSection title="Why" columns={3}>
-                  {LOST_REASON_OPTIONS.map((option) => (
-                    <Chip
-                      key={option.value}
-                      disabled={locked}
-                      label={option.label}
-                      pressed={outcomeForm.lostReason === option.value}
-                      onClick={() => setOutcome({ lostReason: option.value })}
-                    />
-                  ))}
-                </ChoiceSection>
-              )}
-              <ChoiceSection title="Recommended" columns={2}>
-                {INTEREST_OPTIONS.map((option) => (
-                  <Chip
-                    key={option.value}
-                    disabled={locked}
-                    label={option.label}
-                    pressed={outcomeForm.interests.includes(option.value)}
-                    onClick={() => setOutcome({ interests: [...toggleInSet(new Set(outcomeForm.interests), option.value)] })}
-                  />
-                ))}
-              </ChoiceSection>
-              {followUpApplies(outcomeForm.outcome) && (
-                <Field label="Call back on" help={FOLLOW_UP_DEFAULT_HINT} className="tech-visit-field">
-                  <Input
-                    className="tech-visit-control"
-                    type="date"
-                    disabled={locked}
-                    value={followUpShown}
-                    onChange={(event) => { setFollowUpTouched(true); setOutcome({ followUpDate: event.target.value }); }}
-                  />
-                </Field>
-              )}
-            </>
+          <ChoiceSection title="Visit" columns={2}>
+            <Chip label="Completed" pressed={!incomplete} disabled={locked} onClick={() => setIncomplete(false)} />
+            <Chip label="Incomplete" pressed={incomplete} disabled={locked} onClick={() => setIncomplete(true)} />
+          </ChoiceSection>
+          {!incomplete && (
+            <OutcomeSections
+              form={outcomeForm}
+              locksOutcome={locksOutcome}
+              locked={locked}
+              followUpShown={followUpShown}
+              onChange={setOutcome}
+              onFollowUp={(followUpDate) => { setFollowUpTouched(true); setOutcome({ followUpDate }); }}
+            />
           )}
+          <VisitAssessment title="Photo assessment" assessment={assessment} version={photos.version} beforeComplete />
           <EstimateLine summary={estimate} service={service} />
-          {creditShown && <InspectionCreditToggle checked={offerCredit} locked={locked} onChange={setOfferCredit} />}
+          {creditSent && <InspectionCreditToggle checked={offerCredit} locked={locked} onChange={setOfferCredit} />}
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
-      </div>
+      </VisitBody>
       <CompleteFooter
         submission={submission}
         missingReason={missingReason}
-        label="Complete assessment"
+        label={incomplete ? 'Mark visit incomplete' : 'Complete assessment'}
         onSubmit={submit}
       />
     </div>

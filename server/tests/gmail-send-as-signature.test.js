@@ -69,3 +69,20 @@ test('an error propagates and is not cached', async () => {
   mockSendAsGet.mockResolvedValue({ data: { signature: '<div>Ok</div>' } });
   await expect(gmailClient.getSendAsSignature()).resolves.toBe('<div>Ok</div>');
 });
+
+test('a fresh read skips the cache, and the next send uses what it found', async () => {
+  mockSendAsGet.mockResolvedValue({ data: { signature: '<div>Old</div>' } });
+  await gmailClient.getSendAsSignature();
+  mockSendAsGet.mockResolvedValue({ data: { signature: '<div>New</div>' } });
+  await expect(gmailClient.getSendAsSignature({ fresh: true })).resolves.toBe('<div>New</div>');
+  await expect(gmailClient.getSendAsSignature()).resolves.toBe('<div>New</div>');
+  expect(mockSendAsGet).toHaveBeenCalledTimes(2);
+});
+
+test('a fresh read that finds no signature drops the old one', async () => {
+  mockSendAsGet.mockResolvedValue({ data: { signature: '<div>Old</div>' } });
+  await gmailClient.getSendAsSignature();
+  mockSendAsGet.mockResolvedValue({ data: {} });
+  await expect(gmailClient.getSendAsSignature({ fresh: true })).resolves.toBe('');
+  await expect(gmailClient.getSendAsSignature()).resolves.toBe('');
+});

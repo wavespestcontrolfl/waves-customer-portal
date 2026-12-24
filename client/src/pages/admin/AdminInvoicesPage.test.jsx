@@ -3,7 +3,6 @@ import {
   ATTACHMENT_HELP_TEXT,
   ATTACHMENT_VISIBILITY_TEXT,
   attachmentTotalBytes,
-  batchSendToast,
   buildInvoiceListParams,
   canAddInvoiceAttachments,
   combinedReminderControls,
@@ -497,46 +496,6 @@ describe("AdminInvoicesPage send outcome/error helpers", () => {
     );
     expect(sendOutcomeMessage({ ok: true, sms: { ok: true } })).toBeNull();
     expect(sendOutcomeMessage(null)).toBeNull();
-  });
-
-  // Codex round-3 P2 #4131: settled_count only exists on /batch/send — a
-  // zero-due invoice settled instead of sent must show up distinctly, or
-  // sent_count + failed_count alone reads as an unexplained shortfall.
-  it("batchSendToast surfaces settled_count alongside held_count and failed_count", () => {
-    expect(
-      batchSendToast({ sent_count: 2, total: 3, settled_count: 1 }, "invoice"),
-    ).toBe("Sent 2 of 3 invoices (1 settled — nothing due)");
-    expect(
-      batchSendToast({ sent_count: 1, total: 1 }, "invoice"),
-    ).toBe("Sent 1 of 1 invoice");
-    expect(
-      batchSendToast(
-        { sent_count: 1, total: 4, settled_count: 1, held_count: 1, failed_count: 1 },
-        "invoice",
-      ),
-    ).toBe(
-      "Sent 1 of 4 invoices (1 settled — nothing due) (1 held for review) (1 failed)",
-    );
-  });
-
-  it("batchSendToast names voided invoices and skipped receipts instead of a silent shortfall", () => {
-    expect(
-      batchSendToast(
-        { sent_count: 1, total: 3, settled_count: 2, settled: [{ code: "settled_zero_due" }, { code: "INVOICE_VISIT_TERMINAL" }] },
-        "invoice",
-      ),
-    ).toBe("Sent 1 of 3 invoices (1 settled — nothing due) (1 voided — the visit never happened)");
-    expect(
-      batchSendToast({ sent_count: 0, total: 2, failed_count: 0, skipped_count: 2 }, "receipt"),
-    ).toBe("Sent 0 of 2 receipts (2 skipped — already sent, sending now or not paid)");
-    expect(
-      batchSendToast({ sent_count: 1, total: 2, failed_count: 0, skipped_count: 1 }, "invoice"),
-    ).toBe("Sent 1 of 2 invoices (1 skipped — already sent or on its way)");
-    const skipped = [{ reason: "receipt_already_sent" }, { reason: "receipt_may_have_arrived" }];
-    const failed = [{ reason: "receipt_may_have_arrived" }, { error: "email: bounced" }];
-    expect(
-      batchSendToast({ sent_count: 1, total: 5, skipped_count: 2, skipped, failed_count: 2, failed }, "receipt"),
-    ).toBe("Sent 1 of 5 receipts (1 skipped — already sent, sending now or not paid) (1 failed) (2 may have arrived — check before you send again)");
   });
 
   it("a receipt another send delivered, or will deliver, never reads as failed", () => {

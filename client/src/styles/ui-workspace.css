@@ -177,6 +177,15 @@
   .ui-records-table > :where(table) > :where(tbody) > :where(.ui-table-row) > .ui-table-cell { display: block; min-width: 0; padding: 0; }
   .ui-records-table > :where(table) > :where(tbody) > :where(.ui-table-row) > .ui-table-cell[data-label] { display: grid; grid-template-columns: 116px minmax(0, 1fr); column-gap: 12px; text-align: left; }
   .ui-records-table > :where(table) > :where(tbody) > :where(.ui-table-row) > .ui-table-cell[data-label]::before { content: attr(data-label); color: var(--text-secondary, #52525b); text-align: left; }
+  /* A note, link or mark after the first line stays in the value column, not under the label. */
+  .ui-records-table > :where(table) > :where(tbody) > :where(.ui-table-row) > .ui-table-cell[data-label] > :where(*) { grid-column: 2; }
+  /* SEO tables: wrap long web addresses, keep a cell's own elements under its value, and stack address cells. */
+  .seo-page .ui-records-table > table { min-width: 0; }
+  .seo-page .ui-records-table .ui-table-cell { max-width: none; white-space: normal; overflow-wrap: anywhere; }
+  .seo-page .ui-records-table .ui-table-cell .ui-control { overflow-wrap: normal; }
+  .seo-page .ui-records-table .ui-table-cell[data-label] > * { grid-column: 2; justify-self: start; }
+  .seo-page .ui-records-table .ui-table-cell:is([data-label$="URL"], [data-label="Google Canonical"], [data-label="Actual Winner"], [data-label="Target"]) { grid-template-columns: minmax(0, 1fr); }
+  .seo-page .ui-records-table .ui-table-cell:is([data-label$="URL"], [data-label="Google Canonical"], [data-label="Actual Winner"], [data-label="Target"]) > * { grid-column: 1; }
   .bid-desk-table > table > tbody > .ui-table-row > .ui-table-cell[data-label] { grid-template-columns: 88px minmax(0, 1fr); }
   .bid-desk-table > table > tbody > .ui-table-row > .bid-desk-project-cell[data-label] { display: block; }
   .bid-desk-project-cell .bid-desk-open-record { width: 100%; justify-content: flex-start; }
@@ -225,6 +234,24 @@ button.ui-mic[aria-pressed="true"] {
   background-color: var(--waves-ice, #e3f5fd) !important; color: var(--waves-ocean, #065a8c) !important;
 }
 button.ui-mic:disabled { opacity: 0.5; cursor: not-allowed; }
+/* Any search box makes room for the shared mic while it shows (FocusedBoxMic puts its anchor right after the box). */
+input[type="search"]:has(+ :where([data-focused-box-mic-anchor])) { padding-right: 44px !important; }
+/* Words in a multi-line box wrap before the shared mic in its corner. */
+textarea:has(+ :where([data-focused-box-mic-anchor])) { padding-right: 68px !important; }
+/* The area a box's mic sits in so both scroll as one (lib/rideWithBox.js). */
+[data-box-area] { position: relative; }
+
+/* A text box with its round buttons inside it (BoxWithTools.jsx), as in Waves AI. */
+.box-tools { position: relative; }
+.box-tools textarea { padding-right: 108px !important; }
+.box-tools__row { position: absolute; right: 9px; bottom: 9px; display: none; align-items: center; gap: 6px; }
+.box-tools:focus-within > .box-tools__row, .box-tools[data-keep] > .box-tools__row { display: flex; }
+/* A mouse needs the box's resize corner. */
+@media (pointer: fine) { .box-tools__row { right: 20px; } }
+/* The mic sits at a search bar's right edge, so a screen's own clear button goes just left of it. */
+.ui-search + button.absolute { right: 36px !important; }
+.ui-search:has(+ button.absolute) input { padding-right: 80px !important; }
+.ui-search:has(+ button.absolute) input::-webkit-search-cancel-button { display: none; }
 
 /* Shared Waves Admin V2 dictation surfaces (light, dark, body-portaled FocusedBoxMic, and Tech Field fallbacks). */
 .waves-dictation-card {
@@ -256,19 +283,11 @@ button.ui-mic:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* Shared Claude-style Waves talk bar & bordered message composer (owner 2026-12-20).
    Plain classes beside button.ui-mic so Tier 1 and legacy screens share one bar cleanly. */
-.ui-talk-composer {
-  position: relative; display: flex; align-items: flex-end; gap: 8px; min-height: 88px; padding: 8px;
-  border: 1px solid var(--border-default, #d4d4d8); border-radius: 12px;
-  background-color: var(--surface-primary, #ffffff); box-sizing: border-box;
-}
-.ui-talk-composer:focus-within {
-  border-color: var(--waves-ocean, #065a8c); box-shadow: 0 0 0 2px var(--waves-ice-border, rgba(6, 90, 140, 0.2));
-}
-.ui-talk-composer__input {
-  flex: 1 1 auto; min-width: 0; border: 0 !important; background: transparent !important;
-  box-shadow: none !important; outline: none !important; padding: 2px 4px !important; resize: vertical;
-}
-.ui-talk-composer--docked .ui-talk-composer__input { padding-bottom: 62px !important; }
+.ask-bar.ui-talk-composer { position: relative; margin-bottom: 0; }
+.ui-talk-composer .ask-bar__tools { justify-content: flex-end; gap: 8px; padding: 0 9px 9px; }
+/* The talk bar takes the buttons' place, clear of the last line of a draft. */
+.ui-talk-composer--hearing .ask-bar__tools { visibility: hidden; min-height: 64px; box-sizing: border-box; }
+.ui-talk-composer .ask-bar__input { resize: none; }
 .ui-talk-composer__overlay { position: absolute; inset: 0; z-index: 2; display: flex; align-items: stretch; }
 .ui-talk-composer__overlay--docked { position: absolute; left: 6px; right: 6px; bottom: 6px; z-index: 2; }
 .ui-talk-bar {
@@ -320,3 +339,58 @@ button.ui-talk-bar__finish:hover:not(:disabled) { background-color: var(--waves-
 }
 @keyframes ui-talk-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ui-talk-bar__spin { animation: none; } .ui-talk-bar__bar { transition: none; } }
+
+/* Waves AI: the box at the top of every admin page (GlobalCommandPalette.jsx). The Schedule search is the same box
+   (ScheduleClientSearch.jsx). At rest each shows only the Waves face. */
+.ask-bar {
+  box-sizing: border-box; width: 100%; max-width: 1300px; margin: 0 auto 14px;
+  border: 1px solid var(--waves-border-strong, var(--border-strong, #bfd2e2)); border-radius: 16px;
+  background-color: var(--surface-primary, #ffffff); color: var(--text-primary, #1b2c5b);
+}
+.ask-bar--active { border-color: var(--waves-ocean, #065a8c); }
+.ask-bar__line { position: relative; display: flex; align-items: flex-start; }
+.ask-bar__face, .ask-bar__search > [data-icon="waves-face"] {
+  position: absolute; left: 14px; top: 16px; transform: none; color: var(--text-tertiary, #64748b); pointer-events: none;
+}
+.ask-bar__search { flex: 1 1 0; }
+.ask-bar .ask-bar__search input { height: 56px !important; }
+.ask-bar__input, .ask-bar .ask-bar__search input {
+  flex: 1 1 0; min-width: 0; min-height: 56px !important; padding: 16px 8px 16px 48px !important; box-sizing: border-box;
+  border: 0 !important; background: transparent !important; box-shadow: none !important; outline: none !important;
+  color: inherit; font: 16px/24px Roboto, Arial, sans-serif !important; resize: none;
+}
+.ask-bar__search input::-webkit-search-cancel-button { display: none; }
+.ask-bar__clear { align-self: center; color: var(--text-secondary, #52637a); }
+.ask-bar .ask-bar__input::placeholder, .ask-bar .ask-bar__search input::placeholder { color: var(--text-secondary, #52637a); opacity: 1; }
+.ask-bar__tools { display: flex; align-self: flex-end; align-items: center; gap: 6px; padding: 9px 9px 9px 0; }
+.ask-bar__mic { display: flex; }
+.ask-bar [hidden], .ask-bar__tools [hidden] { display: none; }
+:is(.ask-bar__tools, .box-tools__row) button.ui-mic { position: relative; border-radius: 50% !important; }
+/* 38px circles with a 44px press area. */
+:is(.ask-bar__tools, .box-tools__row) button.ui-mic::after { content: ""; position: absolute; inset: -4px; }
+.ask-bar__note { padding: 0 16px 10px; font-size: 14px; }
+.ask-bar__waiting { padding: 0 16px; }
+.ask-bar__panel { padding: 10px 16px 14px; border-top: 1px solid var(--border-default, #d7e4ef); overflow-wrap: anywhere; }
+.ask-bar__title { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; font-size: 14px; }
+.ask-bar__title > span { padding-top: 6px; color: var(--text-secondary, #52637a); }
+.ask-bar__quiet {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; min-height: 44px; padding: 0 10px;
+  border: 0; border-radius: 10px; background: transparent; color: var(--waves-ocean, #065a8c);
+  font: 500 14px Roboto, Arial, sans-serif; cursor: pointer;
+}
+.ask-bar__title > .ask-bar__quiet { flex-shrink: 0; margin: -6px -10px 0 0; color: var(--text-secondary, #52637a); }
+.ask-bar__quiet:hover { background-color: var(--surface-hover, #eef5fa); }
+.ask-bar__links { display: flex; gap: 4px; padding: 0 6px 4px; }
+.ask-bar__wait { display: grid; gap: 8px; padding: 10px 0 4px; }
+.ask-bar__wait > i { height: 12px; border-radius: 6px; background-color: var(--surface-hover, #e3eef6); }
+.ask-bar__wait > i:nth-child(2) { width: 80%; }
+.ask-bar__wait > i:nth-child(3) { width: 55%; }
+@media (prefers-reduced-motion: no-preference) {
+  .ask-bar__wait { animation: ask-bar-wait 1.4s ease-in-out infinite; }
+  @keyframes ask-bar-wait { 50% { opacity: 0.45; } }
+}
+/* A page that fills the screen shares the height with the box above it, down to a floor: past that a long answer pushes it
+   down, as on every other page, and never squeezes it away. */
+.admin-main:has(> :is(.c360-workspace-page, .h-full)) { display: flex; flex-direction: column; }
+.admin-main > :is(.c360-workspace-page, .h-full) { width: 100%; min-height: 75%; }
+.admin-main > .ask-bar { flex-shrink: 0; }

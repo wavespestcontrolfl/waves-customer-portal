@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Technician Customer 360 dead ends (owner 2026-11-04, "the dead ends get fixed"): a technician's copy has no
-// Billing or Contracts tab, no Invoice or Book link, a Text link that names the customer, a conversation read from
+// Contracts tab, no Invoice or Book link, a Text link that names the customer, a conversation read from
 // the SMS log (texts only), and no block that states a stripped field as a fact. Admins keep every one of them.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
@@ -90,17 +90,17 @@ const urls = () => fetch.mock.calls.map(([url]) => String(url));
 describe('popup tabs', () => {
   const tabs = () => screen.getAllByRole('tab').map((tab) => tab.textContent);
 
-  it('gives a technician no Billing or Documents tab, and an admin both', async () => {
+  it('gives a technician Billing but no Documents tab, and an admin both', async () => {
     mount('technician');
     await screen.findByRole('heading', { name: /Avery/ });
-    expect(tabs()).toEqual(['Summary', 'Activity', 'Property', 'Contacts']);
+    expect(tabs()).toEqual(['Summary', 'Activity', 'Billing', 'Property', 'Contacts']);
     cleanup();
     mount('admin');
     await screen.findByRole('heading', { name: /Avery/ });
     expect(tabs()).toEqual(['Summary', 'Activity', 'Billing', 'Property', 'Contacts', 'Documents']);
   });
 
-  it.each(['billing', 'contracts', 'compliance'])('opens a technician on Summary when a link asks for %s', async (initialTab) => {
+  it.each(['contracts', 'compliance'])('opens a technician on Summary when a link asks for %s', async (initialTab) => {
     mount('technician', { initialTab });
     await screen.findByRole('heading', { name: /Avery/ });
     expect(screen.getByRole('tab', { name: 'Summary', selected: true })).toBeInTheDocument();
@@ -120,7 +120,7 @@ describe('popup actions', () => {
     await screen.findByRole('heading', { name: /Avery/ });
     expect(screen.queryByRole('link', { name: 'Book appointment' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Invoices' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
     expect(await within(await screen.findByRole('dialog', { name: /^Conversation with/ })).findByText('Please use the side door')).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Filter communication history' })).not.toBeInTheDocument();
     expect(urls().some((url) => url.includes('/admin/communications/log?customerId=customer-a'))).toBe(true);
@@ -134,7 +134,7 @@ describe('popup actions', () => {
     await screen.findByRole('heading', { name: /Avery/ });
     expect(screen.getByRole('link', { name: 'Book appointment' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Invoices' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
     expect(await screen.findByRole('combobox', { name: 'Filter communication history' })).toBeInTheDocument();
     await waitFor(() => expect(urls().some((url) => url.includes('/customer-a/comms'))).toBe(true));
     expect(urls().some((url) => url.includes('/admin/communications/log'))).toBe(false);
@@ -142,13 +142,13 @@ describe('popup actions', () => {
 });
 
 describe('summary facts', () => {
-  it('shows a technician the pet warning and no gate code, balance or review switch', async () => {
+  it('shows a technician the pet warning and the balance, and no gate code or review switch', async () => {
     mount('technician');
     await screen.findByRole('heading', { name: /Avery/ });
     expect(screen.getByText(/Pet: Small dog/)).toBeInTheDocument();
     expect(screen.queryByText(/Property gate/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Neighborhood gate/)).not.toBeInTheDocument();
-    expect(screen.queryByText('Balance')).not.toBeInTheDocument();
+    expect(screen.getByText(/overdue|owed|Balance unverified/)).toBeInTheDocument();
     expect(screen.queryByText('Already left a Google review')).not.toBeInTheDocument();
   });
 
@@ -156,8 +156,9 @@ describe('summary facts', () => {
     mount('admin');
     await screen.findByRole('heading', { name: /Avery/ });
     expect(await screen.findByText(/Property gate: 0000/)).toBeInTheDocument();
-    expect(screen.getByText('Balance')).toBeInTheDocument();
-    expect(screen.getByText('Already left a Google review')).toBeInTheDocument();
+    expect(screen.getByText(/overdue|owed|Balance unverified/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Contacts' }));
+    expect(await screen.findByText('Already left a Google review')).toBeInTheDocument();
   });
 });
 
@@ -170,7 +171,7 @@ describe('embedded workspace', () => {
   it('renders no Contracts section for a technician', async () => {
     mount('technician', { embedded: true });
     await openTab('Property');
-    await screen.findByText(/Access & Preferences/);
+    await screen.findByText(/^Access$/);
     expect(screen.queryByRole('tab', { name: 'Documents' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Contract history/)).not.toBeInTheDocument();
   });
@@ -184,7 +185,7 @@ describe('embedded workspace', () => {
   it('says where a technician finds access codes instead of "No access instructions recorded"', async () => {
     mount('technician', { embedded: true });
     await screen.findAllByText(/Avery/);
-    expect(await screen.findByText(/show on the visit card on the day of service/)).toBeInTheDocument();
+    expect(await screen.findByText(/show on the visit card on service day/)).toBeInTheDocument();
   });
 });
 
@@ -194,7 +195,7 @@ it('shows no empty stage badge to a technician, whose record carries no stage', 
   fetch.mockImplementation((url) => response(String(url).split('?')[0].endsWith('/customer-a')
     ? detail : { comms: [], commitments: [], timeline: [], enabled: true, has_more: false }));
   mount('technician', { embedded: true });
-  await screen.findByRole('button', { name: 'Message' });
+  await screen.findByRole('button', { name: 'Text' });
   const facts = [...document.querySelector('.c360-workspace-meta').children].map((fact) => fact.textContent);
   expect(facts.length).toBeGreaterThan(0);
   expect(facts).not.toContain('');

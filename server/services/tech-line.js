@@ -65,7 +65,7 @@ async function technicianForLine(number, connection = db) {
   try {
     const tech = await connection('technicians')
       .where({ twilio_number: number })
-      .first('id', 'name', 'phone', 'employment_status', 'field_dispatchable');
+      .first('id', 'name', 'phone', 'employment_status', 'field_dispatchable', 'role');
     return isAssignable(tech) ? tech : null;
   } catch (err) {
     logger.warn(`[tech-line] holder lookup failed for ${maskPhone(number)} (${errorTag(err)})`);
@@ -277,17 +277,15 @@ function buildOnSiteCardMeta(match) {
   const roleLabel = formatRoleLabel(match.role);
   return {
     headline: 'On-site contact text', customerId: null, senderName: roleLabel ? `${safeName} · ${roleLabel}` : safeName,
-    replyVisitId: match.visit_id, replyTarget: 'onsite', onSiteRoleLabel: roleLabel, pushTag: `tech-line-onsite-${match.visit_id}`,
+    replyVisitId: match.visit_id, replyTarget: 'onsite', onSiteRoleLabel: roleLabel,
   };
 }
 
-function buildOpaquePrivacyCard({ from, standaloneReply }) {
-  const { _internals: { sha256 } } = require('./messaging/audit');
-  const hash = sha256(String(from || '')).slice(0, 12);
+function buildOpaquePrivacyCard({ standaloneReply }) {
   return {
     headline: standaloneReply ? 'On-site contact text' : 'Text on your line', customerId: null,
     senderName: standaloneReply ? 'On-site contact' : 'Unknown sender', replyVisitId: null,
-    replyTarget: standaloneReply ? 'onsite' : null, onSiteRoleLabel: null, pushTag: `tech-line-opaque-${hash}`,
+    replyTarget: standaloneReply ? 'onsite' : null, onSiteRoleLabel: null,
   };
 }
 
@@ -312,7 +310,6 @@ function fallbackCustomerCard({ customer, from, customerReplyVisitId }) {
   return {
     headline: 'Text on your line', customerId: customer?.id || null, senderName: name || displayPhone(from),
     replyVisitId: customerReplyVisitId, replyTarget: null, onSiteRoleLabel: null,
-    pushTag: `tech-line-${String(from || '').replace(/\D/g, '')}`,
   };
 }
 
@@ -324,22 +321,25 @@ async function resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from
   if (onSiteCard) return onSiteCard;
   const ambiguousOnSite = onSiteMatches.length > 1 && !customerReplyVisitId;
   if (standaloneReply || ambiguousOnSite || (onSiteLookupFailed && !customer)) {
-    return buildOpaquePrivacyCard({ from, standaloneReply: standaloneReply || (ambiguousOnSite ? { standalone: true } : null) });
+    return buildOpaquePrivacyCard({ standaloneReply: standaloneReply || (ambiguousOnSite ? { standalone: true } : null) });
   }
   return fallbackCustomerCard({ customer, from, customerReplyVisitId });
 }
 
 // One tech_notifications card (kept until the tech taps "Got it") + one
 // best-effort push. Returns true when the card was written.
-async function notifyTechLineText({ lineNumber, from, body, customer: matchedCustomer = null, mediaCount = 0, standaloneReply = null }) {
+async function notifyTechLineText({ lineNumber, from, body, customer: matchedCustomer = null, mediaCount = 0, standaloneReply = null, messageSid }) {
   const tech = await technicianForLine(lineNumber);
   if (!tech) return false;
   const card = await resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from, standaloneReply });
-  const text = String(body || '').trim();
+  // The technician's Messages hides money and card texts (owner 2026-11-29); the card and the lock screen do too.
+  const text = await require('./tech-visit-texts').incomingTextForTechnician(db, { from, body, messageSid }, tech.role);
   const mediaText = mediaCount > 0 ? `${mediaCount} photo${mediaCount === 1 ? '' : 's'}` : '';
   const snippet = text || mediaText || '(empty message)';
+  const cardId = require('node:crypto').randomUUID();
   try {
     await db('tech_notifications').insert({
+      id: cardId,
       technician_id: tech.id,
       type: TEXT_CARD_TYPE,
       message: `Text from ${card.senderName}: ${snippet.slice(0, PUSH_SNIPPET_CHARS)}`,
@@ -369,7 +369,9 @@ async function notifyTechLineText({ lineNumber, from, body, customer: matchedCus
       title: `Text from ${card.senderName}`,
       body: snippet.slice(0, PUSH_SNIPPET_CHARS),
       url: '/tech',
-      tag: card.pushTag,
+      // One banner a text: a second text rings too, and the general banner for this text (sms_reply) shares the tag.
+      tag: `waves-sms_reply-${messageSid}`,
+      alertRef: require('./shown-alerts').alertRef('card', cardId),
       priority: 'high',
     });
   } catch (pushErr) {
@@ -379,6 +381,7 @@ async function notifyTechLineText({ lineNumber, from, body, customer: matchedCus
 }
 
 module.exports = {
+  displayPhone,
   GATE,
   TEXT_CARD_TYPE,
   technicianForLine,

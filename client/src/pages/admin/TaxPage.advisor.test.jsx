@@ -5,6 +5,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import TaxPage, { AdvisorTab } from './TaxPage.jsx';
 
 let fetchUrls;
@@ -23,7 +24,7 @@ beforeEach(() => {
       latestReport: null,
     },
     '/admin/tax/pnl?period=mtd': { revenue: { total: 0 }, cogs: { total: 0 }, grossProfit: 0, operatingExpenses: { total: 0 }, netIncome: 0 },
-    '/admin/tax/accounts-receivable': { summary: { total: 0, count: 0, over_90: 0 }, invoices: [] },
+    '/admin/billing-recovery/aging': { total_outstanding: 0, invoice_count: 0, aging: { over_90: 0 } },
     '/admin/tax/filings': { filings: [{ id: 'f1', title: 'FL DR-15 Q1', filingType: 'dr15_sales_tax', periodLabel: 'Q1 2099', dueDate: '2099-04-20', status: 'upcoming' }] },
     '/admin/tax/advisor/reports': { reports: [] },
     '/admin/tax/advisor/alerts?status=new': { alerts: [], counts: {} },
@@ -48,14 +49,14 @@ afterEach(() => {
 
 it('deep-links directly to ?tab=advisor while keeping ?tab=filings working', async () => {
   window.history.pushState(null, '', '/admin/tax?tab=advisor');
-  const first = render(<TaxPage />);
+  const first = render(<MemoryRouter><TaxPage /></MemoryRouter>);
   expect(await screen.findByRole('button', { name: 'Run AI review' })).toBeInTheDocument();
   expect(fetchUrls).toContain('/admin/tax/advisor/reports');
   expect(fetchUrls).toContain('/admin/tax/advisor/alerts?status=new');
   first.unmount();
 
   window.history.pushState(null, '', '/admin/tax?tab=filings');
-  render(<TaxPage />);
+  render(<MemoryRouter><TaxPage /></MemoryRouter>);
   expect(await screen.findByText('FL DR-15 Q1')).toBeInTheDocument();
 });
 

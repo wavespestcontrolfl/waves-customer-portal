@@ -74,6 +74,7 @@ const pnl = {
     ],
     total: 100,
   },
+  deductions: { mileage: 0, depreciation: 0, total: 0 },
   netIncome: 4800,
   netMargin: 0.96,
   vehicleDeductionMethod: null,
@@ -133,7 +134,7 @@ function fixtures(state) {
     ],
     [
       "GET /api/admin/banking/payouts",
-      () => ({ payouts: state.empty ? [] : [payout], pages: 1 }),
+      () => ({ payouts: state.empty ? [] : [payout], total: state.empty ? 0 : 1, page: 1, pages: 1 }),
     ],
     [
       "GET /api/admin/banking/payouts/payout-example",
@@ -175,7 +176,7 @@ function fixtures(state) {
     [
       "GET /api/admin/banking/reconciliation",
       () => ({
-        payouts: state.empty ? [] : [{ ...payout, expected_amount: 1234.56 }],
+        payouts: state.empty ? [] : [payout],
       }),
     ],
     [
@@ -379,15 +380,6 @@ function fixtures(state) {
       () => ({ updated: 1, deductionTotal: 8.61 }),
     ],
     [
-      "GET /api/admin/tax/revenue/reconcile",
-      () => ({
-        totalRevenue: 5000,
-        taxCollected: 100,
-        taxOwed: null,
-        difference: null,
-      }),
-    ],
-    [
       "GET /api/admin/tax/revenue/quarterly-estimate",
       () => ({
         quarter: "Q3",
@@ -400,18 +392,8 @@ function fixtures(state) {
     ["GET /api/admin/tax/pnl", () => pnl],
     ["PUT /api/admin/revenue/settings", () => ({ success: true })],
     [
-      "GET /api/admin/tax/accounts-receivable",
-      () => ({
-        summary: {
-          total: 120,
-          current: 0,
-          days_30: 0,
-          days_60: 120,
-          days_90: 0, over_90: 0,
-          count: 1,
-        },
-        invoices: state.empty ? [] : [receivable],
-      }),
+      "GET /api/admin/billing-recovery/aging",
+      () => ({ total_outstanding: 120, invoice_count: 1, aging: { days_60: 120, over_90: 0 } }),
     ],
     [
       "GET /api/admin/tax/bank-import/status",
@@ -556,7 +538,7 @@ async function geometry(page, state, surface) {
     if (!root) throw Error("Surface missing");
     const visible = (n) =>
       n.getClientRects().length > 0 && !n.closest("[hidden],[inert]");
-    const inScrollable = (n) => !!n.closest(".ui-table,.ui-workspace-nav,.money-nav,.money-subnav");
+    const inScrollable = (n) => !!n.closest(".ui-table,.ui-workspace-nav,.money-nav,.money-subnav,.u-scroll-strip,.u-mobile-slider");
     const controls = [
       ...root.querySelectorAll(
         'button,input:not([type="checkbox"]):not([type="file"]),select,textarea,a',
@@ -679,10 +661,10 @@ async function taxSection(page, group, leaf) {
 async function views(page, server, state, report, device) {
   await page.goto(`${server.baseUrl}/admin/banking`);
   await page
-    .getByRole("button", { name: "Payout payout-example", exact: true })
+    .getByRole("button", { name: "Payout 9/8/2026, $1,234.56", exact: true })
     .waitFor();
   await waitForFonts(page);
-  for (const section of ["Payouts", "Cashflow", "Reconciliation", "Exports"]) {
+  for (const section of ["Payouts", "Cashflow", "Exports"]) {
     await bankSection(page, section);
     await widths(page, state, `Banking ${section}`);
     await shot(
@@ -693,7 +675,7 @@ async function views(page, server, state, report, device) {
   }
   await bankSection(page, "Payouts");
   const payoutButton = page.getByRole("button", {
-    name: "Payout payout-example",
+    name: "Payout 9/8/2026, $1,234.56",
     exact: true,
   });
   const payoutRow = payoutButton.locator("xpath=ancestor::tr");
@@ -719,16 +701,16 @@ async function views(page, server, state, report, device) {
     "false",
     "Date click closes the row once",
   );
-  await payoutRow.getByText("paid", { exact: true }).click();
+  await payoutRow.getByText("To match", { exact: true }).click();
   await page.getByText("Synthetic invoice payment", { exact: true }).waitFor();
   await widths(page, state, "Payout transactions");
   await shot(page, report, `${device}-banking-transactions`);
   for (const method of ["Standard", "Instant"]) {
-    const open = page.getByRole("button", { name: method + " Payout", exact: true });
+    const open = page.getByRole("button", { name: method + " payout", exact: true });
     assert.equal(await open.count(), 1, method + " payout opener");
     await open.click();
     const dialog = page.getByRole("dialog", {
-      name: "Transfer Stripe Balance",
+      name: "Transfer Stripe balance",
       exact: true,
     });
     await dialog.waitFor();
@@ -756,14 +738,12 @@ async function views(page, server, state, report, device) {
     ["Setup", "Exemptions", "exemptions"],
     ["Expenses", null, "expenses"],
     ["Expenses", "Import", "bank-import"],
-    ["Revenue", null, "revenue"],
     ["Assets", null, "equipment"],
     ["Assets", "Mileage", "mileage"],
     ["Reports", null, "pnl"],
     ["Reports", "Filings", "filings"],
     ["Reports", "Advisor", "advisor"],
-    ["Compliance", null, "exports"],
-    ["Compliance", "A/R", "receivables"],
+    ["Exports", null, "exports"],
   ]) {
     await taxSection(page, group, leaf);
     await widths(page, state, `Taxes ${key}`);
@@ -782,15 +762,28 @@ async function views(page, server, state, report, device) {
     console.log(`${device}: ${key}`);
   }
   for (const [group, label, key] of [
-    ["Assets", "+ Add Equipment", "equipment"],
-    ["Expenses", "+ Add Expense", "expense"],
+    ["Assets", "Add equipment", "equipment"],
+    ["Expenses", "Add expense", "expense"],
   ]) {
     await taxSection(page, group);
-    await page.getByRole("button", { name: label, exact: true }).click();
+    await addButton(page, label).click();
     await widths(page, state, `Add ${key}`);
     await shot(page, report, `${device}-add-${key}`);
   }
 }
+// On a phone an add button sits above the tabs and has no plus sign.
+const addButton = (page, label) =>
+  page.getByRole("button", { name: new RegExp(`^(\\+ )?${label}$`) });
+// The page asks before some writes and shows some results in a dialog.
+const press = (page, name) =>
+  page.getByRole("dialog").getByRole("button", { name, exact: true }).click();
+// A write the page asks about first: do it, then press each answer in turn
+// (Mark business: one question; a filing marked paid: the amount, then the
+// confirmation number).
+const answering = (page, act, ...names) => async () => {
+  await act();
+  for (const name of names) await press(page, name);
+};
 async function retryWrite(page, state, key, submit, verify) {
   const before = state.requests.filter((r) => r.key === key).length;
   state.failures.add(key);
@@ -840,31 +833,31 @@ async function retryWrite(page, state, key, submit, verify) {
 async function workflows(page, server, state, report, device) {
   await page.goto(`${server.baseUrl}/admin/banking`);
   await page
-    .getByRole("button", { name: "Payout payout-example", exact: true })
+    .getByRole("button", { name: "Payout 9/8/2026, $1,234.56", exact: true })
     .waitFor();
   await page.reload();
   await page
-    .getByRole("button", { name: "Payout payout-example", exact: true })
+    .getByRole("button", { name: "Payout 9/8/2026, $1,234.56", exact: true })
     .waitFor();
   for (const method of ["Standard", "Instant"]) {
     await page
-      .getByRole("button", { name: method + " Payout", exact: true })
+      .getByRole("button", { name: method + " payout", exact: true })
       .last()
       .click();
     const dialog = page.getByRole("dialog");
-    await dialog.getByLabel("Payout Amount", { exact: true }).fill("125");
+    await dialog.getByLabel("Payout amount", { exact: true }).fill("125");
     await retryWrite(
       page,
       state,
       `POST /api/admin/banking/payouts/${method.toLowerCase()}`,
       () =>
         dialog
-          .getByRole("button", { name: "Confirm " + method, exact: true })
+          .getByRole("button", { name: "Confirm " + method.toLowerCase(), exact: true })
           .click(),
       async () => {
         assert.equal(
           await dialog
-            .getByLabel("Payout Amount", { exact: true })
+            .getByLabel("Payout amount", { exact: true })
             .inputValue(),
           "125",
         );
@@ -873,11 +866,10 @@ async function workflows(page, server, state, report, device) {
     );
     await dialog.waitFor({ state: "hidden" });
   }
-  await bankSection(page, "Reconciliation");
-  await page.getByLabel("Actual Amount", { exact: true }).fill("119.50");
-  await page
-    .getByLabel("Notes", { exact: true })
-    .fill("Synthetic preserved note");
+  await bankSection(page, "Payouts");
+  await page.getByRole("button", { name: "Payout 9/8/2026, $1,234.56", exact: true }).click();
+  await page.getByLabel("Actual amount", { exact: true }).fill("119.50");
+  await page.getByLabel("Notes", { exact: true }).fill("Synthetic preserved note");
   await retryWrite(
     page,
     state,
@@ -898,7 +890,7 @@ async function workflows(page, server, state, report, device) {
   for (const [group, label, key, fields] of [
     [
       "Expenses",
-      "+ Add Expense",
+      "Add expense",
       "expenses",
       {
         "Description *": "Synthetic expense",
@@ -908,13 +900,13 @@ async function workflows(page, server, state, report, device) {
     ],
     [
       "Assets",
-      "+ Add Equipment",
+      "Add equipment",
       "equipment",
-      { "Name *": "Synthetic asset", "Cost *": "2500" },
+      { "Name *": "Synthetic asset", "Purchase date *": "2099-01-01", "Cost *": "2500" },
     ],
   ]) {
     await taxSection(page, group);
-    await page.getByRole("button", { name: label, exact: true }).click();
+    await addButton(page, label).click();
     for (const [name, value] of Object.entries(fields))
       await page.getByLabel(name, { exact: true }).fill(value);
     await retryWrite(
@@ -952,20 +944,20 @@ async function workflows(page, server, state, report, device) {
     page,
     state,
     "POST /api/admin/tax/mileage/bulk-classify",
-    () => page.getByRole("button", { name: /Mark business/i }).click(),
+    answering(page, () => page.getByRole("button", { name: /Mark business/i }).click(), "Classify trips"),
     async () =>
       assert.equal(
         await page.getByLabel("Select trip", { exact: true }).isChecked(),
         true,
       ),
   );
+  await press(page, "OK"); // the result of a finished classify
   await taxSection(page, "Reports", "Filings");
   await retryWrite(
     page,
     state,
     "PUT /api/admin/tax/filings/filing-example",
-    () =>
-      page.getByLabel("Filing status", { exact: true }).selectOption("paid"),
+    answering(page, () => page.getByLabel("Filing status", { exact: true }).selectOption("paid"), "Continue", "Mark paid"),
   );
   await taxSection(page, "Expenses", "Import");
   await page
@@ -982,7 +974,7 @@ async function workflows(page, server, state, report, device) {
     page,
     state,
     "POST /api/admin/tax/bank-import/upload",
-    () => page.locator('input[type="file"]').setInputFiles(file),
+    () => page.locator('input[type="file"]:not(.ask-bar input)').setInputFiles(file),
     async () =>
       assert.equal(
         await page.getByLabel("Account label", { exact: true }).inputValue(),
@@ -1020,8 +1012,8 @@ async function workflows(page, server, state, report, device) {
     .waitFor();
   await shot(page, report, `${device}-expenses-read-error`);
   state.failures.delete("GET /api/admin/tax/expenses");
-  await page.getByRole("button", { name: "Try again", exact: true }).click();
-  await page.getByText("Total Expenses", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await page.getByText("Total expenses", { exact: true }).waitFor();
   state.empty = true;
   await taxSection(page, "Assets");
   await page.getByText(/No equipment/).waitFor();
@@ -1032,7 +1024,7 @@ async function workflows(page, server, state, report, device) {
   await page.getByText(/Couldn't load balance/).waitFor();
   assert.equal(
     await page
-      .getByRole("button", { name: "Standard Payout", exact: true })
+      .getByRole("button", { name: "Standard payout", exact: true })
       .last()
       .isDisabled(),
     true,
@@ -1043,7 +1035,7 @@ async function workflows(page, server, state, report, device) {
   await page.waitForTimeout(250);
   assert.equal(
     await page
-      .getByRole("button", { name: "Standard Payout", exact: true })
+      .getByRole("button", { name: "Standard payout", exact: true })
       .last()
       .isEnabled(),
     true,

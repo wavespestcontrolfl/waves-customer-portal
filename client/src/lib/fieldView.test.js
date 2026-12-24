@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  adminNavigationPreferenceKey, FIELD_VIEW_LANDING_STATE, fieldViewLanding, readFieldViewPreference, signInReturnLocation,
-} from './fieldView';
+import { FIELD_VIEW_LANDING_STATE, fieldViewLanding, signInReturnLocation } from './fieldView';
+import { adminNavigationPreferenceKey, forgetFieldView, readFieldViewPreference } from './fieldViewRole';
 import { saveStaffOfflinePass } from './adminAuth';
 import { FIELD_VIEW_ASSETS_ID } from './fieldViewAssets';
 
@@ -22,14 +21,15 @@ function signedIn({ token = staffJwt(), profile = ADMIN, passToken = token, fiel
   if (fieldView !== null) localStorage.setItem(adminNavigationPreferenceKey(profile.id || 'none'), JSON.stringify({ version: 2, fieldView }));
 }
 
-afterEach(() => { localStorage.clear(); });
+const clearDevice = () => { localStorage.clear(); forgetFieldView(); };
+afterEach(clearDevice);
 
 describe('fieldViewLanding (an open of /admin, before the session check)', () => {
-  it('sends /admin and /admin/ to Today when this token\'s offline pass is an admin with Field view on', () => {
+  it('sends /admin and /admin/ where a technician lands when this token\'s offline pass is an admin with Field view on', () => {
     signedIn();
-    expect(fieldViewLanding('/admin')).toBe('/admin/today');
-    expect(fieldViewLanding('/admin/')).toBe('/admin/today');
-    expect(fieldViewLanding('/ADMIN')).toBe('/admin/today');
+    expect(fieldViewLanding('/admin')).toBe('/admin/dispatch?tab=schedule');
+    expect(fieldViewLanding('/admin/')).toBe('/admin/dispatch?tab=schedule');
+    expect(fieldViewLanding('/ADMIN')).toBe('/admin/dispatch?tab=schedule');
   });
 
   it('leaves every other path alone', () => {
@@ -42,7 +42,7 @@ describe('fieldViewLanding (an open of /admin, before the session check)', () =>
   it('does nothing with the switch off, missing, or saved for another login', () => {
     signedIn({ fieldView: false });
     expect(fieldViewLanding('/admin')).toBeNull();
-    localStorage.clear();
+    clearDevice();
     signedIn({ fieldView: null });
     expect(fieldViewLanding('/admin')).toBeNull();
     localStorage.setItem(adminNavigationPreferenceKey('acct-2'), on);
@@ -60,20 +60,22 @@ describe('fieldViewLanding (an open of /admin, before the session check)', () =>
     signedIn();
     localStorage.removeItem('waves_admin_token');
     expect(fieldViewLanding('/admin')).toBeNull();
-    localStorage.clear();
+    clearDevice();
     localStorage.setItem('waves_admin_token', staffJwt());
     localStorage.setItem(adminNavigationPreferenceKey('acct-1'), on);
     expect(fieldViewLanding('/admin')).toBeNull();
-    localStorage.clear();
+    clearDevice();
     signedIn({ passToken: staffJwt(undefined, 'older-signature') });
     expect(fieldViewLanding('/admin')).toBeNull();
   });
 
-  it('sends /admin to Today for a technician offline pass even without a Field view switch, and ignores non-staff roles', () => {
+  it('sends a technician to Schedule, or to Today when the phone has no connection, and ignores non-staff roles', () => {
     signedIn({ profile: { id: 'tech-1', name: 'Fixture Tech', role: 'technician' }, fieldView: null });
-    expect(fieldViewLanding('/admin')).toBe('/admin/today');
+    expect(fieldViewLanding('/admin')).toBe('/admin/dispatch?tab=schedule');
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     expect(fieldViewLanding('/admin/')).toBe('/admin/today');
-    localStorage.clear();
+    onLine.mockRestore();
+    clearDevice();
     signedIn({ profile: { id: 'other-1', name: 'Fixture Guest', role: 'customer' }, fieldView: true });
     expect(fieldViewLanding('/admin')).toBeNull();
   });
@@ -83,7 +85,9 @@ describe('fieldViewLanding (an open of /admin, before the session check)', () =>
     localStorage.setItem(adminNavigationPreferenceKey('acct-1'), '{nope');
     expect(fieldViewLanding('/admin')).toBeNull();
     localStorage.setItem(adminNavigationPreferenceKey('acct-1'), JSON.stringify({ fieldView: 'true' }));
+    forgetFieldView();
     expect(fieldViewLanding('/admin')).toBeNull();
+    forgetFieldView();
     const getItem = Storage.prototype.getItem;
     Storage.prototype.getItem = () => { throw new Error('blocked'); };
     try { expect(fieldViewLanding('/admin')).toBeNull(); } finally { Storage.prototype.getItem = getItem; }

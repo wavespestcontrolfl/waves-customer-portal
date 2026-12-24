@@ -1,3 +1,4 @@
+import { getAdminUser } from "../../../lib/adminAuth";
 import { formatETDate, formatETDateOnly, formatETTime } from "../../../lib/timezone";
 import { addStaffCalendarDays } from "../../../lib/staffTimeDate";
 
@@ -97,11 +98,7 @@ export const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 // The signed-in staff profile AdminLayoutV2 stores at login; role decides
 // which roster actions render (the server enforces it regardless).
 export function readStaffProfile() {
-  try {
-    return JSON.parse(localStorage.getItem("waves_admin_user") || "{}") || {};
-  } catch {
-    return {};
-  }
+  return getAdminUser() || {};
 }
 
 export function readStaffRole() {

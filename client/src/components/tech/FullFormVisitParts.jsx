@@ -4,15 +4,16 @@
 // layout (lib/classic-complete-sheet.js).
 import React from 'react';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
+import { VisitDetailsContext } from './FastCompleteHeaderParts';
 import { VisitCustomerMessages } from './CustomerMessages';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 
-export function FullFormContact({ service, contact, request }) {
+export function FullFormContact({ service, contact, request, onViewDetails }) {
   return (
-    <>
+    <VisitDetailsContext.Provider value={{ open: onViewDetails && (() => onViewDetails(service)) }}>
       <CompleteServiceContactBlock service={service} contact={contact} />
       <VisitCustomerMessages serviceId={service?.id} request={request} enabled={!keepsClassicCompleteSheet(service)} />
-    </>
+    </VisitDetailsContext.Provider>
   );
 }
 

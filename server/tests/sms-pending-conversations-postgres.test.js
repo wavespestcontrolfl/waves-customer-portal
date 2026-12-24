@@ -7,7 +7,7 @@ jest.mock('../models/db', () => {
 
 const { randomUUID } = require('node:crypto');
 const { createSmsResponseTables } = require('./fixtures/sms-response-postgres');
-const { loadPendingSmsConversations, countPendingSmsConversations, NEEDS_REPLY_SINCE } = require('../services/sms-pending-conversations');
+const { loadPendingSmsConversations, countPendingSmsConversations, waitsFor, NEEDS_REPLY_SINCE } = require('../services/sms-pending-conversations');
 
 const connection = process.env.UNREAD_TEST_DATABASE_URL;
 const postgres = connection ? describe : describe.skip;
@@ -80,6 +80,34 @@ postgres('pending SMS conversation query (PostgreSQL)', () => {
     });
     return { customerId: ownerId, conversationId: conversation.id, messageId, smsLogId, sid, createdAt };
   }
+
+  test('a wait begins at the oldest text nobody answered, by text, by phone or with Done', async () => {
+    await mockTrx.raw("ALTER TABLE conversations ADD COLUMN IF NOT EXISTS inbox_handled_at timestamptz, ADD COLUMN IF NOT EXISTS metadata jsonb DEFAULT '{}'");
+    const began = async () => {
+      const pending = await loadPendingSmsConversations({ includeInboxState: true });
+      const waits = await waitsFor(pending, {});
+      return Object.fromEntries(pending.map((row) => [`${row.peer}|${row.endpoint}`, new Date(waits[row.id].waitingSince).getTime()]));
+    };
+    await seed({ body: 'Are you coming today?' });
+    await seed({ direction: 'outbound', body: 'Yes, at two' });
+    const first = await seed({ body: 'Can you bring the wasp spray?' });
+    await seed({ direction: 'outbound', messageType: 'reminder', body: 'See you tomorrow' });
+    await seed({ body: 'Did you get my text?' });
+    const otherLine = await seed({ ours: '+19415550191', body: 'The side gate is locked' });
+    const other = await seed({ phone: '+19415550101', body: 'There are ants again' });
+    const waits = await began();
+    expect(Object.values(waits).sort()).toEqual([first, otherLine, other].map((text) => text.createdAt.getTime()).sort());
+    // A person spoke with them, then they wrote again: the wait begins after the call.
+    await mockTrx('call_log').insert({ id: randomUUID(), direction: 'inbound', from_phone: '+19415550101', to_phone: '+19415550190',
+      status: 'completed', answered_by: 'human', duration_seconds: 0, created_at: tick, metadata: JSON.stringify({}) });
+    tick = new Date(tick.getTime() + 1000);
+    const afterCall = await seed({ phone: '+19415550101', body: 'One more thing' });
+    expect(Object.values(await began())).toContain(afterCall.createdAt.getTime());
+    expect(Object.values(await began())).not.toContain(other.createdAt.getTime());
+    // Done covers what was there.
+    await mockTrx('conversations').where({ id: first.conversationId }).update({ inbox_handled_at: first.createdAt });
+    expect(Object.values(await began())).not.toContain(first.createdAt.getTime());
+  });
 
   test('ignores read state and dedupes endpoint candidates by canonical peer', async () => {
     await seed({ read: true });

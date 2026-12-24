@@ -36,18 +36,18 @@ function Harness({ initialSearch = "", initialStatus = "all", disabled = false, 
 }
 
 describe("MobileListFilters", () => {
-  it("places magnifier-only search before filter disclosure and toggles the filter region", () => {
+  it("places the face-marked search before filter disclosure and toggles the filter region", () => {
     render(<Harness />);
     const search = screen.getByRole("searchbox", { name: "Search reviews" });
     const toggle = screen.getByRole("button", { name: "Filters" });
 
     expect(search).not.toHaveAttribute("placeholder");
     expect(search.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(search.parentElement.querySelector('svg[aria-hidden="true"]')).toBeInTheDocument();
+    expect(search.parentElement.querySelector('[data-icon="waves-face"]')).toBeInTheDocument();
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle).not.toHaveAttribute("aria-controls");
     expect(screen.queryByRole("region", { name: "Search reviews filters" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
 
     fireEvent.click(toggle);
     const panel = screen.getByRole("region", { name: "Search reviews filters" });
@@ -72,21 +72,21 @@ describe("MobileListFilters", () => {
 
     const toggle = screen.getByRole("button", { name: /Filters/ });
     expect(toggle).toHaveTextContent("1");
-    const clear = screen.getByRole("button", { name: "Clear filters" });
+    const clear = screen.getByRole("button", { name: "Clear" });
     expect(clear).toHaveClass("bg-transparent");
 
     fireEvent.click(clear);
     expect(search).toHaveValue("five star");
     expect(onSearchSpy).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText("Review status")).toHaveValue("all");
-    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
   });
 
   it("disables search, filter disclosure and clear button while disabled", () => {
     render(<Harness initialSearch="termite" initialStatus="pending" disabled />);
     expect(screen.getByRole("searchbox", { name: "Search reviews" })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Filters/ })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Clear filters" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Clear" })).toBeDisabled();
   });
 
   it("shows only the Filters button for a list with no text search", () => {
@@ -109,7 +109,7 @@ describe("MobileListFilters", () => {
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(within(screen.getByRole("region", { name: "Time entries filters" })).getByLabelText("Tech filter")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(onClearFilters).toHaveBeenCalledTimes(1);
   });
 });

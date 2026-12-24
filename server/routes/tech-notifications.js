@@ -11,6 +11,7 @@ const { VISIT_CARD_TYPES, staleVisitCardSql, rankedVisitCards, refreshVisitCards
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
 const { UUID_PATTERN, scopeRouteNotices, FEED_LIMIT } = require('../services/tech-notice-scope');
+const { attachCardVisits } = require('../services/tech-notice-visits');
 const UUID_RE = new RegExp(UUID_PATTERN, 'i');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -53,7 +54,6 @@ router.get('/', async (req, res, next) => {
     // rescue what the server never returned (codex P2 round 8). Its OWN
     // bucket, ahead of every other fresh row (codex P2 round 17).
     const rows = await q
-      .whereRaw("(type NOT IN ('scoreboard_win', 'tech_win') OR created_at >= now() - interval '96 hours')")
       .orderByRaw("CASE WHEN type = 'follow_through_tracking' THEN 0 WHEN type LIKE 'visit\\_%' OR type IN ('tech_line_sms', 'customer_visit_photos') THEN 4 WHEN type IN ('scoreboard_win', 'tech_win') THEN 5 WHEN type = 'storm_watch_alert' THEN 3 WHEN type = 'weather_safety_advisory' THEN 3 WHEN created_at >= now() - interval '6 hours' THEN 2 ELSE 4 END")
       // Stage 2 before stage 1 INSIDE the tracking bucket, before the limit
       // truncates: a tech with more than 20 undismissed tracking cards would
@@ -68,7 +68,8 @@ router.get('/', async (req, res, next) => {
     if (parsed.some((row) => ['scoreboard_win', 'tech_win'].includes(row.type))) {
       parsed = await require('../services/tech-win-alerts').filterWinCards(db, req.technicianId, parsed, new Date(), q);
     }
-    parsed = parsed.map((row) => sanitizeNotificationForRole(row, req));
+    parsed = await attachCardVisits(parsed, req.technicianId, db);
+    parsed = await sanitizeNotificationsForRole(parsed, req);
     res.json({ notifications: parsed });
   } catch (err) { next(err); }
 });
@@ -255,11 +256,22 @@ function parseRow(r) {
 
 // Keep `payload.from` in DB so POST /api/tech/line/sms can verify replyToNoticeId,
 // but strip raw sender phone digits from tech-line SMS payloads served to non-admins.
-function sanitizeNotificationForRole(row, req) {
-  if (String(req?.techRole || '').toLowerCase() === 'admin') return row;
+async function sanitizeNotificationsForRole(rows, req) {
+  if (String(req?.techRole || '').toLowerCase() === 'admin') return rows;
+  const cardWords = (row) => (row.type === 'tech_line_sms' ? { from: row.payload?.from, body: row.payload?.body, at: row.created_at } : {});
+  // The first piece of a card number sent in parts was saved before the next piece came.
+  const pieces = await require('../services/tech-visit-texts').numberPieces(db, rows.map(cardWords));
+  return rows.map((row, i) => sanitizeNotificationForTechnician(row, pieces[i]));
+}
+
+function sanitizeNotificationForTechnician(row, isPiece) {
   if (row?.type !== 'tech_line_sms' || !row.payload || typeof row.payload !== 'object') return row;
   const { from: _omitFrom, ...safePayload } = row.payload;
-  return { ...row, payload: safePayload };
+  // A card saved before texts were filtered still holds a customer's card details.
+  const { hasCardCredentials, HIDDEN_NOTE } = require('../services/tech-visit-texts');
+  const words = safePayload.body || String(row.message || '').replace(/^Text from [^:]*: /, '');
+  if (!isPiece && !hasCardCredentials(words)) return { ...row, payload: safePayload };
+  return { ...row, message: HIDDEN_NOTE, payload: { ...safePayload, body: HIDDEN_NOTE } };
 }
 
 module.exports = router;

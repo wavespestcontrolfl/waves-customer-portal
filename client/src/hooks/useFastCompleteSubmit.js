@@ -633,7 +633,7 @@ async function recoverCancelledStageRetry(err, scopeRef, scope, storedBody, body
     }
     if (outcome === 'saved') {
       setFailure(null);
-      setDone({ summary: 'This visit was already saved. The office will finish anything still pending.', ...savedNotice(removed) });
+      setDone({ summary: '', notice: ['This visit was already saved. The office will finish anything still pending.', savedNotice(removed).notice].filter(Boolean).join(' ') });
       return;
     }
     if (outcome === 'confirm') {

@@ -26,6 +26,7 @@ const logger = require('../services/logger');
 const mileageService = require('../services/bouncie-mileage');
 const gpsArrivalDetector = require('../services/gps-arrival-detector');
 const truckClockIn = require('../services/truck-clock-in');
+const truckLeftStop = require('../services/truck-left-stop');
 const { pingTechLocation, readTechStatus } = require('../services/tech-status');
 const { FUTURE_TIMESTAMP_TOLERANCE_MS } = require('../services/customer-tracking-eta');
 const {
@@ -382,6 +383,8 @@ async function handleTrackedPoint({ tech, eventType, payload, point, logId, veri
   } catch (err) {
     logger.error(`[webhooks-bouncie] truck clock-in failed: ${err.message}`);
   }
+  // "Finish Dana P.?" when the truck left an open stop. Never waited for: a push must not hold up the truck's next event.
+  void truckLeftStop.noteTruckPosition({ tech, techStatus, point });
 }
 
 // `verified`: the receiver matched the webhook secret under the enforce verification mode (log and

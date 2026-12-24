@@ -96,6 +96,8 @@ function apnsCollapseId(tag) {
 }
 
 function buildApnsPayload(notification = {}) {
+  // Nothing to show: Waves Admin takes these alerts off its screen in the background (shown-alerts.js).
+  if (notification.clearAlerts) return { aps: { 'content-available': 1 }, clearAlerts: notification.clearAlerts };
   const { title, body, badge, sound, silent, url, aps: _ignore, apnsCategory, ...rest } = notification;
   const aps = {
     alert: { title: title || 'Waves', body: body || '' },
@@ -110,6 +112,13 @@ function buildApnsPayload(notification = {}) {
   if (url) payload.url = url;
   for (const [k, v] of Object.entries(rest)) payload[k] = v;
   return payload;
+}
+
+// Apple takes a background push only at priority 5. A day in store: the open page catches what comes later.
+function pushTypeHeaders(notification) {
+  return notification?.clearAlerts
+    ? { 'apns-push-type': 'background', 'apns-priority': '5', 'apns-expiration': String(Math.floor(Date.now() / 1000) + 86400) }
+    : { 'apns-push-type': 'alert' };
 }
 
 /**
@@ -193,7 +202,7 @@ function send(deviceToken, notification, route = {}) {
         ':path': `/3/device/${deviceToken}`,
         authorization: `bearer ${token}`,
         'apns-topic': route.topic || cfg.bundleId,
-        'apns-push-type': 'alert',
+        ...pushTypeHeaders(notification),
         'content-type': 'application/json',
         'content-length': body.length,
       };

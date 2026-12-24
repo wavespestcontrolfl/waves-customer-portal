@@ -77,11 +77,11 @@ const SERVICE = {
 
 async function openSheet(request, props = {}) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled {...props} />);
-  await screen.findByText('1.6 fl oz');
+  await screen.findByText('1¾ tsp');
 }
 const writeNote = () => fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
 const reportCalls = (request) => request.bodies('/generate-report');
-const completeButton = () => screen.getByRole('button', { name: 'Complete & send' });
+const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 const STEP_BUTTON = /^(Generate AI report|Back to the report)$/;
 async function openReport() {
   await waitFor(() => expect(screen.getByRole('button', { name: STEP_BUTTON }).disabled).toBe(false), { timeout: 10000 });
@@ -104,9 +104,9 @@ describe('one-tap: Generate writes the report without product voice fill or acti
     expect(screen.queryByText("Check what I couldn't fill.")).toBeNull();
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     // a change after the write makes the report stale as it always did
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: `${NOTE} Two nests.` } });
-    expect(screen.getByRole('button', { name: 'Write it again' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Rewrite' }).disabled).toBe(false);
     expect(reportCalls(request)).toHaveLength(1);
   });
 
@@ -155,7 +155,7 @@ describe('one-tap: the photo and trace reads hold nothing', () => {
   const openWithFullForm = async (request) => {
     const onFullForm = vi.fn();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} onFullForm={onFullForm} voiceFillEnabled />);
-    await screen.findByText('1.6 fl oz');
+    await screen.findByText('1¾ tsp');
     return onFullForm;
   };
   const sentBody = async (request) => {
@@ -233,12 +233,12 @@ describe('one-tap: the trace is optional', () => {
     expect(screen.queryByText(/Use the Full form/)).toBeNull();
     expect(completeButton().disabled).toBe(false);
     // the trace stays offered
-    expect(screen.getByRole('button', { name: 'Trace where we sprayed' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Trace' })).toBeTruthy();
     const feet = screen.getByLabelText('Feet sprayed');
     expect(feet.getAttribute('inputmode')).toBe('numeric');
     fireEvent.change(feet, { target: { value: '180' } });
     // typed feet are not what the writer reads: the report is still current
-    expect(screen.queryByRole('button', { name: 'Write it again' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Rewrite' })).toBeNull();
     expect(reportCalls(request)).toHaveLength(1);
     expect(completeButton().disabled).toBe(false);
     fireEvent.click(completeButton());
@@ -314,7 +314,7 @@ describe('one-tap: the trace is optional', () => {
   test('a visit that cannot be traced still takes typed feet, with no Full form hold and no hold at all', async () => {
     const request = makeRequest({ facts: PERIMETER });
     render(<FastCompleteSheet service={{ ...SERVICE, traceEligible: false }} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled />);
-    await screen.findByText('1.6 fl oz');
+    await screen.findByText('1¾ tsp');
     writeNote();
     await openReport();
     expect(screen.queryByText('Type the feet you sprayed, or trace it.')).toBeNull();
@@ -333,7 +333,7 @@ describe('one-tap: the trace is optional', () => {
     expect(screen.queryByText('Trace where you sprayed: Taurus SC is a perimeter spray.')).toBeNull();
     expect(screen.queryByLabelText('Feet sprayed')).toBeNull();
     expect(completeButton().disabled).toBe(false);
-    expect(screen.getByRole('button', { name: 'Trace where we sprayed' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Trace' })).toBeTruthy();
   });
 });
 

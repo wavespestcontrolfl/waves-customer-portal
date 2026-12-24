@@ -41,6 +41,22 @@ function adminFetch(path, options = {}) {
   });
 }
 
+// The words in the box, typed or spoken.
+function useAskPrompt() {
+  const [prompt, setPrompt] = useState('');
+  // The question holds dictated words: the server then reads its amounts as spoken. An emptied box starts clean.
+  const dictatedRef = useRef(false);
+  useEffect(() => { if (!prompt.trim()) dictatedRef.current = false; }, [prompt]);
+  const appendTranscript = useCallback((text) => {
+    if (!text) return;
+    dictatedRef.current = true;
+    setPrompt((prev) => (prev ? `${prev.trimEnd()} ${text}` : text));
+  }, []);
+  // A question sent from elsewhere (`text`) was never spoken here.
+  const dictationUsed = useCallback((text) => (text === undefined && dictatedRef.current) || undefined, []);
+  return { prompt, setPrompt, appendTranscript, dictationUsed };
+}
+
 export function useIntelligenceBar({
   context,
   buildPageData,
@@ -51,7 +67,7 @@ export function useIntelligenceBar({
   // Pinned prompts belong to the signed-in staff account: the user the admin
   // shell verified (AdminLayoutV2 outlet). No account, no pins.
   const userId = useOutletContext()?.user?.id;
-  const [prompt, setPrompt] = useState('');
+  const { prompt, setPrompt, appendTranscript, dictationUsed } = useAskPrompt();
   const [loading, setLoading] = useState(false);
   const [response, setResponse] = useState(null);
   const [structuredData, setStructuredData] = useState(null);
@@ -254,7 +270,7 @@ export function useIntelligenceBar({
 
     setRecentPrompts(addRecent(context, q));
 
-    const body = { prompt: q, conversationHistory };
+    const body = { prompt: q, conversationHistory, dictation_used: dictationUsed(text) };
     if (context) body.context = context;
     if (attachments.length) {
       body.images = attachments.map(({ mediaType, data }) => ({ mediaType, data }));
@@ -335,7 +351,7 @@ export function useIntelligenceBar({
   }, [submit]);
 
   return {
-    prompt, setPrompt,
+    prompt, setPrompt, appendTranscript,
     loading,
     response,
     structuredData,

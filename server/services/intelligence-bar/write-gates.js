@@ -105,6 +105,9 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   // book_plan_visits (owner 2026-11-24): the Schedule create's own handler (createScheduleBooking), run in process behind a card;
   // books a recurring series for a customer who already has the plan; the first visit's confirmation text is disclosed.
   'book_plan_visits',
+  // quick_move (owner 2026-12-21, build 3): the Quick Move sheet's own commit (POST /admin/dispatch/:id/rain-out), run in
+  // process behind a card; one of today's visits, no text unless the operator asked (the card says which).
+  'quick_move',
   // send_estimate (owner ruling 2026-11-24): one unsent draft, through the estimate page's own Send handler.
   'send_estimate',
   // send_invoice (owner ruling 2026-10-07): an existing invoice only,
