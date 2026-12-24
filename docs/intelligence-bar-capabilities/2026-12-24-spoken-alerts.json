@@ -4,7 +4,7 @@
     "module": "SpokenAlertsCard.jsx",
     "ui": {
       "file": "client/src/components/admin/SpokenAlertsCard.jsx",
-      "line": 87,
+      "line": 100,
       "handler": "mark"
     },
     "operation": {
@@ -28,7 +28,7 @@
     "module": "SpokenAlertsCard.jsx",
     "ui": {
       "file": "client/src/components/admin/SpokenAlertsCard.jsx",
-      "line": 86,
+      "line": 98,
       "handler": "turn"
     },
     "operation": {
@@ -52,7 +52,7 @@
     "module": "shared admin",
     "ui": {
       "file": "client/src/native/wavesAdminPush.js",
-      "line": 118,
+      "line": 120,
       "handler": "saveSpokenReceipts"
     },
     "operation": {
@@ -76,7 +76,7 @@
     "module": "SpokenAlertsCard.jsx",
     "ui": {
       "file": "client/src/components/admin/SpokenAlertsCard.jsx",
-      "line": 68,
+      "line": 69,
       "handler": "SpokenAlertsCard"
     },
     "operation": {

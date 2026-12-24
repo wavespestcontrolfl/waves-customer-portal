@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('../../lib/adminFetch', () => ({ adminFetch: vi.fn() }));
 import { adminFetch } from '../../lib/adminFetch';
+import { RECEIPTS_SAVED_EVENT } from '../../native/wavesAdminPush';
 import SpokenAlertsCard from './SpokenAlertsCard';
 
 const ALERT = {
@@ -68,4 +69,24 @@ it('a switch that was not saved stays where it was and says so', async () => {
   fireEvent.click(toggle);
   expect(await screen.findByRole('alert')).toHaveTextContent('That was not saved.');
   expect(screen.getByRole('switch')).not.toBeChecked();
+});
+
+it('saved, but the list does not load again: the switch shows what was saved, and no error', async () => {
+  render(<SpokenAlertsCard />);
+  const toggle = await screen.findByRole('switch');
+  adminFetch.mockImplementation(async (path, options) => (options?.method === 'PUT' ? { ok: true, json: async () => ({}) } : { ok: false, status: 503 }));
+  fireEvent.click(toggle);
+  await waitFor(() => expect(screen.getByRole('switch')).toBeChecked());
+  fireEvent.click(await screen.findByRole('button', { name: 'Not useful' }));
+  expect(await screen.findByRole('button', { name: 'Marked not useful' })).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('a receipt that was just saved shows without closing the page', async () => {
+  server.today = [{ ...ALERT, outcome: 'sent' }];
+  render(<SpokenAlertsCard />);
+  expect(await screen.findByRole('listitem')).toHaveTextContent('no answer yet');
+  server = { ...server, today: [ALERT] };
+  window.dispatchEvent(new Event(RECEIPTS_SAVED_EVENT));
+  expect(await screen.findByRole('button', { name: 'Not useful' })).toBeInTheDocument();
 });

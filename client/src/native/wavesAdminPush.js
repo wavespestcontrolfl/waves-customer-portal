@@ -40,6 +40,8 @@ import { isWavesAdminApp } from './platform';
 const TOKEN_EVENT = 'wavesadmin:pushtoken';
 const SHOWN_EVENT = 'wavesadmin:shownalerts';
 const RECEIPTS_EVENT = 'wavesadmin:spokenreceipts';
+// For the open settings page (SpokenAlertsCard): the server has new receipts.
+export const RECEIPTS_SAVED_EVENT = 'wavesadmin:spokenreceiptssaved';
 const ASK_EVERY_MS = 30000;
 const OPEN_EVENT = 'wavesadmin:openlink';
 // This iPhone's sign-up ({ token, reg }). Stored, so a sign-out after a page
@@ -116,7 +118,9 @@ const clearHandledInAppAlerts = () => askWhileOpen('shownAlerts', SHOWN_EVENT, a
 const saveSpokenReceipts = () => askWhileOpen('spokenReceipts', RECEIPTS_EVENT, async ({ receipts }) => {
   if (!Array.isArray(receipts) || !receipts.length) return;
   const response = await adminFetch('/admin/push/spoken/receipts', { method: 'POST', body: { receipts } }).catch(() => null);
-  if (response?.ok) postToApp({ type: 'spokenReceiptsSaved', ids: receipts.map((receipt) => receipt.id) });
+  if (!response?.ok) return;
+  postToApp({ type: 'spokenReceiptsSaved', ids: receipts.map((receipt) => receipt.id) });
+  window.dispatchEvent(new Event(RECEIPTS_SAVED_EVENT));
 });
 
 // Returns a cleanup for sign-out and account switches.

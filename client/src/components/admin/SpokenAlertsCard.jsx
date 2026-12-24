@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Button, Switch } from "../ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { formatETTime } from "../../lib/timezone";
+import { RECEIPTS_SAVED_EVENT } from "../../native/wavesAdminPush";
 
 const TOPIC = {
   way_in: "getting in", bill: "a bill or a price", pet: "a pet", work: "the work", time: "the time", about_photo: "a photo",
@@ -67,15 +68,26 @@ export default function SpokenAlertsCard() {
 
   const load = useCallback(() => adminFetch("/admin/push/spoken").then(saved).then(setState), []);
   // A card that cannot load stays away; the rest of the settings page works without it.
-  useEffect(() => { load().catch(() => {}); }, [load]);
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState === "visible") load().catch(() => {}); };
+    refresh();
+    window.addEventListener(RECEIPTS_SAVED_EVENT, refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener(RECEIPTS_SAVED_EVENT, refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [load]);
 
-  // The switch and the button show what the server saved, never what was only tapped.
-  const save = async (send) => {
+  // The switch and the button show what the server saved, never what was only tapped. `apply` puts the saved value on
+  // the screen at once, so a reload that fails afterwards cannot leave the old one there.
+  const save = async (send, apply) => {
     setBusy(true);
     setError("");
     try {
       await saved(await send());
-      await load();
+      setState(apply);
+      load().catch(() => {});
     } catch {
       setError("That was not saved. Try again.");
     } finally {
@@ -83,8 +95,11 @@ export default function SpokenAlertsCard() {
     }
   };
 
-  const turn = (on) => save(() => adminFetch("/admin/push/spoken", { method: "PUT", body: { on } }));
-  const mark = ({ id, notUseful }) => save(() => adminFetch(`/admin/push/spoken/${id}/not-useful`, { method: "PUT", body: { notUseful: !notUseful } }));
+  const turn = (on) => save(() => adminFetch("/admin/push/spoken", { method: "PUT", body: { on } }), (now) => ({ ...now, on }));
+  const mark = ({ id, notUseful }) => save(
+    () => adminFetch(`/admin/push/spoken/${id}/not-useful`, { method: "PUT", body: { notUseful: !notUseful } }),
+    (now) => ({ ...now, today: now.today.map((alert) => (alert.id === id ? { ...alert, notUseful: !notUseful } : alert)) }),
+  );
 
   if (!state?.available) return null;
   return (
