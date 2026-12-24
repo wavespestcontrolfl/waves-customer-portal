@@ -21,6 +21,11 @@ enum WavesLine {
     static let goAhead = "Go ahead."
     static let noteKept = "Note kept."
     static let nothingToRead = "Nothing to read out."
+    static let oneMoment = "One moment."
+    static let noSignal = "No signal. That was not sent."
+    static let noAnswer = "I got no answer. Look at your phone."
+    static let notChecked = "I could not check that. Look at your phone."
+    static let commandsOff = "Commands are switched off."
 }
 
 @MainActor

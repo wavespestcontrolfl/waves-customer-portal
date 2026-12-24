@@ -5,9 +5,7 @@ import { ActionFeedback } from "../../../../components/ui";
 import {
   AttributionScorecard,
   CapitalAllocationCard,
-  CaptureGauge,
   ChartCard,
-  EstimateFunnel,
   KpiSparklineTile,
   RevenueByCity,
   RevenueTrendArea,
@@ -18,16 +16,11 @@ import { formatETDate } from "../../../../lib/timezone";
 import DashboardSection from "../DashboardSection";
 import FoldCard from "../FoldCard";
 import { KpiStrip, KpiTile } from "../KpiTile";
-import Verdict from "../Verdict";
 import FunnelBySource from "../FunnelBySource";
 import LeadSourceActions from "../LeadSourceActions";
 import LeadReportCards from "../LeadReportCards";
 import { CallsThisMonth } from "../CallReports";
 import ServiceLineTiles from "../ServiceLineTiles";
-import {
-  captureVerdict,
-  funnelVerdict,
-} from "../scorecard-metrics";
 
 const periodTag = (feed, kpis) => feed?.period?.label || kpis?.periodLabel || "This month";
 
@@ -80,14 +73,6 @@ function LeadTiles({ kpis, kpiTargets, kpiHistory }) {
         chart={{ kind: "gauge", value: known(sales.conversion), max: 100 }}
       />
       <KpiTile
-        {...shared}
-        label="Response Speed"
-        metricKey="response_speed_min"
-        value={text(sales.avgResponseMin, "m")}
-        sub={down ? "lead metrics unavailable" : "lead → first contact"}
-        chart={{ kind: "bullet", value: known(sales.avgResponseMin) }}
-      />
-      <KpiTile
         label="Call → Booking"
         value={text(sales.callToBooking, "%")}
         sub={known(sales.inboundCalls) == null ? "unavailable" : `${sales.bookedFromCalls ?? 0} booked / ${sales.inboundCalls} calls`}
@@ -126,17 +111,15 @@ function StaleNote({ label, value, error, onRetry }) {
   );
 }
 
-// GROWTH: is the business growing? What was captured, which quotes and leads convert, and where they come from.
+// GROWTH: is the business growing, and where do leads come from? Speed to lead and estimate results sit in Quotes.
 export default function GrowthSection({
   data,
   compare,
-  salesCapture,
   kpis,
   kpisLoading,
   kpisError,
   kpiTargets,
   kpiHistory,
-  funnel,
   revenueByCity,
   capAlloc,
   callsBySource,
@@ -164,13 +147,15 @@ export default function GrowthSection({
       <StaleNote {...stale("data", data?.kpis, "Growth data")} />
 
       <div className="mb-4 grid grid-cols-1 gap-3 md:mb-5 md:grid-cols-2">
-        <ChartCard title="Sales capture" sub={periodTag(salesCapture, kpis)}>
-          <DashboardFeed {...feed("salesCapture", salesCapture, "sales capture")}>
-            <CaptureGauge {...salesCapture} />
-            <Verdict verdict={captureVerdict(salesCapture)} />
+        {loaded && <RevenueCard data={data} compare={compare} />}
+        <ChartCard
+          title="Revenue by city"
+          sub={revenueByCity && `${fmtMoney(revenueByCity.total || 0)} · ${periodTag(revenueByCity, kpis)}`}
+        >
+          <DashboardFeed {...feed("revenueByCity", revenueByCity, "revenue by city")}>
+            <RevenueByCity cities={revenueByCity?.cities} />
           </DashboardFeed>
         </ChartCard>
-        {loaded && <RevenueCard data={data} compare={compare} />}
       </div>
 
       {/* Column steps follow the pane, not the viewport: the fixed sidebar takes 220-240px from md up. */}
@@ -184,23 +169,6 @@ export default function GrowthSection({
         <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && <LeadTiles kpis={kpis} kpiTargets={kpiTargets} kpiHistory={kpiHistory} />}
         </KpiStrip>
-      </div>
-
-      <div className="mb-4 grid grid-cols-1 gap-3 md:mb-5 md:grid-cols-2">
-        <ChartCard title="Estimate funnel" sub={periodTag(funnel, kpis)}>
-          <DashboardFeed {...feed("funnel", funnel, "estimate funnel")}>
-            <EstimateFunnel funnel={funnel?.funnel} cohort={funnel?.cohort} byService={funnel?.by_service} />
-            <Verdict verdict={funnelVerdict(funnel)} />
-          </DashboardFeed>
-        </ChartCard>
-        <ChartCard
-          title="Revenue by city"
-          sub={revenueByCity && `${fmtMoney(revenueByCity.total || 0)} · ${periodTag(revenueByCity, kpis)}`}
-        >
-          <DashboardFeed {...feed("revenueByCity", revenueByCity, "revenue by city")}>
-            <RevenueByCity cities={revenueByCity?.cities} />
-          </DashboardFeed>
-        </ChartCard>
       </div>
 
       <StaleNote {...stale("serviceLines", serviceLines, "Service line numbers")} />

@@ -1972,7 +1972,7 @@ function generateEstimate(rawInput, opts) {
     slabSqFt: input.slabSqFt,
     foundationSqFt: input.foundationSqFt,
     buildingSlabSqFt: input.buildingSlabSqFt,
-    newConstructionSlabSqFt: input.newConstructionSlabSqFt,
+    newConstructionSlabSqFt: input.newConstructionSlabSqFt, termiteBaitWalls: input.termiteBaitWalls,
   };
   const property = calculatePropertyProfile(propertyProfileInput);
 

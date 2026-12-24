@@ -92,7 +92,7 @@ describe('the fixed customer sentences', () => {
   const fill = (text) => text.replace(/\{(\w+)\}/g, (_, key) => FIGURES[key]);
   const strings = [
     COPY.yourPartTitle, COPY.walkOnLabel, COPY.alsoLabel, COPY.nothingToDo, COPY.storySummaryToggle,
-    COPY.whenToCallTitle, ...COPY.whenToCall, COPY.mowing,
+    COPY.whenToCallTitle, COPY.whenToCall, COPY.whenToCallUntreated, COPY.mowing,
   ].map(fill);
 
   test.each(strings)('passes the customer-copy rules: %s', (text) => {

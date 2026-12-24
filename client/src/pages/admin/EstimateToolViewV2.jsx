@@ -2262,6 +2262,16 @@ function resolveOperatorTermiteTerms(form = {}, isAdmin = false) {
   return { waiveSetup: true, otherYearlyPrice: otherPrice > 0 ? otherPrice : null };
 }
 
+const TERMITE_LENGTH_SOURCE_LABELS = {
+  manual_override: "Length typed by staff",
+  county_walls: "Length from the county wall drawing",
+  property_perimeter: "Length from the Perimeter LF box",
+};
+
+function termiteLengthSource(tmBait) {
+  return TERMITE_LENGTH_SOURCE_LABELS[tmBait.measurements?.perimeterLF?.source] || "Length estimated from home size";
+}
+
 function termiteBaitCardDisplay(tmBait, fmtInt) {
   const tmSys = tmBait.selectedSystem === "advance" ? "advance" : "trelona";
   const isAnnualMon = tmBait.plan === "annual_monitoring";
@@ -10225,7 +10235,7 @@ function EstimateToolViewV2({
                                   })()}{" "}
                                 </TierGridV2>{" "}
                                 <div className="text-14 text-ink-secondary mt-1">
-                                  {termiteBaitCardDisplay(R.tmBait, fmtInt).footer}
+                                  {termiteBaitCardDisplay(R.tmBait, fmtInt).footer}. {termiteLengthSource(R.tmBait)}.
                                 </div>{" "}
                               </>
                             )}

@@ -131,8 +131,11 @@ async function main() {
     return { page, state };
   }
   async function scenario(name, run) { stage = name; console.log(`Checking: ${name}`); await run(); report.scenarios.push({ name, passed: true }); }
+  // A reply or a new email shows its box's buttons once the box is tapped.
+  const tapBox = (page) => page.getByRole('textbox', { name: /^(Reply|Message)/ }).click();
   async function attach(page, files) {
     const chooser = page.waitForEvent('filechooser');
+    await tapBox(page);
     await page.getByRole('button', { name: 'Attach', exact: true }).click();
     await (await chooser).setFiles(files);
   }
@@ -167,7 +170,7 @@ async function main() {
     if (phone(page)) await page.getByRole('button', { name: 'Close reply', exact: true }).click();
   }
   async function geometry(page, label) {
-    const measurements = await page.locator('[data-ui-density="comfortable"] button, [data-ui-density="comfortable"] input:not([type="radio"]):not([type="checkbox"]), [data-ui-density="comfortable"] textarea, [data-ui-density="comfortable"] select').evaluateAll((nodes) => nodes.filter((node) => node.getClientRects().length).map((node) => ({ tag: node.tagName, name: node.getAttribute('aria-label') || node.textContent.trim() || node.id, height: node.getBoundingClientRect().height, fontSize: parseFloat(getComputedStyle(node).fontSize) })));
+    const measurements = await page.locator('[data-ui-density="comfortable"] button, [data-ui-density="comfortable"] input:not([type="radio"]):not([type="checkbox"]), [data-ui-density="comfortable"] textarea, [data-ui-density="comfortable"] select').evaluateAll((nodes) => nodes.filter((node) => node.getClientRects().length && !node.closest('.ask-bar__tools')) /* 38px circles with a 44px press area */.map((node) => ({ tag: node.tagName, name: node.getAttribute('aria-label') || node.textContent.trim() || node.id, height: node.getBoundingClientRect().height, fontSize: parseFloat(getComputedStyle(node).fontSize) })));
     assert.ok(measurements.length);
     for (const item of measurements) {
       assert.ok(item.height >= 43.5, `${label}: ${item.name} must be at least 44px`);
@@ -721,10 +724,10 @@ async function main() {
             await page.getByText('Draft ready', { exact: true }).waitFor();
             await shot(page, `theme-inbox-${width}-${theme}`);
             await openMail(page);
-            await page.getByText(/^Draft ready\. Tap AI draft/).waitFor();
+            await page.getByText(/^Draft ready\. Tap the box, then AI draft/).waitFor();
             await shot(page, `theme-email-${width}-${theme}`);
             const reply = await openReply(page);
-            await page.getByText(/^Draft ready\. Tap AI draft/).scrollIntoViewIfNeeded();
+            await page.getByText(/^Draft ready\. Tap the box, then AI draft/).scrollIntoViewIfNeeded();
             await shot(page, `theme-draft-ready-${width}-${theme}`);
             await reply.fill('Hi Avery, no need to move the furniture.');
             await page.getByTitle('Signature preview').first().waitFor();
@@ -734,6 +737,7 @@ async function main() {
             await attach(page, [{ name: 'walkthrough.zip', mimeType: 'video/quicktime', buffer: Buffer.alloc(19 * 1024 * 1024) }]);
             await page.getByText(/^Not attached: walkthrough\.zip/).waitFor();
             await shot(page, `theme-reply-${width}-${theme}`);
+            await tapBox(page);
             await page.getByRole('button', { name: 'AI draft', exact: true }).click();
             await page.getByText(/records: \$39, Jan 2\./).waitFor();
             await page.getByText('Only in the Gmail draft, not in this reply: Access notes.pdf').waitFor();

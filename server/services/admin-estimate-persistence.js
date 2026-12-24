@@ -2966,7 +2966,8 @@ async function resolveEstimateWritePayload({
   // Before anything downstream derives from the payload (quoteRequired reads
   // proposal.enabled through buildPricingBundle): the browser's proposal is
   // discarded, the row's own is restored.
-  stripClientProposal(trustedEstimateData, storedProposal); require('./exclusion-studio-snapshot').preserveServerOwnedExclusionStudio(trustedEstimateData, storedEstimateData, { storedEstimateRow, body }); await require('./field-finding-photo').preserveOrSeedFieldFinding(trustedEstimateData, storedEstimateData, { database, body });
+  // Termite bait counts on the server's own length, never a posted one; a revision keeps the length it was priced on.
+  stripClientProposal(trustedEstimateData, storedProposal); await require('./termite-bait-length-source').setSavedBaitLength(trustedEstimateData, { address: body.address, storedEstimateData, storedEstimateRow }); require('./exclusion-studio-snapshot').preserveServerOwnedExclusionStudio(trustedEstimateData, storedEstimateData, { storedEstimateRow, body }); await require('./field-finding-photo').preserveOrSeedFieldFinding(trustedEstimateData, storedEstimateData, { database, body });
   // Server-authoritative pest program floor: normalize client-stamped floor
   // metadata AND the client-baked lift in the totals BEFORE resolving the
   // billable preview, so CLIENT_FALLBACK persists collect per the live
@@ -3700,6 +3701,7 @@ function writeStampsUnverifiedPricing(writeFields) {
 }
 
 function assertNoFallbackRevisionOfLiveLink(row, writeFields) {
+  require('./termite-bait-length-source').assertLiveEstimateBaitChecked(row, writeFields);
   if (!row) return;
   const live = row.sent_at || row.viewed_at || String(row.status || '') === 'scheduled';
   if (!live) return;

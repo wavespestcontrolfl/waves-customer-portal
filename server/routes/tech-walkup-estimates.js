@@ -175,6 +175,7 @@ router.post('/intakes/:intakeId/calculate-estimate', async (req, res, next) => {
       isAdmin: req.techRole === 'admin',
     });
     const resolvedIdentity = await walkup.resolveIntakeCustomerBinding(intake);
+    req._intakeEstimateId = intake.estimate_id; // the server's own link: a revision previews on the saved bait length
     const catalogDiscount = await techDiscounts.resolveCatalogDiscount(db, req.body?.options?.catalogDiscountKey, {
       byTechnician: req.techRole !== 'admin',
     });

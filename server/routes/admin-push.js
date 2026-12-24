@@ -378,7 +378,7 @@ router.post('/test', async (req, res, next) => {
       body: preview === 'irrigation'
         ? 'Preview only: Your watering plan is ready. Check this week’s watering guidance in the Waves app.'
         : 'Push is working on this device.',
-      url: '/admin/today/more#notifications',
+      url: '/admin/dispatch?tab=schedule&bell=settings',
       tag: preview === 'irrigation' ? 'waves-irrigation-preview' : 'waves-test',
       priority: 'normal',
       vibrate: [150],

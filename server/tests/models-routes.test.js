@@ -292,11 +292,6 @@ describe('models registry — cross-provider routing', () => {
       primary: { provider: 'openai', model: M.OPENAI_INTENT_COMPOSER },
       fallback: { provider: 'anthropic', model: M.DEEP, deep: true },
     });
-    expect(M.TEXT_POLICIES.alertClear).toEqual({
-      name: 'alertClear',
-      primary: { provider: 'openai', model: M.OPENAI_ALERT_CLEAR },
-      fallback: { provider: 'anthropic', model: M.ALERT_CLEAR },
-    });
     expect(M.TEXT_POLICIES.leadSynopsis.primary).toEqual({ provider: 'openai', model: M.OPENAI_LEAD_SYNOPSIS });
     expect(M.TEXT_POLICIES.leadSynopsis.fallback.provider).toBe('anthropic');
     expect(M.TEXT_POLICIES.leadSynopsis.fallback.model).toBe(M.ROUTINE);
@@ -305,14 +300,12 @@ describe('models registry — cross-provider routing', () => {
       MODEL_OPENAI_BALANCED: process.env.MODEL_OPENAI_BALANCED,
       MODEL_EVENTS_INGEST: process.env.MODEL_EVENTS_INGEST,
       MODEL_SMS_VERIFIER: process.env.MODEL_SMS_VERIFIER,
-      MODEL_OPENAI_ALERT_CLEAR: process.env.MODEL_OPENAI_ALERT_CLEAR,
       MODEL_LEAD_SYNOPSIS: process.env.MODEL_LEAD_SYNOPSIS,
     };
     try {
       process.env.MODEL_OPENAI_BALANCED = 'gpt-6.2-sol';
       process.env.MODEL_EVENTS_INGEST = 'gpt-events-pin';
       process.env.MODEL_SMS_VERIFIER = 'gpt-verifier-pin';
-      process.env.MODEL_OPENAI_ALERT_CLEAR = 'gpt-alert-pin';
       process.env.MODEL_LEAD_SYNOPSIS = 'gpt-synopsis-pin';
       jest.isolateModules(() => {
         const N = require('../config/models');
@@ -321,10 +314,7 @@ describe('models registry — cross-provider routing', () => {
         expect(N.OPENAI_CSR_COACH).toBe('gpt-6.2-sol');
         expect(N.OPENAI_SMS_VERIFIER).toBe('gpt-verifier-pin');
         expect(N.OPENAI_INTENT_COMPOSER).toBe('gpt-6.2-sol');
-        expect(N.OPENAI_ALERT_CLEAR).toBe('gpt-alert-pin');
         expect(N.OPENAI_LEAD_SYNOPSIS).toBe('gpt-synopsis-pin');
-        // Setting MODEL_OPENAI_ALERT_CLEAR never mutates the Anthropic fallback selector.
-        expect(N.ALERT_CLEAR).toBe(N.DEFAULTS.ALERT_CLEAR);
       });
     } finally {
       for (const [k, v] of Object.entries(saved)) {

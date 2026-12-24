@@ -3,7 +3,6 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { Button } from "../../../components/ui/Button";
-import { Textarea } from "../../../components/ui/Textarea";
 import { ActionFeedback } from "../../../components/ui/ActionFeedback";
 import { useUiDensity } from "../../../components/ui/UiSurface";
 import useDictationPending from "../../../hooks/dictationPending";
@@ -38,7 +37,7 @@ function ReplyStatus({ email, editor, busy, wordsPending }) {
     {feedback?.messageId === email.id && <ActionFeedback error={feedback.error} className="mt-2">{feedback.message}</ActionFeedback>}
     <ScheduleUnconfirmed editor={editor} replyId={email.id} className="mt-2" />
     {editor.draftError?.messageId === email.id && <ActionFeedback error className="mt-2">Could not create an AI draft. Your text is still here.</ActionFeedback>}
-    {draftWaits && <ActionFeedback className="mt-2">Draft ready. Tap AI draft to put it in your reply.</ActionFeedback>}
+    {draftWaits && <ActionFeedback className="mt-2">Draft ready. Tap the box, then AI draft, to put it in your reply.</ActionFeedback>}
     {editor.draftResult && <DraftLoaded draft={editor.draftResult} editor={editor} disabled={busy || wordsPending} />}
   </>;
 }
@@ -56,15 +55,14 @@ function ReplySend({ email, mailbox, editor, busy, wordsPending, opensDown }) {
   </div>;
 }
 
-function ReplyEditor({ active, email, mailbox, editor, busy, wordsPending, rows }) {
+function ReplyEditor({ active, email, mailbox, editor, busy, wordsPending }) {
   const text = editor.drafts.replies[email.id] || "";
   const setText = (next) => editor.setReplyDraft(email.id, next);
   return <MessageEditor active={active} busy={busy} text={text} setText={setText} customerId={email.customer_id} recipient={replyAddress(email)}
     onInsertLink={(link) => setText(appendStaticLinkClause(text, link))}
     editor={editor} replyId={email.id}
-    tools={<Button onClick={() => editor.handleAiDraft(email, mailbox.isSelected)} loading={editor.drafting === email.id} disabled={busy || wordsPending || Boolean(editor.drafting)}>AI draft</Button>}>
-    <Textarea value={text} aria-label="Reply" onChange={(event) => setText(event.target.value)} placeholder="Type your reply, or tap the mic and talk" rows={rows} />
-  </MessageEditor>;
+    tools={<Button onClick={() => editor.handleAiDraft(email, mailbox.isSelected)} loading={editor.drafting === email.id} disabled={busy || wordsPending || Boolean(editor.drafting)}>AI draft</Button>}
+    placeholder="Type your reply…" aria-label="Reply" />;
 }
 
 function ReplyCopies({ email, mailbox, editor, busy }) {
@@ -97,7 +95,7 @@ function PhoneReply({ label, onClose, shared }) {
     <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-4 pb-[140px]">
       <p className="m-0 break-words font-medium">{label}</p>
       <ReplyCopies {...shared} />
-      <ReplyEditor {...shared} active rows={9} />
+      <ReplyEditor {...shared} active />
       <ReplyStatus {...shared} />
       {editor.storageError && <ActionFeedback error>{editor.recoveryNotice}</ActionFeedback>}
       <EmailSignature active />
@@ -140,8 +138,8 @@ export default function EmailReply({ active, sender, mailbox, editor }) {
   // An open reply keeps the screen until it is closed, whichever way the phone is held.
   if (phone || open) return <>
     {!shown && <section aria-label="Email reply" className="pb-32"><ReplyStatus {...shared} /></section>}
-    {active && !shown && <div className="admin-sticky-action-bar fixed bottom-[140px] right-9 z-[80]">
-      <Button className="px-6" disabled={sending} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}>
+    {active && !shown && !sending && <div className="admin-sticky-action-bar fixed bottom-[140px] right-9 z-[80]">
+      <Button className="px-6" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}>
         {hasDraft ? "Resume reply" : "Reply"}
       </Button>
     </div>}
@@ -150,7 +148,7 @@ export default function EmailReply({ active, sender, mailbox, editor }) {
   return <section aria-label="Email reply" className="space-y-3 rounded-md border-hairline border-zinc-200 bg-white p-4">
     <p className="m-0 break-words font-medium">{label}</p>
     <ReplyCopies {...shared} />
-    <ReplyEditor {...shared} active={active} rows={7} />
+    <ReplyEditor {...shared} active={active} />
     <ReplyStatus {...shared} />
     <div className="flex flex-wrap items-center gap-2">
       <ReplySend {...shared} />

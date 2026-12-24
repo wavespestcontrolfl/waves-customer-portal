@@ -139,6 +139,8 @@ async function assertPublicHttpUrl(rawUrl, { lookup = dns.lookup.bind(dns) } = {
   return { ok: true, url, address: addrs[0].address, family: addrs[0].family || (net.isIPv4(addrs[0].address) ? 4 : 6) };
 }
 
+const BOT_USER_AGENT = 'Mozilla/5.0 (compatible; WavesNewsletterBot/1.0; +https://portal.wavespestcontrol.com)';
+
 /**
  * One HTTP(S) GET pinned to a pre-validated address: the socket connects
  * to EXACTLY the IP the SSRF check vetted (custom `lookup`), while
@@ -146,7 +148,7 @@ async function assertPublicHttpUrl(rawUrl, { lookup = dns.lookup.bind(dns) } = {
  * the caller follows hops manually, re-validating each. Body is streamed
  * and the request destroyed at the byte cap.
  */
-function pinnedGet(urlObj, address, family, { timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_BODY_BYTES } = {}) {
+function pinnedGet(urlObj, address, family, { timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_BODY_BYTES, userAgent = BOT_USER_AGENT } = {}) {
   const mod = urlObj.protocol === 'https:' ? https : http;
   return new Promise((resolve, reject) => {
     // Wall-clock deadline: Node's `timeout` option is an INACTIVITY
@@ -167,7 +169,7 @@ function pinnedGet(urlObj, address, family, { timeoutMs = FETCH_TIMEOUT_MS, maxB
         return cb(null, address, family);
       },
       headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; WavesNewsletterBot/1.0; +https://portal.wavespestcontrol.com)',
+        'User-Agent': userAgent,
         Accept: 'text/html,*/*',
       },
       timeout: timeoutMs,
