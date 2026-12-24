@@ -213,6 +213,25 @@ postgres('a bait station visit finished with the pest visit', () => {
     expect(await names(f.pestId)).toEqual([]);
   }));
 
+  test('a bait station report kept from the customer stays out of the pest report', () => withStop({}, async (f) => {
+    const { joinPestReport } = require('../services/finished-together');
+    await finishPest(f);
+    delete process.env.GATE_FINISH_PEST_AND_BAIT;
+    await finishBait(f);
+    process.env.GATE_FINISH_PEST_AND_BAIT = 'true';
+    const record = await recordOf(f.baitId);
+    const join = (notes) => joinPestReport({ body: { finishedWith: f.pestId }, record, notes, findingsType: 'rodent_bait_station', payLinkOwed: false, alreadyTold: false }, mockPg);
+    expect(await join({ typedReportDelivery: 'internal_only' })).toBe(false);
+    expect((await reportOf(f.pestId)).companionReports).toEqual([]);
+    expect(await join({ typedReportDelivery: 'auto_send' })).toBe(true);
+    expect((await reportOf(f.pestId)).companionReports).toHaveLength(1);
+    // Kept back after the visits joined: its section and products go too.
+    await mockPg('service_products').insert({ service_record_id: record.id, product_name: 'Fixture Bait Blocks', total_amount: 5, amount_unit: 'oz' });
+    await mockPg('service_records').where({ id: record.id }).update({ structured_notes: mockPg.raw("structured_notes::jsonb || '{\"typedReportDelivery\":\"internal_only\"}'::jsonb") });
+    const report = await reportOf(f.pestId);
+    expect([report.companionReports, report.applications]).toEqual([[], []]);
+  }));
+
   test.each([
     ['the pest visit', { pest: { visitOutcome: 'customer_declined' } }],
     ['the bait station visit', { bait: { visitOutcome: 'customer_declined' } }],

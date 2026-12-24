@@ -26,6 +26,9 @@ const BAIT_TYPE = 'rodent_bait_station';
 // 'deferred': the text waits for the morning on the scheduled rail, which then owns it.
 const TOLD = ['sent', 'deferred'];
 
+// A report staff keep from the customer (internal only, switched off, or held) neither joins nor takes a section.
+const reachesCustomer = (notes) => notes.reportHeld !== true && (notes.typedReportDelivery || 'auto_send') === 'auto_send';
+
 const visitRef = (conn, id) => conn('scheduled_services').where({ id })
   .first('id', 'customer_id', 'property_id', 'technician_id', conn.raw("to_char(scheduled_date, 'YYYY-MM-DD') as day"));
 
@@ -38,7 +41,7 @@ async function hostRecord(trx, { finishedWith, record }) {
   if (!row || parseJsonObject(row.service_data).typedReportSnapshot) return null;
   const notes = parseJsonObject(row.structured_notes);
   const free = !notes.joinedReportRecordId || notes.joinedReportRecordId === record.id;
-  return free && visitWasPerformed(notes.visitOutcome) ? { id: row.id, told: TOLD.includes(notes.completionSmsStatus) } : null;
+  return free && visitWasPerformed(notes.visitOutcome) && reachesCustomer(notes) ? { id: row.id, told: TOLD.includes(notes.completionSmsStatus) } : null;
 }
 
 const mergeNotes = (trx, id, patch, extra = {}) => trx('service_records').where({ id }).update({
@@ -53,7 +56,7 @@ const mergeNotes = (trx, id, patch, extra = {}) => trx('service_records').where(
 async function joinPestReport({ body, record, notes, findingsType, payLinkOwed, alreadyTold }, conn) {
   const finishedWith = body?.finishedWith;
   if (!finishPestAndBaitLive() || findingsType !== BAIT_TYPE || !isUuid(finishedWith) || record.status !== 'completed'
-    || notes.visitOutcome === CUSTOMER_DECLINED) return alreadyTold;
+    || notes.visitOutcome === CUSTOMER_DECLINED || !reachesCustomer(notes)) return alreadyTold;
   try {
     const joined = await conn.transaction(async (trx) => {
       const host = await hostRecord(trx, { finishedWith, record });
@@ -84,9 +87,8 @@ async function joinedBaitRecord(service, conn) {
   if (!isUuid(recordId)) return null;
   const row = await conn('service_records').where({ id: recordId, customer_id: service.customer_id }).first();
   const snapshot = parseJsonObject(row?.service_data).typedReportSnapshot;
-  if (snapshot?.type !== BAIT_TYPE) return null;
-  const delivery = parseJsonObject(row.structured_notes).typedReportDelivery || 'auto_send';
-  return { row, serviceName: row.service_type, snapshot: { ...snapshot, delivery, recordId: row.id } };
+  if (snapshot?.type !== BAIT_TYPE || !reachesCustomer(parseJsonObject(row.structured_notes))) return null;
+  return { row, serviceName: row.service_type, snapshot: { ...snapshot, delivery: 'auto_send', recordId: row.id } };
 }
 
 const frozenProductFacts = (...identities) => {
