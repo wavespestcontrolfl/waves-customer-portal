@@ -219,6 +219,18 @@ from the visit, while driving or in a hand-off no note is taken. Meta asks once 
 microphone: the panel's button sends `glassesAllowNotes`, the answer shows up as
 `noteMicrophone` in the status and is read again after every connect.
 
+Commands (1.15 and later, `GlassesCommands.swift`; the server half is `server/routes/glasses-commands.js`).
+With a pass on this iPhone a hold is a command, also with the phone locked and without an open
+visit; words that start with "note" stay a house note. Without a pass nothing changes from 1.14.
+The page fetches the pass and hands it over with `{ type: 'glassesSetPass', pass }` (`null` =
+forget it); it sits in the Keychain of this device and opens only `/api/glasses/command` and
+`/api/glasses/press`. The app holds no list of abilities: it sends the words and gets one line to
+say and how it ends. `press`: a double press within 15 seconds after the last word is the yes to
+that card, sent once. `phone`, or an answer he did not hear to its end: one silent notification that
+opens it. A new hold, a photo press, a call, driving, a hand-off and a sign-out end a waiting yes. No
+alert starts between the hold and the end of the answer. Neither his words nor the answer go to
+the log, a file or a notification.
+
 Photos travel over Bluetooth, which needs `external-accessory` and
 `com.meta.ar.wearable` in `project.yml`. **Take both out before a TestFlight or App
 Store archive**: Apple's review can ask for an MFi number that Meta cannot give. A
