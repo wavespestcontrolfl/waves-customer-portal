@@ -213,6 +213,8 @@ function AddresseeNote({ addressee, canMessage, disabled }) {
 
 function ThreadComposer({ base, addressee, technician, active, sending, onSending, onSent }) {
   const canMessage = technician.canMessage !== false;
+  // Who the owner opened the thread to write to. The server refuses a new message once the staff record is someone else's.
+  const [technicianName] = useState(technician.name);
   const { question, waiting } = addressee;
   const kind = question ? "Send answer" : "Send new message";
   if (!canMessage && !question && !addressee.drafting) {
@@ -221,7 +223,7 @@ function ThreadComposer({ base, addressee, technician, active, sending, onSendin
   return <>
     <AddresseeNote addressee={addressee} canMessage={canMessage} disabled={sending} />
     <StaffChatComposer
-      path={`${base}/${question ? "reply" : "message"}`} fields={{ replyToId: question?.id }} active={active} sendLabel={question || waiting ? kind : "Send"}
+      path={`${base}/${question ? "reply" : "message"}`} fields={question ? { replyToId: question.id } : { technicianName }} active={active} sendLabel={question || waiting ? kind : "Send"}
       onDraft={addressee.onDraft} onSending={onSending} onSent={(message) => { addressee.onSent(); onSent(message); }}
     />
   </>;

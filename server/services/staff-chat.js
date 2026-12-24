@@ -214,15 +214,16 @@ async function answerTechnician({ technicianId, ownerId, replyToId, ...message }
 const activeTechnicians = () => db('technicians').where({ role: 'technician', active: true });
 
 // A message from the office that answers nothing. It carries no question, so a question still waiting stays waiting.
-async function messageTechnician({ technicianId, ownerId, ...message }) {
+// technicianName is the name on the owner's screen: a staff row with no history can be given to a new person meanwhile.
+async function messageTechnician({ technicianId, technicianName, ownerId, ...message }) {
   if (!UUID_RE.test(String(technicianId))) throw refuse(404, 'That technician was not found. Go back and pick one again.');
-  const technician = await activeTechnicians().where({ id: technicianId }).first('id', 'name', 'auth_token_version');
+  const technician = await activeTechnicians().where({ id: technicianId }).first('id', 'auth_token_version');
   if (!technician) throw refuse(409, 'Only an active technician can get a new message.');
-  const person = { ...technician, changed: "This technician's staff record just changed. Go back and open the thread again." };
+  const person = { ...technician, name: technicianName, changed: "This technician's staff record just changed. Go back and open the thread again." };
   const { row, isNew } = await writeMessage({ ...message, technicianId, sender: 'owner', senderId: ownerId, person });
   if (isNew) {
     void alertStaff([technicianId], {
-      title: 'Message from the office', body: pushBody(row), tag: `staff-chat:${row.id}`, url: '/admin/today',
+      title: 'Message from the office', body: pushBody(row), tag: `staff-chat:${row.id}`, alertRef: require('./shown-alerts').alertRef('chat', row.id), url: '/admin/today',
     });
   }
   return shape(row);

@@ -620,6 +620,19 @@ test("a question that lands during a new message does not turn it into the answe
   await waitFor(() => expect(sends()).toEqual([["message", "Truck wash at 4", null]]));
 });
 
+test("a new message names the technician the thread was opened for, even after the record changes", async () => {
+  const thread = officeWith([]);
+  openOffice("#tab=sms&staff=t1");
+  await screen.findByText("No messages yet.");
+  thread.technician = { ...thread.technician, name: "New Person" };
+  poll();
+  await screen.findByText("New Person");
+  type("Truck wash at 4");
+  fireEvent.click(screen.getByText("Send"));
+  await waitFor(() => expect(sends()).toHaveLength(1));
+  expect(posts().find(([path]) => path.endsWith("/message"))[1].body.get("technicianName")).toBe("Matt Tester");
+});
+
 test("a technician who left: a waiting question can be answered, and no new message is offered", async () => {
   const thread = officeWith([question], { name: "Matt Tester", canMessage: false });
   openOffice("#tab=sms&staff=t1");

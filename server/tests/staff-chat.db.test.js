@@ -187,7 +187,8 @@ describeDb('Message office', () => {
     expect(messages.at(-1).gotItAt).toBeTruthy();
   });
 
-  const message = (who, technicianId, fields, files) => call(who, 'POST', `/api/admin/staff-chat/threads/${technicianId}/message`, form(fields, files));
+  const message = (who, technicianId, fields, files) => call(who, 'POST', `/api/admin/staff-chat/threads/${technicianId}/message`,
+    form({ technicianName: Object.values(staff).find((s) => s.id === technicianId)?.name || '', ...fields }, files));
   const listed = async () => (await get('owner', '/api/admin/staff-chat/threads')).body;
   const threadOf = async (id) => (await listed()).threads.find((t) => t.technicianId === id);
 
@@ -204,7 +205,9 @@ describeDb('Message office', () => {
     expect((await message('owner', staff.tech.id, fields, ['image/png'])).body.message.id).toBe(sent.body.message.id);
     await settle();
     expect(push.sendToAdminUsers).toHaveBeenCalledTimes(1);
-    expect(push.sendToAdminUsers.mock.calls[0]).toEqual([[staff.tech.id], expect.objectContaining({ title: 'Message from the office', body: 'Truck wash at 4' })]);
+    expect(push.sendToAdminUsers.mock.calls[0]).toEqual([[staff.tech.id], expect.objectContaining({
+      title: 'Message from the office', body: 'Truck wash at 4', alertRef: { source: 'chat', ids: [sent.body.message.id] },
+    })]);
     expect(await threadOf(staff.tech.id)).toMatchObject({ unread: 0, needsReply: false, snippet: 'Truck wash at 4' });
     expect((await get('other', '/api/tech/office-chat')).body.messages).toEqual([]);
 
@@ -245,6 +248,19 @@ describeDb('Message office', () => {
     expect(push.sendToAdminUsers.mock.calls.flatMap(([ids]) => ids)).toEqual([staff.owner.id]);
     delete process.env.GATE_OFFICE_CHAT;
     expect((await message('owner', staff.tech.id)).status).toBe(404);
+  });
+
+  test('a first message is refused when the staff record went to a new person after the thread was opened', async () => {
+    const { id, name } = staff.tech;
+    await db('technicians').where({ id }).update({ name: 'New Person' });
+    try {
+      expect((await message('owner', id)).body.error).toMatch(/staff record just changed/);
+      expect((await message('owner', id, { technicianName: '' })).status).toBe(409);
+      expect(await db('staff_chat_messages').where({ technician_id: id })).toEqual([]);
+      expect((await message('owner', id, { technicianName: 'New Person' })).status).toBe(201);
+    } finally {
+      await db('technicians').where({ id }).update({ name });
+    }
   });
 
   test('an answer keeps the question it was written for, and a newer question still needs a reply', async () => {

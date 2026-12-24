@@ -5,7 +5,7 @@
  *   GET  /threads/:technicianId   ?limit= -> { technician, messages }
  *   POST /threads/:technicianId/read   { messageIds } -> { ok }
  *   POST /threads/:technicianId/reply  multipart { clientId, body, replyToId, photos[] } -> 201 { message }
- *   POST /threads/:technicianId/message  multipart { clientId, body, photos[] } -> 201 { message }   (answers no question)
+ *   POST /threads/:technicianId/message  multipart { clientId, body, technicianName, photos[] } -> 201 { message }   (answers no question)
  *
  * Owner login only (requireFullAccess): the questions go to the owner and nobody else (owner 2026-12-22).
  */
@@ -58,9 +58,9 @@ router.post('/threads/:technicianId/reply', requireFullAccess, staffChatUpload, 
 
 // Kept apart from /reply, which still refuses an answer that has lost its question.
 router.post('/threads/:technicianId/message', requireFullAccess, staffChatUpload, handle(async (req, res) => {
-  const { clientId, body } = req.body || {};
+  const { clientId, body, technicianName } = req.body || {};
   const message = await staffChat.messageTechnician({
-    technicianId: req.params.technicianId, ownerId: req.technicianId, clientId, body, files: req.files,
+    technicianId: req.params.technicianId, technicianName, ownerId: req.technicianId, clientId, body, files: req.files,
   });
   res.status(201).json({ message });
 }));
