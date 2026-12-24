@@ -5,6 +5,7 @@ import { Fragment, useState, useEffect, useRef, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { etDateString, formatETDate, formatETDateOnly, formatETDateTime } from "../../lib/timezone";
+import { SeoReadState, useSeoAction, useSeoRead } from "./seo/seoRequests";
 import {
   Search,
   UploadCloud,
@@ -69,6 +70,7 @@ function adminFetch(path, options = {}) {
         /* keep default message */
       }
       const err = new Error(message);
+      err.status = r.status;
       if (code) err.code = code;
       if (review) err.review = review;
       throw err;
@@ -475,9 +477,6 @@ function GeoGridTab() {
   const [cfg, setCfg] = useState(null);
   const [office, setOffice] = useState("");
   const [keyword, setKeyword] = useState("");
-  const [heat, setHeat] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [running, setRunning] = useState(false);
   const [view, setView] = useState("grid"); // "grid" | "map"
   const [scanGridSize, setScanGridSize] = useState(5); // N for the NEXT scan
   const [editingKw, setEditingKw] = useState(false);
@@ -490,97 +489,66 @@ function GeoGridTab() {
       .then(setNamed)
       .catch(() => setNamed(null));
   };
-  useEffect(() => {
+  // The offices, keywords and grid size the view opens on.
+  const config = useSeoRead(() => {
     loadNamed();
-    adminFetch("/admin/seo/geo-grid")
-      .then((d) => {
-        setCfg(d);
-        if (d?.offices?.length) setOffice(d.offices[0].id);
-        if (d?.keywords?.length) setKeyword(d.keywords[0]);
-        if (d?.gridSize) setScanGridSize(d.gridSize);
-        setLoading(false);
-      })
-      .catch(() => setLoading(false));
-  }, []);
-  const loadHeat = () => {
-    if (!office || !keyword) return;
-    // Commit only while this office+keyword is still selected: a slow
-    // Bradenton response must not paint over Sarasota.
-    const stillSelected = () =>
-      selRef.current.office === office && selRef.current.keyword === keyword;
+    return adminFetch("/admin/seo/geo-grid").then((d) => {
+      setCfg(d);
+      if (d?.offices?.length) setOffice(d.offices[0].id);
+      if (d?.keywords?.length) setKeyword(d.keywords[0]);
+      if (d?.gridSize) setScanGridSize(d.gridSize);
+    });
+  });
+  const loadHeat = () =>
     adminFetch(
       `/admin/seo/geo-grid/heatmap?office=${encodeURIComponent(office)}&keyword=${encodeURIComponent(keyword)}`,
-    )
-      .then((d) => {
-        if (stillSelected()) setHeat(d);
-      })
-      .catch(() => {
-        if (stillSelected()) setHeat(null);
-      });
-  };
-  // Current selection mirror — so an in-flight scan poll doesn't write results
-  // for a selection the user has since changed away from.
-  const selRef = useRef({
-    office,
-    keyword,
-  });
-  useEffect(() => {
-    selRef.current = {
-      office,
-      keyword,
-    };
-    setHeat(null);
-    loadHeat();
-  }, [office, keyword]);
-  const runScan = async () => {
-    const scanned = {
-      office,
-      keyword,
-    };
-    setRunning(true);
-    try {
+    );
+  // Asked once the offices have loaded. While another office or keyword is on its way,
+  // the old map is not shown under the new choice.
+  const heatRead = useSeoRead(loadHeat, cfg && `${office}|${keyword}`);
+  const heat = heatRead.loading ? null : heatRead.data;
+  const scan = useSeoAction();
+  const running = scan.busy;
+  const poll = useRef(null);
+  useEffect(() => () => clearInterval(poll.current), []);
+  const runScan = () =>
+    scan.run(async () => {
       const r = await adminFetch("/admin/seo/geo-grid/run", {
         method: "POST",
         body: { officeId: office, keyword, gridSize: scanGridSize },
       });
-      if (r?.started === false) {
-        setRunning(false);
-        return;
-      }
+      if (r?.started === false) throw new Error("A scan is already running.");
+      clearInterval(poll.current);
       let n = 0;
-      const t = setInterval(async () => {
-        n += 1;
-        const s = await adminFetch("/admin/seo/geo-grid").catch(() => null);
-        const done = !s?.scanning;
-        // The button gives up after about six minutes (tick 19), but a large
-        // grid can run longer and only a finished scan counts: keep checking
-        // for up to 30 more minutes and reload once the server says it is done.
-        if (done || n > 108) clearInterval(t);
-        if (done || n === 19) {
-          setRunning(false);
-          loadNamed();
-          // Only reload if the user hasn't switched office/keyword since starting.
-          if (
-            selRef.current.office === scanned.office &&
-            selRef.current.keyword === scanned.keyword
-          )
-            loadHeat();
-        }
-      }, 20000);
-    } catch {
-      setRunning(false);
-    }
-  };
+      // The button waits here until the scan ends or six minutes pass (tick 19). A large
+      // grid can run longer and only a finished scan counts, so the check goes on for up
+      // to 30 more minutes and the map is read again once the server says it is done.
+      await new Promise((release) => {
+        poll.current = setInterval(async () => {
+          n += 1;
+          // A status read that fails says nothing about the scan, so it cannot end the wait.
+          const s = await adminFetch("/admin/seo/geo-grid").catch(() => null);
+          const done = s && !s.scanning;
+          if (done || n > 108) clearInterval(poll.current);
+          if (done || n === 19) {
+            release();
+            loadNamed();
+            heatRead.reload();
+          }
+        }, 20000);
+      });
+    });
 
   // CSV of the current office+keyword heat map. Plain fetch (not adminFetch,
   // which JSON-parses) → blob → download, carrying the admin bearer token.
-  const downloadCsv = async () => {
-    try {
+  const csv = useSeoAction();
+  const downloadCsv = () =>
+    csv.run(async () => {
       const res = await fetch(
         `${API_BASE}/admin/seo/geo-grid/export?office=${encodeURIComponent(office)}&keyword=${encodeURIComponent(keyword)}`,
         { headers: { Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}` } },
       );
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(`The export failed (${res.status}).`);
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -590,10 +558,7 @@ function GeoGridTab() {
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-    } catch {
-      /* surfaced via the disabled-state; a failed export is non-critical */
-    }
-  };
+    });
   const openKwEditor = () => {
     setKwDraft((cfg?.keywords || []).join(", "));
     setKwErr("");
@@ -629,24 +594,12 @@ function GeoGridTab() {
       setKwSaving(false);
     }
   };
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading geo-grid…
-      </div>
-    );
-  if (!cfg)
-    return (
-      <UiCard className="[padding:40px] text-center">
-        <div className="text-ink-secondary">Geo-grid unavailable.</div>
-      </UiCard>
-    );
-  const size = heat?.gridSize || cfg.gridSize;
+  if (!cfg) return <SeoReadState read={config} what="Grid" />;
+  const { gridSize: size = cfg.gridSize, pins = [], stats } = heat || {};
   const byCell = {};
-  (heat?.pins || []).forEach((p) => {
+  pins.forEach((p) => {
     byCell[`${p.pin_row}-${p.pin_col}`] = p;
   });
-  const stats = heat?.stats;
   const officeCenter = cfg.offices.find((o) => o.id === office);
   return (
     <div>
@@ -689,16 +642,12 @@ function GeoGridTab() {
         </Button>
         <Button
           onClick={downloadCsv}
-          disabled={!heat?.pins?.length}
+          disabled={!pins.length}
           title="Export this heat map to CSV"
         >
           Export
         </Button>
-        {cfg.gated && (
-          <span className="text-zinc-700 text-ui-body">
-            Gated off — set GATE_GEO_GRID=true to run.
-          </span>
-        )}
+        {cfg.gated && <span className="text-zinc-700 text-ui-body">Scans are switched off.</span>}
         <div className="[margin-left:auto] inline-flex rounded-sm overflow-hidden border-hairline border-zinc-200">
           {["grid", "map"].map((v) => (
             <Button
@@ -710,6 +659,8 @@ function GeoGridTab() {
           ))}
         </div>
       </div>
+      {scan.error && <ActionFeedback error className="[margin-bottom:16px]">{scan.error}</ActionFeedback>}
+      {csv.error && <ActionFeedback error className="[margin-bottom:16px]">{csv.error}</ActionFeedback>}
 
       {editingKw && (
         <UiCard className="[padding:14px] [margin-bottom:16px]">
@@ -753,13 +704,11 @@ function GeoGridTab() {
       )}
 
       <UiCard className="p-6">
-        {!heat?.pins?.length ? (
+        {!heat ? (
+          <SeoReadState read={heatRead} what="Heat map" />
+        ) : !pins.length ? (
           <div className="text-ink-secondary [padding:30px] text-center">
-            No scan yet for this office + keyword.{" "}
-            {cfg.gated
-              ? "Enable GATE_GEO_GRID (and seoIntelligence), then "
-              : ""}
-            click “Run scan”.
+            No scan yet for this office and keyword.
           </div>
         ) : view === "map" ? (
           <Suspense
@@ -770,7 +719,7 @@ function GeoGridTab() {
             }
           >
             <GeoGridMap
-              pins={heat.pins}
+              pins={pins}
               center={
                 officeCenter && officeCenter.latitude != null
                   ? {
@@ -1001,47 +950,45 @@ function MonitorTable({ title, rows, accent }) {
 }
 function RankingsMonitorTab() {
   const [period, setPeriod] = useState(90);
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  useEffect(() => {
-    setLoading(true);
-    setError(null);
-    adminFetch(`/admin/seo/rankings-monitor?period=${period}`)
-      .then((d) => {
-        setData(d);
-        setLoading(false);
-      })
-      .catch((e) => {
-        setError(e.message);
-        setLoading(false);
-      });
-  }, [period]);
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading rankings monitor...
+  const read = useSeoRead(() => adminFetch(`/admin/seo/rankings-monitor?period=${period}`), period);
+  const data = read.data;
+  // The period buttons stay on screen in every state, so a failed or empty window can be left.
+  const periodRow = (dates) => (
+    <div className="flex items-center [gap:12px] flex-wrap">
+      <div className="flex [gap:4px] bg-zinc-100 rounded-md [padding:3px]">
+        {[7, 28, 90].map((p) => (
+          <Button key={p} onClick={() => setPeriod(p)} aria-pressed={period === p}>
+            {p === 7 ? "7 Days" : p === 28 ? "28 Days" : "3 Months"}
+          </Button>
+        ))}
       </div>
-    );
-  if (error)
+      {dates}
+    </div>
+  );
+  if (read.loading || !data)
     return (
-      <UiCard className="[padding:40px] text-center">
-        <div className="text-alert-fg">{error}</div>
-      </UiCard>
+      <div className="flex flex-col [gap:16px]">
+        {periodRow()}
+        <SeoReadState read={read} what="Monitor" />
+      </div>
     );
   // pages holds only visible movers — an all-flat window arrives with
   // pages empty but pages_tracked > 0, and that's healthy data (the
   // no-movement card below covers it), not missing GSC data.
-  if (!data?.pages?.length && !data?.summary?.pages_tracked)
+  if (!data.pages?.length && !data.summary?.pages_tracked)
     return (
-      <UiCard className="[padding:40px] text-center">
-        <div className="text-ink-secondary">
-          No page data in this window yet. GSC syncs daily at 6am ET; data
-          publishes with a ~3 day lag.
-        </div>
-      </UiCard>
+      <div className="flex flex-col [gap:16px]">
+        {periodRow()}
+        <UiCard className="[padding:40px] text-center">
+          <div className="text-ink-secondary">
+            No page data in this window yet. GSC syncs daily at 6am ET; data
+            publishes with a ~3 day lag.
+          </div>
+        </UiCard>
+      </div>
     );
   const s = data.summary || {};
+  const { current, prior } = data.window || {};
   const wins = data.pages.filter((p) => p.movement === "win");
   // Pages that vanished from GSC entirely are the hardest losses — they
   // share the Losses table, marked GONE.
@@ -1059,22 +1006,11 @@ function RankingsMonitorTab() {
   };
   return (
     <div className="flex flex-col [gap:16px]">
-      <div className="flex items-center [gap:12px] flex-wrap">
-        <div className="flex [gap:4px] bg-zinc-100 rounded-md [padding:3px]">
-          {[7, 28, 90].map((p) => (
-            <Button
-              key={p}
-              onClick={() => setPeriod(p)} aria-pressed={period === p}
-            >
-              {p === 7 ? "7 Days" : p === 28 ? "28 Days" : "3 Months"}
-            </Button>
-          ))}
-        </div>
+      {periodRow(
         <div className="text-ui-body text-ink-secondary">
-          {data.window?.current?.from} → {data.window?.current?.to} vs{" "}
-          {data.window?.prior?.from} → {data.window?.prior?.to}
-        </div>
-      </div>
+          {current?.from} → {current?.to} vs {prior?.from} → {prior?.to}
+        </div>,
+      )}
       <div className="text-ui-body text-ink-secondary">
         Google Search Console publishes data with a ~3 day lag — the most recent
         days shown will be 2–3 days behind today. Chips mark shipped page
@@ -6498,52 +6434,17 @@ function AnalyticsTab() {
   );
 }
 function SiteAuditTab() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [running, setRunning] = useState(false);
+  const read = useSeoRead(() => adminFetch("/admin/seo/audit"));
+  const data = read.data;
+  const audit = useSeoAction();
+  const running = audit.busy;
   const [filter, setFilter] = useState("all"); // all, critical, warning, healthy
   const [expandedPage, setExpandedPage] = useState(null);
-  const [loadError, setLoadError] = useState(null);
-  const [reloadKey, setReloadKey] = useState(0);
   const canRunSeoActions = isAdminUser();
-  useEffect(() => {
-    setLoading(true);
-    setLoadError(null);
-    adminFetch("/admin/seo/audit")
-      .then(setData)
-      .catch((e) => setLoadError(e.message || "Site audit failed to load."))
-      .finally(() => setLoading(false));
-  }, [reloadKey]);
-  const runAudit = async () => {
-    if (!canRunSeoActions) return;
-    setRunning(true);
-    try {
-      await adminPost("/admin/seo/audit/run", {});
-      const d = await adminFetch("/admin/seo/audit");
-      setData(d);
-    } catch {
-      // Keep current dashboard data visible; adminFetch has already rejected.
-    } finally {
-      setRunning(false);
-    }
-  };
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading site audit...
-      </div>
-    );
-  if (loadError)
-    return (
-      <ActionFeedback
-        error
-        onRetry={() => setReloadKey((n) => n + 1)}
-        className="justify-center [padding:40px] text-center"
-      >
-        {`Site audit unavailable: ${loadError}`}
-      </ActionFeedback>
-    );
-  if (!data?.hasData)
+  // A failed run keeps the last audit on screen and says why it failed.
+  const runAudit = () => audit.run(() => adminPost("/admin/seo/audit/run", {}).then(read.reload));
+  if (!data) return <SeoReadState read={read} what="Site audit" />;
+  if (!data.hasData)
     return (
       <UiCard className="text-center [padding:60px]">
         <div className="text-[18px] font-medium text-zinc-900 [margin-bottom:8px]">
@@ -6554,12 +6455,10 @@ function SiteAuditTab() {
             {running ? "Auditing..." : "Run Site Audit"}
           </Button>
         )}{" "}
+        {audit.error && <ActionFeedback error>{audit.error}</ActionFeedback>}
       </UiCard>
     );
-  const run = data.latestRun || {};
-  const pages = data.pages || [];
-  const issues = data.issues || [];
-  const history = data.history || [];
+  const { latestRun: run, pages, issues, history } = data;
   const scoreColor = (s) =>
     s >= 80 ? "var(--waves-ring-quality)" : s >= 50 ? "var(--waves-ring-gold)" : "var(--waves-ring-alert)";
   const severityColor = {
@@ -6665,7 +6564,7 @@ function SiteAuditTab() {
         {" "}
         <div className="text-ui-body text-ink-secondary">
           Last audit:{" "}
-          {run.run_date ? new Date(run.run_date).toLocaleString() : "N/A"}
+          {run.run_date ? formatETDateTime(run.run_date) : "N/A"}
         </div>{" "}
         {canRunSeoActions && (
           <Button onClick={runAudit} disabled={running}>
@@ -6673,6 +6572,7 @@ function SiteAuditTab() {
           </Button>
         )}{" "}
       </div>
+      {audit.error && <ActionFeedback error>{audit.error}</ActionFeedback>}
       {/* Top Issues Summary */}
       {issues.length > 0 && (
         <UiCard className="p-6">
@@ -6698,9 +6598,9 @@ function SiteAuditTab() {
                   <div className="text-ui-body text-zinc-900 font-medium">
                     {iss.issue_type?.replace(/_/g, " ")}
                   </div>
-                  {iss.details && (
-                    <div className="text-ui-body text-ink-secondary [margin-top:2px] overflow-hidden text-ellipsis whitespace-nowrap">
-                      {iss.details}
+                  {iss.recommendation && (
+                    <div className="text-ui-body text-ink-secondary [margin-top:2px]">
+                      {iss.recommendation}
                     </div>
                   )}
                 </div>{" "}
@@ -6947,11 +6847,11 @@ function SiteAuditTab() {
                             <div>
                               {" "}
                               <div className="text-ui-body text-zinc-900">
-                                {iss.message || iss.type?.replace(/_/g, " ")}
+                                {iss.type?.replace(/_/g, " ")}
                               </div>
-                              {iss.details && (
+                              {iss.recommendation && (
                                 <div className="text-ui-body text-ink-secondary [margin-top:1px]">
-                                  {iss.details}
+                                  {iss.recommendation}
                                 </div>
                               )}
                             </div>{" "}
@@ -6994,10 +6894,7 @@ function SiteAuditTab() {
               >
                 {" "}
                 <div className="text-ui-body text-ink-secondary">
-                  {new Date(h.date).toLocaleDateString("en-US", {
-                    month: "short",
-                    day: "numeric",
-                  })}
+                  {formatETDate(h.date, { month: "short", day: "numeric" })}
                 </div>{" "}
                 <div
                   style={{

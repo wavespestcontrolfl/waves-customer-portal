@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
@@ -44,13 +45,14 @@ function route(handlers) {
     const url = new URL(String(input), "http://localhost");
     const path = url.pathname.replace(/^\/api/, "");
     for (const [match, handler] of handlers) {
-      const hit = typeof match === "function" ? match(path, url) : path === match;
+      const hit = typeof match === "function" ? match(path, url, options) : path === match;
       if (hit) return handler(url, options);
     }
     return respond({});
   });
 }
 
+const posts = (wanted) => (path, _url, options) => path === wanted && options.method === "POST";
 const requested = (fragment) =>
   fetch.mock.calls.map(([input]) => String(input)).filter((u) => u.includes(fragment));
 
@@ -73,6 +75,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -173,5 +176,189 @@ describe("SEO Geo-Grid", () => {
     });
     expect(officeSelect).toHaveValue("sarasota");
     expect(avgRank()).toHaveTextContent("15");
+  });
+});
+
+describe("Monitor", () => {
+  const windowOf = (from) => ({
+    window: { current: { from, to: "2026-12-20" }, prior: { from: "2026-06-01", to: "2026-09-01" } },
+    summary: { pages_tracked: 3, clicks: 10 },
+    pages: [],
+  });
+  const byPeriod = (answers) => ["/admin/seo/rankings-monitor", (url) => answers[url.searchParams.get("period")]()];
+
+  it("keeps the period buttons when a window is empty or fails, so it can be left", async () => {
+    route([byPeriod({
+      90: () => respond(windowOf("2026-09-21")),
+      28: () => outage(),
+      7: () => respond({ summary: { pages_tracked: 0 }, pages: [] }),
+    })]);
+    renderPage("?workspace=performance&view=rankings-monitor");
+    expect(await screen.findByText(/2026-09-21 → 2026-12-20/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "7 Days" }));
+    expect(await screen.findByText(/No page data in this window yet/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "28 Days" }));
+    expect(await screen.findByText("Monitor unavailable: Synthetic outage")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "3 Months" }));
+    expect(await screen.findByText(/2026-09-21 → 2026-12-20/)).toBeInTheDocument();
+  });
+
+  it("shows the period picked last when an earlier one answers late", async () => {
+    const week = deferred();
+    route([byPeriod({
+      90: () => respond(windowOf("2026-09-21")),
+      28: () => respond(windowOf("2026-11-22")),
+      7: () => week.promise,
+    })]);
+    renderPage("?workspace=performance&view=rankings-monitor");
+    await screen.findByText(/2026-09-21 → 2026-12-20/);
+
+    fireEvent.click(screen.getByRole("button", { name: "7 Days" }));
+    fireEvent.click(await screen.findByRole("button", { name: "28 Days" }));
+    expect(await screen.findByText(/2026-11-22 → 2026-12-20/)).toBeInTheDocument();
+
+    await act(async () => week.resolve(reply(windowOf("2026-12-13"))));
+    expect(screen.getByText(/2026-11-22 → 2026-12-20/)).toBeInTheDocument();
+    expect(screen.queryByText(/2026-12-13 → 2026-12-20/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Grid", () => {
+  const config = (scanning = false) => respond({
+    offices: [{ id: "bradenton", name: "Bradenton" }],
+    keywords: ["pest control"],
+    gridSize: 3,
+    gridSizeOptions: [3],
+    gated: false,
+    scanning,
+  });
+  const heat = () => respond({
+    gridSize: 3,
+    scanDate: "2026-12-20",
+    stats: { top3Pct: 0, avgRank: 7, solv: 10, found: 9, total: 9 },
+    pins: Array.from({ length: 9 }, (_, i) => ({ pin_row: Math.floor(i / 3), pin_col: i % 3, map_pack_rank: 7 })),
+  });
+  const named = ["/admin/seo/geo-grid/named-searches", () => respond({ searches: [] })];
+
+  it("says why the offices and keywords could not be read, and reads them again on Retry", async () => {
+    let failing = true;
+    route([named, ["/admin/seo/geo-grid/heatmap", heat], ["/admin/seo/geo-grid", () => (failing ? outage() : config())]]);
+    renderPage("?workspace=performance&view=geo-grid");
+    expect(await screen.findByText("Grid unavailable: Synthetic outage")).toBeInTheDocument();
+
+    failing = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: "Run scan" })).toBeEnabled();
+    expect(await screen.findByText("Avg rank")).toBeInTheDocument();
+  });
+
+  it("says a failed heat map read failed, and never that no scan exists", async () => {
+    let failing = true;
+    route([named, ["/admin/seo/geo-grid/heatmap", () => (failing ? outage() : heat())], ["/admin/seo/geo-grid", () => config()]]);
+    renderPage("?workspace=performance&view=geo-grid");
+    expect(await screen.findByText("Heat map unavailable: Synthetic outage")).toBeInTheDocument();
+    expect(screen.queryByText(/No scan yet/)).not.toBeInTheDocument();
+
+    failing = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Avg rank")).toBeInTheDocument();
+  });
+
+  it("does not say there is no scan while the heat map is still on its way", async () => {
+    const slow = deferred();
+    route([named, ["/admin/seo/geo-grid/heatmap", () => slow.promise], ["/admin/seo/geo-grid", () => config()]]);
+    renderPage("?workspace=performance&view=geo-grid");
+    await screen.findByRole("button", { name: "Run scan" });
+    expect(screen.getByText("Loading.")).toBeInTheDocument();
+    expect(screen.queryByText(/No scan yet/)).not.toBeInTheDocument();
+
+    await act(async () => slow.resolve(reply({ gridSize: 3, scanDate: null, pins: [], stats: null })));
+    expect(screen.getByText("No scan yet for this office and keyword.")).toBeInTheDocument();
+  });
+
+  it("says a scan is already running instead of doing nothing", async () => {
+    route([
+      named,
+      ["/admin/seo/geo-grid/heatmap", heat],
+      [posts("/admin/seo/geo-grid/run"), () => respond({ started: false, reason: "in_progress" })],
+      ["/admin/seo/geo-grid", () => config()],
+    ]);
+    renderPage("?workspace=performance&view=geo-grid");
+    fireEvent.click(await screen.findByRole("button", { name: "Run scan" }));
+    expect(await screen.findByText("A scan is already running.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run scan" })).toBeEnabled();
+  });
+
+  it("waits through a failed status read, ends on a finished scan, and stops asking once the view is left", async () => {
+    let status = () => outage();
+    route([
+      named,
+      ["/admin/seo/geo-grid/heatmap", heat],
+      [posts("/admin/seo/geo-grid/run"), () => respond({ started: true })],
+      ["/admin/seo/geo-grid", () => status()],
+    ]);
+    status = () => config();
+    const view = renderPage("?workspace=performance&view=geo-grid");
+    const run = await screen.findByRole("button", { name: "Run scan" });
+    await screen.findByText("Avg rank");
+
+    vi.useFakeTimers();
+    status = () => outage();
+    fireEvent.click(run);
+    await act(async () => vi.advanceTimersByTimeAsync(20000));
+    expect(screen.getByRole("button", { name: "Scanning…" })).toBeDisabled();
+
+    status = () => config(false);
+    const heatReads = requested("/geo-grid/heatmap").length;
+    await act(async () => vi.advanceTimersByTimeAsync(20000));
+    expect(screen.getByRole("button", { name: "Run scan" })).toBeEnabled();
+    expect(requested("/geo-grid/heatmap").length).toBe(heatReads + 1);
+
+    status = () => config(true);
+    fireEvent.click(screen.getByRole("button", { name: "Run scan" }));
+    await act(async () => vi.advanceTimersByTimeAsync(20000));
+    const asked = fetch.mock.calls.length;
+    view.unmount();
+    await act(async () => vi.advanceTimersByTimeAsync(60000));
+    expect(fetch.mock.calls.length).toBe(asked);
+  });
+});
+
+describe("Health", () => {
+  const audit = () => respond({
+    hasData: true,
+    latestRun: { run_date: "2026-12-20T10:00:00.000Z", avg_health_score: 80, pages_healthy: 0, pages_warning: 1, pages_critical: 0 },
+    pages: [{
+      url: "https://example.org/synthetic-page",
+      technical_health_score: 70,
+      issue_count_critical: 0,
+      issue_count_warning: 1,
+      issues: [{ category: "meta", type: "missing_description", severity: "warning", recommendation: "Add a meta description" }],
+    }],
+    issues: [{ issue_type: "missing_h1", severity: "critical", affected_count: 2, recommendation: "Add an H1 heading" }],
+    history: [{ date: "2026-12-20T10:00:00.000Z", score: 80 }],
+  });
+
+  it("shows the advice the audit wrote for each issue, and the run time in Eastern time", async () => {
+    route([["/admin/seo/audit", audit]]);
+    renderPage("?workspace=technical&view=site-audit");
+    expect(await screen.findByText("Add an H1 heading")).toBeInTheDocument();
+    expect(screen.getByText(/Last audit:/)).toHaveTextContent("5:00:00 AM");
+
+    fireEvent.click(screen.getByText("/synthetic-page"));
+    expect(screen.getByText("Add a meta description")).toBeInTheDocument();
+  });
+
+  it("keeps the last audit on screen and says why a new run failed", async () => {
+    route([["/admin/seo/audit", audit], [posts("/admin/seo/audit/run"), outage]]);
+    renderPage("?workspace=technical&view=site-audit");
+    fireEvent.click(await screen.findByRole("button", { name: "Re-run Audit" }));
+    expect(await screen.findByText("Synthetic outage")).toBeInTheDocument();
+    expect(screen.getByText("Add an H1 heading")).toBeInTheDocument();
+    expect(within(screen.getByText(/Last audit:/).parentElement).getByRole("button", { name: "Re-run Audit" })).toBeEnabled();
   });
 });

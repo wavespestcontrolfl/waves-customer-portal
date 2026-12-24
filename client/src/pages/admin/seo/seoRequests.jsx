@@ -1,0 +1,59 @@
+// admin-ui-standard: v1
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ActionFeedback } from "../../../components/ui";
+
+// Calls `read`, and again when `key` changes or `reload` is called. Only the newest call
+// may answer, so a slow answer for an earlier choice is dropped, and a failed read reports
+// `error` instead of passing for "nothing here". The last good answer stays in `data` while
+// a newer read is on its way. A key that is not known yet (null) asks nothing and waits.
+export function useSeoRead(read, key = "") {
+  const [state, setState] = useState({ data: null, error: "", loading: true });
+  const [attempt, setAttempt] = useState(0);
+  const reload = useCallback(() => setAttempt((n) => n + 1), []);
+  const latest = useRef(read);
+  latest.current = read;
+  useEffect(() => {
+    if (key == null) return undefined;
+    let newest = true;
+    setState((s) => ({ ...s, error: "", loading: true }));
+    latest.current().then(
+      (data) => newest && setState({ data, error: "", loading: false }),
+      (e) => newest && setState({ data: null, error: e?.message || "Request failed", loading: false }),
+    );
+    return () => {
+      newest = false;
+    };
+  }, [key, attempt]);
+  return { ...state, reload };
+}
+
+// What a view shows while `read` has no answer it can use: the wait, or that the read
+// failed (with the reason when there is one) and a Retry.
+export function SeoReadState({ read, what }) {
+  if (read.loading) return <div className="p-10 text-center text-ui-body text-ink-secondary">Loading.</div>;
+  return (
+    <ActionFeedback error onRetry={read.reload} className="justify-center p-10 text-center">
+      {read.error ? `${what} unavailable: ${read.error}` : `${what} unavailable.`}
+    </ActionFeedback>
+  );
+}
+
+// One press at a time: `busy` holds what is running and `error` why the last press
+// failed, so a failed press never ends with nothing on screen. `words` turns a status
+// the route answers on purpose (409 "already running") into staff words.
+export function useSeoAction(words) {
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState("");
+  const run = async (work, key = true) => {
+    setBusy(key);
+    setError("");
+    try {
+      await work();
+    } catch (e) {
+      setError(words?.[e?.status] || e?.message || "That did not work.");
+    } finally {
+      setBusy(null);
+    }
+  };
+  return { busy, error, run };
+}
