@@ -56,6 +56,13 @@ it('lists today, and saves the switch and Not useful', async () => {
   expect(adminFetch).toHaveBeenCalledWith(`/admin/push/spoken/${ALERT.id}/not-useful`, { method: 'PUT', body: { notUseful: true } });
 });
 
+it('explains nothing: only the switch while there is nothing to list (owner 2026-12-24)', async () => {
+  server = { available: true, on: true, today: [] };
+  const { container } = render(<SpokenAlertsCard />);
+  expect(await screen.findByRole('switch')).toBeChecked();
+  expect(container).toHaveTextContent(/^Spoken alerts in the glasses$/);
+});
+
 it('an alert he never heard has no Not useful button', async () => {
   server.today = [{ ...ALERT, outcome: 'driving' }];
   render(<SpokenAlertsCard />);

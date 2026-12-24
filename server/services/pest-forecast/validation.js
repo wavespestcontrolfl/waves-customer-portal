@@ -6,7 +6,7 @@ const { LOCATIONS } = require('./locations');
 const { MODEL_VERSION, PESTS } = require('./pests');
 const { etDateString, etWeekStart, addETDays, validCalendarDate, parseETDateTime } = require('../../utils/datetime-et');
 const { dateOnlyString } = require('../../utils/date-only');
-const { parseJsonObject, serviceRecordSuppressesCustomerArtifacts } = require('../pest-pressure/history-filter');
+const { parseJsonObject, serviceRecordSuppressesCustomerArtifacts } = require('../visit-history/history-filter');
 
 const OBSERVATION_RULE_VERSION = 'typed-live-pest-v1';
 const EVALUATION_QUERY_TIMEOUT_MS = 5000;

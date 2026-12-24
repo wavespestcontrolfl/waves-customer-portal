@@ -4,7 +4,7 @@
 // paint immediately without blocking on the ~430 kB Recharts bundle.
 
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Card, CardBody, CardHeader, CardTitle, UiSurface } from '../ui';
+import { Card, CardBody, CardHeader, CardTitle, UiSurface, cn } from '../ui';
 import { formatETDateOnly } from '../../lib/timezone';
 
 // ─── Palette ──────────────────────────────────────────────────────
@@ -16,6 +16,8 @@ export const CHART_PRIOR = 'var(--text-tertiary)';        // prior period, side 
 export const CHART_PRIMARY = 'var(--waves-ocean)';        // main data fill
 export const CHART_SUCCESS = 'var(--waves-ring-quality)'; // revenue, healthy, completed
 export const CHART_WAITING = 'var(--waves-sky)'; // planned, not done yet
+export const CHART_BAR = 'var(--waves-bar)'; // rounded bars: the point being made
+export const CHART_BAR_SOFT = 'var(--waves-bar-soft)'; // rounded bars: what it is compared with
 export const CHART_WARN = 'var(--waves-ring-reports)';    // aging, soft warnings
 export const CHART_ALERT = 'var(--waves-ring-alert)'; // failing only
 
@@ -92,7 +94,7 @@ export function ChartCard({ title, sub, action, children, className, animate = f
 
 // One labelled bar: name left, number right, bar under both. `tick` marks a point on the same scale;
 // `start` moves the bar right, for steps that begin where the last one ended.
-export function BarRow({ as: Component = 'div', label, value, share, color = CHART_PRIMARY, tick = null, start = 0, children }) {
+export function BarRow({ as: Component = 'div', label, value, share, color = CHART_PRIMARY, tick = null, start = 0, thick = false, children }) {
   const width = (pct) => `${Math.max(0, Math.min(100, pct || 0))}%`;
   return (
     <Component>
@@ -100,7 +102,7 @@ export function BarRow({ as: Component = 'div', label, value, share, color = CHA
         <span className="min-w-0 break-words text-zinc-900">{label}</span>
         <span className="u-nums shrink-0 whitespace-nowrap text-ink-secondary">{value}</span>
       </div>
-      <div className="waves-progress-track relative h-2 overflow-hidden rounded-full bg-[var(--border-default)]">
+      <div className={cn("waves-progress-track relative overflow-hidden rounded-full bg-[var(--border-default)]", thick ? "waves-bar-track h-3.5" : "h-2")}>
         <div className="waves-chart-mark h-full rounded-full" style={{ marginLeft: width(start), width: width(share), background: color }} />
         {tick != null && (
           <div className="absolute inset-y-0 w-0.5" style={{ left: `min(${width(tick)}, calc(100% - 2px))`, background: CHART_INK }} aria-hidden="true" />

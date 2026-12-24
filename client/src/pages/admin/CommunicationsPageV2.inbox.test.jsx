@@ -1786,7 +1786,14 @@ it.each([
   expect(readPosts("/messages/read")).toHaveLength(0);
 });
 
+// The last lists are kept for a signed-in phone only.
+function phoneSignIn() {
+  vi.stubGlobal("innerWidth", 390);
+  localStorage.setItem("waves_admin_token", "sample");
+}
+
 it("restores a filtered mobile search with fresh pages and no previous recipient", async () => {
+  phoneSignIn();
   const showInbox = (returnTab) => render(<MemoryRouter><Routes><Route element={
     <Outlet context={{ phoneLists: true, returnTab, user: { role: "admin", id: "fixture" } }} />
   }><Route path="*" element={<main id="admin-main"><SmsTab active /></main>} /></Route></Routes></MemoryRouter>);
@@ -1810,8 +1817,14 @@ it("restores a filtered mobile search with fresh pages and no previous recipient
   label = "Updated";
   fetch.mockClear();
   showInbox("communications");
-  expect(screen.getByText("Updating conversations…")).toBeInTheDocument();
+  // The last list is readable at once, and locked until the server answers.
+  const old = screen.getByText("Original gate 2");
+  expect(old.closest("fieldset")).toBeDisabled();
+  fireEvent.click(old);
+  expect(screen.getByText("Original gate 2")).toBe(old);
+  expect(readPosts("/messages/read")).toHaveLength(0);
   await tick(0);
+  expect(screen.getByText("Updated gate 2").closest("fieldset")).toBeEnabled();
   expect(pileTab("unanswered")).toHaveAttribute("aria-selected", "true");
   expect(searchBox()).toHaveValue("gate");
   expect(screen.getByText("Updated gate 2")).toBeInTheDocument();
@@ -1822,6 +1835,29 @@ it("restores a filtered mobile search with fresh pages and no previous recipient
   }
   expect(screen.queryByText("Original gate 2")).toBeNull();
   expect(screen.queryByRole("link", { name: /Book visit/ })).toBeNull();
+  forgetPhoneLists();
+});
+
+it("keeps the last texts locked when the fresh ones fail, and never starts a link from them", async () => {
+  phoneSignIn();
+  const show = (at) => render(<MemoryRouter initialEntries={[at]}><Routes><Route element={
+    <Outlet context={{ phoneLists: true, user: { role: "admin", id: "fixture" } }} />
+  }><Route path="*" element={<SmsTab active />} /></Route></Routes></MemoryRouter>);
+  loadLog = () => response({ page: 1, hasMore: false, messages: [{ ...inbound("1", "Kept text"), responseNeedsResponse: true }] });
+  const first = show("/admin/communications");
+  await tick();
+  expect(screen.getByText("Kept text").closest("fieldset")).toBeEnabled();
+  first.unmount();
+  loadLog = () => response({ error: "Sample failure" }, 500);
+  const second = show("/admin/communications");
+  await tick();
+  const text = screen.getByText("Kept text");
+  expect(text.closest("fieldset")).toBeDisabled();
+  fireEvent.click(text);
+  expect(readPosts("/messages/read")).toHaveLength(0);
+  second.unmount();
+  show("/admin/communications?thread=%2B19415550100");
+  expect(screen.queryByText("Kept text")).toBeNull();
   forgetPhoneLists();
 });
 

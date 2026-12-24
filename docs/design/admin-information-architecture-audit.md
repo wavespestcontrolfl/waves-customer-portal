@@ -85,7 +85,6 @@ Keep these out of the primary sidebar:
 
 - `/admin/customers/duplicates`: contextual customer cleanup workflow.
 - `/admin/estimates/:estimateId/proposal`: estimate detail workflow.
-- `/admin/settings/pest-pressure`: contextual settings detail.
 - `/admin/_design-system` and `/admin/_design-system/flags`: internal implementation tools; confirm production authorization separately.
 - `/admin/more`: mobile navigation surface, not a desktop destination.
 

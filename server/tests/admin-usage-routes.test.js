@@ -223,10 +223,10 @@ describe('admin usage: POST /track', () => {
       res = await fetch(`${baseUrl}/admin/usage/track`, {
         method: 'POST',
         headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pageKey: 'settings', path: '/admin/settings/pest-pressure' }),
+        body: JSON.stringify({ pageKey: 'settings', path: '/admin/settings/duplicates' }),
       });
       expect(res.status).toBe(204);
-      expect(chain.calls.insert.path).toBe('/admin/settings/pest-pressure');
+      expect(chain.calls.insert.path).toBe('/admin/settings/duplicates');
     });
   });
 

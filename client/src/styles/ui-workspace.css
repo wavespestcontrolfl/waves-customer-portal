@@ -184,8 +184,8 @@
   .seo-page .ui-records-table .ui-table-cell { max-width: none; white-space: normal; overflow-wrap: anywhere; }
   .seo-page .ui-records-table .ui-table-cell .ui-control { overflow-wrap: normal; }
   .seo-page .ui-records-table .ui-table-cell[data-label] > * { grid-column: 2; justify-self: start; }
-  .seo-page .ui-records-table .ui-table-cell:is([data-label$="URL"], [data-label="Google Canonical"], [data-label="Actual Winner"], [data-label="Target"]) { grid-template-columns: minmax(0, 1fr); }
-  .seo-page .ui-records-table .ui-table-cell:is([data-label$="URL"], [data-label="Google Canonical"], [data-label="Actual Winner"], [data-label="Target"]) > * { grid-column: 1; }
+  .seo-page .ui-records-table .ui-table-cell:is([data-label$="URL"], [data-label="Target"]) { grid-template-columns: minmax(0, 1fr); }
+  .seo-page .ui-records-table .ui-table-cell:is([data-label$="URL"], [data-label="Target"]) > * { grid-column: 1; }
   .bid-desk-table > table > tbody > .ui-table-row > .ui-table-cell[data-label] { grid-template-columns: 88px minmax(0, 1fr); }
   .bid-desk-table > table > tbody > .ui-table-row > .bid-desk-project-cell[data-label] { display: block; }
   .bid-desk-project-cell .bid-desk-open-record { width: 100%; justify-content: flex-start; }

@@ -5,7 +5,11 @@
 # open-time alert was lost. This moves `live` up to `main` once an hour, so many merges share one restart.
 # Owner 2026-12-23: "ok do your picks" (group releases, urgent fixes right away).
 #
-# Urgent fix: run this workflow by hand with urgent = true. It also skips the quiet windows.
+# It releases the newest commit whose full `tests` run on `main` passed, not the tip of `main`
+# (owner 2026-12-24): two PRs can each pass alone and fail together. None passed: it waits for the next hour.
+#
+# Urgent fix: run this workflow by hand with urgent = true. It releases the tip of `main` right away:
+# no wait for the tests, no quiet windows.
 # Undo: point the Railway portal service back at `main`, then delete this file.
 #
 # Minute 21: a build takes about 5 minutes, so the restart lands near :26, one of the hour's quietest
@@ -18,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       urgent:
-        description: Release now, even inside a quiet window
+        description: Release main now, without waiting for its tests or a quiet window
         type: boolean
         default: false
 
@@ -27,6 +31,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
+  actions: read # the results of the `tests` runs
   contents: write
 
 jobs:

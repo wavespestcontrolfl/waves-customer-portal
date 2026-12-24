@@ -111,11 +111,10 @@ async function applyCardHoldChargeOutcome(invoice, holdCharge) {
 }
 const lawnProhibited = require('./lawn-prohibited-products');
 const { detectServiceLine, getServiceLineConfig, getAdvisoryDefaults, isSprayApplicationMethod, isNonBaitPesticideProduct, isTermiteNoReentryServiceType } = require('../services/service-report/service-line-configs');
-const { runAndSwallowErrors: runPestPressureForServiceRecord } = require('../services/pest-pressure/orchestrate');
-const { loadActiveConfig: loadPestPressureConfig } = require('../services/pest-pressure/store');
-const { FIRST_VISIT_DEFAULT_RATING, confirmFirstVisitUnderLock, firstVisitDefaultRating } = require('../services/pest-pressure/first-visit');
-const { activityScaleNames } = require('../services/pest-pressure/label');
-const { pestPressureConfigAllowsTechnicianRating } = require('../services/pest-pressure/technician-rating-gate');
+const {
+  FIRST_VISIT_DEFAULT_RATING, confirmFirstVisitUnderLock, firstVisitDefaultRating,
+  loadActivityRatingSettings, activityRatingAllowed,
+} = require('../services/technician-activity-rating');
 const { buildCompletionAdvisory, approvedReportProductFacts, withApplicationHold } = require('../services/service-report/report-data');
 const { buildReportIdentitySnapshot, canonicalProductId } = require('../services/service-report/report-identity-snapshot');
 const { freezeTechTips } = require('../services/service-report/tip-library');
@@ -4076,15 +4075,12 @@ async function completeScheduledService(completionInput, packetContext = null) {
     }
     const noPesticideErr = validateNoPesticideApplied(noPesticideApplied, products, true);
     if (noPesticideErr) return noPesticideErr;
-    // Tech-side Pest Pressure rating capture — companion to the customer-side
-    // POST /api/reports/:token/pest-pressure/client-rating endpoint. The tech
-    // observed the property and can submit a 0-5 activity rating that feeds
-    // the same `service_records.client_pest_rating` column with
-    // `source='technician'`. Both flows share the engine's client-rating
-    // component. The Pest Pressure config flag
-    // `allowTechnicianClientRatingEntry` gates whether the field is honored
-    // here; UI gating is separate (CompletionPanel hides the picker when
-    // the flag is off).
+    // Tech-side activity rating capture. The tech observed the property and
+    // can submit a 0-5 activity rating, stored in
+    // `service_records.client_pest_rating` with `source='technician'`.
+    // The saved settings (technician-activity-rating.js) gate whether the
+    // field is honored here; UI gating is separate (CompletionPanel hides the
+    // picker when it is off).
     //
     // Strict validation: integer 0-5 or null. No silent rounding, no
     // coercion. AGENTS.md strict-validation rule applies even though this
@@ -4842,10 +4838,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
         ...taggedCompletionNoteLines(technicianNotes, ['protocol', 'protocol optional', 'action']),
       ];
       // Untyped completions render the same tech-entered copy on customer
-      // reports (observations feed the pest-pressure main-driver line,
-      // recommendations feed the recap, captions sit under photos) — the
-      // free-text fields must pass the same banned-copy policy as typed
-      // forms, or the untyped path becomes a compliance side door (codex
+      // reports (observations print as findings, recommendations feed the
+      // recap, captions sit under photos) — the free-text fields must pass
+      // the same banned-copy policy as typed forms, or the untyped path becomes a compliance side door (codex
       // pre-push P1 2026-07-30). Internal-only consultations are exempt
       // (codex r7): they mint no customer report, so blocking a staff-only
       // assessment on customer-copy rules would strand valid internal
@@ -4885,7 +4880,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
         }
         // Report/track egress (AGENTS.md): access/gate/lockbox codes never
         // reach customer-facing reports. These free-text fields render
-        // verbatim (pressure driver line, photo captions), so a line that
+        // verbatim (findings, photo captions), so a line that
         // reads like an entry code fails closed instead of persisting.
         if ([...untypedCopySources, ...protocolActionCopy]
           .some((entry) => COMPLETION_ACCESS_CODE_RE.test(String(entry || '')))) {
@@ -5197,7 +5192,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     }
     // Internal-only consultation (e.g. Waves Assessment): advisory walkthrough,
     // not a treatment. Beyond suppressing delivery, it must NOT feed the
-    // customer-report findings / Pest Pressure pipeline, and its suppression
+    // customer-report findings pipeline, and its suppression
     // posture is frozen on the record so resumed side effects and downstream
     // customer-facing gates (documents, paid-invoice review) honor it.
     // let, not const: rehydrated from the record's frozen decision on resume
@@ -5221,8 +5216,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
         clientPestRatingPrefilled,
         visitOutcome,
         completionAllowsRating: completionAllowsTechnicianPestRating({ typedFindingsType, isInternalOnlyCompletion }),
-        configAllowsRating: async () => pestPressureConfigAllowsTechnicianRating({
-          pestPressureConfig: await loadPestPressureConfig(db),
+        settingsAllowRating: async () => activityRatingAllowed({
+          settings: await loadActivityRatingSettings(db),
           serviceLine: reportServiceLine,
         }),
         customerId: svc.customer_id,
@@ -7247,9 +7242,6 @@ async function completeScheduledService(completionInput, packetContext = null) {
             // confirmed later, under the lock in the record transaction, so
             // copy written now must not depend on it.
             pestActivityRating: !firstVisitDefaultApplied && Number.isInteger(effectiveClientPestRating) ? effectiveClientPestRating : null,
-            pestActivityScale: !firstVisitDefaultApplied && Number.isInteger(effectiveClientPestRating)
-              ? activityScaleNames((await loadPestPressureConfig(db).catch(() => null))?.labels)
-              : null,
             visitContext: completionVisitContext,
           };
           const deterministicFallback = () => {
@@ -8268,8 +8260,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
             // Every non-auto_send posture FREEZES, regardless of findings
             // type — an untyped specialty profile under a delivery kill
             // switch (bed_bug post-untype) must persist its suppression or
-            // downstream gates (report metadata, resolution sync, pressure
-            // history, crash-resume re-derivation) read the absent field as
+            // downstream gates (report metadata, resolution sync,
+            // crash-resume re-derivation) read the absent field as
             // auto_send and can mint/send anyway (codex P1 r4).
             ...((typedFindingsType || isInternalOnlyCompletion || typedDeliveryMode !== 'auto_send') ? { typedReportDelivery: typedDeliveryMode } : {}),
             // The internal-only decision is frozen in BOTH directions (codex
@@ -8705,7 +8697,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           // Companion typed sections: one immutable snapshot per validated
           // companion, each carrying its frozen delivery posture. Trend
           // resolution mirrors the primary's (same queries, same trx);
-          // photos / photo AI / pest pressure stay primary-only in v1.
+          // photos / photo AI stay primary-only in v1.
           // Activity scores insert REGARDLESS of delivery — deliberately
           // identical to the standalone shadow semantic (Phase 1b): the
           // shadow gates customer COPY, not observations of the customer's
@@ -9074,18 +9066,12 @@ async function completeScheduledService(completionInput, packetContext = null) {
           if (serviceRecordCols.completion_source) recordInsert.completion_source = 'detailed_form';
           if (serviceRecordCols.protocol_defaults_used) recordInsert.protocol_defaults_used = false;
 
-          // Tech-side Pest Pressure rating capture — write iff (a) the
+          // Tech-side activity rating capture — write iff (a) the
           // request supplied a valid integer 0-5 (validated near top of
           // handler), (b) the completion is neither typed nor internal-only,
-          // (c) the active config has
-          // `allowTechnicianClientRatingEntry` enabled, AND (d) this
-          // record's `service_line` is in the config's
-          // `enabledServiceLines` allow-list. The engine's score calc
-          // skips lines outside the allow-list anyway, so writing the
-          // rating for a tree-shrub or termite visit would dead-end the
-          // data (column gets set but never read). Inline-load the
-          // config inside the txn so we read a consistent snapshot with
-          // the score calc that runs a few lines below.
+          // (c) rating entry is allowed, AND (d) this record's
+          // `service_line` is in the allow-list
+          // (technician-activity-rating.js).
           if (firstVisitDefaultApplied
             && !(await confirmFirstVisitUnderLock(trx, { customerId: svc.customer_id, serviceLine: reportServiceLine }))) {
             // Another first visit on this line committed first — this one
@@ -9096,9 +9082,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
             && completionAllowsTechnicianPestRating({ typedFindingsType, isInternalOnlyCompletion })
             && serviceRecordCols.client_pest_rating
             && serviceRecordCols.client_pest_rating_source) {
-            const pestPressureConfig = await loadPestPressureConfig(trx);
-            if (pestPressureConfigAllowsTechnicianRating({
-              pestPressureConfig,
+            if (activityRatingAllowed({
+              settings: await loadActivityRatingSettings(trx),
               serviceLine: reportServiceLine,
             })) {
               recordInsert.client_pest_rating = effectiveClientPestRating;
@@ -9113,8 +9098,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
               // firstVisitDefaultApplied being true means the default
               // survived confirmFirstVisitUnderLock above (otherwise
               // effectiveClientPestRating was nulled out and this block
-              // never runs), so it is safe to use directly. Does not touch
-              // the Pest Pressure engine, the report score, or the recap.
+              // never runs), so it is safe to use directly.
               if (serviceRecordCols.client_pest_rating_defaulted) {
                 recordInsert.client_pest_rating_defaulted = firstVisitDefaultApplied === true;
               }
@@ -9288,9 +9272,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
 
         // Internal-only consultations skip service_findings entirely: the
         // observations are still retained in structured_notes, but a findings
-        // row would make the consult readable as prior pest history (Pest
-        // Pressure recurring-issue component matches completed records'
-        // service_findings by service_line) and surface on customer-facing
+        // row would make the consult readable as prior pest history
+        // and surface on customer-facing
         // findings reads — neither is wanted for an advisory walkthrough.
         // Specialty dropdown findings are rendered from the provenance-kept
         // structured snapshot below. Do not duplicate them as bare findings:
@@ -9350,29 +9333,6 @@ async function completeScheduledService(completionInput, packetContext = null) {
             ...buildNoActivityFinding(reportServiceLine),
           });
         }
-        // Typed specialty completions never feed Pest Pressure — their
-        // service_type can detect to the 'pest' line and slip past the
-        // one-time-label gate, which would pollute recurring pressure
-        // history. The activity score above is their indicator instead.
-        // Internal-only consultations are excluded for the same reason: an
-        // advisory walkthrough must not write Pest Pressure history.
-        // One-time treatments are excluded FORM-INDEPENDENTLY (codex r5):
-        // the untyped pest family (tick control, fire ant, nest removals…)
-        // slips both the typed guard and review-window's one-time-label
-        // heuristic, and an isolated treatment must not seed recurring
-        // pressure history. Re-service/callback visits are the deliberate
-        // exception — extra visits on an active plan still score (see
-        // review-window.js isOneTimeServiceLabel).
-        const oneTimePressureExcluded = String(completionProfile?.billingType || '').toLowerCase() === 'one_time'
-          && completionProfile?.serviceKey !== 'pest_re_service'
-          && !svc.is_callback;
-        if (useServiceReportV1 && serviceFindingsAvailable && serviceRecordCols.pressure_index && !typedFindingsType && !isInternalOnlyCompletion && !oneTimePressureExcluded) {
-          const pestPressure = await runPestPressureForServiceRecord(record.id, trx);
-          if (pestPressure && pestPressure.result.displayedScore != null) {
-            record.pressure_index = pestPressure.result.displayedScore;
-          }
-        }
-
         if (canLinkLawnAssessmentRecord) {
           const linkPayload = {
             service_id: svc.id,
@@ -9571,9 +9531,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
           }
         }
 
-        // The traps a setup visit puts out have no product line (trap-stock-usage.js), so they come off stock here.
-        inventoryDeductions.push(...await require('./trap-stock-usage').takeSetupTraps(trx, {
-          isIncompleteVisit, visitPerformed, sections: [typedFindings, ...validatedCompanions], loggedProducts: [...completionCatalogRowsById.values()],
+        // The traps a visit puts out or brings back have no product line (trap-stock-usage.js), so stock moves here.
+        inventoryDeductions.push(...await require('./trap-stock-usage').moveVisitTraps(trx, {
+          isIncompleteVisit, visitPerformed, trapsUsed: completionInput.body.trapsUsed, sections: [typedFindings, ...validatedCompanions], loggedProducts: [...completionCatalogRowsById.values()],
           deduct: deductProductInventory, serviceRecord: record, scheduledService: svc,
         }));
 
@@ -17894,7 +17854,6 @@ module.exports = {
   deductProductInventory,
   parseJsonObject,
   completionAllowsTechnicianPestRating,
-  pestPressureConfigAllowsTechnicianRating,
   shouldRejectPhotoCaptionBannedCopy,
   internalOnlyProductsBlockPayload,
   submittedProductLimitFindings,

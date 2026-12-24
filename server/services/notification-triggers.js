@@ -20,6 +20,7 @@ const logger = require('./logger');
 const NotificationService = require('./notification-service');
 const { rescueClaudeFault } = require('./admin-alert-routing');
 const { LIST_TRIGGERS } = require('./admin-alert-levels');
+const { turnedUp } = require('./alert-choice-scope');
 const PushService = require('./push-notifications');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { stripEmoji } = require('../utils/strip-emoji');
@@ -327,6 +328,12 @@ function twilioFailureLink(p) {
   if (p.customerId) return `/admin/customers?customerId=${p.customerId}`;
   if (p.leadId) return `/admin/leads?lead=${encodeURIComponent(p.leadId)}`;
   return p.link || '/admin/communications';
+}
+
+// Several numbers failing at once (twilio-failure-alerts.js outageAlert): one row with a count.
+function buildTwilioOutageAlert(p) {
+  const noun = p.channel === 'sms' ? 'texts' : 'calls';
+  return { title: `${p.outageCount} ${noun} did not go out`, body: `Several ${noun} to different people failed. Check Twilio, then send them again.`, link: '/admin/communications' };
 }
 
 function buildTwilioFailureAlert(p) {
@@ -1075,8 +1082,6 @@ const TRIGGER_REGISTRY = {
   // Fired by the service-report delivery queue when an email report has
   // exhausted its retries — the customer never received their report.
   service_report_delivery_failed: {
-    // Tech-visible: links to a day-to-day surface (reports) a field tech works in.
-    techVisible: true,
     label: 'Service report email failed to send',
     category: 'system',
     priority: 'high',
@@ -1091,8 +1096,6 @@ const TRIGGER_REGISTRY = {
   // Fired by the PDF render queue when a report PDF can't be generated. The
   // report link still works; the attachment/share copy is missing until re-rendered.
   service_report_pdf_failed: {
-    // Tech-visible: links to a day-to-day surface (reports) a field tech works in.
-    techVisible: true,
     label: 'Service report PDF render failed',
     category: 'system',
     priority: 'normal',
@@ -1110,8 +1113,6 @@ const TRIGGER_REGISTRY = {
   // home), so the customer has heard nothing until an admin re-completes or
   // re-sends.
   service_report_token_mint_failed: {
-    // Tech-visible: links to a day-to-day surface (reports) a field tech works in.
-    techVisible: true,
     label: 'Service report link could not be minted',
     category: 'system',
     priority: 'high',
@@ -1128,8 +1129,6 @@ const TRIGGER_REGISTRY = {
   // a failed completion text — so without this bell a customer who never got
   // their report/pay-link text is indistinguishable from one who did.
   completion_sms_failed: {
-    // Tech-visible: links to a day-to-day surface (reports) a field tech works in.
-    techVisible: true,
     label: 'Completion text failed to send',
     category: 'system',
     priority: 'high',
@@ -1149,10 +1148,7 @@ const TRIGGER_REGISTRY = {
     priority: 'urgent',
     group: 'Communication',
     rule: { area: 'Comms', severity: 'needs-you', who: 'person', expiryDays: 30 },
-    // Tech-visible: urgent comms failures link to /admin/communications,
-    // a technician-allowed surface — a failed customer call/SMS is exactly
-    // what field staff must see and acknowledge.
-    techVisible: true,
+    // The office's to fix (owner 2026-12-24): technicians no longer get it.
     // Owner ruling (Adam, 2026-07-30): fully-masked failure bells ("from
     // ***5598 — CA...a76a0e") were untriageable. This trigger is exempt from
     // contact masking: the bell shows the real numbers and, when the remote
@@ -1160,7 +1156,7 @@ const TRIGGER_REGISTRY = {
     // payload field is built by twilio-failure-alerts.js, which still
     // sanitizes provider error text before it gets here.
     allowContactDetails: true,
-    build: buildTwilioFailureAlert,
+    build: (p) => (p.outageCount ? buildTwilioOutageAlert(p) : buildTwilioFailureAlert(p)),
   },
   // Owner ruling 2026-12-01 ("build all", Waves Admin Control Tower):
   // Owner-only business card spend alerts (Plaid-staged Spark 6646 + Business Debit 3965)
@@ -1436,6 +1432,19 @@ const TRIGGER_REGISTRY = {
       // payload nests under `payload`), so the Portal tab's Mark handled and the relevance sweep find this bell
       // by metadata->>'requestId'. A bell with no request row (a self-applied bundle) carries neither.
       ...bundleRequestAlert(p),
+    }),
+  },
+  // The phone banner for the bell routes/estimate-public.js writes when a customer accepts online (bell-banners.js).
+  estimate_accepted: {
+    label: 'Estimate accepted online',
+    category: 'estimate',
+    priority: 'high',
+    group: 'Leads & Sales',
+    rule: { area: 'Estimates', severity: 'needs-you', who: 'person', expiryDays: 30 },
+    build: (p) => ({
+      title: p.alertTitle || 'Estimate accepted',
+      body: p.alertBody || 'A customer accepted an estimate online.',
+      link: p.alertLink || '/admin/estimates',
     }),
   },
   one_tap_purchase_completed: {
@@ -1867,9 +1876,10 @@ async function resolvePushCallAction(bellRowId, keptBellSid, payload) {
 // tomorrow (owner 2026-12-21); a text about a later visit still shows in the technician's list. techLine: the technician
 // line the text came to; its holder gets a card and a banner from tech-line.js, so this alert leaves that one phone to it.
 // A text with card details rings no technician: its words are the office's.
-// A quiet-list type (admin-alert-levels.js) rings no phone, whatever anyone's Settings say.
-async function phonesThatRing(triggerKey, users, customerId, techLine, payload) {
-  if (LIST_TRIGGERS.has(triggerKey)) return [];
+// `choosersOnly`: a type that is quiet by itself (the quiet list, or silenced by the bell policy) rings only for who
+// picked Ring for it.
+async function phonesThatRing(triggerKey, everyone, customerId, techLine, payload, { choosersOnly, prefsByUser }) {
+  const users = choosersOnly ? everyone.filter((u) => prefsByUser.get(u.id)?.level === 'ring') : everyone;
   if (triggerKey !== 'sms_reply') return users;
   if (payload?.billing === true || hasCardDetails(payload?.message)) return users.filter((u) => u.role !== 'technician');
   const onlyVisitSoon = require('../config/feature-gates').techLoginPrivacyLive?.();
@@ -1887,6 +1897,43 @@ async function phonesThatRing(triggerKey, users, customerId, techLine, payload) 
     }
   }));
   return users.filter((u, i) => rings[i]);
+}
+
+// ONE routing decision per event (owner ruling 2026-08-28 — "some are
+// banners, some are bells"): the bell policy is evaluated ONCE per event,
+// independent of any user's bell/push preference, and gates BOTH the
+// bell row and the phone push. Previously the policy ran only inside the
+// bell write, so silenced events (dashboard alerts, internal alerts,
+// silenced categories) still buzzed the phone — and a push-only admin
+// bypassed it entirely (hook P1). Category overrides re-enable both.
+async function routeOnce({ trigger, triggerKey, pushOnly, bellAuthorized, levels }) {
+  let policySilenced = false;
+  // A customer alert (the type's rule declares `contact`/`promise`, or it is
+  // bill_payment_error) passes the policy, and its bell write below carries `bell: true` so
+  // NotificationService.create's own policy check, which sees only the category and the trigger key, agrees.
+  let declaredCustomerAlert = false;
+  try {
+    const bellPolicy = require('./notification-bell-policy');
+    if (bellPolicy.isBellPolicyEnabled()) {
+      // bellAuthorized (pushOnly only): the banner for a bell row its writer already rang (bell-banners.js; each writer
+      // tags bell: true). The push keeps that answer instead of judging the event again without the tag, so the
+      // banner does not depend on the customer-alert ring.
+      const authorized = pushOnly && bellAuthorized ? { options: { bell: true } } : {};
+      policySilenced = !(await bellPolicy.bellAllowed({ category: trigger.category, triggerKey, declared: trigger.rule, ...authorized }));
+      // Guarded: a test that mocks the policy module without the helper keeps today's bell write.
+      declaredCustomerAlert = !policySilenced && typeof bellPolicy.ringsAsCustomerAlert === 'function'
+        && bellPolicy.ringsAsCustomerAlert({ triggerKey, declared: trigger.rule });
+    }
+  } catch (err) {
+    logger.warn(`[notification-triggers] bell policy check failed: ${err.message}; delivering`);
+  }
+  // Somebody picked Ring or List for this type (alert-choices.js): the policy's silence no longer holds, for them.
+  const { choosersOnly, picked, stamp } = turnedUp({ listed: LIST_TRIGGERS.has(triggerKey), policySilenced, levels });
+  if (policySilenced && picked) {
+    policySilenced = false;
+    declaredCustomerAlert = true; // the bell write carries bell: true past the policy's second look
+  }
+  return { policySilenced, declaredCustomerAlert, choosersOnly, stamp };
 }
 
 async function triggerNotification(triggerKey, payload = {}, { beforePush = null, beforeHandoff = null, relayFailureCall = null, onBell = null, dedupeKey = null, refreshOnDedupe = false, bumpOnRefresh = false, refreshPayload = null, shouldContinue = null, deliveredSubscriptionIds = null, pushOnly = false, adminOnly = false, techLine, bellAuthorized = false, onlyUserIds = null, pushOnDedupe = false, feed } = {}) {
@@ -1993,9 +2040,6 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     const prefsByUser = new Map(prefs.map((p) => [p.admin_user_id, p]));
     // No row = the trigger's default (on, or off for quietByDefault triggers).
     const anyBellEnabled = bellWanted(trigger, activeAdmins, prefs);
-    const pushEnabledIds = (await phonesThatRing(triggerKey, activeAdmins, demoCid, techLine, payload))
-      .filter((u) => (prefsByUser.get(u.id) || defaultPreference(trigger)).push_enabled !== false)
-      .map((u) => u.id);
     let bellWritten = false;
     // A dedupe HIT on a trigger whose identity is the dedupeKey itself (not
     // the bell row) means this event already delivered — the push must not
@@ -2017,40 +2061,17 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     // hit there is the same text delivered again, which already pushed.
     let dedupedNoPush = false;
     let bellSuppressed = false;
-    // ONE routing decision per event (owner ruling 2026-08-28 — "some are
-    // banners, some are bells"): the bell policy is evaluated ONCE per event,
-    // independent of any user's bell/push preference, and gates BOTH the
-    // bell row and the phone push. Previously the policy ran only inside the
-    // bell write, so silenced events (dashboard alerts, internal alerts,
-    // silenced categories) still buzzed the phone — and a push-only admin
-    // bypassed it entirely (hook P1). Category overrides re-enable both.
-    let policySilenced = false;
-    // A customer alert (the type's rule declares `contact`/`promise`, or it is
-    // bill_payment_error) passes the policy, and its bell write below carries `bell: true` so
-    // NotificationService.create's own policy check, which sees only the category and the trigger key, agrees.
-    let declaredCustomerAlert = false;
-    try {
-      const bellPolicy = require('./notification-bell-policy');
-      if (bellPolicy.isBellPolicyEnabled()) {
-        // bellAuthorized (pushOnly only): the banner for a bell row its writer already rang (bell-banners.js; each writer
-        // tags bell: true). The push keeps that answer instead of judging the event again without the tag, so the
-        // banner does not depend on the customer-alert ring.
-        const authorized = pushOnly && bellAuthorized ? { options: { bell: true } } : {};
-        policySilenced = !(await bellPolicy.bellAllowed({ category: trigger.category, triggerKey, declared: trigger.rule, ...authorized }));
-        // Guarded: a test that mocks the policy module without the helper keeps today's bell write.
-        declaredCustomerAlert = !policySilenced && typeof bellPolicy.ringsAsCustomerAlert === 'function'
-          && bellPolicy.ringsAsCustomerAlert({ triggerKey, declared: trigger.rule });
-      }
-    } catch (err) {
-      logger.warn(`[notification-triggers] bell policy check failed: ${err.message}; delivering`);
-    }
+    const { policySilenced, declaredCustomerAlert, choosersOnly, stamp } = await routeOnce({ trigger, triggerKey, pushOnly, bellAuthorized, levels: activeAdmins.map((u) => prefsByUser.get(u.id)?.level) });
+    const pushEnabledIds = (await phonesThatRing(triggerKey, activeAdmins, demoCid, techLine, payload, { choosersOnly, prefsByUser }))
+      .filter((u) => (prefsByUser.get(u.id) || defaultPreference(trigger)).push_enabled !== false)
+      .map((u) => u.id);
     // The one bell write, shared by a ring (the loop below) and a rescued Claude fault (writeRescuedFault): the
     // registry's built row under the given metadata, with the caller's dedupe and refresh options.
     // The labels the type's rule declares sit under the built alert's own fields (which win).
     const bellMetadata = {
       ...registryLabels(trigger),
       ...(built.alert || {}),
-      triggerKey,
+      triggerKey, ...stamp,
       priority: trigger.priority,
       payload: safePayload,
       ...(trigger.ownerOnly ? { ownerOnly: true } : {}),

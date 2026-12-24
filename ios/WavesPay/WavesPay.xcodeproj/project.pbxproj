@@ -22,6 +22,9 @@
 		71F2A1650406233E4A2CD653 /* CollectView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D1C0BACE518171B312F5B32 /* CollectView.swift */; };
 		795E09322D4A5E340E709303 /* WavesVoiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ED18ABA4F427B3C05C64A4C /* WavesVoiceTests.swift */; };
 		7B9EAC228B2077C0B583CBCD /* waves-email.caf in Resources */ = {isa = PBXBuildFile; fileRef = 41D31E06469549347041ED35 /* waves-email.caf */; };
+		C4CC46A99C4A033FECCA53B3 /* waves-route.caf in Resources */ = {isa = PBXBuildFile; fileRef = A7488C5E190823EFEFF07906 /* waves-route.caf */; };
+		FAAFCFD0067344D379CC1A80 /* waves-win.caf in Resources */ = {isa = PBXBuildFile; fileRef = A622CE765F73DC4490E933A3 /* waves-win.caf */; };
+		74A8E35B85BCE0E9679A6DEC /* waves-urgent.caf in Resources */ = {isa = PBXBuildFile; fileRef = DCF3665A38A72A25E004C25F /* waves-urgent.caf */; };
 		800C9C346EA5B9DC2141B9F1 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 382A9E95DB30F9858AEDB35D /* API.swift */; };
 		83D57EA577D98AF589865F70 /* waves-missed-call.caf in Resources */ = {isa = PBXBuildFile; fileRef = A1154949CD68A1AAA53CFF7F /* waves-missed-call.caf */; };
 		86A9F2A9DFE673C345410D1D /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95C2F50AD33493B67A02D814 /* AppState.swift */; };
@@ -70,6 +73,9 @@
 		382A9E95DB30F9858AEDB35D /* API.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
 		3ED18ABA4F427B3C05C64A4C /* WavesVoiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WavesVoiceTests.swift; sourceTree = "<group>"; };
 		41D31E06469549347041ED35 /* waves-email.caf */ = {isa = PBXFileReference; path = "waves-email.caf"; sourceTree = "<group>"; };
+		A7488C5E190823EFEFF07906 /* waves-route.caf */ = {isa = PBXFileReference; path = "waves-route.caf"; sourceTree = "<group>"; };
+		A622CE765F73DC4490E933A3 /* waves-win.caf */ = {isa = PBXFileReference; path = "waves-win.caf"; sourceTree = "<group>"; };
+		DCF3665A38A72A25E004C25F /* waves-urgent.caf */ = {isa = PBXFileReference; path = "waves-urgent.caf"; sourceTree = "<group>"; };
 		426214503520A893CF644F6B /* HandoffLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandoffLock.swift; sourceTree = "<group>"; };
 		5017D1CBE70714BB97CF75C1 /* waves-text.caf */ = {isa = PBXFileReference; path = "waves-text.caf"; sourceTree = "<group>"; };
 		538042A223543CF48F2574B7 /* SpokenAlerts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpokenAlerts.swift; sourceTree = "<group>"; };
@@ -156,6 +162,9 @@
 			isa = PBXGroup;
 			children = (
 				41D31E06469549347041ED35 /* waves-email.caf */,
+				A7488C5E190823EFEFF07906 /* waves-route.caf */,
+				A622CE765F73DC4490E933A3 /* waves-win.caf */,
+				DCF3665A38A72A25E004C25F /* waves-urgent.caf */,
 				249565D6A7B77B6762F6352A /* waves-lead.caf */,
 				A1154949CD68A1AAA53CFF7F /* waves-missed-call.caf */,
 				9F0C0D1B2AE303E8A9318C96 /* waves-payment-problem.caf */,
@@ -294,6 +303,9 @@
 			files = (
 				F8EAA6884B0B6828AE6CF933 /* Assets.xcassets in Resources */,
 				7B9EAC228B2077C0B583CBCD /* waves-email.caf in Resources */,
+				C4CC46A99C4A033FECCA53B3 /* waves-route.caf in Resources */,
+				FAAFCFD0067344D379CC1A80 /* waves-win.caf in Resources */,
+				74A8E35B85BCE0E9679A6DEC /* waves-urgent.caf in Resources */,
 				20851BE99C6071F4BDC48C2F /* waves-lead.caf in Resources */,
 				83D57EA577D98AF589865F70 /* waves-missed-call.caf in Resources */,
 				42803B7A1C0B2F774D5BDE6C /* waves-payment-problem.caf in Resources */,

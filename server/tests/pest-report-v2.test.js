@@ -15,7 +15,7 @@ const {
 function premium(overrides = {}) {
   return {
     propertyDefenseStatus: {
-      overallLabel: 'strong',
+      overallLabel: 'watch',
       summary: 'Your property is in a strong position after this visit.',
       items: [
         { key: 'perimeter_shield', label: 'Perimeter shield', status: 'active', detail: 'Exterior protection was applied today.' },
@@ -27,17 +27,13 @@ function premium(overrides = {}) {
       { pestKey: 'ghost_ant', suspectLabel: 'Ghost ant', likelyId: { label: 'Ghost ant', confirmedByTech: true }, whereSeen: { text: 'A · Front yard' }, whyItMatters: { text: 'Ghost ants trail toward entry points.' }, whatWeDid: { text: 'Perimeter spray' }, yourMove: { text: 'Pull mulch back' } },
     ],
     aiSummaryPersonality: { variants: { straight: { headline: 'Service is complete.', body: 'No interior activity documented today.' } } },
-    pressureReceipt: { headline: 'Since starting WaveGuard', stats: [{ label: 'Visits completed', value: '6' }] },
     weatherCall: { headline: 'Good treatment window.', body: 'Low rainfall.' },
     ...overrides,
   };
 }
 
-const PRESSURE = { displayScore: '1.4', score: 1.4, maxScore: 5, label: 'Low', trend: 'down', showOnCustomerReport: true, enabled: true };
-
 describe('buildPestReportV2 — protection status mapping', () => {
   const cases = [
-    ['strong', 'protected', 'good'],
     ['watch', 'watching', 'watch'],
     ['needs_attention', 'recommended', 'watch'],
     ['action_required', 'action', 'attention'],
@@ -60,13 +56,12 @@ describe('buildPestReportV2 — callback defense suppression (owner 2026-08-30)'
     expect(out.defense).toBeNull();
     // Status/summary/receipt survive — R2 keeps Pest V2 on callbacks.
     expect(out.status).toBeTruthy();
-    expect(out.pressureReceipt).toBeTruthy();
   });
 
   it('defense-only intelligence with suppressDefense composes no empty V2 shell', () => {
     const out = buildPestReportV2({
       premiumExperience: premium({
-        primaryMove: null, bugFiles: [], pressureReceipt: null, weatherCall: null,
+        primaryMove: null, bugFiles: [], weatherCall: null,
       }),
       suppressDefense: true,
     });
@@ -86,7 +81,7 @@ describe('buildPestReportV2 — callback defense suppression (owner 2026-08-30)'
     // Bug files and the forecast are unmounted too (codex P2 r5) — alone
     // they must not keep a suppressed callback's shell alive either.
     const bugFilesOnly = buildPestReportV2({
-      premiumExperience: premium({ primaryMove: null, pressureReceipt: null, weatherCall: null }),
+      premiumExperience: premium({ primaryMove: null, weatherCall: null }),
       suppressDefense: true,
       forecast: { monthKey: '2026-08', pests: [] },
     });
@@ -94,7 +89,7 @@ describe('buildPestReportV2 — callback defense suppression (owner 2026-08-30)'
 
     const concernOnly = buildPestReportV2({
       premiumExperience: premium({
-        primaryMove: null, bugFiles: [], pressureReceipt: null, weatherCall: null,
+        primaryMove: null, bugFiles: [], weatherCall: null,
       }),
       suppressDefense: true,
       customerConcern: 'Ants keep showing up around the kitchen window.',
@@ -142,46 +137,12 @@ describe('buildPestReportV2 — copy safety', () => {
 });
 
 describe('buildPestReportV2 — supporting metric', () => {
-  it('uses pest pressure when present (with trend)', () => {
-    const out = buildPestReportV2({ premiumExperience: premium(), pestPressure: PRESSURE });
-    expect(out.supportingMetric).toMatchObject({ kind: 'pressure', score: '1.4', label: 'Low', trend: 'down' });
-  });
-
-  it('falls back to typed activity when there is no pressure', () => {
+  it('shows typed activity', () => {
     const out = buildPestReportV2({ premiumExperience: premium(), activity: { levelWord: 'Light', score: 1, maxScore: 5, trend: 'improving', label: 'Cockroach Activity' } });
     expect(out.supportingMetric.kind).toBe('activity');
     expect(out.supportingMetric.label).toBe('Light');
   });
 
-  it('hides pressure when showOnCustomerReport is false', () => {
-    const out = buildPestReportV2({ premiumExperience: premium(), pestPressure: { ...PRESSURE, showOnCustomerReport: false } });
-    expect(out.supportingMetric).toBeNull();
-  });
-
-  it('keeps a rating-only metric when pressure is visible but still insufficient', () => {
-    // The dashboard suppresses the standalone PestPressureCard, so the
-    // calibration picker must ride this metric even before a score exists.
-    const out = buildPestReportV2({
-      premiumExperience: premium(),
-      pestPressure: {
-        displayScore: null, score: null, maxScore: 5,
-        showOnCustomerReport: true, enabled: true,
-        canCaptureClientRating: true,
-      },
-    });
-    expect(out.supportingMetric.kind).toBe('pressure');
-    expect(out.supportingMetric.score).toBeNull();
-    expect(out.supportingMetric.rating).not.toBeNull();
-  });
-
-  it('insufficient pressure with no rating capture falls through to activity', () => {
-    const out = buildPestReportV2({
-      premiumExperience: premium(),
-      pestPressure: { displayScore: null, score: null, showOnCustomerReport: true, enabled: true },
-      activity: { levelWord: 'Light', score: 1, maxScore: 5, label: 'Cockroach Activity' },
-    });
-    expect(out.supportingMetric.kind).toBe('activity');
-  });
 });
 
 describe('pestReportV2PdfSignature — PDF cache-key component', () => {
@@ -338,7 +299,7 @@ describe('buildPestReportV2 — expectations wiring', () => {
   // content.
   it('sparse callback: expectations alone keeps the section alive', () => {
     const sparsePremium = premium({
-      primaryMove: null, bugFiles: [], pressureReceipt: null, weatherCall: null, aiSummaryPersonality: null,
+      primaryMove: null, bugFiles: [], weatherCall: null, aiSummaryPersonality: null,
     });
     const out = buildPestReportV2({
       premiumExperience: sparsePremium,

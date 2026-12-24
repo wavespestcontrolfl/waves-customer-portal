@@ -43,7 +43,7 @@ async function ready(conn, id, now, delivering = null, sub) {
       const kept = ['tech_line_sms', 'customer_visit_photos', 'follow_through_tracking', 'tech_open_visit_nudge',
         'tech_clock_out_reminder', 'tech_clock_notice', 'tech_auto_clock_out', 'series_handover', 'schedule_block_reminder', 'lawn_watering_tech_note', 'truck_left_stop'];
       // Every other category ranks above wins. Today also hides wins for an inline visit or two kept cards.
-      const higher = scopeRouteNotices(open(), conn, etDateString(now)).whereNotIn('type', [...WIN_TYPES]);
+      const higher = require('./alert-choice-scope').hideTurnedOffCards(scopeRouteNotices(open(), conn, etDateString(now)), id).whereNotIn('type', [...WIN_TYPES]);
       q.whereExists(open().where({ id: delivering.id, read: false }))
         .whereNotExists(higher.select('technician_id').groupBy('technician_id').havingRaw(
           'COUNT(*) >= ? OR COUNT(*) FILTER (WHERE type = ANY(?::text[])) >= 2 OR BOOL_OR(type = ANY(?::text[]))',
@@ -126,7 +126,7 @@ async function notify(conn, id, push, clock) {
     if (allowed) started = true;
     return allowed;
   };
-  const common = { tag: `tech-win-${row.id}`, priority: 'low', ephemeral: true, silent: row.silent, alertRef: require('./shown-alerts').alertRef('card', row.id) };
+  const common = { tag: `tech-win-${row.id}`, techAlert: 'tech_wins', priority: 'low', ephemeral: true, silent: row.silent, alertRef: require('./shown-alerts').alertRef('card', row.id) };
   const details = { ...common, title: COPY[row.payload.kind][0],
     body: row.payload.pushOnly ? '' : 'Open Waves for details.',
     url: techRewardsScoreboardLive() ? '/admin/dispatch?tab=scoreboard' : require('./field-links').NOTICES_URL };

@@ -257,11 +257,11 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/protocols/truck-cards` | admin-protocols |
 | GET | `/api/admin/protocols/visit-sop/:serviceId` | admin-protocols |
 | POST | `/api/admin/protocols/visit-sop/:serviceId/reports` | admin-protocols |
+| GET | `/api/admin/push/alert-settings` | admin-push |
+| PUT | `/api/admin/push/alert-settings` | admin-push |
 | POST | `/api/admin/push/handled-alerts` | admin-push |
 | POST | `/api/admin/push/native-subscribe` | admin-push |
 | POST | `/api/admin/push/native-unsubscribe` | admin-push |
-| GET | `/api/admin/push/preferences` | admin-push |
-| PUT | `/api/admin/push/preferences` | admin-push |
 | GET | `/api/admin/push/spoken` | admin-push |
 | PUT | `/api/admin/push/spoken` | admin-push |
 | PUT | `/api/admin/push/spoken/:id/not-useful` | admin-push |
@@ -674,4 +674,5 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | POST | `/api/knowledge/queries/:id/file-back` | knowledge |
 | POST | `/api/knowledge/queries/:id/rate` | knowledge |
 | POST | `/api/knowledge/query` | knowledge |
+| GET | `/api/tech/walkup-estimates/discounts` | tech-walkup-estimates |
 | GET | `/api/tech/walkup-estimates/pricing-config/:key` | tech-walkup-estimates |
