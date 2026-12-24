@@ -61,7 +61,7 @@ const {
   stampCallSmsClearanceAndRequestCard,
   runSuppressedDeliveryCardAutoSecure,
 } = require('./call-billing-payer-guard');
-const { staffOnCall, renterVisitNote, addRenterNoteToVisit, renterCardExtraction, refreshRenterCard } = require('./call-renter-booking');
+const { staffOnCall, renterVisitNote, addRenterNoteToVisit, renterCardExtraction, refreshRenterCard, restoreRenterHold } = require('./call-renter-booking');
 const { strongLinkMayBook, visitOfCall, heldResult, numberCardAsks, notBooked, ALREADY_BOOKED } = require('./call-new-number-booking');
 const { callerLookup, linkCallBySecondPhone, secondPhoneState, callerBooking, isSecondPhoneLinked } = require('./call-second-phone');
 const {
@@ -15645,6 +15645,7 @@ const CallRecordingProcessor = {
                 extraPayload: addressRecoveryPayload(flag),
               });
               await db('triage_items').insert(triageItem).onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')')).ignore();
+              await restoreRenterHold(db, triageItem, procToken);
               }
             // Demoted flags survive a block by ANOTHER gate (codex round-4
             // P2): an agent-committed call held on e.g. address_unverified

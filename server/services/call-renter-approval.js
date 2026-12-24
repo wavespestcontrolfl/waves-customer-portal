@@ -49,12 +49,14 @@ const PERMISSION_MISSING = re(
   `\\b(?:waiting (?:for|on)|wait for|hear back from)\\b${GAP(20)}\\b(?:${APPROVER}|approval|permission|authorization)\\b`,
 );
 const NAMED_OPEN = [ASKING, MUST_APPROVE, REFUSED, PERMISSION_MISSING];
+const NAMED_LANDLORD = re(`\\b${LANDLORD}\\b`);
 const OWN_LANDLORD = re(`\\b(?:my|our)\\b${GAP(15)}\\b${LANDLORD}\\b`);
 
-// "she said yes", "the property manager approved it", "I did get permission".
+// "my landlord said yes", "the property manager approved it", "I did get permission". Not a bare "she
+// said yes": that may be a wife or a neighbor, and a call left held is only what happened before.
 const SETTLED = re(
-  `\\b(?:${APPROVER}|they|he|she)\\b${GAP(25)}\\b(?:said (?:yes|yeah|ok|okay|sure|go ahead|(?:it's|that's|it is|that is) (?:fine|ok|okay))|approved|authorized|okayed|agreed|signed off|gave ${OKAY})\\b`,
-  `\\b(?:got|have|received|did get|able to get|managed to get)\\b${PERMISSION}`,
+  `\\b${APPROVER}\\b${GAP(25)}\\b(?:said (?:yes|yeah|ok|okay|sure|go ahead|(?:it's|that's|it is|that is) (?:fine|ok|okay))|approved|authorized|okayed|agreed|signed off|gave ${OKAY})\\b`,
+  `\\b(?:got|have|received|did get|able to get|managed to get)\\b${PERMISSION}(?! from (?:my|our) (?!${APPROVER}))`,
 );
 // A condition, a guess, a denial or a question settles nothing.
 const UNSETTLED_FORM = /\b(?:if|once|until|unless|when|before|as soon as|should|will|would|might|may|maybe|probably|think|guess|hope|hoping|going to|try|trying|no|not|never|without)\b|n't\b|\?$/i;
@@ -62,11 +64,13 @@ const UNSETTLED_FORM = /\b(?:if|once|until|unless|when|before|as soon as|should|
 const isCallerTurn = (line) => /^\s*caller\b[^:]{0,20}:/i.test(line);
 
 // Speaker labels can be swapped (outbound calls above all), so a line not labeled Caller counts
-// when it states a landlord's refusal, or speaks of "my landlord" the way only a renter would. A
-// question ("Do you need to ask your landlord?") states nothing.
+// when it states a landlord's refusal or says the landlord still has to approve, or speaks of "my
+// landlord" the way only a renter would. A question ("Do you need to ask your landlord?") states
+// nothing, and neither does staff's own "I will call the property manager".
 function openElsewhere(sentence) {
   if (sentence.endsWith('?')) return false;
-  return REFUSED.test(sentence) || (OWN_LANDLORD.test(sentence) && NAMED_OPEN.some((r) => r.test(sentence)));
+  return REFUSED.test(sentence) || (NAMED_LANDLORD.test(sentence) && [MUST_APPROVE, PERMISSION_MISSING].some((r) => r.test(sentence)))
+    || (OWN_LANDLORD.test(sentence) && NAMED_OPEN.some((r) => r.test(sentence)));
 }
 
 // 'open', 'settled', or null when the sentence says nothing about approval.

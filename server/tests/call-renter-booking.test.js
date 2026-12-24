@@ -4,7 +4,7 @@
 // caller_not_authorized and lost a same-day job. Anonymized shapes only.
 const fs = require('fs');
 const {
-  RENTER_VISIT_NOTE, staffOnCall, renterVisitNote, renterCardExtraction, refreshRenterCard, addRenterNoteToVisit,
+  RENTER_VISIT_NOTE, staffOnCall, renterVisitNote, renterCardExtraction, refreshRenterCard, restoreRenterHold, addRenterNoteToVisit,
 } = require('../services/call-renter-booking');
 const { landlordApprovalOpen } = require('../services/call-renter-approval');
 const { canAutoRoute } = require('../services/call-triage-flags');
@@ -127,11 +127,13 @@ describe('what still holds', () => {
   ])('ordinary renter talk is not a refusal: %s', (words) => expect(landlordApprovalOpen(`Caller: ${words}`)).toBe(false));
 
   test.each([
-    ['asked, then a yes', ['I need to ask my landlord.', 'I just called her and she said yes.'], false],
-    ['a no, then a yes', ['My landlord said no.', 'He called back and he approved it.'], false],
+    ['asked, then a yes', ['I need to ask my landlord.', 'I just called my landlord and she said yes.'], false],
+    ['a no, then a yes', ['My landlord said no.', 'The landlord called back and approved it.'], false],
     ['a yes, then a no', ['My landlord said yes.', 'Wait, she said no.'], true],
     ['a yes that is only hoped for', ['I need to ask my landlord.', 'I hope she said yes.'], true],
     ['a yes that is a condition', ['I need to ask my landlord.', 'If she said okay we can do it.'], true],
+    ['a no, then a yes from someone else', ['My landlord said no.', 'I asked my husband and he said yes.'], true],
+    ['a no, then permission from someone else', ['My landlord said no.', 'I got permission from my husband.'], true],
     ['a no, then no permission', ['My landlord said no.', 'I have no permission.'], true],
     ['a no, then a guess', ['My landlord said no.', 'I think he approved it.'], true],
     ['a yes on a line staff said', ['I need to ask my landlord.'], true, 'Agent: Great, they approved it.'],
@@ -163,6 +165,14 @@ describe('what still holds', () => {
     });
 
     test.each([
+      ['the hour is only in a refused time', 'We cannot see you at five. I have you down for four.', ['We cannot see you at five.', 'I have you down for four.']],
+      ['the quote stops before the minutes', 'We will see you at five thirty.', ['We will see you at five']],
+    ])('held when %s', (_name, turn, quotes) => {
+      const evidence = [...quotes.map((quote) => ({ ...slot, quote })), accepted];
+      expectHeld(route(renter({ evidence }), { transcript: TALK.replace('We will see you around five.', turn) }));
+    });
+
+    test.each([
       ['2026-12-24T12:00:00-05:00', 'See you at noon.'],
       ['2026-12-24T14:00:00-05:00', 'We will be there at 2pm.'],
       ['2026-12-24T09:00:00-05:00', 'I have you down for 9:00 a.m. tomorrow.'],
@@ -179,6 +189,8 @@ describe('what still holds', () => {
   test.each([
     'Agent: My landlord said no.',
     'Agent: I need to ask my landlord first.',
+    'Agent: The landlord has to approve it first.',
+    'Agent: We are waiting on the property manager.',
     'Speaker 2: The property manager won\u2019t allow it.',
   ])('swapped or missing speaker labels do not hide it: %s', (line) => {
     expectHeld(route(renter(), { transcript: `${TALK}\n${line}` }));
@@ -187,6 +199,7 @@ describe('what still holds', () => {
   test.each([
     'Agent: I will call the property manager when we get there.',
     'Agent: Did your landlord say no?',
+    'Agent: Does the landlord have to approve it?',
   ])('staff talk that settles nothing does not hold it: %s', (line) => {
     expect(route(renter(), { transcript: `${TALK}\n${line}` })).toMatchObject({ allowed: true, renterBooking: true });
   });
@@ -333,6 +346,27 @@ describe('an earlier held pass left a card open', () => {
     const { call_summary: summary } = renterCardExtraction('caller_not_authorized', { renterBooking: true }, renter()).meta;
     expect(await run(card(summary))).toEqual(['triage_items', { call_log_id: 'c1', reason_code: 'caller_not_authorized' }, ['open', 'in_progress'], { summary }]);
   });
+  test('a later pass that holds the call turns only this ruling\'s card back to blocking, while it owns the call', async () => {
+    const calls = [];
+    const conn = (table) => {
+      const q = {
+        where: (...w) => { calls.push([table, 'where', ...w]); return q; }, whereIn: (...w) => { calls.push([table, 'whereIn', ...w.slice(0, 1)]); return q; },
+        select: () => q, update: async (patch) => { calls.push([table, 'update', patch]); },
+      };
+      return q;
+    };
+    await restoreRenterHold(conn, { ...card('My landlord said no.'), severity: 'blocking' }, 'tok-1');
+    expect(calls).toEqual(expect.arrayContaining([
+      ['triage_items', 'where', { call_log_id: 'c1', reason_code: 'caller_not_authorized', severity: 'advisory' }],
+      ['triage_items', 'where', 'summary', 'like', expect.stringMatching(/^The renter agreed this time with staff.*%$/)],
+      ['triage_items', 'whereIn', 'status'], ['triage_items', 'whereIn', 'call_log_id'],
+      ['call_log', 'where', { id: 'c1', processing_token: 'tok-1' }],
+      ['triage_items', 'update', { severity: 'blocking', summary: 'My landlord said no.', updated_at: expect.any(Date) }],
+    ]));
+    calls.length = 0;
+    await restoreRenterHold(conn, { ...card('x'), reason_code: 'address_unverified' }, 'tok-1');
+    expect(calls).toEqual([]);
+  });
   test('any other card is left alone', async () => {
     expect(await run(card('A realtor called.'))).toEqual([]);
     expect(await run(null)).toEqual([]);
@@ -347,6 +381,7 @@ describe('processor wiring', () => {
   test('both live verdicts read the staff fact; the approved one marks the booking', () => {
     expect(count('staffOnCall: staffOnCall(call),')).toBe(2);
     expect(source).toMatch(/\.ignore\(\);\s+await refreshRenterCard\(trx, item\);/);
+    expect(source).toMatch(/insert\(triageItem\)[^;]*\.ignore\(\);\s+await restoreRenterHold\(db, triageItem, procToken\);/);
     expect(count('v2RenterBooking = routingResult.renterBooking === true;')).toBe(1);
   });
   test('the audits judge the call with the same facts as the live decision', () => {

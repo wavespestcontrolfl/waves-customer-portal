@@ -41,7 +41,8 @@ const BOOKING_FIELDS = ['status', 'confirmed_start_at', 'agent_committed_booking
 // The agreement is in the recording, not only in the reading of it. The booking agreement checker
 // decides (each side quoted from its own turn, plainly said: no "cannot", no hedge, no question).
 // It wants a staff commitment, which this ruling does not (the live miss had none), so staff's own
-// booking quotes stand in for it. Then one of the booking quotes must say the hour being booked.
+// booking quotes stand in for it. Then a plainly said booking quote must say the hour being booked,
+// read from the whole sentence it was cut from ("see you at five" of "see you at five thirty").
 function agreementGrounded(extraction, { transcript, callStartedAt }) {
   // Lazy: that module requires call-triage-flags, which requires this file.
   const { groundNewBookingAgreement, groundingTools } = require('./call-reschedule-agreement');
@@ -50,9 +51,14 @@ function agreementGrounded(extraction, { transcript, callStartedAt }) {
   const standIns = booking.filter((e) => e.speaker === 'agent').map((e) => ({ ...e, field_path: '/scheduling/agent_committed_booking' }));
   const v2 = { ...extraction, scheduling: { ...extraction.scheduling, agent_committed_booking: true }, evidence: [...evidence, ...standIns] };
   if (!groundNewBookingAgreement({ v2, transcript, callStartedAt, acceptedSlot: true }).ok) return false;
-  const { parseTurns, turnsHolding, normalize } = groundingTools;
+  const { parseTurns, turnsHolding, sentencesAround, isPlain } = groundingTools;
   const turns = parseTurns(transcript);
-  return booking.some((e) => turnsHolding(turns, e.quote, e.speaker).length > 0 && statesHour(normalize(e.quote), extraction.scheduling.confirmed_start_at));
+  const start = extraction.scheduling.confirmed_start_at;
+  return [...booking, ...standIns].some(({ quote, speaker, field_path: field }) => {
+    const holding = turnsHolding(turns, quote, speaker);
+    return isPlain(holding, quote, field)
+      && holding.every((turn) => sentencesAround(turn, quote).some((sentence) => statesHour(sentence.ns, start)));
+  });
 }
 
 // Staff agreeing to the time does not overrule a landlord who has not: a renter's hold stays put.
@@ -97,6 +103,18 @@ async function refreshRenterCard(trx, item) {
     .whereIn('status', ['open', 'in_progress']).update({ summary: item.summary });
 }
 
+// The way back: a later pass holds the call after all, and its blocking card cannot be filed over
+// the advisory one this ruling left open. Only a card with this ruling's text, and only while this
+// pass still owns the call.
+async function restoreRenterHold(conn, item, procToken) {
+  if (item?.reason_code !== 'caller_not_authorized') return;
+  await conn('triage_items').where({ call_log_id: item.call_log_id, reason_code: item.reason_code, severity: 'advisory' })
+    .whereIn('status', ['open', 'in_progress'])
+    .where('summary', 'like', `${RENTER_CARD_LEAD}%`)
+    .whereIn('call_log_id', conn('call_log').where({ id: item.call_log_id, processing_token: procToken }).select('id'))
+    .update({ severity: 'blocking', summary: item.summary, updated_at: new Date() });
+}
+
 // A visit that already exists for this call (a reprocess, or one staff booked by hand first)
 // gets the same note, once. Never a finished visit or one another call booked, and written onto
 // the notes as they are now, so an edit staff saved meanwhile is kept.
@@ -118,5 +136,6 @@ async function addRenterNoteToVisit(trx, row, { renterBooking = false, skip = fa
 }
 
 module.exports = {
-  RENTER_VISIT_NOTE, staffOnCall, renterApprovalOpen, renterAgreedTimeWithStaff, renterVisitNote, renterCardExtraction, refreshRenterCard, addRenterNoteToVisit,
+  RENTER_VISIT_NOTE, staffOnCall, renterApprovalOpen, renterAgreedTimeWithStaff, renterVisitNote, renterCardExtraction, refreshRenterCard, restoreRenterHold,
+  addRenterNoteToVisit,
 };
