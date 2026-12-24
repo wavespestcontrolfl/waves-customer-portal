@@ -14,6 +14,8 @@ const equipmentService = require('../services/equipment-maintenance');
 const { etDateString } = require('../utils/datetime-et');
 const { normalizeKitKey, isValidKitKey } = require('../services/kit-key');
 const techProjection = require('../services/equipment-tech-projection');
+const equipmentPhotos = require('../services/product-photos');
+const readPhoto = require('../middleware/one-photo');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 
@@ -161,7 +163,7 @@ router.get('/equipment', async (req, res, next) => {
     const equipment = await query;
 
     // Check maintenance status for each piece
-    const enriched = equipment.map(eq => {
+    const enriched = await Promise.all(equipment.map(async ({ photo_s3_key: photoKey, ...eq }) => {
       const hoursUntilService = eq.next_service_hours
         ? parseFloat(eq.next_service_hours) - parseFloat(eq.current_hours || 0)
         : null;
@@ -170,8 +172,9 @@ router.get('/equipment', async (req, res, next) => {
         hours_until_service: hoursUntilService,
         maintenance_due: hoursUntilService !== null && hoursUntilService <= 10,
         maintenance_overdue: hoursUntilService !== null && hoursUntilService <= 0,
+        photoUrl: await equipmentPhotos.productPhotoUrl(photoKey),
       };
-    });
+    }));
 
     // A technician gets operational columns only: no purchase, book,
     // depreciation or tax figures (owner 2026-10-03, again 2026-11-04).
@@ -409,6 +412,17 @@ router.put('/equipment/:id', requireAdmin, async (req, res, next) => {
     res.json({ equipment: record });
   } catch (err) {
     if (isAssetTagConflict(err)) return res.status(409).json({ error: 'That asset tag is already on another item' });
+    next(err);
+  }
+});
+
+// POST /equipment/:id/photo — the office's photo of an item, one image in the `photo` field (admin-only).
+router.post('/equipment/:id/photo', requireAdmin, readPhoto, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid equipment id' });
+    res.json(await equipmentPhotos.setEquipmentPhoto(req.params.id, req.file));
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
     next(err);
   }
 });
