@@ -33,14 +33,14 @@ const PRODUCTS = [
       name: 'Asenra Insecticide', category: 'insecticide', active_ingredient: 'Chlorantraniliprole 18.4%', epa_reg_number: '91234-365', manufacturer: 'Atticus, LLC',
       signal_word: 'None', moa_group: 'Group 28', irac_group: '28', formulation: 'SC', mixing_order_category: 'liquid_flowable_sc',
       container_size: '64 fl oz', unit_size_oz: 64, inventory_unit: 'fl_oz', rate_unit: 'fl_oz', service_lines: ['lawn'], application_method: 'broadcast_spray',
-      default_rate_per_1000: 0.05, min_label_rate_per_1000: 0.05, max_label_rate_per_1000: 0.46, max_annual_per_1000: 0.88,
+      default_rate_per_1000: 0.05, min_label_rate_per_1000: 0.05, max_label_rate_per_1000: 0.459, max_annual_per_1000: 0.879,
       use_site_rates: [
         site('turf_caterpillars', 'Lawn caterpillars (1+ gal/1k)', 'lawn', 'per_1000', [0.05, 0.09], 'EPA 91234-365: 2-4 fl oz/ac. No watering or mowing for 24 h. 7+ d apart; max 38.3 fl oz/ac/yr (0.88/1k).', { carrierGalPer1000: 1 }),
-        site('turf_grubs', 'Lawn white grubs (1+ gal/1k)', 'lawn', 'per_1000', [0.18, 0.37], 'EPA 91234-365: 8-16 fl oz/ac before egg hatch, watered in right away. Max 38.3 fl oz/ac/yr (0.88/1k).', { carrierGalPer1000: 1 }),
+        site('turf_grubs', 'Lawn white grubs (1+ gal/1k)', 'lawn', 'per_1000', [0.184, 0.367], 'EPA 91234-365: 8-16 fl oz/ac before egg hatch, watered in right away. Max 38.3 fl oz/ac/yr (0.88/1k).', { carrierGalPer1000: 1 }),
       ],
       // The form opens with the first three, which the opening rate controls.
       target_pests: ['Fall armyworms', 'Tropical sod webworms', 'Cutworms', 'White grubs', 'Billbugs', 'Chinch bugs (suppression)'],
-      mixing_instructions: 'Lawn caterpillars: 0.05 to 0.09 fl oz per 1,000 sq ft. White grubs: 0.18 to 0.37 fl oz per 1,000 sq ft. Use at least 1 gallon of water per 1,000 sq ft.',
+      mixing_instructions: 'Lawn caterpillars: 0.05 to 0.09 fl oz per 1,000 sq ft. White grubs: 0.184 to 0.367 fl oz per 1,000 sq ft. Use at least 1 gallon of water per 1,000 sq ft.',
       ppe_text: `${SHIRT}.`, service_report_summary: 'A lawn insecticide that stops caterpillars and grubs from feeding.',
       post_application_watering: watering({ source: 'owner', label_note: 'Caterpillars first. Billbugs and chinch bugs: no watering line, so no watering until the spray has dried (as Acelepryn).', by_target: [
         { mode: 'hold', match: ['caterpillar', 'armyworm', 'webworm', 'cutworm', 'looper', 'grassworm'], hold_hours: 24, label_minimum: { hold_until: 'dry' }, label_best_results: true,
@@ -106,10 +106,10 @@ const PRODUCTS = [
       name: 'Sulfentrazone 4SC Select', category: 'herbicide', active_ingredient: 'Sulfentrazone 39.6%', epa_reg_number: '89442-36', manufacturer: 'Prime Source, a division of Albaugh, LLC',
       signal_word: 'Caution', moa_group: 'Group 14', hrac_group: '14', formulation: 'SC', mixing_order_category: 'liquid_flowable_sc',
       container_size: '64 oz', unit_size_oz: 64, inventory_unit: 'fl_oz', rate_unit: 'fl_oz', service_lines: ['lawn'], application_method: 'spot_treatment',
-      default_rate_per_1000: 0.18, min_label_rate_per_1000: 0.18, max_label_rate_per_1000: 0.275, max_annual_per_1000: 0.275,
-      use_site_rates: [site('turf_sedge_spot', 'Lawn nutsedge / kyllinga', 'lawn', 'per_1000', [0.18, 0.275], 'EPA 89442-36: 8-12 fl oz/ac on warm-season grass, 35+ d apart. Max 12 fl oz/ac (0.275/1k) in 12 months.')],
+      default_rate_per_1000: 0.184, min_label_rate_per_1000: 0.184, max_label_rate_per_1000: 0.275, max_annual_per_1000: 0.275,
+      use_site_rates: [site('turf_sedge_spot', 'Lawn nutsedge / kyllinga', 'lawn', 'per_1000', [0.184, 0.275], 'EPA 89442-36: 8-12 fl oz/ac on warm-season grass, 35+ d apart. Max 12 fl oz/ac (0.275/1k) in 12 months.')],
       target_pests: ['Yellow nutsedge', 'Purple nutsedge', 'Kyllinga', 'Dollarweed', 'Spurge', 'Florida pusley'],
-      mixing_instructions: '0.18 to 0.275 fl oz per 1,000 sq ft.',
+      mixing_instructions: '0.184 to 0.275 fl oz per 1,000 sq ft.',
       burn_or_site_warning: 'St. Augustine and some bahia or zoysia can discolor for a while, most of all when the grass is stressed.',
       ppe_text: `${SHIRT}, chemical-resistant gloves.`,
       service_report_summary: 'A selective herbicide absorbed by actively growing weeds and sedges; they yellow and decline while the surrounding grass is unaffected when applied per label.',
@@ -201,7 +201,8 @@ const PRODUCTS = [
       signal_word: 'Caution', moa_group: 'Group 1', hrac_group: '1', formulation: 'EC', mixing_order_category: 'ec_ew',
       container_size: '1 qt', unit_size_oz: 32, inventory_unit: 'fl_oz', service_lines: ['tree_shrub'], application_method: 'spot_treatment', max_annual_per_1000: 1.65,
       use_site_rates: [site('ornamental_beds', 'Landscape beds, grassy weeds (2 gal/1k)', 'tree_shrub', 'per_1000', [0.4, 0.55, 0.45], 'EPA 91234-309: 16-24 fl oz/ac; torpedograss takes 24 (0.55/1k). 14+ d apart, max 3 a year. Beds only.', { carrierGalPer1000: 2 })],
-      target_pests: ['Crabgrass', 'Goosegrass', 'Bermudagrass', 'Torpedograss', 'Sandbur', 'Guineagrass'],
+      // Worded as bed work, so the form offers them on a tree and shrub visit and never as lawn weeds.
+      target_pests: ['Bed & border grassy weeds', 'Bed & border bermudagrass', 'Bed & border torpedograss'],
       mixing_instructions: 'Landscape beds: 0.4 to 0.55 fl oz per 1,000 sq ft in 2 gallons of water, with 0.32 fl oz of nonionic surfactant per gallon (0.25%). Never use crop oil on ornamentals.',
       burn_or_site_warning: 'Landscape beds only, never a lawn: the label has no St. Augustine use. It can injure some ornamentals, so check the label\'s plant list first.',
       ppe_text: `${SHIRT}, laminate, nitrile or Viton 14 mil gloves. Mixing: apron.`, service_report_summary: 'A herbicide that controls grassy weeds in landscape beds.',
@@ -280,10 +281,16 @@ async function moveSecondNames(knex, product, { brand, alsoOn = [], names }) {
 }
 
 // The Price Match list knows these generics by their second names: point it at the new product. Whether to buy one (buy_ok) stays as it is.
-// One that cannot do the brand's own job here (standIn: false) stops being an approved swap for it.
-async function linkApprovedPairs(knex, product, names, standIn = true) {
-  await knex('approved_product_generics').whereIn('generic_name', names).whereNull('generic_product_id')
-    .update({ generic_product_id: product.id, updated_at: knex.fn.now(), ...(!standIn && { active: false }) });
+async function linkApprovedPairs(knex, product, names) {
+  await knex('approved_product_generics').whereIn('generic_name', names).whereNull('generic_product_id').update({ generic_product_id: product.id, updated_at: knex.fn.now() });
+}
+
+// One that cannot do the brand's own job here (standIn: false) stops being an approved swap for it, whoever added its product.
+async function retireSwap(knex, { brand, names, standIn }) {
+  if (standIn !== false) return;
+  const rows = await knex('approved_product_generics').where({ product_name: brand.name, active: true }).whereIn('generic_name', names)
+    .update({ active: false, updated_at: knex.fn.now() }).returning(['id', 'generic_name']);
+  for (const { id, generic_name: name } of rows) await audit(knex, 'swap_retired', 'approved_product_generics', id, { brand: brand.name, generic: name });
 }
 
 // The columns the Inventory price form writes. Only shipping a seller states as free is stored. `checked` is the day an account
@@ -311,11 +318,12 @@ async function addPrices(knex, product, prices) {
 
 exports.up = async function up(knex) {
   for (const entry of PRODUCTS) {
+    await retireSwap(knex, entry);
     const product = await addProduct(knex, entry);
     if (!product) continue;
     await shareLimits(knex, product, entry);
     await moveSecondNames(knex, product, entry);
-    await linkApprovedPairs(knex, product, entry.names, entry.standIn);
+    await linkApprovedPairs(knex, product, entry.names);
     await addPrices(knex, product, entry.prices);
   }
   // Navigator got its own row in 20261224110000; its pair was never linked to it.

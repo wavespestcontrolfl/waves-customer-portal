@@ -37,7 +37,7 @@ jest.setTimeout(30000);
     }
     // Another maker's generic stays where it is.
     await trx('product_aliases').insert({ product_id: (await product(trx, 'Merit 2F')).id, alias_name: 'Imidacloprid 2F Select' });
-    await trx('approved_product_generics').whereIn('generic_name', NAMES).update({ generic_product_id: null });
+    await trx('approved_product_generics').whereIn('generic_name', NAMES).update({ generic_product_id: null, active: true });
   };
   const rolledBack = async (work) => {
     const rollback = new Error('rollback');
@@ -114,11 +114,14 @@ jest.setTimeout(30000);
   }));
 
   test('a product the office already added is left alone, and a second run changes nothing', () => rolledBack(async (trx) => {
-    await trx('products_catalog').insert([{ name: 'defiance igr', category: 'igr' }, { name: 'Office Bandit', category: 'insecticide', epa_reg_number: '432-1312' }]);
+    await trx('products_catalog').insert([{ name: 'defiance igr', category: 'igr' }, { name: 'Office Bandit', category: 'insecticide', epa_reg_number: '432-1312' }, { name: 'Office Vendra', category: 'herbicide', epa_reg_number: '91234-309' }]);
     const counts = async () => Promise.all(['products_catalog', 'vendor_pricing', 'price_history', 'product_limits', 'audit_log'].map(async (t) => Number((await trx(t).count('* as n').first()).n)));
     await migration.up(trx);
     expect(await product(trx, 'Defiance IGR')).toBeUndefined();
     expect(await product(trx, 'LESCO Bandit 2F')).toBeUndefined();
+    // The office's own Vendra row stays, and it still stops being a swap for Fusilade II.
+    expect(await product(trx, 'Vendra II Herbicide')).toBeUndefined();
+    expect(await trx('approved_product_generics').where({ generic_name: 'Atticus Vendra II' }).pluck('active')).toEqual([false]);
     const merit = await product(trx, 'Merit 2F');
     expect(await trx('product_aliases').where({ product_id: merit.id })).toHaveLength(4);
     const before = await counts();
@@ -129,7 +132,7 @@ jest.setTimeout(30000);
   test('the mix calculator gives each product amounts its label allows', () => {
     const mix = (name, inputs) => calculateProductMix({ product: PRODUCTS.find((entry) => entry.row.name === name).row, ...inputs });
     expect(mix('Asenra Insecticide', { serviceLine: 'lawn', siteKey: 'turf_caterpillars', sqft: 10000 })).toMatchObject({ amount: 0.5, unit: 'fl oz' });
-    expect(mix('Asenra Insecticide', { serviceLine: 'lawn', siteKey: 'turf_grubs', sqft: 10000 })).toMatchObject({ amount: 1.8 });
+    expect(mix('Asenra Insecticide', { serviceLine: 'lawn', siteKey: 'turf_grubs', sqft: 10000 })).toMatchObject({ amount: 1.84 });
     expect(mix('LESCO Bandit 2F', { serviceLine: 'lawn', siteKey: 'turf_grubs', sqft: 10000 })).toMatchObject({ amount: 4.6 });
     expect(PRODUCTS.find((entry) => entry.row.name === 'LESCO Bandit 2F').row.target_pests.join()).not.toMatch(/mole cricket|chinch/i);
     // Rats and mice take different amounts, so the bait opens with none.
@@ -151,6 +154,12 @@ jest.setTimeout(30000);
   });
 
   test('label facts fit together: rates in range, watering rules valid, one watering rule for the opening targets', () => {
+    // An acre at either end of a range stays inside the acre figures its label gives.
+    const acre = (name, siteKey) => { const s = PRODUCTS.find((entry) => entry.row.name === name).row.use_site_rates.find((r) => r.site === siteKey); return [s.rateMin * 43.56, s.rateMax * 43.56]; };
+    for (const [name, siteKey, low, high] of [['Asenra Insecticide', 'turf_grubs', 8, 16], ['Asenra Insecticide', 'turf_caterpillars', 2, 4], ['Sulfentrazone 4SC Select', 'turf_sedge_spot', 8, 12], ['Vendra II Herbicide', 'ornamental_beds', 16, 24]]) {
+      expect(acre(name, siteKey)[0]).toBeGreaterThanOrEqual(low);
+      expect(acre(name, siteKey)[1]).toBeLessThanOrEqual(high);
+    }
     for (const { row } of PRODUCTS) {
       const [min, usual, max] = ['min_label_rate_per_1000', 'default_rate_per_1000', 'max_label_rate_per_1000'].map((key) => row[key]);
       if (usual != null) expect(min <= usual && usual <= max).toBe(true);
