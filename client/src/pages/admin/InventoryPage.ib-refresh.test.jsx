@@ -142,3 +142,14 @@ test('an edit typed in blocks keeps its meaning when the list reloads with anoth
   const sent = () => fetch.mock.calls.filter(([, opts]) => opts?.method === 'PUT').map(([, opts]) => JSON.parse(opts.body));
   await waitFor(() => expect(sent()).toEqual([{ lowStockThreshold: 4, expectedInventoryUnit: 'lb' }]));
 });
+
+test('a half-typed block count is cleared when the list reloads with another stock unit', async () => {
+  let unit = 'lb';
+  vi.stubGlobal('fetch', vi.fn(url => Promise.resolve(reply(url.includes('/inventory?')
+    ? { products: [{ ...product(4), inventoryUnit: unit, unitWeightOz: 1 }], total: 1 } : {}))));
+  mount(`tab=products&search=Synthetic&productId=${productId}`);
+  fireEvent.change(await screen.findByLabelText('Amount (blocks)'), { target: { value: '64' } });
+  unit = 'g';
+  fireEvent.click(screen.getByText('Receive verified result'));
+  expect(await screen.findByLabelText('Amount (g)')).toHaveValue(null);
+});
