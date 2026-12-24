@@ -69,6 +69,21 @@ suite('email reply context PostgreSQL contract', () => {
     expect(aggregator.getContextForCustomer).not.toHaveBeenCalled();
   });
 
+  test('the customer history shows our replies in their own thread, never a shared thread or a draft', async () => {
+    const { listCustomerTimeline } = require('../services/customer-history');
+    const reply = (more) => ({ gmail_id: randomUUID(), gmail_thread_id: inbound.gmail_thread_id, from_address: mailboxAddress, to_address: customer.email,
+      cc_address: '', bcc_address: '', received_at: new Date(now - 60000), label_ids: JSON.stringify(['SENT']), ...more });
+    await mockDb('emails').insert([reply({ subject: 'Our answer' }), reply({ subject: 'Unsent', label_ids: JSON.stringify(['DRAFT']) }), reply({ subject: 'Elsewhere', gmail_thread_id: randomUUID() })]);
+    await mockDb('emails').where('id', inbound.id).update({ received_at: new Date(now - 120000), subject: 'Question' });
+    const titles = async () => (await listCustomerTimeline(mockDb, customer.id, {}, { only: ['email'] })).timeline.map((row) => row.title);
+    // The list stops at the moment it is read, so the fixture mail is moved to the past.
+    await mockDb('emails').whereIn('gmail_thread_id', [inbound.gmail_thread_id]).update({ received_at: mockDb.raw("received_at - interval '15 years'") });
+    expect(await titles()).toEqual([`Email from us to ${customer.email}: Our answer`, `Email from ${customer.email}: Question`]);
+    const [other] = await mockDb('customers').insert({ first_name: 'Other Synthetic', phone: '+15555550125', active: true, pipeline_stage: 'active_customer' }).returning('id');
+    await mockDb('emails').insert(reply({ subject: 'Second person', from_address: 'other@example.test', customer_id: other.id || other, received_at: new Date('2020-01-01T12:00:00Z'), label_ids: JSON.stringify(['INBOX']) }));
+    expect(await titles()).toEqual([`Email from ${customer.email}: Question`]);
+  });
+
   test('an inactive duplicate does not hide the sole active customer', async () => {
     await mockDb('customers').insert({ first_name: 'Archived Synthetic', phone: '+15555550124',
       email: customer.email, active: false, deleted_at: now });

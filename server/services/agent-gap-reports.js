@@ -443,12 +443,13 @@ function gapWindowCutoff(days, now = new Date()) {
  * Gaps hit in the last `days` days, each with `seen_in_window` (sightings in
  * the window) beside its lifetime `occurrences`; most-seen-in-window first,
  * then most recent. Closed statuses are left out unless `includeClosed`.
+ * `start` and `end` name an exact window instead, for a fixed report week.
  * The reader behind list_gap_reports.
  */
-async function listRecentGaps({ days, includeClosed = false } = {}) {
-  const cutoff = gapWindowCutoff(days);
+async function listRecentGaps({ days, start = gapWindowCutoff(days), end = null, includeClosed = false } = {}) {
   const counts = await db('agent_gap_report_sightings')
-    .where('seen_at', '>=', cutoff)
+    .where('seen_at', '>=', start)
+    .modify((q) => { if (end) q.where('seen_at', '<', end); })
     .groupBy('gap_id')
     .select('gap_id')
     .count('* as seen');

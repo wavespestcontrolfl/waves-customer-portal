@@ -88,7 +88,7 @@ async function loadWeek(now = new Date()) {
     .whereIn('coverage', ['none', 'partial'])
     .select('query', 'asked_by', 'coverage', 'created_at');
   const unrated = await inWeek(db('knowledge_queries')).whereNull('coverage').count('* as n').first();
-  const barGaps = (await listRecentGaps({ days: WINDOW_DAYS })).filter((gap) => BAR_SOURCES.has(gap.source));
+  const barGaps = (await listRecentGaps({ start, end })).filter((gap) => BAR_SOURCES.has(gap.source));
   return { rows, unrated: Number(unrated?.n || 0), barGaps };
 }
 

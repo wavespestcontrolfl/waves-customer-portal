@@ -197,14 +197,16 @@ function lifecycleSource({ key, table, alias, type, lifecycle, title, descriptio
   });
 }
 
-// Read only when a caller names it (the Intelligence Bar): the profile has its own email tab.
+// Read only when a caller names it (the Intelligence Bar): the profile has its own email tab. The sync links no reply we
+// send to a customer, so those come by the email reader's own rule: a thread that is this customer's alone.
 const EMAIL_SOURCE = eventSource({
   key: 'email', type: 'email', eventAt: 'e.received_at', eventKey: "'email:' || e.id::text",
-  columns: ['e.id as email_id', 'e.subject', 'e.snippet', 'e.from_address'],
-  query: (knex, customerId, readBefore) => knex('emails as e').where('e.customer_id', customerId).where('e.received_at', '<=', readBefore)
+  columns: ['e.id as email_id', 'e.subject', 'e.snippet', 'e.from_address', 'e.to_address', 'e.label_ids'],
+  query: (knex, customerId, readBefore) => knex('emails as e')
+    .where(mine => mine.where('e.customer_id', customerId).orWhere(thread => require('./intelligence-bar/email-tools').scopeEmailCandidates(thread, [customerId]))).where('e.received_at', '<=', readBefore)
     .whereRaw("NOT coalesce(e.label_ids, '[]'::jsonb) @> '[\"DRAFT\"]'::jsonb"),
   search: "concat_ws(' ', e.subject, coalesce(nullif(e.body_text, ''), e.snippet))",
-  map: row => ({ id: row.event_key, type: 'email', title: `Email from ${row.from_address}: ${row.subject || 'no subject'}`, description: row.snippet || '', date: row.event_at, metadata: { emailId: row.email_id } }),
+  map: row => ({ id: row.event_key, type: 'email', title: `Email ${JSON.stringify(row.label_ids || '').includes('SENT') ? `from us to ${row.to_address}` : `from ${row.from_address}`}: ${row.subject || 'no subject'}`, description: row.snippet || '', date: row.event_at, metadata: { emailId: row.email_id } }),
 });
 
 function buildTimelineSources(db) {
