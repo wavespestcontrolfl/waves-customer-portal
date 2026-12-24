@@ -378,9 +378,11 @@ async function outageAlert(failure) {
     const failed = open ? 1 : await numbersThisHour(channel, toPhone);
     if (!open && failed < OUTAGE_AFTER) return null;
     let joined = false; // it added to a standing alert, which already rang
+    // Asked of the row itself too: when nobody keeps this alert in their list, no row is refreshed.
+    const stillOpen = () => failureAlerts().where({ id: last.id }).whereNull('done_at').first('id');
     return {
       payload: { channel, direction, status, link, outageCount: failed },
-      options: { dedupeKey: open ? last.metadata.dedupeKey : `${prefix}${last?.id || 'first'}`, refreshOnDedupe: true, beforePush: () => !joined,
+      options: { dedupeKey: open ? last.metadata.dedupeKey : `${prefix}${last?.id || 'first'}`, refreshOnDedupe: true, beforePush: async () => !joined && !(open && await stillOpen()),
         refreshPayload: (_row, before) => {
           joined = true;
           return { payload: { outageCount: Number(before.outageCount) + 1 }, keepContent: true };

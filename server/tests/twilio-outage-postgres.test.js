@@ -41,6 +41,14 @@ describeDb('one alert per texting outage', () => {
     expect(PushService.sendToAdminUsers).toHaveBeenCalledTimes(3);
   });
 
+  test('an open outage stays quiet for someone who gets the push but not the list entry', async () => {
+    for (const n of [201, 202, 203]) await fail(n);
+    await db('notification_preferences').insert({ admin_user_id: admin, trigger_key: 'twilio_failure', push_enabled: true, bell_enabled: false });
+    await fail(204);
+    await db('notification_preferences').where({ admin_user_id: admin }).del();
+    expect(PushService.sendToAdminUsers).toHaveBeenCalledTimes(3);
+  });
+
   test('an outage a person marked done does not swallow the next one', async () => {
     for (const n of [201, 202, 203]) await fail(n);
     await db('notifications').where({ id: (await rows())[2].id }).update({ done_at: new Date() });
