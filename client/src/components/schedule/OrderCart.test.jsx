@@ -109,9 +109,11 @@ describe('the order cart', () => {
     expect(await screen.findByRole('region', { name: 'North Supply' })).toBeTruthy();
   });
 
-  it('what booked visits need is apart from what is running low, and each says which services use it', async () => {
+  it('what booked visits need, what is running low and what no protocol names are three lists, and each product says which services use it', async () => {
     low = [
       { ...lowItem('a', 'Synthetic spray'), forVisits: true, services: { protocol: ['pest control', 'cockroach'], recorded: [] } },
+      { ...lowItem('e', 'Synthetic gel'), services: { protocol: ['flea'], recorded: [] } },
+      { ...lowItem('f', 'Synthetic yard sign'), services: null },
       { ...lowItem('c', 'Synthetic lawn bag'), services: { protocol: [], recorded: [] } },
       { ...lowItem('d', 'Synthetic bait'), services: { protocol: [], recorded: ['Lawn Care Service'] } },
     ];
@@ -119,9 +121,10 @@ describe('the order cart', () => {
     const needed = within(await screen.findByRole('region', { name: 'Needed for visits' }));
     expect(needed.getByText(/For pest control, cockroach/)).toBeTruthy();
     const running = within(screen.getByRole('region', { name: 'Running low' }));
-    expect(running.getByText(/Not in a protocol$/)).toBeTruthy();
-    expect(running.getByText(/Not in a protocol, used on Lawn Care Service/)).toBeTruthy();
-    expect(running.getByRole('link', { name: 'Synthetic lawn bag' }).getAttribute('href')).toBe('/admin/inventory?tab=products&productId=c');
+    expect(running.getAllByRole('link').map((link) => link.textContent)).toEqual(['Synthetic gel', 'Synthetic yard sign']);
+    const outside = within(screen.getByRole('region', { name: 'Not in a protocol' }));
+    expect(outside.getByText(/Used on Lawn Care Service/)).toBeTruthy();
+    expect(outside.getByRole('link', { name: 'Synthetic lawn bag' }).getAttribute('href')).toBe('/admin/inventory?tab=products&productId=c');
   });
 
   it('Bought marks every line of that store and only that store', async () => {

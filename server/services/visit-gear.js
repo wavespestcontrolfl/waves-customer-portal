@@ -1,0 +1,158 @@
+/**
+ * The equipment a technician brings to one visit: a reminder on the Truck page (owner 2026-12-24), never a check. READ ONLY.
+ *
+ * Three sources, each already kept somewhere else:
+ *   - the service's equipment checklist, by kit key (truck-kit.js, the same tools "Missing" checks);
+ *   - the visit's own products: granules need a spreader, a tank mix one of the sprayers its mix row names;
+ *   - VISIT_GEAR below, for work whose checklist names its gear in words with no kit key, or that has no checklist.
+ *     Each entry comes from that checklist (equipment_checklists) or from the protocol's own steps (protocols.json).
+ */
+const db = require('../models/db');
+const logger = require('./logger');
+const protocols = require('../config/protocols.json');
+const truckKit = require('./truck-kit');
+const { matchServiceProtocol } = require('./protocol-matcher');
+const { photoFor } = require('./product-photos');
+
+// Gear key -> its short name and, where we own one, the name of the machine in Equipment, whose picture it uses.
+const GEAR = {
+  bg_sprayer: { name: 'B&G sprayer', machine: 'B&G 1 gal sprayer N124-S' },
+  backpack_sprayer: { name: 'FlowZone backpack', machine: 'FlowZone Typhoon 2.5 #1' },
+  lawn_spray_gun: { name: 'Lawn spray gun', machine: 'LESCO Lawn Spray Gun' },
+  push_spreader: { name: 'LESCO spreader', machine: 'LESCO 50 lb broadcast spreader' },
+  hand_spreader: { name: 'Hand spreader', machine: 'LESCO 5 lb handheld spreader' },
+  mist_blower: { name: 'Mist blower' },
+  eye_ear_protection: { name: 'Eye and ear protection' },
+  soil_probe: { name: 'Soil probe' },
+  soil_thermometer: { name: 'Soil thermometer' },
+  bait_gun: { name: 'Bait gun' },
+  cobweb_duster: { name: 'Webster duster' },
+  flashlight: { name: 'Flashlight' },
+  probe: { name: 'Probe or screwdriver' },
+  moisture_meter: { name: 'Moisture meter' },
+  bait_station_key: { name: 'Bait station key' },
+  foam_drill_kit: { name: 'Foam drill kit' },
+  hand_lens: { name: 'Hand lens' },
+  vacuum: { name: 'Vacuum' },
+  glue_boards: { name: 'Glue boards' },
+  rat_traps: { name: 'Rat snap traps', machine: 'Victor Expanded Trigger Rat Snap Trap' },
+  rat_attractant: { name: 'Provoke attractant', machine: 'Provoke Pro Professional Rat Attractant' },
+  driver: { name: 'Driver, screws and zip ties' },
+  marker: { name: 'Marker and hatch tag' },
+  exclusion: { name: 'Hardware cloth, copper mesh, sealant and snips' },
+  headlamp: { name: 'Headlamp' },
+  gloves: { name: 'Gloves and safety glasses' },
+  bleach: { name: 'Bleach spray and contractor bags' },
+  respirator: { name: 'P100 respirator' },
+  station_key: { name: 'EVO station key and stakes' },
+  ladder: { name: 'Ladder' },
+  scraper: { name: 'Pole scraper' },
+  bags: { name: 'Contractor bags' },
+  spill_kit: { name: 'Spill kit' },
+  drill: { name: 'Drill, 3/8 in bit and #4 plugs' },
+  injector: { name: 'Air injector', machine: 'Arborjet QUIK-jet Air' },
+  dethatcher: { name: 'Dethatcher', machine: 'Classen TR-20H Dethatcher' },
+  top_dresser: { name: 'Top dresser', machine: 'EcoLawn ECO 250S Top Dresser' },
+};
+
+const INSPECT = ['flashlight', 'probe', 'moisture_meter'];
+const CRAWL = ['headlamp', 'gloves'];
+const TRAPS = ['rat_traps', 'rat_attractant', 'driver', 'marker', 'bleach', ...CRAWL];
+const EXCLUDE = ['exclusion', 'driver', ...CRAWL];
+const CLEAN = ['bleach', 'respirator', ...CRAWL];
+const INDOOR_ROACH = ['bg_sprayer', 'bait_gun', 'vacuum', 'glue_boards', 'flashlight'];
+
+// Program and protocol visit number -> gear. `only`: the job is all indoors with the B&G, so the rest of the pest checklist (the
+// backpack, the web duster) stays on the shelf.
+const only = (keys) => ({ keys, only: true });
+const VISIT_GEAR = {
+  'cockroach/1': only(INDOOR_ROACH), 'cockroach/3': only(INDOOR_ROACH), 'cockroach/4': only(INDOOR_ROACH), 'cockroach/5': only(INDOOR_ROACH),
+  'bed_bug/1': { keys: ['flashlight'] }, 'bed_bug/2': { keys: ['vacuum', 'flashlight'] }, 'bed_bug/3': { keys: ['flashlight'] },
+  'bee_wasp/1': { keys: ['scraper', 'bags', 'ladder'] }, 'bee_wasp/2': { keys: ['scraper', 'bags', 'ladder'] },
+  'mosquito/1': { keys: ['eye_ear_protection'] }, 'mosquito/3': { keys: ['eye_ear_protection'] },
+  'mosquito/5': only([]),
+  'palm_injection/2': { keys: ['drill', 'injector'] }, 'palm_injection/4': { keys: ['drill', 'injector'] },
+  'rodent/1': { keys: CRAWL }, 'rodent/2': { keys: TRAPS }, 'rodent/3': { keys: EXCLUDE }, 'rodent/4': { keys: TRAPS },
+  'rodent/5': { keys: ['station_key', 'gloves'] }, 'rodent/6': { keys: [...TRAPS, ...EXCLUDE] }, 'rodent/7': { keys: CRAWL },
+  'rodent/8': { keys: CLEAN }, 'rodent/9': { keys: CLEAN }, 'rodent/10': { keys: ['ladder', 'driver', 'gloves'] },
+  'rodent/11': { keys: [...TRAPS, ...EXCLUDE, ...CLEAN] },
+  'termite/1': { keys: INSPECT }, 'termite/3': { keys: ['gloves', 'spill_kit'] }, 'termite/6': { keys: INSPECT }, 'termite/8': { keys: INSPECT },
+  'field_nonchemical/1': { keys: ['scraper', 'gloves'] },
+};
+const MACHINE_JOBS = [[/dethatch/i, 'dethatcher'], [/top[\s_-]*dress/i, 'top_dresser']];
+
+const SPRAYER_GEAR = { bg_1_gal: 'bg_sprayer', flowzone_4_gal: 'backpack_sprayer', mist_blower_3_gal: 'mist_blower' };
+const SPREADERS = ['push_spreader', 'hand_spreader'];
+const NOT_SPREAD = /gel|glue|station|trunk|inject|block/i;
+const isGranular = (product) => {
+  const text = [product.application_method, product.formulation, product.name].join(' ');
+  return /granul/i.test(text) && !NOT_SPREAD.test(text);
+};
+
+// One service's own gear, beside its checklist. A consultation brings nothing; mechanical work brings its machine.
+function gearOfService({ name, serviceKey = null }) {
+  if (truckKit.isConsultation(name, serviceKey)) return { keys: [] };
+  const machine = MACHINE_JOBS.find(([test]) => test.test(`${name || ''} ${serviceKey || ''}`));
+  if (machine) return { keys: [machine[1]] };
+  const match = matchServiceProtocol(protocols, name, { serviceKey });
+  return VISIT_GEAR[`${match?.programKey}/${match?.matchedVisit?.visit}`] || { keys: [] };
+}
+
+// What the products add: a spreader for granules, and a sprayer the mix row names when none brought so far is one of them.
+function gearOfProducts(uses, keys, isLawn) {
+  const out = [];
+  const has = (key) => keys.has(key) || out.includes(key);
+  for (const { product, sprayers, tank } of uses) {
+    const fits = [...new Set(sprayers.map((key) => SPRAYER_GEAR[key]).filter(Boolean))];
+    if (isGranular(product)) { if (!SPREADERS.some(has)) out.push(isLawn ? 'push_spreader' : 'hand_spreader'); }
+    else if (fits.length) { if (!fits.some(has)) out.push(fits[0]); }
+    else if (isLawn && tank && !has('lawn_spray_gun')) out.push('lawn_spray_gun');
+  }
+  return out;
+}
+
+/**
+ * Pure: the gear of one visit, [{ key, name, checklist }]. `services`: the visit's service, then its add-ons. `required`: the
+ * keyed tools of their checklists ({ kit_key, label }, truck-kit.js), per service. `products`: every product its protocol names
+ * ({ product, selected, sprayers, tank }); once they are known, a visit with no granules leaves the spreader behind.
+ */
+function gearFor({ services, required, products, isLawn = false }) {
+  const labels = new Map();
+  const keys = new Set();
+  services.forEach((service, index) => {
+    const own = gearOfService(service);
+    for (const tool of own.only ? [] : required[index] || []) { keys.add(tool.kit_key); labels.set(tool.kit_key, tool.label); }
+    own.keys.forEach((key) => keys.add(key));
+  });
+  if (products.length && !products.some(({ product }) => isGranular(product))) SPREADERS.forEach((key) => keys.delete(key));
+  gearOfProducts(products.filter((use) => use.selected), keys, isLawn).forEach((key) => keys.add(key));
+  return [...keys].map((key) => ({ key, name: GEAR[key]?.name || labels.get(key), checklist: labels.get(key) || null }));
+}
+
+/** The gear of a booked visit, read for its job card facts. Never fatal: a failed read leaves it out (null). */
+async function gearForVisit({ facts, products, conn = db }) {
+  try {
+    const services = [{ name: facts.serviceType, serviceKey: facts.serviceKey, category: facts.serviceCategory }, ...(facts.addons || [])];
+    const required = [];
+    for (const { name, serviceKey, category } of services) {
+      const { lines, promote, restrict } = truckKit.requirementsFor(name, { serviceKey, serviceCategory: category });
+      required.push(await truckKit.requiredToolsForLines(lines, conn, promote, restrict));
+    }
+    return gearFor({ services, required, products, isLawn: facts.isLawn === true });
+  } catch (err) {
+    logger.warn(`[visit-gear] not read for ${facts.serviceId}: ${err.message}`);
+    return null;
+  }
+}
+
+/** Gear key -> its picture, where there is one: a photo the office took of that machine, else the starter picture. */
+async function gearPhotos(conn = db) {
+  const rows = await conn('equipment').whereNotNull('photo_s3_key').whereNotIn('status', ['retired', 'sold', 'lost']).orderBy('name').select('name', 'kit_key', 'photo_s3_key');
+  const pairs = await Promise.all(Object.entries(GEAR).map(async ([key, { machine }]) => {
+    const own = rows.find((row) => row.name === machine) || rows.find((row) => row.kit_key === key);
+    return [key, await photoFor({ name: machine, photo_s3_key: own?.photo_s3_key || null })];
+  }));
+  return Object.fromEntries(pairs.filter(([, url]) => url));
+}
+
+module.exports = { gearFor, gearForVisit, gearPhotos, GEAR, VISIT_GEAR };

@@ -8,6 +8,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const bouncie = require('./bouncie');
 const truckKit = require('./truck-kit');
+const { gearPhotos } = require('./visit-gear');
 const communityGates = require('./community-gates');
 const { neighborhoodGateEntriesForVisits } = require('./neighborhood-access');
 const accessCodes = require('./access-code-capture');
@@ -111,8 +112,8 @@ async function truckDay({ technicianId = null, now = new Date(), conn = db } = {
     openVisits(conn, technicianId).where({ scheduled_date: date }),
   ]);
   const holders = [...new Set([...trucks.map((truck) => truck.technician_id), ...visits.map((visit) => visit.technician_id)].filter(Boolean))];
-  const [gas, missingGateCodes] = await Promise.all([gasByTechnician(holders, { conn, now }), visitsMissingGateCode(visits, conn)]);
-  return { date, trucks: await Promise.all(trucks.map((truck) => truckRow(truck, { conn, date }))), gas, missingGateCodes };
+  const [gas, missingGateCodes, photos] = await Promise.all([gasByTechnician(holders, { conn, now }), visitsMissingGateCode(visits, conn), gearPhotos(conn)]);
+  return { date, trucks: await Promise.all(trucks.map((truck) => truckRow(truck, { conn, date }))), gas, missingGateCodes, gearPhotos: photos };
 }
 
 module.exports = { truckDay, _test: { gasOf, visitsMissingGateCode, resetGas: () => { gasRead = null; } } };

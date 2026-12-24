@@ -17,6 +17,16 @@ describe('truck day', () => {
     expect(sam.stock).toEqual([{ ...hold, ordersReadAt: 'read' }]);
   });
 
+  it('names each tool to bring once with its stops, and leaves one the truck is known to lack under Missing', () => {
+    const sprayer = { key: 'bg_sprayer', name: 'B&G sprayer', checklist: 'B&G 1 gal sprayer' };
+    const light = { key: 'flashlight', name: 'Flashlight', checklist: 'Flashlight' };
+    const sam = row([visit('a'), visit('b')], { a: check({ gear: [sprayer, light] }), b: check({ gear: [sprayer] }) },
+      { trucks: [truck({ missingTools: [{ serviceId: 'a', tools: ['Flashlight'] }] })], gearPhotos: { bg_sprayer: 'photo' } });
+    expect(sam.bring).toEqual([{ key: 'bg_sprayer', name: 'B&G sprayer', photo: 'photo', stops: [1, 2] }]);
+    expect(sam.tools).toEqual([{ tool: 'Flashlight', stops: [1] }]);
+    expect(row([visit('a')], { a: check({ gear: null }) }).bring).toEqual([]);
+  });
+
   it('low stock is not short', () => {
     expect(row([visit('a')], { a: check({ stock: [{ productId: 'p1', status: 'low' }] }) })).toMatchObject({ short: 0, state: 'ready' });
   });

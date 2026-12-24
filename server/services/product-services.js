@@ -7,7 +7,8 @@
 const db = require('../models/db');
 const protocols = require('../config/protocols.json');
 const { lawnProtocols } = require('./lawn-program');
-const { protocolVisitLines, loadCatalog } = require('./job-card');
+const { protocolVisitProductIds, loadCatalog } = require('./job-card');
+const { GEAR, VISIT_GEAR } = require('./visit-gear');
 
 // The words staff say. A program with no name here treats nothing (an assessment, a mechanical job).
 const PROGRAM_NAMES = {
@@ -22,8 +23,17 @@ const visitsOf = (key) => (key === 'lawn' ? Object.values(lawnProtocols() || {})
 function protocolServices(catalog) {
   const found = new Map(catalog.map((product) => [String(product.id), []]));
   for (const [key, name] of Object.entries(PROGRAM_NAMES)) {
-    const ids = new Set(visitsOf(key).flatMap((visit) => protocolVisitLines(visit, catalog)).map((line) => String(line.product.id)));
-    for (const id of ids) found.get(id).push(name);
+    const ids = new Set(visitsOf(key).flatMap((visit) => [...protocolVisitProductIds(visit, catalog)]));
+    for (const id of ids) found.get(id)?.push(name);
+  }
+  // A stocked item a visit brings as gear (visit-gear.js: rat traps, the attractant) belongs to that service too.
+  const byName = new Map(catalog.map((product) => [product.name.toLowerCase(), String(product.id)]));
+  for (const [visit, { keys }] of Object.entries(VISIT_GEAR)) {
+    const name = PROGRAM_NAMES[visit.split('/')[0]];
+    for (const key of keys) {
+      const names = found.get(byName.get(GEAR[key].machine?.toLowerCase()));
+      if (name && names && !names.includes(name)) names.push(name);
+    }
   }
   return found;
 }
@@ -40,11 +50,13 @@ async function recordedServices(ids, conn) {
 
 /**
  * Product id -> { protocol: [program names], recorded: [service names] }, for the ids asked. `recorded` is read only where no
- * protocol names the product. A product a technician cannot pick is not read, so it has no entry: nothing is claimed of it.
+ * protocol names the product. No entry, so nothing is claimed, for a product a technician cannot pick and for a supply every
+ * visit leaves (a yard sign).
  */
 async function servicesForProducts(productIds, { conn = db } = {}) {
   const named = protocolServices(await loadCatalog(conn));
-  const ids = productIds.map(String).filter((id) => named.has(id));
+  const supplies = new Set(await conn('products_catalog').whereIn('id', productIds).where('per_completion_usage', '>', 0).pluck('id'));
+  const ids = productIds.map(String).filter((id) => named.has(id) && !supplies.has(id));
   const recorded = await recordedServices(ids.filter((id) => !named.get(id).length), conn);
   return new Map(ids.map((id) => [id, { protocol: named.get(id), recorded: recorded.get(id) || [] }]));
 }

@@ -104,17 +104,20 @@ async function readSuggestedItems(now) {
   return items.map((item) => ({ ...item, services: services.get(String(item.productId)) || null }));
 }
 
-// Changes with the day, stock and orders, a product's own settings, and any booking in the days the two lists plan.
+// Changes with the day, stock and orders, a product's own settings, and any booking or add-on in the days the two lists plan.
 async function suggestionsMark(now) {
   const days = [etDateString(now), etDateString(addETDays(now, LOOKAHEAD_DAYS - 1))];
-  const [stock, catalog, visits] = await Promise.all([
+  const [stock, catalog, visits, addons] = await Promise.all([
     stockChangeMark(),
     db('products_catalog').first(db.raw('count(*) as n'), db.raw('max(updated_at)::text as at')),
     db('scheduled_services').whereBetween('scheduled_date', days).first(db.raw(
-      "md5(string_agg(concat_ws('|', id, scheduled_date, window_start, status, technician_id, customer_id, property_id, service_id, service_type), ',' order by id)) as mark",
+      "md5(string_agg(concat_ws('|', id, scheduled_date, window_start, status, technician_id, customer_id, property_id, service_id, service_type, service_key_snapshot), ',' order by id)) as mark",
+    )),
+    db('scheduled_service_addons as a').join('scheduled_services as ss', 'ss.id', 'a.scheduled_service_id').whereBetween('ss.scheduled_date', days).first(db.raw(
+      "md5(string_agg(concat_ws('|', a.id, a.service_id, a.service_name), ',' order by a.id)) as mark",
     )),
   ]);
-  return [days[0], stock, `${catalog.n}@${catalog.at}`, visits.mark].join('|');
+  return [days[0], stock, `${catalog.n}@${catalog.at}`, visits.mark, addons.mark].join('|');
 }
 
 const readHeldItems = heldSnapshot('cart-suggestions');

@@ -65,8 +65,14 @@ function StoreGroup({ group, readAt, stockOrders, onBought, onOrder, onBuy, pick
 // The services that use a product: by its protocol, else by the visits it was recorded on.
 const servicesText = ({ protocol, recorded }) => {
   if (protocol.length) return `For ${protocol.join(', ')}`;
-  return recorded.length ? `Not in a protocol, used on ${recorded.slice(0, 2).join(', ')}` : 'Not in a protocol';
+  return recorded.length ? `Used on ${recorded.slice(0, 2).join(', ')}` : '';
 };
+// Three lists, one product in one of them. What no service's protocol names is apart from Running low (owner 2026-12-24).
+const groupOf = ({ forVisits, services }) => {
+  if (forVisits) return 'Needed for visits';
+  return services && !services.protocol.length ? 'Not in a protocol' : 'Running low';
+};
+const GROUPS = ['Needed for visits', 'Running low', 'Not in a protocol'];
 
 // What else is low and not on the list yet. `alone`: nothing is listed above it (an empty cart, the Truck page), so it
 // also says when there is nothing. What booked visits need comes first, apart from what is only running low. A name opens the
@@ -85,7 +91,7 @@ export function LowGroup({ alone, stockOrders, shown = [] }) {
   const waiting = data.low.map((item) => ({ ...item, ordersReadAt: data.readAt })).filter((item) => !stockOrders.stateOf(item).order?.onList && !(item.count === 1 && shown.includes(item.productId)));
   if (!waiting.length) return alone ? <div className="text-ink-secondary">{data.low.some((item) => shown.includes(item.productId)) ? 'Nothing else to buy.' : 'Nothing to buy.'}</div> : null;
   const add = (item) => stockOrders.setCount(item, stockOrders.stateOf(item).order, item.count);
-  const groups = [['Needed for visits', waiting.filter((item) => item.forVisits)], ['Running low', waiting.filter((item) => !item.forVisits)]];
+  const groups = GROUPS.map((title) => [title, waiting.filter((item) => groupOf(item) === title)]);
   return groups.filter(([, items]) => items.length).map(([title, items]) => (
     <section key={title} aria-label={title} className="order-cart-store">
       <h3 className="order-cart-title">{title}</h3>
@@ -94,7 +100,7 @@ export function LowGroup({ alone, stockOrders, shown = [] }) {
         return (
           <ProductRow key={item.productId} photo={<ProductPhoto url={item.order.photoUrl} size={64} />} name={item.name} error={state.error}
             url={`/admin/inventory?tab=products&productId=${encodeURIComponent(item.productId)}`}
-            note={<>{item.note}<br />{`Buy ${item.count} \u00d7 ${item.order.orderSize.label}`}{item.services && <><br />{servicesText(item.services)}</>}</>}>
+            note={<>{item.note}<br />{`Buy ${item.count} \u00d7 ${item.order.orderSize.label}`}{item.services && servicesText(item.services) && <><br />{servicesText(item.services)}</>}</>}>
             <Button variant="primary" loading={state.busy} aria-label={`Add ${item.name}`} onClick={() => add(item)}>Add</Button>
           </ProductRow>
         );

@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 // The two views of one truck, the same for its technician and for the office. Stock is never red.
-import { ProductPhotoById } from '../../../components/ProductPhoto';
+import ProductPhoto, { ProductPhotoById } from '../../../components/ProductPhoto';
 import { Check, Fuel } from 'lucide-react';
 import { Badge, Button, Card, CardBody, buttonStyles, cn, useUiDensity } from '../../../components/ui';
 import { ProductRow } from '../../../components/schedule/CartParts';
@@ -92,6 +92,33 @@ function GateRow({ stop, isAdmin }) {
 
 const noStops = (dayName) => (dayName ? `No stops ${dayName}.` : 'No stops left today.');
 
+const stopsText = (stops) => `${stops.length === 1 ? 'Stop' : 'Stops'} ${stops.join(', ')}`;
+
+// A reminder, nothing to tap (owner 2026-12-24): each tool once, with the stops it is for. Pictures first, then what has none yet.
+function BringCard({ items }) {
+  const pictured = items.filter((item) => item.photo);
+  const plain = items.filter((item) => !item.photo);
+  return (
+    <Card>
+      <CardBody>
+        <h3 className="order-cart-title">Bring</h3>
+        {pictured.length > 0 && (
+          <ul className="m-0 mt-3 grid list-none grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-4 p-0">
+            {pictured.map((item) => (
+              <li key={item.key} className="text-center">
+                <span className="flex justify-center"><ProductPhoto url={item.photo} size={96} /></span>
+                <span className="mt-2 block break-words font-semibold text-zinc-900">{item.name}</span>
+                <span className="block text-ink-secondary u-nums">{stopsText(item.stops)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {plain.length > 0 && <ul className="m-0 mt-3 list-none p-0">{plain.map((item) => <StopLine key={item.key} name={item.name} value={stopsText(item.stops)} />)}</ul>}
+      </CardBody>
+    </Card>
+  );
+}
+
 export function ReadyView({ row, isAdmin, dayName }) {
   const stockOrders = useStockOrders();
   const items = new Map(row.stock.map((item) => [item.productId, item]));
@@ -99,16 +126,17 @@ export function ReadyView({ row, isAdmin, dayName }) {
   const products = [...row.products].sort((a, b) => Number(items.has(b.productId)) - Number(items.has(a.productId)));
   const optional = row.stock.filter((item) => !planned.has(item.productId));
   const listed = products.length + optional.length > 0;
-  const bring = row.tools.length + row.gates.length > 0;
+  const missing = row.tools.length + row.gates.length > 0;
   return (
     <div className="space-y-4">
       {!row.stops.length && <div className="text-ink-secondary">{noStops(dayName)}</div>}
-      {bring && (
+      {missing && (
         <Section title="Missing">
           {row.tools.map(({ tool, stops }) => <PlainRow key={tool} title={tool} note={`Not on the truck, ${forStops(stops)}`} />)}
           {row.gates.map((stop) => <GateRow key={stop.key} stop={stop} isAdmin={isAdmin} />)}
         </Section>
       )}
+      {row.bring.length > 0 && <BringCard items={row.bring} />}
       {listed && (
         <Section title="Load">
           {products.map((product) => <LoadRow key={product.productId} product={product} item={items.get(product.productId)} stockOrders={stockOrders} />)}
@@ -131,7 +159,7 @@ function StopLine({ name, value, short, photo }) {
 
 function StopCard({ stop }) {
   const held = new Set(stop.stock.filter((item) => item.status === 'hold').map((item) => item.productId));
-  const lines = stop.products.length + stop.tools.length + Number(stop.gateCode) > 0;
+  const lines = stop.products.length + stop.gear.length + stop.tools.length + Number(stop.gateCode) > 0;
   return (
     <Card data-testid={`truck-stop-${stop.number}`}>
       <div className="flex items-start gap-3 px-4 py-3">
@@ -140,7 +168,7 @@ function StopCard({ stop }) {
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="break-words font-semibold text-zinc-900">{stop.services.join(', ')}</div>
-              <div className="text-ink-secondary">{[clock(stop.windowStart), stop.customer.city].filter(Boolean).join(', ')}</div>
+              <div className="text-ink-secondary">{[clock(stop.windowStart), stop.customer.customerName, stop.customer.city].filter(Boolean).join(', ')}</div>
             </div>
             <StateTag state={stop.state} short={stop.short} />
           </div>
@@ -150,6 +178,7 @@ function StopCard({ stop }) {
                 const short = held.has(product.productId);
                 return <StopLine key={product.productId} name={product.name} short={short} photo={<span className="block w-10 shrink-0"><ProductPhotoById productId={product.productId} size={40} /></span>} value={[amountText(product), short && 'short'].filter(Boolean).join(', ')} />;
               })}
+              {stop.gear.length > 0 && <li className="py-1"><span className="text-ink-secondary">Bring </span>{stop.gear.map((item) => item.name).join(', ')}</li>}
               {stop.tools.map((tool) => <StopLine key={tool} name={tool} value="Missing" short />)}
               {stop.gateCode && <StopLine name="Gate code" value="None saved" short />}
             </ul>
