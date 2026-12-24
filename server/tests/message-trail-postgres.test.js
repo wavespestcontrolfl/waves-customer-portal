@@ -178,6 +178,26 @@ jest.setTimeout(60000);
     expect(records[1].note).toMatch(/only the newest open estimate/);
   });
 
+  test('a reminder skipped for a late booking, an open with no delivery notice, and the completed notice are all reported', async () => {
+    const c = await person();
+    const { etDateString, addETDays } = require('../utils/datetime-et');
+    const [visit] = await db('scheduled_services').insert({ customer_id: c.id, scheduled_date: etDateString(addETDays(new Date(), 2)), window_start: '09:00', window_end: '10:00', service_type: 'Pest Control', status: 'confirmed' }).returning('id');
+    await db('appointment_reminders').where({ scheduled_service_id: visit.id }).del();
+    await db('appointment_reminders').insert({ customer_id: c.id, source: 'admin', scheduled_service_id: visit.id, service_type: 'Pest Control', appointment_time: addETDays(new Date(), 2) });
+    const reminder = await trace(c, 'reminder');
+    expect(reminder.records[0].because).toMatch(/3-day reminder was skipped: .*less than 3 days ahead/);
+    expect(reminder.reason_on_file).toBe(true);
+    // The same late booking says nothing about why a confirmation did not arrive.
+    expect(await trace(c, 'confirmation')).toMatchObject({ reason_on_file: false });
+
+    await email(c, 'estimate.delivery', { status: 'sent', opened_at: new Date() });
+    expect((await trace(c, 'estimate')).tries[0].result).toBe('opened, with no delivery notice on file');
+
+    await db('notifications').insert({ recipient_type: 'customer', recipient_id: c.id, category: 'service', title: 'Service completed', body: 'x', read_at: new Date(), metadata: JSON.stringify({ pushState: 'accepted' }) });
+    expect((await trace(c, 'report')).tries).toEqual([expect.objectContaining({ by: 'app notice', what: 'Service completed', result: 'sent to their phone', opened: true })]);
+    await db('notifications').where({ recipient_id: c.id }).del();
+  });
+
   test('nothing sent and nothing stopping it: no reason is on file', async () => {
     const trail = await trace(await person(), 'estimate');
     expect(trail).toMatchObject({ tries: [], records: [], reason_on_file: false });

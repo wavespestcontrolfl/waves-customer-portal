@@ -34,7 +34,7 @@ const KINDS = {
   confirmation: { purposes: ['appointment_confirmation', 'appointment', 'call_booking_confirmation'], texts: /^(appointment_)?confirmation$/, emails: ['appointment.confirmation'], app: /confirmed/i, setting: 'appointment_confirmation', template: 'appointment.confirmation' },
   reminder: { purposes: ['appointment_reminder_72h', 'appointment_reminder_24h'], texts: /reminder_72h|^appointment_reminder/, emails: ['appointment.reminder'], app: /appointment reminder/i, setting: ['appointment_reminder_72h', 'appointment_reminder_24h'], template: 'appointment.reminder_24h' },
   on_the_way: { purposes: ['tech_en_route', 'tech_arrived'], texts: /^tech_/, emails: ['appointment.en_route', 'appointment.tech_arrived'], app: /en route|on the way|arrived/i, setting: ['tech_en_route', 'tech_arrived'], template: 'appointment.en_route' },
-  report: { purposes: ['service_completion'], texts: /^service_(complete|report)/, emails: ['service.report', 'service.visit_summary'], app: /report is ready/i, setting: 'service_completion', template: 'service.report_ready' },
+  report: { purposes: ['service_completion'], texts: /^service_(complete|report)/, emails: ['service.report', 'service.visit_summary'], app: /report is ready|^service completed/i, setting: 'service_completion', template: 'service.report_ready' },
   receipt: { purposes: ['payment_receipt'], texts: /receipt/, emails: ['invoice.receipt'], app: /receipt/i, setting: 'payment_receipt', template: 'invoice.receipt' },
   // A visit's report text that carries the bill is named for it ("service_report_v1_with_invoice").
   bill: { purposes: ['payment_link', 'billing', 'late_payment', 'balance_reminder', 'payer_payment_link'], texts: /invoice/, emails: ['invoice.sent', 'invoice.followup'], app: /invoice|bill/i, setting: 'payment_link', template: 'invoice.sent' },
@@ -137,7 +137,8 @@ function emailReason(text, quoted = text) {
 
 function emailResult(row) {
   if (row.delivered_at || row.status === 'delivered') return { result: row.opened_at ? 'delivered and opened' : 'delivered' };
-  if (row.status === 'sent') return { result: 'sent, delivery not confirmed' };
+  // An open can be saved before, or without, the delivery notice.
+  if (row.status === 'sent') return { result: row.opened_at ? 'opened, with no delivery notice on file' : 'sent, delivery not confirmed' };
   if (row.status === 'queued') return { result: 'waiting to go' };
   return { result: row.status === 'blocked' ? 'stopped' : 'not delivered', because: emailReason(row.error_message || row.status, row.error_message) };
 }
@@ -174,7 +175,7 @@ const closedReminder = (sent, sentAt) => {
 const TO_PAYER = { to_payer: true, note: 'Another payer is billed, so this goes to the payer and not to the customer.' };
 
 const RECORDS = {
-  async reminder(customer, since) {
+  async reminder(customer, since, kind) {
     const link = await linkFor('appointment', customer);
     const rows = await db('scheduled_services as s').leftJoin('appointment_reminders as r', 'r.scheduled_service_id', 's.id')
       .where('s.customer_id', customer.id).where('s.scheduled_date', '>=', etDateString(new Date(since))).orderByRaw('ABS(s.scheduled_date - ?::date)', [etDateString()]).limit(MAX_RECORDS)
@@ -186,7 +187,7 @@ const RECORDS = {
       if (r.suppressed_by_sibling) return { ...base, due: 'no', because: 'Another visit at the same stop carries the reminder.' };
       const late = r.appointment_time && new Date(r.appointment_time) - new Date(r.set_up_at) < 72 * 3600000;
       return {
-        ...base, due: r.cancelled || r.windows_preclosed ? 'closed' : 'yes', confirmation: closedReminder(r.confirmation_sent, r.confirmation_sent_at),
+        ...base, due: r.cancelled || r.windows_preclosed ? 'closed' : 'yes', ...(late && kind === 'reminder' ? { because: 'The 3-day reminder was skipped: the visit was booked less than 3 days ahead.' } : {}), confirmation: closedReminder(r.confirmation_sent, r.confirmation_sent_at),
         three_day_reminder: late ? 'not due: booked less than 3 days ahead' : closedReminder(r.reminder_72h_sent, r.reminder_72h_sent_at),
         day_before_reminder: closedReminder(r.reminder_24h_sent, r.reminder_24h_sent_at), ...link(r.id),
       };
@@ -295,7 +296,7 @@ async function messageTrail(customer, { kind = null, days = 14 } = {}) {
   const missing = [];
   const [sentTexts, sentEmails, notices, records, now] = await Promise.all([
     texts(customer.id, since, kind, missing), emails(customer, since, kind, missing), appNotices(customer.id, since, kind, missing),
-    kind ? read(`${purposeWords(kind)} records`, missing, () => RECORDS[kind](customer, since)) : [], stoppedNow(customer, kind, missing),
+    kind ? read(`${purposeWords(kind)} records`, missing, () => RECORDS[kind](customer, since, kind)) : [], stoppedNow(customer, kind, missing),
   ]);
   // The same app notice is on file twice: the message log and the app's own list, which knows more.
   const listed = (t) => t.by === 'app notice' && notices.some((n) => Math.abs(new Date(n.at) - new Date(t.at)) < 120000);
