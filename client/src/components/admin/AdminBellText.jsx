@@ -55,7 +55,7 @@ export default function AdminBellText({ n, onSent, onClose }) {
       {state === 'loading' && <div className="admin-bell-done-sub">Loading</div>}
       {draft && (
         <BoxWithTools value={body} tools={<DictationButton disabled={state !== 'ready'} onAppend={(words) => setBody((b) => `${b} ${words}`.trim())} />}>
-          <Textarea aria-label="Text" rows={6} value={body} disabled={state !== 'ready'} onChange={(e) => setBody(e.target.value)} className="w-full" />
+          <Textarea aria-label="Text" data-own-mic="true" rows={6} value={body} disabled={state !== 'ready'} onChange={(e) => setBody(e.target.value)} className="w-full" />
         </BoxWithTools>
       )}
       {error && <div role="alert" className="admin-bell-error">{error}</div>}
