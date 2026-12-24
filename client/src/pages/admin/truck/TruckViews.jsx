@@ -69,7 +69,7 @@ function ProductPicture({ productId }) {
 }
 
 function ErrandTile({ errand }) {
-  if (errand.gas) return <Slide picture={<Icon of={Fuel} />} name={`Get gas (${errand.gas}% left)`} />;
+  if (errand.key === 'gas') return <Slide picture={<Icon of={Fuel} />} name={`Get gas (${errand.gas}% left)`} />;
   return <Slide picture={<BrandLogo name={errand.store.name} website={errand.store.website} size="lg" />} name={`Stop at ${errand.store.name}`} />;
 }
 

@@ -100,6 +100,20 @@ describe('TruckPage', () => {
     expect(screen.queryByRole('button', { name: 'Add Product A' })).toBeNull();
   });
 
+  it('an empty tank reads as 0%, and a picked day that has passed gives way to the day the server sends', async () => {
+    const day = '2099-01-02';
+    answers['/tech/truck-day'] = { ...answers['/tech/truck-day'], date: day, trucks: [truck('t1', 'Truck A')], gas: { t1: { percent: 0, readAt: new Date().toISOString() } } };
+    answers[`/admin/schedule?date=${day}`] = { services: [visit('1', 't1', 'Sam')] };
+    // The server moves a day that is over on to the next route.
+    answers['/tech/truck-day?date=2099-01-03'] = answers['/tech/truck-day'];
+    mount('admin');
+    expect(await screen.findByText('Get gas (0% left)')).toBeTruthy();
+    fireEvent.click(screen.getByRole('option', { name: 'Saturday, January 3, 2099' }));
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/tech/truck-day?date=2099-01-03'));
+    expect(await screen.findByText('Get gas (0% left)')).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'Friday, January 2, 2099' }).getAttribute('aria-selected')).toBe('true');
+  });
+
   it('leaves out what has no reading, and says so when nothing loads', async () => {
     answers['/tech/truck-day'] = { date: etDateString(), trucks: [], gas: {}, missingGateCodes: [] };
     const page = mount('admin', '/admin/dispatch?tab=truck&tech=t2');
