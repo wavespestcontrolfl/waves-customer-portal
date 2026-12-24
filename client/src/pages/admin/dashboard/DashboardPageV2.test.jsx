@@ -79,7 +79,6 @@ const CORE_KPIS = {
 
 const FIXTURES = {
   "/admin/kpi-targets": { targets: [] },
-  "/admin/command-center/stale-visits": { visits: [] },
   "/admin/dashboard": {
     kpis: {
       revenueMTD: 497,
@@ -149,17 +148,6 @@ const FIXTURES = {
       expiring_cards_60_days: 0,
       charged_this_month: 4,
     },
-  },
-  "/admin/dashboard/alerts": {
-    alerts: [
-      {
-        id: "ar_overdue",
-        severity: "critical",
-        label: "$2.4k overdue AR",
-        href: "/admin/invoices",
-        amount: 2410,
-      },
-    ],
   },
   "/admin/dashboard/core-kpis": CORE_KPIS,
   "/admin/dashboard/funnel": {
@@ -377,18 +365,12 @@ describe("DashboardPageV2 sections", () => {
     renderPage();
     await screen.findByRole("heading", { name: "Dashboard", level: 1 });
 
-    // TODAY — consolidated Alerts handoff + the completion tile + collapsible extra reports.
+    // TODAY — the completion tile + collapsible extra reports.
     // The completion gauge card repeated the tile and is gone (owner 2026-12-21).
     expect(document.getElementById("today")).toContainElement(
       screen.getByText("Service Completion"),
     );
     expect(screen.queryByText("Today's Completion")).not.toBeInTheDocument();
-    expect(document.getElementById("today")).toContainElement(
-      screen.getByRole("link", { name: "Open alerts" }),
-    );
-    expect(document.getElementById("today")).toContainElement(
-      screen.getByRole("link", { name: "Board alerts" }),
-    );
     expect(document.getElementById("today")).toContainElement(
       screen.getByText("Weekly ops scoreboard"),
     );
@@ -701,30 +683,4 @@ describe("DashboardPageV2 sections", () => {
     expect(screen.getAllByText(/ · card balance not counted$/)).toHaveLength(2);
     expect(screen.getByText(/Online time-picker conversion/)).toHaveTextContent("unavailable");
   }, 30000);
-
-  it("passes the alerts response's failed checks to the action inbox instead of All clear", async () => {
-    const fetchFixture = adminFetch.getMockImplementation();
-    adminFetch.mockImplementation((path, options) => path.includes("/dashboard/alerts")
-      ? Promise.resolve({ asOf: "2026-11-05", alerts: [], failures: [{ id: "ar_overdue_60" }], hasCritical: false })
-      : fetchFixture(path, options));
-    renderPage();
-    await waitFor(() => expect(within(document.getElementById("today")).getByText(/1 check couldn't run: invoices 60\+ days overdue/)).toBeInTheDocument());
-    const today = document.getElementById("today");
-    expect(within(today).getByText("incomplete")).toBeInTheDocument();
-    expect(within(today).queryByText(/All clear/)).not.toBeInTheDocument();
-  });
-
-  it("counts the critical alerts in the Today summary, without the standing ones", async () => {
-    const fetchFixture = adminFetch.getMockImplementation();
-    adminFetch.mockImplementation((path, options) => path.includes("/dashboard/alerts")
-      ? Promise.resolve({ alerts: [
-        { id: "failed_payments", severity: "critical", label: "Failed payments", href: "/admin/invoices" },
-        { id: "drafts", severity: "warn", label: "Drafts", href: "/admin/invoices" },
-        { id: "backlog", severity: "critical", tier: "standing", label: "Backlog", href: "/admin/customers" },
-      ] })
-      : fetchFixture(path, options));
-    renderPage();
-    expect(await screen.findByText("2 open alerts · 1 critical · 0 overdue visits")).toBeInTheDocument();
-  });
-
 });

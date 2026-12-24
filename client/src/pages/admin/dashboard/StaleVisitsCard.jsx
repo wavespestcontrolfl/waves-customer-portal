@@ -6,9 +6,8 @@ import { RowLink } from "./RowLink";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { formatETDateOnly } from "../../../lib/timezone";
 
-// TODAY-section exception card: past-dated visits still sitting in an open
-// status (pending/confirmed/en_route/on_site) — the backlog the day-scoped
-// Action Inbox alerts never see. Fed by /admin/command-center/stale-visits;
+// Schedule follow-ups card: past-dated visits still sitting in an open
+// status (pending/confirmed/en_route/on_site). Fed by /admin/command-center/stale-visits;
 // each row deep-links to the dispatch Day view for its scheduled date so the
 // operator lands on the day that still shows the visit as open. Only a
 // successfully loaded empty backlog hides the card; failures remain visible.
@@ -321,6 +320,22 @@ function shouldHideStaleCard(activeData, view, filtered, normalizedQuery, pendin
   if (!activeData && !pending) return true;
   if (activeData && view.isEmpty) return true;
   return Boolean(normalizedQuery && !filtered.hasMatchedRows && !view.hasMore && !view.hasSectionError);
+}
+
+// The card with its own read, on Schedule follow-ups.
+export function OverdueVisits({ refreshKey }) {
+  const [state, setState] = useState({ data: null, error: null, pending: true });
+  const [retries, setRetries] = useState(0);
+  useEffect(() => {
+    let on = true;
+    setState((prev) => ({ ...prev, pending: true }));
+    adminFetch("/admin/command-center/stale-visits").then(
+      (data) => { if (on) setState({ data, error: null, pending: false }); },
+      (error) => { if (on) setState((prev) => ({ ...prev, error, pending: false })); },
+    );
+    return () => { on = false; };
+  }, [refreshKey, retries]);
+  return <StaleVisitsCard {...state} onRetry={() => setRetries((count) => count + 1)} />;
 }
 
 export default function StaleVisitsCard({ data, error, pending = false, onRetry, query = "" }) {

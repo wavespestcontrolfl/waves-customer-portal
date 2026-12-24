@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { useIntelligenceBarActions } from '../../hooks/useIntelligenceBarPageData';
 import { staffRoleFromToken } from '../../lib/adminAlertRow';
+import AdminBellText from './AdminBellText';
 import AuthenticatedCallAudio from './AuthenticatedCallAudio';
 
 // Close-only server actions share identical fenced close + commitment-settle
@@ -146,7 +147,7 @@ function ConfirmActionBar({ confirming, busy, busyId, onConfirm, onCancel }) {
   );
 }
 
-function PrimaryActionButtons({ n, replyHref, draftQuoteUrl, openHref, openLabel, mainActions, keepOpen, busy, busyId, onReply, onOpenReport, onOpen, onTapAction }) {
+function PrimaryActionButtons({ n, replyHref, draftQuoteUrl, openHref, openLabel, mainActions, keepOpen, busy, busyId, onReply, onText, onOpenReport, onOpen, onTapAction }) {
   // A bell card opens on a tap anywhere, so its other actions replace Open. `keepOpen`: the card itself does not open.
   const showOpen = openHref && (keepOpen || (!replyHref && !draftQuoteUrl && mainActions.length === 0));
   return (
@@ -166,6 +167,11 @@ function PrimaryActionButtons({ n, replyHref, draftQuoteUrl, openHref, openLabel
           {busyId === a.id ? '\u2026' : SHORT_LABELS[a.id] || a.label}
         </button>
       ))}
+      {onText && (
+        <button type="button" className={BTN} disabled={busy} onClick={onText}>
+          {n.text === 'estimate' ? 'Send' : 'Text'}
+        </button>
+      )}
       {showOpen && (
         <button type="button" className={BTN} onClick={onOpen}>
           {openLabel}
@@ -264,11 +270,13 @@ export default function AdminBellActions(props) {
     onReply, onRunAction, onDone, onOpenReport, onOpen, onAsked, keepOpen, doneBusy,
   } = props;
   const runner = useRowActionRunner(onRunAction);
+  const [texting, setTexting] = useState(false);
 
   const confirming = runner.confirmId ? actions.find((a) => a.id === runner.confirmId) : null;
   const { mainActions, closeAction } = partitionAdminRowActions(actions);
   const errorEl = runner.failed ? <div role="alert" className="admin-bell-error">Couldn&apos;t do that. Try again.</div> : null;
 
+  if (texting) return <AdminBellText n={n} onSent={(note) => onDone(null, n, note)} onClose={() => setTexting(false)} />;
   if (confirming) {
     return (
       <>
@@ -291,7 +299,7 @@ export default function AdminBellActions(props) {
         <PrimaryActionButtons
           n={n} replyHref={replyHref} draftQuoteUrl={draftQuoteUrl} openHref={openHref} openLabel={openLabel}
           mainActions={mainActions} keepOpen={keepOpen} busy={runner.busy} busyId={runner.busyId}
-          onReply={onReply} onOpenReport={onOpenReport} onOpen={onOpen} onTapAction={runner.tapAction}
+          onReply={onReply} onText={n.text && !replyHref ? () => setTexting(true) : null} onOpenReport={onOpenReport} onOpen={onOpen} onTapAction={runner.tapAction}
         />
         <CloseRowButton
           n={n} closeAction={closeAction} allowDone={allowDone} doneBusy={doneBusy}

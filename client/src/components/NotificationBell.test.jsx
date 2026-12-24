@@ -1879,6 +1879,16 @@ describe('NotificationBell 8 AM banner link (?bell=open)', () => {
     expect(await screen.findByText('Alert settings fixture')).toBeInTheDocument();
   });
 
+  it('opens when a redirect from another page lands on ?bell=open after the bell has mounted', async () => {
+    window.history.replaceState(null, '', '/admin/alerts');
+    const { rerender } = render(<NotificationBell type="admin" pathname="/admin/alerts" />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    window.history.replaceState(null, '', '/admin/dashboard?bell=open');
+    rerender(<NotificationBell type="admin" pathname="/admin/dashboard" />);
+    expect(await screen.findByRole('dialog', { name: 'Notifications' })).toBeInTheDocument();
+    expect(window.location.search).toBe('');
+  });
+
   it('a tapped link without bell=open, or with another value, leaves the panel shut', async () => {
     window.history.replaceState(null, '', '/admin/today?bell=closed');
     render(<NotificationBell type="admin" />);

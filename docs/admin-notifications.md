@@ -103,7 +103,7 @@ How: `buttons: { kind, items: [{ id, label, prompt?, args? }] }` in the spec, ke
 `id` is a slug; `label` is at most 32 characters; `prompt` is one sentence of at most 110 characters
 that the bell asks before it sends (give one to any step the bell cannot undo); `args` holds up to
 four short strings or numbers that the handler checks again at the tap. `composeAdminAlert` checks
-the shape and the section 3 tokens in labels and prompts. The Alerts page Feed shows the same buttons as the bell. The bell list serves a row's buttons as
+the shape and the section 3 tokens in labels and prompts. The bell list serves a row's buttons as
 `actions` (`{ id, label, prompt }`) to the admin role only, on open rows, while the kind's gate is
 on. A kind whose buttons depend on the record as it stands now gives its handler `visibleItems(rows)`:
 one read for that kind's rows on the page, answering which stored buttons each row serves (a row it

@@ -1,0 +1,141 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import NotificationBell from '../NotificationBell';
+import { adminFetch } from '../../lib/adminFetch';
+
+vi.mock('../../lib/adminFetch', async (load) => ({ ...(await load()), adminFetch: vi.fn() }));
+
+const ID = '00000000-0000-4000-8000-0000000000c1';
+const answer = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
+const row = (over = {}) => ({
+  id: ID, category: 'estimate', title: 'Estimates: Dana Example viewed the estimate', body: 'Two views today.',
+  link: '/admin/estimates?estimateId=est-1', created_at: new Date().toISOString(), read_at: null, version: 'v1',
+  metadata: { dedupeKey: 'estimate-viewed:est-1', estimateId: 'est-1' }, text: 'draft',
+  actions: [{ id: 'call', label: 'Call' }], ...over,
+});
+const preview = { editVersion: 'e1', messageVersion: 'm1', messages: { sms: 'Hi Dana, your estimate: https://example.test/e/1 Reply STOP to opt out.' } };
+const sends = (path) => adminFetch.mock.calls.filter(([url]) => url === path).map(([, options]) => options.body);
+let puts;
+
+async function open(n, routes) {
+  global.fetch = vi.fn(async (url, options = {}) => {
+    if (options.method === 'PUT') puts.push([String(url), options.body && JSON.parse(options.body)]);
+    if (options.method === 'PUT') return answer({ success: true });
+    return answer(String(url).includes('/unread-count') ? { count: 1 } : { notifications: [n] });
+  });
+  adminFetch.mockImplementation(async (path) => routes[path]());
+  render(<NotificationBell type="admin" />);
+  fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+  await screen.findByRole('group', { name: 'Alert actions' });
+}
+const buttons = () => Array.from(screen.getByRole('group', { name: 'Alert actions' }).querySelectorAll('button')).map((b) => b.textContent);
+
+beforeEach(() => {
+  puts = [];
+  localStorage.setItem('waves_admin_token', `h.${btoa(JSON.stringify({ role: 'admin' })).replace(/=+$/, '')}.s`);
+});
+afterEach(() => { cleanup(); localStorage.clear(); vi.resetAllMocks(); });
+
+describe('Text on a notification', () => {
+  const draftPath = `/admin/notifications/${ID}/text-draft`;
+  const smsPath = '/admin/communications/sms';
+  const draft = () => answer({ to: '+15555550100', customerId: 'cust-1', body: 'Hi Dana, any questions?' });
+
+  it('opens in the row already written, sends what the person left in the box, and closes the row', async () => {
+    await open(row(), { [draftPath]: draft, [smsPath]: () => answer({ success: true }) });
+    expect(buttons()).toEqual(['Call', 'Text', 'View', 'Done']);
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
+    const box = await screen.findByDisplayValue('Hi Dana, any questions?');
+    expect(sends(smsPath)).toEqual([]);
+    fireEvent.change(box, { target: { value: 'Hi Dana, want me to book it?' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(puts).toContainEqual([expect.stringContaining(`${ID}/done`), { version: 'v1', resolution: 'Text sent' }]));
+    expect(sends(smsPath)).toEqual([{ to: '+15555550100', customerId: 'cust-1', body: 'Hi Dana, want me to book it?' }]);
+    await waitFor(() => expect(screen.queryByText(/viewed the estimate/)).not.toBeInTheDocument());
+  });
+
+  it('says the text went even when the row could not be closed', async () => {
+    await open(row(), { [draftPath]: draft, [smsPath]: () => answer({ success: true }) });
+    const list = global.fetch;
+    global.fetch = vi.fn((url, options) => (String(url).endsWith('/done') ? Promise.resolve(answer({ error: 'changed' }, 409)) : list(url, options)));
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
+    await screen.findByDisplayValue('Hi Dana, any questions?');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText('Text sent')).toBeInTheDocument();
+  });
+
+  it('keeps the words and lets the person try again when nothing was sent', async () => {
+    await open(row(), { [draftPath]: draft, [smsPath]: () => answer({ error: 'This number opted out.' }, 422) });
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
+    await screen.findByDisplayValue('Hi Dana, any questions?');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('This number opted out.');
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+    expect(puts.some(([url]) => url.includes('/done'))).toBe(false);
+  });
+
+  it.each([
+    ['the server failed', () => answer({ error: 'boom' }, 500)],
+    ['the connection dropped', () => { throw new TypeError('Failed to fetch'); }],
+    ['the carrier never answered', () => answer({ error: 'x', deliveryOutcome: 'unknown' }, 422)],
+  ])('never offers a second send when %s', async (_why, reply) => {
+    await open(row(), { [draftPath]: draft, [smsPath]: reply });
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
+    await screen.findByDisplayValue('Hi Dana, any questions?');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('It may have been sent.');
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+  });
+
+  it('says why when the server has no text to offer', async () => {
+    await open(row(), { [draftPath]: () => answer({ error: 'No phone number on file.' }, 409) });
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
+    expect(await screen.findByText('No phone number on file.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(buttons()).toContain('Text');
+  });
+});
+
+describe('Send on an estimate that never went out', () => {
+  const unsent = row({ text: 'estimate', metadata: { dedupeKey: 'estimate-unsent:est-1', estimateId: 'est-1' }, actions: [] });
+  const previewPath = '/admin/estimates/est-1/send-preview';
+  const sendPath = '/admin/estimates/est-1/send';
+
+  it("sends through the estimate's own send, with an edit only when there is one", async () => {
+    await open(unsent, { [previewPath]: () => answer(preview), [sendPath]: () => answer({ success: true }) });
+    expect(buttons()).toEqual(['Send', 'View', 'Done']);
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await screen.findByDisplayValue(preview.messages.sms);
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(puts).toContainEqual([expect.stringContaining('/done'), { version: 'v1', resolution: 'Estimate sent' }]));
+    expect(sends(sendPath)).toEqual([{ sendMethod: 'sms', expectedEditVersion: 'e1', messageVersion: 'm1', idempotencyKey: expect.any(String) }]);
+  });
+
+  it.each([
+    ['a block', { blockReason: 'Price needs review.' }, 'Price needs review.'],
+    ['an earlier send nobody can vouch for', { uncertainAttempt: true }, 'Open the estimate to send this one.'],
+    ['a palm count to confirm', { satellitePalmCount: 0 }, 'Open the estimate to send this one.'],
+    ['several versions', { groupVersions: { a: 1 } }, 'Open the estimate to send this one.'],
+  ])('leaves %s to the estimate page', async (_what, over, words) => {
+    await open(unsent, { [previewPath]: () => answer({ ...preview, ...over }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
+  });
+
+  it('never offers a second send when the estimate may have gone', async () => {
+    await open(unsent, { [previewPath]: () => answer(preview), [sendPath]: () => answer({ error: 'x', channels: { sms: { ok: false, uncertain: true } } }, 422) });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await screen.findByDisplayValue(preview.messages.sms);
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('It may have been sent.');
+  });
+});
+
+it.each([['stock-low:p1', 'Order'], ['stock-unit:p1', 'Fix'], ['visit-overdue:v1', 'View']])('names the way in on %s: %s', async (dedupeKey, label) => {
+  await open(row({ text: undefined, actions: [], metadata: { dedupeKey } }), {});
+  expect(buttons()).toEqual([label, 'Done']);
+});

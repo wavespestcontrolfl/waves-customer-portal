@@ -77,7 +77,7 @@ function heldCloseoutAlert({ count, label }) {
 const AUTOPAY_COVERAGE_TARGET_PCT = 50;
 
 // Standing health / hygiene alerts separated from urgent today's-fires items
-// in ActionInbox so permanent background counts (e.g. churn risk, autopay
+// in the dashboard alerts so permanent background counts (e.g. churn risk, autopay
 // coverage, unit review, duplicate review) never bury overdue AR or waiting
 // leads.
 const STANDING_ALERT_IDS = new Set([

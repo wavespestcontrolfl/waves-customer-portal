@@ -76,9 +76,7 @@ const FIXTURES = {
     leaderboard: [],
     membershipsSold: 1,
   },
-  "/admin/dashboard/alerts": { alerts: [] },
   "/admin/dashboard/today-completion": { total: 0, completed: 0 },
-  "/admin/command-center/stale-visits": { visits: [] },
   "/admin/dashboard/ops-scoreboard": { window: { from: "2026-07-01", to: "2026-07-07" } },
   "/admin/dashboard-ops/paid-callbacks": { items: [] },
   "/admin/dashboard/report-engagement": { total: { visits: 0 } },
@@ -240,7 +238,7 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     expect(document.getElementById("today")).not.toBeInTheDocument();
   });
 
-  it("omits header description copy on Today and links directly to Alerts", async () => {
+  it("omits header description copy on Today and has no Alerts card", async () => {
     render(
       <MemoryRouter initialEntries={["/admin/dashboard?tab=today"]}>
         <DashboardPageV2 />
@@ -248,6 +246,6 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     );
     await screen.findByRole("heading", { name: "Dashboard", level: 1 });
     expect(screen.queryByText("What is this?")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open alerts" })).toHaveAttribute("href", "/admin/alerts");
+    expect(screen.queryByText(/alerts/i)).not.toBeInTheDocument();
   });
 });

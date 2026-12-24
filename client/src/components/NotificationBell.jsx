@@ -144,6 +144,7 @@ function takeAlertCall() {
 const OPEN_LINK_EVENT = 'wavesadmin:openlink';
 const BELL_VIEWS = ['open', 'settings'];
 const bellViewIn = (params) => BELL_VIEWS.find((view) => view === params.get('bell')) || null;
+// It is looked for again on a page change: an old Alerts link gets there by a redirect, after the bell has mounted.
 function clearBellOpen() {
   let params;
   try { params = new URLSearchParams(window.location.search); } catch { return null; }
@@ -559,16 +560,16 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   // refresh can rewrite a standing alert's text in place, and the server
   // answers 409 when the row is no longer the text this admin saw. Then the
   // row stays and the list reloads, so the new text is what they see next.
-  const markDone = async (e, n) => {
-    e.stopPropagation();
-    e.preventDefault();
-    setActionNote(null);
+  const markDone = async (e, n, sent = null) => { // sent: a text went out from the row, so it is done
+    e?.stopPropagation();
+    e?.preventDefault();
+    setActionNote(sent);
     try {
-      await requestJson(`${basePath}/${n.id}/done`, { method: 'PUT', body: JSON.stringify({ version: n.version }) });
+      await requestJson(`${basePath}/${n.id}/done`, { method: 'PUT', body: JSON.stringify({ version: n.version, ...(sent && { resolution: sent }) }) });
     } catch (err) {
-      if (err?.status === 409) {
+      if (sent || err?.status === 409) {
         loadNotifications();
-        setActionNote(CHANGED_NOTE);
+        setActionNote(sent || CHANGED_NOTE);
         return;
       }
       setActionNote('Couldn\u2019t mark that alert done. Try again.');
@@ -678,7 +679,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
       clearTimeout(timer);
       window.removeEventListener(OPEN_LINK_EVENT, onOpenLink);
     };
-  }, [type, sessionReady]);
+  }, [type, sessionReady, pathname]);
 
   const markAllRead = async () => {
     try {

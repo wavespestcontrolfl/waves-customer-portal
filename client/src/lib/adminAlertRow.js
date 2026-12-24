@@ -140,6 +140,17 @@ export function replyLinkFor(n, type) {
   }
 }
 
+// What opening the record is called on the kinds a person acts on from the bell (owner 2026-12-24). Other rows open on a
+// tap of the row, or with Open.
+const OPEN_LABELS = {
+  'stock-low': 'Order', 'stock-unit': 'Fix', 'estimate-viewed': 'View', 'estimate-declined': 'View', 'estimate-expiring': 'View',
+  'estimate-unsent': 'View', 'invoice-overdue': 'View', 'visit-overdue': 'View', estimate_accepted: 'View', payment_failed: 'View',
+};
+export function openLabelFor(n) {
+  const meta = parsedMetadata(n);
+  return OPEN_LABELS[String(meta?.dedupeKey || '').split(':')[0]] || OPEN_LABELS[meta?.triggerKey] || null;
+}
+
 // The note shown when a stale alert is refused (409 'changed'), shared by the
 // Reopen and row-button paths.
 export const CHANGED_NOTE = 'That alert changed \u2014 the list was refreshed.';

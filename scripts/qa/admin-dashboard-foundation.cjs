@@ -205,7 +205,7 @@ async function main() {
     });
     const result = await page.evaluate(() => {
       // Scope to the navigation foundation this commit migrates. The rest of the
-      // dashboard (ActionInbox, the chart cards, the AI panel) still renders its
+      // dashboard (the chart cards, the AI panel) still renders its
       // own explicit text-11/text-13 and sub-44px controls, which UiSurface does
       // not override, so a whole-page scan fails before the nav is ever exercised.
       // Those panels come with their own migrations.

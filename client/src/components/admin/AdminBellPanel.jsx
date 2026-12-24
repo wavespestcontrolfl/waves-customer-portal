@@ -4,7 +4,7 @@ import { ChevronLeft, Settings, X } from 'lucide-react';
 import { lazyPanel } from '../LazyPanel';
 import AdminLink from './AdminLink';
 import '../../styles/admin-bell.css';
-import { titleWithoutArea } from '../../lib/adminAlertRow';
+import { openLabelFor, titleWithoutArea } from '../../lib/adminAlertRow';
 import AdminBellActions, { AdminVoicemailListen, MoreToggleButton } from './AdminBellActions';
 
 const PushSettingsV2 = lazyPanel(() => import('./PushSettingsV2'));
@@ -95,6 +95,7 @@ function AdminBellRow({ n, isMobile, helpers, handlers, onClose }) {
     void activateRow();
   };
 
+  const openLabel = openLabelFor(n);
   const cardClass = `admin-bell-card${unread ? ' admin-bell-card--unread' : ''}${expanded ? ' admin-bell-card--expanded' : ''}${href ? ' admin-bell-card--clickable waves-focus-ring' : ''}`;
 
   return (
@@ -119,7 +120,8 @@ function AdminBellRow({ n, isMobile, helpers, handlers, onClose }) {
         replyHref={helpers.replyLinkFor(n, 'admin')}
         draftQuoteUrl={helpers.draftQuoteLinkFor(n, 'admin')}
         openHref={href}
-        openLabel={/^review\b/i.test(title) ? 'Review' : 'Open'}
+        openLabel={openLabel || (/^review\b/i.test(title) ? 'Review' : 'Open')}
+        keepOpen={Boolean(openLabel)}
         fullText={helpers.fullTextFor(n, 'admin')}
         detailOpen={expanded}
         setDetailOpen={setExpanded}
@@ -229,9 +231,6 @@ function AdminBellBody({
             onClick={() => handlers.openLink('/admin/dispatch?tab=schedule&view=follow-ups')}>
             Schedule follow-ups
           </button>
-          <AdminLink href="/admin/alerts" className="admin-bell-settings-link waves-focus-ring" onClick={onClose}>
-            See all alerts {'\u2192'}
-          </AdminLink>
         </div>
       )}
     </>

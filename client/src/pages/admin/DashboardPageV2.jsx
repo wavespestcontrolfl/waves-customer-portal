@@ -97,8 +97,8 @@ function DashboardPageV2({ isMobile }) {
   const {
     data, kpis, compare, salesCapture, funnel, aging, mrrTrend, cohort, capAlloc,
     callsBySource, leadsBySource, channelMix, leadFunnel, serviceLines, mix,
-    revenueByCity, reviewTrend, today, billing, alerts, kpiHistory, ebitda, officeCost, crossSell, opsMetrics,
-    mrrBridge, recurringPlansBridge, revenueOverview, profitByZip, churnReasons, staleVisits, buyerView,
+    revenueByCity, reviewTrend, today, billing, kpiHistory, ebitda, officeCost, crossSell, opsMetrics,
+    mrrBridge, recurringPlansBridge, revenueOverview, profitByZip, churnReasons, buyerView,
     opsScoreboard, paidCallbacks, reportEngagement, cashForecast,
   } = values;
   const kpiTargets = useMemo(() => Object.fromEntries(
@@ -116,7 +116,7 @@ function DashboardPageV2({ isMobile }) {
   const rateLimited = Object.values(errors).some(isRateLimitError);
   const retryFeed = rateLimited || refreshing ? undefined : refresh;
   const hasMetricErrors = Object.entries(errors).some(
-    ([key, error]) => error && !["alerts", "today", "staleVisits"].includes(key) && !(key === "cashForecast" && isForbiddenError(error)),
+    ([key, error]) => error && key !== "today" && !(key === "cashForecast" && isForbiddenError(error)),
   );
 
   const navigate = useNavigate();
@@ -178,10 +178,8 @@ function DashboardPageV2({ isMobile }) {
         Too many requests. The dashboard will retry automatically.
       </ActionFeedback>}
 
-      {/* Alerts stay the first dashboard content, even with AI charts pinned. */}
       {sectionVisible("today") && (
-        <TodaySection alerts={alerts?.alerts ?? null} alertFailures={alerts?.failures}
-          alertsLoading={pending.alerts && !alerts} today={today} staleVisits={staleVisits}
+        <TodaySection today={today}
           buyerView={buyerView} opsScoreboard={opsScoreboard} paidCallbacks={paidCallbacks} recurringPlansBridge={recurringPlansBridge} capAlloc={capAlloc} opsMetrics={opsMetrics} compare={compare}
           errors={errors} pending={pending} onRetry={retryFeed} {...kpiStripProps} />
       )}
