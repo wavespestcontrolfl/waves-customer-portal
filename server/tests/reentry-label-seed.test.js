@@ -23,23 +23,23 @@ function knexWith(rows) {
   knex.transaction = (fn) => fn(knex);
   return knex;
 }
-const seed = (...rows) => reentryLabelSeed(rows.map((row) => row.id), knexWith(rows));
+const seed = (...rows) => reentryLabelSeed(rows.map((row) => row.id), 30, knexWith(rows));
 
-describe('the re-entry countdown seed from the picked products', () => {
+describe('the re-entry time from the picked products', () => {
   test.each([
-    ['a spray whose label says until dry', [SPRAY], { minutes: 0, note: 'Label: keep off until dry.' }],
-    ['a granule that is watered in is stricter than a spray', [SPRAY, GRANULE], { minutes: 0, note: 'Label: keep off until watered in and dry.' }],
-    ['label hours alone', [LONG], { minutes: 720, note: 'Label: 12 hours (Fixture Long).' }],
-    ['label hours beside a condition say both', [SPRAY, LONG, GRANULE], { minutes: 720, note: 'Label: 12 hours (Fixture Long). Label: keep off until watered in and dry.' }],
-    ['label hours never hide a product that is not confirmed', [LONG, SILENT], { minutes: 720, note: 'Label: 12 hours (Fixture Long). Label re-entry time not confirmed: Fixture Silent.' }],
-    ['a product with no label time is named, never guessed', [SPRAY, SILENT], { minutes: 0, note: 'Label re-entry time not confirmed: Fixture Silent.' }],
+    ['a spray whose label says until dry', [SPRAY], { minutes: 30, time: 'Once dry' }],
+    ['a granule that is watered in is stricter than a spray', [SPRAY, GRANULE], { minutes: 30, time: 'Once watered in and dry' }],
+    ['label hours alone', [LONG], { minutes: 720, time: '12 hours' }],
+    ['label hours beside a condition say both', [SPRAY, LONG, GRANULE], { minutes: 720, time: '12 hours and once watered in and dry' }],
+    ['a product with no confirmed label leaves the minutes the report counts down', [SPRAY, SILENT], { minutes: 30, time: '30 minutes' }],
+    ['the longest known hours still stand beside it', [LONG, SILENT], { minutes: 720, time: '12 hours' }],
   ])('%s', async (_name, rows, expected) => {
     expect(await seed(...rows)).toEqual(expected);
   });
 
   test('no products, or none that resolve: no label seed', async () => {
-    expect(await reentryLabelSeed([], knexWith([]))).toBeNull();
-    expect(await reentryLabelSeed([ID(9)], knexWith([]))).toBeNull();
+    expect(await reentryLabelSeed([], 30, knexWith([]))).toBeNull();
+    expect(await reentryLabelSeed([ID(9)], 30, knexWith([]))).toBeNull();
   });
 
   test('product ids are uuids only, each once', () => {

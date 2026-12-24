@@ -1,14 +1,10 @@
-// What the Wrap-up re-entry countdown starts from for the products picked on the screen. The minutes come from
-// productReentryFloor, the floor the completion applies, so the screen shows what the customer's report will count down.
-// The words come from the report's own re-entry rule (service-report/lawn-report-facts.js visitReentry).
+// The one re-entry line a lawn completion shows, from the labels of the products picked on the screen. The minutes
+// come from productReentryFloor, the floor the completion applies. The words come from the report's own re-entry rule (service-report/lawn-report-facts.js visitReentry).
 const db = require('../models/db');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_PRODUCTS = 50;
-const RULE_NOTE = {
-  dry: 'Label: keep off until dry.',
-  watered_in_and_dry: 'Label: keep off until watered in and dry.',
-};
+const CONDITION = { dry: 'Once dry', watered_in_and_dry: 'Once watered in and dry' };
 
 /** The product ids of a `productIds=a,b` query value: uuids only, each once, bounded. */
 function parseProductIds(raw) {
@@ -20,40 +16,39 @@ const hoursOf = (row) => {
   const hours = Number(row.rei_hours);
   return Number.isFinite(hours) && hours > 0 ? hours : 0;
 };
-const nameList = (rows) => rows.map((row) => row.name).join(', ');
 
-// The products whose label states no hours: their shared condition, or the names of the ones not confirmed.
-function conditionNote(rows) {
+// The shared condition of the products whose label states no hours, or null when one is not confirmed.
+function conditionOf(rows) {
   const { approvedReportProductFacts } = require('./service-report/report-data');
   const { visitReentry } = require('./service-report/lawn-report-facts');
   // The method only matters for a granule with no watering rule, which reads as "not confirmed".
   const visit = visitReentry(rows.map((row) => ({
     id: row.id, application_method: row.application_method || 'broadcast_spray', approved_report_product_facts: approvedReportProductFacts(row),
   })));
-  if (RULE_NOTE[visit.rule]) return RULE_NOTE[visit.rule];
-  const unknown = new Set(visit.products.filter((p) => p.rule === null).map((p) => p.id));
-  return `Label re-entry time not confirmed: ${nameList(rows.filter((row) => unknown.has(String(row.id))))}.`;
+  return CONDITION[visit.rule] || null;
 }
 
-// Every product is spoken for: the longest label hours, then what the rest ask for.
-function labelNote(rows) {
-  const longest = rows.reduce((top, row) => (hoursOf(row) > hoursOf(top) ? row : top), rows[0]);
+// "Once dry", "Once watered in and dry", "12 hours", or "12 hours and once dry". A product whose label is not
+// confirmed leaves the visit on the minutes its report counts down.
+function labelTime(rows, minutes) {
+  const hours = Math.max(...rows.map(hoursOf));
   const rest = rows.filter((row) => !hoursOf(row));
-  return [
-    hoursOf(longest) ? `Label: ${hoursOf(longest)} hours (${longest.name}).` : null,
-    rest.length ? conditionNote(rest) : null,
-  ].filter(Boolean).join(' ');
+  const condition = rest.length ? conditionOf(rest) : null;
+  if (rest.length && !condition) return minutes >= 60 ? `${minutes / 60} hours` : `${minutes} minutes`;
+  if (!hours) return condition;
+  return condition ? `${hours} hours and ${condition.toLowerCase()}` : `${hours} hours`;
 }
 
-/** { minutes, note } for the picked products, or null when none resolve. */
-async function reentryLabelSeed(productIds, knex = db) {
+/** { minutes, time } for the picked products (never under the line's own minutes), or null when none resolve. */
+async function reentryLabelSeed(productIds, defaultMinutes, knex = db) {
   if (!productIds.length) return null;
   const { productReentryFloor } = require('./complete-scheduled-service');
   const [floor, rows] = await Promise.all([
     productReentryFloor(knex, productIds.map((productId) => ({ productId }))),
     knex('products_catalog').whereIn('id', productIds).orderBy('name'),
   ]);
-  return rows.length ? { minutes: floor.minutes || 0, note: labelNote(rows) } : null;
+  const minutes = Math.max(defaultMinutes, floor.minutes || 0);
+  return rows.length ? { minutes, time: labelTime(rows, minutes) } : null;
 }
 
 module.exports = { parseProductIds, reentryLabelSeed };

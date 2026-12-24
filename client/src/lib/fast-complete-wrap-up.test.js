@@ -4,7 +4,6 @@ import {
   adoptSeed,
   customTimeProblem,
   exclusionQuoteHref,
-  exteriorFloor,
   isRodentInspectionVisit,
   isVisit1RodentTrapping,
   previewRecheckWanted,
@@ -95,12 +94,8 @@ describe('re-entry seeds and billing facts', () => {
     expect(adoptSeed(35, 30, 0)).toBe(0);
   });
 
-  test('a label note makes the exterior seed the minimum', () => {
-    const seeds = reentrySeedsFrom({ exteriorMinutes: 30, interiorMinutes: 0, labelNote: 'Label: keep off until dry.' });
-    expect(seeds.labelNote).toBe('Label: keep off until dry.');
-    expect(exteriorFloor(seeds)).toBe(30);
-    expect(stepReentry(-5, exteriorFloor(seeds))(30)).toBe(30);
-    expect(exteriorFloor(reentrySeedsFrom({ exteriorMinutes: 30 }))).toBe(0);
+  test('the label time rides the seeds', () => {
+    expect(reentrySeedsFrom({ exteriorMinutes: 30, labelTime: 'Once dry' })).toEqual({ exteriorMinutes: 30, interiorMinutes: 0, labelTime: 'Once dry' });
   });
 
   test('a step stays between 0 and 1440', () => {

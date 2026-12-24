@@ -28,7 +28,6 @@ import {
 import {
   ACTIVE_CARD_HOLD_NOTICE,
   REENTRY_MAX,
-  exteriorFloor,
   customTimeProblem,
   exclusionQuoteHref,
   normalizeSkipCardCharge,
@@ -115,8 +114,9 @@ function initialWrapUpChoice(service) {
 // shown and `includePayLink` posts false. `reviewMarker`: a re-service sheet, whose review ask rides the body with
 // `wrapUpReviewAsk: true` (the server refuses it when the fixed text was asked for and not honored). `onChecking(busy)`: the sheet that owns Close and the lock
 // hears when the submit-time check starts and ends.
-function initialReentryOverrides(service) {
-  const draft = service?.restoredFromUndo;
+// A lawn sheet names its products (`reentryProductIds`): their labels set the time, so no earlier hand-set one returns.
+function initialReentryOverrides(service, productIds) {
+  const draft = productIds === undefined ? service?.restoredFromUndo : null;
   if (!draft || draft.autoGenerateReport !== true) return { initialExt: null, initialInt: null };
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   return { initialExt: num(draft.reentryExteriorMinutes), initialInt: num(draft.reentryInteriorMinutes) };
@@ -182,7 +182,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
 
   const billing = wrapUpBilling(service, notBilled, visitOutcome);
   const concern = completionReviewSuppressionReason({ visitOutcome, customerConcernInteraction: customerConcern });
-  const stepper = useReentrySteppers({ enabled, serviceId: service?.id, base, requestRef, applicationsRecorded, productIds: reentryProductIds, ...initialReentryOverrides(service) });
+  const stepper = useReentrySteppers({ enabled, serviceId: service?.id, base, requestRef, applicationsRecorded, productIds: reentryProductIds, ...initialReentryOverrides(service, reentryProductIds) });
   const nextVisit = useNextVisit({ enabled, customerId: service?.customerId || service?.routedCustomerId, requestRef });
   // The preview follows the tech's choice; once it says the customer is marked as already reviewed
   // (GATE_REVIEW_ALREADY_REVIEWED), the box shows that mark and no review goes out.
@@ -289,14 +289,14 @@ function Toggle({ checked, disabled, onChange, children, indent = false }) {
   );
 }
 
-function ReentryRow({ label, step, value, floor = 0, onStep }) {
+function ReentryRow({ label, step, value, onStep }) {
   return (
     <div className="tech-wrapup-stepper">
       <div className="tech-wrapup-stepper-text">
         <span>{label}</span>
         <span className="tech-wrapup-stepper-value">{formatReentryStepperMinutes(value)}</span>
       </div>
-      <Button type="button" variant="secondary" className="tech-visit-action" aria-label={`Decrease ${label} by ${step} minutes`} disabled={value <= floor} onClick={() => onStep(-step)}>{`−${step}`}</Button>
+      <Button type="button" variant="secondary" className="tech-visit-action" aria-label={`Decrease ${label} by ${step} minutes`} disabled={value <= 0} onClick={() => onStep(-step)}>{`−${step}`}</Button>
       <Button type="button" variant="secondary" className="tech-visit-action" aria-label={`Increase ${label} by ${step} minutes`} disabled={value >= REENTRY_MAX} onClick={() => onStep(step)}>{`+${step}`}</Button>
     </div>
   );
@@ -313,16 +313,25 @@ function AdjustTimeRow({ value, onChange }) {
   );
 }
 
+// Lawn: the time comes from the labels of the picked products, with nothing to set.
+function LabelReentry({ time }) {
+  return (
+    <div className="tech-wrapup-block">
+      <div className="tech-wrapup-stepper"><span className="tech-wrapup-stepper-text">Re-entry</span><span className="tech-wrapup-stepper-value">{time}</span></div>
+    </div>
+  );
+}
+
 function ReentryBlock({ stepper }) {
   const { seeds } = stepper;
+  if (stepper.byLabel) return seeds?.labelTime ? <LabelReentry time={seeds.labelTime} /> : null;
   if (!seeds || (seeds.exteriorMinutes <= 0 && seeds.interiorMinutes <= 0)) return null;
   return (
     <div className="tech-wrapup-block">
       <span className="tech-product-editor-label">Re-entry countdown</span>
       <p className="tech-visit-muted">What the customer&apos;s report counts down before treated areas are ready.</p>
-      {seeds.labelNote && <p className="tech-visit-muted">{seeds.labelNote}</p>}
       {seeds.exteriorMinutes > 0 && (
-        <ReentryRow label="Exterior (dry-down)" step={REENTRY_STEPS.exterior} value={stepper.ext ?? seeds.exteriorMinutes} floor={exteriorFloor(seeds)} onStep={stepper.stepExt} />
+        <ReentryRow label="Exterior (dry-down)" step={REENTRY_STEPS.exterior} value={stepper.ext ?? seeds.exteriorMinutes} onStep={stepper.stepExt} />
       )}
       {seeds.interiorMinutes > 0 && (
         <ReentryRow label="Interior re-entry" step={REENTRY_STEPS.interior} value={stepper.int ?? seeds.interiorMinutes} onStep={stepper.stepInt} />
