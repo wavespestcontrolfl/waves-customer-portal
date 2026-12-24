@@ -105,6 +105,14 @@ test('an added service reads its own row, and a product with no amount says so',
   expect(sheet.products[1].amounts).toEqual(['No amount on the sheet. Check the Job tab and the label.']);
 });
 
+test('an add-on booked as its own visit keeps the lines of its own protocol', async () => {
+  const sheet = await sheetOf(card({
+    protocol: { procedure: { mixRates: [row('p1', { dose: '2 lb per 1,000 sq ft', note: 'Certified applicator only' })] }, addons: [] },
+    products: [{ id: 'p1', name: 'Yard Bait', addOnKey: 'fire_ant', source: 'Fire ant' }],
+  }));
+  expect(sheet.products[0]).toMatchObject({ amounts: ['2 lb per 1,000 sq ft (Outside band)'], limits: ['Certified applicator only'] });
+});
+
 test('it asks for no prices and leaves no record of the read', async () => {
   await sheetOf(card());
   const [, options] = jobCard.buildJobCard.mock.calls[0];

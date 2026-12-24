@@ -29,11 +29,12 @@ function rowAmount({ perGallon, dose }) {
   return `${high ? `${low} to ${high}` : low} per gallon`;
 }
 
-// The protocol rows for one product: an added service's product reads its own service, any other the visit and what was added.
+// The protocol rows for one product: an added service's product reads its own service (the visit itself when it was booked
+// alone), any other the visit and what was added.
 function rowsFor(protocol, product) {
   const own = { procedure: protocol?.procedure };
   const added = (protocol?.addons || []).filter((addon) => !product.source || addon.name === product.source);
-  return (product.addOnKey ? added : [own, ...added])
+  return (product.addOnKey && added.length ? added : [own, ...added])
     .flatMap(({ procedure }) => procedure?.fieldGuide?.mixRates || procedure?.mixRates || [])
     .filter((row) => row.productId != null && String(row.productId) === String(product.id));
 }
