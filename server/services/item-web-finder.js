@@ -85,11 +85,10 @@ async function openPage(url) {
 }
 
 const squash = (value) => String(value).toLowerCase().replace(/[^a-z0-9]/g, '');
-// What a page must say to be about this item: its model words (those with a digit), else every word of its name.
-function mustSay(name) {
-  const words = name.split(/\s+/).map(squash).filter((word) => word.length > 1);
-  const models = words.filter((word) => /\d/.test(word));
-  return models.length ? models : words;
+// Every word of the item's name, wherever it stands on the page. A strength, a size or a model number alone proves nothing.
+function saysName(said, name) {
+  const words = name.split(/\s+/).map(squash).filter(Boolean);
+  return words.length > 0 && words.every((word) => said.includes(word));
 }
 
 // yes: the page names the item. opens: a PDF, which is not read here, so the person opens it. no: dropped.
@@ -97,14 +96,15 @@ function namesItem(fact, name, page) {
   if (!page) return 'no';
   if (page.startsWith('%PDF-')) return NAMED_VALUE.has(fact.kind) ? 'no' : 'opens';
   const said = squash(page);
-  const words = [...mustSay(name), ...(NAMED_VALUE.has(fact.kind) ? [squash(fact.value)] : [])];
-  return words.every((word) => word && said.includes(word)) ? 'yes' : 'no';
+  const value = squash(fact.value);
+  const saysValue = !NAMED_VALUE.has(fact.kind) || (value && said.includes(value));
+  return saysValue && saysName(said, name) ? 'yes' : 'no';
 }
 
 const NO_OFFER = { priceUsd: null, soldAs: null };
 const PART_FOR = /\b(for|fits?|compatible|replacement|replaces|accessory)\b/i;
 // The one price a tool's store page states, with the store's own name for what it sells at that price. That name must carry the
-// model and not call the thing a part for it. Two prices, another currency or none: no price.
+// item's and not call the thing a part for it. Two prices, another currency or none: no price.
 function statedOffer(page, name) {
   const blocks = [...page.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)].map((match) => match[1]);
   const offers = collectJsonLdOffers(blocks);
@@ -112,7 +112,7 @@ function statedOffer(page, name) {
   const plain = offers.every((offer) => (offer.currency || 'USD') === 'USD' && !offer.aggregate);
   const [price] = prices;
   const sold = offers[0]?.name || '';
-  const isItem = mustSay(name).every((word) => squash(sold).includes(word)) && !PART_FOR.test(sold);
+  const isItem = saysName(squash(sold), name) && !PART_FOR.test(sold);
   return prices.size === 1 && plain && isItem && price > 0 ? { priceUsd: price, soldAs: sold.slice(0, 200) } : NO_OFFER;
 }
 
