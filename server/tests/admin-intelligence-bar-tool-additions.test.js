@@ -138,6 +138,25 @@ describe('on the production model', () => {
   });
 });
 
+describe('likely tools, offered before the first turn', () => {
+  test('come in an addition message after the question; tools and system are the same as for any other question', async () => {
+    const [plain] = await ask([answer]);
+    const [first] = await ask([answer], undefined, { body: { prompt: 'Where is the truck right now?', context: 'dashboard' } });
+    expect(first.request.tools).toEqual(plain.request.tools);
+    expect(first.request.system).toEqual(plain.request.system);
+    expect(first.request.messages.map(m => m.role)).toEqual(['user', 'system']);
+    expect(first.request.messages[1].content.map(b => b.tool.definition.name)).toEqual(['get_truck_status', 'get_truck_trips']);
+    expect(first.options).toEqual(BETA);
+  });
+
+  test('on a model that takes no additions nothing is offered, so the cached start never changes', async () => {
+    const [plain] = await ask([answer], sonnetRouter);
+    const [first] = await ask([answer], sonnetRouter, { body: { prompt: 'Where is the truck right now?', context: 'dashboard' } });
+    expect(first.request.tools).toEqual(plain.request.tools);
+    expect(first.request.messages.map(m => m.role)).toEqual(['user']);
+  });
+});
+
 describe('on a model that takes no additions', () => {
   test('Claude Sonnet 5: the merge stays', async () => {
     const [first, second] = await ask([discover, answer], sonnetRouter);

@@ -1,10 +1,12 @@
 // The starter pictures: a catalog name gets its own product's picture or none, never another formulation's.
 const fs = require('fs');
 const path = require('path');
-const { productThumb } = require('../services/product-thumbs');
+const { largeProductPicture, productThumb } = require('../services/product-thumbs');
 
 const DIR = path.join(__dirname, '..', 'assets', 'product-thumbs');
-const link = (id) => `data:image/webp;base64,${fs.readFileSync(path.join(DIR, `${id}.webp`)).toString('base64')}`;
+const LARGE_DIR = path.join(__dirname, '..', 'assets', 'product-pictures-large');
+const data = (dir, id) => `data:image/webp;base64,${fs.readFileSync(path.join(dir, `${id}.webp`)).toString('base64')}`;
+const link = (id) => `${data(DIR, id)}${fs.existsSync(path.join(LARGE_DIR, `${id}.webp`)) ? `#${id}` : ''}`;
 
 test.each([
   ['Headway Fungicide', 'headway'], ['Headway G', 'headway-g'], ['Dismiss 64 oz', 'dismiss'], ['Dismiss NXT', 'dismiss-nxt'],
@@ -27,7 +29,7 @@ test.each([
   ['Thuricide BT Caterpillar Control', 'thuricide-bt'], ['Tim-bor Professional Insecticide and Fungicide', 'tim-bor'],
   ['Tomcat Bait Chunx with Bromethalin', 'tomcat-chunx-bromethalin'], ['Advion Evolution Cockroach Gel Bait', 'advion-evolution'],
   ['Atticus Antapex WSG', 'antapex-wsg'], ['MGK Crossfire Bed Bug Concentrate', 'crossfire-concentrate'],
-  ['HexPro Termite Monitoring Baiting System', 'hexpro'], ['LESCO Crosscheck Plus', 'lesco-crosscheck-plus'],
+  ['HexPro Termite Monitoring Baiting System', 'hexpro'], ['Advance Termite Inspection Cartridge (TIC)', 'advance-termite-inspection-cartridge'], ['LESCO Crosscheck Plus', 'lesco-crosscheck-plus'],
   ['LESCO 20-20-20 Soluble', 'lesco-20-20-20'],
   ['LESCO CarbonPro-L w/ MobilEX Biostimulant Liquid Soil Amendment', 'lesco-carbonpro-l'],
   ['LESCO K-Flow 0-0-25 17% S Turfgrass Liquid Fertilizer', 'lesco-k-flow-0-0-25'], ['LESCO Moisture Manager', 'lesco-moisture-manager'],
@@ -118,7 +120,8 @@ test.each(['Acelepryn G', 'Dismiss South', 'LESCO Dimension 0.21% 18-0-10', 'Att
 
 test('the more specific picture wins, whatever order the files are listed in', () => {
   const files = fs.readdirSync(DIR);
-  jest.spyOn(fs, 'readdirSync').mockReturnValue([...files].sort((a, b) => a.length - b.length));
+  const { readdirSync } = fs;
+  jest.spyOn(fs, 'readdirSync').mockImplementation((dir) => (dir === DIR ? [...files].sort((a, b) => a.length - b.length) : readdirSync(dir)));
   jest.isolateModules(() => {
     expect(require('../services/product-thumbs').productThumb('Arborjet Ima-Jet 10')).toBe(link('arborjet-ima-jet-10'));
   });
@@ -127,4 +130,18 @@ test('the more specific picture wins, whatever order the files are listed in', (
 
 test('every picture is small', () => {
   for (const file of fs.readdirSync(DIR)) expect(fs.statSync(path.join(DIR, file)).size).toBeLessThan(8000);
+});
+
+test('a picture with a large version names it, and only a listed name is answered', () => {
+  expect(productThumb('Acelepryn')).toMatch(/#acelepryn$/);
+  expect(largeProductPicture('acelepryn')).toBe(data(LARGE_DIR, 'acelepryn'));
+  expect(productThumb('Avid')).not.toContain('#');
+  for (const name of ['avid', 'nope', '../product-thumbs/avid', ['acelepryn'], '']) expect(largeProductPicture(name)).toBeNull();
+});
+
+test('every large picture belongs to a small one and stays under 150 KB', () => {
+  for (const file of fs.readdirSync(LARGE_DIR)) {
+    expect(fs.existsSync(path.join(DIR, file))).toBe(true);
+    expect(fs.statSync(path.join(LARGE_DIR, file)).size).toBeLessThan(150_000);
+  }
 });

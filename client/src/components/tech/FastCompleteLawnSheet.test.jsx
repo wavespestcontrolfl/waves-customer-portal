@@ -1725,7 +1725,7 @@ describe('tips from your tech', () => {
     expect((await screen.findByRole('button', { name: /^Mow high/ })).getAttribute('aria-pressed')).toBe('true');
     expect(await screen.findByText('Mowing height')).toBeTruthy();
     await takeOffTip();
-    expect(screen.queryByText('Paired from tip')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Remove blog' })).toBeNull();
     await analyzeAndComplete();
     expect(completeCalls()[0].body.techTips).toEqual({ ids: [], custom: null });
   });
@@ -1752,15 +1752,14 @@ describe('tips from your tech', () => {
     await takeOffTip();
     const searchBox = await screen.findByLabelText('Search tips');
     expect(searchBox.getAttribute('placeholder')).toBe('Tips');
-    expect(screen.getByLabelText('Search the Waves blog').getAttribute('placeholder')).toBe('Blog post');
+    expect(screen.getByLabelText('Search the Waves blog').getAttribute('placeholder')).toBe('Blog');
     expect(screen.queryByRole('button', { name: 'Write your own' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Quick-pick tips' })).toBeNull();
     // Guard: zero tip chips render before typing in Search tips.
     expect(screen.queryByRole('button', { name: /Mow high/ })).toBeNull();
     fireEvent.change(searchBox, { target: { value: 'mow' } });
     fireEvent.click(screen.getByRole('button', { name: /Mow high/ }));
-    expect(await screen.findByText('Paired from tip')).toBeTruthy();
-    expect(screen.getByText('How High Should You Mow St. Augustine?')).toBeTruthy();
+    expect(await screen.findByText('How High Should You Mow St. Augustine?')).toBeTruthy();
     // Search still filters cleanly when tip is removed.
     fireEvent.click(screen.getByRole('button', { name: 'Remove tip' }));
     fireEvent.change(screen.getByLabelText('Search tips'), { target: { value: 'chinch' } });
@@ -1831,14 +1830,14 @@ describe('the blog post for the customer', () => {
   test('is offered only while the server says it is available (GATE_REPORT_BLOG_POST), after the tips', async () => {
     await openSheet();
     await openLawnExtras();
-    expect(screen.queryByRole('heading', { name: 'Blog post' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Blog' })).toBeNull();
     cleanup();
     tips = lib(['Mow high']);
     blogAnswer = { available: true, posts: [] };
     await openSheet();
     await openLawnExtras();
-    await screen.findByRole('heading', { name: 'Blog post' });
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products', 'Treatment zone map', 'Customer', 'Tips', 'Blog post']);
+    await screen.findByRole('heading', { name: 'Blog' });
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products', 'Treatment zone map', 'Customer', 'Tips', 'Blog']);
   });
 
   test('a failed availability read is no section', async () => {
@@ -1846,7 +1845,7 @@ describe('the blog post for the customer', () => {
     await openSheet();
     await analyze();
     await openLawnExtras();
-    expect(screen.queryByRole('heading', { name: 'Blog post' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Blog' })).toBeNull();
   });
 
   test('searches the Waves blog, and the pick rides /complete as blogPostId', async () => {
@@ -1873,7 +1872,7 @@ describe('the blog post for the customer', () => {
     blogAnswer = { available: true, posts: [] };
     await openSheet();
     await openLawnExtras();
-    await screen.findByRole('heading', { name: 'Blog post' });
+    await screen.findByRole('heading', { name: 'Blog' });
     await analyzeAndComplete();
     expect(completeCalls()[0].body).not.toHaveProperty('blogPostId');
   });

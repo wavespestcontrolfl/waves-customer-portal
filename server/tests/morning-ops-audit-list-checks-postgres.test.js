@@ -9,7 +9,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const { checkDeclinedCards, checkReviewWaits } = require('../services/morning-ops-audit-list-checks');
 const { checkAutopayNeverTried, checkAgreedNotBooked } = require('../services/morning-ops-audit-gap-checks');
-const { _private: { checkYesterdayCloseout } } = require('../services/morning-ops-audit-checks');
+const { _private: { checkYesterdayCloseout, checkUpcomingPrices } } = require('../services/morning-ops-audit-checks');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
 jest.setTimeout(120000);
@@ -30,7 +30,7 @@ postgres('morning email checks on real tables', () => {
     trx = await database.transaction();
     // CI suites share the database: whatever they left must not count here.
     await trx('invoices').update({ archived_at: NOW });
-    await trx('payments').where({ status: 'failed' }).update({ retry_count: 0 });
+    await trx('payments').where({ status: 'failed' }).update({ retry_count: 0, failure_reason: null });
     await trx('google_reviews').update({ dismissed: true });
     await trx('notifications').whereNull('done_at').update({ done_at: NOW });
     customerId = randomUUID();
@@ -66,7 +66,7 @@ postgres('morning email checks on real tables', () => {
 
     const { items } = await checkDeclinedCards(trx);
     expect(items).toEqual([expect.objectContaining({
-      title: '2 bills still open after the saved card failed ($120)', dollarImpact: 120, urgent48h: false,
+      title: '2 bills still open after the saved card or bank account failed ($120)', dollarImpact: 120, urgent48h: false,
     })]);
     expect(await lateBills()).toMatchObject({ title: '1 invoice >7d past due ($500)', dollarImpact: 500 });
   });
@@ -75,6 +75,24 @@ postgres('morning email checks on real tables', () => {
     await invoice({ total: 80, attempts: ['failed', newer] });
     expect((await checkDeclinedCards(trx)).items).toEqual([]);
     expect(await lateBills()).toMatchObject({ dollarImpact: 80 });
+  });
+
+  test('a visit made free on purpose is not a missing price', async () => {
+    const visit = async (fields) => (await trx('scheduled_services').insert({
+      customer_id: customerId, scheduled_date: etDateString(addETDays(NOW, 1)), service_type: 'Quarterly Pest Control Service', status: 'confirmed', ...fields,
+    }).returning('id'))[0].id;
+    await visit({ estimated_price: 0, primary_line_price: 120 });
+    const unpriced = await visit({ estimated_price: null });
+    const { items } = await checkUpcomingPrices(trx, NOW, {});
+    expect(items.map((i) => i.key).filter((key) => key.startsWith('zero-visit:'))).toEqual([`zero-visit:${unpriced}`]);
+  });
+
+  test('a late bill that a payer pays on its statement is not collection work', async () => {
+    const id = await invoice({ total: 80 });
+    expect(await lateBills()).toMatchObject({ ids: [id] });
+    const [payer] = await trx('payers').insert({ display_name: 'Synthetic payer' }).returning('id');
+    await trx('invoices').where({ id }).update({ payer_id: payer.id });
+    expect(await lateBills()).toBeUndefined();
   });
 
   test('paid, void and draft invoices are not listed', async () => {
@@ -90,11 +108,17 @@ postgres('morning email checks on real tables', () => {
     expect((await checkDeclinedCards(trx)).items).toEqual([]);
     const [{ id }] = await payment({ retry_count: 3 });
     expect((await checkDeclinedCards(trx)).items).toEqual([expect.objectContaining({
-      title: '1 bill still open after the saved card failed ($45)',
+      title: '1 bill still open after the saved card or bank account failed ($45)',
     })]);
     const [replacement] = await payment({ retry_count: 0, status: 'paid' });
     await trx('payments').where({ id }).update({ superseded_by_payment_id: replacement.id });
     expect((await checkDeclinedCards(trx)).items).toEqual([]);
+    // Ended early, with retries left: the card was refused for good.
+    await payment({ retry_count: 1, failure_reason: 'Final retry failed (retry ladder stopped): Permanent card decline' });
+    expect((await checkDeclinedCards(trx)).items).toHaveLength(1);
+    // Ended because AutoPay was switched off after a failed debit.
+    await payment({ retry_count: 1, failure_reason: 'Insufficient funds — retry ladder stopped: autopay disabled (collect manually)' });
+    expect((await checkDeclinedCards(trx)).items[0].title).toContain('2 bills');
   });
 
   describe('a late bill AutoPay never tried', () => {

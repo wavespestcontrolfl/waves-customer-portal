@@ -357,7 +357,7 @@ const SERVICE_LABEL = {
   exclusion: 'Exclusion',
   rodent_trapping: 'Rodent Trapping',
   rodent_sanitation: 'Rodent Sanitation',
-  rodent_dead_animal_removal: 'Dead Rodent Removal & Odor Treatment',
+  rodent_dead_animal_removal: 'Dead Rodent Removal',
   rodent_bundle_discount: 'Rodent Bundle Discount',
   rodent_guarantee: 'Rodent Guarantee Service',
   trap_only_retainer: 'Trap-Only Monitoring Retainer',
@@ -1602,7 +1602,7 @@ function mapV1ToLegacyShape(v1Result) {
         ...(li.retainerBilling || li.trapOnlyRetainerBilling
           ? { retainerBilling: li.retainerBilling || li.trapOnlyRetainerBilling } : {}),
         ...boraCarePushFields(li),
-        // Dead Rodent Removal & Odor Treatment: the access tier and the engine's on-site minutes
+        // Dead Rodent Removal: the access tier and the engine's on-site minutes
         // travel with the sold row so the booking sizes its slot by the tier (45 or 90 minutes),
         // not only by the catalog default.
         ...foamDrillPushFields(li),

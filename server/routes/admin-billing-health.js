@@ -13,7 +13,7 @@ const { isPaused, autopayActivePredicate } = require('../services/autopay-eligib
 const { whereRecurringPlanCustomer } = require('../services/mrr-breakdown');
 const { MONTHLY_LANE_SQL, resolveBillingLane, findLiveStampedDuesInvoice } = require('../services/billing-lane');
 const { withCustomerBillingLock } = require('../utils/customer-billing-lock');
-const { hasUnresolvedSiblingStripeOutcome, deriveMonthlyChargeIdempotencyKey } = require('../services/retry-collectibility');
+const { hasUnresolvedSiblingStripeOutcome, deriveMonthlyChargeIdempotencyKey, retriesOverSql } = require('../services/retry-collectibility');
 
 // Charge Now is an operatorOverride: it goes past an active collections dispute
 // hold. The override is recorded at the charge boundary (stripe.js charge()),
@@ -802,11 +802,11 @@ router.get('/billing-health', async (req, res, next) => {
       .whereNotNull('next_retry_at'))
       .count('* as n').first();
 
-    // Escalated (3 retries exhausted)
+    // Escalated (retries are over)
     const escalated = await excludeNeverAttemptedHoldDeferrals(db('payments')
       .where({ status: 'failed' })
       .whereNull('superseded_by_payment_id')
-      .where('retry_count', '>=', 3)
+      .whereRaw(retriesOverSql('payments'))
       .where('payment_date', '>=', thirtyDaysAgoDate))
       .count('* as n').first();
 
@@ -887,7 +887,7 @@ router.get('/billing-health/at-risk', async (req, res, next) => {
       .join('customers', 'customers.id', 'payments.customer_id')
       .where('payments.status', 'failed')
       .whereNull('payments.superseded_by_payment_id')
-      .where('payments.retry_count', '>=', 3))
+      .whereRaw(retriesOverSql('payments')))
       .select(
         'customers.id', 'customers.first_name', 'customers.last_name',
         'payments.id as payment_id', 'payments.amount', 'payments.failure_reason',

@@ -35,12 +35,9 @@ function postRangeLabel({ offset, shown, total }) {
   return `${offset + 1}–${offset + shown} of ${total} posts`;
 }
 
+// The town and the day tell one post from the next; the rest is in the post.
 function PostRow({ post, onOpen }) {
-  const score = post.seo_score;
-  const facts = [
-    post.tag, post.city, post.keyword, publishDateLabel(post.publish_date),
-    post.word_count > 0 && `${post.word_count} words`,
-  ].filter(Boolean);
+  const facts = [post.city, publishDateLabel(post.publish_date)].filter(Boolean);
   return (
     <button
       type="button"
@@ -49,14 +46,11 @@ function PostRow({ post, onOpen }) {
     >
       <span className="min-w-0 flex-1">
         <span className="block text-16 font-medium text-ink-primary">{post.title}</span>
-        <span className="u-nums mt-1 flex flex-wrap gap-x-3 text-14 text-ink-secondary">
-          {score != null && (
-            <span className={score < 50 ? "font-medium text-alert-fg" : undefined}>
-              SEO {score} of 100{score < 50 && ", needs optimization"}
-            </span>
-          )}
-          {[...new Set(facts)].map((fact) => <span key={fact}>{fact}</span>)}
-        </span>
+        {facts.length > 0 && (
+          <span className="u-nums mt-1 flex flex-wrap gap-x-3 text-14 text-ink-secondary">
+            {facts.map((fact) => <span key={fact}>{fact}</span>)}
+          </span>
+        )}
       </span>
       <ChevronRight size={20} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-ink-secondary" />
     </button>
@@ -66,9 +60,9 @@ function PostRow({ post, onOpen }) {
 function PostPager({ offset, shown, total, onPage }) {
   if (total == null || (offset === 0 && shown >= total)) return null;
   return (
-    <div className="flex justify-end gap-2">
-      <Button disabled={offset === 0} onClick={() => onPage(Math.max(0, offset - POSTS_PAGE_SIZE))}>Previous</Button>
-      <Button disabled={offset + shown >= total} onClick={() => onPage(offset + shown)}>Next</Button>
+    <div className="flex w-full gap-2 md:w-auto">
+      <Button className="min-w-0 flex-1 md:flex-none" disabled={offset === 0} onClick={() => onPage(Math.max(0, offset - POSTS_PAGE_SIZE))}>Previous</Button>
+      <Button className="min-w-0 flex-1 md:flex-none" disabled={offset + shown >= total} onClick={() => onPage(offset + shown)}>Next</Button>
     </div>
   );
 }
@@ -120,17 +114,12 @@ export default function PostList({ status, onSelectPost, place, onPlace }) {
   const settled = !loading && !error;
   return (
     <UiSurface density="comfortable" className="grid gap-4">
-      <div className="grid gap-2">
-        <SearchInput
-          aria-label="Search posts"
-          value={filters.search}
-          // A new search starts again from the first page.
-          onChange={(event) => onPlace({ filters: { search: event.target.value }, offset: 0 })}
-        />
-        <span role="status" className="u-nums text-14 text-ink-secondary">
-          {settled && posts.length ? postRangeLabel({ offset, shown: posts.length, total }) : ""}
-        </span>
-      </div>
+      <SearchInput
+        aria-label="Search posts"
+        value={filters.search}
+        // A new search starts again from the first page.
+        onChange={(event) => onPlace({ filters: { search: event.target.value }, offset: 0 })}
+      />
       <PostResults
         loading={loading}
         error={error}
@@ -138,7 +127,13 @@ export default function PostList({ status, onSelectPost, place, onPlace }) {
         onRetry={() => setRetry((value) => value + 1)}
         onOpen={onSelectPost}
       />
-      {settled && <PostPager offset={offset} shown={posts.length} total={total} onPage={(next) => onPlace({ filters, offset: next })} />}
+      {/* The range and total sit under the list, beside the page buttons when there is a second page. */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span role="status" className="u-nums text-14 text-ink-secondary">
+          {settled && posts.length ? postRangeLabel({ offset, shown: posts.length, total }) : ""}
+        </span>
+        {settled && <PostPager offset={offset} shown={posts.length} total={total} onPage={(next) => onPlace({ filters, offset: next })} />}
+      </div>
     </UiSurface>
   );
 }

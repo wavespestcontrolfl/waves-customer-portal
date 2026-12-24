@@ -204,7 +204,6 @@ describe('OneBreathCloseoutAssist (Phase 2 Regular Pest)', () => {
       tipsAvailable: false,
       wrapUp: { fields: () => ({}), needsCheck: () => false },
       isReservice: false,
-      promiseMarks: [],
       visitPhotos: { photos: [] },
       summary: () => 'Taurus SC',
       action: null,

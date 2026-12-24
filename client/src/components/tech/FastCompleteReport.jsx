@@ -8,10 +8,9 @@
 // FastCompleteSheet.jsx composes them with the products and the /complete
 // submit it shares with the re-service sheet.
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { promiseSourceLabel } from '../schedule/PromiseCheck';
 import TapBar from './TapBar';
-import { Chip, ChoiceSection } from './FastCompleteParts';
-import { blogPostPath, useBlogPostSearch } from '../schedule/BlogPostPicker';
+import { Chip, ChoiceSection, PickedCard } from './FastCompleteParts';
+import { useBlogPostSearch } from '../schedule/BlogPostPicker';
 import MobilePaymentSheet from '../schedule/MobilePaymentSheet';
 import { ActionFeedback, Button, Field, Input, Textarea, cn } from '../ui';
 import OptionalOutlineReuseBanner from './OptionalOutlineReuseBanner';
@@ -318,35 +317,6 @@ export function TechNoteBoxPhotos({
   );
 }
 
-// The promise check (GET /admin/dispatch/:id/promises): the customer's open
-// promises a visit can keep, each marked Done, Partly or Not yet, or left
-// blank. `available` is false while the report writer's rules are off or the
-// visit is out of their scope, and on any failed read: the sheet then
-// completes without the check, as the full form does.
-// loaded: the first read has answered (a failed read too: the check fails
-// open), so the report is never written before the list could show.
-export function useVisitPromises({ base, request }) {
-  const [state, setState] = useState({ available: false, promises: [], total: 0, version: 0, loaded: false });
-  const [reloads, setReloads] = useState(0);
-  useEffect(() => {
-    let cancelled = false;
-    Promise.resolve()
-      .then(() => request(`${base}/promises`))
-      .then((data) => {
-        if (cancelled) return;
-        setState((prev) => (data?.available === true
-          ? { available: true, promises: Array.isArray(data.promises) ? data.promises : [], total: Number(data.total) || 0, version: prev.version + 1, loaded: true }
-          : { available: false, promises: [], total: 0, version: prev.version + 1, loaded: true }));
-      })
-      .catch(() => {
-        if (!cancelled) setState((prev) => ({ available: false, promises: [], total: 0, version: prev.version + 1, loaded: true }));
-      });
-    return () => { cancelled = true; };
-  }, [base, request, reloads]);
-  const reload = useCallback(() => setReloads((n) => n + 1), []);
-  return { ...state, reload };
-}
-
 // The Waves blog search (GATE_REPORT_BLOG_POST): offered while the server
 // answers available for this visit (its own service line is pest). A failed
 // read is no section.
@@ -372,10 +342,7 @@ export function useBlogPostOffer({ base, request }) {
 function BlogPostOption({ post, pressed = false, locked, onPick }) {
   return (
     <Button type="button" variant="secondary" className="tech-visit-action tech-visit-tip" aria-pressed={pressed} disabled={locked} onClick={onPick}>
-      <span>
-        {post.title}
-        <span className="tech-visit-tip-copy">{blogPostPath(post.url)}</span>
-      </span>
+      <span>{post.title}</span>
     </Button>
   );
 }
@@ -386,30 +353,24 @@ function BlogPostOption({ post, pressed = false, locked, onPick }) {
 // `quiet` (the lawn sheet): no "Search the Waves blog" label and no "Pick 1
 // (optional)" hint; the box keeps its name as an aria-label and the section keeps
 // the hint as its aria-description.
-export function BlogPostSection({ search, value, locked, onChange, quiet = false, pairedFromTip = false, serviceId }) {
+export function BlogPostSection({ search, value, locked, onChange, quiet = false, serviceId }) {
   // The search's coverage and "Suggest a post" belong to the office form only
   // (owner 2026-10-03: the tech screen is going away and new work goes to the
   // admin UI), so this sheet keeps the plain list it had.
   const { query, setQuery, results, status } = useBlogPostSearch(search);
   return (
-    <section className="tech-visit-choice-section" aria-label="Blog post" {...(quiet ? { 'aria-description': 'Pick 1 (optional)' } : {})}>
+    <section className="tech-visit-choice-section" aria-label="Blog" {...(quiet ? { 'aria-description': 'Pick 1 (optional)' } : {})}>
       {/* The search bar carries the title until a post is picked. */}
       <div className={value ? 'tech-visit-section-head' : 'sr-only'}>
-        <h3 className="tech-visit-section-title">Blog post</h3>
-        {value && pairedFromTip && <span className="tech-visit-muted">Paired from tip</span>}
+        <h3 className="tech-visit-section-title">Blog</h3>
       </div>
       {value ? (
-        <>
-          <div className="tech-visit-tip-list">
-            <BlogPostOption post={value} pressed locked={locked} onPick={() => onChange(null)} />
-          </div>
-          <div className="tech-visit-tile-grid">
-            <Chip disabled={locked} label="Remove" onClick={() => onChange(null)} />
-          </div>
-        </>
+        <PickedCard removeLabel="Remove blog" locked={locked} onRemove={() => onChange(null)}>
+          <BlogPostOption post={value} pressed locked={locked} onPick={() => onChange(null)} />
+        </PickedCard>
       ) : (
         <>
-          <TapBar title="Blog post" label="Search the Waves blog" value={query} locked={locked} serviceId={serviceId} onChange={setQuery} />
+          <TapBar title="Blog" label="Search the Waves blog" value={query} locked={locked} serviceId={serviceId} onChange={setQuery} />
           <div className="tech-visit-tip-list">
             {results.map((post) => <BlogPostOption key={post.id} post={post} locked={locked} onPick={() => onChange(post)} />)}
             {status === 'searching' && <p className="tech-visit-muted">Searching…</p>}
@@ -418,25 +379,6 @@ export function BlogPostSection({ search, value, locked, onChange, quiet = false
           </div>
         </>
       )}
-    </section>
-  );
-}
-
-// What we told this customer we would do, as a reminder near the top of the sheet: nothing to tap (owner 2026-12-24).
-export function PromiseReminders({ promises }) {
-  return (
-    <section aria-label="Promises we made" className="tech-visit-choice-section">
-      <h3 className="sr-only">Promises we made</h3>
-      <ul className="tech-brief-list">
-        {promises.map((promise) => (
-          <li key={promise.id} className="tech-brief-row">
-            <span className="tech-brief-text">
-              <strong>{`Reminder: ${promise.description}`}</strong>
-              <span className="tech-visit-muted">{promiseSourceLabel(promise)}</span>
-            </span>
-          </li>
-        ))}
-      </ul>
     </section>
   );
 }
@@ -1130,43 +1072,15 @@ function billLine(result) {
   return result.invoicePayerBilled === true ? `Bill: ${money(due)}, billed to the payer on file.` : `Bill: ${money(due)} due.`;
 }
 
-// Which promises marked Done the completion closed: marks are applied before
-// /complete answers, and a reworded or failed one stays open (the office is
-// told). Read back from the open list, never assumed from the taps.
-function usePromisesStillOpen({ base, request, ids }) {
-  const [open, setOpen] = useState(null);
-  const key = ids.join(',');
-  useEffect(() => {
-    if (!key) return undefined;
-    let cancelled = false;
-    request(`${base}/promises?include=${encodeURIComponent(key)}`)
-      .then((data) => {
-        if (!cancelled && data?.available === true) setOpen(new Set((data.promises || []).map((promise) => String(promise.id))));
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [base, request, key]);
-  return open;
-}
-
-// After Send and finish: a report that did not go out, a bill still due, and
-// which promises are off the customer's open list. Off the list is not proof
-// the completion closed one (the office may have moved it to another
-// customer), so it never says "closed".
-export function SentSummary({ result, doneMarks = [], base, request, followupBooking = false }) {
-  const open = usePromisesStillOpen({ base, request, ids: doneMarks.map((mark) => String(mark.id)) });
+// After Send and finish: a report that did not go out, and a bill still due.
+export function SentSummary({ result, base, request, followupBooking = false }) {
   if (!result) return null;
   const lines = [smsLine(result), billLine(result)].filter(Boolean);
   const booking = followupBooking && result.followupSuggestion?.required && result.followupSuggestion.suggestedDate;
-  if (!lines.length && !booking && !(open && doneMarks.length)) return null;
+  if (!lines.length && !booking) return null;
   return (
     <div>
       {lines.map((line) => <p key={line} className="tech-visit-muted">{line}</p>)}
-      {open && doneMarks.map((mark) => (
-        <p key={mark.id} className="tech-visit-muted">
-          {open.has(String(mark.id)) ? `Still open: ${mark.description}. The office will settle it.` : `Off the customer’s open list: ${mark.description}`}
-        </p>
-      ))}
       {booking && <FollowupBooking suggestion={result.followupSuggestion} base={base} request={request} />}
     </div>
   );

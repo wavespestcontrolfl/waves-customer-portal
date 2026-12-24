@@ -47,10 +47,10 @@ import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { ActionFeedback, Button, Badge, Card, Checkbox, Field, Input, SearchInput, Select, Textarea, UiSurface, cn } from "../../components/ui";
 import { hasIncludedReentryGuarantee } from "@estimate-purchased-warranty";
 import { buildLinePriceOverridesPayload } from "../../lib/linePriceOverrides";
-import AddressAskContent from "../../components/admin/AddressAskContent";
 import LinePriceOverridesCard from "../../components/admin/LinePriceOverridesCard";
 import "../../styles/estimate-workflow.css";
-import { addressAskQuery } from "../../lib/addressAsks";
+import { addressAskQuery, formatPickedAddress } from "../../lib/addressAsks";
+import AddressAskBox from "../../components/schedule/AddressAskBox";
 import { describeTurfProvenance } from "../../lib/turfProvenance";
 import { TurfProvenanceDetail, TurfProvenanceCallouts } from "../../components/estimates/TurfProvenanceNotice";
 import { useAutoPropertyLookup, useQuoteDraftAutosave } from "../../lib/quoteDraftAutosave";
@@ -1128,7 +1128,7 @@ export function nextFormForTierExtension(form, estimate, customerId) {
   return { ...form, tierExtensionPick: { customerId, offered, unticked: prior ? prior.unticked : [] } };
 }
 // The one-time pest choice beside a plan (new quotes, owner 2026-11-26): the engine's code-constant mirror (no setting).
-// Dead Rodent Removal & Odor Treatment access choices. The values are the engine's tiers
+// Dead Rodent Removal access choices. The values are the engine's tiers
 // (reachable | attic | in_wall); the empty value is the placeholder, never a default tier.
 const DEAD_ANIMAL_ACCESS_OPTIONS = [
   { value: "", label: "Choose access" },
@@ -2732,7 +2732,7 @@ function EstimateToolViewV2({
     sanitationArea: "",
     sanitationDebris: "0",
     sanitationAccess: "normal",
-    // Dead Rodent Removal & Odor Treatment: no default access tier. An unchosen
+    // Dead Rodent Removal: no default access tier. An unchosen
     // tier goes to the server as a custom-quote line.
     deadAnimalAccess: "",
     bedbugRooms: "1",
@@ -4083,6 +4083,7 @@ function EstimateToolViewV2({
     };
   }, [existingCustomerMatch?.id, form.customerId]);
   const [customerProperties, setCustomerProperties] = useState([]);
+  const [addressAskRound, setAddressAskRound] = useState(0);
   const [propertiesError, setPropertiesError] = useState("");
   useEffect(() => {
     setCustomerProperties([]);
@@ -4096,7 +4097,7 @@ function EstimateToolViewV2({
         if (!controller.signal.aborted) setCustomerProperties(data.properties || []);
       }).catch((error) => { if (!controller.signal.aborted) setPropertiesError(error.message); });
     return () => controller.abort();
-  }, [form.customerId]);
+  }, [form.customerId, addressAskRound]);
 
   function selectServiceProperty(propertyId) {
     const property = customerProperties.find((item) => item.id === propertyId);
@@ -4135,7 +4136,9 @@ function EstimateToolViewV2({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [addressNoticeCustomerId, form.address]);
+  }, [addressNoticeCustomerId, form.address, addressAskRound]);
+  // Another address is another property: its measurements and price go, as when a new address is typed.
+  const onAddressChanged = (address) => set("address", formatPickedAddress(address));
   const [satelliteStatus, setSatelliteStatus] = useState({ type: "", msg: "" });
   const [satelliteData, setSatelliteData] = useState(null);
   const [lookupMeta, setLookupMeta] = useState(null);
@@ -4483,7 +4486,7 @@ function EstimateToolViewV2({
   // Area add-on catalog + availability, read from the same lawn_pricing_v2 row.
   // Fail closed: enabled false (or a missing field) hides the whole group.
   const [areaAddOnCatalog, setAreaAddOnCatalog] = useState({ enabled: false, items: [] });
-  // Dead Rodent Removal & Odor Treatment (GATE_DEAD_ANIMAL_REMOVAL, new quotes only).
+  // Dead Rodent Removal (GATE_DEAD_ANIMAL_REMOVAL, new quotes only).
   // Explicit true only: a 404, a transport failure or an older server keeps the choice
   // hidden rather than offering a service the engine would refuse with a 400.
   const [deadAnimalAvailable, setDeadAnimalAvailable] = useState(false);
@@ -7102,11 +7105,9 @@ function EstimateToolViewV2({
                   </div>
                 )}
               {openAddressNotice && (
-                <div className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900">
-                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--waves-ocean)] mr-1.5 align-middle" />
-                  <AddressAskContent notice={openAddressNotice} customerId={addressNoticeCustomerId} serviceAddress={form.address}
-                    onAnswer={(next) => setOpenAddressNotice((now) => (now === openAddressNotice ? next : now))} />
-                </div>
+                <AddressAskBox className="mb-2.5" notice={openAddressNotice} customerId={addressNoticeCustomerId} where={{ service_address: form.address }} onChanged={onAddressChanged} onSettled={() => setAddressAskRound((n) => n + 1)}
+                  changeNote="This clears the property measurements and the price. Run Property Lookup again after you save."
+                  homes={customerProperties} onUseHome={selectServiceProperty} />
               )}
               {/* Gated on the DATA, not on existingCustomerMatch — the
                   deep-link entry path links a customer without setting a
@@ -9190,7 +9191,7 @@ function EstimateToolViewV2({
                   (a reopened draft keeps the box so the rep sees it and the server's refusal, never a silent drop). */}
               {(deadAnimalAvailable || form.svcRodentDeadAnimal) && (
                 <>
-                  <CheckboxV2 k="svcRodentDeadAnimal" label="Dead Rodent Removal & Odor Treatment" />
+                  <CheckboxV2 k="svcRodentDeadAnimal" label="Dead Rodent Removal" />
                   {form.svcRodentDeadAnimal && (
                     <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
                       <Field label="Access (required)" id="estimate-deadAnimalAccess" className="mb-4">

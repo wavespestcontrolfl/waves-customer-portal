@@ -405,7 +405,7 @@ function buildRows() {
     const atticPrice = sp.priceDeadAnimalRemoval({ tier: 'attic' }).price;
     add('rodent_dead_animal_removal', () => rangeRow({
       key: 'rodent_dead_animal_removal',
-      name: 'Dead Rodent Removal & Odor Treatment',
+      name: 'Dead Rodent Removal',
       unit: 'per job',
       values: sweepValues(
         ['reachable', 'attic'],

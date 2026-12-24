@@ -63,7 +63,6 @@ function makeRequest({ fill = read([TEMPRID_ONE]) } = {}) {
     if (path.split('?')[0].endsWith('/pest-recap/context')) return { ok: true, eligible: false, lane: 'bed_bug_treatment', service: VISIT, products: CATALOG };
     if (path.endsWith('/tech-rating-allowed')) return { allowed: false };
     if (path.endsWith('/tech-tips')) return { available: false };
-    if (path.split('?')[0].endsWith('/promises')) return { available: false, promises: [] };
     if (path.split('?')[0].endsWith('/blog-posts')) return { available: false, posts: [] };
     if (path.endsWith('/photos')) return { photos: [] };
     if (path.split('?')[0].endsWith('/treatment-zone')) return { enabled: true, treatmentZone: null };

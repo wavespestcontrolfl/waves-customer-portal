@@ -13,23 +13,26 @@ const STATES = {
   live: { label: "Live", actions: ["update", "unpublish"], showsError: true },
   publish_failed: { label: "Publish failed", tone: "alert", actions: ["retry"], showsError: true },
   unpublish_pending: { label: "Unpublish pending", actions: ["refresh", "remove"] },
+  // On the site, but never through this pipeline (the posts brought over from
+  // the old site). Publishing one opens an update of its live page.
+  published: { label: "Published", actions: ["update"] },
 };
 
 // Save writes only the portal row. Once a post has a PR or a live page, the
 // site keeps its own copy, so the editor says where a saved edit stops instead
 // of letting a merge ship the older text silently.
-const LIVE_COPY = "Saved edits stay in the portal until you click Publish Update (preview). No need to unpublish the live page.";
+const LIVE_COPY = "Saved edits stay in the portal until you click Preview update. No need to unpublish the live page.";
 const SAVE_STOPS_AT_PORTAL = {
-  pr_open: "Saved edits do not update this preview. Approving it publishes the preview as it is.",
+  pr_open: "Saved edits do not update this preview. Go live publishes the preview as it is.",
   merged: LIVE_COPY,
   live: LIVE_COPY,
   unpublish_pending: "Saved edits do not reach the site. This post is being removed.",
 };
 
 function siteLink(status, post) {
-  if (status === "pr_open" || status === "build_failed") return { href: post.astro_preview_url, label: "Open Preview" };
-  if (status === "merged") return { href: post.astro_live_url, label: "Expected Live URL" };
-  if (status === "live") return { href: post.astro_live_url, label: "View Live" };
+  if (status === "pr_open" || status === "build_failed") return { href: post.astro_preview_url, label: "Open preview" };
+  if (status === "merged") return { href: post.astro_live_url, label: "Expected live URL" };
+  if (status === "live") return { href: post.astro_live_url, label: "View live" };
   return {};
 }
 
@@ -39,22 +42,27 @@ function panelActions({ onPublish, onMerge, onRefresh, onUnpublish, publishing, 
   // An update and a removal must not race.
   const changingLive = publishing || unpublishing || saving;
   return {
-    publish: step(publishing, "Opening PR…", "Publish to Astro (preview)", onPublish),
+    publish: step(publishing, "Opening PR…", "Create preview", onPublish),
     retry: step(publishing, "Retrying…", "Retry", onPublish),
     refresh: step(refreshing, "Checking…", "Refresh status", onRefresh),
-    approve: step(merging, "Merging…", "Approve & Go Live", onMerge),
-    remove: step(merging, "Removing…", "Approve & Remove", onMerge),
-    update: { ...step(publishing, "Opening Update PR…", "Publish Update (preview)", onPublish), disabled: changingLive },
+    approve: step(merging, "Merging…", "Go live", onMerge),
+    remove: step(merging, "Removing…", "Remove from site", onMerge),
+    update: { ...step(publishing, "Opening update PR…", "Preview update", onPublish), disabled: changingLive },
     unpublish: { ...step(unpublishing, "Opening revert PR…", "Unpublish", onUnpublish), disabled: changingLive, quiet: true },
   };
 }
 
-function PublishFacts({ post, note, link }) {
+// A lone action fills the phone row, as a pair shares it.
+const ALONE = "min-w-0 [overflow-wrap:anywhere] max-md:flex-1";
+const fillWhenAlone = (actions) => {
+  const shown = actions.filter(Boolean);
+  return shown.length === 1 ? [{ ...shown[0], className: ALONE }] : shown;
+};
+
+function PublishFacts({ note, link }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-14 text-ink-secondary empty:hidden">
       {note && <span>{note}</span>}
-      {post.astro_pr_number && <span className="u-nums">PR #{post.astro_pr_number}</span>}
-      {post.astro_branch_name && <span className="[overflow-wrap:anywhere]">{post.astro_branch_name}</span>}
       {link.href && (
         <a
           href={link.href}
@@ -70,7 +78,8 @@ function PublishFacts({ post, note, link }) {
 }
 
 export function PublishPanel({ post, actionError, ...handlers }) {
-  const status = post.astro_status || "draft";
+  const pipeline = post.astro_status || "draft";
+  const status = pipeline === "draft" && post.status === "published" ? "published" : pipeline;
   const state = STATES[status] || { ...STATES.draft, actions: [] };
   const available = panelActions(handlers);
   return (
@@ -81,12 +90,12 @@ export function PublishPanel({ post, actionError, ...handlers }) {
           <Badge tone={state.tone}>{state.label}</Badge>
         </CardHeader>
         <CardBody className="grid gap-3">
-          <PublishFacts post={post} note={state.note} link={siteLink(status, post)} />
+          <PublishFacts note={state.note} link={siteLink(status, post)} />
           {state.showsError && post.astro_publish_error && (
             <p className="m-0 text-14 text-alert-fg [overflow-wrap:anywhere]">{post.astro_publish_error}</p>
           )}
           {actionError && <ActionFeedback error>{actionError}</ActionFeedback>}
-          <ActionSlider label="Publishing actions" actions={state.actions.map((key) => ({ key, ...available[key] }))} />
+          <ActionSlider label="Publishing actions" actions={fillWhenAlone(state.actions.map((key) => ({ key, ...available[key] })))} />
         </CardBody>
       </Card>
     </UiSurface>
@@ -98,7 +107,7 @@ export function EditorActions({ status, sharing, saving, note, onSave, onShare }
   // otherwise). Sharing a draft or pending post publishes a dead 404 link to
   // every enabled platform.
   const share = status === "live" && {
-    key: "share", label: sharing ? "Sharing..." : "Share to Social Media", disabled: sharing, onClick: onShare,
+    key: "share", label: sharing ? "Sharing..." : "Share to social", disabled: sharing, onClick: onShare,
   };
   return (
     <UiSurface className="grid gap-3">
@@ -107,7 +116,7 @@ export function EditorActions({ status, sharing, saving, note, onSave, onShare }
       )}
       <ActionSlider
         label="Post actions"
-        actions={[{ key: "save", label: "Save", loading: saving, onClick: onSave }, share]}
+        actions={fillWhenAlone([{ key: "save", label: "Save", loading: saving, onClick: onSave }, share])}
       />
       {note && <ActionFeedback error={note.error}>{note.text}</ActionFeedback>}
     </UiSurface>

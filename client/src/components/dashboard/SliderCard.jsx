@@ -1,11 +1,13 @@
 // admin-ui-standard: v1
 // A card of charts you swipe between, or pick by tab. Each slide opens with what its chart shows (`say`) and one gray line
-// on what it is (`sub`), then draws when it comes into view. A slide is { name, say, sub, tone, floor, note, legend, columns | rows, whole }.
+// on what it is (`sub`), then draws when it comes into view. A slide is { name, say, sub, tone, floor, note, legend, line | columns | rows, whole }.
+// `line` is anything over time: points of { key, name, label, amount, text, value, sub, soft, bad }, and `unfinished` when the last is still running.
 // `whole` is what a full row bar stands for; without it the longest row fills the width.
 import { useEffect, useRef, useState } from "react";
 import { Card, CardTitle, Tab, TabList, Tabs, UiSurface, cn } from "../ui";
 import { BarRow, CHART_BAR } from "./chartPrimitives";
 import RoundedColumns from "./RoundedColumns";
+import SmoothLine from "./SmoothLine";
 
 // Draws the marks each time the slide is brought into view. A slide put away waits to be drawn again; scrolling the page
 // past the card does not redraw it. Without an observer, with reduced motion and in print, the chart is simply there.
@@ -27,21 +29,40 @@ function useDraw(active) {
   return [ref, draw];
 }
 
+// A row that opens its list is one button; any other row is just the bar.
+function RowBox({ onPick, children }) {
+  if (!onPick) return children;
+  return <button type="button" onClick={onPick} className="block min-h-11 w-full rounded-md text-left hover:bg-[var(--surface-hover)] u-focus-ring">{children}</button>;
+}
+
 function Rows({ rows, label, whole }) {
   const top = whole ?? Math.max(...rows.map((row) => row.amount));
   return (
     <ul className="m-0 list-none space-y-3 p-0" aria-label={label}>
       {rows.map((row) => (
-        <BarRow as="li" key={row.key} thick label={row.label} value={row.value} color={row.color || CHART_BAR} share={top > 0 ? (row.amount / top) * 100 : 0} />
+        <li key={row.key}>
+          <RowBox onPick={row.onPick}>
+            <BarRow as="span" thick label={row.label} value={row.value} color={row.color || CHART_BAR} share={top > 0 ? (row.amount / top) * 100 : 0} />
+          </RowBox>
+        </li>
       ))}
     </ul>
   );
 }
 
+function Chart({ slide: { line, columns, rows, sub, floor, whole, unfinished }, picked, onPick }) {
+  if (line?.length > 0) {
+    const points = line.map((p) => ({ ...p, value: p.amount, spoken: `${p.value} ${p.sub}` }));
+    return <SmoothLine points={points} label={sub} unfinished={unfinished} picked={picked} onPick={onPick} />;
+  }
+  if (columns?.length > 0) return <RoundedColumns columns={columns} floor={floor} label={sub} picked={picked} onPick={onPick} />;
+  return rows?.length > 0 ? <Rows rows={rows} label={sub} whole={whole} /> : null;
+}
+
 function Slide({ slide, active }) {
   const [ref, draw] = useDraw(active);
   const [picked, setPicked] = useState(null);
-  const column = slide.columns?.find(({ key }) => key === picked);
+  const column = (slide.line || slide.columns)?.find(({ key }) => key === picked);
   const { tone, sub } = column || slide;
   return (
     <div ref={ref} role="group" aria-label={slide.name} data-chart-draw={draw} inert={active ? undefined : ""} className="px-4 pb-4 pt-3">
@@ -49,8 +70,7 @@ function Slide({ slide, active }) {
         <div className={cn("u-nums text-22 font-semibold leading-tight", tone === "bad" ? "text-alert-fg" : "text-[var(--waves-navy)]")}>{column ? column.value : slide.say}</div>
         <div className="mt-1 text-14 text-[var(--text-secondary)]">{column && `${column.name}, `}{sub}</div>
       </div>
-      {slide.columns?.length > 0 && <RoundedColumns columns={slide.columns} floor={slide.floor} label={slide.sub} picked={column ? picked : null} onPick={setPicked} />}
-      {slide.rows?.length > 0 && <Rows rows={slide.rows} label={slide.sub} whole={slide.whole} />}
+      <Chart slide={slide} picked={column ? picked : null} onPick={setPicked} />
       {(slide.legend || slide.note) && (
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-14 text-ink-secondary">
           {slide.legend?.map(([words, color]) => (
@@ -97,7 +117,7 @@ export default function SliderCard({ title, slides }) {
       <CardTitle className="px-4 pt-4 !text-16">{title}</CardTitle>
       {slides.length > 1 && (
         <Tabs value={slides[at].name} onValueChange={pick} className="px-4">
-          <TabList aria-label={`${title} charts`}>{slides.map((slide) => <Tab key={slide.name} value={slide.name}>{slide.name}</Tab>)}</TabList>
+          <TabList scrollable={slides.length > 4} aria-label={`${title} charts`}>{slides.map((slide) => <Tab key={slide.name} value={slide.name}>{slide.name}</Tab>)}</TabList>
         </Tabs>
       )}
       <div ref={track} className="waves-slides" onScroll={follow} onPointerDown={release} onWheel={release}>

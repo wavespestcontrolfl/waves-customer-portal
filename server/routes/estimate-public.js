@@ -1085,7 +1085,7 @@ function buildEstimateAskQueryLog({ estimateId, question, result = {} }) {
 // Two-visit auto-paired packages require a verified catalog key so 1-visit add-on labels never mint a $0 follow-up.
 const BOOKING_SERVICE_RULES = Object.freeze([
   [/bora|borate/, { id: 'bora_care', label: 'Bora-Care Wood Treatment Service' }], [/\btick\b/, { id: 'tick_control', label: 'Tick Control Service' }],
-  [/mud\s*dauber/, { id: 'mud_dauber_removal', label: 'Mud Dauber Nest Removal' }], [/dead\s*(rodent|animal)/, { id: 'rodent_dead_animal_removal', label: 'Dead Rodent Removal & Odor Control' }],
+  [/mud\s*dauber/, { id: 'mud_dauber_removal', label: 'Mud Dauber Nest Removal' }], [/dead\s*(rodent|animal)/, { id: 'rodent_dead_animal_removal', label: 'Dead Rodent Removal' }],
   [/web\s*sweep/, { id: 'area_addon_web_sweep', label: 'Web Sweep Service' }], [/fire\s*ant/, { id: 'area_addon_fire_ant_yard', label: 'Fire Ant Yard Treatment' }],
   [/\bwdo\b/, { id: 'wdo_inspection', label: 'WDO Inspection Service' }], [/misting.*refill/, { id: 'mosquito_misting_refill', label: 'Mosquito Misting Refill' }],
   [/misting.*(service|plan|maintenance)/, { id: 'mosquito_misting_service', label: 'Mosquito Misting Service Plan' }],
@@ -1395,6 +1395,8 @@ function shapeLinkedAppointment(row) {
       ? {
         isHold: true,
         reservationExpiresAt: new Date(row.reservation_expires_at).toISOString(),
+        // The first service the customer picked for it: extending and accepting are judged on that one.
+        firstVisitService: (!row.reservation_service_mix && require('../services/slot-reservation').heldFirstVisitServiceForRow(row)) || null,
       }
       : {}),
   };
@@ -1476,7 +1478,7 @@ function classifyServiceFamilyText(text) {
   // sanitation from bait — sold exclusion or trapping work must never adopt
   // (and restamp) a bait-station monitoring visit. Same regexes as
   // slot-reservation.
-  // Dead Rodent Removal & Odor Treatment (GATE_DEAD_ANIMAL_REMOVAL) is its own
+  // Dead Rodent Removal (GATE_DEAD_ANIMAL_REMOVAL) is its own
   // identity: left to the seeder's generic rodent bucket it would read as
   // rodent_bait, and a sold removal would adopt (and restamp) a bait-station
   // monitoring visit. Same regex as slot-reservation.
@@ -22003,7 +22005,7 @@ function findInitialRoachItem(_pestTiers, estData) {
   return null;
 }
 
-// Dead Rodent Removal & Odor Treatment rows carry the sold access tier and its on-site minutes (the booking's
+// Dead Rodent Removal rows carry the sold access tier and its on-site minutes (the booking's
 // duration floor) in two shapes: the legacy mapper's (deadAnimalTier, onSiteMinutes) and the raw engine line
 // item's (tier, durationMin), which is what an estimate whose only container is engineResult holds. Both are read.
 const DEAD_ANIMAL_TIERS = new Set(['reachable', 'attic', 'in_wall']);
@@ -30111,6 +30113,21 @@ async function resolveEstimateAcceptance(estimate, estData, pricingBundle) {
   };
 }
 
+// Whether any first service the slot picker offers for this plan can be booked online (at most two hours).
+function anyFirstVisitSelfBookable(estimate, estData) {
+  try {
+    const { resolveEstimateSlotProfile } = require('../services/estimate-slot-availability');
+    const { evaluateMultiHourOfficeSchedule } = require('../services/pricing-engine/service-duration');
+    const { firstVisitChoices = [] } = resolveEstimateSlotProfile(estimate, { serviceMode: 'recurring' });
+    return firstVisitChoices.some(({ service }) => !evaluateMultiHourOfficeSchedule(estimate, estData, {
+      serviceMode: 'recurring', firstVisitService: service,
+    }).multiHourOfficeSchedule);
+  } catch (err) {
+    logger.warn(`[estimate-public] first-visit choices unavailable (${err?.name || 'Error'}); card step follows the default service`);
+    return false;
+  }
+}
+
 function buildEstimateAcceptanceContract({ quoteRequirement = {}, existingAppointment = null, invoiceOnly = false, invoiceOnlyContactRequired = false, commercialNoSlotAccept = false, multiHourOfficeSchedule = false, multiHourReason, multiHourMinutes = null, multiHourMultiDay = false, multiHourByMode = null, preferredTime = null } = {}) {
   if (quoteRequirement.quoteRequired) {
     return {
@@ -32895,9 +32912,9 @@ async function composeEstimateDataPayload(estimate, {
         billByInvoice: effectiveInvoiceMode,
       }),
     });
-    if (!depositStructuralOneTime && recurringMultiHourOfficeSchedule) {
-      RecurringCards.applyMultiHourOfficeScheduleExemption(recurringCardPolicyForData, { multiHourOfficeSchedule: true });
-    }
+    // Kept when the customer can pick a first service to book online: the page hides the card step for the others.
+    RecurringCards.applyMultiHourOfficeScheduleExemption(recurringCardPolicyForData, { multiHourOfficeSchedule: !depositStructuralOneTime
+      && recurringMultiHourOfficeSchedule && !anyFirstVisitSelfBookable(estimate, estimateDataForIntelligence) });
     // Card lane supersedes the deposit (mirrors the accept gate) — the
     // client keys the deposit modal off this policy, so during the rollout
     // window with both flags on it must see required:false or the "$0

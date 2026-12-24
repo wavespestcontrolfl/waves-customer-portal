@@ -22,8 +22,24 @@ function productPhotos() {
   return reading;
 }
 
-// After the office replaces a photo.
+// The next screen asks again.
 export function forgetProductPhotos() { reading = null; }
+
+// The picture to show when one is enlarged: the small one at once, then the large one its link names (`#name`), if there is one.
+export function useLargePhoto(url) {
+  const [large, setLarge] = useState(null);
+  useEffect(() => {
+    const name = url.startsWith('data:') && url.split('#')[1];
+    if (!name) return undefined;
+    let current = true;
+    adminFetch(`/admin/inventory/photos?large=${encodeURIComponent(name)}`)
+      .then((res) => (res.ok ? res.json() : {}))
+      .then(({ photo }) => current && photo && setLarge(photo))
+      .catch(() => {}); // the small one stays
+    return () => { current = false; };
+  }, [url]);
+  return large || url;
+}
 
 export function useProductPhoto(productId) {
   const [found, setFound] = useState({ productId: null, url: null });

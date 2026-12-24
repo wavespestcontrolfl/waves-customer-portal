@@ -332,6 +332,18 @@ describe("Links outreach board", () => {
     expect(await screen.findByText("one.example.org")).toBeInTheDocument();
   });
 
+  it("names every box of the add form", async () => {
+    route([board(() => respond({ items: [row(1, "one.example.org")] }))]);
+    renderPage("?view=backlinks&linksTab=prospects");
+    await screen.findByText("one.example.org");
+    fireEvent.click(screen.getAllByRole("button", { name: /Add prospect/ })[0]);
+    for (const name of ["Prospect URL", "Live URL", "Target page", "Planned anchor"]) {
+      expect(screen.getByRole("textbox", { name })).toBeInTheDocument();
+    }
+    expect(screen.getByRole("combobox", { name: "Link type" })).toHaveValue("editorial");
+    expect(screen.getByRole("combobox", { name: "Priority" })).toHaveValue("medium");
+  });
+
   it("keeps the view buttons when one view fails to load, so the other views can still be opened", async () => {
     route([
       board((status) => (status === "lost" ? outage() : respond({ items: [row(1, "one.example.org")] }))),
@@ -441,7 +453,7 @@ describe("Links agent", () => {
   it("says why a press failed, on the line the load uses, and reads the lists again", async () => {
     route([[posts("/admin/backlink-agent/verify-emails"), outage]]);
     renderPage("?view=backlinks&linksTab=agent");
-    const press = await screen.findByRole("button", { name: "Verify Emails" });
+    const press = await screen.findByRole("button", { name: "Verify emails" });
     const reads = requested("/admin/backlink-agent/queue").length;
 
     fireEvent.click(press);
@@ -449,16 +461,45 @@ describe("Links agent", () => {
     expect(requested("/admin/backlink-agent/queue").length).toBe(reads + 1);
   });
 
+  it("writes a finished profile's state in sentence case", async () => {
+    route([["/admin/backlink-agent/profiles", () => respond({ profiles: [
+      { id: 1, domain: "profile-one.example.org", queue_status: "verified" },
+      { id: 2, domain: "profile-two.example.org", queue_status: "signup_complete" },
+    ] })]]);
+    renderPage("?view=backlinks&linksTab=agent");
+    const card = (await screen.findByText("Completed profiles (2)")).closest(".ui-card");
+    expect(within(card).getByText("Verified")).toBeInTheDocument();
+    expect(within(card).getByText("Unverified")).toBeInTheDocument();
+  });
+
   it("empties the box and reads the lists again when a target is added", async () => {
     route([[posts("/admin/backlink-agent/targets"), () => respond({ ok: true })]]);
     renderPage("?view=backlinks&linksTab=agent");
-    const box = await screen.findByPlaceholderText("@username");
+    const box = await screen.findByRole("textbox", { name: "X username" });
     const reads = requested("/admin/backlink-agent/targets").length;
 
     fireEvent.change(box, { target: { value: "synthetic_handle" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add Target" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add target" }));
     await waitFor(() => expect(box).toHaveValue(""));
     await waitFor(() => expect(requested("/admin/backlink-agent/targets").length).toBe(reads + 2));
+  });
+
+  it("keeps its three actions on one row that swipes, each label on one line", async () => {
+    renderPage("?view=backlinks&linksTab=agent");
+    const row = (await screen.findByRole("button", { name: "Verify emails" })).parentElement;
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Process queue (0)", "Check X targets", "Verify emails"]);
+    expect(screen.getByText("Investigate first")).toBeInTheDocument();
+    expect(row).toHaveClass("u-scroll-strip", "[&>*]:whitespace-nowrap");
+  });
+
+  it("names its boxes and puts the registry search before its state filter", async () => {
+    renderPage("?view=backlinks&linksTab=agent");
+    expect(await screen.findByRole("textbox", { name: "X username" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Opportunities" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "URLs" })).toBeInTheDocument();
+    const search = screen.getByRole("searchbox", { name: "Search domain" });
+    const state = screen.getByRole("combobox", { name: "State" });
+    expect(search.compareDocumentPosition(state) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("shows an opened registry row's Paths title alone when it has none", async () => {
@@ -490,6 +531,8 @@ describe("Refresh", () => {
     failing = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("button", { name: "Queue" })).toBeInTheDocument();
+    expect(screen.getByText("Falling traffic")).toBeInTheDocument();
+    expect(screen.getByText("Not scored")).toBeInTheDocument();
   });
 
   it("writes why a page was not queued under its button", async () => {
@@ -554,6 +597,13 @@ describe("Grid", () => {
     expect(within(row).getByRole("button", { name: "Export" })).toBeInTheDocument();
     expect(row).toHaveClass("u-scroll-strip");
     expect(row).not.toHaveClass("flex-wrap");
+  });
+
+  it("names its office and keyword pickers", async () => {
+    route([named, ["/admin/seo/geo-grid/heatmap", heat], ["/admin/seo/geo-grid", () => config()]]);
+    renderPage("?workspace=performance&view=geo-grid");
+    expect(await screen.findByRole("combobox", { name: "Office" })).toHaveValue("bradenton");
+    expect(screen.getByRole("combobox", { name: "Keyword" })).toHaveValue("pest control");
   });
 
   it("names the keyword box and shows no list of examples in it", async () => {

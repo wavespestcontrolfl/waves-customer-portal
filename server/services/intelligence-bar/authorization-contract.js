@@ -207,6 +207,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('staff_login');
 // price_store_order / buy_store_order: their card lines come from their own preview (store-order-tools.js cardLines). No customer is contacted.
 CURATED_PREVIEW_TOOL_NAMES.add('price_store_order');
 CURATED_PREVIEW_TOOL_NAMES.add('buy_store_order');
+// hold_newsletter: its card lines come from its own preview (newsletter-hold-tools.js cardLines). No customer is contacted.
+CURATED_PREVIEW_TOOL_NAMES.add('hold_newsletter');
 // open_blog_preview / publish_blog_post: their card lines come from their own preview (blog-publish-tools.js cardLines). No customer is contacted.
 CURATED_PREVIEW_TOOL_NAMES.add('open_blog_preview');
 CURATED_PREVIEW_TOOL_NAMES.add('publish_blog_post');
@@ -341,6 +343,7 @@ const ACTION_LABELS = {
   staff_login: 'Change a staff login',
   price_store_order: 'Ask a store for its total',
   buy_store_order: 'Buy the cart from a store',
+  hold_newsletter: 'Hold a newsletter',
   open_blog_preview: 'Open a blog preview',
   publish_blog_post: 'Publish a blog post',
   post_to_social: 'Post to our social pages',
@@ -446,6 +449,8 @@ const OWN_CARD_LINES = {
   // The store, every product and the total; the money lines are billing.
   price_store_order: (p) => require('./store-order-tools').cardLines(p),
   buy_store_order: (p) => require('./store-order-tools').cardLines(p),
+  // The issue, its time and what follows.
+  hold_newsletter: (p) => require('./newsletter-hold-tools').cardLines(p),
   // The post, what goes live and what follows by itself.
   open_blog_preview: (p) => require('./blog-publish-tools').cardLines(p),
   publish_blog_post: (p) => require('./blog-publish-tools').cardLines(p),

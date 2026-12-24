@@ -213,7 +213,7 @@ describe("Blog editor answers beside the button", () => {
     expect(busy).toBeDisabled();
     fireEvent.click(busy);
     // Nothing in the Publishing card starts while the save is on its way.
-    expect(screen.getByRole("button", { name: "Publish to Astro (preview)" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create preview" })).toBeDisabled();
     await act(async () => finish());
 
     // One tap saves and returns to the list, with no question about saved edits.
@@ -265,13 +265,13 @@ describe("Blog editor answers beside the button", () => {
     routes["PUT /api/admin/content/blog/post-17"] = (_url, options) => json({ post: { ...basePost, ...JSON.parse(options.body) } });
     routes["POST /api/admin/content/blog/post-17/publish-astro"] = () => json({ error: "Synthetic publish refusal" }, 409);
     await openEditor(basePost);
-    fireEvent.click(screen.getByRole("button", { name: "Publish to Astro (preview)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create preview" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't publish: Synthetic publish refusal");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     routes["PUT /api/admin/content/blog/post-17"] = () => json({ error: "Synthetic save refusal" }, 500);
     fetch.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "Publish to Astro (preview)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create preview" }));
     expect(await screen.findByText("Couldn't save: Synthetic save refusal")).toBeInTheDocument();
     expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/publish-astro"))).toBe(false);
   });
@@ -280,7 +280,7 @@ describe("Blog editor answers beside the button", () => {
     routes["POST /api/admin/content/blog/post-17/share-social"] = () =>
       json({ platforms: [{ platform: "facebook", success: true }, { platform: "instagram", error: "Synthetic refusal" }] });
     await openEditor({ ...basePost, status: "published", astro_status: "live", astro_live_url: "https://live.invalid/p" });
-    fireEvent.click(screen.getByRole("button", { name: "Share to Social Media" }));
+    fireEvent.click(screen.getByRole("button", { name: "Share to social" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Shared to: facebook. Failed: instagram: Synthetic refusal");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
@@ -318,7 +318,7 @@ describe("Blog editor failures are visible (BLOG-11)", () => {
     );
   });
 
-  it("shows an update error on a live post while keeping Publish Update available", async () => {
+  it("shows an update error on a live post while keeping Preview update available", async () => {
     await openEditor({
       ...basePost,
       status: "published",
@@ -327,12 +327,12 @@ describe("Blog editor failures are visible (BLOG-11)", () => {
       astro_publish_error: "Live post uses interactive MDX",
     });
     expect(screen.getByText(/Live post uses interactive MDX/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Publish Update (preview)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Preview update" })).toBeInTheDocument();
   });
 });
 
 describe("Live posts publish in-place update PRs without unpublishing", () => {
-  it("saves edits and calls publish-astro directly from Publish Update (preview)", async () => {
+  it("saves edits and calls publish-astro directly from Preview update", async () => {
     const live = {
       ...basePost,
       status: "published",
@@ -355,7 +355,7 @@ describe("Live posts publish in-place update PRs without unpublishing", () => {
     };
     const title = await openEditor(live);
     fireEvent.change(title, { target: { value: "Updated live title" } });
-    fireEvent.click(screen.getByRole("button", { name: "Publish Update (preview)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview update" }));
 
     await screen.findByRole("link", { name: /open preview/i });
     expect(saved).toBe(true);
@@ -383,12 +383,24 @@ describe("Live posts publish in-place update PRs without unpublishing", () => {
           );
       });
     await openEditor(live);
-    fireEvent.click(screen.getByRole("button", { name: "Publish Update (preview)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview update" }));
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Unpublish" })).toBeDisabled(),
     );
     await act(async () => finishPublish());
     await screen.findByRole("link", { name: /open preview/i });
+  });
+});
+
+describe("Editor says only what staff act on", () => {
+  it("has one title, no standing sentence, and a length note only when the description is off target", async () => {
+    await openEditor({ ...basePost, meta_description: "x".repeat(130) });
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Blog");
+    expect(document.body).not.toHaveTextContent(/Content editor|Aim for|min read|SEO \d|Publishes to wavespestcontrol/);
+    expect(screen.getByText("3 words")).toBeInTheDocument();
+    cleanup();
+    await openEditor({ ...basePost, meta_description: "Too short" });
+    expect(screen.getByText("9 characters. Aim for 115 to 160.")).toHaveClass("text-alert-fg");
   });
 });
 
@@ -406,7 +418,9 @@ describe("Optimization suggestions", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^Apply/ }));
     // The answer sits beside the button, not in a popup.
-    expect(screen.getByRole("status")).toHaveTextContent("Applied");
+    expect(screen.getByRole("status")).toHaveTextContent("Description and keyword filled in. Save to keep them.");
+    // The result says it; no standing sentence explains the button beforehand.
+    expect(document.body).not.toHaveTextContent(/Apply copies/);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Meta description")).toHaveValue("Better description");
     expect(screen.getByLabelText("Keyword")).toHaveValue("better keyword");
@@ -423,18 +437,18 @@ describe("Optimization suggestions", () => {
 describe("Publish panel actions", () => {
   const PR = { astro_branch_name: "b-1", astro_pr_number: 7, astro_preview_url: "https://preview.invalid/p" };
   const LIVE = { status: "published", astro_live_url: "https://www.wavespestcontrol.invalid/synthetic/" };
-  const PANEL = /Publish|Refresh|Approve|Retry|Unpublish|Share/;
+  const PANEL = /preview|Refresh|Go live|Remove from site|Retry|Unpublish|Share/i;
   const posts = () =>
     fetch.mock.calls.filter(([, options]) => options?.method === "POST").map(([url]) => String(url).split("/").at(-1))
       .filter((name) => name.endsWith("-astro"));
 
   it.each([
-    ["draft", {}, ["Publish to Astro (preview)"], null],
-    ["pr_open", PR, ["Refresh status", "Approve & Go Live"], "Open Preview"],
-    ["build_failed", PR, ["Refresh status", "Retry"], "Open Preview"],
-    ["merged", LIVE, [/^Refresh/, "Publish Update (preview)", "Unpublish"], "Expected Live URL"],
-    ["live", LIVE, ["Publish Update (preview)", "Unpublish", "Share to Social Media"], "View Live"],
-    ["unpublish_pending", PR, ["Refresh status", "Approve & Remove"], null],
+    ["draft", {}, ["Create preview"], null],
+    ["pr_open", PR, ["Refresh status", "Go live"], "Open preview"],
+    ["build_failed", PR, ["Refresh status", "Retry"], "Open preview"],
+    ["merged", LIVE, [/^Refresh/, "Preview update", "Unpublish"], "Expected live URL"],
+    ["live", LIVE, ["Preview update", "Unpublish", "Share to social"], "View live"],
+    ["unpublish_pending", PR, ["Refresh status", "Remove from site"], null],
     ["publish_failed", {}, ["Retry"], null],
   ])("%s offers only its own actions", async (status, fields, buttons, link) => {
     await openEditor({ ...basePost, ...fields, astro_status: status });
@@ -444,8 +458,30 @@ describe("Publish panel actions", () => {
     expect(links).toEqual(link ? [link] : []);
   });
 
+  // The posts brought over from the old site are published but never went through
+  // this pipeline. The card must not call one a draft, and publishing it is an update.
+  it.each([[undefined], [null], ["draft"]])("a published post with no pipeline state (%s) reads Published and offers the update", async (astroStatus) => {
+    routes["PUT /api/admin/content/blog/post-17"] = () => json({ post: { ...basePost, status: "published" } });
+    routes["POST /api/admin/content/blog/post-17/publish-astro"] = () => json({ pr_number: 9, branch: "b-9", preview_url: "https://preview.invalid/9" });
+    await openEditor({ ...basePost, status: "published", astro_status: astroStatus });
+    expect(screen.getAllByText("Published")).toHaveLength(2);
+    expect(screen.queryByText("Draft")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create preview" })).not.toBeInTheDocument();
+    // Same handler as before: it saves, then opens the preview.
+    fireEvent.click(screen.getByRole("button", { name: "Preview update" }));
+    await waitFor(() => expect(posts()).toEqual(["publish-astro"]));
+  });
+
+  it("prints no PR number or branch name, and a lone action fills the phone row", async () => {
+    await openEditor({ ...basePost, ...PR, astro_status: "build_failed" });
+    expect(document.body).not.toHaveTextContent(/PR #7|b-1/);
+    cleanup();
+    await openEditor(basePost);
+    for (const name of ["Create preview", "Save"]) expect(screen.getByRole("button", { name })).toHaveClass("max-md:flex-1");
+  });
+
   it.each([
-    ["Approve & Go Live", { ...PR, astro_status: "pr_open" }, /go live on wavespestcontrol.com/, "Publish post", "merge-astro"],
+    ["Go live", { ...PR, astro_status: "pr_open" }, /go live on wavespestcontrol.com/, "Publish post", "merge-astro"],
     ["Unpublish", { ...LIVE, astro_status: "live" }, /take this post offline/, "Open removal PR", "unpublish-astro"],
   ])("%s sends nothing until staff confirm", async (button, fields, question, confirm, endpoint) => {
     await openEditor({ ...basePost, ...fields });
@@ -461,7 +497,7 @@ describe("Publish panel actions", () => {
   });
 });
 
-describe("Approve & Remove shows the draft it left (BLOG-07)", () => {
+describe("Remove from site shows the draft it left (BLOG-07)", () => {
   it("asks about removal and applies the row the server returns", async () => {
     const removing = {
       ...basePost,
@@ -487,17 +523,17 @@ describe("Approve & Remove shows the draft it left (BLOG-07)", () => {
         },
       });
     await openEditor(removing);
-    fireEvent.click(screen.getByRole("button", { name: "Approve & Remove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove from site" }));
     expect(screen.getByRole("dialog")).toHaveTextContent(/removal PR/);
     fireEvent.click(screen.getByRole("button", { name: "Remove post" }));
 
-    await screen.findByRole("button", { name: "Publish to Astro (preview)" });
+    await screen.findByRole("button", { name: "Create preview" });
     expect(screen.queryByText(/Live build in progress/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /view live/i })).not.toBeInTheDocument();
   });
 });
 
-describe("Approve & Remove without the row in the response", () => {
+describe("Remove from site without the row in the response", () => {
   it("still shows the draft a removal leaves", async () => {
     routes["POST /api/admin/content/blog/post-17/merge-astro"] = () =>
       json({ success: true, merged: true, unpublished: true, live_url: null, post: null });
@@ -509,10 +545,10 @@ describe("Approve & Remove without the row in the response", () => {
       astro_branch_name: "revert-1",
       astro_live_url: "https://www.wavespestcontrol.invalid/old/",
     });
-    fireEvent.click(screen.getByRole("button", { name: "Approve & Remove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove from site" }));
     expect(screen.getByRole("dialog")).toHaveTextContent(/removal PR/);
     fireEvent.click(screen.getByRole("button", { name: "Remove post" }));
-    await screen.findByRole("button", { name: "Publish to Astro (preview)" });
+    await screen.findByRole("button", { name: "Create preview" });
     expect(screen.queryByText(/Live build in progress/i)).not.toBeInTheDocument();
   });
 });
@@ -521,13 +557,13 @@ describe("Save Draft says where an edit stops (BLOG-01)", () => {
   it("names the open preview and the live page", async () => {
     await openEditor({ ...basePost, astro_status: "pr_open", astro_branch_name: "b-1", astro_pr_number: 7 });
     expect(
-      screen.getByText(/Saved edits do not update this preview/),
+      screen.getByText("Saved edits do not update this preview. Go live publishes the preview as it is."),
     ).toBeInTheDocument();
     cleanup();
 
     await openEditor({ ...basePost, status: "published", astro_status: "live" });
     expect(
-      screen.getByText(/Saved edits stay in the portal until you click Publish Update/),
+      screen.getByText(/Saved edits stay in the portal until you click Preview update\./),
     ).toBeInTheDocument();
   });
 
@@ -564,7 +600,7 @@ describe("Posts list (BLOG-08, BLOG-12)", () => {
     await act(async () => release());
   });
 
-  it("each post is a button that keeps its details and names a low score", async () => {
+  it("each post is a button with its title, town and day: no topic, keyword, word count or score", async () => {
     routes["GET /api/admin/content/blog"] = () =>
       json({
         posts: [{ ...basePost, tag: "Termites", city: "Sarasota", keyword: "swarmers", word_count: 900, seo_score: 38, publish_date: "2026-07-15T00:00:00.000Z" }],
@@ -577,10 +613,11 @@ describe("Posts list (BLOG-08, BLOG-12)", () => {
       </MemoryRouter>,
     );
     const row = await screen.findByRole("button", { name: /Synthetic termite guide/ });
-    for (const detail of ["SEO 38 of 100, needs optimization", "Termites", "Sarasota", "swarmers", "Jul 15, 2026", "900 words"]) {
-      expect(row).toHaveTextContent(detail);
-    }
-    expect(screen.getByText("1 post")).toBeInTheDocument();
+    expect([...row.querySelectorAll("span span span")].map((node) => node.textContent)).toEqual(["Sarasota", "Jul 15, 2026"]);
+    expect(row).not.toHaveTextContent(/SEO|Termites|swarmers|900 words/);
+    // The count sits under the list, where the page buttons go.
+    const count = screen.getByText("1 post");
+    expect(row.compareDocumentPosition(count) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("pages by offset and shows the range of the total", async () => {
