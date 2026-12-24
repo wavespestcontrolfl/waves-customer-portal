@@ -48,8 +48,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 describe('receipt link on the Assets tab', () => {
   it('new=1&name opens a new tool row with the name filled in; the save carries receipt_line_id and clears the link', async () => {
     mount(`/?tab=assets&new=1&name=${encodeURIComponent('Extech MO55 Moisture Meter')}&receipt_line=${LINE}`);
-    const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent('Add Equipment');
+    const dialog = await screen.findByRole('group', { name: 'New equipment' });
     expect(dialog).toHaveTextContent('files a purchase receipt line');
     expect(screen.getByLabelText('Name *')).toHaveValue('Extech MO55 Moisture Meter');
     expect(screen.getByLabelText('Category')).toHaveValue('tool');
@@ -63,8 +62,7 @@ describe('receipt link on the Assets tab', () => {
 
   it('edit=<row> opens that row with the link; a save without the link sends no receipt_line_id', async () => {
     mount(`/?tab=assets&edit=e1&receipt_line=${LINE}`);
-    const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent('Edit Equipment');
+    await screen.findByRole('group', { name: 'Synthetic moisture meter' });
     expect(screen.getByLabelText('Name *')).toHaveValue('Synthetic moisture meter');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
@@ -73,17 +71,17 @@ describe('receipt link on the Assets tab', () => {
     // The ordinary edit path (no link) never sends the field.
     fireEvent.click(screen.getByRole('button', { name: /Synthetic moisture meter/, expanded: false }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    await screen.findByRole('dialog');
+    await screen.findByRole('group', { name: 'Synthetic moisture meter' });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(2));
     expect(writes[1].body).not.toHaveProperty('receipt_line_id');
   });
 
-  it('a technician never opens the dialog from the link', async () => {
+  it('a technician never opens the form from the link', async () => {
     render(<MemoryRouter initialEntries={[`/?tab=assets&new=1&name=x&receipt_line=${LINE}`]}><Routes>
       <Route element={<Outlet context={{ user: { role: 'technician' } }} />}><Route path="/" element={<EquipmentPage />} /></Route>
     </Routes></MemoryRouter>);
     await screen.findByText('Synthetic moisture meter');
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 });

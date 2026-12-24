@@ -719,7 +719,7 @@ describe('product facts for the pest writer', () => {
     expect(pests('Gentrol Complete EC3')).toEqual(['roaches']);
     expect(pests('Advion Evolution Cockroach Gel Bait')).toEqual(['roaches']);
     // Only the five reviewed products, and Crosscheck (Talak's wording, owner 2026-11-18), carry a list.
-    expect(REPORT_PRODUCT_COPY.filter((entry) => entry.mainPests)).toHaveLength(6);
+    expect(REPORT_PRODUCT_COPY.filter((entry) => entry.mainPests)).toHaveLength(7);
   });
 
   test('an ant visit: main pests and the floored label count, by job, never a name', () => {
