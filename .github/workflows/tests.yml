@@ -978,11 +978,11 @@ jobs:
       - uses: ./.github/actions/npm-install
       - name: Worktree and managed startup checks
         run: npm run test:dev-workflow
-      - name: Customer app coverage floor (the tests related to the gated files)
+      - name: Customer app coverage floor (the tests that import the gated files)
         # The whole vitest suite runs in the `client-unit` shards. A shard sees
         # a third of the tests, so it cannot measure the coverage floor in
         # client/vite.config.js; this step runs every test that imports one of
-        # the gated files and checks the floor on them.
+        # the gated files (scripts/coverage-floor-tests.js) and checks the floor.
         working-directory: client
         run: npm run test:coverage-floor
       - name: Customer app production build
@@ -990,8 +990,9 @@ jobs:
         # service-worker asset failures that the jsdom test runtime cannot.
         run: npm run build
 
-  # The whole client suite (708 files, ~12 min on one runner, the longest job
-  # of the run once the server job ran in lanes) as four parallel shards.
+  # The whole client suite (1,710 files) as three parallel shards. Four until
+  # 2026-12-24: each one spends half a minute on setup, and all of them wait for
+  # the account's 40 machines.
   # `vitest --shard` splits the test files deterministically: every file runs
   # in exactly one shard. No coverage here; the floor is the `client` job's.
   client-unit:
@@ -1002,7 +1003,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -1012,7 +1013,7 @@ jobs:
       - uses: ./.github/actions/npm-install
       - name: Client tests (vitest)
         working-directory: client
-        run: npx vitest run --silent --shard=${{ matrix.shard }}/4
+        run: npx vitest run --silent --shard=${{ matrix.shard }}/3
 
   # Pure server/ PRs skip the full 4-runner client build + 708-file Vitest matrix
   # and run only the ~22 client tests that directly import or read ../server/ files.
