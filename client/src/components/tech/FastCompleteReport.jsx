@@ -10,8 +10,8 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { promiseSourceLabel } from '../schedule/PromiseCheck';
 import TapBar from './TapBar';
-import { Chip, ChoiceSection } from './FastCompleteParts';
-import { blogPostPath, useBlogPostSearch } from '../schedule/BlogPostPicker';
+import { Chip, ChoiceSection, PickedCard } from './FastCompleteParts';
+import { useBlogPostSearch } from '../schedule/BlogPostPicker';
 import MobilePaymentSheet from '../schedule/MobilePaymentSheet';
 import { ActionFeedback, Button, Field, Input, Textarea, cn } from '../ui';
 import OptionalOutlineReuseBanner from './OptionalOutlineReuseBanner';
@@ -372,10 +372,7 @@ export function useBlogPostOffer({ base, request }) {
 function BlogPostOption({ post, pressed = false, locked, onPick }) {
   return (
     <Button type="button" variant="secondary" className="tech-visit-action tech-visit-tip" aria-pressed={pressed} disabled={locked} onClick={onPick}>
-      <span>
-        {post.title}
-        <span className="tech-visit-tip-copy">{blogPostPath(post.url)}</span>
-      </span>
+      <span>{post.title}</span>
     </Button>
   );
 }
@@ -386,30 +383,24 @@ function BlogPostOption({ post, pressed = false, locked, onPick }) {
 // `quiet` (the lawn sheet): no "Search the Waves blog" label and no "Pick 1
 // (optional)" hint; the box keeps its name as an aria-label and the section keeps
 // the hint as its aria-description.
-export function BlogPostSection({ search, value, locked, onChange, quiet = false, pairedFromTip = false, serviceId }) {
+export function BlogPostSection({ search, value, locked, onChange, quiet = false, serviceId }) {
   // The search's coverage and "Suggest a post" belong to the office form only
   // (owner 2026-10-03: the tech screen is going away and new work goes to the
   // admin UI), so this sheet keeps the plain list it had.
   const { query, setQuery, results, status } = useBlogPostSearch(search);
   return (
-    <section className="tech-visit-choice-section" aria-label="Blog post" {...(quiet ? { 'aria-description': 'Pick 1 (optional)' } : {})}>
+    <section className="tech-visit-choice-section" aria-label="Blog" {...(quiet ? { 'aria-description': 'Pick 1 (optional)' } : {})}>
       {/* The search bar carries the title until a post is picked. */}
       <div className={value ? 'tech-visit-section-head' : 'sr-only'}>
-        <h3 className="tech-visit-section-title">Blog post</h3>
-        {value && pairedFromTip && <span className="tech-visit-muted">Paired from tip</span>}
+        <h3 className="tech-visit-section-title">Blog</h3>
       </div>
       {value ? (
-        <>
-          <div className="tech-visit-tip-list">
-            <BlogPostOption post={value} pressed locked={locked} onPick={() => onChange(null)} />
-          </div>
-          <div className="tech-visit-tile-grid">
-            <Chip disabled={locked} label="Remove" onClick={() => onChange(null)} />
-          </div>
-        </>
+        <PickedCard removeLabel="Remove blog" locked={locked} onRemove={() => onChange(null)}>
+          <BlogPostOption post={value} pressed locked={locked} onPick={() => onChange(null)} />
+        </PickedCard>
       ) : (
         <>
-          <TapBar title="Blog post" label="Search the Waves blog" value={query} locked={locked} serviceId={serviceId} onChange={setQuery} />
+          <TapBar title="Blog" label="Search the Waves blog" value={query} locked={locked} serviceId={serviceId} onChange={setQuery} />
           <div className="tech-visit-tip-list">
             {results.map((post) => <BlogPostOption key={post.id} post={post} locked={locked} onPick={() => onChange(post)} />)}
             {status === 'searching' && <p className="tech-visit-muted">Searching…</p>}

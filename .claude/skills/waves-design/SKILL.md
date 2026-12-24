@@ -23,7 +23,7 @@ Authoritative specs (this skill is the map, those are the law):
 
 ## No explanatory text (admin and technician screens, owner 2026-12-24)
 
-Never put a sentence, subtitle, caption or list of examples under or beside a title, button, switch, row or option. If a label needs explaining, rename the label. The only sentences allowed are errors, warnings, safety information, money owed and confirmation steps. Before showing a screen, delete every other sentence.
+Never put a sentence, subtitle, caption or list of examples under or beside a title, button, switch, row or option. If a label needs explaining, rename the label. The only sentences allowed are errors, warnings, safety information, money owed and confirmation steps. Before showing a screen, delete every other sentence. Never say how something got there, such as "Paired from tip", or show a web address under a name. A picked item comes off with an × in its corner, never a Remove button under it.
 
 ## Fewer clicks (admin and technician screens, owner 2026-12-24)
 

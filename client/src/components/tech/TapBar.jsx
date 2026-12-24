@@ -1,7 +1,7 @@
 // client/src/components/tech/TapBar.jsx
 //
 // The completion sheets' one bar (owner 2026-12-24): the Waves face and the bar's own title at rest, with its mic
-// shown only while the bar is in use. Tips and Blog post search with it; the review text and the follow-up text type
+// shown only while the bar is in use. Tips and Blog search with it; the review text and the follow-up text type
 // in it (`multiline`), with their other controls (`children`) shown under it while it is open.
 import React, { useState } from 'react';
 import { Textarea, SearchInput, cn } from '../ui';
