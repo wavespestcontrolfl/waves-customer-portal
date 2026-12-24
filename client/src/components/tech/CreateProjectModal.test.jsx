@@ -902,6 +902,21 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     expect(fetch.mock.calls.filter(([, opts]) => opts?.method)).toHaveLength(0);
   });
 
+  it('locks the form from the tap, so nothing typed later can differ from what was signed', async () => {
+    const gate = deferred();
+    const baseFetch = fetch;
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => (/\/admin\/projects$/.test(String(url)) && opts.method === 'POST'
+      ? gate.promise : baseFetch(url, opts))));
+    renderWdoSheet({ allowInvoiceCompletion: false });
+    await waitFor(() => expect(field('wdo_finding')).toBeTruthy());
+    reportNoSigns();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign and send report' }));
+    await waitFor(() => expect(field('wdo_finding').matches(':disabled')).toBe(true));
+    gate.resolve(await jsonResponse({ project: { id: 'p-1', project_type: 'wdo_inspection' } }));
+    await screen.findByText(/report was delivered/);
+    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/send'))).toHaveLength(1);
+  });
+
   it('a refused signature sends nothing and leaves the form open', async () => {
     const baseFetch = fetch;
     vi.stubGlobal('fetch', vi.fn((url, opts) => (String(url).endsWith('/wdo-signature')

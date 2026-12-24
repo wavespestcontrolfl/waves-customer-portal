@@ -305,7 +305,7 @@ function assertDelivered(sent, documentLabel, withInvoice = false) {
 // The licensee signing is the person on this phone; the server withholds an expired license number.
 function signerFrom({ applicators, sessionTechnicianId }) {
   const technician = applicators?.find(({ id }) => id === sessionTechnicianId);
-  return { name: technician?.name || '', idCard: technician?.fdacsId || '' };
+  return { defaultSignerName: technician?.name || '', defaultSignerIdCard: technician?.fdacsId || '' };
 }
 
 const SAVE_LABELS = { [WDO_PROJECT_TYPE]: 'Sign and send report', [PRE_TREATMENT_CERTIFICATE_TYPE]: 'Save and send certificate' };
@@ -469,7 +469,7 @@ export default function CreateProjectModal({
   // whose fields include applicator_name + applicator_fdacs_id).
   const [applicators, setApplicators] = useState([]);
   const [defaultApplicatorTechId, setDefaultApplicatorTechId] = useState(null);
-  const [signer, setSigner] = useState({ name: '', idCard: '' });
+  const [signer, setSigner] = useState({});
   // The chemistry values this form last auto-calculated. A field is only
   // rewritten while blank or still holding what we wrote, so a hand-typed
   // concentration/gallons override always survives recalculation.
@@ -1590,13 +1590,9 @@ export default function CreateProjectModal({
   async function persistReport() {
     const fieldsSent = fieldsSnapshot();
     const project = await saveReportFields(createdProject, {
-      project_date: projectDate || null,
-      title: title || null,
-      findings,
-      recommendations: recommendations || null,
+      project_date: projectDate || null, title: title || null, findings, recommendations: recommendations || null,
     }, {
-      customer_id: customerId,
-      project_type: projectType,
+      customer_id: customerId, project_type: projectType,
       scheduled_service_id: (customerId === defaultCustomerId && defaultScheduledServiceId) || null,
       ...(wdoPropertyProfile && { property_profile: wdoPropertyProfile }),
       ...(wdoHistory && { wdo_history: wdoHistory }),
@@ -2053,8 +2049,8 @@ export default function CreateProjectModal({
         </SheetHeader>
         {/* Typing bubbles to onInput and marks the draft as the user's; the autofill effects fire no input event. */}
         <SheetBody onInput={() => { userDirtyRef.current = true; }}>
-          {/* Signed and saved: the form stays in view, locked, while it is billed and sent. */}
-          <fieldset disabled={Boolean(signStep)} className="m-0 grid min-w-0 grid-cols-1 content-start gap-4 border-0 p-0 disabled:pointer-events-none">
+          {/* Locked from the first tap, so what is signed, saved and sent is what the form shows. */}
+          <fieldset disabled={saving || Boolean(signStep)} className="m-0 grid min-w-0 grid-cols-1 content-start gap-4 border-0 p-0 disabled:pointer-events-none">
           {showDraftPrompt && !createdProject && (
             <div className="grid gap-3 rounded-[14px] border border-solid border-zinc-200 p-3">
               <h3 className="m-0 text-16 font-semibold">Restore saved draft?</h3>
@@ -2230,13 +2226,8 @@ export default function CreateProjectModal({
               />
               {projectType === WDO_PROJECT_TYPE && (
                 <>
-                  <Button onClick={previewFdacsPdf} disabled={saving || readingPhoto || dictationPending}>Preview form</Button>
-                  <WdoSignaturePad
-                    projectId="new"
-                    captureRef={signaturePadRef}
-                    defaultSignerName={signer.name}
-                    defaultSignerIdCard={signer.idCard}
-                  />
+                  <Button onClick={previewFdacsPdf} disabled={readingPhoto || dictationPending}>Preview form</Button>
+                  <WdoSignaturePad projectId="new" captureRef={signaturePadRef} {...signer} />
                 </>
               )}
             </>
@@ -2245,11 +2236,9 @@ export default function CreateProjectModal({
         </SheetBody>
         {signStep ? (
           <ProjectSignStep
-            signStep={signStep}
+            {...{ signStep, savedCardLabel, error }}
             officeCompletes={allowInvoiceCompletion}
             reportOnly={reportOnlyCompletion}
-            savedCardLabel={savedCardLabel}
-            error={error}
             running={completionAction}
             actions={sendActions}
             onEdit={editReport}
