@@ -377,6 +377,17 @@ describe('POST /price: who, which services, and the county-confirmed home', () =
     expect(lookupSpy).toHaveBeenCalledTimes(1);
   });
 
+  test('only a termite bait quote asks the lookup for the county wall drawing', async () => {
+    mockState.caps = ['general', 'rodent', 'termite'].map((c) => ({ service_category: c, state: 'qualified' }));
+    lookupSpy.mockResolvedValue(null);
+    await price({ visitId: VISIT_ID, services: ['PEST', 'TERMITE_BAIT'] });
+    expect(lookupSpy.mock.calls.map((call) => call[1])).toEqual(Array(2).fill(expect.objectContaining({ termiteBaitWalls: true, termiteBaitBackfill: true })));
+    lookupSpy.mockClear();
+    await price({ visitId: VISIT_ID, services: ['PEST', 'RODENT_BAIT'] });
+    expect(lookupSpy).toHaveBeenCalledTimes(2);
+    for (const call of lookupSpy.mock.calls) expect(Object.keys(call[1]).join()).not.toMatch(/termite/);
+  });
+
   test.each([
     ['the county does not confirm the home', () => lookupOf(countyRecord({ _fieldEvidence: { squareFootage: { sourceType: 'ai' } } }))],
     ['a condo', () => lookupOf(countyRecord({ propertyType: 'Condo' }))],

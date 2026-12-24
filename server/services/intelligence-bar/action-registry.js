@@ -12,7 +12,7 @@ const {
 } = require('./write-gates');
 const { threadsEnabled } = require('./threads');
 const { mergeCustomersEnabled, deleteDuplicateCustomerEnabled } = require('./customer-lifecycle-tools');
-const { gateEnvValue, ibAcceptEstimateLive, ibBookPlanVisitsLive, ibQuickMoveLive, ibSendEstimateLive, ibLeadConvertLive, ibRecordPaymentLive, ibVoidInvoiceLive, ibRefundPaymentLive, ibChargeSavedCardLive, ibApplyCreditLive, ibInvoiceAmountsLive, ibPayoutsLive, ibEnRouteLive, ibSplitVisitLive, ibPrepaySwitchLive, ibScheduleSmsLive, ibInvoiceEditsLive, ibInvoiceRemindersLive, ibPaymentPlanLive, ibComposeEmailLive, ibSetBillToLive, ibUnblockSenderLive, ibAgentReviewDraftsLive } = require('../../config/feature-gates');
+const { gateEnvValue, ibAcceptEstimateLive, ibBookPlanVisitsLive, ibQuickMoveLive, ibSendEstimateLive, ibLeadConvertLive, ibRecordPaymentLive, ibVoidInvoiceLive, ibRefundPaymentLive, ibChargeSavedCardLive, ibApplyCreditLive, ibInvoiceAmountsLive, ibPayoutsLive, ibEnRouteLive, ibSplitVisitLive, ibCompleteVisitLive, ibPrepaySwitchLive, ibScheduleSmsLive, ibInvoiceEditsLive, ibInvoiceRemindersLive, ibPaymentPlanLive, ibComposeEmailLive, ibSetBillToLive, ibUnblockSenderLive, ibAgentReviewDraftsLive } = require('../../config/feature-gates');
 const { invoiceActionsLive } = require('./invoice-action-tools');
 const { repriceVisitsLive } = require('./reprice-visits-tools');
 const { adminReadLive, ADMIN_READ_FIND_TOOL, ADMIN_READ_DATA_TOOL } = require('./admin-read-tools');
@@ -69,6 +69,7 @@ const MODULES = [
   ['social-ops-tools', 'SOCIAL_OPS_TOOLS', 'executeSocialOpsTool'],
   ['managed-agents-ops-tools', 'MANAGED_AGENTS_OPS_TOOLS', 'executeManagedAgentsOpsTool'],
   ['job-health-tools', 'JOB_HEALTH_TOOLS', 'executeJobHealthTool'],
+  ['switch-tools', 'SWITCH_TOOLS', 'executeSwitchTool'],
   ['call-research-tools', 'CALL_RESEARCH_TOOLS', 'executeCallResearchTool'],
   ['gap-report-tools', 'GAP_REPORT_TOOLS', 'executeGapReportTool'],
   ['needs-me-tools', 'NEEDS_ME_TOOLS', 'executeNeedsMeTool'],
@@ -87,6 +88,7 @@ const MODULES = [
   ['payout-tools', 'PAYOUT_TOOLS', 'executePayoutTool'],
   ['en-route-tools', 'EN_ROUTE_TOOLS', 'executeEnRouteTool'],
   ['split-visit-tools', 'SPLIT_VISIT_TOOLS', 'executeSplitVisitTool'],
+  ['complete-visit-tools', 'COMPLETE_VISIT_TOOLS', 'executeCompleteVisitTool'],
   ['prepay-switch-tools', 'PREPAY_SWITCH_TOOLS', 'executePrepaySwitchTool'],
   ['schedule-sms-tools', 'SCHEDULE_SMS_TOOLS', 'executeScheduleSmsTool'],
   ['invoice-edit-tools', 'INVOICE_EDIT_TOOLS', 'executeInvoiceEditTool'],
@@ -186,6 +188,7 @@ const GATED_ACTIONS = {
   schedule_sms: () => ibScheduleSmsLive(),
   mark_en_route: () => ibEnRouteLive(),
   split_visit: () => ibSplitVisitLive(),
+  complete_visit: () => ibCompleteVisitLive(),
   edit_invoice: () => ibInvoiceEditsLive(),
   archive_invoice: () => ibInvoiceEditsLive(),
   unarchive_invoice: () => ibInvoiceEditsLive(),

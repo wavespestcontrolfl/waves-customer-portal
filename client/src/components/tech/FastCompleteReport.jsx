@@ -21,6 +21,7 @@ import NoteBoxPhotos from '../schedule/NoteBoxPhotos';
 import { reconcileDependentFindingSelections, specialtyCompletedWorkWithoutAction, specialtyFindingActionConflict } from '../../lib/service-completion-presets';
 import { rodentTrapCountOutWarning, typedFieldLabel, typedFieldRequiredNow } from '../../lib/typed-findings-rules';
 import { formatETDateOnly } from '../../lib/timezone';
+import { SETTLED_BILL, collectibleBill } from '../../lib/finished-visit-needs';
 import '../../styles/tech-workflow.css';
 
 // The full form's own three customer choices (its fourth, "Customer had
@@ -634,6 +635,12 @@ const LANE_TITLES = {
   plugging: 'Plugging',
   top_dressing: 'Top dressing',
   lawn_soil_test: 'Soil test',
+  area_addon_bed_pre_emergent: 'Bed pre-emergent',
+  area_addon_fire_ant_yard: 'Fire ant yard',
+  area_addon_hardscape_weed: 'Hard-surface weed',
+  area_addon_lawn_insect_preventive: 'Lawn insect preventive',
+  area_addon_lawn_insect_spot: 'Lawn insect spot',
+  area_addon_web_sweep: 'Web sweep',
 };
 
 // The work the sheet offers: never the inspection-only or deferred choices,
@@ -1145,10 +1152,6 @@ function smsLine(result) {
   return SMS_RESULT[status]?.(reason) || `No text or app message went to the customer${reason ? `: ${reason}` : ''}.`;
 }
 
-// An invoice settled by the annual prepay keeps its total (status
-// 'prepaid'), so it is settled, never shown as due or collected.
-const SETTLED_BILL = new Set(['paid', 'prepaid', 'processing']);
-
 function billLine(result) {
   if (!result?.invoiceId) return null;
   if (SETTLED_BILL.has(result.invoiceStatus)) return null;
@@ -1199,6 +1202,28 @@ export function SentSummary({ result, doneMarks = [], base, request, followupBoo
         </p>
       ))}
       {booking && <FollowupBooking suggestion={result.followupSuggestion} base={base} request={request} />}
+    </div>
+  );
+}
+
+// After Complete: the exact text the server sent (its words, shown as sent),
+// or why none went. Nothing when the sheet never asked for one.
+// A held message's channel is only known once the replay picks it.
+function queuedLabel(channel) {
+  if (channel === 'push') return 'Queued for the customer\'s app';
+  if (channel === 'sms') return 'Text queued';
+  return 'Message queued';
+}
+
+export function CustomerTextResult({ outcome }) {
+  if (!outcome || outcome.sent) return null; // only a text that did not go is worth a line
+  const { queued, unverified, body, reason, channel } = outcome;
+  return (
+    <div data-testid="fast-complete-text-result">
+      {queued && <p className="tech-visit-muted">{queuedLabel(channel)}: {reason}.</p>}
+      {!queued && unverified && <p className="tech-visit-muted">Delivery not confirmed: {reason}.</p>}
+      {!queued && !unverified && <p className="tech-visit-muted">No text sent: {reason}.</p>}
+      {body && <blockquote data-testid="fast-complete-text-body">{body}</blockquote>}
     </div>
   );
 }
@@ -1259,20 +1284,6 @@ export function InspectionCreditToggle({ checked, locked, onChange }) {
       <p className="tech-visit-muted">Applies as account credit only if they book. Nothing is credited now.</p>
     </section>
   );
-}
-
-// A bill the completion says still needs collecting on the spot: an unpaid
-// invoice whose pay link did not go out with the report (a blocked text, no
-// phone). Requires invoiceId (never invoiceToken — technicians do not receive
-// public bearer pay tokens, and MobilePaymentSheet collects cards via Tap to
-// Pay / Card on File using invoiceId alone).
-const INVOICE_TEXT_TYPES = new Set(['service_complete_with_invoice', 'service_report_v1_with_invoice']);
-export function collectibleBill(result) {
-  const amount = Number(result?.invoiceTotal || 0);
-  const linkWent = INVOICE_TEXT_TYPES.has(result?.completionSmsType) && result?.completionSmsStatus === 'sent';
-  const owed = result?.invoiceId && amount > 0
-    && result?.invoicePaymentActionRequired !== false && !SETTLED_BILL.has(result?.invoiceStatus);
-  return owed && !linkWent ? { invoiceId: result.invoiceId, invoiceToken: result.invoiceToken || null, amount } : null;
 }
 
 // An accepted tender can still be pending. Some card flows return only an

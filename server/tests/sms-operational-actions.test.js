@@ -1531,12 +1531,17 @@ describe('fulfillment proof', () => {
     const evidence = { records: [witness], failures: [] };
     await verifySmsFulfillment(commitment, evidence);
     expect(dispatchWithFallback.mock.calls[0][1].text).toContain(`estimate:${id}`);
+    // The list of refs it may cite holds the same id, unaltered.
+    expect(dispatchWithFallback.mock.calls[0][1].text).toContain(`"witness_refs":["estimate:${id}"]`);
     expect(groundFulfillment({ ...verdict, record_ref: witness.ref }, evidence, commitment))
       .toMatchObject({ verdict: 'fulfilled', record_id: id });
     // The exemption is keyed on an id-shaped key AND an id-shaped value, so a
     // card number in free text is still scrubbed wherever it appears.
     const carded = { ...witness, text: 'Card 4242 4242 4242 4242', id: 'Card 4242 4242 4242 4242' };
     expect(stringifySmsEvidence(carded)).not.toContain('4242 4242 4242 4242');
+    // Lists too: only id-shaped entries of a list named for ids are left alone.
+    expect(stringifySmsEvidence({ witness_refs: ['Card 4242 4242 4242 4242'], notes: ['Card 4242 4242 4242 4242', id] }))
+      .not.toMatch(/4242 4242 4242 4242|35037702-7555-4718-8aa9-183d7088f227/);
   });
 
   test('fulfillment holds split SMS readbacks before exposing any body copy to the provider', async () => {

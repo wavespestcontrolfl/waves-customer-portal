@@ -542,6 +542,8 @@ async function gatherPropertySignals(context, { refreshLookup = false, persistLo
         ...(refreshLookup ? { refresh: true } : {}),
         // dryRun replays are documented read-only — no cache rows behind.
         ...(persistLookup ? {} : { persist: false }),
+        // Never a building's walls for a call about one unit, a re-gather on the composer's address (`heard`) included.
+        termiteBaitWalls: [context.extraction, context.heard].every((extraction) => !require('./property-facts-shadow')._private.hasSubpremiseSignal({ address, extraction })),
       }));
       propertyRecord = lookup?.propertyRecord || null;
       // The normalized profile carries the pricing feature modifiers the raw
@@ -2609,7 +2611,7 @@ async function runDraftPipeline({ context, origin, result, dryRun = false, refre
       && (!address || !sameStreetAddress(intent.address, address) || addressAddsLocality(intent.address, address))) {
       logger.info('[estimator-engine] composer-final address differs from gathered address — re-gathering property signals');
       const regathered = await gatherPropertySignals(
-        { ...context, extraction: null, lead: { address: intent.address }, customer: null },
+        { ...context, heard: context.extraction, extraction: null, lead: { address: intent.address }, customer: null },
         { refreshLookup, persistLookup: !dryRun },
       );
       effectiveSignals = regathered;
