@@ -506,6 +506,14 @@ describe('GATE_EXCLUSION_PRICING_V2: floors, 1.5x multipliers, $75 credit, bundl
     expect(mergedCadence.result.recurring.services[0].visits).toBe(12);
     expect(mergedCadence.result.oneTime.total).toBe(authoritativeNextDayMapped.oneTime.total);
 
+    // The first-year total moves by the same amount as the one-time total, on the merge and on the fallback.
+    const planBase = { result: { totals: { year1: 1200 }, oneTime: { ...sameDayMapped.oneTime } } };
+    const yearUpdates = { estimate_data: JSON.stringify(planBase) };
+    applyExpiredSameDayCreditToAcceptUpdates(storedMapped, { onetime_total: sameDayMapped.oneTime.total }, refreshed, authoritativeNextDayMapped.oneTime.total, yearUpdates);
+    expect(JSON.parse(yearUpdates.estimate_data).result.totals.year1)
+      .toBeCloseTo(1200 + authoritativeNextDayMapped.oneTime.total - sameDayMapped.oneTime.total, 2);
+    expect(engineOnlyReconciled.estimate_data.engineResult.summary.year1Total).toBe(engineOnlyFresh.summary.year1Total + 75);
+
     // (4) client-spoofed sameDayInspectionFeeRestored:true without paid inspection line cannot bypass expiry
     const spoofed = { ...storedMapped, sameDayInspectionFeeRestored: true };
     const unspoofed = await refreshExpiredSameDayCreditWithEngine(spoofed, { id: 'est-spoof', accepted_at: null }, { now: nextDay, recomputeDeps: { needsSync: () => false } });
@@ -524,5 +532,12 @@ describe('GATE_EXCLUSION_PRICING_V2: floors, 1.5x multipliers, $75 credit, bundl
     expect(restoredMapped.result.oneTime.specItems.some((i) => i.component === 'inspect_fee' && i.price === 75)).toBe(true);
     const afterFailedReplay = withExpiredSameDayInspectionFee({ ...restoredMapped, sameDayInspectionFeeRestored: false }, { id: 'est-map', accepted_at: null }, nextDay);
     expect(afterFailedReplay.result.oneTime.total).toBe(870);
+    const mappedOnly = mapV1ToLegacyShape(engineOnlyFresh);
+    const fallbackOnly = withExpiredSameDayInspectionFee({ result: { ...mappedOnly, totals: { ...mappedOnly.totals, year1: 795 } }, pricingMetadata: engineOnlyFresh.pricingMetadata }, { id: 'est-fallback', accepted_at: null }, nextDay);
+    expect(fallbackOnly.result.oneTime.total).toBe(870);
+    expect(fallbackOnly.result.totals.year1).toBe(870);
+    // Held back (a line still needs a quote): the first-year total stays zero.
+    const heldBack = withExpiredSameDayInspectionFee({ result: { ...mapV1ToLegacyShape(engineOnlyFresh), totals: { year1: 0 } }, pricingMetadata: engineOnlyFresh.pricingMetadata }, { id: 'est-held-back', accepted_at: null }, nextDay);
+    expect(heldBack.result.totals.year1).toBe(0);
   });
 });
