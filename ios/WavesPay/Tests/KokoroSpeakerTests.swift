@@ -63,6 +63,18 @@ final class KokoroSpeakerTests: XCTestCase {
         speaker.stop()
     }
 
+    func testASentenceItCannotMakeEndsTheMessageAndTheOneBeforeCountsAsSaid() async {
+        let speaker = KokoroSpeaker(home: home)
+        speaker.volume = 0
+        let ready = await speaker.prepare([WavesLine.photoSaved, WavesLine.goAhead], within: 5)
+        XCTAssertTrue(ready)
+        speaker.clips[1] = Task { nil }
+        var asked = 0
+        let all = await speaker.play { asked += 1; return true }
+        XCTAssertFalse(all)
+        XCTAssertEqual(asked, 2, "WavesVoice counts one less than asked: the first sentence was said.")
+    }
+
     // The real files in the app, no network: a missing or wrong file shows here and not on the phone.
     func testTheShippedModelMakesSound() async throws {
         guard #available(iOS 18, *) else { throw XCTSkip("needs iOS 18") }
@@ -91,6 +103,16 @@ final class KokoroSpeakerTests: XCTestCase {
             ("r u here tmrw?", "are you here tomorrow?"),
             ("Gate code is 0412.", "Gate code is 0, 4, 1, 2."),
         ] { XCTAssertEqual(SpokenText.words(text), words) }
+    }
+
+    // Long pieces come out garbled at the start on the newest chips, and digits take the longest to say.
+    func testLongNumbersAreMadeInShortPieces() {
+        let numbers = "Call " + Array(repeating: "9415550123", count: 10).joined(separator: " or ") + " today"
+        let pieces = SpokenText.pieces(numbers)
+        XCTAssertEqual(pieces.joined(separator: " "), numbers, "Nothing is lost.")
+        for piece in pieces { XCTAssertLessThanOrEqual(piece.filter(\.isNumber).count, 10, piece) }
+        let short = "The gate code is on the note and the dog is in the back yard."
+        XCTAssertEqual(SpokenText.pieces(short), [short])
     }
 
     func testSilenceAndTheClickAfterTheWordsAreCut() {

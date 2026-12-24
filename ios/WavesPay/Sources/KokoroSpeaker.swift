@@ -23,7 +23,7 @@ final class KokoroSpeaker: WavesSpeaker {
     private var maker: KokoroAneManager?
     private var loading: Task<Bool, Never>?
     private var unload: Task<Void, Never>?
-    private var clips: [Task<AVAudioPCMBuffer?, Never>] = []
+    var clips: [Task<AVAudioPCMBuffer?, Never>] = []
     private var fixed: [String: AVAudioPCMBuffer] = [:]
     private var run = 0
     private let engine = AVAudioEngine()
@@ -162,7 +162,9 @@ final class KokoroSpeaker: WavesSpeaker {
                 before = clip
                 return clip
             }
-            return await clips[0].value != nil
+            // Without a running engine there is no sound: Apple says it.
+            guard let first = await clips[0].value, mine == run else { return false }
+            return start(first.format)
         }
         let ok = await Self.first(of: ready, before: deadline)
         guard ok, mine == run else { if mine == run { stop() }; return false }
@@ -183,7 +185,9 @@ final class KokoroSpeaker: WavesSpeaker {
         let queue = clips, mine = run
         guard !queue.isEmpty else { return false }
         for clip in queue {
-            guard let buffer = await clip.value, mine == run, mayContinue(), start(buffer.format) else {
+            // Ask even when this sentence could not be made: the count of what was said goes by the asking.
+            let buffer = await clip.value
+            guard mine == run, mayContinue(), let buffer, start(buffer.format) else {
                 if mine == run { stop() }
                 return false
             }
@@ -229,7 +233,11 @@ final class KokoroSpeaker: WavesSpeaker {
         defer { fuse?.end(.speaking) }
         var all: [Float] = []
         for piece in SpokenText.pieces(words) {
-            guard let made = try? await maker.synthesizeDetailed(text: piece), made.samples.allSatisfy(\.isFinite) else { return nil }
+            // From 640 frames (16 s) in one go, the small model garbles the first second on the newest chips. `pieces` stays
+            // well under that.
+            guard let made = try? await maker.synthesizeDetailed(text: piece), made.samples.allSatisfy(\.isFinite),
+                made.acousticFrames < KokoroAneVocoderPrecision.float32Frames
+            else { return nil }
             all += trimmed(made.samples)
         }
         return all.isEmpty ? nil : all
@@ -355,13 +363,15 @@ enum SpokenText {
     }
 
     /// Above 16 seconds in one breath the small model gets rough, so a very long sentence is made in parts.
+    /// The limit is in letters. A digit takes about as long to say as ten: "$12,457.89".
     static func pieces(_ text: String, limit: Int = 180) -> [String] {
-        guard text.count > limit else { return [text] }
-        var out: [String] = [], now = ""
+        func weight(_ word: Substring) -> Int { word.reduce(1) { $0 + ($1.isNumber ? 10 : 1) } }
+        var out: [String] = [], now = "", size = 0
         for word in text.split(separator: " ") {
             let end = now.last.map { ",;:.".contains($0) } ?? false
-            if !now.isEmpty, now.count + word.count > limit || (end && now.count > limit / 2) { out.append(now); now = "" }
+            if !now.isEmpty, size + weight(word) > limit || (end && size > limit / 2) { out.append(now); now = ""; size = 0 }
             now += (now.isEmpty ? "" : " ") + word
+            size += weight(word)
         }
         return now.isEmpty ? out : out + [now]
     }
