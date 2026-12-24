@@ -124,7 +124,7 @@ function countedAmount(count, product) {
   const unit = said.unit || (!said.words && (said.amount === 0 || product.inventory_unit === 'each') ? normalizeInventoryUnit(product.inventory_unit) : null);
   if (!unit) return { problem: question(count, `${said.amount} of what?${counted}`) };
   if (unit === 'container') return containerAmount(count, product, said);
-  if (!product.inventory_unit && unitDefinition(unit)?.dimension === 'ambiguous') return { problem: question(count, 'Is that by weight or fluid ounces?') };
+  if (!product.inventory_unit && unitDefinition(unit).dimension === 'ambiguous') return { problem: question(count, 'Is that by weight or fluid ounces?') };
   const kind = product.inventory_unit || parsePackSize(product.container_size)?.unit;
   if (kind && !describeInventoryConversion(1, unit, kind).convertible) {
     return { problem: question(count, `${unitLabel(unit)} doesn't fit this product.${counted} How much is that?`) };
