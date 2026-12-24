@@ -215,6 +215,16 @@ describe('ServiceRecapModal application rates', () => {
     expect(trap.application_rate).toBeUndefined();
     expect(trap.rate_unit).toBeUndefined();
   });
+
+  test('Talus 70 DF is not offered, but a visit that recorded it still shows it', async () => {
+    const talus = { id: 9, name: 'Talus 70 DF IGR', category: 'igr', epa_reg_number: '71711-21-67690' };
+    const { unmount } = render(<ServiceRecapModal service={{ id: 'svc-1' }} request={makeRequest({ products: [...CATALOG, talus] })} onClose={() => {}} />);
+    await screen.findByRole('button', { name: 'Adjourn SC' });
+    expect(screen.queryByRole('button', { name: 'Talus 70 DF IGR' })).toBeNull();
+    unmount();
+    render(<ServiceRecapModal service={{ id: 'svc-1' }} request={makeRequest({ products: [...CATALOG, talus], existingProducts: [{ product_name: 'Talus 70 DF IGR' }] })} onClose={() => {}} />);
+    expect(await screen.findByRole('button', { name: 'Talus 70 DF IGR', pressed: true })).toBeTruthy();
+  });
 });
 
 // The default pest tank mix (lib/pest-default-mix) seeds the primary
