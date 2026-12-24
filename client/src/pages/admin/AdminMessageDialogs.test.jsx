@@ -50,7 +50,8 @@ it("cancels a callback and distinguishes canceled routing feedback from an empty
   render(<MemoryRouter><CallLogTabV2 active /></MemoryRouter>);
   fireEvent.click((await rowCalls())[0]);
   await cancel();
-  fireEvent.click(screen.getByRole("button", { name: "Call intelligence" }));
+  fireEvent.click(screen.getByRole("button", { name: "(555) 555-0101" }));
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
   const wrong = screen.getByRole("button", { name: "Wrong" });
   fireEvent.click(wrong);
   expect(question().getByRole("textbox")).toHaveValue("routing");
