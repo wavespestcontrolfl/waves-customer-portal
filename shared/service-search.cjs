@@ -56,7 +56,7 @@ const SERVICE_SEARCH_ALIASES = Object.freeze({
   rodent_exclusion_only: ['rat', 'rats', 'mice', 'mouse'],
   rodent_trapping: ['rat', 'rats', 'mice', 'mouse'],
   rodent_inspection: ['rat', 'rats', 'mice', 'mouse'],
-  rodent_dead_animal_removal: ['smell', 'odor', 'carcass', 'dead'],
+  rodent_dead_animal_removal: ['smell', 'odor', 'carcass', 'dead', 'animal', 'rat', 'rats', 'mice', 'mouse'],
   mosquito_misting_system: ['mist', 'misting', 'nozzle', 'tank'],
   mosquito_misting_install: ['mist', 'misting', 'nozzle', 'tank'],
   mosquito_misting_service: ['mist', 'misting', 'nozzle', 'tank'],

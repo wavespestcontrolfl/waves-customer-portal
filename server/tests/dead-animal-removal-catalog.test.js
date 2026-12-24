@@ -25,7 +25,8 @@ const estimatePublic = require('../routes/estimate-public');
 const availability = require('../services/estimate-slot-availability');
 
 const KEY = 'rodent_dead_animal_removal';
-const NAME = 'Dead Rodent Removal & Odor Treatment';
+const NAME = 'Dead Rodent Removal';
+const OLD_NAME = 'Dead Rodent Removal & Odor Treatment'; // the frozen 2026-10-29 seed, and visits booked before 2026-12-24
 
 let savedGate;
 beforeAll(() => { savedGate = process.env.GATE_DEAD_ANIMAL_REMOVAL; process.env.GATE_DEAD_ANIMAL_REMOVAL = 'true'; });
@@ -102,7 +103,7 @@ describe('20261029130000 catalog row, completion profile and taxability', () => 
     await catalog.up(fakeKnex(db));
     const row = svc(db);
     expect(row).toMatchObject({
-      service_key: KEY, name: NAME, category: 'rodent', billing_type: 'one_time', is_active: true, is_archived: false,
+      service_key: KEY, name: OLD_NAME, category: 'rodent', billing_type: 'one_time', is_active: true, is_archived: false,
       public_quote_selectable: false, booking_enabled: false, is_waveguard: false, base_price: 169,
       default_duration_minutes: 45, min_duration_minutes: 45, max_duration_minutes: 90,
     });
@@ -111,8 +112,8 @@ describe('20261029130000 catalog row, completion profile and taxability', () => 
     expect(row.price_range_max).toBe(269);
   });
 
-  test('the catalog name is the pricer line name verbatim; the 10-29 prices are the ones the one-price migration moves', () => {
-    expect(catalog.SERVICE.name).toBe(NAME);
+  test('the seeded name is the one 20261224220000 renames; the 10-29 prices are the ones the one-price migration moves', () => {
+    expect(catalog.SERVICE.name).toBe(OLD_NAME);
     // This file is frozen (it ran in production on 2026-10-29); 20261029160100 moves its three price cells.
     expect({ base_price: catalog.SERVICE.base_price, price_range_min: catalog.SERVICE.price_range_min, price_range_max: catalog.SERVICE.price_range_max })
       .toEqual(onePrice.OLD_CATALOG);
@@ -140,7 +141,7 @@ describe('20261029130000 catalog row, completion profile and taxability', () => 
 
   test('without the explicit columns the name would infer an application log (why the columns are written)', () => {
     const { normalizeRequirements } = require('../services/service-closeout-requirements');
-    expect(normalizeRequirements({ id: 'x', name: NAME, category: 'rodent', closeout_requirements_source: 'inferred_v1' }).requiresApplicationLog).toBe(true);
+    expect(normalizeRequirements({ id: 'x', name: OLD_NAME, category: 'rodent', closeout_requirements_source: 'inferred_v1' }).requiresApplicationLog).toBe(true);
     // rodent_inspection reads no application log from the same inference, which is the posture mirrored.
     expect(normalizeRequirements({ id: 'y', name: 'Rodent Inspection', category: 'rodent', closeout_requirements_source: 'inferred_v1' }).requiresApplicationLog).toBe(false);
   });
@@ -161,7 +162,7 @@ describe('20261029130000 catalog row, completion profile and taxability', () => 
     const db = emptyDb();
     await catalog.up(fakeKnex(db));
     expect(db.service_taxability.find((r) => r.service_key === KEY)).toMatchObject({
-      service_label: NAME, is_taxable: true, tax_category: 'pest_control', residential_taxable: false,
+      service_label: OLD_NAME, is_taxable: true, tax_category: 'pest_control', residential_taxable: false,
     });
     expect(svc(db)).toMatchObject({ tax_service_key: 'pest_control', is_taxable: false });
   });
@@ -195,7 +196,7 @@ describe('20261029130000 catalog row, completion profile and taxability', () => 
   test.each([
     ['a scheduled visit by service_id', (db, id) => db.scheduled_services.push({ id: 'v1', service_id: id })],
     ['a scheduled add-on row', (db, id) => db.scheduled_service_addons.push({ id: 'a1', service_id: id })],
-    ['a scheduled visit by label', (db) => db.scheduled_services.push({ id: 'v2', service_type: NAME.toUpperCase() })],
+    ['a scheduled visit by label', (db) => db.scheduled_services.push({ id: 'v2', service_type: OLD_NAME.toUpperCase() })],
     ['a saved estimate that carries the line', (db) => db.estimates.push({ id: 'e1', estimate_data: { result: { oneTime: { items: [{ service: KEY }] } } } })],
     ['a service record', (db, id) => db.service_records.push({ id: 'r1', service_id: id })],
   ])('down() keeps and deactivates the service when %s references it', async (_label, reference) => {
@@ -220,7 +221,7 @@ describe('20261029130000 catalog row, completion profile and taxability', () => 
     expect(db.service_taxability).toHaveLength(1);
 
     const preexisting = emptyDb();
-    preexisting.services.push({ id: 'existing', service_key: KEY, name: NAME, is_active: true });
+    preexisting.services.push({ id: 'existing', service_key: KEY, name: OLD_NAME, is_active: true });
     const k2 = fakeKnex(preexisting);
     await catalog.up(k2);
     await catalog.down(k2);
@@ -409,6 +410,7 @@ describe('the sold line through the stored estimate: identity, copy and the slot
   test('the service-family classifier gives it its own identity, never the bait bucket', () => {
     expect(estimatePublic.serviceFamilyKeyForAdoption({ service: KEY, name: NAME })).toBe(KEY);
     expect(estimatePublic.serviceFamilyKeyForAdoption({ service_type: NAME })).toBe(KEY);
+    expect(estimatePublic.serviceFamilyKeyForAdoption({ service_type: OLD_NAME })).toBe(KEY);
     expect(estimatePublic.oneTimeItemFamilyKeys({ service: KEY, name: NAME })).toEqual([KEY]);
     expect(estimatePublic.serviceFamilyKeyForAdoption({ service_type: 'Rodent Bait Station Service' })).toBe('rodent_bait');
     expect(estimatePublic.serviceCategoryForOneTimeItem({ service: KEY, name: NAME })).toBe('rodent');

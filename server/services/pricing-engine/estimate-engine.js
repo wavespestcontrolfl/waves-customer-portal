@@ -3589,7 +3589,7 @@ function generateEstimate(rawInput, opts) {
     lineItems.push(result);
   }
 
-  // Dead Rodent Removal & Odor Treatment (GATE_DEAD_ANIMAL_REMOVAL, NEW QUOTES
+  // Dead Rodent Removal (GATE_DEAD_ANIMAL_REMOVAL, NEW QUOTES
   // ONLY). One price per access tier (owner 2026-10-29): other rodent work on
   // this estimate does not change it, and only `tier` is read from the request;
   // staff discount on the estimate itself (manualDiscount). The gate is

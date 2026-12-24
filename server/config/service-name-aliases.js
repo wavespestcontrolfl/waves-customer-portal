@@ -28,8 +28,19 @@ const CADENCE_CONVENTION_RENAMES = [
   ['Termite Active Annual Bait Station Service', 'Annual Termite Active Bait Station Service'],
 ];
 
+/**
+ * One-off service renames after the cadence convention, [old, new]. A visit
+ * booked before the rename keeps its old label, so both names must resolve.
+ */
+const SERVICE_RENAMES = [
+  // Owner 2026-12-24, migration 20261224220000.
+  ['Dead Rodent Removal & Odor Treatment', 'Dead Rodent Removal'],
+];
+
+const ALL_RENAMES = [...CADENCE_CONVENTION_RENAMES, ...SERVICE_RENAMES];
+
 const BY_LOWER = new Map();
-for (const [from, to] of CADENCE_CONVENTION_RENAMES) {
+for (const [from, to] of ALL_RENAMES) {
   BY_LOWER.set(from.toLowerCase(), to);
   BY_LOWER.set(to.toLowerCase(), from);
 }
@@ -81,7 +92,9 @@ function legacyCatalogName(label, recurringPattern) {
 }
 
 module.exports = {
+  ALL_RENAMES,
   CADENCE_CONVENTION_RENAMES,
+  SERVICE_RENAMES,
   LEGACY_LABEL_CADENCE_NAMES,
   counterpartServiceName,
   legacyCatalogName,

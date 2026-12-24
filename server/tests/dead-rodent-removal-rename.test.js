@@ -1,0 +1,105 @@
+/**
+ * "Dead Rodent Removal & Odor Treatment" became "Dead Rodent Removal" (owner 2026-12-24). New work carries the new
+ * name; a visit booked before keeps the old one, so every reader that goes by name must accept both.
+ */
+jest.mock('../models/db', () => jest.fn());
+
+const migration = require('../models/migrations/20261224220000_dead_rodent_removal_rename');
+const seed = require('../models/migrations/20261029130000_dead_rodent_removal_catalog');
+const { SERVICE_RENAMES, counterpartServiceName } = require('../config/service-name-aliases');
+const { serviceNameCandidates } = require('../services/service-completion-profiles');
+const { filterAndRankServices } = require('../../shared/service-search.cjs');
+const TaxCalculator = require('../services/tax-calculator');
+
+const KEY = 'rodent_dead_animal_removal';
+const OLD = 'Dead Rodent Removal & Odor Treatment';
+const NEW = 'Dead Rodent Removal';
+
+function fakeKnex(db) {
+  const knex = (table) => {
+    let cond = {};
+    const hits = () => db[table].filter((r) => Object.entries(cond).every(([k, v]) => r[k] === v));
+    const q = {
+      where(c) { cond = { ...cond, ...c }; return q; },
+      first: async () => hits()[0],
+      update: async (patch) => { const rows = hits(); rows.forEach((r) => Object.assign(r, patch)); return rows.length; },
+    };
+    return q;
+  };
+  knex.schema = { hasTable: async (t) => t in db };
+  knex.fn = { now: () => 'now' };
+  return knex;
+}
+
+const live = () => ({
+  services: [
+    { service_key: KEY, name: OLD, description: seed.SERVICE.description, internal_notes: seed.SERVICE.internal_notes, base_price: 199 },
+    { service_key: 'rodent_trapping', name: 'Rodent Trapping Service', internal_notes: '$169 alone / $119 riding' },
+  ],
+  pricing_config: [{ config_key: KEY, name: `${OLD} (fixed tier prices)`, data: { reachable: { alone: 199 } } }],
+});
+
+describe('20261224220000 rename', () => {
+  test('renames the catalog and price rows and corrects the retired prices in the staff notes, nothing else', async () => {
+    const db = live();
+    await migration.up(fakeKnex(db));
+    expect(db.services[0]).toMatchObject({ name: NEW, description: seed.SERVICE.description, base_price: 199 });
+    expect(db.services[0].internal_notes).toContain('Easy reach 45 min $199; attic search 90 min $299; in a wall or ceiling = custom quote.');
+    expect(db.services[0].internal_notes).not.toMatch(/169|119|269|219|riding/);
+    expect(db.pricing_config[0]).toMatchObject({ name: `${NEW} (fixed tier prices)`, data: { reachable: { alone: 199 } } });
+    expect(db.services[1]).toEqual(live().services[1]);
+  });
+
+  test('a name staff changed by hand is left alone, and missing tables are skipped', async () => {
+    const db = live();
+    db.services[0].name = 'Dead Critter Pickup';
+    await migration.up(fakeKnex(db));
+    expect(db.services[0].name).toBe('Dead Critter Pickup');
+    await expect(migration.up(fakeKnex({}))).resolves.toBeUndefined();
+  });
+
+  test('down() restores the names', async () => {
+    const db = live();
+    await migration.up(fakeKnex(db));
+    await migration.down(fakeKnex(db));
+    expect([db.services[0].name, db.pricing_config[0].name]).toEqual([OLD, `${OLD} (fixed tier prices)`]);
+  });
+});
+
+describe('both names keep working', () => {
+  test('the runtime rename list is the migration rename', () => {
+    expect(SERVICE_RENAMES).toEqual([[migration.NAMES[0].from, migration.NAMES[0].to]]);
+  });
+
+  test('each name resolves to the other when a visit has no catalog link', () => {
+    expect(counterpartServiceName(OLD)).toBe(NEW);
+    expect(serviceNameCandidates(OLD)).toContain(NEW);
+    expect(serviceNameCandidates(NEW)).toContain(OLD);
+  });
+
+  // The tax rule is found by looking for the visit's name inside the rule's label, so the label must keep the long name.
+  test.each([OLD, NEW])('%s still finds its tax rule', async (serviceType) => {
+    const rule = { service_key: KEY, service_label: seed.SERVICE.name, is_taxable: true, residential_taxable: false };
+    const conn = () => {
+      let match = false;
+      const like = (value, pattern) => value.toLowerCase().includes(pattern.replace(/%/g, '').toLowerCase());
+      const group = {
+        where(col, v) { match ||= rule[col] === v; return group; },
+        orWhere(col, op, v) { match ||= v === undefined ? rule[col] === op : like(rule[col], v); return group; },
+      };
+      return { where(fn) { fn.call(group); return this; }, first: async () => (match ? rule : undefined) };
+    };
+    expect(migration.NAMES.map((n) => n.table)).not.toContain('service_taxability');
+    await expect(TaxCalculator.serviceNotTaxable(conn, serviceType, false)).resolves.toMatchObject({ taxable: false });
+    await expect(TaxCalculator.serviceNotTaxable(conn, serviceType, true)).resolves.toBeNull();
+  });
+});
+
+test.each(['dead animal', 'dead rat', 'dead rodent', 'dead mouse', 'odor'])('the New Appointment search finds it for "%s"', (query) => {
+  const catalog = [
+    { service_key: KEY, name: NEW, short_name: NEW, category: 'rodent' },
+    { service_key: 'rodent_trapping', name: 'Rodent Trapping Service', category: 'rodent' },
+    { service_key: 'pest_general_quarterly', name: 'Quarterly Pest Control Service', category: 'pest_control' },
+  ];
+  expect(filterAndRankServices(catalog, query, { includeDescription: false })[0]?.service_key).toBe(KEY);
+});

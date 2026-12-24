@@ -1128,7 +1128,7 @@ export function nextFormForTierExtension(form, estimate, customerId) {
   return { ...form, tierExtensionPick: { customerId, offered, unticked: prior ? prior.unticked : [] } };
 }
 // The one-time pest choice beside a plan (new quotes, owner 2026-11-26): the engine's code-constant mirror (no setting).
-// Dead Rodent Removal & Odor Treatment access choices. The values are the engine's tiers
+// Dead Rodent Removal access choices. The values are the engine's tiers
 // (reachable | attic | in_wall); the empty value is the placeholder, never a default tier.
 const DEAD_ANIMAL_ACCESS_OPTIONS = [
   { value: "", label: "Choose access" },
@@ -2732,7 +2732,7 @@ function EstimateToolViewV2({
     sanitationArea: "",
     sanitationDebris: "0",
     sanitationAccess: "normal",
-    // Dead Rodent Removal & Odor Treatment: no default access tier. An unchosen
+    // Dead Rodent Removal: no default access tier. An unchosen
     // tier goes to the server as a custom-quote line.
     deadAnimalAccess: "",
     bedbugRooms: "1",
@@ -4483,7 +4483,7 @@ function EstimateToolViewV2({
   // Area add-on catalog + availability, read from the same lawn_pricing_v2 row.
   // Fail closed: enabled false (or a missing field) hides the whole group.
   const [areaAddOnCatalog, setAreaAddOnCatalog] = useState({ enabled: false, items: [] });
-  // Dead Rodent Removal & Odor Treatment (GATE_DEAD_ANIMAL_REMOVAL, new quotes only).
+  // Dead Rodent Removal (GATE_DEAD_ANIMAL_REMOVAL, new quotes only).
   // Explicit true only: a 404, a transport failure or an older server keeps the choice
   // hidden rather than offering a service the engine would refuse with a 400.
   const [deadAnimalAvailable, setDeadAnimalAvailable] = useState(false);
@@ -9190,7 +9190,7 @@ function EstimateToolViewV2({
                   (a reopened draft keeps the box so the rep sees it and the server's refusal, never a silent drop). */}
               {(deadAnimalAvailable || form.svcRodentDeadAnimal) && (
                 <>
-                  <CheckboxV2 k="svcRodentDeadAnimal" label="Dead Rodent Removal & Odor Treatment" />
+                  <CheckboxV2 k="svcRodentDeadAnimal" label="Dead Rodent Removal" />
                   {form.svcRodentDeadAnimal && (
                     <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
                       <Field label="Access (required)" id="estimate-deadAnimalAccess" className="mb-4">
