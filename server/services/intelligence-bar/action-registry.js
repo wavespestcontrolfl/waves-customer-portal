@@ -86,6 +86,7 @@ const MODULES = [
   ['invoice-amounts-tools', 'INVOICE_AMOUNTS_TOOLS', 'executeInvoiceAmountsTool'],
   ['payout-tools', 'PAYOUT_TOOLS', 'executePayoutTool'],
   ['en-route-tools', 'EN_ROUTE_TOOLS', 'executeEnRouteTool'],
+  ['shelf-count-tools', 'SHELF_COUNT_TOOLS', 'executeShelfCountTool'],
   ['prepay-switch-tools', 'PREPAY_SWITCH_TOOLS', 'executePrepaySwitchTool'],
   ['schedule-sms-tools', 'SCHEDULE_SMS_TOOLS', 'executeScheduleSmsTool'],
   ['invoice-edit-tools', 'INVOICE_EDIT_TOOLS', 'executeInvoiceEditTool'],

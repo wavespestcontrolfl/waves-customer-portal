@@ -198,6 +198,7 @@ Use for: "what's on the restock list?", "anything ordered but not received?", "s
   {
     name: 'adjust_stock',
     description: `Record a physical stock change: a restock (adds), a correction (physical count — use set_total to log "we have X on the shelf"), or damaged/lost stock (removes). Your call returns a preview; the operator confirms in the UI before anything is written. Logging a first count for an untracked product turns stock tracking ON for it — completion flows then deduct and can block on insufficient stock, so counts must be real.
+Counts for two or more products at once: use save_shelf_counts instead (one card for all).
 Use for: "we have 64 oz of Bifen on the shelf", "add the 2 gallons I bought today", "write off the spilled bag of Prodiamine"`,
     input_schema: {
       type: 'object',
@@ -1962,6 +1963,7 @@ function groundedStockTarget(preview, grounded) {
 //   { failed, modelResult }    a refusal: no card, nothing written.
 // `grounded` (a re-proposal) skips every reading of operator text.
 async function stockProposalTarget({ toolName, params, preview, prompt, pageData, actorId, threadId, threadSeq, grounded = null }) {
+  if (toolName === 'save_shelf_counts' && !isToolFailure(preview)) return require('./shelf-count-tools').groundedInWords({ preview, prompt, actorId, threadId, threadSeq });
   if (grounded) return isToolFailure(preview) ? { failed: true, modelResult: preview } : groundedStockTarget(preview, grounded);
   if (isToolFailure(preview)) return (await offerProductChoice(toolName, preview, params, prompt)) || { failed: true, modelResult: preview };
   const target = await resolveStockWriteTarget({ toolName, prompt, pageData, preview, actorId, threadId, threadSeq });

@@ -1148,6 +1148,8 @@ const PINNED_DISPLAY_BUILDERS = {
 // sending, was rescheduled or edited in the meantime is never touched.
 const VERIFIED_VERSION_PARAMS = {
   adjust_stock: '_verified_inventory_version',
+  // save_shelf_counts binds every product, its count and the stock it had when the card was shown.
+  save_shelf_counts: '_verified_shelf_version',
   create_restock_request: '_verified_inventory_version',
   update_restock_request: '_verified_inventory_version',
   // send_invoice binds the invoice state, the recipients and the total the card
@@ -2421,7 +2423,7 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
       preview = cardText.preview;
       for (const key of Object.keys(params)) delete params[key];
       Object.assign(params, cardText.params);
-    } else if (toolUse.name !== 'update_restock_request') {
+    } else if (ONE_PRODUCT_TOOL_NAMES.has(toolUse.name)) {
       params.product_id = target.productId;
       delete params.product_name;
       taskContext = { ...taskContext, requestedRecords: { ...taskContext?.requestedRecords, product_id: target.productId } };
@@ -2602,7 +2604,9 @@ async function storeProposalCard({ req, toolName, params, preview, context, task
 
 // ─── PRODUCT PICKER + SHOW AGAIN (owner 2026-10-07) ─────────────
 
-const STOCK_WRITE_TOOL_NAMES = new Set(['adjust_stock', 'create_restock_request', 'update_restock_request']);
+const STOCK_WRITE_TOOL_NAMES = new Set(['adjust_stock', 'create_restock_request', 'update_restock_request', 'save_shelf_counts']);
+// The ones that act on one product, pinned on the card.
+const ONE_PRODUCT_TOOL_NAMES = new Set(['adjust_stock', 'create_restock_request']);
 // The role rules /confirm-action applies, for routes that re-propose a card.
 function cardRoleRefusal(req, toolName) {
   if (ADMIN_ONLY_TOOL_NAMES.has(toolName) && req.techRole !== 'admin') return { status: 403, error: 'Admin access required for this action' };
@@ -3060,7 +3064,7 @@ STOCK TRACKING (physical inventory):
 - adjust_stock records restocks, corrections, and damaged/lost write-offs; for a physical count use movement_type "correction" with set_total ("we have 64 oz on the shelf")
 - create_restock_request queues a purchase; update_restock_request marks it ordered, receives it INTO stock, or cancels it
 - Products with NO on-hand value are UNTRACKED: completion-flow deduction skips them. Logging a first count turns tracking ON — after that, insufficient stock can block completions for that product, so push for real numbers, and flag when an adjustment goes negative or below the low-stock threshold
-- When the operator reads off a stock count for several products, handle them one adjust_stock call per product
+- When the operator reads off counts for two or more products, use ONE save_shelf_counts call (one card, one tap), never several adjust_stock calls. Ask its needs_answer questions together
 
 PRICING INTELLIGENCE:
 - The operator uses a $35/hr loaded labor rate

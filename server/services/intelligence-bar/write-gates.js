@@ -97,6 +97,8 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'move_stops_to_day',
   'swap_tech_assignments',
   'adjust_stock',
+  // save_shelf_counts (owner 2026-12-23): several adjust_stock corrections on one card, saved together or not at all.
+  'save_shelf_counts',
   'create_restock_request',
   'update_restock_request',
   'cancel_plan',
