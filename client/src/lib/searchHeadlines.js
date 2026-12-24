@@ -14,7 +14,10 @@ export function clicksHeadline({ first, last, to, since }) {
   return { figure: count(last), line: `in the week to ${to}${change === null ? "" : `, ${moved} since ${since}`}` };
 }
 
-export function aiAnswersHeadline({ named, leftOut }) {
+// `named` and `leftOut` count the answers whose sources were read. With none read, the one fact known is
+// how many of the searches that were checked show an answer at all.
+export function aiAnswersHeadline({ named, leftOut, shown = 0, checked = 0 }) {
+  if (named + leftOut === 0) return { figure: count(shown), line: `of ${count(checked)} searches show an AI answer` };
   if (leftOut > named) return { figure: count(leftOut), line: `of ${count(named + leftOut)} AI answers leave us out`, bad: true };
   return { figure: count(named), line: `of ${count(named + leftOut)} AI answers name Waves` };
 }

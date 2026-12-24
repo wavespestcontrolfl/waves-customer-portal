@@ -1194,6 +1194,8 @@ function attachParcelMeta(merged, parcel) {
     // sqft query off this.
     subdivision: parcel.subdivision ?? undefined,
     residentialUnits: parcel.residentialUnits,
+    // Read by termite-bait-walls.js: the county drawing may be missing a new cage.
+    openPoolPermit: parcel.openPoolPermit,
     vintage: parcel.assessmentYear,
     // Stacked-parcel association aggregate extras (buildEnrichedProfile reads
     // buildingCount for the multi-building perimeter estimate).

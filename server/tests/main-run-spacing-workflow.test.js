@@ -9,8 +9,9 @@ const spacing = jobs['space-main-runs'];
 
 describe('spacing between full test runs on main', () => {
   test('waits for every other job, so a red job is never missed', () => {
-    const others = Object.keys(jobs).filter((name) => name !== 'space-main-runs');
+    const others = Object.keys(jobs).filter((name) => !['space-main-runs', 'batch-ended'].includes(name));
     expect([...spacing.needs].sort()).toEqual(others.sort());
+    expect([...jobs['batch-ended'].needs].sort()).toEqual(others.sort());
   });
 
   test('holds main pushes only, and never after a red run', () => {

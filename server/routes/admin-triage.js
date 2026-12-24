@@ -13,8 +13,9 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { lockTriageCall } = require('../utils/triage-locks');
-const { addressNoticeAnswer } = require('../services/address-ask-notice');
+const { addressNoticeAnswer, mismatchedCallIds, ADDRESS_CONFIRMATION_REASONS } = require('../services/address-ask-notice');
 const { confirmSelectedAddress } = require('../services/address-ask-confirm');
+const { pickAddress, previewAddressChange } = require('../services/address-pick');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -64,16 +65,6 @@ function stagedVisitChange(payload) {
 
 const OPEN_STATES = ['open', 'in_progress'];
 const ALL_STATES = ['open', 'in_progress', 'resolved', 'dismissed'];
-// Match the booking/estimate address-confirmation notices before applying the
-// inbox page limit. A busy customer's newer unrelated work must not hide an
-// older, still-active address ask.
-const ADDRESS_CONFIRMATION_REASONS = [
-  'missing_unit_number', 'address_unverified', 'missing_service_address',
-  'low_confidence_address', 'address_validation_unavailable',
-  'address_unverifiable', 'address_not_validated', 'on_file_proof_customer_mismatch',
-  'address_recovered', 'address_readback', 'on_file_house_number_conflict',
-];
-
 // Decision-support feedback (Phase 1). Captured from the triage inbox and the
 // auto-routed review list; nothing here changes routing automatically.
 const VERDICTS = ['accept', 'deny'];
@@ -503,6 +494,7 @@ router.get('/', async (req, res) => {
         }
       })
       .modify((q) => {
+        // Before the page limit: a busy customer's newer unrelated work must not hide an older, still-active address ask.
         if (req.query.address_confirmation === 'true') {
           q.whereIn('triage_items.reason_code', ADDRESS_CONFIRMATION_REASONS);
         }
@@ -2553,6 +2545,41 @@ async function settleHeldConflictCard(trx, { item, verdict, wrongFields = [], he
   }
 }
 
+// A verdict on something else never closes a real address mismatch on the same call (owner 2026-12-24).
+async function leaveAddressMismatch(trx, item) {
+  const keep = !ADDRESS_CONFIRMATION_REASONS.includes(item.reason_code)
+    && (await mismatchedCallIds(trx, [item.call_log_id])).has(item.call_log_id);
+  return (q) => { if (keep) q.whereNotIn('reason_code', ADDRESS_CONFIRMATION_REASONS); };
+}
+
+// The address box's buttons (services/address-pick.js). Codes only in the log: a message can carry an address.
+function addressPickRoute(label, work) {
+  return async (req, res) => {
+    if (!UUID_RE.test(req.params.id)) return res.status(404).json({ error: 'Triage item not found' });
+    try {
+      return res.json(await work(req));
+    } catch (err) {
+      if (err.statusCode && err.statusCode < 500) return res.status(err.statusCode).json({ error: err.message, code: err.code || null });
+      logger.error(`[admin-triage] address ${label} failed: ${err.code || err.name || 'error'}`);
+      return res.status(500).json({ error: 'The address was not saved. Try again.' });
+    }
+  };
+}
+
+// GET /api/admin/triage/:id/address-change: the address on file and the upcoming visits a change would move.
+router.get('/:id/address-change', addressPickRoute('preview', (req) => previewAddressChange(req.params.id)));
+
+// POST /api/admin/triage/:id/address-pick
+//   { choice: keep | change | unit, seen: the box's message, property_id | service_address | service_id,
+//     address?, from? } (change and unit: the confirmed address and the one the card showed on file)
+router.post('/:id/address-pick', addressPickRoute('pick', (req) => {
+  const { choice, seen, address, from, property_id: propertyId, service_address: serviceAddress, service_id: visitId } = req.body || {};
+  return pickAddress({
+    cardId: req.params.id, choice, seen, address, from, where: { propertyId, serviceAddress, visitId },
+    actorId: req.technicianId, transition: transitionCore,
+  });
+}));
+
 router.post('/:id/verdict', async (req, res) => {
   try {
     const { id } = req.params;
@@ -2833,7 +2860,7 @@ router.post('/:id/verdict', async (req, res) => {
           ...(item.reason_code !== 'auto_booking_skipped_after_approval' ? ['auto_booking_skipped_after_approval'] : []),
           ...(emailReviewCard ? [] : EMAIL_REVIEW_REASON_CODES),
         ])
-        .modify((q) => { if (conflictLeftForOwnVerdict) q.whereNot({ id: heldConflict.id }); })
+        .modify((q) => { if (conflictLeftForOwnVerdict) q.whereNot({ id: heldConflict.id }); }).modify(await leaveAddressMismatch(trx, item))
         // A verdict ON a recovery task settles that row alone: a reprocess
         // can add fresh address / identity / email cards while the task is
         // open, and they must be reviewed on their own (codex r33 P1).

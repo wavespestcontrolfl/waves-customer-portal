@@ -8,16 +8,11 @@ import ProjectFindingFieldInput from './ProjectFindingFieldInput';
 import { boxLabel, boxSection, choiceLabel } from '../../lib/officialFormLabels';
 import '../../styles/tech-workflow.css';
 
-export function ReportBox({ id, label, action, note, noteError, children }) {
+export function ReportBox({ id, label, note, noteError, children }) {
   return (
     <div className="grid gap-1.5">
       <div className="report-box">
-        {label && (
-          <div className="flex items-center justify-between gap-2">
-            <label id={`${id}-label`} className="ui-label text-ink-secondary" htmlFor={id}>{label}</label>
-            {action}
-          </div>
-        )}
+        {label && <label id={`${id}-label`} className="ui-label text-ink-secondary" htmlFor={id}>{label}</label>}
         {children}
       </div>
       {note && <p className={cn('m-0', noteError ? 'text-alert-fg' : 'text-ink-secondary')}>{note}</p>}

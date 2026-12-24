@@ -271,6 +271,14 @@ WORDS.send_contract = ({ preview, contract }) => preview.preview === true && {
   lines: contract.effects.filter((e) => e.kind === 'operational').map((e) => e.label),
   button: preview.action === 'remind' ? 'Send reminder' : 'Send', done: 'It went to the customer.', not_done: 'Nothing was sent.', says: ['contact', 'undo'],
 };
+WORDS.new_contract = ({ preview, contract }) => preview.preview === true && {
+  title: `Send ${preview.name} a new document?`,
+  rows: [{ label: 'Document', value: preview.title }, ...preview.filled_in.map((row) => ({ label: row.label, value: row.value })), { label: preview.channel === 'sms' ? 'Text to' : 'Email to', value: preview.recipient }],
+  quote: preview.document_text,
+  lines: contract.effects.filter((e) => e.kind === 'operational' && !/^(Filled in|The whole document)/.test(e.label)).map((e) => e.label),
+  warnings: contract.effects.filter((e) => /^They already have/.test(e.label)).map((e) => e.label),
+  button: 'Make and send', done: 'The document went to the customer.', not_done: 'Not sent.', says: ['contact', 'undo'],
+};
 WORDS.enter_expense = ({ preview, contract }) => preview.preview === true && {
   title: `Record a ${preview.amount_text} expense?`,
   rows: [{ label: 'For', value: preview.description }, { label: 'Paid to', value: preview.vendor || null }, { label: 'Date', value: plainDay(preview.expense_date) },

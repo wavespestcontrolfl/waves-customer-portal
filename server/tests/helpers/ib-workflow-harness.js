@@ -315,7 +315,7 @@ async function bootHarness(options) {
   }
 }
 
-async function initHarness({ databaseUrl, mockModel, providers = {} }, held) {
+async function initHarness({ databaseUrl, mockModel, providers = {}, routes = {} }, held) {
   const STRIPE_STUB_BASE = 'https://stripe-stub.example.invalid';
   const ownerEmail = `owner.${crypto.randomBytes(4).toString('hex')}@example.invalid`;
   Object.assign(process.env, {
@@ -381,6 +381,8 @@ async function initHarness({ databaseUrl, mockModel, providers = {} }, held) {
   const app = express();
   app.use(express.json());
   app.use('/api/admin/intelligence-bar', require('../../routes/admin-intelligence-bar'));
+  // Other real screens a case calls through the bar's own loopback (propose_admin_edit): { '/admin/dispatch': 'admin-dispatch' }.
+  for (const [path, file] of Object.entries(routes)) app.use(`/api${path}`, require(`../../routes/${file}`));
   app.use((err, req, res, next) => res.status(err.statusCode || err.status || 500).json({ error: err.message, code: err.code }));  
   const server = await new Promise((resolve) => { const running = app.listen(0, '127.0.0.1', () => resolve(running)); });
   held.server = server;

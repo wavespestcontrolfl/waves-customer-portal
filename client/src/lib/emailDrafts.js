@@ -169,10 +169,10 @@ export function undoHeldEmail(session) {
   return held;
 }
 
-export function holdEmail(session, slot, send) {
+export function holdEmail(session, slot, send, to) {
   if (session !== activeSession || !session.userId) return;
   sendHeldEmail(session);
-  session.held = { slot, send, until: Date.now() + UNDO_SEND_SECONDS * 1000, timer: setTimeout(() => sendHeldEmail(session), UNDO_SEND_SECONDS * 1000) };
+  session.held = { slot, to, send, until: Date.now() + UNDO_SEND_SECONDS * 1000, timer: setTimeout(() => sendHeldEmail(session), UNDO_SEND_SECONDS * 1000) };
   window.addEventListener("pagehide", sendOnLeave);
   document.addEventListener("visibilitychange", sendOnLeave);
   syncUnloadWarning(session);
