@@ -448,6 +448,10 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     await visit(customerId);
     await runStationPlacement(NOON);
     expect(google.posts).toHaveLength(1);
+    // Inspection only put nothing in either.
+    await trx('service_records').where({ id: record }).update({ structured_notes: JSON.stringify({ visitOutcome: 'inspection_only' }) });
+    await runStationPlacement(NOON);
+    expect((await plans()).map((p) => p.status)).toEqual(['submitted']);
     // Done, it was the install.
     await trx('station_placement_plans').del();
     await trx('service_records').where({ id: record }).update({ structured_notes: JSON.stringify({ visitOutcome: 'completed' }) });

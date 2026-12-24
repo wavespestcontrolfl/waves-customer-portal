@@ -16,6 +16,7 @@ const { extractUsage } = require('./llm-dispatch-metrics');
 const { geminiEnvelopeError } = require('./llm/call');
 const { geminiBatchKey, submitGeminiBatch, readGeminiBatch } = require('./llm/gemini-batch');
 const { resolveCompletionProfileForScheduledService } = require('./service-completion-profiles');
+const { NON_CHARGEABLE_CLOSEOUT_OUTCOMES } = require('./visit-outcomes');
 const { HOME_LAT, HOME_LNG, homeKey } = require('./station-plan');
 const { stationSheetProgramFor, stationFastCompleteEnabled } = require('./visit-station-facts');
 const { stationProgramForProfile } = require('./termite-stations');
@@ -105,7 +106,7 @@ async function isInstall(visit, program, now) {
     .where((q) => q.whereIn('ss.status', DONE_OR_UNDERWAY)
       .orWhere((ahead) => ahead.whereIn('ss.status', ['pending', 'confirmed']).where('ss.scheduled_date', '>=', etDateString(now))))
     // A visit closed without the work put nothing in.
-    .whereNotExists(db('service_records as r').whereRaw("r.scheduled_service_id = ss.id AND r.structured_notes->>'visitOutcome' IN ('incomplete', 'customer_declined')"))
+    .whereNotExists(db('service_records as r').whereRaw("r.scheduled_service_id = ss.id AND r.structured_notes->>'visitOutcome' = ANY(?)", [[...NON_CHARGEABLE_CLOSEOUT_OUTCOMES]]))
     .modify(stationWork)
     .select('ss.*');
   for (const other of others.filter((row) => !rowIsHeld(row) || DONE_OR_UNDERWAY.includes(row.status))) {
@@ -174,9 +175,12 @@ const closeNotice = (row) => NotificationService._private.openToCloser(db('notif
   .whereRaw("metadata->>'dedupeKey' = ?", [noticeKey(row.scheduled_service_id, row.program)])
   .update(NotificationService._private.doneColumns({ by: 'station-placement', resolution: 'The station plan changed', at: new Date(), keepExisting: true, conn: db }));
 
+// Never once the technician is on the way or the visit is done, whatever this run read a moment ago: the sheet has the plan then.
 async function setAside(row) {
-  await settle(row.id, { status: 'unused', notice: null });
-  await closeNotice(row);
+  const done = await db(TABLE).where({ id: row.id }).whereNot('status', 'recorded')
+    .whereNotExists(db('scheduled_services as v').where('v.id', row.scheduled_service_id).whereIn('v.status', DONE_OR_UNDERWAY))
+    .update({ status: 'unused', notice: null, updated_at: db.fn.now() });
+  if (done) await closeNotice(row);
 }
 
 const leftBlank = (row, reason, patch = {}) => settle(row.id, {
