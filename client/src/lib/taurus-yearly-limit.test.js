@@ -267,6 +267,9 @@ describe('termite mix strength', () => {
     const start = (service) => { const p = productForVisit({ name: 'Taurus SC', default_rate: '0.4-0.8' }, service); return [p.default_rate, p.application_method]; };
     for (const service_key_snapshot of ['foam_drill', 'foam_recurring', 'termite_spot_treatment']) expect(start({ service_key_snapshot })).toEqual(['0.8', 'spot_treatment']);
     expect(start({ serviceType: 'Liquid Termite Perimeter' })).toEqual(['0.8-1.6', 'soil_drench']);
+    for (const serviceType of ['Termite Pretreatment Service', 'Slab Pre-Treat Termite Service']) expect(start({ serviceType })).toEqual(['0.8-1.6', 'soil_drench']);
+    expect(start({ serviceKey: 'termite_liquid', serviceType: 'Termite Liquid Treatment + 1-Year Bond' })).toEqual(['0.8-1.6', 'soil_drench']);
+    for (const serviceType of ['Termite Bond Renewal', 'Quarterly Termite Bait Station + Termite Bond Service']) expect(start({ serviceType })).toEqual(['0.4-0.8', undefined]);
     expect(start({ serviceType: 'Quarterly Pest + Termite Bait Station Service' })).toEqual(['0.4-0.8', undefined]);
   });
 

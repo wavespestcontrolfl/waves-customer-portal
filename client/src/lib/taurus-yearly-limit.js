@@ -27,7 +27,7 @@ const TAURUS_EPA_RE = /(?:^|[^0-9])53883-279(?:[^0-9]|$)/;
 const COUNTED_RE = new RegExp(`${COUNTED_NAME_SOURCE}\\b`, 'i');
 const COUNTED_EPA_RE = new RegExp(COUNTED_EPA_SOURCE);
 const TERMITE_LIQUID_KEY_RE = /^(?:termite_(?:liquid|trench|pre|slab|sub_?slab|soil|barrier|spot|foam)|foam_(?:drill|recurring)$)/;
-const TERMITE_LIQUID_VISIT_RE = /\b(?:subterranean\s+termite|liquid\s+termite|termite\s+(?:spot|foam|liquid|trench|trenching|pre[- ]?treat|pretreat|pre[- ]?slab|preslab|slab|soil|barrier)|termiticide|pre[- ]?slab|sub[- ]?slab|drill[- ]and[- ]foam\s+termite|recurring\s+foam\s+treatment)\b/i;
+const TERMITE_LIQUID_VISIT_RE = /\b(?:subterranean\s+termite|liquid\s+termite|termite\s+(?:spot|foam|liquid|trench|trenching|pre[- ]?treat(?:ment)?|pre[- ]?slab|preslab|slab|soil|barrier)|termiticide|pre[- ]?slab|slab\s+pre[- ]?treat(?:ment)?|sub[- ]?slab|drill[- ]and[- ]foam\s+termite|recurring\s+foam\s+treatment)\b/i;
 const NON_LIQUID_TERMITE_VISIT_RE = /\b(?:pest|bait|monitor|monitoring|inspection|wdo|renewal|bond)\b/i;
 
 export function productEpaRegNumber(product, catalog = null) {
@@ -46,9 +46,9 @@ export function isTermiteTaurusExempt(service) {
   const key = serviceKeyOf(service);
   const label = String(service.serviceType || service.service_type || '');
   if (key && /(^pest_|bait|monitor|inspection|renewal|bond)/.test(key)) return false;
-  if (NON_LIQUID_TERMITE_VISIT_RE.test(label)) return false;
+  // A treatment's own key outranks its name: "Termite Liquid Treatment + 1-Year Bond" is still the treatment.
   if (TERMITE_LIQUID_KEY_RE.test(key)) return true;
-  return TERMITE_LIQUID_VISIT_RE.test(label);
+  return !NON_LIQUID_TERMITE_VISIT_RE.test(label) && TERMITE_LIQUID_VISIT_RE.test(label);
 }
 
 const matchesProduct = (product, nameRe, epaRe) => {
