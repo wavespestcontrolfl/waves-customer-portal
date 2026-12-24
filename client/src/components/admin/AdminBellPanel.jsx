@@ -4,6 +4,8 @@ import { ChevronLeft, Settings, X } from 'lucide-react';
 import { lazyPanel } from '../LazyPanel';
 import AdminLink from './AdminLink';
 import '../../styles/admin-bell.css';
+import useBellInbox from '../../hooks/useBellInbox';
+import { Tab, TabList, Tabs } from '../ui';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { isBellTextOpen } from '../../lib/adminBellText';
 import { bellTime, cornerDateFor, openLabelFor, titleWithoutArea } from '../../lib/adminAlertRow';
@@ -128,6 +130,7 @@ function AdminBellRow({ n, isMobile, helpers, handlers, onClose }) {
         onReply={(e, target) => handlers.openReply(e, n, target)}
         onRunAction={(e, a) => handlers.runAction(e, n, a)}
         onDone={handlers.markDone}
+        onLater={handlers.putLater}
         onOpenReport={handlers.openReport}
         onAsked={onClose}
       />
@@ -271,6 +274,38 @@ function AdminBellHeader({ isMobile, unreadCount, reading, onMarkAllRead, alertS
   );
 }
 
+const FILTERS = [['all', 'All'], ['people', 'People'], ['money', 'Money'], ['visits', 'Visits']];
+
+function BellFilters({ inbox }) {
+  if (!inbox.counts?.all) return null;
+  return (
+    <Tabs value={inbox.group} onValueChange={inbox.pick}>
+      <TabList className="admin-bell-filters" aria-label="Notifications">
+        {FILTERS.map(([key, label]) => (
+          <Tab key={key} value={key} className="admin-bell-filter">{label}{inbox.counts[key] > 0 && <span className="u-nums">{inbox.counts[key]}</span>}</Tab>
+        ))}
+      </TabList>
+    </Tabs>
+  );
+}
+
+// What the last tap did, and the alert that cleared last, with its Undo.
+function BellNotes({ actionNote, inbox }) {
+  // A text sent from a row says so in the Cleared line.
+  const note = inbox.note || (inbox.bar && actionNote === inbox.clearedBy ? null : actionNote);
+  return (
+    <>
+      {note && <div role="status" className="admin-bell-status"><span>{note}</span></div>}
+      {inbox.bar && (
+        <div role="status" className="admin-bell-status admin-bell-cleared">
+          <span>{inbox.bar}</span>
+          <button type="button" className="admin-bell-btn admin-bell-btn--link waves-focus-ring" onClick={inbox.undo}>Undo</button>
+        </div>
+      )}
+    </>
+  );
+}
+
 // admin-shell-v2: the panel sits outside the admin frame, and the settings use the frame's colors.
 function AdminBellSettings() {
   return (
@@ -293,6 +328,15 @@ export default function AdminBellPanel({
     if (loading || loadingMore || loadFailed || isBellTextOpen() || notifications.length > 100) return undefined;
     return loadNotifications({ silent: true });
   });
+  const inbox = useBellInbox({
+    enabled: doneProps?.isAdminRole === true,
+    list: { notifications, loading, loadFailed, hasMore, loadingMore, moreFailed, loadNotifications, loadMore },
+  });
+  const rowHandlers = {
+    ...handlers,
+    ...(doneProps?.isAdminRole && { putLater: inbox.putLater }),
+    markDone: (...args) => { inbox.forgetLater(); return handlers.markDone(...args); },
+  };
   const handleMarkAllRead = async () => {
     setReadState('saving');
     setReadState(await markAllRead() ? 'idle' : 'failed');
@@ -314,26 +358,16 @@ export default function AdminBellPanel({
         </div>
       )}
 
-      {actionNote && (
-        <div role="status" className="admin-bell-status">
-          <span>{actionNote}</span>
-        </div>
-      )}
+      <BellFilters inbox={inbox} />
+      <BellNotes actionNote={actionNote} inbox={inbox} />
       <div className="admin-bell-scroll">
         {showPushStrip && <AdminPushStrip enabling={pushEnabling} error={pushError} onClick={handleEnablePush} />}
         <AdminBellBody
           isMobile={isMobile}
-          loading={loading}
-          loadFailed={loadFailed}
-          notifications={notifications}
-          groups={groups}
-          hasMore={hasMore}
-          loadingMore={loadingMore}
-          moreFailed={moreFailed}
-          loadNotifications={loadNotifications}
-          loadMore={loadMore}
+          {...inbox.view}
+          groups={inbox.group === 'all' ? groups : [[null, inbox.view.notifications]]}
           helpers={helpers}
-          handlers={handlers}
+          handlers={rowHandlers}
           doneProps={doneProps}
           onClose={onClose}
         />

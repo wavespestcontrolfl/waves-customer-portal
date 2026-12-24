@@ -15,6 +15,7 @@ const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { stampClaudeQueue, rescueClaudeFault, keepSentToClaude, isActivityOnlyClaudeQueue } = require('./admin-alert-routing');
 const { alertLevel } = require('./admin-alert-levels');
 const { hideTurnedDown, listedColumn, forWhoOpenedTheGroup } = require('./alert-choice-scope');
+const { LATER_SQL, UNREAD_SQL, CONTACT_CLOSE_SQL, LATER_READ_SQL, inGroup } = require('./bell-inbox');
 
 const CUSTOMER_PREFERENCE_KEYS = new Set([
   'appointment_confirmation',
@@ -92,6 +93,16 @@ function scopeAdminFeedToRole(query, role, technicianId = null) {
 // link relies on to clear a row the feed itself can see.
 function excludeActivityOnlyFromBell(query) {
   return query.whereRaw("COALESCE(metadata->>'feed', '') <> 'activity'");
+}
+
+// Every open row this login's bell lists: not done, in the bell feed, theirs to see, not turned off, not put off (Later).
+function openBellRows({ role, technicianId = null, fullAccess = false } = {}) {
+  const query = excludeActivityOnlyFromBell(scopeAdminFeedToRole(
+    db('notifications').where({ recipient_type: 'admin' }).whereNull('done_at'),
+    role, technicianId,
+  )).whereRaw(`NOT ${LATER_SQL}`);
+  if (!fullAccess) query.whereRaw("COALESCE(metadata->>'ownerOnly', '') <> 'true'");
+  return hideTurnedDown(query, technicianId);
 }
 
 // Content version of an admin row: an md5 over everything the bell shows
@@ -172,12 +183,16 @@ const QUIET_HOLD_KEY = 'quietHoldFrom';
 // relevance sweep's own reading of a hold); only these two decisions widen.
 const REOPENABLE_DONE_BY_SQL = `(${PERSON_DONE_BY_SQL} OR done_by = '${QUIET_FALL_OFF_DONE_BY}')`;
 
-// A QUIET refresh of a standing row writes its metadata from the row it read earlier. A Reopen that committed between
-// that read and this write stamped quietHoldFrom (the earlier read cannot have it), so the write keeps the DATABASE
-// row's hold in SQL, atomically: the merged JSON loses any hold it carries, then the row's own current hold goes back
-// in. A ringing refresh (second binding true) drops the hold, as it always did. jsonb_exists is the function behind
-// the `?` operator, which knex would read as a binding.
-const KEEP_DB_HOLD_SQL = `(?::jsonb - '${QUIET_HOLD_KEY}') || CASE WHEN ?::boolean THEN '{}'::jsonb WHEN jsonb_exists(metadata, '${QUIET_HOLD_KEY}') THEN jsonb_build_object('${QUIET_HOLD_KEY}', metadata -> '${QUIET_HOLD_KEY}') ELSE '{}'::jsonb END`;
+// What a Reopen or Undo button may put back: those, and a close by a person's contact with the customer (bell-inbox.js).
+const REOPENABLE_CLOSE_SQL = `(${REOPENABLE_DONE_BY_SQL} OR ${CONTACT_CLOSE_SQL})`;
+
+// A QUIET refresh of a standing row writes its metadata from the row it read earlier. What a person did between that
+// read and this write (a Reopen's hold and kept-open stamp, a Later) is on the DATABASE row alone, so the write keeps
+// that row's own stamps in SQL, atomically: the merged JSON loses any it carries, then the row's current ones go back
+// in. A ringing refresh (second binding true) drops the hold and the Later, and keeps keptOpenAt.
+const KEEP_DB_HOLD_SQL = `(?::jsonb - '${QUIET_HOLD_KEY}' - 'laterFrom' - 'laterUntil' - 'keptOpenAt') || (SELECT COALESCE(jsonb_object_agg(kept.key, kept.value), '{}'::jsonb)
+  FROM jsonb_each(CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END) kept WHERE kept.key = 'keptOpenAt' OR (NOT ?::boolean AND kept.key IN ('${QUIET_HOLD_KEY}', 'laterFrom', 'laterUntil')))`;
+const quietMetadata = (conn, metadata) => conn.raw(KEEP_DB_HOLD_SQL, [JSON.stringify(metadata), false]);
 
 function cleanResolution(text) {
   const plain = String(stripEmoji(text) || '').replace(/\s+/g, ' ').trim();
@@ -1136,20 +1151,16 @@ const NotificationService = {
   // for the route's cursor. The cursor carries `before.rank`: "strictly after" is a higher rank, or the same rank and an
   // older (created_at, id). The route only passes a cursor of this order (a chronological cursor restarts at page 1).
   // Offset paging uses the same order.
-  async getAdminNotifications(limit = 50, offset = 0, { role, technicianId = null, before = null, fullAccess = false } = {}) {
-    const query = excludeActivityOnlyFromBell(scopeAdminFeedToRole(
-      db('notifications').where({ recipient_type: 'admin' }).whereNull('done_at'),
-      role, technicianId,
-    ));
-    if (!fullAccess) query.whereRaw("COALESCE(metadata->>'ownerOnly', '') <> 'true'");
-    hideTurnedDown(query, technicianId);
+  // `group` (bell-inbox.js): People, Money or Visits only.
+  async getAdminNotifications(limit = 50, offset = 0, { role, technicianId = null, before = null, fullAccess = false, group = null } = {}) {
+    const query = inGroup(openBellRows({ role, technicianId, fullAccess }), group);
     if (before) {
       const { rank } = before;
       query.whereRaw(`(${BELL_RANK_SQL} > ? OR (${BELL_RANK_SQL} = ? AND (created_at, id) < (?::timestamptz, ?::uuid)))`,
         [rank, rank, before.at, before.id]);
     }
     const stored = await query
-      .select('*', db.raw(`${NOTIFICATION_VERSION_SQL} AS version`), db.raw('created_at::text AS created_at_cursor'),
+      .select('*', db.raw(`CASE WHEN ${UNREAD_SQL} THEN NULL ELSE read_at END AS read_at`), db.raw(`${NOTIFICATION_VERSION_SQL} AS version`), db.raw('created_at::text AS created_at_cursor'),
         db.raw(`${BELL_RANK_SQL} AS bell_rank`), ...(technicianId ? [listedColumn(db, technicianId)] : []))
       .orderByRaw(`${BELL_RANK_SQL} ASC, created_at DESC, id DESC`)
       .limit(limit).offset(offset);
@@ -1204,7 +1215,7 @@ const NotificationService = {
       .select(
         'id', 'title', 'body', 'link', 'category', 'done_at', 'done_by', 'resolution', 'created_at',
         db.raw('done_at::text AS done_at_token'),
-        db.raw(`COALESCE(${REOPENABLE_DONE_BY_SQL}, false) AS reopenable`),
+        db.raw(`COALESCE(${REOPENABLE_CLOSE_SQL}, false) AS reopenable`),
       )
       .orderByRaw('done_at DESC, id DESC')
       .limit(limit);
@@ -1221,7 +1232,7 @@ const NotificationService = {
       (trx || db)('notifications').where({ recipient_type: 'admin' }).whereNull('done_at'),
       role, technicianId,
     ))
-      .whereNull('read_at');
+      .whereRaw(UNREAD_SQL);
     if (!fullAccess) query.whereRaw("COALESCE(metadata->>'ownerOnly', '') <> 'true'");
     hideTurnedDown(query, technicianId, { counting: true });
     const [{ count }] = await query.count('* as count');
@@ -1300,8 +1311,8 @@ const NotificationService = {
   // expectedDoneAt (required): the done_at token the Recently-done list served
   // (done_at::text, full precision). A stale list must not clear a NEWER
   // completion of the same row, so the row is reopened only while its done_at
-  // still equals the token. Only a row a PERSON closed, or the quiet fall-off
-  // closed, can be reopened (REOPENABLE_DONE_BY_SQL). The reopen stamps
+  // still equals the token. Only a row a PERSON closed, the quiet fall-off
+  // closed, or a person's contact with the customer closed can be reopened (REOPENABLE_CLOSE_SQL). The reopen stamps
   // metadata.quietHoldFrom (any reopened row: the fall-off rule waits 72 hours
   // from it). Returns 'reopened', 'changed' (still done, but not
   // by the close the caller saw), 'not_reopenable' (a system close) or
@@ -1316,10 +1327,14 @@ const NotificationService = {
         .where({ id: notificationId, recipient_type: 'admin' })
         .whereNotNull('done_at')
         .whereRaw('done_at = ?::timestamptz', [String(expectedDoneAt)])
-        .whereRaw(REOPENABLE_DONE_BY_SQL)
+        .whereRaw(REOPENABLE_CLOSE_SQL)
         .update({
           ...DONE_CLEARED,
-          metadata: trx.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ [QUIET_HOLD_KEY]: now.toISOString() })]),
+          // An automatic close marked the row read at its own instant, and Later at its own: nobody read it. A row put
+          // back is back now, so its Later ends too.
+          read_at: trx.raw(`CASE WHEN (${CONTACT_CLOSE_SQL} AND read_at = done_at) OR ${LATER_READ_SQL} THEN NULL ELSE read_at END`),
+          // keptOpenAt: contact before this no longer closes the row (bell-inbox.js contactSinceReopen).
+          metadata: trx.raw("(COALESCE(metadata, '{}'::jsonb) - 'retired' - 'laterFrom' - 'laterUntil') || ?::jsonb", [JSON.stringify({ [QUIET_HOLD_KEY]: now.toISOString(), keptOpenAt: now.toISOString() })]),
         });
       if (reopened > 0) {
         await require('./sms-operational-actions').adoptOlderKeyAlerts(trx, { notificationIds: [notificationId], now });
@@ -1344,7 +1359,7 @@ const NotificationService = {
     const query = excludeActivityOnlyFromBell(scopeAdminFeedToRole(
       db('notifications').where({ recipient_type: 'admin' }),
       role, technicianId,
-    )).whereNull('done_at').whereNull('read_at');
+    )).whereNull('done_at').whereRaw(UNREAD_SQL);
     if (!fullAccess) query.whereRaw("COALESCE(metadata->>'ownerOnly', '') <> 'true'");
     hideTurnedDown(query, technicianId, { counting: true }); // what is not new for this person stays new for the others
     await query.update({ read_at: new Date() });
@@ -1374,7 +1389,7 @@ const NotificationService = {
               .orWhereRaw("COALESCE(metadata->>'dedupeKey', '') LIKE 'sms-tracking-thread:%'")))),
       role,
     )
-      .whereNull('read_at')
+      .whereRaw(UNREAD_SQL)
       .where('created_at', '<=', before);
     // A shared thread row (dedupeKey sms-thread:<customerId>) stands for EVERY
     // text from that customer, so reading one message is not reading the row.
@@ -1412,7 +1427,7 @@ const NotificationService = {
     )
       .whereRaw("COALESCE(metadata->>'triggerKey', '') = 'job_applicant_reply'")
       .whereRaw("metadata->'payload'->>'applicationId' = ?", [String(applicationId)])
-      .whereNull('read_at')
+      .whereRaw(UNREAD_SQL)
       .where('created_at', '<=', before);
     if (replyId) q = q.whereRaw("metadata->'payload'->>'replyId' = ?", [String(replyId)]);
     // Bound to the replies the reader actually saw (Codex #4623 r29 P1).
@@ -1470,6 +1485,7 @@ module.exports._private = {
   applyAdminBrevityGuard,
   normalizeAdminNotificationText,
   excludeActivityOnlyFromBell,
+  openBellRows,
   NOTIFICATION_VERSION_SQL,
   REMINDER_STAMP_KEYS,
   doneColumns,
@@ -1478,7 +1494,9 @@ module.exports._private = {
   isReopenableDoneBy,
   PERSON_DONE_BY_SQL,
   REOPENABLE_DONE_BY_SQL,
+  REOPENABLE_CLOSE_SQL,
   KEEP_DB_HOLD_SQL,
+  quietMetadata,
   QUIET_FALL_OFF_DONE_BY,
   closedByQuietPolicy,
   QUIET_HOLD_KEY,

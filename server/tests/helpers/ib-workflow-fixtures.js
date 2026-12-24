@@ -211,6 +211,7 @@ async function removeBillingRows(db, customerIds, failed = []) {
   await step(() => db('collections_flags').whereIn('customer_id', customerIds).del());
   await step(() => db('payments').whereIn('customer_id', customerIds).del());
   await step(() => db('invoices').whereIn('customer_id', customerIds).del());
+  await step(() => db('activity_log').whereIn('estimate_id', db('estimates').whereIn('customer_id', customerIds).select('id')).update({ estimate_id: null }));
   await step(() => db('estimates').whereIn('customer_id', customerIds).del());
 }
 

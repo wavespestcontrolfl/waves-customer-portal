@@ -8,7 +8,6 @@ const logger = require('../services/logger');
 const { invalidSpokeSites } = require('../services/content-astro/spoke-sites');
 const { isIdentificationPost } = require('../services/content/licensed-photo-library');
 const autonomousReviewQueue = require('../services/content/autonomous-review-queue');
-const internalLinkReviewQueue = require('../services/content/internal-link-review-queue');
 const { isEnabled } = require('../config/feature-gates');
 
 router.use(adminAuthenticate, requireAdmin);
@@ -473,40 +472,6 @@ router.post('/autonomous/run-now', aiContentLimiter, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/content/internal-links?status=patch_candidate&limit=100
-router.get('/internal-links', async (req, res, next) => {
-  try {
-    const review = await internalLinkReviewQueue.listTasks({
-      status: req.query.status,
-      limit: req.query.limit,
-    });
-    res.json(review);
-  } catch (err) { next(err); }
-});
-
-// GET /api/admin/content/internal-links/:id
-router.get('/internal-links/:id', async (req, res, next) => {
-  try {
-    const item = await internalLinkReviewQueue.getTask(req.params.id);
-    if (!item) return res.status(404).json({ error: 'Internal-link task not found' });
-    res.json({ item });
-  } catch (err) { next(err); }
-});
-
-// POST /api/admin/content/internal-links/:id/decision
-// Body: { decision: "requeue" | "dismiss" | "verify_now", note?: string }
-router.post('/internal-links/:id/decision', async (req, res, next) => {
-  try {
-    const item = await internalLinkReviewQueue.decideTask(req.params.id, {
-      decision: req.body?.decision,
-      note: req.body?.note,
-      reviewer: req.technicianId || 'admin',
-    });
-    if (!item) return res.status(404).json({ error: 'Internal-link task not found' });
-    res.json({ success: true, item });
-  } catch (err) { next(err); }
-});
-
 // =========================================================================
 // BLOG POSTS — CRUD + FILTERING
 // =========================================================================
@@ -838,38 +803,49 @@ async function withBlogLifecycleLease({ postId, label, applyAstroFilter, conflic
   }
 }
 
+// Claim-specific predicate: draft, live, merged, and retryable failed states
+// (build_failed and publish_failed) MAY claim — publishAstro handles in-place
+// updates for live/merged posts via the existing file SHA (no unpublish needed)
+// and reconciles stale PR/branches on retry. Only active in-flight PRs
+// (pr_open / unpublish_pending), scheduler markers, and live claims block.
+const CLAIM_BLOCKING_ASTRO = ['pr_open', 'unpublish_pending'];
+
+// Open the preview PR of one post under the shared lease. Also called in
+// process by the Intelligence Bar (services/intelligence-bar/blog-publish-tools.js),
+// whose `recheck` runs once the lease is held, when no save can change the post
+// any more; it throws to stop before anything is made.
+function openBlogPreview(postId, { recheck = null } = {}) {
+  return withBlogLifecycleLease({
+    postId,
+    label: 'publish-astro',
+    applyAstroFilter: (q) => q.where((sub) => sub.whereNull('astro_status').orWhereNotIn('astro_status', CLAIM_BLOCKING_ASTRO)),
+    conflictReason: (post) => (
+      CLAIM_BLOCKING_ASTRO.includes(post.astro_status)
+        ? `Post already has Astro state '${post.astro_status}'${post.astro_pr_number ? ` (PR #${post.astro_pr_number})` : ''} — use refresh/merge/unpublish instead.`
+        : 'Post is already being published.'
+    ),
+  }, async () => {
+    if (recheck) await recheck();
+    const AstroPublisher = require('../services/content-astro/astro-publisher');
+    return AstroPublisher.publishAstro(postId, { humanApproved: true });
+  });
+}
+
+// Refusals the author can fix in the post itself.
+const BLOG_AUTHOR_ERRORS = new Set([
+  'BLOG_FRONTMATTER_INVALID', 'BLOG_GUARDRAILS_FAILED', 'BLOG_COMPARISON_GATE_FAILED',
+  'BLOG_TOPIC_TARGETING_BLOCKED', 'BLOG_MDX_UNSUPPORTED', 'BLOG_OWNER_LIST_BLOCKED',
+]);
+const isBlogAuthorError = (err) => BLOG_AUTHOR_ERRORS.has(err.code);
+
 // POST /api/admin/content/blog/:id/publish-astro — create branch + PR
 router.post('/blog/:id/publish-astro', async (req, res) => {
-  // Claim-specific predicate: draft, live, merged, and retryable failed states
-  // (build_failed and publish_failed) MAY claim — publishAstro handles in-place
-  // updates for live/merged posts via the existing file SHA (no unpublish needed)
-  // and reconciles stale PR/branches on retry. Only active in-flight PRs
-  // (pr_open / unpublish_pending), scheduler markers, and live claims block.
-  const CLAIM_BLOCKING_ASTRO = ['pr_open', 'unpublish_pending'];
   try {
-    const outcome = await withBlogLifecycleLease({
-      postId: req.params.id,
-      label: 'publish-astro',
-      applyAstroFilter: (q) => q.where((sub) => sub.whereNull('astro_status').orWhereNotIn('astro_status', CLAIM_BLOCKING_ASTRO)),
-      conflictReason: (post) => (
-        CLAIM_BLOCKING_ASTRO.includes(post.astro_status)
-          ? `Post already has Astro state '${post.astro_status}'${post.astro_pr_number ? ` (PR #${post.astro_pr_number})` : ''} — use refresh/merge/unpublish instead.`
-          : 'Post is already being published.'
-      ),
-    }, async () => {
-      const AstroPublisher = require('../services/content-astro/astro-publisher');
-      return AstroPublisher.publishAstro(req.params.id, { humanApproved: true });
-    });
+    const outcome = await openBlogPreview(req.params.id);
     res.status(outcome.status).json(outcome.body);
   } catch (err) {
     logger.error(`[content] publish-astro failed: ${err.message}`);
-    const isClientErr = err.code === 'BLOG_FRONTMATTER_INVALID'
-      || err.code === 'BLOG_GUARDRAILS_FAILED'
-      || err.code === 'BLOG_COMPARISON_GATE_FAILED'
-      || err.code === 'BLOG_TOPIC_TARGETING_BLOCKED'
-      || err.code === 'BLOG_MDX_UNSUPPORTED'
-      || err.code === 'BLOG_OWNER_LIST_BLOCKED';
-    const status = isClientErr ? 400 : err.code === 'BLOG_PR_RETIRE_PENDING' ? 409 : 500;
+    const status = isBlogAuthorError(err) ? 400 : err.code === 'BLOG_PR_RETIRE_PENDING' ? 409 : 500;
     res.status(status).json({ error: err.message, details: err.details });
   }
 });
@@ -1102,4 +1078,6 @@ router.delete('/schedule/:id', async (req, res, next) => {
 module.exports = router;
 module.exports.parseBoundedInt = parseBoundedInt;
 module.exports.normalizeBlogUpdates = normalizeBlogUpdates;
+module.exports.openBlogPreview = openBlogPreview;
+module.exports.isBlogAuthorError = isBlogAuthorError;
 module.exports._internals = { generateFeaturedImage };

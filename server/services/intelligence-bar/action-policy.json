@@ -2506,6 +2506,22 @@
     "approval": "ui_confirm",
     "scope": "none"
   },
+  "open_blog_preview": {
+    "module": "blog-publish-tools.js",
+    "domain": "content",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "publish_blog_post": {
+    "module": "blog-publish-tools.js",
+    "domain": "content",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
   "post_to_social": {
     "module": "social-post-tools.js",
     "domain": "content",

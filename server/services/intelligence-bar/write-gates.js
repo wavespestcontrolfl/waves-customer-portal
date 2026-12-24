@@ -70,6 +70,9 @@ const FULL_ACCESS_TWO_STEP_TOOL_NAMES = new Set([
   // Ordering the office's cart from a store (owner ruling 2026-12-24): owner login only, always behind a confirmation card.
   'price_store_order',
   'buy_store_order',
+  // Publishing a blog post (owner ruling 2026-12-24): the preview, then going live; owner login only, always behind a confirmation card.
+  'open_blog_preview',
+  'publish_blog_post',
   // Posting to our own social pages (owner ruling 2026-12-24): owner login only, always behind a confirmation card.
   'post_to_social',
 ]);
@@ -150,6 +153,9 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   // price_store_order / buy_store_order (owner ruling 2026-12-24): Order and Buy in the office's cart, each behind a card; owner login only.
   'price_store_order',
   'buy_store_order',
+  // Publishing a blog post (owner ruling 2026-12-24): the preview, then going live; owner login only, always behind a confirmation card.
+  'open_blog_preview',
+  'publish_blog_post',
   // Posting to our own social pages (owner ruling 2026-12-24): owner login only, always behind a confirmation card.
   'post_to_social',
   // switch_visit_to_annual_prepay (owner request 2026-11-05): the Schedule on-site switch's own

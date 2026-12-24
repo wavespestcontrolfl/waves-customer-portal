@@ -742,7 +742,7 @@ describe('class rules', () => {
     mockTables.leads = [lead({ status: 'contacted' })];
     mockLoadContactBundles.mockResolvedValueOnce(new Map([[hotRow.id, { anchor: hotRow.created_at, backAt: AFTER_BELL }]]));
     const hotData = await loadSubjects([hotRow]);
-    expect(judge(classify(hotRow), subjectFor(hotRow, hotData, TODAY))).toEqual({ reason: 'A person called back' });
+    expect(judge(classify(hotRow), subjectFor(hotRow, hotData, TODAY))).toEqual({ reason: 'A person called back', undo: true });
 
     // Customer-only relay_hot_lead (existing customer, no leadId) also closes on post-bell booking or quote handoff.
     const hotCustRow = note({
@@ -1782,7 +1782,7 @@ describe('customer-contact classes', () => {
       const result = await runAdminAlertRelevanceSweep({ now: NOW_AFTER });
       expect(result).toEqual({ skipped: false, scanned: 3, retired: 2, byClass: { inbound_sms: 1, inbound_email: 1 }, rearmed: 0 });
       expect(open).toMatchObject({ read_at: NOW_AFTER, done_at: NOW_AFTER, done_by: 'relevance', resolution: 'Answered by a call' });
-      expect(JSON.parse(open.metadata).retired).toEqual({ by: 'alert-relevance', reason: 'Answered by a call', at: NOW_AFTER.toISOString() });
+      expect(JSON.parse(open.metadata).retired).toEqual({ by: 'alert-relevance', reason: 'Answered by a call', at: NOW_AFTER.toISOString(), undo: true });
       expect(mail).toMatchObject({ done_by: 'relevance', resolution: 'A visit was booked' });
       expect(waiting.done_at ?? null).toBeNull();
     });
@@ -2738,6 +2738,7 @@ describe('customer-contact classes', () => {
         const data = await loadSubjects([emailRow]);
         expect(judge(classify(emailRow), subjectFor(emailRow, data, TODAY))).toEqual({
           reason: 'Answered by email',
+          undo: true,
         });
       });
 
