@@ -15,7 +15,11 @@ import WdoSignaturePad from './WdoSignaturePad';
 import { OFFICIAL_FORMS, PRE_TREATMENT_CERTIFICATE_TYPE, WDO_PROJECT_TYPE } from '../../lib/officialForms';
 import useSavedReport from '../../hooks/useSavedReport';
 import { fdacsFormUrl, saveReportFields, saveWdoSignature, uploadPhotos } from '../../lib/projectReportSave';
-import { applyProfileToWdoFindings, applyHistoryToWdoFindings } from '../../lib/wdoProfileToFindings';
+import { ReportBox, ReportBoxRow } from './ReportBox';
+import { wdoAnswersLine } from '../../lib/officialFormLabels';
+import CompleteServiceContactBlock from './CompleteServiceContactBlock';
+import { VisitDetailsContext } from './FastCompleteHeaderParts';
+import { applyProfileToWdoFindings, applyHistoryToWdoFindings, withPreviousTreatment } from '../../lib/wdoProfileToFindings';
 import { invoiceDeliveryNote, isDeliveryEmailUncertain, sendMayHaveGoneOut } from '../../lib/projectAutoClose';
 import {
   isWdoFieldVisible,
@@ -39,6 +43,10 @@ import {
 
 // Tells the page behind this form to stay where it is: tapping the visit again opens the saved form here.
 const SAVED_FOR_LATER = { savedForLater: true };
+const DATE_LABELS = { [WDO_PROJECT_TYPE]: 'Inspection date', [PRE_TREATMENT_CERTIFICATE_TYPE]: 'Date of treatment' };
+const WDO_BOX_PHOTOS = {
+  live_wdo: 'wdo_evidence', wdo_evidence: 'wdo_evidence', wdo_damage: 'wdo_damage', inaccessible_areas: 'inaccessible_area', comments: 'other', recommendations: 'other',
+};
 const BANK_PAYMENT_METHOD_TYPES = new Set(['ach', 'us_bank_account', 'bank', 'bank_account']);
 // project_photos.caption is varchar(200) — a longer description (typed or
 // seeded by the prior-treatment extractor) fails the INSERT after the image
@@ -350,19 +358,28 @@ function SaveFooter({ projectType, isSheet, error, saving, uploadProgress, readi
 
 // Populate the WDO contact/address fields from the selected customer. With
 // overwrite=false (on selection) only blank fields are filled so typed values
-// are preserved; the explicit "Fill from customer" button passes overwrite=true.
-function applyCustomerToWdoFindings(prev, customer, overwrite = false) {
+// are preserved.
+function applyCustomerToWdoFindings(prev, customer) {
   const address = formatCustomerAddress(customer);
   const contact = formatCustomerContact(customer);
   const structures = formatStructuresInspected(customer);
   const structureType = formatStructureType(customer);
   const next = { ...prev };
-  if (address && (overwrite || !hasMeaningfulValue(next.property_address))) next.property_address = address;
-  if (contact && (overwrite || !hasMeaningfulValue(next.requested_by))) next.requested_by = contact;
-  if (contact && (overwrite || !hasMeaningfulValue(next.report_sent_to))) next.report_sent_to = contact;
-  if (structures && (overwrite || !hasMeaningfulValue(next.structures_inspected))) next.structures_inspected = structures;
-  if (structureType && (overwrite || !hasMeaningfulValue(next.structure_type))) next.structure_type = structureType;
+  if (address && !hasMeaningfulValue(next.property_address)) next.property_address = address;
+  if (contact && !hasMeaningfulValue(next.requested_by)) next.requested_by = contact;
+  if (contact && !hasMeaningfulValue(next.report_sent_to)) next.report_sent_to = contact;
+  if (structures && !hasMeaningfulValue(next.structures_inspected)) next.structures_inspected = structures;
+  if (structureType && !hasMeaningfulValue(next.structure_type)) next.structure_type = structureType;
   return next;
+}
+
+// The visit, as the contact row of every Complete service sheet reads it.
+function headerVisit(customerId, customerName, customer, typeCfg) {
+  const { address_line1: line1, city, state, zip, phone, email } = customer || {};
+  return {
+    customerId, customerName, serviceType: typeCfg?.label, customerPhone: phone, customerEmail: email,
+    address: line1 ? { line1, city, state, zip } : formatCustomerAddress(customer),
+  };
 }
 
 // The exact field values applyCustomerToWdoFindings derives from a customer.
@@ -381,13 +398,12 @@ function customerWdoAutoFillValues(customer) {
 // Which customer-derived values did an apply ACTUALLY write? Only fields the
 // apply changed count as auto-filled — a hand-typed value the blank-only
 // apply preserved (even one that coincidentally matches the customer) must
-// stay owned by the tech, or "Change" would clear it. After an explicit
-// overwrite, any field holding the customer's value is customer-sourced.
-function recordAppliedAutoFill(prev, next, customer, { overwrite = false } = {}) {
+// stay owned by the tech, or "Change" would clear it.
+function recordAppliedAutoFill(prev, next, customer) {
   const applied = {};
   for (const [key, value] of Object.entries(customerWdoAutoFillValues(customer))) {
     if (!hasMeaningfulValue(value) || next[key] !== value) continue;
-    if (overwrite || prev[key] !== next[key]) applied[key] = value;
+    if (prev[key] !== next[key]) applied[key] = value;
   }
   return applied;
 }
@@ -398,10 +414,9 @@ function mergeSuggestionsIntoFindings(current, suggestions, overwrite = false) {
     'structures_inspected',
     'structure_type',
     'inspection_scope',
-    'previous_treatment_evidence',
     'previous_treatment_notes',
   ];
-  const next = { ...current };
+  const next = { ...withPreviousTreatment(current, suggestions?.previous_treatment_evidence) };
   for (const key of allowed) {
     const value = suggestions?.[key];
     if (!hasMeaningfulValue(value)) continue;
@@ -1079,7 +1094,7 @@ export default function CreateProjectModal({
     // preserved hand-typed value is never tagged auto-filled. The updater
     // stays idempotent, so a StrictMode double invocation is harmless.
     setFindings(prev => {
-      const next = applyCustomerToWdoFindings(prev, selectedCustomer, false);
+      const next = applyCustomerToWdoFindings(prev, selectedCustomer);
       wdoAutoFillRef.current = recordAppliedAutoFill(prev, next, selectedCustomer);
       return next;
     });
@@ -1280,30 +1295,6 @@ export default function CreateProjectModal({
   function handleProductSelect(change) {
     userDirtyRef.current = true;
     setFindings(prev => ({ ...prev, ...productFacts(typeCfg?.findingsFields, prev, change) }));
-  }
-
-  function fillWdoAddressFromCustomer() {
-    if (!selectedCustomer) return;
-    userDirtyRef.current = true;
-    // Explicit action — overwrite address + contact fields from the customer.
-    // After an explicit replace, every field holding the customer's value IS
-    // customer-sourced, so record them all for the Change-clears map.
-    setFindings(prev => {
-      const next = applyCustomerToWdoFindings(prev, selectedCustomer, true);
-      wdoAutoFillRef.current = recordAppliedAutoFill(prev, next, selectedCustomer, { overwrite: true });
-      return next;
-    });
-  }
-
-  // Explicit "Fill from customer" for a non-WDO address field — overwrites and
-  // marks the value as auto-filled so a later customer switch still re-syncs it.
-  function fillAddressFromCustomer() {
-    if (!addressFieldKey) return;
-    const address = formatCustomerAddress(selectedCustomer);
-    if (!address) return;
-    userDirtyRef.current = true;
-    projectAddressAutoFillRef.current = { key: addressFieldKey, value: address };
-    setFindings(prev => ({ ...prev, [addressFieldKey]: address }));
   }
 
   // Called when the tech un-picks the customer ("Change"): drop the WDO fields
@@ -2020,35 +2011,29 @@ export default function CreateProjectModal({
   }
 
   // The button beside a field's label.
-  function fieldAction(key) {
-    if (projectType === WDO_PROJECT_TYPE && key === 'previous_treatment_notes') {
-      const shared = { disabled: saving || readingPhoto, onPick: ([file]) => handleTreatmentPhotoExtract(file) };
-      return (
-        <div className="flex gap-2">
-          <PhotoPickButton {...shared} label="Previous treatment photo, camera" camera data-wdo-prior-treatment-source="camera">{readingPhoto ? 'Reading…' : 'Camera'}</PhotoPickButton>
-          <PhotoPickButton {...shared} label="Previous treatment photo, library" data-wdo-prior-treatment-source="library">{readingPhoto ? 'Reading…' : 'Library'}</PhotoPickButton>
-        </div>
-      );
-    }
-    const [addressKey, fill] = projectType === WDO_PROJECT_TYPE
-      ? ['property_address', fillWdoAddressFromCustomer]
-      : [addressFieldKey, fillAddressFromCustomer];
-    if (key !== addressKey || !formatCustomerAddress(selectedCustomer)) return null;
-    return <Button className="shrink-0" onClick={fill}>Fill from customer</Button>;
+  // A photo taken in a box is filed under that box's subject. The previous treatment photo is also read for its details.
+  function fieldPhotos(key) {
+    if (projectType !== WDO_PROJECT_TYPE) return undefined;
+    const disabled = saving || readingPhoto;
+    if (key === 'previous_treatment_notes') return { disabled, multiple: false, onPick: ([file]) => handleTreatmentPhotoExtract(file) };
+    const category = WDO_BOX_PHOTOS[key];
+    return category && { disabled, onPick: (files) => files.forEach((file) => queuePhoto(file, category)) };
   }
 
+  const Row = OFFICIAL_FORMS.includes(projectType) ? ReportBoxRow : ProjectFindingRow;
+  // Opened from a visit, the customer is the visit's.
+  const visitCustomer = isSheet && defaultCustomerId;
   const heading = isSheet ? 'Complete Service Report' : 'Create Project Report';
   const readingPhoto = treatmentExtract.status === 'working';
   const cannotSave = saving || savedReport.status !== 'ready' || dictationPending || readingPhoto || !projectType || !customerId;
   const sendActions = { card: chargeCardAndFinish, hold: sendHeldInvoiceAndFinish, invoice: () => sendInvoiceAndFinish(), report: sendReportAndFinish };
 
   return (
-    <Sheet open onClose={leave} layer={200} width="lg" ariaLabel={heading}>
+    <Sheet open onClose={leave} layer={200} width="lg" className="admin-shell-v2" ariaLabel={heading}>
       <UiSurface density="touch" className="flex min-h-0 flex-1 flex-col text-14 text-zinc-900">
         <SheetHeader className="gap-2">
           <h2 className="m-0 min-w-0 text-18 font-semibold">{heading}</h2>
           <div className="flex shrink-0">
-            {isSheet && onViewDetails && !signStep && <Button variant="ghost" onClick={openDetails}>Details</Button>}
             <Button variant="ghost" className="!px-3" aria-label="Close" onClick={leave}><X size={20} aria-hidden="true" /></Button>
           </div>
         </SheetHeader>
@@ -2079,14 +2064,18 @@ export default function CreateProjectModal({
               </Select>
             </Field>
           )}
-          {customerId ? (
+          {visitCustomer && (
+            <VisitDetailsContext.Provider value={{ open: onViewDetails && openDetails, disabled: saving }}>
+              <CompleteServiceContactBlock showNumber={false} service={headerVisit(customerId, customerLabel, selectedCustomer, typeCfg)} />
+            </VisitDetailsContext.Provider>
+          )}
+          {visitCustomer ? null : customerId ? (
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="m-0 text-16 font-semibold">{customerLabel || customerId}</p>
                 {typeCfg && <p className="m-0 text-ink-secondary">{typeCfg.label}</p>}
               </div>
-              {/* Opened from a visit, the customer is the visit's. */}
-              {!(isSheet && defaultCustomerId) && !saving && !createdProject && (
+              {!saving && !createdProject && (
                 <Button className="shrink-0" onClick={changeCustomer}>Change</Button>
               )}
             </div>
@@ -2134,9 +2123,7 @@ export default function CreateProjectModal({
                 </div>
               )}
               {/* A certificate prints this date as its date of treatment. */}
-              <Field id="create-project-date" label={projectType === PRE_TREATMENT_CERTIFICATE_TYPE ? 'Date of treatment' : 'Inspection / project date'}>
-                <Input type="date" value={projectDate} onChange={(e) => setProjectDate(e.target.value)} />
-              </Field>
+              <Row field={{ key: 'project_date', type: 'date', label: DATE_LABELS[projectType] || 'Inspection / project date' }} id="create-project-date" value={projectDate} onChange={setProjectDate} />
               {projectType === PRE_TREATMENT_CERTIFICATE_TYPE && scheduledApplicationPrefill?.count > 0 && (
                 <p className="m-0">
                   <strong>{scheduledApplicationPrefill.count} planned application{scheduledApplicationPrefill.count === 1 ? '' : 's'} found on the scheduled service.</strong>{' '}
@@ -2168,14 +2155,14 @@ export default function CreateProjectModal({
                 .map((field, index, visible) => {
                   // The applicator is one of our licensed technicians; free text stays for when the list did not load.
                   const picksApplicator = field.key === 'applicator_name' && applicators.length > 0;
-                  const photoNote = field.key === 'previous_treatment_notes' && treatmentExtract.message;
+                  const photoNote = field.key === 'previous_treatment_notes' && (readingPhoto ? 'Reading the photo…' : treatmentExtract.message);
                   return (
-                    <ProjectFindingRow
+                    <Row
                       key={field.key}
                       field={picksApplicator ? { ...field, type: 'select', options: applicatorOptions } : field}
                       previous={visible[index - 1]}
                       id={`create-project-${projectType}-${field.key}`}
-                      action={fieldAction(field.key)}
+                      photos={fieldPhotos(field.key)}
                       note={photoNote || chemistryNote(field.key, chemAuto)}
                       noteError={Boolean(photoNote) && treatmentExtract.status === 'error'}
                       dictationContext={{ customerId }}
@@ -2187,21 +2174,21 @@ export default function CreateProjectModal({
                     />
                   );
                 })}
-              <div className="grid gap-2">
-                <label className="ui-label" htmlFor="create-project-notes">Recommendations / notes</label>
+              <ReportBox id="create-project-notes" label="Recommendations">
                 <DictationTextarea
                   id="create-project-notes"
-                  rows={6}
+                  rows={3}
                   value={recommendations}
                   onChange={(e) => setRecommendations(e.target.value)}
                   dictationContext={{ customerId }}
                   micDisabled={saving}
+                  photos={fieldPhotos('recommendations')}
                   onDictate={(text) => {
                     userDirtyRef.current = true;
                     setRecommendations((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')} ${text}` : text));
                   }}
                 />
-              </div>
+              </ReportBox>
 
               <PhotoQueue
                 key={projectType}
@@ -2215,6 +2202,7 @@ export default function CreateProjectModal({
               {projectType === WDO_PROJECT_TYPE && (
                 <>
                   <Button onClick={previewFdacsPdf} disabled={readingPhoto || dictationPending}>Preview form</Button>
+                  <p className="m-0 text-ink-secondary">{wdoAnswersLine(findings)}</p>
                   <WdoSignaturePad projectId="new" captureRef={signaturePadRef} {...signer} />
                 </>
               )}
