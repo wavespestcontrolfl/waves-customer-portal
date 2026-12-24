@@ -829,6 +829,7 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
     // Plain estimate labels without serviceKey resolve via withCatalogKeys so indoor services stay open
     const fakeCatalogResolver = jest.fn(async (items) => items.map((item) => {
       if (/rodent trapping/i.test(item.name)) return { ...item, serviceKey: 'rodent_trapping' };
+      if (/rodent bait/i.test(item.name)) return { ...item, serviceKey: 'rodent_bait_setup' };
       if (/termite bait/i.test(item.name)) return { ...item, serviceKey: 'termite_bait' };
       return item;
     }));
@@ -838,8 +839,13 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
     )).toEqual([]);
     expect(await OutdoorHold.isCommitBlockedByOutdoorHold({
       date: '2026-12-01', startHHMM: '09:00', endHHMM: '10:00', technicianId: 'tech-1',
-      serviceTypes: ['Termite Bait Stations'], conn, todayEt: '2026-12-01', withCatalogKeysFn: fakeCatalogResolver,
+      serviceTypes: ['Rodent Bait Station Setup'], conn, todayEt: '2026-12-01', withCatalogKeysFn: fakeCatalogResolver,
     })).toBe(false);
+    // Termite bait stations wait for dry hours again (owner 2026-12-24).
+    expect(await OutdoorHold.isCommitBlockedByOutdoorHold({
+      date: '2026-12-01', startHHMM: '09:00', endHHMM: '10:00', technicianId: 'tech-1',
+      serviceTypes: ['Termite Bait Stations'], conn, todayEt: '2026-12-01', withCatalogKeysFn: fakeCatalogResolver,
+    })).toBe(true);
     expect(await OutdoorHold.isCommitBlockedByOutdoorHold({
       date: '2026-12-01', startHHMM: '09:00', endHHMM: '10:00', technicianId: 'tech-1',
       serviceTypes: ['Lawn Care Service'], conn, todayEt: '2026-12-01', withCatalogKeysFn: fakeCatalogResolver,

@@ -31,13 +31,13 @@ describe("isEligibleBox", () => {
     expect(isEligibleBox(box(html))).toBe(false);
   });
 
-  it("accepts single-line plain text and search inputs, rejects sensitive/typed/numeric-inputMode inputs and null", () => {
+  it("accepts one-line boxes that take a sentence, rejects sensitive/typed/numeric-inputMode inputs and null", () => {
     document.body.innerHTML = `
-      <input type="text" id="t" />
-      <input id="plain" />
+      <input type="text" id="t" aria-label="Reason" />
+      <input id="plain" placeholder="Add a note" />
       <input type="search" id="s" />
-      <input type="text" inputmode="numeric" id="numMode" />
-      <input type="text" inputmode="decimal" id="decMode" />
+      <input type="text" inputmode="numeric" id="numMode" aria-label="Note" />
+      <input type="text" inputmode="decimal" id="decMode" aria-label="Note" />
       <input type="password" id="p" />
       <input type="email" id="e" />
       <input type="number" id="n" />
@@ -53,6 +53,21 @@ describe("isEligibleBox", () => {
     expect(isEligibleBox(document.getElementById("n"))).toBe(false);
     expect(isEligibleBox(document.getElementById("d"))).toBe(false);
     expect(isEligibleBox(null)).toBe(false);
+  });
+
+  it.each([
+    ["Service address", true], ["Street (include any unit or suite)", true], ["Why (optional)", true], ["Search customers", true],
+    ["First name", false], ["Subject", false], ["Promo code", false], ["City", false], ["Address 1 unit", false],
+    ["Address line 2", false], ["Email address", false], ["Document title", false], ["", false],
+  ])("one-line box asking for %j has the mic: %s", (label, expected) => {
+    document.body.innerHTML = '<label for="b"></label><input id="b" />';
+    document.querySelector("label").textContent = label;
+    expect(isEligibleBox(document.getElementById("b"))).toBe(expected);
+  });
+
+  it("reads the label above a box on an older form that did not link them", () => {
+    document.body.innerHTML = '<label>Address</label><input placeholder="123 Main St" />';
+    expect(isEligibleBox(document.querySelector("input"))).toBe(true);
   });
 
   it("checks size limits for textareas and single-line inputs", () => {

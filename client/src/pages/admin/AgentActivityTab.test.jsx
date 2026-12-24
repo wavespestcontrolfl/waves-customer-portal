@@ -2,7 +2,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
-import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const adminFetch = vi.fn();
@@ -63,6 +63,8 @@ function renderTab(initialEntries = ["/"]) {
   );
 }
 
+const search = (text) => fireEvent.change(screen.getByRole("searchbox", { name: "Search runs" }), { target: { value: text } });
+
 afterEach(() => {
   cleanup();
   adminFetch.mockReset();
@@ -76,18 +78,16 @@ describe("AgentActivityTab", () => {
     expect(adminFetch).toHaveBeenCalledWith("/admin/agents/activity?hours=24");
   });
 
-  it("renders rows with status chips, a Review link for awaiting items, and expandable steps", async () => {
+  it("renders rows with their status, a Review link for awaiting items, and expandable steps", async () => {
     adminFetch.mockResolvedValue(FEED);
     renderTab();
     expect(await screen.findByText("How to Get Rid of Ghost Ants")).toBeInTheDocument();
-    // each status shows twice: the row's badge and its count chip
-    expect(screen.getAllByText("Awaiting review")).toHaveLength(2);
-    expect(screen.getAllByText("Failed")).toHaveLength(2);
-    expect(screen.getByRole("button", { name: /^Failed/ })).toHaveTextContent("Failed1");
+    expect(screen.getByText("Awaiting review")).toBeInTheDocument();
+    expect(screen.getByText("Failed")).toBeInTheDocument();
     // search matches what the old Agent dropdown selected
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: "blog content" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search runs" }), { target: { value: "blog content" } });
     expect(screen.queryByText("impact verdict digest")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: "" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search runs" }), { target: { value: "" } });
     // Review link (desktop + mobile variants both point at the review tab)
     const reviewLinks = screen.getAllByRole("link", { name: "Review" });
     expect(reviewLinks.length).toBeGreaterThan(0);
@@ -229,7 +229,7 @@ describe("AgentActivityTab", () => {
     adminFetch.mockImplementationOnce(() => new Promise((r) => { resolveFirst = r; }));
     adminFetch.mockResolvedValueOnce({ ...FEED, items: [FEED.items[1]], summary: { ...FEED.summary, total: 1 } });
     renderTab();
-    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+    search("7 days");
     expect(await screen.findByText("impact verdict digest")).toBeInTheDocument();
     // the stale 24h response lands late and must not replace the 7d rows
     resolveFirst(FEED);
@@ -237,15 +237,41 @@ describe("AgentActivityTab", () => {
     expect(screen.queryByText("How to Get Rid of Ghost Ants")).not.toBeInTheDocument();
   });
 
-  it("filters by status client-side and refetches when the window changes", async () => {
+  it("finds a status by typing it and refetches when a period is typed", async () => {
     adminFetch.mockResolvedValue(FEED);
     renderTab();
     await screen.findByText("How to Get Rid of Ghost Ants");
-    fireEvent.click(screen.getByRole("button", { name: /^Failed/ }));
+    search("failed");
     expect(screen.queryByText("How to Get Rid of Ghost Ants")).not.toBeInTheDocument();
     expect(screen.getByText("impact verdict digest")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+    search("7 days");
     await waitFor(() => expect(adminFetch).toHaveBeenLastCalledWith("/admin/agents/activity?hours=168"));
+  });
+
+  it("puts what needs attention first and has no filter or period buttons", async () => {
+    const item = (id, status) => ({ ...FEED.items[1], id, status, title: `${status} one` });
+    adminFetch.mockResolvedValue({ ...FEED, summary: { ...FEED.summary, healthyJobs: 41 }, items: [item("a", "completed"), item("b", "running"), item("c", "blocked"), item("d", "skipped"), item("e", "awaiting_review")] });
+    renderTab();
+    await screen.findByText("blocked one");
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Needs attention", "Running", "Finished"]);
+    expect(within(screen.getByRole("region", { name: "Needs attention" })).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(screen.getByRole("region", { name: "Finished" })).getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByText(/Last 24 hours/)).toHaveTextContent("Last 24 hours · 41 scheduled jobs healthy");
+    expect(screen.queryByRole("button", { name: /days|hours|^Failed|^All/ })).toBeNull();
+    search("nothing like this");
+    expect(screen.getByText("Nothing matches.")).toBeInTheDocument();
+  });
+
+  it("never shows one period's runs under another period's label", async () => {
+    adminFetch.mockResolvedValueOnce(FEED);
+    renderTab();
+    await screen.findByText("impact verdict digest");
+    adminFetch.mockRejectedValueOnce(new Error("offline"));
+    search("7 days");
+    expect(screen.queryByText("impact verdict digest")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Loading");
+    expect(await screen.findByRole("alert")).toHaveTextContent("offline");
+    expect(screen.queryByText("impact verdict digest")).toBeNull();
   });
 
   // The bell's deep link (client/src/components/NotificationBell.jsx)

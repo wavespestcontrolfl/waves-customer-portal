@@ -23972,7 +23972,7 @@
       "permission": "requires_action_review",
       "approval": "requires_action_review",
       "inputsAndEffects": "requires_action_review",
-      "reviewedFingerprint": "19QznvdeJgIwsLfwWToPoSgOr-sRPL6eLM8YYVptK4g",
+      "reviewedFingerprint": "2f9Zzv6WpDi6jDtBgonYZfngcVi_hAOb_CvQZV7A9vs",
       "exception": {
         "review": "docs/intelligence-bar-platform-implementation.md#transport-exceptions",
         "reason": "IB client transport is not an application domain capability. Exposing query/approval/receipt/session credentials as model tools would cross the confirmation boundary. Concrete domain actions remain separate census rows."
@@ -37754,7 +37754,7 @@
       "permission": "requires_action_review",
       "approval": "requires_action_review",
       "inputsAndEffects": "requires_action_review",
-      "reviewedFingerprint": "19QznvdeJgIwsLfwWToPoSgOr-sRPL6eLM8YYVptK4g",
+      "reviewedFingerprint": "2f9Zzv6WpDi6jDtBgonYZfngcVi_hAOb_CvQZV7A9vs",
       "exception": {
         "review": "docs/intelligence-bar-platform-implementation.md#transport-exceptions",
         "reason": "IB client transport is not an application domain capability. Exposing query/approval/receipt/session credentials as model tools would cross the confirmation boundary. Concrete domain actions remain separate census rows."
@@ -41885,7 +41885,7 @@
       "permission": "requires_action_review",
       "approval": "requires_action_review",
       "inputsAndEffects": "requires_action_review",
-      "reviewedFingerprint": "2poGBs8iKelTEha8jLzuDppECNx1dyLYfM0Q-SaltxM",
+      "reviewedFingerprint": "E4bPvvx3oDqg448DBiVNXcfHegNDBIO8QtXTRyCqle4",
       "exception": {
         "review": "docs/intelligence-bar-platform-implementation.md#transport-exceptions",
         "reason": "IB client transport is not an application domain capability. Exposing query/approval/receipt/session credentials as model tools would cross the confirmation boundary. Concrete domain actions remain separate census rows."

@@ -73,11 +73,12 @@ async function main() {
       await open('Please check the gate.');
       assert.equal(await field.inputValue(), 'Draft for the gate conversation');
       report.scenarios.push(`${width}: isolated drafts and reload recovery`);
-      await page.getByRole('button', { name: 'Refresh', exact: true }).scrollIntoViewIfNeeded();
+      assert.equal(await page.getByRole('button', { name: 'Refresh', exact: true }).count(), 0);
       const ready = path.join(output, `ready-${width}.png`);
       await page.screenshot({ path: ready, fullPage: true }); report.screenshots.push(ready);
       failLog = true;
-      await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+      // The list reloads by itself on return to the tab.
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
       await page.getByRole('alert').filter({ hasText: 'Messages could not be refreshed' }).waitFor();
       assert.equal(await page.getByText('Please check the gate.', { exact: true }).count(), 1);
       assert.equal(await field.inputValue(), 'Draft for the gate conversation');
