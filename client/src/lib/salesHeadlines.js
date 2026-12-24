@@ -1,26 +1,26 @@
-// Titles for the consultation, newsletter and discount charts. How titles work: chartHeadlines.js.
+// Headlines for the consultation, newsletter and discount charts. How they work: chartHeadlines.js.
 import { MIN_BASE, dollars, soleLeader } from "./chartHeadlines";
 
-export function consultationTitle({ booked, won, open, noShow, topReason }) {
-  if (booked >= MIN_BASE && noShow / booked >= 0.25) return `${noShow} of ${booked} booked consultations were no-shows`;
+export function consultationHeadline({ booked, won, open, noShow, topReason }) {
+  if (booked >= MIN_BASE && noShow / booked >= 0.25) return { figure: noShow, line: `of ${booked} booked did not show`, bad: true };
   if (topReason && topReason.count >= 5 && topReason.count * 2 > topReason.total) {
-    return `${topReason.label} is behind ${topReason.count} of the ${topReason.total} sales we lost`;
+    return { figure: topReason.count, line: `of ${topReason.total} lost sales: ${topReason.label}`, bad: true };
   }
-  const waiting = open > 0 ? `, and ${open} ${open === 1 ? "is" : "are"} still open` : "";
-  return `${won} of ${booked} booked consultations became customers${waiting}`;
+  return { figure: won, line: `of ${booked} booked became customers${open > 0 ? `, ${open} still open` : ""}` };
 }
 
-export function newsletterTitle(rates) {
+export function newsletterHeadline(rates) {
   const latest = rates.at(-1);
   const earlier = rates.slice(0, -1);
-  if (earlier.length >= 3 && earlier.every((rate) => rate < latest)) return `The latest newsletter had the best open rate in ${rates.length} sends`;
-  if (earlier.length >= 3 && earlier.every((rate) => rate > latest)) return `The latest newsletter had the lowest open rate in ${rates.length} sends`;
-  return `${Math.round(latest * 100)}% of people opened the latest newsletter`;
+  const best = earlier.length >= 3 && earlier.every((rate) => rate < latest);
+  const lowest = earlier.length >= 3 && earlier.every((rate) => rate > latest);
+  const place = best || lowest ? `, the ${best ? "best" : "lowest"} of ${rates.length} sends` : "";
+  return { figure: `${Math.round(latest * 100)}%`, line: `opened the latest newsletter${place}` };
 }
 
-export function discountsTitle({ rows, total }) {
-  if (!(total > 0)) return "No discounts given yet";
+export function discountsHeadline({ rows, total }) {
+  if (!(total > 0)) return { figure: "$0", line: "given so far" };
   const top = soleLeader(rows, (row) => row.given);
-  if (top && top.given * 2 > total) return `${top.name} is over half of the ${dollars(total)} we gave away`;
-  return `We gave away ${dollars(total)} in discounts${top ? `, most through ${top.name}` : ""}`;
+  const most = top ? `, ${top.given * 2 > total ? "over half" : "most"} on ${top.name}` : "";
+  return { figure: dollars(total), line: `given${most}` };
 }

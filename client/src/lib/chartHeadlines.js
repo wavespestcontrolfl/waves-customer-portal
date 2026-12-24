@@ -1,13 +1,12 @@
-// Rules for the sentence above each report chart. Every sentence is fixed (searchHeadlines.js,
-// salesHeadlines.js, teamHeadlines.js) and filled with the chart's own numbers, so a title can never
-// say something the chart does not show. No model writes these. Problems come first, then the plain result.
+// Rules for the headline over each report chart: { figure, line, bad }, one number and the rest of its sentence.
+// Every sentence is fixed (searchHeadlines.js, salesHeadlines.js, teamHeadlines.js) and filled with the chart's own
+// numbers, so it can never say something the chart does not show. No model writes these. Problems come first.
 
-// A smaller change than this reads as steady; fewer than MIN_BASE things say nothing about a rate.
+// A smaller change than this reads as level; fewer than MIN_BASE things say nothing about a rate.
 export const STEADY_PCT = 5;
 export const MIN_BASE = 20;
 
-const count = (n) => Number(n || 0).toLocaleString("en-US");
-export const plural = (n, one, many = `${one}s`) => `${count(n)} ${n === 1 ? one : many}`;
+export const count = (n) => Number(n || 0).toLocaleString("en-US");
 export const dollars = (n) => `$${count(Math.round(Number(n) || 0))}`;
 
 // Percent change, or null when there is too little to compare.

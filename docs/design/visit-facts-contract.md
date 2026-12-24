@@ -897,7 +897,7 @@ means the field is legal on a primary OR a companion submission.
 | fact | label | type | applicability | when missing | also read by name in |
 |---|---|---|---|---|---|
 | `turf_type` | Turf type | select | both | hidden | — |
-| `lawn_condition` | Lawn condition | select | both | required | — |
+| `lawn_condition` | Lawn condition | select | both | hidden | — |
 | `turf_color` | Turf color | select | both | hidden | — |
 | `weed_pressure` | Weed pressure | select | both | hidden | — |
 | `insect_pressure` | Insect pressure | select | both | hidden | — |

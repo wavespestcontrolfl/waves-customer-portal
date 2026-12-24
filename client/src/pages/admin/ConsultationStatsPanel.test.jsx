@@ -46,14 +46,11 @@ const emptyStats = {
 it("renders counts and derived rates from the stats", async () => {
   render(<ConsultationStatsPanel stats={fullStats} />);
   // Booked / showed / won counts.
-  expect(screen.getByText("8 of 20 booked consultations became customers, and 6 are still open")).toBeInTheDocument();
-  // Each step takes its visits away, so the last one lands on the wins.
-  const steps = screen.getByText("Booked").closest("ol");
-  expect(within(steps).getAllByRole("listitem").map((step) => step.textContent)).toEqual([
-    "Booked20", "No-show−2", "No result−2", "Showed16", "Lost−1", "Still open−6", "No result−1", "Won8",
+  expect(screen.getByText("of 20 booked became customers, 6 still open")).toBeInTheDocument();
+  const rows = screen.getByText("Booked").closest("ul");
+  expect(within(rows).getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+    "Booked20", "Showed16", "Won8, 50% of showed", "No-show2", "Lost1", "Still open6", "No result3",
   ]);
-  // Close rate 8/16.
-  expect(screen.getByText("50%")).toBeInTheDocument();
 
   // Still-open warm/cold.
   expect(screen.getByText("Warm").parentElement).toHaveTextContent("Warm4");
@@ -68,14 +65,13 @@ it("renders counts and derived rates from the stats", async () => {
   expect(screen.getByText("Accepted estimate")).toBeInTheDocument();
   expect(screen.getByText("Office booking")).toBeInTheDocument();
 
-  // By-technician and by-source tables with their own close rates.
+  // By-technician and by-source bars with their own close rates.
   expect(screen.getByText("Adam")).toBeInTheDocument();
   expect(screen.getByText("Jordan")).toBeInTheDocument();
   expect(screen.getByText("Google Ads")).toBeInTheDocument();
   expect(screen.getByText("Referral")).toBeInTheDocument();
-  // 5/10 (Adam, Google Ads) and 3/6 (Jordan, Referral) each = 50.0%, four
-  // table cells total.
-  expect(screen.getAllByText("50.0%").length).toBe(4);
+  expect(screen.getAllByText("5 of 10, 50.0%")).toHaveLength(2);
+  expect(screen.getAllByText("3 of 6, 50.0%")).toHaveLength(2);
 });
 
 it("shows a sparse-data empty state instead of zero-filled cards when nothing is booked", async () => {
@@ -84,14 +80,14 @@ it("shows a sparse-data empty state instead of zero-filled cards when nothing is
     await screen.findByText(/No Waves Assessment visits in the last 90 days/),
   ).toBeInTheDocument();
   // The metric-grid-only elements must not render in the empty state.
-  expect(screen.queryByText("By technician")).not.toBeInTheDocument();
+  expect(screen.queryByText("Close rate by technician")).not.toBeInTheDocument();
 });
 
 it("guards divide-by-zero when booked visits exist but none have shown yet", async () => {
   const sparse = { ...emptyStats, booked: 3, by_technician: [], by_source: [] };
   render(<ConsultationStatsPanel stats={sparse} />);
-  expect(await screen.findByText("0 of 3 booked consultations became customers")).toBeInTheDocument();
+  expect(await screen.findByText("of 3 booked became customers")).toBeInTheDocument();
   // No close rate can be worked out, so none is shown.
-  expect(screen.queryByText("close")).not.toBeInTheDocument();
+  expect(screen.queryByText(/% of showed/)).not.toBeInTheDocument();
   expect(screen.queryByText(/NaN|Infinity/)).not.toBeInTheDocument();
 });

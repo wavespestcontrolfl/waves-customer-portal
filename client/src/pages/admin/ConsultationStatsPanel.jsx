@@ -1,19 +1,10 @@
 // Consultation (Waves Assessment) outcomes for Dashboard -> Growth, from
 // GET /api/admin/consultations/stats (server/routes/admin-consultations.js).
 import React from "react";
-import {
-  Card,
-  Table,
-  THead,
-  TBody,
-  TR,
-  TH,
-  TD,
-} from "../../components/ui";
-import { BarList, ChartFigures } from "../../components/dashboard/chartPrimitives";
-import { Exhibit, TONE } from "../../components/dashboard/exhibits";
-import { Waterfall } from "../../components/dashboard/Waterfall";
-import { consultationTitle } from "../../lib/salesHeadlines";
+import { Card, CardBody, UiSurface } from "../../components/ui";
+import { ChartFigures, DrawIn } from "../../components/dashboard/chartPrimitives";
+import { BarRows, ChartSlides, Exhibit, TONE } from "../../components/dashboard/exhibits";
+import { consultationHeadline } from "../../lib/salesHeadlines";
 
 // server/services/consultation-outcomes.js LOST_REASON_VALUES.
 const LOST_REASON_LABELS = {
@@ -46,93 +37,46 @@ function sortedEntries(obj) {
 
 const reasonLabel = (key) => LOST_REASON_LABELS[key] || humanize(key);
 
-// Every booked visit goes down one step. "No result" is a visit that was cancelled, moved, still to come or never recorded.
-function outcomeSteps({ booked, showed, noShow, lost, open, won }) {
-  const drops = [
-    ["noShow", "No-show", Math.min(noShow, booked - showed), TONE.rest],
-    ["before", "No result", booked - showed - Math.min(noShow, booked - showed), TONE.rest],
-  ];
-  const after = [
-    ["lost", "Lost", lost, TONE.bad],
-    ["open", "Still open", open, TONE.pale],
-    ["unrecorded", "No result", Math.max(0, showed - lost - open - won), TONE.rest],
-  ];
-  const steps = [];
-  let level = booked;
-  const drop = ([key, label, amount, color]) => {
-    if (amount <= 0) return;
-    steps.push({ key, label, from: level - amount, to: level, color });
-    level -= amount;
-  };
-  steps.push({ key: "booked", label: "Booked", from: 0, to: booked, color: TONE.navy, total: true });
-  drops.forEach(drop);
-  steps.push({ key: "showed", label: "Showed", from: 0, to: showed, color: TONE.navy, total: true });
-  after.forEach(drop);
-  steps.push({ key: "won", label: "Won", from: 0, to: won, color: TONE.main, total: true });
-  return steps;
+// Booked, showed and won first, then where the rest went. "No result" is a visit that was cancelled, moved, still to come or never recorded.
+function outcomeRows({ booked, showed, noShow, lost, open, won }) {
+  const missed = Math.min(noShow, booked - showed);
+  const rest = [
+    ["No-show", missed, TONE.soft],
+    ["Lost", lost, TONE.bad],
+    ["Still open", open, TONE.soft],
+    ["No result", booked - showed - missed + Math.max(0, showed - lost - open - won), TONE.soft],
+  ].filter(([, amount]) => amount > 0);
+  return [["Booked", booked], ["Showed", showed], ["Won", won], ...rest].map(([label, amount, color]) => ({
+    key: label, label, amount, color,
+    value: label === "Won" && showed > 0 ? `${amount}, ${Math.round((won / showed) * 100)}% of showed` : amount,
+  }));
 }
 
-function BreakdownCard({ title, entries, labelOf, emptyText }) {
+function Breakdown({ title, rows, max, emptyText }) {
+  return (
+    <UiSurface as={Card} density="comfortable">
+      <CardBody>
+        <figure className="m-0">
+          <figcaption className="mb-4 text-14 font-medium text-ink-secondary">{title}</figcaption>
+          {rows.length > 0 ? <DrawIn><BarRows rows={rows} max={max} /></DrawIn> : <div className="text-14 text-ink-secondary">{emptyText}</div>}
+        </figure>
+      </CardBody>
+    </UiSurface>
+  );
+}
+
+// How many each reason or channel had, and its share of them all.
+function shareRows(entries, labelOf) {
   const total = entries.reduce((sum, [, count]) => sum + count, 0);
-  return (
-    <Card className="flex-[1_1_260px] p-5">
-      <h3 className="m-0 mb-[12px] text-zinc-900 text-ui-body font-medium">
-        {title}
-      </h3>
-      {entries.length === 0 ? (
-        <div className="text-ink-secondary text-ui-body">{emptyText}</div>
-      ) : (
-        <BarList
-          label={title}
-          rows={entries.map(([key, count]) => ({ key, label: labelOf(key), amount: count, value: `${count} · ${pct(count, total)}` }))}
-        />
-      )}
-    </Card>
-  );
+  return entries.map(([key, count]) => ({ key, label: labelOf(key), amount: count, value: `${count}, ${pct(count, total)}` }));
 }
 
-function RateTable({ title, rows, nameLabel, emptyText }) {
-  return (
-    <Card className="flex-[1_1_320px] p-[0px] overflow-auto">
-      <div className="border-b border-hairline border-zinc-200 px-5 py-4">
-        <h3 className="m-0 text-zinc-900 text-ui-body font-medium">{title}</h3>
-      </div>
-      <Table className="w-full min-w-[420px]">
-        <THead>
-          <TR>
-            <TH>{nameLabel}</TH>
-            <TH align="right">Showed</TH>
-            <TH align="right">Won</TH>
-            <TH align="right">Close rate</TH>
-          </TR>
-        </THead>
-        <TBody>
-          {rows.map((row) => (
-            <TR key={row.key}>
-              <TD className="text-zinc-900">{row.label}</TD>
-              <TD align="right" className="text-zinc-900">
-                {row.showed}
-              </TD>
-              <TD align="right" className="text-zinc-700">
-                {row.won}
-              </TD>
-              <TD align="right" className="text-zinc-700">
-                {pct(row.won, row.showed)}
-              </TD>
-            </TR>
-          ))}
-          {rows.length === 0 && (
-            <TR>
-              <TD colSpan={4} className="p-[30px] text-center text-ink-secondary">
-                {emptyText}
-              </TD>
-            </TR>
-          )}
-        </TBody>
-      </Table>
-    </Card>
-  );
-}
+// Close rate, on a scale that ends at 100%.
+const rateRows = (rows) => rows.map(({ key, label, showed = 0, won = 0 }) => ({
+  key, label,
+  amount: showed > 0 ? (won / showed) * 100 : 0,
+  value: showed > 0 ? `${won} of ${showed}, ${pct(won, showed)}` : "None showed",
+}));
 
 export default function ConsultationStatsPanel({ stats: s }) {
   const booked = s.booked || 0;
@@ -151,18 +95,8 @@ export default function ConsultationStatsPanel({ stats: s }) {
   const lost = lostAfter.reduce((sum, [, count]) => sum + count, 0);
   const topReason = lostAfter[0] && { label: reasonLabel(lostAfter[0][0]), count: lostAfter[0][1], total: lost };
   const wonByVia = sortedEntries(s.won_by_via);
-  const byTechnician = (s.by_technician || []).map((t) => ({
-    key: t.technician_id || "unassigned",
-    label: t.name || "Unassigned",
-    showed: t.showed || 0,
-    won: t.won || 0,
-  }));
-  const bySource = (s.by_source || []).map((row) => ({
-    key: row.lead_source || "unknown",
-    label: row.lead_source || "Unknown",
-    showed: row.showed || 0,
-    won: row.won || 0,
-  }));
+  const byTechnician = rateRows((s.by_technician || []).map((row) => ({ ...row, key: row.technician_id || "unassigned", label: row.name || "Unassigned" })));
+  const bySource = rateRows((s.by_source || []).map((row) => ({ ...row, key: row.lead_source || "unknown", label: row.lead_source || "Unknown" })));
   const medianDays =
     s.median_days_to_close != null
       ? `${Number(s.median_days_to_close).toFixed(1)} days`
@@ -170,43 +104,18 @@ export default function ConsultationStatsPanel({ stats: s }) {
 
   return (
     <div>
-      <Exhibit card={false} className="mb-5" title={consultationTitle({ booked, won, open: warm + cold, noShow, topReason })}>
-        <Waterfall
-          steps={outcomeSteps({ booked, showed, noShow, lost, open: warm + cold, won })}
-          result={showed > 0 ? { from: "showed", value: `${Math.round((won / showed) * 100)}%`, label: "close" } : null}
-        />
+      <Exhibit card={false} className="mb-5" label="Results" headline={consultationHeadline({ booked, won, open: warm + cold, noShow, topReason })}>
+        <BarRows rows={outcomeRows({ booked, showed, noShow, lost, open: warm + cold, won })} />
         <div className="mt-3">
           <ChartFigures items={[["Warm", warm], ["Cold", cold], ["Usual time to close", medianDays]]} />
         </div>
       </Exhibit>
-      <div className="flex gap-[16px] flex-wrap mb-[16px]">
-        <BreakdownCard
-          title="Lost by reason"
-          entries={lostReasons}
-          labelOf={reasonLabel}
-          emptyText="No lost consultations yet"
-        />
-        <BreakdownCard
-          title="Won by channel"
-          entries={wonByVia}
-          labelOf={(k) => WON_VIA_LABELS[k] || humanize(k)}
-          emptyText="No wins yet"
-        />
-      </div>
-      <div className="flex gap-[16px] flex-wrap">
-        <RateTable
-          title="By technician"
-          rows={byTechnician}
-          nameLabel="Technician"
-          emptyText="No technician data yet"
-        />
-        <RateTable
-          title="By lead source"
-          rows={bySource}
-          nameLabel="Source"
-          emptyText="No source data yet"
-        />
-      </div>
+      <ChartSlides label="Consultation breakdowns">
+        <Breakdown title="Lost by reason" rows={shareRows(lostReasons, reasonLabel)} emptyText="No lost consultations yet" />
+        <Breakdown title="Won by channel" rows={shareRows(wonByVia, (key) => WON_VIA_LABELS[key] || humanize(key))} emptyText="No wins yet" />
+        <Breakdown title="Close rate by technician" rows={byTechnician} max={100} emptyText="No technician data yet" />
+        <Breakdown title="Close rate by lead source" rows={bySource} max={100} emptyText="No source data yet" />
+      </ChartSlides>
     </div>
   );
 }

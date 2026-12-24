@@ -1,25 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { consultationTitle, discountsTitle, newsletterTitle } from "./salesHeadlines";
+import { consultationHeadline, discountsHeadline, newsletterHeadline } from "./salesHeadlines";
 
-describe("chart titles follow the numbers", () => {
+describe("sales headlines follow the numbers", () => {
   it("puts a consultation problem before the result", () => {
     const base = { booked: 42, won: 19, open: 8, noShow: 7, topReason: { label: "Price", count: 4, total: 8 } };
-    expect(consultationTitle(base)).toBe("19 of 42 booked consultations became customers, and 8 are still open");
-    expect(consultationTitle({ ...base, noShow: 14 })).toBe("14 of 42 booked consultations were no-shows");
-    expect(consultationTitle({ ...base, topReason: { label: "Price", count: 6, total: 8 } })).toBe("Price is behind 6 of the 8 sales we lost");
-    expect(consultationTitle({ ...base, booked: 8, noShow: 4, won: 2, open: 0 })).toBe("2 of 8 booked consultations became customers");
+    expect(consultationHeadline(base)).toEqual({ figure: 19, line: "of 42 booked became customers, 8 still open" });
+    expect(consultationHeadline({ ...base, noShow: 14 })).toEqual({ figure: 14, line: "of 42 booked did not show", bad: true });
+    expect(consultationHeadline({ ...base, topReason: { label: "Price", count: 6, total: 8 } })).toEqual({ figure: 6, line: "of 8 lost sales: Price", bad: true });
+    expect(consultationHeadline({ ...base, booked: 8, noShow: 4, won: 2, open: 0 })).toEqual({ figure: 2, line: "of 8 booked became customers" });
   });
 
   it("calls a newsletter best or lowest only when it beats every other send", () => {
-    expect(newsletterTitle([0.38, 0.41, 0.36, 0.48])).toBe("The latest newsletter had the best open rate in 4 sends");
-    expect(newsletterTitle([0.38, 0.41, 0.36, 0.3])).toBe("The latest newsletter had the lowest open rate in 4 sends");
-    expect(newsletterTitle([0.38, 0.41, 0.36, 0.41])).toBe("41% of people opened the latest newsletter");
+    expect(newsletterHeadline([0.38, 0.41, 0.36, 0.48])).toEqual({ figure: "48%", line: "opened the latest newsletter, the best of 4 sends" });
+    expect(newsletterHeadline([0.38, 0.41, 0.36, 0.3]).line).toBe("opened the latest newsletter, the lowest of 4 sends");
+    expect(newsletterHeadline([0.38, 0.41, 0.36, 0.41]).line).toBe("opened the latest newsletter");
   });
 
   it("sizes the top discount against the total", () => {
     const rows = (a, b) => [{ name: "Silver", given: a }, { name: "Senior", given: b }];
-    expect(discountsTitle({ rows: rows(4260, 1525), total: 7850 })).toBe("Silver is over half of the $7,850 we gave away");
-    expect(discountsTitle({ rows: rows(400, 350), total: 1000 })).toBe("We gave away $1,000 in discounts, most through Silver");
-    expect(discountsTitle({ rows: [], total: 0 })).toBe("No discounts given yet");
+    expect(discountsHeadline({ rows: rows(4260, 1525), total: 7850 })).toEqual({ figure: "$7,850", line: "given, over half on Silver" });
+    expect(discountsHeadline({ rows: rows(400, 350), total: 1000 }).line).toBe("given, most on Silver");
+    expect(discountsHeadline({ rows: [], total: 0 })).toEqual({ figure: "$0", line: "given so far" });
   });
 });

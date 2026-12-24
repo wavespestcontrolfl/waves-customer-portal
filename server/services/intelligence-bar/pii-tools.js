@@ -63,6 +63,8 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'mark_en_route',
   // split_visit previews name the customer and the services at the stop.
   'split_visit',
+  // complete_visit previews name the customer and can quote what they reported.
+  'complete_visit',
   // The invoice edit cards name the customer and the invoice (edit_invoice also its title and notes).
   'edit_invoice',
   'archive_invoice',

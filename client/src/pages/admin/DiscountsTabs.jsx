@@ -21,10 +21,9 @@ import {
   THead,
   TR,
 } from "../../components/ui";
-import { Exhibit } from "../../components/dashboard/exhibits";
-import { RankedWithRate } from "../../components/dashboard/RankedWithRate";
+import { BarRows, Exhibit } from "../../components/dashboard/exhibits";
 import { dollars } from "../../lib/chartHeadlines";
-import { discountsTitle } from "../../lib/salesHeadlines";
+import { discountsHeadline } from "../../lib/salesHeadlines";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { changedFields } from "../../lib/formChanges";
 import { OpenRecord } from "./service-library/CatalogTab";
@@ -165,18 +164,13 @@ function DiscountChart({ stats }) {
     .map(({ id, name, times_applied: uses, total_discount_given: total }) => ({ id, name, given: Number(total || 0), uses: uses || 0 }))
     .filter((row) => row.given > 0)
     .sort((a, b) => b.given - a.given);
-  const each = (row) => (row.uses > 0 ? row.given / row.uses : 0);
-  const byRate = [...given].sort((a, b) => each(b) - each(a));
-  // Ringed only when one use costs well above the next highest.
-  const dearest = byRate.length > 1 && each(byRate[0]) >= each(byRate[1]) * 1.5 ? byRate[0].id : null;
   return (
-    <Exhibit title={discountsTitle({ rows: given, total: stats.totalGiven })}>
+    <Exhibit label="Discounts" headline={discountsHeadline({ rows: given, total: stats.totalGiven })}>
       {given.length > 0 && (
-        <RankedWithRate
-          heads={["Total given", "Each time"]}
+        <BarRows
           rows={given.slice(0, 6).map((row) => ({
-            key: row.id, label: row.name, amount: row.given, value: dollars(row.given),
-            rate: row.uses > 0 ? dollars(each(row)) : "—", mark: row.id === dearest,
+            key: row.id, label: row.name, amount: row.given,
+            value: row.uses > 0 ? `${dollars(row.given)}, ${dollars(row.given / row.uses)} each` : dollars(row.given),
           }))}
         />
       )}
