@@ -10095,7 +10095,7 @@ function EstimateToolViewV2({
                                   recommended={t.recommended}
                                   dimmed={t.dimmed}
                                   selected={t.tier === sellableTreeShrubTier(form.tsTier)}
-                                  onSelect={t.tier && (() => { set("tsTier", t.tier); doGenerate({ tsTier: t.tier }); })}
+                                  onSelect={TREE_SHRUB_PROGRAM_LABELS[t.tier] && (() => { set("tsTier", t.tier); doGenerate({ tsTier: t.tier }); })}
                                 />
                               ))}
                             </TierGridV2>{" "}

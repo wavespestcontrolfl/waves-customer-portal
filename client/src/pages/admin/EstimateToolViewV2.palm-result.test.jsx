@@ -87,3 +87,12 @@ it("keeps a palm box the operator cleared blank, and prices no palms", async () 
   await waitFor(() => expect(calculated()).toHaveLength(1));
   expect(calculated()[0].profile.palmCount).toBeUndefined();
 });
+
+it("does not let staff pick a retired program's row on an old quote", async () => {
+  source.result.results.ts.push({ pa: 60, v: 4, ann: 240, mo: 20, name: "Light", tier: "light", selected: false });
+  open();
+  const row = await screen.findByText(/\/app x 4$/);
+  fireEvent.click(row.parentElement);
+  expect(calculated()).toHaveLength(0);
+  expect(screen.getByLabelText("Program")).toHaveValue("standard");
+});
