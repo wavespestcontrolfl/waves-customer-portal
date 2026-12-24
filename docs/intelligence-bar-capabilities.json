@@ -3635,17 +3635,18 @@
       },
       "baselineFingerprint": "5Oo2p_wRu_6rjeKDBX8_7NB7REpM-RwCx_a6e4uAB2U",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "P-EONSybTXqH3czNZQ78OP8PYMcDqd1LlS9PD4hyMaQ",
+      "reviewedFingerprint": "zbtsjuhpk7eCKUsDT08FwXLDoHPQTYm5d3l3ZiwZPjM",
       "tools": [],
       "evidence": [
         "client/src/pages/admin/EstimateToolViewV2.move-estimate.test.jsx",
         "client/src/pages/admin/EstimateToolViewV2.setup-fee-waiver.test.jsx",
         "server/tests/calculate-estimate-move-waiver.test.js",
         "client/src/pages/admin/EstimateToolViewV2.first-visit-discount.test.jsx",
-        "server/tests/estimate-first-visit-discount.test.js"
+        "server/tests/estimate-first-visit-discount.test.js",
+        "server/tests/termite-operator-terms.test.js"
       ],
       "exception": {
-        "review": "Estimate tool price preview (doGenerate; owner rulings 2026-11-24, 2026-11-25, 2026-11-29). Staff only (adminAuthenticate + requireTechOrAdmin on the router). Adds optional top-level admin-only operatorSetupFeeWaiver and operatorFirstVisitDiscount ({ amount, label, internalReason }, required non-empty reason) alongside lead so the builder previews both admin levers identically to save.",
+        "review": "Estimate tool price preview (doGenerate; owner rulings 2026-11-24, 2026-11-25, 2026-11-29). Staff only (adminAuthenticate + requireTechOrAdmin on the router). Adds optional top-level admin-only operatorSetupFeeWaiver and operatorFirstVisitDiscount ({ amount, label, internalReason }, required non-empty reason) alongside lead so the builder previews both admin levers identically to save. 2026-12-24 (PR #11091): the same request may also carry the admin-only operatorTermiteTerms (free station setup and the price a home pays elsewhere).",
         "reason": "Existing pricing preview, POST /admin/estimator/calculate-estimate: it writes nothing, sends nothing and calls no AI. The change adds optional admin-only preview fields and no new domain operation or permission."
       }
     },
