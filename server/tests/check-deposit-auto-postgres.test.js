@@ -226,6 +226,45 @@ jest.setTimeout(60000);
     expect((await reconcile()).matched).toBe(1);
   });
 
+  test('a self-pay bill and a bill someone else pays are never one check', async () => {
+    const first = await makeBill(60);
+    await pay(first);
+    const second = await makeBill(40, { customerId: first.customer_id });
+    await pay(second);
+    await knex('invoices').where({ id: second.id }).update({ payer_id: 7 });
+    await deposit(100);
+    expect(await reconcile()).toMatchObject({ matched: 0, ambiguousAlerts: 0 });
+    await knex('invoices').where({ id: first.id }).update({ payer_id: 7 });
+    expect((await reconcile()).matched).toBe(1);
+  });
+
+  test('small checks that cannot reach a deposit explain nothing', async () => {
+    const first = await makeBill(10);
+    await pay(first, { reference: null });
+    for (let i = 0; i < 10; i += 1) await pay(await makeBill(10, { customerId: first.customer_id }), { reference: null });
+    await makeBill(300, { first: 'Casey', last: 'Openbill' });
+    await deposit(300);
+    expect((await reconcile({ selfPayFn: async () => true })).orphansCreated).toBe(1);
+  });
+
+  test('an open question whose checks changed rewrites its alert without a second one', async () => {
+    const { raiseAdminAlert } = require('../services/admin-alert-compose');
+    const gone = await makeBill(117, { first: 'Avery', last: 'Example' });
+    await pay(gone);
+    await pay(await makeBill(117, { first: 'Jordan', last: 'Sample' }));
+    await deposit(117);
+    await reconcile({ raiseAlertFn: raiseAdminAlert });
+    const alerts = () => knex('notifications').whereRaw("metadata->>'dedupeKey' LIKE 'check-deposit-ambiguous:%'");
+    expect((await alerts()).map((n) => n.body)).toEqual([expect.stringContaining('Avery Example')]);
+    await undo(gone);
+    await pay(await makeBill(117, { first: 'Riley', last: 'Newer' }));
+    await reconcile({ raiseAlertFn: raiseAdminAlert });
+    const [alert, ...more] = await alerts();
+    expect(more).toEqual([]);
+    expect(alert.body).toContain('Riley Newer');
+    expect(alert.body).not.toContain('Avery Example');
+  });
+
   test('a customer with too many small checks to add up makes nothing certain for anyone', async () => {
     const first = await makeBill(40);
     await pay(first, { reference: null });
@@ -379,12 +418,22 @@ jest.setTimeout(60000);
       expect((await reconcile({ selfPayFn: async () => true })).orphansCreated).toBe(0);
     });
 
+    test('one payment and two deposits, one of them maybe a payout: the clean one is not offered to an open bill', async () => {
+      await payOldWay(117);
+      const contested = await deposit(117, -1);
+      await knex('bank_transactions').where({ id: contested.id }).update({ suggestion: JSON.stringify({ payoutCandidates: [randomUUID()] }) });
+      await deposit(117);
+      await makeBill(117, { first: 'Casey', last: 'Openbill' });
+      expect((await reconcile({ selfPayFn: async () => true })).orphansCreated).toBe(0);
+    });
+
     test('sums that overlap are held: neither deposit is offered to an open bill', async () => {
       const a = await payOldWay(100);
+      await knex('payments').where({ customer_id: a.customer_id }).update({ payment_date: day(-3) });
       await pay(await makeBill(50, { customerId: a.customer_id }));
       const b = await payOldWay(60);
       await pay(await makeBill(40, { customerId: b.customer_id }));
-      for (const amount of [100, 150]) { await makeBill(amount, { first: 'Casey', last: 'Openbill' }); await deposit(amount); }
+      for (const amount of [100, 150]) { await makeBill(amount, { first: 'Casey', last: 'Openbill' }); await deposit(amount, amount === 100 ? -1 : 0); }
       expect(await reconcile({ selfPayFn: async () => true })).toMatchObject({ matched: 0, orphansCreated: 0 });
     });
 

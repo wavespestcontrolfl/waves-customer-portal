@@ -33,11 +33,13 @@ const centsOf = (check) => Number(check.amount_cents);
 const readingKey = (checks) => checks.map((c) => String(c.id)).sort().join('+');
 const byDate = (field) => (a, b) => String(toDay(a[field])).localeCompare(String(toDay(b[field]))) || String(a.id).localeCompare(String(b.id));
 
-// Parts of one piece of paper: different bills, and no two different check numbers.
-const canBeOneCheck = (a, b) => a.invoice_id !== b.invoice_id && (!a.check_number || !b.check_number || a.check_number === b.check_number);
+// Parts of one piece of paper: different bills, one party paying (the customer or the same payer), and no two different check numbers.
+const canBeOneCheck = (a, b) => a.invoice_id !== b.invoice_id && (a.payer_id || null) === (b.payer_id || null) && (!a.check_number || !b.check_number || a.check_number === b.check_number);
 // Every set of two or more such checks that adds up to exactly `target` cents.
 function sumsTo(checks, target, picked = []) {
   if (target === 0) return picked.length > 1 ? [picked] : [];
+  if (checks.reduce((sum, check) => sum + centsOf(check), 0) < target) return [];
+  if (!picked.length && checks.length > MAX_CHECKS_FOR_SUMS) return [[...checks, { id: 'too-many', unrecorded: true }]];
   return checks.flatMap((check, i) => (centsOf(check) > target || !picked.every((p) => canBeOneCheck(p, check))
     ? [] : sumsTo(checks.slice(i + 1), target - centsOf(check), [...picked, check])));
 }
@@ -52,14 +54,14 @@ function readingsFor(deposit, checks) {
     if (check.source === RECORD_CHECK_SOURCE || !check.invoice_id || !check.customer_id || centsOf(check) >= cents) continue;
     byCustomer.set(check.customer_id, [...(byCustomer.get(check.customer_id) || []), check]);
   }
-  const sums = [...byCustomer.values()].flatMap((list) => (list.length > MAX_CHECKS_FOR_SUMS ? [[...list, { id: 'too-many', unrecorded: true }]] : sumsTo(list, cents)));
+  const sums = [...byCustomer.values()].flatMap((list) => sumsTo(list, cents));
   return [...near.filter((check) => centsOf(check) === cents).map((check) => [check]), ...sums];
 }
 
 // Payments without a check record, where no waiting check alone competes. Oldest deposit with oldest payment pairs the most deposits. With
-// sums in the group that is not certain, so every deposit in it is held.
-function explainedByPayments(group) {
-  if (group.some((entry) => entry.readings.some((reading) => reading.length > 1))) return group.map((entry) => depositId(entry.deposit));
+// sums in the group, or a deposit something else may own, that is not certain, so every deposit in it is held.
+function explainedByPayments(group, claimable) {
+  if (group.some((entry) => !claimable(entry.deposit) || entry.readings.some((reading) => reading.length > 1))) return group.map((entry) => depositId(entry.deposit));
   const options = group.flatMap(({ deposit, readings }) => readings.map((checks) => ({ deposit, checks })))
     .sort((a, b) => byDate('txn_date')(a.deposit, b.deposit) || byDate('received_date')(a.checks[0], b.checks[0]));
   const explained = new Set();
@@ -84,7 +86,8 @@ function connectedGroups(entries) {
   return groups.map((group) => group.entries);
 }
 
-// The one certain pairing of a group, or null when a person has to say.
+// The one certain pairing of a group, or null when a person has to say. As many deposits as same-amount checks: every bill is paid and every
+// check arrived, and nobody could tell the checks apart either, so they pair in date order and no question is left hanging (owner brief).
 function certainPairs(group) {
   if (group.length === 1 && group[0].readings.length === 1) return [{ deposit: group[0].deposit, checks: group[0].readings[0] }];
   const readings = group.flatMap((entry) => entry.readings);
@@ -110,7 +113,7 @@ function planDeposits({ deposits, checks, unrecorded = [], notThese = new Map(),
   const recorded = (reading) => reading.every((check) => !check.unrecorded);
   const plan = { matches: [], questions: [], explained: new Set() };
   for (const group of connectedGroups(entries)) {
-    if (!group.some((entry) => entry.readings.some(recorded))) { explainedByPayments(group).forEach((id) => plan.explained.add(id)); continue; }
+    if (!group.some((entry) => entry.readings.some(recorded))) { explainedByPayments(group, claimable).forEach((id) => plan.explained.add(id)); continue; }
     const pairs = group.every((entry) => claimable(entry.deposit)) ? certainPairs(group) : null;
     // Asked: only the waiting checks can be picked. A deposit that only a payment without a record fits is explained by it.
     const answers = pairs || group.map((entry) => ({ deposit: entry.deposit, readings: entry.readings.filter(recorded) }));

@@ -162,7 +162,8 @@ function withAccountMeta(row, metaById) {
 }
 async function raiseCheckAlert(raiseAlertFn, { action, why, subjectId, doneWhen, dedupeKey, detail, tag, reopen = false }) {
   const spec = { area: 'Billing', action, why, severity: 'needs-you', link: '/admin/invoices', subject: { type: 'check', id: String(subjectId) }, doneWhen, who: 'person' };
-  const opts = detail ? { dedupeKey, bellDefault: true, detail } : { dedupeKey, bellDefault: true };
+  // A standing alert whose words changed (another customer's check) is rewritten without ringing again.
+  const opts = { dedupeKey, bellDefault: true, ...(detail && { detail }), ...(reopen && { refreshOnDedupe: true, ringOnRefresh: () => false }) };
   if (reopen && raiseAlertFn === raiseAdminAlert) {
     const composed = composeAdminAlert(spec);
     return raiseAdminAlertWithReopen('payment', composed.headline, composed.why, { ...opts, link: composed.link, metadata: composed.metadata }).catch((err) => { logger.warn(`[check-deposits] ${tag} alert failed: ${err.message}`); return null; });
@@ -181,10 +182,10 @@ async function loadWaitingChecks(conn) {
   const checks = await conn('check_deposits as cd').leftJoin('customers as c', 'c.id', 'cd.customer_id').where({ 'cd.status': 'received' })
     .select('cd.id', 'cd.customer_id', 'cd.amount_cents', 'cd.received_date', 'cd.source', 'cd.check_number', 'c.first_name', 'c.last_name');
   if (!checks.length) return [];
-  const links = await conn('check_deposit_invoices as cdi').join('invoices as i', 'i.id', 'cdi.invoice_id').whereIn('cdi.check_deposit_id', checks.map((c) => c.id)).select('cdi.check_deposit_id', 'cdi.invoice_id', 'i.invoice_number');
+  const links = await conn('check_deposit_invoices as cdi').join('invoices as i', 'i.id', 'cdi.invoice_id').whereIn('cdi.check_deposit_id', checks.map((c) => c.id)).select('cdi.check_deposit_id', 'cdi.invoice_id', 'i.invoice_number', 'i.payer_id');
   return checks.map((check) => {
     const bills = links.filter((l) => l.check_deposit_id === check.id);
-    return { ...check, invoice_id: bills[0]?.invoice_id || null, invoice_number: bills.map((l) => l.invoice_number).join(', '), customer_name: [check.first_name, check.last_name].filter(Boolean).join(' ') };
+    return { ...check, invoice_id: bills[0]?.invoice_id || null, payer_id: bills[0]?.payer_id || null, invoice_number: bills.map((l) => l.invoice_number).join(', '), customer_name: [check.first_name, check.last_name].filter(Boolean).join(' ') };
   });
 }
 // Check payments with no check record: recorded before the bill wrote one by itself, a payer statement, or an account credit. The owner's own
@@ -193,7 +194,8 @@ async function loadUnrecordedCheckPayments(conn, sinceDay) {
   const rows = await conn('payments').where({ status: 'paid' }).whereNull('processor').where('payment_date', '>=', sinceDay).whereRaw("(LOWER(description) LIKE ? OR LOWER(COALESCE(metadata::jsonb->>'payment_method', metadata::jsonb->>'method', '')) = 'check')", ['% — check%']).select('id', 'customer_id', 'amount', 'payment_date', 'metadata');
   const customers = await conn('customers').whereIn('id', rows.map((p) => p.customer_id).filter(Boolean)).select('id', 'first_name', 'last_name', 'email', 'phone');
   const testIds = new Set(customers.filter((c) => isInternalTestContact({ customerId: c.id, firstName: c.first_name, lastName: c.last_name, email: c.email, phone: c.phone })).map((c) => c.id));
-  return rows.filter((p) => !parseMeta(p.metadata).check_deposit_id && !testIds.has(p.customer_id)).map((p) => ({ id: p.id, customer_id: p.customer_id, invoice_id: parseMeta(p.metadata).invoice_id || p.id, amount_cents: Math.round(Number(p.amount || 0) * 100), received_date: p.payment_date }));
+  const bills = await conn('invoices').whereIn('id', rows.map((p) => parseMeta(p.metadata).invoice_id).filter(Boolean)).select('id', 'payer_id');
+  return rows.filter((p) => !parseMeta(p.metadata).check_deposit_id && !testIds.has(p.customer_id)).map((p) => ({ id: p.id, customer_id: p.customer_id, invoice_id: parseMeta(p.metadata).invoice_id || p.id, payer_id: bills.find((b) => b.id === parseMeta(p.metadata).invoice_id)?.payer_id || null, amount_cents: Math.round(Number(p.amount || 0) * 100), received_date: p.payment_date }));
 }
 // Whether a review card is still open and offers exactly these checks as one answer.
 const cardOffers = (card, key) => card?.status === 'open' && (Array.isArray(card.candidates) ? card.candidates : []).some((c) => c.check_deposit_ids?.length && [...c.check_deposit_ids].sort().join('+') === key);
