@@ -20400,11 +20400,14 @@ const REOPEN_BLOCKED_CODES = new Set(['FIXED_BID_VALIDITY', 'OFF_CUSTOMER_SURFAC
 // A tap on a row that is not expired. When another tap (a second tab, a second
 // phone) already reopened it, that one sent the messages and told the office,
 // and this customer hears the same good news with the same date. Anything else
-// (unknown, accepted, archived, a draft, never reopened) is the generic 404.
-function answerNotExpired(res, estimate) {
-  if (!estimate?.extension_auto_granted_at || !isEstimateAcceptActive(estimate)) {
-    return res.status(404).json({ error: 'Estimate not found' });
-  }
+// (unknown, accepted, archived, a draft, never reopened, or a row a tap could
+// not reopen: a fixed date, a refused price) is the generic 404.
+async function answerNotExpired(res, estimate) {
+  const extension = require('../services/estimate-extension');
+  const reopened = estimate?.extension_auto_granted_at && isEstimateAcceptActive(estimate)
+    && !(await extension.fixedBidBlocksExtension(db, estimate))
+    && await extension.extensionDeliverableUnderGate(db, estimate);
+  if (!reopened) return res.status(404).json({ error: 'Estimate not found' });
   return res.json({ success: true, autoExtended: true, expiresAt: estimate.expires_at, smsSent: false, emailSent: false });
 }
 
@@ -20449,7 +20452,7 @@ router.post('/:token/extension-request', extensionRequestLimiter, async (req, re
     if (estimate && await callSideBlockForEstimateData(db, parseEstimateDataSafe(estimate), { estimateStatus: estimate?.status })) {
       return res.status(404).json({ error: 'Estimate not found' });
     }
-    if (!estimate || !isEstimateExtensionRequestEligible(estimate)) return answerNotExpired(res, estimate);
+    if (!estimate || !isEstimateExtensionRequestEligible(estimate)) return await answerNotExpired(res, estimate);
     if (await require('../services/estimate-extension').fixedBidBlocksExtension(db, estimate)) {
       return res.status(404).json({ error: 'Estimate not found' });
     }
@@ -20479,7 +20482,7 @@ router.post('/:token/extension-request', extensionRequestLimiter, async (req, re
     } catch (err) {
       if (REOPEN_BLOCKED_CODES.has(err.code)) return res.status(404).json({ error: 'Estimate not found' });
       if (err.code === 'ESTIMATE_NOT_EXPIRED') {
-        return answerNotExpired(res, await db('estimates').where({ id: estimate.id }).first());
+        return await answerNotExpired(res, await db('estimates').where({ id: estimate.id }).first());
       }
       logger.error(`[estimate-extension-request] reopen failed for estimate ${estimate.id}: ${err.message}`);
       return res.status(500).json({ error: 'extension_request_failed' });
@@ -33691,26 +33694,13 @@ async function composeEstimateDataPayload(estimate, {
     };
 }
 
-// Whether a reopen is sure to keep the price. An extension re-judges a
-// returning customer's waived setup fee (owner rule 2026-11-24: charged again
-// once the gap since the last visit is too long), on every home of the link,
-// so a quote holding that waiver is never promised the same price. A failed
-// read promises nothing either.
-async function reopenKeepsPrice(estimate) {
-  const { holdsReturningSetupWaiver } = require('../services/returning-setup-fee-waiver');
-  const rows = estimate.estimate_group_id
-    ? await db('estimates').where({ estimate_group_id: estimate.estimate_group_id }).select('estimate_data').catch(() => null)
-    : [estimate];
-  return Boolean(rows) && !rows.some((row) => holdsReturningSetupWaiver(parseEstimateDataSafe(row)));
-}
-
 // Body of the eligible-expired 404 on GET /:token/data. Only ever built for a
 // real, published estimate that died of expiry; every other 404 stays the bare
 // `{ error }` so unknown tokens remain indistinguishable (generic-404 contract).
 // extensionSelfServe is always true beside extensionRequestEligible: a tap on
 // any row that gets this body reopens it. Page bundles loaded before the
 // one-time cap was removed still read it to word the button.
-function expiredEstimateBody(estimate, samePrice) {
+function expiredEstimateBody(estimate) {
   const body = {
     error: 'Estimate not found',
     extensionRequestEligible: true,
@@ -33718,7 +33708,6 @@ function expiredEstimateBody(estimate, samePrice) {
     extensionSelfServe: true,
   };
   if (estimate.sent_at) body.sentAt = estimate.sent_at;
-  if (samePrice) body.reopenSamePrice = true;
   return body;
 }
 
@@ -33730,7 +33719,7 @@ function expiredEstimateBody(estimate, samePrice) {
 // page's own internal refresh, signed PDF render passes, and the
 // shouldCountView filters (it returns false for expired rows, so it is not
 // called here).
-async function recordExpiredOpen({ req, ip, estimate, extensionOffered, samePrice, isPdfRenderPass, docRenderPin, verifiedStaffPreview }) {
+async function recordExpiredOpen({ req, ip, estimate, extensionOffered, isPdfRenderPass, docRenderPin, verifiedStaffPreview }) {
   if (verifiedStaffPreview || isPdfRenderPass || docRenderPin) return;
   if (req.query?.refresh === '1' && estimate.viewed_at) return;
   const userAgent = requestUserAgent(req);
@@ -33753,7 +33742,7 @@ async function recordExpiredOpen({ req, ip, estimate, extensionOffered, samePric
   }
   // The office's "came back to an expired estimate" alert, not awaited so the page never waits on it
   // (estimate-stuck-alert.js; never throws).
-  require('../services/estimate-stuck-alert').noteExpiredReturn(estimate, { offered: extensionOffered, samePrice });
+  require('../services/estimate-stuck-alert').noteExpiredReturn(estimate, { offered: extensionOffered });
 }
 
 // The 404 body for an expired estimate that passes
@@ -33768,9 +33757,8 @@ async function expiredEstimate404Body({ req, ip, estimate, isPdfRenderPass, docR
   const extensionOffered = featureGates.isEnabled('estimateExtensionRequest')
     && !(await extension.fixedBidBlocksExtension(db, estimate))
     && await extension.extensionDeliverableUnderGate(db, estimate);
-  const samePrice = extensionOffered && await reopenKeepsPrice(estimate);
-  await recordExpiredOpen({ req, ip, estimate, extensionOffered, samePrice, isPdfRenderPass, docRenderPin, verifiedStaffPreview });
-  return extensionOffered ? expiredEstimateBody(estimate, samePrice) : { error: 'Estimate not found' };
+  await recordExpiredOpen({ req, ip, estimate, extensionOffered, isPdfRenderPass, docRenderPin, verifiedStaffPreview });
+  return extensionOffered ? expiredEstimateBody(estimate) : { error: 'Estimate not found' };
 }
 
 router.get('/:token/data', dataLimiter, async (req, res, next) => {

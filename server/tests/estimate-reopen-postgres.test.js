@@ -200,6 +200,7 @@ postgres('POST /:token/extension-request (PostgreSQL)', () => {
     ['archived', { archived_at: ago(DAY_MS) }],
     ['never sent', { sent_at: null, viewed_at: null }],
     ['accepted after a reopen', { status: 'accepted', extension_auto_granted_at: ago(DAY_MS), expires_at: new Date(Date.now() + DAY_MS) }],
+    ['reopened, then given a fixed date', { status: 'viewed', extension_auto_granted_at: ago(DAY_MS), expires_at: new Date(Date.now() + DAY_MS), estimate_data: JSON.stringify({ proposal: { enabled: true, validThrough: '2099-12-31' } }) }],
     ['still open and never reopened', { status: 'viewed', expires_at: new Date(Date.now() + DAY_MS) }],
     ['held for a new price', { estimate_data: JSON.stringify({ estimatorEngine: { reprice_pending_at: new Date().toISOString() } }) }],
     ['held on the county address check', { estimate_data: JSON.stringify({ addressUnverified: true }) }],
@@ -221,8 +222,11 @@ postgres('POST /:token/extension-request (PostgreSQL)', () => {
     beforeAll(() => { gates.sendRequiresServerPricing = true; });
     afterAll(() => { gates.sendRequiresServerPricing = saved; });
 
-    test('a price it refuses: the generic 404, nothing changed', async () => {
-      const row = await seed({ pricing_authority: 'CLIENT_FALLBACK' });
+    test.each([
+      ['on an expired estimate', {}],
+      ['on one another tap reopened', { status: 'viewed', extension_auto_granted_at: ago(DAY_MS), expires_at: new Date(Date.now() + DAY_MS) }],
+    ])('a price it refuses, %s: the generic 404, nothing changed', async (_label, state) => {
+      const row = await seed({ pricing_authority: 'CLIENT_FALLBACK', ...state });
       expect(await tap(row)).toEqual({ status: 404, body: BARE });
       expect(await rowOf(row)).toEqual(row);
     });

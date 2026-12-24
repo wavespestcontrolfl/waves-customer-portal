@@ -35,12 +35,11 @@ describe('EstimateViewPage expired card', () => {
       expiresAt: '2026-11-05T03:00:00.000Z',
       sentAt: '2026-10-29T01:30:00.000Z',
       extensionSelfServe: true,
-      reopenSamePrice: true,
     });
     render(<EstimateViewPage />);
     expect(await screen.findByRole('heading', { level: 1, name: 'Your estimate expired' })).toBeInTheDocument();
     expect(screen.getByText(/Your estimate from Oct 28 expired on Nov 4\./)).toBeInTheDocument();
-    expect(screen.getByText(/Tap below to reopen it for 7 days at the same price\./)).toBeInTheDocument();
+    expect(screen.getByText(/Tap below to reopen it for 7 days\./)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reopen my estimate' })).toBeInTheDocument();
     const phone = screen.getByRole('link', { name: '(941) 297-5749' });
     expect(phone).toHaveAttribute('href', expect.stringMatching(/^tel:/));
@@ -68,8 +67,6 @@ describe('EstimateViewPage expired card', () => {
     });
     render(<EstimateViewPage />);
     expect(await screen.findByText(/Your estimate expired on Nov 4\./)).toBeInTheDocument();
-    // No reopenSamePrice from the server: the card makes no price promise.
-    expect(screen.getByText(/Tap below to reopen it for 7 days\. Questions\?/)).toBeInTheDocument();
   });
 
   it('keeps the old copy and shows no button for a bare 404', async () => {

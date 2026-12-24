@@ -386,20 +386,21 @@ function noteAcceptRefused(req, estimateId, status, payload) {
   });
 }
 
-function expiredWhy(expiresAt, offered, samePrice) {
+function expiredWhy(expiresAt, offered) {
   const day = expiresAt ? shortDateET(expiresAt) : '';
   const when = day ? ` on ${day}` : '';
-  if (!offered) return `It expired${when} and the page shows it as not found.`;
-  return `It expired${when}; they can reopen it for 7 days${samePrice ? ' at the same price' : ''}.`;
+  return offered
+    ? `It expired${when}; they can reopen it for 7 days.`
+    : `It expired${when} and the page shows it as not found.`;
 }
 
 // GET data answered an expired estimate's return (estimate-public.js recordExpiredOpen, which already skips staff,
 // bots, the office network, PDF renders and the page's own refresh). `offered`: the page showed the reopen
-// button, which reopens it at once; `samePrice`: the reopen is sure to keep the price.
-function noteExpiredReturn(estimate, { offered = false, samePrice = false } = {}) {
+// button, which reopens it at once.
+function noteExpiredReturn(estimate, { offered = false } = {}) {
   return safely('expired return', async () => {
     if (!estimate?.id) return null;
-    return raiseStuck(estimate.id, 'expired', (row) => expiredWhy(row.expires_at, offered === true, samePrice === true));
+    return raiseStuck(estimate.id, 'expired', (row) => expiredWhy(row.expires_at, offered === true));
   });
 }
 

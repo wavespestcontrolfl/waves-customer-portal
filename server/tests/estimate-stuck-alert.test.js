@@ -170,7 +170,7 @@ describe('still deciding: what the customer said would help (owner 2026-11-21)',
   });
 
   test('a booking problem never stamps the still-deciding day, and keeps its own once-a-day ring', async () => {
-    await stuck.noteExpiredReturn(OPEN_ROW, { offered: true, samePrice: true });
+    await stuck.noteExpiredReturn(OPEN_ROW, { offered: true });
     const { ringOnRefresh, metadata } = raised()[0].opts;
     expect(metadata).not.toHaveProperty('decidingDay');
     expect(ringOnRefresh({}, { stuckDay: metadata.stuckDay, decidingDay: '2026-11-04' })).toBe(false);
@@ -299,12 +299,10 @@ describe('the reasons, in the approved words', () => {
   });
 
   test('back on an expired estimate: what the page offered them, with the day it expired', async () => {
-    await stuck.noteExpiredReturn(OPEN_ROW, { offered: true, samePrice: true });
     await stuck.noteExpiredReturn(OPEN_ROW, { offered: true });
     await stuck.noteExpiredReturn(OPEN_ROW, { offered: false });
     expect(raised().map((a) => a.headline)[0]).toBe('Estimates — Pat Tester came back to an expired estimate');
     expect(raised().map((a) => a.why)).toEqual([
-      'It expired on Nov 4; they can reopen it for 7 days at the same price.',
       'It expired on Nov 4; they can reopen it for 7 days.',
       'It expired on Nov 4 and the page shows it as not found.',
     ]);
@@ -315,7 +313,7 @@ describe('the reasons, in the approved words', () => {
     tables.estimates = estimateRow({ ...OPEN_ROW, customer_name: 'Pat 🐜' });
     await stuck.noteSlotListFailed(REQ, OPEN_ROW, new Error('boom'));
     tables.estimates = estimateRow({ ...OPEN_ROW, customer_name: 'Bartholomew Montgomery-Fitzgerald Junior' });
-    await stuck.noteExpiredReturn(OPEN_ROW, { offered: true, samePrice: true });
+    await stuck.noteExpiredReturn(OPEN_ROW, { offered: true });
     const [plain, long] = raised().map((a) => a.headline);
     expect(plain).toBe('Estimates — A customer is stuck booking a visit');
     expect(long.length).toBeLessThanOrEqual(60);
@@ -384,7 +382,7 @@ describe('what never raises', () => {
     tables.audit_log = trailOf([search(true), search(true), search(true), search(true), search(true)]);
     await stuck.noteSlotAnswer(REQ, OPEN_ROW, { date: '2026-12-01' }, { primary: [] });
     await stuck.noteSlotListFailed(REQ, OPEN_ROW, new Error('boom'));
-    await stuck.noteExpiredReturn(OPEN_ROW, { offered: true, samePrice: true });
+    await stuck.noteExpiredReturn(OPEN_ROW, { offered: true });
     alertEpisodesLive.mockReturnValue(false);
     await stuck.noteSlotListFailed(REQ, OPEN_ROW, new Error('boom'));
     expect(raised()).toEqual([]);
