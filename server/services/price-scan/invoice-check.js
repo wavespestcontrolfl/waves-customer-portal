@@ -276,7 +276,7 @@ function gapOf(line, best) {
 // Two lines sold the same way: one container each, of the same size and unit.
 // A size that could not be read is only the same when the whole item name is.
 const sameSize = (a, b) => (a.ounces == null && b.ounces == null ? itemKey(a.title) === itemKey(b.title) : a.ounces === b.ounces);
-const sameUnit = (a, b) => (itemKey(a.title) === itemKey(b.title) && a.uom === b.uom) || (isOneContainer(a) && isOneContainer(b) && sameSize(a, b) && sameUom(a, b));
+const sameUnit = (a, b) => (itemKey(a.title) === itemKey(b.title) && a.ounces === b.ounces && a.uom === b.uom) || (isOneContainer(a) && isOneContainer(b) && sameSize(a, b) && sameUom(a, b));
 // Prices more than WRONG_ITEM_PCT apart are two different things under one name, not a price change.
 const closePrice = (a, b) => Math.min(a.unitPrice, b.unitPrice) >= Math.max(a.unitPrice, b.unitPrice) * (1 - WRONG_ITEM_PCT);
 
