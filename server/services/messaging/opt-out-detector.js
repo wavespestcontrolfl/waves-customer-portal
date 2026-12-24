@@ -126,6 +126,8 @@ const WRONG_NUMBER_ADDRESSED_TO_US = /\b(?:you(?:'ve|'re|\s+(?:guys|folks|all|ha
 const WRONG_NUMBER_PATTERNS = [
   /\bnot\s+(my|the)\s+number\b/i,
   /\byou\s+have\s+the\s+wrong\s+(?:number|person|phone|cell)\b/i,
+  // We reached a stranger. The whole phrase only: "nobody was home" is not one.
+  /\b(?:nobody|no\s*-?one)\s+(?:(?:is|lives|works)\s+)?(?:here\s+)?(?:by|with|has|goes\s+by)\s+that\s+name\b/i,
 ];
 
 function matchWrongNumberPattern(body) {
