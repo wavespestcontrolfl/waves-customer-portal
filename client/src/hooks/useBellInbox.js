@@ -22,18 +22,9 @@ function clearedText(row) {
 }
 const backText = (until) => `Back ${etDateString(new Date(until)) === etDateString() ? '' : 'tomorrow '}at ${formatETTime(until).replace(':00', '')}`;
 
-/**
- * The office bell as an inbox (owner 2026-12-24; server/services/bell-inbox.js): its filters, Later, and the last alert
- * that cleared, with Undo. `list` is the bell's own list and paging; a filter reads its own pages.
- */
-export default function useBellInbox({ enabled, list }) {
-  const { notifications, loadNotifications } = list;
-  const [group, setGroup] = useState('all');
-  const [facts, setFacts] = useState({ counts: null, cleared: null });
+/** One filter's rows and paging. `clear` empties them for a filter just picked, or before a retry. */
+function useGroupRows() {
   const [filtered, setFiltered] = useState(NO_ROWS);
-  const [later, setLater] = useState(null); // { id, until }: the row just put off
-  const [note, setNote] = useState(null);
-  const factsSeq = useRef(0);
   const listSeq = useRef(0);
   const shown = useRef(0); // rows a filter has on screen
   useEffect(() => { shown.current = filtered.rows.length; }, [filtered]);
@@ -57,6 +48,27 @@ export default function useBellInbox({ enabled, list }) {
     }
   }, []);
 
+  const clear = (name) => {
+    listSeq.current += 1;
+    shown.current = 0;
+    setFiltered({ ...NO_ROWS, group: name });
+  };
+  return { filtered, readGroup, clear };
+}
+
+/**
+ * The office bell as an inbox (owner 2026-12-24; server/services/bell-inbox.js): its filters, Later, and the last alert
+ * that cleared, with Undo. `list` is the bell's own list and paging; a filter reads its own pages.
+ */
+export default function useBellInbox({ enabled, list }) {
+  const { notifications, loadNotifications } = list;
+  const [group, setGroup] = useState('all');
+  const [facts, setFacts] = useState({ counts: null, cleared: null });
+  const [later, setLater] = useState(null); // { id, until }: the row just put off
+  const [note, setNote] = useState(null);
+  const factsSeq = useRef(0);
+  const { filtered, readGroup, clear } = useGroupRows();
+
   // The bell's list was read again, or a row left it: so were these.
   useEffect(() => {
     if (!enabled) return;
@@ -67,9 +79,7 @@ export default function useBellInbox({ enabled, list }) {
 
   const pick = (name) => {
     if (name === group) return;
-    listSeq.current += 1;
-    shown.current = 0;
-    setFiltered({ ...NO_ROWS, group: name });
+    clear(name);
     setGroup(name);
   };
 
@@ -110,7 +120,7 @@ export default function useBellInbox({ enabled, list }) {
     hasMore: Boolean(filtered.next),
     loadingMore: filtered.state === 'more',
     moreFailed: filtered.state === 'more-failed',
-    loadNotifications: () => { setFiltered({ ...NO_ROWS, group }); return readGroup(group); },
+    loadNotifications: () => { clear(group); return readGroup(group); },
     loadMore: () => readGroup(group, filtered.next),
   };
   const { cleared } = facts;
