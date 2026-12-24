@@ -146,12 +146,12 @@ describe("FocusedBoxMic", () => {
     stubServer({ available: true });
     await mount(
       <>
-        <input type="text" aria-label="subject" />
+        <input type="text" aria-label="reason" />
         <input type="password" aria-label="secret" />
         <input type="email" aria-label="email" />
       </>,
     );
-    await act(async () => { screen.getByLabelText("subject").focus(); });
+    await act(async () => { screen.getByLabelText("reason").focus(); });
     expect(await screen.findByRole("button", { name: MIC })).toBeInTheDocument();
     await act(async () => { screen.getByLabelText("secret").focus(); });
     expect(screen.queryByRole("button", { name: MIC })).toBeNull();
@@ -165,7 +165,7 @@ describe("FocusedBoxMic", () => {
       <>
         <SearchInput aria-label="shared search" value="" onChange={() => {}} />
         <InlineSearchInput aria-label="legacy search" defaultValue="" />
-        <input type="text" aria-label="subject" />
+        <input type="text" aria-label="reason" />
       </>,
     );
     // The mic draws where its style says: report that back, so no dialog shift is applied.
@@ -183,7 +183,7 @@ describe("FocusedBoxMic", () => {
     // The mic is placed inside the box's own area, where the faked input spans 0 to 260.
     expect(await right("shared search")).toBeLessThan(260);
     expect(await right("legacy search")).toBeLessThan(260);
-    expect(await right("subject")).toBeGreaterThan(260);
+    expect(await right("reason")).toBeGreaterThan(260);
   });
 
   // Owner 2026-12-22: "I see the microphone, it kind of jumps." A mic pinned to the window hops while a phone scrolls.
@@ -207,7 +207,7 @@ describe("FocusedBoxMic", () => {
 
   it("sits inside a search bar even with free space beside it, unlike a plain input", async () => {
     stubServer({ available: true });
-    await mount(<><input type="search" aria-label="find" /><input type="text" aria-label="subject" /></>);
+    await mount(<><input type="search" aria-label="find" /><input type="text" aria-label="reason" /></>);
     // Both boxes have the same mocked rectangle, so only the box type moves the mic.
     const micLeft = async (label) => {
       await act(async () => { screen.getByLabelText(label).focus(); });
@@ -216,7 +216,7 @@ describe("FocusedBoxMic", () => {
       return left;
     };
     const inside = await micLeft("find");
-    expect(await micLeft("subject")).toBeGreaterThan(inside + 28);
+    expect(await micLeft("reason")).toBeGreaterThan(inside + 28);
   });
 
   it("keeps focus in the box on press, and puts the words at the caret of a controlled box", async () => {
