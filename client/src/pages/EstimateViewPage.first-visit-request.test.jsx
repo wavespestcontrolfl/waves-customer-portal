@@ -6,7 +6,8 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import EstimateViewPage from './EstimateViewPage';
+import EstimateViewPage, { resolveEffectiveRecurringCardPolicy } from './EstimateViewPage';
+import { resolvePaymentTiming } from '../lib/paymentTiming';
 
 vi.mock('react-router-dom', () => ({ useParams: () => ({ token: 'pref-days-token' }) }));
 vi.mock('../lib/stripeLoader', () => ({ loadStripeSdk: vi.fn(async () => null) }));
@@ -166,6 +167,15 @@ describe('first-visit request on the estimate page', () => {
     expect(await screen.findByText('Approve online — our office will schedule your installation.')).toBeInTheDocument();
     expect(screen.getByText(/We confirm station inventory and your yard layout/)).toBeInTheDocument();
     expect(screen.queryByText(/takes over 2 hours/i)).toBeNull();
+  });
+
+  it('an existing customer is promised no charge after the first visit while the office has to book that visit', () => {
+    const policy = { required: false, exemptReason: 'saved_method', afterVisitExisting: true };
+    const timing = (officeBooks) => resolvePaymentTiming({
+      policy: resolveEffectiveRecurringCardPolicy(policy, officeBooks), serviceMode: 'recurring', invoiceShape: { hasFirstVisitInvoice: true },
+    });
+    expect(timing(false)).toMatchObject({ firstInvoice: 'after_visit' });
+    expect(timing(true)).toBeNull();
   });
 
   it('on a Pest + Termite Bait bundle, keeps the first-visit chooser visible while rendering bait install office copy instead of empty-calendar text', async () => {

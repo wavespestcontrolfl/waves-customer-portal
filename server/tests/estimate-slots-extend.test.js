@@ -147,6 +147,7 @@ describe('POST /:token/reserve/:scheduledServiceId/extend', () => {
       // The locked no-booking recheck the service runs on its own read
       // (codex r6 P1) — the route owns the predicate and the bodies.
       revalidateEstimate: expect.any(Function),
+      revalidateHold: expect.any(Function),
     });
   });
 
@@ -443,10 +444,16 @@ describe('extendReservation enforces the injected no-booking verdict under the l
 
   test('the hook runs on the LOCKED estimate row and throws ESTIMATE_NO_BOOKING', () => {
     expect(fn).toContain('revalidateEstimate = null');
-    expect(fn).toContain('const refusal = await revalidateEstimate(estimate, trx, { holdRow: preRow });');
+    expect(fn).toContain('refuseNoBooking(await revalidateEstimate(estimate, trx));');
     expect(fn).toContain("err.code = 'ESTIMATE_NO_BOOKING';");
     // After the FOR UPDATE read of the estimate, not before it.
-    expect(fn.indexOf("const estimate = await trx('estimates')")).toBeLessThan(fn.indexOf('const refusal = await revalidateEstimate(estimate, trx, { holdRow: preRow });'));
+    expect(fn.indexOf("const estimate = await trx('estimates')")).toBeLessThan(fn.indexOf('await revalidateEstimate(estimate, trx)'));
+  });
+
+  test('the held visit is judged on the locked hold, once it is known to be this quote\'s and within the grace', () => {
+    const at = fn.indexOf('refuseNoBooking(revalidateHold(estimate, row));');
+    expect(at).toBeGreaterThan(fn.indexOf('.forUpdate()', fn.indexOf('AS _hold_limit_reached')));
+    expect(at).toBeGreaterThan(fn.indexOf('if (!row || dateOnly(row.scheduled_date) !== scheduledDate) {'));
   });
 
   test('no route policy leaks into the service', () => {

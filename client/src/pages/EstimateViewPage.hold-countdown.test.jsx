@@ -504,12 +504,12 @@ describe('hold countdown bar', () => {
     expect(eff).toContain('adoptedHold: true,');
     // Re-seeding the same hold+expiry would restart the countdown; a live
     // reservation for a DIFFERENT hold must not be clobbered.
-    expect(eff).toContain("if (prev && prev.scheduledServiceId === held.id && prev.expiresAt === held.reservationExpiresAt) return prev;");
-    expect(eff).toContain('if (prev && prev.scheduledServiceId && prev.scheduledServiceId !== held.id) return prev;');
+    expect(eff).toContain("if (prev?.scheduledServiceId && (prev.scheduledServiceId !== held.id || prev.expiresAt === held.reservationExpiresAt)) return prev;");
     // Keyed so a /data refresh that advances the expiry re-seeds.
     // Re-seeds when configure state clears `reservation` without releasing
     // the server hold — "Go back", a frequency change, a service-mode change
     // (codex r12 P1). Idempotent, so it cannot loop.
+    expect(eff).toContain('setFirstVisitService((picked) => ((reservation?.scheduledServiceId || held.id) === held.id && held.firstVisitService) || picked);');
     expect(eff).toContain('reservation?.scheduledServiceId, ctaPhase, quoteRefusalCode, readOnlyPreview, pdfDocumentMode,\n    recoverFromDeadHold]');
     // …but NOT while a recovery is releasing that hold, and not in a
     // terminal phase (codex r12 P1) — hydrating there restored the hold
