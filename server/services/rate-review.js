@@ -1216,6 +1216,8 @@ async function replayEstimate(estimate, { familyKey, cadence, activeFamilies, so
   const savedPriorQualifying = data && Array.isArray(data.priorQualifyingServices) ? data.priorQualifyingServices : null;
   try {
     const replayInputs = listReplayInputs(inputs, { familyKey, cadence, activeFamilies, savedPriorQualifying });
+    // Today's rates, on the station length the quote was sold on.
+    replayInputs.termiteBaitWalls = require('./termite-bait-length-source').savedBaitWalls(data);
     if (soldMix) {
       const pins = soldPosturePins(data, inputs);
       for (const key of SOLD_POSTURE_KEYS) if (pins[key]) replayInputs[key] = pins[key];

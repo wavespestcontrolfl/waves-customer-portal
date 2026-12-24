@@ -166,6 +166,7 @@ router.post('/intakes/:intakeId/calculate-estimate', async (req, res, next) => {
       isAdmin: req.techRole === 'admin',
     });
     const resolvedIdentity = await walkup.resolveIntakeCustomerBinding(intake);
+    req._intakeEstimateId = intake.estimate_id; // the server's own link: a revision previews on the saved bait length
     req.body = scopeCalculateEstimateBody(intake, req.body, {
       isAdmin: req.techRole === 'admin',
       effectiveCustomerId: resolvedIdentity.effectiveCustomerId,

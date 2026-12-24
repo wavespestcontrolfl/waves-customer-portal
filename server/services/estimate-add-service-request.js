@@ -200,6 +200,8 @@ function savedServiceKnobReplayOverrides(estData) {
   return {
     ...require('./estimate-flea-size-replay').fleaSizeReplayOverrides(estData),
     ...(mistingKnobs ? { mistingPricingKnobs: mistingKnobs } : {}),
+    // A saved termite bait line keeps its station count and rates.
+    termitePricingKnobs: knobReplay.termiteKnobSignalForReplay(estData) || undefined,
     ...knobReplay.termiticideReplayOverrides(estData),
     ...knobReplay.pluggingReplayOverrides(estData),
     ...require('./estimate-area-addon-knob-replay').areaAddOnReplayOverrides(estData),
