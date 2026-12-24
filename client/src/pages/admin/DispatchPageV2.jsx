@@ -2590,14 +2590,12 @@ export default function DispatchPageV2({
           // GATE_VISIT_HOLD: the hold action (and Release hold for the office); a hold or release refetches the day.
           visitHold={safeData.visitHold === true}
           onHoldChanged={() => { closeFastSheetsBehindDetails(); fetchSchedule(date, { silent: true }); setScheduleRefreshKey((k) => k + 1); }}
-          // A gate code or a same-day link changed in Details. Refetch the day and the week list (both rows
-          // show it) and hand the sheet's Access section this visit's fresh row; the sheet keeps its
-          // own snapshot. A visit the refetch misses (moved, week row) = null.
+          // A gate code or a same-day link changed in Details. Refetch the day and the week list, and hand the Access
+          // section this visit's fresh row; the sheet keeps its own snapshot. A visit the refetch misses = null.
           onAccessChanged={async () => {
-            const visitId = detailService?.id;
             setScheduleRefreshKey((k) => k + 1);
             const fresh = await fetchSchedule(date, { silent: true });
-            return (fresh?.services || []).find((r) => String(r.id) === String(visitId)) || null;
+            return (fresh?.services || []).find((r) => String(r.id) === String(detailService?.id)) || null;
           }}
           onCustomerLinked={() => {
             closeFastSheetsBehindDetails();
