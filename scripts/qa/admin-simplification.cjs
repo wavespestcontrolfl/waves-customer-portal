@@ -191,8 +191,7 @@ async function main() {
       await page.goto(`${server.baseUrl}/admin/ppc?tab=call-bridge`);
       await page.getByText('Bridge Queue', { exact: true }).waitFor();
       await page.goto(`${server.baseUrl}/admin/seo`);
-      await page.getByRole('button', { name: 'AI Visibility', exact: true }).waitFor();
-      await page.getByRole('button', { name: 'Organic Rankings', exact: true }).click();
+      await page.getByRole('heading', { name: 'Rankings', level: 2 }).waitFor();
     });
     await scenario('customer and communication labels retain existing tab keys', async () => {
       await page.goto(`${server.baseUrl}/admin/customers`);

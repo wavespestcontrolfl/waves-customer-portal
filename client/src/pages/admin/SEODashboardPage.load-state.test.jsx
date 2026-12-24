@@ -39,22 +39,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("shows a retryable error instead of zero metrics when a dashboard read fails", async () => {
+const rankings = (keyword) => ({
+  summary: { total: 1, checked: 1, onPageOne: 1 },
+  rankings: [{ id: keyword, keyword, primary_city: "Bradenton", currentPosition: 4, movement: "single", checkedOn: "2026-12-20" }],
+});
+
+it("shows a retryable error instead of an empty dashboard when a read fails", async () => {
   let calls = 0;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => {
+    vi.fn(async (url) => {
       calls += 1;
-      if (calls <= 3) {
+      if (calls <= 2) {
         return reply(
           { error: "Search data is temporarily unavailable" },
           { ok: false, status: 503, statusText: "Unavailable" },
         );
       }
-      if (calls === 4)
-        return reply({ total: 2, withAIO: 2, wavesCited: 1, results: [] });
-      if (calls === 5) return reply({ summary: {}, rankings: [] });
-      return reply({ llmStats: {} });
+      return reply(String(url).includes("/rankings") ? rankings("pest control bradenton") : { withSources: 0 });
     }),
   );
 
@@ -63,28 +65,25 @@ it("shows a retryable error instead of zero metrics when a dashboard read fails"
   expect(alert).toHaveTextContent(
     "SEO dashboard unavailable: Search data is temporarily unavailable",
   );
-  expect(screen.queryByText("Source Coverage")).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Rankings" })).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect(await screen.findByText("Source Coverage")).toBeInTheDocument();
-  expect(screen.getAllByText("50.0%")).toHaveLength(2);
-  expect(fetch).toHaveBeenCalledTimes(6);
+  expect(await screen.findByRole("heading", { name: "Rankings" })).toBeInTheDocument();
+  expect(screen.getByText("pest control bradenton")).toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledTimes(4);
 });
 
-it("prevents an older retry from replacing a newer dashboard response", async () => {
-  const older = [deferred(), deferred(), deferred()];
+it("prevents an older load from replacing a newer dashboard response", async () => {
+  const older = [deferred(), deferred()];
   let calls = 0;
   vi.stubGlobal(
     "fetch",
-    vi.fn(() => {
+    vi.fn((url) => {
       calls += 1;
-      if (calls <= 3) return older[calls - 1].promise;
-      if (calls === 4)
-        return Promise.resolve(
-          reply({ total: 4, withAIO: 4, wavesCited: 3, results: [] }),
-        );
-      if (calls === 5) return Promise.resolve(reply({ summary: {}, rankings: [] }));
-      return Promise.resolve(reply({ llmStats: {} }));
+      if (calls <= 2) return older[calls - 1].promise;
+      return Promise.resolve(
+        reply(String(url).includes("/rankings") ? rankings("newer keyword") : { withSources: 0 }),
+      );
     }),
   );
 
@@ -94,12 +93,11 @@ it("prevents an older retry from replacing a newer dashboard response", async ()
     </React.StrictMode>,
   );
 
-  expect((await screen.findAllByText("75.0%")).length).toBeGreaterThan(0);
+  expect(await screen.findByText("newer keyword")).toBeInTheDocument();
   await act(async () => {
-    older[0].resolve(reply({ total: 1, withAIO: 1, wavesCited: 0 }));
-    older[1].resolve(reply({ summary: {}, rankings: [] }));
-    older[2].resolve(reply({ llmStats: {} }));
+    older[0].resolve(reply(rankings("older keyword")));
+    older[1].resolve(reply({ withSources: 0 }));
   });
-  await waitFor(() => expect(screen.getAllByText("75.0%").length).toBeGreaterThan(0));
-  expect(screen.queryByText("0.0%")).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.getByText("newer keyword")).toBeInTheDocument());
+  expect(screen.queryByText("older keyword")).not.toBeInTheDocument();
 });

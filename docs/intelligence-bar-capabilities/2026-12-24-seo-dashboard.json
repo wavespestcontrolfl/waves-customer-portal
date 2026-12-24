@@ -1,0 +1,40 @@
+[
+  {
+    "id": "361796446fe5ed787472d185",
+    "module": "SEODashboardPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/SEODashboardPage.jsx",
+      "line": 35,
+      "handler": "useDashboard"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/seo/rankings",
+      "resolution": "literal_or_template"
+    },
+    "baselineFingerprint": "Ok7vul3pAznhW4GXMP18VpWLTg9YVw1b-9pFwz-GnFY",
+    "status": "unmapped",
+    "baselineSource": "b0f7f2caee793ef3c20743cd0f259be0793cd6ec",
+    "relocatedFrom": "db3b48253d968935cda5dfb1",
+    "relocationReview": "Unchanged rankings GET moved from the SEO Dashboard component into its load hook when the screen was rebuilt as one view. Existing unsupported IB status is preserved; no endpoint, payload or permission change."
+  },
+  {
+    "id": "c1d53f07dcc964fdfa771793",
+    "module": "SEODashboardPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/SEODashboardPage.jsx",
+      "line": 36,
+      "handler": "useDashboard"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/seo/ai-overview",
+      "resolution": "literal_or_template"
+    },
+    "baselineFingerprint": "LMk0hEw9sWoti8SPwn-vUizg1vJzLYFuEnkfidFK8JU",
+    "status": "unmapped",
+    "baselineSource": "b0f7f2caee793ef3c20743cd0f259be0793cd6ec",
+    "relocatedFrom": "9f8f3d52a9728f451f143169",
+    "relocationReview": "Unchanged AI Overview GET moved from the SEO Dashboard component into its load hook when the screen was rebuilt as one view. Existing unsupported IB status is preserved; no endpoint, payload or permission change."
+  }
+]
