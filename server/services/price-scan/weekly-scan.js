@@ -2,8 +2,8 @@
 // lane RUN by itself: pick the products we spent the most on over the last 12 months
 // (booked job cost or SiteOne invoices) that have a SiteOne baseline, scan the public competitors
 // we have adapters for (DoMyOwn / Solutions / Keystone) for a cheaper published
-// per-unit price, and stage ONE price-match draft for the SiteOne rep (Mark) in
-// /admin/price-match. Nothing is emailed — a human reviews + sends the draft.
+// per-unit price, and stage ONE price-match draft in /admin/price-match. The owner is
+// emailed a copy; the SiteOne rep (Mark) gets it only when the owner sends or forwards it.
 //
 // Layering: this module is pure orchestration + DB. The browser I/O is injected
 // (scanner.runScanMany) so the assembly + opportunity mapping stay unit-tested, and
@@ -12,7 +12,8 @@
 const dbModule = require('../../models/db');
 const logger = require('../logger');
 const { runScanMany } = require('./scanner');
-const { createDraft } = require('./price-match-draft');
+const { createDraft, retireDrafts, DRAFTS_CHANGED } = require('./price-match-draft');
+const { loadPastAsks, planAsks, withYearlySaving, answerKey } = require('./asks');
 const { selectAdapterKey, getAdapter } = require('./adapters/registry');
 const { quantityToOz } = require('./extract');
 const { getVendorLoginCredentials } = require('../vendor-credentials');
@@ -76,44 +77,6 @@ function isOnHost(url, vendorWebsite) {
   const e = baseHost(hostOf(vendorWebsite) || vendorWebsite);
   if (!h || !e) return false;
   return h === e || h.endsWith(`.${e}`);
-}
-
-// Tolerant parse of a draft's `matches` (jsonb -> array, but accept a string too).
-function parseMatches(m) {
-  if (Array.isArray(m)) return m;
-  if (typeof m === 'string') { try { return JSON.parse(m); } catch { return []; } }
-  return [];
-}
-
-function shippingKey(sh) {
-  if (!sh) return '-';
-  return [sh.basis || '', Number(sh.amount) || 0].join(':');
-}
-
-// Content key for ONE opportunity line — product + competitor URL + both prices. A
-// changed price yields a new key (a genuinely new ask). Dedup is PER-MATCH, not
-// per-draft, so a later {A,B} scan when {A} is already pending re-stages only B.
-function matchKey(m) {
-  return [
-    String((m && m.product) || '').toLowerCase().trim(),
-    String((m && m.competitor && m.competitor.source_url) || ''),
-    Number(m && m.competitor && m.competitor.price) || 0,
-    Number(m && m.baseline && m.baseline.price) || 0,
-    // Delivered basis: a corrected shipping basis / amount is a different ask, not a
-    // duplicate of an older active draft that was priced on the old shipping.
-    shippingKey(m && m.competitor && m.competitor.shipping),
-    shippingKey(m && m.baseline && m.baseline.shipping),
-  ].join('|');
-}
-
-// Every per-match key currently awaiting review/send — so we never re-stage an ask
-// the operator could send to the rep twice. (Runs serialized by runExclusive, so
-// there's no concurrent-insert race against this read.)
-async function activeMatchKeys(db) {
-  const rows = await db('price_match_drafts').whereIn('status', ['pending', 'sending']).select('matches');
-  const keys = new Set();
-  for (const r of rows) for (const m of parseMatches(r.matches)) keys.add(matchKey(m));
-  return keys;
 }
 
 // Look up a vendor row by case-insensitive name.
@@ -454,7 +417,7 @@ function throwIfScanFailed(result) {
 
 // Run one weekly scan. Returns a summary; never throws. deps are injectable for tests:
 //   { db, scanMany, createDraft, selectSpecs, scrapableVendors, vendorByName, specs,
-//     vendors, activeMatchKeys, limit, selectOnly }
+//     vendors, pastAsks, limit, selectOnly }
 async function runWeeklyScan(opts = {}) {
   const db = opts.db || dbModule;
   const scanMany = opts.scanMany || runScanMany;
@@ -495,6 +458,37 @@ async function runWeeklyScan(opts = {}) {
   }
 }
 
+// The sellers that really answered this run, by product: a price we could read and check. Anything else (a failed fetch, a
+// blocked page, no price found) says nothing, so an open ask from that seller stays on the list.
+function answeredSellers(results) {
+  return new Set(results.flatMap((r) => (r.scan?.verified || []).map((entry) => answerKey(r.product?.name, entry.vendor))));
+}
+
+// Stage this run's list as THE open draft, replacing the one still waiting. Nothing new worth asking and nothing
+// outdated on it: nothing changes.
+async function stageAsks({ db, create, matches, results, pastAsks }) {
+  const past = pastAsks || await loadPastAsks(db);
+  const { duplicates, top, rest, retire } = planAsks(matches, past, answeredSellers(results));
+  const openIds = past.open.map((draft) => draft.id);
+  if (retire) await retireDrafts(db, openIds);
+  if (!top.length) {
+    logger.info('[price-scan] weekly scan: no new ask worth staging (already asked, or under $50 a year)');
+    return { duplicates, draftId: null, includedCount: 0 };
+  }
+  const row = await create(db, top, { rest, replaces: openIds });
+  return { duplicates, draftId: row ? row.id : null, includedCount: row ? row.included_count : 0 };
+}
+
+// A draft sent or dismissed while the list was planned: plan once more from what is true now.
+async function stageAsksOnce(args) {
+  try {
+    return await stageAsks(args);
+  } catch (err) {
+    if (err.code !== DRAFTS_CHANGED) throw err;
+    return stageAsks({ ...args, pastAsks: null });
+  }
+}
+
 async function scanAndStage({ db, scanMany, create, specs, vendors, opts, interrupt }) {
   // Decrypt + attach login credentials for any login-adapter vendors (Veseris account pricing).
   await (opts.attachLoginCredentials || attachLoginCredentials)(db, specs, opts);
@@ -516,6 +510,7 @@ async function scanAndStage({ db, scanMany, create, specs, vendors, opts, interr
 
   const summary = { evaluated: specs.length, scanned: 0, opportunities: 0, errors: 0, duplicates: 0 };
   const matches = [];
+  const spendOf = new Map(specs.map((spec) => [spec.product.name, spec.spend]));
   for (const r of results) {
     if (r.error) {
       summary.errors += 1;
@@ -524,7 +519,7 @@ async function scanAndStage({ db, scanMany, create, specs, vendors, opts, interr
     }
     summary.scanned += 1;
     const match = opportunityToMatch(r.product, r.scan);
-    if (match) { matches.push(match); summary.opportunities += 1; }
+    if (match) { matches.push(withYearlySaving(match, spendOf.get(match.product))); summary.opportunities += 1; }
   }
 
   // Per-vendor diagnostics — makes a 0-opportunity run interpretable.
@@ -540,23 +535,8 @@ async function scanAndStage({ db, scanMany, create, specs, vendors, opts, interr
   summary.fetchFailed = failedProducts.length;
   const failure = interrupt.signal ? 'interrupted' : (degraded ? 'degraded' : null);
 
-  let draftId = null;
-  let includedCount = 0;
-  if (matches.length) {
-    // Drop any opportunity already covered by a pending/sending draft (PER-MATCH, so
-    // {A} pending + a new {A,B} scan stages only B) — a retry or next week's run
-    // can't re-stage an ask the operator could send to the rep twice.
-    const seen = opts.activeMatchKeys || await activeMatchKeys(db);
-    const fresh = matches.filter((m) => !seen.has(matchKey(m)));
-    summary.duplicates = matches.length - fresh.length;
-    if (!fresh.length) {
-      logger.info('[price-scan] weekly scan: all opportunities already covered by an active draft — nothing new to stage');
-    } else {
-      const row = await create(db, fresh);
-      draftId = row ? row.id : null;
-      includedCount = row ? row.included_count : 0;
-    }
-  }
+  const { duplicates, draftId, includedCount } = await stageAsksOnce({ db, create, matches, results, pastAsks: opts.pastAsks });
+  summary.duplicates = duplicates;
   logger.info(`[price-scan] weekly scan: ${summary.evaluated} eval, ${summary.scanned} scanned, ${summary.productsMatched} matched, ${summary.opportunities} opps, ${summary.duplicates} dup, ${summary.errors} err, ${summary.fetchFailed} fetch-failed -> draft ${draftId || 'none'} (${includedCount} items)${failure ? ` [${failure}${interrupt.signal ? ` by ${interrupt.signal}` : ''}]` : ''}; per-vendor=${JSON.stringify(summary.vendorBreakdown)}`);
   if (failure) {
     return { ok: false, reason: failure, ...(interrupt.signal ? { signal: interrupt.signal } : {}), ...summary, draftId, includedCount, failedProducts };
@@ -586,9 +566,6 @@ module.exports = {
   attachLoginCredentials,
   LOGIN_ADAPTER_KEYS,
   scrapableVendors,
-  matchKey,
-  activeMatchKeys,
-  parseMatches,
   vendorByName,
   SCRAPABLE_ADAPTER_KEYS,
   APPROVED_STATES,

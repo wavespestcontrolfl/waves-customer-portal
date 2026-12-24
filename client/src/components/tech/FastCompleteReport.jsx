@@ -18,7 +18,7 @@ import { ActionFeedback, Button, Field, Input, Textarea, cn } from '../ui';
 import { WavesFace } from '../WavesIcons';
 import OptionalOutlineReuseBanner from './OptionalOutlineReuseBanner';
 import NoteBoxPhotos from '../schedule/NoteBoxPhotos';
-import { reconcileDependentFindingSelections, specialtyCompletedWorkWithoutAction } from '../../lib/service-completion-presets';
+import { reconcileDependentFindingSelections, specialtyCompletedWorkWithoutAction, specialtyFindingActionConflict } from '../../lib/service-completion-presets';
 import { rodentTrapCountOutWarning, typedFieldLabel, typedFieldRequiredNow } from '../../lib/typed-findings-rules';
 import { formatETDateOnly } from '../../lib/timezone';
 import '../../styles/tech-workflow.css';
@@ -620,7 +620,7 @@ function withLine(photoCount, traced) {
 // and nobody picked; Change is the tech's own pick and the words it came from
 // no longer show beside it. The report and the completion are written from
 // this record.
-export const EMPTY_LANE_RECORD = Object.freeze({ areas: [], values: {}, heard: { areas: {}, values: {} }, picked: [] });
+export const EMPTY_LANE_RECORD = Object.freeze({ areas: [], values: {}, actions: [], heard: { areas: {}, values: {}, actions: {} }, picked: [] });
 const LANE_TITLES = {
   bed_bug_treatment: 'Bed bug',
   fire_ant: 'Fire ant',
@@ -628,17 +628,46 @@ const LANE_TITLES = {
   bee_wasp_removal: 'Bee & wasp',
   mud_dauber_removal: 'Mud dauber',
   mosquito: 'Mosquito',
+  mosquito_misting_service: 'Misting system',
+  mosquito_misting_install: 'Misting install',
+  dethatching: 'Dethatching',
+  plugging: 'Plugging',
+  top_dressing: 'Top dressing',
+  lawn_soil_test: 'Soil test',
 };
 
-// The record after a read (the lane reader's answer): the areas while none
+// The work the sheet offers: never the inspection-only or deferred choices,
+// which end the visit another way and stay on the full form.
+const workActions = (preset) => preset.protocols.filter((action) => action.exclusive !== true);
+
+// What the record's work still needs before Complete ('' when nothing).
+export function laneWorkHold(preset, record, productCount) {
+  if (!record.actions.length && !productCount) return 'Pick the work you did (Change beside Work done), or add the product you applied.';
+  const applied = !productCount && workActions(preset).find((action) => action.treatmentApplied && record.actions.includes(action.label));
+  if (applied) return `Add the product you applied for “${applied.label}”.`;
+  const findings = Object.values(record.values);
+  return specialtyFindingActionConflict(preset, findings, record.actions)
+    || (specialtyCompletedWorkWithoutAction(preset, findings, record.actions) ? 'Pick the work you did: tap Change beside Work done.' : '');
+}
+
+
+// A list on the record (the places, the work done) after a read: what the
+// lane offers of what was heard, only while nothing is on it and nobody picked.
+function heardList(record, key, entries, entryKey, offered) {
+  if (record[key].length || record.picked.includes(key)) return [record[key], record.heard[key]];
+  const kept = entries.filter((entry) => offered.includes(entry[entryKey]));
+  return [kept.map((entry) => entry[entryKey]), Object.fromEntries(kept.map((entry) => [entry[entryKey], entry.quote]))];
+}
+
+// The record after a read (the lane reader's answer): the places and the work while none
 // are set or picked, and a group's value when the group is empty, nobody
 // picked it, and the value sits with what is chosen by the tap's own rule (a
 // value that would drop a chosen one stays unpicked).
 export function mergeLaneRecord(record, facts, preset) {
   if (facts?.status !== 'read' || !preset) return record;
   const picked = new Set(record.picked);
-  const fillAreas = !record.areas.length && !picked.has('areas');
-  const areas = fillAreas ? facts.areas.filter((entry) => preset.areas.includes(entry.area)) : [];
+  const [areas, heardAreas] = heardList(record, 'areas', facts.areas, 'area', preset.areas);
+  const [actions, heardActions] = heardList(record, 'actions', facts.actions || [], 'action', workActions(preset).map((action) => action.label));
   const values = { ...record.values };
   const heardValues = { ...record.heard.values };
   for (const finding of facts.findings) {
@@ -652,15 +681,7 @@ export function mergeLaneRecord(record, facts, preset) {
       heardValues[group.key] = { value: finding.value, quote: finding.quote };
     }
   }
-  return {
-    ...record,
-    areas: fillAreas ? areas.map((entry) => entry.area) : record.areas,
-    values,
-    heard: {
-      areas: fillAreas ? Object.fromEntries(areas.map((entry) => [entry.area, entry.quote])) : record.heard.areas,
-      values: heardValues,
-    },
-  };
+  return { ...record, areas, actions, values, heard: { areas: heardAreas, actions: heardActions, values: heardValues } };
 }
 
 // The tech's own pick: a place toggled, or a group's value set (or cleared,
@@ -671,10 +692,10 @@ export function mergeLaneRecord(record, facts, preset) {
 // it (Codex P2 r3 on #5632, the typed record's rule).
 export function changeLaneRecord(record, key, value, preset) {
   const picked = [...new Set([...record.picked, key])];
-  if (key === 'areas') {
-    const areas = record.areas.includes(value) ? record.areas.filter((area) => area !== value) : [...record.areas, value];
-    const heardAreas = Object.fromEntries(Object.entries(record.heard.areas).filter(([area]) => area !== value));
-    return { ...record, areas, picked, heard: { ...record.heard, areas: heardAreas } };
+  if (key === 'areas' || key === 'actions') {
+    const list = record[key].includes(value) ? record[key].filter((item) => item !== value) : [...record[key], value];
+    const heardList = Object.fromEntries(Object.entries(record.heard[key]).filter(([item]) => item !== value));
+    return { ...record, [key]: list, picked, heard: { ...record.heard, [key]: heardList } };
   }
   const group = preset.findingGroups.find((item) => item.key === key);
   const kept = reconcileDependentFindingSelections(preset, Object.values(record.values), group, value);
@@ -686,21 +707,18 @@ export function changeLaneRecord(record, key, value, preset) {
   return { ...record, values, picked, heard: { ...record.heard, values: heardValues } };
 }
 
-// Whether the completion would refuse this record without an action beside
-// it: a lane whose closeout defines its work state takes a completed-work
-// finding only with the work performed (specialtyCompletedWorkWithoutAction,
-// the client mirror of the server's rule), and the sheet records no actions.
-// None of the six voice lanes defines a work state today.
-export const laneRecordNeedsAction = (preset, record) => !!specialtyCompletedWorkWithoutAction(preset, Object.values(record.values), []);
-
 // "<Lane> record heard from you": each field with what was heard and a
 // Change; a group the note left unclear asks to be picked.
 export function LaneRecordCard({ lane, preset, record, unclear = [], readFailed = false, locked, onChange }) {
   const [open, setOpen] = useState(null);
   const titleId = useId();
-  const areaQuotes = [...new Set(record.areas.map((area) => record.heard.areas[area]).filter(Boolean))];
+  const listRow = (key, label, options) => ({
+    key, label, options, multi: true, value: record[key].join(' · '),
+    quotes: [...new Set(record[key].map((item) => record.heard[key][item]).filter(Boolean))],
+  });
   const rows = [
-    { key: 'areas', label: 'Where', value: record.areas.join(' · '), quotes: areaQuotes, options: preset.areas, multi: true },
+    listRow('areas', 'Where', preset.areas),
+    listRow('actions', 'Work done', workActions(preset).map((action) => action.label)),
     ...preset.findingGroups.map((group) => {
       const heard = record.heard.values[group.key];
       return {
@@ -745,7 +763,7 @@ export function LaneRecordCard({ lane, preset, record, unclear = [], readFailed 
                   key={option}
                   label={option}
                   disabled={locked}
-                  pressed={row.multi ? record.areas.includes(option) : row.value === option}
+                  pressed={row.multi ? record[row.key].includes(option) : row.value === option}
                   onClick={() => {
                     onChange(row.key, row.multi || row.value !== option ? option : '');
                     // One value per finding: the pick is the answer. Places

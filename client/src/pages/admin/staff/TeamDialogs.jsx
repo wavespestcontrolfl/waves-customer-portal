@@ -276,7 +276,7 @@ export function CapabilitiesDialog({ tech, onClose, onSaved, showToast }) {
       return !was || was.state === "unset" || was.state !== r.state || (was.notes || "") !== r.notes.trim();
     });
     if (!dirty.length) {
-      showToast("No capability changes to save");
+      showToast("No skill changes to save");
       onClose();
       return;
     }
@@ -288,12 +288,12 @@ export function CapabilitiesDialog({ tech, onClose, onSaved, showToast }) {
       });
       const res = await adminFetch(`/admin/timetracking/technicians/${tech.id}/capabilities`, { method: "PUT", body: JSON.stringify({ capabilities }) });
       const count = res?.futureAssignedVisits?.length || 0;
-      showToast(count ? `Capabilities saved — ${count} upcoming visit${count === 1 ? "" : "s"} in a category now off; reassign on the Schedule` : "Capabilities saved");
+      showToast(count ? `Skills saved — ${count} upcoming visit${count === 1 ? "" : "s"} in a category now off; reassign on the Schedule` : "Skills saved");
       onSaved();
       onClose();
     } catch (e) {
       const stale = e?.status === 409;
-      showToast(stale ? "Someone else changed this technician's capabilities — reloaded, please review and save again" : "Failed: " + errMessage(e), { error: true });
+      showToast(stale ? "Someone else changed this technician's skills — reloaded, please review and save again" : "Failed: " + errMessage(e), { error: true });
       if (stale) setAttempt((n) => n + 1);
     }
     setSaving(false);
@@ -304,16 +304,16 @@ export function CapabilitiesDialog({ tech, onClose, onSaved, showToast }) {
     <UiSurface density="comfortable">
       <Dialog open onClose={close}>
         <DialogHeader>
-          <DialogTitle>Capabilities for {tech.name}</DialogTitle>
+          <DialogTitle>Skills for {tech.name}</DialogTitle>
         </DialogHeader>
         <DialogBody className="grid gap-6">
           {loadError && (
             <div role="alert" className="grid justify-items-start gap-3">
-              <p className="m-0 text-ui-body text-alert-fg">Could not load capabilities: {loadError}</p>
+              <p className="m-0 text-ui-body text-alert-fg">Could not load skills: {loadError}</p>
               <Button onClick={() => setAttempt((n) => n + 1)}>Retry</Button>
             </div>
           )}
-          {!loadError && !rows && <p role="status" className="m-0 text-ui-body text-ink-secondary">Loading capabilities…</p>}
+          {!loadError && !rows && <p role="status" className="m-0 text-ui-body text-ink-secondary">Loading skills…</p>}
           {rows?.map((r) => (
             <CapabilityRow key={r.service_category} row={r} onChange={(patch) => setRows((prev) => prev.map((x) => (x.service_category === r.service_category ? { ...x, ...patch } : x)))} />
           ))}
