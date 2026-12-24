@@ -78,10 +78,12 @@ async function allCustomers() {
 }
 
 /** The customer's open visits from today on, soonest first. */
+const VISIT_COLUMNS = ['id', 'scheduled_date', 'window_start', 'service_type', 'property_id', 'technician_id', 'service_address_line1', 'service_address_city'];
+
 async function openVisits(customerId, now = new Date()) {
   const rows = await db('scheduled_services').where({ customer_id: customerId }).where('scheduled_date', '>=', etDateString(now))
     .whereNotIn('status', TERMINAL_APPOINTMENT_STATUSES).orderBy([{ column: 'scheduled_date' }, { column: 'window_start' }]).limit(60)
-    .select('id', 'scheduled_date', 'window_start', 'service_type', 'property_id');
+    .select(VISIT_COLUMNS);
   return rows.map((row) => ({ ...row, date: dateOnlyString(row.scheduled_date), time: String(row.window_start || '').slice(0, 5) }));
 }
 
@@ -90,7 +92,7 @@ async function comingVisits(customerId, now = new Date()) {
   const { liveStops } = require('../visit-tech-relay');
   const rows = await liveStops(db('scheduled_services').where({ customer_id: customerId }).where('scheduled_date', '>=', etDateString(now)), db)
     .whereRaw(placedOrLegacySql()).orderBy([{ column: 'scheduled_date' }, { column: 'window_start' }]).limit(60)
-    .select('id', 'scheduled_date', 'window_start', 'service_type', 'property_id', 'technician_id');
+    .select(VISIT_COLUMNS);
   return rows.map((row) => ({ ...row, date: dateOnlyString(row.scheduled_date), time: String(row.window_start || '').slice(0, 5) }));
 }
 
@@ -364,7 +366,11 @@ const knownWords = (fields, { customer }) => [fields.person, `${norm(fields.pers
 
 // A text that calls a treatment safe, or says how long to stay off, must follow the label: today's path has those facts and rules.
 // "Safe once dry" is our own way to say it (AGENTS.md).
-const ABOUT_SAFETY = /\b(?:safe(?:ly)?(?! (?:once|when|as soon as) (?:\w+ ){0,3}dr(?:y|ies|ied)\b)|harmless|(?:non ?)?toxic|poison(?:ous)?|re ?entry|epa)\b|\b(?:keep|stay|wait|dry|dries|leave|let)\b.*\b(?:\d+|an?|few|couple(?: of)?) (?:minutes?|hours?|days?)\b/;
+const A_WHILE = '(?:\\w+ )?(?:\\d+|an?|few|couple(?: of)?) (?:minutes?|hours?|days?)';
+const WHO_OR_WHERE = '(?:dogs?|cats?|pets?|puppy|kids?|children|baby|people|every(?:one|body)|lawn|grass|yard|walk|play|go (?:back )?(?:in|out|on)|back (?:in|out|on)(?:side)?)';
+const ABOUT_SAFETY = new RegExp([/\b(?:safe(?:ly)?(?! (?:once|when|as soon as) (?:\w+ ){0,3}dr(?:y|ies|ied)\b)|harmless|(?:non ?)?toxic|poison(?:ous)?|re ?entry|epa)\b/.source, `\\b(?:keep|stay|wait|dry|dries|leave|let)\\b.*\\b${A_WHILE}\\b`,
+  `\\b${WHO_OR_WHERE}\\b.*\\b(?:after|for|until|at least|within) ${A_WHILE}\\b`, `\\b(?:after|for|at least) ${A_WHILE}\\b.*\\b${WHO_OR_WHERE}\\b`,
+  `\\b(?:can|ok|okay|fine|may)\\b.*\\b${WHO_OR_WHERE}\\b.*\\bin ${A_WHILE}\\b`].join('|'));
 // "When is MY next stop at Tom's": another technician's visit is no answer.
 const HIS_OWN = /\b(?:my|i)\b/;
 
@@ -446,6 +452,12 @@ const REALLY_BOOKED = new Set(['cancel_visit', 'next_visit']); // what is read a
 const MOVES = /\b(?:move|push|bump|slide|shift|reschedule|change)\b/i;
 const WITH_A_DAY = new Set([...ON_A_VISIT, 'book_visit']);
 
+/** He said the street or the city, and a visit is at another home of this customer. */
+function atAnotherHome({ customer, visits, exact }, street) {
+  if (!customer.address || !(street || (customer.city && ` ${norm(exact)} `.includes(` ${customer.city} `)))) return false;
+  return visits.some((v) => norm(v.service_address_line1) && (streetKey(v.service_address_line1) !== streetKey(customer.address) || (v.service_address_city && norm(v.service_address_city) !== customer.city)));
+}
+
 // The customer's visits on ctx, and for a move or a technician the one visit meant. Returns a question, today's path, or null.
 async function addVisits(fields, ctx, find) {
   if (visitNotFollowed(fields.action, ctx.words)) return bar('visit_not_followed');
@@ -455,9 +467,11 @@ async function addVisits(fields, ctx, find) {
   if (pointed.kind) return pointed;
   ctx.pointed = pointed;
   ctx.visits = await (REALLY_BOOKED.has(fields.action) ? find.comingVisits : find.openVisits)(ctx.customer.id, ctx.now);
+  if (atAnotherHome(ctx, fields.street)) return bar('visit_at_another_home');
   if (!ON_A_VISIT.has(fields.action)) return null;
   const picked = pickVisit(ctx.visits, fields, { ...ctx.said, pointed, next: NEXT_VISIT.test(norm(ctx.words)) }, ctx.screen);
   ctx.visit = picked.visit;
+  if (ctx.visit && /\bmy\b/.test(norm(ctx.words)) && String(ctx.visit.technician_id) !== String(ctx.technicianId)) return bar('not_his_visit'); // "cancel my next visit with Jane"
   return picked.visit ? null : picked;
 }
 

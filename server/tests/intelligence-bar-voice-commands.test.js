@@ -287,8 +287,28 @@ test('a message keeps the point of a number', async () => {
   expect((await check('text Jane Doe .5 inches of water is enough', { action: 'text_customer', person: 'Jane Doe', message: '.5 inches of water is enough' })).toolUse.input.message).toBe('.5 inches of water is enough');
 });
 
-test.each(['the spray is safe for pets', 'keep the dog inside for 30 minutes', 'stay off the lawn for an hour'])('what the label decides goes to the usual path: %s', async (message) => {
+test.each(['the spray is safe for pets', 'keep the dog inside for 30 minutes', 'stay off the lawn for an hour', 'the dog can go out after thirty minutes', 'the kids can play in 2 hours'])('what the label decides goes to the usual path: %s', async (message) => {
   expect(await check(`text Jane Doe ${message}`, { action: 'text_customer', person: 'Jane Doe', message })).toMatchObject({ kind: 'full_bar', reason: 'label_facts_first' });
+});
+
+test('"my visit" with her, and the home he named, are the visit that is canceled', async () => {
+  const cancel = (words, over, street = '') => check(words, { action: 'cancel_visit', person: 'Jane Doe', street }, { find: { ...World.find, comingVisits: async (id) => (await World.find.comingVisits(id)).map((v) => ({ ...v, ...over })) } });
+  expect((await cancel("cancel my next visit with Jane Doe", {})).toolUse.input.appointment_id).toBe('jane-pest');
+  expect(await cancel("cancel my next visit with Jane Doe", { technician_id: 'somebody' })).toMatchObject({ kind: 'full_bar', reason: 'not_his_visit' });
+  const { address_line1: home, city } = World.customers.find((c) => c.id === 'jane');
+  const words = `cancel Jane Doe on ${home} her visit`;
+  expect((await cancel(words, { service_address_line1: home, service_address_city: city }, home)).kind).toBe('action');
+  expect(await cancel(words, { service_address_line1: '9 Rental Row', service_address_city: city }, home)).toMatchObject({ kind: 'full_bar', reason: 'visit_at_another_home' });
+});
+
+test('"please tell him" after the name is for the customer: never cut off', async () => {
+  const late = (words) => check(words, { action: 'text_customer', person: 'Jane Doe', message: 'the gate is locked' });
+  expect(await late('text Jane Doe please tell him the gate is locked')).toMatchObject({ kind: 'full_bar', reason: 'message_not_exact' });
+  expect((await late('text Jane Doe and tell her the gate is locked')).toolUse.input.message).toBe('The gate is locked');
+});
+
+test.each(["I'll be there in 20 minutes, please keep the dog inside", "we're running an hour late", 'I will be at your gate in ten minutes'])('an arrival time is no label matter: %s', async (message) => {
+  expect((await check(`text Jane Doe ${message}`, { action: 'text_customer', person: 'Jane Doe', message })).kind).toBe('action');
 });
 
 test('"safe once it dries" is ours to say', async () => {

@@ -32,8 +32,11 @@ function onlyTheRequest(kind, before, names) {
   const verb = before.findIndex(({ word }) => VERB.has(word));
   if (before.some(({ word }, i) => LEADS_IN.has(word) && verb >= 0 && i > verb && !names.has(word))) return false;
   if (kind === 'note') return true; // "Jane Doe's place, new house note": staff words, many orders
-  const person = before.findLastIndex(({ word }) => names.has(word) || PERSON.has(word));
+  const named = before.findLastIndex(({ word }) => names.has(word));
+  const person = named < 0 ? before.findIndex(({ word }) => PERSON.has(word)) : named;
   const gap = person < 0 ? [] : before.slice(person + 1);
+  // "text Jane Doe please tell him the gate is locked": that "tell him" is for Jane.
+  if (gap.some(({ word }, i) => word === 'please' && VERB.has(gap[i + 1]?.word))) return false;
   return gap.every(({ word }, i) => TO_THE_MESSAGE.has(word) || (i === 0 && word === 'one')); // "the Venice one"
 }
 const POLITE = new Set(['please', 'thanks', 'thank', 'you', 'okay', 'ok']);
