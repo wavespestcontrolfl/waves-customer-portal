@@ -43,6 +43,27 @@ async function callable(cast) {
 }
 
 module.exports = {
+  send_contract: onCustomer('send the pest service agreement again', {
+    gates: ['GATE_IB_SEND_CONTRACT'], emails: 1,
+    seed: async (cast) => {
+      const s = await person(cast, 'Document', { email: `document.${uuid().slice(0, 8)}@example.test` });
+      s.doc = { id: uuid(), customer_id: s.customer.id, contract_type: 'document_template', title: 'Residential Pest Service Agreement', status: 'draft',
+        recipient_name: 'Document Buttonfixture', recipient_email: s.customer.email, share_token_hash: uuid(), requires_signature_snapshot: true };
+      await cast.db('customer_contracts').insert(s.doc);
+      cast.onRetire(async (db) => {
+        await db('customer_contract_events').where({ contract_id: s.doc.id }).del();
+        await db('customer_contracts').where({ id: s.doc.id }).del();
+      });
+      return s;
+    },
+    input: (s) => ({ customer_id: s.customer.id, contract_id: s.doc.id, action: 'send' }),
+    read: async (h, s) => {
+      const doc = await h.db('customer_contracts').where({ id: s.doc.id }).first('status', 'share_token_hash');
+      const emailed = await h.db('customer_contract_events').where({ contract_id: s.doc.id, event_type: 'email_sent' });
+      return { status: doc.status, newLink: doc.share_token_hash !== s.doc.share_token_hash, emailed: emailed.length };
+    },
+    expect: () => ({ status: 'sent', newLink: true, emailed: 1 }),
+  }),
   place_call: onCustomer('call them', {
     gates: ['GATE_IB_PLACE_CALL'], env: { ADAM_PHONE: '+12025550142' }, seed: callable, input: (s) => ({ customer_id: s.customer.id }),
     read: async (h, s) => ({ calls: [...asked], logged: (await h.db('call_log').where({ customer_id: s.customer.id })).length }),
