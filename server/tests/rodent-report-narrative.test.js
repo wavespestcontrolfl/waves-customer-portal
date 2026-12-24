@@ -87,6 +87,9 @@ test('groundingFacts keeps only usable facts', () => {
   // bait-station programs get consumption semantics instead
   expect(groundingFacts(input({ stationProgram: 'rodent', stationSummary: { total: 4, checked: 4, activity: 2, serviced: 0, inaccessible: 0 } })).stations)
     .toEqual({ program: 'rodent', total: 4, checked: 4, stationsWithBaitConsumption: 2, serviced: 0, inaccessible: 0 });
+  // stations installed on this visit were not checked, so no fact says so
+  expect(groundingFacts(input({ stationProgram: 'rodent', stationSummary: { total: 4, checked: 4, activity: 0, serviced: 0, inaccessible: 0, installed: true } })).stations)
+    .toEqual({ program: 'rodent', stationsInstalledThisVisit: 4 });
   expect(facts.photoEvidence).toHaveLength(1);
   expect(facts.nextVisit).toMatchObject({ date: 'Monday, August 3', window: '8–10 AM' });
 
