@@ -214,6 +214,7 @@ CURATED_PREVIEW_TOOL_NAMES.add('switch_visit_to_annual_prepay');
 CURATED_PREVIEW_TOOL_NAMES.add('schedule_sms');
 // mark_en_route: its card lines come from its own preview (en-route-tools.js cardLines). It messages the customer.
 CURATED_PREVIEW_TOOL_NAMES.add('mark_en_route');
+CURATED_PREVIEW_TOOL_NAMES.add('add_house_note');
 // split_visit: its card lines come from its own preview (split-visit-tools.js cardLines). It messages nobody.
 CURATED_PREVIEW_TOOL_NAMES.add('split_visit');
 // complete_visit: its card lines come from its own preview (complete-visit-tools.js cardLines).
@@ -300,6 +301,7 @@ const ACTION_LABELS = {
   update_customer: 'Update customer record',
   bulk_update_customers: 'Update multiple customers',
   update_property_access: 'Update property access notes',
+  add_house_note: 'Add to the house note',
   merge_customers: 'Merge duplicate customer',
   delete_duplicate_customer: 'Delete empty duplicate customer',
   add_customer_property: 'Add saved property',
@@ -454,6 +456,8 @@ const OWN_CARD_LINES = {
   new_contract: (p) => require('./new-contract-tools').cardLines(p),
   // The amount, who was paid, the category and any look-alike already in the books.
   enter_expense: (p) => require('./enter-expense-tools').cardLines(p),
+  // The words that are added, and that nothing is replaced.
+  add_house_note: (p) => require('./house-note-tools').cardLines(p),
 };
 
 // Tools that contact the customer only when their preview says so (notifies_customer), and how the card says it.

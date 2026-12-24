@@ -218,6 +218,7 @@ const WRITE_TWO_STEP = [
   'set_estimate_presentation',
   'create_customer',
   'update_property_access',
+  'add_house_note',
   'optimize_all_routes',
   'optimize_tech_route',
   'assign_technician',
@@ -745,6 +746,7 @@ const UNCONFIRMED_CALLS = [
     }],
     ['tools', 'executeTool', 'create_customer', { first_name: 'Contract', phone: '9415550100' }],
     ['tools', 'executeTool', 'update_property_access', { customer_id: 'cust-1', pets_secured_plan: 'Keep screen doors closed' }],
+    ['house-note-tools', 'executeHouseNoteTool', 'add_house_note', { customer_id: 'cust-1', note: 'The dog is friendly' }, { customers: [{ id: 'cust-1', first_name: 'Pat', last_name: 'Tester' }] }],
     // The seeded lead's first name differs, so the preview reaches the gate
     // with a real diff to show (an identical value is refused before it).
     ['leads-tools', 'executeLeadsTool', 'update_lead_contact', { lead_id: 'lead-1', first_name: 'Roadie' }],

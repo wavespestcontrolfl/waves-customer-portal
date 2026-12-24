@@ -95,6 +95,7 @@ const MODULES = [
   ['send-contract-tools', 'SEND_CONTRACT_TOOLS', 'executeSendContractTool'],
   ['new-contract-tools', 'NEW_CONTRACT_TOOLS', 'executeNewContractTool'],
   ['enter-expense-tools', 'ENTER_EXPENSE_TOOLS', 'executeEnterExpenseTool'],
+  ['house-note-tools', 'HOUSE_NOTE_TOOLS', 'executeHouseNoteTool'],
   ['prepay-switch-tools', 'PREPAY_SWITCH_TOOLS', 'executePrepaySwitchTool'],
   ['schedule-sms-tools', 'SCHEDULE_SMS_TOOLS', 'executeScheduleSmsTool'],
   ['invoice-edit-tools', 'INVOICE_EDIT_TOOLS', 'executeInvoiceEditTool'],
