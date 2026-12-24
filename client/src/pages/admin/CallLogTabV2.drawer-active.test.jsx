@@ -161,7 +161,7 @@ describe("CallLogTabV2 Customer 360 drawer deactivation and router hash sync", (
         if (u.includes("/admin/call-recordings/audio/")) {
           return { ok: true, status: 200, blob: async () => new Blob(["mp3"], { type: "audio/mpeg" }) };
         }
-        if (u.includes("waiting=1")) return { ok: true, json: async () => ({ calls: [] }) };
+        if (/waiting=1|promised=1/.test(u)) return { ok: true, json: async () => ({ calls: [] }) };
         if (u.includes("/ai/admin/calls") && !u.includes("route-calibration")) {
           listCallsCount += 1;
           const rows = [

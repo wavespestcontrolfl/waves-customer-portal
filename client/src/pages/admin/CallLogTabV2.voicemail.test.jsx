@@ -238,6 +238,15 @@ describe("CallLogTabV2 voicemail view", () => {
     expect(saved[0]).toMatchObject({ verdict: "deny", note: "routing" });
   });
 
+  it("follows along in a voicemail that is not among the latest calls", async () => {
+    const text = "Please call me about ants";
+    const synced = { ...CALLS[0], recording_available: true, transcript_structured: { segments: [{ speaker: "caller", start_ms: 0, end_ms: 2000, text }] } };
+    vi.stubGlobal("fetch", vi.fn(async (url) => ok({ calls: String(url).includes("voicemail=1") ? [synced] : [] })));
+    render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Nora Open" }));
+    expect(screen.getByRole("button", { name: "Transcript" })).toBeInTheDocument();
+  });
+
   it("shows the whole voicemail once its row is opened", async () => {
     stubFetch([]);
     render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);

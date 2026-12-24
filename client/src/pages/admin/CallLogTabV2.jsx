@@ -564,6 +564,7 @@ export function SandyTransferCard({ handoff }) {
   );
 }
 
+const NO_ROWS = []; // one array, so playback does not re-read every transcript
 // The Voicemail filter's own list (/ai/admin/calls?voicemail=1): every voicemail in the last 30 days
 // (voicemail-inbox.js WINDOW_DAYS), never the Calls search or page. Re-read with the call list (refreshKey) and each
 // minute while shown, so a return made anywhere (a text delivered after Text back) moves its voicemail to Done.
@@ -587,7 +588,7 @@ function useVoicemailList(view, active, refreshKey) {
     const timer = setInterval(() => { if (document.visibilityState !== "hidden") setTick((n) => n + 1); }, VOICEMAIL_POLL_MS);
     return () => clearInterval(timer);
   }, [enabled]);
-  return { rows: list.rows || [], loaded: list.rows !== null, error: list.error, version: list.version, reload: () => setTick((n) => n + 1) };
+  return { rows: list.rows || NO_ROWS, loaded: list.rows !== null, error: list.error, version: list.version, reload: () => setTick((n) => n + 1) };
 }
 
 function useRetainedCallsRefresh(active, loadCalls) {
@@ -795,16 +796,17 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   // the list, and parsing 200 structured transcripts on each tick would
   // stutter the highlight.
   const [callsError, setCallsError] = useState(false);
+  const voicemailList = useVoicemailList(view, active, calls);
   const syncedSegmentsById = useMemo(() => {
     const map = new Map();
-    if (callsError) return map;
-    for (const c of calls.concat(sortedHistory?.rows || [])) {
+    // Voicemail reads its own list, so it does not depend on the calls that loaded.
+    for (const c of voicemailList.rows.concat(callsError ? [] : calls, callsError ? [] : sortedHistory?.rows || [])) {
       if (!c?.recording_available || !c.transcript_structured) continue;
       const segs = parseTranscriptSegments(c.transcript_structured);
       if (segs.length && segmentsMatchTranscript(segs, c.transcription)) map.set(c.id, segs);
     }
     return map;
-  }, [calls, sortedHistory, callsError]);
+  }, [calls, sortedHistory, callsError, voicemailList.rows]);
   // Evidence "Jump": the intelligence panel hands a verbatim quote to the
   // transcript, which opens and marks it so the office can check a promise
   // against the words in seconds instead of replaying the audio.
@@ -1111,7 +1113,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   };
 
 
-  const voicemailList = useVoicemailList(view, active, calls);
   const deadAirVoicemails = voicemailList.rows.filter(isDeadAirVm);
   const voicemailCalls = voicemailList.rows.filter(
     (c) => isVoicemailCall(c) && (showDeadAir || !isDeadAirVm(c)),
@@ -1154,7 +1155,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
         callId={c.id}
         onJumpToQuote={c.transcription ? (quote) => jumpToQuote(c.id, quote) : null}
         onPlayAt={c.recording_available ? (ms) => playerRefs.current.get(c.id)?.seekTo(ms / 1000) : null}
-        onCallChanged={loadCalls}
+        onCallChanged={() => { waiting.retry(); return loadCalls(); }}
         refreshKey={[c.processing_status, c.processing_generation, c.updated_at].map((v) => v ?? "").join("|")}
       >
         {c.routeDecision && <CallRouteReview call={c} result={routeFeedbackResult} saving={!!routeFeedbackSavingId} onFeedback={handleRouteFeedback} />}

@@ -26,7 +26,7 @@ let listed;
 let linked;
 let requests;
 
-const listUrls = () => requests.filter((r) => r.method === "GET" && /\/ai\/admin\/calls\?(?!id=|waiting=)/.test(r.url)).map((r) => r.url);
+const listUrls = () => requests.filter((r) => r.method === "GET" && /\/ai\/admin\/calls\?(?!id=|waiting=|promised=)/.test(r.url)).map((r) => r.url);
 const posts = (path) => requests.filter((r) => r.method === "POST" && r.url.includes(path));
 
 function answer(url, method) {

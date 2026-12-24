@@ -555,6 +555,13 @@ describe("CallLogTabV2 C2-11 & C2-29 regressions", () => {
   });
 });
 
+const INTELLIGENCE = {
+  call_id: "3", summary: null, outcome: {}, intent: { pests_observed: [] }, property: {}, appointment: {}, prices: {}, objections: [], buying_signals: [],
+  links: { customer_link: {} }, recordings: { additional: [], superseded: [] }, processing: { phase: "complete" },
+  outcomes: { lead: null, estimates: [], appointments: [], invoices: [], revenue_cents: 0 },
+  commitments: [{ id: "p1", party: "waves", kind: "callback", description: "Call Dana about the quote", status: "open", source: "ai", evidence: [] }],
+};
+
 describe("CallLogTabV2 Call back section", () => {
   const at = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
   const call = (id, name, over) => ({ id, first_name: name, direction: "inbound", from_phone: `+1941555010${id}`, answered_by: "human", created_at: at(1), ...over });
@@ -563,11 +570,15 @@ describe("CallLogTabV2 Call back section", () => {
   const promised = call("3", "Dana");
   const plain = call("4", "Priya");
   const older = call("5", "Olive", { answered_by: "voicemail", transcription: "Please call me", created_at: at(20) });
+  let promises;
+  let oldPromised;
   let waiting;
   let down;
   let writes;
   beforeEach(() => {
     waiting = [missed, stale, older];
+    promises = [{ call_log_id: "3", description: "Call Dana about the quote" }];
+    oldPromised = [];
     down = () => false;
     writes = [];
     vi.stubGlobal("fetch", vi.fn(async (url, opts = {}) => {
@@ -580,7 +591,9 @@ describe("CallLogTabV2 Call back section", () => {
         return ok({ id: "1", voicemail_done_at: opts.method === "POST" ? at(0) : null, voicemail_reopened_at: opts.method === "POST" ? null : new Date(Date.now() + 1000).toISOString() });
       }
       if (u.includes("waiting=1")) return ok({ calls: waiting });
-      if (u.includes("/commitments/open")) return ok({ commitments: [{ call_log_id: "3", description: "Call Dana about the quote" }] });
+      if (u.includes("/commitments/open")) return ok({ commitments: promises });
+      if (u.includes("/intelligence")) return ok({ features: { commitments: true, admin: true }, intelligence: INTELLIGENCE });
+      if (u.includes("promised=1")) return ok({ calls: oldPromised });
       if (u.includes("search=")) return ok({ calls: [missed, plain] });
       return ok(u.includes("/ai/admin/calls?") ? { calls: [plain, missed, promised, stale] } : {});
     }));
@@ -600,6 +613,25 @@ describe("CallLogTabV2 Call back section", () => {
     expect(screen.getByText("Call Dana about the quote")).toBeInTheDocument();
     // Only the section that needs a call has buttons.
     expect(screen.getAllByRole("group", { name: /^Actions for/ }).map((g) => g.getAttribute("aria-label")).sort()).toEqual(["Actions for Dana", "Actions for Marcus", "Actions for Olive"]);
+  });
+
+  it("keeps a promised callback on a call too old for the list", async () => {
+    oldPromised = [call("6", "Theo", { created_at: at(200) })];
+    promises.push({ call_log_id: "6", description: "Call Theo about termites" });
+    await show();
+    await waitFor(() => expect(names("Call back")).toContain("6"));
+    expect(screen.getByText("Call Theo about termites")).toBeInTheDocument();
+  });
+
+  it("drops a callback from the section once its promise is closed inside the call", async () => {
+    await show();
+    fireEvent.click(await screen.findByRole("button", { name: /^Dana/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    const done = await waitFor(() => within(document.getElementById("call-intel-3")).getByRole("button", { name: "Done" }));
+    promises = [];
+    fireEvent.click(done);
+    await waitFor(() => expect(names("Call back")).not.toContain("3"));
+    expect(names("Other calls")).toContain("3");
   });
 
   it("marks a missed call done, moves it down, and can undo it", async () => {
