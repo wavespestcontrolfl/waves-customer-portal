@@ -5007,9 +5007,12 @@ function pricedPalmsText(pricingBundle, estData) {
 }
 
 // Trees guessed from density give way to priced palms (they may be the same
-// plants; service-pricing.js), so neither the guessed count nor its density word is shown beside a palm count.
-function palmsReplaceGuessedTrees(tsMeta, palmSignal) {
-  return Boolean(palmSignal) && tsMeta?.treeCountSource === 'density_estimate';
+// plants; service-pricing.js), so neither the guessed count nor its density word
+// is shown beside a palm count. The same goes when the price counted no trees.
+// `priced` is the mapped tsMeta, or the raw engine line on a draft-built quote.
+function palmsReplaceGuessedTrees(priced, palmSignal) {
+  if (!palmSignal || !priced) return false;
+  return priced.treeCountSource === 'density_estimate' || Number(priced.et ?? priced.treeCount) === 0;
 }
 
 function treeShrubProfileMetricValue({
@@ -5020,6 +5023,7 @@ function treeShrubProfileMetricValue({
   propertyFeatures = {},
   resultStats = {},
   palmSignal,
+  pricedTrees,
 } = {}) {
   const treeCount = firstPositiveNumber(
     treeShrubInputs.treeCount,
@@ -5052,7 +5056,7 @@ function treeShrubProfileMetricValue({
     resultStats.tsMeta?.shrubDensity,
   );
   const shrubSignal = shrubDensity ? `${shrubDensity} shrubs` : null;
-  const shownTrees = palmsReplaceGuessedTrees(resultStats.tsMeta, palmSignal) ? null : treeSignal;
+  const shownTrees = palmsReplaceGuessedTrees(pricedTrees, palmSignal) ? null : treeSignal;
   const parts = [shownTrees, palmSignal, shrubSignal].filter(Boolean);
   return parts.length ? parts.join(', ') : null;
 }
@@ -5256,7 +5260,7 @@ function buildWaveGuardIntelligencePayload(estimate = {}, estData = {}, opts = {
     ? treeShrubBedAreaMetricValue({ treeShrubInputs, inputs, property, resultStats })
     : null;
   const treeShrubProfile = hasTreeShrub
-    ? treeShrubProfileMetricValue({ treeShrubInputs, inputs, inputFeatures, property, propertyFeatures, resultStats, palmSignal: pricedPalmsText(opts.pricingBundle, parsedData) })
+    ? treeShrubProfileMetricValue({ treeShrubInputs, inputs, inputFeatures, property, propertyFeatures, resultStats, palmSignal: pricedPalmsText(opts.pricingBundle, parsedData), pricedTrees: resultStats.tsMeta || findTreeShrubLineItem(parsedData.result || parsedData.engineResult) })
     : null;
   // Landscape Complexity is suppressed on ANY mix including lawn (owner ask
   // 2026-07-10) — lawn estimates price off treatable turf, so it reads as

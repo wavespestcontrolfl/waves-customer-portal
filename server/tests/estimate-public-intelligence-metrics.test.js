@@ -80,6 +80,16 @@ describe('Trees/Shrubs fact names the palms the price includes', () => {
     expect(fact({}, heavy)).toBe('Heavy trees, Moderate shrubs');
   });
 
+  test('a draft-built quote (raw engine line, no mapped result) drops them too, and so does a price that counted no trees', () => {
+    const rawFact = (line) => buildWaveGuardIntelligencePayload({}, {
+      inputs: { ...inputs, treeCount: undefined, features: { trees: 'heavy', shrubs: 'moderate' } },
+      result: { recurring: { services: [{ name: 'Tree & Shrub' }] }, lineItems: [{ service: 'tree_shrub', palmCount: 4, palmCountSource: 'service_line', ...line }] },
+    }).metrics.find((metric) => metric.label === 'Trees/Shrubs').value;
+    expect(rawFact({ treeCount: 6, treeCountSource: 'density_estimate' })).toBe('4 palms, Moderate shrubs');
+    expect(rawFact({ treeCount: 0, treeCountSource: 'explicit' })).toBe('4 palms, Moderate shrubs');
+    expect(rawFact({ treeCount: 0, treeCountSource: 'explicit', palmCount: 0 })).toBe('Heavy trees, Moderate shrubs');
+  });
+
   test('a count that was not priced, or a raw lookup count, is never named', () => {
     expect(fact({ et: 3, palmCount: 4, palmCountSource: 'property', pricingKnobs: {} })).toBe('3 trees, Moderate shrubs');
     expect(fact({ et: 3 }, { palmCount: 9, estimatedPalmCount: 9 })).toBe('3 trees, Moderate shrubs');
