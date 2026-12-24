@@ -1,4 +1,5 @@
 import { releaseInAppPush } from '../native/wavesAdminPush';
+import { handGlassesPass, isGlassesBridgeAvailable } from '../native/wavesAdminGlasses';
 import { applyFieldView } from './fieldViewRole';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -54,6 +55,7 @@ export function clearStaffDeviceData() {
   staffDeviceDataEpoch += 1;
   // Waves Admin (the iOS staff app): this iPhone stops getting staff alerts.
   void releaseInAppPush();
+  if (isGlassesBridgeAvailable()) void handGlassesPass(null); // and its locked app stops taking commands
   for (const key of [
     TECH_ROUTE_SNAPSHOT_KEY,
     TECH_OFFLINE_ONSITE_KEY,
