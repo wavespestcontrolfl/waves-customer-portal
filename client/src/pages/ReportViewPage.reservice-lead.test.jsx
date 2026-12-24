@@ -24,11 +24,11 @@ const ITEM = {
 };
 const product = (name, category) => ({ id: name, product: { name, category, active_ingredient: 'Test', epa_reg: 'N/A' } });
 
-async function renderReport(asks, extra = {}) {
+async function renderReport(asks, { products = [], ...extra } = {}) {
   const payload = {
     ...pestReportV2, isCallback: true, reserviceEligible: true, reserviceAsksReport: asks,
     ...extra,
-    applications: [product('Test Surfactant', 'adjuvant'), product('Test Product', 'insecticide')],
+    applications: [product('Test Surfactant', 'adjuvant'), product('Test Product', 'insecticide'), ...products],
   };
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => payload })));
   const view = render(
@@ -73,6 +73,21 @@ describe('re-service lead report', () => {
     expect(ready).toHaveTextContent('Ready once dry');
     expect(ready).not.toHaveTextContent(/after|\d:\d\d/i);
     expect(reportAskPrompts({ applications: [product('Test Surfactant', 'adjuvant'), product('Test Product', 'insecticide')] })).toContain('Why was Test Product used?');
+  });
+
+  it('keeps the next visits when the server does not merge them, and each product\'s own precaution', async () => {
+    const container = await renderReport({ ...ASKS, items: [ITEM] }, {
+      upcomingVisitsCard: { visits: [{ serviceType: 'Quarterly Pest Control', scheduledDate: '2027-01-29' }] },
+      products: [{ ...product('Test Bait', 'insecticide'), product: { name: 'Test Bait', category: 'insecticide', report_copy: { how_it_works: 'x', pets_kids: 'Leave the placements undisturbed.' } } }],
+    });
+    expect(container.querySelector('[data-section="upcoming-visits"]')).toHaveTextContent('Quarterly Pest Control');
+    expect(container.querySelector('#products-applied details')).toHaveTextContent('Leave the placements undisturbed.');
+  });
+
+  it('keeps the report tools when a companion report keeps the standard layout', async () => {
+    const container = await renderReport({ ...ASKS, items: [ITEM] }, { companionReports: [{ serviceLine: 'mosquito', findings: [] }] });
+    expect(container.querySelector('.reservice-lead-card')).toBeNull();
+    expect(container.querySelectorAll('.report-action-bar')).toHaveLength(1);
   });
 
   it('keeps the standard pest layout when the payload has no items', async () => {

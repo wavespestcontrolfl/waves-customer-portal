@@ -54,7 +54,7 @@ function Expectation({ view }) {
   );
 }
 
-function ProductRow({ product }) {
+function ProductRow({ product, precautions }) {
   const adjuvant = product?.category === 'adjuvant';
   const epa = textOf(product?.epa_reg);
   return (
@@ -64,13 +64,14 @@ function ProductRow({ product }) {
         ? <p>Helps the spray cover evenly and stick. It isn’t a pesticide.</p>
         : textOf(product?.active_ingredient) && <p>{product.active_ingredient}</p>}
       {epa && epa !== 'N/A' && <p>{`EPA Reg. No. ${epa}`}</p>}
+      {precautions.map((line) => <p key={line}>{line}</p>)}
     </div>
   );
 }
 
 export default function ReserviceLead({ data, view, firstName, serviceLabel, dateLabel, slots }) {
-  const products = (Array.isArray(data.applications) ? data.applications : []).map((app) => app?.product).filter((p) => p?.name)
-    .sort((a, b) => Number(a.category === 'adjuvant') - Number(b.category === 'adjuvant'));
+  const products = (Array.isArray(data.applications) ? data.applications : []).filter((app) => app?.product?.name)
+    .sort((a, b) => Number(a.product.category === 'adjuvant') - Number(b.product.category === 'adjuvant'));
   return (
     <>
       <section className="service-report-hero" id="service-status">
@@ -109,7 +110,7 @@ export default function ReserviceLead({ data, view, firstName, serviceLabel, dat
         <details className="reservice-lead-details">
           <summary><h2>Products and safety</h2></summary>
           <div className="reservice-rows reservice-rows-stacked">
-            {products.map((product, index) => <ProductRow key={`${product.name}-${index}`} product={product} />)}
+            {products.map((app, index) => <ProductRow key={`${app.product.name}-${index}`} product={app.product} precautions={slots.precautions(app)} />)}
           </div>
           {slots.poison}
         </details>
