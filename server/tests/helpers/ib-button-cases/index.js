@@ -9,7 +9,8 @@
  *   read(h, s)         the rows the button changes, read straight from the database
  *   expect(s)          what `read` must match after Confirm
  * Optional: `actor` ('owner' by default), `direct: true` (needs the owner-direct rules, e.g. a tool that names two
- * customers), `sends` (texts the button really sends; 0 by default), `emails: true` (it emails the customer), `gates` (switches it needs on).
+ * customers), `sends` (texts the button really sends; 0 by default), `emails: true` (it emails the customer), `stripe` (the
+ * exact Stripe writes it makes, with cents; none by default), `gates` (switches it needs on).
  */
 module.exports = {
   ...require('./properties'),

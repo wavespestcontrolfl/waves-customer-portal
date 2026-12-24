@@ -16,7 +16,9 @@ jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messa
 jest.mock('stripe', () => jest.fn(() => mockStripe.client));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/email/gmail-client', () => ({ ...jest.requireActual('../services/email/gmail-client'), sendMessage: jest.fn(), getSendAsSignature: jest.fn(async () => '<b>Waves</b>') }));
-jest.mock('../services/sendgrid-mail', () => ({ ...jest.requireActual('../services/sendgrid-mail'), sendOne: (...args) => mockSendOne(...args) }));
+jest.mock('../services/sendgrid-mail', () => ({ ...jest.requireActual('../services/sendgrid-mail'), isConfigured: () => true, sendOne: (...args) => mockSendOne(...args) }));
+// The non-production mail fallback opens a socket the harness does not block: refuse it.
+jest.mock('nodemailer', () => ({ createTransport: () => { throw new Error('no SMTP in this suite'); } }));
 jest.mock('../services/messaging/providers/twilio-sms', () => ({
   ...jest.requireActual('../services/messaging/providers/twilio-sms'),
   sendViaTwilio: (...args) => mockSendViaTwilio(...args),
@@ -95,8 +97,9 @@ suite('every write button works from card to saved row (scripted model)', () => 
       expect(after).not.toEqual(before);
       expect(await h.settle({ expect: c.sends || 0 })).toBe(c.sends || 0);
       if (!c.emails) expect(h.providers.gmail.mock.calls.length + mockSendOne.mock.calls.length).toBe(0);
-      // The same card cannot run twice.
+      // The same card cannot run twice, and Stripe was asked for exactly the declared writes, once.
       expect((await h.confirm(actor, turn.card)).status).toBe(409);
+      expect(mockStripe.writes()).toEqual(c.stripe || []);
     } finally {
       for (const [name, value] of Object.entries(gates)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
       expect(await cast.retire()).toEqual([]);

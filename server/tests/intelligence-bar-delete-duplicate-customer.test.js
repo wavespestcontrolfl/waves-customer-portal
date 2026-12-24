@@ -458,7 +458,8 @@ describe('A. fields: only what the unknown-caller stub creator writes may be set
   });
 
   test('a value that differs from its default refuses', async () => {
-    for (const [column, value] of [['autopay_enabled', true], ['tags', { vip: true }], ['sms_opt_out_reason', 'asked'], ['monthly_rate', '89.00']]) {
+    db.__state.columnRows.push({ column_name: 'text_zero', column_default: "'0'::character varying", is_generated: 'NEVER' });
+    for (const [column, value] of [['text_zero', '0000'], ['autopay_enabled', true], ['tags', { vip: true }], ['sms_opt_out_reason', 'asked'], ['monthly_rate', '89.00']]) {
       setField(column, value);
       expect(await preview()).toMatchObject({ code: 'not_empty', error: expect.stringContaining(`(${column})`) });
     }

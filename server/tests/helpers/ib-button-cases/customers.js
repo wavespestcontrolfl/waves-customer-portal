@@ -22,7 +22,11 @@ const familyOf = async (h, s) => {
 
 module.exports = {
   create_customer: {
-    seed: async () => ({ phone: phone(Math.floor(Math.random() * 9000) + 1000) }),
+    seed: async (cast) => {
+      const s = { phone: phone(Math.floor(Math.random() * 9000) + 1000) };
+      cast.onRetire((db) => db('customers').where({ phone: s.phone }).update({ deleted_at: new Date(), active: false }));
+      return s;
+    },
     ask: (s) => `Add a new customer, Newperson ${LAST}, phone ${s.phone}`,
     input: (s) => ({ first_name: 'Newperson', last_name: LAST, phone: s.phone }),
     read: (h, s) => h.db('customers').where({ phone: s.phone }).whereNull('deleted_at').first('first_name', 'last_name'),

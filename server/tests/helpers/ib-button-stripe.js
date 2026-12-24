@@ -21,12 +21,13 @@ const client = new Proxy({}, {
   get: (_t, resource) => new Proxy({}, {
     get: (_r, verb) => async (...args) => {
       const name = `${String(resource)}.${String(verb)}`;
-      calls.push(name);
+      calls.push({ name, params: args.find((a) => a && typeof a === 'object') || {} });
       if (!ANSWERS[name]) throw new Error(`No stand-in for Stripe ${name}`);
       return ANSWERS[name](...args);
     },
   }),
 });
-const writes = () => calls.filter((name) => !/\.(retrieve|list)$/.test(name));
+/** The writes asked of Stripe, as `resource.verb amount-in-cents` (no amount: the verb alone). */
+const writes = () => calls.filter((c) => !/\.(retrieve|list)$/.test(c.name)).map((c) => (c.params.amount === undefined ? c.name : `${c.name} ${c.params.amount}`));
 
 module.exports = { client, calls, writes };
