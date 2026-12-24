@@ -7,7 +7,7 @@ import { blockOfflineEnRoute } from '../../pages/admin/dispatchOfflineSupport';
 import useWavesBridgeCall from '../../pages/tech/useWavesBridgeCall';
 import { useCustomerSms } from '../admin/customer360/CustomerSmsPanel';
 import { buildScheduleMessageTarget } from '../schedule/customerMessageHref';
-import { confirmEnRouteWithOpenOnSiteStop } from '../schedule/DispatchStagedHoldStrip';
+import { confirmEnRoute } from '../schedule/DispatchStagedHoldStrip';
 import RainOutSheet from '../schedule/RainOutSheet';
 import { appointmentUrl, canMarkEnRoute, canRescheduleVisit, finishVisitUrl, scheduleDayUrl } from '../schedule/visitActions';
 
@@ -69,7 +69,7 @@ export default function useNoticeActions({ techLine, request, onVisitMoved, onCh
     const day = await readDay(request, visit.date);
     const service = inDay(day, visit.id);
     if (!canMarkEnRoute(service)) throw new Error('This visit changed. Open it to see where it stands.');
-    if (!(await confirmEnRouteWithOpenOnSiteStop(day, service, confirm))) return;
+    if (!(await confirmEnRoute(day, service, confirm))) return;
     await request(`/admin/schedule/${visit.id}/status`, { method: 'PUT', body: JSON.stringify({ status: 'en_route' }) });
     onVisitMoved?.();
     onChanged?.();

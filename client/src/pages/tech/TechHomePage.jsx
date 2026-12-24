@@ -470,6 +470,7 @@ import {
 } from './routeStops';
 import useWavesBridgeCall from './useWavesBridgeCall';
 import useLockedConfirm from '../../hooks/useLockedConfirm';
+import { confirmEnRoute } from '../../components/schedule/DispatchStagedHoldStrip';
 import {
   ArrivalAlertSheets, buildArrivalAlertProps, buildCloseActiveDetailSheet, computeArrivalAlertView,
   isEnRouteShownInVisit, RainOutResultBanner, TodayEnRouteFeedbackToast, useTrackingFeedState, VisitArrivalBanner,
@@ -1250,6 +1251,7 @@ export default function TechHomePage({ section = 'today' }) {
     operatorId: staffIdForDevice,
     request: sheetRequest,
     rawHandleEnRoute: handleEnRoute,
+    askFirst: (id) => confirmEnRoute(myServices, myServices.find((s) => String(s.id) === String(id)), confirm),
     openServiceReport,
     clearActiveSheets: closeFastSheetsBehindDetails,
     fetchSchedule,

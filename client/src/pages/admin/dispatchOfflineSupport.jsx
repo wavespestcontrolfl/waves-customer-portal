@@ -16,7 +16,7 @@ import {
   saveOfflineScheduleSnapshot,
 } from '../../lib/adminOfflineCore';
 import { adminFetch } from '../../utils/admin-fetch';
-import { findOtherOpenOnSiteStop } from '../../components/schedule/DispatchStagedHoldStrip';
+import { enRouteQuestion } from '../../components/schedule/DispatchStagedHoldStrip';
 import { showScheduleSaveNotice } from '../../components/schedule/ScheduleSaveNotice';
 import {
   applyOfflineOnSite,
@@ -136,7 +136,7 @@ export function stopStepsOf({ data, markEnRoute }) {
   return {
     // The tap itself opens Maps, unless a question has to be answered here first: then the answer opens it.
     onGo: async (service, event) => {
-      const asksFirst = isBrowserOffline() || findOtherOpenOnSiteStop(data, service);
+      const asksFirst = isBrowserOffline() || enRouteQuestion(data, service);
       if (asksFirst) event.preventDefault();
       const marked = await markEnRoute(service);
       if (asksFirst && marked && service.address) openExternalUrl(stopDirectionsHref(service));

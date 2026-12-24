@@ -342,7 +342,7 @@ function buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trac
 const visitRowOf = (stops, id) => (Array.isArray(stops) ? stops : []).flatMap((stop) => stop?.services || [])
   .find((row) => String(row?.id) === String(id)) || { id };
 
-export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawHandleEnRoute, openServiceReport, clearActiveSheets, fetchSchedule }) {
+export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawHandleEnRoute, askFirst = null, openServiceReport, clearActiveSheets, fetchSchedule }) {
   const [sentVisit, setSentVisit] = useState(null); // the last held visit that really went out
   const { holdsById, holds, trackHold, clearHold } = useBackgroundStagedHolds({
     request, stops, operatorId, onCommitted: (id) => { fetchSchedule({ background: true }); setSentVisit(visitRowOf(stops, id)); },
@@ -354,12 +354,13 @@ export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawH
   const [guardError, setGuardError] = useState('');
   const [cancellingId, setCancellingId] = useState(null);
 
-  const handleEnRoute = useCallback((serviceId) => {
+  const handleEnRoute = useCallback(async (serviceId) => {
     const incomplete = findEarlierIncompleteStop(stops, serviceId, holdsById, acknowledgedStopsRef.current)
       || findUnclosedOnSiteStop(stops, serviceId, holdsById, acknowledgedStopsRef.current);
     if (incomplete) { setGuardError(''); setGuard({ ...incomplete, targetServiceId: serviceId }); return; }
+    if (askFirst && !(await askFirst(serviceId))) return;
     rawHandleEnRoute(serviceId);
-  }, [stops, holdsById, rawHandleEnRoute]);
+  }, [stops, holdsById, askFirst, rawHandleEnRoute]);
 
   const sendNotDoneAlert = useCallback(async (openSvc, reason) => {
     if (!openSvc?.id || guardBusy) return;

@@ -100,7 +100,7 @@ import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBa
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
 import ForgottenMoneyStrip from "./ForgottenMoneyStrip";
 import DispatchStagedHoldStrip, {
-  confirmEnRouteWithOpenOnSiteStop,
+  confirmEnRoute,
   shouldMarkCompletionStatusDone,
   useCompleteServiceDeepLink,
   useScheduleHolds,
@@ -1530,7 +1530,7 @@ export default function DispatchPageV2({
   const handleEnRoute = useCallback(
     async (service) => {
       if (blockOfflineEnRoute(confirm)) return false;
-      if (!(await confirmEnRouteWithOpenOnSiteStop(holds.day, service, confirm))) return false;
+      if (!(await confirmEnRoute(holds.day, service, confirm))) return false;
       try {
         await adminFetch(`/admin/schedule/${service.id}/status`, {
           method: "PUT",
