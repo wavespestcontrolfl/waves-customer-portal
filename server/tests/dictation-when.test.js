@@ -14,6 +14,7 @@ describe('a spoken send time', () => {
     ['send it at 3:15 pm', ['2026-12-24T15:15']],
     ['December 30th at noon', ['2026-12-30T12:00']],
     ['in two weeks at 9 am', ['2027-01-07T09:00']],
+    ['the first of May at 5 pm', ['2027-05-01T17:00']],
   ])('%s', (words, values) => expect(send(words)).toEqual({ values, missing: null }));
 
   test('two different days, or a six that could be morning or evening, are both offered', () => {
@@ -37,7 +38,9 @@ describe('a spoken send time', () => {
   });
 
   test.each(['in two weeks and one day at 8 am', 'in a week and a half at 8 am', 'in one and a half weeks at 8 am', 'in two or three days at 8 am',
-    'one and a half weeks from now at 8 am', 'two or three days from now at 8 am', 'in two weeks on Friday at 8 am', 'two days from Friday at 8 am', 'last March 5th at 8 am'])(
+    'one and a half weeks from now at 8 am', 'two or three days from now at 8 am', 'in two weeks on Friday at 8 am', 'two days from Friday at 8 am', 'last March 5th at 8 am',
+    'tomorrow at 8.30 am', 'tomorrow at 8 am or Monday at 25 pm', 'tomorrow at 8 am or Monday at 8.30', 'December 30th or 31st at 8 am', 'Monday at 8 am or 9 30 5',
+    'Christmas at 5 pm', "New Year's Eve at 5 pm", 'first of May at 5 pm', 'Mondays at 5 pm', 'Tues at 5 pm'])(
     '%s fills in nothing', (words) => expect(send(words).values).toEqual([]));
 
   test('a time the clocks skip in spring is asked for again', () => {
@@ -66,6 +69,18 @@ describe('a spoken date', () => {
     ['January 5th 2026', ['2026-01-05']],
     ['the 20th', ['2026-12-20', '2027-01-20']],
   ])('%s', (words, values) => expect(date(words)).toEqual({ values, missing: null }));
+
+  test('a year, "last" or "next" said with one day leaves the other alone', () => {
+    expect(date('yesterday or December 3rd').values).toEqual(['2026-12-23', '2026-12-03']);
+    expect(date('next December 3rd or December 5th').values).toEqual(['2027-12-03', '2026-12-05']);
+    expect(date('last March 5th or March 9th').values).toEqual(['2026-03-05', '2027-03-09']);
+    expect(date('Friday or the 20th').values).toEqual(['2026-12-25', '2026-12-20', '2027-01-20']);
+  });
+
+  test('a day only partly read fills in nothing', () => {
+    expect(date('December 3rd or 4th').values).toEqual([]);
+    expect(date('Monday at 8 am').values).toEqual(['2026-12-28']);
+  });
 
   test("the box's own limits hold", () => {
     expect(date('the 20th', { max: '2026-12-24' }).values).toEqual(['2026-12-20']);

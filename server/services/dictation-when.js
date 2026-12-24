@@ -18,6 +18,8 @@ const LAST_SAID = /\b(?:last|previous) (?:the )?(?:\d|january|february|march|apr
 const COUNTED = /(?<![\d.]|\d (?:or|to|and) )\b(?:(?:in )?(a|\d{1,3}) (day|week)s? (ago|from (?:now|today))|in (a|\d{1,3}) (day|week)s?)\b/g;
 // A length of time still there once the days are read changes them: "in 2 weeks and 1 day", "in a week and a half".
 const LENGTH_LEFT = /\b(?:(?:day|week|month|year|hour|minute)s?|fortnight|half)\b/;
+// A day named some other way. Left unread, its clock time would land on today: "Christmas at 5 pm", "first of May".
+const DAY_LEFT = /\b(?:christmas|xmas|new years?|thanksgiving|easter|halloween|hanukkah|valentines?|(?:labor|memorial|veterans|independence|mothers?|fathers?)|holidays?|eve|(?:mon|tues|wednes|thurs|fri|satur|sun)days|mon|tues?|wed|thur?s?|fri|sat|sun|[a-z]+(?:st|nd|rd|th) of)\b/;
 const MAX_CHOICES = 4;
 
 const unique = (list) => [...new Set(list)];
@@ -42,19 +44,26 @@ function earlier(date, { years = 0, months = 0 }) {
 }
 
 // The shared reader looks ahead only. A plain date box also holds past days: "December 3rd" is the nearer one,
-// "the 20th" could be either month.
-function withPast(date, folded, { today, max }) {
-  if (YEAR_SAID.test(folded) || WEEKDAY_SAID.test(folded) || NEXT_SAID.test(folded)) return [date];
-  if (LAST_SAID.test(folded)) return [earlier(date, MONTH_SAID.test(folded) ? { years: 1 } : { months: 1 })].filter(Boolean);
-  if (MONTH_SAID.test(folded)) {
+// "the 20th" could be either month. `said` is this one day's own words, so a year or a "last" said with another day
+// leaves it alone.
+function withPast(date, said, { today, max }) {
+  if (YEAR_SAID.test(said) || WEEKDAY_SAID.test(said) || NEXT_SAID.test(said)) return [date];
+  if (LAST_SAID.test(said)) return [earlier(date, MONTH_SAID.test(said) ? { years: 1 } : { months: 1 })].filter(Boolean);
+  if (MONTH_SAID.test(said)) {
     const before = earlier(date, { years: 1 });
     if (!before) return [date];
     const away = (day) => Math.abs(Date.parse(day) - Date.parse(today));
     return max && date > max ? [before] : [away(before) < away(date) ? before : date];
   }
-  const before = DAY_OF_MONTH.test(folded) && date !== today ? earlier(date, { months: 1 }) : null;
+  const before = DAY_OF_MONTH.test(said) && date !== today ? earlier(date, { months: 1 }) : null;
   return before ? [before, date] : [date];
 }
+
+// One day's own words, with the "last" or "upcoming" in front of it.
+const ownWords = (folded, day) => /(?:[a-z]+ (?:the )?)?$/.exec(folded.slice(0, day.index))[0] + folded.slice(day.index, day.end);
+
+// A number said that is part of no day or clock time read: "8.30", "December 3rd or 4th". Part of an answer is no answer.
+const numberLeft = (rest, times) => /\d/.test(times.reduce((left, { index, end }) => left.slice(0, index) + ' '.repeat(end - index) + left.slice(end), rest));
 
 // Words that name no day, or change one in a way not read here, give `days: null`.
 function readDays(said, kind, { now, max }) {
@@ -62,17 +71,19 @@ function readDays(said, kind, { now, max }) {
   const { days, unsupported, rest } = daysIn(folded, now);
   const counted = said.search(COUNTED) >= 0 && days.length > 1; // "in 2 weeks on Friday" is neither day
   const pastTime = kind !== 'date' && LAST_SAID.test(folded);
-  if (unsupported || counted || pastTime || LENGTH_LEFT.test(rest) || days.some((day) => !day.readings.length)) return { days: null, rest };
+  const leftOver = kind === 'date' && numberLeft(rest, timesIn(rest).times);
+  if (unsupported || counted || pastTime || leftOver || DAY_LEFT.test(rest) || LENGTH_LEFT.test(rest) || days.some((day) => !day.readings.length)) return { days: null, rest };
   const today = etDateString(now);
-  const read = (day) => (kind === 'date' ? day.readings.flatMap((date) => withPast(date, folded, { today, max })) : day.readings);
+  const read = (day) => (kind === 'date' ? day.readings.flatMap((date) => withPast(date, ownWords(folded, day), { today, max })) : day.readings);
   return { days: days.map((day) => ({ index: day.index, readings: read(day) })), rest };
 }
 
 function readClock(rest) {
   const alone = /^\d{1,2}(?: (?:15|30|45))?$/.test(rest.trim());
-  const { times, unsupported } = timesIn(alone ? `at ${rest.trim()}` : rest);
-  if (unsupported) return [];
-  return times.map((time) => ({ index: time.index, readings: time.readings.filter((at) => /^\d\d:\d\d$/.test(at)) })).filter((time) => time.readings.length);
+  const said = alone ? `at ${rest.trim()}` : rest;
+  const { times, unsupported } = timesIn(said);
+  const read = times.map((time) => ({ index: time.index, readings: time.readings.filter((at) => /^\d\d:\d\d$/.test(at)) }));
+  return unsupported || numberLeft(said, times) || read.some((time) => !time.readings.length) ? [] : read;
 }
 
 // A clock time with no day keeps the day already in the box, else means today.
