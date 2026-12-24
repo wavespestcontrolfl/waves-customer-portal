@@ -119,12 +119,6 @@ function adminFetch(path, options = {}) {
 
 // ── History ────────────────────────────────────────────────────────
 
-// History reads the page-level /sends payload (NewsletterPage re-reads it
-// when History opens, on focus, on an interval and after any action here),
-// so delivery status and recovery controls stay current while the tab is
-// open. Until a read that finished after History opened lands, it shows
-// Loading, never an older list. A failed refresh keeps the last loaded rows
-// on screen, marked as not refreshed, with a retry.
 // The last 12 newsletters that have had two days to be opened. A newer or tiny send would read as a false drop.
 const OPEN_WAIT_MS = 48 * 60 * 60 * 1000;
 function OpenRates({ sends, average }) {
@@ -142,6 +136,12 @@ function OpenRates({ sends, average }) {
   );
 }
 
+// History reads the page-level /sends payload (NewsletterPage re-reads it
+// when History opens, on focus, on an interval and after any action here),
+// so delivery status and recovery controls stay current while the tab is
+// open. Until a read that finished after History opened lands, it shows
+// Loading, never an older list. A failed refresh keeps the last loaded rows
+// on screen, marked as not refreshed, with a retry.
 export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) {
   const { ask, dialog, inform } = useAdminDialogs(sendsData);
   const [openedAtRead] = useState(sendsReads);

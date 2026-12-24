@@ -9,7 +9,8 @@ export function RateDots({ rows, average, format }) {
   const span = Math.max(...values) - low || 1;
   const up = (value) => 15 + ((value - low) / span) * 65;
   const last = rows.length - 1;
-  const lowest = rows.reduce((least, row, i) => (row.value < rows[least].value ? i : least), 0);
+  // A number goes under its dot in a dip, where the line would cross it above.
+  const dips = (i) => (i === 0 || rows[i - 1].value > rows[i].value) && (i === last || rows[i + 1].value > rows[i].value);
   const x = (i) => ((i + 0.5) / rows.length) * 100;
   return (
     <div>
@@ -22,8 +23,9 @@ export function RateDots({ rows, average, format }) {
           {rows.map((row, i) => (
             <li key={row.key} aria-label={`${row.label}: ${format(row.value)}`} className="absolute" style={{ left: `${x(i)}%`, bottom: `${up(row.value)}%` }}>
               <span className={cn("waves-chart-pop absolute -translate-x-1/2 -translate-y-1/2 rounded-full", i === last ? "h-4 w-4" : "h-3 w-3")} style={{ background: i === last ? TONE.main : TONE.navy, ...delay(i, rows.length) }} />
-              {i === last && <span aria-hidden="true" className="u-nums absolute bottom-3 -translate-x-1/2 text-14 font-semibold text-ink-primary">{format(row.value)}</span>}
-              {i === lowest && i !== last && <span aria-hidden="true" className="u-nums absolute top-2.5 -translate-x-1/2 text-14 font-semibold text-ink-primary">{format(row.value)}</span>}
+              <span aria-hidden="true" className={cn("u-nums absolute -translate-x-1/2 text-14 text-ink-primary", dips(i) ? "top-2.5" : "bottom-2.5", i === last && "font-semibold")}>
+                {i === last ? format(row.value) : format(row.value).replace("%", "")}
+              </span>
             </li>
           ))}
         </ol>
