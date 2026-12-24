@@ -8836,26 +8836,9 @@ function initScheduledJobs() {
   // Retired 2026-12-15 (owner Core Trim Pack): csr-follow-up-verify and
   // csr-weekly-tip crons removed (Waves has no CSR role).
 
-// =========================================================================
-  // WEEKLY SUNDAY 6AM — Full blog content audit
-  // =========================================================================
-  cron.schedule('0 6 * * 0', async () => {
-    logger.info('Running: blog content audit');
-    try {
-      const BlogAuditor = require('./content/blog-auditor');
-      const audit = await BlogAuditor.runFullAudit();
-      await db('ai_audits').insert({
-        audit_type: 'blog_content',
-        audit_date: new Date(),
-        report_data: JSON.stringify(audit),
-        recommendation_count: audit.recommendations?.length || 0,
-        critical_issues: audit.duplicates?.length || 0,
-        status: 'completed',
-      });
-    } catch (err) {
-      logger.error(`Blog audit failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  // Retired 2026-12-24 (owner 2026-12-19 admin audit program): the weekly blog
+  // content audit cron is removed. Its only reader, the Blog Audit tab, went
+  // in #11070. The ai_audits table and its rows stay.
 
   // =========================================================================
   // DAILY 6AM — Google Ads sync (campaigns, performance, search terms)
