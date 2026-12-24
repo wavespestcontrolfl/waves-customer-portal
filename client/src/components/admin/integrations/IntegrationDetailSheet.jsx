@@ -221,7 +221,7 @@ export default function IntegrationDetailSheet({
   };
 
   return (
-    <Sheet open={Boolean(item)} onClose={onClose} width="sm" ariaLabel={item ? `${item.name} details` : "Integration details"}>
+    <Sheet swipeToClose open={Boolean(item)} onClose={onClose} width="sm" ariaLabel={item ? `${item.name} details` : "Integration details"}>
       {item && (
         <>
           <SheetHeader className="gap-3">

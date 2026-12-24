@@ -191,6 +191,7 @@ export default function CustomerEstimatesPanel({
 
   return (
     <Sheet
+      swipeToClose
       open
       onClose={onClose}
       width="sm"
