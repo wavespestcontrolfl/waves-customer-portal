@@ -91,7 +91,7 @@ function VendorCard({ vendor, editing, onEdit, onSave, mapping, onAutoMap }) {
             <div>{vendor.type}</div>
           </div>
         </div>
-        <div className="flex gap-1">
+        <div className="flex shrink-0 gap-1">
           {vendor.hasCredentials && <Badge tone="neutral">Login saved</Badge>}
           {!vendor.active && <Badge tone="alert">Inactive</Badge>}
         </div>
@@ -99,7 +99,7 @@ function VendorCard({ vendor, editing, onEdit, onSave, mapping, onAutoMap }) {
       {vendor.status && <VendorPriceStatus status={vendor.status} />}
       {vendor.website && (
         <a href={vendor.website} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center break-all text-zinc-900 underline underline-offset-2">
-          {vendor.website}
+          {vendor.website.replace(/^https?:\/\/(www\.)?/, "").split("/")[0]} ↗
         </a>
       )}
       {editing ? (
@@ -119,8 +119,9 @@ function VendorCard({ vendor, editing, onEdit, onSave, mapping, onAutoMap }) {
 function VendorPriceStatus({ status }) {
   return (
     <>
+      <div className="font-medium text-zinc-900">{status.nextAction}</div>
       {status.connections?.length > 0 && (
-        <div className="flex flex-wrap gap-1">
+        <div className="flex flex-wrap gap-x-3 gap-y-1">
           {status.connections.map((connection) => (
             <Badge key={connection.id} title={`${connection.approvalStatus} / ${connection.credentialStatus}`}
               tone={connection.credentialStatus === "missing" ? "warn" : "neutral"}>
@@ -134,7 +135,6 @@ function VendorPriceStatus({ status }) {
         {status.mappedProducts} mapped · {status.verifiedMappings} verified
         {status.pendingApprovals > 0 && ` · ${status.pendingApprovals} pending`}
       </div>
-      <div className="font-medium text-zinc-900">{status.nextAction}</div>
     </>
   );
 }
