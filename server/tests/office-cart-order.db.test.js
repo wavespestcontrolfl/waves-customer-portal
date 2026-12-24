@@ -224,7 +224,7 @@ const SKIP = !process.env.DATABASE_URL;
 
   describe('with two SiteOne branches', () => {
     const { branchEnvs } = require('../services/procurement/siteone-branches');
-    const branched = { ...env, SITEONE_APPROVED_STORE_ID: '238', SITEONE_CDP_URL: 'http://127.0.0.1:9222', SITEONE_BRANCHES: '238|Lakewood Ranch;9|Sarasota|Sarasota,9|http://127.0.0.1:9223' };
+    const branched = { ...env, SITEONE_APPROVED_STORE_ID: '238', SITEONE_CDP_URL: 'http://127.0.0.1:9222', SITEONE_BRANCHES: '238|Lakewood Ranch;9|Sarasota|Sarasota,9' };
     beforeEach(() => { process.env.SITEONE_BRANCHES = branched.SITEONE_BRANCHES; });
     afterEach(() => { delete process.env.SITEONE_BRANCHES; });
     const pass = (id, using) => {
