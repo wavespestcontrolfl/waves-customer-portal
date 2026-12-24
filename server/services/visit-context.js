@@ -7,15 +7,21 @@
  *            what the customer's lead asked for. At most two sentences.
  *   we_owe   open promises Waves made on a call, text or email (visit-loops-facts.js, each channel under its own gate).
  *   waiting  what the customer asked for by text or email that is still open.
+ *   emails   the inbox's own one-line summary of the customer's newest emails since the last completed service (owner
+ *            2026-12-23), at most two and one per thread, without an email `waiting` already lists.
  *
- * A sentence about money, a complaint or a claim, a link, a run of 3+ digits or a stored access code is left out. Emails give
- * only their open promises and requests. Every source fails on its own and logs an error code, never the customer's words.
+ * A sentence about money, a complaint or a claim, a link, a run of 3+ digits or a stored access code is left out. Every
+ * source fails on its own and logs an error code, never the customer's words.
  */
 const logger = require('./logger');
 const { etDateString } = require('../utils/datetime-et');
 
 const MAX_WHY_CHARS = 280;
 const MAX_WHY_SENTENCES = 2;
+const MAX_EMAILS = 2;
+const EMAIL_DAYS = 60;
+// Mail a customer writes about service. A complaint is the office's; billing words are screened out sentence by sentence.
+const EMAIL_KINDS = ['customer_request', 'scheduling', 'lead_inquiry'];
 const CALL_COLUMNS = ['direction', 'call_outcome', 'call_summary', 'created_at', 'ai_extraction', 'processing_status', 'ai_extraction_enriched', 'v2_extraction_status'];
 
 async function safely(name, fallback, read) {
@@ -84,13 +90,35 @@ async function whyHere(svc, dbh, codes) {
 async function openItems(svc, dbh, codes) {
   const { weOwe, customerWaiting } = await require('./visit-loops-facts').loadCommitments({ conn: dbh, customerId: svc.customer_id, now: new Date() });
   const shown = (rows) => rows.filter((row) => row.description && mayShow(row.description, codes))
-    .map(({ description, since, source }) => ({ text: description, since, source }));
+    .map(({ id, description, since, source }) => ({ id, text: description, since, source }));
   return { we_owe: shown(weOwe), waiting: shown(customerWaiting) };
+}
+
+// The inbox links a customer only to mail they sent. A summary the front-door router wrote is the subject line, the
+// customer's own words, so it is left out.
+async function recentEmails(svc, dbh, codes, waiting) {
+  const lastDay = await require('./tech-visit-texts').lastServiceDay(dbh, svc);
+  const listed = dbh('call_commitments').whereIn('id', waiting.map((row) => row.id).filter(Boolean)).whereNotNull('email_id').select('email_id');
+  const rows = await dbh('emails').where({ customer_id: svc.customer_id }).whereIn('classification', EMAIL_KINDS)
+    .whereNull('quarantined_at').where('received_at', '>', new Date(Date.now() - EMAIL_DAYS * 86400000))
+    .whereRaw("extracted_data::jsonb->>'router' IS NULL").whereNotIn('id', listed)
+    .orderBy('received_at', 'desc').limit(20)
+    .select('gmail_thread_id', 'received_at', dbh.raw("extracted_data::jsonb->>'summary' AS summary"));
+  const threads = new Set();
+  const shown = [];
+  for (const row of rows) {
+    const since = etDateString(new Date(row.received_at));
+    if (threads.has(row.gmail_thread_id) || (lastDay && since < lastDay)) continue;
+    threads.add(row.gmail_thread_id);
+    const text = shortSummary(row.summary || '', codes);
+    if (text) shown.push({ text, since });
+  }
+  return shown.slice(0, MAX_EMAILS);
 }
 
 /**
  * @param {object} svc the visit's scheduled_services row
- * @returns {Promise<{ why: object|null, we_owe: object[], waiting: object[], account_wide: boolean } | null>}
+ * @returns {Promise<{ why: object|null, we_owe: object[], waiting: object[], emails: object[], account_wide: boolean } | null>}
  */
 async function visitContextFacts(svc, dbh) {
   if (!svc?.customer_id) return null;
@@ -102,9 +130,11 @@ async function visitContextFacts(svc, dbh) {
     safely('open items', { we_owe: [], waiting: [] }, () => openItems(svc, dbh, codes)),
     safely('premises proof', false, () => require('./reservice-property-scope').accountProvesSinglePremises(dbh, svc.customer_id)),
   ]);
-  if (!why && !open.we_owe.length && !open.waiting.length) return null;
+  const emails = await safely('emails', [], () => recentEmails(svc, dbh, codes, open.waiting));
+  if (!why && !open.we_owe.length && !open.waiting.length && !emails.length) return null;
   // A call, text or email names no home: with several, it may be about another one, and the screen says so.
-  return { why, ...open, account_wide: !single };
+  const plain = (rows) => rows.map(({ text, since, source }) => ({ text, since, source }));
+  return { why, we_owe: plain(open.we_owe), waiting: plain(open.waiting), emails, account_wide: !single };
 }
 
 // Both blocks of customer words the Visit Brief route shows; a failed or empty one leaves its key out.
