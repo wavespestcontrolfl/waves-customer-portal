@@ -27,22 +27,24 @@ Use for: "house note for Jane Doe: the dog is friendly", "note about her home: t
   },
 }];
 
-// A code or a password has its own fields, which are kept from screens and models. The note has no such lock.
-const CODE_WORD = /\b(?:codes?|pin|passwords?|passcode|combo|combination|keypad|lock ?box|gate|garage|alarm|door|entry|entrance|enter|access|get in|getting in|let yourself in|unlock|punch|key in|type in|press|dial)\b/i;
+// A code or a password has its own fields, which are kept from screens and models. The note has no such lock. So three digits
+// in a row, said or typed, are a code wherever they stand, unless they plainly measure something ("1200 square feet").
+const MEASURES = /\b\d+(?:[.,:]\d+)*(?:\s*(?:-|to|or|and)\s*\d+(?:[.:]\d+)?)?\s*(?:am|pm|o'?clock|feet|foot|ft|inch(?:es)?|yards?|miles?|gallons?|gal|ounces?|oz|pounds|lbs?|pound (?=dog|bag|weight|limit)|sq(?:uare)?|acres?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|degrees?|percent|dollars?)\b|\b\d+(?:st|nd|rd|th)\b|\bbetween \d+ and \d+\b|\b(?:since|built(?: in)?) (?:19|20)\d\d\b/gi;
+const NO_CODE = /\b(?:no|without(?: a| the)?) (?:[a-z]+ )?(?:codes?|pin|password)\b(?: (?:is |are )?(?:needed|required|necessary))?|\b(?:codes?|pin|password)(?: is| are)?(?: not|n[’']?t) (?:needed|required|necessary)\b/gi;
+const KEY_SAID = /(?<=\d)\s*\b(?:pound|star|hash|asterisk)\b|\b(?:pound|star|hash|asterisk)\s*(?=\d)/gi;
+const BETWEEN_DIGITS = /(?<=\d)[\s,.#*/-]*(?:(?:and )?then|followed by|dash)?[\s,.#*/-]*(?=\d)/gi;
 const SECRET_SAID = /\b(?:codes?|pin|passwords?|passcode|combo|combination)(?: is\b|:)/i;
-// "A1234", "12B4": letters and digits in one. Not "10am", "2nd", "50ft".
-const MIXED = /\b(?!\d+(?:st|nd|rd|th|am|pm|ft|in|min|hrs?|lbs?|k)\b)(?=[a-z]*\d)(?=\d*[a-z])[a-z\d]{3,}\b/i;
-// "four eight two one pound", "star 4821", "12#34": the keys are part of the code. "A 100 pound dog" is not one.
-const KEY_SAID = /(?<=\d)\s*\b(?:pound|star|hash|asterisk)\b(?=\s*(?:\d|[,.;]|$))|\b(?:pound|star|hash|asterisk)\s*(?=\d)/gi;
-const ONLY_DIGITS = /^(?:[\s,.#*-]*\d){3,}[\s,.#*-]*$/; // "4 8 2 1" and nothing else
-const SAID_TWICE = /\b(?:double|triple|treble|quadruple)[\s-]+(?:\d|o\b|oh\b|zero\b)|\d\s*(?:twice|(?:two|three|four|2|3|4) times)\b/i; // "double five double two"
+const SAID_TWICE = /\b(?:double|triple|treble|quadruple)[\s-]+(?:\d|o\b|oh\b|zero\b)|\d\s*(?:twice|(?:two|three|four|2|3|4) times)\b/i;
+// With a word for the way in, a key ("12#") or letters and digits in one ("A1234") are enough.
+const WAY_IN = /\b(?:codes?|pin|passwords?|passcode|combo|combination|keypad|\w*lock(?: ?box)?|gate|garage|alarm|door|entry|entrance|enter|access|get in|getting in|let yourself in|punch|key in|type in|press|dial)\b/i;
+const KEY_OR_MIXED = /\d\s?[#*]|[#*]\s?\d{2}|\b(?=[a-z]*\d)(?=\d*[a-z])[a-z\d]{3,}\b/i;
 function holdsCode(words) {
-  const said = fold(words).replace(KEY_SAID, '#');
-  if (SECRET_SAID.test(said) || ONLY_DIGITS.test(said)) return true;
-  const runs = digitRuns(said.replace(/(?<=\d)\s*[#*.-]\s*(?=\d)/g, ' '));
-  if (CODE_WORD.test(said) && (MIXED.test(said) || SAID_TWICE.test(said) || /\d\s?[#*]/.test(said) || runs.some((run) => run.length >= 3))) return true;
+  const said = fold(words).replace(NO_CODE, ' ').replace(MEASURES, ' ').replace(KEY_SAID, '#');
+  if (SECRET_SAID.test(said) || SAID_TWICE.test(said) || (WAY_IN.test(said) && KEY_OR_MIXED.test(said))) return true;
+  if (digitRuns(said.replace(BETWEEN_DIGITS, ' ')).some((run) => run.length >= 3)) return true;
   const { redactFreeTextAccessCodes } = require('../technician-visit-scope'); // what a visit screen masks is a code here too
-  return [words, said].some((text) => redactFreeTextAccessCodes(text) !== text);
+  const shown = words.replace(NO_CODE, ' ');
+  return redactFreeTextAccessCodes(shown) !== shown;
 }
 
 const refusal = (error, code, extra = {}) => ({ error, code, ...extra });
