@@ -81,7 +81,7 @@ describe('PestReportV2Section — expectations composition', () => {
   // server with expectations as its ONLY real content — mirrors that exact
   // payload shape (every other field null/undefined, same as
   // buildPestReportV2 actually returns) and confirms the section still
-  // mounts, shows the status hero + expectations, and never crashes on the
+  // mounts, shows expectations with no empty status card, and never crashes on the
   // missing sibling fields.
   it('mounts correctly when expectations is the ONLY content (sparse callback payload)', () => {
     const EXPECTATIONS_ONLY_DATA = {
@@ -102,8 +102,8 @@ describe('PestReportV2Section — expectations composition', () => {
       },
     };
     expect(() => render(<PestReportV2Section data={EXPECTATIONS_ONLY_DATA} />)).not.toThrow();
-    expect(screen.getByText('Today’s protection status')).toBeTruthy();
-    expect(screen.getByText('We’re watching')).toBeTruthy();
+    expect(screen.queryByText('What we found and did')).toBeNull();
+    expect(screen.queryByText('We’re watching')).toBeNull();
     expect(screen.getByText('What to expect')).toBeTruthy();
     // The unrelated cards this sparse payload carries nothing for stay out.
     expect(screen.queryByText('Spiders')).toBeNull();

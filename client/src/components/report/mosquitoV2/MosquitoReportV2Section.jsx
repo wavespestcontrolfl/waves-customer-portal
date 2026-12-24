@@ -10,7 +10,7 @@
 // photos, Report Tools). The hero's supporting metric is the at-a-glance version
 // of the pressure reading. The composed order tells the mosquito story:
 // how you're protected (status + reading + trend + narrative, ONE block) →
-// your one move → the weather-driven outlook (kept here, unlike pest,
+// the weather-driven outlook (kept here, unlike pest,
 // because weather IS the mosquito story). The "Where we protected" habitat
 // diagram is retired (owner 2026-08-27): the technician-traced satellite map
 // in the Service Coverage card is the real where-we-treated picture, and the
@@ -18,7 +18,6 @@
 
 import {
   MosquitoStatusHero,
-  MosquitoNextStep,
   MosquitoOutlook,
 } from './MosquitoReportV2';
 import { FourteenDayTimeline } from '../livingVisuals/LivingVisuals';
@@ -31,7 +30,6 @@ export default function MosquitoReportV2Section({ data, print = false, token = n
     <div style={{ marginTop: 20 }}>
       <MosquitoStatusHero
         status={data.status}
-        statusSummary={data.statusSummary}
         supportingMetric={data.supportingMetric}
         aiSummary={data.aiSummary}
         token={token}
@@ -42,7 +40,6 @@ export default function MosquitoReportV2Section({ data, print = false, token = n
         protectionStreak={data.protectionStreak}
         techCareCard={data.techCareCard}
       />
-      {data.primaryMove ? <MosquitoNextStep primaryMove={data.primaryMove} /> : null}
       {data.fourteenDayTimeline?.length ? (
         <FourteenDayTimeline stages={data.fourteenDayTimeline} print={print} />
       ) : null}

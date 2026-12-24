@@ -1047,7 +1047,7 @@ describe('agent-gap-reports', () => {
       expect(digestMock).toHaveBeenCalledTimes(1);
     });
 
-    describe('flush() result and searched() (the stuck-answer "Send to Claude" line)', () => {
+    describe('flush() result', () => {
       const MISS = { status: 'capability_unimplemented', capabilities: [] };
       const found = (...ids) => ({ status: 'capabilities_found', capabilities: ids.map((id) => ({ id, domain: 'customers' })) });
       const DECLINED = DECLINE;
@@ -1074,28 +1074,6 @@ describe('agent-gap-reports', () => {
         failing.discovery({ query: 'switch a customer to annual prepay' }, MISS);
         dbMock.transaction = jest.fn(async () => { throw Object.assign(new Error('boom'), { code: 'X1' }); });
         await expect(failing.flush({ reply: DECLINED })).resolves.toEqual([]);
-      });
-
-      test('searched() is false before any search and for a search-less request', async () => {
-        const collector = collectorFor();
-        expect(collector.searched()).toBe(false);
-        collector.toolResult('get_customer', { ok: true }, false, { round: 0 });
-        expect(collector.searched()).toBe(false);
-      });
-
-      test('searched() is true after a discover_capabilities search, found or missed', () => {
-        const hit = collectorFor();
-        hit.discovery({ query: 'switch a customer to annual prepay' }, found('billing_switch'));
-        expect(hit.searched()).toBe(true);
-        const miss = collectorFor();
-        miss.discovery({ query: 'export payroll hours' }, MISS);
-        expect(miss.searched()).toBe(true);
-      });
-
-      test('a discovery result with another status is not a search', () => {
-        const collector = collectorFor();
-        collector.discovery({ query: 'x' }, { status: 'error' });
-        expect(collector.searched()).toBe(false);
       });
     });
 
@@ -1124,18 +1102,5 @@ describe('agent-gap-reports', () => {
       const run = new Date('2026-10-05T12:15:00Z');
       expect(gapWindowCutoff(7, run).toISOString()).toBe('2026-09-28T12:15:00.000Z');
     });
-  });
-});
-
-describe('firstOpenGapId', () => {
-  const { firstOpenGapId } = require('../services/agent-gap-reports');
-
-  test('names the first saved row Claude still has to build, never a closed one', () => {
-    expect(firstOpenGapId([{ id: 3, status: 'dismissed' }, { id: 4, status: 'building' }])).toBe(4);
-    expect(firstOpenGapId([{ id: 5, status: 'new' }])).toBe(5);
-    expect(firstOpenGapId([{ id: 6, status: 'by_design' }, { id: 8, status: 'fixed' }])).toBeNull();
-    expect(firstOpenGapId([null, { id: 9 }])).toBeNull();
-    expect(firstOpenGapId([])).toBeNull();
-    expect(firstOpenGapId(undefined)).toBeNull();
   });
 });

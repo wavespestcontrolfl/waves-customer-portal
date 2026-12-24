@@ -3,7 +3,8 @@
  * bought. tech-cart.js writes `metadata.quote` on every line of a tap (state 'asked'); the Mac walks the store's checkout
  * with all of them (siteone-cdp.js quoteOrder, which cannot place an order), empties the store's cart and writes the answer:
  *   'ready'    `totalCents`, what Buy will approve, `inStock`, how many of the lines the store shows enough of, and on each
- *              line `item`, the store's item number and packages that total is for: the order buys those or stops
+ *              line `item`, the store's item number and packages that total is for: the order buys those or stops, and
+ *              `short` when the store does not show enough of it at the branch (still bought: owner 2026-12-24)
  *   'stopped'  `why`, and `requestId` when it is about one line
  * A quote is good for two hours, and only while its lines, their amounts and the branch are the ones it was asked for.
  */
@@ -13,7 +14,7 @@ const { gateEnvValue, techCartOrdersLive, officeCartOrdersLive } = require('../.
 const { restockMeta } = require('../inventory-restock-queue');
 const { SOURCE_TECH_CART } = require('./live-restock-request');
 const { isOtherBranch } = require('./siteone-branches');
-const { whyWords } = require('./cart-stop');
+const { whyWords, tellStopped } = require('./cart-stop');
 
 const QUOTE_MS = 2 * 3600 * 1000;
 const quoteOf = (row) => restockMeta(row.metadata).quote || null;
@@ -65,9 +66,9 @@ async function askStore(conn, adapter, waiting) {
   if (!lines) return { state: 'stopped', ...stopped };
   try {
     const items = lines.map(({ vendorSku, quantity }) => ({ vendorSku, quantity }));
-    const { totalCents, inStock = null, evidence = {} } = await adapter.quoteOrder({ lines: items, beforeSubmit: async () => ({ ok: true }) });
+    const { totalCents, inStock = null, short = [], evidence = {} } = await adapter.quoteOrder({ lines: items, beforeSubmit: async () => ({ ok: true }) });
     if (evidence.cart_left_for_owner) return { state: 'stopped', why: 'cart_not_empty' }; // the order would find it and stop
-    return { state: 'ready', totalCents, inStock, items: new Map(lines.map(({ requestId }, i) => [requestId, items[i]])) };
+    return { state: 'ready', totalCents, inStock, items: new Map(lines.map(({ requestId, vendorSku }, i) => [requestId, { item: items[i], short: short.includes(vendorSku) }])) };
   } catch (err) {
     if (err.cartNotEmpty) return { state: 'stopped', why: 'cart_not_empty' }; // never emptied for someone: a person looks
     if (err.runLevel) throw err; // Chrome closed or signed out: still asked, and tried again
@@ -86,15 +87,17 @@ async function runQuotes({ conn = db, adapter, env = process.env, now = () => ne
       for (const { id } of waiting.rows) {
         await trx('product_restock_requests').where({ id, status: 'open' })
           .whereRaw("metadata->'quote'->>'id' = ? and metadata->'quote'->>'state' = 'asked'", [waiting.quote.id])
-          .update({ metadata: trx.raw("metadata || jsonb_build_object('quote', (metadata->'quote') || ?::jsonb)", [JSON.stringify({ ...answer, branchStoreId, item: items.get(id) })]) });
+          .update({ metadata: trx.raw("metadata || jsonb_build_object('quote', (metadata->'quote') || ?::jsonb)", [JSON.stringify({ ...answer, branchStoreId, ...items.get(id) })]) });
       }
+      // By request only: a person has to call the branch, so it does not wait for someone to open the cart (owner 2026-12-24).
+      if (answer.why === 'by_request' && liveQuote(await trx('product_restock_requests').whereIn('id', waiting.rows.map(({ id }) => id)).where({ status: 'open' }).select('requested_quantity', 'metadata'), now())?.id === waiting.quote.id) await tellStopped(trx, { orderId: waiting.quote.id, rows: waiting.rows, vendorId: waiting.quote.vendorId, stop: answer });
     });
     answers.push({ quoteId: waiting.quote.id, ...answer });
   }
   return answers;
 }
 
-/** What the office's cart shows for these lines: `{ id, state, count, totalCents, inStock, branchId, why, name }`, or null when there is nothing to show. */
+/** What the office's cart shows for these lines: `{ id, state, count, totalCents, inStock, short, branchId, why, name }`, or null when there is nothing to show. */
 function quoteView(rows, { names, blocked = () => null, now = new Date() }) {
   const quote = liveQuote(rows, now);
   const stop = quote?.state === 'stopped' ? quote : rows.map((row) => restockMeta(row.metadata).stop).find(Boolean);
@@ -102,7 +105,8 @@ function quoteView(rows, { names, blocked = () => null, now = new Date() }) {
   if (!quote) return about.why ? { id: null, state: 'stopped', ...about } : null;
   const { id, state, count, totalCents = null, inStock = null, branchStoreId: branchId } = quote;
   const over = state === 'ready' ? blocked(totalCents) : null;
-  return { id, state, count, totalCents, inStock, branchId, ...about, ...(over ? { state: 'blocked', why: whyWords(over), name: null } : {}) };
+  const short = rows.filter((row) => restockMeta(row.metadata).quote.short).map((row) => names.get(row.id));
+  return { id, state, count, totalCents, inStock, short, branchId, ...about, ...(over ? { state: 'blocked', why: whyWords(over), name: null } : {}) };
 }
 
 module.exports = { askedQuote, liveQuote, waitingQuotes, runQuotes, quoteView };
