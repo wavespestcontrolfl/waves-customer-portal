@@ -95,6 +95,7 @@ import {
 } from '../components/report/panels/serviceCoverageModel';
 import { PestLeadBody, PestLeadHeaderCard, PestLeadSwitch, pestLeadOrderActive } from '../components/report/pestV2/PestLeadLayout';
 import BoraCareReportCard, { isBoraCareApplication, resolveBoraCareAreaLabel } from '../components/report/boracare/BoraCareReportCard';
+import ReserviceLead, { reserviceLeadView } from '../components/report/pestV2/ReserviceLead';
 
 export {
   formatDate,
@@ -805,8 +806,13 @@ export function serviceReportDateTimeLabel(data = {}) {
   return serviceDate || serviceTime;
 }
 
+// A sentence about our own form that older fallback reports stored (reworded 2026-12-24). It says nothing to a customer.
+export function withoutFormNote(text) {
+  return String(text || '').replace(/\s*No separate technician finding was supplied with the structured details used for this fallback\./, '').trim();
+}
+
 export function cleanVisitSummary(value) {
-  let text = String(value || '').replace(/\s+/g, ' ').trim();
+  let text = withoutFormNote(value).replace(/\s+/g, ' ').trim();
   if (!text) return '';
   text = text.replace(/^Thanks for having us out today\.\s*/i, 'Your routine service is complete. ');
   text = text.replace(/\band also knocked\b/i, 'and knocked');
@@ -3018,7 +3024,9 @@ export function reportAskPrompts(data = {}, serviceLine = 'pest') {
     const clean = String(text || '').trim();
     if (clean && !prompts.some((prompt) => prompt.toLowerCase() === clean.toLowerCase())) prompts.push(clean);
   };
-  const product = uniqueStrings((data.applications || []).map((app) => applicationProductName(app)))[0];
+  // A spreader is not what treated the pest, so the question names it only when nothing else was used.
+  const productsAsked = [...(data.applications || [])].sort((a, b) => Number(a?.product?.category === 'adjuvant') - Number(b?.product?.category === 'adjuvant'));
+  const product = uniqueStrings(productsAsked.map((app) => applicationProductName(app)))[0];
   const hasReentry = reentryInfoPresent(data.dynamicContext?.reentry);
   const coverage = normalizeServiceCoverage(data);
   const hasCoverage = Array.isArray(coverage?.items) && coverage.items.length > 0;
@@ -4469,6 +4477,64 @@ function LawnWateringBannerSlot({ isLawnReport, data, mode }) {
   );
 }
 
+// The re-service report's one re-entry statement: the live badge and the precaution line.
+function ReserviceReadyLine({ context, mode, token }) {
+  const readiness = readinessView(context, mode, useReadinessNow(context, mode));
+  useEffect(() => {
+    if (mode === 'live' && reentryIsTimed(context)) trackReportEvent(token, 'reentry_timer_viewed');
+  }, [context, mode, token]);
+  // The label says "until dry", not a clock time (owner 2026-12-24), so a line that already says so gets no time.
+  const untilDry = !readiness.allReady && /\b(?:dry|dried)\b/i.test(readiness.precautions);
+  return (
+    <div className="reservice-lead-ready" id="re-entry">
+      <span className={`status-badge status-${readiness.allReady ? 'ready' : 'pending'}`}>{untilDry ? 'Ready once dry' : readiness.status}</span>
+      <p>{readiness.precautions}</p>
+    </div>
+  );
+}
+
+// What a product's own label asks for ("Leave the placements undisturbed"), as the standard product card prints it.
+function productPrecautions(app) {
+  const petsKids = app?.product?.report_copy?.pets_kids;
+  return petsKids ? [sanitizeReentryCopy(petsKids)] : [applicationPrecautionSummary(app), applicationReentrySummary(app)].filter(Boolean);
+}
+
+// True when the lead itself draws, so the report tools print at its end and not at the top.
+function reserviceLeadActive(data, mode, lawnLayoutOn) {
+  return pestLeadOrderActive(data, mode, lawnLayoutOn) && reserviceLeadView(data, mode) !== null;
+}
+
+// The re-service lead when the payload carries its items; otherwise `children`, the standard pest layout.
+function ReserviceLeadReport({ data, mode, token, tools, children }) {
+  const view = reserviceLeadView(data, mode);
+  if (!view) return children;
+  return (
+    <ReserviceLead
+      data={data} view={view} firstName={greetingFirstName(data)} serviceLabel={serviceDisplayName(data)} dateLabel={formatDate(data.serviceDate)}
+      slots={{
+        technician: <TechnicianVisitLine data={data} />,
+        readiness: data.dynamicContext?.reentry ? <ReserviceReadyLine context={data.dynamicContext.reentry} mode={mode} token={token} /> : null,
+        // One of the two draws: the server either merges the visits into the plan card or sends them for their own.
+        upcoming: <><PlanSummaryCard data={{ ...data, planSummary: null }} mode={mode} /><UpcomingVisitsCard data={data} mode={mode} /></>,
+        precautions: productPrecautions,
+        review: <ReviewRequestCard data={data} token={token} mode={mode} placement="top" />,
+        poison: <PoisonControlNote data={data} listsProducts showApplicator />,
+        tools,
+      }}
+    />
+  );
+}
+
+// Download PDF / Share / Print / Portal Login, then Ask Waves. The lawn layout prints Ask Waves in its own section.
+function ReportTools({ data, mode, token, pdfUrl, onShare, lawnLayoutOn }) {
+  return (
+    <>
+      {mode === 'live' && !data.internalOnly && <ReportActionBar pdfUrl={pdfUrl} token={token} onShare={onShare} fileName={reportPdfDownloadName(data)} compactToolbar={lawnLayoutOn} />}
+      {!lawnLayoutOn && <FloatingAskWaves mode={mode} token={token} serviceLine={data.serviceLine} data={data} />}
+    </>
+  );
+}
+
 function PestLeadReportView({
   data, mode, token, dynamicContext, reportSections, nextSameServiceLabel, recordedFindingsList, reviewAskOnTop,
   visitTimelineServiceType, normalizedVisitTimeline, orderedProofMoments,
@@ -4773,6 +4839,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
       />
     </div>
   );
+  const reportTools = <ReportTools data={data} mode={mode} token={token} pdfUrl={pdfUrl} onShare={share} lawnLayoutOn={lawnLayoutOn} />;
   return (
     <div className={`service-report-v1${sharedTemplate ? ' customer-report-template' : ''}`} style={SERVICE_REPORT_V1_CSS_VARS}>
       {/* Page-local .sr-top bar removed — the WavesShell top bar (App.jsx
@@ -4784,19 +4851,19 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
         {/* RULE (owner 2026-07-30, supersedes the 07-28 audit placement):
             the report tools — Download PDF / Share / Print / Portal Login —
             render at the TOP of EVERY service report, above the Waves AI
-            bar. */}
-        {mode === 'live' && !data.internalOnly && <ReportActionBar pdfUrl={pdfUrl} token={token} onShare={share} fileName={reportPdfDownloadName(data)} compactToolbar={lawnLayoutOn} />}
+            bar. Exception: a re-service lead report puts the answer first
+            and prints both at the end (owner 2026-12-24). */}
+        {!reserviceLeadActive(data, mode, lawnLayoutOn) && reportTools}
 
         {/* Ask Waves floats with the customer: sticky under the shell header for
             the whole scroll (owner ask 2026-07-09). Live only — the pdf/static
             document keeps the legacy section below instead. */}
         {/* The lawn layout prints Ask Waves in the page (its "ask" section) instead. */}
-        {!lawnLayoutOn && <FloatingAskWaves mode={mode} token={token} serviceLine={data.serviceLine} data={data} />}
 
         <CommercialPartnerLiveSlot data={data} token={token} mode={mode} />
         <PendingAgreementBanner data={data} token={token} mode={mode} />
         {/* GATE_LAWN_REPORT_LAYOUT: LawnLayoutBody prints phone-order sections on live lawn reports; otherwise children render unchanged. */}
-        <PestLeadSwitch active={pestLeadOrderActive(data, mode, lawnLayoutOn)} layout={<PestLeadReportView data={data} mode={mode} token={token} dynamicContext={dynamicContext} reportSections={reportSections} nextSameServiceLabel={nextSameServiceLabel} recordedFindingsList={recordedFindingsList} reviewAskOnTop={reviewAskOnTop} visitTimelineServiceType={visitTimelineServiceType} normalizedVisitTimeline={normalizedVisitTimeline} orderedProofMoments={orderedProofMoments} />}>
+        <PestLeadSwitch active={pestLeadOrderActive(data, mode, lawnLayoutOn)} layout={<ReserviceLeadReport data={data} mode={mode} token={token} tools={reportTools}><PestLeadReportView data={data} mode={mode} token={token} dynamicContext={dynamicContext} reportSections={reportSections} nextSameServiceLabel={nextSameServiceLabel} recordedFindingsList={recordedFindingsList} reviewAskOnTop={reviewAskOnTop} visitTimelineServiceType={visitTimelineServiceType} normalizedVisitTimeline={normalizedVisitTimeline} orderedProofMoments={orderedProofMoments} /></ReserviceLeadReport>}>
         <LawnLayoutSwitch
           data={data}
           mode={mode}
