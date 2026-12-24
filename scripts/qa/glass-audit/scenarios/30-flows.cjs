@@ -36,7 +36,6 @@ const APPT_BASE = {
   service: { type: 'Quarterly Pest Control' },
   appointment: { date: APPT_DATE, windowStart: '09:00', arrivalWindow: '9:00–11:00 AM' },
   calendarEligible: true,
-  vanScene: false,
   isTomorrow: false,
   confirmed: false,
   confirmable: true,
