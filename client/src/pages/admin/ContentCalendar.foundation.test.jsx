@@ -30,7 +30,7 @@ it('groups timestamps in Eastern time and preserves date-only entries and month 
 it('validates a draft and preserves the blog schedule payload and selected date',async()=>{
   render(<ContentCalendar/>);
   fireEvent.click(await screen.findByRole('button',{name:/12, .*2 scheduled items/}));
-  fireEvent.click(screen.getByRole('button',{name:'Schedule Blog'}));
+  fireEvent.click(screen.getByRole('button',{name:'Schedule blog'}));
   const dialog=screen.getByRole('dialog');
   fireEvent.click(within(dialog).getByRole('button',{name:'Schedule',exact:true}));
   expect(within(dialog).getByRole('alert')).toHaveTextContent('Pick a draft');
@@ -46,7 +46,7 @@ it('validates a draft and preserves the blog schedule payload and selected date'
 it('preserves social scheduling payload and keeps errors in the dialog',async()=>{
   render(<ContentCalendar/>);
   fireEvent.click(await screen.findByRole('button',{name:/12, .*2 scheduled items/}));
-  fireEvent.click(screen.getByRole('button',{name:'Schedule Social'}));
+  fireEvent.click(screen.getByRole('button',{name:'Schedule social'}));
   fireEvent.change(screen.getByLabelText('Title'),{target:{value:' Synthetic post '}});
   fetch.mockImplementationOnce(async()=>({ok:false,status:503}));
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:'Schedule',exact:true}));
@@ -63,17 +63,17 @@ function calendarFetch(onCalendar) {
   });
 }
 
-it('clears the selected day on month change so Schedule Social never prefills a rolled-over date',async()=>{
+it('clears the selected day on month change so Schedule social never prefills a rolled-over date',async()=>{
   vi.useFakeTimers({toFake:['Date']});
   vi.setSystemTime(new Date(2026,9,15,12));
   try {
     vi.stubGlobal('fetch',calendarFetch(()=>({calendar:[]})));
     render(<ContentCalendar/>);
     fireEvent.click(await screen.findByRole('button',{name:/October 31, 2026/}));
-    expect(screen.getByRole('button',{name:'Schedule Social'})).toBeInTheDocument();
+    expect(screen.getByRole('button',{name:'Schedule social'})).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button',{name:'Next month'}));
     expect(await screen.findByRole('heading',{name:'November 2026'})).toBeInTheDocument();
-    expect(screen.queryByRole('button',{name:'Schedule Social'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('button',{name:'Schedule social'})).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button',{name:'Schedule',exact:true}));
     expect(within(screen.getByRole('dialog')).getByLabelText('Date')).not.toHaveValue('2026-12-01');
   } finally {
@@ -196,7 +196,7 @@ it('shows the server reason when the run already started',async()=>{
   expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't unschedule: Publishing already started for this post");
 });
 
-// SOC-01: Schedule Social can pick a saved Social Studio draft; the draft id
+// SOC-01: Schedule social can pick a saved Social Studio draft; the draft id
 // and time go to the server, and a scheduled social row can be withdrawn.
 function socialFetch({ drafts = [], draftsFail = null, calendar = [] } = {}) {
   return vi.fn(async (url, options = {}) => {
@@ -211,11 +211,11 @@ function socialFetch({ drafts = [], draftsFail = null, calendar = [] } = {}) {
   });
 }
 
-it('lists saved drafts in Schedule Social and submits the draft id and time',async()=>{
+it('lists saved drafts in Schedule social and submits the draft id and time',async()=>{
   vi.stubGlobal('fetch',socialFetch({drafts:[{id:'sd-1',title:'Synthetic campaign',channels:['facebook','gbp']}]}));
   render(<ContentCalendar/>);
   fireEvent.click(await screen.findByRole('button',{name:/12, .*0 scheduled items/}));
-  fireEvent.click(screen.getByRole('button',{name:'Schedule Social'}));
+  fireEvent.click(screen.getByRole('button',{name:'Schedule social'}));
   await screen.findByRole('option',{name:'Synthetic campaign (Facebook, Google Business)'});
   fireEvent.change(screen.getByLabelText('Saved draft'),{target:{value:'sd-1'}});
   // a picked draft supplies its own title, so the typed-title field goes away
@@ -229,7 +229,7 @@ it('says when saved drafts could not load and still lets a typed post through',a
   vi.stubGlobal('fetch',socialFetch({draftsFail:'database unavailable'}));
   render(<ContentCalendar/>);
   fireEvent.click(await screen.findByRole('button',{name:/12, .*0 scheduled items/}));
-  fireEvent.click(screen.getByRole('button',{name:'Schedule Social'}));
+  fireEvent.click(screen.getByRole('button',{name:'Schedule social'}));
   expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load saved drafts: database unavailable");
   expect(screen.getByLabelText('Title')).toBeInTheDocument();
 });
@@ -245,6 +245,21 @@ it('offers Unschedule on a social post held by a dry run (nothing has posted)',a
   fireEvent.click(screen.getByRole('button',{name:'Unschedule'}));
   await confirmUnschedule();
   await waitFor(()=>expect(fetch).toHaveBeenCalledWith('/api/admin/content/schedule/s3',expect.objectContaining({method:'DELETE'})));
+});
+
+it('a failed run and a social post its check rejected both read red; a waiting one does not',async()=>{
+  vi.stubGlobal('fetch',socialFetch({calendar:[
+    {id:'s7',title:'Rejected social',type:'social',scheduledDate:day,status:'compliance_rejected'},
+    {id:'s8',title:'Failed social',type:'social',scheduledDate:day,status:'failed'},
+    {id:'s9',title:'Waiting social',type:'social',scheduledDate:day,status:'pending'},
+  ]}));
+  render(<ContentCalendar/>);
+  fireEvent.click(await screen.findByRole('button',{name:/12, .*3 scheduled items/}));
+  const state=title=>screen.getByText(title).parentElement.querySelector('span');
+  expect(state('Rejected social')).toHaveTextContent('Compliance rejected');
+  expect(state('Rejected social')).toHaveClass('text-alert-fg');
+  expect(state('Failed social')).toHaveClass('text-alert-fg');
+  expect(state('Waiting social')).not.toHaveClass('text-alert-fg');
 });
 
 it('offers Unschedule on a social post that waits for its time, not on a published one',async()=>{
