@@ -27,6 +27,9 @@ const REPLIES = {
   '/lawn-outline-facts': { summary: {}, facts: rows('key', 'needle').map((row) => ({ ...row, product: { id: row.key, name: NAME }, readiness: { status: 'approved', missing: [] } })) },
   '/service-usage': { services: [{ serviceType: 'General Pest Control', totalCost: 0, products: rows('productId', 'productName', { usageAmount: 1, usageUnit: 'oz' }) }] },
   '/protocol-health': { lines: [] },
+  '/inventory/approvals?': { approvals: rows('product_id', 'product_name', { vendor_name: 'Synthetic Vendor', new_price: '10.00' }), total: 3 },
+  '/price-sync/review-queue': { approvals: rows('productId', 'productName', { vendorName: 'Synthetic Vendor', newPrice: 10 }) },
+  '/price-sync/needs-mapping': { products: rows('id', 'name') },
 };
 
 beforeEach(() => {
@@ -46,12 +49,19 @@ function Host() {
   return <IntelligenceBarPageDataProvider><Outlet context={{ user: { role: 'admin' } }} /></IntelligenceBarPageDataProvider>;
 }
 
-test.each(['restock', 'forecast', 'limits', 'unit-review', 'lawnFacts', 'protocols'])('Inventory %s', async (tab) => {
-  render(<MemoryRouter initialEntries={[`/admin/inventory?tab=${tab}`]}><Routes>
-    <Route element={<Host />}><Route path="/admin/inventory" element={<InventoryPage />} /></Route>
-  </Routes></MemoryRouter>);
+const show = (tab) => render(<MemoryRouter initialEntries={[`/admin/inventory?tab=${tab}`]}><Routes>
+  <Route element={<Host />}><Route path="/admin/inventory" element={<InventoryPage />} /></Route>
+</Routes></MemoryRouter>);
+
+test.each(['restock', 'forecast', 'limits', 'unit-review', 'lawnFacts', 'protocols', 'mapping'])('Inventory %s', async (tab) => {
+  show(tab);
   await waitFor(() => expect(pictures()).toEqual(both));
   expect(screen.getAllByText(NAME).length).toBeGreaterThanOrEqual(3);
+});
+
+test('the price approvals and the vendor price updates below them', async () => {
+  show('approvals');
+  await waitFor(() => expect(pictures()).toEqual([...both, ...both]));
 });
 
 test('the mix list, its mixing order and the product labels', async () => {

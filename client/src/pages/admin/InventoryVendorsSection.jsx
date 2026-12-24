@@ -8,6 +8,7 @@ import {
   ActionFeedback, Badge, Button, Card, Field, Input, Table, TBody, TD, TH, THead, TR, Textarea, useConfirmDialog,
 } from "../../components/ui";
 import { LoadRetry, adminFetch, safeExternalHref } from "./inventoryCompactHelpers";
+import { BesideProductPhoto } from "../../components/ProductPhoto";
 
 const spaced = (value) => String(value || "").replaceAll("_", " ");
 const HeadRow = ({ labels }) => <THead><TR>{labels.map((label) => <TH key={label}>{label}</TH>)}</TR></THead>;
@@ -288,7 +289,7 @@ function NeedsMappingTable({ products }) {
       <TBody>
         {products.map((product) => (
           <TR key={product.id}>
-            <TD className="font-medium text-zinc-900">{product.name}</TD>
+            <TD className="font-medium text-zinc-900"><BesideProductPhoto productId={product.id}>{product.name}</BesideProductPhoto></TD>
             <TD data-label="Category">{product.category || "—"}</TD>
             <TD data-label="SKU">{product.sku || "—"}</TD>
             <TD data-label="Package">{product.containerSize || "—"}</TD>
@@ -324,11 +325,11 @@ export function PriceChangeCard({ change, select, disabled, onDecide }) {
         <h3 className="m-0 min-w-0 flex-1 break-words text-16 font-semibold">{change.vendorName}</h3>
         {select}
       </div>
-      <div>
+      <BesideProductPhoto productId={change.productId}>
         <div className="font-medium">{change.productName}</div>
         <div className="text-ink-secondary">{change.category}</div>
         {change.notes && <div className="text-ink-secondary">{change.notes}</div>}
-      </div>
+      </BesideProductPhoto>
       <div className="u-nums">
         {change.savedPrice != null && <div className="text-ink-secondary line-through">{priceAndPack(change.savedPrice, change.savedPack)}</div>}
         <div className="text-18 font-semibold">{priceAndPack(change.newPrice, change.pack)}</div>
