@@ -74,6 +74,7 @@ const COVERED = {
   schedule_sms: /^(It stays in|Queued for)/,
   enter_expense: /^Records |^(For|Category|Paid with): |^Counts in |This adds another$/,
   complete_visit: /^Completes |\. Comes out of stock$/,
+  add_house_note: /^(Adds to the house note|Technicians read it)/,
 };
 const RECORD_KEEPING = /\baudit (entry|row)\b|activity history|^Clears stale tracker|^Closes any open running-late/;
 const LIVE = ['en_route', 'on_site'];
@@ -286,6 +287,11 @@ WORDS.enter_expense = ({ preview, contract }) => preview.preview === true && {
   lines: contract.effects.filter((e) => /^(Paid with|Only |Counts in)/.test(e.label)).map((e) => e.label),
   warnings: contract.effects.filter((e) => /This adds another$/.test(e.label)).map((e) => plainDates(e.label)),
   button: 'Record expense', done: 'The expense is in the books.', not_done: 'Nothing was saved.', says: [],
+};
+WORDS.add_house_note = ({ preview }) => preview.preview === true && {
+  title: `Add to the house note of ${preview.customer_name}?`, quote: preview.adds,
+  lines: ['Technicians read it at the top of every visit there. What is in the note stays.'],
+  button: 'Add to note', done: 'It is in the house note.', not_done: 'Not saved.', says: [],
 };
 WORDS.schedule_sms = ({ preview }) => preview.preview === true && {
   title: `Text ${preview.customer_name} later?`, quote: preview.message,

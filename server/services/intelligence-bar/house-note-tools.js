@@ -1,0 +1,77 @@
+'use strict';
+
+/**
+ * Intelligence Bar: add words to "About this home" (owner 2026-12-21, commands from the glasses, part C). The words go
+ * under the home's note on their own line, where "Speak note" on a visit saves them.
+ *
+ * The stored note is staff-only and never reaches a model (home-note.js): neither the preview nor the result shows it,
+ * only whether these words fit. Always a card. Nothing goes to the customer. The words are added to whatever the note
+ * says at that moment, so a note somebody changed meanwhile is never written over.
+ */
+const db = require('../../models/db');
+const HomeNote = require('../home-note');
+const { fold, digitRuns } = require('./voice-words');
+
+const HOUSE_NOTE_TOOLS = [{
+  name: 'add_house_note',
+  description: `Put words in the house note ("About this home"), which every technician reads at the top of each visit there. They go under the note that is there; nothing is replaced. Pass them exactly as the operator said them. It returns a PREVIEW first and saves nothing. The stored note cannot be read here.
+Not for codes, pets or how to get in, and not for a note on one visit only.
+Use for: "house note for Jane Doe: the dog is friendly", "note about her home: the pump is on the left side".`,
+  input_schema: {
+    type: 'object',
+    properties: {
+      customer_id: { type: 'string', format: 'uuid' },
+      note: { type: 'string', minLength: 1, maxLength: HomeNote.MAX_LENGTH, description: "The operator's own words" },
+    },
+    required: ['customer_id', 'note'],
+  },
+}];
+
+// A code or a password has its own fields, which are kept from screens and models. The note has no such lock.
+const CODE_WORD = /\b(?:codes?|pin|passwords?|passcode|combo|combination|keypad|lockbox|gate|garage|alarm)\b/i;
+const SECRET_SAID = /\b(?:codes?|pin|passwords?|passcode|combo|combination)(?: is\b|:)/i;
+const holdsCode = (words) => SECRET_SAID.test(words) || (CODE_WORD.test(words) && digitRuns(fold(words)).some((run) => run.length >= 3));
+
+const refusal = (error, code, extra = {}) => ({ error, code, ...extra });
+const REFUSED = {
+  too_long: `That home's note is full (${HomeNote.MAX_LENGTH} characters). Shorten it on a visit, then add these words.`,
+  note_changed: 'Somebody was changing this note at the same moment. Nothing was saved. Try again.',
+};
+
+async function plan(input) {
+  const customer = await db('customers').where({ id: input.customer_id }).whereNull('deleted_at').first('id', 'first_name', 'last_name');
+  if (!customer) return refusal('That customer was not found.', 'not_found');
+  const words = String(input.note || '').replace(/\s+/g, ' ').trim();
+  if (!words) return refusal('There are no words to add.', 'no_words');
+  if (holdsCode(words)) return refusal('That sounds like a code. Codes have their own fields on the customer (gate, garage, lockbox), not the house note.', 'a_code');
+  const { note } = await HomeNote.readHomeNote({ customer_id: customer.id });
+  if (note?.body.split('\n').includes(words)) return refusal('Those words are in the note already.', 'already_there');
+  const body = HomeNote.underNote(note?.body, words);
+  if (body.length > HomeNote.MAX_LENGTH) return refusal(REFUSED.too_long, 'too_long');
+  return { customer, words, note, body };
+}
+
+async function save({ customer, words, note, body }, { technicianId }) {
+  const saved = await HomeNote.saveHomeNote({ customer_id: customer.id }, { body, expectedNoteId: note?.id || null, expectedRevision: note?.revision || null,
+    expectedCustomerId: customer.id, actor: { type: 'admin', id: technicianId || null } });
+  if (saved.status !== 200) return refusal(REFUSED[saved.code] || 'The note was not saved.', saved.code || 'not_saved', { failed: true });
+  return { success: true, customer_id: customer.id, customer_name: nameOf(customer), added: words };
+}
+
+const nameOf = (customer) => [customer.first_name, customer.last_name].filter(Boolean).join(' ');
+
+async function executeHouseNoteTool(toolName, input = {}, actionContext = {}) {
+  if (toolName !== 'add_house_note') return { error: `Unknown tool: ${toolName}` };
+  const planned = await plan(input);
+  if (planned.error) return planned;
+  if (input.confirmed === true) return save(planned, actionContext);
+  return { preview: true, tool: 'add_house_note', customer_id: planned.customer.id, customer_name: nameOf(planned.customer), adds: planned.words, note: 'PREVIEW ONLY: nothing was saved.' };
+}
+
+/** What the card says will happen (authorization-contract.js OWN_CARD_LINES). */
+const cardLines = (preview) => (preview?.tool === 'add_house_note' ? [
+  { kind: 'customer', text: `Adds to the house note of ${preview.customer_name}: "${preview.adds}"` },
+  { kind: 'operational', text: 'Technicians read it at the top of every visit there. Nothing that is in the note is replaced' },
+] : []);
+
+module.exports = { holdsCode, HOUSE_NOTE_TOOLS, executeHouseNoteTool, cardLines };
