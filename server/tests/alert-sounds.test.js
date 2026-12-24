@@ -66,7 +66,7 @@ describe('alert sounds map', () => {
   // Every staff push that skips the trigger registry names its kind, so none falls back to the plain iPhone sound.
   test('every technician push names a kind with a sound', () => {
     const root = path.join(__dirname, '..', 'services');
-    const senders = ['truck-end-apply', 'time-tracking-crons', 'tech-line', 'visit-tech-relay', 'tech-open-visit-nudge', 'visit-prep-tech-alert',
+    const senders = ['truck-end-apply', 'time-tracking-crons', 'tech-line', 'tech-line-call-alerts', 'visit-tech-relay', 'tech-open-visit-nudge', 'visit-prep-tech-alert',
       'truck-left-stop', 'schedule-block-reminders', 'tech-win-alerts', 'tech-visit-notifications', 'staff-chat', 'tech-scoreboard-v3-notifications',
       'onsite-assessment-treat-today', 'storm-watch', 'service-report/lawn-watering-tech-note'];
     const named = new Set();

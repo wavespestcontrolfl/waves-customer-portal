@@ -1428,6 +1428,19 @@ const TRIGGER_REGISTRY = {
       ...bundleRequestAlert(p),
     }),
   },
+  // The phone banner for the bell routes/estimate-public.js writes when a customer accepts online (bell-banners.js).
+  estimate_accepted: {
+    label: 'Estimate accepted online',
+    category: 'estimate',
+    priority: 'high',
+    group: 'Leads & Sales',
+    rule: { area: 'Estimates', severity: 'needs-you', who: 'person', expiryDays: 30 },
+    build: (p) => ({
+      title: p.alertTitle || 'Estimate accepted',
+      body: p.alertBody || 'A customer accepted an estimate online.',
+      link: p.alertLink || '/admin/estimates',
+    }),
+  },
   one_tap_purchase_completed: {
     label: 'One-tap purchase completed',
     category: 'estimate',

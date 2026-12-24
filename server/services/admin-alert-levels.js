@@ -43,14 +43,15 @@ const TECH_LIST_KINDS = new Set(['tech_visit_later', 'tech_weather', 'tech_photo
 
 const startsWithAny = (key, prefixes) => prefixes.some((prefix) => key.startsWith(prefix));
 
-function alertLevel({ dedupeKey = '', metadata = null, bell } = {}) {
-  const key = String(dedupeKey || metadata?.dedupeKey || '');
+function alertLevel({ dedupeKey, metadata, bell } = {}) {
+  const { dedupeKey: storedKey, triggerKey, level, doneWhen } = metadata || {};
+  const key = String(dedupeKey || storedKey || '');
   if (startsWithAny(key, OFF_KEYS)) return 'off';
   if (startsWithAny(key, LIST_KEYS)) return 'list';
-  if (LIST_TRIGGERS.has(metadata?.triggerKey)) return metadata.level === 'ring' ? null : 'list';
-  // Nothing left to do (an accepted estimate that is booked and paid, contact details changed for us). One the policy
-  // keeps silent carries no bell tag and stays silent.
-  return bell === true && metadata?.doneWhen === 'already_done' ? 'list' : null;
+  if (LIST_TRIGGERS.has(triggerKey)) return level === 'ring' ? null : 'list';
+  // Nothing left to do (contact details changed for us). One the policy keeps silent carries no bell tag and stays silent.
+  // An accepted estimate rings with or without a next step (owner 2026-12-24).
+  return bell === true && doneWhen === 'already_done' && triggerKey !== 'estimate_accepted' ? 'list' : null;
 }
 
 module.exports = { alertLevel, OFF_KEYS, LIST_KEYS, LIST_TRIGGERS, TECH_LIST_KINDS };

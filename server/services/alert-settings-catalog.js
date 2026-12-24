@@ -46,6 +46,7 @@ const OFFICE = [
     ] },
   { name: 'Money',
     alerts: [
+      alert('estimate_accepted', 'Estimate accepted online'),
       alert('estimate_email_accepted', 'Estimate accepted by email'),
       alert('one_tap_purchase_completed', 'Bought in one tap'),
       alert('call_phone_yes', 'Booked on a call'),
@@ -126,6 +127,8 @@ const TECH = [
     ] },
   { name: 'Customers',
     alerts: [
+      alert('tech_line_call', 'Missed call on my number'),
+      alert('tech_line_voicemail', 'Voicemail on my number'),
       alert('tech_line_text', 'Text on my number'),
       alert('tech_customer_text', 'Text from my customer'),
       alert('tech_treat_today', 'Approved Treat today'),

@@ -8086,15 +8086,15 @@ function initScheduledJobs() {
   cron.schedule('*/2 * * * *', async () => {
     const results = await Promise.allSettled([
       Promise.resolve().then(() => require('./missed-call-bell').sweepMissedCalls()),
+      Promise.resolve().then(() => require('./tech-line-call-alerts').sweepTechLineCalls()),
       Promise.resolve().then(() => require('./missed-call-bell').retireCalledBackMissedCalls()),
       Promise.resolve().then(() => require('./missed-call-text-back').sweepMissedCallTextBacks()),
       // The promise-chaser bell's ONE path: a stateless, idempotent sweep
-      // (see that file's docstring — eligibility is now a per-call stamp,
-      // not a boot-time boundary, so this require is lazy like the other
-      // three sweeps here). Wrapped in the cross-instance cron lock ON ITS
+      // (see that file's docstring), required lazily like the other sweeps
+      // here. Wrapped in the cross-instance cron lock ON ITS
       // OWN — a Railway deploy overlap or a slow prior tick could otherwise
       // have two instances paging the same window at once (Codex #5019 r16
-      // P2); the other three sweeps here are already fleet-safe through
+      // P2); the other sweeps here are already fleet-safe through
       // their own atomic claims and stay unwrapped and uncoupled from this
       // one — a held lease elsewhere is a quiet skip (runExclusive resolves,
       // never rejects, on a skip), so it needs no special handling in the
@@ -8110,7 +8110,7 @@ function initScheduledJobs() {
       Promise.resolve().then(() => require('./missed-call-repush').sweepMissedCallRepush()),
     ]);
     results.forEach((result, index) => {
-      if (result.status === 'rejected') logger.warn(`[scheduler] ${['missed-call', 'missed-call-retire', 'missed-call-text-back', 'promise-chaser', 'missed-call-repush'][index]} sweep failed: ${result.reason.message}`);
+      if (result.status === 'rejected') logger.warn(`[scheduler] ${['missed-call', 'tech-line-call', 'missed-call-retire', 'missed-call-text-back', 'promise-chaser', 'missed-call-repush'][index]} sweep failed: ${result.reason.message}`);
     });
   }, { timezone: 'America/New_York' });
 

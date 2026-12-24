@@ -1,0 +1,66 @@
+/**
+ * Tells a technician about a call to their own Waves number that nobody answered (owner 2026-12-24): one push per call,
+ * the Voicemail sound when the caller left one, else the Call sound. It opens Messages, where the call is already
+ * listed (tech-line-calls.js decides which calls those are and when one is dealt with), so no card is written.
+ * Runs on the 2-minute missed-call sweep (scheduler.js): a call the technician or the office answers never alerts.
+ */
+const db = require('../models/db');
+const logger = require('./logger');
+const { whereNotBlockedCall } = require('../middleware/spam-block');
+const { ownMissedCalls, namedCalls, FROM_RECORDER } = require('./tech-line-calls');
+const { UNKNOWN_CALLER_MIN_SECONDS } = require('./missed-call-bell');
+const { technicianForLine, holderOffToday } = require('./tech-line');
+
+// An alert later than this is no longer news: the call stays on the list in Messages.
+const FRESH = '2 hours';
+// A caller may still be leaving a message; the office alert waits the same 5 minutes (missed-call-bell.js).
+const MESSAGE_GRACE = '5 minutes';
+const ALERTED = "call_log.metadata->>'tech_line_alerted_at'";
+
+const freshCalls = (tech, line) => ownMissedCalls(tech.id, line)
+  .modify(whereNotBlockedCall)
+  .whereRaw(`call_log.created_at > now() - interval '${FRESH}'`)
+  .whereRaw(`${ALERTED} IS NULL`)
+  .whereRaw(`((call_log.recording_url IS NOT NULL AND ${FROM_RECORDER}) OR (call_log.updated_at < now() - interval '${MESSAGE_GRACE}'
+    AND (call_log.customer_id IS NOT NULL OR call_log.duration_seconds >= ?)))`, [UNKNOWN_CALLER_MIN_SECONDS]);
+
+// Marked before the push, so two sweeps never alert twice; a push that fails leaves the call on the list.
+const claim = (callId) => db('call_log').where({ id: callId }).whereRaw(`${ALERTED} IS NULL`)
+  .update({ metadata: db.raw("COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('tech_line_alerted_at', now()::text)") });
+
+async function alertTechnician(tech, line) {
+  const calls = await namedCalls({ technicianId: tech.id, techRole: tech.role }, freshCalls(tech, line));
+  if (!calls.length) return 0;
+  const off = await holderOffToday(tech, { onError: false });
+  let sent = 0;
+  for (const call of calls) {
+    if (!(await claim(call.id)) || off) continue;
+    await require('./push-notifications').sendToAdminUser(tech.id, {
+      title: call.voicemail ? `Voicemail from ${call.caller}` : `Missed call from ${call.caller}`,
+      body: 'On your Waves number.',
+      url: '/admin/communications',
+      tag: `tech-line-call-${call.id}`,
+      techAlert: call.voicemail ? 'tech_line_voicemail' : 'tech_line_call',
+      priority: 'high',
+    });
+    sent += 1;
+  }
+  return sent;
+}
+
+async function sweepTechLineCalls() {
+  // An admin who holds a number already gets the office's own missed-call and voicemail alerts.
+  const lines = await db('technicians').whereNotNull('twilio_number').whereNot({ role: 'admin' }).pluck('twilio_number');
+  let sent = 0;
+  for (const line of lines) {
+    try {
+      const tech = await technicianForLine(line);
+      if (tech) sent += await alertTechnician(tech, line);
+    } catch (err) {
+      logger.warn(`[tech-line-call-alerts] one number skipped (${err.code || err.name || 'error'})`);
+    }
+  }
+  return sent;
+}
+
+module.exports = { sweepTechLineCalls };

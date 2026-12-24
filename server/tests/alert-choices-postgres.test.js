@@ -130,11 +130,11 @@ describeDb('alert choices', () => {
   });
 
   test('an alert the policy keeps silent rings for the person who picks Ring, and for nobody else', async () => {
-    const buy = () => triggerNotification('one_tap_purchase_completed', { customerName: 'QA Buyer', estimateId: randomUUID() });
+    const buy = () => triggerNotification('estimate_expired', { customerName: 'QA Buyer', estimateId: randomUUID() });
     const quiet = await buy();
     expect(quiet.policySilenced).toBe(true);
-    expect(await levelIn(ann, OFFICE, 'one_tap_purchase_completed')).toBe('off');
-    await saveAlertChoice(ann, OFFICE, { id: 'one_tap_purchase_completed', level: 'ring' });
+    expect(await levelIn(ann, OFFICE, 'estimate_expired')).toBe('off');
+    await saveAlertChoice(ann, OFFICE, { id: 'estimate_expired', level: 'ring' });
     const counts = [await unread(ann), await unread(bea)];
     expect((await buy()).bellWritten).toBe(true);
     expect(rang()).toEqual([`tok-${ann}`]);

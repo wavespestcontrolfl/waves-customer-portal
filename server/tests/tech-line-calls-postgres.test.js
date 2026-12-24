@@ -99,4 +99,53 @@ describeDb('missed calls on a technician\'s own number', () => {
     await call({ customer_id: id });
     expect((await list())[0]).toMatchObject({ caller: '(555) 555-0111', customerId: null });
   });
+
+  describe('the alert on the technician\'s phone', () => {
+    const push = jest.fn(async () => ({ sent: 1 }));
+    let off;
+    const sweep = () => require('../services/tech-line-call-alerts').sweepTechLineCalls();
+    const old = { updated_at: new Date(Date.now() - 6 * 60e3) };
+    const pushed = () => push.mock.calls.map(([to, { title, techAlert }]) => [to, title, techAlert]);
+    beforeEach(() => {
+      push.mockClear();
+      off = false;
+      jest.doMock('../services/push-notifications', () => ({ sendToAdminUser: push }));
+      jest.doMock('../services/tech-line', () => ({ ...jest.requireActual('../services/tech-line'),
+        technicianForLine: async () => trx('technicians').where({ id: tech }).first(), holderOffToday: async () => off }));
+    });
+
+    test('one push per missed call or voicemail, however often the sweep runs', async () => {
+      await call({ ...old, duration_seconds: 20 });
+      await call({ ...voicemail, from_phone: '+15555550112' });
+      await sweep();
+      await sweep();
+      expect(pushed().sort()).toEqual([
+        [tech, 'Missed call from (555) 555-0111', 'tech_line_call'],
+        [tech, 'Voicemail from (555) 555-0112', 'tech_line_voicemail'],
+      ]);
+    });
+
+    test.each([
+      ['a call that may still turn into a voicemail', { updated_at: new Date(), duration_seconds: 20 }],
+      ['a stranger who hung up at once', { ...old, duration_seconds: 4 }],
+      ['a call the office answered', { ...old, answered_by: 'human', status: 'completed', duration_seconds: 90 }],
+      ['a call from this morning', { ...old, duration_seconds: 20, created_at: new Date(Date.now() - 3 * 3600e3) }],
+    ])('says nothing about %s', async (_, over) => {
+      await call(over);
+      await sweep();
+      expect(push).not.toHaveBeenCalled();
+    });
+
+    test('stays quiet on a day off, and for an admin, who gets the office alert', async () => {
+      await call(voicemail);
+      off = true;
+      await sweep();
+      off = false;
+      await sweep();
+      await call({ ...voicemail, from_phone: '+15555550112' });
+      await trx('technicians').where({ id: tech }).update({ role: 'admin' });
+      await sweep();
+      expect(push).not.toHaveBeenCalled();
+    });
+  });
 });

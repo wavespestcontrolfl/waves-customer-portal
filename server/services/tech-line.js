@@ -391,6 +391,7 @@ module.exports = {
   techLineContext,
   usableCell,
   notifyTechLineText,
+  holderOffToday,
   phoneOnFileTexted,
   replyVisitFor,
   _test: { displayPhone },

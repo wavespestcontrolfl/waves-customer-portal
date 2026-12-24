@@ -44,7 +44,6 @@ function turnedUp({ listed, policySilenced, levels }) {
   return { choosersOnly, picked, stamp: { usual: listed ? 'list' : 'off', ...(rings && { level: 'ring' }) } };
 }
 
-// The switch a technician's own card follows (the same kinds its push names, alert-sounds.js TECH_ALERT_SOUNDS).
 /** turnedUp's stamp for a writer that raises a listed alert itself, without triggerNotification. */
 async function listedStamp(triggerKey) {
   const rings = await require('../models/db')('notification_preferences as p').join('technicians as t', 't.id', 'p.admin_user_id')
@@ -54,6 +53,7 @@ async function listedStamp(triggerKey) {
 
 // The day after the card was written, Eastern: a change later than that is "after tomorrow" (tech-visit-notifications.js).
 const dayAfterSql = (card) => `to_char((${card}.created_at AT TIME ZONE 'America/New_York') + interval '1 day', 'YYYY-MM-DD')`;
+// The switch a technician's own card follows (the same kinds its push names, alert-sounds.js TECH_ALERT_SOUNDS).
 const cardKeySql = (card) => `CASE
   WHEN ${card}.type IN ('visit_assigned', 'visit_unassigned', 'visit_rescheduled', 'visit_cancelled') THEN CASE
     WHEN ${card}.payload->>'date' > ${dayAfterSql(card)} AND COALESCE(${card}.payload->>'previous_date', '9999') > ${dayAfterSql(card)}

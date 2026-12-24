@@ -41,8 +41,9 @@ function ownMissedCalls(technicianId, lineNumber) {
     .modify(whereNotReturned);
 }
 
-async function listOwnMissedCalls(req, lineNumber) {
-  const rows = await ownMissedCalls(req.technicianId, lineNumber)
+// The calls of an ownMissedCalls query, newest first, each caller named only when the customer is on this technician's route.
+async function namedCalls(req, calls) {
+  const rows = await calls
     .leftJoin('customers as c', (j) => j.on('c.id', 'call_log.customer_id').andOnNull('c.deleted_at'))
     .orderBy('call_log.created_at', 'desc')
     .limit(MAX_CALLS)
@@ -60,6 +61,8 @@ async function listOwnMissedCalls(req, lineNumber) {
   }));
 }
 
+const listOwnMissedCalls = (req, lineNumber) => namedCalls(req, ownMissedCalls(req.technicianId, lineNumber));
+
 // The recording address of one voicemail on that number, or null: never an answered call's recording.
 async function ownVoicemailUrl(req, lineNumber, callId) {
   const row = await ownMissedCalls(req.technicianId, lineNumber).where('call_log.id', callId)
@@ -67,4 +70,4 @@ async function ownVoicemailUrl(req, lineNumber, callId) {
   return row?.recording_url || null;
 }
 
-module.exports = { listOwnMissedCalls, ownVoicemailUrl };
+module.exports = { listOwnMissedCalls, ownVoicemailUrl, ownMissedCalls, namedCalls, FROM_RECORDER };
