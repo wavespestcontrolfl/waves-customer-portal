@@ -132,3 +132,20 @@ it('termite treatment visit does not show perimeter-pest Taurus warnings when Ta
   expect(screen.queryByText(/yearly Taurus limit/i)).toBeNull();
   expect(screen.queryByText(/Taurus count is unavailable/i)).toBeNull();
 });
+
+it('the full form opens Navigator SC at 0.8 fl oz per gallon on termite soil work (0.06%, the least its label allows)', async () => {
+  stubFetch({ taurusYearly: FULL, programKey: 'termite', matchedVisit: { visit: 3, reason: 'termite_liquid', matched: true } });
+  await act(async () => {
+    render(<CompletionPanel
+      service={{ ...pestService(), serviceType: 'Termite Spot Treatment Service', completionProfile: { serviceKey: 'termite_spot_treatment', requiresProducts: true } }}
+      products={[{ id: 'n1', name: 'Navigator SC', category: 'termiticide / insecticide', epa_reg_number: '93182-23', default_rate: '0.4-0.8', default_unit: 'fl_oz/gal' }]}
+      onClose={() => {}}
+      onSubmit={vi.fn().mockResolvedValue({})}
+    />);
+  });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Navigator' } });
+  fireEvent.click(await screen.findByText('Navigator SC'));
+  await waitFor(() => expect(screen.getByDisplayValue('0.8')).toBeTruthy());
+  expect(screen.queryByDisplayValue('0.4')).toBeNull();
+  expect(screen.queryByText(/share one yearly count/)).toBeNull();
+});
