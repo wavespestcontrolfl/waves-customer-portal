@@ -49,7 +49,7 @@ import { hasIncludedReentryGuarantee } from "@estimate-purchased-warranty";
 import { buildLinePriceOverridesPayload } from "../../lib/linePriceOverrides";
 import LinePriceOverridesCard from "../../components/admin/LinePriceOverridesCard";
 import "../../styles/estimate-workflow.css";
-import { addressAskNotice, filterAddressAsks } from "../../lib/addressAsks";
+import { ADDRESS_ASK_FOOTER, addressAskQuery } from "../../lib/addressAsks";
 import { describeTurfProvenance } from "../../lib/turfProvenance";
 import { TurfProvenanceDetail, TurfProvenanceCallouts } from "../../components/estimates/TurfProvenanceNotice";
 import { useAutoPropertyLookup, useQuoteDraftAutosave } from "../../lib/quoteDraftAutosave";
@@ -4082,35 +4082,28 @@ function EstimateToolViewV2({
   // the Triage Inbox knew, the estimate tool didn't (2026-09-02: a tenant's
   // bare complex address quoted as a 358-unit commercial property).
   // Read-only context, same fail-open contract as customerSpend.
-  const [openAddressAsks, setOpenAddressAsks] = useState([]);
-  const openAddressNotice = addressAskNotice(openAddressAsks);
+  // The server judges the address typed on THIS estimate, so ask again when it changes.
+  const [openAddressNotice, setOpenAddressNotice] = useState(null);
+  const addressNoticeCustomerId = isWalkupScope ? "" : existingCustomerMatch?.id || form.customerId;
   useEffect(() => {
-    setOpenAddressAsks([]);
-    const customerId = existingCustomerMatch?.id || form.customerId;
-    if (isWalkupScope || !customerId) return undefined;
+    setOpenAddressNotice(null);
+    if (!addressNoticeCustomerId) return undefined;
     let cancelled = false;
-    (async () => {
+    const timer = setTimeout(async () => {
       try {
-        const r = await adminFetch(
-          // active = open OR in_progress: a card the office already claimed
-          // is still an owed callback (pre-push codex P1).
-          `/admin/triage?address_confirmation=true&status=active&customer_id=${encodeURIComponent(customerId)}`,
-        );
+        const r = await adminFetch(`/admin/triage?${addressAskQuery({ customerId: addressNoticeCustomerId, serviceAddress: form.address })}`);
         if (!r.ok) return;
         const d = await r.json();
-        if (cancelled) return;
-        // Validation-ask cards only: the address_review lane also files
-        // multi-property / second-address / property-role / dropped-call
-        // cards, which are not "this address may be wrong" (codex r1 P2).
-        setOpenAddressAsks(filterAddressAsks(d.items));
+        if (!cancelled) setOpenAddressNotice(d.address_notice || null);
       } catch {
-        if (!cancelled) setOpenAddressAsks([]);
+        if (!cancelled) setOpenAddressNotice(null);
       }
-    })();
+    }, 400);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-  }, [existingCustomerMatch?.id, form.customerId]);
+  }, [addressNoticeCustomerId, form.address]);
   const [satelliteStatus, setSatelliteStatus] = useState({ type: "", msg: "" });
   const [satelliteData, setSatelliteData] = useState(null);
   const [lookupMeta, setLookupMeta] = useState(null);
@@ -7083,17 +7076,9 @@ function EstimateToolViewV2({
               {openAddressNotice && (
                 <div className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900">
                   <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--waves-ocean)] mr-1.5 align-middle" />
-                  <strong>Address still being confirmed</strong>
-                  {" — "}
-                  {openAddressNotice.reason}
-                  {openAddressNotice.heard ? ` (heard as "${openAddressNotice.heard}")` : ""}
-                  {". "}
-                  {openAddressNotice.building ? `Unit needed for: ${openAddressNotice.building}. ` : ""}
-                  {openAddressNotice.candidates.length > 0
-                    ? `The caller more likely said: ${openAddressNotice.candidates.join("; ")}. `
-                    : ""}
-                  Callback pending in the Triage Inbox
-                  {openAddressNotice.unitOnly ? " — this lookup may be the whole building, not the unit." : "."}
+                  <strong>{openAddressNotice.heading}</strong>
+                  {` — ${openAddressNotice.message} ${ADDRESS_ASK_FOOTER}`}
+                  {openAddressNotice.kind === "unit" ? " This lookup may be the whole building, not the unit." : ""}
                 </div>
               )}
               {/* Gated on the DATA, not on existingCustomerMatch — the
