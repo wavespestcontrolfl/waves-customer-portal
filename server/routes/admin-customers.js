@@ -7199,7 +7199,8 @@ router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
 // POST /api/admin/customers/:id/refund — Refund a Stripe payment
 // =========================================================================
 // Admin, or a technician who handles billing, for a customer on their route (tech-billing.js); a payer's payment stays with the office.
-router.post('/:id/refund', billingAccess(customerOfProfile), async (req, res, next) => {
+// Named so the Intelligence Bar's refund_payment card (refundPaymentFromBar, below) runs this very handler.
+async function refundPaymentHandler(req, res, next) {
   let payment;
   try {
     const { paymentId, amount } = req.body;
@@ -7231,7 +7232,8 @@ router.post('/:id/refund', billingAccess(customerOfProfile), async (req, res, ne
     await alertUnsettledTechRefund(req, payment);
     next(err);
   }
-});
+}
+router.post('/:id/refund', billingAccess(customerOfProfile), refundPaymentHandler);
 
 // =========================================================================
 // Cancel signup & refund deposit — deposit-stage offboarding orchestration.
@@ -7550,6 +7552,21 @@ function setCustomerBillToFromBar({ customerId, payerId, expectedPayerId, verify
 function setServiceContactsFromBar({ customerId, slots, roles, verifyPlan, actor }) {
   return runCustomerUpdateFromBar({ customerId, body: slots, verifyPlan, actor, ib: { ibServiceContactRoles: roles } });
 }
+// refund_payment: the same body the customer page's Refund form posts. The bar offers it to the owner login only.
+function refundPaymentFromBar({ customerId, paymentId, amount, actor }) {
+  return new Promise((resolve, reject) => {
+    const res = {
+      statusCode: 200,
+      status(code) { this.statusCode = code; return this; },
+      json(json) { resolve({ status: this.statusCode, json }); return this; },
+    };
+    refundPaymentHandler({
+      params: { id: customerId }, body: { paymentId, amount, reason: 'requested_by_customer' },
+      techRole: 'admin', technicianId: actor?.technicianId || null, ip: null, get: () => null,
+    }, res, reject);
+  });
+}
+module.exports.refundPaymentFromBar = refundPaymentFromBar;
 module.exports.setCustomerBillToFromBar = setCustomerBillToFromBar;
 module.exports.setServiceContactsFromBar = setServiceContactsFromBar;
 module.exports.reminder24hField = reminder24hField;
