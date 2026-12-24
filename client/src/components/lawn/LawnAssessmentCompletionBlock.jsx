@@ -22,8 +22,8 @@ import { assignMissingRequiredZones, hasRequiredLawnPhotos, lawnPhotoReadiness }
 import useAutoLawnComparison from "./useAutoLawnComparison";
 import { adminFetch } from "../../utils/admin-fetch";
 
-// Owner ruling 2026-12-18: Lawn closeout requires 2 photos (Front + Close-up),
-// with Problem spot kept optional (3-photo cap).
+// Lawn closeout requires the Front photo; Close-up and Problem spot are optional
+// (owner 2026-12-24; 3-photo cap).
 const QUICK_PHOTO_CAP = 3;
 
 function mergeConfirmedResult(base, savedAssessment, visitAssessment) {
@@ -646,7 +646,7 @@ function LawnAssessmentCompletionBlock({
       </div>
       {!hasResult && (
         <>
-          {/* Required Front + Close-up side-by-side slots and optional Problem spot (owner 2026-12-18). */}
+          {/* Side-by-side slots: Front required, Close-up and Problem spot optional (owner 2026-12-24). */}
           {showQuickSlots && (
             <LawnSideBySideSlots
               slots={slots} photos={photos} photoCap={photoCap}

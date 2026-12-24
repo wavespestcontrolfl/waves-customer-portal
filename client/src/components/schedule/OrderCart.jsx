@@ -7,7 +7,8 @@ import { useSearchParams } from 'react-router-dom';
 import { ActionFeedback, Button, Dialog, DialogBody, DialogHeader, DialogTitle, buttonStyles } from '../ui';
 import { useUiDensity } from '../ui/UiSurface';
 import { adminFetch } from '../../utils/admin-fetch';
-import { BranchPick, CartBar, CartLine, CartRow, StoreQuote, branchFor, buyAt, ReadFailed, StoreHead, byStore, titled, totalText, useCart } from './CartParts';
+import { BranchPick, CartBar, CartLine, ProductRow, StoreQuote, branchFor, buyAt, ReadFailed, StoreHead, byStore, titled, totalText, useCart } from './CartParts';
+import ProductPhoto from '../ProductPhoto';
 import TechApprovals from './TechApprovals';
 import SentOrders from './SentOrders';
 import TechCart from './TechCart';
@@ -61,8 +62,21 @@ function StoreGroup({ group, readAt, stockOrders, onBought, onOrder, onBuy, pick
   );
 }
 
+// The services that use a product: by its protocol, else by the visits it was recorded on.
+const servicesText = ({ protocol, recorded }) => {
+  if (protocol.length) return `For ${protocol.join(', ')}`;
+  return recorded.length ? `Used on ${recorded.slice(0, 2).join(', ')}` : '';
+};
+// Three lists, one product in one of them. What no service's protocol names is apart from Running low (owner 2026-12-24).
+const groupOf = ({ forVisits, services }) => {
+  if (forVisits) return 'Needed for visits';
+  return services && !services.protocol.length ? 'Not in a protocol' : 'Running low';
+};
+const GROUPS = ['Needed for visits', 'Running low', 'Not in a protocol'];
+
 // What else is low and not on the list yet. `alone`: nothing is listed above it (an empty cart, the Truck page), so it
-// also says when there is nothing.
+// also says when there is nothing. What booked visits need comes first, apart from what is only running low. A name opens the
+// product in Inventory, where "Don't restock" keeps it out of Running low.
 export function LowGroup({ alone, stockOrders }) {
   const { data, error, reload } = useCart('/admin/inventory/order-cart/low', true, stockOrders.refused);
   const [adding, setAdding] = useState(false);
@@ -77,27 +91,28 @@ export function LowGroup({ alone, stockOrders }) {
   const waiting = data.low.map((item) => ({ ...item, ordersReadAt: data.readAt })).filter((item) => !stockOrders.stateOf(item).order?.onList);
   if (!waiting.length) return alone ? <div className="text-ink-secondary">Nothing to buy.</div> : null;
   const add = (item) => stockOrders.setCount(item, stockOrders.stateOf(item).order, item.count);
+  const groups = GROUPS.map((title) => [title, waiting.filter((item) => groupOf(item) === title)]);
   const addAll = async () => {
     setAdding(true);
     for (const item of waiting) await add(item);
     setAdding(false);
   };
-  const title = alone ? 'Low' : 'Also low';
-  return (
-    <section aria-label={title} className="order-cart-store">
+  const lists = groups.filter(([, items]) => items.length).map(([title, items]) => (
+    <section key={title} aria-label={title} className="order-cart-store">
       <h3 className="order-cart-title">{title}</h3>
-      <ul className="m-0 list-none p-0">{waiting.map((item) => {
+      <ul className="m-0 list-none p-0">{items.map((item) => {
         const state = stockOrders.stateOf(item);
         return (
-          <CartRow key={item.productId} photoUrl={item.order.photoUrl} name={item.name} error={state.error}
-            note={<>{item.note}<br />{`Buy ${item.count} \u00d7 ${item.order.orderSize.label}`}</>}>
+          <ProductRow key={item.productId} photo={<ProductPhoto url={item.order.photoUrl} size={64} />} name={item.name} error={state.error}
+            url={`/admin/inventory?tab=products&productId=${encodeURIComponent(item.productId)}`}
+            note={<>{item.note}<br />{`Buy ${item.count} \u00d7 ${item.order.orderSize.label}`}{item.services && servicesText(item.services) && <><br />{servicesText(item.services)}</>}</>}>
             <Button variant="primary" loading={state.busy} disabled={adding} aria-label={`Add ${item.name}`} onClick={() => add(item)}>Add</Button>
-          </CartRow>
+          </ProductRow>
         );
       })}</ul>
-      {waiting.length > 1 && <Button variant="primary" className="mt-2 w-full" loading={adding} onClick={addAll}>Add all</Button>}
     </section>
-  );
+  ));
+  return <>{lists}{waiting.length > 1 && <Button variant="primary" className="mt-2 w-full" loading={adding} onClick={addAll}>Add all</Button>}</>;
 }
 
 function CartDialog({ cart, stockOrders, onClose }) {

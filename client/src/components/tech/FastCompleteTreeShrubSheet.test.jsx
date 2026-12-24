@@ -5,6 +5,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { isOnVisit, openLine } from './productLinesTestKit';
 import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
 import { prepareCompletionPhoto } from '../../lib/completion-photo';
 import { clearGuidedPhotoQueue, saveGuidedPhoto } from '../../lib/photo-local-queue';
@@ -139,7 +140,7 @@ const addBothPhotos = async () => {
   await addPhoto('Palm or feature plant', 'palm.jpg');
 };
 const analyze = async () => fireEvent.click(await screen.findByRole('button', { name: 'Analyze photos' }));
-const editorFor = (name) => screen.getByRole('group', { name });
+const editorFor = (name) => openLine(name);
 const enterAmount = (name, amount) => fireEvent.change(within(editorFor(name)).getByLabelText('How much?'), { target: { value: String(amount) } });
 const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 const completeBody = async (request) => {
@@ -158,9 +159,9 @@ describe('products', () => {
   test('this month\'s products are suggestions that start off, and nothing is assumed applied', async () => {
     const request = await openSheet();
     for (const name of ['Merit 2F', 'Heritage G', 'Chelated Iron Plus']) {
-      expect(tile(name).getAttribute('aria-pressed')).toBe('false');
+      expect(isOnVisit(name)).toBe(false);
     }
-    expect(screen.queryByRole('group', { name: 'Merit 2F' })).toBeNull();
+    expect(screen.queryByLabelText('How much?')).toBeNull();
     // Nothing on the sheet means an inspection-only visit: no products sent.
     await addBothPhotos();
     const body = await completeBody(request);
@@ -173,22 +174,21 @@ describe('products', () => {
     const merit = editorFor('Merit 2F');
     expect(within(merit).getByLabelText('How much?').value).toBe('2');
     expect(within(within(merit).getByRole('group', { name: 'Unit' })).getByRole('button', { name: 'fl oz' }).getAttribute('aria-pressed')).toBe('true');
-    expect(within(merit).getByText('last time')).toBeTruthy();
-    // The month row's own method, not a chip.
-    expect(within(merit).getByText('How: Foliar spray')).toBeTruthy();
+    // With the month row's own method, not a chip.
+    expect(within(merit).getByText('Same as last time · Foliar spray')).toBeTruthy();
 
     // The last visit's recorded products cover a product with no month amount of its own.
     fireEvent.click(tile('Chelated Iron Plus'));
     expect(within(editorFor('Chelated Iron Plus')).getByLabelText('How much?').value).toBe('1');
-    expect(within(editorFor('Chelated Iron Plus')).getByText('last time')).toBeTruthy();
+    expect(within(editorFor('Chelated Iron Plus')).getByText(/^Same as last time/)).toBeTruthy();
 
     // No last amount: blank, and typing one clears the label.
     fireEvent.click(tile('Heritage G'));
     const heritage = editorFor('Heritage G');
     expect(within(heritage).getByLabelText('How much?').value).toBe('');
-    expect(within(heritage).queryByText('last time')).toBeNull();
+    expect(within(heritage).queryByText(/last time/)).toBeNull();
     fireEvent.change(within(editorFor('Merit 2F')).getByLabelText('How much?'), { target: { value: '3' } });
-    expect(within(editorFor('Merit 2F')).queryByText('last time')).toBeNull();
+    expect(within(editorFor('Merit 2F')).queryByText(/last time/)).toBeNull();
   });
 
   test('a blank amount blocks Complete and names the product', async () => {
@@ -272,7 +272,7 @@ describe('products', () => {
     expect(blackout.disabled).toBe(false);
     expect(within(blackout).getByText('N/P blackout warning (Jun 1–Sep 30) — recorded on visit')).toBeTruthy();
     fireEvent.click(blackout);
-    expect(blackout.getAttribute('aria-pressed')).toBe('true');
+    expect(blackout.getAttribute('aria-expanded')).toBe('true');
     const editor = editorFor('Palm Special 8-2-12');
     expect(within(editor).getByText('N/P blackout warning (Jun 1–Sep 30) — recorded on visit')).toBeTruthy();
     enterAmount('Palm Special 8-2-12', 4);
@@ -321,19 +321,14 @@ describe('recoverable states', () => {
   });
 
   // Owner 2026-10-20: /complete takes the stock below zero instead, and the context says so.
-  test('stockAdvisory: a product at 0 stock holds nothing; the line says the office will restock it', async () => {
+  test('stockAdvisory: a product at 0 stock holds nothing and says nothing', async () => {
     const zero = { ...CONTEXT, stockAdvisory: true, products: CONTEXT.products.map((p) => (p.id === 'iron' ? { ...p, inventory_on_hand: 0, inventory_unit: 'fl_oz' } : p)) };
     const restocked = { ...zero, products: zero.products.map((p) => (p.id === 'iron' ? { ...p, inventory_on_hand: 64 } : p)) };
     const request = makeRequest({ context: [zero, restocked] });
     await readyVisit(request);
     fireEvent.click(tile('Chelated Iron Plus'));
     enterAmount('Chelated Iron Plus', 2);
-    expect(screen.getByText('Chelated Iron Plus shows 0 in stock. You can still send. The office will restock it.')).toBeTruthy();
-    expect(screen.queryByText(/Update inventory, then tap Check stock/)).toBeNull();
-    expect(completeButton().disabled).toBe(false);
-    // Check stock still re-reads the count, and the line goes once the office has restocked it.
-    fireEvent.click(screen.getByRole('button', { name: 'Check stock' }));
-    await waitFor(() => expect(screen.queryByText(/shows 0 in stock/)).toBeNull());
+    expect(screen.queryByText(/in stock/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Check stock' })).toBeNull();
     expect(completeButton().disabled).toBe(false);
   });
@@ -371,26 +366,19 @@ describe('questions the tech is no longer asked (owner 2026-12-22)', () => {
 });
 
 describe('photos and the photo read', () => {
-  test('three slots; the first two are required and the problem spot is not', async () => {
+  test('three slots, none required (owner 2026-12-24); the photos taken are sent', async () => {
     const request = await openSheet();
     const inputs = screen.getAllByLabelText(/ photo file$/).map((el) => el.getAttribute('aria-label'));
     expect(inputs).toEqual(['Front beds photo file', 'Palm or feature plant photo file', 'Problem spot photo file']);
-    const waiting = () => screen.getByRole('button', { name: 'Add the 2 required photos' });
-    expect(waiting().disabled).toBe(true);
-    await addPhoto('Front beds', 'front.jpg');
-    await addPhoto('Problem spot', 'spot.jpg');
-    expect(waiting().disabled).toBe(true);
-    await addPhoto('Palm or feature plant', 'palm.jpg');
     expect(completeButton().disabled).toBe(false);
+    await addPhoto('Problem spot', 'spot.jpg');
     const body = await completeBody(request);
-    expect(body.completionPhotos).toHaveLength(3);
+    expect(body.completionPhotos).toHaveLength(1);
   });
 
-  test('"Can’t take the photos?" lets the visit finish without them, with a warning', async () => {
+  test('a visit with no photos completes, with no question and no warning', async () => {
     const request = await openSheet();
-    fireEvent.click(screen.getByRole('button', { name: 'Can’t take the photos?' }));
-    expect(screen.getByText('This visit has fewer than 2 photos.')).toBeTruthy();
-    expect(completeButton().disabled).toBe(false);
+    expect(screen.queryByText(/take the photos|fewer than 2 photos/)).toBeNull();
     const body = await completeBody(request);
     expect(body.completionPhotos || []).toEqual([]);
     expect(request.calls.some((c) => c.path.endsWith('/assess-preview'))).toBe(false);
@@ -785,9 +773,9 @@ describe('suspended behind the appointment details sheet', () => {
     const { rerender } = render(<FastCompleteTreeShrubSheet service={SERVICE} request={request} onClose={() => {}} onViewDetails={() => {}} />);
     await screen.findByRole('button', { name: /^Merit 2F/ });
     const NOTE = 'Treated the front hedge for scale.';
-    fireEvent.change(screen.getByPlaceholderText('What you treated, where, and what you saw'), { target: { value: NOTE } });
+    fireEvent.change(screen.getByPlaceholderText('What you treated and saw'), { target: { value: NOTE } });
     fireEvent.click(tile('Merit 2F'));
-    const pressedBefore = tile('Merit 2F').getAttribute('aria-pressed');
+    const usedBefore = isOnVisit('Merit 2F');
 
     rerender(<FastCompleteTreeShrubSheet service={SERVICE} request={request} onClose={() => {}} onViewDetails={() => {}} suspended />);
     const overlay = document.querySelector('.tech-visit-overlay');
@@ -797,8 +785,8 @@ describe('suspended behind the appointment details sheet', () => {
 
     rerender(<FastCompleteTreeShrubSheet service={SERVICE} request={request} onClose={() => {}} onViewDetails={() => {}} />);
     expect(document.querySelector('.tech-visit-overlay').style.display).toBe('');
-    expect(screen.getByPlaceholderText('What you treated, where, and what you saw').value).toBe(NOTE);
-    expect(tile('Merit 2F').getAttribute('aria-pressed')).toBe(pressedBefore);
+    expect(screen.getByPlaceholderText('What you treated and saw').value).toBe(NOTE);
+    expect(isOnVisit('Merit 2F')).toBe(usedBefore);
   });
 });
 
@@ -929,7 +917,7 @@ describe('13-0-13 treated square feet (the county cap needs an area)', () => {
     await ready(context);
     const field = within(editorFor('LESCO 13-0-13 60% PolyPlus Landscape')).getByLabelText('How much?');
     expect(field.value).toBe('');
-    expect(within(editorFor('LESCO 13-0-13 60% PolyPlus Landscape')).queryByText('last time')).toBeNull();
+    expect(within(editorFor('LESCO 13-0-13 60% PolyPlus Landscape')).queryByText(/last time/)).toBeNull();
   });
 
   test('a 13-0-13 the tech adds by hand gets the same area field, prefilled', async () => {
@@ -955,7 +943,7 @@ describe('one-tap product helpers', () => {
     expect(applyBtn.textContent).toContain('Chelated Iron Plus');
     fireEvent.click(applyBtn);
     expect(screen.queryByRole('button', { name: /Apply this month’s mix:/ })).toBeNull();
-    expect(screen.getByRole('button', { name: /^Chelated Iron Plus/ }).getAttribute('aria-pressed')).toBe('true');
+    expect(isOnVisit('Chelated Iron Plus')).toBe(true);
   });
 
   test('Snapshot 3.45 lb/1k, 13-0-13 live 0.75 lb/100 sf cap, and Palm 1/2 lb chips fill only on tap', async () => {

@@ -155,7 +155,11 @@ function describeInventoryConversion(amount, fromUnit, toUnit, options) {
   };
 }
 
+// The unit a catalog product's rate is measured in. Staff screens show a dry product rated in ounces in ounces.
+const productRateUnit = (product) => product.rate_unit || product.default_unit || null;
+
 module.exports = {
+  productRateUnit,
   INVENTORY_UNITS,
   VALID_RATE_UNITS,
   isValidRateUnit,

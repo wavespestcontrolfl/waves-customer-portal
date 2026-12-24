@@ -13,7 +13,7 @@
 // (FastCompleteSheet.report-flow.test.jsx).
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => null }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => null }));
@@ -77,7 +77,7 @@ const SERVICE = {
 
 async function openSheet(request, props = {}) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled {...props} />);
-  await screen.findByText('1¾ tsp');
+  await screen.findByText('¾ gal · 1¾ tsp');
 }
 const writeNote = () => fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
 const reportCalls = (request) => request.bodies('/generate-report');
@@ -133,13 +133,12 @@ describe('one-tap: a product at 0 in stock', () => {
     expect(reportCalls(request)).toHaveLength(0);
   });
 
-  test('with stockAdvisory too: each product at 0 gets its own line and one Check stock, and Generate writes', async () => {
+  test('with stockAdvisory too: nothing is said about it, and Generate writes', async () => {
     const twoOut = () => CATALOG.map((p) => (p.id === 'surfactant' ? p : { ...p, inventory_unit: 'fl_oz', inventory_on_hand: '0.0000' }));
     const request = makeRequest({ products: twoOut, context: { oneTap: true, stockAdvisory: true } });
     await openSheet(request);
-    expect(screen.getByText('Taurus SC shows 0 in stock. You can still send. The office will restock it.')).toBeTruthy();
-    expect(screen.getByText('LESCO Crosscheck Plus shows 0 in stock. You can still send. The office will restock it.')).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: 'Check stock' })).toHaveLength(1);
+    expect(screen.queryByText(/in stock/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Check stock' })).toBeNull();
     writeNote();
     await openReport();
     expect(reportCalls(request)).toHaveLength(1);
@@ -155,7 +154,7 @@ describe('one-tap: the photo and trace reads hold nothing', () => {
   const openWithFullForm = async (request) => {
     const onFullForm = vi.fn();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} onFullForm={onFullForm} voiceFillEnabled />);
-    await screen.findByText('1¾ tsp');
+    await screen.findByText('¾ gal · 1¾ tsp');
     return onFullForm;
   };
   const sentBody = async (request) => {
@@ -314,7 +313,7 @@ describe('one-tap: the trace is optional', () => {
   test('a visit that cannot be traced still takes typed feet, with no Full form hold and no hold at all', async () => {
     const request = makeRequest({ facts: PERIMETER });
     render(<FastCompleteSheet service={{ ...SERVICE, traceEligible: false }} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled />);
-    await screen.findByText('1¾ tsp');
+    await screen.findByText('¾ gal · 1¾ tsp');
     writeNote();
     await openReport();
     expect(screen.queryByText('Type the feet you sprayed, or trace it.')).toBeNull();
@@ -394,7 +393,7 @@ describe('one-tap: not a plain recurring pest report', () => {
     const request = makeRequest({ service: CLEANOUT });
     render(<FastCompleteSheet service={{ ...SERVICE, serviceType: 'Initial Pest Cleanout' }} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled />);
     await screen.findByRole('button', { name: 'Generate AI report' });
-    expect(screen.getByText('None selected')).toBeTruthy();
+    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
     writeNote();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));

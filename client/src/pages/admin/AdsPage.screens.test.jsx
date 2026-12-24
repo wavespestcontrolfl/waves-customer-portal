@@ -105,14 +105,14 @@ it("Route Fill (and ?tab=capacity alias) shows watch-only status, shared pool, p
 it("Services renders stacked buckets, stacked per-service list, and collapsed Funnel & sources with zero tables", async () => {
   await open("service-lines");
   expect(await screen.findByText("Recurring programs")).toBeInTheDocument();
-  expect(screen.getByText("Per-Service Breakdown")).toBeInTheDocument();
+  expect(screen.getByText("By service")).toBeInTheDocument();
   expect(screen.getByText("General Pest")).toBeInTheDocument();
-  expect(screen.getByText("Funnel & sources (30d)")).toBeInTheDocument();
+  expect(screen.getByText("Funnel & sources (30 days)")).toBeInTheDocument();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
 });
 
 it("Services: a recurring bucket with no LTV:CAC shows no verdict about LTV:CAC", async () => {
-  const bucket = { ...SERVICE_LINES.byBucket[0], ltvToCAC: null, verdict: "Monitor — LTV:CAC could improve" };
+  const bucket = { ...SERVICE_LINES.byBucket[0], ltvToCAC: null, verdict: "Monitor: LTV:CAC could improve" };
   const oneTime = { ...SERVICE_LINES.byBucket[0], bucket: "one_time_entry", ltvToCAC: null, verdict: "Profitable entry point" };
   fetch.mockImplementation(async () => ({ ok: true, json: async () => ({ ...SERVICE_LINES, byBucket: [bucket, oneTime] }) }));
   await open("service-lines");
@@ -125,7 +125,7 @@ it("Services: a recurring bucket with no LTV:CAC shows no verdict about LTV:CAC"
 
 it("Call Bridge sub-view stays reachable via ?tab=call-bridge and renders stacked lists with zero tables", async () => {
   await open("call-bridge");
-  expect(await screen.findByText("Bridge Queue")).toBeInTheDocument();
+  expect(await screen.findByText("Bridge queue")).toBeInTheDocument();
   expect(screen.getByText("Pest Search")).toBeInTheDocument();
   expect(screen.getByText("Ready · 95%")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();

@@ -1,6 +1,6 @@
 # 2026-12-24: The rodent trapping form asks less
 
-**Decision:** The trapping form no longer asks which rodent, how active, or whether traps were set, checked or taken out. The trap map is on the form without a tap. A visit ends as Completed or Inspection only. One photo of a trap is required (none on an inspection only), "Signs or way in" is optional, and the "Anything else" photo is gone.
+**Decision:** The trapping form no longer asks which rodent, how active, or whether traps were set, checked or taken out. The trap map is on the form without a tap. A visit ends as Completed or Inspection only. Both photos, "Traps" and "Signs or way in", are optional ([later the same day](2026-12-24-completion-sheets-fewer-words-fewer-taps.md)), and the "Anything else" photo is gone.
 
 **Context:** The owner looked at the form on a phone and asked for these sections to go, saying a second visit is the check.
 
@@ -12,6 +12,6 @@
 - **Taking traps out** is read from the note ("Removed all the traps").
 - The map scrolls with the page until the tech picks a pin or adds one.
 
-**What stays:** "Can't take the photos?" lets a tech finish without the trap photo. Bait station visits keep Customer declined. Trapping booked with sealing or cleanup keeps its own form.
+**What stays:** Bait station visits keep Customer declined. Trapping booked with sealing or cleanup keeps its own form.
 
 **Revisit if:** a visit is recorded as a setup when it was a check, or customers ask about the missing activity level.

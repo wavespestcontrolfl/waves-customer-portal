@@ -773,7 +773,29 @@
         "resolution": "unresolved"
       },
       "baselineFingerprint": "UONBuWijtFrHX1IqWuA4ZDPC6zkm0xccY8GDcUgpgJA",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "UONBuWijtFrHX1IqWuA4ZDPC6zkm0xccY8GDcUgpgJA",
+      "tools": [
+        "send_contract"
+      ],
+      "domainOperation": "services/document-contract-delivery.js deliverDocumentRequestChannels, the delivery behind POST /admin/contracts/:id/send, and the same checks as /send-email, /send-sms and /remind",
+      "permission": "Administrator only for the bar; action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_SEND_CONTRACT, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct. The document, its last change, the recipient and the message are pinned and derived again at Confirm.",
+      "inputsAndEffects": "customer_id, contract_id, send or remind, and email or sms. Emails or texts the customer a new link to the document; the earlier link stops working, as with the buttons.",
+      "review": "Owner 2026-12-24. Request traced for the customer page's document buttons.",
+      "verifiedScopes": [
+        "administrator: send or remind about one existing document, to the customer's own email or phone on file"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "documents addressed to anyone other than the customer, and making a new document",
+          "reason": "Refused, or not offered; those are handled on the Contracts page."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-send-contract-postgres.test.js",
+        "server/tests/intelligence-bar-send-contract.test.js"
+      ]
     },
     {
       "id": "03c3e552cf47c4338ea3947b",
@@ -24183,7 +24205,7 @@
       },
       "baselineFingerprint": "_BmD2SkFWZAlZQsl8So_OFFIvyDsEPg2jrIRPgES97Y",
       "status": "partially_verified",
-      "reviewedFingerprint": "NTqXd0GydhW-5Rc0psz0Xr22iKGriZy7vnsL4RVkPdU",
+      "reviewedFingerprint": "B1uF9l7KTRFGDcwik3CAEHBJRjoqVM06nuckHO9Ncj0",
       "tools": [
         "adjust_stock"
       ],
@@ -24195,6 +24217,7 @@
         "admin"
       ],
       "remainingScopes": [
+        { "scope": "rodent bait in blocks", "reason": "The screen takes blocks and sends pounds (2026-12-24). adjust_stock does not take blocks yet: it refuses the unit and writes nothing." },
         {
           "scope": "technician",
           "reason": "Existing IB technician isolation is read-only; extend per-capability policy and verify before claiming role parity."
@@ -27073,7 +27096,7 @@
       },
       "baselineFingerprint": "EyE45FTRQnJecK2otC-jC_ZFKUts0jdVLb_0Mdscc5g",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "VyO-MeOSeC2PYLujW4cSPwnqPi4DXrwr7b0o-HhFUFA",
+      "reviewedFingerprint": "SSnu_EUXbZWrG8e0xT327atN15v4tVPJzud-k515zFg",
       "exception": {
         "review": "Daily-work audit 11-05 (stale stock overwrite): the Products table inline edit now sends only the fields the operator changed, plus inventoryOnHandBefore when the stock box changed, instead of the whole row form. Endpoint and method are unchanged.",
         "reason": "Existing Products table inline edit PUT to /admin/inventory/:id (catalog fields, stock count, unit, low-stock threshold). The server refuses a stock change whose start count no longer matches the live count (409). Intelligence Bar parity remains unsupported and unverified."
@@ -37729,7 +37752,7 @@
       "status": "reviewed_exception",
       "reviewedFingerprint": "9x4tVxG8fQCf6GGjtCRwS37jxlEZozhyDpXO2TW2lyo",
       "exception": {
-        "review": "Bid kit bid products 2026-10-28 (owner: \"fill gaps from all missing products\"): request and route traced in-session against server/routes/admin-inventory.js PUT /:id (requireAdmin; bidListFlag accepts a real true or false only, anything else is a 400 before any write); server test admin-inventory-bid-list.test.js, client test InventoryPage.bid-list.test.jsx.",
+        "review": "Bid kit bid products 2026-10-28 (owner: \"fill gaps from all missing products\"): request and route traced in-session against server/routes/admin-inventory.js PUT /:id (requireAdmin; flagPatch accepts a real true or false only, anything else is a 400 before any write); server test admin-inventory-bid-list.test.js, client test InventoryPage.bid-list.test.jsx.",
         "reason": "Admin-only catalog authoring: ticks a product to print it under \"Products proposed for bid work\" on the Bid kit product list (products_catalog.bid_list, default false). A one-time owner pass over the catalog in Inventory, not an Intelligence Bar action: no IB tool edits the product catalog's bid list flag. A tick leaves the list unsigned until the owner signs it off."
       }
     },
@@ -40934,7 +40957,29 @@
         "resolution": "unresolved"
       },
       "baselineFingerprint": "C21Sxcwk6x-tgS-6NWQ20KMwTnw8zPBmXo8v-XbYCHA",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "C21Sxcwk6x-tgS-6NWQ20KMwTnw8zPBmXo8v-XbYCHA",
+      "tools": [
+        "send_contract"
+      ],
+      "domainOperation": "services/document-contract-delivery.js deliverDocumentRequestChannels, the delivery behind POST /admin/contracts/:id/send, and the same checks as /send-email, /send-sms and /remind",
+      "permission": "Administrator only for the bar; action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_SEND_CONTRACT, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct. The document, its last change, the recipient and the message are pinned and derived again at Confirm.",
+      "inputsAndEffects": "customer_id, contract_id, send or remind, and email or sms. Emails or texts the customer a new link to the document; the earlier link stops working, as with the buttons.",
+      "review": "Owner 2026-12-24. Request traced for the Requests list's document buttons.",
+      "verifiedScopes": [
+        "administrator: send or remind about one existing document, to the customer's own email or phone on file"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "documents addressed to anyone other than the customer, and making a new document",
+          "reason": "Refused, or not offered; those are handled on the Contracts page."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-send-contract-postgres.test.js",
+        "server/tests/intelligence-bar-send-contract.test.js"
+      ]
     },
     {
       "id": "f2d9936a4e61adf9f3851420",

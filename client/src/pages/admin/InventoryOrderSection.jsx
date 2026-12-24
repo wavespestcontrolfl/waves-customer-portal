@@ -8,6 +8,7 @@ import { ActionFeedback, Button, Card, Field, Input, Radio, SearchInput, cn } fr
 import { adminFetch as adminFetchFile } from "../../utils/admin-fetch";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { uuid } from "../../utils/ibSession";
+import { readStock } from "../../lib/dry-ounces";
 import { LoadRetry, adminFetch, unitText } from "./inventoryCompactHelpers";
 
 const SEARCH_PAUSE_MS = 180;
@@ -15,11 +16,12 @@ const SEARCH_PAUSE_MS = 180;
 function StockLeft({ product }) {
   if (product.inventoryOnHand == null) return <div className="text-ink-secondary">Not counted</div>;
   // Below zero only means the count is behind: there is none left. Cents of a unit matter only when little is left.
-  const onHand = Math.max(0, product.inventoryOnHand);
+  const { amount, unit } = readStock(product, product.inventoryOnHand);
+  const onHand = Math.max(0, amount);
   const left = onHand >= 10 ? Math.round(onHand) : Math.round(onHand * 100) / 100;
   return (
     <div className={cn("u-nums", product.low ? "text-alert-fg font-semibold" : "text-ink-secondary")}>
-      {product.low ? "Low: " : ""}{left} {unitText(product.inventoryUnit)} left
+      {product.low ? "Low: " : ""}{left} {unitText(unit)} left
     </div>
   );
 }
@@ -76,7 +78,7 @@ function OrderProductRow({ product, canAuthor, onAdded, showToast }) {
   return (
     <li className="inv-line items-center" data-testid={`order-product-${product.id}`}>
       <div className="flex min-w-0 items-center gap-3">
-        <div className="w-11 shrink-0"><ProductPhotoById productId={product.id} size={44} /></div>
+        <div className="w-11 shrink-0"><ProductPhotoById productId={product.id} size={44} enlarge={product.name} /></div>
         <div className="min-w-0">
           <div className="font-semibold line-clamp-2">{product.name}</div>
           <StockLeft product={product} />

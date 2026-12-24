@@ -75,6 +75,11 @@
  * phrase a new post would be written from, queued by an operator's hand-pick
  * (tech-tip-blog-seeder, decision 3).
  *
+ * A tip may carry `hook: 'surprise' | 'myth' | 'see'` (owner 2026-12-24): it
+ * opens with something surprising, a myth, or a thing to go and look at.
+ * Among tips that fit the visit equally it leads its group, and a sheet
+ * starts with one (client tech-tips.js). It hides nothing.
+ *
  * Search happens on the client (the registry is small and ships whole);
  * `keywords` are the tech's vocabulary so a query typed at the truck hits.
  */
@@ -83,6 +88,8 @@ const { etParts, etDateString } = require('../../utils/datetime-et');
 const { customerCopyViolations } = require('./technician-report-copy');
 const { detectServiceLine } = require('./service-line-configs');
 const { FACTS: REGISTER_FACTS } = require('../email-division/fact-register-data');
+const { INTERESTING_TIPS } = require('./interesting-tips');
+const { GENERAL_PEST_SERVICES, NATIVE_ROACH_SERVICES } = require('./tip-services');
 const { currentRestrictionPolicy } = require('../../config/irrigation-restrictions');
 
 // Owner 2026-12-21: when IRRIGATION_RESTRICTION_POLICY=none (unrestricted),
@@ -249,17 +256,20 @@ function lawnFindingsFromRun(run) {
 }
 
 // 4 for a tip written for one of this visit's findings, 2 for the owner's
-// months, 1 for the wet/dry season (the old in-season-first order).
+// months, 1 for the wet/dry season (the old in-season-first order), and a half
+// for an interesting tip, so it only breaks a tie.
 function tipRank(tip, { season, month, findings }) {
   const fits = findings.size > 0 && (tip.findings || []).some((key) => findings.has(key) || findings.has(LAWN_FINDINGS[key]));
   return (fits ? 4 : 0)
     + ((tip.months || []).includes(month) ? 2 : 0)
-    + (tip.season === 'all' || tip.season === season ? 1 : 0);
+    + (tip.season === 'all' || tip.season === season ? 1 : 0)
+    + (tip.hook ? 0.5 : 0);
 }
 
 // Picker group order per season: wet leads with water and humidity, dry with
 // lighting and exclusion. The season only reorders groups — it never hides
 // a tip from search.
+const TIP_HOOKS = Object.freeze(['surprise', 'myth', 'see']);
 const TIP_GROUPS = Object.freeze([
   { id: 'moisture', label: 'Moisture' },
   { id: 'water', label: 'Standing water' },
@@ -284,11 +294,6 @@ const GROUP_ORDER = Object.freeze({
 });
 // The leading group of a visit whose service has its own tips.
 const FOR_SERVICE_GROUP = Object.freeze({ id: 'for_service', label: 'For this service' });
-
-// Every general-pest identity (recurring, one-time, WaveGuard) and the
-// native-roach packages: the service keys several tips share.
-const GENERAL_PEST_SERVICES = Object.freeze(["pest_initial_palmetto_knockdown", "pest_control", "pest_recurring", "pest_general_quarterly", "pest_general_bimonthly", "pest_general_monthly", "pest_general_semiannual", "waveguard_membership", "pest_onetime", "one_time_pest_control", "pest_initial_cleanout"]);
-const NATIVE_ROACH_SERVICES = Object.freeze(['cockroach_control', 'pest_initial_roach', 'pest_initial_palmetto_knockdown']);
 
 const TIPS = Object.freeze([
   // ── Moisture ──────────────────────────────────────────────────────────
@@ -1892,6 +1897,7 @@ const TIPS = Object.freeze([
     sources: [{ fact: 'fact-tip-fa-flood-rafts', label: 'CDC', url: 'https://www.cdc.gov/niosh/docs/2025-106/pdfs/2025-106.pdf' }],
     copy: "After a flood, watch for floating clumps of fire ants. The CDC says fire ants are often disturbed during hurricanes and floods and can cling together and float along in floodwaters, and that things lifted off the ground may be covered in ants, so look before you pick up debris.",
   },
+  ...INTERESTING_TIPS,
 ]);
 
 // Deep-frozen: the registry is the screened source of customer copy, and
@@ -2166,6 +2172,7 @@ module.exports = {
   printableCitations,
   TIPS,
   TIP_GROUPS,
+  TIP_HOOKS,
   SERVICE_LINES,
   SEASONS,
   MAX_TIPS_PER_VISIT,

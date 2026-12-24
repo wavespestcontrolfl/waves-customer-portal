@@ -67,6 +67,8 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'complete_visit',
   // place_call previews name the person and show their number.
   'place_call',
+  // send_contract previews name the customer and show their email or phone.
+  'send_contract',
   // The invoice edit cards name the customer and the invoice (edit_invoice also its title and notes).
   'edit_invoice',
   'archive_invoice',
@@ -135,10 +137,6 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   // compute_estimate carries the full service address + selected lead id —
   // same PII class as lookup_property and the draft writer.
   'compute_estimate',
-  // search_call_research RETURNS only redacted text, but its free-form query
-  // input can carry whatever the operator typed (a name, phone, address) —
-  // taint so inputs/telemetry are redacted like the comms tools.
-  'search_call_research',
   // Recall returns verbatim past conversation turns (which may embed
   // customer PII and carry taint markers) and its query is operator-typed.
   'search_ib_history',

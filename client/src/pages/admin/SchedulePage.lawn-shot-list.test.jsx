@@ -119,7 +119,7 @@ describe('gate on', () => {
     const list = await screen.findByTestId('lawn-shot-list');
     const rows = Array.from(list.querySelectorAll('li'));
     expect(rows.map((row) => row.querySelector('div > div').textContent)).toEqual([
-      'Front · Required', 'Close-up · Required', 'Problem spot · Optional',
+      'Front · Required', 'Close-up · Optional', 'Problem spot · Optional',
     ]);
     expect(screen.getByTestId('lawn-shot-front').textContent).toMatch(/mailbox or driveway/);
     expect(screen.getByTestId('lawn-shot-trouble').textContent).toMatch(/something looks wrong/);
@@ -301,13 +301,14 @@ describe('gate on', () => {
     expect(pending.className).toContain('text-14');
   });
 
-  it('the shot rows and the Add buttons render at 14px or larger', async () => {
+  it('the shot rows and the Add buttons render at 14px or larger, and the hint is for screen readers', async () => {
     mount();
     const row = await screen.findByTestId('lawn-shot-front');
-    for (const el of [row.querySelector('div > div'), row.querySelector('div > div + div'), screen.getByRole('button', { name: 'Add photo for Front' })]) {
+    for (const el of [row.querySelector('div > div'), screen.getByRole('button', { name: 'Add photo for Front' })]) {
       expect(el.className).not.toMatch(/(^|\s)text-(11|12|13)(\s|$)/);
       expect(el.className).toMatch(/text-14|ui-action/);
     }
+    expect(row.querySelector('div > div + div').className).toBe('sr-only');
   });
 
   it('holds a shot while its photo is still being read, so a second tap cannot queue a duplicate', async () => {

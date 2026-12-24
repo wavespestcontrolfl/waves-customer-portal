@@ -12,6 +12,7 @@
 // that measure's units, starting in the unit the tech is shown the amount
 // in. The server's unit list has no tsp, so a tsp amount is sent as fl oz
 // (6 tsp = 1 fl oz) and read back in tsp by formatMeasuredAmount.
+import { blockText, blocksPerStockUnit } from "./bait-blocks";
 import { formatMeasuredAmount } from "./mix-amount";
 import { TSP_PER_FL_OZ, submittedAmount } from "./measure-units";
 import { isDryFormProduct, resolveRatePrefill } from "./product-rate-prefill";
@@ -127,7 +128,7 @@ function formulationDimension(product) {
 }
 
 /**
- * 'liquid' | 'weight' | 'count'. The first source that settles it wins: a
+ * 'liquid' | 'weight' | 'count' | 'block' (a bait block stocked by weight). The first source that settles it wins: a
  * gel bait is weighed; then the unit its stock is kept in; then the unit it
  * is usually recorded in on these visits; then its catalog rate unit; then
  * its catalog formulation; then its name and category (a dust, granule or
@@ -135,6 +136,7 @@ function formulationDimension(product) {
  */
 export function productDimension(product, common) {
   if (isGelProduct(product)) return "weight";
+  if (blocksPerStockUnit(product)) return "block";
   const resolved = resolveRatePrefill(product, { serviceLine: "pest" });
   return unitDimension(product?.inventory_unit)
     || unitDimension(common?.usualUnit)
@@ -149,8 +151,9 @@ export const UNIT_CHOICES = {
   liquid: [{ value: "tsp", label: "tsp" }, { value: "fl_oz", label: "fl oz" }, { value: "gal", label: "gal" }],
   weight: [{ value: "g", label: "g" }, { value: "oz", label: "oz" }, { value: "lb", label: "lb" }],
   count: [{ value: "each", label: "each" }],
+  block: [{ value: "each", label: "blocks" }],
 };
-const FALLBACK_UNIT = { liquid: "fl_oz", weight: "oz", count: "each" };
+const FALLBACK_UNIT = { liquid: "fl_oz", weight: "oz", count: "each", block: "each" };
 
 // A recorded unit as one of the measure's own units, or null. Bare "oz" is
 // a fluid ounce for a liquid and a weight ounce for a dry product.
@@ -158,10 +161,18 @@ const UNIT_ALIASES = {
   liquid: { tsp: "tsp", oz: "fl_oz", ounce: "fl_oz", fl_oz: "fl_oz", floz: "fl_oz", gal: "gal", gallon: "gal" },
   weight: { g: "g", gram: "g", oz: "oz", ounce: "oz", lb: "lb", pound: "lb" },
   count: { each: "each" },
+  block: { each: "each" },
 };
 export function measureUnit(unit, dimension) {
   return UNIT_ALIASES[dimension]?.[baseUnit(unit)] || null;
 }
+
+/**
+ * The measure last time's unit belongs to. The product's own comes first: a bare "oz" is a fluid ounce for a liquid and a
+ * weight ounce for a dry product or a bait block. Only a unit of another measure (a "lb" on a liquid row) moves the row.
+ */
+export const recordedDimension = (unit, own) =>
+  [own, own === "block" ? "weight" : own, ...Object.keys(UNIT_CHOICES)].find((name) => measureUnit(unit, name));
 
 // The row unit a reading is written in: "1½ tsp" → tsp, "4 fl oz" → fl_oz.
 function readingUnit(text, dimension) {
@@ -175,6 +186,10 @@ function readingUnit(text, dimension) {
 function usualReading(product, common, dimension) {
   const amount = Number(common?.usualAmount);
   if (!common?.usualUnit || !(amount > 0)) return null;
+  if (dimension === "block") {
+    const perUnit = baseUnit(common.usualUnit) === "each" ? 1 : blocksPerStockUnit({ ...product, inventory_unit: common.usualUnit });
+    return perUnit ? { text: blockText(Number((amount * perUnit).toFixed(2))), unit: "each" } : null;
+  }
   const unit = measureUnit(common.usualUnit, dimension);
   const grams = isGelProduct(product) && GRAMS_PER_UNIT[unit];
   const text = grams ? amountText(amount * grams, "g")
@@ -222,6 +237,9 @@ export function amountText(amount, unit) {
   if (unit === "tsp") return formatMeasuredAmount(Number(amount) / TSP_PER_FL_OZ, "fl_oz");
   return formatMeasuredAmount(amount, unit);
 }
+
+/** A row's amount as people read it: "4 fl oz", "8 blocks". */
+export const rowAmount = (row) => (row.dimension === "block" ? blockText(row.totalAmount) : amountText(row.totalAmount, row.amountUnit));
 
 /**
  * The usual amount on these visits as a number and a row unit ({ amount, unit }),
@@ -272,12 +290,14 @@ function stockMeasure(unit) {
  * or below zero that the submitted amount unit converts to. The server
  * deducts only an amount it can convert (the same measure, or a bare oz for
  * a liquid or a weight, never a count) and skips any other, so a gel weighed
- * in grams against tubes counted "each" is never held here. A stock with no
+ * in grams against tubes counted "each" is never held here. A bait block
+ * converts by its own weight. A stock with no
  * unit is counted in the amount's own unit.
  */
 export function stockHolds(product, amountUnit) {
   if (!isOutOfStock(product)) return false;
   if (!baseUnit(product.inventory_unit)) return true;
+  if (blocksPerStockUnit(product) && unitDimension(amountUnit) === "count") return true;
   const stock = stockMeasure(product.inventory_unit);
   const amount = stockMeasure(amountUnit);
   if (!stock || !amount) return false;

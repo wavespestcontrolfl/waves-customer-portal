@@ -29,6 +29,13 @@ describe('MobileDayStrip', () => {
     expect(selected[0]).toHaveAccessibleName('Friday, September 4, 2026');
   });
 
+  it('offers no day before `min`, and stays there when that day is picked', () => {
+    const { rerender } = render(<MobileDayStrip date="2026-09-06" min="2026-09-04" onSelect={() => {}} />);
+    expect(isoOf(options()[0])).toBe('2026-09-04');
+    rerender(<MobileDayStrip date="2026-09-04" min="2026-09-04" onSelect={() => {}} />);
+    expect(isoOf(options()[0])).toBe('2026-09-04');
+  });
+
   it('keeps consecutive Eastern dates across the spring clock change and leap day', () => {
     const { container } = render(<MobileDayStrip date="2028-02-29" onSelect={() => {}} />);
     const days = Array.from(container.querySelectorAll('[data-iso]'), isoOf);

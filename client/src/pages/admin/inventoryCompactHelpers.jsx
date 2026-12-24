@@ -1,6 +1,8 @@
 // admin-ui-standard: v1
+import { blockText, blocksPerStockUnit, shownStock } from "../../lib/bait-blocks";
 import { MakerName } from "../../components/admin/BrandLogo";
 import ProductPhoto from "../../components/ProductPhoto";
+import { stockInOunces } from "../../lib/dry-ounces";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, Plus, X } from "lucide-react";
 import {
@@ -70,6 +72,10 @@ export const showForm = (el) => { el?.focus({ preventScroll: true }); el?.scroll
 // New product and Edit. A new product picks its default unit; a saved one shows its package size.
 export function ProductForm({ title, form, setForm, saving, onCancel, onSave, children }) {
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
+  // Bait is typed in blocks, so its form has no stock unit to pick. Any other amount is typed in the stock unit,
+  // whatever unit the list shows it in.
+  const amountUnit = form.inBlocks ? "blocks" : unitText(form.inventoryUnit);
+  const amountLabel = (label) => amountUnit ? `${label} (${amountUnit})` : label;
   const box = (key, label, input) => <Field label={label}><Input value={form[key]} onChange={set(key)} {...input} /></Field>;
   const longIngredient = (form.activeIngredient || "").length > INGREDIENT_MAX; // said, never cut: a pasted list may lose its end
   return (
@@ -90,9 +96,9 @@ export function ProductForm({ title, form, setForm, saving, onCancel, onSave, ch
             </Select>
           </Field>
         ) : box("containerSize", "Size")}
-        {box("inventoryOnHand", "On hand", AMOUNT)}
-        <Field label="Stock unit"><UnitSelect value={form.inventoryUnit} onChange={set("inventoryUnit")} /></Field>
-        {box("lowStockThreshold", "Low at", AMOUNT)}
+        {box("inventoryOnHand", amountLabel("On hand"), AMOUNT)}
+        {!form.inBlocks && <Field label="Stock unit"><UnitSelect value={form.inventoryUnit} onChange={set("inventoryUnit")} /></Field>}
+        {box("lowStockThreshold", amountLabel("Low at"), AMOUNT)}
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <Button variant="ghost" onClick={onCancel}>Cancel</Button>
@@ -125,7 +131,10 @@ function sizeUnit(size) {
 // A product nobody has counted reads 0 (owner 2026-12-24). Only a zero may borrow its package's unit:
 // an amount saved without a unit could be in any.
 export const formatStockText = (p) => {
+  if (blocksPerStockUnit(p)) return blockText(shownStock(p, p.inventoryOnHand ?? 0).amount);
   const amount = p.inventoryOnHand ?? 0;
+  const ounces = stockInOunces(p, amount);
+  if (ounces != null) return `${ounces} oz`;
   return `${amount} ${unitText(p.inventoryUnit || (amount === 0 && sizeUnit(p.containerSize)))}`.trim();
 };
 
@@ -134,7 +143,7 @@ export function ProductNameButton({ product, expanded, canAuthor }) {
   return (
     <div className="flex items-center gap-[10px]">
       {/* The picture's space stays when there is none, so the names line up. */}
-      <span className="w-[40px] shrink-0"><ProductPhoto url={product.photoUrl} size={40} /></span>
+      <span className="w-[40px] shrink-0"><ProductPhoto url={product.photoUrl} size={40} enlarge={label} /></span>
       <button type="button" aria-label={label} aria-expanded={expanded} className="inv-row-toggle u-focus-ring">
         <span className="inv-row-name">
           <MakerName of={product.manufacturer} product={product.name}>{label}</MakerName>
