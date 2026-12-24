@@ -301,6 +301,64 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
     expect(dash.wavesCited).toBe(1);
   });
 
+  test('getDashboard counts an AI Overview the page showed even when its sources were not read, and calls nothing a gap it cannot see', async () => {
+    const seenSql = [];
+    mockHistoryRow = (whereArg, whereRawArg) => {
+      seenSql.push(whereRawArg.sql);
+      const shown = whereArg?.keyword_id === 'kw-1';
+      return {
+        check_date: '2026-12-20',
+        ai_overview_cited: false,
+        serp_features: JSON.stringify({ ai_overview: shown, faq: false }),
+        ai_overview_sources: '[]',
+      };
+    };
+
+    const dash = await AIOverviewTracker.getDashboard();
+
+    expect(dash.results[0]).toMatchObject({ aioPresent: true, sourcesRead: false, wavesCited: false });
+    expect(dash.results[1]).toMatchObject({ aioPresent: false, sourcesRead: false });
+    // Both were checked: the second is a page read that showed no AI Overview.
+    expect(dash).toMatchObject({ total: 2, checked: 2, withAIO: 1, withSources: 0, wavesCited: 0, quickWins: [] });
+    // The latest row must be one that says something about an AI Overview: the empty row a failed check leaves is skipped.
+    expect(seenSql[0]).toContain("jsonb_exists(serp_features, 'ai_overview')");
+  });
+
+  test('getDashboard lists a keyword as missing Waves only when its sources were read, and a keyword never checked shows nothing', async () => {
+    mockHistoryRow = (whereArg) => (whereArg?.keyword_id === 'kw-1' ? {
+      check_date: '2026-12-20',
+      ai_overview_cited: false,
+      serp_features: JSON.stringify({ ai_overview: true }),
+      ai_overview_sources: JSON.stringify([{ domain: 'orkin.com', cited: true }]),
+    } : null);
+
+    const dash = await AIOverviewTracker.getDashboard();
+
+    // Never checked is not "no AI Overview": the row and the count say it was not looked for.
+    expect(dash.results[1]).toMatchObject({ checked: false, aioPresent: false, sourcesRead: false, wavesCited: false, sources: [] });
+    expect(dash).toMatchObject({ total: 2, checked: 1, withAIO: 1, withSources: 1, wavesCited: 0, citationCounts: { 'orkin.com': 1 } });
+    expect(dash.quickWins.map((r) => r.keyword)).toEqual(['pest control bradenton']);
+  });
+
+  test('getDashboard does not call an answer read when the only stored sources are uncited reference metadata', async () => {
+    mockHistoryRow = (whereArg) => ({
+      check_date: '2026-12-20',
+      ai_overview_cited: false,
+      // The first page stored no "ai_overview" flag: its references alone show that an answer was there.
+      serp_features: JSON.stringify(whereArg?.keyword_id === 'kw-1' ? { faq: false } : { ai_overview: true }),
+      // kw-1: top-level references only. kw-2: a source from before the flag existed, which counts as cited.
+      ai_overview_sources: JSON.stringify(whereArg?.keyword_id === 'kw-1' ? [{ domain: 'orkin.com', cited: false }] : [{ domain: 'terminix.com' }]),
+    });
+
+    const dash = await AIOverviewTracker.getDashboard();
+
+    expect(dash.results[0]).toMatchObject({ checked: true, aioPresent: true, sourcesRead: false, wavesCited: false });
+    expect(dash.results[1]).toMatchObject({ checked: true, aioPresent: true, sourcesRead: true, wavesCited: false });
+    // Only the answer whose citations were read can be one that leaves Waves out.
+    expect(dash).toMatchObject({ total: 2, checked: 2, withAIO: 2, withSources: 1, wavesCited: 0, citationCounts: { 'terminix.com': 1 } });
+    expect(dash.quickWins.map((r) => r.keyword)).toEqual(['termite treatment sarasota']);
+  });
+
   test('when a concurrent populated RankTracker row wins the conflict, returns the winner citation flag and reconciles the single shared daily alert', async () => {
     let todayReadCount = 0;
     mockUpsertWinner = { ai_overview_cited: false, organic_position: 9, serp_features: JSON.stringify({ ai_overview: false }) };

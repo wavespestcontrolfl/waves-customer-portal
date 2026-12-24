@@ -620,6 +620,19 @@ const PRE_STAMP_TERMITE_INSTALL_KNOBS = Object.freeze({
   installMultiplier: TERMITE_INSTALL_BUILDUP.multiplier,
   minStations: 8,
 });
+// The county wall length a quote counted its stations on. No stored length = the
+// quote was priced another way and replays that way; it is never looked up.
+function storedBaitLengthKnob(stamp) {
+  const baitLength = require('./pricing-engine/termite-bait-length').keptBaitLength(stamp?.baitLength);
+  return baitLength ? { baitLength } : {};
+}
+
+// The saved quote's termite bait line: { baitLength? }, or null when it has none.
+function savedBaitLine(storedEstimateData) {
+  const stored = storedEstimateData && storedTermiteResult(storedEstimateData);
+  return stored ? storedBaitLengthKnob(stored.stamp) : null;
+}
+
 // Absent on a quote counted before the 20 ft rule (owner 2026-12-24): the engine then keeps its old spacing.
 function storedSpacingKnobs(stamp) {
   return Number(stamp.spacingFt) > 0 ? { spacingFt: Number(stamp.spacingFt), lineAllowanceFt: Number(stamp.lineAllowanceFt) || 0 } : {};
@@ -663,6 +676,7 @@ function termiteKnobSignalForReplay(estData = {}) {
       misc: knob('misc'),
       installMultiplier: knob('installMultiplier'),
       minStations: knob('minStations'),
+      ...storedBaitLengthKnob(stamp),
       ...storedSpacingKnobs(stamp),
       // The annual plan's own constants replay from day one (plan §A2).
       ...planKnobs,
@@ -1148,6 +1162,7 @@ function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedE
 
 module.exports = {
   termiteKnobSignalForReplay,
+  savedBaitLine,
   mistingKnobSignalForReplay,
   preSlabTermiticideKnobSignalForReplay,
   preSlabLargeRulesSignalForReplay,

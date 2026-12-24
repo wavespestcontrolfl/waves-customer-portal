@@ -202,6 +202,8 @@ const ROW_ALIASES = new Set(['version', 'created_on']);
 // a generated id or token). Not operator data, so any value passes.
 const GENERATED_DEFAULT = /(now\(\)|current_timestamp|clock_timestamp\(|gen_random_uuid\(|uuid_generate_v|gen_random_bytes\(|nextval\()/i;
 
+const isNumeric = (v) => typeof v === 'number' || (typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v));
+
 function stripCasts(expr) {
   let out = String(expr).trim();
   for (;;) {
@@ -221,25 +223,25 @@ function parseColumnDefault(expr) {
   if (/^(true|false)$/i.test(body)) return { kind: 'literal', value: body.toLowerCase() === 'true' };
   if (/^-?\d+(\.\d+)?$/.test(body)) return { kind: 'literal', value: Number(body) };
   const quoted = body.match(/^'((?:[^']|'')*)'$/);
+  // Postgres reports a numeric column's default as '0'::numeric.
+  if (quoted && /::(numeric|integer|bigint|smallint|real|double precision)$/i.test(raw.trim()) && isNumeric(quoted[1])) return { kind: 'literal', value: Number(quoted[1]) };
   if (quoted) return { kind: 'literal', value: quoted[1].replace(/''/g, "'") };
   return { kind: 'unknown' };
 }
 
+function objectMatchesDefault(value, text) {
+  if (value instanceof Date || typeof text !== 'string') return false;
+  // An empty array column: '{}' for a Postgres array, '[]' for jsonb.
+  if (Array.isArray(value) && text.trim() === '{}') return value.length === 0;
+  try { return JSON.stringify(JSON.parse(text)) === JSON.stringify(value); } catch { return false; }
+}
+
 function valueMatchesDefault(value, def) {
-  if (def.kind === 'generated') return true;
-  if (def.kind !== 'literal') return false; // no default, or one that cannot be read: any value is data
-  const d = def.value;
-  if (typeof value === 'boolean') return typeof d === 'boolean' && value === d;
-  if (typeof value === 'number' || (typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value) && typeof d === 'number')) {
-    return typeof d === 'number' && Number(value) === d;
-  }
-  if (Array.isArray(value)) return typeof d === 'string' && d.trim() === '{}' && value.length === 0;
-  if (value && typeof value === 'object' && !(value instanceof Date)) {
-    if (typeof d !== 'string') return false;
-    try { return JSON.stringify(JSON.parse(d)) === JSON.stringify(value); } catch { return false; }
-  }
-  if (typeof value === 'string') return typeof d === 'string' && value === d;
-  return false;
+  if (def.kind !== 'literal') return def.kind === 'generated'; // no default, or one that cannot be read: any value is data
+  if (value && typeof value === 'object') return objectMatchesDefault(value, def.value);
+  // A numeric column hands its value back as text ("0.00"). A text column's default stays text and must match exactly.
+  if (typeof def.value === 'number') return isNumeric(value) && Number(value) === def.value;
+  return value === def.value;
 }
 
 let columnMetaCache = null;

@@ -200,12 +200,15 @@ describe('Morning Ops & Money Audit Email', () => {
     expect(out.text).toContain('WEEKLY BELL & ADS HYGIENE:');
   });
 
-  test('Friday supplies report stock and logging only, never a run of the stopped buying robot', async () => {
+  test('Friday supplies report stock, missing units and logging only, never a run of the stopped buying robot', async () => {
     const conn = jest.fn((table) => { throw new Error(`read ${table}`); });
-    conn.raw = jest.fn(async (sql) => ({ rows: [/inventory_on_hand/.test(sql) ? { cnt: 3 } : { total: 20, logged: 18 }] }));
+    conn.raw = jest.fn(async (sql) => {
+      if (/default_unit/.test(sql)) return { rows: ['A', 'B', 'C', 'D'].map((name) => ({ name })) };
+      return { rows: [/inventory_on_hand/.test(sql) ? { cnt: 3 } : { total: 20, logged: 18 }] };
+    });
     expect(await checkFridaySupplies(conn, new Date('2026-12-25T10:30:00Z'))).toEqual({
       items: [],
-      meta: { lines: ['Negative stock: 3 active product(s) below 0.', 'Chemical logging (7d): 18/20 completed stops (90%).'] },
+      meta: { lines: ['Negative stock: 3 active product(s) below 0.', 'No unit set: 4 active product(s) open in oz on the job form (A, B, C, ...).', 'Chemical logging (7d): 18/20 completed stops (90%).'] },
     });
   });
 

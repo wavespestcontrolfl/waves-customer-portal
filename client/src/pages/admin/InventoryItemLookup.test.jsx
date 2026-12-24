@@ -36,9 +36,10 @@ const look = async (name = 'Taurus SC') => {
 };
 
 it('shows the record and fills the form only once it is picked', async () => {
-  answer = { candidates: [record({ onFile: ['Taurus SC 78 oz'] })] };
+  answer = { candidates: [record({ onFile: ['Taurus SC 78 oz'], sameActive: ['Termidor SC'] })] };
   await look();
   expect(await screen.findByText('Already in Inventory: Taurus SC 78 oz')).toBeInTheDocument();
+  expect(screen.getByText(/in Inventory: Termidor SC\. A possible generic; the uses on the labels are not compared/)).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Label, June 17, 2020' })).toHaveAttribute('href', 'https://www3.epa.gov/label.pdf');
   expect(form).toMatchObject({ lookupId: 'lookup-1', activeIngredient: '' });
   expect(form.epaRegNumber).toBeUndefined();

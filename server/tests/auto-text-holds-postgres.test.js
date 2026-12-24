@@ -157,7 +157,7 @@ jest.setTimeout(30000);
       expect(await hold()).toBeNull();
     });
 
-    test('saidNoTextsOnAnyCall on its own (the dropped-call and outbound-voicemail texts read only this hold)', async () => {
+    test('saidNoTextsOnAnyCall on its own (the dropped-call text reads only this hold)', async () => {
       expect(await saidNoTextsOnAnyCall(PHONE)).toBe(false);
       await priorCall({ v2_extraction_status: 'valid', ai_extraction_enriched: JSON.stringify({ consent: { sms_declined: true } }) });
       expect(await saidNoTextsOnAnyCall(PHONE)).toBe(true);

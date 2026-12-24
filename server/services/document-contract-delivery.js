@@ -1084,7 +1084,15 @@ async function deliverDocumentRequestChannels(contractId, req = {}, {
 // What a send or a reminder would deliver right now, for a caller that shows it before anyone approves it (the Intelligence
 // Bar's send_contract card). The delivery's own checks and wording; it saves nothing, sends nothing and alerts nobody.
 async function previewDocumentDelivery(contractId, { channel, action }) {
-  const prepared = await prepareDelivery(contractId, {}, { channel, action });
+  return previewPrepared(await prepareDelivery(contractId, {}, { channel, action }), { channel, action });
+}
+
+// The same for a document that is not made yet (new_contract). `row` is what its request row will hold.
+async function previewNewDocumentDelivery(row, { channel }) {
+  return previewPrepared({ contract: row, customer: publicCustomer(row) }, { channel, action: 'send' });
+}
+
+async function previewPrepared(prepared, { channel, action }) {
   const { contract, customer } = prepared;
   const { smsPurpose } = await deliveryOptionsForContract(contract, { channel, action });
   const recipient = await validatePreparedChannel(prepared, channel, { alert: false });
@@ -1320,6 +1328,7 @@ module.exports = {
   deliverDocumentRequest,
   deliverDocumentRequestChannels,
   previewDocumentDelivery,
+  previewNewDocumentDelivery,
   expireDocumentRequests,
   processDueDocumentReminders,
   processDocumentWorkflow,

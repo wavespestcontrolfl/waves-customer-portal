@@ -787,7 +787,7 @@ maybeDescribe('call_commitments (live Postgres)', () => {
       expect(await cc.resolveFulfillment(db, { kind: 'send_estimate' }, call)).toBeNull();
       // The shared list is what callers read.
       expect(cc.isMissingName('  No Name ')).toBe(true);
-      // Placeholders call/text-created records carry (outbound-voicemail-sms.js).
+      // Placeholders call/text-created records carry.
       for (const p of ['Unknown Caller', 'N/A', 'NA', 'None', 'Test', '-', '?', 'Unknown Unknown']) {
         expect(cc.isMissingName(p)).toBe(true);
       }

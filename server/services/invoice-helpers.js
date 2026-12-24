@@ -529,7 +529,11 @@ function leadSetDigest(ids) {
 const INVOICE_SMS_PAY_LINK_TOKEN = '[pay link]';
 function invoiceSmsDigest(rendered, payUrl) {
   if (!rendered || !rendered.body) return 'none';
-  const normalized = payUrl ? String(rendered.body).split(String(payUrl)).join(INVOICE_SMS_PAY_LINK_TOKEN) : String(rendered.body);
+  // The rendered text drops the link's https:// (sms-link-policy), so the link is looked for the way the text carries it.
+  const { stripSmsUrlScheme } = require('./messaging/sms-link-policy');
+  const normalized = payUrl
+    ? String(rendered.body).split(String(payUrl)).join(INVOICE_SMS_PAY_LINK_TOKEN).split(stripSmsUrlScheme(String(payUrl))).join(INVOICE_SMS_PAY_LINK_TOKEN)
+    : String(rendered.body);
   return crypto.createHash('sha256').update(`${rendered.renderedTemplateKey || ''}\n${normalized}`).digest('hex').slice(0, 32);
 }
 

@@ -18,6 +18,7 @@ const sendgrid = require('./sendgrid-mail');
 const { isInternalEmailRecipient } = require('../utils/internal-email-recipients');
 const { etDateString, formatETDayDate, formatETTime } = require('../utils/datetime-et');
 const { runMorningOpsChecks } = require('./morning-ops-audit-checks');
+const { alertAuditLines } = require('./morning-ops-alert-audit');
 const { loadNightWorkerLines } = require('./night-worker-lines');
 
 const SEND_MARKER_KEY = 'morning-ops-audit-email';
@@ -182,14 +183,15 @@ function renderLinesBlock(title, lines, color = '#0f172a') {
   };
 }
 
-function renderQuietBody(subject, backlogLine, footerLine, lsaSimulation = []) {
-  const recapBlock = renderLinesBlock('LSA SIMULATION', lsaSimulation);
+function renderQuietBody(subject, backlogLine, footerLine, lsaSimulation = [], alertAudit = []) {
+  const blocks = [renderLinesBlock('ALERTS AND REPLIES', alertAudit), renderLinesBlock('LSA SIMULATION', lsaSimulation)];
+  const recapBlock = { text: blocks.flatMap((b) => b.text), html: blocks.flatMap((b) => b.html) };
   const text = [subject, ...recapBlock.text, ...(backlogLine ? ['', backlogLine] : []), ...(recapBlock.text.length ? [''] : []), footerLine].join('\n');
   const html = `<div style="max-width:600px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:16px;line-height:1.5;color:#0f172a;"><p><strong>${esc(subject)}</strong></p>${recapBlock.html.join('\n')}${backlogLine ? `<p style="color:#475569;">${esc(backlogLine)}</p>` : ''}<p style="font-size:14px;color:#64748b;">${esc(footerLine)}</p></div>`;
   return { text, html };
 }
 
-function renderFullBody({ subject, nightLines, adamAll, officeAll, stillOpen, oldestHoldLine, lsaSimulation, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine }) {
+function renderFullBody({ subject, nightLines, adamAll, officeAll, stillOpen, oldestHoldLine, alertAudit, lsaSimulation, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine }) {
   const base = portalUrl();
   const blocks = [
     renderSection('ADAM DECIDES', adamAll.slice(0, MAX_PER_BUCKET), adamAll.length, base),
@@ -200,11 +202,12 @@ function renderFullBody({ subject, nightLines, adamAll, officeAll, stillOpen, ol
     renderLinesBlock('WEEKLY BELL & ADS HYGIENE', fridayHygiene),
     renderLinesBlock('CHECK BROKE', brokenChecks.map((c) => `${c.label} (${c.error})`), '#b91c1c'),
   ];
+  const audit = renderLinesBlock('ALERTS AND REPLIES', alertAudit);
   const night = renderLinesBlock('NIGHT WORKER: READY FOR YOU (nothing was sent)', nightLines);
   const textParts = [
     subject, ...night.text, ...blocks[0].text, ...blocks[1].text, ...blocks[2].text,
     ...(oldestHoldLine ? ['', oldestHoldLine] : []),
-    ...blocks[3].text, ...blocks[4].text, ...blocks[5].text, ...blocks[6].text,
+    ...audit.text, ...blocks[3].text, ...blocks[4].text, ...blocks[5].text, ...blocks[6].text,
     ...(backlogLine ? ['', backlogLine] : []), '', footerLine,
   ];
   const htmlParts = [
@@ -212,7 +215,7 @@ function renderFullBody({ subject, nightLines, adamAll, officeAll, stillOpen, ol
     `<p style="margin:0 0 12px;font-size:18px;"><strong>${esc(subject)}</strong></p>`,
     ...night.html, ...blocks[0].html, ...blocks[1].html, ...blocks[2].html,
     ...(oldestHoldLine ? [`<p style="margin:14px 0;padding:10px 12px;background:#fef3c7;border-left:4px solid #d97706;"><strong>${esc(oldestHoldLine)}</strong></p>`] : []),
-    ...blocks[3].html, ...blocks[4].html, ...blocks[5].html, ...blocks[6].html,
+    ...audit.html, ...blocks[3].html, ...blocks[4].html, ...blocks[5].html, ...blocks[6].html,
     ...(backlogLine ? [`<p style="margin:16px 0 4px;font-size:14px;color:#475569;">${esc(backlogLine)}</p>`] : []),
     `<p style="margin:6px 0 0;font-size:14px;color:#64748b;">${esc(footerLine)}</p></div>`,
   ];
@@ -224,7 +227,7 @@ function extractMetaLines(checks, isFriday, nowDate) {
   const lsaSimulation = checks.find((c) => c.key === 'ads_and_leads')?.meta?.lsaSimulation || [];
   const fridaySupplies = isFriday ? (checks.find((c) => c.key === 'friday_supplies_audit')?.meta?.lines || []) : [];
   const fridayHygiene = isFriday ? (checks.find((c) => c.key === 'friday_bell_ads_hygiene')?.meta?.lines || []) : [];
-  return { oldestHoldLine, lsaSimulation, fridaySupplies, fridayHygiene };
+  return { oldestHoldLine, alertAudit: alertAuditLines(checks), lsaSimulation, fridaySupplies, fridayHygiene };
 }
 
 function composeMorningOpsAuditEmail({ checks, isFriday, priorState, autoDispatchNote, nightLines = [], nowDate = new Date() }) {
@@ -237,13 +240,13 @@ function composeMorningOpsAuditEmail({ checks, isFriday, priorState, autoDispatc
   const officeAll = surfaced.filter((i) => i.bucket !== 'adam');
   const totalDollars = shownItems.reduce((s, i) => s + Number(i.dollarImpact || 0), 0);
   const subject = buildSubject({ brokenCount: brokenChecks.length, surfacedCount: shownItems.length, totalDollars, nowDate });
-  const { oldestHoldLine, lsaSimulation, fridaySupplies, fridayHygiene } = extractMetaLines(checks, isFriday, nowDate);
+  const { oldestHoldLine, alertAudit, lsaSimulation, fridaySupplies, fridayHygiene } = extractMetaLines(checks, isFriday, nowDate);
   const footerLine = `Checks run: ${checks.length - brokenChecks.length} of ${checks.length} · ${autoDispatchNote}`;
   const backlogLine = formatBacklogLine(selection);
   const isQuiet = !nightLines.length && !brokenChecks.length && !shownItems.length && !oldestHoldLine && !fridaySupplies.length && !fridayHygiene.length;
   const body = isQuiet
-    ? renderQuietBody(subject, backlogLine, footerLine, lsaSimulation)
-    : renderFullBody({ subject, nightLines, adamAll, officeAll, stillOpen, oldestHoldLine, lsaSimulation, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine });
+    ? renderQuietBody(subject, backlogLine, footerLine, lsaSimulation, alertAudit)
+    : renderFullBody({ subject, nightLines, adamAll, officeAll, stillOpen, oldestHoldLine, alertAudit, lsaSimulation, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine });
   const shownKeys = [
     ...adamAll.slice(0, MAX_PER_BUCKET).map((i) => i.key),
     ...officeAll.slice(0, MAX_PER_BUCKET).map((i) => i.key),

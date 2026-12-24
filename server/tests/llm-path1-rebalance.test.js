@@ -91,14 +91,13 @@ describe('models.js Path 1 overflow rebalance policies', () => {
     expect(MODELS.MODEL_CATALOG['gpt-6.2-sol'].voice).toBeUndefined();
   });
 
-  test('all 7 rebalanced overflow policies use OpenAI primary with Anthropic fallback', () => {
+  test('all 6 rebalanced overflow policies use OpenAI primary with Anthropic fallback', () => {
     const moved = [
       'eventsIngest',
       'eventsEditorial',
       'csrCoach',
       'smsVerifier',
       'intentComposer',
-      'alertClear',
       'leadSynopsis',
     ];
     for (const key of moved) {

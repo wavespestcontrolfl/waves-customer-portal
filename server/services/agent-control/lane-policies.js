@@ -148,6 +148,9 @@ const LANE_RUNTIME = {
   // Call sound check (GATE_CALL_SOUND_CHECK): one Gemini listen per newly processed call recording; the answer is a note on the call.
   // offline: no second provider hears audio; a miss leaves the call without a note.
   call_sound_check: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'classification', expected_duration_ms: 30_000, stall_after_ms: 150_000, hard_timeout_ms: 150_000 },
+  // Bait stations planned from a county photo (GATE_STATION_AI_PLACEMENT): one Gemini batch call per home, answered within a day.
+  // offline: no second reader; a miss leaves the map blank and tells the office.
+  station_placement: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'classification' },
   call_commitments: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'structured_extraction' },
   // The hourly cron only verifies follow-ups (no model call); the model runs
   // per scored call and for the weekly recommendation — candidate-driven.
@@ -487,8 +490,6 @@ const LANE_RUNTIME = {
   fast_complete_voice_fill: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'structured_extraction', maturity: 'M0' },
   // SiteOne deals bell end date (GATE_SITEONE_DEAL_AI_END_DATE): one Haiku read per deal email on the Monday run; the answer is a
   // line in the admin bell. offline: no second provider; a miss keeps the bell's date-pattern line.
-  // Alert clear-up agent (GATE_ALERT_CLEAR_AGENT=shadow): one model read per open alert about a customer contact via the two-provider alertClear policy; the verdict goes in alert_clear_verdicts and nothing else changes. An error records still_owed.
-  alert_clear_agent: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'classification', maturity: 'M0', expected_duration_ms: 15_000, stall_after_ms: 60_000, hard_timeout_ms: 120_000 },
   siteone_deal_end_date: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'structured_extraction', expected_duration_ms: 10_000, stall_after_ms: 60_000, hard_timeout_ms: 60_000 },
 };
 

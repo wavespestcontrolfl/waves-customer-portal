@@ -112,7 +112,13 @@ function nextOpenVisit(customerId) {
 async function visitPropertyToggles(customerId, visit, prefs) {
   if (!visit?.property_id || !propertyPrefs.propertyTextsEnforced()) return null;
   const found = (await propertyPrefs.loadVisitProperties(db, [{ id: visit.id, customer_id: customerId, property_id: visit.property_id }])).get(visit.id);
-  return found ? propertyPrefs.overlayPropertyPrefs(found.property, found.row, prefs) : null;
+  if (!found) return null;
+  // The first stop of a run of homes speaks for the run, for the on-the-way and arrived texts only (first-stop-run.js).
+  let toggles = propertyPrefs.overlayPropertyPrefs(found.property, found.row, prefs);
+  for (const trackText of Object.keys(propertyPrefs.TRACK_TEXT_TOGGLE)) {
+    toggles = await propertyPrefs.withRunText({ customerId, scheduledServiceId: visit.id, trackText, row: found.row, customerPrefs: prefs, toggles });
+  }
+  return toggles;
 }
 
 const COULD_NOT_CHECK = Object.freeze({ allowed: null, note: 'Could not check this right now.' });

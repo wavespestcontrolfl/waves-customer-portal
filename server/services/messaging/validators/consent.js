@@ -353,7 +353,8 @@ async function applyVisitPropertyToggles(state, input, dbh) {
   if (!state.customer || !input.appointmentId || state.lookupFailed) return;
   try {
     const resolved = await require('../../property-notification-prefs')
-      .resolveAppointmentPrefs({ customerId: state.customer.id, scheduledServiceId: input.appointmentId, prefs: state.prefs || {}, source: 'consent' }, dbh);
+      .resolveAppointmentPrefs({ customerId: state.customer.id, scheduledServiceId: input.appointmentId, prefs: state.prefs || {}, source: 'consent',
+        trackText: require('../../property-notification-prefs').trackTextOf(input.purpose) }, dbh);
     if (resolved.propertyDecided) state.propertyToggles = resolved.prefs;
   } catch (err) {
     if (dbh.isTransaction) throw err;
