@@ -62,6 +62,7 @@ it("hands the signature to the form around it, or takes the licensee to the box 
   const scroll = vi.fn();
   HTMLCanvasElement.prototype.scrollIntoView = scroll;
   const view = render(<WdoSignaturePad projectId="new" captureRef={captureRef} defaultSignerName="Synthetic Licensee" defaultSignerIdCard="JE000000" />);
+  expect(captureRef.current.signerName()).toBe("Synthetic Licensee");
   expect(screen.queryByRole("button", { name: "Save signature" })).toBeNull();
   expect(() => captureRef.current.read()).toThrow("Please sign in the signature box.");
   expect(scroll).toHaveBeenCalledTimes(1);

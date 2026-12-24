@@ -20,8 +20,6 @@ vi.mock("../../components/schedule/CreateAppointmentModal", () => ({
     <div role="dialog" aria-label="New appointment">{`${defaultEstimateId} ${defaultCustomer.first_name}/${defaultCustomer.last_name}`}</div>
   ),
 }));
-vi.mock("./WinLossSlicesCard", () => ({ default: () => null }));
-vi.mock("./SourcePerformanceCard", () => ({ default: () => null }));
 
 const DAY = 24 * 3600000;
 const ago = (ms) => new Date(Date.now() - ms).toISOString();

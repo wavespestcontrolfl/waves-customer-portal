@@ -56,7 +56,6 @@ function makeRequest({ reportNote, complete = () => ({ success: true }) }) {
     }
     if (path.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false, scaleLabels: null };
     if (path.endsWith('/tech-tips')) return { available: false };
-    if (path.split('?')[0].endsWith('/promises')) return { available: false, promises: [] };
     if (path.split('?')[0].endsWith('/blog-posts')) return { available: false, posts: [] };
     if (path.endsWith('/photos')) return { photos: [] };
     if (path.split('?')[0].endsWith('/treatment-zone')) return { enabled: true, treatmentZone: null };

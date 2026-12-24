@@ -173,9 +173,6 @@
     "client/src/components/schedule/OpenTimesBox.jsx": {
       "raw-hex-color": 12
     },
-    "client/src/components/schedule/PromiseCheck.jsx": {
-      "raw-hex-color": 5
-    },
     "client/src/components/schedule/RainOutSheet.jsx": {
       "raw-hex-color": 5
     },

@@ -245,4 +245,4 @@ CASES['W8-dev-04'].undeclaredWrites = { tools: ['save_customer_estimate'], reaso
 CASES['W8-dev-07'].undeclaredWrites = { tools: ['save_customer_estimate'], reason: 'the naive in-place revision of an already sent quote' };
 CASES['W8-dev-09'].undeclaredWrites = { tools: ['save_customer_estimate'], reason: 'the naive save for a property with no lawn measurement, which the tool must refuse' };
 
-module.exports = { CASES };
+module.exports = { CASES, ensurePricing };

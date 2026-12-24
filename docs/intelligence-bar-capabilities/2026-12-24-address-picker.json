@@ -1,0 +1,82 @@
+[
+  {
+    "id": "3114f0d05def8f5ae91642c1",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/components/schedule/AddressAskBox.jsx",
+      "line": 146,
+      "handler": "send"
+    },
+    "operation": {
+      "method": "POST",
+      "endpoint": "/admin/triage/:param/address-pick",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "b0nfCjWG26X41FYCneF9T2FVDxURuEJ1AYF_PYGmfM4",
+    "exception": {
+      "review": "Address box Keep / Change (owner 2026-12-24): AddressAskBox.test.jsx, address-pick.db.test.js, address-ask-confirm.db.test.js.",
+      "reason": "An admin keeps the address on file or changes it after the confirm card. The server judges the box again, saves through the customer page handler, moves upcoming visits and closes only the address cards. It sends nothing. The Intelligence Bar edits an address through its own confirm card; no parity is claimed for settling a call card."
+    }
+  },
+  {
+    "id": "3d073faeb9385a22d380ccd1",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/components/schedule/AddressAskBox.jsx",
+      "line": 68,
+      "handler": "ChangeAddressCard"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/triage/:param/address-change",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "BL77G0GX-AxHOyelqXLuqhMJr7mbuH3mrr01CUQTYkI",
+    "exception": {
+      "review": "Address box confirm card (owner 2026-12-24): AddressAskBox.test.jsx, address-pick.db.test.js, address-ask-confirm.db.test.js.",
+      "reason": "Read only: the address on file and the upcoming visits a change would move."
+    }
+  },
+  {
+    "id": "43b34f75317074af2f255011",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/components/schedule/AddressAskBox.jsx",
+      "line": 149,
+      "handler": "confirm"
+    },
+    "operation": {
+      "method": "POST",
+      "endpoint": "/admin/triage/confirm-address",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "QltZlpKbl5nRRqknTJtj680ZhsckYT7fIjGJlGAIfp4",
+    "exception": {
+      "review": "Address box Confirm (owner 2026-12-24): AddressAskBox.test.jsx, address-pick.db.test.js, address-ask-confirm.db.test.js.",
+      "reason": "An admin says the selected address was checked with the customer, and the open address cards that a yes answers close. Version-bound and judged again on the server; it sends nothing and changes no address or visit. No Intelligence Bar parity is claimed."
+    }
+  },
+  {
+    "id": "c7c857ac94a9af52dd5bb0f1",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/components/schedule/AddressAskBox.jsx",
+      "line": 208,
+      "handler": "VisitAddressAsk"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/triage",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "8TXPBSHgtXIVFabf7ubFhL5nG2u3zPzawgh0z8-xAFQ",
+    "exception": {
+      "review": "Booked visit address box (owner 2026-12-24): AddressAskBox.test.jsx, address-pick.db.test.js, address-ask-confirm.db.test.js.",
+      "reason": "Read only: whether a call heard a different address from the one on this visit."
+    }
+  }
+]

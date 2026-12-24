@@ -245,6 +245,18 @@ router.post('/:id/dismiss', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// POST /:id/restore — Undo: the technician's own card is back, whether they closed it or an answer did.
+router.post('/:id/restore', async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(404).json({ error: 'Notification not found' });
+    const restored = await db('tech_notifications')
+      .where({ id: req.params.id, technician_id: req.technicianId })
+      .update({ read: false, dismissed_at: null, updated_at: new Date(),
+        payload: db.raw("COALESCE(payload, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ kept_at: new Date().toISOString() })]) });
+    return restored ? res.json({ success: true }) : res.status(404).json({ error: 'Notification not found' });
+  } catch (err) { return next(err); }
+});
+
 function parsePayload(v) {
   if (!v) return {};
   if (typeof v === 'object') return v;

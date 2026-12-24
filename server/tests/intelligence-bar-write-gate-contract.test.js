@@ -91,6 +91,7 @@ beforeAll(() => {
   process.env.GATE_IB_PAYOUTS = 'true';
   process.env.GATE_IB_STAFF_LOGINS = 'true';
   process.env.GATE_IB_STORE_ORDERS = 'true';
+  process.env.GATE_IB_BLOG_PUBLISH = 'true';
   process.env.GATE_IB_SOCIAL_POST = 'true';
   process.env.GATE_IB_PREPAY_SWITCH = 'true';
   process.env.GATE_IB_SCHEDULE_SMS = 'true';
@@ -136,6 +137,7 @@ afterAll(() => {
   delete process.env.GATE_IB_PAYOUTS;
   delete process.env.GATE_IB_STAFF_LOGINS;
   delete process.env.GATE_IB_STORE_ORDERS;
+  delete process.env.GATE_IB_BLOG_PUBLISH;
   delete process.env.GATE_IB_SOCIAL_POST;
   delete process.env.GATE_IB_PREPAY_SWITCH;
   delete process.env.GATE_IB_SCHEDULE_SMS;
@@ -254,6 +256,8 @@ const WRITE_TWO_STEP = [
   'staff_login',
   'price_store_order',
   'buy_store_order',
+  'open_blog_preview',
+  'publish_blog_post',
   'post_to_social',
   'switch_visit_to_annual_prepay',
   'schedule_sms',
@@ -389,7 +393,7 @@ const LEGACY_BARE_WRITES = [
 // operator, the corresponding send/submit tool is the write.
 const READ_ONLY = [
   'get_customer_estimate_context',
-  'get_truck_kit', 'get_tool_issues', 'get_my_truck_kit',
+  'get_truck_kit', 'get_tool_issues', 'get_my_truck_kit', 'get_mix_sheet',
   'search_field_intelligence',
   'query_customers', 'find_overdue_customers', 'get_customer_detail', 'get_schedule_view',
   'query_revenue', 'compare_technicians', 'find_duplicates', 'draft_sms',
@@ -935,6 +939,9 @@ const UNCONFIRMED_CALLS = [
     // price_store_order and buy_store_order read the cart through its own readers (stubbed below); intelligence-bar-store-order-postgres.test.js covers them.
     ['store-order-tools', 'executeStoreOrderTool', 'price_store_order', { store: 'Sample Supply' }, {}],
     ['store-order-tools', 'executeStoreOrderTool', 'buy_store_order', { store: 'Sample Supply' }, {}],
+    // open_blog_preview and publish_blog_post read the post and its preview (stubbed below); intelligence-bar-blog-publish-postgres.test.js covers them.
+    ['blog-publish-tools', 'executeBlogPublishTool', 'open_blog_preview', { post: 'Sample Post' }, { blog_posts: [{ id: 'b1', title: 'Sample Post', content: 'Sample text' }] }],
+    ['blog-publish-tools', 'executeBlogPublishTool', 'publish_blog_post', { post: 'Sample Post' }, { blog_posts: [{ id: 'b1', title: 'Sample Post', astro_status: 'pr_open', astro_pr_number: 7 }] }],
     // post_to_social reads whether the page can be posted to (stubbed below); intelligence-bar-social-post-postgres.test.js covers it.
     ['social-post-tools', 'executeSocialPostTool', 'post_to_social', { text: 'Sample words', places: ['facebook'] }, {}],
     // staff_login reads the staff rows; intelligence-bar-staff-login-postgres.test.js covers the card.
@@ -1448,6 +1455,8 @@ const UNCONFIRMED_CALLS = [
         jest.spyOn(require('../services/procurement/tech-cart'), 'readOfficeOrders').mockResolvedValue({ mac: null, orderStores: ['s1'], pickup: null, sent: [],
           quotes: toolName === 'buy_store_order' ? { s1: { id: 'q1', state: 'ready', totalCents: 5350, short: [], branchId: null } } : {} }),
       ] : [];
+    const blogPreview = toolName === 'publish_blog_post'
+      ? jest.spyOn(require('../services/content-astro/github-client'), 'getPr').mockResolvedValue({ number: 7, state: 'open', head: { sha: 'abc' } }) : null;
     const socialReady = toolName === 'post_to_social'
       ? jest.spyOn(require('../services/social-media'), 'assertSocialPublishingReady').mockResolvedValue({ ready: true }) : null;
     const dedupeReaders = toolName === 'delete_duplicate_customer'
@@ -1484,11 +1493,12 @@ const UNCONFIRMED_CALLS = [
     // propose_admin_edit and the family link tools are owner login only (FULL_ACCESS_TWO_STEP_TOOL_NAMES).
     const ownerContext = toolName === 'propose_admin_edit'
       ? { fullAccess: true, isAdmin: true, staffAuthorization: 'Bearer synthetic-owner-token-0000' }
-      : ['link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'staff_login', 'price_store_order', 'buy_store_order', 'post_to_social'].includes(toolName) ? { fullAccess: true, isAdmin: true } : undefined;
+      : ['link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'staff_login', 'price_store_order', 'buy_store_order', 'open_blog_preview', 'publish_blog_post', 'post_to_social'].includes(toolName) ? { fullAccess: true, isAdmin: true } : undefined;
     try { result = await executor(toolName, input, ownerContext); } finally {
       pricingSync?.mockRestore();
       employmentDates?.mockRestore();
       cartReaders.forEach((spy) => spy.mockRestore());
+      blogPreview?.mockRestore();
       socialReady?.mockRestore();
       closeoutStatus?.mockRestore();
       receiptResolvers.forEach((spy) => spy.mockRestore());
@@ -1654,6 +1664,7 @@ describe('contract-test registry flags gated bare writes as sideEffects', () => 
     // send_payout and cancel_payout (_sideEffects): their confirmed runs move or stop real money (live smoke must not).
     // staff_login (_sideEffects): its confirmed run changes who can sign in (live smoke must not).
     // price_store_order and buy_store_order (_sideEffects): their confirmed runs reach a real store and spend money (live smoke must not).
+    // open_blog_preview and publish_blog_post (_sideEffects): their confirmed runs reach the website's repository (live smoke must not).
     // post_to_social (_sideEffects): its confirmed run posts publicly (live smoke must not).
     // switch_visit_to_annual_prepay (_sideEffects): its confirmed run voids the per-application draft and mints a prepay invoice.
     // schedule_sms (_sideEffects): its confirmed run queues a customer text (live smoke must not).
@@ -1674,6 +1685,6 @@ describe('contract-test registry flags gated bare writes as sideEffects', () => 
     // resolve_dispatch_alert / unblock_sender (_sideEffects): their confirmed runs resolve an Action Queue card / remove a blocklist entry and its Gmail filter.
     // link_customer_family / unlink_customer_family (_sideEffects): their confirmed runs change a Same family link.
     // The invoice reminder and payment-plan tools (_sideEffects): their confirmed runs change reminders, send, schedule or create a plan.
-    expect(explicitlySkipped).toEqual(['save_customer_estimate', 'switch_appointment_property', 'resend_receipt', 'create_customer_link', 'send_autopay_setup_link', 'send_estimate', 'send_invoice', 'record_payment', 'void_invoice', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'staff_login', 'price_store_order', 'buy_store_order', 'post_to_social', 'switch_visit_to_annual_prepay', 'schedule_sms', 'mark_en_route', 'split_visit', 'complete_visit', 'place_call', 'send_contract', 'new_contract', 'enter_expense', 'edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice', 'pause_invoice_reminders', 'resume_invoice_reminders', 'stop_invoice_reminders', 'send_invoice_reminder_now', 'schedule_invoice_send', 'create_payment_plan', 'cancel_payment_plan', 'create_invoice', 'compose_email', 'set_customer_bill_to', 'set_customer_service_contact', 'update_customer_irrigation', 'approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft', 'resolve_dispatch_alert', 'unblock_sender', 'link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'propose_admin_edit']);
+    expect(explicitlySkipped).toEqual(['save_customer_estimate', 'switch_appointment_property', 'resend_receipt', 'create_customer_link', 'send_autopay_setup_link', 'send_estimate', 'send_invoice', 'record_payment', 'void_invoice', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'staff_login', 'price_store_order', 'buy_store_order', 'open_blog_preview', 'publish_blog_post', 'post_to_social', 'switch_visit_to_annual_prepay', 'schedule_sms', 'mark_en_route', 'split_visit', 'complete_visit', 'place_call', 'send_contract', 'new_contract', 'enter_expense', 'edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice', 'pause_invoice_reminders', 'resume_invoice_reminders', 'stop_invoice_reminders', 'send_invoice_reminder_now', 'schedule_invoice_send', 'create_payment_plan', 'cancel_payment_plan', 'create_invoice', 'compose_email', 'set_customer_bill_to', 'set_customer_service_contact', 'update_customer_irrigation', 'approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft', 'resolve_dispatch_alert', 'unblock_sender', 'link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'propose_admin_edit']);
   });
 });

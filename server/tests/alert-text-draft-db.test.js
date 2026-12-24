@@ -115,6 +115,34 @@ maybeDescribe('text draft for an admin bell row (live Postgres)', () => {
     });
   });
 
+  describe('a customer\'s text is answered in the row (owner 2026-12-24)', () => {
+    const TWILIO = require('../config/twilio-numbers');
+    const textRow = async ({ from = '+19415550142', to = TWILIO.mainLine.number, threadId = customer.id } = {}) => {
+      const sid = `SMfixture${Math.random().toString(36).slice(2)}`;
+      await insert('sms_log', { direction: 'inbound', from_phone: from, to_phone: to, message_body: 'Fixture', twilio_sid: sid, status: 'received' });
+      return row({ triggerKey: 'sms_reply', payload: { fromPhone: from, threadId, twilioSid: sid } }, { category: 'inbound_sms' });
+    };
+
+    test('an empty box, to the number that texted', async () => {
+      expect(await textDraftFor((await textRow()).id)).toEqual({ to: '+19415550142', customerId: customer.id, body: '' });
+    });
+
+    test('a number that is not the customer\'s own is answered without naming the customer', async () => {
+      expect(await textDraftFor((await textRow({ from: '+19415550199' })).id)).toEqual({ to: '+19415550199', customerId: null, body: '' });
+    });
+
+    test('a text to a technician\'s own line is answered from that line', async () => {
+      const line = TWILIO.fieldTech[0].number;
+      expect(await textDraftFor((await textRow({ to: line })).id)).toMatchObject({ to: '+19415550142', fromNumber: line });
+    });
+
+    test('a text from nobody we know opens the conversation instead', () => {
+      const { withTextKinds } = require('../services/alert-text-draft');
+      const [unknown] = withTextKinds([{ metadata: { triggerKey: 'sms_reply', payload: { fromPhone: '+19415550142', threadId: null } } }], { role: 'admin' });
+      expect(unknown.text).toBeUndefined();
+    });
+  });
+
   test.each([
     ['a row that is already done', { dedupeKey: 'may-cancel:x' }, { done_at: new Date() }],
     ['a row with no text of its own', { dedupeKey: 'stock-low:x' }, {}],

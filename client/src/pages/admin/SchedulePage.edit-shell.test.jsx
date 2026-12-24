@@ -703,3 +703,24 @@ it.each([false, true])('retries only the saved duration after explicit approval 
   expect(patches).toBe(retry ? 2 : 1);
   expect(writes().filter(([url]) => url.endsWith('/update-details'))).toHaveLength(1);
 });
+
+it('shows two different addresses in the editor, and tells the page when the address changed', async () => {
+  const home = { line1: '418 Oak St', line2: '', city: 'Bradenton', zip: '34205' };
+  const address_notice = {
+    kind: 'differs', heading: 'Two different addresses', message: 'On this visit: 418 Oak St.\nHeard on the Dec 23 call: 412 Oak St.', cardId: 'card-1', callId: 'call-1',
+    selected: home, edit: 'file', actions: ['keep', 'change'], choices: { keep: '418 Oak St', change: '412 Oak St', address: { ...home, line1: '412 Oak St' }, ready: true, homeId: null },
+  };
+  fetch.mockImplementation(async (input) => {
+    const url = String(input);
+    const body = url.includes('/admin/triage?') ? { address_notice } : url.endsWith('/address-change') ? { from: home, visits: [], under_way: [] }
+      : url.endsWith('/address-pick') ? { ok: true, moved: [], left: [] } : {};
+    return { ok: true, status: 200, json: async () => body };
+  });
+  const onAddressChanged = vi.fn();
+  render(<EditServiceModal service={{ ...service, address: '418 Oak St, Bradenton, FL 34205' }} technicians={[]} onClose={vi.fn()} onSaved={vi.fn()} onAddressChanged={onAddressChanged} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Change to 412 Oak St' }));
+  await screen.findByText('No booked visits to move.');
+  fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+  await waitFor(() => expect(onAddressChanged).toHaveBeenCalledTimes(1));
+  expect(screen.getByRole('dialog', { name: 'Edit appointment' })).toBeInTheDocument();
+});

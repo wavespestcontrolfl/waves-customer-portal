@@ -4,6 +4,7 @@
  *
  * - POST /api/tech/sos/alert      -> urgent ringing owner alert + audit_log (never contacts customers)
  * - POST /api/tech/sos/field-flag -> quiet FYI owner alert + audit_log for Adam
+ * - POST /api/tech/sos/wrong-house -> first visit at the wrong house: office bell + audit_log, with Undo
  */
 const express = require('express');
 const crypto = require('crypto');
@@ -195,6 +196,23 @@ router.post('/field-flag', async (req, res, next) => {
     }
 
     return res.status(201).json({ ok: true, flagId, kind, label, recordedAt, ...extraMeta });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// POST /api/tech/sos/wrong-house { serviceId, wrong } — the first-visit check's button, and its Undo (wrong: false).
+router.post('/wrong-house', async (req, res, next) => {
+  try {
+    const { serviceId, wrong } = req.body || {};
+    if (!UUID_RE.test(serviceId) || typeof wrong !== 'boolean') return res.status(400).json({ error: 'Choose a visit first.' });
+    const { technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
+    const visit = await technicianCurrentVisitFilter(req, db('scheduled_services').where({ 'scheduled_services.id': serviceId }))
+      .first('scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.scheduled_date');
+    if (!visit) return res.status(404).json({ error: 'This stop is not on your route.' });
+    const saved = await require('../services/first-visit-check').setWrongHouse({ visit, wrong, actorId: req.technicianId });
+    if (!saved.ok) return res.status(503).json({ error: wrong ? 'The office alert did not go through. Call the office.' : 'The office alert is still on. Tap Undo again.' });
+    return res.json(saved);
   } catch (err) {
     return next(err);
   }

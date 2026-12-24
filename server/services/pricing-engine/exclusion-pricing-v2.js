@@ -119,6 +119,13 @@ function appendExpiredInspectToV1(ot, cloneResult, fee) {
   if (Array.isArray(ot.items)) { ot.items.push(row); return true; }
   return false;
 }
+// The first-year total is the yearly plan plus the one-time total, so it moves with the one-time total. Zero means the
+// pricing held it back (a line still needs a quote): it stays held back.
+function withYear1Moved(totals, delta, key = 'year1') {
+  return Number(totals?.[key]) > 0 && Number.isFinite(delta)
+    ? { ...totals, [key]: Math.round((Number(totals[key]) + delta) * 100) / 100 }
+    : totals;
+}
 function adjustV1ResultForExpiredCredit(clone, fee) {
   const ot = clone.result?.oneTime;
   if (!ot) return false;
@@ -126,6 +133,7 @@ function adjustV1ResultForExpiredCredit(clone, fee) {
   if (arrays.some(hasPaidInspectionLine)) return false;
   if (!(arrays.reduce((hit, arr) => unwaiveSameDayInspectionInArray(arr, fee) || hit, false) || appendExpiredInspectToV1(ot, clone.result, fee))) return false;
   ot.total = Math.round(((Number(ot.total) || 0) + fee) * 100) / 100;
+  if (clone.result.totals) clone.result.totals = withYear1Moved(clone.result.totals, fee);
   if (Number(clone.onetimeTotalBase) > 0) clone.onetimeTotalBase = Math.round((Number(clone.onetimeTotalBase) + fee) * 100) / 100;
   return true;
 }
@@ -135,6 +143,7 @@ function adjustEngineResultForExpiredCredit(clone, fee) {
   if (!unwaiveSameDayInspectionInArray(items, fee)) items.push(buildExpiredInspectRow(fee));
   const summary = clone.engineResult.summary;
   if (summary && Number.isFinite(Number(summary.oneTimeTotal))) summary.oneTimeTotal = Math.round((Number(summary.oneTimeTotal) + fee) * 100) / 100;
+  if (summary) clone.engineResult.summary = withYear1Moved(summary, fee, 'year1Total');
   const totals = clone.engineResult.totals;
   if (totals && Number.isFinite(Number(totals.oneTime))) totals.oneTime = Math.round((Number(totals.oneTime) + fee) * 100) / 100;
   return true;
@@ -227,6 +236,8 @@ function mergeExpiredResultPreservingCadence(baseResult, refreshedResult) {
   return {
     ...baseResult,
     ...(refreshedResult.oneTime ? { oneTime: refreshedResult.oneTime } : {}),
+    ...(refreshedResult.oneTime && baseResult.totals
+      ? { totals: withYear1Moved(baseResult.totals, Number(refreshedResult.oneTime.total) - Number(baseResult.oneTime?.total)) } : {}),
     ...(refreshedResult.specItems ? { specItems: refreshedResult.specItems } : {}),
     ...(refreshedResult.manualDiscount ? { manualDiscount: refreshedResult.manualDiscount } : {}),
     ...(refreshedResult.pricingMetadata ? { pricingMetadata: refreshedResult.pricingMetadata } : {}),

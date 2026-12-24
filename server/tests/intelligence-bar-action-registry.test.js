@@ -441,7 +441,7 @@ const SCOPE_SNAPSHOT = {
     'get_customer_invoices', 'get_invoice_detail',
     // one customer's messages, by customer selector
     'trace_message',
-    'get_stop_details', 'get_lawn_stop_context', 'query_revenue', 'search_messages', 'list_queued_messages',
+    'get_stop_details', 'get_mix_sheet', 'get_lawn_stop_context', 'query_revenue', 'search_messages', 'list_queued_messages',
     // writes: specific customer records proven by validateRecordTarget
     // block_sender carries no record id; validateSenderBlock binds it to the task customer's own address.
     // merge_customers' winner/loser ids are mapped to the customer collection by validateRecordTarget

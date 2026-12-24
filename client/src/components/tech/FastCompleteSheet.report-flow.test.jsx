@@ -67,7 +67,7 @@ const FACTS = { available: true, status: 'read', areas: ['Inside', 'Outside'], p
 function makeRequest({
   service = REGULAR, rating = { allowed: true, firstVisit: false, scaleLabels: null }, report = REPORT, facts = FACTS,
   trace = { enabled: true, treatmentZone: null }, complete = [{ success: true }], photos = [], products = CATALOG,
-  promises = { available: false, promises: [] }, blog = { available: false, posts: [] }, photoChange = () => ({}),
+  blog = { available: false, posts: [] }, photoChange = () => ({}),
   context = {}, tips = { available: false },
 } = {}) {
   const calls = [];
@@ -77,7 +77,6 @@ function makeRequest({
     if (path.split('?')[0].endsWith('/pest-recap/context')) return { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, reportFlow: true, service, products: typeof products === 'function' ? products() : products, ...context };
     if (path.endsWith('/tech-rating-allowed')) return rating;
     if (path.endsWith('/tech-tips')) return tips;
-    if (path.split('?')[0].endsWith('/promises')) return typeof promises === 'function' ? promises(path) : promises;
     if (path.split('?')[0].endsWith('/blog-posts')) return typeof blog === 'function' ? blog(path) : blog;
     if (/\/photos\/[^/]+$/.test(path)) return photoChange(path, options);
     if (path.endsWith('/photos')) return typeof photos === 'function' ? photos() : { photos };
@@ -144,7 +143,7 @@ describe('a report-flow sheet routed from a stale schedule row', () => {
 async function generate({ note = NOTE } = {}) {
   fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: note } });
   // Generate holds (disabled, its reason in the footer) while the visit's
-  // photos and promises load, and a click before then does nothing: wait for
+  // photos load, and a click before then does nothing: wait for
   // it to be live (the CI flake of 2026-10-03, reproduced with a slow photos
   // read).
   await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
@@ -448,14 +447,6 @@ describe('generate and read', () => {
     expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
   });
 
-  test('the report waits for the promise list to answer, so a mark is never left out (Codex #5538)', async () => {
-    const request = makeRequest({ promises: () => new Promise(() => {}) });
-    await openSheet(request);
-    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    expect(screen.getByText('Loading promises…')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
-  });
-
   test('a note that names no pest sends with no targets on the record (owner 2026-10-10)', async () => {
     const request = makeRequest({ facts: { available: true, status: 'read', areas: ['Outside'], unclearAreas: [], pests: [] } });
     await openSheet(request);
@@ -636,7 +627,6 @@ describe('generate and read', () => {
     fireEvent.change(screen.getByLabelText('Search tips'), { target: { value: 'porch' } });
     fireEvent.click(screen.getByRole('button', { name: /Warm porch bulbs/ }));
     expect(screen.getByRole('button', { name: /Warm porch bulbs/ }).textContent).toContain('reduce night bugs and spider webs.');
-    expect(screen.getByText('Paired from tip')).toBeTruthy();
     expect(screen.getByText('Why Spiders Come Back After Treatment')).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
@@ -670,22 +660,20 @@ describe('generate and read', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
     // The service's tip is on BEFORE /blog-posts resolves
     expect((await screen.findByRole('button', { name: /Warm porch bulbs/ })).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.queryByText('Paired from tip')).toBeNull();
+    expect(screen.queryByText('Why Spiders Come Back After Treatment')).toBeNull();
 
     // Now resolve /blog-posts -> paired post appears automatically
     resolveBlog({ available: true, posts: [linkedPost] });
-    expect(await screen.findByText('Paired from tip')).toBeTruthy();
-    expect(screen.getByText('Why Spiders Come Back After Treatment')).toBeTruthy();
+    expect(await screen.findByText('Why Spiders Come Back After Treatment')).toBeTruthy();
 
     // Manually removing the blog post keeps it removed (even after previewing the report and returning)
-    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
-    await waitFor(() => expect(screen.queryByText('Paired from tip')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Remove blog' }));
+    await waitFor(() => expect(screen.queryByText('Why Spiders Come Back After Treatment')).toBeNull());
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
     await screen.findByText('What we found');
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     await screen.findByRole('button', { name: 'Remove tip' });
-    expect(screen.queryByText('Paired from tip')).toBeNull();
     expect(screen.queryByText('Why Spiders Come Back After Treatment')).toBeNull();
   });
 
@@ -714,7 +702,6 @@ describe('generate and read', () => {
       />,
     );
     expect(await screen.findByText('Ghost Ants in Sarasota Kitchens')).toBeTruthy();
-    expect(screen.queryByText('Paired from tip')).toBeNull();
     unmount();
 
     // Undo preserves saved blogPostId immediately even if the blog lookup fails
@@ -749,7 +736,6 @@ describe('generate and read', () => {
     );
     await screen.findByRole('button', { name: 'Remove tip' });
     expect(screen.queryByText('Why Spiders Come Back After Treatment')).toBeNull();
-    expect(screen.queryByText('Paired from tip')).toBeNull();
   });
 
   test('a photo read still landing after the manager closes holds the send', async () => {
@@ -942,15 +928,14 @@ describe('complete and send', () => {
     expect(screen.getByText('No phone on file, so no text or app message went out. The report is in the customer’s portal.')).toBeTruthy();
   });
 
-  test('an open promise is a reminder: nothing to tap, and the completion says nothing about it', async () => {
-    const promises = { available: true, promises: [{ id: 'p-1', description: 'Check under the dishwasher', source: 'call', madeAt: '2026-09-29T15:00:00.000Z', version: 'v1' }], total: 1 };
-    const request = makeRequest({ promises: () => promises });
+  test('open promises are not read or shown on the sheet (owner 2026-12-24)', async () => {
+    const request = makeRequest();
     await openSheet(request);
-    const reminder = (await screen.findByText(/Check under the dishwasher/)).closest('section, li, div');
-    expect(within(reminder).queryByRole('button')).toBeNull();
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
+    expect(request.mock.calls.some(([path]) => path.includes('/promises'))).toBe(false);
+    expect(screen.queryByText(/^Reminder:/)).toBeNull();
     expect(request.bodies('/complete')[0]).not.toHaveProperty('promiseMarks');
   });
 
@@ -1439,14 +1424,14 @@ describe('the Waves blog post', () => {
     expect(request.bodies('/complete')[0].blogPostId).toBe(POST.id);
   });
 
-  test('Remove takes the pick back off', async () => {
+  test('its × takes the pick back off', async () => {
     const request = makeRequest({ blog: offered });
     await openSheet(request);
     const editExtras = screen.queryByRole('button', { name: 'Edit Tip & blog post' });
     if (editExtras) fireEvent.click(editExtras);
     fireEvent.change(await screen.findByLabelText('Search the Waves blog'), { target: { value: 'ghost ants' } });
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(POST.title) }));
-    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove blog' }));
     expect(screen.getByLabelText('Search the Waves blog')).toBeTruthy();
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));

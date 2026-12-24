@@ -280,6 +280,41 @@ describe('GET /:token/data — recurringCardPolicy.payAfterFirstVisit', () => {
 // client applies its "setup fee billed with your first visit" copy and the
 // after-visit consent text only when this flag is true (and its own selection
 // resolves to that shape).
+describe('GET /:token/data — the card step in a plan whose default first service needs the office', () => {
+  const pest = { service: 'pest_control', name: 'Pest Control', annual: 1056, visitsPerYear: 4, estimatedOnSiteMinutes: 200 };
+  const tree = { service: 'tree_shrub', name: 'Tree & Shrub', annual: 600, visitsPerYear: 6 };
+  const CAPTURE = { enforced: true, required: true, exemptReason: null };
+  beforeEach(() => { process.env.RECURRING_CARD_ON_FILE = 'true'; process.env.GATE_VISIT_COMBINED_CAPACITY = 'false'; });
+  afterEach(() => { delete process.env.RECURRING_CARD_ON_FILE; delete process.env.GATE_VISIT_COMBINED_CAPACITY; });
+
+  async function dataFor(lineItems) {
+    RecurringCards.resolveRecurringCardPolicyForEstimate.mockResolvedValue({ ...CAPTURE });
+    const base = estimateRow();
+    const row = estimateRow({
+      id: 'est-office-first', token: 'officefirsttoken',
+      estimate_data: { sendSnapshot: base.estimate_data.sendSnapshot, engineResult: { lineItems } },
+    });
+    dbRows = { estimates: row };
+    return withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/estimates/${row.token}/data`);
+      expect(res.status).toBe(200);
+      return res.json();
+    });
+  }
+
+  test('a service the customer can book online keeps the card step for the page to show', async () => {
+    const body = await dataFor([pest, tree]);
+    expect(body.estimate.acceptance.mode).toBe('multi_hour_office_schedule');
+    expect(body.recurringCardPolicy).toMatchObject({ required: true, exemptReason: null });
+  });
+
+  test('a plan the office must book whatever goes first asks for no card', async () => {
+    const body = await dataFor([pest]);
+    expect(body.estimate.acceptance.mode).toBe('multi_hour_office_schedule');
+    expect(body.recurringCardPolicy).toMatchObject({ required: false, exemptReason: 'multi_hour_office_schedule' });
+  });
+});
+
 describe('GET /:token/data — recurringCardPolicy.setupFeeAfterFirstVisit', () => {
   beforeEach(() => {
     dbRows = {};
