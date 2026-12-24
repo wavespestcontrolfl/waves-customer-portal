@@ -166,6 +166,9 @@ function applyHomeNotesFilter(query, homeNotes, conn = db) {
   return homeNotes === 'missing' ? query.whereNotExists(match) : query.whereExists(match);
 }
 
+/** New words go under the note, on their own line (the app does the same: client/src/lib/home-note.js). */
+const underNote = (base, words) => (base ? `${base.trimEnd()}\n${words}` : words);
+
 module.exports = {
-  MAX_LENGTH, readHomeNote, saveHomeNote, saveInput, homeNoteActor, sendHomeNote, homeNoteLimiter, applyHomeNotesFilter,
+  MAX_LENGTH, underNote, readHomeNote, saveHomeNote, saveInput, homeNoteActor, sendHomeNote, homeNoteLimiter, applyHomeNotesFilter,
 };

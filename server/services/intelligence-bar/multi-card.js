@@ -56,6 +56,7 @@ const RULES = {
   },
   update_customer_property: input => [tag('customer', first(input, 'customer_id', 'customerId')), tag('property', first(input, 'property_id', 'propertyId'))],
   update_property_access: input => [tag('customer', first(input, 'customer_id', 'customerId'))],
+  add_house_note: input => [tag('customer', first(input, 'customer_id', 'customerId'))],
   set_primary_property: input => [tag('customer', first(input, 'customer_id', 'customerId')), tag('property', first(input, 'property_id', 'propertyId'))],
   add_customer_property: input => [tag('customer', first(input, 'customer_id', 'customerId'))],
   assign_technician: (input) => {

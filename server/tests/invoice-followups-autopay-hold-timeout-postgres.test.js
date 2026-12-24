@@ -76,11 +76,14 @@ postgres('releaseStaleAutopayHolds on PostgreSQL', () => {
       per_application_fee numeric, payer_id uuid, autopay_enabled boolean, autopay_paused_until date, autopay_payment_method_id uuid, ach_status text, deleted_at timestamptz)`);
     await mockPg.raw(`CREATE TABLE scheduled_services (id uuid PRIMARY KEY, status text, customer_id uuid, estimated_price numeric, primary_line_price numeric,
       payer_id uuid, is_callback boolean DEFAULT false, service_type text, is_recurring boolean DEFAULT false, recurring_parent_id uuid, recurring_pattern text,
-      source_estimate_id uuid, prepaid_amount numeric, prepaid_method text)`);
+      source_estimate_id uuid, prepaid_amount numeric, prepaid_method text, prepaid_at timestamptz)`);
     await mockPg.raw('CREATE TABLE service_records (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), scheduled_service_id uuid, status text, structured_notes jsonb, created_at timestamptz NOT NULL DEFAULT now())');
     await mockPg.raw('CREATE TABLE estimates (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), status text, bill_by_invoice boolean, estimate_data jsonb)');
     await mockPg.raw('CREATE TABLE estimate_card_holds (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), scheduled_service_id uuid, status text)');
     await mockPg.raw('CREATE TABLE appointment_card_requests (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), scheduled_service_id uuid, customer_id uuid, status text, accepted_amount numeric, selected_plan text)');
+    // The other jobs on a shared same-day invoice raise its cap (linked-day-jobs.js ridersTotal); none of these bills has any.
+    await mockPg.raw('CREATE TABLE linked_day_jobs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), invoice_id uuid, scheduled_service_id uuid, amount numeric)');
+    await mockPg.raw('CREATE TABLE visit_billing_dispositions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), invoice_id uuid, scheduled_service_id uuid)');
     await mockPg.raw('CREATE TABLE setup_fee_claims (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), invoice_id uuid, amount numeric)');
     await mockPg.raw('CREATE TABLE customer_dunning_schedules (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), customer_id uuid NOT NULL, status text)');
     await mockPg.raw('CREATE TABLE payment_plans (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), invoice_id uuid NOT NULL, status text)');

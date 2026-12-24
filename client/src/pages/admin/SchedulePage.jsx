@@ -208,6 +208,7 @@ import {
 import {
   protocolCompletionDefaultSelections,
   cardRateRow,
+  isReservicePestCard,
 } from "../../lib/protocol-completion-defaults";
 import {
   applyTaurusYearlyLimit,
@@ -12328,6 +12329,15 @@ function DesktopCompletionHeading({ service, admin, onPrepared, onClose }) {
   );
 }
 
+// What the finished screen says went out. "waiting_linked_jobs": the text goes with the customer's last linked job of the day.
+function completionOutcomeLine({ typedDeliveryMode, completionSmsStatus: sms, completionSmsError } = {}, textAsked) {
+  if (typedDeliveryMode === "disabled") return "Completion recorded";
+  if (typedDeliveryMode === "internal_only") return "Report stored internally";
+  if (!textAsked || sms === "waiting_linked_jobs") return "Report saved";
+  if (sms === "blocked" || sms === "failed") return `Report saved. SMS ${sms}${completionSmsError ? `: ${completionSmsError}` : ""}`;
+  return "SMS + Report sent";
+}
+
 export function CompletionPanel({
   service,
   products,
@@ -14043,11 +14053,11 @@ export function CompletionPanel({
   const pestDefaultMixSnapshotRef = useRef(null);
   useEffect(() => {
     if (pestDefaultMixSeededRef.current) return;
-    if (isTypedFindings || isBedBugVisit || !isRegularPestVisit) return;
+    if (!isRegularPestVisit) return;
     if (visitOutcome !== "completed") return;
     if (!protocolCompletionDefaultsSettled) return;
     // The server's card answer first: a no-card visit (noCardConfirmed) seeds nothing. A failed actions read alone keeps the mix.
-    if (noCardConfirmed) return;
+    if (noCardConfirmed || isReservicePestCard(protocolCompletionDefaults)) return;
     if (service.serviceType && !protocolActionsLoaded && !protocolActionError) return;
     if (!Array.isArray(products) || products.length === 0) return;
     if (selectedProducts.length) {
@@ -14075,7 +14085,7 @@ export function CompletionPanel({
     if (!rows.length) return;
     pestDefaultMixSnapshotRef.current = JSON.stringify(rows);
     setSelectedProducts(rows);
-  }, [products, service, selectedProducts, isTypedFindings, isBedBugVisit, isRegularPestVisit, visitOutcome, protocolCompletionDefaultsRemovedIds, protocolCompletionDefaultsSettled, protocolCompletionDefaults, taurusYearly, protocolActionsLoaded, protocolActionError, noCardConfirmed]);
+  }, [products, service, selectedProducts, isRegularPestVisit, visitOutcome, protocolCompletionDefaultsRemovedIds, protocolCompletionDefaultsSettled, protocolCompletionDefaults, taurusYearly, protocolActionsLoaded, protocolActionError, noCardConfirmed]);
   // Server-curated protocol/default-products prefill (owner ruling
   // 2026-09-26) for every non-lawn, non-pest program the server has a
   // curated product list for — cockroach today (Alpine WSG + Gentrol IGR +
@@ -22493,17 +22503,7 @@ export function CompletionPanel({
               Service Completed!
             </div>{" "}
             <div style={{ fontSize: 14, color: D.muted, marginTop: 8 }}>
-              {completionResult?.typedDeliveryMode === "disabled"
-                ? "Completion recorded"
-                : completionResult?.typedDeliveryMode === "internal_only"
-                  ? "Report stored internally"
-                  : !effectiveSendSms
-                    ? "Report saved"
-                    : completionResult?.completionSmsStatus === "blocked"
-                      ? `Report saved. SMS blocked${completionResult?.completionSmsError ? `: ${completionResult.completionSmsError}` : ""}`
-                      : completionResult?.completionSmsStatus === "failed"
-                        ? `Report saved. SMS failed${completionResult?.completionSmsError ? `: ${completionResult.completionSmsError}` : ""}`
-                        : "SMS + Report sent"}{" "}
+              {completionOutcomeLine(completionResult || undefined, effectiveSendSms)}{" "}
               for {service.customerName}
             </div>{" "}
             {["internal_only", "disabled"].includes(completionResult?.typedDeliveryMode) && (

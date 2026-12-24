@@ -2759,9 +2759,7 @@ const StripeService = {
         if (maxAuthorizedSubtotal != null) {
           const lockedSubtotalCents = Math.round(Number(lockedInvoice.subtotal != null ? lockedInvoice.subtotal : lockedInvoice.total || 0) * 100);
           const lockedDiscountCents = Math.max(0, Math.round(Number(lockedInvoice.discount_amount || 0) * 100));
-          if (lockedSubtotalCents - lockedDiscountCents > Math.round(Number(maxAuthorizedSubtotal) * 100)) {
-            throw new Error('Invoice exceeds the customer-accepted amount. Review before charging.');
-          }
+          if (lockedSubtotalCents - lockedDiscountCents > Math.round(Number(maxAuthorizedSubtotal) * 100)) throw new Error('Invoice exceeds the customer-accepted amount. Review before charging.');
         }
         // Pre-credit invoice total ceiling (opt-in, the deferred annual prepay):
         // the locked bill, tax and raw-total edits included, never above the
@@ -2815,6 +2813,7 @@ const StripeService = {
         // closed). Both refusals are pre-Stripe and retryable.
         if (!customerInitiated && !operatorOverride) {
           await assertNoHoldOrCloseoutSkip(trx, lockedInvoice);
+          await require('./linked-day-jobs').assertSharedBill(trx, lockedInvoice);
         } else if (operatorOverride && !customerInitiated) {
           // Override recorded at the boundary: read inside this transaction
           // (the same read the default guard would have refused on), so a hold

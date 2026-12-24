@@ -39,6 +39,9 @@ function isOwnedElsewhereProgram(response) {
   return false;
 }
 
+// A re-service booked for a named pest (server reservice-pest-card.js) opens on that pest's card, not the house mix.
+export const isReservicePestCard = (response) => String(response?.matchedVisit?.reason || '').startsWith('reservice_');
+
 export function shouldApplyProtocolCompletionDefaults(response) {
   if (!response || typeof response !== 'object') return false;
   if (response.source !== 'protocol_visit') return false;

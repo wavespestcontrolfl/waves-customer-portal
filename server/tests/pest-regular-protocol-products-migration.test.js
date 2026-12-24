@@ -537,9 +537,9 @@ describe('pest regular protocol products: the protocol hints', () => {
   test('the roach settings name the live gel (the old gel row is inactive) and the house bifenthrin', () => {
     const roach1 = protocols.cockroach.visits.find((v) => v.visit === 1);
     const roach2 = protocols.cockroach.visits.find((v) => v.visit === 2);
-    // Tekko Pro replaced Gentrol Complete EC3 on the home cockroach card (owner 2026-11-25; migration 20261126130000 moves the service library).
+    // Gentrol Complete EC3 is the growth regulator of the home cockroach card, Tekko Pro its backup (owner 2026-12-24).
     // Gel is always optional (owner 2026-12-24): an "if needed" line, never a default.
-    expect(roach1.completionDefaultProducts).toEqual(['Atticus Antapex WSG', 'Tekko Pro IGR']);
+    expect(roach1.completionDefaultProducts).toEqual(['Atticus Antapex WSG', 'Gentrol Complete EC3']);
     expect(roach1.secondary).toContain('Optional: apply cockroach gel bait');
     expect(roach1.lineMeta['Optional: apply cockroach gel bait in targeted placements, away from the spray']).toMatchObject({ catalogProductHints: ['Advion Evolution Cockroach Gel Bait'], completionApplicationMethod: 'bait_placement' });
     expect(roach2.lineMeta['Treat exterior perimeter, cracks, crevices, and harborage zones where label allows'].catalogProductHints).toEqual(['LESCO Crosscheck Plus', 'Atticus Antapex WSG']);
@@ -547,13 +547,15 @@ describe('pest regular protocol products: the protocol hints', () => {
   });
 
   // The pest program's visit 2 (a copy of the cockroach cleanout) and old visit 6 are retired; visit 5 is now Fire Ant Yard Treatment.
-  test('visits 3, 4, and 5 keep their hints', () => {
-    expect(protocols.pest.visits.map((visit) => visit.visit)).toEqual([1, 3, 4, 5]);
+  test('visits 3, 4, and 5 keep their hints, and the spider and ant re-services (7, 8) name the products the owner picked', () => {
+    expect(protocols.pest.visits.map((visit) => visit.visit)).toEqual([1, 3, 4, 5, 7, 8]);
     const hintsByVisit = protocols.pest.visits.slice(1).map((visit) => Object.values(visit.lineMeta || {}).map((m) => m.catalogProductHints || null));
     expect(hintsByVisit).toEqual([
       [['Advion Ant Gel'], ['Atticus Antapex WSG'], null],
       [['LESCO Crosscheck Plus'], ['Tekko Pro IGR']],
       [['Topchoice Granular Insecticide']],
+      [['Onslaught Fastcap']],
+      [['Atticus Antapex WSG'], ['Taurus SC']],
     ]);
   });
 });

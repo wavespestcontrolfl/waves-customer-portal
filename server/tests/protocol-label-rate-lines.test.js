@@ -18,6 +18,9 @@ const REVIEWED = [
   // 1.1 fl oz per gallon at 1 gallon per 1,500 sq ft is 0.73 fl oz per 1,000 (owner 2026-11-25, D7). Barrier visit and event visit.
   ['mosquito', 1, 'Suspend Polyzone', 1.1, 'fl_oz'],
   ['mosquito', 3, 'Suspend Polyzone', 1.1, 'fl_oz'],
+  // Gentrol Complete EC3, EPA 89459-119 (label accepted 2026-02-04), page 6 rate table: clean-out 2.6 fl oz per gallon, 1 gallon per
+  // 800 to 1,600 sq ft. The first choice on German roach jobs (owner 2026-12-24); Tekko Pro is its backup.
+  ['cockroach', 1, 'Gentrol Complete EC3', 2.6, 'fl_oz'],
   // Tekko Pro IGR, EPA 53883-335, "CONTROL OF COCKROACHES AND CRICKETS": 2 oz per gallon of water, 1 gallon per 1,000 sq ft.
   ['cockroach', 1, 'Tekko Pro IGR', 2, 'fl_oz'],
   // The same label use on the two vehicle cards: the label lists "Transportation Equipment (automobiles, boxcars, buses, boats, trucks ...)".
@@ -113,10 +116,10 @@ describe('card lines that carry a label rate for their own pest', () => {
     }
   });
 
-  test('every cockroach job gets the Tekko Pro card, vehicles included, and no card names Gentrol Complete EC3', () => {
-    // Owner 2026-11-25 (D11): "EC3 stops on cockroach jobs". The Tekko Pro label (53883-335) lists transportation equipment:
+  test('a home cockroach job gets Gentrol with Tekko Pro as its backup, a vehicle job Tekko Pro alone', () => {
+    // Owner 2026-12-24 (home jobs), replacing D11 of 2026-11-25. The Tekko Pro label (53883-335) lists transportation equipment:
     // automobiles, buses, boats and trucks.
-    expect(JSON.stringify(protocols.cockroach)).not.toContain('Gentrol');
+    expect(JSON.stringify(protocols.cockroach.visits.slice(1))).not.toContain('Gentrol');
     // Visits 4 and 5 are the vehicle job and the vehicle add-on (roach-vehicle-card-spray-volume.test.js).
     expect(protocols.cockroach.visits.map((visit) => visit.visit)).toEqual([1, 2, 3, 4, 5]);
     for (const [name, serviceKey, card] of [
@@ -126,7 +129,7 @@ describe('card lines that carry a label rate for their own pest', () => {
     ]) {
       const match = matchServiceProtocol(protocols, name, serviceKey ? { serviceKey } : {});
       expect([name, match.matchedVisit.visit]).toEqual([name, card]);
-      expect(match.matchedVisit.completionDefaultProducts).toContain('Tekko Pro IGR');
+      expect(match.matchedVisit.completionDefaultProducts).toContain(card === 1 ? 'Gentrol Complete EC3' : 'Tekko Pro IGR');
     }
   });
 
@@ -201,7 +204,7 @@ describe('the completion form gets the cockroach label rate', () => {
 
   test('the completion actions carry the same rate', () => {
     const visit = homeCard();
-    const lines = parseProtocolLines(visit.primary, 'base');
+    const lines = parseProtocolLines(visit.secondary, 'conditional');
     const actions = buildCompletionActions({ lines, products: [TEKKO], programKey: 'cockroach', visit });
     const tekko = actions.find((a) => a.product?.id === 't');
     // The line's own crack-and-crevice method goes with it: a catalog row with no method never falls to the inferred perimeter

@@ -39,6 +39,18 @@ module.exports = {
     read: customerRow('crm_notes'),
     expect: () => ({ crm_notes: 'Prefers mornings' }),
   }),
+  // The words go under the note that is there; nothing is replaced.
+  add_house_note: onCustomer('house note: the dog is friendly', {
+    seed: async (cast) => {
+      const s = await person(cast, 'Housenote');
+      cast.onRetire((db) => db('home_notes').where({ customer_id: s.customer.id }).del());
+      await cast.db('home_notes').insert({ customer_id: s.customer.id, body: 'Ring twice.', updated_by_type: 'admin' });
+      return s;
+    },
+    input: (s) => ({ customer_id: s.customer.id, note: 'The dog is friendly' }),
+    read: (h, s) => h.db('home_notes').where({ customer_id: s.customer.id }).first('body'),
+    expect: () => ({ body: 'Ring twice.\nThe dog is friendly' }),
+  }),
   bulk_update_customers: {
     seed: pair, ...aboutBoth('Set the lead source to referral for both'),
     input: (s) => ({ customer_ids: [s.customer.id, s.other.id], updates: { lead_source: 'referral' } }),

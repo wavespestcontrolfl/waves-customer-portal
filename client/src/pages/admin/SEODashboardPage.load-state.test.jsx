@@ -71,7 +71,7 @@ it("shows a retryable error instead of an empty dashboard when a read fails", as
   expect(screen.queryByRole("figure")).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect(await screen.findByText("of 1 searches are on the first page")).toBeInTheDocument();
+  expect(await screen.findByText("1 of 1 searches are on page one")).toBeInTheDocument();
   expect(screen.getByText("pest control bradenton")).toBeInTheDocument();
   expect(fetch).toHaveBeenCalledTimes(4);
 });
