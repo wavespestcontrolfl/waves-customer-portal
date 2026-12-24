@@ -84,6 +84,23 @@ postgres('stops added to a day', () => {
     expect(bestSlot(day, store(16 * 60 + 3))).toMatchObject({ startMin: 15 * 60 + 40 });
   });
 
+  test('a stop is never saved across time that is blocked off', () => {
+    const home = { lat: 27.4402, lng: -82.361 };
+    const day = { stops: [{ id: 'v', ...home, window_start: '08:00:00', window_end: null, estimated_duration_minutes: 10 }], origin: home, home, startMin: 8 * 60,
+      blocks: [{ id: 'b', startMin: 8 * 60 + 25, endMin: 9 * 60 + 25 }] };
+    // Planned at 8:10 it would look clear of the block, but the van reaches it after the visit, at 8:19, and is there until 8:34.
+    const slot = bestSlot(day, { lat: home.lat - 0.5 / 69, lng: home.lng, hours: [7 * 60, 16 * 60] });
+    expect(slot.startMin).toBeGreaterThanOrEqual(9 * 60 + 25);
+  });
+
+  test('a technician\'s login reaches every call the cards make, and an admin-only one is still refused', () => {
+    const { technicianMayReach } = require('../middleware/technician-scope');
+    const reaches = (method, path) => Boolean(technicianMayReach(method, path));
+    expect([['GET', '/api/tech/truck-day'], ['POST', '/api/tech/truck-day/gas'], ['POST', '/api/tech/truck-day/stops'], ['PATCH', `/api/admin/schedule/reminders/${randomUUID()}`]]
+      .map(([method, path]) => reaches(method, path))).toEqual([true, true, true, true]);
+    expect(reaches('POST', '/api/tech/truck-day')).toBe(false);
+  });
+
   test('closed days, an unknown branch, a visit with no pin and an empty day all say so and add nothing', async () => {
     await expect(add()).rejects.toThrow('No visits left that day.');
     await visit(sam, null, '09:00');
@@ -205,6 +222,15 @@ postgres('stops added to a day', () => {
       expect(stations.map((row) => row.name)).not.toContain('Stale');
       expect(stations[0].price).toBeCloseTo(2.89);
       expect(await used()).toBe(1);
+    });
+
+    test('a station outside the service area is never offered, since it could not be added', async () => {
+      const edge = { lat: 27.67, lng: -82.41 };
+      await visit(sam, { lat: 27.65, lng: -82.41 }, '14:00');
+      google([station('outside-one', 'Outside', edge, 1.99), station('nearby-one', 'Near', { lat: 27.44, lng: -82.41 }, 2.89)]);
+      const stations = await look();
+      expect(stations.map((row) => row.name)).toEqual(['Near']);
+      await expect(add({ stopKey: 'gas', station: { placeId: 'synthetic-outside-one', ...edge } })).rejects.toThrow('Unknown gas station.');
     });
 
     test('a chosen station becomes a stop with its point and place id, and no name or price kept', async () => {

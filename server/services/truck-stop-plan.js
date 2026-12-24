@@ -58,6 +58,7 @@ async function loadRouteDay({ technicianId, date, now = new Date(), conn = db })
   return { stops, origin: { lat: Number(from.origin.lat), lng: Number(from.origin.lng) }, home, startMin: from.startMin, blocks: arrivalRoute.blockedIntervalsFor(blocks, technicianId) };
 }
 
+const hasPin = (block) => block.lat != null && block.lng != null;
 const rangeOf = (stop) => stop.arrivalRange || effectiveWindowRange(stop);
 const simulate = (day, seq, blocks = day.blocks) => simulateArrivalRoute(RouteOptimizer, rangeOf, seq, {
   startMin: day.startMin, origin: day.origin, end: day.home, reportLate: true, blockedIntervals: blocks,
@@ -80,8 +81,13 @@ function asReminder(place, startMin) {
   };
 }
 
-// A reminder may be reached ten minutes past its time. A store still has to be open when the stop ends.
-const doneBy = (sim, closes) => (sim.locatedBlockArrivals || []).every((block) => block.id !== ERRAND || block.departureMin <= closes);
+// The route as it will be saved can reach the stop later than planned: a reminder allows ten minutes, and it may fall after a visit it
+// was planned before. What counts is when the van is really there: by closing, and in no blocked-off time.
+function fitsAsSaved(sim, day, closes) {
+  const stop = (sim.locatedBlockArrivals || []).find((block) => block.id === ERRAND);
+  const blockedOff = day.blocks.filter((block) => !hasPin(block));
+  return Boolean(stop) && stop.departureMin <= closes && !blockedOff.some((block) => stop.arrivalMin < block.endMin && stop.departureMin > block.startMin);
+}
 
 /** The best time for `place` ({ lat, lng, hours: [open, close] or null }): { startMin, addedMin }, or null when none fits. */
 function bestSlot(day, place) {
@@ -100,7 +106,7 @@ function bestSlot(day, place) {
     const closes = place.hours?.[1] ?? 20 * 60;
     if (startMin + STOP_MINUTES > closes) continue;
     const after = simulate(day, day.stops, [...day.blocks, asReminder(place, startMin)]);
-    if (after && nothingLater(before, after) && doneBy(after, closes)) slots.push({ startMin, addedMin: Math.max(0, Math.round(after.travelMin - before.travelMin)) });
+    if (after && nothingLater(before, after) && fitsAsSaved(after, day, closes)) slots.push({ startMin, addedMin: Math.max(0, Math.round(after.travelMin - before.travelMin)) });
   }
   return slots.sort((a, b) => a.addedMin - b.addedMin || a.startMin - b.startMin)[0] || null;
 }

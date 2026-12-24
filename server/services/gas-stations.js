@@ -11,6 +11,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { gasStationsLive } = require('../config/feature-gates');
 const { etDateString } = require('../utils/datetime-et');
+const { isInServiceAreaBox } = require('./service-area');
 const { stopError, bestSlot } = require('./truck-stop-plan');
 
 const MONTH_LIMIT = 900;
@@ -72,9 +73,13 @@ function regularPrice(place, now) {
 
 const costOf = (station) => station.price * FILL_GALLONS + station.addedMin * DOLLARS_PER_MINUTE;
 
+// Open, and inside the service area: truck-stops.js adds no other.
+const canAdd = ({ id, location, businessStatus = 'OPERATIONAL' }) => Boolean(id && location) && businessStatus === 'OPERATIONAL'
+  && isInServiceAreaBox(location.latitude, location.longitude);
+
 /** Google's places as at most three stations that fit the day, best first. Those with no price come only when none has one. */
 function rankStations(places, day, now) {
-  const fits = places.filter((place) => place.id && place.location && (place.businessStatus || 'OPERATIONAL') === 'OPERATIONAL').map((place) => {
+  const fits = places.filter(canAdd).map((place) => {
     const at = { lat: place.location.latitude, lng: place.location.longitude };
     const slot = bestSlot(day, { ...at, hours: null });
     return slot && { placeId: place.id, name: place.displayName?.text || 'Gas station', ...at, ...slot, ...(regularPrice(place, now) || { price: null, pricedAt: null }) };
