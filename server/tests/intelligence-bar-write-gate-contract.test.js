@@ -87,6 +87,7 @@ beforeAll(() => {
   process.env.GATE_IB_REFUND_PAYMENT = 'true';
   process.env.GATE_IB_CHARGE_SAVED_CARD = 'true';
   process.env.GATE_IB_APPLY_CREDIT = 'true';
+  process.env.GATE_IB_INVOICE_AMOUNTS = 'true';
   process.env.GATE_IB_PREPAY_SWITCH = 'true';
   process.env.GATE_IB_SCHEDULE_SMS = 'true';
   process.env.GATE_IB_INVOICE_EDITS = 'true';
@@ -120,6 +121,7 @@ afterAll(() => {
   delete process.env.GATE_IB_REFUND_PAYMENT;
   delete process.env.GATE_IB_CHARGE_SAVED_CARD;
   delete process.env.GATE_IB_APPLY_CREDIT;
+  delete process.env.GATE_IB_INVOICE_AMOUNTS;
   delete process.env.GATE_IB_PREPAY_SWITCH;
   delete process.env.GATE_IB_SCHEDULE_SMS;
   delete process.env.GATE_IB_INVOICE_EDITS;
@@ -223,6 +225,7 @@ const WRITE_TWO_STEP = [
   'refund_payment',
   'charge_saved_card',
   'apply_account_credit',
+  'change_invoice_amounts',
   'switch_visit_to_annual_prepay',
   'schedule_sms',
   'edit_invoice',
@@ -885,6 +888,11 @@ const UNCONFIRMED_CALLS = [
       invoices: [{ id: '00000000-0000-0000-0000-00000000f501', invoice_number: 'WPC-2026-0501', customer_id: '00000000-0000-0000-0000-00000000f301', status: 'sent', total: '129.00' }],
       customers: [{ id: '00000000-0000-0000-0000-00000000f301', first_name: 'Pat', last_name: 'Tester', account_credits: '200.00' }], payment_plans: [],
     }],
+    // change_invoice_amounts reads the invoice first; intelligence-bar-invoice-amounts.test.js covers the card.
+    ['invoice-amounts-tools', 'executeInvoiceAmountsTool', 'change_invoice_amounts', { invoice_id: '00000000-0000-0000-0000-00000000f601', change_lines: [{ line: 1, amount: 99 }] }, {
+      invoices: [{ id: '00000000-0000-0000-0000-00000000f601', invoice_number: 'WPC-2026-0601', customer_id: '00000000-0000-0000-0000-00000000f301', status: 'sent', total: '129.00', line_items: [{ description: 'Pest Control', quantity: 1, unit_price: 129, amount: 129 }] }],
+      customers: [{ id: '00000000-0000-0000-0000-00000000f301', first_name: 'Pat', last_name: 'Tester' }], payment_plans: [],
+    }],
     // propose_admin_edit validates the body against a reviewed catalog row (a template's wording here,
     // which needs no seeded record) and writes nothing until confirmed; the full allow-list behavior is
     // covered by ib-admin-write-tools.test.js. It runs for the owner login with a bearer on the context.
@@ -1361,7 +1369,7 @@ const UNCONFIRMED_CALLS = [
     // propose_admin_edit and the family link tools are owner login only (FULL_ACCESS_TWO_STEP_TOOL_NAMES).
     const ownerContext = toolName === 'propose_admin_edit'
       ? { fullAccess: true, isAdmin: true, staffAuthorization: 'Bearer synthetic-owner-token-0000' }
-      : ['link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'refund_payment', 'charge_saved_card', 'apply_account_credit'].includes(toolName) ? { fullAccess: true, isAdmin: true } : undefined;
+      : ['link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts'].includes(toolName) ? { fullAccess: true, isAdmin: true } : undefined;
     try { result = await executor(toolName, input, ownerContext); } finally {
       pricingSync?.mockRestore();
       closeoutStatus?.mockRestore();
@@ -1522,6 +1530,7 @@ describe('contract-test registry flags gated bare writes as sideEffects', () => 
     // refund_payment (_sideEffects): its confirmed run refunds a payment (live smoke must not).
     // charge_saved_card (_sideEffects): its confirmed run charges a saved card (live smoke must not).
     // apply_account_credit (_sideEffects): its confirmed run uses a customer's credit (live smoke must not).
+    // change_invoice_amounts (_sideEffects): its confirmed run rewrites an invoice's lines and total (live smoke must not).
     // switch_visit_to_annual_prepay (_sideEffects): its confirmed run voids the per-application draft and mints a prepay invoice.
     // schedule_sms (_sideEffects): its confirmed run queues a customer text (live smoke must not).
     // The invoice edit cards (_sideEffects): their confirmed runs edit (title, notes, due date), archive, unarchive or unvoid an invoice.
@@ -1534,6 +1543,6 @@ describe('contract-test registry flags gated bare writes as sideEffects', () => 
     // resolve_dispatch_alert / unblock_sender (_sideEffects): their confirmed runs resolve an Action Queue card / remove a blocklist entry and its Gmail filter.
     // link_customer_family / unlink_customer_family (_sideEffects): their confirmed runs change a Same family link.
     // The invoice reminder and payment-plan tools (_sideEffects): their confirmed runs change reminders, send, schedule or create a plan.
-    expect(explicitlySkipped).toEqual(['save_customer_estimate', 'switch_appointment_property', 'resend_receipt', 'create_customer_link', 'send_autopay_setup_link', 'send_estimate', 'send_invoice', 'record_payment', 'void_invoice', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'switch_visit_to_annual_prepay', 'schedule_sms', 'edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice', 'pause_invoice_reminders', 'resume_invoice_reminders', 'stop_invoice_reminders', 'send_invoice_reminder_now', 'schedule_invoice_send', 'create_payment_plan', 'cancel_payment_plan', 'create_invoice', 'compose_email', 'set_customer_bill_to', 'set_customer_service_contact', 'update_customer_irrigation', 'approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft', 'resolve_dispatch_alert', 'unblock_sender', 'link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'propose_admin_edit']);
+    expect(explicitlySkipped).toEqual(['save_customer_estimate', 'switch_appointment_property', 'resend_receipt', 'create_customer_link', 'send_autopay_setup_link', 'send_estimate', 'send_invoice', 'record_payment', 'void_invoice', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'switch_visit_to_annual_prepay', 'schedule_sms', 'edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice', 'pause_invoice_reminders', 'resume_invoice_reminders', 'stop_invoice_reminders', 'send_invoice_reminder_now', 'schedule_invoice_send', 'create_payment_plan', 'cancel_payment_plan', 'create_invoice', 'compose_email', 'set_customer_bill_to', 'set_customer_service_contact', 'update_customer_irrigation', 'approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft', 'resolve_dispatch_alert', 'unblock_sender', 'link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'propose_admin_edit']);
   });
 });

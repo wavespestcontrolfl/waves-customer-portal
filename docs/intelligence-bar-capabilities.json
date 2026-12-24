@@ -15880,19 +15880,21 @@
       "status": "partially_verified",
       "reviewedFingerprint": "ZvMLoFa1nCtx4HcO_Pzw_bwz8FjWJfO9WzQ3Lkbt8nQ",
       "tools": [
-        "edit_invoice"
+        "edit_invoice",
+        "change_invoice_amounts"
       ],
       "domainOperation": "routes/admin-invoices.invoiceUpdateHandler (editInvoiceFromBar) -> InvoiceService.update",
-      "permission": "Administrator only, as the route (requireAdmin); action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_INVOICE_EDITS, which needs GATE_IB_PLATFORM.",
-      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The card names the invoice and customer, shows every changed field before -> after (title, notes or due date only; the total never changes), and states that nothing is sent. The invoice (status, edit time, total, credit, customer, lines) and the exact request body are pinned and re-derived at Confirm; any difference refuses as preview_changed, and InvoiceService.update enforces the same pin on the row it reads, on the locked row and as extra predicates on its own UPDATE. The pin is an internal argument, never read from the HTTP body.",
-      "inputsAndEffects": "invoice_id or invoice_number plus any of title, notes and due_date. Line items and the tax rate are not accepted (they stay on the Invoices page). Runs the Invoices page save: the invoice row is rewritten (the total is not touched); a changed due date moves the reminder dates. An already-delivered invoice is not resent. No text, email or call, no card charge, no refund. Only where the page allows Edit; paid, prepaid, void, money in flight, an open card session, a payment plan, an annual-plan link are refused.",
+      "permission": "Administrator only, as the route (requireAdmin); action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_INVOICE_EDITS, which needs GATE_IB_PLATFORM. change_invoice_amounts: owner login only (FULL_ACCESS_TWO_STEP_TOOL_NAMES), dark behind GATE_IB_INVOICE_AMOUNTS.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The card names the invoice and customer, shows every changed field before -> after (title, notes or due date only; the total never changes), and states that nothing is sent. The invoice (status, edit time, total, credit, customer, lines) and the exact request body are pinned and re-derived at Confirm; any difference refuses as preview_changed, and InvoiceService.update enforces the same pin on the row it reads, on the locked row and as extra predicates on its own UPDATE. The pin is an internal argument, never read from the HTTP body. change_invoice_amounts: always a card; its lines and totals come from InvoiceService.update stopped before the write, and the save refuses unless it produces exactly them.",
+      "inputsAndEffects": "invoice_id or invoice_number plus any of title, notes and due_date. Line items and the tax rate are not accepted (they stay on the Invoices page). Runs the Invoices page save: the invoice row is rewritten (the total is not touched); a changed due date moves the reminder dates. An already-delivered invoice is not resent. No text, email or call, no card charge, no refund. Only where the page allows Edit; paid, prepaid, void, money in flight, an open card session, a payment plan, an annual-plan link are refused. change_invoice_amounts: invoice_id plus change_lines, add_lines or remove_lines; the same save rewrites the lines, discounts, tax and total. Nothing sent, no card charge.",
       "verifiedScopes": [
-        "administrator: title, notes and due date on one unpaid invoice, through the page handler"
+        "administrator: title, notes and due date on one unpaid invoice, through the page handler",
+        "owner login: set, add or remove charge lines on one unpaid invoice, through the page handler"
       ],
       "remainingScopes": [
         {
-          "scope": "line items, the tax rate and the total (any retotal), and email_message (the customer-facing invoice email text)",
-          "reason": "Anything that moves the total, and customer-facing copy, stay on the Invoices page; the card does not accept them."
+          "scope": "the tax rate, adding or changing a discount, and email_message (the customer-facing invoice email text)",
+          "reason": "They stay on the Invoices page; neither card accepts them."
         },
         {
           "scope": "live real-Postgres run through the bar",
@@ -15904,7 +15906,9 @@
         "server/tests/intelligence-bar-invoice-edits.test.js",
         "server/tests/admin-invoices-edit-handler-replay.test.js",
         "server/tests/invoice-bar-expected-version.test.js",
-        "server/tests/intelligence-bar-write-gate-contract.test.js"
+        "server/tests/intelligence-bar-write-gate-contract.test.js",
+        "server/tests/intelligence-bar-invoice-amounts.test.js",
+        "server/tests/intelligence-bar-invoice-amounts-postgres.test.js"
       ]
     },
     {
