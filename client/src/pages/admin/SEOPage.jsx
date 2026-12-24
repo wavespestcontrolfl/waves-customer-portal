@@ -2313,8 +2313,8 @@ function LinkBuildingBoard({ canRun }) {
       board.reload();
     });
   };
-  if (!board.data) return <SeoReadState read={board} what="Link prospects" />;
-  const { stats, items } = board.data;
+  // The view buttons stay on screen in every state, so a view that fails to load can be left.
+  const { stats, items } = board.data || {};
   const inStage = (status) => stats.byStatus?.[status] || 0;
   return (
     <div className="flex flex-col [gap:14px]">
@@ -2465,7 +2465,9 @@ function LinkBuildingBoard({ canRun }) {
 
       {/* Table */}
       {view !== "approvals" &&
-        (items.length === 0 ? (
+        (!items ? (
+          <SeoReadState read={board} what="Link prospects" />
+        ) : items.length === 0 ? (
           <UiCard className="[padding:30px] text-center">
             <div className="text-ink-secondary">No prospects in this view.</div>
           </UiCard>

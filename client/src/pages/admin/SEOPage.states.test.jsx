@@ -294,6 +294,27 @@ describe("Links outreach board", () => {
     expect(await screen.findByText("one.example.org")).toBeInTheDocument();
   });
 
+  it("keeps the view buttons when one view fails to load, so the other views can still be opened", async () => {
+    route([
+      board((status) => (status === "lost" ? outage() : respond({ items: [row(1, "one.example.org")] }))),
+      ["/admin/backlink-agent/prospects/outreach/pending", () => respond({ gateOn: true, items: [] })],
+    ]);
+    renderPage("?view=backlinks&linksTab=prospects");
+    await screen.findByText("one.example.org");
+
+    fireEvent.click(screen.getByRole("button", { name: "Lost" }));
+    expect(await screen.findByText("Link prospects unavailable: Synthetic outage")).toBeInTheDocument();
+    expect(screen.queryByText("one.example.org")).not.toBeInTheDocument();
+
+    // Approvals read their own address, so the failed view does not hold them back.
+    fireEvent.click(screen.getByRole("button", { name: "Approval" }));
+    expect(await screen.findByText("Drafts awaiting approval (0)")).toBeInTheDocument();
+    expect(screen.queryByText(/Link prospects unavailable/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    expect(await screen.findByText("one.example.org")).toBeInTheDocument();
+  });
+
   it("shows the view picked last when an earlier view answers late", async () => {
     const all = deferred();
     let asked = 0;
