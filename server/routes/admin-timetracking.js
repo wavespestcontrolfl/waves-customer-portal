@@ -2825,3 +2825,5 @@ module.exports._handlers = {
   putTechnicianVoicePin,
   updateTechnician,
 };
+// The Intelligence Bar's staff_login card asks these before it shows a turn-off.
+module.exports._staffLogin = { deactivationBlocker, listFutureAssignedVisits };
