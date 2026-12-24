@@ -1,0 +1,101 @@
+// @vitest-environment jsdom
+import React from 'react';
+import '@testing-library/jest-dom/vitest';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, expect, it, vi } from 'vitest';
+import AskCustomerCard, { useAskLive } from './AskCustomerCard';
+
+const year = new Date().getFullYear();
+const CARD = { customer_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Synthetic Person', phone: '+19415550100',
+  today: [{ service: 'Roach treatment', time: '14:00', status: 'on_site' }],
+  last_visit: { service: 'Quarterly pest', date: `${year}-07-09` },
+  last_bill: { status: 'paid', total: 180, due: 0, paid_on: `${year}-07-28`, billed_on: `${year}-07-09` } };
+const show = (shown, props) => render(<MemoryRouter><AskCustomerCard shown={shown} canCall onPick={vi.fn()} onNavigate={vi.fn()} {...props} /></MemoryRouter>);
+const withBill = last_bill => show({ card: { ...CARD, last_bill } });
+afterEach(cleanup);
+
+it('shows today, the last visit and the last bill, with links to the screens that already exist', () => {
+  show({ card: CARD });
+  expect(screen.getByText('Roach treatment, 2 PM, on site')).toBeInTheDocument();
+  expect(screen.getByText('Jul 9, Quarterly pest')).toBeInTheDocument();
+  expect(screen.getByText('$180.00, paid Jul 28')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Call Synthetic Person' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Text Synthetic Person' })).toHaveAttribute('href',
+    `/admin/communications?phone=%2B19415550100&customerId=${CARD.customer_id}&action=sms#tab=sms`);
+  expect(screen.getByRole('link', { name: 'Open Synthetic Person' })).toHaveAttribute('href', `/admin/customers?customerId=${CARD.customer_id}`);
+});
+
+it('uses the phone\'s own dialer for a login the call route refuses, and no Call or Text without a number', () => {
+  show({ card: CARD }, { canCall: false });
+  expect(screen.getByRole('link', { name: 'Call Synthetic Person' })).toHaveAttribute('href', 'tel:+19415550100');
+  cleanup();
+  show({ card: { ...CARD, phone: null } });
+  expect(screen.queryByText('Call')).toBeNull();
+  expect(screen.queryByText('Text')).toBeNull();
+  expect(screen.getByText('Open')).toBeInTheDocument();
+});
+
+it.each([
+  [{ status: 'viewed', total: 180, due: 180, billed_on: `${year}-07-09` }, '$180.00, not paid, billed Jul 9'],
+  [{ status: 'sent', total: 180, due: 80, billed_on: `${year}-07-09` }, '$80.00 left of $180.00, billed Jul 9'],
+  [{ status: 'processing', total: 180, due: 180, billed_on: `${year}-07-09` }, '$180.00, payment processing'],
+  [{ status: 'refunded', total: 180, due: 0, billed_on: `${year}-07-09` }, '$180.00, refunded'],
+  [null, 'None yet'],
+])('says plainly how the last bill stands: %j', (bill, words) => {
+  withBill(bill);
+  expect(screen.getByText(words)).toBeInTheDocument();
+});
+
+it('leaves the bill line out when the server could not tell who pays', () => {
+  withBill(undefined);
+  expect(screen.queryByText('Last bill')).toBeNull();
+});
+
+it('asks which person when it could be two, once the answer is in, and names them in full', () => {
+  const onPick = vi.fn();
+  show({ choices: [{ customer_id: 'one', name: 'Alex Sample', address: '1 Test Way' }, { customer_id: 'two', name: 'Alec Sample', address: '' }] }, { onPick });
+  fireEvent.click(screen.getByRole('button', { name: /Alec Sample/ }));
+  expect(onPick).toHaveBeenCalledWith('Alec Sample');
+  fireEvent.click(screen.getByRole('button', { name: /Alex Sample/ }));
+  expect(onPick).toHaveBeenLastCalledWith('Alex Sample, 1 Test Way');
+  cleanup();
+  show({ choices: [{ customer_id: 'one', name: 'Alex Sample', address: '' }] }, { running: true });
+  expect(screen.queryByText('Which customer?')).toBeNull();
+});
+
+it('only ever shows the newest question\'s card, and nothing when the read fails', async () => {
+  const waiting = [];
+  const request = vi.fn(() => new Promise((resolve, reject) => waiting.push({ resolve, reject })));
+  const { result } = renderHook(() => useAskLive(request));
+  const words = [];
+  act(() => { words.push(result.current.ask('first'), result.current.ask('second')); });
+  await act(async () => waiting[0].resolve({ card: CARD }));
+  act(() => words[0]('Words of the first'));
+  expect(result.current).toMatchObject({ shown: null, words: '' });
+  await act(async () => waiting[1].resolve({ card: { ...CARD, name: 'Second' } }));
+  act(() => words[1]('Words of the second'));
+  expect(result.current.shown.card.name).toBe('Second');
+  expect(result.current.words).toBe('Words of the second');
+  act(() => { result.current.ask('third'); });
+  expect(result.current).toMatchObject({ shown: null, words: '' });
+  await act(async () => waiting[2].reject(new Error('offline')));
+  expect(result.current.shown).toBeNull();
+});
+
+it('a refresh of the same request keeps its card; another request drops it; a pick loads that person', async () => {
+  const request = vi.fn(async () => ({ card: CARD }));
+  const { result } = renderHook(() => useAskLive(request));
+  await act(async () => { result.current.ask('first'); });
+  act(() => result.current.follow(undefined, true));
+  expect(result.current.shown.card.name).toBe(CARD.name);
+  act(() => result.current.follow(undefined, false));
+  expect(result.current.shown).toBeNull();
+  await act(async () => result.current.follow({ customer_id: 'picked' }, true));
+  expect(JSON.parse(request.mock.calls.at(-1)[1].body)).toEqual({ customer_id: 'picked' });
+});
+
+it('does not ask which customer beside names that are already on screen', () => {
+  show({ choices: [{ customer_id: 'one', name: 'Alex Sample' }] }, { asked: [undefined, [{}]] });
+  expect(screen.queryByText('Which customer?')).toBeNull();
+});

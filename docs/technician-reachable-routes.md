@@ -164,6 +164,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/intelligence-bar/cancel-action` | admin-intelligence-bar |
 | POST | `/api/admin/intelligence-bar/choose-product` | admin-intelligence-bar |
 | POST | `/api/admin/intelligence-bar/confirm-action` | admin-intelligence-bar |
+| POST | `/api/admin/intelligence-bar/customer-card` | admin-intelligence-bar |
 | POST | `/api/admin/intelligence-bar/execute` | admin-intelligence-bar |
 | POST | `/api/admin/intelligence-bar/knowledge-gap` | admin-intelligence-bar |
 | POST | `/api/admin/intelligence-bar/query` | admin-intelligence-bar |
