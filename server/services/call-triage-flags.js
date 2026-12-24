@@ -2791,7 +2791,9 @@ function clearRenterHold(extraction, opts, { appointmentBlockingFlags, failedOpe
   const held = appointmentBlockingFlags.includes('caller_not_authorized');
   const untouched = { blocking: appointmentBlockingFlags, verdict: {} };
   if (!held && !failedOpenFlags.includes('caller_not_authorized')) return untouched;
-  if (!renterAgreedTimeWithStaff(extraction, opts) || isAiCallerRelayOpts(extraction, opts)) return untouched;
+  // A renter the agent-commitment path above already let through gets the note and the card too.
+  const committed = !held && extraction.caller?.relationship_to_property === 'tenant';
+  if (!committed && (!renterAgreedTimeWithStaff(extraction, opts) || isAiCallerRelayOpts(extraction, opts))) return untouched;
   if (held) failedOpenFlags.push('caller_not_authorized');
   gateDemotedFlags.push('caller_not_authorized');
   return { blocking: appointmentBlockingFlags.filter((f) => f !== 'caller_not_authorized'), verdict: { renterBooking: true } };

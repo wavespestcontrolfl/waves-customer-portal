@@ -21,31 +21,38 @@ function staffOnCall(call) {
 }
 
 const SPOKEN_HOURS = ['twelve', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven'];
+const MORNING = '(?:am|(?:in the|this) morning)';
+const LATER = '(?:pm|(?:in the|this) (?:afternoon|evening)|tonight)';
 
-// "five", "5", "5:00", "5pm" for a 5 PM start; "noon" for 12 PM.
+// "five", "5", "5:00", "5 pm" for a 5 PM start, "noon" for 12 PM. Not "5:30", "half past five" or
+// "5 AM". `normalizedQuote` is lowercase words with "p.m." as "pm".
 function statesHour(normalizedQuote, startAt) {
+  // Lazy: call-triage-flags requires this file.
   const wall = require('./call-triage-flags').etWallClockOfConfirmedStart(startAt);
   if (!wall) return false;
   const hour = Number(wall.slice(11, 13));
-  const named = { 0: '|midnight', 12: '|noon' }[hour] || '';
-  return new RegExp(`\\b(?:(?:${hour % 12 || 12}|${SPOKEN_HOURS[hour % 12]})(?: ?00)?(?: ?[ap] ?m)?${named})\\b`).test(normalizedQuote);
+  const named = { 0: 'midnight|', 12: 'noon|' }[hour] || '';
+  const minutes = '\\d+|five|ten|fifteen|twenty|thirty|forty|fifty';
+  return new RegExp(`(?<!\\b(?:past|after|before|to|til|till|until) )\\b(?:${named}(?:${hour % 12 || 12}|${SPOKEN_HOURS[hour % 12]})(?: 00)?(?! (?:${minutes})\\b)(?! ${hour < 12 ? LATER : MORNING}\\b))(?!\\w)`).test(normalizedQuote);
 }
 
-// The agreement is in the recording, not only in the reading of it: the caller's acceptance and
-// staff's side of the booking are each quoted word for word from that speaker's own turn, and one
-// of the booking quotes says the hour that would be booked. A null agent_committed_booking is fine.
-function agreementGrounded(extraction, transcript) {
-  // Lazy: that module requires call-triage-flags, which requires this one.
-  const { parseTurns, turnsHolding, normalize } = require('./call-reschedule-agreement').groundingTools;
+const BOOKING_FIELDS = ['status', 'confirmed_start_at', 'agent_committed_booking'].map((k) => `/scheduling/${k}`);
+
+// The agreement is in the recording, not only in the reading of it. The booking agreement checker
+// decides (each side quoted from its own turn, plainly said: no "cannot", no hedge, no question).
+// It wants a staff commitment, which this ruling does not (the live miss had none), so staff's own
+// booking quotes stand in for it. Then one of the booking quotes must say the hour being booked.
+function agreementGrounded(extraction, { transcript, callStartedAt }) {
+  // Lazy: that module requires call-triage-flags, which requires this file.
+  const { groundNewBookingAgreement, groundingTools } = require('./call-reschedule-agreement');
+  const evidence = (Array.isArray(extraction.evidence) ? extraction.evidence : []).filter((e) => e && typeof e.quote === 'string');
+  const booking = evidence.filter((e) => BOOKING_FIELDS.includes(e.field_path));
+  const standIns = booking.filter((e) => e.speaker === 'agent').map((e) => ({ ...e, field_path: '/scheduling/agent_committed_booking' }));
+  const v2 = { ...extraction, scheduling: { ...extraction.scheduling, agent_committed_booking: true }, evidence: [...evidence, ...standIns] };
+  if (!groundNewBookingAgreement({ v2, transcript, callStartedAt, acceptedSlot: true }).ok) return false;
+  const { parseTurns, turnsHolding, normalize } = groundingTools;
   const turns = parseTurns(transcript);
-  if (!turns) return false;
-  const quoted = (Array.isArray(extraction.evidence) ? extraction.evidence : []).filter((e) => (
-    ['agent', 'caller'].includes(e?.speaker) && turnsHolding(turns, e.quote, e.speaker).length > 0
-  ));
-  const booking = quoted.filter((e) => ['status', 'confirmed_start_at', 'agent_committed_booking'].some((k) => e.field_path === `/scheduling/${k}`));
-  return quoted.some((e) => e.field_path === '/scheduling/caller_accepted_slot' && e.speaker === 'caller')
-    && booking.some((e) => e.speaker === 'agent')
-    && booking.some((e) => statesHour(normalize(e.quote), extraction.scheduling.confirmed_start_at));
+  return booking.some((e) => turnsHolding(turns, e.quote, e.speaker).length > 0 && statesHour(normalize(e.quote), extraction.scheduling.confirmed_start_at));
 }
 
 // Staff agreeing to the time does not overrule a landlord who has not: a renter's hold stays put.
@@ -62,24 +69,32 @@ function renterAgreedTimeWithStaff(extraction, opts = {}) {
     scheduling.status === 'confirmed',
     Boolean(scheduling.confirmed_start_at),
     scheduling.caller_accepted_slot === true,
-    // Null is fine (the live miss had none); an explicit false is staff still checking.
+    // Null is fine (the live miss had none); an explicit false is staff who did not commit.
     scheduling.agent_committed_booking !== false,
-    scheduling.definite_commitment !== false,
     opts.staffOnCall === true,
     meta.is_voicemail !== true,
     property.property_type !== 'commercial',
     property.hoa_common_area_service !== true,
-  ].every(Boolean) && !landlordApprovalOpen(opts.transcript) && agreementGrounded(extraction, opts.transcript);
+  ].every(Boolean) && !landlordApprovalOpen(opts.transcript) && agreementGrounded(extraction, opts);
 }
 
 const renterVisitNote = (renterBooking) => (renterBooking === true ? RENTER_VISIT_NOTE : null);
+
+const RENTER_CARD_LEAD = "The renter agreed this time with staff, so the property manager's approval does not hold the booking. Once the visit is on the schedule, its notes tell the technician to call the property manager from the site before starting.";
 
 // The office's advisory card says why approval does not hold the call, ahead of the call summary.
 // It is filed before the visit is written, so it promises neither the visit nor its note.
 function renterCardExtraction(flag, routingResult, extraction) {
   if (flag !== 'caller_not_authorized' || routingResult?.renterBooking !== true) return extraction;
-  const lead = "The renter agreed this time with staff, so the property manager's approval does not hold the booking. Once the visit is on the schedule, its notes tell the technician to call the property manager from the site before starting.";
-  return { ...extraction, meta: { ...extraction.meta, call_summary: [lead, extraction.meta?.call_summary].filter(Boolean).join(' ') } };
+  return { ...extraction, meta: { ...extraction.meta, call_summary: [RENTER_CARD_LEAD, extraction.meta?.call_summary].filter(Boolean).join(' ') } };
+}
+
+// A card an earlier, held pass left open keeps its row, so its text is brought up to date there.
+// Text only: who works the card and where it stands are staff's.
+async function refreshRenterCard(trx, item) {
+  if (!String(item?.summary || '').startsWith(RENTER_CARD_LEAD)) return;
+  await trx('triage_items').where({ call_log_id: item.call_log_id, reason_code: item.reason_code })
+    .whereIn('status', ['open', 'in_progress']).update({ summary: item.summary });
 }
 
 // A visit that already exists for this call (a reprocess, or one staff booked by hand first)
@@ -103,5 +118,5 @@ async function addRenterNoteToVisit(trx, row, { renterBooking = false, skip = fa
 }
 
 module.exports = {
-  RENTER_VISIT_NOTE, staffOnCall, renterApprovalOpen, renterAgreedTimeWithStaff, renterVisitNote, renterCardExtraction, addRenterNoteToVisit,
+  RENTER_VISIT_NOTE, staffOnCall, renterApprovalOpen, renterAgreedTimeWithStaff, renterVisitNote, renterCardExtraction, refreshRenterCard, addRenterNoteToVisit,
 };

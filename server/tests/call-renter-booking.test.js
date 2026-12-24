@@ -4,7 +4,7 @@
 // caller_not_authorized and lost a same-day job. Anonymized shapes only.
 const fs = require('fs');
 const {
-  RENTER_VISIT_NOTE, staffOnCall, renterVisitNote, renterCardExtraction, addRenterNoteToVisit,
+  RENTER_VISIT_NOTE, staffOnCall, renterVisitNote, renterCardExtraction, refreshRenterCard, addRenterNoteToVisit,
 } = require('../services/call-renter-booking');
 const { landlordApprovalOpen } = require('../services/call-renter-approval');
 const { canAutoRoute } = require('../services/call-triage-flags');
@@ -26,7 +26,7 @@ function renter({ caller = {}, scheduling = {}, property = {}, ...over } = {}) {
     caller: { relationship_to_property: 'tenant', on_site_authorization: false, ...caller },
     property: { property_type: 'single_family', service_address: { street_line_1: '100 Example Loop', city: 'Bradenton', postal_code: '34211', county: 'Manatee' }, ...property },
     service_request: { primary_service_category: 'rodent', service_intent: 'active_infestation_treatment', pests_observed: ['rodents_rats'] },
-    scheduling: { status: 'confirmed', confirmed_start_at: START, caller_accepted_slot: true, agent_committed_booking: null, ...scheduling },
+    scheduling: { status: 'confirmed', confirmed_start_at: START, caller_accepted_slot: true, agent_committed_booking: null, definite_commitment: true, relative_date_used: false, ...scheduling },
     confidence: { overall: 0.9, service_address: 0.9 },
     consent: {},
     triage_flags: ['caller_not_authorized'],
@@ -39,7 +39,7 @@ function renter({ caller = {}, scheduling = {}, property = {}, ...over } = {}) {
 }
 const route = (extraction, opts = {}) => canAutoRoute(extraction, {
   contactPhone: '+19415550100', addressValidation: { status: 'validated_accept', inServiceArea: true, county: 'Manatee County' },
-  staffOnCall: true, transcript: TALK, callDirection: 'inbound', aiCallerRelay: false, ...opts,
+  staffOnCall: true, transcript: TALK, callDirection: 'inbound', aiCallerRelay: false, callStartedAt: '2026-12-24T15:00:00-05:00', ...opts,
 });
 const expectHeld = (r) => {
   expect(r.allowed).toBe(false);
@@ -120,6 +120,7 @@ describe('what still holds', () => {
     'The landlord said no problem, go ahead.',
     'I did get permission from my landlord.',
     'I was able to get approval.',
+    'There is no approval needed.',
     'My landlord won\u2019t pay for it, so I am.',
     'My landlord told me not to worry about it.',
     'They tried four companies and they said no.',
@@ -131,6 +132,8 @@ describe('what still holds', () => {
     ['a yes, then a no', ['My landlord said yes.', 'Wait, she said no.'], true],
     ['a yes that is only hoped for', ['I need to ask my landlord.', 'I hope she said yes.'], true],
     ['a yes that is a condition', ['I need to ask my landlord.', 'If she said okay we can do it.'], true],
+    ['a no, then no permission', ['My landlord said no.', 'I have no permission.'], true],
+    ['a no, then a guess', ['My landlord said no.', 'I think he approved it.'], true],
     ['a yes on a line staff said', ['I need to ask my landlord.'], true, 'Agent: Great, they approved it.'],
   ])('the last word on approval counts: %s', (_name, words, open, extra = '') => {
     const transcript = `${TALK}\n${words.map((w) => `Caller: ${w}`).join('\n')}\n${extra}`;
@@ -150,6 +153,14 @@ describe('what still holds', () => {
       ['the quotes name another hour', renter({ scheduling: { confirmed_start_at: '2026-12-24T14:00:00-05:00' } }), {}],
       ['a line nobody is named on', renter(), { transcript: `${TALK}\nthanks` }],
     ])('held: %s', (_name, extraction, opts) => expectHeld(route(extraction, opts)));
+
+    test.each([
+      'We will see you at 5:30 PM.', 'We will see you at five thirty.', 'We will see you at half past five.', 'We will see you at 5 AM.', 'We will see you at five in the morning.',
+      'We cannot see you at five.', 'Can we see you at five?', 'Maybe we will see you at five.', 'We will see you at five if a truck frees up.',
+    ])('held when what staff said is: %s', (quote) => {
+      const evidence = [{ ...slot, quote }, accepted];
+      expectHeld(route(renter({ evidence }), { transcript: TALK.replace('We will see you around five.', quote) }));
+    });
 
     test.each([
       ['2026-12-24T12:00:00-05:00', 'See you at noon.'],
@@ -202,6 +213,11 @@ describe('what still holds', () => {
     test.each(['My landlord said no.', 'My landlord won\u2019t authorize it.', 'My landlord told me not to schedule this.'])(
       'does not overrule a landlord: %s', (words) => expectHeld(commitRoute(committed(), words)),
     );
+    test('a renter that path lets through without a quoted acceptance still gets the note and the card', () => {
+      const extraction = committed();
+      extraction.evidence = extraction.evidence.slice(0, 1);
+      expect(commitRoute(extraction, 'There is a dead animal smell.')).toMatchObject({ allowed: true, renterBooking: true, gateDemotedFlags: ['caller_not_authorized'] });
+    });
     test('is unchanged for every other caller', () => {
       const r = commitRoute(committed('real_estate_agent'), 'My landlord said no.');
       expect(r.allowed).toBe(true);
@@ -211,7 +227,7 @@ describe('what still holds', () => {
 
   test('every other brake: bad address, off-hour start, do not contact', () => {
     expect(route(renter(), { addressValidation: { status: 'confirm_needed' } })).toMatchObject({ allowed: false, appointmentBlockingFlags: ['address_unverified'] });
-    expect(route(renter({ scheduling: { confirmed_start_at: '2026-12-24T17:30:00-05:00' } }))).toMatchObject({ allowed: false, reason: 'off_hour_start' });
+    expectHeld(route(renter({ scheduling: { confirmed_start_at: '2026-12-24T17:30:00-05:00' } })));
     expect(route(renter({ consent: { do_not_contact_request: true } })).allowed).toBe(false);
   });
 
@@ -304,6 +320,25 @@ describe('the job-card note', () => {
   });
 });
 
+describe('an earlier held pass left a card open', () => {
+  const run = async (item) => {
+    const calls = [];
+    const q = { where: (w) => { calls.push(w); return q; }, whereIn: (_c, list) => { calls.push(list); return q; }, update: async (patch) => { calls.push(patch); } };
+    await refreshRenterCard((table) => { calls.push(table); return q; }, item);
+    return calls;
+  };
+  const card = (summary) => ({ call_log_id: 'c1', reason_code: 'caller_not_authorized', severity: 'advisory', summary });
+
+  test('its text is brought up to date, and nothing else about it changes', async () => {
+    const { call_summary: summary } = renterCardExtraction('caller_not_authorized', { renterBooking: true }, renter()).meta;
+    expect(await run(card(summary))).toEqual(['triage_items', { call_log_id: 'c1', reason_code: 'caller_not_authorized' }, ['open', 'in_progress'], { summary }]);
+  });
+  test('any other card is left alone', async () => {
+    expect(await run(card('A realtor called.'))).toEqual([]);
+    expect(await run(null)).toEqual([]);
+  });
+});
+
 // processRecording is one large closure, so its wiring is pinned from the source, as the
 // family-member and WDO-arranger suites do.
 describe('processor wiring', () => {
@@ -311,7 +346,15 @@ describe('processor wiring', () => {
   const count = (text) => source.split(text).length - 1;
   test('both live verdicts read the staff fact; the approved one marks the booking', () => {
     expect(count('staffOnCall: staffOnCall(call),')).toBe(2);
+    expect(source).toMatch(/\.ignore\(\);\s+await refreshRenterCard\(trx, item\);/);
     expect(count('v2RenterBooking = routingResult.renterBooking === true;')).toBe(1);
+  });
+  test('the audits judge the call with the same facts as the live decision', () => {
+    const { buildFailOpenRoutingContext } = require('../services/call-recording-processor');
+    const call = { direction: 'inbound', answered_by: 'human', transcription: TALK, created_at: '2026-12-24T15:00:00-05:00' };
+    const { options } = buildFailOpenRoutingContext({ call, customer: null, contactPhone: '+19415550100', failOpenEnabled: false, gates: { isEnabled: () => false } });
+    expect(route(renter(), { staffOnCall: undefined, transcript: undefined, callStartedAt: undefined, ...options })).toMatchObject({ allowed: true, renterBooking: true });
+    expect(buildFailOpenRoutingContext({ call: { ...call, answered_by: null }, customer: null, contactPhone: '+19415550100', failOpenEnabled: false, gates: { isEnabled: () => false } }).options.staffOnCall).toBeUndefined();
   });
   test('a new visit leads its notes with it; reused, attached and idempotent visits get it too', () => {
     expect(source).toMatch(/notes: \[[^\]]*?renterVisitNote\(v2RenterBooking\),\s+'Booked via phone call\.'/);

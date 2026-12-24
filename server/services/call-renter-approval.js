@@ -45,6 +45,7 @@ const PERMISSION_MISSING = re(
   `${NOT_NEGATED}\\bneed\\b${PERMISSION}`,
   `${NOT_NEGATED}\\b(?:needs? to|have to|has to|got to|gotta|going to|gonna|want to|try(?:ing)? to|let me|i'll|we'll|will|should|must|until i|before i|once i|unless i)\\b(?:(?!\\bable\\b)[^.?!\\n]){0,15}\\bget\\b${PERMISSION}`,
   `(?:n't|\\bnot|\\bnever) (?:able to )?(?:have|get|got|gotten)\\b(?! to\\b)${PERMISSION}`,
+  `\\b(?:no|without)\\b(?: \\w+){0,2} (?:approval|permission|authorization|consent)\\b(?! (?:is |was )?(?:needed|required|necessary))`,
   `\\b(?:waiting (?:for|on)|wait for|hear back from)\\b${GAP(20)}\\b(?:${APPROVER}|approval|permission|authorization)\\b`,
 );
 const NAMED_OPEN = [ASKING, MUST_APPROVE, REFUSED, PERMISSION_MISSING];
@@ -55,8 +56,8 @@ const SETTLED = re(
   `\\b(?:${APPROVER}|they|he|she)\\b${GAP(25)}\\b(?:said (?:yes|yeah|ok|okay|sure|go ahead|(?:it's|that's|it is|that is) (?:fine|ok|okay))|approved|authorized|okayed|agreed|signed off|gave ${OKAY})\\b`,
   `\\b(?:got|have|received|did get|able to get|managed to get)\\b${PERMISSION}`,
 );
-// A condition, a hope or a question settles nothing.
-const UNSETTLED_FORM = /\b(?:if|once|until|unless|when|before|as soon as|should|will|would|might|hope|hoping|going to|try|trying)\b|\?$/i;
+// A condition, a guess, a denial or a question settles nothing.
+const UNSETTLED_FORM = /\b(?:if|once|until|unless|when|before|as soon as|should|will|would|might|may|maybe|probably|think|guess|hope|hoping|going to|try|trying|no|not|never|without)\b|n't\b|\?$/i;
 
 const isCallerTurn = (line) => /^\s*caller\b[^:]{0,20}:/i.test(line);
 

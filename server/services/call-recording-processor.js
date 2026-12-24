@@ -61,7 +61,7 @@ const {
   stampCallSmsClearanceAndRequestCard,
   runSuppressedDeliveryCardAutoSecure,
 } = require('./call-billing-payer-guard');
-const { staffOnCall, renterVisitNote, addRenterNoteToVisit, renterCardExtraction } = require('./call-renter-booking');
+const { staffOnCall, renterVisitNote, addRenterNoteToVisit, renterCardExtraction, refreshRenterCard } = require('./call-renter-booking');
 const { strongLinkMayBook, visitOfCall, heldResult, numberCardAsks, notBooked, ALREADY_BOOKED } = require('./call-new-number-booking');
 const { callerLookup, linkCallBySecondPhone, secondPhoneState, callerBooking, isSecondPhoneLinked } = require('./call-second-phone');
 const {
@@ -3478,9 +3478,9 @@ function auditAgentCommitOptions({ call, gates, transcript, failOpenEnabled }) {
   };
 }
 
-// The renter ruling's facts for the audits: staff on the call, and the transcript it reads.
+// The renter ruling's facts for the audits: staff on the call, the transcript it reads, and when the call was.
 function auditRenterOptions(call, transcript = call.transcription) {
-  return staffOnCall(call) ? { staffOnCall: true, transcript } : {};
+  return staffOnCall(call) ? { staffOnCall: true, transcript, callStartedAt: callStartedAt(call) || call.created_at } : {};
 }
 
 function isHumanAnsweredCall(call) {
@@ -8724,6 +8724,7 @@ async function demoteOpenTriageCards(conn, callLogId, flags, procToken, advisory
         .insert(item)
         .onConflict(trx.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')'))
         .ignore();
+      await refreshRenterCard(trx, item);
     }
     const present = await trx('triage_items')
       .where({ call_log_id: callLogId })

@@ -790,9 +790,10 @@ describe('the audits derive the commercial context the way the processor does (c
       build({ ...inbound, direction: 'Outbound' }),
     ]) {
       expect(options).toEqual(expect.objectContaining(base));
-      // The renter rule's two facts (call-renter-booking.js) ride together, only when staff was on the call.
-      const { staffOnCall, transcript, ...rest } = options;
+      // The renter rule's facts (call-renter-booking.js) ride together, only when staff was on the call.
+      const { staffOnCall, transcript, callStartedAt, ...rest } = options;
       expect(staffOnCall === true).toBe(transcript !== undefined);
+      expect(staffOnCall === true).toBe(callStartedAt !== undefined);
       expect(Object.keys(rest).sort()).toEqual(Object.keys(base).sort());
     }
   });
