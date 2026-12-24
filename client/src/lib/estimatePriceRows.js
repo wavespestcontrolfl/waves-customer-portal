@@ -1,0 +1,70 @@
+// What the priced estimate says, one row per service the person picked. Every figure is the server's
+// own number, only regrouped: a plan shows its price per application after the WaveGuard discount, a
+// one-time job its price, and any line that belongs to no picked service (a setup fee, an add-on) gets its own row.
+
+const cents = (value) => Math.round(Number(value) * 100) / 100;
+
+function plans(estimate) {
+  const recurring = estimate.recurring || {};
+  const lines = (recurring.services || []).map((row) => ({
+    service: row.service, name: row.name, year: Number(row.annualAfterDiscount ?? row.mo * 12), count: Number(row.visitsPerYear) || 0, quote: row.quoteRequired === true,
+  }));
+  const palm = estimate.results?.injection;
+  if (recurring.palmInjectionAnn > 0) lines.push({ service: 'palm_injection', name: 'Palm injection', year: Number(recurring.palmInjectionAnn), count: Number(palm?.appsPerYear) || 0 });
+  return lines;
+}
+
+function oneTimers(estimate) {
+  const oneTime = estimate.oneTime || {};
+  const lines = [...(oneTime.items || []), ...(oneTime.specItems || [])].map((row) => ({
+    service: row.service, name: row.name, price: Number(row.priceAfterDiscount ?? row.price ?? 0), quote: row.quoteRequired === true,
+  }));
+  if (oneTime.membershipFee > 0) lines.push({ service: 'setup_fee', name: 'Setup fee', price: Number(oneTime.membershipFee) });
+  return lines;
+}
+
+const LINE_NAMES = { rodent_bait_setup: 'Rodent bait station setup' };
+const extraRow = (line) => ({
+  key: `${line.service}:${line.name}`, name: LINE_NAMES[line.service] || line.name || 'Other',
+  price: line.year === undefined ? cents(line.price) : cents(line.count ? line.year / line.count : line.year),
+  count: line.count || null, yearly: line.year !== undefined && !line.count, quote: line.quote,
+});
+
+export function priceRows(estimate, services) {
+  if (!estimate) return { rows: services.map((service) => ({ service, price: null })), extras: [] };
+  const recurring = plans(estimate);
+  const once = oneTimers(estimate);
+  const used = new Set();
+  const rows = services.map((service) => {
+    const mine = (lines) => lines.filter((line) => service.lines.includes(line.service) && !used.has(line));
+    const plan = mine(recurring);
+    const jobs = mine(once);
+    [...plan, ...jobs].forEach((line) => used.add(line));
+    if (!plan.length && !jobs.length) return { service, price: null, missing: true };
+    if ([...plan, ...jobs].some((line) => line.quote)) return { service, price: null, quote: true };
+    const [first] = plan;
+    if (!first) return { service, price: cents(jobs.reduce((sum, line) => sum + line.price, 0)) };
+    // A plan and a one-time line are different kinds of money: the plan stays on the row, the rest shows below.
+    [...plan.slice(1), ...jobs].forEach((line) => used.delete(line));
+    return { service, price: cents(first.count ? first.year / first.count : first.year), count: first.count || null, yearly: !first.count };
+  });
+  const extras = [...recurring, ...once].filter((line) => !used.has(line)).filter((line) => line.quote || line.price !== 0).map(extraRow);
+  return { rows, extras };
+}
+
+// The discounts, shaped like the service rows. A discount that takes nothing off still shows, so it can be removed.
+export function discountLines(estimate) {
+  const lines = [];
+  const recurring = estimate?.recurring || {};
+  if (recurring.savings > 0) {
+    lines.push({ key: 'waveguard', name: `WaveGuard ${recurring.waveGuardTier || recurring.tier}`, facts: `${Math.round(recurring.discount * 100)}% off for the year`, amount: cents(recurring.savings) });
+  }
+  const given = estimate?.manualDiscount;
+  if (given) {
+    const size = given.type === 'PERCENT' ? `${given.value}% off` : '';
+    const when = given.oneTimeAmount > 0 ? (given.recurringAmount > 0 ? 'for the first year' : '') : 'for the year';
+    const amount = cents(given.amount || 0);
+    lines.push({ key: 'given', name: given.label || 'Discount', facts: amount > 0 ? [size, when].filter(Boolean).join(' ') : 'Does not apply to these services', amount });
+  }
+  return lines;
+}
