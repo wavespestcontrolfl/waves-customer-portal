@@ -4,10 +4,8 @@ import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Share2 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import YouTubeShortsCard from "../../components/social/YouTubeShortsCard";
 import { SourceLabel } from "../../components/admin/brandMarks";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
-import { formatETDate } from "../../lib/timezone";
 import {
   ActionFeedback,
   Badge,
@@ -16,18 +14,13 @@ import {
   Checkbox,
   Input,
   Select,
-  TBody,
-  TD,
-  TH,
-  THead,
-  TR,
-  Table,
   Textarea,
   UiSurface,
   cn,
 } from "../../components/ui";
 import { platformLabel, safeHttpHref } from "./social/labels";
 import PostHistory from "./social/PostHistory";
+import SocialAnalytics from "./social/SocialAnalytics";
 import { AutomationStatus, FailureAlert } from "./social/SocialStatus";
 const ContentCalendar = lazyPanel(() => import("./ContentCalendar"));
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -162,7 +155,7 @@ const TAB_BODIES = {
   compose: ({ showToast, loadData }) => <ComposeTab showToast={showToast} onPublished={loadData} />,
   rss: ({ showToast, loadData }) => <RSSTab showToast={showToast} onPublished={loadData} />,
   calendar: () => <CalendarTab />,
-  analytics: () => <AnalyticsTab />,
+  analytics: () => <SocialAnalytics />,
   templates: ({ showToast }) => <TemplatesTab showToast={showToast} />,
   history: ({ history, stats, failed }) => <PostHistory posts={history} stats={stats} failed={failed} />,
 };
@@ -2202,217 +2195,6 @@ function CalendarTab() {
     >
       <ContentCalendar />
     </Suspense>
-  );
-}
-
-// ── Analytics Tab ──
-function AnalyticsTab() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const load = useCallback(() => {
-    setLoading(true);
-    setLoadError(null);
-    adminFetch("/admin/social-media/analytics")
-      .then(setData)
-      .catch((e) => setLoadError(e.message || "request failed"))
-      .finally(() => setLoading(false));
-  }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
-  if (loading)
-    return (
-      <div className="text-ink-secondary p-10 text-center">
-        Loading analytics...
-      </div>
-    );
-  if (loadError)
-    return (
-      <ActionFeedback error onRetry={load}>
-        Analytics unavailable: {loadError}
-      </ActionFeedback>
-    );
-  if (!data)
-    return (
-      <Card className="text-center p-10 text-ink-secondary">
-        No analytics data yet
-      </Card>
-    );
-  const {
-    byPlatform = {},
-    weeklyTrend = [],
-    summary = {},
-    topPosts = [],
-  } = data;
-  return (
-    <div>
-      {/* Summary */}
-      <div className="flex gap-2.5 mb-5 flex-wrap">
-        {[
-          { label: "Total Posts", value: summary.totalPosts || 0 },
-          { label: "Published", value: summary.published || 0 },
-          { label: "Success Rate", value: `${summary.successRate || 0}%` },
-          { label: "Posts/Week", value: summary.postsPerWeek || 0 },
-          { label: "Most Active", value: summary.mostActivePlatform || "—" },
-        ].map((s) => (
-          <Card
-            key={s.label}
-            className="flex-[1_1_120px] min-w-[120px] mb-0 text-center"
-          >
-            {" "}
-            <div className="text-18 font-medium text-zinc-900 u-nums">
-              {s.value}
-            </div>{" "}
-            <div className="text-ui-body text-ink-secondary mt-0.5">
-              {s.label}
-            </div>{" "}
-          </Card>
-        ))}
-      </div>
-      {/* By Platform */}
-      <Card className="mb-4">
-        {" "}
-        <div className="text-ui-body font-medium text-zinc-900 mb-3">
-          Performance by Platform
-        </div>{" "}
-        <div className="grid [grid-template-columns:repeat(auto-fill,_minmax(180px,_1fr))] gap-2.5">
-          {Object.entries(byPlatform).map(([platform, stats]) => (
-            <div
-              key={platform}
-              className="p-3.5 bg-zinc-50 rounded-md text-center border-hairline border-zinc-200"
-            >
-              {" "}
-              <div className="text-ui-body font-medium text-zinc-900">
-                <SourceLabel kind={platform}>{platformLabel(platform)}</SourceLabel>
-              </div>{" "}
-              <div className="flex gap-2 justify-center mt-2 text-ui-body">
-                {" "}
-                <span className="text-zinc-900">{stats.success} </span>{" "}
-                <span className={stats.failed > 0 ? "text-alert-fg" : "text-ink-secondary"}>
-                  {stats.failed} Failed
-                </span>{" "}
-                <span className="text-ink-secondary">
-                  {stats.skipped || 0} skipped
-                </span>{" "}
-                <span className="text-ink-secondary">
-                  {stats.total} total
-                </span>{" "}
-              </div>{" "}
-            </div>
-          ))}
-        </div>{" "}
-      </Card>
-      {/* Top posts — ranked by ingested engagement once the sync has data */}
-      <Card className="mb-4">
-        <div className="flex justify-between items-baseline mb-3">
-          <div className="text-ui-body font-medium text-zinc-900">
-            {summary.engagementRanked
-              ? "Top Posts by Engagement"
-              : "Recent Published Posts"}
-          </div>
-          <div className="text-ui-body text-ink-secondary">
-            {summary.engagementRanked
-              ? `${summary.engagementSyncedPosts} posts with engagement data`
-              : "No engagement data yet — enable SOCIAL_ENGAGEMENT_SYNC_ENABLED"}
-          </div>
-        </div>
-        {topPosts.length === 0 ? (
-          <div className="text-ui-body text-ink-secondary">
-            No published posts
-          </div>
-        ) : (
-          <div>
-            <Table layout="records" className="w-full border-collapse text-ui-body">
-              <THead>
-                <TR className="text-ink-secondary text-left">
-                  <TH className="px-2 py-1.5 font-medium">Post</TH>
-                  <TH className="px-2 py-1.5 font-medium">Published</TH>
-                  <TH className="px-2 py-1.5 font-medium text-right">Likes</TH>
-                  <TH className="px-2 py-1.5 font-medium text-right">
-                    Comments
-                  </TH>
-                  <TH className="px-2 py-1.5 font-medium text-right">Shares</TH>
-                  <TH className="px-2 py-1.5 font-medium text-right">Score</TH>
-                </TR>
-              </THead>
-              <TBody>
-                {topPosts.map((p) => {
-                  const e = p.engagement;
-                  const num = (v) => (e ? v : "—");
-                  return (
-                    <TR key={p.id}>
-                      <TD data-label="Post" className="px-2 py-1.5 text-zinc-900 min-[1101px]:max-w-[360px] min-[1101px]:overflow-hidden min-[1101px]:text-ellipsis min-[1101px]:whitespace-nowrap">
-                        {p.title || "(untitled)"}
-                      </TD>
-                      <TD data-label="Published" className="px-2 py-1.5 text-ink-secondary whitespace-nowrap">
-                        {p.publishedAt ? formatETDate(p.publishedAt) : "—"}
-                      </TD>
-                      <TD nums data-label="Likes" className="px-2 py-1.5 text-right">
-                        {num(e?.likes)}
-                      </TD>
-                      <TD nums data-label="Comments" className="px-2 py-1.5 text-right">
-                        {num(e?.comments)}
-                      </TD>
-                      <TD nums data-label="Shares" className="px-2 py-1.5 text-right">
-                        {e && e.shares != null ? e.shares : "—"}
-                      </TD>
-                      <TD nums data-label="Score" className="px-2 py-1.5 text-right text-zinc-900 font-medium">
-                        {num(e?.score)}
-                      </TD>
-                    </TR>
-                  );
-                })}
-              </TBody>
-            </Table>
-          </div>
-        )}
-      </Card>
-      {/* Weekly Trend */}
-      {weeklyTrend.length > 0 && (
-        <Card>
-          {" "}
-          <div className="text-ui-body font-medium text-zinc-900 mb-3">
-            Weekly Posting Trend
-          </div>{" "}
-          {/* Up to 12 weekly buckets: each column keeps a floor width so the
-              12px MM-DD labels never collide, and the row scrolls sideways on
-              phones instead of widening the Analytics tab (Codex round 4). */}
-          <div className="overflow-x-auto">
-            <div className="flex items-end gap-1 h-[136px] pb-4 min-w-max">
-              {weeklyTrend.map((w, i) => {
-                const max = Math.max(...weeklyTrend.map((x) => x.total), 1);
-                const h = Math.max(4, (w.total / max) * 80);
-                return (
-                  <div
-                    key={i}
-                    className="flex-1 min-w-9 flex flex-col items-center gap-0.5"
-                  >
-                    {" "}
-                    <div className="text-ui-body text-ink-secondary u-nums">
-                      {w.total}
-                    </div>{" "}
-                    <div
-                      style={{
-                        height: h,
-                      }}
-                      className={cn(
-                        "w-full rounded-xs",
-                        w.published > 0 ? "bg-[var(--waves-ocean)]" : "bg-zinc-200",
-                      )}
-                    />{" "}
-                    <div className="text-ui-body text-ink-secondary -rotate-45 origin-center whitespace-nowrap">
-                      {w.week?.substring(5)}
-                    </div>{" "}
-                  </div>
-                );
-              })}
-            </div>{" "}
-          </div>
-        </Card>
-      )}
-      <YouTubeShortsCard />
-    </div>
   );
 }
 

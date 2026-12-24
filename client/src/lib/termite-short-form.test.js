@@ -37,6 +37,7 @@ describe('the record', () => {
     expect(at(NAVIGATOR, 'trench', undefined)).toEqual([0.8, 8, '0.06%']);
     expect(at(NAVIGATOR, 'trench', '0.09%')).toEqual([1.2, 12, '0.09%']);
     expect(at(TERMIDOR, 'rod', '0.125%')).toEqual([1.6, 16, '0.125%']);
+    expect(at({ id: 'x', name: 'Gharda fipronil', epa_reg_number: '93182-23' }, 'trench', '0.125%')).toEqual([1.6, 16, '0.125%']);
     for (const work of ['drill', 'foam', 'spot', 'wood']) expect(at(NAVIGATOR, work, '0.125%')).toEqual([0.8, 8, '0.06%']);
     expect(at({ id: 'p', name: 'Talstar P' }, 'trench', '0.125%')).toEqual([1, 10, '0.06%']);
   });

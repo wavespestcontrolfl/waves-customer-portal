@@ -11,6 +11,7 @@ jest.mock('../models/db', () => new Proxy(function db() {}, {
 }));
 const techCart = require('../services/procurement/tech-cart');
 const operations = require('../services/inventory-operations');
+const { priceAndBuy } = require('./helpers/cart-two-taps');
 const { shareOut, dispatchCartOrders, returnDeadOrders } = require('../services/procurement/cart-order-dispatch');
 const { withLiveSwitches } = require('../scripts/siteone-mac-order-run');
 const { dispatchRestockOrder, monthlySpentCents, recoverStalePlacing, _internals: { adapterKeyFor } } = require('../services/procurement/order-dispatch');
@@ -20,8 +21,8 @@ const { purchaseOrderMatches } = require('../services/purchase-receipts/siteone-
 jest.setTimeout(60000);
 const HOUR = 3600 * 1000;
 const FINAL = 'final claim check';
-const GATES = { GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac' };
-const env = { ...GATES, AUTO_ORDER_MAX_PER_ORDER_CENTS: '35000', AUTO_ORDER_MAX_MONTHLY_CENTS: '40000' };
+const GATES = { AUTO_ORDER_MAX_PER_ORDER_CENTS: '35000', AUTO_ORDER_MAX_MONTHLY_CENTS: '40000', GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac' };
+const env = { ...GATES };
 
 test('the parts of a total always add up to it', () => {
   for (const [total, weights] of [[15120, [3000, 5000, 6000]], [100, [1, 1, 1]], [33333, [7, 11, 13, 17]], [500, [500]]]) {
@@ -46,7 +47,8 @@ const SKIP = !process.env.DATABASE_URL;
   };
   const row = (id) => mockTrx('product_restock_requests').where({ id }).first();
   const ledger = (ids) => mockTrx('vendor_orders').whereIn('restock_request_id', ids).orderBy('amount_cents');
-  const tap = (requestIds, shownCents) => techCart.orderOfficeCart({ requestIds, shownCents, adminId: admin });
+  // Both taps: ours is `shownCents`, the store says `totalCents`.
+  const tap = async (requestIds, shownCents, totalCents = shownCents) => { await techCart.orderOfficeCart({ requestIds, shownCents }); return priceAndBuy(mockTrx, { requestId: requestIds[0], totalCents, adminId: admin }); };
   // A store that asks at the cart, on the review page and right before the click, like the real one.
   const store = (total, { atClick = null } = {}) => jest.fn(async ({ beforeSubmit }) => {
     for (const what of ['cart total', 'order', FINAL]) {
@@ -56,13 +58,13 @@ const SKIP = !process.env.DATABASE_URL;
     if (atClick) throw atClick;
     return { externalOrderNumber: 'TEST-77', amountCents: total, evidence: {} };
   });
-  const stopAlerts = () => mockTrx('notifications').whereRaw("starts_with(metadata->>'dedupeKey', 'cart-stopped:')").select('body', 'metadata');
+  const stopAlerts = () => mockTrx('notifications').whereRaw("starts_with(metadata->>'dedupeKey', 'cart-stopped:')").orderBy('created_at').select('title', 'body', 'metadata');
   const failure = (message, props) => Object.assign(new Error(message), props);
   const run = (place, { now = new Date(), using = env, onlyAdapters = ['siteone'] } = {}) => dispatchCartOrders({
     conn: mockTrx, env: using, notify, clock: typeof now === 'function' ? now : () => now, onlyAdapters,
     registry: { siteone: place ? { key: 'siteone', configured: () => true, quotesAtPlace: true, packagedQuantity: true, preSubmitTotal: 'vendor', place } : { remoteRunner: 'mac' } },
   });
-  const three = async () => { const ids = [await put('A-1', 30), await put('B-2', 50), await put('C-3', 60)]; await tap(ids, 14000); return ids; };
+  const three = async () => { const ids = [await put('A-1', 30), await put('B-2', 50), await put('C-3', 60)]; await tap(ids, 14000, 15120); return ids; };
   const expectBackInCart = async (ids, stop) => {
     for (const id of ids) {
       const { source, status, metadata } = await row(id);
@@ -82,7 +84,7 @@ const SKIP = !process.env.DATABASE_URL;
     await mockTrx('vendors').where({ id: siteOne.id }).update({ active: true });
   });
   afterEach(async () => {
-    Object.keys(GATES).forEach((gate) => { delete process.env[gate]; });
+    [...Object.keys(GATES), 'GATE_TECH_CART_ORDERS'].forEach((gate) => { delete process.env[gate]; });
     await mockTrx.rollback();
   });
   afterAll(() => conn?.destroy());
@@ -146,20 +148,24 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await run(place)).toMatchObject([{ status: 'returned', reason: 'not_available' }]);
     await expectBackInCart(ids, { why: 'not_available', requestId: ids[1] });
     expect(notify).not.toHaveBeenCalled();
-    await tap(ids, 14000); // and it can be ordered again
+    expect(await stopAlerts()).toMatchObject([{ metadata: { restockRequestIds: expect.arrayContaining(ids) } }]);
+    await tap(ids, 14000, 15120); // and it can be ordered again, which settles the alert
+    expect((await stopAlerts())[0].metadata.autoCleared).toBe(true);
     expect((await row(ids[0])).metadata.stop).toBeUndefined();
     expect(await run(store(15120))).toMatchObject([{ status: 'placed' }]);
   });
 
   test('the limits count the whole order, once', async () => {
     const big = [await put('A-1', 150), await put('B-2', 150)];
-    await tap(big, 30000);
+    await tap(big, 30000, 35000);
     expect(await run(store(35001))).toMatchObject([{ reason: 'over_per_order_cap' }]);
     await expectBackInCart(big, { why: 'over_per_order_cap', cents: 35001 });
-    await tap(big, 30000);
+    await tap(big, 30000, 32000);
     expect(await run(store(32000))).toMatchObject([{ status: 'placed' }]); // three checks of $320 are still $320 of the $400
     const more = [await put('C-3', 40), await put('D-4', 40)];
-    await tap(more, 8000);
+    process.env.AUTO_ORDER_MAX_MONTHLY_CENTS = '50000'; // the month filled up after the tap
+    await tap(more, 8000, 8001);
+    process.env.AUTO_ORDER_MAX_MONTHLY_CENTS = '40000';
     expect(await run(store(8001))).toMatchObject([{ reason: 'over_monthly_cap' }]);
     await tap(more, 8000);
     expect(await run(store(8000))).toMatchObject([{ status: 'placed' }]);
@@ -167,27 +173,25 @@ const SKIP = !process.env.DATABASE_URL;
 
   test('a store total above what was approved is not bought', async () => {
     const ids = await three();
-    expect(await run(store(16101))).toMatchObject([{ reason: 'over_approved' }]); // approved: 140 and 15%
-    await expectBackInCart(ids, { why: 'over_approved', cents: 16101 });
+    expect(await run(store(15121))).toMatchObject([{ reason: 'over_approved' }]); // approved: exactly 151.20
+    await expectBackInCart(ids, { why: 'over_approved', cents: 15121 });
+    expect((await row(ids[0])).metadata.quote).toMatchObject({ state: 'asked', count: 3 }); // the new total, for a fresh tap
     expect(await run(store(1))).toEqual([]);
   });
 
-  test('the most a store may charge is 115% of the whole order, not of each line rounded up', async () => {
-    const ids = [await put('A-1', 10.01), await put('B-2', 10.01)];
-    await tap(ids, 2002);
-    expect(await run(store(2303))).toMatchObject([{ reason: 'over_approved' }]);
-    await tap(ids, 2002);
-    expect(await run(store(2302))).toMatchObject([{ status: 'placed' }]);
+  test.each([['the item number', { vendor_sku: 'C-9' }], ['the size, so another count of packages', { quantity: '5 fl oz' }]])('our price list changed %s since the total was read: nothing is bought', async (_what, change) => {
+    const ids = await three();
+    await mockTrx('vendor_pricing').where({ vendor_sku: 'C-3', vendor_id: siteOne.id }).update(change);
+    const place = store(15120);
+    expect(await run(place)).toMatchObject([{ reason: 'item_changed' }]);
+    expect(place).not.toHaveBeenCalled();
+    await expectBackInCart(ids, { why: 'item_changed', requestId: ids[2] });
   });
 
-  test('a total more than 15% over the prices on file is not bought, whatever was approved', async () => {
-    const ids = await three();
-    await mockTrx('vendor_pricing').where({ vendor_sku: 'C-3' }).update({ price: 51, price_amount: 51 }); // 131 on file now: at most 150.65
-    expect(await run(store(15066))).toMatchObject([{ reason: 'price_jump' }]);
-    await expectBackInCart(ids, { why: 'price_jump' });
-    expect(await stopAlerts()).toMatchObject([{ body: expect.stringContaining('The price went up, so the 3 products are back in the cart.') }]);
-    await operations.updateRestockRequest(ids[0], { action: 'cancel' }, { actorId: admin });
-    expect((await stopAlerts())[0].metadata.autoCleared).toBe(true); // dealt with
+  test('a price on file that is out of date does not stop a total the office approved', async () => {
+    const id = await put('A-1', 30);
+    await tap([id], 3000, 9000);
+    expect(await run(store(9000))).toMatchObject([{ status: 'placed' }]);
   });
 
   test('a line taken off after the tap stops the whole order', async () => {
@@ -334,12 +338,13 @@ const SKIP = !process.env.DATABASE_URL;
   });
 
   test('declining what a technician asked for clears the alert that its order had stopped', async () => {
-    const id = await put('T-1', 501);
+    process.env.GATE_TECH_CART_ORDERS = 'true'; // cleared with the others
+    const id = await put('T-1', 100);
     await mockTrx('product_restock_requests').where({ id }).update({ source: 'tech_cart' });
     const asked = { requestIds: [id], adminId: admin };
     expect(await techCart.orderCart({ requestIds: [id], techId: admin, techName: 'Sam Example' })).toMatchObject({ state: 'asked' });
-    await techCart.decideCart({ ...asked, approve: true });
-    expect(await run(store(50100))).toMatchObject([{ status: 'returned' }]);
+    await priceAndBuy(mockTrx, { requestId: id, totalCents: 10700, adminId: admin });
+    expect(await run(store(10701))).toMatchObject([{ status: 'returned' }]);
     expect((await stopAlerts())[0].metadata.autoCleared).toBeUndefined();
     await techCart.decideCart({ ...asked, approve: false });
     expect((await stopAlerts())[0].metadata.autoCleared).toBe(true);

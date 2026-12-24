@@ -440,6 +440,8 @@ const SCOPE_SNAPSHOT = {
     'charge_saved_card',
     // apply_account_credit carries invoice_id: the credit used is that invoice's own customer's.
     'apply_account_credit',
+    // change_invoice_amounts carries invoice_id: only that invoice's own lines change.
+    'change_invoice_amounts',
     // switch_visit_to_annual_prepay carries appointment_id (validateRecordTarget binds the visit to the task customer).
     'switch_visit_to_annual_prepay',
     // The invoice edit cards carry invoice_id (or invoice_number, bound like send_invoice's).

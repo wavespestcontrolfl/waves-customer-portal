@@ -60,7 +60,8 @@ export const PROTOCOL_PRODUCTS = [
  */
 export function termiteProductKind(product) {
   const name = String(product?.name || '');
-  const rate = lookupPretreatProduct(name);
+  // A renamed Taurus, Navigator or Termidor SC is known by its EPA number: all three mix the same.
+  const rate = lookupPretreatProduct(name) || (isCountedFipronil(product) ? lookupPretreatProduct('Taurus SC') : null);
   if (rate?.kind === 'soil_liquid' && rate.concentrateOzPerGal) {
     return { kind: 'mix', ozPerGal: rate.concentrateOzPerGal, strength: `${Number(rate.concentrationPct)}%` };
   }

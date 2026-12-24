@@ -403,6 +403,6 @@ describe("Social media stale copy, failed reads and dismissal", () => {
     // The saved draft's channels are targets with no result; only gbp failed.
     expect(screen.getByText("Facebook")).toBeInTheDocument();
     expect(screen.getByText("Instagram")).toBeInTheDocument();
-    expect(screen.getByText("GBP: failed").closest("li")).toHaveClass("text-alert-fg");
+    expect(screen.getByText("Google Business: failed").closest("li")).toHaveClass("text-alert-fg");
   });
 });

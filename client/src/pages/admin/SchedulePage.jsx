@@ -9,15 +9,18 @@ import {
   STATION_FRAME_W,
   STATION_FULL_VIEW,
   STATION_MAX_ZOOM,
-  STATION_TAP_RADIUS_PX,
   clampStationView,
   createStationPointerGesture,
   draggedPinPoint,
   findNearestPin,
+  framedView,
+  layoutPins,
+  tapHitsStation,
   nudgeStationPoint,
   overlapsOtherPin,
   svgPointFromClient,
 } from "../../components/stationPinGeometry";
+import { LegendMark } from "../../components/StationPin";
 import {
   STATION_ARROW_DELTAS,
   StationPinGlyph,
@@ -11606,11 +11609,12 @@ export function StationMarkingStep({
   const gestureRef = useRef(null);
 
   useEffect(() => {
-    setView(STATION_FULL_VIEW);
+    // Opens framed on the pins as they stand; a pin moved later never moves the view.
+    setView(framedView(stations, program));
     setDragPreview(null);
     setLastMove(null);
     setMoveHint("");
-  }, [map?.image?.url]);
+  }, [map?.image?.url, program]);
 
   if (!map?.available || !map.image?.url) return null;
 
@@ -11620,14 +11624,14 @@ export function StationMarkingStep({
   const hairline = dark ? "#334155" : "#e4e4e4";
   const accent = "#0ea5e9";
 
-  const pinned = stations.filter((station) => station.shape);
+  const viewScale = view.w / STATION_FRAME_W;
+  const pinned = layoutPins(stations, program, viewScale);
   const stale = stations.filter((station) => !station.shape);
   const selected = stations.find((station) => station.key === selectedKey) || null;
   const statusOf = (key) => statuses[key] || "ok";
   const activityCount = pinned.filter((station) => statusOf(station.key) === "activity").length;
 
-  const viewScale = view.w / STATION_FRAME_W;
-  const zoomLevel = Math.round(1 / viewScale);
+  const zoomLevel = 1 / viewScale;
   const canPan = view.w < STATION_FRAME_W;
 
   const svgPointFromEvent = (evt) => svgPointFromClient({
@@ -11637,11 +11641,7 @@ export function StationMarkingStep({
     view,
   });
 
-  const nearestPin = (pt) => findNearestPin(pinned, pt, {
-    radiusPx: STATION_TAP_RADIUS_PX,
-    rect: svgRef.current?.getBoundingClientRect(),
-    view,
-  });
+  const nearestPin = (pt) => findNearestPin(pinned, pt, { byPicture: true, rect: svgRef.current?.getBoundingClientRect(), view });
 
   const commitMove = (stationKey, origin, nextPt, { selectAfter = true } = {}) => {
     if (origin) setLastMove({ key: stationKey, prev: origin });
@@ -11718,8 +11718,7 @@ export function StationMarkingStep({
 
   const applyCanvasTap = (pt) => {
     if (armedMoveKey) {
-      const occupied = nearestPin(pt);
-      if (occupied && occupied.key !== armedMoveKey) return;
+      if (tapHitsStation(pinned, pt, { ownKey: armedMoveKey, rect: svgRef.current?.getBoundingClientRect(), view })) return;
       const target = stations.find((s) => s.key === armedMoveKey);
       const origin = target?.shape ? { cx: target.shape.cx, cy: target.shape.cy } : null;
       commitMove(armedMoveKey, origin, pt, { selectAfter: true });
@@ -11727,7 +11726,7 @@ export function StationMarkingStep({
       return;
     }
     if (addMode) {
-      if (nearestPin(pt) || stations.length >= maxStations) return;
+      if (tapHitsStation(pinned, pt, { rect: svgRef.current?.getBoundingClientRect(), view }) || stations.length >= maxStations) return;
       setMoveHint("");
       onAddStation({ cx: pt.x, cy: pt.y });
       return;
@@ -11805,7 +11804,9 @@ export function StationMarkingStep({
   const renderPin = (station) => (
     <StationPinGlyph
       key={station.key}
+      program={program}
       station={station}
+      status={showStatuses ? statusOf(station.key) : null}
       fill={showStatuses ? (STATION_STATUS_UI[statusOf(station.key)] || STATION_STATUS_UI.ok).color : "#64748b"}
       viewScale={viewScale}
       isSelected={station.key === selectedKey}
@@ -11888,7 +11889,7 @@ export function StationMarkingStep({
         <StationZoomStack zoomLevel={zoomLevel} canPan={canPan} disabled={disabled} onZoom={changeZoom} onReset={resetZoom} />
         {canPan ? (
           <div style={{ position: "absolute", bottom: 4, left: 6, padding: "3px 8px", borderRadius: 999, background: "rgba(15,25,35,0.72)", color: "#fff", fontSize: 11, fontWeight: 500, pointerEvents: "none" }}>
-            {zoomLevel}× · drag to pan
+            {Math.round(10 / viewScale) / 10}× · drag to pan
           </div>
         ) : null}
         {map.image.attributionText ? (
@@ -11947,6 +11948,7 @@ export function StationMarkingStep({
             .map(([status, meta]) => (
               <span key={status} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: mutedInk }}>
                 <span style={{ width: 8, height: 8, borderRadius: "50%", background: meta.color }} />
+                <LegendMark program={program} status={status} />
                 {stationStatusLabel(status, program)}
               </span>
             ))}

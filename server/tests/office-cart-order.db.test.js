@@ -15,10 +15,11 @@ const operations = require('../services/inventory-operations');
 const { buildOrderCart } = require('../services/procurement/order-cart');
 const { dispatchCartOrders } = require('../services/procurement/cart-order-dispatch');
 const { _internals: { adapterKeyFor } } = require('../services/procurement/order-dispatch');
+const { priceAndBuy } = require('./helpers/cart-two-taps');
 
 jest.setTimeout(60000);
-const GATES = { GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac' };
-const env = { ...GATES, AUTO_ORDER_MAX_PER_ORDER_CENTS: '45000', AUTO_ORDER_MAX_MONTHLY_CENTS: '90000' };
+const GATES = { AUTO_ORDER_MAX_PER_ORDER_CENTS: '70000', AUTO_ORDER_MAX_MONTHLY_CENTS: '200000', GATE_TECH_CART_ORDERS: 'true', GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac' };
+const env = { ...GATES };
 const SKIP = !process.env.DATABASE_URL;
 (SKIP ? describe.skip : describe)("Order in the office's cart, on PostgreSQL", () => {
   let conn;
@@ -28,14 +29,16 @@ const SKIP = !process.env.DATABASE_URL;
     const productId = product || randomUUID();
     if (!product) {
       await mockTrx('products_catalog').insert({ id: productId, name: `Synthetic ${productId}`, active: true, tech_selectable: true, category: 'Synthetic', inventory_unit: 'fl_oz', container_size: '10 fl oz', inventory_on_hand: 1 });
-      if (price) await mockTrx('vendor_pricing').insert({ id: randomUUID(), product_id: productId, vendor_id: store, vendor_sku: 'SKU1', price, price_amount: price, shipping_cost: 0, tax_rate: 0, quantity: '10 fl oz', is_best_price: true, is_active: true, approval_status: 'approved' });
+      if (price) await mockTrx('vendor_pricing').insert({ id: randomUUID(), product_id: productId, vendor_id: store, vendor_sku: `SKU-${productId.slice(0, 8)}`, price, price_amount: price, shipping_cost: 0, tax_rate: 0, quantity: '10 fl oz', is_best_price: true, is_active: true, approval_status: 'approved' });
     }
     const id = randomUUID();
     await mockTrx('product_restock_requests').insert({ id, product_id: productId, status: 'open', source, requested_quantity: 20, unit: 'fl_oz', created_by: admin, created_by_name: 'Sam Example', metadata: JSON.stringify(metadata) });
     return id;
   };
   const row = (id) => mockTrx('product_restock_requests').where({ id }).first();
-  const order = (requestIds, shownCents = 20000 * requestIds.length) => techCart.orderOfficeCart({ requestIds, shownCents, adminId: admin });
+  const ask = (requestIds, shownCents = 20000 * requestIds.length, branchId = null) => techCart.orderOfficeCart({ requestIds, shownCents, branchId });
+  // Both taps, at a store total 7% above ours.
+  const order = async (requestIds) => { await ask(requestIds); return priceAndBuy(mockTrx, { requestId: requestIds[0], totalCents: 21400 * requestIds.length, adminId: admin, env }); };
   const sent = async (id) => (await techCart.readOfficeOrders({ lines: [] })).sent.find((line) => line.requestId === id);
   const notify = jest.fn(async () => ({ id: randomUUID() }));
   // The Mac's run, against a store that sells everything for `total`.
@@ -64,36 +67,36 @@ const SKIP = !process.env.DATABASE_URL;
   });
   afterAll(() => conn?.destroy());
 
-  test('two lines are sent at the total shown, leave the cart, and are bought together', async () => {
+  test('two lines are bought at the store total, leave the cart, and are bought together', async () => {
     const ids = [await put(), await put()];
     expect((await techCart.readOfficeOrders({ lines: (await buildOrderCart()).lines })).orderStores).toContain(siteOne.id);
     expect(await order(ids)).toEqual({ state: 'approved' });
-    expect((await row(ids[0])).metadata).toMatchObject({ vendorId: siteOne.id, cart: { office: true, by: admin, cents: 20000, maxCents: 23000 } });
+    expect((await row(ids[0])).metadata).toMatchObject({ vendorId: siteOne.id, cart: { office: true, by: admin, cents: 20000, maxCents: 21400 } });
     expect((await row(ids[0])).metadata.technicianId).toBeUndefined();
     expect((await buildOrderCart()).lines.filter((line) => ids.includes(line.requestId))).toEqual([]);
     expect(await sent(ids[0])).toMatchObject({ state: 'ordering' });
-    await expect(order(ids)).rejects.toMatchObject({ code: 'cart_changed' }); // a second tap
-    const { results, buy } = await mac(42801);
+    await expect(ask(ids)).rejects.toMatchObject({ code: 'cart_changed' }); // a second tap
+    const { results, buy } = await mac(42799);
     expect(results).toMatchObject([{ status: 'placed' }]);
     expect(buy).toHaveBeenCalledTimes(1);
     const lines = await Promise.all(ids.map(sent));
     expect(lines).toMatchObject([{ state: 'ordered', orderNumber: 'TEST-1' }, { state: 'ordered', orderNumber: 'TEST-1' }]);
-    expect(lines[0].paidCents + lines[1].paidCents).toBe(42801);
+    expect(lines[0].paidCents + lines[1].paidCents).toBe(42799);
   });
 
   test('a changed price, no price, or a store the portal cannot order from is refused and stays in the cart', async () => {
     const id = await put();
-    await expect(order([id], 19900)).rejects.toMatchObject({ code: 'cart_changed' });
-    await expect(order([await put(null)])).rejects.toMatchObject({ code: 'no_price' });
+    await expect(ask([id], 19900)).rejects.toMatchObject({ code: 'cart_changed' });
+    await expect(ask([await put(null)])).rejects.toMatchObject({ code: 'no_price' });
     process.env.GATE_AUTO_ORDER_SITEONE = 'false';
-    await expect(order([id])).rejects.toMatchObject({ code: 'store_by_hand' });
+    await expect(ask([id])).rejects.toMatchObject({ code: 'store_by_hand' });
     expect((await row(id)).source).toBe('admin_order_screen');
   });
 
   test('a product already approved for a technician is not ordered a second time', async () => {
     const theirs = await put(100, { source: 'cart_order', metadata: { vendorId: siteOne.id, cart: { state: 'approved', at: new Date().toISOString() } } });
     const mine = await put(100, { product: (await row(theirs)).product_id });
-    await expect(order([mine])).rejects.toMatchObject({ code: 'on_order' });
+    await expect(ask([mine])).rejects.toMatchObject({ code: 'on_order' });
   });
 
   test("the office's orders never use up a technician's week or show in their cart; a technician's line stays theirs", async () => {
@@ -104,7 +107,7 @@ const SKIP = !process.env.DATABASE_URL;
     const approved = await put(100, { source: 'tech_order_ask', metadata: { cart: { state: 'approved', at: new Date().toISOString(), cents: 20000, maxCents: 23000 } } });
     await order([approved]);
     expect((await row(approved)).metadata.technicianId).toBe(admin);
-    expect((await techCart.readOfficeApprovals()).spent).toMatchObject([{ cents: 20000 }]);
+    expect((await techCart.readOfficeApprovals()).spent).toMatchObject([{ cents: 21400 }]);
   });
 
   test('a line still waiting can be removed, and the Mac then leaves it alone', async () => {
@@ -117,12 +120,11 @@ const SKIP = !process.env.DATABASE_URL;
   });
 
   test('a waiting line is what the Mac looks for; bought or removed, it is not', async () => {
-    const [bought, removed, waits] = [await put(), await put(), await put()];
     const waiting = async () => (await techCart.waitingCartOrders(mockTrx)).filter((id) => [bought, removed, waits].includes(id));
-    await order([bought]);
+    const sentOne = async () => { const id = await put(); await order([id]); return id; };
+    const bought = await sentOne();
     await mac(21400);
-    await order([removed]);
-    await order([waits]);
+    const [removed, waits] = [await sentOne(), await sentOne()];
     expect((await waiting()).sort()).toEqual([removed, waits].sort());
     await operations.updateRestockRequest(removed, { action: 'cancel' }, { actorId: admin });
     expect(await waiting()).toEqual([waits]);
@@ -184,42 +186,45 @@ const SKIP = !process.env.DATABASE_URL;
     beforeEach(() => { process.env.SITEONE_BRANCHES = branched.SITEONE_BRANCHES; });
     afterEach(() => { delete process.env.SITEONE_BRANCHES; });
     test('an order is bought only at the branch that was picked, and the cart says which', async () => {
-      const [far, near] = [await put(), await put()];
+      const far = await put();
       expect((await techCart.readOfficeOrders({ lines: (await buildOrderCart()).lines })).pickup).toEqual({ storeId: siteOne.id, usual: '238', branches: [{ id: '238', name: 'Lakewood Ranch' }, { id: '9', name: 'Sarasota' }] });
-      await techCart.orderOfficeCart({ requestIds: [far], shownCents: 20000, adminId: admin, branchId: '9' });
-      await techCart.orderOfficeCart({ requestIds: [near], shownCents: 20000, adminId: admin, branchId: '238' });
-      expect(await sent(far)).toMatchObject({ state: 'ordering', branch: 'Sarasota' });
       const [own, other] = branchEnvs(branched);
+      await ask([far], 20000, '9');
+      await priceAndBuy(mockTrx, { requestId: far, totalCents: 21400, adminId: admin, env: other });
+      const near = await put();
+      await ask([near], 20000, '238');
+      await priceAndBuy(mockTrx, { requestId: near, totalCents: 21400, adminId: admin, env: own });
+      expect(await sent(far)).toMatchObject({ state: 'ordering', branch: 'Sarasota' });
       expect([(await mac(21400, { using: own })).buy.mock.calls.length, (await sent(near)).state, (await sent(far)).state]).toEqual([1, 'ordered', 'ordering']);
       expect([(await mac(21400, { using: other })).buy.mock.calls.length, (await sent(far)).state]).toEqual([1, 'ordered']);
     });
 
     test('no branch, or one that is gone, is refused and stays in the cart', async () => {
       const id = await put();
-      await expect(order([id])).rejects.toMatchObject({ code: 'branch_unknown' });
-      await expect(techCart.orderOfficeCart({ requestIds: [id], shownCents: 20000, adminId: admin, branchId: '1037' })).rejects.toMatchObject({ code: 'branch_unknown' });
+      await expect(ask([id])).rejects.toMatchObject({ code: 'branch_unknown' });
+      await expect(ask([id], 20000, '1037')).rejects.toMatchObject({ code: 'branch_unknown' });
       expect((await row(id)).source).toBe('admin_order_screen');
     });
 
     test('a picked branch is never dropped: refused when the choice is gone, kept when the store is bought by hand', async () => {
       const [office, tech] = [await put(), await put(100, { source: 'tech_cart' })];
-      const ask = () => techCart.orderCart({ requestIds: [tech], techId: admin, techName: 'Sam Example', branchId: '9' });
+      const theyAsk = () => techCart.orderCart({ requestIds: [tech], techId: admin, techName: 'Sam Example', branchId: '9' });
       delete process.env.SITEONE_BRANCHES;
-      await expect(techCart.orderOfficeCart({ requestIds: [office], shownCents: 20000, adminId: admin, branchId: '9' })).rejects.toMatchObject({ code: 'branch_unknown' });
-      await expect(ask()).rejects.toMatchObject({ code: 'branch_unknown' });
+      await expect(ask([office], 20000, '9')).rejects.toMatchObject({ code: 'branch_unknown' });
+      await expect(theyAsk()).rejects.toMatchObject({ code: 'branch_unknown' });
       process.env.SITEONE_BRANCHES = branched.SITEONE_BRANCHES;
       delete process.env.GATE_AUTO_ORDER_SITEONE;
-      await ask();
+      await theyAsk();
       expect((await row(tech)).metadata.branchStoreId).toBe('9');
     });
 
-    test("a technician starts on their own branch, and the office's Approve keeps what they picked", async () => {
+    test("a technician starts on their own branch, and the office buys at the one they picked", async () => {
       await mockTrx('technicians').where({ id: admin }).update({ supply_store: 'SiteOne Sarasota' });
-      const id = await put(600, { source: 'tech_cart' });
+      const id = await put(300, { source: 'tech_cart' });
       expect((await techCart.readTechCart({ techId: admin })).pickup).toMatchObject({ usual: '9' });
       expect(await techCart.orderCart({ requestIds: [id], techId: admin, techName: 'Sam Example', branchId: '9' })).toMatchObject({ state: 'asked', why: 'over_limit' });
       expect((await techCart.readOfficeApprovals()).asked.find((line) => line.requestId === id)).toMatchObject({ branch: 'Sarasota' });
-      await techCart.decideCart({ requestIds: [id], approve: true, adminId: admin });
+      await priceAndBuy(mockTrx, { requestId: id, totalCents: 64200, adminId: admin, env: branchEnvs(branched)[1] });
       expect(await row(id)).toMatchObject({ source: 'cart_order', metadata: { branchStoreId: '9' } });
     });
   });
