@@ -13,13 +13,14 @@ import WdoIntelligenceBar from './WdoIntelligenceBar';
 import ProjectSignStep, { heldInvoiceOffered, canEditSignStep, signStepActions } from './ProjectSignStep';
 import WdoSignaturePad from './WdoSignaturePad';
 import { OFFICIAL_FORMS, PRE_TREATMENT_CERTIFICATE_TYPE, WDO_PROJECT_TYPE } from '../../lib/officialForms';
+import useWdoLookup from '../../hooks/useWdoLookup';
 import useSavedReport from '../../hooks/useSavedReport';
 import { fdacsFormUrl, saveReportFields, saveWdoSignature, uploadPhotos } from '../../lib/projectReportSave';
 import { ReportBox, ReportBoxRow } from './ReportBox';
 import { wdoAnswersLine } from '../../lib/officialFormLabels';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { VisitDetailsContext } from './FastCompleteHeaderParts';
-import { applyProfileToWdoFindings, applyHistoryToWdoFindings, withPreviousTreatment } from '../../lib/wdoProfileToFindings';
+import { applyProfileToWdoFindings, applyHistoryToWdoFindings, applyRecordedTreatment, withPreviousTreatment } from '../../lib/wdoProfileToFindings';
 import { invoiceDeliveryNote, isDeliveryEmailUncertain, sendMayHaveGoneOut } from '../../lib/projectAutoClose';
 import {
   isWdoFieldVisible,
@@ -32,7 +33,7 @@ import PhotoPickButton from './PhotoPickButton';
 import useDictationPending from '../../hooks/dictationPending';
 import useCustomerSuggestions from '../../hooks/useCustomerSuggestions';
 import {
-  ActionFeedback, Button, Checkbox, Field, Input, SearchInput, Select, Sheet, SheetBody, SheetFooter, SheetHeader, UiSurface, useConfirmDialog,
+  ActionFeedback, Button, Field, Input, SearchInput, Select, Sheet, SheetBody, SheetFooter, SheetHeader, UiSurface, useConfirmDialog,
 } from '../ui';
 import {
   useCustomerCards,
@@ -65,7 +66,6 @@ const RESULTS = 'overflow-hidden rounded-[10px] border border-solid border-zinc-
  *   onClose, onCreated         modal callbacks
  *   defaultCustomerId          pre-fill customer (e.g. from a scheduled service)
  *   defaultScheduledServiceId  link back to the scheduled visit
- *   allowAiDraft               admin-only report writer helper
  *
  * Audit focus:
  * - Photo upload pipeline: photos are attached client-side before save.
@@ -426,6 +426,8 @@ function mergeSuggestionsIntoFindings(current, suggestions, overwrite = false) {
   return next;
 }
 
+const fieldNote = (key, lookupNotes, chemistry) => lookupNotes[key] || chemistryNote(key, chemistry);
+
 export default function CreateProjectModal({
   onClose, onCreated, onPendingPhotosChange,
   defaultCustomerId, defaultScheduledServiceId,
@@ -441,7 +443,6 @@ export default function CreateProjectModal({
   defaultInspectionFee = '',
   defaultProjectType = '',
   allowedProjectTypes = null,
-  allowAiDraft = false,
   // Invoice delivery + project close endpoints are admin-only, so only the office
   // gets them. A technician sends the signed report alone; the office bills and closes.
   allowInvoiceCompletion = false,
@@ -459,6 +460,7 @@ export default function CreateProjectModal({
   const [confirm, confirmDialog] = useConfirmDialog();
   const isSheet = presentation === 'sheet';
   const [typesRegistry, setTypesRegistry] = useState(null);
+  const [wdoAutoLookup, setWdoAutoLookup] = useState(false);
   const [typesFailed, setTypesFailed] = useState(false);
   const [productCatalog, setProductCatalog] = useState([]);
   const [scheduledApplicationPrefill, setScheduledApplicationPrefill] = useState(null);
@@ -525,11 +527,9 @@ export default function CreateProjectModal({
   const [findings, setFindings] = useState({});
   const [recommendations, setRecommendations] = useState('');
   const [saving, setSaving] = useState(false);
-  const [aiWriting, setAiWriting] = useState(false);
   // A mic (the recommendations box or a finding field) is recording or transcribing: its words
   // are still on the way, so Save and AI draft wait instead of reading the fields without them.
   const dictationPending = useDictationPending();
-  const [aiUseComms, setAiUseComms] = useState(true);
   const [error, setError] = useState(null);
   const [createdProject, setCreatedProject] = useState(null);
   // The fields as the server last stored them; null until the first save.
@@ -555,6 +555,7 @@ export default function CreateProjectModal({
   );
   const signaturePadRef = useRef(null);
   const sendNowRef = useRef(false);
+  const treatmentAnsweredRef = useRef(false);
   // Invoice-first official-document completion is two durable server actions:
   // deliver the invoice with the report, then close the service.
   // Keep its own lock so no sign-step exit can unmount either request.
@@ -820,6 +821,7 @@ export default function CreateProjectModal({
       const d = await r.json();
       if (!r.ok || !d.types) throw new Error('no types');
       setTypesRegistry(d.types);
+      setWdoAutoLookup(Boolean(d.wdoAutoLookup));
     } catch {
       setTypesFailed(true);
     }
@@ -1271,11 +1273,30 @@ export default function CreateProjectModal({
     clearWdoFindingsFromCustomer();
   }
 
+  // What the property looks like it is built with, when nothing is chosen yet. True when it filled that in.
+  function fillFromProperty({ propertyProfile, suggestedFindings }) {
+    if (propertyProfile) setWdoPropertyProfile(propertyProfile);
+    const { structure_type: structureType } = suggestedFindings || {};
+    if (!structureType || hasMeaningfulValue(findings.structure_type)) return false;
+    applyWdoSuggestions({ structure_type: structureType });
+    return true;
+  }
+
+  // A past treatment on record turns "previous treatment" to Yes, unless the licensee already answered it.
+  function fillFromHistory(history) {
+    setWdoHistory(history);
+    if (treatmentAnsweredRef.current || applyRecordedTreatment(findings, history) === findings) return;
+    // A signature covers the answers that were on the form when it was given.
+    signaturePadRef.current?.clear();
+    setFindings((prev) => applyRecordedTreatment(prev, history));
+  }
+
   function handleFindingChange(key, value) {
     // Every field control routes here — including chips, steppers, and
     // selects, which don't bubble an input event to the container
     // listener (Codex r13 P2).
     userDirtyRef.current = true;
+    if (key === 'previous_treatment_evidence') treatmentAnsweredRef.current = true;
     setFindings(prev => ({ ...prev, [key]: value }));
   }
 
@@ -1374,40 +1395,6 @@ export default function CreateProjectModal({
     setFindings(prev => applyHistoryToWdoFindings(prev, history, { overwrite: true }));
   }
 
-  async function handleAiDraft() {
-    if (dictationPending) return setError('Finish dictating first. The words are still being typed in.');
-    if (!projectType) return setError('Pick a project type first');
-    const hasFindings = Object.values(findings).some(v => String(v || '').trim());
-    if (!hasFindings && !recommendations.trim()) return setError('Add at least one finding or quick note before drafting');
-    if (recommendations.trim() && recommendations.includes('WHAT WE INSPECTED')
-      && !(await confirm('Replace the current AI draft?', { confirmLabel: 'Replace' }))) return;
-    setAiWriting(true);
-    setError(null);
-    try {
-      const d = await adminFetch('/admin/projects/ai-write-preview', {
-        method: 'POST',
-        body: {
-          customer_id: customerId || null,
-          project_type: projectType,
-          project_date: projectDate || null,
-          findings,
-          recommendations,
-          include_communications: aiUseComms,
-        },
-      });
-      const data = await d.json();
-      if (!d.ok) throw new Error(data?.error || 'AI draft failed');
-      if (data.report) {
-        userDirtyRef.current = true;
-        setRecommendations(data.report.trim());
-      }
-    } catch (e) {
-      setError(e.message || 'AI draft failed');
-    } finally {
-      setAiWriting(false);
-    }
-  }
-
   // When a tech looks up and picks a client, pull their most recent scheduled
   // service and pre-fill the report's service title + date so they don't
   // re-type what's already on the schedule. Title only fills when still blank
@@ -1486,7 +1473,7 @@ export default function CreateProjectModal({
   }
 
   async function handleTreatmentPhotoExtract(file) {
-    if (!file || saving || aiWriting) return;
+    if (!file || saving) return;
     const seq = ++treatmentExtractSeqRef.current;
     const started = {
       customer: customerIdRef.current,
@@ -2052,7 +2039,7 @@ export default function CreateProjectModal({
   // A photo taken in a box is filed under that box's subject. The previous treatment photo is also read for its details.
   function fieldPhotos(key) {
     if (projectType !== WDO_PROJECT_TYPE) return undefined;
-    const disabled = saving || aiWriting || readingPhoto;
+    const disabled = saving || readingPhoto;
     if (key === 'previous_treatment_notes') return { disabled, multiple: false, onPick: ([file]) => handleTreatmentPhotoExtract(file) };
     const category = WDO_BOX_PHOTOS[key];
     return category && { disabled, onPick: (files) => files.forEach((file) => queuePhoto(file, category)) };
@@ -2061,6 +2048,13 @@ export default function CreateProjectModal({
   const Row = OFFICIAL_FORMS.includes(projectType) ? ReportBoxRow : ProjectFindingRow;
   // Opened from a visit, the customer is the visit's.
   const visitCustomer = isSheet && defaultCustomerId;
+  const looksUpItself = [wdoAutoLookup, visitCustomer, projectType === WDO_PROJECT_TYPE].every(Boolean);
+  const lookupNotes = useWdoLookup({
+    ready: [looksUpItself, savedReport.status === 'ready', !showDraftPrompt, !saving, !signStep].every(Boolean),
+    known: { profile: wdoPropertyProfile, history: wdoHistory },
+    reportId: createdProject?.id, customerId, visitId: defaultScheduledServiceId, address: findings.property_address,
+    onProperty: fillFromProperty, onHistory: fillFromHistory,
+  });
   const heading = isSheet ? 'Complete Service Report' : 'Create Project Report';
   const readingPhoto = treatmentExtract.status === 'working';
   const cannotSave = saving || savedReport.status !== 'ready' || dictationPending || readingPhoto || !projectType || !customerId;
@@ -2168,7 +2162,7 @@ export default function CreateProjectModal({
                   Confirm the product and actual coverage before saving the certificate.
                 </p>
               )}
-              {projectType === WDO_PROJECT_TYPE && (
+              {projectType === WDO_PROJECT_TYPE && !looksUpItself && (
                 // Keyed by customer: a lookup for the last customer's property can never land on this filing.
                 <WdoIntelligenceBar
                   key={customerId || 'none'}
@@ -2185,7 +2179,7 @@ export default function CreateProjectModal({
                   onApplyProfile={applyWdoProfile}
                   onApplyHistory={applyWdoHistory}
                   onEvidencePhotoSelected={(file) => queuePhoto(file, 'previous_treatment')}
-                  disabled={saving || aiWriting}
+                  disabled={saving}
                 />
               )}
               {typeCfg.findingsFields
@@ -2201,7 +2195,7 @@ export default function CreateProjectModal({
                       previous={visible[index - 1]}
                       id={`create-project-${projectType}-${field.key}`}
                       photos={fieldPhotos(field.key)}
-                      note={photoNote || chemistryNote(field.key, chemAuto)}
+                      note={photoNote || fieldNote(field.key, lookupNotes, chemAuto)}
                       noteError={Boolean(photoNote) && treatmentExtract.status === 'error'}
                       dictationContext={{ customerId }}
                       // A name and license that match no technician show as the typed name.
@@ -2212,35 +2206,16 @@ export default function CreateProjectModal({
                     />
                   );
                 })}
-              {allowAiDraft && (
-                <Checkbox
-                  id="create-project-ai-comms"
-                  name="ai_include_communications"
-                  label="Include recent customer calls/texts/emails in AI draft"
-                  checked={aiUseComms}
-                  onChange={(e) => setAiUseComms(e.target.checked)}
-                />
-              )}
-              <ReportBox
-                id="create-project-notes"
-                label="Recommendations"
-                action={allowAiDraft && (
-                  <Button className="shrink-0" onClick={handleAiDraft} disabled={aiWriting || saving || !projectType || dictationPending}>
-                    {aiWriting ? 'Drafting...' : 'AI draft'}
-                  </Button>
-                )}
-              >
-                {/* The AI draft replaces this text, so the microphone stops while it runs and a late chunk is dropped. */}
+              <ReportBox id="create-project-notes" label="Recommendations">
                 <DictationTextarea
                   id="create-project-notes"
                   rows={3}
                   value={recommendations}
                   onChange={(e) => setRecommendations(e.target.value)}
                   dictationContext={{ customerId }}
-                  micDisabled={aiWriting || saving}
+                  micDisabled={saving}
                   photos={fieldPhotos('recommendations')}
                   onDictate={(text) => {
-                    if (aiWriting) return;
                     userDirtyRef.current = true;
                     setRecommendations((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')} ${text}` : text));
                   }}

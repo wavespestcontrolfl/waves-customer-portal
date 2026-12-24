@@ -91,6 +91,15 @@ export function withPreviousTreatment(findings, evidence) {
   return next && fills ? { ...findings, previous_treatment_evidence: next } : findings;
 }
 
+// What the automatic lookup may write: a treatment on record, named as a record. A guess, a "no" or an answer already
+// Yes changes nothing, and permits stay out of the report.
+export function applyRecordedTreatment(findings, history) {
+  if (history?.previousTreatment !== 'yes' || history.confidence === 'low' || findings.previous_treatment_evidence === 'Yes') return findings;
+  const next = applyHistoryToWdoFindings(findings, { previousTreatment: 'yes', treatmentNotes: history.treatmentNotes, fumigation: history.fumigation });
+  const wrote = next.previous_treatment_notes !== findings.previous_treatment_notes;
+  return wrote ? { ...next, previous_treatment_notes: `Per property records: ${next.previous_treatment_notes}` } : next;
+}
+
 // Map a resolved WDO treatment/permit history onto FDACS Section 4 findings.
 export function applyHistoryToWdoFindings(prev, history, { overwrite = false } = {}) {
   if (!history) return prev;
