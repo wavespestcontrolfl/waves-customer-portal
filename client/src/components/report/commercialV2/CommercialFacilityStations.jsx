@@ -23,6 +23,7 @@ function defaultNoteForStation(station, program) {
   if (station.status === 'activity') {
     return ACTIVITY_NOTE_BY_PROGRAM[program] || STATION_DEFAULT_NOTES.activity;
   }
+  if (station.status === 'setup' && program !== 'trapping') return 'Bait station installed during this visit; it is checked on follow-up visits.';
   return STATION_DEFAULT_NOTES[station.status] || STATION_DEFAULT_NOTES.not_checked;
 }
 

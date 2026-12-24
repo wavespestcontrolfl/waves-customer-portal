@@ -62,12 +62,9 @@ function buildDays(start, end) {
   return out;
 }
 
+// "Dec ’26" (owner 2026-12-24).
 function monthLabel(iso) {
-  return anchor(iso).toLocaleDateString('en-US', {
-    timeZone: 'UTC',
-    month: 'long',
-    year: 'numeric',
-  });
+  return `${monthFormat.format(anchor(iso))} ’${iso.slice(2, 4)}`;
 }
 
 const notBefore = (iso, min) => (min && iso < min ? min : iso);

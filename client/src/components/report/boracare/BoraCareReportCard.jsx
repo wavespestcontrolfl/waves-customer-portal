@@ -25,7 +25,7 @@ export function buildBoraCareFacts(summary) {
   const volumeLine = inspectionOnly ? '' : formatBoraCareVolumeLine(summary);
   const facts = [];
   if (summary.confirmedAtticSqFt) {
-    facts.push({ label: 'Confirmed attic floor', value: `${Number(summary.confirmedAtticSqFt).toLocaleString('en-US')} sq ft` });
+    facts.push({ label: 'Attic floor', value: `${Number(summary.confirmedAtticSqFt).toLocaleString('en-US')} sq ft` });
   }
   if (volumeLine) facts.push({ label: 'Product & mix applied', value: volumeLine });
   if (!inspectionOnly && summary.applicationMethodLabel) {
@@ -53,12 +53,15 @@ export function isBoraCareApplication(app) {
   return /\bbora[\s_-]*care\b/i.test(name);
 }
 
-export function resolveBoraCareAreaLabel(rawLabel, boraCareSummary, { fallbackToTreatedAreas = false, hideAreas = false, app = null } = {}) {
+// A product saved with no area gets every zone of the home, and that reads as the whole property. Bora-Care goes on bare wood only.
+const WHOLE_PROPERTY = new Set(['Your whole property', 'Whole property']);
+
+export function resolveBoraCareAreaLabel(rawLabel, boraCareSummary, { fallbackToTreatedAreas = false, hideAreas = false, app } = {}) {
   if (hideAreas) return null;
-  if (!boraCareSummary || rawLabel !== 'Treated area recorded') return rawLabel;
-  if (fallbackToTreatedAreas && (!app || isBoraCareApplication(app)) && Array.isArray(boraCareSummary.treatedAreas) && boraCareSummary.treatedAreas.length > 0) {
-    return boraCareSummary.treatedAreas.join(', ');
-  }
+  const isBoraCare = isBoraCareApplication(app);
+  const noArea = (isBoraCare && WHOLE_PROPERTY.has(rawLabel)) || (boraCareSummary && rawLabel === 'Treated area recorded');
+  if (!noArea) return rawLabel;
+  if (fallbackToTreatedAreas && (!app || isBoraCare)) return boraCareSummary?.treatedAreas?.join(', ') || null;
   return null;
 }
 

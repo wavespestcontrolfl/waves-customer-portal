@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { useState } from 'react';
-import { etDateString } from '../../lib/timezone';
+import { CalendarDays } from 'lucide-react';
+import { etDateString, formatETDateOnly } from '../../lib/timezone';
 import { WavesFace } from '../WavesIcons';
 import { cn } from '../ui';
 import MobileDayStrip from './MobileDayStrip';
@@ -28,6 +29,19 @@ export function PhoneViewSwitch({ viewMode, onViewModeChange }) {
           {view.label}
         </button>
       ))}
+    </div>
+  );
+}
+
+// The day's controls while its first visits load.
+export function PendingDayControls({ date, onToday }) {
+  return (
+    <div className="route-date-controls">
+      <button type="button" className="route-calendar" onClick={onToday} aria-label="Go to today">
+        <CalendarDays aria-hidden="true" size={19} />
+        <span>{formatETDateOnly(date, { weekday: 'short', month: 'short', day: 'numeric' })}</span>
+        Today
+      </button>
     </div>
   );
 }

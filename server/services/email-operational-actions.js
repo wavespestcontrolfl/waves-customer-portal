@@ -391,7 +391,7 @@ function parseOpenThreadBellRow(row) {
   const meta = parseAlertMeta(row.metadata);
   return {
     id: row.id,
-    unread: !row.read_at,
+    unread: require('./bell-inbox').isUnread(row.read_at, meta),
     key: String(meta.dedupeKey || ''),
     ids: listedAlertCommitments(meta),
     spoke: [...new Set([...(Array.isArray(meta.spoke_for) ? meta.spoke_for : []), meta.email_id].filter(Boolean).map(String))],

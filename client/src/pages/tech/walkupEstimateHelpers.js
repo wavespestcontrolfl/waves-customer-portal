@@ -4,7 +4,7 @@ const DISALLOWED_WALKUP_KEYS = [
   'manualDiscount', 'manualDiscountPreset', 'manualDiscountValue', 'manualDiscountLabel',
   'manualDiscountInternalReason', 'linePriceOverrides', 'operatorPriceAdjustment',
   'firstVisitDiscount', 'firstVisitDiscountAmount', 'operatorFirstVisitDiscount',
-  'operatorSetupFeeWaiver', 'serviceSpecificDiscounts', 'serviceSpecificCredits',
+  'operatorSetupFeeWaiver', 'operatorTermiteTerms', 'serviceSpecificDiscounts', 'serviceSpecificCredits',
   'serviceSpecificDiscountKeys', 'customLines', 'customItems', 'waiveSetupFee',
   'waiveWaveGuardSetupFee', 'waiveInspection', 'exclWaiveInspection',
   'dethatchingManagerApproved', 'dethatchingManagerApprovalReason', 'managerApproved',

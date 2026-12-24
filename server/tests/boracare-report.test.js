@@ -80,6 +80,14 @@ describe('boracare-report shared summary builder', () => {
     }
   });
 
+  test('the general area serviced is never called a confirmed attic floor', () => {
+    const summary = buildBoraCareSummary({
+      service: { service_type: 'Bora-Care Wood Treatment Service', area_serviced_sqft: 900 },
+      data: { serviceLine: 'termite', treatmentPerformed: true, serviceRecord: { area_serviced_sqft: 900 }, applications: [] },
+    });
+    expect(summary.confirmedAtticSqFt).toBeNull();
+  });
+
   test('falls back cleanly to persisted application gallons and omits missing fields', () => {
     const summary = buildBoraCareSummary({
       service: { service_type: 'Bora-Care Wood Treatment Service', area_serviced_sqft: null },
@@ -195,8 +203,8 @@ describe('boracare-report shared summary builder', () => {
   });
 
   test('returns a stable PDF cache signature for Bora-Care visits including product-identified termite records', async () => {
-    expect(await boraCareSummaryPdfSignature({ service_type: 'Bora-Care Wood Treatment Service' })).toBe('-bc1');
-    expect(await boraCareSummaryPdfSignature({ service_type: 'Termite Treatment', service_data: { completedServiceKey: 'bora_care' } })).toBe('-bc1');
+    expect(await boraCareSummaryPdfSignature({ service_type: 'Bora-Care Wood Treatment Service' })).toBe('-bc2');
+    expect(await boraCareSummaryPdfSignature({ service_type: 'Termite Treatment', service_data: { completedServiceKey: 'bora_care' } })).toBe('-bc2');
     expect(await boraCareSummaryPdfSignature({ service_type: 'Quarterly Pest Control Service' })).toBe('');
     expect(await boraCareSummaryPdfSignature({ service_type: 'Slab Pre-Treat Termite Service' })).toBe('');
 
@@ -210,7 +218,7 @@ describe('boracare-report shared summary builder', () => {
     expect(await boraCareSummaryPdfSignature(
       { id: 'rec-1', service_type: 'Termite Treatment', service_line: 'termite' },
       makeFakeKnex([{ product_name: 'Bora-Care', epa_reg_number: '64405-1' }]),
-    )).toBe('-bc1');
+    )).toBe('-bc2');
     expect(await boraCareSummaryPdfSignature(
       { id: 'rec-2', service_type: 'Termite Treatment', service_line: 'termite' },
       makeFakeKnex([{ product_name: 'Termidor SC', epa_reg_number: '7969-210' }]),
@@ -247,6 +255,17 @@ describe('boracare-report shared summary builder', () => {
     });
     expect(mlSummary.concentrateGal).toBe(1);
     expect(mlSummary.treatedAreas).toEqual(['Attic trusses']);
+
+    // The visit's own areas stand in only when no other product was used: they can be that product's.
+    const areasOf = (others) => buildBoraCareSummary({
+      service: { service_type: 'Bora-Care Wood Treatment Service' },
+      data: {
+        serviceLine: 'termite', treatmentPerformed: true, serviceAreas: ['Exterior perimeter'],
+        applications: [{ product: { name: 'Bora-Care', epa_reg: '64405-1' }, totalAmount: '1', amountUnit: 'gal' }, ...others],
+      },
+    }).treatedAreas;
+    expect(areasOf([])).toEqual(['Exterior perimeter']);
+    expect(areasOf([{ product: { name: 'Another product', epa_reg: '99999-1' } }])).toEqual([]);
 
     const unresolvedSummary = buildBoraCareSummary({
       service: { service_type: 'Bora-Care Wood Treatment Service' },

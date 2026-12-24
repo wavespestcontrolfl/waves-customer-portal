@@ -7,11 +7,11 @@
  * often — and in which price bands does verification matter most? That
  * tells Adam where field-verify effort buys conversion.
  *
- * Resolved-only semantics match the client's PipelineAnalytics exactly:
+ * Resolved-only semantics:
  * won = accepted OR booked another way (disposition group 'won_elsewhere',
  * e.g. an estimate that expired before its customer converted), lost =
  * declined or expired; open offers never count.
- * Resolution date uses the same fallback chain as resolutionDate() there.
+ * Resolution date: see resolutionDateMs().
  *
  * Aggregation is plain JS over a slim knex select: resolved volume in a
  * 7-365 day window is small, estimate_data is jsonb (pg pre-parses), and
@@ -500,10 +500,7 @@ async function winLossSlices({ days = 90 } = {}) {
 
   for (const row of rows) {
     // This card reports RATES, so archived rows drop symmetrically —
-    // PipelineAnalytics computes close-rate from activeRows (non-archived)
-    // for exactly this reason: archived losses are never fetched, so
-    // counting archived wins would skew rates upward. (Its archived-accepted
-    // carve-out feeds only the VOLUME funnel/MRR KPIs, not rates.)
+    // counting archived wins without the archived losses would skew rates upward.
     const resolvedAt = resolutionDateMs(row);
     if (resolvedAt == null || resolvedAt < cutoffMs) continue;
     const accepted = row.status === 'accepted';
@@ -519,8 +516,7 @@ async function winLossSlices({ days = 90 } = {}) {
       tallyStillDeciding(stillDeciding, stillDecidingAt.get(String(row.id)), row, { accepted, bookedOtherWay, disposition, leavesRates });
     }
     // Archived rows still drop from every RATE symmetrically (archived
-    // losses and wins leave together — same reasoning as PipelineAnalytics'
-    // activeRows), but their classification above stays in "why we lose":
+    // losses and wins leave together — as above), but their classification above stays in "why we lose":
     // archiving no longer erases a loss from the story (codex pre-push P1).
     if (row.archived_at) continue;
     // Dead rows are counted in "why we lose" above but leave every RATE

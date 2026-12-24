@@ -1275,6 +1275,10 @@ const TERMITE = {
     // null = the same rate for every station; the $27 lives in Settings.
     setupFirstStations: 8,
     setupPerStationAfter: null,
+    // Our lowest yearly price when meeting another price (termite-operator-terms.js). The amounts are in Settings only:
+    // this repo is public. null = no price is met.
+    matchMinWithPest: null,
+    matchMinAlone: null,
     annualBase: r(249),
     annualStep: r(50),
     bracketStations: 5,
@@ -1293,6 +1297,8 @@ const TERMITE = {
     setupPerStation: Object.freeze({ min: 1, max: 200, integer: true, label: 'a positive whole-dollar $/station setup no greater than 200' }),
     setupFirstStations: Object.freeze({ min: 1, max: 100, integer: true, label: 'a whole number of stations between 1 and 100' }),
     setupPerStationAfter: Object.freeze({ min: 1, max: 200, integer: true, label: 'a positive whole-dollar $/station setup no greater than 200' }),
+    matchMinWithPest: Object.freeze({ min: 1, max: 2000, integer: true, label: 'a positive whole-dollar yearly price no greater than 2000' }),
+    matchMinAlone: Object.freeze({ min: 1, max: 2000, integer: true, label: 'a positive whole-dollar yearly price no greater than 2000' }),
     annualBase: Object.freeze({ min: 1, max: 2000, integer: true, label: 'a positive whole-dollar annual fee no greater than 2000' }),
     annualStep: Object.freeze({ min: 0, max: 500, integer: true, label: 'a non-negative whole-dollar bracket step no greater than 500' }),
     bracketStations: Object.freeze({ min: 1, max: 50, integer: true, label: 'a whole number of stations between 1 and 50' }),
@@ -1462,7 +1468,7 @@ const RODENT = {
     legacyAliases: { medium: 'standard' },
   },
 
-  // ── Dead Rodent Removal & Odor Treatment (one-time; GATE_DEAD_ANIMAL_REMOVAL) ─
+  // ── Dead Rodent Removal (one-time; GATE_DEAD_ANIMAL_REMOVAL) ─
   // FIXED tier prices, ONE per access tier (owner 2026-10-29: "make easy reach 199, and attic
   // search 299" after a second market check, then "think we just have the 3 options, and can
   // discount if they have other work"). Other rodent work on the same estimate does not lower

@@ -5,6 +5,8 @@ import {
   EMPTY_STATION_MARKS, checkedStatuses, checkEveryStation, flagStationMark, mergeHeardStationExceptions, stationAutoCounts, tapInspectedStation, tapStationMark,
 } from '../lib/station-checks';
 
+// The stations a visit counts: an install's planned ones only when the visit is completed, which is what installs them.
+const countedIds = (registry, visitOutcome) => (registry.planned && visitOutcome !== 'completed' ? [] : pinnedIds(registry));
 const pinnedIds = (registry) => registry.stations.filter((station) => station.pinned).map((station) => station.id);
 
 export default function useStationMarks({ program, registry, registryRef, visitOutcome = 'completed' }) {
@@ -40,7 +42,7 @@ export default function useStationMarks({ program, registry, registryRef, visitO
     if (!ready && visitOutcome !== 'customer_declined') return null;
     const statuses = checkedStatuses(next, inspectionOnly);
     const { total_stations: total, ...visitCounts } = stationAutoCounts({
-      program, activeKeys: pinnedIds(registryRef.current), statuses, visitOutcome, isExplicit: (id) => Object.hasOwn(statuses, id),
+      program, activeKeys: countedIds(registryRef.current, visitOutcome), statuses, visitOutcome, isExplicit: (id) => Object.hasOwn(statuses, id),
     });
     return ready && total !== undefined ? { total_stations: total, ...visitCounts } : visitCounts;
   }, [program, registryRef, inspectionOnly, visitOutcome]);

@@ -1731,7 +1731,7 @@ router.post('/praise-cards/:alertId/approve', async (req, res, next) => {
 router.post('/praise-cards/:alertId/dismiss', async (req, res, next) => {
   try {
     if (!require('../config/feature-gates').reviewPraiseCardLive?.()) return res.status(404).json({ error: 'Praise cards are not enabled.' });
-    const updated = await require('../services/admin-alert-episodes').closeAdminAlertIds(db, [req.params.alertId], 'praise_dismissed', { resolution: 'praise_dismissed' });
+    const updated = await require('../services/review-praise-card').dismissPraiseCard({ db, alertId: req.params.alertId });
     if (!updated) return res.status(404).json({ error: 'Praise card is no longer open.' });
     res.json({ ok: true, dismissed: true, alertId: req.params.alertId });
   } catch (err) { next(err); }

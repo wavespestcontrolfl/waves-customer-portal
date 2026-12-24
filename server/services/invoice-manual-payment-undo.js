@@ -29,6 +29,7 @@
  * Every rule runs again under the invoice row lock, in the order the payment writer locks (the per-customer combined-session
  * lock, the receipt-claim lock, then the invoice). The payment writer's effects and what Undo does about each:
  *   paid flip + operator note            reversed exactly from the marker
+ *   automatic check record               voided while it still waits for the bank; refused once a deposit matched it
  *   payments row                         kept as history, status 'canceled' + the undo note (every revenue reader counts 'paid')
  *   follow-up sequence completed         re-armed after commit (resumeSequenceIfSystemResumable + scheduleForInvoice)
  *   payment-failed admin bells closed    reopened
@@ -48,6 +49,7 @@ const { recordAuditEvent } = require('./audit-log');
 const { undoManualPaymentLive } = require('../config/feature-gates');
 const { lockInvoiceReceiptClaim } = require('./receipt-delivery-queue');
 const { INVOICE_UNCOLLECTIBLE_STATUSES } = require('./invoice-helpers');
+const { voidAutomaticCheck } = require('./check-deposit-auto');
 const {
   VALID_PAYMENT_METHODS, MANUAL_PAYMENT_RECORDED_ACTION, MANUAL_PAYMENT_EFFECTS_DONE_ACTION, PAID_FIELDS, PART_FIELDS, refusal,
 } = require('./invoice-manual-payment');
@@ -68,11 +70,14 @@ const DEFINITIVE_NON_SEND_CODES = Object.freeze([
 // Things that must NOT have happened since the payment (:since) or must not exist at all. One row from the query = refused.
 // Each probe names the side effect of recordManualPayment, or of what followed it, that Undo cannot take back.
 const AFTER_PAYMENT_PROBES = [
-  // Tracked check deposit (single or multi-invoice): cannot undo one invoice individually here.
+  // A check from the Record check window (it may cover several invoices), or this payment's own automatic check once the bank matched it.
+  // An automatic check still waiting for the bank does not block: the writer voids it (voidAutomaticCheck).
   {
     code: 'check_deposit_linked',
-    message: 'This invoice belongs to a tracked check deposit and cannot be undone individually here.',
-    sql: 'SELECT 1 FROM check_deposit_invoices WHERE invoice_id = :invoiceId',
+    message: 'This check was entered with Record check or already matched to a bank deposit, so it cannot be undone here.',
+    sql: `SELECT 1 FROM check_deposit_invoices l JOIN check_deposits cd ON cd.id = l.check_deposit_id
+          WHERE l.invoice_id = :invoiceId AND (cd.source <> 'invoice_payment'
+            OR (cd.status <> 'received' AND CAST(cd.id AS text) = (SELECT metadata->>'check_deposit_id' FROM payments WHERE id = :paymentId)))`,
   },
   // The invoice's own receipt stamps (email, text), and a receipt queued for delivery that has not gone out yet.
   {
@@ -330,7 +335,7 @@ async function undoManualPayment(invoiceId, { reason, paymentId, undoneBy = 'adm
       throw refusal(409, 'This invoice\'s payment changed since you opened this. Close and try again.', { code: 'payment_changed' });
     }
 
-    const since = new Date(ms(locked.payment_recorded_at));
+    await voidAutomaticCheck(trx, payment);
     const undone = {
       at: new Date().toISOString(), by: undoneBy, reason: cleanReason, method: isPart ? marker.method : locked.payment_method, amount: Number(payment.amount),
       ...(isPart ? { part: true } : {}),
@@ -364,7 +369,7 @@ async function undoManualPayment(invoiceId, { reason, paymentId, undoneBy = 'adm
       updated_at: trx.fn.now(),
     });
     // A part payment closed no bell; the full payment's settlement did.
-    if (!isPart) await reopenPaymentFailedBells(trx, invoiceId, since);
+    if (!isPart) await reopenPaymentFailedBells(trx, invoiceId, new Date(ms(locked.payment_recorded_at)));
     await trx('activity_log').insert({
       customer_id: locked.customer_id,
       admin_user_id: undoneByTechnicianId,

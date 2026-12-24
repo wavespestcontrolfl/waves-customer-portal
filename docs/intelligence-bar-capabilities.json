@@ -3303,22 +3303,6 @@
       "status": "unmapped"
     },
     {
-      "id": "12cd97a5ae788002c6a0bfd7",
-      "module": "BlogPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/BlogPage.jsx",
-        "line": 492,
-        "handler": "handleOptimize"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/content/blog/:param/optimize",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "KZzOn_7yfPbBSqbP5z1Bpe0ewtth0IkSwvKnt-FuOYE",
-      "status": "unmapped"
-    },
-    {
       "id": "12d3bc7ae7e0b9c47c326881",
       "module": "BankingPage.jsx",
       "ui": {
@@ -3635,17 +3619,18 @@
       },
       "baselineFingerprint": "5Oo2p_wRu_6rjeKDBX8_7NB7REpM-RwCx_a6e4uAB2U",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "P-EONSybTXqH3czNZQ78OP8PYMcDqd1LlS9PD4hyMaQ",
+      "reviewedFingerprint": "zbtsjuhpk7eCKUsDT08FwXLDoHPQTYm5d3l3ZiwZPjM",
       "tools": [],
       "evidence": [
         "client/src/pages/admin/EstimateToolViewV2.move-estimate.test.jsx",
         "client/src/pages/admin/EstimateToolViewV2.setup-fee-waiver.test.jsx",
         "server/tests/calculate-estimate-move-waiver.test.js",
         "client/src/pages/admin/EstimateToolViewV2.first-visit-discount.test.jsx",
-        "server/tests/estimate-first-visit-discount.test.js"
+        "server/tests/estimate-first-visit-discount.test.js",
+        "server/tests/termite-operator-terms.test.js"
       ],
       "exception": {
-        "review": "Estimate tool price preview (doGenerate; owner rulings 2026-11-24, 2026-11-25, 2026-11-29). Staff only (adminAuthenticate + requireTechOrAdmin on the router). Adds optional top-level admin-only operatorSetupFeeWaiver and operatorFirstVisitDiscount ({ amount, label, internalReason }, required non-empty reason) alongside lead so the builder previews both admin levers identically to save.",
+        "review": "Estimate tool price preview (doGenerate; owner rulings 2026-11-24, 2026-11-25, 2026-11-29). Staff only (adminAuthenticate + requireTechOrAdmin on the router). Adds optional top-level admin-only operatorSetupFeeWaiver and operatorFirstVisitDiscount ({ amount, label, internalReason }, required non-empty reason) alongside lead so the builder previews both admin levers identically to save. 2026-12-24 (PR #11091): the same request may also carry the admin-only operatorTermiteTerms (free station setup and the price a home pays elsewhere).",
         "reason": "Existing pricing preview, POST /admin/estimator/calculate-estimate: it writes nothing, sends nothing and calls no AI. The change adds optional admin-only preview fields and no new domain operation or permission."
       }
     },
@@ -6009,22 +5994,6 @@
       "status": "unmapped"
     },
     {
-      "id": "22a69c1dbbec4492ab3d9bf3",
-      "module": "BlogPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/BlogPage.jsx",
-        "line": 2983,
-        "handler": "BlogPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/content/blog/analytics",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "RaLW1hLxBkP7gwFhQKkjND1vwCQLzuD0T8kB3eyTdL0",
-      "status": "unmapped"
-    },
-    {
       "id": "22da0ef898a94c0cff7658e0",
       "module": "BlogPage.jsx",
       "ui": {
@@ -6373,24 +6342,6 @@
       },
       "baselineFingerprint": "wkyb84jV1uMXTAyzPOA9M1YxxgGjGytWQOj0ePulG8w",
       "status": "unmapped"
-    },
-    {
-      "id": "25418f0adc1315db20746c13",
-      "module": "AutonomousContentReviewPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/AutonomousContentReviewPage.jsx",
-        "line": 136,
-        "handler": "AutonomousContentReviewPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/content/internal-links",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "tckEALAZyH2NNKsNzcXptX69wZaHsgm0_WmhqnXKV3E",
-      "status": "unmapped",
-      "relocatedFrom": "5efa211c5f084b71a03d8a11",
-      "relocationReview": "PR #4714 admin auto-refresh reliability, 2026-09-24: source review plus focused internal-link polling, dirty-note, selection, request-ownership, and error-recovery regressions. The unchanged internal-link list GET moved into the request-sequenced loadLinks callback, which is reused for visible-page refresh without changing its route or query."
     },
     {
       "id": "258309358bc3e322acce6532",
@@ -11469,7 +11420,28 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "w_mhUFKe4nGjo1m7BcAudgeBYJEy6_1GomtXLJAxRnE",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "w_mhUFKe4nGjo1m7BcAudgeBYJEy6_1GomtXLJAxRnE",
+      "tools": [
+        "open_blog_preview"
+      ],
+      "domainOperation": "routes/admin-content-v2.js openBlogPreview",
+      "permission": "Owner login only (ibFullAccess); other admin logins and technicians never see or run the tool. Dark behind GATE_IB_BLOG_PUBLISH, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The post, its text and its publishing state are pinned and derived again at Confirm.",
+      "inputsAndEffects": "The post by title. The same lease, content checks and preview as the button. Nothing goes live.",
+      "review": "Owner 2026-12-24. Request traced against the Blog page handler.",
+      "verifiedScopes": [
+        "owner: open the preview of a post, an update or a retry"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "edits not saved yet",
+          "reason": "The button saves the editor first; the bar uses the text as saved."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-blog-publish-postgres.test.js"
+      ]
     },
     {
       "id": "44605d8ddc598c617072e0f0",
@@ -13097,7 +13069,28 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "sgREI5KmLT1S-O8zicil5CZ2YRpFMfegs6lStxd6dUU",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "sgREI5KmLT1S-O8zicil5CZ2YRpFMfegs6lStxd6dUU",
+      "tools": [
+        "hold_newsletter"
+      ],
+      "domainOperation": "routes/admin-newsletter.js cancelScheduledSend",
+      "permission": "Owner login only (ibFullAccess); other admin logins and technicians never see or run the tool. Dark behind GATE_IB_NEWSLETTER_HOLD, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The issue, its subject, its time and what follows are pinned and derived again at Confirm.",
+      "inputsAndEffects": "The scheduled issue. The same return to draft, skipped week and held planned issue as the button.",
+      "review": "Owner 2026-12-24. Request traced against the Newsletter page handler.",
+      "verifiedScopes": [
+        "owner: stop a scheduled issue"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "sending, scheduling and resuming",
+          "reason": "Owner ruling: the bar never sends a newsletter."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-newsletter-hold-postgres.test.js"
+      ]
     },
     {
       "id": "4eab49b22a43cf7194b2d283",
@@ -16085,22 +16078,6 @@
         "server/tests/admin-invoices-create-handler-replay.test.js",
         "server/tests/intelligence-bar-write-gate-contract.test.js"
       ]
-    },
-    {
-      "id": "5efa211c5f084b71a03d8a11",
-      "module": "AutonomousContentReviewPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/AutonomousContentReviewPage.jsx",
-        "line": 131,
-        "handler": "loadLinks"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/content/internal-links",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "tckEALAZyH2NNKsNzcXptX69wZaHsgm0_WmhqnXKV3E",
-      "status": "unmapped"
     },
     {
       "id": "5f09d481def70366f1f6b475",
@@ -21186,7 +21163,28 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "sZupUXmetllyk96tqgDoFLVhrWTZ0F6kM-eLCeju_HM",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "sZupUXmetllyk96tqgDoFLVhrWTZ0F6kM-eLCeju_HM",
+      "tools": [
+        "publish_blog_post"
+      ],
+      "domainOperation": "services/content-astro/astro-publisher.js mergeAstro",
+      "permission": "Owner login only (ibFullAccess); other admin logins and technicians never see or run the tool. Dark behind GATE_IB_BLOG_PUBLISH, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The post, its text and its publishing state are pinned and derived again at Confirm.",
+      "inputsAndEffects": "The post by title. The same checks and go-live step as the button, pinned to the commit the card was made for.",
+      "review": "Owner 2026-12-24. Request traced against the Blog page handler.",
+      "verifiedScopes": [
+        "owner: put an open preview live"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "approving a removal",
+          "reason": "Refused; taking a post off the website stays on the Blog page."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-blog-publish-postgres.test.js"
+      ]
     },
     {
       "id": "7e8075dc6265360624d2f14e",
@@ -27036,10 +27034,10 @@
       },
       "baselineFingerprint": "rmoQCxRwTCjuyQbaSCWw1nBxVtOlRwa6esujkJcsCQ4",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "VHbeW9v3FfRLSIhL8llurgh3HMYguAnfwf-S5bi6BwU",
+      "reviewedFingerprint": "vQwmFOFbTLqjwkOXMs62mWVX-86K_NBxDOfZZoiLlDQ",
       "exception": {
-        "review": "2026-09-12 subscriber dialog presentation migration; endpoint, method, and subscriber-id path semantics retained.",
-        "reason": "The existing unsubscribe mutation remains unsupported by Intelligence Bar; this change only replaces its native confirmation with a reviewed dialog."
+        "review": "2026-09-12 subscriber dialog presentation migration; endpoint, method, and subscriber-id path semantics retained. 2026-12-24: the same request now also sends the address the row showed, so the server refuses a row that changed since (409 SUBSCRIBER_CHANGED); endpoint and method unchanged.",
+        "reason": "The existing unsubscribe mutation remains unsupported by Intelligence Bar; the 2026-09-12 change only replaced its native confirmation with a reviewed dialog, and the 2026-12-24 change only adds the address check."
       }
     },
     {
@@ -28618,30 +28616,6 @@
       "status": "unmapped"
     },
     {
-      "id": "abc9c0c64f787162272d89d2",
-      "module": "AutonomousContentReviewPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/AutonomousContentReviewPage.jsx",
-        "line": 285,
-        "handler": "submitLinkDecision"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/content/internal-links/:param/decision",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "Nwxb_F3v0DCj2xMZzVYiCEqpyBYhnH7fSoXNdezNeC8",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "cCFCevtNqm3PGdA3be09awxabOrNtAc1kEiUQSUUZH4",
-      "evidence": [
-        "client/src/pages/admin/AutonomousContentReviewPage.test.jsx"
-      ],
-      "exception": {
-        "review": "PR #4714 admin auto-refresh reliability, 2026-09-24: source review plus focused internal-link polling, dirty-note, selection, request-ownership, and error-recovery regressions.",
-        "reason": "Existing authenticated POST /admin/content/internal-links/:id/decision now captures the selected link ID before submitting and applies the response only while that selection still owns it. Decision, note payload, authorization, and server effects are unchanged; the surrounding guards prevent stale reads and responses from overwriting a newer selection or dirty note. Intelligence Bar parity remains unsupported/unverified."
-      }
-    },
-    {
       "id": "abd0d3d1b98cd3832c351c41",
       "module": "Customer360ProfileV2.jsx",
       "ui": {
@@ -29790,22 +29764,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "OI47SukbBknX3fwwmaRC5W3Bmt-cJsXuQj2_9LGfMRk",
-      "status": "unmapped"
-    },
-    {
-      "id": "b21d17a94257af40f0298de4",
-      "module": "AutonomousContentReviewPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/AutonomousContentReviewPage.jsx",
-        "line": 214,
-        "handler": "AutonomousContentReviewPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/content/internal-links/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "uRdlN4zHDyUJWdcxP23txvNMdTb29pvMJbR_vjd39NE",
       "status": "unmapped"
     },
     {
@@ -38908,26 +38866,6 @@
       ]
     },
     {
-      "id": "e723e0294af461dd349f937b",
-      "module": "SchedulePage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/SchedulePage.jsx",
-        "line": 14694,
-        "handler": "CompletionPanel"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/dispatch/:param/promises:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "6QcjhJ9e5GjD2w4SwB8wndaPXe0F_zkyfI_8QiVnrRc",
-      "exception": {
-        "review": "The completion form loads the open promises Waves made the visit's customer (technician follow-ups from calls, texts and emails) so the tech can mark each Done, Partly or Not yet (owner-approved promise check, 2026-10-01). An optional include query names older open promises a restored draft had marked, listed after the newest ten. The read gives up after 15 seconds so a stalled one never holds the form. Read-only; answers {available:false} with no database read while GATE_REPORT_WRITER_RULES is off, and only on visits the report writer covers. Tests: server/tests/admin-dispatch-promises.test.js, client SchedulePage.promise-check.test.jsx.",
-        "reason": "A read-only feed for one completion-form card: the marks it collects are the technician's own judgement at the visit and ride the existing completion request, so there is no Intelligence Bar action to map."
-      }
-    },
-    {
       "id": "e72ffb3ed23ab824aab982aa",
       "module": "EstimateToolViewV2.jsx",
       "ui": {
@@ -42914,27 +42852,6 @@
       "relocationReview": "PR #4714 admin auto-refresh reliability, 2026-09-24: source review plus focused owed-queue pagination stability, polling, stale-response, and mutation-error regressions. The unchanged first-page commitments GET moved into readCommitmentWalk so initial, Retry, post-action, and visible-page refreshes share request ownership."
     },
     {
-      "id": "fd37774211eff4c4ac3564ef",
-      "module": "BlogPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/BlogPage.jsx",
-        "line": 562,
-        "handler": "handleRegenerateImage"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/content/blog/:param/regenerate-image",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "xiNQLBK_ErFeNaQNIba99RhI9xFglqYhZW58xOCIifI",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "AwHz_q209F8bSAlbxj4TL3uwK2ghUKhQJJ0xNoG55i0",
-      "exception": {
-        "review": "Blog picture variety (#7997, 2026-11-19): the editor's Regenerate image call now sends the selected post_type in its body.",
-        "reason": "Existing editor POST to /admin/content/blog/:id/regenerate-image. Endpoint and method are unchanged; the new optional body field post_type lets the route refuse, before the paid image call, an unsaved selection that would make the post an identification post. The route also refuses before the image call while featured_image_url cannot hold a generated picture (varchar(255) in production). No Intelligence Bar tool maps this paid image action."
-      }
-    },
-    {
       "id": "fd50f45b8062a03901cf62cd",
       "module": "Customer360ProfileV2.jsx",
       "ui": {
@@ -43835,7 +43752,7 @@
     {"id":"64f148ddd5223dcc1165b401","module":"CheckDepositsSection.jsx","ui":{"file":"client/src/components/admin/CheckDepositsSection.jsx","line":98,"handler":"CheckDepositsSection"},"operation":{"method":"GET","endpoint":"/admin/invoices/check-deposits","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"mtxGoMeiE1tB4DMy5xO-s7vDKuTG9xhN-1o7pJbzKic","exception":{"review":"PR 2 check deposit admin UI — reviewed intentionally unmapped from Intelligence Bar","reason":"Paper check entry, unmatched bank check deposit resolution, and private front check photo viewing are admin-only manual financial actions handled directly in Admin Invoices."}},
     {"id":"6c79a76928cce552332a504a","module":"RecordCheckDepositModal.jsx","ui":{"file":"client/src/components/admin/RecordCheckDepositModal.jsx","line":159,"handler":"useCustomerSearch"},"operation":{"method":"GET","endpoint":"/admin/invoices/customers/search","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"WoFcTmmt-iVxAY6WtoW2NBSJZgXzceHc-imccyHcW2A","exception":{"review":"PR 2 check deposit admin UI — reviewed intentionally unmapped from Intelligence Bar","reason":"Paper check entry, unmatched bank check deposit resolution, and private front check photo viewing are admin-only manual financial actions handled directly in Admin Invoices."}},
     {"id":"e1caf57519529959e0c5f694","module":"RecordCheckDepositModal.jsx","ui":{"file":"client/src/components/admin/RecordCheckDepositModal.jsx","line":203,"handler":"submit"},"operation":{"method":"GET","endpoint":"/admin/invoices/check-deposits","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"cL-kldT8VC3Ypdajnc5suEBGiNa31SzJswozYyBFs6Q","exception":{"review":"PR 2 check deposit admin UI — reviewed intentionally unmapped from Intelligence Bar","reason":"Paper check entry, unmatched bank check deposit resolution, and private front check photo viewing are admin-only manual financial actions handled directly in Admin Invoices."}},
-    {"id":"eab02035dfa6c9a5dcd518fe","module":"CheckDepositsSection.jsx","ui":{"file":"client/src/components/admin/CheckDepositsSection.jsx","line":113,"handler":"dismissOrphan"},"operation":{"method":"POST","endpoint":"/admin/invoices/check-deposits/orphans/:param/dismiss","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"dlWFI8636vaVlbmR-2HocemE428P78VumM4RblJJsYc","exception":{"review":"PR 2 check deposit admin UI — reviewed intentionally unmapped from Intelligence Bar","reason":"Paper check entry, unmatched bank check deposit resolution, and private front check photo viewing are admin-only manual financial actions handled directly in Admin Invoices."}},
+    {"id":"eab02035dfa6c9a5dcd518fe","module":"CheckDepositsSection.jsx","ui":{"file":"client/src/components/admin/CheckDepositsSection.jsx","line":113,"handler":"dismissOrphan"},"operation":{"method":"POST","endpoint":"/admin/invoices/check-deposits/orphans/:param/dismiss","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"IEB0mbRGBbi61N4mJVGaKU0oimfaKLDiHT7MvPzM0WA","exception":{"review":"PR 2 check deposit admin UI — reviewed intentionally unmapped from Intelligence Bar","reason":"Paper check entry, unmatched bank check deposit resolution, and private front check photo viewing are admin-only manual financial actions handled directly in Admin Invoices."}},
     {
       "id": "9d6bcd8b35c6027809105cae",
       "module": "shared admin",

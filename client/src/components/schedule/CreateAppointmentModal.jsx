@@ -33,7 +33,6 @@ import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { Fragment, useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import AddressAutocomplete from '../AddressAutocomplete';
-import AddressAskContent from '../admin/AddressAskContent';
 import EstimateProvenanceCard from './EstimateProvenanceCard';
 import DidYouMean, { isApproximateRow } from '../admin/DidYouMean';
 import { TierMark } from '../admin/TierShield';
@@ -56,7 +55,8 @@ import {
 import { useDiscountStackingState, ensureStackingFresh } from '../../hooks/useDiscountStacking';
 import { labelNamesRetiredSale, retiredSaleServiceKeys, setLawnStandardRetired } from '../../constants/retiredSaleLabels';
 import { propertyRelationshipChip } from '../../lib/contact-roles';
-import { addressAskQuery } from '../../lib/addressAsks';
+import { addressAskQuery, formatPickedAddress } from '../../lib/addressAsks';
+import AddressAskBox from './AddressAskBox';
 import { NOTICED_AMOUNT_DECLINED, sendWithNoticedAmountConfirm } from '../../lib/noticedRenewalAmount';
 import { cleanSearchInput } from '@search-query';
 import { rankDiscounts } from '../../lib/catalog-search';
@@ -2198,9 +2198,17 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     propertyId: addressAskPropertyId,
   });
   const addressAskNoticeRef = useRef(null);
+  // The saved homes and the box are read again once it is settled; the visit stays at the home it was at.
+  const settledPropertyRef = useRef(null);
+  const onAddressSettled = () => { settledPropertyRef.current = selectedPropertyId; setPropertyRefresh((n) => n + 1); };
   const selectedBookingProperty = propertyPickerActive
     ? bookingProperties.find((p) => String(p.id) === String(selectedPropertyId)) || null
     : null;
+  // The customer card shows the main home, so another home's new address does not go there.
+  const onAddressChanged = (address) => {
+    if (!selectedBookingProperty || selectedBookingProperty.is_primary) setSelectedCustomer((c) => ({ ...c, address: formatPickedAddress(address), city: address.city }));
+    resetAddressDerivedState();
+  };
   // A pending confirmation is only valid for the phone/address it was shown
   // for — editing either invalidates it.
   const setQuickAddField = (k, v) => {
@@ -2438,7 +2446,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           // default here may be a complete SECONDARY.
           resetAddressDerivedState();
           const preferredProp = defaultPropertyId && String(selectedCustomer?.id) === String(defaultCustomer?.id) ? defaultPropertyId : null;
-          setSelectedPropertyId(defaultBookingPropertyId(complete, preferredProp));
+          setSelectedPropertyId(defaultBookingPropertyId(complete, settledPropertyRef.current || preferredProp));
+          settledPropertyRef.current = null;
           setBookingPropertyState('ready');
         } else {
           setBookingPropertyState('hidden');
@@ -6356,18 +6365,10 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               Checking address review status…
             </div>
           )}
-          {selectedCustomer && addressAsk && (
-            <div
-              ref={addressAskNoticeRef}
-              role="alert"
-              tabIndex={-1}
-              style={{
-                marginTop: 10, padding: '8px 10px', borderRadius: 4,
-                border: `1px solid ${D.red}`, fontSize: 14, color: D.red,
-              }}
-            >
-              <AddressAskContent notice={addressAsk} customerId={selectedCustomer.id} propertyId={addressAskPropertyId} onAnswer={setAddressAsk} />
-            </div>
+          {addressAsk && (
+            <AddressAskBox notice={addressAsk} customerId={selectedCustomer.id} where={{ property_id: addressAskPropertyId }} boxRef={addressAskNoticeRef}
+              disabled={saving || partialCommitLocked} onChanged={onAddressChanged} onSettled={onAddressSettled}
+              homes={bookingProperties} onUseHome={chooseBookingProperty} />
           )}
         </div>
 

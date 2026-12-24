@@ -381,6 +381,34 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /Keep review ask anyway/i })).toBeTruthy());
   });
 
+  test('a failed AI rewrite holds the finish until staff accept their own note as the text', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'admin-1', role: 'admin' }));
+    const request = vi.fn(async (path) => {
+      if (path === '/admin/reviews/compose-ai-options') throw new Error('Could not generate AI options right now.');
+      if (path.includes('/send-time-preview')) {
+        return {
+          schedulerEnabled: true, reviewSequencesEnabled: true, visitFollowupComposerEnabled: true, reviewComposerEnabled: true, aiRewriteEnabled: true,
+          composerHasEmail: true, pendingFollowups: [], composerFirstName: 'Pat', composerTechName: 'Adam', composerClosing: 'Share how it went:', composerServiceDate: '2026-12-18',
+        };
+      }
+      return {};
+    });
+    let latest;
+    function FailHarness() {
+      latest = useWrapUp({ gate: true, service: { id: 'svc-fail', customerId: 'cust-fail', serviceType: 'Quarterly Pest Control Service' }, request, base: '/admin/dispatch/svc-fail' });
+      return <FastCompleteWrapUp wrapUp={latest} />;
+    }
+    render(<FailHarness />);
+    const textarea = await screen.findByLabelText('Customize review text');
+    fireEvent.focus(textarea);
+    fireEvent.change(textarea, { target: { value: 'mud daubers' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Write with AI' }));
+    expect(await screen.findByText(/would say your note word for word/)).toBeTruthy();
+    expect(await latest.check()).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: /Keep review ask anyway/i }));
+    await waitFor(async () => expect(await latest.check()).toBe(true));
+  });
+
   test('FastCompleteWrapUp switch-only toggles ignore text label taps to prevent scroll mis-taps', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'admin-1', role: 'admin' }));
     const request = vi.fn(async () => ({}));

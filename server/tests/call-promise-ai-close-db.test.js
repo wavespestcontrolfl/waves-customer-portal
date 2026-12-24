@@ -185,6 +185,23 @@ maybeDescribe('AI close of open call promises (live Postgres)', () => {
       expect((await row(w.commitment.id)).status).toBe('open');
     });
 
+    test('a scheduling promise closed on a text before that rule reopens when it is read again; one closed on a visit stands', async () => {
+      const w = await world({ kind: 'schedule_visit' });
+      const yes = await addCustomerText(w, 'Yes, noon tomorrow is fine');
+      // The close as the older code stored it: judged as a general promise, on the thread.
+      await db('call_commitments').where({ id: w.commitment.id }).update({ kind: 'other' });
+      say(w, (payload) => (payload.text.includes(THREAD_PROMPT)
+        ? { ok: true, json: { verdict: 'completed', record_ref: `sms:${yes}`, quote: 'noon tomorrow is fine' } }
+        : { ok: true, json: { verdict: 'open', record_ref: null, quote: null } }));
+      expect(await run(w)).toMatchObject({ closed: 1 });
+      const closed = await row(w.commitment.id);
+      expect(closed.fulfillment).toMatchObject({ check: 'thread_confirmation', record_type: 'sms_log' });
+      expect(await close.aiCloseStands(db, closed, w.call, closed.fulfillment)).toBe(true);
+      const scheduling = { ...closed, kind: 'schedule_visit' };
+      const prior = { ...closed.fulfillment, promise_md5: close.promiseMd5(scheduling) };
+      expect(await close.aiCloseStands(db, scheduling, w.call, prior)).toBe(false);
+    });
+
     test('the customer\'s confirmation counts from any phone on the account, not only the one that called', async () => {
       const w = await world({ kind: 'send_report' });
       const reply = await addSms(w, { direction: 'inbound', from_phone: '+15555559999', to_phone: OUR_NUMBER, message_type: null, status: 'received', metadata: null,

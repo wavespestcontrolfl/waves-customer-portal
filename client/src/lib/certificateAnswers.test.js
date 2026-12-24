@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { certificateBoxes, certificateIssue, trenchAnswers } from './certificateAnswers';
+import { certificateBoxes, certificateIssue, followingAnswers, slabFeet, trenchAnswers } from './certificateAnswers';
 import { warrantyRenewalDate } from './pretreatWarrantyValues';
 import projectTypes from '../../../server/services/project-types';
 
@@ -29,9 +29,18 @@ describe('slab certificate boxes', () => {
   });
 
   it('keeps answers already in the trench boxes', () => {
-    expect(trenchAnswers({ trench_depth_ft: '2' }, 'Yes')).toEqual({ foundation_type: 'Slab-on-grade', trench_depth_ft: '2' });
+    expect(trenchAnswers({ trench_depth_ft: '2' }, 'Yes')).toEqual({ linear_feet: '', foundation_type: 'Slab-on-grade', trench_depth_ft: '2' });
+    expect(trenchAnswers({ square_footage: '2,400 sq ft' }, 'Yes').linear_feet).toBe('215');
+    expect(trenchAnswers({ square_footage: '2400', linear_feet: '190' }, 'Yes').linear_feet).toBe('190');
     expect(certificateIssue({ trench_depth_ft: '2' })).toMatch(/feet around the slab/);
     expect(certificateIssue({ trench_depth_ft: '2', linear_feet: '200' })).toBe('');
+  });
+
+  it('moves the feet with the slab’s size only while they are its own guess', () => {
+    expect(followingAnswers('square_footage', '1500', true)).toEqual({ linear_feet: String(slabFeet('1500').feet) });
+    expect(followingAnswers('square_footage', '', true)).toEqual({ linear_feet: '' });
+    expect(followingAnswers('square_footage', '1500', false)).toEqual({});
+    expect(followingAnswers('product_name', 'Bora-Care', true)).toEqual({ treatment_method: 'Wood treatment (borate)' });
   });
 
   it('dates the renewal at the end of the plan, and only for a plan', () => {

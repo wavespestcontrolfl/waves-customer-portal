@@ -40,6 +40,7 @@ const episodes = require('./admin-alert-episodes');
 const STUCK_CATEGORY = 'estimate_stuck';
 const KEY_PREFIX = `${STUCK_CATEGORY}:`;
 const UNSENT_DRAFT_KEY_PREFIX = 'unsent-estimate-drafts:';
+const OWN_DRAFT_KEY_PREFIX = 'estimate-unsent:';
 const UNSENT_DRAFT_MIN_AGE_MS = 24 * 60 * 60 * 1000;
 const UNSENT_DRAFT_OVERDUE_AGE_MS = 72 * 60 * 60 * 1000;
 const UNSENT_DRAFT_LOOKBACK_DAYS = 14;
@@ -665,7 +666,7 @@ function buildUnsentDraftDigestSpec(items, dateEt) {
     spec,
     ...composeAdminAlert(spec),
     detail: detailLines.join('\n'),
-    meta: { as_of_date_et: dateEt, count, overdueCount, needsPriceCount },
+    meta: { as_of_date_et: dateEt, count, overdueCount, needsPriceCount, unsent_draft_ids: items.map((i) => String(i.id)) },
   };
 }
 
@@ -740,9 +741,12 @@ async function loadActionableUnsentDrafts({ now = new Date(), conn = db, lookbac
 async function runUnsentDraftAgingAlert({ now = new Date(), conn = db, raise = raiseAdminAlert } = {}) {
   const dateEt = etDateString(now);
   const dedupeKey = `${UNSENT_DRAFT_KEY_PREFIX}${dateEt}`;
-  const items = await loadActionableUnsentDrafts({ now, conn, lookbackDays: UNSENT_DRAFT_LOOKBACK_DAYS });
+  // A draft with an open reminder of its own (attention-bell-kinds.js) is not counted here again.
+  const ownBells = await episodes.openAdminAlertMetadata(conn, OWN_DRAFT_KEY_PREFIX, { undone: true });
+  const listed = new Set(ownBells.map((meta) => String(meta.dedupeKey).slice(OWN_DRAFT_KEY_PREFIX.length)));
+  const items = (await loadActionableUnsentDrafts({ now, conn, lookbackDays: UNSENT_DRAFT_LOOKBACK_DAYS })).filter((i) => !listed.has(String(i.id)));
   if (items.length === 0) {
-    const closed = await closePriorUnsentDraftKeys(conn, now, null, 'cleared', 'Cleared — no aged unsent estimate drafts');
+    const closed = await closePriorUnsentDraftKeys(conn, now, null, 'cleared', 'Cleared: no aged unsent draft without its own reminder');
     return { dateEt, count: 0, overdueCount: 0, needsPriceCount: 0, outcome: 'clean', closed };
   }
 
@@ -764,6 +768,15 @@ async function runUnsentDraftAgingAlert({ now = new Date(), conn = db, raise = r
   return { dateEt, count: items.length, overdueCount: meta.overdueCount, needsPriceCount: meta.needsPriceCount, outcome, closed };
 }
 
+// Closes the morning bell once none of the drafts it listed waits to be sent any more.
+async function settleUnsentDraftDigest({ now = new Date(), conn = db } = {}) {
+  const bells = (await episodes.openAdminAlertMetadata(conn, UNSENT_DRAFT_KEY_PREFIX, { undone: true })).filter((meta) => meta.unsent_draft_ids?.length);
+  if (!bells.length) return;
+  const waiting = new Set((await loadActionableUnsentDrafts({ now, conn, lookbackDays: 90 })).map((item) => String(item.id))); // past the bell's own 14 days: old is not sent
+  const settled = bells.filter((meta) => !meta.unsent_draft_ids.some((id) => waiting.has(id))).map((meta) => meta.dedupeKey);
+  await episodes.closeAdminAlertKeys(conn, settled, 'cleared', { now, resolution: 'All listed drafts were sent or cleared' });
+}
+
 module.exports = {
   STUCK_CATEGORY,
   noteSlotAnswer,
@@ -777,6 +790,7 @@ module.exports = {
   closeSettledStuckAlerts,
   loadActionableUnsentDrafts,
   runUnsentDraftAgingAlert,
+  settleUnsentDraftDigest,
   categorySilenced,
   _private: { holdLabel, refusalWhy, expiredWhy, settledReason, ROUTINE_ACCEPT_CODES, filterActionableUnsentDrafts, buildUnsentDraftDigestSpec, UNSENT_DRAFT_KEY_PREFIX },
 };

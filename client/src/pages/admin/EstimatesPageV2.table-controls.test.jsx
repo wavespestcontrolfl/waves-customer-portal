@@ -24,10 +24,10 @@ vi.mock("../../components/schedule/CreateAppointmentModal", () => ({
   default: () => null,
 }));
 vi.mock("./PipelineAnalytics", () => ({
-  default: () => <div>Pipeline summary</div>,
   isFollowUpOverdueEstimate: () => false,
   isGoingColdEstimate: () => false,
   isPickReasonEstimate: () => false,
+  isSentGroupEstimate: () => false,
 }));
 // The page imports the Call today rule from its shared home; stubbed as the analytics mock stubbed it before.
 vi.mock("@estimate-call-today", () => ({
@@ -35,8 +35,6 @@ vi.mock("@estimate-call-today", () => ({
   lastEngagementMs: () => null,
   staffFollowedUp: () => false,
 }));
-vi.mock("./WinLossSlicesCard", () => ({ default: () => null }));
-vi.mock("./SourcePerformanceCard", () => ({ default: () => null }));
 
 const ESTIMATES = Array.from({ length: 26 }, (_, index) => {
   const sequence = index + 1;

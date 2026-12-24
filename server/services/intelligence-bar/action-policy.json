@@ -23,6 +23,14 @@
     "approval": "ui_confirm",
     "scope": "none"
   },
+  "save_shelf_counts": {
+    "module": "shelf-count-tools.js",
+    "domain": "procurement",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
   "adjust_stock": {
     "module": "procurement-tools.js",
     "domain": "procurement",
@@ -2501,6 +2509,30 @@
   "buy_store_order": {
     "module": "store-order-tools.js",
     "domain": "procurement",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "hold_newsletter": {
+    "module": "newsletter-hold-tools.js",
+    "domain": "comms",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "open_blog_preview": {
+    "module": "blog-publish-tools.js",
+    "domain": "content",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "publish_blog_post": {
+    "module": "blog-publish-tools.js",
+    "domain": "content",
     "kind": "external_action",
     "role": "admin",
     "approval": "ui_confirm",

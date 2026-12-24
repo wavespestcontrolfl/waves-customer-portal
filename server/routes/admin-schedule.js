@@ -82,6 +82,7 @@ const {
 const { FORMER_CUSTOMER_STAGES } = require('../services/customer-stages');
 const { seriesCustomerSkipReason, SERIES_CUSTOMER_COLUMNS } = require('../services/series-customer-eligibility');
 const MODELS = require('../config/models');
+const { counterpartServiceName } = require('../config/service-name-aliases');
 const { isAreaAddOnCatalogKey } = require('../services/pricing-engine/constants');
 const {
   PRICE_SERVICE_SERVICE_KEYS, PRICE_SERVICE_PRICE_KEYS, PRICE_SERVICE_OVERRIDE_KEYS,
@@ -9212,10 +9213,12 @@ function requestedServiceLines(serviceType, serviceId, serviceAddons) {
     : [])];
   const norm = (n) => String(n || '').trim().toLowerCase();
   const uniq = (xs) => [...new Set(xs.filter(Boolean))];
+  // A renamed service is the same line under either name.
+  const bothNames = (l) => [norm(l.name), norm(counterpartServiceName(l.name))];
   return {
     ids: uniq(lines.map((l) => (l.id ? String(l.id) : null))),
-    names: uniq(lines.map((l) => norm(l.name))),
-    idlessNames: uniq(lines.filter((l) => !l.id).map((l) => norm(l.name))),
+    names: uniq(lines.flatMap(bothNames)),
+    idlessNames: uniq(lines.filter((l) => !l.id).flatMap(bothNames)),
   };
 }
 
@@ -29735,7 +29738,7 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
           // treatment categories the final typed snapshot records (codex r6).
           // PRIMARY path only: a shared products list can't be attributed
           // per line on combined visits. Best-effort, never blocks.
-          let effectiveTypedValues = typedValuesRaw;
+          let effectiveTypedValues = require('../services/visit-station-facts').writerValues(stationLines, typedValuesRaw);
           if (confirmedPrimaryType === 'tree_shrub' && Array.isArray(products) && products.length) {
             try {
               const { deriveTreeShrubTreatments } = require('../services/tree-shrub-closeout');
@@ -29754,7 +29757,7 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
               values: effectiveTypedValues,
               companionFindings: companionEntries,
               allowedCompanionTypes,
-              activityScore: typedActivityScoreNum,
+              activityScore: require('../services/visit-station-facts').writerScore(stationLines, typedActivityScoreNum),
               withholdProductRecord: writerRulesGate && writerRulesInScope(groundingServiceType, reportPromptContext),
               activityGauge: writerRulesGate && writerRulesInScope(groundingServiceType, reportPromptContext),
             });
@@ -29771,7 +29774,7 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
               typedFallbackObservations.push(...sections.observations.slice(0, 8));
               typedFallbackNextSteps.push(...sections.advice.slice(0, 6));
               typedProductNameGuards.push(...sections.productValues);
-              const scoreLine = typedActivityLine(confirmedPrimaryType, typedActivityScoreNum, { words: true });
+              const scoreLine = typedActivityLine(confirmedPrimaryType, require('../services/visit-station-facts').writerScore(stationLines, typedActivityScoreNum), { words: true });
               if (scoreLine) typedFallbackObservations.push(scoreLine);
               // Selected chips deliberately stay OUT of the fallback's
               // recommendations sentence — the typed renderer appends each
@@ -30355,7 +30358,7 @@ router.get('/services-dropdown', async (req, res, next) => {
           // One-Time
           S('Rodent Control Service'),
           S('Rodent Trapping Service', 60, 'rodent_trapping'),
-          S('Rodent Exclusion Service', 60, 'rodent_exclusion_only'),
+          S('Rodent Exclusion Service', 60, 'rodent_exclusion_only'), S('Dead Rodent Removal', 45, 'rodent_dead_animal_removal'),
           S('Rodent Trapping & Exclusion Service', 60, 'rodent_trapping_exclusion'),
           S('Rodent Trapping & Sanitation Service', 60, 'rodent_trapping_sanitation'),
           S('Rodent Trapping, Exclusion & Sanitation Service', 60, 'rodent_trapping_exclusion_sanitation'),
@@ -31665,6 +31668,7 @@ function blackoutDateString(value) {
 }
 
 router._test = {
+  requestedServiceLines,
   makeRecurringWelcomeCandidate, sendMakeRecurringWelcome,
   assertLockedEstimateAddOns, LINKED_ESTIMATE_COLUMNS, postedAreaAddOnLines, assertAreaAddOnEdit, requestedAreaAddOnServiceKeys,
   areaAddOnVisitIdsForFeed, AREA_ADDON_LOOKUP_FAILED, postedAreaAddOnTotals,

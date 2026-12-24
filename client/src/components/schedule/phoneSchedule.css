@@ -278,3 +278,13 @@ html.admin-app[data-admin-theme="dark"] .schedule-status-item--caution .schedule
   .schedule-status-ticker__group { min-width: 0; padding-inline: 0; }
   .schedule-status-ticker__clone { display: none; }
 }
+.route-date-controls {
+  border: 1px solid var(--border-default);
+  background: var(--surface-primary); border-radius: 14px; margin-bottom: 12px;
+}
+button.route-calendar {
+  display: flex; align-items: center; gap: 10px; padding: 10px 14px; width: 100%; min-width: 0;
+  border: 0; background: transparent; cursor: pointer; min-height: 48px; color: var(--waves-ocean);
+  font-size: 15px; font-weight: 600; text-align: left;
+}
+.route-calendar span { flex: 1; min-width: 0; overflow-wrap: anywhere; }

@@ -126,13 +126,12 @@ import { useOutlineReuseSkip } from './OptionalOutlineReuseBanner';
 import useTipBlogPairing, { useSuggestedTip } from './useTipBlogPairing';
 import {
   CollectPayment, CustomerTextResult, ConfirmPrompt, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, PhotoStripSection,
-  BlogPostSection, EMPTY_LANE_RECORD, EMPTY_TYPED_RECORD, InspectionCreditToggle, LaneRecordCard, PromiseReminders, ReportCard, SentSummary, StepFooter, SweepChip,
+  BlogPostSection, EMPTY_LANE_RECORD, EMPTY_TYPED_RECORD, InspectionCreditToggle, LaneRecordCard, ReportCard, SentSummary, StepFooter, SweepChip,
   TechNoteBoxPhotos, TraceSection, TypedRecordCard, changeTypedRecord, laneWorkHold, mergeTypedRecord, scoreTypedRecord, typedCardFields,
   typedScoreIsTechs,
   WritingView, changeLaneRecord, customerHomeWriterLabel, mergeLaneRecord, perimeterFeetOf, photoCaptionsOf, useBlogPostOffer,
-  useVisitPhotos, useVisitPromises, useVisitTrace,
+  useVisitPhotos, useVisitTrace,
 } from './FastCompleteReport';
-import { promiseMarksPayload } from '../schedule/PromiseCheck';
 import { NO_STATION_GATE, NO_STATION_READ, NO_STATION_MAP, StationCard, stationMapOf, useStationChecks } from './FastCompleteStations';
 import { SERVICE_COMPLETION_PRESETS } from '../../lib/service-completion-presets';
 import AREA_SCOPES from '../../../../shared/treatment-area-scopes.json';
@@ -1282,7 +1281,7 @@ function sweptOf(facts) {
   return facts?.sweptEaves === true;
 }
 
-function writerSignature(form, rows, promiseMarks, photos, recordPart = null) {
+function writerSignature(form, rows, photos, recordPart = null) {
   return JSON.stringify({
     // A lane or typed visit's record is what the report says.
     ...(recordPart || {}),
@@ -1293,7 +1292,6 @@ function writerSignature(form, rows, promiseMarks, photos, recordPart = null) {
       .map((row) => [String(row.productId), row.methodInput || null, row.rateInput ?? null, row.rateMethod ?? null, row.areaSqFt || null])
       .sort(([a], [b]) => a.localeCompare(b)),
     customerHome: form.customerHome,
-    promiseMarks,
     photos: [photos.length, photoCaptionsOf(photos)],
   });
 }
@@ -1332,7 +1330,7 @@ function recordInputs(mode, record, facts, typedSchema = null) {
   return { heard: facts, writerExtras: {}, completionExtras: {} };
 }
 
-function writerPayload({ service, visit, form, rows, facts, sweptEaves, photos, promiseMarks }) {
+function writerPayload({ service, visit, form, rows, facts, sweptEaves, photos }) {
   const active = rows.filter((row) => row.active);
   const captions = photoCaptionsOf(photos);
   return {
@@ -1354,7 +1352,6 @@ function writerPayload({ service, visit, form, rows, facts, sweptEaves, photos, 
     ...(captions.length ? { photoCaptions: captions } : {}),
     // The full form's default: the customer's texts and calls ground the report.
     includeCustomerComms: true,
-    ...(promiseMarks.length ? { promiseMarks } : {}),
   };
 }
 
@@ -1389,7 +1386,7 @@ const adjustedTimeOnSiteField = (mins) => (
 );
 
 function reportCompletionBody({
-  form, rows, draft, perimeterFeet, trace, visitIdentity, tipsAvailable, customerText, promiseMarks, recordFields = null,
+  form, rows, draft, perimeterFeet, trace, visitIdentity, tipsAvailable, customerText, recordFields = null,
   traceOnReport = true, visitPhotos, adjustedMinutes,
 }) {
   // A lane or typed visit records its own record, as the report was written
@@ -1436,7 +1433,6 @@ function reportCompletionBody({
     ...(draft.reportNote
       ? { technicianNotes: form.note.trim(), reportNote: draft.reportNote }
       : { technicianNotes: draft.text.trim(), reportDraftBase: draft.base }),
-    ...(promiseMarks.length ? { promiseMarks } : {}),
     // The photo descriptions the report was written from (a changed one
     // makes the report stale here): the server re-reads them under the visit
     // lock, so one changed on another device refuses the send. Sent only when
@@ -1495,7 +1491,7 @@ export const noProductHold = (mode, noCard = false, lane = null) => {
 // lists every such product for the sheet to name.
 // `oneTap` (GATE_ONE_TAP_REPORT, owner 2026-10-17): the photo read holds nothing (photos are optional, shown when
 // saved; the body then omits photoCaptionsSeen until the read answers). A photo change still being saved still holds.
-function reportFlowMissing({ active, dictationPending, photoHold, traceHold, photosLoaded, photosFailed, promisesLoaded, stage, mode, voiceHolds, productsFromNote, stationHold, stockAdvisory, oneTap, noCard = false, lane, addOnHold, ...sendInputs }) {
+function reportFlowMissing({ active, dictationPending, photoHold, traceHold, photosLoaded, photosFailed, stage, mode, voiceHolds, productsFromNote, stationHold, stockAdvisory, oneTap, noCard = false, lane, addOnHold, ...sendInputs }) {
   const outOfStock = active.find(isOutOfStockRow);
   const unread = stage === 'generate' && productsFromNote;
   const missingAmount = unread ? null : active.find((row) => !hasAmount(row));
@@ -1508,7 +1504,6 @@ function reportFlowMissing({ active, dictationPending, photoHold, traceHold, pho
     [traceHold, traceHold],
     [!oneTap && !photosLoaded, 'Loading photos…'],
     [!oneTap && photosFailed, 'Read the photos again first.'],
-    [!promisesLoaded, 'Loading promises…'],
     // A station visit's stations (GATE_STATION_FAST_COMPLETE): the first report
     // is never written without them, and one that cannot be judged goes to the
     // Full form.
@@ -1695,7 +1690,8 @@ function typedRecordHolds({ active, draft, record, typedSchema, stationSendHold 
     [scoreMissing, `Pick the ${String(typedSchema.activity?.label || 'activity').toLowerCase()} score, 0 to 5.`],
     [scoreConflict, scoreConflict],
     // Only a report written for this record: a bait station visit on a pest sheet has none of its own.
-    [draft && standardWording, 'Nothing was found on this record, so the customer’s report uses its standard wording, not this one. Use the Full form.'],
+    // An install's report is its own: its stations are new, so there is nothing to find (station-plan.js installCopy).
+    [draft && standardWording && !record.installs, 'Nothing was found on this record, so the customer’s report uses its standard wording, not this one. Use the Full form.'],
     [baitMonitoringHold, baitMonitoringHold],
   ];
 }
@@ -1748,14 +1744,13 @@ function writeAction(draft, stale, writeError) {
   return stale ? { label: 'Rewrite', fresh: true } : null;
 }
 
-function writerSources({ productCount, photoCount, marked, rated }) {
+function writerSources({ productCount, photoCount, rated }) {
   return [
     'What you said',
     `Products used (${productCount})`,
     ...(photoCount ? [`Photos (${photoCount})`] : []),
     'The customer’s texts and calls since the last visit',
     'Past visits',
-    ...(marked ? ['The promises you marked'] : []),
     'Whether the customer was home',
     ...(rated ? ['The pest activity you rated'] : []),
     'Rain this week',
@@ -2070,6 +2065,14 @@ function useLaneRecord(service) {
   };
 }
 
+// An install's stations are new: what the form asks about their condition starts at none, under every value the note or the
+// tech gave (`installs`). Any other record as it is.
+function asInstall(record, { plan }) {
+  if (!record || !plan?.values) return record;
+  const given = Object.entries(record.values).filter(([, value]) => String(value ?? '').trim());
+  return { ...record, installs: true, values: { ...plan.values, ...Object.fromEntries(given) } };
+}
+
 // Typed voice fill (GATE_TYPED_VOICE_FILL, Fast Complete step 3): a typed
 // visit's own record (its typed form's values and, when the tech sets it,
 // the activity score) in place of the pest facts. With no typed form every
@@ -2110,7 +2113,7 @@ function useTypedRecord(service, request, note = '') {
     const merged = facts?.type === schema.type ? mergeTypedRecord(ref.current, facts) : ref.current;
     if (!stations.active) return merged;
     const heardMarks = stations.heardMarks(facts?.stationExceptions);
-    return withCounts(merged, stations.countsFor(heardMarks), stations.checkedStatuses(heardMarks));
+    return asInstall(withCounts(merged, stations.countsFor(heardMarks), stations.checkedStatuses(heardMarks)), stations);
   };
   const shown = withCounts(schema ? typedRecord : null, stations.counts, stations.checkedStatuses(stations.marks));
   const priorTrapsSet = usePriorTrapsSet({
@@ -2127,7 +2130,7 @@ function useTypedRecord(service, request, note = '') {
     lane: null,
     mode: schema ? 'typed' : null,
     schema,
-    record: shown,
+    record: asInstall(shown, stations),
     // What the read is judged beside (the server never fills over it), and
     // whether the tech's rating is already set.
     current: shown ? shown.values : typedRecord.values,
@@ -2140,7 +2143,7 @@ function useTypedRecord(service, request, note = '') {
     // How the report write reads the stations from the note (a no-op when not to).
     stationRead: stations.stationRead,
     // The server refused the completion: the stations changed since they were read.
-    stationTotal: stations.pinned.length, stationsChanged: stations.rosterChanged, ...stationMapOf(stations, service),
+    stationTotal: stations.pinned.length, stationsNew: stations.planned, stationsChanged: stations.rosterChanged, ...stationMapOf(stations, service),
     // What the stations allow now: Generate waits on the registry (a registry the
     // sheet cannot judge goes to the full form); Complete on the stations being
     // known (the note's read, or the tech's hand check), then on a consumption
@@ -2161,7 +2164,7 @@ function useTypedRecord(service, request, note = '') {
             ...fields.completionExtras, ...stations.outcome.completion,
             ...(creditOffered ? { offerInspectionCredit: offerCredit } : {}),
             // The full form's own body field: a check for every pinned station.
-            ...(entries.length ? { termiteStations: entries, stationRosterSeen: entries.map((entry) => entry.id) } : {}),
+            ...(entries.length ? { termiteStations: entries, stationRosterSeen: entries.map((entry) => entry.id).filter(Boolean) } : {}),
           },
         }
         : fields;
@@ -2191,7 +2194,7 @@ function useTypedRecord(service, request, note = '') {
           {!forceShow && <StationCard checks={stations} locked={busy} shown={reportOn} />}
           {reportOn && (
             <TypedRecordCard
-              schema={cardSchema} record={typedRecord} unclear={draft?.facts?.unclearFields || []}
+              schema={cardSchema} record={asInstall(typedRecord, stations)} unclear={draft?.facts?.unclearFields || []}
               scoreUnclear={draft?.facts?.scoreUnclear === true} readFailed={draft?.facts?.status === 'failed'}
               preDraft={!draft} locked={busy} priorTrapsSet={priorTrapsSet}
               onChange={(key, value) => setTypedRecord((prev) => changeTypedRecord(prev, key, value))}
@@ -2321,7 +2324,6 @@ function ReportFlowForm({
   const tips = useTipLibrary({ base, request });
   const diagUi = diagnosticInspectionUi(service, form, tips);
   const tipsAvailable = !!diagUi.tips;
-  const visitPromises = useVisitPromises({ base, request });
   const blog = useBlogPostOffer({ base, request });
   const tipBlog = useTipBlogPairing({ service, form, tips: diagUi.tips, blog, setForm });
   // A description saved or a photo removed in the note's box reads the
@@ -2395,12 +2397,11 @@ function ReportFlowForm({
   useEffect(() => () => onTracing?.(false), [onTracing]);
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
   const formWithAddons = addonCheck.withNote(form);
-  const promiseMarks = visitPromises.available ? promiseMarksPayload(form.promiseMarks, visitPromises.promises) : [];
-  const signature = writerSignature(formWithAddons, rows, promiseMarks, visitPhotos.photos, boraCare.signaturePart(recordState.signaturePart(record), rows));
+  const signature = writerSignature(formWithAddons, rows, visitPhotos.photos, boraCare.signaturePart(recordState.signaturePart(record), rows));
   const stale = !!draft && draft.signature !== signature;
   const action = writeAction(draft, stale, report.writeError);
   const holdInputs = {
-    active, dictationPending, photoHold, traceHold, photosLoaded: visitPhotos.loaded, photosFailed: visitPhotos.failed, promisesLoaded: visitPromises.loaded, mode, lane,
+    active, dictationPending, photoHold, traceHold, photosLoaded: visitPhotos.loaded, photosFailed: visitPhotos.failed, mode, lane,
     stationHold: recordState.stationGate.generate,
     stockAdvisory: ctx.stockAdvisory,
     oneTap, addOnHold: addOnRowsHold(lane, active, (row) => rowRate(row, reportSprayMethod(draft?.facts))),
@@ -2477,7 +2478,7 @@ function ReportFlowForm({
       buildPayload: (facts, productFill) => {
         const { heard, writerExtras } = recordState.inputs(recordState.settle(facts), facts);
         const effRows = boraCare.effectiveRows(rowsFor(facts, productFill));
-        return { ...writerPayload({ service, visit: ctx.visit, form: formWithAddons, rows: effRows, facts: boraCare.mergeHeard(heard), sweptEaves: sweptOf(heard), photos: visitPhotos.photos, promiseMarks }), ...writerExtras, ...boraCare.writerExtras(effRows) };
+        return { ...writerPayload({ service, visit: ctx.visit, form: formWithAddons, rows: effRows, facts: boraCare.mergeHeard(heard), sweptEaves: sweptOf(heard), photos: visitPhotos.photos }), ...writerExtras, ...boraCare.writerExtras(effRows) };
       },
       note: formWithAddons.note,
       // A typed read is judged beside the record's present values.
@@ -2485,7 +2486,7 @@ function ReportFlowForm({
       scoreSet: recordState.scoreSet,
       // A station visit's read also names the stations the sheet shows.
       stationRead: recordState.stationRead,
-      signature: (facts, productFill) => writerSignature(formWithAddons, rowsFor(facts, productFill), promiseMarks, visitPhotos.photos, boraCare.signaturePart(recordState.signaturePart(recordState.recordFor(facts)), rowsFor(facts, productFill))),
+      signature: (facts, productFill) => writerSignature(formWithAddons, rowsFor(facts, productFill), visitPhotos.photos, boraCare.signaturePart(recordState.signaturePart(recordState.recordFor(facts)), rowsFor(facts, productFill))),
       extraRead: oneBreath.extraProductRead(preFilled, form.note),
       fresh,
     });
@@ -2498,11 +2499,11 @@ function ReportFlowForm({
   };
   // The tech's answer to each thing the customer told us rides last; absent unless the block loaded items.
   const buildBody = () => ({ ...reportCompletionBody({
-    form: formWithAddons, rows: boraCare.effectiveRows(diagUi.submittedRows(rows)), draft, perimeterFeet: oneTap && !trace.zone ? typedFeetValue : perimeterFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable, customerText: wrapUp.fields(reportCustomerText(isReservice, ctx)), promiseMarks,
+    form: formWithAddons, rows: boraCare.effectiveRows(diagUi.submittedRows(rows)), draft, perimeterFeet: oneTap && !trace.zone ? typedFeetValue : perimeterFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable, customerText: wrapUp.fields(reportCustomerText(isReservice, ctx)),
     recordFields: boraCare.mergeRecordFields(recordState.inputs(record, draft?.facts)),
     traceOnReport: ctx.traceOnReport, visitPhotos, adjustedMinutes,
   }), ...laneNoPesticideField(lane, rows, ctx.visit), ...recordState.textFields, ...boraCare.completionField(rows), ...asks.field(), ...addonCheck.notDoneField(), ...outlineReuse.field(), ...oneBreath.completionOfficeField(draft) });
-  const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, restoredFromUndo: service?.restoredFromUndo, holdInputs, voiceHolds, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate, outlineReuseField: outlineReuse.field(), timeOnSiteField: adjustedTimeOnSiteField(adjustedMinutes), oneBreath });
+  const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, restoredFromUndo: service?.restoredFromUndo, holdInputs, voiceHolds, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate, outlineReuseField: outlineReuse.field(), timeOnSiteField: adjustedTimeOnSiteField(adjustedMinutes), oneBreath });
   // Complete also waits for every "They told us" item and treatment add-on to be answered (the full-form hold above stays on the original).
   const baseCompleteHeld = heldByAsks(completeMissing, asks);
   const completeHeld = { ...baseCompleteHeld, reason: oneBreath.holdReason(diagUi.holdReason(addonCheck.holdReason(baseCompleteHeld.reason))) };
@@ -2553,13 +2554,9 @@ function ReportFlowForm({
   };
 
   if (submission.done) {
-    const doneMarks = promiseMarks.filter((mark) => mark.mark === 'done').map((mark) => ({
-      id: mark.id,
-      description: visitPromises.promises.find((promise) => promise.id === mark.id)?.description || '',
-    }));
     return (
       <SavedView stay={baitVisitWaits(submission.bait)} followupBooking={ctx.followupBooking} service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
-        <SentSummary result={submission.done.response} doneMarks={doneMarks} base={base} request={request} followupBooking={ctx.followupBooking} />
+        <SentSummary result={submission.done.response} base={base} request={request} followupBooking={ctx.followupBooking} />
         <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} /><BaitVisitResult bait={submission.bait} onPaymentOpen={onPaymentOpen} />
       </SavedView>
     );
@@ -2600,7 +2597,6 @@ function ReportFlowForm({
         sources={writerSources({
           productCount: active.length,
           photoCount: visitPhotos.photos.length,
-          marked: promiseMarks.length > 0,
           rated: false,
         })}
         photoCount={visitPhotos.photos.length}
@@ -2611,12 +2607,7 @@ function ReportFlowForm({
         tracer={tracer} outlineReuse={outlineReuse} mapOpen={mapOpen}
         onBack={() => setStep('visit')}
         onConfirm={() => submission.confirm(summary())}
-        // A promise that changed after the report was written: the list
-        // reloads, and a mark that no longer holds makes the report stale.
-        onBackFromPrompt={() => {
-          if (submission.prompt?.code === 'promise_marks_changed') visitPromises.reload();
-          submission.dismissPrompt();
-        }}
+        onBackFromPrompt={submission.dismissPrompt}
       />
     );
   }
@@ -2633,7 +2624,6 @@ function ReportFlowForm({
       active={active}
       sprayMethod={reportSprayMethod(draft?.facts)}
       tips={diagUi.tips} blog={blog} tipBlog={tipBlog}
-      visitPromises={visitPromises}
       photos={visitPhotos.photos}
       onPhotos={photos.open}
       noteBoxPhotos={noteBoxPhotos}
@@ -2656,7 +2646,7 @@ function ReportFlowForm({
       footer={visitFooter.footer}
       writing={writing || preReading} warn={visitFooter.warn} stockButton={stockButton}
       stationServicedCount={stationServicedCount} baitAutoAdded={baitAutoAdded} diagUi={diagUi} adjustedMinutes={adjustedMinutes} onAdjustedMinutes={setAdjustedMinutes}
-      inspectionFindingsCard={<><BothVisitsCard ctx={ctx} service={service} locked={locked} />{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
+      stationPlanCard={recordState.planCard([locked, preReading].some(Boolean))} inspectionFindingsCard={<><BothVisitsCard ctx={ctx} service={service} locked={locked} />{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
   );
 }
 
@@ -2742,18 +2732,13 @@ function ReportStep({
         {stationBaitCard}
         {showDraft && <TraceSection trace={trace} locked={locked} onTrace={onTrace} tracer={tracer} outlineReuse={outlineReuse} />}
         <FeetSprayedField field={feetField} locked={locked} />
-        {wrapUp.enabled && <fieldset className="tech-visit-form" disabled={locked}><CloseoutExtras wrapUp={wrapUp} /></fieldset>}
+        {/* The visit screen has the Wrap-up. It shows here only when the send check found something in it to change. */}
+        {wrapUp.view.notice && <fieldset className="tech-visit-form" disabled={locked}><CloseoutExtras wrapUp={wrapUp} /></fieldset>}
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
       </VisitBody>
       {footer}
     </div>
   );
-}
-
-const openPromisesOf = (visitPromises) => (visitPromises.available ? visitPromises.promises : []);
-
-function VisitPromisesSlot({ visitPromises }) {
-  return openPromisesOf(visitPromises).length ? <PromiseReminders promises={visitPromises.promises} /> : null;
 }
 
 function VisitStepProducts({
@@ -2803,7 +2788,6 @@ function VisitTipAndBlogSection({ tips, blog, form, setCustomTip, tipBlog, locke
           serviceId={mic?.serviceId}
           search={blog.search}
           value={form.blogPost}
-          pairedFromTip={Boolean(tipBlog.pairedPostId && form.blogPost?.id === tipBlog.pairedPostId)}
           locked={locked}
           onChange={tipBlog.changeBlog}
         />
@@ -2812,15 +2796,15 @@ function VisitTipAndBlogSection({ tips, blog, form, setCustomTip, tipBlog, locke
   );
 }
 
-// The visit step: talk, products, photos, activity, optional extras, promises,
+// The visit step: talk, products, photos, activity, optional extras,
 // and wrap-up (reordered and collapsed when GATE_FAST_COMPLETE_PHASE1 is on).
 function VisitStep({
-  asks, addonCheck, wrapUp, service, ctx, form, setForm, products, active, sprayMethod, tips, blog, tipBlog, visitPromises, photos, onPhotos, locked, dictationPending,
+  asks, addonCheck, wrapUp, service, ctx, form, setForm, products, active, sprayMethod, tips, blog, tipBlog, photos, onPhotos, locked, dictationPending,
   onDictationPending, onFullForm, isMobile, onAddProduct, footer, writing, warn, stockButton,
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
   productVoice, noteClipEnabled = false, noteOutcome, trace, tracer, onTrace,
   stationServicedCount = 0, baitAutoAdded, outlineReuse,
-  diagUi, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
+  diagUi, stationPlanCard, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
 }) {
   const phase1 = ctx.fastCompletePhase1 === true;
   const onSiteSince = onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt);
@@ -2876,8 +2860,7 @@ function VisitStep({
         <OvernightTimerChips since={onSiteSince} service={service} value={adjustedMinutes} locked={locked} onChange={onAdjustedMinutes} />
         <fieldset className="tech-visit-form" disabled={locked}>
           <VisitContextStrips enabled={phase1} ctx={ctx} suppressCustomerRequest={asks.shows} classic={keepsClassicCompleteSheet(service)} />
-          <FastCompleteReserviceAsks asks={asks} locked={locked} />
-          <VisitPromisesSlot visitPromises={visitPromises} />
+          <FastCompleteReserviceAsks asks={asks} locked={locked} />{stationPlanCard}
           {/* Photos in the note's box (GATE_NOTE_BOX_PHOTOS): the note's mic
               waits while a photo's description is open or a change is
               saving, so one microphone records at a time. */}
@@ -2916,7 +2899,7 @@ function VisitStep({
             locked={locked}
             onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }}
           />
-          <CloseoutExtras wrapUp={wrapUp} optional={[tips, blog.available, form.blogPost, openPromisesOf(visitPromises).length]}>
+          <CloseoutExtras wrapUp={wrapUp} optional={[tips, blog.available, form.blogPost]}>
             <VisitTipAndBlogSection
               tips={tips} blog={blog} form={form} setCustomTip={setCustomTip} tipBlog={tipBlog} locked={locked}
               mic={{ serviceId: service?.id, onPendingChange: dictating.tip, onClip: tipClip.onClip, error: tipClip.error }}

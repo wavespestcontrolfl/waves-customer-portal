@@ -111,6 +111,7 @@ describe('B-31 & B-56a: admin-billing-health charge-now guards & GET /billing-he
     jest.doMock('../services/stripe', () => ({ charge, chargeOneTime }));
     jest.doMock('../utils/customer-billing-lock', () => ({ withCustomerBillingLock }));
     jest.doMock('../services/retry-collectibility', () => ({
+      ...jest.requireActual('../services/retry-collectibility'),
       hasUnresolvedSiblingStripeOutcome: jest.fn(async () => ({ blocked: false })),
       deriveMonthlyChargeIdempotencyKey: jest.fn(async (cid, m) => `monthly_${cid}_${m}`),
     }));
@@ -786,6 +787,7 @@ describe('Round-4 charge-now idempotency & replay dedupe', () => {
       withCustomerBillingLock: jest.fn(async (_cid, fn) => fn()),
     }));
     jest.doMock('../services/retry-collectibility', () => ({
+      ...jest.requireActual('../services/retry-collectibility'),
       hasUnresolvedSiblingStripeOutcome: jest.fn(async () => ({ blocked: false })),
       deriveMonthlyChargeIdempotencyKey: jest.fn(),
     }));

@@ -12,7 +12,7 @@ const {
 } = require('./write-gates');
 const { threadsEnabled } = require('./threads');
 const { mergeCustomersEnabled, deleteDuplicateCustomerEnabled } = require('./customer-lifecycle-tools');
-const { gateEnvValue, ibAcceptEstimateLive, ibBookPlanVisitsLive, ibQuickMoveLive, ibSendEstimateLive, ibLeadConvertLive, ibRecordPaymentLive, ibVoidInvoiceLive, ibRefundPaymentLive, ibChargeSavedCardLive, ibApplyCreditLive, ibInvoiceAmountsLive, ibPayoutsLive, ibStaffLoginsLive, ibStoreOrdersLive, ibSocialPostLive, ibEnRouteLive, ibSplitVisitLive, ibCompleteVisitLive, ibPlaceCallLive, ibSendContractLive, ibNewContractLive, ibEnterExpenseLive, ibPrepaySwitchLive, ibScheduleSmsLive, ibInvoiceEditsLive, ibInvoiceRemindersLive, ibPaymentPlanLive, ibComposeEmailLive, ibSetBillToLive, ibUnblockSenderLive, ibAgentReviewDraftsLive } = require('../../config/feature-gates');
+const { gateEnvValue, ibAcceptEstimateLive, ibBookPlanVisitsLive, ibQuickMoveLive, ibSendEstimateLive, ibLeadConvertLive, ibRecordPaymentLive, ibVoidInvoiceLive, ibRefundPaymentLive, ibChargeSavedCardLive, ibApplyCreditLive, ibInvoiceAmountsLive, ibPayoutsLive, ibStaffLoginsLive, ibStoreOrdersLive, ibNewsletterHoldLive, ibBlogPublishLive, ibSocialPostLive, ibEnRouteLive, ibSplitVisitLive, ibCompleteVisitLive, ibPlaceCallLive, ibSendContractLive, ibNewContractLive, ibEnterExpenseLive, ibPrepaySwitchLive, ibScheduleSmsLive, ibInvoiceEditsLive, ibInvoiceRemindersLive, ibPaymentPlanLive, ibComposeEmailLive, ibSetBillToLive, ibUnblockSenderLive, ibAgentReviewDraftsLive } = require('../../config/feature-gates');
 const { invoiceActionsLive } = require('./invoice-action-tools');
 const { repriceVisitsLive } = require('./reprice-visits-tools');
 const { adminReadLive, ADMIN_READ_FIND_TOOL, ADMIN_READ_DATA_TOOL } = require('./admin-read-tools');
@@ -87,8 +87,11 @@ const MODULES = [
   ['payout-tools', 'PAYOUT_TOOLS', 'executePayoutTool'],
   ['staff-login-tools', 'STAFF_LOGIN_TOOLS', 'executeStaffLoginTool'],
   ['store-order-tools', 'STORE_ORDER_TOOLS', 'executeStoreOrderTool'],
+  ['newsletter-hold-tools', 'NEWSLETTER_HOLD_TOOLS', 'executeNewsletterHoldTool'],
+  ['blog-publish-tools', 'BLOG_PUBLISH_TOOLS', 'executeBlogPublishTool'],
   ['social-post-tools', 'SOCIAL_POST_TOOLS', 'executeSocialPostTool'],
   ['en-route-tools', 'EN_ROUTE_TOOLS', 'executeEnRouteTool'],
+  ['shelf-count-tools', 'SHELF_COUNT_TOOLS', 'executeShelfCountTool'],
   ['split-visit-tools', 'SPLIT_VISIT_TOOLS', 'executeSplitVisitTool'],
   ['complete-visit-tools', 'COMPLETE_VISIT_TOOLS', 'executeCompleteVisitTool'],
   ['place-call-tools', 'PLACE_CALL_TOOLS', 'executePlaceCallTool'],
@@ -192,6 +195,9 @@ const GATED_ACTIONS = {
   staff_login: () => ibStaffLoginsLive(),
   price_store_order: () => ibStoreOrdersLive(),
   buy_store_order: () => ibStoreOrdersLive(),
+  hold_newsletter: () => ibNewsletterHoldLive(),
+  open_blog_preview: () => ibBlogPublishLive(),
+  publish_blog_post: () => ibBlogPublishLive(),
   post_to_social: () => ibSocialPostLive(),
   // Listed but never runnable from the bar; hidden while the carded pair above does the same job.
   request_instant_payout: () => !ibPayoutsLive(),
@@ -280,33 +286,71 @@ function validateInput(name, input, scope) {
   return null;
 }
 
-function discover(input, scope) {
-  const failure = validateInput(DISCOVERY_TOOL.name, input, scope);
-  if (failure) return { result: failure, definitions: [] };
-  const terms = [...new Set(input.query.toLowerCase().match(/[a-z0-9]+/g) || [])]
-    .filter(term => !DISCOVERY_STOPWORDS.has(term));
+// Full definitions one search may load, how far down the ranking it looks for them, and how many more names it lists.
+// A loaded definition is new text the next model turn has to read: 12 of them, with every description repeated in
+// the result, made that turn 9 to 10 s long (owner 2026-12-24).
+const DISCOVERY_LOADS = 4;
+const DISCOVERY_DEPTH = 8;
+const DISCOVERY_NAMES = 8;
+
+const wordsOf = text => new Set(text.toLowerCase().match(/[a-z0-9]+/g) || []);
+const searchIndex = new Map([...actions.values()].map(a => [a.id, {
+  name: wordsOf(a.id.replace(/_/g, ' ')), all: wordsOf(`${a.id.replace(/_/g, ' ')} ${a.domain} ${a.definition.description}`),
+}]));
+// How telling a word is: near 1 when one tool uses it, 0 when all do.
+const wordWeight = (() => {
+  const uses = new Map();
+  for (const { all } of searchIndex.values()) for (const word of all) uses.set(word, (uses.get(word) || 0) + 1);
+  const size = Math.log(searchIndex.size || 2);
+  return word => 1 - Math.log(uses.get(word) || 1) / size;
+})();
+// A rare word counts more than a common one, and a word in the tool's own name counts twice.
+function searchScore(action, terms) {
+  const { name, all } = searchIndex.get(action.id);
+  return terms.reduce((sum, word) => sum + (all.has(word) ? wordWeight(word) * (name.has(word) ? 2 : 1) : 0), 0);
+}
+
+function rankCapabilities(input, scope) {
+  const terms = [...wordsOf(input.query)].filter(term => !DISCOVERY_STOPWORDS.has(term));
   // The model's domain is a ranking hint, never a filter: booking lives under
   // "customers", so a "schedule" search used to return every schedule tool
   // and not the one that books (owner IB history 10-12). A matching tool in
-  // the named domain ranks one point higher and wins ties.
+  // the named domain ranks higher and wins ties.
   const inDomain = a => (input.domain && a.domain === input.domain ? 1 : 0);
-  const ranked = [...actions.values()].filter(a => allowed(a, scope))
-    .map(a => {
-      const words = new Set(`${a.id.replace(/_/g, ' ')} ${a.domain} ${a.definition.description}`.toLowerCase().match(/[a-z0-9]+/g) || []);
-      return { action: a, score: terms.reduce((n, word) => n + (words.has(word) ? 1 : 0), 0) };
-    }).filter(r => r.score > 0)
-    .sort((a, b) => (b.score + inDomain(b.action)) - (a.score + inDomain(a.action))
-      || inDomain(b.action) - inDomain(a.action) || a.action.id.localeCompare(b.action.id));
-  const selected = ranked.slice(0, 12).map(r => r.action);
+  // A tool asked for by its exact name (one of `more_names`) comes first.
+  const named = new Set(input.query.toLowerCase().match(/[a-z0-9]+(?:_[a-z0-9]+)+/g) || []);
+  // Descriptions quote what staff say ("bill this customer"): those exact words outrank words that merely match.
+  const phrase = input.query.toLowerCase().trim();
+  const quoted = a => (phrase.includes(' ') && a.definition.description.toLowerCase().includes(`"${phrase}`) ? 2 : 0);
+  const rank = r => r.score + quoted(r.action) + 0.4 * inDomain(r.action) + (named.has(r.action.id) ? 100 : 0);
+  return [...actions.values()].filter(a => allowed(a, scope))
+    .map(action => ({ action, score: searchScore(action, terms) }))
+    .filter(r => r.score > 0 || named.has(r.action.id))
+    .sort((a, b) => rank(b) - rank(a) || inDomain(b.action) - inDomain(a.action) || a.action.id.localeCompare(b.action.id))
+    .map(r => r.action);
+}
+
+/** `offered`: names the model already holds. They are listed as loaded and take none of the few new places. */
+function discover(input, scope, offered = new Set()) {
+  const failure = validateInput(DISCOVERY_TOOL.name, input, scope);
+  if (failure) return { result: failure, definitions: [] };
+  const ranked = rankCapabilities(input, scope);
+  const selected = [];
+  let loads = 0;
+  for (const action of ranked.slice(0, DISCOVERY_DEPTH)) {
+    if (!offered.has(action.id) && ++loads > DISCOVERY_LOADS) break;
+    selected.push(action);
+  }
+  const moreNames = ranked.filter(a => !selected.includes(a)).slice(0, DISCOVERY_NAMES).map(a => a.id);
   return {
+    closestDomain: selected[0]?.domain,
     definitions: selected.filter(a => a.approval !== 'confirmed_endpoint').map(a => a.definition),
     result: {
       status: selected.length ? 'capabilities_found' : 'capability_unimplemented',
-      capabilities: selected.map(a => ({ id: a.id, description: a.definition.description, domain: a.domain,
-        kind: a.kind, approval: a.approval, retry: a.retry,
+      capabilities: selected.map(a => ({ id: a.id,
         availability: a.approval === 'confirmed_endpoint' ? 'requires_existing_owner_workflow' : 'loaded' })),
-      more_available: ranked.length > selected.length,
-      note: 'Use only the listed executors. A lookup or a proposal is not a completed write. Missing capability results describe this catalog, not whether records exist.',
+      ...(moreNames.length ? { more_names: moreNames } : {}),
+      note: 'Loaded tools are ready to call now. If a name in more_names fits better, search for that exact name to load it. A lookup or a proposal is not a completed write. Missing capability results describe this catalog, not whether records exist.',
     },
   };
 }

@@ -572,7 +572,7 @@ function areaAddOnProfileFields(service, item, amount) {
   };
 }
 
-// Dead Rodent Removal & Odor Treatment: the engine's on-site minutes for the chosen access tier
+// Dead Rodent Removal: the engine's on-site minutes for the chosen access tier
 // (45 easy reach, 90 attic) are a duration floor for the booking, like an area add-on's minutes.
 // A row without them (an older save) keeps the catalog default.
 function deadAnimalProfileFields(service, item) {

@@ -26,6 +26,14 @@ const DOC_DATA = (extra = {}) => ({
   ...extra,
 });
 
+it('a line we do not charge for prints "No charge", never $0.00', () => {
+  const data = DOC_DATA();
+  data.proposal.buildings[0].lineItems.push({ description: 'Station Setup', quantity: 1, unitPrice: 0, amount: 0, frequency: 'one_time', frequencyLabel: 'One-time', noCharge: true });
+  render(<EstimateProposalDocument data={data} token="tok-1" />);
+  expect(screen.getByText(/No charge/)).toBeInTheDocument();
+  expect(document.body.textContent).not.toContain('$0.00');
+});
+
 describe('EstimateProposalDocument before you book', () => {
   it('prints the sections, lines and closing line after the terms', () => {
     render(<EstimateProposalDocument data={DOC_DATA({ beforeYouBook: BYB })} token="tok-1" />);

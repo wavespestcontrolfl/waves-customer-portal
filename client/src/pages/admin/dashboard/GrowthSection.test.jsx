@@ -16,8 +16,7 @@ const props = {
   callsBySource: { sources: [] },
   leadsBySource: { sources: [] },
   leadFunnel: { sources: [] },
-  leadReports: { lostReasons: { reasons: [] }, quotePaths: { rows: [] }, consultations: { booked: 0 },
-    callsThisMonth: { start: '2026-12-01', total: 0, sources: [] }, callPipeline: { processing: 0 }, routeCalibration: { total: 0, byAction: [] } },
+  leadReports: { callsThisMonth: { start: '2026-12-01', total: 0, sources: [] }, callPipeline: { processing: 0 }, routeCalibration: { total: 0, byAction: [] } },
   kpis: { sales: { conversion: 50, booked: 1, leads: 2 }, membershipsSold: 3 },
 };
 const mount = (extra) => render(<MemoryRouter><GrowthSection {...props} {...extra} /></MemoryRouter>);
@@ -118,4 +117,10 @@ it('says the call numbers could not load instead of showing zeros', () => {
   for (const label of ["this month's calls", 'call recordings', 'AI routing reviews']) {
     expect(screen.getByText(`Could not load ${label}.`)).toBeInTheDocument();
   }
+});
+
+it('leaves the lead reports to Quotes', () => {
+  mount({ data });
+  for (const title of ['Why leads were lost', 'Quote request vs quote wizard', 'Consultations']) expect(screen.queryByText(title)).toBeNull();
+  expect(screen.getByText('Call processing')).toBeInTheDocument();
 });

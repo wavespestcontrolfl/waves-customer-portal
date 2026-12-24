@@ -47,6 +47,7 @@ vi.mock('../ui', async (importOriginal) => ({
 }));
 
 import { etDateString } from '../../lib/timezone';
+import { slabFeet } from '../../lib/certificateAnswers';
 import { warrantyRenewalDate } from '../../lib/pretreatWarrantyValues';
 import CreateProjectModal, { wdoFeeSeedFromVisit } from './CreateProjectModal';
 import * as projectTypesModule from '../../../../server/services/project-types.js';
@@ -1372,6 +1373,16 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
     const { input, saved } = openCertificate();
     await waitFor(() => expect(input('gallons_applied')?.value).toBe('240'));
     fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    // Worked out from the slab's size, with other sizes one tap away.
+    await waitFor(() => expect(input('gallons_applied').value).toBe('326'));
+    expect(screen.getByRole('button', { name: '215', pressed: true })).toBeTruthy();
+    fireEvent.change(input('square_footage'), { target: { value: '1500' } });
+    await waitFor(() => expect(input('linear_feet').value).toBe(String(slabFeet('1500').feet)));
+    fireEvent.change(input('square_footage'), { target: { value: '2400' } });
+    await waitFor(() => expect(input('linear_feet').value).toBe('215'));
+    fireEvent.click(screen.getByRole('button', { name: '300' }));
+    await waitFor(() => expect(input('gallons_applied').value).toBe('360'));
+    fireEvent.change(input('linear_feet'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save and send certificate' }));
     expect(await screen.findByText(/Enter the feet around the slab/)).toBeTruthy();
     expect(saved).toEqual([]);
@@ -1384,6 +1395,35 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save and send certificate' }));
     await waitFor(() => expect(saved.length).toBe(1));
     expect(saved[0]).toMatchObject({ linear_feet: '', trench_depth_ft: '', gallons_applied: '240', applicator_attestation: expect.stringContaining('I am the licensed Florida applicator') });
+  });
+
+  it('previews the sticker and certificate from the boxes, without saving', async () => {
+    const { saved } = openCertificate({ projects: { defaultProjectDate: '2026-12-24' } });
+    await waitFor(() => expect(screen.getByText('EPA 7969-210 · fipronil · 0.060%')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Preview sticker and certificate' }));
+    const preview = await screen.findByRole('dialog', { name: 'Sticker and certificate' });
+    const sticker = within(preview).getByTestId('termite-notice-sticker');
+    for (const text of ['12/24/2026', '12/24/2027', 'Termidor SC / fipronil', '2,400 sq ft', '240 gal']) expect(sticker.textContent).toContain(text);
+    expect(within(preview).getByText('WV-002')).toBeTruthy();
+    // Not signed until the applicator ticks the statement.
+    expect(within(preview).queryByText(/Signed electronically/i)).toBeNull();
+    fireEvent.click(within(preview).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Sticker and certificate' })).toBeNull();
+    expect(saved).toEqual([]);
+  });
+
+  it.each([
+    ['typed', (input) => { fireEvent.change(input('linear_feet'), { target: { value: '21' } }); fireEvent.change(input('linear_feet'), { target: { value: '215' } }); }],
+    ['picked', () => fireEvent.click(screen.getByRole('button', { name: '215' }))],
+  ])('keeps feet somebody %s, even when they match the guess', async (_how, enter) => {
+    const { input } = openCertificate();
+    await waitFor(() => expect(input('gallons_applied')?.value).toBe('240'));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    await waitFor(() => expect(input('linear_feet').value).toBe('215'));
+    enter(input);
+    fireEvent.change(input('square_footage'), { target: { value: '1500' } });
+    await waitFor(() => expect(input('gallons_applied').value).toBe('236'));
+    expect(input('linear_feet').value).toBe('215');
   });
 
   it('changes the method with the product, and asks the Bora-Care questions only for Bora-Care', async () => {

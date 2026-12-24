@@ -6,7 +6,8 @@ import React, { useState } from 'react';
 import { Button } from '../ui';
 import { Checkbox } from '../ui/Checkbox';
 import { ReportBox, TwoAnswers } from './ReportBox';
-import { TRENCH_KEYS, certificateBoxes, gallonsLine, has, trenchAnswers } from '../../lib/certificateAnswers';
+import StickerButton from './StickerButton';
+import { certificateBoxes, gallonsLine, has, slabFeet } from '../../lib/certificateAnswers';
 
 const CHEMISTRY_KEYS = ['epa_registration', 'active_ingredient', 'concentration_pct'];
 const BORATE_KEYS = ['framing_inspection_date', 'wood_base_plate_pct', 'borate_treatment_date'];
@@ -23,6 +24,12 @@ function Section({ title, children }) {
   );
 }
 
+function FinalExterior({ open, children }) {
+  const [added, setAdded] = useState(false);
+  if (open || added) return <Section title="Final exterior treatment">{children}</Section>;
+  return <Button variant="ghost" className={FULL} onClick={() => setAdded(true)}>Add a final exterior treatment</Button>;
+}
+
 function ChemistryLine({ findings, onChange }) {
   const { epa_registration: epa, active_ingredient: ingredient, concentration_pct: strength } = findings;
   const facts = [`EPA ${epa}`, ingredient, has(strength) && `${String(strength).replace(/\s*%$/, '')}%`].filter(Boolean);
@@ -30,6 +37,23 @@ function ChemistryLine({ findings, onChange }) {
     <div className={`${FULL} flex items-center justify-between gap-2`}>
       <p className="m-0 text-ink-secondary">{facts.join(' · ')}</p>
       <Button variant="ghost" className="shrink-0" onClick={onChange}>Change</Button>
+    </div>
+  );
+}
+
+function FeetChoices({ squareFootage, value, onPick }) {
+  const slab = slabFeet(squareFootage);
+  if (!slab) return null;
+  return (
+    <div className={`${FULL} grid gap-2`}>
+      <div className="report-box">
+        <div role="group" aria-label="Feet around the slab, sizes" className="grid grid-flow-col gap-2">
+          {slab.choices.map((feet) => (
+            <Button key={feet} className="report-answer !px-0" aria-pressed={String(value) === String(feet)} onClick={() => onPick(String(feet))}>{feet}</Button>
+          ))}
+        </div>
+      </div>
+      <p className="m-0 text-ink-secondary">{slab.note}</p>
     </div>
   );
 }
@@ -45,9 +69,8 @@ function Attestation({ field, value, onChange }) {
   );
 }
 
-export default function CertificateFields({ fields, findings, chemistry, dateBox, renderBox, onAnswer }) {
+export default function CertificateFields({ fields, findings, chemistry, dateBox, sticker, renderBox, onAnswer, onTrench }) {
   const [editsChemistry, setEditsChemistry] = useState(false);
-  const [addsFinal, setAddsFinal] = useState(false);
   const { trenched, asksMethod, asksTrench, chemistryMissing, shows } = certificateBoxes(findings, fields);
   const byKey = Object.fromEntries(fields.map((field) => [field.key, field]));
   const box = (key, width = FULL, props = {}) => (
@@ -83,17 +106,17 @@ export default function CertificateFields({ fields, findings, chemistry, dateBox
         {asksTrench && (
           <div className={FULL}>
             <ReportBox id="certificate-trench" label="Trenched around the outside?">
-              <TwoAnswers id="certificate-trench" options={['No', 'Yes']} value={trenched ? 'Yes' : 'No'} onChange={(answer) => Object.entries(trenchAnswers(findings, answer)).forEach(([key, value]) => onAnswer(key, value))} />
+              <TwoAnswers id="certificate-trench" options={['No', 'Yes']} value={trenched ? 'Yes' : 'No'} onChange={onTrench} />
             </ReportBox>
           </div>
         )}
-        {TRENCH_KEYS.map((key, index) => boxIf(key, index ? HALF : FULL, { placeholder: '' }))}
+        {boxIf('linear_feet', FULL, { placeholder: '' })}
+        {trenched && asksTrench && <FeetChoices squareFootage={findings.square_footage} value={findings.linear_feet} onPick={(feet) => onAnswer('linear_feet', feet)} />}
+        {['foundation_type', 'trench_depth_ft'].map((key) => boxIf(key, HALF, { placeholder: '' }))}
         {box('additional_applications', FULL, { addLabel: 'Add another product' })}
       </Section>
       {BORATE_KEYS.some(shows) && <Section title="Bora-Care">{BORATE_KEYS.map((key) => boxIf(key))}</Section>}
-      {addsFinal || FINAL_KEYS.some(shows)
-        ? <Section title="Final exterior treatment">{FINAL_KEYS.map((key) => box(key))}</Section>
-        : <Button variant="ghost" className={FULL} onClick={() => setAddsFinal(true)}>Add a final exterior treatment</Button>}
+      <FinalExterior open={FINAL_KEYS.some(shows)}>{FINAL_KEYS.map((key) => box(key))}</FinalExterior>
       <Section title="Warranty">
         {box('warranty_type')}
         {boxIf('renewal_due', FULL, { type: renewalType })}
@@ -103,6 +126,9 @@ export default function CertificateFields({ fields, findings, chemistry, dateBox
         {box('applicator_name', HALF)}
         {box('applicator_fdacs_id', HALF)}
         <Attestation field={byKey.applicator_attestation} value={findings.applicator_attestation} onChange={(value) => onAnswer('applicator_attestation', value)} />
+        <div className={`${FULL} grid`}>
+          <StickerButton certificate findings={findings} {...sticker}>Preview sticker and certificate</StickerButton>
+        </div>
       </Section>
     </div>
   );

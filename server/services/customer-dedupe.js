@@ -832,7 +832,7 @@ function decorateSameAddress(sanitized, row, upcomingVisits) {
 // The rows same-address detection reads. ids = null reads the whole live
 // table (the queue); an id list narrows every leg to those customers (the
 // merge-time pair recheck, which must not rescan the building under locks).
-async function readSameAddressRows(database, ids = null) {
+async function readSameAddressRows(database, ids = null, { failClosed = false } = {}) {
   const customerColumns = [...DUPLICATE_GROUP_COLUMNS, 'active', 'deleted_at', 'property_type', 'waveguard_tier', ...SAME_ADDRESS_SLOT_COLUMNS].map((c) => `c.${c}`);
   const customerQuery = database('customers as c')
     .where((q) => q.where('c.active', true).orWhereNull('c.active'))
@@ -863,6 +863,8 @@ async function readSameAddressRows(database, ids = null) {
   } catch (e) {
     // Best-effort like customer-address-match's property leg: without it only
     // customer-row addresses pair, which under-reports, never over-merges.
+    // An alert reads it fail-closed: a short list would close standing bells.
+    if (failClosed) throw e;
     logger.warn(`[customer-dedupe] same-address property leg skipped: ${e.message}`);
   }
   return { customers, properties };
@@ -888,9 +890,9 @@ async function readUpcomingVisitCounts(database, customerIds, label) {
   }
 }
 
-async function findSameAddressGroups(database = db, { failClosedOnDismissals = false } = {}) {
-  const { customers, properties } = await readSameAddressRows(database);
-  const dismissed = await readDismissedPairKeys(database, { failClosedOnDismissals });
+async function findSameAddressGroups(database = db, { failClosedOnDismissals = false, respectUndoMergeSuppression = false } = {}) {
+  const { customers, properties } = await readSameAddressRows(database, null, { failClosed: failClosedOnDismissals });
+  const dismissed = await readDismissedPairKeys(database, { failClosedOnDismissals, respectUndoMergeSuppression });
 
   // Detect first without blockers/visit counts, then fetch those for the
   // pair members only (one grouped query per blocker table, as the phone
@@ -1180,7 +1182,7 @@ function buildSameNameGroups(input) {
 // same-address queue's premise test needs them). Property read is best-effort,
 // like the same-address read: without it only customer-row addresses count as
 // "same address", which can only list MORE same-name pairs, never merge one.
-async function readSameNameRows(database, ids = null, group = null) {
+async function readSameNameRows(database, ids = null, group = null, { failClosed = false } = {}) {
   const customerColumns = [...DUPLICATE_GROUP_COLUMNS, 'active', 'deleted_at', 'property_type', 'waveguard_tier', ...SAME_ADDRESS_SLOT_COLUMNS].map((c) => `c.${c}`);
   const customerQuery = whereSameNameLive(database('customers as c'))
     .whereRaw("COALESCE(TRIM(c.first_name), '') <> ''")
@@ -1216,15 +1218,16 @@ async function readSameNameRows(database, ids = null, group = null) {
         .select('cp.customer_id', 'cp.address_line1', 'cp.address_line2', 'cp.city', 'cp.zip',
           'cp.property_type', 'cp.occupancy_type', 'cp.relationship', 'cp.is_primary');
     } catch (e) {
+      if (failClosed) throw e;
       logger.warn(`[customer-dedupe] same-name property leg skipped: ${e.message}`);
     }
   }
   return { customers, properties };
 }
 
-async function findSameNameGroups(database = db, { failClosedOnDismissals = false } = {}) {
-  const { customers, properties } = await readSameNameRows(database);
-  const dismissed = await readDismissedPairKeys(database, { failClosedOnDismissals });
+async function findSameNameGroups(database = db, { failClosedOnDismissals = false, respectUndoMergeSuppression = false } = {}) {
+  const { customers, properties } = await readSameNameRows(database, null, null, { failClosed: failClosedOnDismissals });
+  const dismissed = await readDismissedPairKeys(database, { failClosedOnDismissals, respectUndoMergeSuppression });
   const detected = sameNameEdges({ customers, properties, dismissed });
   if (!detected.edges.size) return [];
   const memberIds = new Set();

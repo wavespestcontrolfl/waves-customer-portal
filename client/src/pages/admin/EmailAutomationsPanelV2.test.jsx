@@ -60,7 +60,7 @@ function stubFetch(detailResponses) {
 }
 
 async function openEditor() {
-  const button = await screen.findByRole('button', { name: 'Edit steps' });
+  const button = await screen.findByRole('button', { name: 'Edit' });
   button.focus();
   fireEvent.click(button);
   return button;
@@ -84,26 +84,26 @@ describe('Automations panel editor', () => {
 
     const dialog = await screen.findByRole('dialog');
     const alert = await within(dialog).findByRole('alert');
-    expect(alert).toHaveTextContent('Could not load this automation');
-    expect(alert).toHaveTextContent('Database unavailable');
-    expect(within(alert).getByRole('button', { name: 'Close' })).toBeInTheDocument();
+    expect(alert).toHaveTextContent('This automation could not be loaded. Nothing was changed.');
+    expect(dialog).not.toHaveTextContent('Database unavailable');
+    expect(within(dialog).getByRole('button', { name: 'Close' })).toBeInTheDocument();
     expect(detailCalls(fetchMock)).toHaveLength(1);
 
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
-    await within(dialog).findByText('Sent after sign-up');
+    await within(dialog).findByDisplayValue('Hello there');
     expect(detailCalls(fetchMock)).toHaveLength(2);
     expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Welcome sequence' })).toBeInTheDocument();
   });
 
-  it('issues a fresh request when Edit steps is clicked again after a failed load', async () => {
+  it('issues a fresh request when Edit is clicked again after a failed load', async () => {
     const fetchMock = stubFetch([response({ error: 'boom' }, false, 500)]);
     render(<EmailAutomationsPanelV2 />);
     await openEditor();
 
     const dialog = await screen.findByRole('dialog');
-    const alert = await within(dialog).findByRole('alert');
-    fireEvent.click(within(alert).getByRole('button', { name: 'Close' }));
+    await within(dialog).findByRole('alert');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
     await openEditor();
@@ -132,7 +132,7 @@ describe('Automations panel editor', () => {
     // Loading state is already part of the labelled dialog surface.
     expect(screen.getByRole('dialog')).toHaveAttribute('aria-modal', 'true');
     const dialog = await screen.findByRole('dialog', { name: 'Welcome sequence' });
-    await within(dialog).findByText('Sent after sign-up');
+    await within(dialog).findByDisplayValue('Hello there');
     expect(dialog.contains(document.activeElement)).toBe(true);
 
     fireEvent.keyDown(document.activeElement || document.body, { key: 'Escape' });
@@ -145,7 +145,7 @@ describe('Automations panel editor', () => {
     render(<EmailAutomationsPanelV2 />);
     await openEditor();
     const dialog = await screen.findByRole('dialog', { name: 'Welcome sequence' });
-    await within(dialog).findByText('Sent after sign-up');
+    await within(dialog).findByDisplayValue('Hello there');
 
     for (let i = 0; i < 40; i += 1) {
       fireEvent.keyDown(document.activeElement, { key: 'Tab' });
@@ -158,7 +158,7 @@ describe('Automations panel editor', () => {
     render(<EmailAutomationsPanelV2 />);
     await openEditor();
     const editor = await screen.findByRole('dialog', { name: 'Welcome sequence' });
-    await within(editor).findByText('Sent after sign-up');
+    await within(editor).findByDisplayValue('Hello there');
 
     const previewButton = within(editor).getByRole('button', { name: 'Preview' });
     previewButton.focus();
@@ -172,6 +172,32 @@ describe('Automations panel editor', () => {
     expect(previewButton).toHaveFocus();
   });
 
+  it('shows the steps under the name alone: no description, stored words or labels in capitals', async () => {
+    const detail = { template: { ...TEMPLATE, step_count: 2 }, steps: [
+      DETAIL.steps[0],
+      { ...DETAIL.steps[0], id: 'step-2', delay_hours: 48, subject: 'Second', gate_controlled: true, enabled: true },
+    ] };
+    stubFetch([response(detail)]);
+    render(<EmailAutomationsPanelV2 />);
+    await openEditor();
+    const editor = await screen.findByRole('dialog', { name: 'Welcome sequence' });
+    await within(editor).findByDisplayValue('Second');
+
+    expect(editor).toHaveTextContent('Step 1 Sent at the start');
+    expect(editor).toHaveTextContent('Step 2 48 hours after step 1');
+    for (const name of ['Preview', 'Copy', 'Draft', 'Delete', 'Save']) {
+      expect(within(editor).getAllByRole('button', { name })).toHaveLength(2);
+    }
+    expect(within(editor).getAllByRole('textbox', { name: 'Subject' })).toHaveLength(2);
+    expect(within(editor).getByRole('textbox', { name: 'Test address' })).toHaveValue('contact@wavespestcontrol.com');
+    // A step the new-lead switch controls says so in plain words and has no tick of its own: only step 1 has one.
+    expect(editor).toHaveTextContent('Sent only while new-lead follow-ups are switched on.');
+    expect(within(editor).getAllByRole('checkbox', { name: 'Send this step' })).toHaveLength(1);
+
+    expect(editor).not.toHaveTextContent(/Sent after sign-up|Onboarding|key:|GATE_|SendGrid|Fires |skipped/);
+    expect(editor.querySelectorAll('[class~="uppercase"], [placeholder]')).toHaveLength(0);
+  });
+
   it('renders no text below the 14px readability floor', () => {
     const source = panelSource;
     expect(source.match(/\btext-(?:11|12|13|xs)\b/g)).toBeNull();
@@ -183,7 +209,7 @@ describe('Automations panel editor', () => {
     const { baseElement } = render(<EmailAutomationsPanelV2 />);
     await openEditor();
     const editor = await screen.findByRole('dialog', { name: 'Welcome sequence' });
-    await within(editor).findByText('Sent after sign-up');
+    await within(editor).findByDisplayValue('Hello there');
     const small = '[class~="text-11"], [class~="text-12"], [class~="text-13"]';
     expect(baseElement.querySelectorAll(small)).toHaveLength(0);
   });
@@ -218,7 +244,7 @@ describe('Automations panel editor', () => {
 
     const step1Subject = within(dialog).getByDisplayValue('Step 1 original');
     fireEvent.change(step1Subject, { target: { value: 'Step 1 edited' } });
-    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Save step' })[0]);
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Save' })[0]);
 
     await waitFor(() => expect(within(dialog).getByText('Saved.')).toBeInTheDocument());
     expect(within(dialog).getByDisplayValue('Step 2 unsaved draft')).toBeInTheDocument();
@@ -258,6 +284,111 @@ describe('Automations panel actions', () => {
     cleanup();
     vi.unstubAllGlobals();
     localStorage.clear();
+  });
+
+  // The list is the sequences and nothing else (owner 2026-12-19 audit): no
+  // heading or paragraph over it, and each row is a name, at most one fact,
+  // the switch and its actions.
+  it('lists each sequence by name with the one fact that needs a look, and offers Send only where it can send', async () => {
+    const row = (name, overrides) => ({ ...TEMPLATE, key: name, name, enrollment_counts: { active: 0 }, ...overrides });
+    stubPanel({ templates: [
+      row('Running', { enrollment_counts: { active: 2 } }),
+      row('One waiting', { enrollment_counts: { active: 1 } }),
+      row('Quiet'),
+      row('Switched off', { enabled: false, enrollment_counts: { active: 4 } }),
+      row('Empty', { step_count: 0, has_local_content: false }),
+      row('Unwritten', { step_count: 2, has_local_content: false }),
+    ] });
+    render(<EmailAutomationsPanelV2 />);
+
+    const rows = (await screen.findAllByRole('listitem')).map((item) => ({
+      text: item.textContent,
+      buttons: within(item).getAllByRole('button').map((b) => b.textContent),
+      on: within(item).getByRole('switch').getAttribute('aria-checked'),
+    }));
+    expect(rows).toEqual([
+      { text: 'Running2 people partway throughSendEdit', buttons: ['Send', 'Edit'], on: 'true' },
+      { text: 'One waiting1 person partway throughSendEdit', buttons: ['Send', 'Edit'], on: 'true' },
+      { text: 'QuietSendEdit', buttons: ['Send', 'Edit'], on: 'true' },
+      { text: 'Switched off4 people partway throughEdit', buttons: ['Edit'], on: 'false' },
+      { text: 'EmptyNo stepsEdit', buttons: ['Edit'], on: 'true' },
+      { text: 'UnwrittenNothing to send yetEdit', buttons: ['Edit'], on: 'true' },
+    ]);
+    // Nothing above the list, and no stored words in it.
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/SendGrid|Onboarding|Sent after sign-up/);
+  });
+
+  it('opens the Send box for the row whose Send was pressed', async () => {
+    stubPanel({ templates: [{ ...TEMPLATE, key: 'other', name: 'Other sequence' }, TEMPLATE] });
+    render(<EmailAutomationsPanelV2 />);
+    const item = (await screen.findByText('Welcome sequence')).closest('li');
+    fireEvent.click(within(item).getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText('Send "Welcome sequence"')).toBeInTheDocument();
+  });
+
+  // The Send box (look PR, 2026-12-24): the shared dialog around the same
+  // safeguards. A segment is sent only as it was counted.
+  const CUSTOMER = { id: 'cust-1', firstName: 'Blake', lastName: 'Sample', email: 'blake@example.invalid' };
+  const openSendBox = async (extra = {}) => {
+    const stub = stubPanel({ writes: {
+      'GET /admin/customers?search=blake&limit=8&suggest=1': response({ customers: [CUSTOMER, { ...CUSTOMER, id: 'cust-2', lastName: 'Noaddress', email: null }] }),
+      ...extra,
+    } });
+    render(<EmailAutomationsPanelV2 />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Send' }));
+    return { ...stub, box: await screen.findByRole('dialog', { name: 'Send "Welcome sequence"' }) };
+  };
+
+  it('opens the Send box as a named dialog that Escape closes, with no paragraph under its title', async () => {
+    const { box } = await openSendBox();
+    expect(box).not.toHaveTextContent(/Enrolls the customer|configured delay|email on file/);
+    expect(within(box).getByRole('button', { name: 'One customer' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('sends one customer the sequence and shows the answer; a customer with no address cannot be sent to', async () => {
+    const { box, fetchMock } = await openSendBox({
+      'POST /admin/automations/templates/welcome/trigger': response({ success: true, enrolled: true, message: 'Welcome sequence — enrolled. Step 1 sends on its configured delay.' }),
+    });
+    const send = () => within(box).getByRole('button', { name: 'Send' });
+    expect(send()).toBeDisabled();
+    fireEvent.change(within(box).getByRole('searchbox', { name: 'Search customer by name' }), { target: { value: 'blake' } });
+    fireEvent.click(await within(box).findByText('Blake Noaddress'));
+    expect(within(box).getByText('No email on file')).toBeInTheDocument();
+    expect(send()).toBeDisabled();
+
+    fireEvent.click(within(box).getByRole('button', { name: 'Change' }));
+    fireEvent.click(await within(box).findByText('Blake Sample'));
+    fireEvent.click(send());
+    expect(await within(box).findByRole('status')).toHaveTextContent('Welcome sequence — enrolled. Step 1 sends on its configured delay.');
+    expect(sent(fetchMock, 'POST', '/admin/automations/templates/welcome/trigger')).toEqual([{ customerId: 'cust-1' }]);
+  });
+
+  it('sends a segment only as it was counted: a changed segment needs a new count', async () => {
+    const { box, fetchMock } = await openSendBox({
+      'POST /admin/automations/templates/welcome/segment-preview': response({ count: 5, cap: 500, overCap: false }),
+      'POST /admin/automations/templates/welcome/segment-send': response({ success: true, message: 'Enrolled 5 customers.' }),
+    });
+    const sends = () => sent(fetchMock, 'POST', '/admin/automations/templates/welcome/segment-send');
+    fireEvent.click(within(box).getByRole('button', { name: 'Segment' }));
+    fireEvent.click(within(box).getByRole('button', { name: 'Count' }));
+    expect(await within(box).findByRole('button', { name: 'Send to 5 customers' })).toBeInTheDocument();
+
+    // Another location: the count is void, so there is nothing to send until it is counted again.
+    fireEvent.change(within(box).getByLabelText('Location'), { target: { value: 'venice' } });
+    await waitFor(() => expect(within(box).queryByRole('button', { name: 'Send to 5 customers' })).not.toBeInTheDocument());
+    expect(sends()).toEqual([]);
+
+    fireEvent.click(within(box).getByRole('button', { name: 'Count' }));
+    fireEvent.click(await within(box).findByRole('button', { name: 'Send to 5 customers' }));
+    expect(await within(box).findByRole('status')).toHaveTextContent('Enrolled 5 customers.');
+    expect(sends()).toEqual([{ segment: { scope: 'customers', locationId: 'venice' }, expectedCount: 5 }]);
+    expect(sent(fetchMock, 'POST', '/admin/automations/templates/welcome/segment-preview')).toEqual([
+      { segment: { scope: 'customers' } },
+      { segment: { scope: 'customers', locationId: 'venice' } },
+    ]);
   });
 
   it('says the list could not load instead of showing an empty one, and Retry loads it', async () => {
@@ -349,7 +480,7 @@ describe('Automations panel actions', () => {
     render(<EmailAutomationsPanelV2 />);
     await openEditor();
     const dialog = await screen.findByRole('dialog', { name: 'Welcome sequence' });
-    fireEvent.click(await within(dialog).findByRole('button', { name: 'Send test sequence' }));
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Send test' }));
     const line = await within(dialog).findByText(text);
     expect(line.closest(`[role="${role}"]`)).not.toBeNull();
   });
@@ -364,14 +495,14 @@ describe('Automations panel actions', () => {
 
     for (const refused of ['', '  ', '-5', '1.5', 'soon']) {
       fireEvent.change(delay, { target: { value: refused } });
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Save step' }));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
       expect(within(dialog).getByText('Enter the delay in whole hours, 0 or more.')).toBeInTheDocument();
     }
     expect(sent(fetchMock, 'PUT', '/admin/automations/steps/step-1')).toEqual([]);
-    expect(within(dialog).getByText('Fires 24h after enroll')).toBeInTheDocument();
+    expect(within(dialog).getByText('24 hours after the start')).toBeInTheDocument();
 
     fireEvent.change(delay, { target: { value: '48' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save step' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await within(dialog).findByText('Saved.');
     expect(sent(fetchMock, 'PUT', '/admin/automations/steps/step-1')).toMatchObject([{ delayHours: 48 }]);
   });
@@ -382,7 +513,7 @@ describe('Automations panel actions', () => {
     render(<EmailAutomationsPanelV2 />);
     await openEditor();
     const dialog = await screen.findByRole('dialog', { name: 'Welcome sequence' });
-    fireEvent.click(await within(dialog).findByRole('button', { name: 'Save step' }));
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Save' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Could not reload the steps. Close and reopen this window.');
     expect(within(dialog).getByText('Saved.')).toBeInTheDocument();
     expect(within(dialog).getByDisplayValue('Hello there')).toBeInTheDocument();
@@ -396,7 +527,7 @@ describe('Automations panel actions', () => {
     render(<EmailAutomationsPanelV2 />);
     await openEditor();
     const dialog = await screen.findByRole('dialog', { name: 'Welcome sequence' });
-    const add = await within(dialog).findByRole('button', { name: '+ Add step' });
+    const add = await within(dialog).findByRole('button', { name: 'Add step' });
     fireEvent.click(add);
     fireEvent.click(add);
     expect(add).toBeDisabled();

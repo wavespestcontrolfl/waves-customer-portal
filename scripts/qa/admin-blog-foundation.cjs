@@ -445,7 +445,7 @@ async function main() {
         seo_improvements: ["Add a synthetic comparison table", "Answer one more synthetic question"],
         missing_internal_links: [{ anchor_text: "synthetic termite help", url: "wavespestcontrol.com/termite-control-venice-fl/" }], estimated_new_score: 88,
       } };
-      for (const [status, button] of [["pr_open", "Approve & Go Live"], ["live", "Unpublish"], ["publish_failed", "Retry"]]) {
+      for (const [status, button] of [["pr_open", "Go live"], ["live", "Unpublish"], ["publish_failed", "Retry"]]) {
         Object.assign(post, site, { astro_status: status, astro_publish_error: status === "publish_failed" ? "Synthetic build error" : null });
         await page.goto(`${server.baseUrl}/qa-blog?post=post-17`, { waitUntil: "domcontentloaded" });
         await page.getByRole("button", { name: button, exact: true }).waitFor();

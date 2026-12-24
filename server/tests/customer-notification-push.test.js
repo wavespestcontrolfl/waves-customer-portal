@@ -403,7 +403,7 @@ describe('admin feed role scoping (adminRoleOnly triggers)', () => {
     const count = await NotificationService.getAdminUnreadCount({ role: 'technician' });
     expect(count).toBe(4);
     expect(q.whereRaw).toHaveBeenCalled();
-    expect(q.whereNull).toHaveBeenCalledWith('read_at');
+    expect(q.whereRaw).toHaveBeenCalledWith(require('../services/bell-inbox').UNREAD_SQL);
   });
 
   test('markReadAdmin as technician cannot touch a hidden row', async () => {

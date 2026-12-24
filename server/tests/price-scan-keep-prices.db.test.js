@@ -66,9 +66,9 @@ d('keeping the prices of the weekly check', () => {
     expect(row.metadata.shipping).toBe('estimated');
   }));
 
-  test('sold out, no size and no page are not kept', () => seeded(async ({ other, run, kept }) => {
+  test('no size and no page are not kept; sold out is kept as sold out, and is not counted as a price', () => seeded(async ({ other, run, kept }) => {
     expect(await run([offer(other.id, { availability: 'out_of_stock' }), offer(other.id, { quantity: null }), offer(other.id, { source_url: null })])).toBe(0);
-    expect(await kept()).toEqual([]);
+    expect((await kept()).map((row) => [Number(row.price), row.availability_status, row.requires_approval])).toEqual([[50, 'out_of_stock', true]]);
   }));
 
   test('the check run again on Tuesday adds only what changed; the next Monday keeps the price again', () => seeded(async ({ other, run, kept }) => {
@@ -76,6 +76,22 @@ d('keeping the prices of the weekly check', () => {
     expect(await run([offer(other.id), offer(other.id, { price: 48 })], new Date('2026-12-29T14:00:00Z'))).toBe(1);
     expect(await run([offer(other.id)], new Date('2027-01-04T13:00:00Z'))).toBe(1);
     expect((await kept()).map((row) => Number(row.price))).toEqual([48, 50, 50]);
+  }));
+
+  test('the same price from another seller, or with another guess, is news', () => seeded(async ({ other, run, kept }) => {
+    const guess = (amount, seller) => offer(other.id, { seller_name: seller, shipping: { amount, basis: 'estimated' } });
+    await run([guess(0, 'Walmart.com')]);
+    expect(await run([guess(15, 'Walmart.com')], new Date('2026-12-29T13:00:00Z'))).toBe(1);
+    expect(await run([guess(15, 'Somebody LLC')], new Date('2026-12-29T14:00:00Z'))).toBe(1);
+    expect(await run([guess(15, 'Somebody LLC')], new Date('2026-12-29T15:00:00Z'))).toBe(0);
+    expect(await kept()).toHaveLength(3);
+  }));
+
+  test('back in stock at the same price a day later is kept again', () => seeded(async ({ other, run, kept }) => {
+    await run([offer(other.id)]);
+    await run([offer(other.id, { availability: 'out_of_stock' })], new Date('2026-12-29T13:00:00Z'));
+    await run([offer(other.id)], new Date('2026-12-29T20:00:00Z'));
+    expect(await kept()).toHaveLength(3);
   }));
 
   test('the same price with another delivery cost is news, also when the cost was a guess before', () => seeded(async ({ other, run, kept }) => {

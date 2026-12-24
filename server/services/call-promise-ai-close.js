@@ -60,6 +60,7 @@ const laterTexts = require('./call-promise-later-text-check');
 const phoneEvidence = require('./call-promise-phone-evidence');
 const { phoneIdentityOf, sharedPhoneReason, NO_CUSTOMER_DAILY_MODEL_CALLS } = phoneEvidence;
 
+const { promisedPropertyId } = require('./schedule-visit-proof');
 const { associationFrom, evidenceBoundary, storedProof, refreshableVerdictSql, staleAiRowSql, speakerTurns, normalizeForMatch } = commitments;
 
 // Bump on any change to what is asked or how a verdict is used: it is part of
@@ -189,7 +190,8 @@ async function subjectOf(conn, row, from, cache) {
   const who = identityOf(customerId);
   // With two or more active properties it stays unscoped (ambiguous).
   const ids = await who.properties(conn, customerId);
-  const propertyId = ids.length === 1 ? ids[0] : null;
+  const propertyId = ids.length === 1 ? ids[0]
+    : await promisedPropertyId(conn, { kind: row.kind, call_log_id: row.call_log_id, customer_id: customerId });
   const named = row.due_at && row.due_basis === 'stated' ? etDateString(new Date(row.due_at)) : null;
   const current = { id: row.id, party: row.party, kind: row.kind, description: row.description, evidence: row.evidence, due_at: row.due_at,
     sms_context: { basis: 'promise', made_on: 'phone_call', customer_id: customerId, source_at: from.toISOString(),
@@ -432,6 +434,13 @@ async function closeOnVerdict(conn, row, judged, { now }) {
   });
 }
 
+// The record type a close rests on, null when that type can no longer close the promise: a promise to schedule a visit
+// is kept only by a visit, so one closed on a text or a call before that rule is judged again.
+function closingType(commitment, prior) {
+  const type = prior.check === THREAD_BASIS ? 'sms' : CHECKER_TYPE[prior.record_type];
+  return commitment.kind === 'schedule_visit' && type !== 'visit' ? null : type;
+}
+
 // Whether an ai-check close still stands, with no model call (called by refreshFulfillment's re-judge): the
 // promise is still the one judged, the call still has the customer it was judged for, and — by re-running the
 // SAME evidence path that admitted the proof — the cited record is still an admissible witness and still reads
@@ -442,7 +451,7 @@ async function aiCloseStands(conn, commitment, call, prior) {
   // A close judged for a customer stands only while the call still has that customer; one judged by phone, only while
   // the call still has no customer and its gate is on.
   if (prior.promise_md5 !== promiseMd5(commitment) || !identityOf(call?.customer_id).stands(prior, call)) return false;
-  const checkerType = prior.check === THREAD_BASIS ? 'sms' : CHECKER_TYPE[prior.record_type];
+  const checkerType = closingType(commitment, prior);
   if (!checkerType || !UUID_RE.test(String(prior.record_id))) return false;
   const state = await witnessState(conn, commitment, { ref: refOf(checkerType, prior.record_id), thread: prior.check === THREAD_BASIS });
   // A human message after the cited record (and after everything the close read) reopens it: the later

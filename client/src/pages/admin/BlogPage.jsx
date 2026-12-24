@@ -567,7 +567,7 @@ function BlogPage() {
     return (
       <>
         <AdminCommandHeader
-          title="Content editor"
+          title="Blog"
           icon={Newspaper}
           action={{ label: "Back", variant: "ghost", onClick: () => openPost(null) }}
         />

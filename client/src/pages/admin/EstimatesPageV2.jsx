@@ -56,9 +56,7 @@ import {
 } from "../../components/admin/EstimateSendDialog";
 import CustomerEstimatesPanel from "./CustomerEstimatesPanel";
 import ServiceOutlineComposerModal from "../../components/admin/ServiceOutlineComposerModal";
-import WinLossSlicesCard from "./WinLossSlicesCard";
-import SourcePerformanceCard from "./SourcePerformanceCard";
-import PipelineAnalytics, {
+import {
   isFollowUpOverdueEstimate,
   isGoingColdEstimate,
   isPickReasonEstimate,
@@ -122,7 +120,6 @@ import {
   DollarSign,
   Pencil,
   AlertTriangle,
-  ChevronDown,
 } from "lucide-react";
 import { GmailMark, WavesMark } from "../../components/admin/brandMarks";
 import EstimateSoldByRow from "../../components/admin/EstimateSoldByRow";
@@ -141,7 +138,7 @@ import {
   scheduleMenuItem,
   useEstimateToggles,
 } from "./estimateRowActions";
-import { EstimateResultsChart } from "./quotes/QuoteCharts";
+import { EstimateCharts } from "./quotes/QuoteCharts";
 import { estimateListWords, estimateSearchFinds, readEstimateSearch } from "./quotes/estimateSearch";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
@@ -187,9 +184,9 @@ function isPipelineVisibleQuote(e) {
 
 function estimatePipelineFetchPaths(filter, selectedQuote) {
   if (selectedQuote) return [`/admin/estimates?selectedQuote=${encodeURIComponent(selectedQuote)}&archived=all&limit=1&pricingRisk=1`];
-  // limit=all → server-side ESTIMATE_LIST_LIMIT cap. PipelineAnalytics
-  // computes all-time KPIs from this list, so a numeric page-size here would
-  // silently truncate the funnel once the table outgrows it.
+  // limit=all → server-side ESTIMATE_LIST_LIMIT cap. The Open chart
+  // counts every open estimate from this list, so a numeric page-size here would
+  // silently undercount once the table outgrows it.
   const base = `limit=all&pricingRisk=1`;
   if (filter === "archived") {
     return [`/admin/estimates?archived=only&${base}`];
@@ -218,7 +215,7 @@ async function fetchEstimatePipelineRows(filter, selectedQuote) {
   };
 }
 
-// The rows PipelineAnalytics counts, on desktop and phone: the open pipeline plus archived wins (won = won forever).
+// The rows the list and the Open chart count, on desktop and phone: the open pipeline plus archived wins (won = won forever).
 async function fetchEstimateAnalyticsRows() {
   const [pipeline, archivedAccepted = {}] = await Promise.all([
     fetchEstimatePipelineRows("all"),
@@ -1929,7 +1926,6 @@ function EstimateSearchBox({ search, onChange }) {
 function EstimateLoadedScopeNote({
   enabled = true,
   truncated,
-  metrics = false,
 }) {
   if (!enabled || !truncated) return null;
   return (
@@ -1937,9 +1933,7 @@ function EstimateLoadedScopeNote({
       role="status"
       className="mb-3 px-3 py-2 rounded-sm border-hairline border-zinc-300 bg-zinc-50 text-ui-body text-ink-secondary"
     >
-      {metrics
-        ? "Showing the most recent estimates only — the list hit its size cap, so these KPIs may undercount older offers."
-        : "Showing the most recent estimates only — the loaded list hit its size cap. Search, filters, and page counts apply to this set."}
+      Showing the most recent estimates only — the loaded list hit its size cap. Search, filters, and page counts apply to this set.
     </div>
   );
 }
@@ -2200,7 +2194,7 @@ function EstimatePipelineViewV2({
   const controls = (
     <>
       <EstimateSearchBar preview={tableControlsEnabled} {...{ search, setSearch, sort, setSort }} setPage={paging.setPage} />
-      <QuoteTotals listRows={estimates} searching={Boolean(search.trim())} filter={filter} setFilter={setFilter} setPage={paging.setPage} />
+      <EstimateCharts hidden={Boolean(search.trim())} {...{ loading, estimates, error }} truncated={estimatesTruncated} onList={(list) => { setFilter(list); paging.setPage(1); }} />
     </>
   );
   if (loading) {
@@ -3589,64 +3583,6 @@ function EmptyQuoteList({ selectedQuote, hasRows }) {
   </>;
 }
 
-// The reports, at every width. Closed until tapped, and it loads its own rows then: on Archived the phone list
-// holds only archived quotes. A tile closes it and shows its quotes. `listRows` changes when the list reloads.
-function QuoteTotals({ listRows, searching, filter, setFilter, setPage }) {
-  const ref = useRef(null);
-  const [open, setOpen] = useState(false);
-  const [range, setRange] = useState("all");
-  const [attempt, setAttempt] = useState(0);
-  const [totals, setTotals] = useState(null);
-  const [error, setError] = useState(null);
-  useEffect(() => {
-    if (!open) return undefined;
-    let alive = true;
-    setError(null);
-    fetchEstimateAnalyticsRows()
-      .then((loaded) => alive && setTotals(loaded))
-      .catch((err) => alive && setError(err));
-    return () => { alive = false; };
-  }, [open, listRows, attempt]);
-  const [picked, setPicked] = useState(null);
-  // A tile types its list in the search box, which drops any date typed there: the tiles count every date.
-  const pickFilter = (next) => {
-    setOpen(false);
-    setPicked(next);
-    setFilter(next);
-    setPage(1);
-    ref.current?.scrollIntoView?.({ block: "start" });
-  };
-  // The search box is off the top of the screen after a tile, so the list is named here too.
-  const tileLabel = picked === filter && estimateListWords(filter);
-  return (
-    <section ref={ref} aria-label="Quote totals" className="mb-3 scroll-mt-20 md:scroll-mt-44">
-      <EstimateResultsChart hidden={searching} />
-      <Button aria-expanded={open} onClick={() => setOpen(!open)} className="w-full justify-between">
-        Quote totals
-        <ChevronDown size={16} aria-hidden className={cn(open && "rotate-180")} />
-      </Button>
-      {open && error && (
-        <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)} className="mt-3">Could not load the quote totals.</ActionFeedback>
-      )}
-      {open && !error && !totals && <div className="p-6 text-center text-ink-secondary">Loading totals…</div>}
-      {open && !error && totals && (
-        <div className="mt-3">
-          <EstimateLoadedScopeNote truncated={totals.truncated} metrics />
-          <PipelineAnalytics estimates={totals.rows} activeFilter={filter} onFilterChange={pickFilter} dateRange={range} onDateRangeChange={setRange} />
-          <WinLossSlicesCard />
-          <SourcePerformanceCard />
-        </div>
-      )}
-      {!open && tileLabel && (
-        <div className="mt-3 flex items-center justify-between gap-2">
-          <span>Showing: {tileLabel}</span>
-          <Button variant="ghost" onClick={() => pickFilter("all")}>Show all</Button>
-        </div>
-      )}
-    </section>
-  );
-}
-
 const OPEN_ESTIMATES = "estimates:open";
 
 // The open estimates as last seen, held until the server first answers.
@@ -3882,9 +3818,7 @@ function EstimatesMobileListView({
       <ActionNotice notice={notice} />
 
       <div hidden={Boolean(selectedQuote)}>
-      <QuoteTotals
-        listRows={estimates} searching={Boolean(search.trim())} filter={filter} setFilter={setFilter} setPage={paging.setPage}
-      />
+      <EstimateCharts hidden={Boolean(search.trim())} {...{ loading: blank, estimates, error }} truncated={estimatesTruncated} onList={(list) => { setFilter(list); paging.setPage(1); }} />
       {/* Result count — mirrors Customers */}
       <div className="u-nums text-ui-body text-ink-tertiary text-right mb-3 mt-3">
         {flat.length} result{flat.length !== 1 ? "s" : ""}

@@ -64,7 +64,6 @@ function makeRequest({ reportFlow = false, asks = { enabled: true, lane: 'pest',
     }
     if (bare.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false, scaleLabels: null };
     if (bare.endsWith('/tech-tips')) return { available: false };
-    if (bare.endsWith('/promises')) return { available: false, promises: [] };
     if (bare.endsWith('/blog-posts')) return { available: false, posts: [] };
     if (bare.endsWith('/photos')) return { photos: [] };
     if (bare.endsWith('/treatment-zone')) return { enabled: true, treatmentZone: null };

@@ -412,7 +412,7 @@ function canonicalServiceTypeForProfile(serviceProfile = {}, fallback = 'Estimat
   if (key === 'rodent_trapping') return 'Rodent Trapping Service';
   if (key === 'rodent_exclusion') return 'Rodent Exclusion Service';
   if (key === 'rodent_sanitation') return 'Rodent Sanitation Service';
-  if (key === 'rodent_dead_animal_removal') return 'Dead Rodent Removal & Odor Treatment';
+  if (key === 'rodent_dead_animal_removal') return 'Dead Rodent Removal';
   if (key === 'rodent_bait') return 'Rodent Bait';
   return cappedServiceType(fallback);
 }
@@ -3105,9 +3105,17 @@ async function releaseExpiredReservations() {
  * opts: { estimateId, scheduledServiceId, holdMinutes? }
  * returns: { scheduledServiceId, expiresAt }
  */
-async function extendReservation({ estimateId, scheduledServiceId, holdMinutes = DEFAULT_HOLD_MINUTES, revalidateEstimate = null }) {
+async function extendReservation({ estimateId, scheduledServiceId, holdMinutes = DEFAULT_HOLD_MINUTES, revalidateEstimate = null, revalidateHold = null }) {
   const grace = commitGraceMinutes();
   const holdMins = Math.max(1, Math.min(120, Number(holdMinutes) || DEFAULT_HOLD_MINUTES));
+
+  const refuseNoBooking = (response) => {
+    if (!response) return;
+    const err = new Error('estimate cannot be self-booked');
+    err.code = 'ESTIMATE_NO_BOOKING';
+    err.response = response;
+    throw err;
+  };
 
   return db.transaction(async (trx) => {
     // Unlocked pre-read ONLY to key rung 1's date — mirrors commitReservation's
@@ -3119,7 +3127,7 @@ async function extendReservation({ estimateId, scheduledServiceId, holdMinutes =
       .where({ id: scheduledServiceId, source_estimate_id: estimateId })
       .whereNull('customer_id')
       .whereNotNull('reservation_expires_at')
-      .first('id', 'scheduled_date', 'service_type', 'service_key_snapshot', 'notes', 'reservation_service_mix');
+      .first('id', 'scheduled_date');
     if (!preRow) {
       const err = new Error('reservation not found');
       err.code = 'RESERVATION_NOT_FOUND';
@@ -3197,15 +3205,7 @@ async function extendReservation({ estimateId, scheduledServiceId, holdMinutes =
       // row lock, and these shapes live in estimate_data — which the
       // viewability predicate above does not re-derive. The route owns the
       // predicate and the response bodies; this only enforces the verdict.
-      if (typeof revalidateEstimate === 'function') {
-        const refusal = await revalidateEstimate(estimate, trx, { holdRow: preRow });
-        if (refusal) {
-          const err = new Error('estimate cannot be self-booked');
-          err.code = 'ESTIMATE_NO_BOOKING';
-          err.response = refusal;
-          throw err;
-        }
-      }
+      if (typeof revalidateEstimate === 'function') refuseNoBooking(await revalidateEstimate(estimate, trx));
       if (extendData?.estimatorEngine?.callLogId) {
         await trx('call_log').where({ id: extendData.estimatorEngine.callLogId }).forUpdate().first('id');
         if (await callSideBlockForEstimateData(trx, extendData, { estimateStatus: estimate.status })) {
@@ -3250,6 +3250,8 @@ async function extendReservation({ estimateId, scheduledServiceId, holdMinutes =
       err.code = 'RESERVATION_NOT_FOUND';
       throw err;
     }
+
+    if (revalidateHold) refuseNoBooking(revalidateHold(estimate, row));
 
     if (row._hold_limit_reached) {
       const err = new Error('Your time-slot hold has reached its limit — pick a time again');
@@ -3499,6 +3501,7 @@ module.exports = {
   releaseEstimateHolds,
   releaseExpiredReservations,
   extendReservation,
+  heldFirstVisitServiceForRow,
   // Commit-time grace window: RESERVATION_COMMIT_GRACE_MINUTES is the
   // resolved-at-require-time default; commitGraceMinutes() is the call-time
   // resolver every gate in this module actually uses — tests set

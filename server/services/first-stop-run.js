@@ -161,4 +161,4 @@ function homesAhead(run, senderId, toldIds = new Set()) {
   return others.length ? Object.fromEntries(others.map((v) => [v.id, v.stamp])) : null;
 }
 
-module.exports = { homeStamp, blockAround, loadRun, runSpeaksForQuietHome, homesAhead };
+module.exports = { homeStamp, drivingOrder, blockAround, loadRun, runSpeaksForQuietHome, homesAhead };

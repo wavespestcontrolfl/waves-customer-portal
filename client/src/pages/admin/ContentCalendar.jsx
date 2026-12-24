@@ -37,12 +37,14 @@ const statusLabel = item => {
   if (item.status === "pending_review" && item.astroStatus === "live") return "Live, sharing to social";
   return BLOG_STATUS_LABELS[item.status] || words(item.status);
 };
+// A run that failed and a social post its check rejected both read red.
+const FAILED = new Set(["failed", "compliance_rejected"]);
 // A schedule the run has not started, or one it parked as failed, can be withdrawn.
 const UNSCHEDULABLE = new Set(["pending", "failed"]);
 // A social post can be withdrawn only while it waits for its time.
 // Social: the states the scheduler still picks up (nothing has posted yet).
 const canUnschedule = item => item.type === "blog" ? UNSCHEDULABLE.has(item.status) : item.type === "social" && ["pending", "dry_run"].includes(item.status);
-// Calendar -> Schedule Social: a saved Social Studio draft posts its own row at
+// Calendar -> Schedule social: a saved Social Studio draft posts its own row at
 // the chosen time; with none picked, a typed title makes a new post (SOC-01).
 const scheduleSavedDraft = (postId, scheduledFor) => adminFetch("/admin/content/schedule-social", {
   method: "POST",
@@ -342,8 +344,8 @@ export default function ContentCalendar() {
           <DayReveal key={selectedDay}>
             <Card className="p-4">
               <h3 className="m-0 mb-3 text-ui-body font-medium text-zinc-900">{new Date(month.year, month.month, selectedDay).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</h3>
-              <ActionSlider label="Schedule on this day" className="mb-3" actions={["Blog", "Social"].map(kind => (
-                { key: kind, label: `Schedule ${kind}`, onClick: () => openSchedule(kind.toLowerCase(), selectedDay) }
+              <ActionSlider label="Schedule on this day" className="mb-3" actions={["blog", "social"].map(kind => (
+                { key: kind, label: `Schedule ${kind}`, onClick: () => openSchedule(kind, selectedDay) }
               ))} />
               {noteLine}
               {getItemsForDay(selectedDay).map((item, i) => (
@@ -352,7 +354,7 @@ export default function ContentCalendar() {
                     <div className="break-words font-medium text-zinc-900">{item.title}</div>
                     <div className="text-ink-secondary">
                       {platformNames(item.platforms) || TYPE_LABELS[item.type]}{" · "}
-                      <span className={item.status === "failed" ? "text-alert-fg" : undefined}>{statusLabel(item)}</span>
+                      <span className={FAILED.has(item.status) ? "text-alert-fg" : undefined}>{statusLabel(item)}</span>
                     </div>
                   </div>
                   {canUnschedule(item) && (

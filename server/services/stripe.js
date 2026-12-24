@@ -2188,13 +2188,12 @@ const StripeService = {
       // reuse the existing failed row instead of inserting a duplicate,
       // which would seed duplicate retry-queue entries.
       const failureLockScope = piIdFromErr || effectiveIdempotencyKey;
-      // The classified throws below must survive even when THIS write
-      // fails (DB blip): losing the AMBIGUOUS/SCA classification would
-      // make callers treat the error as a safe decline and arm a
+      // The classified throws below must survive even when THIS write fails (DB blip): losing the AMBIGUOUS/SCA
+      // classification would make callers treat the error as a safe decline and arm a
       // fresh-key retry — the exact double-charge vector being closed.
       let failedRecord = null;
       try {
-        failedRecord = await db.transaction(async (trx) => {
+        const saveFailedRow = () => db.transaction(async (trx) => {
         await trx.raw(
           'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))',
           ['stripe.pi.payment', String(failureLockScope)],
@@ -2236,7 +2235,7 @@ const StripeService = {
           }
         }
 
-        const [row] = await trx('payments').insert({
+        return (await trx('payments').insert({
           customer_id: customerId,
           payment_method_id: card.id,
           processor: 'stripe',
@@ -2268,9 +2267,9 @@ const StripeService = {
             // gets payment_date of the rung day, not the month owed).
             ...(metadata.billed_month ? { billed_month: metadata.billed_month } : {}),
           }, err, card)),
-        }).returning('*');
-        return row;
+        }).returning('*'))[0];
         });
+        failedRecord = await saveFailedRow().catch(saveFailedRow); // once more: without the row, the retry rules cannot see this refusal
       } catch (recordErr) {
         logger.error(`[stripe] Could not record failed-charge row for ${customerId} (key ${effectiveIdempotencyKey}): ${recordErr.message}`);
       }

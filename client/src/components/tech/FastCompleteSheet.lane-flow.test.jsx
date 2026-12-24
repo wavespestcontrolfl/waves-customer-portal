@@ -68,7 +68,6 @@ function makeRequest({
     }
     if (path.endsWith('/tech-rating-allowed')) return { allowed: false };
     if (path.endsWith('/tech-tips')) return { available: false };
-    if (path.split('?')[0].endsWith('/promises')) return { available: false, promises: [] };
     if (path.split('?')[0].endsWith('/blog-posts')) return { available: false, posts: [] };
     if (path.endsWith('/photos')) return { photos: [] };
     if (path.split('?')[0].endsWith('/treatment-zone')) return typeof trace === 'function' ? trace(path, options) : trace;
@@ -103,7 +102,7 @@ function addProduct(name, amount, how = null) {
 async function generate(note = NOTE) {
   fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: note } });
   // Generate holds (disabled, its reason in the footer) while the visit's
-  // photos and promises load, and a click before then does nothing: wait for
+  // photos load, and a click before then does nothing: wait for
   // it to be live (the CI flake of 2026-10-03, reproduced with a slow photos
   // read).
   await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });

@@ -18,8 +18,7 @@ import FoldCard from "../FoldCard";
 import { KpiStrip, KpiTile } from "../KpiTile";
 import FunnelBySource from "../FunnelBySource";
 import LeadSourceActions from "../LeadSourceActions";
-import LeadReportCards from "../LeadReportCards";
-import { CallsThisMonth } from "../CallReports";
+import { CallProcessingCard, CallsThisMonth } from "../CallReports";
 import ServiceLineTiles from "../ServiceLineTiles";
 
 const periodTag = (feed, kpis) => feed?.period?.label || kpis?.periodLabel || "This month";
@@ -200,7 +199,7 @@ export default function GrowthSection({
           <FunnelBySource data={leadFunnel} view={funnelView} onView={setFunnelView} />
         </DashboardFeed>
       </FoldCard>
-      <LeadReportCards reports={leadReports} feed={feed} />
+      <CallProcessingCard reports={leadReports} feed={feed} />
     </DashboardSection>
   );
 }

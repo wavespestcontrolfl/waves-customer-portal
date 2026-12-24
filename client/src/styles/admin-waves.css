@@ -677,6 +677,10 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
 html.admin-app:has(.admin-shell-v2) .waves-fig .ui-card { border-radius: 24px; }
 html.admin-app:has(.admin-shell-v2) .waves-line-stroke { fill: none; stroke: var(--waves-bar); stroke-width: 3px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 html.admin-app:has(.admin-shell-v2) .waves-line-bad { stroke: var(--waves-ring-alert); }
+html.admin-app:has(.admin-shell-v2) .waves-line-soft { stroke: var(--waves-bar-soft); }
+html.admin-app:has(.admin-shell-v2) .waves-line-open { stroke-dasharray: 1 8; }
+html.admin-app:has(.admin-shell-v2) .waves-line-zero { stroke: var(--border-default); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+html.admin-app:has(.admin-shell-v2) .waves-line i.waves-line-below { background: var(--waves-ring-alert); }
 html.admin-app:has(.admin-shell-v2) .waves-line i { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 999px; background: var(--waves-bar); }
 html.admin-app:has(.admin-shell-v2) .waves-fig-track { display: block; height: 14px; overflow: hidden; border-radius: 999px; background: var(--waves-bar-track); }
 html.admin-app:has(.admin-shell-v2) .waves-fig-track i { display: block; height: 100%; border-radius: 999px; background: var(--waves-bar); transform-origin: left; }
@@ -1046,8 +1050,10 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
 .admin-shell-v2 .waves-cs-contact-actions:empty { display: none; }
 /* A long plain email shortens so Details stays in view. */
 .admin-shell-v2 .waves-cs-contact-actions.u-mobile-slider.u-mobile-slider > span:not(:first-child) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* A picked tip or blog post sits on the light blue fill here, so its wording takes the button's own text color. */
+/* A picked tip or blog sits on the light blue fill here, so its wording and its × take the button's own text color. */
 .admin-shell-v2 .ui-action.tech-visit-action.tech-visit-tip[aria-pressed='true'] .tech-visit-tip-copy { color: inherit; }
+.admin-shell-v2 .tech-picked > .ui-action.tech-visit-action.tech-picked-remove { color: var(--waves-ocean); }
+html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .tech-picked > .ui-action.tech-visit-action.tech-picked-remove { color: var(--tech-selected-fg); }
 @media (min-width: 768px) {
   .admin-shell-v2 .waves-cs-contact-actions { flex-wrap: wrap; }
 }

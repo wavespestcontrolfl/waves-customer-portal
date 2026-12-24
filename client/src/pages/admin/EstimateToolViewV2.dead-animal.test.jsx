@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Dead Rodent Removal & Odor Treatment (GATE_DEAD_ANIMAL_REMOVAL, new quotes only) on the staff estimator. The choice sits in
+// Dead Rodent Removal (GATE_DEAD_ANIMAL_REMOVAL, new quotes only) on the staff estimator. The choice sits in
 // the rodent section next to Rodent Sanitation, renders only when the rodent_dead_animal_removal read says the gate is on,
 // carries a required Access select with NO default, and sends `RODENT_DEAD_ANIMAL` plus `options.deadAnimalAccess` on the
 // calculate request - or nothing, byte for byte as before. The client never sends a "riding" value: the engine decides it.
@@ -14,7 +14,7 @@ vi.setConfig({ testTimeout: 30000 });
 vi.mock("../../components/admin/EstimateSendDialog", () => ({ useEstimateSend: () => vi.fn() }));
 
 const ADDRESS = "500 Example Court, Venice, FL 34285";
-const LABEL = "Dead Rodent Removal & Odor Treatment";
+const LABEL = "Dead Rodent Removal";
 const ACCESS_LABELS = [
   "Choose access",
   "Easy reach (garage, crawl-space opening, under a cabinet, attic floor near the hatch)",
