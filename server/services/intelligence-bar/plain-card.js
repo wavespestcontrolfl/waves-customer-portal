@@ -281,6 +281,17 @@ function factsOf(contract, alreadySaid, off = new Map()) {
     // The same words twice (a cut copy ends in an ellipsis) are said once.
     .filter((fact, n, all) => fact.value.length < 8 || !all.some((other, m) => m !== n && other.value.includes(fact.value.replace(/…$/, '')) && (other.value.length > fact.value.length || m < n)));
 }
+/** Which visits the card changes: a list, or a list for each technician. Never cut, so two approvals never read the same. */
+function stopRows(preview) {
+  const stops = preview.stops || preview.ordered_stops || [];
+  const pairs = Array.isArray(stops) ? stops.map((stop) => [null, stop]) : Object.entries(stops).flatMap(([tech, list]) => [].concat(list).map((stop) => [tech, stop]));
+  return pairs.filter(([, stop]) => stop && typeof stop === 'object').map(([tech, stop]) => {
+    return {
+      label: stop.customer || stop.customer_name || tech || 'Visit',
+      value: [stop.service_type || stop.service, plainDay(stop.scheduled_date || stop.date), stop.time_window, stop.current_address].filter(Boolean).map(sentence).join(', '),
+    };
+  });
+}
 const asRow = (fact) => ({ label: label(fact.key), value: WRITTEN.test(fact.key) ? fact.value : sentence(fact.value) });
 
 /** One 'key: value' line of the contract in plain dates, or null. */
@@ -300,10 +311,13 @@ function commonWords({ params, preview, contract }) {
   const always = facts.filter((f) => f.kind === 'billing' || f.kind === 'comms');
   const others = facts.filter((f) => !always.includes(f)).slice(0, Math.max(MANY - always.length, 0));
   const kept = lines.slice(0, Math.max(MANY - always.length - others.length, 3));
-  const more = kept.length < lines.length || always.length + others.length < facts.length;
+  const stops = stopRows(preview);
+  // A fact with parts that no row above spells out is still named as being there.
+  const unread = contract.effects.some((e) => !isSentence(e.label) && /^[^:]+: .*[{}]/.test(e.label) && !(stops.length && /^(ordered )?stops: /i.test(e.label)));
+  const more = unread || kept.length < lines.length || always.length + others.length < facts.length;
   return {
     title: `${title}?`, place,
-    rows: [...always, ...others].map(asRow),
+    rows: [...always.map(asRow), ...stops, ...others.map(asRow)],
     lines: [...kept, more && 'There is more under Show details.'],
     button: title.length <= 28 ? title : 'Confirm', done: 'The change went through.', not_done: 'That did not go through.', says: [],
   };

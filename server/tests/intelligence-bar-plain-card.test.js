@@ -174,3 +174,19 @@ test('a bill that account credit covers is never called a charge', () => {
   expect(`${card.title} ${card.button}`).not.toMatch(/charge/i);
   expect(card.done).toBe('Account credit paid the bill. No card was charged.');
 });
+
+test('assigning visits names each one, so two approvals for different customers never read the same', () => {
+  const params = { service_ids: ['v1', 'v2'], technician_name: 'Tech Two' };
+  const preview = {
+    proposal: true, would_assign_to: 'Tech Two', stop_count: 2,
+    stops: [{ id: 'v1', customer: 'Sam Rivera', service_type: 'Lawn Care', scheduled_date: new Date('2026-12-29T05:00:00Z') }, { id: 'v2', customer: 'Kim Lake', service_type: 'Pest Control', scheduled_date: '2026-12-30' }],
+  };
+  const contract = AuthorizationContract.buildContract({ toolName: 'assign_technician', params, displayParams: params, preview });
+  expect(plainCard({ toolName: 'assign_technician', params, preview, contract }).rows)
+    .toEqual(expect.arrayContaining([{ label: 'Sam Rivera', value: 'Lawn Care, Tue, Dec 29' }, { label: 'Kim Lake', value: 'Pest Control, Wed, Dec 30' }]));
+});
+
+test('a detail with parts that no row spells out points to Show details', () => {
+  const contract = contractOf({ effects: [{ kind: 'operational', label: 'old plan: { name: Gold; visits: 4 }' }] });
+  expect(said(plainCard({ toolName: 'a_tool_with_no_words', preview: {}, contract }))).toMatch(/more under Show details/);
+});
