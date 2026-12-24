@@ -169,6 +169,7 @@ export function SmsTemplatesTabV2({ onUnsaved }) {
         body: JSON.stringify({ body }),
       });
       setTemplates((prev) => prev.map((t) => (t.id === id ? { ...t, body } : t)));
+      setIssuesAttempt((n) => n + 1);
       // Text typed while the save ran stays open.
       setDrafts((prev) => (prev[id] === body ? { ...prev, [id]: undefined } : prev));
     } catch (err) {
@@ -347,6 +348,7 @@ export function SmsTemplatesTabV2({ onUnsaved }) {
       setTemplates((prev) =>
         prev.map((x) => (x.id === t.id ? { ...x, is_active: !t.is_active } : x)),
       );
+      setIssuesAttempt((n) => n + 1);
     } catch (err) {
       setToggleError(`Could not update ${t.name}: ${err.message || "Request failed"}`);
     } finally {

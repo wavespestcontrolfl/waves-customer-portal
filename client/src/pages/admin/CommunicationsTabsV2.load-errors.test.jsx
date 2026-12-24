@@ -603,6 +603,28 @@ describe("finding a text template", () => {
     expect(screen.queryByText("Needs fixing")).not.toBeInTheDocument();
   });
 
+  it("checks Needs fixing again after a template is switched or saved", async () => {
+    let problems = [issue];
+    stubFetch(({ path, method }) => {
+      if (method === "PUT") { problems = []; return json({}); }
+      if (path === "/api/admin/sms-templates") return json({ templates: list });
+      return json(path.endsWith("/variants") ? { variants: [] } : { issues: problems });
+    });
+    render(<SmsTemplatesTabV2 />);
+    await screen.findByText("Needs fixing");
+    fireEvent.click(screen.getByRole("switch", { name: "Disable Bill late", hidden: true }));
+    await waitFor(() => expect(screen.queryByText("Needs fixing")).not.toBeInTheDocument());
+
+    problems = [issue];
+    cleanup();
+    render(<SmsTemplatesTabV2 />);
+    await screen.findByText("Needs fixing");
+    await open("Bill late");
+    fireEvent.change(screen.getByLabelText("Bill late text"), { target: { value: "Your balance is due" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByText("Needs fixing")).not.toBeInTheDocument());
+  });
+
   it("opens the template an alert link names", async () => {
     window.location.hash = "#tab=templates&key=bill_late";
     load();
