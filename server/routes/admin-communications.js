@@ -2206,6 +2206,11 @@ async function matchesCustomerOrCallbackTarget(db, customer, normalizedTo, relat
 // POST /api/admin/communications/call — initiate an outbound call via Twilio.
 // Named so the bell's Call button runs this same handler (placeCallFromAlert below).
 // A technician's call rings their own cell or no phone at all, never the office's.
+// `ownCell` (a number tapped in an Ask answer, owner 2026-12-24) holds an office login to the same rule: with no cell
+// saved it is refused, not rung on the owner's phone. The owner's own login keeps that phone.
+const ringsOwnCellOnly = (req) => isTechnicianRequest(req)
+  || (req.body?.ownCell === true && !require('../services/intelligence-bar/ib-access').ibFullAccess(req));
+
 async function resolveCallBridgePhone({ relatedCommitmentId, technicianId, adminPhone, ownCellOnly = false }) {
   if (relatedCommitmentId || ownCellOnly) {
     const staff = await db('technicians').where({ id: technicianId, employment_status: 'active' }).first('id', 'phone');
@@ -2279,7 +2284,7 @@ async function callHandler(req, res, next) {
     if (toLast10 && adminPhoneKeys.has(toLast10)) {
       return res.status(400).json({ error: 'to must be a customer phone, not the admin bridge phone' });
     }
-    const bridgeResolved = await resolveCallBridgePhone({ relatedCommitmentId, technicianId: req.technicianId, adminPhone, ownCellOnly: isTechnicianRequest(req) });
+    const bridgeResolved = await resolveCallBridgePhone({ relatedCommitmentId, technicianId: req.technicianId, adminPhone, ownCellOnly: ringsOwnCellOnly(req) });
     if (bridgeResolved.errorStatus) return res.status(bridgeResolved.errorStatus).json({ error: bridgeResolved.error });
     const bridgePhone = bridgeResolved.bridgePhone;
     if (normalizePhone(to) === normalizePhone(bridgePhone)) {
@@ -4442,11 +4447,19 @@ Goals:
 - Keep the Waves style: warm, neighborly, genuine, plain-spoken, and solution-oriented.
 - Keep it concise for SMS. Do not make it longer unless clarity requires it.
 
+The draft may be raw speech-to-text. Clean it up:
+- Remove filler words ("um", "uh", "er", and verbal-tic "like" / "you know") and accidental repeats.
+- Apply spoken self-corrections, keeping only the final version (e.g. "Tuesday, no wait Wednesday" -> "Wednesday").
+- Fix run-on sentences. Keep existing paragraph breaks, and put a blank line at a clear topic shift in a longer message.
+- If a name is a clear mishearing of the customer's name below, use the spelling below. Never add a name that is not in the draft.
+
 Rules:
 - Preserve the operator's exact meaning, facts, dates, prices, names, addresses, links, phone numbers, promises, and instructions.
+- Keep every number, clock time, gate code, and negation ("not", "no", "never") exact, apart from a spoken self-correction. Keep an amount spelled out in words exactly as written.
 - Do not invent details, offers, discounts, arrival windows, guarantees, diagnoses, or commitments.
 - Do not add emojis, hashtags, markdown, labels, greetings that were not implied, or a sign-off unless the draft already has one.
 - If the draft includes STOP/opt-out, payment, legal, safety, or scheduling language, keep that meaning intact.
+- Use plain ASCII punctuation: straight quotes, and no em dashes.
 - Return only the rewritten SMS body.
 
 ${customerSummary}

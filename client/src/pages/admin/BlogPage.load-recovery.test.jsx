@@ -15,7 +15,6 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 it('distinguishes unavailable posts from an empty list and retries', async () => {
   let unavailable = true;
   vi.stubGlobal('fetch', vi.fn(async (url) => {
-    if (String(url).includes('/blog/analytics')) return new Response(JSON.stringify({ byStatus: {} }));
     return new Response(JSON.stringify(unavailable ? { error: 'Temporarily unavailable' } : { posts: [], counts: {} }), { status: unavailable ? 503 : 200 });
   }));
   render(<MemoryRouter initialEntries={['/admin/blog?tab=posts']}><BlogPage /></MemoryRouter>);

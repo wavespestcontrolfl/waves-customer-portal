@@ -227,10 +227,6 @@ async function main() {
             ],
             likelyReviewers: [],
           };
-        else if (url.pathname === "/api/admin/gbp/locations")
-          body = { locations: [location] };
-        else if (url.pathname === "/api/admin/gbp/updates")
-          body = { updates: [] };
         else if (url.pathname === "/api/admin/review-requests/tech-voice-drafts")
           body = {
             days: 14,
@@ -359,7 +355,7 @@ async function main() {
           res.url().endsWith("/admin/reviews/send-request"),
         ),
         sheet
-          .getByRole("button", { name: "Send Check-In", exact: true })
+          .getByRole("button", { name: "Send", exact: true })
           .click(),
       ]);
       const write = report.requests
@@ -410,16 +406,7 @@ async function main() {
         ],
       );
       await capture("incentives-match");
-      await page.getByRole("button", { name: "GBP", exact: true }).click();
-      await page.getByText("Waves Pest Control", { exact: true }).waitFor();
-      await capture("gbp");
-      const rating = page.getByRole("button", { name: /Sarasota/ }).getByText("4.9", { exact: true });
-      assert.ok(await rating.evaluate((node) => getComputedStyle(node).color !== getComputedStyle(node.closest("button")).backgroundColor), "selected location rating must contrast with its button");
-      await page.getByRole("button", { name: "Info", exact: true }).click();
-      await page.getByLabel("Business Name", { exact: true }).fill("Waves Pest Control");
-      await capture("gbp-profile");
-      await page.getByRole("button", { name: "Queue", exact: true }).click();
-      await capture("gbp-updates");
+      assert.equal(await page.getByRole("button", { name: "GBP", exact: true }).count(), 0, "the GBP tab is gone");
       await context.close();
     }
     assert.deepEqual(report.unmatched, []);

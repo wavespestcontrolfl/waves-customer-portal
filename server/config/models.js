@@ -331,6 +331,8 @@ const DEFAULTS = Object.freeze({
   OPENAI_EMBEDDING: 'text-embedding-3-small',
   OPENAI_SMS_DRAFT: 'gpt-5.6-luna',
   SMS_SONNET: 'claude-sonnet-5-5',
+  // The message box's star (Rewrite), which also cleans up dictation (owner 2026-12-24: Opus 5.6).
+  SMS_TONE_REWRITE: 'claude-opus-5-6',
   GEMINI_IMAGE_PRO: 'gemini-3-pro-image',
   GEMINI_IMAGE_BEST: 'gemini-3.1-flash-image-preview',
   GEMINI_IMAGE_STABLE: 'gemini-2.5-flash-image',
@@ -545,6 +547,7 @@ const EMBEDDING_DIMS = 1536; // must match knowledge_embeddings vector(1536)
 // deepest-reasoning model (falls back to FLAGSHIP on refusal).
 const OPENAI_SMS_DRAFT = process.env.MODEL_OPENAI_SMS_DRAFT || DEFAULTS.OPENAI_SMS_DRAFT;
 const SMS_SONNET       = process.env.MODEL_SMS_SONNET       || DEFAULTS.SMS_SONNET;
+const SMS_TONE_REWRITE = process.env.MODEL_SMS_TONE_REWRITE || DEFAULTS.SMS_TONE_REWRITE;
 
 // Path 1 overflow rebalance (owner 2026-12-01): follow OPENAI_BALANCED / OPENAI_FAST with per-lane env overrides.
 const OPENAI_EVENTS_INGEST    = process.env.MODEL_EVENTS_INGEST      || OPENAI_BALANCED;
@@ -666,7 +669,7 @@ const ROUTES = Object.freeze({
   // drafts EVERY SMS lane, GPT (Sol via the highStakes fallback) backs it up.
   smsDraftDefault:   Object.freeze({ provider: PROVIDER.ANTHROPIC, model: SMS_SONNET }),       // default draft; OpenAI Sol backup
   smsDraftSaveSale:  Object.freeze({ provider: PROVIDER.ANTHROPIC, model: SMS_SONNET }),       // cancel/complaint draft; OpenAI Sol backup
-  smsToneRewrite:    Object.freeze({ provider: PROVIDER.ANTHROPIC, model: SMS_SONNET }),       // tone rewrite; OpenAI Terra backup
+  smsToneRewrite:    Object.freeze({ provider: PROVIDER.ANTHROPIC, model: SMS_TONE_REWRITE, effort: 'low' }), // tone rewrite + dictation cleanup; OpenAI Terra backup
   // SMS scheduling decide step (owner ruling 2026-10-02, sms-scheduling-decide.js):
   // single leg, no automatic fallback — a miss records an error row and the
   // text stays with staff, exactly as today. Shadow behind GATE_SMS_SCHEDULING_DECIDE.
@@ -1088,6 +1091,7 @@ module.exports = {
   OPENAI_EMBEDDING,
   EMBEDDING_DIMS,
   SMS_SONNET,
+  SMS_TONE_REWRITE,
   GEMINI_VISION_BEST,
   GEMINI_PHOTO_ID_PEST,
   GEMINI_LAWN_ASSESSMENT,

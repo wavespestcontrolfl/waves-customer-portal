@@ -349,6 +349,8 @@ describe('the WDO form looks up its property by itself', () => {
   it('never changes an answer the licensee already tapped', async () => {
     const gate = deferred();
     await open({ wait: gate.promise });
+    await waitFor(() => expect(field('structure_type').value).toBe('Wood Frame'));
+    pad.clear.mockClear();
     answer('previous_treatment_evidence', 'No');
     gate.resolve();
     await screen.findByText(/^Records show a past treatment/);
@@ -378,6 +380,41 @@ describe('the WDO form looks up its property by itself', () => {
     await waitFor(() => expect(screen.queryByText(/^Checking records/)).toBeNull());
     expect(pressed()).toBe('No');
     expect(lookups()).toHaveLength(2);
+  });
+
+  it('clears a signature drawn before the construction was filled in', async () => {
+    await open({ history: { previousTreatment: 'no' } });
+    await waitFor(() => expect(field('structure_type').value).toBe('Wood Frame'));
+    expect(pressed()).toBe('No');
+    expect(pad.clear).toHaveBeenCalledTimes(1);
+  });
+
+  it('still warns of a possible past treatment when the report is opened again', async () => {
+    const saved = {
+      id: 'p-1', status: 'draft', project_type: 'wdo_inspection', project_date: '2026-07-16', property_profile: { yearBuilt: 1999 },
+      wdo_history: { ...TREATED, confidence: 'low' }, findings: { property_address: '15766 High Bell Pl', previous_treatment_evidence: 'No' },
+    };
+    await open({ saved });
+    await screen.findByText(/^Records may show a past treatment/);
+    expect(pressed()).toBe('No');
+    expect(field('previous_treatment_notes').value).toBe('');
+    expect(lookups()).toHaveLength(0);
+  });
+
+  it.each(['a saved report', 'a draft on this phone'])('keeps the No in %s that has no lookup yet, and says what the records show', async (kind) => {
+    const findings = { property_address: '15766 High Bell Pl', previous_treatment_evidence: 'No' };
+    if (kind === 'a saved report') {
+      await open({ saved: { id: 'p-1', status: 'draft', project_type: 'wdo_inspection', project_date: '2026-07-16', findings } });
+    } else {
+      const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementation((key) => (
+        key.startsWith('waves_project_draft_') ? JSON.stringify({ projectType: 'wdo_inspection', customerId: '9', findings }) : null));
+      await open();
+      fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+      read.mockRestore();
+    }
+    await screen.findByText(/^Records show a past treatment/);
+    expect(pressed()).toBe('No');
+    expect(field('previous_treatment_notes').value).toBe('');
   });
 
   it('does not pay again for a saved report, or run at all while switched off', async () => {
@@ -1380,6 +1417,18 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
     fireEvent.change(input('product_name'), { target: { value: 'Something new' } });
     await waitFor(() => expect(input('treatment_method')).toBeTruthy());
     expect(input('epa_registration')).toBeTruthy();
+    // Clearing the answer keeps the question: the certificate cannot be sent without it.
+    fireEvent.change(input('treatment_method'), { target: { value: '' } });
+    expect(input('treatment_method')).toBeTruthy();
+  });
+
+  it('records a final exterior treatment when it is asked for', async () => {
+    const { input } = openCertificate();
+    await waitFor(() => expect(input('product_name')?.value).toBe('Termidor SC'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add a final exterior treatment' }));
+    fireEvent.change(input('final_exterior_date'), { target: { value: '2026-12-20' } });
+    expect(input('final_exterior_date').value).toBe('2026-12-20');
+    expect(input('final_exterior_applicator_name')).toBeTruthy();
   });
 
   it('uses the saved applicator attestation, sends the invoice with the certificate, and closes the service', async () => {

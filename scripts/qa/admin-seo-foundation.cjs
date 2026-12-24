@@ -38,13 +38,20 @@ const geoPins = Array.from({ length: 25 }, (_, index) => ({
 
 function seoFixture(api, method) {
   if (api === '/admin/seo/ai-overview') return {
-    total: 2, withAIO: 1, wavesCited: 1, geoScore: 50,
-    results: [{ keyword: 'pest control bradenton', aioPresent: true, wavesCited: true, sources: [] }],
-    citationCounts: { 'publisher.example': 1 }, quickWins: [],
+    total: 2, checked: 2, withAIO: 2, withSources: 1, wavesCited: 0,
+    results: [], citationCounts: { 'publisher.example': 1 },
+    quickWins: [{ keyword: 'termite control venice', city: 'Venice', sources: [{ domain: 'publisher.example' }] }],
+  };
+  if (api === '/admin/seo/weekly-clicks') return {
+    weeks: [['2026-11-30', '2026-12-06', 212], ['2026-12-07', '2026-12-13', 250], ['2026-12-14', '2026-12-20', 304]].map(([start, end, clicks]) => ({ start, end, clicks })),
   };
   if (api === '/admin/seo/rankings?days=7') return {
-    summary: { inMapPack: 1, improving: 1, declining: 0, stable: 0 },
-    rankings: [{ keyword: 'pest control bradenton', currentPosition: 3, delta: 1, mapPackPosition: 2, service_category: 'Pest Control', primary_city: 'Bradenton', history: [] }],
+    summary: { total: 3, checked: 2, onPageOne: 1, inMapPack: 1, improving: 1, declining: 0, stable: 0 },
+    rankings: [
+      { id: 'kw-1', keyword: 'pest control bradenton', currentPosition: 3, previousPosition: 4, delta: 1, movement: 'improving', mapPackPosition: 2, checkedOn: '2026-12-20', service_category: 'pest_control', primary_city: 'Bradenton', history: [] },
+      { id: 'kw-2', keyword: 'termite control venice', currentPosition: null, previousPosition: null, delta: null, movement: 'unranked', mapPackPosition: null, checkedOn: '2026-12-20', service_category: 'termite', primary_city: 'Venice', history: [] },
+      { id: 'kw-3', keyword: 'lawn care sarasota', delta: null, movement: 'unchecked', checkedOn: null, service_category: 'lawn_care', primary_city: 'Sarasota', history: [] },
+    ],
   };
   if (api === '/admin/seo/backlinks') return {
     total: 1, critical: 0, warning: 0, clean: 1, citationStats: { total: 1, active: 1 },
@@ -183,11 +190,19 @@ async function main() {
     const desktop = await openPage(1440);
     await desktop.goto(`${server.baseUrl}/admin/seo`);
     await desktop.getByRole('heading', { name: 'SEO', level: 1 }).waitFor();
-    await desktop.getByText('Provider Visibility', { exact: true }).waitFor();
+    // The Dashboard: the report charts, every keyword under one search box, and who an AI answer names instead of Waves.
+    await desktop.getByText('of 2 searches are on the first page', { exact: true }).waitFor();
+    await desktop.getByText('in the week to Dec 20, up 43% since Dec 6', { exact: true }).waitFor();
+    await desktop.getByText('of 1 AI answers leave us out', { exact: true }).waitFor();
+    await desktop.getByRole('heading', { name: 'Leaves us out', level: 2 }).waitFor();
+    const keywords = desktop.getByRole('list', { name: 'Keywords' }).getByRole('listitem');
+    assert.equal(await keywords.count(), 3, 'every tracked keyword is listed');
+    await desktop.getByRole('searchbox', { name: 'Search keywords' }).fill('venice');
+    assert.equal(await keywords.count(), 1, 'the keyword search narrows the list');
+    await desktop.getByRole('searchbox', { name: 'Search keywords' }).fill('');
     const primaryNav = desktop.getByRole('navigation', { name: 'SEO section' });
     const views = ['Dashboard', 'Links', 'Monitor', 'Grid', 'Health', 'Analytics', 'Sites', 'Refresh', 'Advisor'];
-    // The dashboard's own two tabs are buttons in the page; the parts of Links are the header's second row.
-    const dashboardTabs = ['AI Visibility', 'Organic Rankings'];
+    // The parts of Links are the header's second row.
     const linksParts = ['Overview', 'Citations', 'Gaps', 'Mentions', 'Outreach', 'Agent'];
     const slugOf = (...words) => words.join('-').toLowerCase().replaceAll(' ', '-').replaceAll('&', 'and');
     const select = async (navName, label) => {
@@ -204,12 +219,6 @@ async function main() {
       await select('SEO section', view);
       await verify(desktop, `seo-${slugOf(view)}-1440`);
       assert.equal(await desktop.getByRole('navigation', { name: 'Links section' }).count(), view === 'Links' ? 1 : 0, `${view}: second row only on Links`);
-      for (const tab of view === 'Dashboard' ? dashboardTabs : []) {
-        console.log(`Checking dashboard tab: ${tab}`);
-        await desktop.locator('#admin-main').getByRole('button', { name: tab, exact: true }).last().evaluate((element) => element.click());
-        await desktop.waitForTimeout(300);
-        await verify(desktop, `seo-${slugOf(view, tab)}-1440`);
-      }
       for (const part of view === 'Links' ? linksParts : []) {
         console.log(`Checking Links part: ${part}`);
         await select('Links section', part);

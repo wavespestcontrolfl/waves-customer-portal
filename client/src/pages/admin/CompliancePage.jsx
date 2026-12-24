@@ -14,6 +14,7 @@ import {
 } from "../../components/ui";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { getAdminAuthToken, getAdminUser } from "../../lib/adminAuth";
+import { etDateString } from "../../lib/timezone";
 import CredentialsPage from "./CredentialsPage";
 import FieldAiScoreboardTab from "../../components/admin/FieldAiScoreboardTab";
 import ActionSlider from "../../components/admin/ActionSlider";
@@ -208,7 +209,7 @@ function ProductLimitsTab({ token }) {
 // ID card and training. The server sends these blocks only for a technician with a hire date; without them the Licenses tab
 // shows no training facts. F.S. 482.091 and rule 5E-14.1421.
 const TRAINING_CATEGORIES = ["GHP", "L&O", "Termite/WDO", "Fumigation"];
-const EMPTY_TRAINING_DAY = { training_date: "", hours: "8", category: "GHP", topics: "", trainer_name: "", materials: "" };
+const emptyTrainingDay = () => ({ training_date: etDateString(), hours: "8", category: "GHP", topics: "", trainer_name: "", materials: "" });
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 
 function TrainingFacts({ technician }) {
@@ -233,13 +234,13 @@ function TrainingFacts({ technician }) {
 function TrainingLogDialog({ token, technician, onClose }) {
   const url = `${API}/licenses/${technician.id}/training-days`;
   const { data, loading, error, reload } = useFetch(url, token);
-  const [form, setForm] = useState(EMPTY_TRAINING_DAY);
+  const [form, setForm] = useState(emptyTrainingDay);
   const { send, saving, saveError, close } = useRecordSender(token, reload, onClose);
   const set = (field) => (event) => setForm((current) => ({ ...current, [field]: event.target.value }));
   const addDay = async (event) => {
     event.preventDefault();
     const added = await send(url, { method: "POST", body: JSON.stringify({ ...form, hours: Number(form.hours), materials: form.materials || null }) }, "Couldn't add the day");
-    if (added) setForm((current) => ({ ...EMPTY_TRAINING_DAY, category: current.category, trainer_name: current.trainer_name }));
+    if (added) setForm((current) => ({ ...emptyTrainingDay(), category: current.category, trainer_name: current.trainer_name }));
   };
   const removeDay = (day) => send(`${url}/${day.id}`, { method: "DELETE" }, "Couldn't remove the day");
   const summary = data?.summary;

@@ -37,10 +37,6 @@ const autopilotRun = {
   draft: { title: "Synthetic termite swarm guide", body_preview: "Synthetic draft.", meta_description: "Synthetic meta." },
   review_actions: { can_requeue: true, can_approve_named_competitor: true, can_dismiss: true },
 };
-const autopilotLink = {
-  id: "link-1", anchor_text: "synthetic termite help", anchor_type: "partial", status: "patch_candidate", target_url: "/termite-control/", source_url: "/blog/synthetic/",
-  topical_relevance_score: 0.82, updated_at: "2026-12-01T15:00:00Z", link_context_before: "Synthetic sentence.", review_actions: { can_requeue: true, can_verify_now: true, can_dismiss: true },
-};
 const post = {
   id: "post-17",
   title: "Synthetic termite guide for Sarasota homes",
@@ -70,10 +66,8 @@ const post = {
 };
 
 function bodyFor(url, method) {
-  if (url.pathname === "/api/admin/content/blog/analytics")
-    return { byStatus: { published: 4, draft: 1, queued: 2, idea: 3 } };
   if (url.pathname === "/api/admin/content/blog")
-    return { posts: [post], counts: {} };
+    return { posts: [post] };
   if (url.pathname === "/api/admin/content/authors")
     return {
       authors: [
@@ -92,33 +86,6 @@ function bodyFor(url, method) {
         { slug: "bradenton", city: "Bradenton" },
       ],
     };
-  if (url.pathname === "/api/admin/content/blog/audit")
-    return {
-      audit: {
-        total: 10,
-        published: 4,
-        drafts: 1,
-        queued: 2,
-        ideas: 3,
-        recommendations: [
-          {
-            priority: "critical",
-            title: "Synthetic content gap",
-            action: "Review the synthetic fixture before publishing.",
-          },
-        ],
-        topicDistribution: {
-          counts: { Termites: 4, Mosquitoes: 6 },
-          gaps: ["Synthetic rodent guide"],
-        },
-        cityDistribution: {
-          counts: { Sarasota: 6, Bradenton: 4 },
-          overrepresented: [{ city: "Sarasota" }],
-        },
-        duplicates: [{ post1: { title: "Synthetic first guide", status: "published" }, post2: { title: "Synthetic second guide", status: "draft" }, matchType: "keyword" }],
-        topPerformers: [{ score: 91, title: "Synthetic top performer" }],
-      },
-    };
   if (url.pathname === "/api/admin/content/blog/post-17" && method === "PUT")
     return { post };
   if (url.pathname === "/api/admin/content/blog/post-17" && method === "GET")
@@ -127,8 +94,6 @@ function bodyFor(url, method) {
   if (url.pathname === "/api/admin/content/autonomous/review")
     return { items: [autopilotRun, { ...autopilotRun, id: "run-2", target_keyword: "synthetic ant trails", run: {} }], counts: { pending: 2, pending_review: 1, done: 8, skipped: 3 }, total: 2 };
   if (url.pathname.startsWith("/api/admin/content/autonomous/review/")) return { item: autopilotRun };
-  if (url.pathname === "/api/admin/content/internal-links") return { items: [autopilotLink], counts: { patch_candidate: 1, pr_open: 2, merged: 3, verified: 4 } };
-  if (url.pathname.startsWith("/api/admin/content/internal-links/")) return { item: autopilotLink };
   if (url.pathname === "/api/admin/content/autonomous/impact")
     return {
       items: [{
@@ -498,7 +463,7 @@ async function main() {
       await page.getByRole("button", { name: /synthetic ant trails/ }).waitFor();
       await capture("autopilot-content");
       const views = page.getByRole("navigation", { name: "Autopilot view" });
-      for (const [view, row] of [["Review", /synthetic termite swarm/], ["Links", /synthetic termite help/]]) {
+      for (const [view, row] of [["Review", /synthetic termite swarm/]]) {
         await views.getByRole("button", { name: view, exact: true }).click();
         await page.getByRole("button", { name: row }).first().click();
         await page.getByRole("button", { name: "Requeue" }).waitFor();
@@ -511,11 +476,10 @@ async function main() {
       await capture("autopilot-impact");
       await page.goto(`${server.baseUrl}/qa-blog?tab=posts`, { waitUntil: "domcontentloaded" });
 
-      // Audit remains available by deep link only.
+      // The Audit tab is gone: its old link opens Posts.
       assert.equal(await blogNav.getByRole("button", { name: "Audit" }).count(), 0);
       await page.goto(`${server.baseUrl}/qa-blog?tab=audit`);
-      await page.getByText("Synthetic content gap", { exact: true }).waitFor();
-      await capture("audit");
+      await page.getByRole("searchbox", { name: "Search posts" }).waitFor();
       await context.close();
     }
 

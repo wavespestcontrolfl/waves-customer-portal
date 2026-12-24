@@ -591,7 +591,7 @@ export default function CreateProjectModal({
   );
   const signaturePadRef = useRef(null);
   const sendNowRef = useRef(false);
-  const treatmentAnsweredRef = useRef(false);
+  const treatmentAnsweredRef = useRef(Boolean(resumeProjectId)); // a saved report's answers are the licensee's
   // Invoice-first official-document completion is two durable server actions:
   // deliver the invoice with the report, then close the service.
   // Keep its own lock so no sign-step exit can unmount either request.
@@ -808,13 +808,11 @@ export default function CreateProjectModal({
   }, []);
 
   function restoreDraft() {
-    const d = savedDraft;
-    if (!d) return;
-    // Restored content is user content — keep the draft armed so further
-    // edits stay protected.
+    const d = savedDraft; // the button shows only while there is one
+    // Restored content is user content: it stays armed as a draft, and the lookup never changes its answers.
     userDirtyRef.current = true;
-    // Only restore the type (and its findings) if it's permitted in this modal;
-    // findings are type-specific, so drop them when the type isn't restored.
+    treatmentAnsweredRef.current = true;
+    // The findings belong to the type: both come back, or neither when this modal does not allow the type.
     const typeAllowed = d.projectType && (!allowedProjectTypes || allowedProjectTypes.includes(d.projectType));
     if (typeAllowed) {
       setProjectType(d.projectType);
@@ -1308,19 +1306,20 @@ export default function CreateProjectModal({
     clearWdoFindingsFromCustomer();
   }
 
-  // What the property looks like it is built with, when nothing is chosen yet. True when it filled that in.
+  // Fills a blank construction and says if it did. Both fills clear a signature: it covers the answers it was given for.
   function fillFromProperty({ propertyProfile, suggestedFindings }) {
     if (propertyProfile) setWdoPropertyProfile(propertyProfile);
     const found = !hasMeaningfulValue(findings.structure_type) && suggestedFindings?.structure_type;
-    if (found) applyWdoSuggestions({ structure_type: found });
-    return Boolean(found);
+    if (!found) return false;
+    signaturePadRef.current?.clear();
+    applyWdoSuggestions({ structure_type: found });
+    return true;
   }
 
   // A past treatment on record turns "previous treatment" to Yes, unless the licensee already answered it.
   function fillFromHistory(history) {
     setWdoHistory(history);
     if (treatmentAnsweredRef.current || applyRecordedTreatment(findings, history) === findings) return;
-    // A signature covers the answers that were on the form when it was given.
     signaturePadRef.current?.clear();
     setFindings((prev) => applyRecordedTreatment(prev, history));
   }
@@ -2166,8 +2165,7 @@ export default function CreateProjectModal({
           {!visitCustomer && (
             <CustomerPicker
               {...{ customerId, customerLabel, customerQuery, setCustomerQuery, customerResults, customerSearchFailed }}
-              typeLabel={typeCfg?.label} onPick={pickCustomer}
-              onChange={saving || createdProject ? null : changeCustomer}
+              typeLabel={typeCfg?.label} onPick={pickCustomer} onChange={saving || createdProject ? null : changeCustomer}
             />
           )}
 

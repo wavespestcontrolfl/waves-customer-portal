@@ -441,6 +441,13 @@ describe('per-application synthesis (owner rule 2026-07-31: residential bills pe
     expect(lines(est)[0].visitsPerYear).toBe(9);
   });
 
+  it('a plan with one application a year reads "1 application/yr"', () => {
+    const est = withBundle({ ...lawnEstimate, annual_total: 289, monthly_total: null }, {
+      frequencies: [{ ...lawnFrequency, monthly: 24.08, annual: 289, perTreatment: 289, visitsPerYear: 1 }],
+    });
+    expect(lines(est)[0].description).toMatch(/ — 1 application\/yr$/);
+  });
+
   // Codex #3120 r2: every real serviceCadenceCombos entry carries a MANDATORY
   // pest row (buildServiceCadenceCombos requires a pest axis), and combo rows
   // never carry billedPerApplication because the backfill walks only

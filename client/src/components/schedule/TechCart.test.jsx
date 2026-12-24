@@ -131,7 +131,7 @@ describe('the office sees what a technician asked', () => {
 describe('the office buys what a technician asked for', () => {
   const asked = (quote) => { answers['order-cart'] = { readAt: '2026-12-23T10:00:00Z', lines: [], sent: [], orderStores: [], techs: { limitCents: 50000, quotes: quote ? { q1: quote } : {}, asked: [line('a', 'Synthetic spray', { techId: 't1', techName: 'Sam Example', state: 'asked', askKey: 'q1', branch: 'Sarasota', costCents: 10000, plusShipping: false })], spent: [{ techId: 't1', name: 'Sam Example', cents: 40000 }] } }; };
   it('at the store total, with the branch and the week next to it', async () => {
-    asked({ id: 'q1', state: 'ready', count: 1, inStock: 1, totalCents: 10700, branchId: '9' });
+    asked({ id: 'q1', state: 'ready', count: 1, inStock: 1, totalCents: 10700, branchId: '9', branch: 'Sarasota' });
     mount(true);
     fireEvent.click(await screen.findByRole('button', { name: 'Cart 1' }));
     expect(screen.getByText('Pick up: Sarasota')).toBeTruthy();
@@ -151,9 +151,12 @@ describe('the office buys what a technician asked for', () => {
 });
 
 describe('orders that came back to the office', () => {
-  it('for two branches are asked again one at a time', async () => {
-    const back = (key, branch) => line(key, `Synthetic ${key}`, { techId: 't1', techName: 'Sam Example', state: 'asked', askKey: null, branch, costCents: 10000, plusShipping: false });
-    answers['order-cart'] = { readAt: '2026-12-23T10:00:00Z', lines: [], sent: [], orderStores: [], techs: { limitCents: 50000, quotes: {}, asked: [back('a', 'Sarasota'), back('b', 'Lakewood Ranch')], spent: [] } };
+  it.each([
+    ['for two branches', ['Sarasota', 'Lakewood Ranch'], ['2026-12-23T09:00:00Z', '2026-12-23T09:00:00Z']],
+    ['from two asks', ['Sarasota', 'Sarasota'], ['2026-12-23T09:00:00Z', '2026-12-23T09:30:00Z']],
+  ])('%s are asked again one at a time', async (_what, branches, times) => {
+    const back = (key, branch, askedAt) => line(key, `Synthetic ${key}`, { techId: 't1', techName: 'Sam Example', state: 'asked', askKey: null, askedAt, branch, costCents: 10000, plusShipping: false });
+    answers['order-cart'] = { readAt: '2026-12-23T10:00:00Z', lines: [], sent: [], orderStores: [], techs: { limitCents: 50000, quotes: {}, asked: [back('a', branches[0], times[0]), back('b', branches[1], times[1])], spent: [] } };
     mount(true);
     fireEvent.click(await screen.findByRole('button', { name: 'Cart 2' }));
     fireEvent.click(screen.getAllByRole('button', { name: 'Approve Sam' })[0]);

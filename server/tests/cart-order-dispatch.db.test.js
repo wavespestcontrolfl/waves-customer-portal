@@ -337,6 +337,20 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await run(place)).toEqual([]);
   });
 
+  test.each([['given in a test run', (cart) => cart], ['that does not say which it was', ({ testRun: _unknown, ...cart }) => cart]])('an approval %s, still waiting when ordering turns live, buys nothing', async (_what, stored) => {
+    const ids = await three();
+    await expect(run(jest.fn(async () => { throw failure('Chrome is not reachable', { runLevel: true, clicked: false }); }))).rejects.toThrow('Chrome is not reachable');
+    for (const id of ids) { const { metadata } = await row(id); await mockTrx('product_restock_requests').where({ id }).update({ metadata: JSON.stringify({ ...metadata, cart: stored(metadata.cart) }) }); }
+    const place = store(15120);
+    const live = { ...env, SITEONE_BOT_DRY_RUN: 'false' };
+    expect(await run(place, { using: live })).toMatchObject([{ reason: 'switch_changed' }]);
+    expect(place).not.toHaveBeenCalled();
+    await expectBackInCart(ids, { why: 'switch_changed' });
+    process.env.SITEONE_BOT_DRY_RUN = 'false';
+    try { await tap(ids, 14000, 15120); } finally { delete process.env.SITEONE_BOT_DRY_RUN; }
+    expect(await run(place, { using: live })).toMatchObject([{ status: 'placed' }]); // a fresh tap, live
+  });
+
   test('declining what a technician asked for clears the alert that its order had stopped', async () => {
     process.env.GATE_TECH_CART_ORDERS = 'true'; // cleared with the others
     const id = await put('T-1', 100);

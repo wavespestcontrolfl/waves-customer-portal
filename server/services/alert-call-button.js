@@ -315,4 +315,4 @@ async function pushCallAction(rowId, { expectedSmsSid = null } = {}) {
   return { callAction: `${rowId}.${row.version}`, apnsCategory: PUSH_CATEGORY };
 }
 
-module.exports = { callableNumber, callButtons, callButtonField, buttonHandler, pushCallAction, PUSH_CATEGORY, _private: { callBody, callOutcome, callableNumber, CALL_PROMPT, JUNK_PROMPT, SAVE_PHONE_PROMPT } };
+module.exports = { callableNumber, callBody, callButtons, callButtonField, buttonHandler, pushCallAction, PUSH_CATEGORY, _private: { callBody, callOutcome, callableNumber, CALL_PROMPT, JUNK_PROMPT, SAVE_PHONE_PROMPT } };

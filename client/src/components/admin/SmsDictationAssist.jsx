@@ -416,11 +416,12 @@ export function inOwnDialog(box, target) {
  * and for as long as it holds words or one of them is working (`busy`).
  * `children(inUse)` draws the text area. `extra` goes before the plus and mic.
  */
-export function SmsTalkComposer({ dict, hasDraft = false, dictationSupported = false, disabled = false, busy = false, attaching, addAttachments, extra, onToggle, children }) {
+export function SmsTalkComposer({ dict, hasDraft = false, dictationSupported = false, disabled = false, busy = false, attaching, addAttachments, extra, onToggle, keepOpen = hasDraft, children }) {
   const boxRef = useRef(null);
   const { open, stayOpen, onBlur } = useBoxInUse(boxRef, (target) => inOwnDialog(boxRef.current, target));
   const hearing = Boolean(dict?.hearing);
-  const inUse = open || hasDraft || hearing || busy;
+  // keepOpen: a box that opens already written passes false, so its buttons wait for a tap.
+  const inUse = open || keepOpen || hearing || busy;
   return (
     <div ref={boxRef} className={`ask-bar ui-talk-composer${inUse ? " ask-bar--active" : ""}${hearing ? " ui-talk-composer--hearing" : ""}`} onFocus={stayOpen} onBlur={onBlur}>
       <div className="ask-bar__line">
@@ -533,8 +534,8 @@ function SmsUndoBar({ undo, showTidy, tidying, busy, onTidy, onUseRaw, onUndo })
   );
 }
 
-/** Spoken-money warning, inline retry, draft-edit hold, tap-to-fix chips, Escape-to-cancel, and optional 1-tap Tidy / Undo for SMS dictation. */
-export default function SmsDictationAssist({ dict, busyFlags }) {
+/** Spoken-money warning, inline retry, draft-edit hold, tap-to-fix chips and Escape-to-cancel for SMS dictation. `undoBar`: Tidy / Undo, for a box with no Rewrite star (staff chat). */
+export default function SmsDictationAssist({ dict, busyFlags, undoBar = false }) {
   const busy = Array.isArray(busyFlags) ? busyFlags.some(Boolean) : Boolean(busyFlags);
   const { dictation, money, suggestions, undo, tidying, pendingInsert, dismissMoney, applyMoneyChange, applySuggestion, dismissSuggestion, tidyLast, applyPendingInsert, discardPendingInsert, useRaw, undoLast } = dict;
   const phase = talkBarPhase(dictation);
@@ -547,7 +548,7 @@ export default function SmsDictationAssist({ dict, busyFlags }) {
       {pendingInsert && <PendingInsertBar busy={busy} onInsert={applyPendingInsert} onDiscard={discardPendingInsert} />}
       <MoneyWarningBanner money={money} busy={busy} onDismiss={dismissMoney} onApply={applyMoneyChange} />
       <SuggestionChips suggestions={suggestions} busy={busy} onApply={applySuggestion} onDismiss={dismissSuggestion} />
-      <SmsUndoBar undo={undo} showTidy={showTidy} tidying={tidying} busy={busy} onTidy={tidyLast} onUseRaw={useRaw} onUndo={undoLast} />
+      {undoBar && <SmsUndoBar undo={undo} showTidy={showTidy} tidying={tidying} busy={busy} onTidy={tidyLast} onUseRaw={useRaw} onUndo={undoLast} />}
     </>
   );
 }

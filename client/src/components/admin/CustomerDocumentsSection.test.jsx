@@ -3,6 +3,7 @@ import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import CustomerDocumentsSection from "./CustomerDocumentsSection";
+import { etDateString } from "../../lib/timezone";
 
 const mockAdminFetch = vi.fn();
 vi.mock("../../lib/adminFetch", () => ({
@@ -122,6 +123,7 @@ describe("CustomerDocumentsSection", () => {
     fireEvent.change(fileInput, { target: { files: [validPdf] } });
     expect(screen.getByLabelText("Title")).toHaveValue("WaveGuard Termite Bond");
 
+    expect(screen.getByLabelText("Document date")).toHaveValue(etDateString());
     fireEvent.change(screen.getByLabelText("Document date"), { target: { value: "2025-05-12" } });
     fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Signed bond copy" } });
     fireEvent.click(screen.getByRole("button", { name: /Upload silently/i }));

@@ -490,6 +490,38 @@ suite('public accept — billing lane of the customer the accept creates', () =>
       expect(Number((await customerForEstimate(estimateId)).property_sqft)).toBe(4500); // the lawn size it was priced on
     });
 
+    // Lawn as sold on one card, pest free to change on its own.
+    test.each([['quarterly', 158.4], ['monthly', 136.22]])('lawn with quarterly pest, accepted with pest on %s: lawn stays as sold, and the first bill is $%d as on an office-made quote', async (choice, bill) => {
+      const draft = await leadDraft('Lawn Care + Pest Control');
+      const { estimateId, token } = await estimateFixture(mockTransaction, {
+        monthly: draft.monthly, annual: draft.annual, onetime: draft.oneTimeTotal, estimateData: draft.estimateData,
+      });
+      const { pricing } = await (await fetch(`${baseUrl}/api/estimates/${token}/data`)).json();
+      expect(pricing.quoteRequired).not.toBe(true);
+      const card = (key) => pricing.services.find((s) => s.key === key).frequencies;
+      const sold = (key) => draft.estimateData.engineResult.lineItems.find((l) => l.service === key);
+      expect(card('lawn_care')).toHaveLength(1);
+      const [lawn] = card('lawn_care');
+      expect([lawn.annual, lawn.visitsPerYear]).toEqual([sold('lawn_care').annual, sold('lawn_care').frequency]);
+      expect(card('pest_control').map((f) => f.key)).toEqual(['quarterly', 'bi_monthly', 'monthly']);
+      expect(card('pest_control')[0].annual).toBe(sold('pest_control').annual);
+      const pest = card('pest_control').find((f) => f.key === choice);
+      expect((await putAccept(token, { selectedFrequency: choice })).status).toBe(200);
+      const saved = await mockTransaction('estimates').where({ id: estimateId }).first();
+      expect(Number(saved.annual_total)).toBeCloseTo(lawn.annual + pest.annual, 1);
+      if (choice === 'quarterly') expect(Number(saved.annual_total)).toBe(draft.annual);
+      expect(await firstBill(estimateId)).toBe(bill);
+
+      const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
+      const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+      const engineInputs = draft.estimateData.automation.draftEstimateAutomation.engineInput;
+      const office = await estimateFixture(mockTransaction, {
+        monthly: draft.monthly, annual: draft.annual, estimateData: { engineInputs, result: mapV1ToLegacyShape(generateEstimate(engineInputs)) },
+      });
+      expect((await putAccept(office.token, { selectedFrequency: choice })).status).toBe(200);
+      expect(await firstBill(office.estimateId)).toBe(bill);
+    });
+
     test('one already sent, with the refused page frozen on it, can be accepted too', async () => {
       const draft = await leadDraft('Lawn Care', (data) => {
         data.sendSnapshot = { pricingBundle: { quoteRequired: true, quoteRequiredReason: 'legacy_lawn_pricing_requote', fallback: 'no_engine_inputs', frequencies: [{ key: 'quarterly', label: 'Quarterly', monthly: 48, annual: 576 }] } };
@@ -555,7 +587,8 @@ suite('public accept — billing lane of the customer the accept creates', () =>
       ['one marked for the office to price', 'Lawn Care', (data) => { Object.assign(data, { quoteRequired: true, quoteRequiredReason: 'property_type_unresolved' }); }],
       ['a lawn schedule named differently from its visits', 'Lawn Care', (data) => { lawnLine(data).cadence = 'monthly'; }],
       ['a one-time charge added since', 'Lawn Care', (data, draft) => { Object.assign(draft, { oneTimeTotal: 50 }); }],
-      ['lawn with quarterly pest', 'Lawn Care + Pest Control', () => {}],
+      ['lawn with quarterly pest and another service', 'Lawn Care + Pest Control + Mosquito', () => {}],
+      ['lawn with quarterly pest, the pest price edited since', 'Lawn Care + Pest Control', (data) => { data.engineResult.lineItems.find((l) => l.service === 'pest_control').perApp = 99; }],
       ['lawn with monthly pest', 'Lawn Care + Monthly Pest Control', () => {}],
       ['lawn with every-other-month pest', 'Lawn Care + Bi-Monthly Pest Control', () => {}],
       ['lawn with another service', 'Lawn Care + Mosquito', () => {}],

@@ -7,15 +7,12 @@ import RecurringAlertsBannerV2 from './RecurringAlertsBannerV2';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-it.each([
-  ['annual_prepay', 'Cancel', 'Record cancellation', 'cancel'],
-  ['recurring', 'Let lapse', 'Let lapse', 'let_lapse'],
-])('asks before recording a %s decision', async (source, button, label, action) => {
-  const alerts = [{ id: 'sample', source, customerName: 'Sample', serviceType: 'Pest' }];
+it('asks before letting a plan lapse', async () => {
+  const alerts = [{ id: 'sample', source: 'recurring', customerName: 'Sample', serviceType: 'Pest' }];
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ alerts }) })));
   render(<RecurringAlertsBannerV2 />);
   fireEvent.click(await screen.findByRole('button'));
-  const open = () => fireEvent.click(screen.getByRole('button', { name: button }));
+  const open = () => fireEvent.click(screen.getByRole('button', { name: 'Let lapse' }));
   open();
   const dialog = await screen.findByRole('dialog');
   expect(dialog).toHaveTextContent('Sample');
@@ -23,7 +20,7 @@ it.each([
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(fetch).toHaveBeenCalledTimes(1);
   open();
-  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: label }));
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Let lapse' }));
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
-  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ action, count: 4 });
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ action: 'let_lapse', count: 4 });
 });

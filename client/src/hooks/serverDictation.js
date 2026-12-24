@@ -178,18 +178,6 @@ export async function tidyDictationText(text, { customerId, serviceId, phone, ch
   } catch { return null; } finally { abort.cleanup(); }
 }
 
-/** The day and time in words already heard, for one box: { values, missing }, or null when it could not be read. */
-export async function readSpokenWhen(text, box, token) {
-  if (!token) return null;
-  const abort = createClipAbort(undefined, TIDY_TIMEOUT_MS);
-  try {
-    const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
-    const r = await fetch(`${API_BASE}/tech/dictation/when`, { method: "POST", headers, body: JSON.stringify({ ...box, text }), signal: abort.signal });
-    const data = r.ok ? await r.json().catch(() => null) : null;
-    return Array.isArray(data?.values) ? data : null;
-  } catch { return null; } finally { abort.cleanup(); }
-}
-
 const BLUETOOTH_ROUTE_RE = /\b(?:airpods?|bluetooth|hands[- ]?free|hfp|headset|earbuds?|meta|glasses|carplay|speakerphone)\b/i;
 const BUILTIN_ROUTE_RE = /\b(?:built[- ]?in|iphone|ipad|macbook|internal|default|microphone\s+array)\b/i;
 const ALLOWED_ROUTES = new Set(["builtin", "bluetooth", "other"]);

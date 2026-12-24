@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MONTH, TODAY, WEEK, changeText, points, total, usageIn } from "./usage";
+import { MONTH, TODAY, WEEK, points, total, usageIn } from "./usage";
 import { readSearch } from "./agentSearch";
 
 const DAYS = Array.from({ length: 30 }, (_, i) => new Date(Date.UTC(2026, 10, 25 + i)).toISOString().slice(0, 10));
@@ -28,19 +28,6 @@ describe("usageIn", () => {
     expect(bars.map((p) => p.calls)).toEqual([0, 0, 0, 0, 10, 0, 10]);
     expect(total(bars)).toEqual(total(usage.rows));
     expect(total(bars)).toMatchObject({ usd: 1, unpricedCalls: 10 });
-  });
-});
-
-describe("changeText", () => {
-  it("compares whole days only: a quiet day so far today is not a drop", () => {
-    const rows = DAYS.map((t, i) => row(t, { calls: i === 29 ? 0 : i >= 22 ? 20 : 10 }));
-    expect(changeText(usageIn({ month: { ...month, rows } }, WEEK), "calls")).toBe(", up 100% on the 7 days before");
-  });
-
-  it("says nothing for small numbers, small moves, or when 30 days cannot hold both stretches", () => {
-    expect(changeText(usageIn({ month: { ...month, rows: [] } }, WEEK), "calls")).toBe("");
-    expect(changeText(usageIn({ month }, WEEK), "calls")).toBe("");
-    expect(changeText(usageIn({ month }, MONTH), "calls")).toBe("");
   });
 });
 

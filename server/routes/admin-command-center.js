@@ -714,8 +714,8 @@ router.get('/', async (req, res, next) => {
   }
 });
 
-// GET /api/admin/command-center/stale-visits — past-dated open visits for the
-// dashboard's Stale visits card. Read-only and deliberately outside the main
+// GET /api/admin/command-center/stale-visits — past-dated open visits, the
+// overdue list on Schedule follow-ups. Read-only and deliberately outside the main
 // GET / aggregate: these rows are a persistent backlog, not a per-day feed,
 // and syncing hundreds of them into admin_alerts lifecycle rows would bury
 // the actionable day-of alerts.

@@ -1082,7 +1082,7 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .report-box { position: relative; display: grid; gap: 0; padding: 8px 12px 6px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface-primary); }
 .report-box:focus-within { border-color: var(--waves-ocean); box-shadow: 0 0 0 1px var(--waves-ocean); }
 .report-box :is(input, select, textarea).ui-control.ui-control-touch,
-.report-box button[id] { min-height: 28px; padding: 2px 0; border: 0; background-color: transparent; box-shadow: none; outline: none; }
+.report-box button[id] { min-height: 48px; padding: 2px 0; border: 0; background-color: transparent; box-shadow: none; outline: none; }
 .report-box select.ui-control.ui-control-touch { padding-right: 28px; background-position: right 4px center; }
 .report-box textarea.ui-control { resize: none; field-sizing: content; }
 .report-box .ui-action.report-answer { border: 1px solid var(--border-strong); background: var(--surface-primary); color: var(--text-primary); font-weight: 500; }
