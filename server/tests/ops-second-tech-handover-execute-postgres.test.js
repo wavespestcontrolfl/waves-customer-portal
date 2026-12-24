@@ -82,7 +82,7 @@ describeDb('second-tech-handover --execute on PostgreSQL', () => {
 
     // A grouped stop on the owner's series: untouched.
     const groupId = randomUUID();
-    await knex('service_visits').insert({ id: groupId, customer_id: pestCustomer, scheduled_date: '2099-07-20', stop_base_key: `syn-${run}:${groupId.slice(0, 4)}`, created_by: 'test', status: 'open' });
+    await knex('service_visits').insert({ id: groupId, customer_id: pestCustomer, scheduled_date: '2099-07-20', stop_base_key: `syn-${run}:${groupId}`, created_by: 'test', status: 'open' });
     created.groups.push(groupId);
     w.grouped = await child(ownerId, w.pest, '2099-07-20', { visit_id: groupId });
 
@@ -469,7 +469,7 @@ describeDb('second-tech-handover --execute on PostgreSQL', () => {
     const w = await world();
     const result = await go(w, { refresh: jest.fn().mockResolvedValue({ status: 'refreshed' }) });
     const groupId = randomUUID();
-    await knex('service_visits').insert({ id: groupId, customer_id: w.thu.customer_id, scheduled_date: '2099-07-09', stop_base_key: `syn-${run}:${groupId.slice(0, 4)}`, created_by: 'test', status: 'open' });
+    await knex('service_visits').insert({ id: groupId, customer_id: w.thu.customer_id, scheduled_date: '2099-07-09', stop_base_key: `syn-${run}:${groupId}`, created_by: 'test', status: 'open' });
     created.groups.push(groupId);
     await knex('scheduled_services').where({ id: w.thu.id }).update({ visit_id: groupId });
 
