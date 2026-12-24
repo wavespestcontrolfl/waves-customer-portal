@@ -90,6 +90,9 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
     expect(await trx('termite_station_checks').whereIn('station_id', (await stations()).map((s) => s.id))).toHaveLength(2);
     expect((await plan()).status).toBe('recorded');
     expect(await StationPlan.installedOn(trx, visitId)).toBe(true);
+    // The sync after the commit leaves them alone; it still writes the full form's own.
+    expect(StationPlan.syncsAfterCommit({ visitOutcome: 'completed', entries: entries(0.3, 0.6), stationRosterSeen: [] })).toBe(false);
+    expect(StationPlan.syncsAfterCommit({ visitOutcome: 'completed', entries: entries(0.3, 0.6) })).toBe(true);
     await expect(finish(entries(0.3, 0.6))).rejects.toMatchObject({ code: 'station_roster_changed' });
   });
 

@@ -721,6 +721,9 @@ const mapPicture = (satelliteMap, photo) => {
   return { image: { url, width: width || 640, height: height || 340 }, attributionText: (photo || satelliteMap).attributionText || '' };
 };
 
+// Only when every station on the map went in on this visit.
+const installMark = (installed, program, statuses) => (installed && program !== 'trapping' && statuses.every(Boolean) ? { installed: true } : {});
+
 /**
  * Customer-report context for the station map. Pure given its inputs —
  * report-data supplies the rows (ACTIVE AND RETIRED — visit scoping happens
@@ -755,7 +758,7 @@ function buildStationMapReportContext({
   // that count in setup wording.
   typedTrapCount = null,
   // The visit put these bait stations in from its plan (station-plan.js): they are new, so nothing was inspected.
-  installed = false,
+  installed,
 } = {}) {
   if (!isStationMapReportEnabled()) return { available: false, reason: 'disabled' };
   // The visit's typed flow picks the PROGRAM: a rodent bait report renders
@@ -881,7 +884,7 @@ function buildStationMapReportContext({
         setupCountVerified: typedTrapCount == null || typedTrapCount === summary.checked,
       }
       : {}),
-    ...(installed && program !== 'trapping' && visitStatuses.every(Boolean) ? { installed: true } : {}),
+    ...installMark(installed, program, visitStatuses),
     ...mapPicture(satelliteMap, photo),
     stations: pins,
     summary,

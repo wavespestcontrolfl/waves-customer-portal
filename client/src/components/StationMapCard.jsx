@@ -19,6 +19,10 @@ import { STATION_FRAME_H, STATION_FRAME_W, framedPins, pinRingRadius } from './s
 // typed report's ratified wording. Rodent copy follows the owner wording
 // rules: exterior bait consumption language, never anything implying
 // interior infestation.
+// What the card says on the visit that put the pins out.
+const BAIT_SETUP = { label: 'Installed this visit', noun: 'station', done: 'installed', intro: 'Numbered pins show where your bait stations were installed on this visit.' };
+const TRAP_SETUP = { label: 'Set this visit', noun: 'trap', done: 'set', intro: 'Numbered pins show where the traps went out on this visit. We check them and adjust placements from here.' };
+
 export const STATION_CARD_PROGRAM_META = {
   termite: {
     title: 'Bait station map',
@@ -26,6 +30,7 @@ export const STATION_CARD_PROGRAM_META = {
     ariaLabel: 'Termite bait station locations marked on a satellite view of the property',
     activityLegend: 'Termite activity observed',
     activitySummary: 'with termite activity',
+    setup: BAIT_SETUP,
   },
   rodent: {
     title: 'Rodent bait station map',
@@ -33,6 +38,7 @@ export const STATION_CARD_PROGRAM_META = {
     ariaLabel: 'Exterior rodent bait station locations marked on a satellite view of the property',
     activityLegend: 'Bait consumption observed',
     activitySummary: 'with bait consumption',
+    setup: BAIT_SETUP,
   },
   // Trapping copy states factual capture/removal counts only — never
   // absence or elimination claims (BANNED_CUSTOMER_COPY), and no
@@ -44,6 +50,7 @@ export const STATION_CARD_PROGRAM_META = {
     ariaLabel: 'Rodent trap locations marked on a satellite view of the property',
     activityLegend: 'Capture recorded',
     activitySummary: 'with captures recorded',
+    setup: TRAP_SETUP,
   },
 };
 const STATION_STATUS_META = {
@@ -82,16 +89,14 @@ function stationStatusMeta(status, programMeta, plan = false, initialSetup = fal
   }
   if (plan && PLAN_STATUS_LABELS[status]) return { ...base, label: PLAN_STATUS_LABELS[status] };
   if (status === 'activity') return { ...base, label: programMeta.activityLegend };
-  // Bait stations put in on this visit were not checked on it.
-  if (status === 'ok' && initialSetup && programMeta !== STATION_CARD_PROGRAM_META.trapping) return { ...base, label: 'Installed this visit' };
+  // On the visit that put the pins out, "Checked — no capture" would claim a check that never happened, and contradict
+  // the same report's "Traps set" finding (codex P1 on #3159). Bait stations put in on this visit were not checked either.
+  if (status === 'ok' && initialSetup) return { ...base, label: programMeta.setup.label };
   if (status === 'ok' && programMeta === STATION_CARD_PROGRAM_META.rodent) {
     return { ...base, label: 'Checked — no consumption' };
   }
   if (status === 'ok' && programMeta === STATION_CARD_PROGRAM_META.trapping) {
-    // On a declared trap SETUP the pins went out on this visit — "Checked —
-    // no capture" would claim a check that never happened, and contradict
-    // the same report's "Traps set" finding (codex P1 on #3159).
-    return { ...base, label: initialSetup ? 'Set this visit' : 'Checked — no capture' };
+    return { ...base, label: 'Checked — no capture' };
   }
   return base;
 }
@@ -112,8 +117,7 @@ function stationSummaryLine(summary, programMeta, initialSetup = false, countVer
   // "Traps set: 7" (codex P2 on #3159).
   if (initialSetup) {
     const set = summary.checked;
-    const [noun, done] = programMeta === STATION_CARD_PROGRAM_META.trapping ? ['trap', 'set'] : ['station', 'installed'];
-    parts.push(`${set} ${noun}${set === 1 ? '' : 's'} ${done} this visit`);
+    parts.push(`${set} ${programMeta.setup.noun}${set === 1 ? '' : 's'} ${programMeta.setup.done} this visit`);
   } else if (summary.checked > 0) {
     parts.push(`${summary.checked} of ${summary.total} station${summary.total === 1 ? '' : 's'} inspected`);
   } else {
@@ -511,10 +515,6 @@ function handlePinActivateKey(event, key, onToggle) {
 
 // The visit that put the traps out, or the bait stations in: nothing on it was inspected.
 const isSetupMap = (stationMap, variant) => variant !== 'plan' && [stationMap?.initialSetup, stationMap?.installed].includes(true);
-const SETUP_INTRO = {
-  set: 'Numbered pins show where the traps went out on this visit. We check them and adjust placements from here.',
-  installed: 'Numbered pins show where your bait stations were installed on this visit.',
-};
 
 function deriveStationCardView(stationMap, variant, sectionId, selectedKey, useTrapPins) {
   const plan = variant === 'plan';
@@ -525,7 +525,7 @@ function deriveStationCardView(stationMap, variant, sectionId, selectedKey, useT
   const intro = plan
     ? programMeta.intro.replace('Colors reflect this visit.', PLAN_INTRO_SUFFIX)
     : (initialSetup
-      ? SETUP_INTRO[stationMap.installed === true ? 'installed' : 'set']
+      ? programMeta.setup.intro
       : programMeta.intro);
   const stations = stationMap.stations;
   const selectedStation = stations.find((station, index) => stationPinKey(station, index) === selectedKey) || null;

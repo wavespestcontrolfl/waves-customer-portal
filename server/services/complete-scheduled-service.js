@@ -11171,9 +11171,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // explicitStationEntry is defined beside stationBlanketSkip: the
     // inspection_only count reconciliation before the snapshot freezes
     // uses the same predicate as this sync.
-    // An install's planned stations went in with the visit's own transaction: a second write could bring back one moved since.
-    const stationsStillToSync = Array.isArray(termiteStations) && termiteStations.length && !require('./station-plan').isPlanCompletion({ visitOutcome, entries: termiteStations, stationRosterSeen });
-    if (stationsStillToSync) {
+    if (require('./station-plan').syncsAfterCommit({ visitOutcome, entries: termiteStations, stationRosterSeen })) {
       if (stationBlanketSkip || !stationProgram) {
         logger.warn('[completion] station payload skipped', {
           serviceId: svc.id,

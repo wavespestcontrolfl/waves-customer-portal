@@ -59,6 +59,9 @@ async function savePlan(conn, { visitId, entries }) {
 const isPlanCompletion = ({ visitOutcome, entries, stationRosterSeen }) => visitOutcome === 'completed' && Array.isArray(stationRosterSeen) && !stationRosterSeen.length
   && entries.length > 0 && entries.every((entry) => entry?.id == null && entry?.shape != null && entry.retire !== true);
 
+/** Whether the completion's best-effort sync after the commit still has these to write. An install's planned stations went in with the visit's own transaction: a second write could bring back one moved since. */
+const syncsAfterCommit = (completion) => Array.isArray(completion.entries) && completion.entries.length > 0 && !isPlanCompletion(completion);
+
 const placeOf = (shape) => [shape?.cx, shape?.cy].map((n) => Number(n).toFixed(5)).concat(shape?.ref?.photo || '').join();
 
 /** Whether the visit's open plan is the one these entries came from, pin for pin, read under the visit's row lock: a sheet loaded before another device moved a pin is refused. */
@@ -81,4 +84,4 @@ async function plannedCount(conn, { visitId, program }) {
 /** Whether the visit put its stations in from its plan: the report's map then says installed, not inspected. */
 const installedOn = async (conn, visitId) => !!visitId && !!(await conn(TABLE).where({ scheduled_service_id: visitId, status: 'recorded' }).first('id').catch(() => null));
 
-module.exports = { installedOn, planForMap, savePlan, isPlanCompletion, planCovers, markRecorded, plannedCount };
+module.exports = { syncsAfterCommit, installedOn, planForMap, savePlan, isPlanCompletion, planCovers, markRecorded, plannedCount };
