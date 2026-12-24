@@ -259,6 +259,30 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     await run('stock-low:');
   });
 
+  test('a counted bell a person marked Done comes back only when more work joins it', async () => {
+    const burst = async (name) => {
+      const products = [];
+      for (let i = 0; i < 6; i += 1) products.push(await insert('products_catalog', { name: `Fixture ${name} ${i}`, inventory_on_hand: 0, low_stock_threshold: 5, inventory_unit: 'gal' }));
+      return products;
+    };
+    const restock = (products) => db('products_catalog').whereIn('id', products.map(({ id }) => id)).update({ inventory_on_hand: 9 });
+    const group = () => bell('attention-group:stock-low');
+    const first = await burst('First');
+    await run('stock-low:');
+    await db('notifications').where({ id: (await group()).id }).update({ done_at: new Date(), done_by: 'person', read_at: new Date() });
+    await run('stock-low:');
+    await restock(first.slice(0, 1));
+    await run('stock-low:');
+    expect((await group()).done_at).not.toBeNull();
+
+    const second = await burst('Second');
+    await run('stock-low:');
+    expect(await group()).toMatchObject({ title: 'Inventory — 11 more products are running low', done_at: null, read_at: null });
+    await restock([...first, ...second]);
+    await run('stock-low:');
+    expect(await group()).toMatchObject({ resolution: 'All of them are done' });
+  });
+
   test("a person's Done stays done while the work stands; a later comeback rings again", async () => {
     const product = await insert('products_catalog', { name: 'Fixture Done Product', inventory_on_hand: 0, low_stock_threshold: 5, inventory_unit: 'gal' });
     const key = `stock-low:${product.id}`;

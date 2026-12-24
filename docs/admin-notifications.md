@@ -115,7 +115,9 @@ and the bell reloads its list.
 `text: 'draft'` when `server/services/alert-text-draft.js` has words for its kind. `POST /:id/text-draft` answers
 `{ to, customerId, body }` and sends nothing; a person reads it, changes it if they like, and their own Send goes through
 `POST /api/admin/communications/sms` with that route's checks. `text: 'estimate'` is an estimate never sent: it uses the
-estimate's own preview and send.
+estimate's own preview and send. The record is read again when the words are asked for: one already settled (paid,
+accepted, visited) gets no text, an overdue bill needs an open balance, and an accepted estimate with its first visit
+booked is not asked for a day.
 
 Kinds today:
 - `referral_inbound` (`server/services/referral-inbound-bell.js`): the

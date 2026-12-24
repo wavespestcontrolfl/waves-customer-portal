@@ -5,6 +5,10 @@
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
 
+const { etDateString, addETDays } = require('../utils/datetime-et');
+
+const SETTLED = 'This is already taken care of, so there is nothing to text.';
+
 maybeDescribe('text draft for an admin bell row (live Postgres)', () => {
   let db;
   let textDraftFor;
@@ -44,15 +48,23 @@ maybeDescribe('text draft for an admin bell row (live Postgres)', () => {
   });
 
   test('a caller with no customer record is texted at the number on their lead, tied to no customer', async () => {
-    const lead = await insert('leads', { first_name: 'Sam', last_name: 'Fixture', phone: '+19415550143', status: 'new' });
+    const lead = await insert('leads', { first_name: 'Sam', last_name: 'Fixture', phone: '+19415550143', status: 'new', created_at: addETDays(new Date(), -4) });
     const bell = await row({ dedupeKey: `needs-estimate:${lead.id}`, leadId: lead.id });
     expect(await textDraftFor(bell.id)).toMatchObject({ to: '+19415550143', customerId: null, body: expect.stringMatching(/^Hi Sam, /) });
   });
 
-  test('an estimate that can no longer be opened is offered without a link', async () => {
+  test('an estimate that ended since the bell rang is offered no text', async () => {
     const est = await estimate({ status: 'expired' });
     const bell = await row({ dedupeKey: `estimate-viewed:${est.id}`, estimateId: est.id, customerId: customer.id });
-    expect((await textDraftFor(bell.id)).body).toMatch(/your estimate for termite treatment\?$/);
+    expect(await textDraftFor(bell.id)).toEqual({ error: SETTLED });
+  });
+
+  test('an accepted estimate asks for a day only while no first visit is booked', async () => {
+    const est = await estimate({ status: 'accepted', accepted_at: new Date() });
+    const bell = await row({ triggerKey: 'estimate_accepted', estimateId: est.id, customerId: customer.id });
+    expect((await textDraftFor(bell.id)).body).toMatch(/What day works best for your first visit\?$/);
+    await insert('scheduled_services', { customer_id: customer.id, source_estimate_id: est.id, service_type: 'Termite Treatment', status: 'confirmed', scheduled_date: etDateString(addETDays(new Date(), 5)) });
+    expect((await textDraftFor(bell.id)).body).toMatch(/Thanks for approving your estimate for termite treatment\. Do you have any questions for us\?$/);
   });
 
   test('an open estimate carries its own link', async () => {
@@ -62,9 +74,45 @@ maybeDescribe('text draft for an admin bell row (live Postgres)', () => {
     await db('short_codes').where({ entity_id: est.id }).del();
   });
 
-  test('a customer with nothing left to pay is not quoted a figure or a link', async () => {
-    const bell = await row({ dedupeKey: 'invoice-overdue:none', customerId: customer.id }, { category: 'billing' });
-    expect((await textDraftFor(bell.id)).body).toBe('Hi Pat, this is Waves. Your balance is past due.');
+  describe('money', () => {
+    const invoice = (patch = {}) => insert('invoices', {
+      token: `fixture-${Math.random()}`, invoice_number: `FX-${Math.random()}`.slice(0, 20), customer_id: customer.id, status: 'sent',
+      total: 80, due_date: etDateString(addETDays(new Date(), -40)), ...patch,
+    });
+    const paid = (bill) => db('invoices').where({ id: bill.id }).update({ status: 'paid', amount_paid: 80 });
+    const overdueBell = (bill) => row({ dedupeKey: `invoice-overdue:${bill.id}`, invoiceId: bill.id, customerId: customer.id }, { category: 'billing' });
+    afterEach(async () => {
+      const ids = made.filter(([table]) => table === 'invoices').map(([, id]) => id);
+      await db('short_codes').whereIn('entity_id', ids).del();
+      await db('invoices').whereIn('id', ids).update({ status: 'void' });
+    });
+
+    test('one late bill is named with its figure and link; once paid, nobody is asked for it', async () => {
+      const bill = await invoice();
+      const bell = await overdueBell(bill);
+      expect((await textDraftFor(bell.id)).body).toMatch(/Your \$80\.00 invoice is past due\. You can view and pay it here: \S+$/);
+      await paid(bill);
+      expect(await textDraftFor(bell.id)).toEqual({ error: SETTLED });
+    });
+
+    test('with a second bill open, no single figure is called past due', async () => {
+      await invoice({ total: 45, due_date: etDateString(addETDays(new Date(), 10)), created_at: addETDays(new Date(), -60) });
+      const bell = await overdueBell(await invoice());
+      expect((await textDraftFor(bell.id)).body).toMatch(/Your balance is past due\./);
+    });
+
+    test('a late bill the customer cannot pay online is offered no text', async () => {
+      const bell = await overdueBell(await invoice({ scheduled_send_error: 'payer_billed:fixture' }));
+      expect(await textDraftFor(bell.id)).toEqual({ error: 'There is no open balance to text about.' });
+    });
+
+    test('a failed payment is offered a text until its invoice is paid', async () => {
+      const bill = await invoice();
+      const bell = await row({ triggerKey: 'payment_failed', payload: { invoiceId: bill.id, customerId: customer.id } }, { category: 'payment' });
+      expect((await textDraftFor(bell.id)).body).toMatch(/Your last payment did not go through\./);
+      await paid(bill);
+      expect(await textDraftFor(bell.id)).toEqual({ error: SETTLED });
+    });
   });
 
   test.each([

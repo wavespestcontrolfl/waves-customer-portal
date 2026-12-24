@@ -106,18 +106,25 @@ function backlogFor(kind, known, live, unrung) {
   return fresh.length > MAX_NEW_BY_NAME ? [...kept, ...fresh.map(({ id }) => id)] : kept;
 }
 
-async function syncGroup(kind, count) {
+// The counted bell rings for a record it did not count before. A standing list a person has not closed (duplicates to
+// review) only updates its count. The same records, or fewer, stay quiet, and so does one a person marked Done.
+const ringOnNewWork = (kind, ids) => (row, meta) => {
+  const counted = new Set(meta?.itemKeys || []);
+  return ids.some((id) => !counted.has(id)) && (Boolean(row.done_at) || !kind.groupOnly);
+};
+
+async function syncGroup(kind, ids) {
   if (!kind.group) return;
   const key = groupKey(kind);
-  if (!count) {
+  if (!ids.length) {
     await episodes.closeAdminAlertKeys(db, [key], 'settled', { resolution: 'All of them are done' });
     return;
   }
   const { area, action, link } = kind.group;
   await raiseBell(kind.category, key, {
-    area, action: action(count), why: WORK_THE_LIST, link, severity: 'needs-you', who: 'person',
+    area, action: action(ids.length), why: WORK_THE_LIST, link, severity: 'needs-you', who: 'person',
     subject: { type: 'check', id: key }, doneWhen: 'list_empty',
-  }, { refreshOnDedupe: true, ringOnRefresh: () => false });
+  }, { refreshOnDedupe: true, ringOnRefresh: ringOnNewWork(kind, ids), metadata: { itemKeys: [...ids].sort() } });
 }
 
 async function reconcileKind(kind, backlog) {
@@ -135,7 +142,7 @@ async function reconcileKind(kind, backlog) {
     await writeBacklog(backlog);
   }
   if (!(await groupIsOn(kind))) return result;
-  await syncGroup(kind, grouped.length);
+  await syncGroup(kind, grouped);
   const fresh = unrung.filter(({ id }) => !grouped.includes(id));
   const covered = await alreadyCovered(kind, fresh);
   for (const { id, spec, metadata } of fresh.filter((row) => !covered.has(row.id))) {
@@ -143,6 +150,16 @@ async function reconcileKind(kind, backlog) {
     if (raised?.rang) result.raised += 1;
   }
   return result;
+}
+
+/** Why the record behind this bell is already done, read now; null while it still needs a person or is no kind here. */
+async function settledNow(dedupeKey) {
+  const key = String(dedupeKey || '');
+  const kind = KINDS.find(({ prefix }) => key.startsWith(prefix));
+  if (!kind) return null;
+  const id = idOf(kind, key);
+  const live = kind.load ? new Set((await kind.load()).map((row) => row.id)) : null;
+  return (await settledReasons(db, kind, [id], live)).get(id) || null;
 }
 
 /** One pass over every kind. Never throws: one kind's failure is logged and the others still run. */
@@ -170,4 +187,4 @@ async function runAttentionBells({ kinds = KINDS } = {}) {
   return totals;
 }
 
-module.exports = { runAttentionBells, raiseBell };
+module.exports = { runAttentionBells, raiseBell, settledNow };

@@ -72,6 +72,11 @@ async function settledBellIds(conn, rows, expectedKind = null) {
   return closable;
 }
 
+// Is what this one bell asks for already paid? For a reader about to act on it before the sweep closes it.
+async function failedPaymentSettled(row, conn = db) {
+  return (await classifySettledFailedAttempt(conn, attemptFromBell(row))) !== null;
+}
+
 async function closeRows(invoiceId, conn) {
   const { doneColumns, openToCloser } = require('./notification-service')._private;
   const id = String(invoiceId);
@@ -292,6 +297,7 @@ async function supersedeOlderPaymentFailedAlertsForInvoice(opts) {
 }
 
 module.exports = {
+  failedPaymentSettled,
   closePaymentFailedAlertsForPaidInvoice,
   closePaymentFailedAlertsForMonthlyDues,
   supersedeOlderPaymentFailedAlertsForInvoice,
