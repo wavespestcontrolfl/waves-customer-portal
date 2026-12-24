@@ -3,7 +3,7 @@
 import '@testing-library/jest-dom/vitest';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import ItemLookup from './InventoryItemLookup';
 import { ProductForm } from './inventoryCompactHelpers';
 
@@ -22,9 +22,11 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 function Host() {
+  const [shown, setShown] = useState(true);
   const [value, setValue] = useState({ name: '', category: '', activeIngredient: '', moaGroup: '', defaultUnit: 'oz', inventoryOnHand: '', inventoryUnit: '', lowStockThreshold: '' });
   form = value;
-  return <ProductForm title="New product" form={value} setForm={setValue} onCancel={() => {}} onSave={() => {}}><ItemLookup form={value} setForm={setValue} /></ProductForm>;
+  if (!shown) return <button type="button" onClick={() => setShown(true)}>Reopen</button>;
+  return <ProductForm title="New product" form={value} setForm={setValue} onCancel={() => setShown(false)} onSave={() => {}}><ItemLookup form={value} setForm={setValue} /></ProductForm>;
 }
 const look = async (name = 'Taurus SC') => {
   render(<Host />);
@@ -70,4 +72,33 @@ it('not found asks for the number on the bottle, and a script in a record stays 
   expect(await screen.findByText('<img src=x onerror=alert(1)>')).toBeInTheDocument();
   expect(screen.queryByRole('link')).toBeNull();
   expect(sent()[1]).toEqual({ name: 'Taurus SC', registration: '53883-279' });
+  fireEvent.change(screen.getByLabelText(/^Product name/), { target: { value: 'Demand CS' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Look it up at EPA' }));
+  expect(sent()[2]).toEqual({ name: 'Demand CS' }); // the old bottle number is not sent for another product
+});
+
+it('closing the form drops the lookup, picked or still on its way', async () => {
+  answer = { candidates: [record()] };
+  await look();
+  fireEvent.click(await screen.findByRole('button', { name: 'This is it' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(form).toMatchObject({ name: 'Taurus SC', activeIngredient: '' });
+  expect(form).not.toHaveProperty('epaRegNumber');
+  fireEvent.click(screen.getByRole('button', { name: 'Reopen' }));
+  let arrive;
+  fetch.mockReturnValueOnce(new Promise((resolve) => { arrive = resolve; }));
+  fireEvent.click(screen.getByRole('button', { name: 'Look it up at EPA' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  await act(async () => arrive({ ok: true, status: 200, json: async () => ({ id: 'late', name: 'Taurus SC', candidates: [record()] }) }));
+  expect(form).not.toHaveProperty('lookupId');
+});
+
+it('a long ingredient list shows whole and is never cut to fit', async () => {
+  const ingredients = ['One', 'Two', 'Four', 'Three'].map((word) => ({ name: `Synthetic ingredient number ${word} of a mix`, percent: 1.5 }));
+  answer = { candidates: [record({ ingredients })] };
+  await look();
+  fireEvent.click(await screen.findByRole('button', { name: 'This is it' }));
+  expect(screen.getByText(/number Three of a mix 1.5%$/)).toBeInTheDocument();
+  expect(screen.getByText(/Type the active ingredient below/)).toBeInTheDocument();
+  expect(form.activeIngredient).toBe('');
 });
