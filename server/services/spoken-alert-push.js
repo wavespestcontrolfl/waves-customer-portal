@@ -37,7 +37,7 @@ const speakingPhones = async (technicianId) => (await isOn(technicianId) ? phone
 
 // The switch, the phones, the truck and the visits (`isStillTrue`) are read again here, right before the send: he may have
 // signed out or driven off, or a visit may have moved to somebody else, since the decision. A read that fails sends nothing.
-async function sendSpoken(technicianId, { id, sentences, items, sentAt, validUntilMs, atStop, offAtMs, isStillTrue }) {
+async function sendSpoken(technicianId, { id, sentences, items, sentAt, validUntilMs, atStop, offAtMs, isStillTrue, isInTime }) {
   const push = require('./push-notifications');
   const notification = {
     title: 'Waves', body: countLine(items), url: '/admin/today', tag: 'waves-spoken', silent: true,
@@ -48,9 +48,10 @@ async function sendSpoken(technicianId, { id, sentences, items, sentAt, validUnt
     },
   };
   const decided = () => db('spoken_alerts').where({ id, outcome: 'sending' });
-  const phones = await speakingPhones(technicianId);
+  // The phones come last: a sign-out during the other reads counts too.
+  const phones = await isStillTrue().then((ok) => (ok ? speakingPhones(technicianId) : [])).catch(() => []);
   // No longer true, or too late: it never counts as sent, so his list does not name the customer.
-  if (!await isStillTrue().catch(() => false)) return void await decided().update({ outcome: 'not_sent', sent_at: null });
+  if (!phones.length || !isInTime()) return void await decided().update({ outcome: 'not_sent', sent_at: null });
   const results = await Promise.all(phones.map((phone) => push.sendToPhone(phone, notification)));
   // A receipt that came first stands.
   await decided().update({ outcome: results.some((result) => result.sent) ? 'sent' : 'not_sent' });

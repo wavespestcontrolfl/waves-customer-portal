@@ -249,7 +249,7 @@ async function stillTrue({ technician_id: technicianId, scheduled_service_id: he
   if (truck?.bouncie_imei !== imei || (engine ? engine.on && !(engine.atMs < offAtMs) : !offAtMs)) return false;
   const mine = (await routeOn(now)).filter((visit) => visit.technician_id === technicianId);
   const isOpen = (id, customer) => mine.some((visit) => visit.id === id && visit.customer_id === customer && visit.status !== 'completed');
-  if (atStop && !mine.some((visit) => visit.id === here && visit.status !== 'completed')) return false;
+  if (dayIsDone(mine) || (atStop && !mine.some((visit) => visit.id === here && visit.status !== 'completed'))) return false;
   return items.every(({ id, customer }) => {
     if (id.startsWith('house:')) return isOpen(here, customer);
     if (id.startsWith('report:')) return isOpen(id.slice('report:'.length), customer);
@@ -274,8 +274,9 @@ async function writeUnheard({ speech, ...row }, now, clock) {
     return written && { id: written.id, sentences, items };
   });
   if (!message || !phones.length) return;
-  const isStillTrue = async () => await stillTrue(row, message.items, speech, now) && clock() <= speech.validUntilMs;
-  await spokenPush.sendSpoken(row.technician_id, { ...message, ...speech, sentAt: now, isStillTrue });
+  await spokenPush.sendSpoken(row.technician_id, {
+    ...message, ...speech, sentAt: now, isStillTrue: () => stillTrue(row, message.items, speech, now), isInTime: () => clock() <= speech.validUntilMs,
+  });
 }
 
 const customersOf = (visits) => new Set(visits.map((visit) => visit.customer_id));

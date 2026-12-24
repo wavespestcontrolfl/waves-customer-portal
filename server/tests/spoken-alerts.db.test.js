@@ -581,6 +581,7 @@ describeDb('spoken alerts dry run', () => {
       ['moved to somebody else', (visit, other) => trx('scheduled_services').where({ id: visit }).update({ technician_id: other.id })],
       ['left behind, the truck drives again', () => logTrip('trip-start', -2, 'trip-9')],
       ['cancelled', (visit) => trx('scheduled_services').where({ id: visit }).update({ status: 'cancelled' })],
+      ['the last of the day, and it was completed', (visit) => trx('scheduled_services').where({ id: visit }).update({ status: 'completed' })],
       ['given another truck', () => trx('technicians').where({ id: tech.id }).update({ bouncie_imei: 'IMEI-new' })],
       ['waiting too long', () => jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 90000)],
     ])('the visit was %s between the decision and the send: nothing goes out, and the row says so', async (_, change) => {
@@ -597,6 +598,23 @@ describeDb('spoken alerts dry run', () => {
       expect(apns.send).not.toHaveBeenCalled();
       expect(await rows()).toMatchObject([{ outcome: 'not_sent', sent_at: null }]);
       expect((await spokenPush.speechSettings(tech.id)).today).toEqual([]);
+    });
+
+    test.each([
+      ['he signs out', () => trx('push_subscriptions').update({ active: false })],
+      ['the phones cannot be read', () => { throw new Error('down'); }],
+    ])('%s while the visits are read again: nothing goes out, and the text is said another time', async (_, change) => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      await addText(customer, 'The gate is open');
+      const real = spokenPush.sendSpoken;
+      const send = jest.spyOn(spokenPush, 'sendSpoken');
+      send.mockImplementation((id, message) => real(id, { ...message, isStillTrue: async () => { const ok = await message.isStillTrue(); await change(); return ok; } }));
+      try { await engineOff(await logTrip('trip-end', -5)); } finally { send.mockRestore(); }
+      expect(apns.send).not.toHaveBeenCalled();
+      expect(await rows()).toMatchObject([{ outcome: 'not_sent', sent_at: null }]);
     });
 
     test('the house he stands at moved to somebody else before the send: his other visit of that customer does not carry its notes', async () => {
