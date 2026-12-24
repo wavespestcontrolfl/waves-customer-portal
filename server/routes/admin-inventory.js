@@ -4109,7 +4109,7 @@ router.post('/', async (req, res, next) => {
     }
     assertSupportedInventoryUnit(inventoryUnit);
 
-    const found = await itemLookups.fieldsFromLookup({ lookupId: req.body.lookupId, name, epaRegNumber });
+    const found = await itemLookups.fieldsFromLookup({ lookupId: req.body.lookupId, epaUnknown: req.body.epaUnknown, name, epaRegNumber });
     const product = await itemAsks.addForAsk(req.body.itemAskId, 'product', (trx) => inventoryOperations.createCatalogProduct({
       name, category, subcategory, activeIngredient, epaRegNumber, formulation, moaGroup,
       defaultUnit, unitSize, inventoryOnHand, inventoryUnit, lowStockThreshold, ...found,

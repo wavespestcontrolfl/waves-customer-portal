@@ -115,6 +115,7 @@ it('after an error, another name starts without the old bottle number', async ()
   await look();
   expect(await screen.findByText('EPA has no active record')).toBeInTheDocument();
   expect(form).not.toHaveProperty('lookingUp');
+  expect(form.epaUnknown).toBe(true);
   fireEvent.change(screen.getByLabelText('EPA number on the bottle'), { target: { value: '53883-279' } });
   fireEvent.change(screen.getByLabelText(/^Product name/), { target: { value: 'Demand CS' } });
   expect(screen.queryByText('EPA has no active record')).toBeNull();

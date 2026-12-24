@@ -6,7 +6,7 @@ import { ActionFeedback, Button, Field, Input } from "../../components/ui";
 import { adminFetch, safeExternalHref } from "./inventoryCompactHelpers";
 
 const EPA_NUMBER = /^[1-9]\d{0,5}-[1-9]\d{0,5}$/;
-const INGREDIENT_MAX = 150; // products_catalog.active_ingredient
+const INGREDIENT_MAX = 100; // service_products.active_ingredient: a finished visit copies it there
 const NOT_FOUND = {
   generic_name: "Several makers sell this under almost the same name.",
   distributor_product: "Stores sell this under their own EPA numbers.",
@@ -19,7 +19,7 @@ const ingredientText = (record) => record.ingredients.map(strength).join(", ");
 // A list too long for the field is never cut short: the person types it.
 const fits = (record) => ingredientText(record).length <= INGREDIENT_MAX;
 // The form without a lookup, and without the ingredient its picked record filled in. A retyped ingredient stays.
-const without = ({ lookupId, epaRegNumber, lookingUp, ...form }, candidates = []) => {
+const without = ({ lookupId, epaRegNumber, lookingUp, epaUnknown, ...form }, candidates = []) => {
   const picked = candidates.find((record) => record.registration === epaRegNumber);
   return picked && ingredientText(picked) === form.activeIngredient ? { ...form, activeIngredient: "" } : form;
 };
@@ -74,7 +74,7 @@ export default function ItemLookup({ form, setForm }) {
     } catch (err) {
       if (!open.current) return;
       setError(err.message);
-      setForm((f) => without(f));
+      setForm((f) => ({ ...without(f), epaUnknown: true })); // no answer is not "it has no EPA number"
     }
   };
   const pick = (record) => setForm((f) => (f.epaRegNumber === record.registration

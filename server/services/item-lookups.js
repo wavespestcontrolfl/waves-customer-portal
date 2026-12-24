@@ -37,6 +37,7 @@ async function readRecord(registration) {
 async function searchEpa(name, registration) {
   const found = registration ? { status: 'found', registration } : await findEpaRegistrationByName(name);
   if (found.status === 'unavailable') throw refuse(502, 'EPA did not answer. Try again in a minute.');
+  if (found.reason === 'record_unusable') throw refuse(422, 'EPA lists this name, but its record could not be read. Type the EPA number on the bottle.');
   const candidates = await Promise.all(registrationsFrom(found).map(readRecord));
   return { reason: candidates.length ? null : found.reason || found.status, candidates };
 }
@@ -61,10 +62,10 @@ async function startLookup({ body, adminId }) {
   return { id: row.id, name, reason: findings.reason, candidates: findings.candidates.map((c) => ({ ...c, onFile: onFile(c.registration) })) };
 }
 
-// The catalog fields a Save takes from its lookup. No lookup: nothing. A lookup with no picked record leaves the EPA number
-// empty, so "we did not find it" is never stored as "it has none".
-async function fieldsFromLookup({ lookupId, name, epaRegNumber }) {
-  if (!lookupId) return {};
+// The catalog fields a Save takes from its lookup. No lookup: nothing. A lookup that failed (epaUnknown) or has no picked
+// record leaves the EPA number empty, so "we did not find it" is never stored as "it has none".
+async function fieldsFromLookup({ lookupId, name, epaRegNumber, epaUnknown }) {
+  if (!lookupId) return epaUnknown === true ? { leaveEpaBlank: true } : {};
   const row = UUID_RE.test(String(lookupId)) && await db('item_lookups').where({ id: lookupId, kind: 'product' }).first('name', 'findings');
   if (!row || row.name !== oneLine(name)) throw refuse(409, 'The name changed since it was looked up. Look it up again.');
   if (!epaRegNumber) return { leaveEpaBlank: true };
