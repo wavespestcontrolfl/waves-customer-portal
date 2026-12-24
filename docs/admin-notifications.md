@@ -640,6 +640,10 @@ plus the office alerts a technician can receive.
   old Save button, which stored every switch; it counts only where it turned something down.
 - The alert row is still written once for everyone. `alert-choice-scope.js` hides it, or shows it as read, for the person who turned it
   down. So one person's Off never costs another the alert, and turning it back on brings the open ones back.
+- Some alerts start on List until a person picks Ring (owner 2026-12-24): office `LIST_TRIGGERS`, technician `TECH_LIST_KINDS`
+  (`admin-alert-levels.js`). A technician's are heat or wind, customer photos, truck clock-ins, weekly recaps and
+  `tech_visit_later`: a visit change that touches neither today nor tomorrow. A stop that leaves today still rings.
+- Heat and wind each go out once a day per technician. A report or text that failed to send goes to the office only.
 - `GET` and `PUT /api/admin/push/alert-settings` refuse an alert the login may not see (owner-only, or office alerts for a technician).
 - The play button uses `client/public/audio/alerts/`, MP3 copies of the app's sounds. Replace both when a sound changes.
 

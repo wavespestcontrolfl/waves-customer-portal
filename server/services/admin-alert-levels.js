@@ -25,9 +25,21 @@ const LIST_KEYS = Object.freeze([
   'stale_visit_sweep:', // past visits still open
   'truck-kit:',
   'tech-restock-ask:',
+  'tech-billing:', // a technician took a payment or gave a refund
+  'tech-price:', // a technician changed a price
+  'tech-extras:',
+  'ads-portfolio:spend-80:',
+  'ads-portfolio:spend-sync-stale:',
 ]);
-// Registry alerts that wrote nothing under the bell policy and now wait in the list.
-const LIST_TRIGGERS = new Set(['new_job_application', 'completion_sms_failed', 'service_report_delivery_failed']);
+// Alerts with their own switch on the settings page that start on the list.
+const LIST_TRIGGERS = new Set([
+  'new_job_application', 'job_interview_booked', 'job_applicant_reply',
+  'completion_sms_failed', 'service_report_delivery_failed', 'service_report_pdf_failed', 'service_report_token_mint_failed',
+  'credential_expiring_soon', 'newsletter_autopilot_draft', 'newsletter_proof_blocked',
+  'customer_landline_from_call', 'review_praise_card',
+]);
+// A technician's own alerts (alert-sounds.js TECH_ALERT_SOUNDS) that start on the list: a card on Today, no banner.
+const TECH_LIST_KINDS = new Set(['tech_visit_later', 'tech_weather', 'tech_photos', 'tech_truck_clock', 'tech_recap']);
 
 const startsWithAny = (key, prefixes) => prefixes.some((prefix) => key.startsWith(prefix));
 
@@ -41,4 +53,4 @@ function alertLevel({ dedupeKey = '', metadata = null, bell } = {}) {
   return bell === true && metadata?.doneWhen === 'already_done' ? 'list' : null;
 }
 
-module.exports = { alertLevel, OFF_KEYS, LIST_KEYS, LIST_TRIGGERS };
+module.exports = { alertLevel, OFF_KEYS, LIST_KEYS, LIST_TRIGGERS, TECH_LIST_KINDS };

@@ -45,8 +45,19 @@ function turnedUp({ listed, policySilenced, levels }) {
 }
 
 // The switch a technician's own card follows (the same kinds its push names, alert-sounds.js TECH_ALERT_SOUNDS).
+/** turnedUp's stamp for a writer that raises a listed alert itself, without triggerNotification. */
+async function listedStamp(triggerKey) {
+  const rings = await require('../models/db')('notification_preferences as p').join('technicians as t', 't.id', 'p.admin_user_id')
+    .where({ 'p.trigger_key': triggerKey, 'p.level': 'ring', 't.role': 'admin', 't.active': true }).first('p.admin_user_id').catch(() => null);
+  return turnedUp({ listed: true, policySilenced: false, levels: rings ? ['ring'] : [] }).stamp;
+}
+
+// The day after the card was written, Eastern: a change later than that is "after tomorrow" (tech-visit-notifications.js).
+const dayAfterSql = (card) => `to_char((${card}.created_at AT TIME ZONE 'America/New_York') + interval '1 day', 'YYYY-MM-DD')`;
 const cardKeySql = (card) => `CASE
-  WHEN ${card}.type IN ('visit_assigned', 'visit_unassigned', 'visit_rescheduled', 'visit_cancelled') THEN 'tech_' || ${card}.type
+  WHEN ${card}.type IN ('visit_assigned', 'visit_unassigned', 'visit_rescheduled', 'visit_cancelled') THEN CASE
+    WHEN ${card}.payload->>'date' > ${dayAfterSql(card)} AND COALESCE(${card}.payload->>'previous_date', '9999') > ${dayAfterSql(card)}
+      AND ${card}.payload->>'prior_day_unknown' IS NULL THEN 'tech_visit_later' ELSE 'tech_' || ${card}.type END
   WHEN ${card}.type = 'follow_through_tracking' THEN 'tech_leave_now'
   WHEN ${card}.type = 'storm_watch_alert' THEN 'tech_storm'
   WHEN ${card}.type = 'weather_safety_advisory' THEN 'tech_weather'
@@ -68,4 +79,4 @@ function hideTurnedOffCards(query, technicianId, card = 'tech_notifications') {
     AND choice.level = 'off' AND choice.trigger_key = ${cardKeySql(card)})`, [technicianId]);
 }
 
-module.exports = { forWhoOpenedTheGroup, turnedUp, hideTurnedDown, listedColumn, hideTurnedOffCards };
+module.exports = { listedStamp, forWhoOpenedTheGroup, turnedUp, hideTurnedDown, listedColumn, hideTurnedOffCards };

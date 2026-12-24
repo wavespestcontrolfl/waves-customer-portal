@@ -7,8 +7,8 @@ const { ALERT_SOUNDS, TECH_ALERT_SOUNDS } = require('../services/alert-sounds');
 const { OVERRIDABLE_CATEGORIES, _private: { CATEGORY_BELL_ALLOWLIST } } = require('../services/notification-bell-policy');
 
 // Mirrors of the dashboard and of our own faults: the bell policy denies them for everyone.
-// kb_audit_flagged: nothing sends it any more.
-const NO_ROW = ['dashboard_alert', 'internal_admin_alert', 'kb_audit_flagged'];
+// kb_audit_flagged and appointment_reschedule_intent: nothing sends them any more.
+const NO_ROW = ['dashboard_alert', 'internal_admin_alert', 'kb_audit_flagged', 'appointment_reschedule_intent'];
 
 test('every registry alert is on the Office lane', () => {
   expect([...catalog.OFFICE_KEYS, ...NO_ROW].sort()).toEqual(Object.keys(TRIGGER_REGISTRY).sort());

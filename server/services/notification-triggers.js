@@ -1076,8 +1076,6 @@ const TRIGGER_REGISTRY = {
   // Fired by the service-report delivery queue when an email report has
   // exhausted its retries — the customer never received their report.
   service_report_delivery_failed: {
-    // Tech-visible: links to a day-to-day surface (reports) a field tech works in.
-    techVisible: true,
     label: 'Service report email failed to send',
     category: 'system',
     priority: 'high',
@@ -1092,8 +1090,6 @@ const TRIGGER_REGISTRY = {
   // Fired by the PDF render queue when a report PDF can't be generated. The
   // report link still works; the attachment/share copy is missing until re-rendered.
   service_report_pdf_failed: {
-    // Tech-visible: links to a day-to-day surface (reports) a field tech works in.
-    techVisible: true,
     label: 'Service report PDF render failed',
     category: 'system',
     priority: 'normal',
@@ -1111,8 +1107,6 @@ const TRIGGER_REGISTRY = {
   // home), so the customer has heard nothing until an admin re-completes or
   // re-sends.
   service_report_token_mint_failed: {
-    // Tech-visible: links to a day-to-day surface (reports) a field tech works in.
-    techVisible: true,
     label: 'Service report link could not be minted',
     category: 'system',
     priority: 'high',
@@ -1129,8 +1123,6 @@ const TRIGGER_REGISTRY = {
   // a failed completion text — so without this bell a customer who never got
   // their report/pay-link text is indistinguishable from one who did.
   completion_sms_failed: {
-    // Tech-visible: links to a day-to-day surface (reports) a field tech works in.
-    techVisible: true,
     label: 'Completion text failed to send',
     category: 'system',
     priority: 'high',
@@ -1150,10 +1142,7 @@ const TRIGGER_REGISTRY = {
     priority: 'urgent',
     group: 'Communication',
     rule: { area: 'Comms', severity: 'needs-you', who: 'person', expiryDays: 30 },
-    // Tech-visible: urgent comms failures link to /admin/communications,
-    // a technician-allowed surface — a failed customer call/SMS is exactly
-    // what field staff must see and acknowledge.
-    techVisible: true,
+    // The office's to fix (owner 2026-12-24): technicians no longer get it.
     // Owner ruling (Adam, 2026-07-30): fully-masked failure bells ("from
     // ***5598 — CA...a76a0e") were untriageable. This trigger is exempt from
     // contact masking: the bell shows the real numbers and, when the remote

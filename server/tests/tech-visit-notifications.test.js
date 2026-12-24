@@ -296,6 +296,18 @@ function prime({ techs = { 'tech-1': TECH, [ADAM_ID]: ADAM }, visit = VISIT, vis
 // never bundled and, outside a run, pushes on its own at once.
 const flushNow = () => notices.flushBundledPushes({ now: new Date(Date.now() + notices.BUNDLE_QUIET_MS + 1000) });
 
+test('a change starts quiet only when no card in the push touches today or tomorrow; a card with no date rings', () => {
+  const { visitAlertKind } = require('../services/tech-visit-notifications')._test;
+  const { etDateString, addETDays } = require('../utils/datetime-et');
+  const day = (n) => etDateString(addETDays(new Date(), n));
+  const later = { date: day(5), previous_date: day(4) };
+  expect(visitAlertKind('rescheduled', [later])).toBe('tech_visit_later');
+  expect(visitAlertKind('assigned', [{ date: day(2) }])).toBe('tech_visit_later');
+  for (const soon of [{ date: day(0) }, { date: day(1) }, { date: day(5), previous_date: day(0) }, { date: day(5), prior_day_unknown: true }, {}]) {
+    expect(visitAlertKind('rescheduled', [later, soon])).toBe('tech_visit_rescheduled');
+  }
+});
+
 describe('notifyTechVisitChange', () => {
   beforeEach(() => {
     jest.clearAllMocks();

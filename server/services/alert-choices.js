@@ -11,7 +11,7 @@
 const db = require('../models/db');
 const { OFFICE, TECH, GROUPS, ALERTS } = require('./alert-settings-catalog');
 const { TRIGGER_REGISTRY } = require('./notification-triggers');
-const { LIST_TRIGGERS } = require('./admin-alert-levels');
+const { LIST_TRIGGERS, TECH_LIST_KINDS } = require('./admin-alert-levels');
 const bellPolicy = require('./notification-bell-policy');
 const { ALERT_SOUNDS, TECH_ALERT_SOUNDS } = require('./alert-sounds');
 
@@ -30,7 +30,7 @@ const RUNG_BY_WRITER = new Set([...Object.keys(require('./bell-banners').BELL_BA
 // What an alert does for a person who never picked anything.
 async function defaultLevel(key) {
   const trigger = TRIGGER_REGISTRY[key];
-  if (!trigger) return 'ring'; // a technician's own alert
+  if (!trigger) return TECH_LIST_KINDS.has(key) ? 'list' : 'ring'; // a technician's own alert
   if (LIST_TRIGGERS.has(key)) return 'list';
   if (trigger.quietByDefault) return 'off';
   if (RUNG_BY_WRITER.has(key) || !bellPolicy.isBellPolicyEnabled()) return 'ring';

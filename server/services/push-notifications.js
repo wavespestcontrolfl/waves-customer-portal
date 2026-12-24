@@ -6,6 +6,7 @@ const fcm = require('./fcm');
 const { accountPropertyIds, resolvePrimaryProfileId, appPropertyScopeEnabled } = require('./account-properties');
 const { gateEnvValue } = require('../config/feature-gates');
 const { qualifyNotificationLink } = require('./notification-links');
+const { TECH_LIST_KINDS } = require('./admin-alert-levels');
 
 const PUSH_HEARTBEAT_HOURS = 72;
 
@@ -169,14 +170,15 @@ async function sendSubscription(sub, notification, options) {
   }
 }
 
-// A technician's own choice for one kind (alert-choices.js). A read that fails rings: a missed visit change is worse.
+// A technician's own choice for one kind (alert-choices.js). A read that fails keeps what the kind does by itself.
 async function technicianTurnedDown(adminUserId, techAlert) {
+  const startsQuiet = TECH_LIST_KINDS.has(techAlert);
   try {
     const row = await db('notification_preferences').where({ admin_user_id: adminUserId, trigger_key: techAlert }).first('level');
-    return row?.level === 'list' || row?.level === 'off';
+    return row?.level ? row.level !== 'ring' : startsQuiet;
   } catch (err) {
-    logger.warn(`[push] alert choice read failed (${err.code || err.name || 'error'}); ringing`);
-    return false;
+    logger.warn(`[push] alert choice read failed (${err.code || err.name || 'error'}); the usual level holds`);
+    return startsQuiet;
   }
 }
 

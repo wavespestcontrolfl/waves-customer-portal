@@ -105,7 +105,7 @@ describeDb('alert choices', () => {
     made.push(row.id);
     expect((await bell(ann)).some((r) => r.id === row.id)).toBe(true);
     expect((await bell(bea)).some((r) => r.id === row.id)).toBe(false);
-    expect((await triggerNotification('newsletter_autopilot_draft', { title: 'QA' })).policySilenced).toBe(true);
+    expect((await triggerNotification('newsletter_proof_sent', { title: 'QA' })).policySilenced).toBe(true);
   });
 
   test('the migration writes down what the shared group switches do today, for every admin', async () => {
@@ -191,5 +191,55 @@ describeDb('alert choices', () => {
     expect(await cards()).toEqual(['visit_assigned']);
     await saveAlertChoice(tom, TECH, { id: 'tech_visit_assigned', level: 'off' });
     expect(await cards()).toEqual([]);
+  });
+
+  test('heat, photos, truck clocks, recaps and changes after tomorrow start on the list, and ring for who picks Ring', async () => {
+    for (const kind of ['tech_visit_later', 'tech_weather', 'tech_photos', 'tech_truck_clock', 'tech_recap']) {
+      await PushService.sendToAdminUser(tom, { title: 'QA', techAlert: kind });
+      expect(await levelIn(tom, TECH, kind)).toBe('list');
+    }
+    expect(rang()).toEqual([]);
+    await saveAlertChoice(tom, TECH, { id: 'tech_weather', level: 'ring' });
+    await PushService.sendToAdminUser(tom, { title: 'QA', techAlert: 'tech_weather' });
+    expect(rang()).toEqual([`tok-${tom}`]);
+  });
+
+  test('a change after tomorrow follows its own switch; one that leaves today or tomorrow does not', async () => {
+    const { hideTurnedOffCards } = require('../services/alert-choice-scope');
+    const { etDateString, addETDays } = require('../utils/datetime-et');
+    const day = (n) => etDateString(addETDays(new Date(), n));
+    await db('tech_notifications').where({ technician_id: tom }).del();
+    const card = (message, payload) => db('tech_notifications').insert({ technician_id: tom, type: 'visit_rescheduled', message, payload: JSON.stringify(payload) });
+    await card('next week', { date: day(8), previous_date: day(7) });
+    await card('left today', { date: day(8), previous_date: day(0) });
+    await card('to tomorrow', { date: day(1), previous_date: day(7) });
+    await saveAlertChoice(tom, TECH, { id: 'tech_visit_later', level: 'off' });
+    expect((await hideTurnedOffCards(db('tech_notifications').where({ technician_id: tom }), tom).pluck('message')).sort()).toEqual(['left today', 'to tomorrow']);
+  });
+
+  test('a technician hears about heat once a day, whatever the stop; wind is its own', async () => {
+    const { sentAdvisoryCategoriesToday } = require('../services/storm-watch')._test;
+    const { etDateString, addETDays } = require('../utils/datetime-et');
+    await db('tech_notifications').where({ technician_id: tom }).del();
+    await db('tech_notifications').insert({ technician_id: tom, type: 'weather_safety_advisory', message: 'QA',
+      payload: JSON.stringify({ job_id: randomUUID(), advisories: [{ event: 'Heat Advisory', category: 'heat_advisory' }] }) });
+    expect([...await sentAdvisoryCategoriesToday(tom, etDateString(new Date()))]).toEqual(['heat_advisory']);
+    expect([...await sentAdvisoryCategoriesToday(tom, etDateString(addETDays(new Date(), 2)))]).toEqual([]);
+  });
+
+  test('a happy reply waits on the list; Ring brings it back as new for that person only', async () => {
+    const { listedStamp } = require('../services/alert-choice-scope');
+    const praise = async () => {
+      const row = await NotificationService.notifyAdmin('review_praise_card', `QA ${randomUUID()}`, 'QA', { bell: true, bannerKind: 'review_praise_card',
+        metadata: await listedStamp('review_praise_card') });
+      made.push(row.id);
+      return row;
+    };
+    expect((await praise()).read_at).not.toBeNull();
+    await saveAlertChoice(ann, OFFICE, { id: 'review_praise_card', level: 'ring' });
+    const { id, read_at: readAt } = await praise();
+    expect(readAt).toBeNull();
+    expect((await bell(ann)).find((row) => row.id === id).read_at).toBeNull();
+    expect((await bell(bea)).find((row) => row.id === id).read_at).not.toBeNull();
   });
 });

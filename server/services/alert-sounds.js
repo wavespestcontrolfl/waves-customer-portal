@@ -62,6 +62,7 @@ const TECH_ALERT_SOUNDS = Object.freeze({
   tech_visit_unassigned: 'waves-route.caf',
   tech_visit_rescheduled: 'waves-route.caf',
   tech_visit_cancelled: 'waves-route.caf',
+  tech_visit_later: 'waves-route.caf',
   tech_stop_added: 'waves-route.caf',
   tech_storm: 'waves-urgent.caf',
   tech_weather: 'waves-reminder.caf',

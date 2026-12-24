@@ -48,7 +48,7 @@ const logger = require('./logger');
 const { stampedLine2Sql } = require('./stamped-address');
 const { gateEnvValue } = require('../config/feature-gates');
 const { isAssignable } = require('./technician-eligibility');
-const { parseETDateTime, TZ, etParts, etDateString } = require('../utils/datetime-et');
+const { parseETDateTime, TZ, etParts, etDateString, addETDays } = require('../utils/datetime-et');
 const { VOICE_AGENT_BOOKING_SOURCE_ACTION } = require('./call-booking-source-actions');
 const { awaitingCustomerPick } = require('./scheduling/self-serve-notice');
 
@@ -652,6 +652,13 @@ async function newerCardExists(notice, conn) {
 // `liveBody()`, when given, is the details as the visit reads at this
 // recheck (the row checkCurrent just read), or null to keep the written one;
 // { title, body } when a verified device's title names the customer.
+// The push's kind (alert-sounds.js): a change that touches neither today nor tomorrow is its own, and starts on the list.
+function visitAlertKind(kind, payloads) {
+  const tomorrow = etDateString(addETDays(new Date(), 1));
+  const soon = ({ date, previous_date: left, prior_day_unknown: unknown }) => !date || unknown || date <= tomorrow || (left && left <= tomorrow);
+  return payloads.some(soon) ? `tech_visit_${kind}` : 'tech_visit_later';
+}
+
 async function pushCard(notice, { checkCurrent = null, liveBody = null, failClosedOnError = false } = {}) {
   try {
     const PushService = require('./push-notifications');
@@ -662,7 +669,7 @@ async function pushCard(notice, { checkCurrent = null, liveBody = null, failClos
       url: notice.url || '/tech',
       tag: `visit-${notice.visitId}`,
       priority: 'high',
-      techAlert: notice.kind ? `tech_visit_${notice.kind}` : 'tech_leave_now', // no kind = the detector's tracking notice
+      techAlert: notice.kind ? visitAlertKind(notice.kind, [notice.card || {}]) : 'tech_leave_now', // no kind = the detector's tracking notice
       alertRef: require('./shown-alerts').alertRef('card', notice.cardId || []),
     };
     const firstLineOnly = { ...push, body: '' };
@@ -722,7 +729,7 @@ async function deliver(notices) {
       const card = await writeCard(n);
       // A push that goes out now says what its card was just written with.
       if (card) {
-        written.push({ ...n, cardId: card.id || null, pushBody: fitBody(pushDetail(partsFromCard(card.payload, n.kind))),
+        written.push({ ...n, cardId: card.id || null, card: card.payload, pushBody: fitBody(pushDetail(partsFromCard(card.payload, n.kind))),
           previousWhen: card.payload.previous_when || null });
       }
       else dropped += 1;
@@ -996,7 +1003,7 @@ async function flushHeldAutoDispatchPushes({ runId = null, tag }) {
         url: '/admin/today',
         tag,
         priority: 'high',
-        techAlert: 'tech_visit_rescheduled',
+        techAlert: visitAlertKind('rescheduled', claimed.filter((row) => ids.includes(row.id)).map((row) => row.payload)),
         alertRef: require('./shown-alerts').alertRef('card', ids),
       }));
     } catch (err) {
@@ -1250,7 +1257,7 @@ async function sendBundle(technicianId, rows, token, { pastLongestWait }) {
   if (!plan.length) return false;
   const ids = rows.map((row) => row.id);
   // A mixed bundle is a change to the route: the kind of its soonest-written card stands for it.
-  const push = { ...bundlePush(plan), techAlert: `tech_visit_${plan[0].kind}`, alertRef: require('./shown-alerts').alertRef('card', ids) };
+  const push = { ...bundlePush(plan), techAlert: visitAlertKind(plan[0].kind, rows.map((row) => row.payload)), alertRef: require('./shown-alerts').alertRef('card', ids) };
   const copy = pushCopy(plan);
   let delivered = 0;
   let changed = false;
@@ -1764,5 +1771,5 @@ module.exports = {
   staleVisitCardSql,
   rankedVisitCards,
   refreshVisitCards,
-  _test: { setCurrentAutoDispatchRun: (id) => { currentAutoDispatchRun = id; }, formatWhen, composeCard, describeActor, visitQueues, pushStillCurrent, newerCardExists, liveCard, moverText, pushDetail, partsFromVisit, fitBody, BODY_BYTE_BUDGET },
+  _test: { visitAlertKind, setCurrentAutoDispatchRun: (id) => { currentAutoDispatchRun = id; }, formatWhen, composeCard, describeActor, visitQueues, pushStillCurrent, newerCardExists, liveCard, moverText, pushDetail, partsFromVisit, fitBody, BODY_BYTE_BUDGET },
 };

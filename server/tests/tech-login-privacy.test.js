@@ -33,7 +33,7 @@ const db = require('../models/db');
 const PushService = require('../services/push-notifications');
 const NotificationService = require('../services/notification-service');
 const scope = require('../services/technician-visit-scope');
-const { triggerNotification } = require('../services/notification-triggers');
+const { triggerNotification, TRIGGER_REGISTRY } = require('../services/notification-triggers');
 
 function tableMock(rows) {
   const chain = {
@@ -136,13 +136,10 @@ describe('M4: a customer-text alert reaches a technician only for that technicia
     expect(JSON.stringify(build('admin-1'))).toContain('account number');
   });
 
-  test('gate on: the service report alert that pushes carries scopeCustomerId and follows the same rule', async () => {
-    process.env.GATE_TECH_LOGIN_PRIVACY = 'true';
-    await triggerNotification('service_report_pdf_failed', { scopeCustomerId: 'customer-own', customerName: 'Dana Example' });
-    expect(pushedIds()).toEqual([['admin-1', 'tech-own']]);
-    PushService.sendToAdminUsers.mockClear();
-    await triggerNotification('service_report_pdf_failed', { scopeCustomerId: 'customer-elsewhere', customerName: 'Dana Example' });
-    expect(pushedIds()).toEqual([['admin-1']]);
+  test('a report or a text that did not go out is the office\'s to fix: no technician gets it, not even for their own customer', async () => {
+    for (const key of ['twilio_failure', 'service_report_pdf_failed', 'service_report_delivery_failed', 'service_report_token_mint_failed', 'completion_sms_failed']) {
+      expect(TRIGGER_REGISTRY[key].techVisible).toBeUndefined();
+    }
   });
 
   test('gate on: an alert with no customer is the office\'s: admins only (owner 2026-11-04)', async () => {

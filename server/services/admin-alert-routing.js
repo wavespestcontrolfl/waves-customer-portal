@@ -90,6 +90,12 @@ const CLAUDE_QUEUE_CLASSES = Object.freeze([
     meta: { terminalDue: 'claude' },
     severity: 'fyi',
   },
+  {
+    name: 'dictation-health',
+    // dictation-health.js: voice dictation keeps failing, dedupeKey 'dictation-health:<lane>:<day>' (owner 2026-12-24: Claude fixes it)
+    category: 'system',
+    dedupeKeyPrefix: 'dictation-health:',
+  },
 ]);
 
 const metaOf = (value) => {

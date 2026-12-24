@@ -30,10 +30,17 @@ const logger = require('./logger');
 const { isEnabled } = require('../config/feature-gates');
 
 const TRIGGER_BELL_ALLOWLIST = new Set([
-  // The quiet list (admin-alert-levels.js LIST_TRIGGERS): written already read, never pushed.
+  // The quiet list (admin-alert-levels.js LIST_TRIGGERS): written already read, pushed only to who picks Ring.
   'new_job_application',
   'completion_sms_failed',
   'service_report_delivery_failed',
+  'service_report_pdf_failed',
+  'service_report_token_mint_failed',
+  'job_interview_booked',
+  'job_applicant_reply',
+  'credential_expiring_soon',
+  'newsletter_autopilot_draft',
+  'newsletter_proof_blocked',
   // Owner ruling 2026-08-28: bell, push banner and app badge are for
   // CUSTOMER COMMUNICATION only — a customer reaching us by any channel.
   // Everything else (money failures, billing proposals, applications,

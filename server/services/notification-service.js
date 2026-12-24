@@ -749,7 +749,7 @@ const NotificationService = {
   async notifyAdmin(category, title, body, opts = {}) {
     const { bannerKind = null, ...writeOpts } = opts;
     // Off or the quiet list (admin-alert-levels.js), for every admin alert alike.
-    const level = alertLevel({ dedupeKey: opts.dedupeKey, metadata: opts.metadata, bell: opts.bell });
+    const level = alertLevel({ dedupeKey: opts.dedupeKey, metadata: bannerKind ? { ...opts.metadata, triggerKey: bannerKind } : opts.metadata, bell: opts.bell });
     if (level === 'off') return silenceForBellPolicy({ category, title, metadata: opts.metadata });
     if (level === 'list') return this.writeAdmin(category, title, body, { ...writeOpts, bell: true, ringOnRefresh: false, metadata: { ...opts.metadata, level } });
     const written = await this.writeAdmin(category, title, body, bannerKind ? writeOpts : opts);

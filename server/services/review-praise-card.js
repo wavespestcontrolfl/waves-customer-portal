@@ -321,6 +321,7 @@ async function buildAndRaisePraiseAlert({ db, customer, smsLogId, dedupeKey, bod
         hasActiveCheckinSequence: Boolean(activeSeq),
         expiresAt,
         ...warnings,
+        ...(await require('./alert-choice-scope').listedStamp(PRAISE_CARD_CATEGORY)),
       },
     },
   );
