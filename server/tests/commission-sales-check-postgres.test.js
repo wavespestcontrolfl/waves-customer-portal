@@ -79,6 +79,8 @@ postgres('sales check', () => {
   });
   beforeEach(async () => {
     trx = await database.transaction();
+    // Tests share one database: take the ladder start lock before writing the setting, in the order a real save does.
+    await require('../services/payroll-lock').lockLadderStartShared(trx);
     mockConnection = trx;
     nowSpy = jest.spyOn(Date, 'now');
     setToday('2027-01-20');

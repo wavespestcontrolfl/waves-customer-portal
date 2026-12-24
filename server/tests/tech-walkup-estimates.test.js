@@ -2017,7 +2017,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
     expect(officeSmsAttempt.json.channels.sms.code).toBe('EMAIL_ONLY_TYPED_BY_TECH');
   });
 
-  test('R7-P1a: termite modifierOverrides on a tech save prices $696 not $1 (engine ignores operator inputs when operatorAdjustmentsAllowed=false); office save applies it', async () => {
+  test('R7-P1a: termite modifierOverrides on a tech save prices $566 not $1 (engine ignores operator inputs when operatorAdjustmentsAllowed=false); office save applies it', async () => {
     const now = new Date('2026-12-20T19:30:00.000Z');
     const { generateEstimate } = jest.requireActual('../services/pricing-engine/estimate-engine');
     const termiteOverridePayload = {
@@ -2054,7 +2054,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
       withTrustedCatalogPricing: async (x) => x,
     });
 
-    // Tech save (disallowPriceAdjustments: true -> operatorAdjustmentsAllowed: false): prices $696, NOT $1.
+    // Tech save (disallowPriceAdjustments: true -> operatorAdjustmentsAllowed: false): prices $566, NOT $1.
     const techScopedBody = walkup.buildScopedEstimateBody(intake, termiteOverridePayload, { isAdmin: false });
     const techWritten = await realPersistence.resolveEstimateWritePayload({
       database: mockDb,
@@ -2068,8 +2068,8 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
     });
     expect(techWritten.pricing_authority).toBe('SERVER');
     const techBlob = JSON.parse(techWritten.estimate_data);
-    expect(techBlob.engineResult.lineItems[0].installation.price).toBe(696);
-    expect(techWritten.onetime_total).toBe(696);
+    expect(techBlob.engineResult.lineItems[0].installation.price).toBe(566);
+    expect(techWritten.onetime_total).toBe(566);
 
     // Office save (default operatorAdjustmentsAllowed: true): same modifierOverrides still applies ($1).
     const officeBody = walkup.buildScopedEstimateBody(intake, JSON.parse(JSON.stringify(termiteOverridePayload)), { isAdmin: true });
@@ -2196,7 +2196,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
     }
   });
 
-  test('R8-P1: tech pest+termite save strips modifierOverrides from stored estimateData so public applyServiceMixChange removing pest keeps termite install at $696 (not $1)', async () => {
+  test('R8-P1: tech pest+termite save strips modifierOverrides from stored estimateData so public applyServiceMixChange removing pest keeps termite install at $566 (not $1)', async () => {
     const now = new Date('2026-12-20T20:00:00.000Z');
     const prevOptOutGate = process.env.GATE_ESTIMATE_SERVICE_OPT_OUT;
     process.env.GATE_ESTIMATE_SERVICE_OPT_OUT = 'true';
@@ -2267,7 +2267,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
 
       const savedBlob = JSON.parse(techWritten.estimate_data);
       const initialTermiteLine = savedBlob.engineResult.lineItems.find((li) => li.service === 'termite_bait');
-      expect(initialTermiteLine.installation.price).toBe(696);
+      expect(initialTermiteLine.installation.price).toBe(566);
 
       const savedEstId = '33333333-3333-4333-8333-333333333389';
       const savedRow = {
@@ -2299,7 +2299,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
         actor: 'customer',
       });
       expect(previewOut.status).toBe(200);
-      expect(previewOut.body.next.onetimeTotal).toBe(696);
+      expect(previewOut.body.next.onetimeTotal).toBe(566);
 
       const commitOut = await applyServiceMixChange({
         estimate: savedRow,
@@ -2312,13 +2312,13 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
         actor: 'customer',
       });
       expect(commitOut.status).toBe(200);
-      expect(commitOut.body.next.onetimeTotal).toBe(696);
+      expect(commitOut.body.next.onetimeTotal).toBe(566);
 
       const updatedRow = mockState.estimates.find((e) => e.id === savedEstId);
-      expect(updatedRow.onetime_total).toBe(696);
+      expect(updatedRow.onetime_total).toBe(566);
       const updatedBlob = JSON.parse(updatedRow.estimate_data);
       const replayedTermiteLine = updatedBlob.engineResult.lineItems.find((li) => li.service === 'termite_bait');
-      expect(replayedTermiteLine.installation.price).toBe(696);
+      expect(replayedTermiteLine.installation.price).toBe(566);
 
       // Stored estimateData carries no modifierOverrides or service knobs anywhere (nor on engineRequest carriers).
       expect(savedBlob.engineInputs.modifierOverrides).toBeUndefined();

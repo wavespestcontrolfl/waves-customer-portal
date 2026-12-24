@@ -433,7 +433,7 @@ describe('Bug 3: draftRequestedServicesFromEstimate (automated drafts with null 
         { service_interest: 'Termite Monitoring' },
         { services: { termiteBait: {} } },
       ),
-    ).toEqual({ svcTermiteBait: true });
+    ).toEqual({ svcTermiteBait: true, termitePlan: 'annual_monitoring' });
 
     expect(
       draftRequestedServicesFromEstimate(
@@ -453,7 +453,7 @@ describe('Bug 3: draftRequestedServicesFromEstimate (automated drafts with null 
         { service_interest: '' },
         { engineInputs: { services: { termiteBait: {} } } },
       ),
-    ).toEqual({ svcTermiteBait: true });
+    ).toEqual({ svcTermiteBait: true, termitePlan: 'annual_monitoring' });
 
     expect(
       draftRequestedServicesFromEstimate(
@@ -466,7 +466,7 @@ describe('Bug 3: draftRequestedServicesFromEstimate (automated drafts with null 
           },
         },
       ),
-    ).toEqual({ svcPest: true, svcTermiteBait: true, svcWasp: true });
+    ).toEqual({ svcPest: true, svcTermiteBait: true, termitePlan: 'annual_monitoring', svcWasp: true });
 
     expect(
       draftRequestedServicesFromEstimate(
@@ -481,7 +481,7 @@ describe('Bug 3: draftRequestedServicesFromEstimate (automated drafts with null 
           },
         },
       ),
-    ).toEqual({ svcTermiteBait: true, svcWasp: true, svcInjection: true });
+    ).toEqual({ svcTermiteBait: true, termitePlan: 'annual_monitoring', svcWasp: true, svcInjection: true });
   });
 
   test('preserves otLawnType for lawnPestControl/oneTimeLawn, distinguishes mosquito misting, and separates fire ant area add-ons from standalone', () => {

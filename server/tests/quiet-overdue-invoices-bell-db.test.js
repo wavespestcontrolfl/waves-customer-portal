@@ -11,6 +11,8 @@
  * suite wrote. It refuses any database but a private QA one or CI's.
  */
 process.env.GATE_ADMIN_BELL_POLICY = 'true'; // read once, when feature-gates loads
+// This alert is Off since 2026-12-24 (admin-alert-levels.js); the writer's own rules are tested with that lifted.
+jest.mock('../services/admin-alert-levels', () => ({ alertLevel: () => null, LIST_TRIGGERS: new Set() }));
 const { randomUUID } = require('crypto');
 
 const SKIP = !process.env.DATABASE_URL;

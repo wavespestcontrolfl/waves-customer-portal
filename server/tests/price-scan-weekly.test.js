@@ -5,7 +5,6 @@ const {
   tallyBreakdown,
   isBrowserUnavailable,
   isOnHost,
-  matchKey,
   runWeeklyScan,
   fetchFailureOf,
   classifyFetchFailures,
@@ -27,6 +26,7 @@ const VENDORS = [
   { id: 'sol', name: 'Solutions Pest & Lawn', website: 'https://www.solutionsstores.com' },
 ];
 
+jest.mock('../services/price-scan/my-list', () => ({ mondayNote: jest.fn(async () => []) }));
 describe('toScanSpec', () => {
   test('builds the scan product + EVERY competitor vendor, quantity prefers SiteOne pack', () => {
     const urls = new Map([['dmo', 'https://www.domyown.com/p-1817.html']]);
@@ -176,38 +176,15 @@ describe('isBrowserUnavailable', () => {
   });
 });
 
-describe('matchKey', () => {
-  const a = { product: 'Taurus SC', competitor: { source_url: 'https://d/a', price: 89 }, baseline: { price: 95 } };
-  test('stable per-match key; case/space-insensitive product', () => {
-    expect(matchKey(a)).toBe(matchKey({ ...a, product: '  taurus sc  ' }));
-  });
-  test('a changed competitor price yields a different key (a new ask)', () => {
-    expect(matchKey(a)).not.toBe(matchKey({ ...a, competitor: { ...a.competitor, price: 80 } }));
-  });
-  test('a corrected shipping basis or amount is a new ask, not a duplicate', () => {
-    const est = { ...a, competitor: { ...a.competitor, shipping: { amount: 15, basis: 'estimated' } } };
-    const firm = { ...a, competitor: { ...a.competitor, shipping: { amount: 15, basis: 'weight_table' } } };
-    const free = { ...a, competitor: { ...a.competitor, shipping: { amount: 0, basis: 'free' } } };
-    const keys = [a, est, firm, free].map(matchKey);
-    expect(new Set(keys).size).toBe(4);
-    expect(matchKey(est)).toBe(matchKey({ ...a, competitor: { ...a.competitor, shipping: { amount: 15, basis: 'estimated', note: 'other note' } } })); // note text is not part of the key
-    const baseShip = { ...a, baseline: { ...a.baseline, shipping: { amount: 5, basis: 'flat' } } };
-    expect(matchKey(baseShip)).not.toBe(matchKey(a));
-  });
-  test('an active draft priced on the old shipping does not suppress the corrected one', async () => {
-    const old = { ...a, competitor: { ...a.competitor, shipping: { amount: 0, basis: 'free' } } };
-    const corrected = { ...a, competitor: { ...a.competitor, shipping: { amount: 15, basis: 'estimated' } } };
-    const seen = new Set([matchKey(old)]);
-    expect([old, corrected].filter((m) => !seen.has(matchKey(m)))).toEqual([corrected]);
-  });
-});
+const NO_PAST = { open: [], settled: [] };
+const askedA = (over = {}) => ({ product: 'A', yearlySaving: 1842.11, competitor: { vendor: 'DoMyOwn', source_url: 'https://d/a', price: 60, quantity: '78 oz' }, baseline: { price: 95, quantity: '78 oz' }, ...over });
 
 describe('runWeeklyScan (injected deps)', () => {
   const siteoneOnly = async (db, name) => (name === 'SiteOne' ? { id: 'so', name } : null);
   const specs = [
-    { product: { name: 'A', epaReg: 'e1' }, vendors: [] },
-    { product: { name: 'B', epaReg: 'e2' }, vendors: [] },
-    { product: { name: 'C', epaReg: 'e3' }, vendors: [] },
+    { product: { name: 'A', epaReg: 'e1' }, vendors: [], spend: 5000 },
+    { product: { name: 'B', epaReg: 'e2' }, vendors: [], spend: 5000 },
+    { product: { name: 'C', epaReg: 'e3' }, vendors: [], spend: 5000 },
   ];
 
   test('skips when the SiteOne vendor row is missing', async () => {
@@ -229,12 +206,12 @@ describe('runWeeklyScan (injected deps)', () => {
 
   test('stages one draft from the opportunity rows + reports per-vendor breakdown', async () => {
     const scanMany = jest.fn(async () => [
-      { product: specs[0].product, scan: { verified: [{ vendor: 'DoMyOwn' }], skipped: [{ vendor: 'Solutions Pest & Lawn', reason: 'no_candidate' }], opportunity: { isOpportunity: true, baseline: { vendor: 'SiteOne', price: 95, quantity: '78 oz' }, best: { vendor: 'DoMyOwn', price: 89, quantity: '78 oz', source_url: 'https://d/a' } } } },
+      { product: specs[0].product, scan: { verified: [{ vendor: 'DoMyOwn' }], skipped: [{ vendor: 'Solutions Pest & Lawn', reason: 'no_candidate' }], opportunity: { isOpportunity: true, baseline: { vendor: 'SiteOne', price: 95, quantity: '78 oz' }, best: { vendor: 'DoMyOwn', price: 60, quantity: '78 oz', source_url: 'https://d/a' } } } },
       { product: specs[1].product, scan: { verified: [], skipped: [{ vendor: 'DoMyOwn', reason: 'unverified' }], opportunity: { isOpportunity: false, best: { price: 200 }, baseline: {} } } },
       { product: specs[2].product, error: new Error('timeout') },
     ]);
     const createDraft = jest.fn(async () => ({ id: 7, included_count: 1 }));
-    const r = await runWeeklyScan({ vendorByName: siteoneOnly, vendors: VENDORS, specs, scanMany, createDraft, activeMatchKeys: new Set() });
+    const r = await runWeeklyScan({ vendorByName: siteoneOnly, vendors: VENDORS, specs, scanMany, createDraft, pastAsks: NO_PAST });
     expect(createDraft).toHaveBeenCalledTimes(1);
     expect(createDraft.mock.calls[0][1]).toHaveLength(1);
     expect(createDraft.mock.calls[0][1][0].product).toBe('A');
@@ -245,7 +222,7 @@ describe('runWeeklyScan (injected deps)', () => {
   test('no opportunities -> no draft, but breakdown still explains why', async () => {
     const scanMany = jest.fn(async () => [{ product: specs[0].product, scan: { verified: [{ vendor: 'DoMyOwn' }], skipped: [], opportunity: { isOpportunity: false } } }]);
     const createDraft = jest.fn();
-    const r = await runWeeklyScan({ vendorByName: siteoneOnly, vendors: VENDORS, specs: [specs[0]], scanMany, createDraft });
+    const r = await runWeeklyScan({ vendorByName: siteoneOnly, vendors: VENDORS, specs: [specs[0]], scanMany, createDraft, pastAsks: NO_PAST });
     expect(createDraft).not.toHaveBeenCalled();
     expect(r).toMatchObject({ ok: true, opportunities: 0, draftId: null, productsMatched: 1 }); // matched but not cheaper
   });
@@ -253,24 +230,50 @@ describe('runWeeklyScan (injected deps)', () => {
   const oppResult = (product, price, url, vendor = 'DoMyOwn') => ({ product, scan: { verified: [{ vendor }], skipped: [], opportunity: { isOpportunity: true, baseline: { vendor: 'SiteOne', price: 95, quantity: '78 oz' }, best: { vendor, price, quantity: '78 oz', source_url: url } } } });
 
   test('skips a draft when every opportunity is already covered by an active draft', async () => {
-    const scanMany = jest.fn(async () => [oppResult(specs[0].product, 89, 'https://d/a')]);
+    const scanMany = jest.fn(async () => [oppResult(specs[0].product, 60, 'https://d/a')]);
     const createDraft = jest.fn(async () => ({ id: 9, included_count: 1 }));
-    const activeMatchKeys = new Set([matchKey({ product: 'A', competitor: { source_url: 'https://d/a', price: 89 }, baseline: { price: 95 } })]);
-    const r = await runWeeklyScan({ vendorByName: siteoneOnly, vendors: VENDORS, specs: [specs[0]], scanMany, createDraft, activeMatchKeys });
+    const pastAsks = { open: [{ id: 4, matches: [askedA()] }], settled: [] };
+    const r = await runWeeklyScan({ vendorByName: siteoneOnly, vendors: VENDORS, specs: [specs[0]], scanMany, createDraft, pastAsks });
     expect(createDraft).not.toHaveBeenCalled();
     expect(r).toMatchObject({ ok: true, opportunities: 1, duplicates: 1, draftId: null });
   });
 
-  test('stages ONLY the new opportunity when one is already pending (A pending, scan finds A+B)', async () => {
-    const scanMany = jest.fn(async () => [oppResult(specs[0].product, 89, 'https://d/a'), oppResult(specs[1].product, 34, 'https://s/b', 'Solutions Pest & Lawn')]);
+  test('a new opportunity makes one new list with what is still waiting, and replaces the old one (A pending, scan finds A+B)', async () => {
+    const scanMany = jest.fn(async () => [oppResult(specs[0].product, 60, 'https://d/a'), oppResult(specs[1].product, 34, 'https://s/b', 'Solutions Pest & Lawn')]);
     const createDraft = jest.fn(async () => ({ id: 11, included_count: 1 }));
-    const activeMatchKeys = new Set([matchKey({ product: 'A', competitor: { source_url: 'https://d/a', price: 89 }, baseline: { price: 95 } })]);
-    const r = await runWeeklyScan({ vendorByName: siteoneOnly, vendors: VENDORS, specs: [specs[0], specs[1]], scanMany, createDraft, activeMatchKeys });
+    const pastAsks = { open: [{ id: 4, matches: [askedA()] }], settled: [] };
+    const r = await runWeeklyScan({ vendorByName: siteoneOnly, vendors: VENDORS, specs: [specs[0], specs[1]], scanMany, createDraft, pastAsks });
     expect(createDraft).toHaveBeenCalledTimes(1);
     const staged = createDraft.mock.calls[0][1];
-    expect(staged).toHaveLength(1);
-    expect(staged[0].product).toBe('B');
+    expect(staged.map((m) => m.product)).toEqual(['B', 'A']); // biggest yearly saving first
+    expect(createDraft.mock.calls[0][2]).toEqual({ rest: [], note: [], replaces: [4] });
     expect(r).toMatchObject({ ok: true, opportunities: 2, duplicates: 1, draftId: 11 });
+  });
+
+  test('a draft sent while the list was planned: the list is planned once more from what is true now', async () => {
+    const scanMany = async () => [oppResult(specs[0].product, 60, 'https://d/a'), oppResult(specs[1].product, 34, 'https://s/b', 'Solutions Pest & Lawn')];
+    const createDraft = jest.fn().mockRejectedValueOnce(Object.assign(new Error('changed'), { code: 'drafts_changed' })).mockResolvedValue({ id: 12, included_count: 1 });
+    const rows = [{ id: 4, status: 'sent', matches: [askedA()], sent_at: new Date() }];
+    const db = () => ({ whereIn: () => ({ select: async () => rows }) });
+    const pastAsks = { open: [{ id: 4, matches: [askedA()] }], settled: [] };
+    const r = await runWeeklyScan({ db, vendorByName: siteoneOnly, vendors: VENDORS, specs: [specs[0], specs[1]], scanMany, createDraft, pastAsks, attachLoginCredentials: async () => {} });
+    expect(createDraft.mock.calls.map(([, top, { replaces }]) => [top.map((m) => m.product), replaces])).toEqual([[['B', 'A'], [4]], [['B'], []]]);
+    expect(r).toMatchObject({ ok: true, draftId: 12 });
+  });
+
+  test('only a price we could compare, or sold out, takes a waiting ask off the list', async () => {
+    const pastAsks = { open: [{ id: 4, matches: [askedA()] }], settled: [] };
+    const run = async (verified, opportunity) => {
+      const retired = [];
+      const db = () => ({ whereIn: (col, ids) => ({ where: () => ({ update: async () => { retired.push(...ids); return ids.length; } }) }) });
+      const scanMany = async () => [{ product: specs[0].product, scan: { verified, skipped: [], opportunity: { isOpportunity: false, ...opportunity } } }];
+      await runWeeklyScan({ db, vendorByName: siteoneOnly, vendors: VENDORS, specs: [specs[0]], scanMany, pastAsks, attachLoginCredentials: async () => {}, mondayNote: async () => [], emailNote: async () => {} });
+      return retired;
+    };
+    const seller = { vendor: 'DoMyOwn', price: 99 };
+    expect(await run([seller], { baseline: { landedPerOz: 1.2 }, ranked: [] })).toEqual([]); // no size on the page
+    expect(await run([seller], { baseline: { landedPerOz: 1.2 }, ranked: [seller] })).toEqual([4]);
+    expect(await run([{ ...seller, availability: 'out_of_stock' }], { baseline: { landedPerOz: 1.2 }, ranked: [] })).toEqual([4]);
   });
 
   test('a browser-unavailable batch failure is a clean skip, not a throw', async () => {
@@ -341,6 +344,87 @@ describe('fetch-failure classification', () => {
   });
 });
 
+test('every Monday checks the ten biggest products; four Mondays check all of them, at most 25 at a time', () => {
+  const { mondayShare } = require('../services/price-scan/weekly-scan');
+  const ranked = Array.from({ length: 47 }, (_, i) => i + 1);
+  const mondays = ['2027-01-04', '2027-01-11', '2027-01-18', '2027-01-25'].map((day) => mondayShare(ranked, new Date(`${day}T11:00:00Z`)));
+  for (const run of mondays) expect(run.slice(0, 10)).toEqual(ranked.slice(0, 10));
+  expect(mondays.map((run) => run.length).sort()).toEqual([19, 19, 19, 20]);
+  expect(new Set(mondays.flat()).size).toBe(47);
+  // More than fit in four Mondays: none is left out, it takes more Mondays.
+  const many = Array.from({ length: 13 }, (_, week) => mondayShare(Array.from({ length: 200 }, (_x, i) => i), new Date(Date.parse('2027-01-04T17:00:00Z') + week * 7 * 86400000)));
+  expect(Math.max(...many.map((run) => run.length))).toBe(25);
+  expect(new Set(many.flat()).size).toBe(200);
+  expect(mondayShare([1, 2, 3])).toEqual([1, 2, 3]);
+  // The scheduled run picks this way; a check by hand takes the top of the list.
+  const rows = Array.from({ length: 47 }, (_, i) => baselineRow({ id: `p${i}`, name: `P${i}` }));
+  const spendByProduct = new Map(rows.map((row, i) => [row.id, 1000 - i]));
+  expect(assembleScanSpecs(rows, new Map(), { vendors: VENDORS, spendByProduct, monday: new Date('2027-01-11T11:00:00Z') })).toHaveLength(mondays[1].length);
+  expect(assembleScanSpecs(rows, new Map(), { vendors: VENDORS, spendByProduct })).toHaveLength(25);
+});
+
+test('the Monday run and its rerun on Tuesday check the same products; a rerun on another day is not a Monday run', () => {
+  const { mondayRun, mondayShare } = require('../services/price-scan/weekly-scan');
+  const ranked = Array.from({ length: 47 }, (_, i) => i);
+  const share = (iso) => mondayShare(ranked, mondayRun(new Date(iso)));
+  expect(share('2027-03-08T14:00:00Z')).not.toEqual(share('2027-03-01T14:00:00Z'));
+  expect(share('2027-02-02T14:00:00Z')).toEqual(share('2027-02-01T14:00:00Z'));
+  expect(share('2026-12-08T14:00:00Z')).toEqual(share('2026-12-07T14:00:00Z'));
+  expect(['2027-01-06T04:00:00Z', '2027-01-06T11:00:00Z', '2027-01-04T03:00:00Z'].map((iso) => Boolean(mondayRun(new Date(iso))))).toEqual([true, false, false]); // Eastern time
+});
+
+describe('the Monday note', () => {
+  const product = { id: '1', name: 'A' };
+  const specs = [{ product, vendors: VENDORS, spend: 5000 }];
+  const cheaper = { verified: [{ vendor: 'DoMyOwn' }], skipped: [], opportunity: { isOpportunity: true, baseline: { vendor: 'SiteOne', price: 95, quantity: '78 oz' }, best: { vendor: 'DoMyOwn', price: 60, quantity: '78 oz', source_url: 'https://d/a' } } };
+  const nothing = { verified: [{ vendor: 'DoMyOwn' }], skipped: [], opportunity: { isOpportunity: false, best: { price: 200 }, baseline: {} } };
+  const failed = { verified: [], skipped: [{ vendor: 'DoMyOwn', reason: 'fetch_error' }, { vendor: 'Solutions Pest & Lawn', reason: 'fetch_error' }] };
+  async function scan(result, { mondayNote = async () => ['A line'], monday = new Date('2027-01-04T11:00:00Z') } = {}) {
+    const emailNote = jest.fn(async () => {});
+    const createDraft = jest.fn(async (_db, matches) => ({ id: 7, included_count: matches.length }));
+    const r = await runWeeklyScan({
+      vendorByName: async () => ({ id: 's1', name: 'SiteOne' }), vendors: VENDORS, specs, pastAsks: { open: [], settled: [] },
+      scanMany: async () => [{ product, scan: result }], createDraft, emailNote, mondayNote, monday, db: {},
+    });
+    return { r, emailNote, createDraft };
+  }
+
+  test('rides on a new list, and goes alone when there is none: one email a week', async () => {
+    const withList = await scan(cheaper);
+    expect(withList.createDraft.mock.calls[0][2].note).toEqual(['A line']);
+    expect(withList.emailNote).not.toHaveBeenCalled();
+    const alone = await scan(nothing);
+    expect(alone.createDraft).not.toHaveBeenCalled();
+    expect(alone.emailNote).toHaveBeenCalledWith(['A line']);
+  });
+
+  test('a week with nothing to search still sends the note; a check by hand does not', async () => {
+    const run = async (monday) => {
+      const emailNote = jest.fn(async () => {});
+      const r = await runWeeklyScan({ vendorByName: async () => ({ id: 's1', name: 'SiteOne' }), vendors: VENDORS, specs: [], emailNote, mondayNote: async () => ['A line'], monday, db: {} });
+      expect(r).toMatchObject({ ok: true, evaluated: 0 });
+      return emailNote.mock.calls[0][0];
+    };
+    expect(await run(new Date('2027-01-04T11:00:00Z'))).toEqual(['A line']);
+    expect(await run(undefined)).toEqual([]);
+  });
+
+  test('a check started by hand sends no Monday note', async () => {
+    const mondayNote = jest.fn();
+    expect((await scan(cheaper, { mondayNote, monday: null })).createDraft.mock.calls[0][2].note).toEqual([]);
+    expect(mondayNote).not.toHaveBeenCalled();
+  });
+
+  test('a failed run, which is run again, carries no note; a note that cannot be made does not fail the scan', async () => {
+    const down = await scan(failed);
+    expect(down.r.ok).toBe(false);
+    expect(down.emailNote).toHaveBeenCalledWith([]);
+    const broken = await scan(nothing, { mondayNote: async () => { throw new Error('no table'); } });
+    expect(broken.r.ok).toBe(true);
+    expect(broken.emailNote).toHaveBeenCalledWith([]);
+  });
+});
+
 describe('watchInterrupt', () => {
   const fakeProc = () => {
     const { EventEmitter } = require('events');
@@ -405,12 +489,12 @@ describe('throwIfScanFailed', () => {
 
 describe('runWeeklyScan failed-run classification (injected scanMany)', () => {
   const siteoneOnly = async (db, name) => (name === 'SiteOne' ? { id: 'so', name } : null);
-  const mk = (n) => ({ product: { name: n, epaReg: `e-${n}` }, vendors: [] });
+  const mk = (n) => ({ product: { name: n, epaReg: `e-${n}` }, vendors: [], spend: 5000 });
   const specs = ['A', 'B', 'C', 'D'].map(mk);
   const fetchFail = (name) => ({ product: { name }, scan: { verified: [], skipped: [{ vendor: 'DoMyOwn', reason: 'fetch_error', detail: 'Target closed' }, { vendor: 'Solutions Pest & Lawn', reason: 'fetch_error', detail: 'Target closed' }], opportunity: { isOpportunity: false } } });
   const notFound = (name) => ({ product: { name }, scan: { verified: [], skipped: [{ vendor: 'DoMyOwn', reason: 'no_candidate' }, { vendor: 'Solutions Pest & Lawn', reason: 'unverified' }], opportunity: { isOpportunity: false } } });
   const opp = (name, price, url) => ({ product: { name }, scan: { verified: [{ vendor: 'DoMyOwn' }], skipped: [], opportunity: { isOpportunity: true, baseline: { vendor: 'SiteOne', price: 95, quantity: '78 oz' }, best: { vendor: 'DoMyOwn', price, quantity: '78 oz', source_url: url } } } });
-  const base = { vendorByName: siteoneOnly, vendors: VENDORS, activeMatchKeys: new Set() };
+  const base = { vendorByName: siteoneOnly, vendors: VENDORS, pastAsks: NO_PAST };
 
   test('the 10-26 incident: every fetch failed -> degraded, not ok:true', async () => {
     const scanMany = jest.fn(async () => specs.map((s) => fetchFail(s.product.name)));
@@ -429,7 +513,7 @@ describe('runWeeklyScan failed-run classification (injected scanMany)', () => {
   });
 
   test('a degraded run still stages the fresh matches it found', async () => {
-    const scanMany = jest.fn(async () => [opp('A', 89, 'https://d/a'), fetchFail('B'), fetchFail('C'), fetchFail('D')]);
+    const scanMany = jest.fn(async () => [opp('A', 60, 'https://d/a'), fetchFail('B'), fetchFail('C'), fetchFail('D')]);
     const createDraft = jest.fn(async () => ({ id: 21, included_count: 1 }));
     const r = await runWeeklyScan({ ...base, specs, scanMany, createDraft });
     expect(createDraft).toHaveBeenCalledTimes(1);
@@ -438,10 +522,10 @@ describe('runWeeklyScan failed-run classification (injected scanMany)', () => {
   });
 
   test('a rerun does not re-stage a match an active draft already covers', async () => {
-    const scanMany = jest.fn(async () => [opp('A', 89, 'https://d/a'), fetchFail('B'), fetchFail('C'), fetchFail('D')]);
+    const scanMany = jest.fn(async () => [opp('A', 60, 'https://d/a'), fetchFail('B'), fetchFail('C'), fetchFail('D')]);
     const createDraft = jest.fn();
-    const activeMatchKeys = new Set([matchKey({ product: 'A', competitor: { source_url: 'https://d/a', price: 89 }, baseline: { price: 95 } })]);
-    const r = await runWeeklyScan({ ...base, activeMatchKeys, specs, scanMany, createDraft });
+    const pastAsks = { open: [{ id: 4, matches: [askedA()] }], settled: [] };
+    const r = await runWeeklyScan({ ...base, pastAsks, specs, scanMany, createDraft });
     expect(createDraft).not.toHaveBeenCalled();
     expect(r).toMatchObject({ ok: false, reason: 'degraded', duplicates: 1, draftId: null });
   });
@@ -465,7 +549,7 @@ describe('runWeeklyScan failed-run classification (injected scanMany)', () => {
     const stand = process.listenerCount('SIGTERM');
     const scanMany = jest.fn(async () => {
       process.emit('SIGTERM');
-      return [opp('A', 89, 'https://d/a'), fetchFail('B'), fetchFail('C'), fetchFail('D')];
+      return [opp('A', 60, 'https://d/a'), fetchFail('B'), fetchFail('C'), fetchFail('D')];
     });
     const createDraft = jest.fn(async () => ({ id: 31, included_count: 1 }));
     try {

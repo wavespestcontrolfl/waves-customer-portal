@@ -6,6 +6,8 @@
  * GET  /waiting-on-you                          { waitingOnYou: { totalCount, truckPhotoChecks, topPrizeChoices, missingHireDates } }
  * GET  /sales-check                             { asOf, dueCount, items } technician sales to check or with a step left
  * POST /sales-check/:estimateId { kind, apply } preview (rolled back) or save one sale check or later step (owner-only)
+ * GET  /ladder-start                            { startsOn, letter, givenOn, ladderOn, locked }
+ * PUT  /ladder-start { startsOn, letter, givenOn } save the sales ladder's start and written notice (owner-only)
  * POST /truck-photo-checks/:checkId/resolve     resolve a flagged payday truck photo check (owner-only)
  * GET  /:technicianId?month=YYYY-MM             { scoreboard } (Scoreboard v2, same service & numbers as tech view)
  * PUT  /:technicianId/season-prize-choice       set Cash ($500) vs 2 paid days off for busy-season top prize (owner-only)
@@ -26,6 +28,7 @@ const { PayrollError } = require('../services/payroll-w4');
 const truckPhotoCheck = require('../services/tech-truck-photo-check');
 const { sendPerk } = require('../services/tech-scoreboard-game');
 const { listSales, checkSale } = require('../services/commission-sales-check');
+const { getLadderStart, saveLadderStart } = require('../services/sales-ladder-start');
 const { getYearStatement } = require('../services/tech-rewards-year-statement');
 
 const router = express.Router();
@@ -71,6 +74,18 @@ router.post('/sales-check/:estimateId', requireFullAccess, async (req, res) => {
     const body = req.body || {};
     res.json(await checkSale(req.params.estimateId, body, { actorId: req.technicianId, apply: body.apply === true }));
   } catch (err) { fail(res, err, 'save the sale check'); }
+});
+
+router.get('/ladder-start', async (req, res) => {
+  try {
+    res.json(await getLadderStart());
+  } catch (err) { fail(res, err, 'load the sales ladder'); }
+});
+
+router.put('/ladder-start', requireFullAccess, async (req, res) => {
+  try {
+    res.json(await saveLadderStart(req.body, { actorId: req.technicianId }));
+  } catch (err) { fail(res, err, 'save the sales ladder'); }
 });
 
 router.post('/truck-photo-checks/:checkId/resolve', requireFullAccess, async (req, res) => {

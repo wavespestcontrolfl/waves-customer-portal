@@ -56,14 +56,17 @@ Set his "Ramp extra minutes" on the Team row (added to each stop while he is new
 - `GATE_SERVICE_LINE_MAP=shadow` shows the Service lines card on the Team tab. On all six lines set Home = Tech #2 and Gap = Adam, check the saved card, then change it to `live`. Until it is live, a new booking goes to whichever technician fits the drive best, not to Tech #2 first.
 - `GATE_TECH_OUT_AUTO_MOVE=true` lets the office move confirmed stops to the other technician when one is out.
 
-**Moving existing visits to him.** `GATE_AUTO_DISPATCH_KEEP_TECH` keeps every assigned visit on its technician, so nothing above gives him one. `ops/agents/second-tech-handover.js` still follows the old split. Before using it:
-- It refuses lawn, tree & shrub and exclusion. The owner wants all visits moved (2026-12-22), so those lines must be added first.
-- It moves whole service lines and has no stop-count check. Compare each day with a 12-stop day before writing. A dry run on 2026-12-22 for Jan 18 listed 717 visits in 196 series: every movable Mon–Thu pest, mosquito, rodent and termite customer. Its `--zips` option also assigns territory ZIPs, which switches on the night-run rule above.
-- It leaves one-time visits, grouped visits, and customers with a visit on his days off.
+**Moving existing visits to him.** `GATE_AUTO_DISPATCH_KEEP_TECH` keeps every assigned visit on its technician, so nothing above gives him one. `ops/agents/second-tech-handover.js` does it, and only plans unless told to write. Before using it:
+- It moves every service line, one-time visits included (owner 2026-12-22).
+- WDO inspections and Arborjet injections stay with Adam. The app has no record of his license or training, so remove the `TRAINING_LINES` entry in the script once he is cleared.
+- It stops at 12 stops a day. A customer who does not fit stays with Adam that day only, and the dry run lists those days.
+- A production dry run on 2026-12-22 for Jan 18 moved 877 of the 1,007 open Mon–Thu visits. Run it again before writing: the numbers change daily.
+- Grouped visits stay with Adam. So does a customer with a pest, mosquito, rodent or termite visit on his days off in the first 13 weeks; a lawn or exclusion series like that stays by itself.
+- `--zips` also assigns territory ZIPs, which switches on the night-run rule above.
 - It refuses to write until he is bookable. If he is made bookable before Jan 18, mark him out for the remaining ride-along days first.
 
 ## Hold Until the Owner Approves
-- `GATE_DYNAMIC_SALES_LADDER` (5–15% sales commission ladder, owner flip only): the owner chose the ladder over a flat 5% on 2026-12-23. Not flipped yet. While it is off, a checked sale accepted on or after Jan 1, 2027 locks a flat 5%, and existing sales never reprice. Check sales on Staff > Pay > Rewards. Do not check a technician's third recurring sale while it is off. Flip it only after the shadow checks pass, the owner confirms the yearly prepaid split matches the offer letter, and the written start date and notice reference are saved in `tech_rewards.sales_pilot` (see "Commission pilot" in `docs/gates-and-env.md`).
+- `GATE_DYNAMIC_SALES_LADDER` (5–15% sales commission ladder, owner flip only): the owner chose the ladder over a flat 5% on 2026-12-23. Not flipped yet. While it is off, a checked sale accepted on or after Jan 1, 2027 locks a flat 5%, and existing sales never reprice. Check sales on Staff > Pay > Rewards. Do not check a technician's third recurring sale while it is off. Flip it only after the shadow checks pass, and the start date (January 11, 2027) and the letter are saved in the Sales ladder card on Staff > Pay > Rewards. The owner confirmed the yearly prepaid split on 2026-12-24 (see "Commission pilot" in `docs/gates-and-env.md`).
 - `GATE_TECH_ESTIMATES`: off until paid property-lookup spend is explicitly approved for Tech #2 field quoting.
 - `GATE_TECH_PRICE_CHANGES`: off until the owner turns it on. A technician then changes a visit's price, or adds an item or discount at checkout, with a reason, and the admins are told each time.
 - `GATE_TECH_BILLING`: off until the owner turns it on and ticks "Can handle billing".

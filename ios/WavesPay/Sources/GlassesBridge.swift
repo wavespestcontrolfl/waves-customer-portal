@@ -181,13 +181,12 @@ enum GlassesAudioRouteGuard {
         }
     }
 
-    static func preferredEnhancedVoice(
-        from voices: [AVSpeechSynthesisVoice] = AVSpeechSynthesisVoice.speechVoices()
-    ) -> AVSpeechSynthesisVoice? {
-        let enUS = voices.filter { $0.language.lowercased() == "en-us" }
-        if let premium = enUS.first(where: { $0.quality == .premium }) { return premium }
-        if let enhanced = enUS.first(where: { $0.quality == .enhanced }) { return enhanced }
-        return enUS.first ?? AVSpeechSynthesisVoice(language: "en-US")
+    // A Bluetooth output's id is the device's address plus its mode ("-tacl", "-tsco"). The name can change, the address cannot.
+    static func outputAddress(_ uid: String) -> String { String(uid.prefix { $0 != "-" }).uppercased() }
+
+    static func isGlassesOutput(_ outputs: [(port: AVAudioSession.Port, uid: String)], saved: String?) -> Bool {
+        guard let saved, !saved.isEmpty, !outputs.isEmpty else { return false }
+        return outputs.allSatisfy { bluetoothOutputPorts.contains($0.port) && outputAddress($0.uid) == saved }
     }
 }
 
@@ -294,7 +293,7 @@ private final class ClipWriterBox: @unchecked Sendable {
 // Isolated Meta AI glasses controller inside Waves Admin (never touches Stripe Terminal).
 // Always stops the glasses camera stream immediately after every photo or clip to save battery.
 @MainActor
-final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate, AVSpeechSynthesizerDelegate {
+final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate {
     static let shared = GlassesBridge()
     static let callbackHost = "meta-dat"
 
@@ -323,6 +322,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private(set) var thermalStatus = "normal"
     private(set) var activeStopLabel: String?
     private(set) var activeStopId: String?
+    private var activeStopOwner: (staffId: String?, customerId: String?) = (nil, nil)
     private(set) var lastValidSpeedMps: Double?
     private(set) var lastSpeedAt: Date?
     private(set) var lastMovingAt: Date?
@@ -340,7 +340,6 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     var deactivateAudioSessionHandler: () throws -> Void = {
         try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
-    private(set) var lastSpokenText = ""
     private(set) var lastSpeechBlockReason: String?
     var isStationaryVerified: Bool {
         !GlassesGuardrails.isVisualLocked(speedMps: lastValidSpeedMps, lastUpdatedAt: lastSpeedAt)
@@ -370,10 +369,23 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     @Published var pendingWiFiAwarePairing: PendingWiFiAwarePairing?
 
     private let locationManager = CLLocationManager()
-    private let speaker = AVSpeechSynthesizer()
+    let voice = WavesVoice()
+    var isSpeaking: Bool { voice.isSpeaking }
+    // Nothing starts to talk by itself while a customer holds the phone or the glasses record.
+    var isBusyForAlerts: Bool { HandoffLock.shared.isActive || isRecordingVoice || isPreparingVoice || isRecordingClip || isTakingNote }
+    private static let glassesOutputKey = "waves.glasses.soundOutput"
+    var glassesHaveSound: () -> Bool = {
+        GlassesAudioRouteGuard.isGlassesOutput(
+            AVAudioSession.sharedInstance().currentRoute.outputs.map { ($0.portType, $0.uid) },
+            saved: UserDefaults.standard.string(forKey: GlassesBridge.glassesOutputKey)
+        )
+    }
+    private var speechNeedsGlasses = false
+    private var audioInterruptionObserver: NSObjectProtocol?
+    // SpokenAlerts: a double press reads out the last alert.
+    var onDoublePress: (() -> Void)?
     private let clipWriterBox = ClipWriterBox()
     private let speechOptions: AVAudioSession.CategoryOptions = [.duckOthers, .interruptSpokenAudioAndMixWithOthers]
-    private var currentUtterance: AVSpeechUtterance?
     private var lastLocation: CLLocation?
     private var parkedAnchor: CLLocation?
     // Where and when the active stop was opened.
@@ -382,6 +394,9 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     // The staff page's photo window takes a press itself while it is on screen.
     var photoWindowOpen = false
     private var pressChain: Task<Void, Never>?
+    // From the hold until the words were said back. No alert starts in between.
+    private(set) var isTakingNote = false
+    lazy var houseNotes = HouseNotes { [unowned self] in MetaHearing { try await self.ensureStartedSession() } }
     private(set) var pendingPresses = 0
     static let maxPendingPresses = 5
     var isAppInFront: () -> Bool = { UIApplication.shared.applicationState == .active }
@@ -426,15 +441,17 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         super.init()
         configureSDK()
         locationManager.delegate = self
-        speaker.delegate = self
         locationManager.desiredAccuracy = kCLLocationAccuracyBest
         observePhoneThermalState()
+        observeAudioInterruptions()
+        houseNotes.microphone.onChange = { [weak self] in self?.emitDeviceStatePayload() }
     }
 
-    func setActiveStop(id: String?, label: String?) {
+    func setActiveStop(id: String?, label: String?, staffId: String? = nil, customerId: String? = nil) {
         let clean = id?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if clean != activeStopId { activeStopLocation = nil }
         activeStopId = clean.isEmpty ? nil : clean
+        activeStopOwner = clean.isEmpty ? (nil, nil) : (staffId, customerId)
         activeStopLabel = clean.isEmpty ? nil : label?.trimmingCharacters(in: .whitespacesAndNewlines)
         activeStopSetAt = activeStopId == nil ? nil : Date()
         syncStopLocation()
@@ -462,9 +479,15 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     // while its photo window is on screen. `handledByApp` tells the page which of the two it was.
     func handleCapturePress(_ press: String) {
         var event: [String: Any] = ["event": "captureButton", "press": press]
-        // Meta sends a short press before a double press, so only the short press counts.
+        if press == "hold", isSessionAuthorized {
+            event["handledByApp"] = true
+            onHardwareEvent?(event)
+            return takeHouseNote()
+        }
+        // Only a short press takes a photo, and at once: it never waits for a second press.
         guard press == "shortPress", isSessionAuthorized, !(photoWindowOpen && isAppInFront()) else {
             onHardwareEvent?(event)
+            if press == "doublePress", isSessionAuthorized { onDoublePress?() }
             return
         }
         event["handledByApp"] = true
@@ -482,14 +505,76 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         guard pendingPresses < Self.maxPendingPresses else {
             return reportPress(stopId: stopId, failure: "Too many presses. Wait for photo saved.")
         }
+        inPressOrder { await $0.saveStopPhoto(stopId: stopId, gen: $1) }
+    }
+
+    // Photos and notes wait for each other: the glasses do one thing at a time.
+    private func inPressOrder(_ work: @escaping @MainActor (GlassesBridge, Int) async -> Void) {
         pendingPresses += 1
         let gen = generation
         let previous = pressChain
         pressChain = Task { @MainActor [weak self] in
             await previous?.value
-            await self?.saveStopPhoto(stopId: stopId, gen: gen)
+            if let self { await work(self, gen) }
             self?.pendingPresses -= 1
         }
+    }
+
+    // Hold, let go, talk (HouseNotes). The note belongs to the visit that was open at the press.
+    private func takeHouseNote() {
+        guard !isTakingNote, !isRecordingVoice, !isPreparingVoice, !isRecordingClip else { return }
+        guard let stopId = activeStopId else {
+            return reportNote(stopId: nil, failure: "No visit is started. Start the visit, then hold the button again.")
+        }
+        do { try checkStillAtStop(stopId) } catch {
+            return reportNote(stopId: stopId, failure: HouseNotes.Failure.away.rawValue)
+        }
+        guard !isMovingForAudio else { return }
+        let home = activeStopLabel, owner = activeStopOwner
+        // Without a name on it the page would never show the note.
+        guard owner.staffId != nil else { return reportNote(stopId: stopId, failure: HouseNotes.Failure.notSignedIn.rawValue) }
+        isTakingNote = true
+        inPressOrder { bridge, gen in
+            await bridge.takeHouseNote(stopId: stopId, home: home, owner: owner, gen: gen)
+            bridge.isTakingNote = false
+        }
+    }
+
+    private func takeHouseNote(stopId: String, home: String?, owner: (staffId: String?, customerId: String?), gen: Int) async {
+        let isHis: @MainActor () -> Bool = { [unowned self] in gen == generation && isSessionAuthorized && !HandoffLock.shared.isActive }
+        let stillCounts: @MainActor () -> Bool = { [unowned self] in isHis() && !isMovingForAudio }
+        guard isHis() else { return }
+        // A photo before it can take a while: the visit can be over by now.
+        do { try checkStillAtStop(stopId) } catch { return reportNote(stopId: stopId, failure: HouseNotes.Failure.away.rawValue) }
+        let heard = await houseNotes.listen(say: { [unowned self] in await sayForNote($0, stillCounts) }, stillCounts: stillCounts)
+        switch heard {
+        case nil: if isHis() { reportNote(stopId: stopId, failure: HouseNotes.Failure.droveOff.rawValue) }
+        case .failure(let failure): reportNote(stopId: stopId, failure: failure.rawValue)
+        case .success(let said):
+            let words = HouseNotes.noteText(said)
+            guard !words.isEmpty else { return reportNote(stopId: stopId, failure: HouseNotes.Failure.nothingHeard.rawValue) }
+            do {
+                _ = try offlineQueue.enqueue(
+                    data: Data(words.utf8), kind: HouseNotes.kind, contentType: "text/plain", stopId: stopId, note: home,
+                    takenBy: owner.staffId, customerId: owner.customerId
+                )
+            } catch { return reportNote(stopId: stopId, failure: HouseNotes.Failure.notSaved.rawValue) }
+            notifyQueueChanged()
+            reportNote(stopId: stopId, failure: nil)
+            _ = await sayForNote("\(WavesLine.noteKept) \(words)", stillCounts)
+        }
+    }
+
+    // Out of the glasses only: the words can hold a gate code.
+    private func sayForNote(_ words: String, _ stillCounts: @escaping @MainActor () -> Bool) async -> Bool {
+        let sentences = WavesVoice.sentences(words)
+        let said = await sayToGlasses(sentences) { stillCounts() }
+        return said == sentences.count
+    }
+
+    private func reportNote(stopId: String?, failure: String?) {
+        report("houseNote", stopId: stopId, failure: failure)
+        if let failure { sayFailure(failure, title: "No note was taken") }
     }
 
     private func checkStillAtStop(_ stopId: String) throws {
@@ -520,17 +605,25 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     }
 
     private func reportPress(stopId: String?, failure: String?) {
-        var detail: [String: Any] = ["event": "stopPhoto", "status": failure == nil ? "ok" : "failed"]
+        report("stopPhoto", stopId: stopId, failure: failure)
+        if let failure { return sayFailure(failure, title: "Glasses photo not saved") }
+        if let sayPressResult { return sayPressResult(WavesLine.photoSaved) }
+        speak(WavesLine.photoSaved)
+    }
+
+    private func report(_ event: String, stopId: String?, failure: String?) {
+        var detail: [String: Any] = ["event": event, "status": failure == nil ? "ok" : "failed"]
         if let stopId { detail["stopId"] = stopId }
         if let failure { detail["message"] = failure }
         onHardwareEvent?(detail)
-        let words = failure ?? "Photo saved."
-        if let sayPressResult { return sayPressResult(words) }
-        if speak(words) || isMovingForAudio { return }
-        guard let failure else { return }
-        // The voice could not play, so a missed photo shows on the phone. Never while driving.
+    }
+
+    private func sayFailure(_ failure: String, title: String) {
+        if let sayPressResult { return sayPressResult(failure) }
+        if speak(failure) || isMovingForAudio { return }
+        // The voice could not play, so a missed press shows on the phone. Never while driving.
         healthMonitor.deliverLocalNotification(GlassesHealthEvent(
-            kind: "stopPhotoFailed", severity: "warn", title: "Glasses photo not saved", body: failure,
+            kind: "stopPhotoFailed", severity: "warn", title: title, body: failure,
             shouldSpeak: false, shouldNotify: true, shouldFlushAndStopCamera: false
         ))
     }
@@ -579,6 +672,8 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             "recordingClip": isRecordingClip,
             "recordingVoice": isRecordingVoice,
             "offlineQueuePending": offlineQueue.pendingCount,
+            "voiceName": voice.label,
+            "noteMicrophone": houseNotes.microphone.state.rawValue,
         ]
         if let b = batteryPercent { out["batteryPercent"] = b }
         for (k, v) in healthMonitor.statusPayload() { out[k] = v }
@@ -695,7 +790,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         lastSpeedAt = timestamp
         if spd > GlassesGuardrails.drivingLockSpeedMps {
             lastMovingAt = timestamp
-            if speaker.isSpeaking { stopSpeaking() }
+            if voice.isSpeaking { stopSpeaking() }
         }
         enforceVisualDrivingLockIfNeeded()
     }
@@ -716,55 +811,84 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         }
     }
 
+    // MARK: - Speech
+
+    // Speech needs no microphone, and it stays off the call link (Meta issue 375). A record session cannot
+    // start while the phone is locked. From the background iOS starts only a session that mixes, as map apps do.
+    @discardableResult
+    private func openSpeechAudioSession() -> Bool {
+        let av = AVAudioSession.sharedInstance()
+        try? av.setCategory(.playback, mode: .spokenAudio, options: speechOptions)
+        guard (try? av.setActive(true)) != nil else { return false }
+        ownsSpeechAudioSession = true
+        return true
+    }
+
+    // Words he asked for: a press, a tap on the page, or the glasses' own state.
     @discardableResult
     func speak(_ text: String, privateOnly: Bool = true) -> Bool {
-        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty, !HandoffLock.shared.isActive, !isRecordingVoice, !isPreparingVoice else {
+        let sentences = WavesVoice.sentences(text)
+        guard !sentences.isEmpty, !HandoffLock.shared.isActive, !isRecordingVoice, !isPreparingVoice else {
             lastSpeechBlockReason = HandoffLock.shared.isActive ? "Glasses are paused during customer hand-off." : nil
             return false
         }
         if isMovingForAudio {
             lastSpeechBlockReason = "Glasses audio is silenced while driving. Park first to hear Waves Voice."
-            speaker.stopSpeaking(at: .immediate)
+            voice.stop()
             return false
         }
-        let av = AVAudioSession.sharedInstance()
-        // Speech needs no microphone, and it stays off the call link (Meta issue 375). A record session cannot
-        // start while the phone is locked. From the background iOS starts only a session that mixes, as map apps do.
-        try? av.setCategory(.playback, mode: .spokenAudio, options: speechOptions)
-        if (try? av.setActive(true)) != nil {
-            ownsSpeechAudioSession = true
-        }
+        openSpeechAudioSession()
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
         let routeCheck = GlassesAudioRouteGuard.evaluatePrivateSpeechRoute(
-            outputPorts: av.currentRoute.outputs.map(\.portType),
+            outputPorts: outputs.map(\.portType),
             glassesConnected: isConnected,
             privateOnly: privateOnly,
-            outputPortNames: av.currentRoute.outputs.map(\.portName),
+            outputPortNames: outputs.map(\.portName),
             deviceName: deviceName
         )
         guard routeCheck.allowed else {
             lastSpeechBlockReason = routeCheck.reason
-            speaker.stopSpeaking(at: .immediate)
+            voice.stop()
             deactivateSpeechAudioSession()
             return false
         }
         lastSpeechBlockReason = nil
         lastSpeechPrivateOnly = privateOnly
-        lastSpokenText = cleaned
+        speechNeedsGlasses = false
         installAudioRouteObserver()
-        speaker.stopSpeaking(at: .immediate)
-        let u = AVSpeechUtterance(string: cleaned)
-        u.voice = GlassesAudioRouteGuard.preferredEnhancedVoice()
-        u.rate = 0.50
-        currentUtterance = u
-        speaker.speak(u)
+        voice.say(sentences) { [weak self] _ in self?.speechEnded() }
         return true
     }
 
-    // Ends our words here and now: iOS can report the stop seconds later.
+    // Words nobody asked for at this moment (SpokenAlerts): only out of the glasses, known by their saved output. The
+    // answer is the number of sentences said in full; nil = the glasses do not have the sound, and nothing was said.
+    func sayToGlasses(_ sentences: [String], mayContinue: @escaping @MainActor () -> Bool) async -> Int? {
+        let opened = openSpeechAudioSession()
+        rememberGlassesOutput()
+        guard opened, glassesHaveSound() else {
+            if !voice.isSpeaking { deactivateSpeechAudioSession() }
+            return nil
+        }
+        speechNeedsGlasses = true
+        installAudioRouteObserver()
+        return await withCheckedContinuation { done in
+            voice.say(sentences, mayContinue: mayContinue) { [weak self] said in
+                self?.speechEnded()
+                done.resume(returning: said)
+            }
+        }
+    }
+
+    // While the glasses are linked, their sound output is the one with their name.
+    private func rememberGlassesOutput() {
+        guard isConnected, let output = AVAudioSession.sharedInstance().currentRoute.outputs.first(where: {
+            GlassesAudioRouteGuard.bluetoothOutputPorts.contains($0.portType) && GlassesAudioRouteGuard.matchesGlassesPortName($0.portName, deviceName: deviceName)
+        }) else { return }
+        UserDefaults.standard.set(GlassesAudioRouteGuard.outputAddress(output.uid), forKey: Self.glassesOutputKey)
+    }
+
     func stopSpeaking() {
-        speaker.stopSpeaking(at: .immediate)
-        if let current = currentUtterance { handleSpeechEnded(ObjectIdentifier(current)) }
+        voice.stop()
         if !isRecordingVoice { removeAudioRouteObserver() }
         deactivateSpeechAudioSession()
     }
@@ -776,24 +900,22 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    // `speaker.isSpeaking` can still be true here, so the end is the end of the words we spoke last.
-    // Else the sound session stays open and other sound stays lowered.
-    func handleSpeechEnded(_ utterance: ObjectIdentifier) {
-        guard let current = currentUtterance, ObjectIdentifier(current) == utterance else { return }
-        currentUtterance = nil
+    // Else the sound session stays open and other sound stays lowered. Words that took over keep it open.
+    private func speechEnded() {
+        guard !voice.isSpeaking else { return }
         if !isRecordingVoice { removeAudioRouteObserver() }
         deactivateSpeechAudioSession()
         onHardwareEvent?(["event": "speechFinished"])
     }
 
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        let ended = ObjectIdentifier(utterance)
-        Task { @MainActor [weak self] in self?.handleSpeechEnded(ended) }
-    }
-
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        let ended = ObjectIdentifier(utterance)
-        Task { @MainActor [weak self] in self?.handleSpeechEnded(ended) }
+    // A phone call takes the sound: what was being said ends there.
+    private func observeAudioInterruptions() {
+        audioInterruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue else { return }
+            Task { @MainActor [weak self] in self?.voice.stop() }
+        }
     }
 
     // Stops camera streaming immediately so glasses never idle in high-power Wi-Fi mode.
@@ -818,7 +940,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
 
     func pauseForHandoff() {
         generation += 1
-        speaker.stopSpeaking(at: .immediate)
+        voice.stop()
         voiceTimer?.invalidate(); voiceTimer = nil
         clipTimer?.invalidate(); clipTimer = nil
         if let pending = pendingWiFiAwarePairing {
@@ -1041,7 +1163,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         guard !HandoffLock.shared.isActive else {
             throw NSError(domain: "WavesAdminGlasses", code: 11, userInfo: [NSLocalizedDescriptionKey: "Glasses are paused during customer hand-off."])
         }
-        guard !isRecordingVoice, !isPreparingVoice else {
+        guard !isRecordingVoice, !isPreparingVoice, !isTakingNote else {
             throw NSError(domain: "WavesAdminGlasses", code: 13, userInfo: [NSLocalizedDescriptionKey: "Voice recording is already active."])
         }
         let gen = generation
@@ -1094,7 +1216,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
 
     func stopSoloVoice() throws -> (data: Data, durationSeconds: Int) {
         voiceTimer?.invalidate(); voiceTimer = nil
-        if !speaker.isSpeaking { removeAudioRouteObserver() }
+        if !voice.isSpeaking { removeAudioRouteObserver() }
         pendingVoiceAutoStop = nil
         activeVoiceInputUID = nil
         let url = recorder?.url
@@ -1133,7 +1255,8 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         inputUID: String?,
         reason: AVAudioSession.RouteChangeReason
     ) {
-        if speaker.isSpeaking {
+        if voice.isSpeaking {
+            if speechNeedsGlasses && !glassesHaveSound() { return stopSpeaking() }
             let routeOutputs = AVAudioSession.sharedInstance().currentRoute.outputs
             let check = GlassesAudioRouteGuard.evaluatePrivateSpeechRoute(
                 outputPorts: outputPorts, glassesConnected: isConnected, privateOnly: lastSpeechPrivateOnly,
@@ -1142,14 +1265,14 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             )
             if !check.allowed {
                 lastSpeechBlockReason = check.reason
-                speaker.stopSpeaking(at: .immediate)
+                stopSpeaking()
             }
         }
         if isRecordingVoice, GlassesAudioRouteGuard.isUnexpectedVoiceRouteChange(reason) {
             if let expected = activeVoiceInputUID, inputUID == expected { return }
             abortVoiceForRouteChange()
         }
-        if !isRecordingVoice && !speaker.isSpeaking {
+        if !isRecordingVoice && !voice.isSpeaking {
             removeAudioRouteObserver()
         }
     }
@@ -1165,7 +1288,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         let cb = pendingVoiceAutoStop
         pendingVoiceAutoStop = nil
         voiceTimer?.invalidate(); voiceTimer = nil
-        if !speaker.isSpeaking { removeAudioRouteObserver() }
+        if !voice.isSpeaking { removeAudioRouteObserver() }
         activeVoiceInputUID = nil
         if let rec = recorder {
             let url = rec.url
@@ -1268,6 +1391,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
 
     private func applyHealthSnapshot(_ snap: GlassesHealthSnapshot) {
         isConnected = snap.connected; deviceName = snap.deviceName; batteryPercent = snap.batteryLevel; thermalStatus = snap.thermalLevel
+        rememberGlassesOutput()
         let events = healthMonitor.evaluate(snap, location: lastLocation, stopLabel: activeStopLabel)
         healthMonitor.refreshNightlyChargeReminder(authorized: isSessionAuthorized)
         emitDeviceStatePayload()
@@ -1444,6 +1568,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             startSpeedTracking()
             syncStopLocation()
             attachPassiveTriggers(deviceId: chosen.identifier)
+            if !hadPrevious || changed || houseNotes.microphone.state != .granted { houseNotes.microphone.checkAfterConnect() }
         } else {
             syncDisconnectLocationWatch()
         }

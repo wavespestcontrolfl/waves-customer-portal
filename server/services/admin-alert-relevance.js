@@ -1937,6 +1937,11 @@ const CLASSES = [
     // witnesses count it only until its hold went to voicemail (admin-alert-contact-witnesses.js).
     key: 'hold_voicemail', categories: ['voicemail_callback'], prefix: 'call-hold-voicemail:', contact: 'voice', contactRule: voicemailAnswered,
   },
+  { // twilio.js _visitPrefsFor: a visit text was blocked because the property's settings could not be read, so the office
+    // contacts the customer (one bell per visit and text). Closes once a person did, like a complaint call.
+    key: 'visit_text_blocked', categories: ['appointment'], prefix: 'property-prefs-unreadable:', doneWhen: 'customer_contacted',
+    contact: 'customer', contactRule: customerQuoteFormAnswered,
+  },
   { // call-recording-processor.js keepComplaintCallAlert: a known customer's call got the final label complaint_escalated
     // (dedupeKey call-complaint:<call id>, one bell per call, never refreshed, so created_at is its boundary). Closes once a
     // person reached that customer after the bell (customerQuoteFormAnswered: personContactReason, the customer kind's

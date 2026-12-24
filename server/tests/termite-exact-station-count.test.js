@@ -20,12 +20,12 @@ const reasons = (walls) => bait({ termiteBaitWalls: { ...WALLS, ...walls } }).ma
 describe('where the bait length comes from', () => {
   test('the county wall length around the cage sets the count, and the line says so', () => {
     const line = bait({ termiteBaitWalls: WALLS });
-    expect(line).toMatchObject({ perimeter: 300, perimeterSource: 'county_walls', stations: 20, manualReviewReasons: [], requiresManualReview: false });
+    expect(line).toMatchObject({ perimeter: 300, perimeterSource: 'county_walls', stations: 16, manualReviewReasons: [], requiresManualReview: false });
     expect(line.pricingKnobs.baitLength).toEqual({ source: 'county_walls', feet: 300, reviewReasons: [] });
   });
 
   test('a home with no cage counts on its walls', () => {
-    expect(bait({ termiteBaitWalls: { ...WALLS, aroundCageFt: null } })).toMatchObject({ perimeter: 250, stations: 17 });
+    expect(bait({ termiteBaitWalls: { ...WALLS, aroundCageFt: null } })).toMatchObject({ perimeter: 250, stations: 14 });
   });
 
   test('a length no server code vouched for is ignored, a kept one included', () => {
@@ -37,7 +37,7 @@ describe('where the bait length comes from', () => {
 
   test('a length typed by staff for the bait wins over the county', () => {
     const line = bait({ termiteBaitWalls: WALLS, services: { termite: { system: 'trelona', perimeterLF: 180 } } });
-    expect(line).toMatchObject({ perimeter: 180, perimeterSource: 'manual_override', stations: 12 });
+    expect(line).toMatchObject({ perimeter: 180, perimeterSource: 'manual_override', stations: 10 });
     expect(line.pricingKnobs.baitLength).toBeUndefined();
   });
 

@@ -40,7 +40,7 @@ const { heatSafetyFromRows } = require('./heat-index');
 // The classifier that stamps service_records.service_line — a callback
 // visit is 'pest' there, so the history filter must agree.
 const { detectServiceLine } = require('./service-report/service-line-configs');
-const { SEVERITY_RANK } = require('./service-report/pressure-trend');
+const { SEVERITY_RANK } = require('./service-report/premium-experience');
 const { addETDays, etDateString, etCalendarDayOf, parseETDateTime, formatETTime } = require('../utils/datetime-et');
 const contextAggregator = require('./context-aggregator');
 const { awayWatchCardLines } = require('./away-watch');
@@ -946,6 +946,19 @@ function siteRowsFrom(hourly, startRow) {
     return Number.isFinite(t) && t >= from && t < from + SITE_HOURS * 3600000;
   });
 }
+// Every hour we have of the visit's day, for a label that names the day's high (Halo). Complete = no hour missing from the
+// start through the 5 pm ET row (the afternoon high), or the visit's own hour when it starts later.
+// Hours before the start are gone from the forecast: an earlier peak is the tech's to know.
+function dayHighRows(hourly, startRow) {
+  if (!startRow) return { rows: [], complete: false };
+  const from = Date.parse(startRow.startTime);
+  const day = etDateString(new Date(from));
+  const rows = hourly.filter((h) => Number.isFinite(Date.parse(h.startTime)) && etDateString(new Date(h.startTime)) === day);
+  const have = new Set(rows.map((h) => Date.parse(h.startTime)));
+  const through = Math.max(parseETDateTime(`${day}T17:00`).getTime(), from);
+  const needed = Math.floor((through - from) / 3600000) + 1;
+  return { rows, complete: Array.from({ length: needed }, (_, i) => from + i * 3600000).every((t) => have.has(t)) };
+}
 // Tech heat line (owner 2026-10-31): today's visits only, the same two hours. A warning beside the spray check; it
 // feeds no verdict, hold, readiness chip or dose.
 function heatSafetyAt({ hourly, now, isToday }) {
@@ -1035,13 +1048,13 @@ function buildSprayCheck({ products = [], hourly = null, now = new Date(), label
     const services = rainRules.services?.[productId] || [];
     const wind = [].concat(rule?.wind || []).find((line) => !line.services || services.some((s) => line.services.test(s))) || null;
     return [
-      ...(heat ? [{ key: 'temperatureF', kind: 'temperature', source: 'label', action: heat.action, value: heat.aboveF, breaks: (v, l) => v > l, text: (v, at) => `${v}°F at ${at} — label: ${heat.text}` }] : []),
+      ...(heat ? [{ ...(heat.dayHigh ? dayHighRows(hourly, startRow) : {}), key: 'temperatureF', kind: 'temperature', source: 'label', action: heat.action, value: heat.aboveF, breaks: (v, l) => v > l, text: (v, at) => `${v}°F at ${at} — label: ${heat.text}` }] : []),
       ...(wind ? [{ key: 'windMph', kind: 'wind', source: 'label', value: wind.mph, breaks: wind.orMore ? (v, l) => v >= l : (v, l) => v > l, text: (v, at, dir) => `wind ${v} mph${windFrom(dir)} at ${at} — label: ${wind.text || `no spraying above ${wind.mph} mph`}` }] : []),
       ...LIMIT_CHECKS.filter((c) => limits[c.limit] != null).map((c) => ({
         ...c, source: 'product limit', value: limits[c.limit], low: c.limit === 'minTempF', text: (v, at, dir) => SITE_TEXT[c.limit](v, at, limits[c.limit], dir),
       })),
     ].map((c) => ({
-      rows: siteRows, complete: siteComplete, key: c.key, label: c.kind, kind: c.kind, source: c.source, action: c.action,
+      rows: siteRows, complete: siteComplete, ...(c.rows ? { rows: c.rows, complete: c.complete } : {}), key: c.key, label: c.kind, kind: c.kind, source: c.source, action: c.action,
       tier: (known) => (known.some((v) => c.breaks(v, c.value)) ? 'hold' : null),
       // Called only once the tier fired, so a reading past the limit is always there to name.
       reason: (known, rows) => {
@@ -1578,7 +1591,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
     } : null;
     return {
       visit: gate.month ? { month: gate.month, visit: gate.visit || null } : null, lines, blocks, procedure, structured,
-      lawnGrass: await loadLawnGrass({ customerId: facts.customerId, serviceKey: facts.serviceKey, lawnSqft: gate.profileLawnSqft }, dbh),
+      lawnGrass: await loadLawnGrass({ customerId: facts.customerId, lawnSqft: gate.propertyLawnSqft }, dbh),
       carrierGalPer1000: planProtocolDefaultCarrier(plan),
       mixingOrder: plan.mixingOrder || [], bermudaMixingOrder: plan.bermudaMixingOrder || [],
       mixRequired: requiredNotes(planned.filter((item) => !item.bermudaStep)),
@@ -2385,12 +2398,9 @@ function stockTiles(merged) {
 
 // The plan's stock blocks repeat what a red stock issue already names.
 const STOCK_BLOCKS = new Set(['inventory_depleted', 'inventory_insufficient_stock']);
-function planIssues({ blocks, lawnGrass, planReason, stockHeld }) {
+function planIssues({ blocks, planReason, stockHeld }) {
   const label = planReason || (blocks.some((block) => !(stockHeld && STOCK_BLOCKS.has(block.code))) ? 'Plan blocked' : null);
-  return [
-    label && { kind: 'plan', status: 'hold', label },
-    lawnGrass?.state === 'confirm' && { kind: 'grass', status: 'unknown', label: `Confirm grass type: ${lawnGrass.grassLabel}` },
-  ].filter(Boolean);
+  return label ? [{ kind: 'plan', status: 'hold', label }] : [];
 }
 
 function dispatchReadiness({ facts, lines, products = [], blocks, lawnGrass = null, sprayCheck, tank, isToday, now }) {
@@ -2415,7 +2425,7 @@ function dispatchReadiness({ facts, lines, products = [], blocks, lawnGrass = nu
     return areaRate != null || !perGallonRate(line.product);
   });
   if (!tank.calibrated && needsCarrier) issues.push({ kind: 'carrier', status: 'unknown', label: 'No carrier rate' });
-  issues.push(...planIssues({ blocks, lawnGrass, planReason, stockHeld: stock.some((issue) => issue.status === 'hold') }));
+  issues.push(...planIssues({ blocks, planReason, stockHeld: stock.some((issue) => issue.status === 'hold') }));
   return { serviceId: facts.serviceId, checkedAt: now.toISOString(), issues: issues.filter(Boolean), stock: stockTiles(merged), products: plannedProducts(selected) };
 }
 

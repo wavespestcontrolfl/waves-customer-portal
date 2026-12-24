@@ -53,6 +53,8 @@ const PROPERTY_ACTION_TOOL_NAMES = new Set(['add_customer_property', 'update_cus
 // Tools whose commit cannot be undone from the portal (a message leaves,
 // money moves, a public reply posts). Everything else is editable after.
 const IRREVERSIBLE_TOOL_NAMES = new Set([
+  // Grouping visits is retired, so a separated service can't be put back.
+  'split_visit',
   // A removed saved property has no restore in the portal or the bar, and the
   // same address cannot be added again (the add path dedups against it).
   'remove_customer_property',
@@ -65,6 +67,8 @@ const IRREVERSIBLE_TOOL_NAMES = new Set([
   'request_standard_payout',
   'cancel_pending_payout',
   'run_seo_pipeline',
+  'send_payout',
+  'cancel_payout',
   // A charged late-cancel fee, a voided invoice, and a reversed inspection
   // credit are all real money movement no portal path undoes (Codex
   // round-1 P2) — the status flip alone is editable, but this tool's money
@@ -139,6 +143,12 @@ const CUSTOMER_CONTACT_TOOL_NAMES = new Set([
   'send_sms',
   // The queued text goes to the customer at the scheduled minute.
   'schedule_sms',
+  // The customer is told their technician is on the way.
+  'mark_en_route',
+  // The customer is texted their report (and may be asked for a review).
+  'complete_visit',
+  // The customer is phoned once the operator answers and presses 1.
+  'place_call',
   'reply_via_sms',
   'trigger_review_request',
   // The confirmed run emails and/or texts the customer their paid receipt.
@@ -178,10 +188,23 @@ CURATED_PREVIEW_TOOL_NAMES.add('refund_payment');
 CURATED_PREVIEW_TOOL_NAMES.add('charge_saved_card');
 // apply_account_credit: its card lines come from its own preview (apply-credit-tools.js cardLines). It uses the customer's credit.
 CURATED_PREVIEW_TOOL_NAMES.add('apply_account_credit');
+// change_invoice_amounts: its card lines come from its own preview (invoice-amounts-tools.js cardLines). It sends nothing.
+CURATED_PREVIEW_TOOL_NAMES.add('change_invoice_amounts');
+// send_payout / cancel_payout: their card lines come from their own preview (payout-tools.js cardLines). No customer is contacted.
+CURATED_PREVIEW_TOOL_NAMES.add('send_payout');
+CURATED_PREVIEW_TOOL_NAMES.add('cancel_payout');
 // switch_visit_to_annual_prepay: its card lines come from its own preview (prepay-switch-tools.js cardLines). It sends nothing.
 CURATED_PREVIEW_TOOL_NAMES.add('switch_visit_to_annual_prepay');
 // schedule_sms: its card lines come from its own preview (schedule-sms-tools.js cardLines): the exact text, who and when.
 CURATED_PREVIEW_TOOL_NAMES.add('schedule_sms');
+// mark_en_route: its card lines come from its own preview (en-route-tools.js cardLines). It messages the customer.
+CURATED_PREVIEW_TOOL_NAMES.add('mark_en_route');
+// split_visit: its card lines come from its own preview (split-visit-tools.js cardLines). It messages nobody.
+CURATED_PREVIEW_TOOL_NAMES.add('split_visit');
+// complete_visit: its card lines come from its own preview (complete-visit-tools.js cardLines).
+CURATED_PREVIEW_TOOL_NAMES.add('complete_visit');
+// place_call: its card lines come from its own preview (place-call-tools.js cardLines).
+CURATED_PREVIEW_TOOL_NAMES.add('place_call');
 // The invoice edit cards: card lines come from their own previews (invoice-edit-tools.js cardLines). None sends anything.
 for (const name of ['edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice']) CURATED_PREVIEW_TOOL_NAMES.add(name);
 // The invoice reminder and payment-plan cards: their card lines come from their own previews (invoice-reminder-tools.js and
@@ -246,6 +269,9 @@ const BILLING_TOOL_NAMES = new Set([
   'refund_payment',
   'charge_saved_card',
   'apply_account_credit',
+  'change_invoice_amounts',
+  'send_payout',
+  'cancel_payout',
 ]);
 
 const ACTION_LABELS = {
@@ -286,8 +312,15 @@ const ACTION_LABELS = {
   refund_payment: 'Refund a payment to the customer',
   charge_saved_card: 'Charge a saved card or bank account',
   apply_account_credit: 'Pay an invoice with account credit',
+  change_invoice_amounts: 'Change the amounts on an invoice (sends nothing)',
+  send_payout: 'Send Stripe money to the bank',
+  cancel_payout: 'Cancel a pending payout',
   switch_visit_to_annual_prepay: 'Switch a customer to annual prepay (unpaid prepay invoice; sends nothing)',
   schedule_sms: 'Schedule a text to a customer',
+  mark_en_route: 'Mark a visit En route (messages the customer)',
+  split_visit: 'Separate a service into its own visit',
+  complete_visit: 'Complete a pest visit',
+  place_call: 'Call a customer or lead',
   edit_invoice: 'Edit an invoice’s title, notes or due date (sends nothing)',
   archive_invoice: 'Archive a voided invoice (sends nothing)',
   unarchive_invoice: 'Unarchive an invoice (sends nothing)',
@@ -371,6 +404,19 @@ const OWN_CARD_LINES = {
   charge_saved_card: (p) => require('./charge-card-tools').cardLines(p),
   // The credit used and left, the invoice, and everything that follows it becoming prepaid.
   apply_account_credit: (p) => require('./apply-credit-tools').cardLines(p),
+  // Every line that changes, the old and new total, tax, and what follows.
+  change_invoice_amounts: (p) => require('./invoice-amounts-tools').cardLines(p),
+  // The amount, speed, fee, what stays, and any payout already on its way.
+  send_payout: (p) => require('./payout-tools').cardLines(p),
+  cancel_payout: (p) => require('./payout-tools').cardLines(p),
+  // Who is told, the visit, the technician, and the other visits that move with it.
+  mark_en_route: (p) => require('./en-route-tools').cardLines(p),
+  // The service that comes off, what stays, and that it can't be put back.
+  split_visit: (p) => require('./split-visit-tools').cardLines(p),
+  // Every product and amount, the report word for word, what the customer is sent, and the bill.
+  complete_visit: (p) => require('./complete-visit-tools').cardLines(p),
+  // Who is called, at which number, and whose phone rings first.
+  place_call: (p) => require('./place-call-tools').cardLines(p),
 };
 
 // Tools that contact the customer only when their preview says so (notifies_customer), and how the card says it.

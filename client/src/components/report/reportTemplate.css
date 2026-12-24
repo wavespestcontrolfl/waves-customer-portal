@@ -46,7 +46,7 @@
 }
 .customer-report-template .report-action-label-full { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; white-space: normal; }
 .customer-report-template .report-action-label-short { display: none; }
-.customer-report-template :is(.service-status-grid, .readiness-facts, .supporting-detail-grid, .executive-status-grid, .sr-grid-3, .sr-advisory, .sr-band, .sr-row, .receipt-grid, .one-thing-detail, .lawn-program-facts, .lawn-assessment-layout, .lawn-photo-strip, .pressure-trend-layout, .reentry-target-grid, .readiness-target-grid, .referral-share-row, .review-request-card, .defense-status-grid, .reservice-rows, .treatment-overlay-key, .where-row, .service-coverage-summary) {
+.customer-report-template :is(.service-status-grid, .readiness-facts, .supporting-detail-grid, .executive-status-grid, .sr-grid-3, .sr-advisory, .sr-band, .sr-row, .receipt-grid, .one-thing-detail, .lawn-program-facts, .lawn-assessment-layout, .lawn-photo-strip, .reentry-target-grid, .readiness-target-grid, .referral-share-row, .review-request-card, .defense-status-grid, .reservice-rows, .treatment-overlay-key, .where-row, .service-coverage-summary) {
   grid-template-columns: minmax(0, 1fr);
 }
 .customer-report-template .service-coverage-card-grid.has-map { grid-template-columns: minmax(0, 1fr); grid-template-areas: "map" "list"; }
@@ -75,6 +75,23 @@
 html[data-glass-theme] .customer-report-template .waves-ask-card[data-report-ask-slim],
 html[data-glass-theme] .customer-report-template .waves-ask-form { grid-template-columns: minmax(0, 1fr) !important; }
 html[data-glass-theme] .customer-report-template :is(button, a)[data-glass-accent] { min-height: 48px !important; }
+/* One button on every report (owner 2026-12-24): each gold button draws like "Rate today's visit",
+   the full width of its card with the label centered. */
+.customer-report-template :is(button, a, span)[data-glass-accent] {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px !important;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+}
+html[data-glass-theme] .customer-report-template .waves-ask-card .waves-ask-form button[data-glass-accent] { min-height: 48px !important; font-size: 14px !important; }
+.customer-report-template .plan-visit-row > .plan-visit-reschedule { align-self: stretch; }
 html[data-glass-theme] .customer-report-template .report-header .report-header-eyebrow { display: block !important; }
 html[data-glass-theme] .customer-report-template p { font-size: 16px; line-height: 1.5; }
 @media (max-width: 600px) {

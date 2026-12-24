@@ -138,7 +138,8 @@ describe("Phase 3 PR 2: Call Log text-back, Technician home Message, and helper 
         customer_phone: null,
         ai_extraction: JSON.stringify({ first_name: "GuessedName", last_name: "Unverified" }),
         answered_by: "human",
-        created_at: new Date().toISOString(),
+        // Older than the linked call: the list puts the newest first, and two "now" times can land a millisecond apart.
+        created_at: new Date(Date.now() - 60_000).toISOString(),
       },
     ];
     const fetchCalls = [];

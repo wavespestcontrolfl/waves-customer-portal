@@ -90,9 +90,9 @@ async function main() {
   // The list as the phone-first standard wants it: one blank search, no filters, readable plain-case text.
   async function assertTokenPass(page) {
     const result = await page.evaluate(() => {
-      const heading = Array.from(document.querySelectorAll('h1')).find((element) => element.textContent.trim() === 'Forms');
+      const heading = Array.from(document.querySelectorAll('h1')).find((element) => element.textContent.trim() === 'Documents');
       const rootElement = heading?.closest('.max-w-\\[1300px\\]');
-      if (!rootElement) return { error: 'Forms root was not found' };
+      if (!rootElement) return { error: 'Documents root was not found' };
       const search = rootElement.querySelector('input[type="search"]');
       const row = Array.from(rootElement.querySelectorAll('button')).find((element) => element.textContent.includes('Synthetic customer'));
       const newReportAction = Array.from(rootElement.querySelectorAll('button')).find((element) => element.textContent.trim() === 'New report');
@@ -134,7 +134,7 @@ async function main() {
     const desktop = await openPage(1440);
     await scenario('desktop directory, report edit and delivery parity', async () => {
       await desktop.goto(`${server.baseUrl}/admin/projects?projectId=project-1`);
-      await desktop.getByRole('heading', { name: 'Forms', level: 1 }).waitFor();
+      await desktop.getByRole('heading', { name: 'Documents', level: 1 }).waitFor();
       await desktop.getByRole('button', { name: 'Preview report', exact: true }).waitFor();
       await assertTokenPass(desktop);
       console.log('Desktop token pass verified');
@@ -201,7 +201,7 @@ async function main() {
       await mobile.getByRole('button', { name: 'Preview report', exact: true }).waitFor();
       assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       await mobile.getByRole('button', { name: 'Close', exact: true }).click();
-      await mobile.getByRole('heading', { name: 'Forms', level: 1 }).waitFor();
+      await mobile.getByRole('heading', { name: 'Documents', level: 1 }).waitFor();
       await mobile.getByText('Synthetic customer', { exact: true }).waitFor();
       await assertTokenPass(mobile);
       await shot(mobile, 'projects-mobile-390');

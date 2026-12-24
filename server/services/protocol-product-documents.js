@@ -29,6 +29,8 @@ const labelPages = [
     'https://www3.epa.gov/pesticides/chem_search/ppls/091234-00401-20251216.pdf', [['Indoor uses', 7], ['Outdoor uses', 10]]],
   ['Taurus SC', '53883-279', 'SC',
     'https://www.controlsolutionsinc.com/hubfs/Specimen%20Labels/Specimen-Taurus%20SC-53883-279.pdf', [['Perimeter', 13]]],
+  ['Navigator SC', '93182-23', 'SC',
+    'https://www3.epa.gov/pesticides/chem_search/ppls/093182-00023-20240708.pdf', [['Pre-construction', 9], ['Post-construction', 10], ['Perimeter', 19]]],
   ['Tekko Pro IGR', '53883-335', 'emulsifiable concentrate',
     'https://www3.epa.gov/pesticides/chem_search/ppls/053883-00335-20250522.pdf', [['Cockroaches', 8], ['Flying insects', 11]]],
   ['Artavia 2 SC (Azoxy)', '91234-74', 'SC',
@@ -75,6 +77,19 @@ const labelPages = [
     'https://nisuscorp.com/wp-content/uploads/download-manager-files/Bora-Care_Label.pdf', [['Mixing', 5], ['Existing buildings', 8], ['Termite pretreatment', 9]]],
   ['MGK Crossfire Bed Bug Concentrate', '1021-2776', 'liquid concentrate',
     'https://mgk.com/product_docs/15603/ldEAI003.pdf', [['Where to spray', 1], ['Mixing', 2]]],
+  ['Delta Dust', '101563-6', 'dust',
+    'https://bynder.envu.com/m/55b85cee38c94e8f/original/Digital_PPM_DeltaDust-Insecticide_Label_NA_US_EN.pdf',
+    [['Where to use and rate', 3], ['Indoor use', 4], ['Termites and wasps', 5], ['Outdoor use', 7]]],
+  ['TriStar 8.5 SL Insecticide', '8033-106-1001', 'SL',
+    'https://www.cdms.net/ldat/ldUCA001.pdf', [['Rates by pest', 10], ['Yearly limits', 12], ['Small tank mixing', 21]]],
+  ['Distance IGR', '59639-96', 'EC',
+    'https://www3.epa.gov/pesticides/chem_search/ppls/059639-00096-20231108.pdf', [['Foliar spray rates', 14], ['Drench rates', 16]]],
+  ['LESCO Crosscheck Plus', '10404-120', 'flowable',
+    'https://www.siteone.com/medias/sys_master/PimProductImages/assets/ProductAssets/US/LESCO/labelAsset/d00001542-label/d00001542-label.pdf',
+    [['Dilution chart', 11], ['Outside and perimeter', 18], ['Mosquitoes', 19], ['Indoor use', 20], ['Lawn rates', 40]]],
+  // EPA moved registration 279-3295 (printed in this file) to 101563-284 in March 2025.
+  ['Dismiss 64 oz', '101563-284', 'SC',
+    'https://www3.epa.gov/pesticides/chem_search/ppls/000279-03295-20240718.pdf', [['Lawn limits', 12], ['Grass types and rates', 13], ['Sedges', 16]]],
 ];
 
 function labelSections(p) {

@@ -4,8 +4,9 @@ import '@testing-library/jest-dom/vitest';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LeadsSection } from './LeadsTabs';
+import { LeadsSection, warmTab } from './LeadsTabs';
 import EstimatesPageV2 from './EstimatesPageV2';
+import { forgetLastLists } from '../../lib/adminReadCache';
 import { IntelligenceBarPageDataProvider, useIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
 const { openMessages } = vi.hoisted(() => ({ openMessages: vi.fn() }));
 vi.mock('../../components/admin/customer360/CustomerSmsPanel', () => ({
@@ -65,7 +66,7 @@ describe('Pipeline queue navigation', () => {
     expect(name).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(name);
     expect(await screen.findByText('Contact form')).toBeVisible();
-    expect(screen.getByText('+19415550123')).toBeVisible();
+    expect(screen.getByText('(941) 555-0123')).toBeVisible();
     expect(name).toHaveAttribute('aria-expanded', 'true');
   });
 
@@ -499,6 +500,21 @@ describe('Actions on an open lead', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'QA Prospect' })).toBeNull());
   });
 
+  it('sets a builder warranty from Details, on a lead that has none and on one that has it', async () => {
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Warranty' }));
+    expect(await screen.findByRole('dialog', { name: 'Builder termite warranty' })).toBeVisible();
+    cleanup();
+    serveLead({ builder_warranty_provider: 'Example Homes', builder_warranty_expires_on: '2027-03-03T00:00:00.000Z' });
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Warranty' }));
+    const popup = within(await screen.findByRole('dialog', { name: 'Builder termite warranty' }));
+    expect(popup.getByDisplayValue('Example Homes')).toBeVisible();
+    expect(popup.getByDisplayValue('2027-03-03')).toBeVisible();
+  });
+
   it('offers five stages, plus the one a lead already has', async () => {
     serveLead({ status: 'duplicate' });
     mount();
@@ -751,4 +767,30 @@ describe('Linked lead history preview', () => {
     expect(screen.queryByText('Contacted after a live conversation')).not.toBeInTheDocument();
     expect(screen.queryByText(/Evidence reference/)).not.toBeInTheDocument();
   });
+});
+
+it('opens on the leads loaded ahead, locked until the fresh ones arrive, for the owner only', async () => {
+  vi.stubGlobal('innerWidth', 390);
+  localStorage.setItem('waves_admin_token', 'sample');
+  let answer;
+  const page = (last_name) => ({ ok: true, status: 200, json: async () => ({ leads: [{ ...lead, last_name }], total: 1 }) });
+  vi.stubGlobal('fetch', vi.fn(async (url) => String(url).includes('/admin/leads?') ? page('Ahead') : { ok: true, status: 200, json: async () => ({ sources: [] }) }));
+  localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'sample', role: 'technician' }));
+  await warmTab();
+  expect(fetch).not.toHaveBeenCalled();
+  localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'sample', role: 'admin' }));
+  await warmTab();
+  const ahead = String(fetch.mock.calls[0][0]);
+  fetch.mockImplementation((url) => String(url).includes('/admin/leads?')
+    ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve({ ok: true, status: 200, json: async () => ({ sources: [] }) }));
+  render(<MemoryRouter initialEntries={['/admin/pipeline']}><LeadsSection /></MemoryRouter>);
+  const name = screen.getByRole('button', { name: 'QA Ahead' });
+  expect(name).toBeDisabled();
+  expect(screen.getByText('1 lead')).toBeInTheDocument();
+  expect(String(fetch.mock.calls.filter(([url]) => String(url).includes('/admin/leads?')).at(-1)[0])).toBe(ahead);
+  await act(async () => answer(page('Fresh')));
+  expect(screen.getByRole('button', { name: 'QA Fresh' })).toBeEnabled();
+  expect(screen.queryByText('QA Ahead')).toBeNull();
+  forgetLastLists();
+  localStorage.clear();
 });

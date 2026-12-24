@@ -1,0 +1,33 @@
+/** procurement/cart-stop.js — a cart order that stopped before the click: why, in plain words, and the one alert about it. */
+const WHY = {
+  over_per_order_cap: 'Over the limit for one order', over_monthly_cap: 'Over the limit for this month', caps_unconfigured: 'No spending limit is set',
+  over_approved: 'The total went up', price_jump: 'The price went up', no_price: 'No price on file', no_pack_size: 'No size on file', no_sku: 'No item number on file',
+  not_available: 'Not in stock', by_request: 'Available by request only', store_mismatch: 'Not at this branch', sku_not_found: 'Not found at the store', item_changed: 'The item number or size changed', cart_changed: 'The cart changed', approval_expired: 'Not ordered in time', vendor_gated: 'Ordering was switched off',
+  dry_run: 'Test run, nothing was bought', switch_changed: 'A setting changed', cart_not_empty: 'Empty the store cart first', branch_not_changed: 'The branch did not change', run_died: 'The Mac stopped', duplicate_item: 'The same item is on it twice',
+};
+const whyWords = (why) => WHY[why] || 'The store page did not match';
+
+// Someone tapped and may be driving to the store: one alert says it was not bought, and which product was the reason.
+async function tellStopped(trx, { orderId, rows, vendorId, stop }) {
+  const vendor = await trx('vendors').where({ id: vendorId }).first('name');
+  const about = rows.find((row) => row.id === stop.requestId);
+  const product = about && await trx('products_catalog').where({ id: about.product_id }).first('name');
+  const key = `cart-stopped:${orderId}`;
+  const { raiseAdminAlert, cutAtWord, MAX_HEADLINE_CHARS } = require('../admin-alert-compose');
+  const why = product ? `${whyWords(stop.why)} (${cutAtWord(product.name, 40)})` : whyWords(stop.why);
+  await raiseAdminAlert('alert', {
+    area: 'Inventory', action: cutAtWord(`${vendor?.name || 'Store'} order was not placed`, MAX_HEADLINE_CHARS - 'Inventory — '.length),
+    why: `${why}, so ${rows.length === 1 ? 'the product is' : `the ${rows.length} products are`} back in the cart.`, severity: 'needs-you', who: 'person',
+    subject: { type: 'check', id: key }, link: '/admin/schedule?cart=1', doneWhen: 'restock_request_closed',
+  }, { bell: true, dedupeKey: key, trx, metadata: { dedupeKey: key, restockRequestIds: rows.map((row) => row.id) } });
+}
+
+/** A stopped order is dealt with once one of its lines is tapped again, bought by hand or taken off. */
+async function closeStoppedAlerts(trx, requestIds) {
+  const ids = await trx('notifications').where({ recipient_type: 'admin' })
+    .whereRaw("starts_with(metadata->>'dedupeKey', 'cart-stopped:')")
+    .whereRaw("jsonb_exists_any(metadata->'restockRequestIds', ?::text[])", [requestIds]).pluck('id');
+  if (ids.length) await require('../admin-alert-episodes').closeAdminAlertIds(trx, ids, 'restock_request_closed', { resolution: 'Handled in the cart' });
+}
+
+module.exports = { whyWords, tellStopped, closeStoppedAlerts };

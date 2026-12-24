@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import EstimatesPageV2 from "./EstimatesPageV2";
+import { forgetLastLists } from "../../lib/adminReadCache";
 import {
   IntelligenceBarPageDataProvider,
   useIntelligenceBarActions,
@@ -370,3 +371,19 @@ it.each([1440, 390])(
     expect(screen.queryByTestId("estimate-second-look-panel")).not.toBeInTheDocument();
   },
 );
+
+it("shows the last estimates at once, locked until the server answers", async () => {
+  localStorage.setItem("waves_admin_token", "sample");
+  const first = mount(390);
+  expect((await screen.findByText("Synthetic Active")).closest("fieldset")).toBeEnabled();
+  first.unmount();
+  const pending = deferred();
+  loadActive = () => pending.promise;
+  mount(390);
+  expect(screen.getByText("Synthetic Active").closest("fieldset")).toBeDisabled();
+  await act(async () => pending.resolve(response({ estimates: [{ ...active, customerName: "Synthetic Fresh" }] })));
+  expect((await screen.findByText("Synthetic Fresh")).closest("fieldset")).toBeEnabled();
+  expect(screen.queryByText("Synthetic Active")).toBeNull();
+  forgetLastLists();
+  localStorage.removeItem("waves_admin_token");
+});

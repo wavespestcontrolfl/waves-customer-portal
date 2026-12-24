@@ -19,6 +19,7 @@ const crypto = require('crypto');
 const logger = require('./logger');
 const NotificationService = require('./notification-service');
 const { rescueClaudeFault } = require('./admin-alert-routing');
+const { LIST_TRIGGERS } = require('./admin-alert-levels');
 const PushService = require('./push-notifications');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { stripEmoji } = require('../utils/strip-emoji');
@@ -1670,7 +1671,7 @@ const TRIGGER_REGISTRY = {
     build: (p) => ({
       title: String(p.headline || 'Visits are still open'),
       body: ['Tap to close out.', ...(Array.isArray(p.lines) ? p.lines : []).map(String)].join('\n'),
-      link: '/tech',
+      link: require('./field-links').NOTICES_URL,
     }),
   },
 };
@@ -1866,7 +1867,9 @@ async function resolvePushCallAction(bellRowId, keptBellSid, payload) {
 // tomorrow (owner 2026-12-21); a text about a later visit still shows in the technician's list. techLine: the technician
 // line the text came to; its holder gets a card and a banner from tech-line.js, so this alert leaves that one phone to it.
 // A text with card details rings no technician: its words are the office's.
+// A quiet-list type (admin-alert-levels.js) rings no phone, whatever anyone's Settings say.
 async function phonesThatRing(triggerKey, users, customerId, techLine, payload) {
+  if (LIST_TRIGGERS.has(triggerKey)) return [];
   if (triggerKey !== 'sms_reply') return users;
   if (payload?.billing === true || hasCardDetails(payload?.message)) return users.filter((u) => u.role !== 'technician');
   const onlyVisitSoon = require('../config/feature-gates').techLoginPrivacyLive?.();

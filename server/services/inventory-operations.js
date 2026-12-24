@@ -27,7 +27,7 @@
 const crypto = require('crypto');
 const Joi = require('joi');
 const db = require('../models/db');
-const { describeInventoryConversion, normalizeInventoryUnit, unitDefinition } = require('./inventory-units');
+const { describeInventoryConversion, isValidRateUnit, normalizeInventoryUnit, unitDefinition } = require('./inventory-units');
 const { findLiveRestockRequest } = require('./procurement/live-restock-request');
 const { AUTO_REORDER_SOURCE } = require('./procurement/auto-reorder');
 const { validCalendarDate } = require('../utils/datetime-et');
@@ -93,12 +93,10 @@ async function notifyTechRestockAsk(trx, request, product, { actorName } = {}) {
 async function closeTechRestockAskBell(trx, requestId, resolution = 'Restock request handled') {
   if (!requestId) return;
   try {
-    await trx.transaction((sp) => require('./admin-alert-episodes').closeAdminAlertKeys(
-      sp,
-      [techRestockAskKey(requestId)],
-      'restock_request_closed',
-      { resolution },
-    ));
+    await trx.transaction(async (sp) => {
+      await require('./admin-alert-episodes').closeAdminAlertKeys(sp, [techRestockAskKey(requestId)], 'restock_request_closed', { resolution });
+      await require('./procurement/cart-stop').closeStoppedAlerts(sp, [requestId]);
+    });
   } catch (err) {
     require('./logger').error(`[inventory] tech restock ask bell close failed (non-blocking): ${err.message}`);
   }
@@ -728,6 +726,10 @@ function catalogEpaNumber(epaRegNumber, leaveEpaBlank) {
   return epaRegNumber || (leaveEpaBlank ? null : 'N/A');
 }
 
+// The job form opens in default_unit. With none given that is the stock unit, not a guessed oz; a visit can't record in these
+// four, so they open in the nearest unit it can.
+const VISIT_UNIT = { qt: 'fl_oz', pt: 'fl_oz', l: 'fl_oz', kg: 'lb' };
+
 async function createCatalogProduct(fields, options = {}) {
   const {
     name, category, subcategory, activeIngredient, epaRegNumber, formulation, moaGroup,
@@ -735,6 +737,7 @@ async function createCatalogProduct(fields, options = {}) {
     labelUrl, leaveEpaBlank,
   } = fields;
   const initialStock = numberOrNull(inventoryOnHand);
+  const stockUnit = normalizeInventoryUnit(inventoryUnit);
   const run = async (trx) => {
     await lockCatalogCreate(trx);
     // Under the lock, for every caller: an active product with the same
@@ -750,7 +753,7 @@ async function createCatalogProduct(fields, options = {}) {
       epa_reg_number: catalogEpaNumber(epaRegNumber, leaveEpaBlank),
       ...(labelUrl ? { label_url: labelUrl } : {}),
       moa_group: moaGroup || null,
-      default_unit: defaultUnit || 'oz',
+      default_unit: defaultUnit || [VISIT_UNIT[stockUnit], stockUnit, 'oz'].find(isValidRateUnit),
       container_size: unitSize || null,
       formulation: formulation || 'unspecified',
       inventory_on_hand: initialStock,
@@ -1023,4 +1026,4 @@ module.exports = { previewStockAdjustment, adjustStock, attributeMovementTechnic
   previewRestockAction, updateRestockRequest, changeRestockCount, productIdentity, createCatalogProduct,
   lockCatalogCreate, findActiveProductByExactName, findAliasByNormalizedName, createProductAlias, stockShortfallKey,
   clearStockShortfallAlert, notifyUnverifiedStockArrival, unverifiedArrivalKey,
-  techRestockAskKey, notifyTechRestockAsk, closeTechRestockAskBell, receiptStockAddedSince };
+  cleanAlertWord, firstNameOf, techRestockAskKey, notifyTechRestockAsk, closeTechRestockAskBell, receiptStockAddedSince };

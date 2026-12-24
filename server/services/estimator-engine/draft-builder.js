@@ -76,6 +76,7 @@ function resolveDraftCustomerId(context) {
 const { PRICING_BASIS: UNIT_BAND_PRICING_BASIS } = require('../pricing-engine/unit-band-pricing');
 const { sameStreetAddress } = require('./address-compare');
 const { scopeUnresolvedVerdict, businessReviewReasons } = require('./business-scope-engine');
+const { withNewTermiteBaitOffer } = require('../pricing-engine/new-termite-bait-offer');
 const {
   unitScopeGuardrailsEnabled,
   hasPrimaryStreetNumber,
@@ -440,7 +441,7 @@ function buildEngineInput({
     : (intent.services || {});
 
   return {
-    services: servicesWithTreeShrubPalms(quotedServices, { isCommercial, lookupEnriched }),
+    services: servicesWithTreeShrubPalms(withNewTermiteBaitOffer(quotedServices, { isCommercial }), { isCommercial, lookupEnriched }),
     isCommercial,
     category: intent.category || (isCommercial ? 'COMMERCIAL' : 'RESIDENTIAL'),
     // Freshly-resolved type (lookup/extraction) beats the profile's saved

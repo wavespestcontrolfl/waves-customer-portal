@@ -1,4 +1,4 @@
-const { customerVisiblePressureIndex } = require('../pest-pressure/display');
+const { CUSTOMER_DECLINED, DECLINED_VISIT_COPY } = require('../visit-outcomes');
 const {
   aftercareCustomerTask, hasCreditableWaterIn, normalizeLawnAftercare, renderedWeekPlan, wateringPlanCondition, wateringRestrictionAction,
 } = require('./lawn-aftercare');
@@ -140,7 +140,7 @@ const ADVICE_RE = new RegExp(String.raw`\b(recommend\w*|what\s+should\s+i|should
 // the appointment branch itself, so the two can never drift apart.
 const SCHEDULING_REQUEST_RE = /\b(?:schedul\w*|reschedul\w*|book\w*|when\s+is|what\s+time|what\s+day|move\s+my|cancel\w*)\b/;
 const APPOINTMENT_RE = /\b(appointment|appt|schedule|scheduled|next service|next visit)\b/;
-// Pressure/score words apply to any report (pest pressure or lawn score).
+// Pressure/score words are a results question on any report.
 const TREND_CORE_RE = /\b(pressure|trend|trending|better|worse|score|index|improving)\b/;
 // Codex #4839 round-4 P2 (4109926455): these subjects only mean the lawn
 // trend answer on a report that actually carries lawn data — on a
@@ -575,19 +575,11 @@ function answerReentry({ data = {}, required } = {}) {
 }
 
 function answerTrend({ data = {}, required } = {}) {
-  const dynamic = data.dynamicContext || {};
-  // A lawn is never scored for the customer (owner 2026-12-22): answer with what this visit
-  // found, and point at the photos for how it has changed.
+  // No visit is scored for the customer: answer with what this visit found. A lawn with no
+  // recorded findings points at the photos for how it has changed.
   const lawn = data.lawnAssessment;
-  if (lawn?.snapshot || lawn?.observations) return answerFindings({ data, required });
-  if (lawn) return 'This report shows what we found on this visit. If there are photos from an earlier visit, they are at the top so you can compare.';
-  if (dynamic.pressureTrend?.customerSummary) return dynamic.pressureTrend.customerSummary;
-  const visibleIndex = customerVisiblePressureIndex(data.pressureIndex);
-  // No reading → say so. 0.3 is the display FLOOR for real readings, never a
-  // stand-in for missing data (audit 2026-07-16: the old `|| '0.3'` fallback
-  // invented a score on reports whose pressure is hidden or absent).
-  if (visibleIndex != null) return `This visit's pressure index is ${visibleIndex.toFixed(1)} on a 0-5 scale. Lower is better.`;
-  return 'A pressure reading was not recorded for this visit, so there is no score to compare yet. Text Waves if you are seeing activity and we will take a look.';
+  if (lawn && !lawn.snapshot && !lawn.observations) return 'This report shows what we found on this visit. If there are photos from an earlier visit, they are at the top so you can compare.';
+  return answerFindings({ data, required });
 }
 
 function answerFindings({ data = {}, required } = {}) {
@@ -820,8 +812,8 @@ function answerForTopic(topic, { data, nextAppointment }) {
     reentry: () => answerReentry({ data, required }),
     next_visit: () => answerNextAppointment({ nextAppointment }),
     next_steps: () => answerNextSteps({ data, nextAppointment, required }),
-    // No `results` builder: answerTrend only reads lawn findings and pest
-    // pressure, so a weather or plant-health question keeps the answer the
+    // No `results` builder: answerTrend only reads this visit's
+    // findings, so a weather or plant-health question keeps the answer the
     // rules below choose (pre-push audit, #5964).
   };
   if (!builders[topic]) return null;
@@ -833,7 +825,15 @@ function answerForTopic(topic, { data, nextAppointment }) {
 // re-entry, watering, advice and next-visit choices keep their precedence
 // ("Can my dog go outside before your next visit?" stays re-entry).
 const GENERIC_TOPICS = new Set(['unrouted', 'applied', 'findings', 'summary']);
-function routeServiceReportQuestion({ forceTopic = null, rerouteTopic = null, ...input } = {}) {
+// Answers that describe work or a check. On a visit the customer declined there was neither.
+const VISIT_WORK_TOPICS = new Set(['findings', 'results', 'next_steps', 'summary', 'unrouted']);
+function routeServiceReportQuestion(args = {}) {
+  const routed = routeAnsweredVisit(args);
+  if (args.data?.visitOutcome !== CUSTOMER_DECLINED || !VISIT_WORK_TOPICS.has(routed.topic)) return routed;
+  return { topic: routed.topic, answer: DECLINED_VISIT_COPY.body, requiredLines: [] };
+}
+
+function routeAnsweredVisit({ forceTopic = null, rerouteTopic = null, ...input } = {}) {
   const forced = forceTopic && answerForTopic(forceTopic, input);
   if (forced) return forced;
   const routed = routeByRules(input);

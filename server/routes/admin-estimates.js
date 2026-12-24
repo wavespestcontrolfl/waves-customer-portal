@@ -473,6 +473,22 @@ function assertAutoSendPricingAuthority(row = {}) {
   throw err;
 }
 
+// Staff see which property blocked the group; an automatic send logs its error, so it names the quote's id.
+function groupedSiblingRefusal(sibling, cause, autoSend) {
+  const property = (!autoSend && sibling.address) || sibling.id;
+  const err = new Error(`Grouped property "${property}" is not sendable: ${cause.message}`);
+  err.statusCode = cause.statusCode || 422;
+  err.code = cause.code;
+  return err;
+}
+
+// What an automatic send may publish beside its own quote: a price the engine
+// verified, and no termite or commercial work (a person sends that).
+function assertAutoSendSibling(row) {
+  assertAutoSendPricingAuthority(row);
+  require('../services/auto-send-held-scope').assertNoHeldScope(row, parseEstimateData(row.estimate_data));
+}
+
 // Schedule-time preflight for grouped sends (GH codex P2 on #3750). The
 // scheduled cron publishes every active sibling under one claim, and
 // claimGroupSiblingsForPublish refuses a sibling whose pricing authority
@@ -1865,6 +1881,8 @@ router.post('/', async (req, res, next) => {
       // Moving PR B1 / B-42: only an admin may start a new-home estimate or waive setup fees.
       moveAllowed: req.techRole === 'admin',
       waiveSetupFeeAllowed: req.techRole === 'admin',
+      // The lead's old estimate staff agreed to replace (LEAD_ESTIMATE_REPLACEABLE).
+      replaceEstimateId: req.body?.replaceEstimateId || null,
     });
     notifyPricingFallbackAfterCommit(estimate, pricingFallbackReason);
     res.status(reused ? 200 : 201).json({
@@ -3254,13 +3272,10 @@ async function claimGroupSiblingsForPublish(estimate, { callerPreClaimed = false
       }
       // Automation policy (pre-push codex P0): the gate-dependent check
       // above lets a CLIENT_FALLBACK sibling through while the gate is off;
-      // an auto-send never publishes one.
-      if (autoSend) assertAutoSendPricingAuthority(sibling);
+      // an auto-send never publishes one, nor termite or commercial work.
+      if (autoSend) assertAutoSendSibling(sibling);
     } catch (e) {
-      const err = new Error(`Grouped property "${sibling.address || sibling.id}" is not sendable: ${e.message}`);
-      err.statusCode = e.statusCode || 422;
-      err.code = e.code || err.code;
-      throw err;
+      throw groupedSiblingRefusal(sibling, e, autoSend);
     }
   }
     // Anchor-claim ownership rides back to the caller (codex #3248 r5):
@@ -6492,8 +6507,8 @@ router.get('/:id/schedule-source', async (req, res, next) => {
 // POST /:id/archive — tuck an estimate out of the default list. Allowed
 // for sent / viewed / declined / expired / accepted. Drafts can't be
 // archived (they should be deleted instead — DELETE /:id). Archiving a
-// sent or viewed estimate hides it from the admin queue but preserves the
-// public token so the customer can still open the link they were sent.
+// sent or viewed estimate hides it from the admin queue and turns off the
+// customer's link until it is unarchived.
 router.post('/:id/archive', async (req, res, next) => {
   try {
     const estimate = await db('estimates').where({ id: req.params.id }).first();
@@ -6504,104 +6519,11 @@ router.post('/:id/archive', async (req, res, next) => {
       });
     }
     if (estimate.archived_at) return res.json(estimate);  // idempotent
-    // Never park a LIVE estimate holding a received (unconsumed, unrefunded)
-    // acceptance deposit: archived rows are excluded from expiration, and
-    // sweepTerminalEstimateDeposits only scans declined/expired estimates —
-    // archiving would strand the customer's deposit money forever. Same rule
-    // as the converted-customer auto-archive sweep. Terminal rows (declined/
-    // expired/accepted) archive freely: the sweep already covers them.
-    if (['sent', 'viewed'].includes(estimate.status)) {
-      const heldDeposit = await db('estimate_deposits')
-        .where({ estimate_id: estimate.id, status: 'received' })
-        .first('id');
-      if (heldDeposit) {
-        return res.status(409).json({
-          error: 'This estimate holds a customer deposit. Decline it or let it expire first — the refund runs automatically from those states; archiving now would strand the deposit.',
-        });
-      }
-    }
-    const archiveUpdates = { archived_at: db.fn.now(), updated_at: db.fn.now() };
-    // Parking a LIVE courtship is a loss outcome too (estimator audit
-    // 2026-08-29 P0): an optional staff disposition in the body wins;
-    // otherwise the row is classified archived_unresolved so it never
-    // vanishes from the loss picture. Terminal rows already carry theirs.
-    if (['sent', 'viewed'].includes(estimate.status) && !estimate.disposition) {
-      const { staffDispositionUpdates } = require('../services/estimate-disposition');
-      const given = req.body?.disposition !== undefined || req.body?.declineReason !== undefined
-        ? staffDispositionUpdates(req.body)
-        : null;
-      if (given?.error) return res.status(400).json({ error: given.error });
-      let systemUpdates = null;
-      if (!given) {
-        // Before defaulting to a LOSS, apply the conversion sweep's own
-        // criteria (GH codex P1): evidence can land between sweep runs, and
-        // this write sets archived_at — the sweep only scans unarchived
-        // rows, so a false archived_unresolved here would be permanent.
-        // customerConvertedSince fails toward converted on lookup errors
-        // (guard-error), which must NOT mint a phantom conversion here.
-        let disposition = 'archived_unresolved';
-        try {
-          const { whereConversionEligibilitySignal, whereNoConversionBeforeEstimate } = require('../services/estimate-conversion-guard');
-          // EXACTLY the sweep's predicates (narrow paid-invoice/completed-
-          // service evidence + none-before disqualifiers) — a pending
-          // booking or customer stage must not mint a conversion here.
-          const convertedRow = await db('estimates')
-            .where({ id: estimate.id })
-            .whereNotNull('customer_id')
-            .modify(whereConversionEligibilitySignal)
-            .modify(whereNoConversionBeforeEstimate)
-            .first('id');
-          if (convertedRow) disposition = 'converted_other_path';
-        } catch { /* classification stays archived_unresolved */ }
-        systemUpdates = {
-          disposition,
-          disposition_source: 'system',
-          disposition_at: db.fn.now(),
-        };
-      }
-      Object.assign(archiveUpdates, given?.updates || systemUpdates);
-    }
-    // Predicate on the OBSERVED state, not just id (codex pre-push P1
-    // TOCTOU): a public decline / accept / conversion sweep committing
-    // after the pre-read must not be overwritten by this stale archive
-    // classification — the racing writer owns the row's story.
-    const [updated] = await db('estimates')
-      .where({ id: req.params.id, status: estimate.status })
-      .whereNull('archived_at')
-      .modify((q) => (estimate.disposition
-        ? q.where({ disposition: estimate.disposition })
-        : q.whereNull('disposition')))
-      .update(archiveUpdates)
-      .returning('*');
-    if (!updated) {
-      return res.status(409).json({ error: 'Estimate changed while you were archiving it. Refresh and retry.' });
-    }
-    // Post-write verification (GH codex P2): conversion evidence can commit
-    // between the classification SELECT and the archive UPDATE, and the
-    // sweep never rescans archived rows — so after a SYSTEM
-    // archived_unresolved stamp, re-run the same predicates once. Evidence
-    // seen now committed before this check and therefore effectively at
-    // archive time; evidence landing later genuinely postdates archival.
-    if (updated.disposition === 'archived_unresolved' && updated.disposition_source === 'system') {
-      try {
-        const { whereConversionEligibilitySignal, whereNoConversionBeforeEstimate } = require('../services/estimate-conversion-guard');
-        const convertedNow = await db('estimates')
-          .where({ id: updated.id })
-          .whereNotNull('customer_id')
-          .modify(whereConversionEligibilitySignal)
-          .modify(whereNoConversionBeforeEstimate)
-          .first('id');
-        if (convertedNow) {
-          const [upgraded] = await db('estimates')
-            .where({ id: updated.id, disposition: 'archived_unresolved' })
-            .update({ disposition: 'converted_other_path' })
-            .returning('*');
-          if (upgraded) return res.json(upgraded);
-        }
-      } catch { /* the unresolved stamp stands */ }
-    }
-    res.json(updated);
-  } catch (err) { next(err); }
+    res.json(await require('../services/estimate-archive').archiveEstimate(estimate, { given: req.body }));
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
 });
 
 // POST /:id/unarchive — pulls an archived estimate back into the default view.

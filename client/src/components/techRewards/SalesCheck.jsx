@@ -36,7 +36,7 @@ const REASONS = {
 const percent = bps => `${Number(bps) / 100}%`;
 const Options = ({ from }) => Object.entries(from).map(([value, label]) => <option key={value} value={value}>{label}</option>);
 
-async function request(path, options) {
+export async function request(path, options) {
   const response = await adminFetch(path, options);
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || 'Could not load the sales.');
@@ -160,12 +160,12 @@ function SaleDialog({ item, older, today, onClose, onSaved }) {
 const olderUnchecked = (items, item) => items.find(other => item.step === 'check' && other.step === 'check' && !other.tooLate
   && other.technicianId === item.technicianId && other.soldOn < item.soldOn);
 
-export default function SalesCheck({ onSaved }) {
+export default function SalesCheck({ onSaved, refresh = 0 }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [open, setOpen] = useState(null);
   const load = useCallback(() => request(PATH).then(next => { setData(next); setError(''); }).catch(failure => setError(failure.message)), []);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load, refresh]);
 
   if (!error && !data?.items?.length) return null;
   return <Card className="grid gap-3 p-4" aria-label="Sales">

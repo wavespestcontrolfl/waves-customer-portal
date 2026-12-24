@@ -561,7 +561,7 @@ describe('mintPlanStartEstimate', () => {
     const termite = engineLine('termite_bait', 35, { installation: { price: 199 } });
     recompute.mockResolvedValue(pricedAs(termite));
     await mint({ serviceKey: 'termite', optionId: 'termite-basic', shown: shownOf(termite) });
-    expect(recompute.mock.calls[0][0].engineInputs.services.termite).toEqual({ system: 'trelona', monitoringTier: 'basic' });
+    expect(recompute.mock.calls[0][0].engineInputs.services.termite).toEqual({ system: 'trelona', monitoringTier: 'basic', plan: 'annual_monitoring' });
     expect(JSON.parse(tables.estimates[0].estimate_data).planStart.families).toEqual(['termite_bait']);
     // The setup the card shows as due at start is the quote's one-time money.
     expect(tables.estimates[0].onetime_total).toBe(199);

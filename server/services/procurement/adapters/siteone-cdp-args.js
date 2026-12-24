@@ -30,4 +30,4 @@ function validateArgs({ lines = null, vendorSku, quantity, poNumber }) {
   return { lines: checked, po: poNumber ? String(poNumber) : null };
 }
 
-module.exports = { RefusedError, validateArgs };
+module.exports = { RefusedError, validateArgs, MAX_LINES };

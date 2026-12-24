@@ -2536,6 +2536,28 @@ function planSubstitutionSnapshot(substitution) {
   };
 }
 
+// The visit property's own area when the turf profile has no size: what the completion screen shows (reviewed, recorded, else the
+// saved satellite estimate). Reads only what is already saved, never a new lookup. A failed read is no size, so the plan still says so.
+async function knownVisitLawnSqft(knex, serviceId) {
+  const areas = require('./property-service-areas');
+  if (!areas.propertyServiceAreasEnabled()) return 0;
+  const read = await savepointRead(knex, (k) => areas.readAreaMeasurements({ serviceId }, { techRole: 'admin' }, { knex: k })).catch((err) => {
+    logger.warn(`[plan-engine] lawn area unavailable for ${serviceId}: ${err.code || err.message}`);
+    return null;
+  });
+  return Number(read?.areas?.lawn?.sqft) || 0;
+}
+
+// lawnSqft: what the visit's amounts are figured at. propertyLawnSqft: the whole lawn, the denominator of the yearly nutrients.
+// A saved profile that does not prove this property lends it no size (the plan blocks on lawn_property_unresolved).
+async function planLawnArea(knex, { service, profile, options, completionContext }) {
+  const unproven = !!profile && !!completionContext && !completionContext.propertyMatchesProfile;
+  const saved = Number(profile?.lawn_sqft) || 0;
+  const propertyLawnSqft = saved || (unproven ? 0 : await knownVisitLawnSqft(knex, service.id));
+  if (completionContext && options.lawnSqft !== undefined) return { lawnSqft: Number(options.lawnSqft) || 0, propertyLawnSqft };
+  return { lawnSqft: unproven ? 0 : propertyLawnSqft, propertyLawnSqft };
+}
+
 async function buildPlanForService(serviceId, options = {}) {
   const knex = options.db || db;
   const now = options.now || new Date();
@@ -2582,15 +2604,16 @@ async function buildPlanForService(serviceId, options = {}) {
   const stressFlags = latestAssessment?.stress_flags || {};
   const jurisdiction = resolveOrdinanceJurisdiction(service, profile);
   const resolvedOrdinanceCity = jurisdiction.city || null;
-  const ordinances = profile ? await getApplicableOrdinances(knex, jurisdiction) : [];
+  const ordinances = await getApplicableOrdinances(knex, jurisdiction);
   const activeCalibrations = await loadServiceCalibrations(knex, service, options, { strict });
-  const nutrientLedger = await calculateNutrientLedger(knex, service.customer_id, products, profile?.lawn_sqft, serviceDate, { strict });
+  const { lawnSqft, propertyLawnSqft } = await planLawnArea(knex, { service, profile, options, completionContext });
+  const nutrientLedger = await calculateNutrientLedger(knex, service.customer_id, products, propertyLawnSqft, serviceDate, { strict });
 
   // A visit on a lawn_rounds_9 series takes the program step of its round (roundRouting), not of its calendar month; null for every other
   // visit, which plans exactly as it always did. The step month drives the recipe step, the month-keyed program rules and the window the
   // protocol rows come from; the weed and spot rows and every real-date rule (ordinance, heat, chinch season) keep the real date.
   const roundStep = roundStepForPlan(service);
-  const calendarProtocol = selectProtocolVisit(profile, serviceDate, service.lawn_type, { requireKnownGrass: completionDefaultsEnabled, ...(roundStep ? { month: roundStep.month } : {}) });
+  const calendarProtocol = selectProtocolVisit(profile, serviceDate, service.lawn_type, roundStep ? { month: roundStep.month } : {});
   const rounds = roundRouting(service, calendarProtocol.trackKey);
   // A new customer's first rounds visit in round 3 with no pre-emergent on the ledger this year: the spring pre-emergent catch-up joins it
   // (lawn-rounds-catchup.js, the whole decision). false for every other visit, which reads nothing.
@@ -2624,7 +2647,7 @@ async function buildPlanForService(serviceId, options = {}) {
   // ordinance and nutrient-ledger checks keep the actual appointment date.
   const selection = completionDefaultsEnabled
     ? selectProtocolVisit(profile, serviceDate, service.lawn_type, {
-      requireKnownGrass: true, month: structuredProtocolContext?.window?.month ?? rounds?.month,
+      month: structuredProtocolContext?.window?.month ?? rounds?.month,
     }) : calendarProtocol;
   const { trackKey, track, month } = selection;
   const recipeVisit = completionDefaultsEnabled && service.lawn_protocol_window_key && !structuredProtocolContext?.window
@@ -2687,9 +2710,6 @@ async function buildPlanForService(serviceId, options = {}) {
   const rigCarrier = Number(calibration?.carrier_gal_per_1000 || 0);
   const carrier = rigCarrier > 0 ? rigCarrier : Number(structuredProtocol?.window?.defaultCarrierGalPer1000 || 0);
   const carrierSource = rigCarrier > 0 ? 'rig' : (carrier > 0 ? 'protocol_default' : null);
-  const lawnSqft = completionContext
-    ? Number(options.lawnSqft !== undefined ? options.lawnSqft : (completionContext.propertyMatchesProfile ? profile?.lawn_sqft : 0)) || 0
-    : Number(profile?.lawn_sqft || 0);
   // What every line's area factor and gate text share, built once.
   const areaContext = {
     sunExposure: profile?.sun_exposure,
@@ -2769,7 +2789,7 @@ async function buildPlanForService(serviceId, options = {}) {
   const materialCostSummary = summarizeMaterialCost(plannedItems);
 
   const ordinanceSummary = summarizeOrdinanceStatus({ date: serviceDate, ordinances, candidateItems: plannedItems });
-  const nutrientProjection = calculateNutrients(plannedItems, lawnSqft, { propertyLawnSqft: profile?.lawn_sqft });
+  const nutrientProjection = calculateNutrients(plannedItems, lawnSqft, { propertyLawnSqft });
   const inventorySummary = summarizeInventoryStatus(plannedItems);
   const warnings = [
     ...ordinanceSummary.warnings,
@@ -2784,7 +2804,7 @@ async function buildPlanForService(serviceId, options = {}) {
   if (archivedRecipeUnavailable) {
     blocks.push({ code: 'lawn_archived_recipe_unavailable', severity: 'block', message: 'The assigned archived recipe cannot be reproduced with the current products and rates. Review the assigned protocol and enter the actual work.' });
   }
-  if (completionContext && !completionContext.propertyMatchesProfile) {
+  if (profile && completionContext && !completionContext.propertyMatchesProfile) {
     blocks.push({ code: 'lawn_property_unresolved', severity: 'block', message: 'The saved turf profile does not prove this service property; suggested amounts are unavailable.' });
   }
   if (v13PlanBlock) blocks.push(v13PlanBlock);
@@ -2810,13 +2830,6 @@ async function buildPlanForService(serviceId, options = {}) {
     blocks.push({ code: 'lawn_protocol_unresolved', severity: 'block', message: 'The appointment has no matching lawn protocol; suggested amounts are unavailable.' });
   }
 
-  if (!profile) {
-    blocks.push({
-      code: 'missing_turf_profile',
-      severity: 'block',
-      message: 'Customer has no active turf profile. Create the profile before planning a WaveGuard treatment.',
-    });
-  }
   if (profileCompleteness.missing.length) {
     warnings.push({
       code: 'turf_profile_incomplete',
@@ -2824,11 +2837,11 @@ async function buildPlanForService(serviceId, options = {}) {
       message: `Turf profile is missing: ${profileCompleteness.missing.map((item) => item.label).join(', ')}.`,
     });
   }
-  if (profile && !(completionContext ? lawnSqft : profile.lawn_sqft)) {
+  if (!lawnSqft) {
     blocks.push({
       code: 'missing_lawn_area',
       severity: 'block',
-      message: 'Turf profile is missing lawn square footage, so mix amounts cannot be calculated.',
+      message: 'No lawn size is on file and none could be estimated, so mix amounts cannot be calculated.',
     });
   }
   if (selection.v13NoProgram) {
@@ -2957,7 +2970,7 @@ async function buildPlanForService(serviceId, options = {}) {
       ...(herbicideTurfHold ? { herbicideTurfHold: true } : {}),
       month,
       visit: visit?.visit || null,
-      lawnSqft: completionContext ? lawnSqft || null : profile?.lawn_sqft || null,
+      lawnSqft: lawnSqft || null,
       // true = the saved turf profile proves THIS service property; false =
       // it does not; null = not evaluated (completion-defaults gates off).
       propertyMatchesProfile: completionContext ? completionContext.propertyMatchesProfile === true : null,
@@ -2968,6 +2981,8 @@ async function buildPlanForService(serviceId, options = {}) {
       // The saved whole-property area, untouched by a visit-only override: the
       // denominator every annual per-1,000 nutrient figure shares.
       profileLawnSqft: profile?.lawn_sqft || null,
+      // The whole lawn: that saved area, else the property's own (planLawnArea). 0 when neither is known.
+      propertyLawnSqft,
       // The profile version this plan was built from: the completion
       // transaction re-reads it under the customer lock and aborts when a
       // turf-profile edit committed in between (Codex #4113 P2).
@@ -3014,7 +3029,7 @@ async function buildPlanForService(serviceId, options = {}) {
       carrierGalPer1000: carrier > 0 ? carrier : null,
       carrierSource,
       tankCapacityGal: calibration?.tank_capacity_gal ? Number(calibration.tank_capacity_gal) : null,
-      lawnSqft: completionContext ? lawnSqft || null : profile?.lawn_sqft || null,
+      lawnSqft: lawnSqft || null,
       nutrientProjection,
       materialCostSummary,
       items: plannedItems,

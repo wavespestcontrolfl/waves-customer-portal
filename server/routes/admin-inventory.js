@@ -2,13 +2,15 @@ const express = require('express');
 const { parse: parseCsvSync } = require('csv-parse/sync');
 const router = express.Router();
 const db = require('../models/db');
-const multer = require('multer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { categoryGroup } = require('../services/product-category-groups');
 const productPhotos = require('../services/product-photos');
+const readPhoto = require('../middleware/one-photo');
 const { eligibleVendorPricing } = require('../services/vendor-pricing-eligibility');
 const inventoryOperations = require('../services/inventory-operations');
 const { countActiveRestockRequests, restockMeta } = require('../services/inventory-restock-queue');
+const itemAsks = require('../services/item-asks');
+const itemLookups = require('../services/item-lookups');
 const logger = require('../services/logger');
 const MODELS = require('../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('../services/llm/anthropic-wire');
@@ -70,7 +72,7 @@ const STAFF_INVENTORY_REQUEST = (req) => {
   // NOTE: POST /restock-requests/:id/action is admin-only (enforced here AND
   // on the route handler itself so technicians cannot act on requests even
   // when GATE_STAFF_DEFAULT_DENY is off).
-  if (req.method === 'POST' && (p === '/restock-requests' || ['/tech-cart/lines', '/tech-cart/order'].includes(p) || /^\/tech-cart\/[^/]+\/count$/.test(p))) return true;
+  if (req.method === 'POST' && (['/restock-requests', '/item-asks', '/tech-cart/lines', '/tech-cart/order'].includes(p) || /^\/tech-cart\/[^/]+\/count$/.test(p))) return true;
   return /^\/[^/]+\/adjust$/.test(p)
     || /^\/waveguard-forecast\/[^/]+\/restock-request$/.test(p)
     || /^\/unit-review\/[^/]+\/fix$/.test(p);
@@ -1250,9 +1252,6 @@ router.patch('/lawn-outline-facts/:id', async (req, res, next) => {
 });
 
 // POST /:id/photo — the office's photo of a product, one image in the `photo` field (admin-only). Staff see it, never customers.
-const onePhoto = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024, files: 1 } }).single('photo');
-const readPhoto = (req, res, next) => onePhoto(req, res, (err) => (err instanceof multer.MulterError
-  ? res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'The photo is larger than 15 MB' : 'Send one photo' }) : next(err)));
 router.post('/:id/photo', requireAdmin, readPhoto, async (req, res, next) => {
   try {
     if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid product id' });
@@ -3023,11 +3022,14 @@ router.get('/stats', async (req, res, next) => {
     ));
     // The badge counts what the Order tab's active queue lists: admins see the
     // whole active queue; technicians see only their own active asks.
-    const restockOpen = await countOrNull('restock', () => (
-      req.techRole === 'admin'
-        ? countActiveRestockRequests()
-        : countActiveRestockRequests({ createdBy: req.technicianId || null })
-    ));
+    const restockOpen = await countOrNull('restock', async () => {
+      const isAdmin = req.techRole === 'admin';
+      const [requests, asks] = await Promise.all([
+        countActiveRestockRequests(isAdmin ? {} : { createdBy: req.technicianId || null }),
+        itemAsks.countOpenAsks(isAdmin ? {} : { technicianId: req.technicianId }),
+      ]);
+      return requests + asks;
+    });
 
     // Technician projection (codex P2): only what their UI renders —
     // product totals, low stock, and open restock counts. Pricing averages
@@ -3156,6 +3158,13 @@ router.post('/waveguard-forecast/:productId/restock-request', async (req, res, n
   }
 });
 
+// GET /missed-stock — finished visits' product lines that did not come off stock. Owner-only: it names customers.
+router.get('/missed-stock', async (req, res, next) => {
+  try {
+    res.json(await require('../services/missed-stock').listMissedStock());
+  } catch (err) { next(err); }
+});
+
 // GET /unit-review — products and forecast rows with inventory unit issues.
 router.get('/unit-review', async (req, res, next) => {
   try {
@@ -3281,7 +3290,7 @@ router.get('/order-cart', requireAdmin, async (req, res, next) => {
 });
 router.get('/order-cart/low', requireAdmin, async (req, res, next) => {
   try {
-    res.json(await require('../services/procurement/order-cart').buildCartSuggestions());
+    res.json(await require('../services/procurement/order-cart').currentCartSuggestions());
   } catch (err) { next(err); }
 });
 
@@ -3299,8 +3308,13 @@ const techCartRoute = (work, live = 'techCartOrdersLive') => async (req, res, ne
     return next(err);
   }
 };
-// The office's own Order, behind GATE_OFFICE_CART_ORDERS: one store's lines at the total on the button.
-router.post('/order-cart/order', requireAdmin, techCartRoute((techCart, req, requestIds) => techCart.orderOfficeCart({ requestIds, shownCents: req.body.shownCents, branchId: req.body.branchId, adminId: req.technicianId }), 'officeCartOrdersLive'));
+// The office's own Order, behind GATE_OFFICE_CART_ORDERS: asks the store for its total on one store's lines. Buys nothing.
+router.post('/order-cart/order', requireAdmin, techCartRoute((techCart, req, requestIds) => techCart.orderOfficeCart({ requestIds, shownCents: req.body.shownCents, branchId: req.body.branchId }), 'officeCartOrdersLive'));
+// Buy, the second tap, for the office's lines and a technician's: the store's own total, exactly as shown (buyQuote checks each cart's switch).
+router.post('/order-cart/buy', requireAdmin, techCartRoute((techCart, req) => {
+  if (!UUID_RE.test(req.body?.quoteId)) throw Object.assign(new Error('Invalid cart'), { statusCode: 400 });
+  return techCart.buyQuote({ quoteId: req.body.quoteId, totalCents: req.body.totalCents, adminId: req.technicianId });
+}, 'anyCartOrdersLive'));
 router.get('/tech-cart', (req, res, next) => (require('../config/feature-gates').techCartOrdersLive() ? next() : res.json({ enabled: false })), techCartRoute((techCart, req) => techCart.readTechCart({ techId: req.technicianId })));
 // A line in the technician's own cart is not an ask yet, so the office hears nothing.
 router.post('/tech-cart/lines', techCartRoute((techCart, req) => require('../services/inventory-order-sizes').createOrderScreenRequest({
@@ -3322,7 +3336,10 @@ router.get('/restock-requests', async (req, res, next) => {
       showSpend: isAdmin, officeDetail: isAdmin, requestId: req.query.requestId,
       ...(isAdmin ? {} : { createdBy: req.technicianId || null }),
     });
-    if (req.query.includeUsual === '1') data.usual = await queue.listUsualForOrder({ isAdmin, actorId: req.technicianId || null });
+    if (req.query.includeUsual === '1') {
+      data.usual = await queue.listUsualForOrder({ isAdmin, actorId: req.technicianId || null });
+      if (!req.query.requestId) data.itemAsks = await itemAsks.listAsks({ isAdmin, technicianId: req.technicianId, status: req.query.status, askId: req.query.ask });
+    }
     res.json(data);
   } catch (err) { next(err); }
 });
@@ -3343,6 +3360,26 @@ router.post('/restock-requests', async (req, res, next) => {
     next(err);
   }
 });
+
+// POST /item-asks — a technician asks for something that is not in Inventory or Equipment (multipart, up to 4 `photos`).
+// Pinned to the signed-in technician. The office adds items itself, so an admin login is refused.
+const itemAskRoute = (work) => async (req, res, next) => {
+  try {
+    res.json(await work(req));
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    return next(err);
+  }
+};
+const technicianOnly = (req, res, next) => (req.techRole === 'technician' ? next() : res.status(403).json({ error: 'Only a technician asks here.' }));
+router.post('/item-asks', technicianOnly, require('../middleware/staff-chat-upload'),
+  itemAskRoute((req) => itemAsks.createAsk({ login: req.technician, body: req.body, files: req.files })));
+// POST /item-asks/:id/action — { action: bought | decline } (admin-only). Buys nothing.
+router.post('/item-asks/:id/action', requireAdmin,
+  itemAskRoute((req) => itemAsks.closeAsk({ id: req.params.id, action: req.body?.action, adminId: req.technicianId })));
+// POST /item-lookups — { name, registration? } (admin-only): EPA's record for a new product. Adds nothing to the catalog.
+router.post('/item-lookups', requireAdmin,
+  itemAskRoute((req) => itemLookups.startLookup({ body: req.body, adminId: req.technicianId })));
 
 // POST /restock-requests/:id/action — update request status and optionally receive stock (admin-only).
 router.post('/restock-requests/:id/action', requireAdmin, async (req, res, next) => {
@@ -4079,10 +4116,11 @@ router.post('/', async (req, res, next) => {
     }
     assertSupportedInventoryUnit(inventoryUnit);
 
-    const product = await inventoryOperations.createCatalogProduct({
+    const found = await itemLookups.fieldsFromLookup({ lookupId: req.body.lookupId, epaUnknown: req.body.epaUnknown, name, epaRegNumber });
+    const product = await itemAsks.addForAsk(req.body.itemAskId, 'product', (trx) => inventoryOperations.createCatalogProduct({
       name, category, subcategory, activeIngredient, epaRegNumber, formulation, moaGroup,
-      defaultUnit, unitSize, inventoryOnHand, inventoryUnit, lowStockThreshold,
-    }, { actorId: req.adminUser?.id || req.adminUser?.email || req.adminUser?.name || null });
+      defaultUnit, unitSize, inventoryOnHand, inventoryUnit, lowStockThreshold, ...found,
+    }, { trx, actorId: req.adminUser?.id || req.adminUser?.email || req.adminUser?.name || null }));
     if (!product) return res.status(409).json({ error: 'An active product with this name already exists' });
 
     res.status(201).json(product);

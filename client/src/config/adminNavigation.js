@@ -54,6 +54,7 @@ export const ADMIN_NAV_ITEMS = {
   dashboard: {
     id: "dashboard",
     path: "/admin/dashboard",
+    sectionPaths: ["/admin"],
     label: "Dashboard",
     icon: LayoutDashboard,
     mobileTabIcon: Home,
@@ -71,15 +72,13 @@ export const ADMIN_NAV_ITEMS = {
     adminOnly: true,
   },
   // The technician field workspace (route, visits, tools) inside Waves Admin.
-  // Only a technician's menu lists it, for the time clock: Schedule holds the rest (owner 2026-12-23).
+  // No menu lists it: Schedule holds the time clock too (owner 2026-12-24). The page stays for arrival alerts, visit
+  // links, alert settings and opening with no signal.
   today: {
     id: "today",
     path: "/admin/today",
     label: "Today",
-    // The menus name what is still only there.
-    workspaceLabel: "Time clock",
-    moreLabel: "Time clock and truck check",
-    technicianMenu: true,
+    hiddenFromMenu: true,
     icon: CalendarCheck,
     keywords: ["route", "field", "visits", "my day"],
   },
@@ -102,6 +101,7 @@ export const ADMIN_NAV_ITEMS = {
   schedule: {
     id: "schedule",
     path: "/admin/schedule",
+    sectionPaths: ["/admin/dispatch"],
     label: "Schedule",
     keywords: ["dispatch", "calendar", "appointments", "board", "truck", "load", "low stock", "gas", "tools", "gate codes", "ready", "stops"],
     icon: Calendar,
@@ -129,13 +129,18 @@ export const ADMIN_NAV_ITEMS = {
     icon: BookOpen,
     adminOnly: true,
   },
+  // Forms, Lawn, Prospects and Contracts are sections of one Documents page (owner 2026-12-23).
+  // Each section keeps its own address, so saved links and the role guard are unchanged.
   jobs: {
     id: "jobs",
-    keywords: ["forms", "state forms", "wdo", "pre-treat", "certificates", "reports", "service reports", "fdacs", "operations"],
+    keywords: ["forms", "state forms", "wdo", "pre-treat", "certificates", "reports", "service reports", "fdacs", "operations", "assessments", "lawn"],
+    adminKeywords: ["prospects", "photos", "pest identifier", "contracts", "agreements", "templates", "requests"],
     path: "/admin/projects",
-    label: "Forms",
+    sectionPaths: ["/admin/lawn-assessments", "/admin/contracts"],
+    label: "Documents",
     icon: FileText,
   },
+  // A Documents section; metadata stays for usage history.
   contracts: {
     id: "contracts",
     path: "/admin/contracts",
@@ -143,6 +148,7 @@ export const ADMIN_NAV_ITEMS = {
     keywords: ["customers", "documents", "agreements"],
     icon: FileText,
     adminOnly: true,
+    hiddenFromMenu: true,
   },
   communications: {
     id: "communications",
@@ -208,14 +214,14 @@ export const ADMIN_NAV_ITEMS = {
     icon: Send,
     adminOnly: true,
   },
+  // The Lawn and Prospects sections of Documents; metadata stays for usage history.
   assessments: {
     id: "assessments",
     path: "/admin/lawn-assessments",
     label: "Assessments",
     keywords: ["operations", "lawn"],
     icon: Camera,
-    morePath: "/admin/lawn-assessments?tab=field",
-    workspacePath: "/admin/lawn-assessments?tab=field",
+    hiddenFromMenu: true,
   },
   // A Staff section since 2026-12-22; metadata stays for usage history.
   recruiting: {
@@ -379,7 +385,6 @@ export const ADMIN_NAV_ITEMS = {
 
 const FIELD_OPS_ITEM_IDS = [
   "jobs",
-  "assessments",
   "services",
   "pricing",
   "equipment",
@@ -393,7 +398,7 @@ const NAV_SECTION_DEFINITIONS = [
   { section: "Money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes"] },
   { section: "Field", itemIds: FIELD_OPS_ITEM_IDS },
   { section: "Growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"] },
-  { section: "Company", itemIds: ["staff", "contracts", "agents", "settings"] },
+  { section: "Company", itemIds: ["staff", "agents", "settings"] },
 ];
 
 // Order on the mobile bottom bar:
@@ -422,17 +427,17 @@ function materializeItem(itemId, surface) {
     label:
       surface === "mobileTab" && item.mobileTabLabel
         ? item.mobileTabLabel
-        : (surface === "more" && item.moreLabel) || item.label,
+        : item.label,
     icon:
       surface === "mobileTab" && item.mobileTabIcon
         ? item.mobileTabIcon
         : item.icon,
     adminOnly: Boolean(item.adminOnly),
     technicianTab: Boolean(item.technicianTab),
-    technicianMenu: Boolean(item.technicianMenu),
     flag: item.flag || null,
     anyFlag: item.anyFlag || null,
     keywords: item.keywords || [],
+    sectionPaths: item.sectionPaths,
   };
 }
 
@@ -468,7 +473,6 @@ export const ADMIN_WORKSPACE_DESTINATIONS = Object.values(ADMIN_NAV_ITEMS)
   .filter(({ id, hiddenFromMenu }) => id !== "more" && !hiddenFromMenu)
   .map((item) => ({
     ...item,
-    label: item.workspaceLabel || item.label,
     path: item.workspacePath || item.path,
   }));
 
@@ -480,7 +484,7 @@ const WORKSPACE_GROUPS = [
     label: "Daily",
     icon: Calendar,
     alwaysOpen: true,
-    itemIds: ["alerts", "schedule", "communications", "pipeline", "customers", "dashboard", "today"],
+    itemIds: ["alerts", "schedule", "communications", "pipeline", "customers", "dashboard"],
     section: "Daily",
   },
   {
@@ -508,7 +512,7 @@ const WORKSPACE_GROUPS = [
     id: "teamSystem",
     label: "Company",
     icon: Users,
-    itemIds: ["staff", "contracts", "agents", "settings"],
+    itemIds: ["staff", "agents", "settings"],
     section: "Manage",
   },
 ];
@@ -519,9 +523,9 @@ const WORKSPACE_GROUPS = [
 // are System links. Group ids are saved on each device, so they stay as they are.
 const MOBILE_BUSINESS_GROUPS = [
   { id: "money", label: "Money", icon: Landmark, itemIds: ["invoices", "alerts", "dashboard", "recovery", "payers", "banking", "taxes"] },
-  { id: "fieldOps", label: "Field", icon: Wrench, itemIds: ["today", ...FIELD_OPS_ITEM_IDS] },
+  { id: "fieldOps", label: "Field", icon: Wrench, itemIds: [...FIELD_OPS_ITEM_IDS] },
   { id: "growth", label: "Growth", icon: Megaphone, itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"] },
-  { id: "team", label: "Company", icon: Users, itemIds: ["staff", "contracts"] },
+  { id: "team", label: "Company", icon: Users, itemIds: ["staff"] },
 ];
 // Sections of Schedule a technician's phone Menu also lists, so they are findable there.
 const TECH_SCHEDULE_LINKS = [
@@ -549,13 +553,15 @@ export function isAdminNavItemEnabled(item, flags = {}) {
 }
 
 function isItemVisibleForRole(item, role, flags = {}) {
-  return Boolean(item) && (!item.adminOnly || role === "admin")
-    && (!item.technicianMenu || role === "technician") && isAdminNavItemEnabled(item, flags);
+  return Boolean(item) && (!item.adminOnly || role === "admin") && isAdminNavItemEnabled(item, flags);
 }
 
 export function getAdminWorkspaceGroups(role, flags = {}) {
   if (!role) return [];
-  const visible = ADMIN_WORKSPACE_DESTINATIONS.filter((item) => isItemVisibleForRole(item, role, flags));
+  const visible = ADMIN_WORKSPACE_DESTINATIONS.filter((item) => isItemVisibleForRole(item, role, flags))
+    .map((item) => (role === "admin" && item.adminKeywords
+      ? { ...item, keywords: [...item.keywords, ...item.adminKeywords] }
+      : item));
   return WORKSPACE_GROUPS.map((group) => {
     const items = group.itemIds.map((id) => visible.find((item) => item.id === id)).filter(Boolean);
     const target = group.target ? items.find(({ id }) => id === group.target) : undefined;
@@ -655,7 +661,6 @@ const TECH_ALLOWED_PATH_PREFIXES = [
 const OWNER_ONLY_NESTED_PATHS = [
   "/admin/customers/duplicates",
   "/admin/customers/new",
-  "/admin/settings/pest-pressure",
 ];
 
 export function isPathAdminOnly(pathname) {
@@ -677,9 +682,7 @@ export function isPathAdminOnly(pathname) {
 export function isAdminNavItemActive(item, pathname, search = "", { role = "admin" } = {}) {
   const itemPathname = pathnameFor(item?.path);
   if (!itemPathname) return false;
-  if (pathname === itemPathname) return true;
-  if (item.id === "dashboard" && pathname === "/admin") return true;
-  if (item.id === "schedule" && pathname === "/admin/dispatch") return true;
+  if (pathname === itemPathname || item.sectionPaths?.includes(pathname)) return true;
   if (item.id === "pipeline" && ADMIN_ESTIMATES_RE.test(pathname)) {
     return true;
   }

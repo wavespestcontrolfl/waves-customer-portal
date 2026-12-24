@@ -32,6 +32,7 @@ jest.mock('../services/tech-truck-photo-check', () => ({
 }));
 jest.mock('../services/tech-rewards-year-statement', () => ({ getYearStatement: jest.fn() }));
 
+jest.mock('../services/sales-ladder-start', () => ({ getLadderStart: jest.fn(), saveLadderStart: jest.fn() }));
 jest.mock('../services/commission-sales-check', () => ({ listSales: jest.fn(), checkSale: jest.fn() }));
 
 const express = require('express');
@@ -44,6 +45,7 @@ const truckPhotoCheck = require('../services/tech-truck-photo-check');
 const { getYearStatement } = require('../services/tech-rewards-year-statement');
 const game = require('../services/tech-scoreboard-game');
 const salesCheck = require('../services/commission-sales-check');
+const ladderStart = require('../services/sales-ladder-start');
 const techRouter = require('../routes/tech-rewards-scoreboard');
 const adminRouter = require('../routes/admin-tech-rewards-scoreboard');
 
@@ -296,6 +298,22 @@ describe('challenge and perks', () => {
     expect(game.sendPerk).not.toHaveBeenCalled();
     expect((await post(adminBase, `/${OTHER}/perks`, { role: 'admin', body })).status).toBe(200);
     expect(game.sendPerk).toHaveBeenCalledWith(OTHER, 'Lunch', { actorId: OWN });
+  });
+});
+
+describe('sales ladder start', () => {
+  const put = (options) => req(adminBase, '/ladder-start', { method: 'PUT', role: 'admin', body: { startsOn: '2027-01-11' }, ...options });
+
+  it('reads for any admin and saves only for the owner account, as the signed-in admin', async () => {
+    ladderStart.getLadderStart.mockResolvedValue({ startsOn: null });
+    ladderStart.saveLadderStart.mockResolvedValue({ startsOn: '2027-01-11' });
+    expect((await get(adminBase, '/ladder-start')).status).toBe(403);
+    expect(await (await get(adminBase, '/ladder-start', 'admin')).json()).toEqual({ startsOn: null });
+    expect((await put({ role: 'technician' })).status).toBe(403);
+    expect((await put({ email: 'office@example.com' })).status).toBe(403);
+    expect(ladderStart.saveLadderStart).not.toHaveBeenCalled();
+    expect(await (await put()).json()).toEqual({ startsOn: '2027-01-11' });
+    expect(ladderStart.saveLadderStart).toHaveBeenCalledWith({ startsOn: '2027-01-11' }, { actorId: OWN });
   });
 });
 

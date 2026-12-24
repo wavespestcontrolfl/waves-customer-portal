@@ -18,8 +18,8 @@ const { isGenericTechnicianLabel } = require('../../utils/technician-name');
 const { dateOnlyString, validDateOnly } = require('../../utils/date-only');
 const { validateCustomerCopy } = require('./customer-copy-forbidden');
 const { isSprayApplicationMethod, isProductApplicationRow } = require('./service-line-configs');
-const { isPerformedVisitOutcome } = require('../pest-pressure/first-visit');
-const { parseJsonObject, serviceRecordSuppressesCustomerArtifacts } = require('../pest-pressure/history-filter');
+const { isPerformedVisitOutcome } = require('../visit-history/performed-visits');
+const { parseJsonObject, serviceRecordSuppressesCustomerArtifacts } = require('../visit-history/history-filter');
 
 const WAVEGUARD_TIERS = new Set(['Bronze', 'Silver', 'Gold', 'Platinum']);
 const MOSQUITO_LIQUID_METHODS = new Set(['fog_ulv', 'foliar_spray', 'spot_treatment']);

@@ -104,7 +104,7 @@
 .tf-open-row + .tf-open-row { margin-top: 6px; }
 .tf-open-row:hover { background: var(--tf-subtle); }
 .tf-open-row:disabled { opacity: .5; cursor: not-allowed; }
-.tf-hold-pill { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px 6px 14px; cursor: default; }
+.tf-hold-pill { box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px 6px 14px; cursor: default; }
 .tf-hold-pill-main { flex: 1; min-width: 0; min-height: 36px; padding: 4px 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .tf-hold-pill-main:disabled { opacity: .6; cursor: not-allowed; }
 .tf-hold-pill-undo { flex-shrink: 0; min-height: 44px; padding: 6px 14px; border: 1px solid var(--tf-line-strong); border-radius: 5px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
@@ -620,6 +620,14 @@ html[data-keyboard-open] .tf-office-float { opacity: 0; pointer-events: none; }
 .tf-notice-line > svg { flex-shrink: 0; width: 20px; height: 20px; color: var(--tf-muted); }
 .tf-notice-line > svg:last-child { margin-left: auto; }
 .tf-notice-line > .tf-score-reviews { color: var(--tf-muted); font-weight: 500; }
+.tf-clock-line { min-height: 54px; padding: 0 4px 0 14px; cursor: default; }
+.tf-clock-open { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 48px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tf-clock-open > svg { flex-shrink: 0; width: 20px; height: 20px; color: var(--tf-muted); }
+.tf-clock-open > svg:last-child { margin-left: auto; }
+.tf-clock-open > .tf-score-reviews { color: var(--tf-muted); font-weight: 500; }
+.tf-clock-line > .tf-button { min-height: 44px; margin-left: auto; width: auto; padding: 0 16px; }
+.tf-clock-open[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
+.tf-clock-hours { margin-top: 8px; padding: 14px; }
 .tf-notice-line[aria-expanded="true"] > svg { transform: rotate(180deg); }
 
 /* One layout for every technician alert (TechNoticeCards.jsx). */

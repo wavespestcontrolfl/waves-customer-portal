@@ -28,8 +28,10 @@ export function byStore(lines) {
 }
 
 // Reads the cart, again after every change to the order list and on coming back to the page: the other side may have
-// approved, bought or asked meanwhile. An answer older than the newest read is dropped.
-export function useCart(path, on, saves) {
+// approved, bought or asked meanwhile. An answer older than the newest read is dropped. `isWaiting(data)`: the Mac is
+// working on something shown here, so the cart is read again every few seconds.
+const WAITING_MS = 10000;
+export function useCart(path, on, saves, isWaiting) {
   const [state, setState] = useState({ data: null, error: '' });
   const [again, setAgain] = useState(0);
   useEffect(() => {
@@ -46,6 +48,12 @@ export function useCart(path, on, saves) {
     document.addEventListener('visibilitychange', back);
     return () => document.removeEventListener('visibilitychange', back);
   }, [reload]);
+  const waiting = Boolean(on && state.data && isWaiting?.(state.data));
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') reload(); }, WAITING_MS);
+    return () => clearInterval(timer);
+  }, [waiting, reload]);
   return { ...state, reload };
 }
 
@@ -62,6 +70,7 @@ export function CartRow({ photoUrl, name, url, note, error, children }) {
   );
 }
 
+export const firstName = (name) => String(name || 'A tech').trim().split(/\s+/)[0];
 export const atBranch = (note, line) => (line.branch ? `${note}, ${line.branch}` : note);
 
 // `locked`: the line is being sent, so its amount cannot change.
@@ -90,6 +99,27 @@ export function StoreHead({ store, right }) {
     </div>
   );
 }
+
+// The store's own answer to Order (owner 2026-12-23): its total for these lines, and Buy at exactly that. `branch` is said
+// here only where there is no choice of branches next to it.
+export function StoreQuote({ quote, store, branch, buying, disabled, onBuy }) {
+  if (!quote) return null;
+  if (quote.state === 'asked') return <ActionFeedback>Checking price. This takes a few minutes.</ActionFeedback>;
+  const why = quote.why && <ActionFeedback error>{quote.name ? `${quote.why}: ${quote.name}` : quote.why}</ActionFeedback>;
+  if (quote.totalCents == null) return why;
+  const stock = quote.inStock == null ? '' : `${quote.inStock} of ${quote.count} in stock`;
+  const short = quote.short?.length ? `Not in stock at this branch: ${quote.short.join(', ')}. The store usually brings it from another branch, which takes a couple of days and may add a charge.` : '';
+  return (
+    <div className="order-cart-quote">
+      <div className="text-ink-secondary">{`From ${store?.name || 'the store'}'s checkout`}</div>
+      {[stock, short, branch && `Pick up: ${branch}`, 'Pay at branch'].filter(Boolean).map((fact) => <div key={fact}>{fact}</div>)}
+      <div className="order-cart-title u-nums">{`${usd(quote.totalCents)} with tax`}</div>
+      {why}
+      {quote.state === 'ready' && <Button variant="primary" className="w-full" loading={buying} disabled={disabled} aria-label={`Buy from ${store?.name || 'the store'} for ${usd(quote.totalCents)}`} onClick={() => onBuy(quote)}>{`Buy for ${usd(quote.totalCents)}`}</Button>}
+    </div>
+  );
+}
+export const buyAt = (quote) => adminFetch('/admin/inventory/order-cart/buy', { method: 'POST', body: JSON.stringify({ quoteId: quote.id, totalCents: quote.totalCents }) });
 
 // Where to pick up, for the one store with a choice of branches. `pickup.usual` until someone picks.
 export const branchFor = (pickup, store, picked) => (pickup && pickup.storeId === store?.id ? picked || pickup.usual : undefined);

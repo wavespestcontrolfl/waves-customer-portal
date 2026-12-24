@@ -3076,13 +3076,13 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "ZClOvv_c2ZxeHwog5tan9VBGNVwDyFpdFM1D8aVknqU",
+      "reviewedFingerprint": "WGs2faVqHAK2U5ouzBlAotE6zvLPp0iOWsvnRRSTAsM",
       "evidence": [
         "client/src/native/wavesAdminPush.test.js",
         "server/tests/admin-push-native-subscribe.test.js"
       ],
       "exception": {
-        "review": "Waves Admin staff alerts (branch feat/waves-admin-staff-push): source review plus wavesAdminPush.test.js (no-op in a browser, registerPush message, token and sign-up id registered under the page sign-in, retried when the connection returns, stops on a refusal) and admin-push-native-subscribe.test.js (session binding, bundle, environment and sign-up id stored, stale session and bad input refused). Reviewed again 2026-12-23: the body also says whether the app can clear handled alerts (clearsAlerts).",
+        "review": "Waves Admin staff alerts (branch feat/waves-admin-staff-push): source review plus wavesAdminPush.test.js (no-op in a browser, registerPush message, token and sign-up id registered under the page sign-in, retried when the connection returns, stops on a refusal) and admin-push-native-subscribe.test.js (session binding, bundle, environment and sign-up id stored, stale session and bad input refused). Reviewed again 2026-12-23: the body also says whether the app can clear handled alerts (clearsAlerts), and whether it can speak alerts in the glasses (speaks).",
         "reason": "App-internal POST that registers the Waves Admin iOS app's APNs device token for the signed-in staff member, so staff alerts reach the app the way web push reaches the home-screen web app. It runs only inside the Waves Admin web view after the app returns a token, sends nothing to a customer, and changes no customer or billing data. Not an Intelligence Bar action; parity remains unsupported and unverified."
       }
     },
@@ -5412,29 +5412,6 @@
       "status": "unmapped"
     },
     {
-      "id": "1fa3727afd75d0135141c2ca",
-      "module": "AdsGapRulePanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/AdsGapRulePanel.jsx",
-        "line": 226,
-        "handler": "saveSettings"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/ads/gap-rule/settings",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "z4_VYmgkZbqyo4v7qNi-T4Z0hvEhMmE2RhBLkCIeRvs",
-      "evidence": [
-        "client/src/components/admin/AdsGapRulePanel.test.jsx"
-      ],
-      "exception": {
-        "review": "PR C (ads gap-fill panel, dark until the GATE_ADS_GAP_RULE server routes ship): source review plus AdsGapRulePanel client tests (404 and network error render nothing, shadow and live wording, settings PUT body and 400 message, hold confirm then POST, DELETE, cancel sends nothing).",
-        "reason": "Owner edit of the six gap-rule day limits via PUT /admin/ads/gap-rule/settings (admin only, server validates and answers 400 with a message). Changes the rule inputs only; no customer send and no direct Google Ads call from the click. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
-    },
-    {
       "id": "1fbf5c85b1958c833fd416e4",
       "module": "PendingDraftsTab.jsx",
       "ui": {
@@ -5804,7 +5781,30 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "OtrVR6g2vD4xySX5E2_4SKUdWZ-91ReS7jBtTFLrgZE",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "OtrVR6g2vD4xySX5E2_4SKUdWZ-91ReS7jBtTFLrgZE",
+      "tools": [
+        "complete_visit"
+      ],
+      "domainOperation": "services/complete-scheduled-service completeScheduledService, the function behind POST /admin/dispatch/:serviceId/complete",
+      "permission": "Administrator only for the bar; action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_COMPLETE_VISIT, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct; marked irreversible. The visit's identity, the exact completion body and the predicted bill are pinned and derived again at Confirm; the completion checks the identity once more on the locked row.",
+      "inputsAndEffects": "appointment_id, products (name, amount, unit, method), areas, pests, report, customer_answers. Records the visit and its products, moves stock, makes the invoice or Auto Pay charge, texts the report and asks for a review when due. Missing details come back as a question.",
+      "review": "Regular pest visits and pest re-services on the visit day only (owner 2026-12-24); every other visit is refused to its own sheet.",
+      "verifiedScopes": [
+        "administrator: complete one of today's recurring pest visits or pest re-services with products applied"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "every other kind of visit, grouped stops, other days, already invoiced visits, visits with no product, photos and the form's optional fields",
+          "reason": "Refused with the reason, or not offered; they are completed from the visit's own sheet. Other visit types are added one at a time."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-complete-visit.test.js",
+        "server/tests/intelligence-bar-complete-visit-postgres.test.js",
+        "server/services/complete-scheduled-service.js"
+      ]
     },
     {
       "id": "2176e7f2d88c47065ed0a465",
@@ -7553,31 +7553,6 @@
       }
     },
     {
-      "id": "2a8542c877605e7f39703b49",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/ads/KeywordPlannerCard.jsx",
-        "line": 24,
-        "handler": "defaultFetchIdeas"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/ads/keyword-ideas",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "1m8m1EgNZhpFHrxMhLOugFqkfQBTqniFz-qaeIrPgWY",
-      "evidence": [
-        "client/src/components/ads/KeywordPlannerCard.test.jsx",
-        "client/src/pages/admin/AdsPage.parity.test.jsx",
-        "server/tests/admin-ads-keyword-ideas-route.test.js"
-      ],
-      "exception": {
-        "review": "PR 3 SWFL Keyword Planner UI (Ads -> Advisor -> KeywordPlannerCard): read-only GET /api/admin/ads/keyword-ideas triggered only on explicit form submit or Load next page click (zero mount fetch, preserving AdsPage.parity.test.jsx 8-call contract). Owner-only (adminAuthenticate + requireAdmin on admin-ads router).",
-        "reason": "Read-only SWFL Google Ads search volume and bid lookup triggered manually from the Ads Advisor screen; mutates nothing, sends nothing to customers, and spends $0. Intelligence Bar parity remains unsupported and unverified."
-      }
-    },
-    {
       "id": "2aa5c5717a4858e03e46ec4f",
       "module": "pipeline",
       "ui": {
@@ -7693,27 +7668,6 @@
       },
       "baselineFingerprint": "VzPE7-1nLF9QgvwLbBUtfxBC8-MQJZk9XU5b03HE5KE",
       "status": "unmapped"
-    },
-    {
-      "id": "2b3c65b857072643d1abcec4",
-      "module": "SendToClaudeIdea.jsx",
-      "ui": {
-        "file": "client/src/components/admin/SendToClaudeIdea.jsx",
-        "line": 98,
-        "handler": "useSendToClaudeIdea"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/claude-ideas/:param/cancel",
-        "resolution": "literal_or_template"
-      },
-      "fingerprint": "mOpMengEtR1ghtvlF6Zi0f6Rnw7zplYKX0XlajU4PfM",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "mOpMengEtR1ghtvlF6Zi0f6Rnw7zplYKX0XlajU4PfM",
-      "exception": {
-        "review": "Intelligence Bar box (useSendToClaudeIdea undo): POST /api/admin/claude-ideas/:id/cancel closes the idea row the owner just sent, for 10 seconds, unless a Mac tab already started on it. Admin only; touches only that one row; sends nothing. Covered by admin-claude-ideas.test.js, admin-claude-ideas-db.test.js and GlobalCommandPalette.send-to-claude.test.jsx.",
-        "reason": "The Undo of the send above, on the same row; not an Intelligence Bar capability."
-      }
     },
     {
       "id": "2b52f33e0ec3f3b1d8253be2",
@@ -8360,7 +8314,7 @@
       "baselineFingerprint": "WO2fLcSLMoIXhVDVP0xebuCb7DcQKHU7m-6tdzsQleo",
       "status": "unmapped"
     },
-    {"id":"d885efe19fd1796166f48788","module":"InventoryPage.jsx","ui":{"file":"client/src/pages/admin/InventoryPage.jsx","line":2398,"handler":"addProduct"},"operation":{"method":"POST","endpoint":"/admin/inventory","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"hp0dbvcptVrSORHDCHg2qdnlpEIT5vGfIkZkMbzRFvU","tools":[],"evidence":["client/src/pages/admin/InventoryPage.product-form.test.jsx"],"exception":{"review":"Admin audit 2026-12-19 (Inventory lane): the call moved out of the button into addProduct, with a lock while it saves. Route traced in-session against server/routes/admin-inventory.js POST / (name required, unit checked by assertSupportedInventoryUnit, 409 on an active duplicate name, the opening count recorded with the signed-in person).","reason":"Adds one catalog product from a form an admin fills in. No Intelligence Bar tool creates a product, so none is claimed."}},
+    {"id":"d885efe19fd1796166f48788","module":"InventoryPage.jsx","ui":{"file":"client/src/pages/admin/InventoryPage.jsx","line":2398,"handler":"addProduct"},"operation":{"method":"POST","endpoint":"/admin/inventory","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"6lPP1mimYJ9jCEiyLpY15QQWSsAqZae6r1SyssnZwns","tools":[],"evidence":["client/src/pages/admin/InventoryPage.product-form.test.jsx"],"exception":{"review":"2026-12-23: the save also carries itemAskId when the product answers a technician ask (InventoryItemAsks.jsx). Admin audit 2026-12-19 (Inventory lane): the call moved out of the button into addProduct, with a lock while it saves. Route traced in-session against server/routes/admin-inventory.js POST / (name required, unit checked by assertSupportedInventoryUnit, 409 on an active duplicate name, the opening count recorded with the signed-in person).","reason":"Adds one catalog product from a form an admin fills in. No Intelligence Bar tool creates a product, so none is claimed."}},
     {
       "id": "30ec73841fb82507241501e9",
       "module": "BidKitPage.jsx",
@@ -9415,15 +9369,30 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "9cP6w2x0SjAKYdB5w6pY9sEvtSn7mmSdyE5EmhhZtNQ",
-      "status": "reviewed_unmapped",
+      "status": "partially_verified",
       "reviewedFingerprint": "SMvaqLNoVnsTAkRvR4ecGf7I0kad5A31mqrjPMBEdwY",
+      "tools": [
+        "mark_en_route"
+      ],
+      "domainOperation": "routes/admin-schedule PUT /:id/status (the registered handler, run by markEnRouteFromBar) with status en_route",
+      "permission": "Administrator only, as the route for an office login; action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_EN_ROUTE, which needs GATE_IB_PLATFORM. The owner flips it: it messages a customer.",
+      "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct. The card says the customer is told, names the visit, the technician, the other visits at the stop and any visit still On site; all of it is pinned and read again at Confirm.",
+      "inputsAndEffects": "appointment_id. Marks one of today's visits en route through the page's own handler: status and history, live tracker, technician board, the customer's on-the-way message and bell, and the other visits at the same stop.",
+      "verifiedScopes": [
+        "administrator: one of today's open visits, marked En route through the page's handler"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "A visit scheduled on an earlier day",
+          "reason": "The page allows it; the bar marks today's visits only."
+        }
+      ],
       "evidence": [
+        "server/tests/intelligence-bar-en-route.test.js",
+        "server/tests/intelligence-bar-en-route-postgres.test.js",
         "client/src/pages/admin/DispatchPageV2.route-focus.test.jsx"
       ],
-      "exception": {
-        "review": "One-button stop card (owner 2026-12-22): the same En route PUT /admin/schedule/:id/status, now sent with keepalive so it finishes when Go leaves for Maps. Its open-stop and offline checks still run first.",
-        "reason": "A person's own tap marks the visit En route. Intelligence Bar parity remains unsupported and unverified."
-      }
+      "review": "Owner ruling 2026-12-24 (bar access to field work): the bar's mark_en_route runs this same handler behind a card. The page's own button, its open-stop and offline checks are unchanged."
     },
     {
       "id": "365706fe9c566e524dc13b81",
@@ -13636,30 +13605,6 @@
       "status": "unmapped"
     },
     {
-      "id": "514abffa13e01e80f469305f",
-      "module": "FillOpenHoursPanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/FillOpenHoursPanel.jsx",
-        "line": 42,
-        "handler": "FillOpenHoursPanel"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/schedule/open-hours-fill",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "3imHAh1bUvXBpBq8rM1sQS6le4tAcef2BKwTbDdxMqE",
-      "evidence": [
-        "server/tests/open-hours-board.test.js",
-        "client/src/components/admin/FillOpenHoursPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Fill Open Hours board lazy-load read on /admin/dashboard (GET /admin/schedule/open-hours-fill, admin-only, no writes, no customer comms). Verified by server/tests/open-hours-board.test.js and client/src/components/admin/FillOpenHoursPanel.test.jsx.",
-        "reason": "Read-only admin UI schedule gap panel; Intelligence Bar already has schedule-gap reading tools and no mutation or customer send occurs here."
-      }
-    },
-    {
       "id": "514cd0a0fba93788a94cfcb3",
       "module": "shared admin",
       "ui": {
@@ -14879,30 +14824,6 @@
       }
     },
     {
-      "id": "581c2083f39f5150232c3bd0",
-      "module": "FillOpenHoursPanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/FillOpenHoursPanel.jsx",
-        "line": 41,
-        "handler": "FillOpenHoursPanel"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/schedule/open-hours-fill/refresh",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "BBGXRLlS5Nk7d1Yrb3GlwVHfs_XlRmw5p0iHaKE6zZE",
-      "evidence": [
-        "server/tests/open-hours-board.test.js",
-        "client/src/components/admin/FillOpenHoursPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Fill Open Hours manual same-day refresh button (POST /admin/schedule/open-hours-fill/refresh, admin-only, read-only DB re-scan with zero mutations and zero customer comms). Verified by server/tests/open-hours-board.test.js and client/src/components/admin/FillOpenHoursPanel.test.jsx.",
-        "reason": "Same-day UI re-read after cancellations; performs zero database writes and zero customer communications."
-      }
-    },
-    {
       "id": "581f9a4bb5151f16400ffd44",
       "module": "SEODashboardPage.jsx",
       "ui": {
@@ -15880,19 +15801,21 @@
       "status": "partially_verified",
       "reviewedFingerprint": "ZvMLoFa1nCtx4HcO_Pzw_bwz8FjWJfO9WzQ3Lkbt8nQ",
       "tools": [
-        "edit_invoice"
+        "edit_invoice",
+        "change_invoice_amounts"
       ],
       "domainOperation": "routes/admin-invoices.invoiceUpdateHandler (editInvoiceFromBar) -> InvoiceService.update",
-      "permission": "Administrator only, as the route (requireAdmin); action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_INVOICE_EDITS, which needs GATE_IB_PLATFORM.",
-      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The card names the invoice and customer, shows every changed field before -> after (title, notes or due date only; the total never changes), and states that nothing is sent. The invoice (status, edit time, total, credit, customer, lines) and the exact request body are pinned and re-derived at Confirm; any difference refuses as preview_changed, and InvoiceService.update enforces the same pin on the row it reads, on the locked row and as extra predicates on its own UPDATE. The pin is an internal argument, never read from the HTTP body.",
-      "inputsAndEffects": "invoice_id or invoice_number plus any of title, notes and due_date. Line items and the tax rate are not accepted (they stay on the Invoices page). Runs the Invoices page save: the invoice row is rewritten (the total is not touched); a changed due date moves the reminder dates. An already-delivered invoice is not resent. No text, email or call, no card charge, no refund. Only where the page allows Edit; paid, prepaid, void, money in flight, an open card session, a payment plan, an annual-plan link are refused.",
+      "permission": "Administrator only, as the route (requireAdmin); action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_INVOICE_EDITS, which needs GATE_IB_PLATFORM. change_invoice_amounts: owner login only (FULL_ACCESS_TWO_STEP_TOOL_NAMES), dark behind GATE_IB_INVOICE_AMOUNTS.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The card names the invoice and customer, shows every changed field before -> after (title, notes or due date only; the total never changes), and states that nothing is sent. The invoice (status, edit time, total, credit, customer, lines) and the exact request body are pinned and re-derived at Confirm; any difference refuses as preview_changed, and InvoiceService.update enforces the same pin on the row it reads, on the locked row and as extra predicates on its own UPDATE. The pin is an internal argument, never read from the HTTP body. change_invoice_amounts: always a card; its lines and totals come from InvoiceService.update stopped before the write, and the save refuses unless it produces exactly them.",
+      "inputsAndEffects": "invoice_id or invoice_number plus any of title, notes and due_date. Line items and the tax rate are not accepted (they stay on the Invoices page). Runs the Invoices page save: the invoice row is rewritten (the total is not touched); a changed due date moves the reminder dates. An already-delivered invoice is not resent. No text, email or call, no card charge, no refund. Only where the page allows Edit; paid, prepaid, void, money in flight, an open card session, a payment plan, an annual-plan link are refused. change_invoice_amounts: invoice_id plus change_lines, add_lines or remove_lines; the same save rewrites the lines, discounts, tax and total. Nothing sent, no card charge.",
       "verifiedScopes": [
-        "administrator: title, notes and due date on one unpaid invoice, through the page handler"
+        "administrator: title, notes and due date on one unpaid invoice, through the page handler",
+        "owner login: set, add or remove charge lines on one unpaid invoice, through the page handler"
       ],
       "remainingScopes": [
         {
-          "scope": "line items, the tax rate and the total (any retotal), and email_message (the customer-facing invoice email text)",
-          "reason": "Anything that moves the total, and customer-facing copy, stay on the Invoices page; the card does not accept them."
+          "scope": "the tax rate, adding or changing a discount, and email_message (the customer-facing invoice email text)",
+          "reason": "They stay on the Invoices page; neither card accepts them."
         },
         {
           "scope": "live real-Postgres run through the bar",
@@ -15904,7 +15827,9 @@
         "server/tests/intelligence-bar-invoice-edits.test.js",
         "server/tests/admin-invoices-edit-handler-replay.test.js",
         "server/tests/invoice-bar-expected-version.test.js",
-        "server/tests/intelligence-bar-write-gate-contract.test.js"
+        "server/tests/intelligence-bar-write-gate-contract.test.js",
+        "server/tests/intelligence-bar-invoice-amounts.test.js",
+        "server/tests/intelligence-bar-invoice-amounts-postgres.test.js"
       ]
     },
     {
@@ -16973,48 +16898,6 @@
       },
       "baselineFingerprint": "ZwS-Ztew6ilTbp5UxbnTWp8Ort2SPMdAPsOMcUFklDs",
       "status": "unmapped"
-    },
-    {
-      "id": "64890eaabaee9bb14d3317b1",
-      "module": "SendToClaudeIdea.jsx",
-      "ui": {
-        "file": "client/src/components/admin/SendToClaudeIdea.jsx",
-        "line": 68,
-        "handler": "useSendToClaudeIdea"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/claude-ideas",
-        "resolution": "literal_or_template"
-      },
-      "fingerprint": "xxUuAxXjWLruPZllNqXJnb1STI1AkEJY2vOg3yA32I8",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "xxUuAxXjWLruPZllNqXJnb1STI1AkEJY2vOg3yA32I8",
-      "exception": {
-        "review": "Intelligence Bar box (useSendToClaudeIdea send): POST /api/admin/claude-ideas writes one admin notification into Claude's queue holding the owner's typed or dictated idea, the page route and the UUID-shaped record ids on screen. Admin only; NO model call (Ask stays the paid path); one row per distinct open idea; sends nothing to a customer. Covered by admin-claude-ideas.test.js, admin-claude-ideas-db.test.js and GlobalCommandPalette.send-to-claude.test.jsx.",
-        "reason": "This is the box handing the owner's own words to Claude's queue; it is not an Intelligence Bar tool and the Ask path never reaches it."
-      }
-    },
-    {
-      "id": "64d0f67785a30bc3afe0f356",
-      "module": "SendToClaudeIdea.jsx",
-      "ui": {
-        "file": "client/src/components/admin/SendToClaudeIdea.jsx",
-        "line": 251,
-        "handler": "useSendAnswerToClaude"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/claude-ideas/:param/cancel",
-        "resolution": "literal_or_template"
-      },
-      "fingerprint": "aEtkTRNlPS3dZ7NoGyrsLfc4ygLvqmXLbR3dE9DrI20",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "aEtkTRNlPS3dZ7NoGyrsLfc4ygLvqmXLbR3dE9DrI20",
-      "exception": {
-        "review": "Intelligence Bar answer area (useSendAnswerToClaude undo): POST /api/admin/claude-ideas/:id/cancel closes the idea row the owner just sent from the answer, for 10 seconds, unless a Mac tab already started on it. Owner login only; touches only that one row; sends nothing. Covered by admin-claude-ideas.test.js, admin-claude-ideas-db.test.js and GlobalCommandPalette.send-to-claude.test.jsx.",
-        "reason": "The Undo of the send above, on the same row; not an Intelligence Bar capability."
-      }
     },
     {
       "id": "64d56a85352f5ad1ddea6a15",
@@ -18732,7 +18615,7 @@
       },
       "baselineFingerprint": "bs5u9JfPHfkLaavxZMFRo1oyydKmJpuXIBMZ0As7kMM",
       "status": "partially_verified",
-      "reviewedFingerprint": "cJ6Pi05hXDc6b7k_ySaS1cFlguDL-Gdgl-tEv8AgIns",
+      "reviewedFingerprint": "_j1vBnEipdEh1dU0C4-9POuVqUl7aWHuYawN57TNVGI",
       "tools": [
         "get_customer_estimate_context",
         "save_customer_estimate"
@@ -18748,6 +18631,10 @@
         {
           "scope": "other estimate programs, lifecycle and roles",
           "reason": "Multi-service, commercial, technician, send/follow-up and conversion workflows need their own implementation and outcome verification."
+        },
+        {
+          "scope": "replacing a lead's sent, viewed, declined or expired estimate",
+          "reason": "Editor only (PR #10888): the save asks staff first and names the old estimate. No Intelligence Bar tool passes replaceEstimateId, so its saves keep the refusal."
         }
       ],
       "review": "docs/intelligence-bar-estimate-workflows.md",
@@ -20084,27 +19971,6 @@
       "exception": {
         "review": "2026-12-20, Dashboard AI charts card: it calls the shared adminFetch instead of its own copy; same method, path and body.",
         "reason": "Owner-only chart builder of the Dashboard page. The change is the request helper and its messages, so no Intelligence Bar tool or domain capability is added."
-      }
-    },
-    {
-      "id": "77651f829e0cde7c579dd050",
-      "module": "SendToClaudeIdea.jsx",
-      "ui": {
-        "file": "client/src/components/admin/SendToClaudeIdea.jsx",
-        "line": 41,
-        "handler": "useSendToClaudeIdea"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/claude-ideas/status",
-        "resolution": "literal_or_template"
-      },
-      "fingerprint": "2HM_AbHUAjR78uxffzd2im-puHiGC-QSjZbi_uNzj3k",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "2HM_AbHUAjR78uxffzd2im-puHiGC-QSjZbi_uNzj3k",
-      "exception": {
-        "review": "Intelligence Bar box (useSendToClaudeIdea): GET /api/admin/claude-ideas/status answers { enabled } so the box knows whether to show the free Send to Claude button. Admin only; never 404; writes nothing.",
-        "reason": "A display switch for one button in the box itself; the Intelligence Bar has no tool that needs it."
       }
     },
     {
@@ -21951,7 +21817,24 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "gCQsdGqv-BQ9q6UymDPWTRZNlza5JCSyf3ek7eNaV2U",
-      "status": "unmapped"
+      "status": "verified",
+      "reviewedFingerprint": "gCQsdGqv-BQ9q6UymDPWTRZNlza5JCSyf3ek7eNaV2U",
+      "tools": [
+        "split_visit"
+      ],
+      "domainOperation": "services/visit-groups splitChild, the function behind POST /admin/visits/:visitId/split",
+      "permission": "Administrator only, as the route (requireAdmin); action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_SPLIT_VISIT, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct; marked irreversible because grouping is retired. The stop and every live service on it are pinned, read again at Confirm and compared once more under the stop's lock.",
+      "inputsAndEffects": "appointment_id. Separates one service from its stop into its own visit; the stop dissolves when one service, or no connected times, remain. Nothing is sent.",
+      "verifiedScopes": [
+        "administrator: separate one live service from a stop the split rules allow"
+      ],
+      "remainingScopes": [],
+      "evidence": [
+        "server/tests/intelligence-bar-split-visit.test.js",
+        "server/tests/intelligence-bar-split-visit-postgres.test.js",
+        "server/services/visit-groups.js"
+      ]
     },
     {
       "id": "8330ea5541fd483fe5e863f1",
@@ -26727,7 +26610,7 @@
       "baselineFingerprint": "slhjOyiGbLS5nq8qdLWX9DSKQZLx8JVvLFVB4HvkjUA",
       "status": "unmapped"
     },
-    {"id":"a04e0f2483700bf599d8b59d","module":"InventoryPage.jsx","ui":{"file":"client/src/pages/admin/InventoryPage.jsx","line":2294,"handler":"RestockRequestsTab"},"operation":{"method":"GET","endpoint":"/admin/inventory/restock-requests","resolution":"literal_or_template"},"baselineFingerprint":"2S2ogmQf93unwB76AuG0zzap0jGUCH8R-yAAmOhVWqg","status":"partially_verified","reviewedFingerprint":"tgX3H7J2VN-7lVcsBUUDi37mfGG9AHLQNJJD5AUw_b4","tools":["get_restock_queue"],"domainOperation":"inventory-restock-queue.listRestockRequests","permission":"Portal permits technician/admin; this IB phase preserves its admin-only executor policy.","approval":"none","inputsAndEffects":"Status, optional request ID, and includeUsual=1 select the role-scoped order list and the usual products to add; read-only. A pinned request includes terminal statuses.","verifiedScopes":["admin"],"remainingScopes":[{"scope":"technician","reason":"Existing IB technician isolation is read-only; extend per-capability policy and verify before claiming role parity."}],"review":"docs/intelligence-bar-inventory-workflows.md","evidence":["server/tests/intelligence-bar-inventory-db.test.js","client/src/pages/admin/InventoryPage.ib-refresh.test.jsx","docs/intelligence-bar-inventory-workflows.md","client/src/pages/admin/InventoryPage.order-screen.test.jsx"]},
+    {"id":"a04e0f2483700bf599d8b59d","module":"InventoryPage.jsx","ui":{"file":"client/src/pages/admin/InventoryPage.jsx","line":2294,"handler":"RestockRequestsTab"},"operation":{"method":"GET","endpoint":"/admin/inventory/restock-requests","resolution":"literal_or_template"},"baselineFingerprint":"2S2ogmQf93unwB76AuG0zzap0jGUCH8R-yAAmOhVWqg","status":"partially_verified","reviewedFingerprint":"uxn1-uPHfnKVnhAbGA3Vbq26hOQc1KTN4w44X--fVjk","tools":["get_restock_queue"],"domainOperation":"inventory-restock-queue.listRestockRequests","permission":"Portal permits technician/admin; this IB phase preserves its admin-only executor policy.","approval":"none","inputsAndEffects":"Status, optional request ID, and includeUsual=1 select the role-scoped order list, the usual products to add, and the asks for items not listed (ask = the one an alert opened, own asks only for a technician); read-only. The tool returns the office asks as asks_not_listed. A pinned request includes terminal statuses.","verifiedScopes":["admin"],"remainingScopes":[{"scope":"technician","reason":"Existing IB technician isolation is read-only; extend per-capability policy and verify before claiming role parity."}],"review":"docs/intelligence-bar-inventory-workflows.md","evidence":["server/tests/intelligence-bar-inventory-db.test.js","client/src/pages/admin/InventoryPage.ib-refresh.test.jsx","docs/intelligence-bar-inventory-workflows.md","client/src/pages/admin/InventoryPage.order-screen.test.jsx"]},
     {
       "id": "a06af2a62b04479cf94beadb",
       "module": "EquipmentMaintenancePage.jsx",
@@ -27724,27 +27607,6 @@
       },
       "baselineFingerprint": "Hu6kjszSX1w6jkXMqg28z6vBlHLOX6E2sioxX92kZz4",
       "status": "unmapped"
-    },
-    {
-      "id": "a53ebaadaea2f37a3eea10f6",
-      "module": "SendToClaudeIdea.jsx",
-      "ui": {
-        "file": "client/src/components/admin/SendToClaudeIdea.jsx",
-        "line": 222,
-        "handler": "useSendAnswerToClaude"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/claude-ideas",
-        "resolution": "literal_or_template"
-      },
-      "fingerprint": "od7-bsdJPmlMTKBIwjWZAgAPhifAsjSdh8GkeewXjKw",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "od7-bsdJPmlMTKBIwjWZAgAPhifAsjSdh8GkeewXjKw",
-      "exception": {
-        "review": "Intelligence Bar answer area (useSendAnswerToClaude send): the same POST /api/admin/claude-ideas the box button makes, from a one-tap button under a bar answer that searched its tools and changed nothing. The text is the owner's own typed question for that answer (a pasted one gets no button: it may be a customer's words), with the page route and UUID-shaped record ids of the moment he pressed Ask (a thread can keep the answer on screen after he opens another record); never the answer, a tool result or anything a model wrote. Owner login only; NO model call; sends nothing to a customer. Covered by admin-claude-ideas.test.js and GlobalCommandPalette.send-to-claude.test.jsx.",
-        "reason": "This is the owner handing his own question to Claude's queue; it is not an Intelligence Bar tool and the Ask path never reaches it."
-      }
     },
     {
       "id": "a543f0b4cbe083d6b0467760",
@@ -32537,7 +32399,7 @@
       "module": "ReferralsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/ReferralsPageV2.jsx",
-        "line": 742,
+        "line": 492,
         "handler": "ReferralsPageV2"
       },
       "operation": {
@@ -32546,7 +32408,7 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "iCUf_3f7ZqUbV1Tx0EBS_0n6Ms7-YUK_5Oyc0YNESXM",
+      "reviewedFingerprint": "RLv3ErksZyQ4bJwiOL_6yq627Hl_msqE-625ebYXHA8",
       "evidence": [
         "server/tests/admin-referrals-promoters-paging.test.js",
         "client/src/pages/admin/ReferralsPageV2.loading.test.jsx"
@@ -36952,29 +36814,6 @@
       "status": "unmapped"
     },
     {
-      "id": "dba10612d8d3f00486b24867",
-      "module": "AdsGapRulePanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/AdsGapRulePanel.jsx",
-        "line": 76,
-        "handler": "confirmHold"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/ads/campaigns/:param/hold",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "l9nGKy6ERlE1ibTAVjEpOqFdZHwCGerKyYQdPtqvG7E",
-      "evidence": [
-        "client/src/components/admin/AdsGapRulePanel.test.jsx"
-      ],
-      "exception": {
-        "review": "PR C (ads gap-fill panel, dark until the GATE_ADS_GAP_RULE server routes ship): source review plus AdsGapRulePanel client tests (404 and network error render nothing, shadow and live wording, settings PUT body and 400 message, hold confirm then POST, DELETE, cancel sends nothing).",
-        "reason": "Owner sets \"keep ads on/off until <date>\" on one campaign via POST /admin/ads/campaigns/:id/hold after an in-page confirm step that states the Google Ads daily budget the hold sets. Admin only; server validates mode and date. No customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
-    },
-    {
       "id": "dba4f7fcce369bdb8e2a4cd0",
       "module": "shared admin",
       "ui": {
@@ -39556,12 +39395,29 @@
       },
       "baselineFingerprint": "TeujYYiQEWbE3Jg45R0o2JmP8_2pR8eRhhRFwmkJhk0",
       "baselineSource": "481ad658f88d4cf53d1c9d6c16b0a0f44bb99989",
-      "status": "reviewed_exception",
+      "status": "partially_verified",
       "reviewedFingerprint": "OpGvUGFhERvt0uqLr01E1wbx5rUt18pLYLv4qk5HtI4",
-      "exception": {
-        "review": "PR #5614 (home line 2/4) 2026-10-02: request traced against POST /admin/communications/call (admin-communications.js), which validates customerId against the customer known-caller numbers and picks the caller ID server-side; route tests in admin-communications-call.test.js.",
-        "reason": "Staff click-to-call through the existing /admin/communications/call bridge; the only change is that the request now carries a soft customerIdHint so the call links to that customer, when the number is theirs, and presents their home line under GATE_HOME_LINE. Existing reviewed staff workflow; not a new calling capability."
-      }
+      "tools": [
+        "place_call"
+      ],
+      "domainOperation": "routes/admin-communications.js callHandler, the function behind POST /admin/communications/call, through placeCallFromAlert",
+      "permission": "Administrator only for the bar; action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_PLACE_CALL, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct. The person, the number, the staff phone that rings and any live call are pinned and derived again at Confirm.",
+      "inputsAndEffects": "customer_id or lead_id, and phone for another number saved on the customer. Rings the staff phone; the customer is dialed on press 1. If voicemail answers, the existing voicemail text can go out.",
+      "review": "Owner 2026-12-24. Replaces the PR #5614 exception for this button: the request still carries the soft customerIdHint and the handler picks the caller ID.",
+      "verifiedScopes": [
+        "administrator: call one customer or lead at a number saved on their record"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "numbers not saved on a record, and calling back a voicemail or a promised callback",
+          "reason": "Refused, or not offered; those are called from the Calls page, which closes the callback."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-place-call.test.js",
+        "server/tests/admin-communications-call.test.js"
+      ]
     },
     {
       "id": "ea9a76e2b3f400a959de2800",

@@ -13,6 +13,9 @@ const { orderStateFor } = require('../inventory-restock-queue');
 const { buildWeeklyBuyList, lowItem, readPlanProducts } = require('./weekly-buy-list');
 const { buildLowStock } = require('./low-stock-list');
 const { DISPATCHABLE_SOURCES } = require('./order-dispatch');
+const { LOOKAHEAD_DAYS, stockChangeMark } = require('./stock-outlook');
+const { heldSnapshot } = require('./held-snapshot');
+const { etDateString, addETDays } = require('../../utils/datetime-et');
 
 const MAX_COUNT = 500; // the Order screen's own limit for the office
 const OFFICE = { isAdmin: true, actorId: null };
@@ -90,15 +93,38 @@ function suggestedItems(groups) {
   return [...merged.values()];
 }
 
-/**
- * What else to buy: everything the weekly alert counts, with how many containers. `order` says when it is on the list
- * already; the cart leaves those out, and offers one again when its line is taken off.
- */
-async function buildCartSuggestions({ now = new Date() } = {}) {
-  const readAt = now.toISOString();
+async function readSuggestedItems(now) {
   const list = await buildWeeklyBuyList({ now });
   const { lowStock } = await buildLowStock({ now, list });
-  const items = suggestedItems([...list.technicians, list.unassigned, lowStock]);
+  return suggestedItems([...list.technicians, list.unassigned, lowStock]);
+}
+
+// Changes with the day, stock and orders, a product's own settings, and any booking in the days the two lists plan.
+async function suggestionsMark(now) {
+  const days = [etDateString(now), etDateString(addETDays(now, LOOKAHEAD_DAYS - 1))];
+  const [stock, catalog, visits] = await Promise.all([
+    stockChangeMark(),
+    db('products_catalog').first(db.raw('count(*) as n'), db.raw('max(updated_at)::text as at')),
+    db('scheduled_services').whereBetween('scheduled_date', days).first(db.raw(
+      "md5(string_agg(concat_ws('|', id, scheduled_date, window_start, status, technician_id, customer_id, property_id, service_id, service_type), ',' order by id)) as mark",
+    )),
+  ]);
+  return [days[0], stock, `${catalog.n}@${catalog.at}`, visits.mark].join('|');
+}
+
+const readHeldItems = heldSnapshot('cart-suggestions');
+
+/**
+ * What else to buy: everything the weekly alert counts, with how many containers. `order` says when it is on the list
+ * already; the cart leaves those out, and offers one again when its line is taken off. Planning the visits takes seconds,
+ * so the items are the last ones worked out (only the first reader waits) and `refreshing` says newer ones are coming.
+ * `order` is always read live.
+ */
+async function currentCartSuggestions({ now = new Date() } = {}) {
+  const readAt = now.toISOString();
+  const { value, running } = await readHeldItems({ build: () => readSuggestedItems(now), readMark: () => suggestionsMark(now), nowMs: now.getTime() });
+  const items = value || await running;
+  if (!items) throw new Error('The low stock list could not be worked out');
   const ids = items.map((item) => String(item.productId));
   const orders = await orderStateFor(ids, OFFICE);
   const low = items.filter((item) => orders.get(String(item.productId))?.orderSize).map((item) => {
@@ -106,7 +132,7 @@ async function buildCartSuggestions({ now = new Date() } = {}) {
     const count = Math.max(1, Math.ceil(item.buyQty / order.orderSize.amountPerUnit - 1e-6));
     return { productId: String(item.productId), name: item.name, note: noteOf(item), out: !(item.onHand > 0), count: Math.min(MAX_COUNT, count), order };
   });
-  return { readAt, low: low.sort((a, b) => Number(b.out) - Number(a.out) || a.name.localeCompare(b.name)) };
+  return { readAt, refreshing: Boolean(value && running), low: low.sort((a, b) => Number(b.out) - Number(a.out) || a.name.localeCompare(b.name)) };
 }
 
-module.exports = { readCartLines, siteLink, officeOpen, buildOrderCart, buildCartSuggestions, suggestedItems };
+module.exports = { readCartLines, siteLink, officeOpen, buildOrderCart, currentCartSuggestions, suggestedItems };

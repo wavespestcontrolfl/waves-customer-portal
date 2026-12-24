@@ -73,6 +73,17 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
     expect(matchMessages(ctx.rules, 'Tribute Total WDG')).toEqual([]);
   });
 
+  test('Torocity warns on St. Augustine, Bermuda, Zoysia, and an unconfirmed lawn', () => {
+    const warning = (grassType) => matchMessages(activeGrassProductRules({ grassType }).rules, 'Torocity Herbicide')[0];
+    expect(warning('st_augustine')).toMatch(/sod farms only/i);
+    expect(warning('bermuda')).toMatch(/do not spray on Bermudagrass/i);
+    expect(warning('zoysia')).toMatch(/Zoysiagrass/i);
+    expect(warning(null)).toMatch(/Check grass first/i);
+    const patches = activeGrassProductRules({ grassType: 'bahia', otherGrasses: ['bermudagrass'] });
+    expect(matchMessages(patches.rules, 'Torocity Herbicide').join(' ')).toMatch(/Bermudagrass patches noted/i);
+    expect(warning('bahia')).toMatch(/not on the label/i);
+  });
+
   test('Zoysia lawns warn on Waves-policy Atrazine, Segment II, Dismiss Zoysia cultivars, and Zoysia-specific Fusilade II / Recognition 2(ee) cautions', () => {
     const ctx = activeGrassProductRules({ grassType: 'zoysia' });
     expect(matchMessages(ctx.rules, 'Atrazine 4L')[0]).toMatch(/Zoysia/i);

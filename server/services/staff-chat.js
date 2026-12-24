@@ -94,12 +94,16 @@ async function ownVisitId(technicianId, stopKey) {
   return visit?.id || null;
 }
 
+function assertPhotos(files) {
+  if (files.length > MAX_PHOTOS) throw refuse(400, `A message holds up to ${MAX_PHOTOS} photos.`);
+  if (files.some((file) => !photoType(file))) throw refuse(415, 'Only JPG, PNG, WebP or GIF photos can be sent.');
+}
+
 function checkInput({ clientId, body, files }) {
   const text = typeof body === 'string' ? body.trim() : '';
   if (!UUID_RE.test(String(clientId || ''))) throw refuse(400, 'clientId must be a UUID');
   if (text.length > BODY_MAX) throw refuse(400, `A message holds up to ${BODY_MAX} characters.`);
-  if (files.length > MAX_PHOTOS) throw refuse(400, `A message holds up to ${MAX_PHOTOS} photos.`);
-  if (files.some((file) => !photoType(file))) throw refuse(415, 'Only JPG, PNG, WebP or GIF photos can be sent.');
+  assertPhotos(files);
   if (!text && !files.length) throw refuse(400, 'Type a message or add a photo.');
   return text;
 }
@@ -131,15 +135,17 @@ async function findSent(clientId, { technicianId, senderId }) {
   return row;
 }
 
+async function holdSamePerson(trx, person) {
+  const now = await trx('technicians').where({ id: person.id }).forKeyShare().first('name', 'auth_token_version');
+  if (now?.name !== person.name || now.auth_token_version !== person.auth_token_version) throw refuse(409, person.changed);
+}
+
 // A message that can be a thread's first is saved under a lock on the technician's staff row. Renaming that row into a new
 // person locks it too (admin-timetracking.js technicianHasHistory), so the rename sees this message, or this sees the new
 // person and stops. person: the row as it was when the message was written, with `changed`, the words of that refusal.
 async function saveMessage(message, person) {
   return db.transaction(async (trx) => {
-    if (person) {
-      const now = await trx('technicians').where({ id: person.id }).forKeyShare().first('name', 'auth_token_version');
-      if (now?.name !== person.name || now.auth_token_version !== person.auth_token_version) throw refuse(409, person.changed);
-    }
+    if (person) await holdSamePerson(trx, person);
     return trx('staff_chat_messages').insert(message).onConflict('client_id').ignore().returning('id');
   });
 }
@@ -204,7 +210,7 @@ async function answerTechnician({ technicianId, ownerId, replyToId, ...message }
   const { row, isNew } = await writeMessage({ ...message, technicianId, replyToId, sender: 'owner', senderId: ownerId });
   if (isNew) {
     void alertStaff([technicianId], {
-      title: 'Office answered', body: pushBody(row), tag: `staff-chat:${row.id}`, alertRef: require('./shown-alerts').alertRef('chat', row.id), url: '/admin/today',
+      title: 'Office answered', body: pushBody(row), tag: `staff-chat:${row.id}`, alertRef: require('./shown-alerts').alertRef('chat', row.id), url: require('./field-links').NOTICES_URL,
     });
   }
   return shape(row);
@@ -223,7 +229,7 @@ async function messageTechnician({ technicianId, technicianName, ownerId, ...mes
   const { row, isNew } = await writeMessage({ ...message, technicianId, sender: 'owner', senderId: ownerId, person });
   if (isNew) {
     void alertStaff([technicianId], {
-      title: 'Message from the office', body: pushBody(row), tag: `staff-chat:${row.id}`, alertRef: require('./shown-alerts').alertRef('chat', row.id), url: '/admin/today',
+      title: 'Message from the office', body: pushBody(row), tag: `staff-chat:${row.id}`, alertRef: require('./shown-alerts').alertRef('chat', row.id), url: require('./field-links').NOTICES_URL,
     });
   }
   return shape(row);
@@ -284,4 +290,5 @@ async function markRead(technicianId, messageIds) {
 
 module.exports = {
   MAX_PHOTOS, technicianThread, askOwner, answerTechnician, messageTechnician, gotIt, listThreads, listTechnicians, getThread, markRead,
+  assertPhotos, storePhotos, discardPhotos, holdSamePerson,
 };

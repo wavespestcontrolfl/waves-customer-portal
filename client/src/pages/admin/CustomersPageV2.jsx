@@ -1,8 +1,10 @@
 // admin-ui-standard: v1
-import { usePhoneListReturn, usePhoneListPosition, PhoneListPreview, PhoneListLoading } from "../../hooks/usePhoneListReturn";
+import { HoldUntilFresh, useKeepLastList, usePhoneListReturn, usePhoneListPosition, PhoneListLoading } from "../../hooks/usePhoneListReturn";
+import { readLastList, warmLastList } from "../../lib/adminReadCache";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
+import { isAdminLogin } from '../../lib/adminAuth';
 // The Customers page: the directory, the open record, and the hidden map and signals views.
 // Reads GET /admin/customers (the server searches, filters, sorts and pages); deletes with DELETE /admin/customers/:id.
 import { Suspense, useState, useEffect, useRef } from "react";
@@ -296,17 +298,13 @@ function localDirectoryMatches(customers, term) {
   )).slice(0, 5);
 }
 
-function DirectoryPreview({ place, customers, search, onOpen }) {
+function DirectoryPreview({ customers, search, onOpen }) {
   const term = search.trim().toLowerCase();
-  const status = place ? "Updating customers…" : term ? "Searching customers…" : "Loading customers…";
-  const matches = !place && term.length >= 2 ? localDirectoryMatches(customers, term) : [];
-  if (!matches.length) return (
-    <PhoneListPreview place={place} status={status} fallbackName="Customer">
-      <PhoneListLoading>{status}</PhoneListLoading>
-    </PhoneListPreview>
-  );
-  // Only IDs from the mounted directory can navigate. Never give a saved
-  // tab preview or a pending search access to contact or edit actions.
+  const status = term ? "Searching customers…" : "Loading customers…";
+  const matches = term.length >= 2 ? localDirectoryMatches(customers, term) : [];
+  if (!matches.length) return <PhoneListLoading>{status}</PhoneListLoading>;
+  // Only IDs from the mounted directory can navigate. Never give a pending
+  // search access to contact or edit actions.
   return <section aria-label="From this list" aria-busy="true" className="admin-waves-panel px-3 py-2">
     <div role="status" className="text-14 text-ink-secondary py-1">{status}</div>
     {matches.map((c) => (
@@ -328,7 +326,46 @@ function sameDirectory(previous, current) {
   return previous && JSON.stringify(JSON.parse(previous).slice(1)) === JSON.stringify(JSON.parse(current).slice(1));
 }
 
-function directoryCounts(exact, suggested, compact, preview, error) {
+const EMPTY_LIST = { customers: [], totalCustomers: 0, approximateCount: 0, totalPages: 1 };
+
+function customerListOf(data) {
+  return {
+    customers: Array.isArray(data) ? data : data.customers || [],
+    totalCustomers: data.total || 0,
+    approximateCount: Number(data.approximateCount) || 0,
+    totalPages: Math.max(1, Number(data?.totalPages) || 1),
+  };
+}
+
+function customerListPath({ search, section, sortBy, sortDir, page, pageSize }, isAdmin) {
+  const params = new URLSearchParams();
+  if (search.trim()) params.set("search", search.trim());
+  if (isAdmin) {
+    // "gold", "owes" or "no card" in the search finds those customers, not only a name.
+    params.set("searchStatus", "1");
+    if (section !== "all") params.set("section", section);
+  }
+  params.set("sort", SERVER_SORT_KEYS[sortBy] || "name");
+  params.set("order", sortDir);
+  params.set("page", String(page));
+  params.set("limit", String(pageSize));
+  // Ask for "Did you mean" rows: this page marks them (server gate decides).
+  params.set("suggest", "1");
+  return `/admin/customers?${params.toString()}`;
+}
+
+const lastListKey = (query) => `customers:${query}`;
+const customerQueryOf = ({ search, section, sortBy, sortDir, pageSize, page }, view) =>
+  JSON.stringify([search, section, sortBy, sortDir, pageSize, page, view]);
+
+// Opening Customers shows the first page, so it loads before the tab is tapped.
+export function warmTab() {
+  const list = { ...CUSTOMER_TABLE_VIEW_DEFAULTS, ...PHONE_TABLE };
+  return warmLastList(lastListKey(customerQueryOf(list, "directory")),
+    () => adminFetch(customerListPath(list, isAdminLogin())).then(customerListOf));
+}
+
+function directoryCounts({ totalCustomers: exact, approximateCount: suggested }, compact, preview, error) {
   const count = (n, label) => `${n} ${label}${n === 1 ? "" : "s"}`;
   const text = suggested > 0 ? `${exact} exact · ${count(suggested, "suggestion")}` : count(exact, "result");
   if (compact) return { toolbar: preview || error ? null : text };
@@ -336,7 +373,7 @@ function directoryCounts(exact, suggested, compact, preview, error) {
 }
 
 function CustomerDirectoryView({
-  preview, view, compact, count,
+  preview, held, view, compact, count,
   totalCustomers,
   sortBy,
   sortDir,
@@ -396,7 +433,7 @@ function CustomerDirectoryView({
             </CardBody>{" "}
           </Card>
         ) : (
-          <CustomerDirectoryTable
+          <HoldUntilFresh held={held}><CustomerDirectoryTable
             compact={compact}
             customers={filteredSorted.map((customer) => ({
               ...customer,
@@ -409,7 +446,7 @@ function CustomerDirectoryView({
             sortDir={sortDir}
             onSort={handleSort}
             visibleColumns={visibleColumns}
-          />
+          /></HoldUntilFresh>
         )}
         {/* Pagination */}
           <TablePagination
@@ -485,7 +522,7 @@ function customerRouteSignature(searchParams) {
 }
 
 function useDirectoryState(options, {
-  outlet, savedList, tableState, query, settledQuery, view, loading, customers, onOpen,
+  outlet, savedList, tableState, query, settledQuery, view, loading, list, onOpen,
   isMobile, loadCustomers, page, loadAbortRef, loadSeqRef,
 }) {
   // Start the first Directory read next tick. StrictMode can cancel the
@@ -512,11 +549,15 @@ function useDirectoryState(options, {
   useTabReady("customers", options.active, ready);
   useAdminTableScroll({ ...options, ready });
   const place = savedList?.options.query === query ? savedList : null;
-  usePhoneListPosition(outlet, "customers", place, options.active && ready, { query, tableState });
+  useKeepLastList(lastListKey(query), list, options.active && ready);
+  const last = pending ? readLastList(lastListKey(query)) : null;
+  usePhoneListPosition(outlet, "customers", place, options.active && (ready || Boolean(last)), { query, tableState });
   return {
     initialLoad: !pending && loading,
-    preview: pending && <DirectoryPreview place={place} onOpen={onOpen}
-      customers={sameDirectory(settledQuery, query) ? customers : []} search={tableState.search} />,
+    held: Boolean(last),
+    list: last || list,
+    preview: pending && !last && <DirectoryPreview onOpen={onOpen}
+      customers={sameDirectory(settledQuery, query) ? list.customers : []} search={tableState.search} />,
   };
 }
 
@@ -537,7 +578,7 @@ export default function CustomersPageV2() {
   const navigate = useNavigate();
   const location = useLocation();
   const isAdmin = useIsStaffAdmin();
-  const [customers, setCustomers] = useState([]);
+  const [loadedList, setLoadedList] = useState(EMPTY_LIST);
   const [loading, setLoading] = useState(true);
   const [settledQuery, setSettledQuery] = useState(null);
   const [error, setError] = useState(null);
@@ -633,9 +674,6 @@ export default function CustomersPageV2() {
   const setSelectedPageSize = (value) => setTableField("pageSize", value);
   usePublishIntelligenceBarPageData({ customer_id: selected360Id });
   const pageSize = selectedPageSize;
-  const [totalCustomers, setTotalCustomers] = useState(0);
-  const [approximateCount, setApproximateCount] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
   const loadSeqRef = useRef(0);
   const loadAbortRef = useRef(null);
 
@@ -724,43 +762,24 @@ export default function CustomersPageV2() {
     loadAbortRef.current = ctrl;
     setLoading(true);
     setError(null);
-    const params = new URLSearchParams();
-    if (search.trim()) params.set("search", search.trim());
-    if (isAdmin) {
-      // "gold", "owes" or "no card" in the search finds those customers, not only a name.
-      params.set("searchStatus", "1");
-      if (section !== "all") params.set("section", section);
-    }
-    params.set("sort", SERVER_SORT_KEYS[sortBy] || "name");
-    params.set("order", sortDir);
-    params.set("page", String(pg));
-    params.set("limit", String(pageSize));
-    // Ask for "Did you mean" rows: this page marks them (server gate decides).
-    params.set("suggest", "1");
-    adminFetch(`/admin/customers?${params.toString()}`, { signal: ctrl.signal })
+    adminFetch(customerListPath({ search, section, sortBy, sortDir, page: pg, pageSize }, isAdmin), { signal: ctrl.signal })
       .then((data) => {
         if (seq !== loadSeqRef.current) return;
-        const responseTotalPages = Math.max(1, Number(data?.totalPages) || 1);
-        if (pg > responseTotalPages) {
-          setPage(responseTotalPages);
+        const list = customerListOf(data);
+        if (pg > list.totalPages) {
+          setPage(list.totalPages);
           return;
         }
         setSettledQuery(customerQueryKey);
         hasLoadedRef.current = true;
-        setCustomers(Array.isArray(data) ? data : data.customers || []);
-        setTotalCustomers(data.total || 0);
-        setApproximateCount(Number(data.approximateCount) || 0);
-        setTotalPages(responseTotalPages);
+        setLoadedList(list);
         setLoading(false);
       })
       .catch((e) => {
         if (e.name === "AbortError" || seq !== loadSeqRef.current) return;
         // Never leave rows from the previous query visible under the new
         // search/filter state: operators could otherwise open the wrong account.
-        setCustomers([]);
-        setTotalCustomers(0);
-        setApproximateCount(0);
-        setTotalPages(1);
+        setLoadedList(EMPTY_LIST);
         setSettledQuery(customerQueryKey);
         setError(e);
         setLoading(false);
@@ -788,15 +807,7 @@ export default function CustomersPageV2() {
   // The shared controller normalizes every write into fresh object/array
   // identities. Only request-bearing values belong in this stable key, so a
   // scroll or column write cannot refetch or reset pagination.
-  const customerQueryKey = JSON.stringify([
-    search,
-    section,
-    sortBy,
-    sortDir,
-    pageSize,
-    page,
-    view,
-  ]);
+  const customerQueryKey = customerQueryOf({ search, section, sortBy, sortDir, pageSize, page }, view);
 
   const handleSort = (key, direction) => {
     setTableState((current) => ({
@@ -817,12 +828,13 @@ export default function CustomersPageV2() {
     onScroll: (value) => setTableState((current) => ({ ...current, scrollTop: value })),
     resetKey: JSON.stringify([customerQueryKey, page]),
   }, {
-    outlet, savedList, tableState, query: customerQueryKey, view, customers, onOpen: selectCustomer,
+    outlet, savedList, tableState, query: customerQueryKey, view, list: loadedList, onOpen: selectCustomer,
     isMobile, settledQuery, loadCustomers, page, loadAbortRef, loadSeqRef,
     loading: loading && !hasLoadedRef.current,
   });
 
-  const counts = directoryCounts(totalCustomers, approximateCount, compactDirectory, directory.preview, error);
+  const { customers, totalCustomers, totalPages } = directory.list;
+  const counts = directoryCounts(directory.list, compactDirectory, directory.preview, error);
 
   // Search-name ordering is relevance-ranked before the server applies its
   // limit, so keep that order intact. Local sorting here used to turn an exact
@@ -922,7 +934,7 @@ export default function CustomersPageV2() {
       <CustomerDirectoryView
         compact={compactDirectory}
         count={counts.list}
-        preview={directory.preview}
+        preview={directory.preview} held={directory.held}
         view={view}
         totalCustomers={totalCustomers}
         sortBy={sortBy}

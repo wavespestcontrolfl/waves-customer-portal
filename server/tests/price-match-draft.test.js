@@ -1,6 +1,5 @@
 const {
   createDraft, listDrafts, getDraft, sendDraft, dismissDraft, resetStuckDraft, markEmail,
-  priceMatchHeadlineAndSummary,
 } = require('../services/price-scan/price-match-draft');
 
 // Minimal in-memory knex-like stub for the price_match_drafts chains used.
@@ -44,7 +43,7 @@ function makeFakeDb() {
         };
       },
       update(data) {
-        // knex update is thenable (runs on await) and also supports .returning().
+        // knex update is thenable (runs on await, gives the row count) and also supports .returning().
         const apply = () => {
           const found = rows.filter(matches);
           found.forEach((r) => Object.assign(r, data));
@@ -52,7 +51,7 @@ function makeFakeDb() {
         };
         return {
           returning: () => Promise.resolve(apply()),
-          then: (resolve, reject) => Promise.resolve(apply()).then(resolve, reject),
+          then: (resolve, reject) => Promise.resolve(apply().length).then(resolve, reject),
         };
       },
       then(resolve, reject) {
@@ -62,6 +61,8 @@ function makeFakeDb() {
     return builder;
   };
   db.fn = { now: () => '__now__' };
+  db.raw = async () => ({ rows: [] });
+  db.transaction = (work) => work(db);
   db._rows = rows;
   return db;
 }
@@ -260,7 +261,7 @@ describe('price-match-draft service', () => {
         : orig(data));
       return b;
     };
-    db.fn = base.fn; db._rows = base._rows;
+    Object.assign(db, { fn: base.fn, raw: base.raw, _rows: base._rows, transaction: (work) => work(db) });
     const draft = await createDraft(db, [proofMatch]);
     const sendOne = jest.fn(async () => ({ messageId: 'sent_then_blip' }));
     const result = await sendDraft(db, draft.id, { actor: 'Waves' }, { sendgrid: { sendOne } });
@@ -304,7 +305,7 @@ describe('price-match-draft service', () => {
       };
       return b;
     };
-    db.fn = base.fn; db._rows = base._rows;
+    Object.assign(db, { fn: base.fn, raw: base.raw, _rows: base._rows, transaction: (work) => work(db) });
     const draft = await createDraft(db, [proofMatch]);
     const sendOne = jest.fn(async () => ({ messageId: 'should-not-happen' }));
     const result = await sendDraft(db, draft.id, {}, { sendgrid: { sendOne }, token: 'A' });
@@ -347,7 +348,7 @@ describe('price-match-draft service', () => {
         : orig(data));
       return b;
     };
-    db.fn = base.fn; db._rows = base._rows;
+    Object.assign(db, { fn: base.fn, raw: base.raw, _rows: base._rows, transaction: (work) => work(db) });
     const draft = await createDraft(db, [proofMatch]);
     const r = await sendDraft(db, draft.id, {}, { sendgrid: { sendOne: jest.fn(async () => ({ messageId: 'x' })) } });
     expect(r.reconcile).toBe(true);
@@ -408,14 +409,22 @@ describe('createDraft owner-copy notification (PRICE_MATCH_NOTIFY_OWNER)', () =>
     process.env.PRICE_MATCH_NOTIFY_OWNER = 'true';
     const db = makeFakeDb();
     const sendOne = jest.fn(async () => ({ messageId: 'm' }));
-    const row = await createDraft(db, [proofMatch], { sendgrid: { isConfigured: () => true, sendOne } });
+    process.env.GATE_OPS_DIGESTS_IN_APP = 'true'; // the in-app digest gate must not swallow this email
+    const row = await createDraft(db, [{ ...proofMatch, yearlySaving: 61.8 }], {
+      sendgrid: { isConfigured: () => true, sendOne }, rest: [{ ...proofMatch, product: 'Small one', yearlySaving: 12 }],
+    });
+    delete process.env.GATE_OPS_DIGESTS_IN_APP;
     expect(sendOne).toHaveBeenCalledTimes(1);
     const arg = sendOne.mock.calls[0][0];
     expect(arg.to).toBe('contact@wavespestcontrol.com'); // owner default, NOT the SiteOne rep
     expect(arg.to).not.toBe(row.recipient);
-    expect(arg.subject).toMatch(/Price-match draft ready/);
-    expect(arg.html).toContain('/admin/price-match'); // review link
-    expect(arg.html).toContain(row.recipient); // shows who it will go to (Mark)
+    expect(arg.subject).toMatch(/^Price-match request: 1 item/); // what Mark reads when it is forwarded
+    expect(arg.subject).not.toMatch(/a year/);
+    expect(arg.html).toContain('/admin/price-match'); // where to send it to Mark instead of forwarding
+    expect(arg.html.indexOf('<body')).toBeLessThan(arg.html.indexOf('Nothing was sent to SiteOne'));
+    expect(arg.text).toContain(row.text_body); // the exact email for Mark, ready to forward
+    expect(arg.text).toContain('Also cheaper elsewhere, not in the email:\nSmall one: SiteOne $95.00 for 78 oz, DoMyOwn $89.00 for 78 oz delivered, about $12 a year');
+    expect(row.html).not.toContain('a year'); // what it is worth to us never reaches the rep
     expect(arg.categories).toContain('price-match-owner-copy');
     expect(arg.suppressErrorLog).toBe(true); // PII: sendOne must not log the raw error body for this path
   });
@@ -462,6 +471,23 @@ describe('createDraft owner-copy notification (PRICE_MATCH_NOTIFY_OWNER)', () =>
     }
   });
 
+  test('the Monday note goes on its own to the owner, never to the rep, and not at all when it is empty', async () => {
+    const { emailOwnerNote } = require('../services/price-scan/price-match-draft');
+    process.env.PRICE_MATCH_NOTIFY_OWNER = 'true';
+    const sendgrid = { isConfigured: () => true, sendOne: jest.fn(async () => ({ messageId: 'n' })) };
+    await emailOwnerNote([], { sendgrid });
+    expect(sendgrid.sendOne).not.toHaveBeenCalled();
+    await emailOwnerNote(['This week:', 'A <b>: paid $1.00'], { sendgrid });
+    const mail = sendgrid.sendOne.mock.calls[0][0];
+    expect(mail.to).not.toMatch(/siteone/);
+    expect(mail.html).toContain('A &lt;b&gt;: paid $1.00');
+    expect(mail.text).toContain('/admin/price-match');
+    process.env.PRICE_MATCH_OWNER_EMAIL = 'mmroczkowski@siteone.com';
+    await emailOwnerNote(['x'], { sendgrid });
+    delete process.env.PRICE_MATCH_OWNER_EMAIL;
+    expect(sendgrid.sendOne).toHaveBeenCalledTimes(1);
+  });
+
   test('skips the owner email when SendGrid is not configured', async () => {
     process.env.PRICE_MATCH_NOTIFY_OWNER = 'true';
     const db = makeFakeDb();
@@ -481,88 +507,49 @@ describe('createDraft owner-copy notification (PRICE_MATCH_NOTIFY_OWNER)', () =>
   });
 });
 
-// Admin-alerts-brevity scope (owner ruling 2026-09-28): the owner-copy
-// digest's short bell copy. Real 09-28 prod draft, `lineFor()`-shaped
-// (mark-email.js) — savingsPct is the normalized $/oz-equivalent fraction
-// composeMarkEmail already sorts/labels by (0.383 = 38.3%), not a raw
-// sitePrice-minus-compPrice (which breaks when the two vendors write the
-// same pack size differently, e.g. "2.5 gal" vs "2.5 gallon").
-describe('priceMatchHeadlineAndSummary', () => {
-  const segmentII = { product: 'Segment II Herbicide', sitePrice: 1293.90, savingsPct: 0.383 };
-  const onslaught = { product: 'Onslaught Fastcap', sitePrice: 499.39, savingsPct: 0.111 };
+describe('one open list, and how often Mark is asked', () => {
+  const mailer = () => ({ isConfigured: () => true, sendOne: jest.fn(async () => ({ messageId: 'm' })) });
+  const worth = (yearlySaving) => ({ ...proofMatch, yearlySaving });
 
-  test('real 09-28 fixture: names both products and the correct rounded per-order saving', () => {
-    const { headline, summary } = priceMatchHeadlineAndSummary([segmentII, onslaught]);
-    expect(headline).toBe('Price match — 2 lower prices for SiteOne');
-    expect(summary).toBe('Segment II Herbicide and Onslaught Fastcap, about $551 less per order. Draft not sent.');
+  test('a new list replaces the waiting one; a sent one stays sent', async () => {
+    const db = makeFakeDb();
+    const sent = await createDraft(db, [worth(150)]);
+    await sendDraft(db, sent.id, {}, { sendgrid: mailer() });
+    const waiting = await createDraft(db, [worth(60)]);
+    const next = await createDraft(db, [worth(70)], { replaces: [waiting.id], rest: [{ product: 'Small one' }] });
+    expect(db._rows.map((r) => r.status)).toEqual(['sent', 'superseded', 'pending']);
+    expect(JSON.parse(next.other_matches)).toEqual([{ product: 'Small one' }]);
+    await expect(createDraft(db, [worth(80)], { replaces: [sent.id] })).rejects.toMatchObject({ code: 'drafts_changed' });
+    expect(db._rows).toHaveLength(3);
   });
 
-  test('a single line is singular and names just the one product', () => {
-    const { headline, summary } = priceMatchHeadlineAndSummary([segmentII]);
-    expect(headline).toBe('Price match — 1 lower price for SiteOne');
-    expect(summary).toBe('Segment II Herbicide, about $496 less per order. Draft not sent.');
+  test('a send that never finished counts for the month', async () => {
+    const db = makeFakeDb();
+    const [stuck, small] = [await createDraft(db, [worth(60)]), await createDraft(db, [worth(60)])];
+    Object.assign(stuck, { status: 'sending', claimed_at: new Date() });
+    const sendgrid = mailer();
+    expect(await sendDraft(db, small.id, {}, { sendgrid })).toMatchObject({ ok: false, reason: 'too_soon', lastSentAt: stuck.claimed_at });
+    expect(sendgrid.sendOne).not.toHaveBeenCalled();
+    // Cleared by hand after it was tried: still counts. Never tried, or longer ago than a month: does not.
+    Object.assign(stuck, { status: 'dismissed', send_attempted_at: new Date() });
+    expect(await sendDraft(db, small.id, {}, { sendgrid })).toMatchObject({ ok: false, reason: 'too_soon' });
+    Object.assign(stuck, { status: 'sending', claimed_at: new Date(Date.now() - 40 * 86400000), send_attempted_at: null });
+    expect((await sendDraft(db, small.id, {}, { sendgrid })).ok).toBe(true);
   });
 
-  test('a line missing sitePrice or savingsPct is skipped from the dollar sum but still named', () => {
-    const broken = { product: 'Mystery Product', sitePrice: NaN, savingsPct: 0.2 };
-    const { summary } = priceMatchHeadlineAndSummary([segmentII, broken]);
-    expect(summary).toBe('Segment II Herbicide and Mystery Product, about $496 less per order. Draft not sent.');
-  });
-
-  test('too many/long product names to fit 110 chars falls back to "<first> and N more"', () => {
-    const lines = [
-      segmentII, onslaught,
-      { product: 'A Third Very Long Product Name For Testing', sitePrice: 100, savingsPct: 0.1 },
-      { product: 'A Fourth Very Long Product Name For Testing', sitePrice: 100, savingsPct: 0.1 },
-    ];
-    const { summary } = priceMatchHeadlineAndSummary(lines);
-    expect(summary.length).toBeLessThanOrEqual(110);
-    expect(summary).toMatch(/^Segment II Herbicide and 3 more, about \$\d+ less per order\. Draft not sent\.$/);
-  });
-
-  test('a single line shows the delivered price and a short shipping note', () => {
-    const free = { ...segmentII, compLanded: 800, shippingNote: 'free shipping', compShipping: { amount: 0, basis: 'free' } };
-    expect(priceMatchHeadlineAndSummary([free]).summary)
-      .toBe('Segment II Herbicide at $800.00 delivered (free shipping), about $496 less per order. Draft not sent.');
-    const est = { product: 'Bifen', sitePrice: 100, savingsPct: 0.2, compLanded: 65, shippingNote: 'incl. ~$15.00 est. shipping', compShipping: { amount: 15, basis: 'estimated' } };
-    expect(priceMatchHeadlineAndSummary([est]).summary)
-      .toBe('Bifen at $65.00 delivered (incl. ~$15.00 est. shipping), about $20 less per order. Draft not sent.');
-  });
-
-  test('a $0 estimate shows as an estimate in the bell summary, not "free shipping"', () => {
-    const { shippingLabel } = require('../services/price-scan/shipping-rules');
-    const sh = { amount: 0, basis: 'estimated' };
-    const line = { product: 'Bifen', sitePrice: 100, savingsPct: 0.2, compLanded: 80, shippingNote: shippingLabel(sh), compShipping: sh };
-    const { summary } = priceMatchHeadlineAndSummary([line]);
-    expect(summary).toContain('est. shipping');
-    expect(summary).not.toContain('free shipping');
-  });
-
-  test('several lines say the figures are delivered, and flag estimated shipping', () => {
-    const a = { ...segmentII, compLanded: 800, compShipping: { amount: 0, basis: 'free' } };
-    const b = { ...onslaught, compLanded: 440, compShipping: { amount: 15, basis: 'estimated' } };
-    expect(priceMatchHeadlineAndSummary([a, { ...b, compShipping: { amount: 0, basis: 'free' } }]).summary)
-      .toBe('Segment II Herbicide and Onslaught Fastcap (delivered prices), about $551 less per order. Draft not sent.');
-    const shortA = { product: 'Bifen', sitePrice: 100, savingsPct: 0.2, compLanded: 80, compShipping: { amount: 0, basis: 'free' } };
-    const shortB = { product: 'Taurus', sitePrice: 100, savingsPct: 0.1, compLanded: 90, compShipping: { amount: 15, basis: 'estimated' } };
-    expect(priceMatchHeadlineAndSummary([shortA, shortB]).summary)
-      .toBe('Bifen and Taurus (delivered, est. shipping), about $30 less per order. Draft not sent.');
-    // too long for the estimate wording -> keeps the shorter "(delivered)" form inside the 110 guard
-    expect(priceMatchHeadlineAndSummary([a, b]).summary).toBe('Segment II Herbicide and Onslaught Fastcap (delivered), about $551 less per order. Draft not sent.');
-  });
-
-  test('the 110-char guard still holds with delivered text (drops detail rather than overflow)', () => {
-    const long = { product: 'Segment II Herbicide Extra Long Name Edition', sitePrice: 1293.9, savingsPct: 0.383, compLanded: 800.5, shippingNote: 'incl. ~$15.00 est. shipping', compShipping: { amount: 15, basis: 'estimated' } };
-    const { summary } = priceMatchHeadlineAndSummary([long]);
-    expect(summary.length).toBeLessThanOrEqual(110);
-    expect(summary).toContain('$800.50 delivered');
-    const many = Array.from({ length: 4 }, (_, i) => ({ product: `A Very Long Product Name Number ${i}`, sitePrice: 100, savingsPct: 0.1, compLanded: 90, compShipping: { amount: 0, basis: 'free' } }));
-    expect(priceMatchHeadlineAndSummary(many).summary.length).toBeLessThanOrEqual(110);
-  });
-
-  test('no comparable savings still names the products and omits the dollar figure', () => {
-    const noSavings = { product: 'Break Even Product', sitePrice: 50, savingsPct: 0 };
-    const { summary } = priceMatchHeadlineAndSummary([noSavings]);
-    expect(summary).toBe('Break Even Product. Draft not sent.');
+  test('Mark is not emailed twice in a month, unless one item is worth $100 a year', async () => {
+    const db = makeFakeDb();
+    const first = await createDraft(db, [worth(60)]);
+    const small = await createDraft(db, [worth(99)]);
+    const big = await createDraft(db, [worth(100)]);
+    Object.assign(first, { status: 'sent', sent_at: new Date(Date.now() - 20 * 86400000) });
+    const sendgrid = mailer();
+    expect(await sendDraft(db, small.id, {}, { sendgrid })).toMatchObject({ ok: false, reason: 'too_soon', lastSentAt: first.sent_at });
+    expect(sendgrid.sendOne).not.toHaveBeenCalled();
+    expect(small.status).toBe('pending');
+    expect((await sendDraft(db, big.id, {}, { sendgrid })).ok).toBe(true);
+    Object.assign(first, { sent_at: new Date(Date.now() - 31 * 86400000) });
+    Object.assign(big, { sent_at: first.sent_at });
+    expect((await sendDraft(db, small.id, {}, { sendgrid })).ok).toBe(true);
   });
 });

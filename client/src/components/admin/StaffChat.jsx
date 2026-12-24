@@ -63,7 +63,7 @@ export function StaffChatPhotos({ photos }) {
   );
 }
 
-function PhotoTray({ photos, disabled, onRemove }) {
+export function PhotoTray({ photos, disabled, onRemove }) {
   if (!photos.length) return null;
   return (
     <div className="mt-2">
@@ -82,7 +82,7 @@ function PhotoTray({ photos, disabled, onRemove }) {
   );
 }
 
-function useDraftPhotos(setError) {
+export function useDraftPhotos(setError) {
   const [photos, setPhotos] = useState([]);
   const [preparing, setPreparing] = useState(false);
   const latest = useRef(photos);

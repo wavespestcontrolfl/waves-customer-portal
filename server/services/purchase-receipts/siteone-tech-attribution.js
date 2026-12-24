@@ -182,16 +182,15 @@ function extractTechIdFromRow(row) {
     || null;
 }
 
+// The product's own lines decide when the order has any: one PO can hold office lines and technicians' lines.
 function pickUniqueTechId(rows, productId) {
-  const annotated = rows
-    .map((row) => ({ productId: row.product_id || null, techId: extractTechIdFromRow(row) }))
+  const own = productId ? rows.filter((row) => String(row.product_id || '') === String(productId)) : [];
+  const annotated = (own.length ? own : rows)
+    .map((row) => ({ techId: extractTechIdFromRow(row) }))
     .filter((entry) => entry.techId);
-  if (!annotated.length) return { status: 'none', techId: null };
-  const productMatches = productId
-    ? annotated.filter((entry) => String(entry.productId || '') === String(productId))
-    : [];
-  const pool = productMatches.length ? productMatches : annotated;
-  const unique = [...new Set(pool.map((entry) => entry.techId))];
+  // The office's product on a PO that also has a technician's: nobody's, so the branch does not get to name one.
+  if (!annotated.length) return { status: rows.some(extractTechIdFromRow) ? 'ambiguous' : 'none', techId: null };
+  const unique = [...new Set(annotated.map((entry) => entry.techId))];
   if (unique.length === 1) return { status: 'unique', techId: unique[0] };
   return { status: 'ambiguous', techId: null };
 }

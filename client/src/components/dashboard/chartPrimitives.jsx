@@ -3,7 +3,8 @@
 // KPI primitives. Re-exported from charts.jsx so TodaySection and its cards
 // paint immediately without blocking on the ~430 kB Recharts bundle.
 
-import { Card, CardBody, CardHeader, CardTitle, UiSurface } from '../ui';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { Card, CardBody, CardHeader, CardTitle, UiSurface, cn } from '../ui';
 import { formatETDateOnly } from '../../lib/timezone';
 
 // ─── Palette ──────────────────────────────────────────────────────
@@ -14,6 +15,9 @@ export const CHART_TICK = 'var(--text-secondary)';        // axis labels
 export const CHART_PRIOR = 'var(--text-tertiary)';        // prior period, side rows
 export const CHART_PRIMARY = 'var(--waves-ocean)';        // main data fill
 export const CHART_SUCCESS = 'var(--waves-ring-quality)'; // revenue, healthy, completed
+export const CHART_WAITING = 'var(--waves-sky)'; // planned, not done yet
+export const CHART_BAR = 'var(--waves-bar)'; // rounded bars: the point being made
+export const CHART_BAR_SOFT = 'var(--waves-bar-soft)'; // rounded bars: what it is compared with
 export const CHART_WARN = 'var(--waves-ring-reports)';    // aging, soft warnings
 export const CHART_ALERT = 'var(--waves-ring-alert)'; // failing only
 
@@ -54,7 +58,26 @@ export function fmtMonth(ym) {
 }
 
 // ─── Chart-card wrapper & Empty state ─────────────────────────────
-export function ChartCard({ title, sub, action, children, className }) {
+// Draws the marks inside, once, when they scroll into view. The numbers never wait
+// for it. Reduced motion, print and old browsers get the finished chart.
+function DrawIn({ children }) {
+  const ref = useRef(null);
+  const [draw, setDraw] = useState(undefined);
+  useLayoutEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return undefined;
+    setDraw('wait');
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      setDraw('go');
+      observer.disconnect();
+    }, { threshold: 0.1 });
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, []);
+  return <div ref={ref} data-chart-draw={draw}>{children}</div>;
+}
+
+export function ChartCard({ title, sub, action, children, className, animate = false }) {
   return (
     <UiSurface as={Card} density="comfortable" className={className}>
       <CardHeader className="flex items-start justify-between gap-3 flex-wrap">
@@ -64,14 +87,14 @@ export function ChartCard({ title, sub, action, children, className }) {
         </div>
         {action}
       </CardHeader>
-      <CardBody>{children}</CardBody>
+      <CardBody>{animate ? <DrawIn>{children}</DrawIn> : children}</CardBody>
     </UiSurface>
   );
 }
 
 // One labelled bar: name left, number right, bar under both. `tick` marks a point on the same scale;
 // `start` moves the bar right, for steps that begin where the last one ended.
-export function BarRow({ as: Component = 'div', label, value, share, color = CHART_PRIMARY, tick = null, start = 0, children }) {
+export function BarRow({ as: Component = 'div', label, value, share, color = CHART_PRIMARY, tick = null, start = 0, thick = false, children }) {
   const width = (pct) => `${Math.max(0, Math.min(100, pct || 0))}%`;
   return (
     <Component>
@@ -79,8 +102,8 @@ export function BarRow({ as: Component = 'div', label, value, share, color = CHA
         <span className="min-w-0 break-words text-zinc-900">{label}</span>
         <span className="u-nums shrink-0 whitespace-nowrap text-ink-secondary">{value}</span>
       </div>
-      <div className="waves-progress-track relative h-2 overflow-hidden rounded-full bg-[var(--border-default)]">
-        <div className="h-full rounded-full" style={{ marginLeft: width(start), width: width(share), background: color }} />
+      <div className={cn("waves-progress-track relative overflow-hidden rounded-full bg-[var(--border-default)]", thick ? "waves-bar-track h-3.5" : "h-2")}>
+        <div className="waves-chart-mark h-full rounded-full" style={{ marginLeft: width(start), width: width(share), background: color }} />
         {tick != null && (
           <div className="absolute inset-y-0 w-0.5" style={{ left: `min(${width(tick)}, calc(100% - 2px))`, background: CHART_INK }} aria-hidden="true" />
         )}
@@ -108,7 +131,7 @@ export function BarList({ rows, max = Math.max(...rows.map((row) => Number(row.a
 export function SplitBar({ parts }) {
   return (
     <div>
-      <div aria-hidden="true" className="flex h-3.5 gap-0.5">
+      <div aria-hidden="true" className="waves-chart-mark flex h-3.5 gap-0.5">
         {parts.filter((part) => part.amount > 0).map((part) => (
           <div key={part.label} className="min-w-[3px] rounded-xs" style={{ flex: part.amount, background: part.color }} />
         ))}

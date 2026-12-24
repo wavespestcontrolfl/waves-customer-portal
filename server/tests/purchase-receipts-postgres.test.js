@@ -24,7 +24,7 @@ const notifications = require('../services/notification-service');
 const { alertUndeliveredShipments, closeDeliveredUndeliveredBells } = require('../services/purchase-receipts/undelivered-shipments');
 const { runPurchaseReceiptRestockSweep, processReceiptEmail } = require('../services/purchase-receipts/sweep');
 
-const TABLES = ['products_catalog', 'product_aliases', 'product_inventory_movements', 'product_restock_requests', 'vendor_orders', 'purchase_receipt_lines', 'notifications', 'emails', 'email_attachments'];
+const TABLES = ['products_catalog', 'product_aliases', 'product_inventory_movements', 'product_restock_requests', 'vendor_orders', 'purchase_receipt_lines', 'notifications', 'emails', 'email_attachments', 'vendors', 'vendor_pricing'];
 const RECEIVED_AT = new Date('2026-09-27T15:00:00Z');
 const TITLE = 'Control Solutions Taurus SC Termiticide 78 oz';
 const HOUR = 60 * 60 * 1000;
@@ -531,6 +531,169 @@ jest.setTimeout(30000);
       await runPurchaseReceiptRestockSweep({ notify });
       expect(await stock()).toBe(78);
       expect(await mockConn('purchase_receipt_lines').where({ vendor: 'siteone' })).toHaveLength(2);
+    });
+
+    describe('several invoices in one billing email', () => {
+      const SECOND = '900000002-001';
+      const TRAP_LINE = { item_number: 'ZX900', description: 'Example Trap Each', quantity: 12, unit_price: 5, total: 60, uom: 'EA' };
+      const invoice = (number, lines) => {
+        const subtotal = lines.reduce((sum, line) => sum + line.total, 0);
+        return { invoice_number: number, subtotal, tax: 0, total: subtotal, line_items: lines };
+      };
+      const taurusLine = (quantity) => ({ description: TAURUS_LINE, quantity, unit_price: 95, total: 95 * quantity });
+      async function combinedEmail(stored, { receivedAt = new Date(Date.now() - 3 * HOUR) } = {}) {
+        const [email] = await mockConn('emails').insert({
+          gmail_id: `gm-${randomUUID()}`, gmail_thread_id: 'thread', from_address: 'siteoneus@billtrust.com',
+          subject: 'Acct No. 0000000: Your Invoices From SiteOne Landscape Supply, LLC are Attached',
+          body_html: `<td>${INVOICE}</td><td></td><td>$95.00</td></tr><tr><td>${SECOND}</td><td></td><td>$190.00</td>`,
+          authentication_results: 'dkim=pass header.i=@billtrust.com', received_at: receivedAt,
+        }).returning('*');
+        if (stored) {
+          await mockConn('email_attachments').insert({
+            email_id: email.id, filename: 'invoices.pdf', mime_type: 'application/pdf', is_invoice: true, extracted_data: JSON.stringify(stored),
+          });
+        }
+      }
+      const split = () => ({ invoices: [invoice(INVOICE, [taurusLine(1)]), invoice(SECOND, [taurusLine(2)])] });
+      const rows = () => mockConn('purchase_receipt_lines').where({ vendor: 'siteone' }).orderBy('order_number').select('order_number', 'status', 'line_no');
+      // The cutoff is a real date; keep the fixtures after it whenever the suite runs.
+      let clock;
+      beforeEach(() => { clock = jest.spyOn(Date, 'now').mockReturnValue(Math.max(new Date('2026-12-26T12:00:00Z').getTime(), new Date().getTime())); });
+      afterEach(() => clock.mockRestore());
+
+      test('each invoice adds its own stock, once, also when the store sent one of them too', async () => {
+        await storeCopy([taurusLine(1)], 95);
+        await combinedEmail(split());
+        await runPurchaseReceiptRestockSweep({ notify });
+        await runPurchaseReceiptRestockSweep({ notify });
+        expect(await stock()).toBe(3 * 78);
+        expect(await rows()).toEqual([
+          { order_number: INVOICE, status: 'logged', line_no: 1 }, { order_number: SECOND, status: 'logged', line_no: 1 },
+        ]);
+      });
+
+      test.each([
+        ['was never read', null],
+        ['cannot be told apart', { invoices: [invoice(INVOICE, [taurusLine(1), taurusLine(2)])] }],
+      ])('a PDF that %s moves nothing and rings one bell per invoice', async (_label, stored) => {
+        await combinedEmail(stored);
+        await runPurchaseReceiptRestockSweep({ notify });
+        expect(await stock()).toBe(0);
+        expect((await rows()).map((row) => row.status)).toEqual(['unreadable', 'unreadable']);
+        expect(await mockConn('notifications').where({ recipient_type: 'admin', category: 'inventory' })).toHaveLength(2);
+      });
+
+      test('an earlier combined email, already counted by hand, is never read', async () => {
+        clock.mockReturnValue(new Date('2026-12-25T12:00:00Z').getTime());
+        const since = process.env.PURCHASE_RECEIPT_SINCE;
+        process.env.PURCHASE_RECEIPT_SINCE = '2026-12-01T00:00:00Z';
+        try {
+          await combinedEmail(split(), { receivedAt: new Date('2026-12-24T11:00:00Z') });
+          await runPurchaseReceiptRestockSweep({ notify });
+          expect([await stock(), await rows()]).toEqual([0, []]);
+          // Nor is the same email sent again later.
+          await combinedEmail(split(), { receivedAt: new Date('2026-12-24T13:00:00Z') });
+          await runPurchaseReceiptRestockSweep({ notify });
+          expect([await stock(), await rows()]).toEqual([0, []]);
+        } finally { process.env.PURCHASE_RECEIPT_SINCE = since; }
+      });
+
+      test('a combined email cut short after an invoice the store already sent still rings its own bell', async () => {
+        await storeCopy([taurusLine(1)], 95);
+        await combinedEmail(split());
+        await mockConn('emails').where({ from_address: 'siteoneus@billtrust.com' }).update({ body_html: `<tr><td>${INVOICE}</td><td>$95.00</td></tr>` });
+        await runPurchaseReceiptRestockSweep({ notify });
+        expect([await stock(), (await rows()).map((row) => row.status).sort()]).toEqual([78, ['logged', 'unreadable']]);
+      });
+
+      test('a combined email whose body names no invoice rings one bell, once', async () => {
+        await combinedEmail(split());
+        await mockConn('emails').where({ from_address: 'siteoneus@billtrust.com' }).update({ body_html: '<p>See attached</p>' });
+        await runPurchaseReceiptRestockSweep({ notify });
+        await runPurchaseReceiptRestockSweep({ notify });
+        expect([await stock(), (await rows()).map((row) => row.status)]).toEqual([0, ['unreadable']]);
+        expect(await mockConn('notifications').where({ recipient_type: 'admin', category: 'inventory' })).toHaveLength(1);
+      });
+
+      test('a credit printed as a positive quantity at a negative price never adds stock', async () => {
+        const credit = invoice(SECOND, [{ ...taurusLine(2), unit_price: -95, total: -190 }]);
+        await combinedEmail({ invoices: [invoice(INVOICE, [taurusLine(1)]), credit] });
+        await mockConn('emails').where({ from_address: 'siteoneus@billtrust.com' })
+          .update({ body_html: `<td>${INVOICE}</td><td>$95.00</td></tr><tr><td>${SECOND}</td><td>$-190.00</td>` });
+        await runPurchaseReceiptRestockSweep({ notify });
+        expect([await stock(), (await rows()).map((row) => row.status)]).toEqual([78, ['logged', 'returned']]);
+      });
+
+      test('a negative price on an invoice that does not add up is unverified, not a return', async () => {
+        await storeCopy([{ ...taurusLine(2), unit_price: -95 }], 190);
+        await runPurchaseReceiptRestockSweep({ notify });
+        expect([await stock(), (await rows()).map((row) => row.status)]).toEqual([0, ['unverified']]);
+      });
+
+      describe('a title that names no product, by its item number', () => {
+        async function trapProduct(over = {}, price = {}) {
+          const [trap] = await mockConn('products_catalog').insert({
+            name: 'Example Expanded Snap Trap', active: true, container_size: '12 count', inventory_unit: 'each', inventory_on_hand: 0, ...over,
+          }).returning('*');
+          const vendor = await mockConn('vendors').where({ name: 'SiteOne' }).first() || (await mockConn('vendors').insert({ name: 'SiteOne' }).returning('*'))[0];
+          await mockConn('vendor_pricing').insert({
+            product_id: trap.id, vendor_id: vendor.id, vendor_sku: 'zx900', price: 5, is_active: true, approval_status: 'approved', ...price,
+          });
+          return async () => Number((await mockConn('products_catalog').where({ id: trap.id }).first()).inventory_on_hand);
+        }
+        const buy = async (line) => {
+          await storeCopy([{ ...TRAP_LINE, ...line }], 60);
+          await runPurchaseReceiptRestockSweep({ notify });
+          return (await rows())[0].status;
+        };
+
+        test('twelve pieces are twelve, never twelve boxes of twelve', async () => {
+          const onHand = await trapProduct();
+          expect(await buy({})).toBe('logged');
+          expect(await onHand()).toBe(12);
+        });
+
+        test('a one-piece product needs no size in the title', async () => {
+          const onHand = await trapProduct({ container_size: '1 station' });
+          expect(await buy({ description: 'Brand Example Station w/ Weight' })).toBe('logged');
+          expect(await onHand()).toBe(12);
+        });
+
+        test('a measured product is still sized by its title', async () => {
+          const onHand = await trapProduct({ name: 'Example Pro IGR', container_size: '16 fl oz', inventory_unit: 'fl_oz' });
+          expect(await buy({ description: 'Brand Example Pro Growth Regulator 1 pt. Bottle' })).toBe('logged');
+          expect(await onHand()).toBe(12 * 16);
+        });
+
+        test.each([
+          ['a title that may mean a pack', {}, {}, { description: 'Example Trap 6/CS Each' }, 'size_mismatch'],
+          ['a size that is not the catalog container', { container_size: '16 fl oz', inventory_unit: 'fl_oz' }, {}, { description: 'Example Trap 1 gal. Jug' }, 'size_mismatch'],
+          ['a title that sells a box', {}, {}, { description: 'Example Trap Box Each' }, 'size_mismatch'],
+          ['a catalog container that is a box', { container_size: '1 box' }, {}, {}, 'size_mismatch'],
+          ['a unit that is not each', {}, {}, { uom: 'CS' }, 'unverified'],
+          ['a number saved on a product the title does not name', { name: 'Other Snap Trap' }, {}, {}, 'unmatched'],
+          ['a price row nobody approved', {}, { approval_status: 'pending' }, {}, 'unmatched'],
+          ['a retired product', { active: false }, {}, {}, 'unmatched'],
+          ['another item number', {}, {}, { item_number: 'ZX901' }, 'unmatched'],
+        ])('%s moves nothing', async (_label, product, price, line, status) => {
+          const onHand = await trapProduct(product, price);
+          expect(await buy(line)).toBe(status);
+          expect(await onHand()).toBe(0);
+        });
+
+        test('one number under two products names neither', async () => {
+          const onHand = await trapProduct();
+          await trapProduct({ name: 'Example Other Trap' });
+          expect(await buy({})).toBe('unmatched');
+          expect(await onHand()).toBe(0);
+        });
+
+        test('a title that names a product wins over the item number', async () => {
+          const onHand = await trapProduct();
+          expect(await buy({ description: TAURUS_LINE })).toBe('logged');
+          expect([await onHand(), await stock()]).toEqual([0, 12 * 78]);
+        });
+      });
     });
 
     test('an invoice handed off as unreadable never auto-logs its lines when they are read later', async () => {

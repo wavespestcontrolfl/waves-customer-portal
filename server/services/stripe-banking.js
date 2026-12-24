@@ -886,6 +886,23 @@ async function markPayoutIdempotencyAttemptSucceeded(idempotencyKey, payout) {
     });
 }
 
+// The answers that prove Stripe made no payout (BankingPage.jsx PAYOUT_REFUSED). On a key's first try, its recorded attempt is
+// closed as refused; every other failure leaves it 'attempted', because the payout may exist.
+const PAYOUT_REFUSED_STATUSES = new Set([400, 401, 402, 403, 404]);
+async function createOnStripe(stripe, params, idempotencyKey, { firstTry }) {
+  try {
+    return await stripe.payouts.create(params, { idempotencyKey });
+  } catch (err) {
+    if (firstTry && PAYOUT_REFUSED_STATUSES.has(err.statusCode)) {
+      await db('stripe_payout_idempotency_attempts')
+        .where({ idempotency_key: idempotencyKey, status: 'attempted' })
+        .update({ status: 'refused', updated_at: new Date() })
+        .catch((dbErr) => logger.warn(`[stripe-banking] Could not close a refused payout attempt: ${dbErr.message}`));
+    }
+    throw err;
+  }
+}
+
 async function persistPayoutRecord(payout, method, description) {
   await db('stripe_payouts').insert({
     stripe_payout_id: payout.id,
@@ -997,7 +1014,7 @@ async function createPayout(amountDollars, opts = {}) {
         requestedBy: opts.requestedBy,
       });
     }
-    const payout = await stripe.payouts.create(createParams, { idempotencyKey });
+    const payout = await createOnStripe(stripe, createParams, idempotencyKey, { firstTry: !existingAttempt });
     if (providedIdempotencyKey) {
       await markPayoutIdempotencyAttemptSucceeded(idempotencyKey, payout);
     }

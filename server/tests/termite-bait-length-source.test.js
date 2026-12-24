@@ -239,12 +239,12 @@ describe('a saved quote re-priced for another reason keeps its station count', (
   test('when the customer asks to add a service', async () => {
     const { buildEstimateServiceRevisionDraft } = require('../services/estimate-add-service-request');
     const { draftEstimateData } = await buildEstimateServiceRevisionDraft({ estimate_data: stored() }, 'pest_control');
-    expect(draftEstimateData.result.results.tmBait).toMatchObject({ sta: 20, measurements: { perimeterLF: { value: 300 } } });
+    expect(draftEstimateData.result.results.tmBait).toMatchObject({ sta: 16, measurements: { perimeterLF: { value: 300 } } });
   });
 
   test('when the yearly rate review prices it at today\'s list', async () => {
     const { replayEstimate } = require('../services/rate-review')._private;
     const { result } = await replayEstimate({ id: 'e1', estimate_data: stored() }, { familyKey: null, cadence: null, activeFamilies: null }, { engineSynced: true, translateV2CallToV1Input: null });
-    expect(result.lineItems.find((line) => line.service === 'termite_bait')).toMatchObject({ perimeter: 300, stations: 20 });
+    expect(result.lineItems.find((line) => line.service === 'termite_bait')).toMatchObject({ perimeter: 300, stations: 16 });
   });
 });

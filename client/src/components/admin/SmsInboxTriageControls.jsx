@@ -1,9 +1,10 @@
 // admin-ui-standard: v1
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ActionFeedback, Button, SearchInput, Tab, TabList, Tabs } from "../ui";
 import { SmsThreadRowLikeButton } from "./SmsLikeControls";
 import useIsMobile from "../../hooks/useIsMobile";
+import { SPOKEN_SEARCH_EVENT, spokenChoice } from "../../lib/spokenSearch";
 
 export function SmsTriageActionButton({ thread, spamTagged, disabled = false, onTriageThread, triageBusy = false }) {
   if (!onTriageThread || disabled) return null;
@@ -48,21 +49,43 @@ export function SmsWaitBadge({ waitLabel }) {
 
 // "All" shows the texts that wait for a reply first, under their own heading.
 // staffWaiting: technicians already listed above these rows, under a "Needs reply" heading that counts both.
-export function SmsThreadSectionHeader({ waiting, index, staffWaiting = 0 }) {
+export function SmsThreadSectionHeader({ waiting, index, staffWaiting = 0, updating = false }) {
   if (!(waiting + staffWaiting) || (index !== 0 && index !== waiting)) return null;
   if (staffWaiting && index !== waiting) return null;
-  return <div className="staff-inbox-heading">{index < waiting ? `Needs reply (${waiting})` : "Earlier and handled"}</div>;
+  return <div className="staff-inbox-heading">{index < waiting ? `Needs reply (${waiting})` : "Earlier and handled"}{updating && index === 0 && " · Updating…"}</div>;
 }
 
 // The piles of the text list. The Log of single texts is for the desktop.
 const SMS_PILES = [["all", "All"], ["unanswered", "Unanswered"], ["unread", "Unread"], ["unknown", "Unknown"], ["spam", "Spam"], ["log", "Log"]];
 
+// "Show me the unread texts" said into the search bar opens that pile; any other words search.
+function useSpokenPile(piles, onPile) {
+  const barRef = useRef(null);
+  const latest = useRef({});
+  latest.current = { piles, onPile };
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!bar) return undefined;
+    const onSpoken = (event) => {
+      const pile = spokenChoice(event.detail.words, latest.current.piles);
+      if (!pile) return;
+      event.preventDefault();
+      latest.current.onPile(pile);
+    };
+    bar.addEventListener(SPOKEN_SEARCH_EVENT, onSpoken);
+    return () => bar.removeEventListener(SPOKEN_SEARCH_EVENT, onSpoken);
+  });
+  return barRef;
+}
+
 export function SmsListControls({ view, filter, onPile, search, refreshing, onRefresh, loadError, markAllRead, messageTechnician }) {
   const phone = useIsMobile();
+  const piles = phone ? SMS_PILES.slice(0, -1) : SMS_PILES;
+  const barRef = useSpokenPile(view === "conversation" ? [] : piles, onPile);
   // The Log is a desktop view: a window that narrows to a phone while it is open goes back to All.
   useEffect(() => { if (phone && view === "log") onPile("all"); }, [phone, view, onPile]);
   const error = loadError && <ActionFeedback error onRetry={onRefresh} className="mb-3">{loadError}</ActionFeedback>;
-  const bar = <div className="mb-2 flex items-center gap-2">
+  const bar = <div ref={barRef} className="mb-2 flex items-center gap-2">
     <SearchInput className="flex-1" {...search} aria-label="Search texts by name, phone, or message" />
     <Button className="shrink-0" disabled={refreshing} onClick={onRefresh}>{refreshing ? "Refreshing…" : "Refresh"}</Button>
   </div>;
@@ -73,7 +96,7 @@ export function SmsListControls({ view, filter, onPile, search, refreshing, onRe
     {messageTechnician}
     <Tabs variant="section" value={view === "log" ? "log" : filter} onValueChange={onPile} className="mb-3">
       <TabList scrollable aria-label="Conversations">
-        {(phone ? SMS_PILES.slice(0, -1) : SMS_PILES).map(([key, label]) => <Tab key={key} value={key} className="min-w-11">{label}</Tab>)}
+        {piles.map(([key, label]) => <Tab key={key} value={key} className="min-w-11">{label}</Tab>)}
       </TabList>
     </Tabs>
     {error}

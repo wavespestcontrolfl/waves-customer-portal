@@ -194,12 +194,17 @@ describe('requiredLines from the rule functions', () => {
   test.each([
     ['What was applied today?', 'applied'],
     ['When is my next appointment?', 'next_visit'],
-    ['Is the treatment working?', 'results'],
     ['zzz', 'unrouted'],
   ])('%j states no recorded instruction (%s)', (question, topic) => {
     const routed = route(question, pestData({ recommendations: ['Seal the gap.'] }));
     expect(routed.topic).toBe(topic);
     expect(routed.requiredLines).toEqual([]);
+  });
+
+  test('a pest results question is answered from the findings, so it carries their recommendation', () => {
+    const routed = route('Is the treatment working?', pestData({ recommendations: ['Seal the gap.'] }));
+    expect(routed.topic).toBe('results');
+    expect(routed.requiredLines).toEqual(tech('Seal the gap.'));
   });
 
   test('the rule answer is the same text with or without the collector', () => {
@@ -1001,13 +1006,6 @@ describe('answer screen, Codex round 15', () => {
     expect(medicalExposureAnswer(question)).toBeTruthy();
   });
 
-  test('the 0-to-5 pressure scale is its own kind', () => {
-    const data = pestData({ pressureIndex: 3 });
-    const facts = buildReportAskFacts({ data });
-    const ask = (answer) => screenAskAnswer(answer, { question: 'How bad is it?', data, facts });
-    expect(ask('The pressure score is 3 out of 5.')).toBeNull();
-    expect(ask('The pressure score is 4 out of 5.')).toBe('unstated_number');
-  });
 });
 
 describe('answer screen, Codex round 16', () => {
@@ -1031,12 +1029,12 @@ describe('answer screen, Codex round 17', () => {
     expect(screenAskAnswer('The crabgrass will disappear soon.', { question: 'q', data, facts: buildReportAskFacts({ data }) })).toBe('result promise');
   });
 
-  test('"out of 5" is the pressure gauge only when the clause names it', () => {
-    const data = pestData({ pressureIndex: 4 });
+  test('an "out of 5" the report never states is rejected', () => {
+    const data = pestData();
     const facts = buildReportAskFacts({ data });
     const ask = (answer) => screenAskAnswer(answer, { question: 'q', data, facts });
     expect(ask('We found activity on 4 out of 5 plants.')).toBe('unstated_number');
-    expect(ask('The pressure score is 4 out of 5.')).toBeNull();
+    expect(ask('The pressure score is 4 out of 5.')).not.toBeNull();
   });
 
   test('the water facts carry the plan the card shows after a credited water-in', () => {
@@ -1576,7 +1574,7 @@ describe('answer screen, Codex round 39', () => {
 });
 
 describe('answer screen, Codex round 40', () => {
-  const data = pestData({ applications: [], pestPressure: { label: 'Low', trend: 'improving' }, technicianName: 'Jordan Smith' });
+  const data = pestData({ applications: [], technicianName: 'Jordan Smith' });
   const facts = buildReportAskFacts({ data });
   const ask = (answer, question = 'q') => screenAskAnswer(answer, { question, data, facts });
 
@@ -1588,12 +1586,11 @@ describe('answer screen, Codex round 40', () => {
     expect(ask('The yard is ready once the treated areas are dry.', 'Is the yard ready to use?')).toBeNull();
   });
 
-  test.each(['Yes, pest pressure was high.', 'Pest pressure was worsening.'])('a pressure claim must fit the gauge: %s', (answer) => {
+  test.each(['Yes, pest pressure was high.', 'Pest pressure was worsening.', 'Pest pressure was low and improving.'])('no report states a pressure level: %s', (answer) => {
     expect(ask(answer, 'Was pest pressure high?')).toBe('pressure_claim');
   });
 
-  test('the recorded pressure passes', () => {
-    expect(ask('Pest pressure was low and improving.', 'Was pest pressure high?')).toBeNull();
+  test('denying a pressure level passes', () => {
     expect(ask('Pest pressure was not high.', 'Was pest pressure high?')).toBeNull();
   });
 
@@ -1632,7 +1629,7 @@ describe('answer screen, Codex round 42', () => {
   });
 
   test('a pressure claim after a negated clause is still judged', () => {
-    const data = pestData({ applications: [], pestPressure: { label: 'Low', trend: 'improving' } });
+    const data = pestData({ applications: [] });
     const facts = buildReportAskFacts({ data });
     expect(screenAskAnswer('Pest pressure was not low; it was high.', { question: 'Was pressure high?', data, facts })).toBe('pressure_claim');
   });
@@ -1898,7 +1895,6 @@ describe('answer screen, Codex round 53', () => {
 
   const data = pestData({
     technicianName: 'Alex Rivera',
-    pestPressure: { label: 'Low', trend: 'stable' },
     applications: [
       { product: { name: 'Alpine WSG', activeIngredient: 'dinotefuran' }, applicationArea: 'Outside' },
       { product: { name: 'Taurus SC', activeIngredient: 'fipronil' }, applicationArea: 'Outside' },
@@ -1910,10 +1906,6 @@ describe('answer screen, Codex round 53', () => {
   test('each named product must hold the ingredient', () => {
     expect(ask('Alpine WSG and Taurus SC contain fipronil.')).toBe('ingredient_claim');
     expect(ask('Taurus SC contains fipronil.')).toBeNull();
-  });
-
-  test.each(['Pest pressure was not low.', 'No, the pest pressure was not low.'])('a denial of the recorded pressure is rejected: %s', (answer) => {
-    expect(ask(answer)).toBe('pressure_claim');
   });
 
   test.each(['Alex was not your technician.', 'Your technician was not Alex.', 'Alex did not complete your service.'])('a denial of the recorded technician is rejected: %s', (answer) => {
@@ -1978,10 +1970,6 @@ describe('answer screen, Codex round 54', () => {
     expect(askLawn('The grass is too tall.')).toBeNull();
   });
 
-  test('a negated pressure direction is judged against the trend', () => {
-    const data = pestData({ applications: [], pestPressure: { label: 'Low', trend: 'improving' } });
-    expect(screenAskAnswer('Pest pressure has not improved.', { question: 'Is it better?', data, facts: buildReportAskFacts({ data }) })).toBe('pressure_claim');
-  });
 });
 
 describe('answer screen, Codex round 55', () => {

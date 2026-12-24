@@ -2955,7 +2955,7 @@ report renders two glass sections (card, soft rows, chip pills, glass type sheet
 right under the status hero (on a lawn callback, under the lawn watering banner and
 lawn lead, which `GATE_LAWN_WATERING_RULE` keeps ahead of everything else the customer
 reads), the PDF prints the same two sections, and callback PDFs re-render once under
-`-rcd1` (plus the printed activity label's key, so a Pest Pressure relabel re-renders). Kill switch: unset the gate.
+`-rcd1`. Kill switch: unset the gate.
 
 The report is a permanent record, so the words are FROZEN: complete-scheduled-service
 copies `scheduled_services.customer_request` / `_source` / `_pests` from the LOCKED
@@ -3834,3 +3834,13 @@ Owner, 2026-12-22: customers get no lawn or tree score of any kind, and nobody, 
 - Scores already saved stay on their rows. Nothing is deleted or rewritten; reports leave them out when they render.
 - The words the read gives (severity, confidence, urgency) stay. Weed suggestions follow what the technician says or types in the visit note.
 - The new read was not replayed against old visits: a replay is a paid run and needs the owner's yes.
+
+## 2026-12-23: bait stations are drawn as the real product
+
+Owner: station pins on the maps must be the Trelona and EVO Express stations "with the numbers on top", not dots.
+
+- `StationPin` is the one drawing for the technician map, Customer 360, the customer report and My Plan. The number sits on the station and reads at 11px on a 390px phone.
+- The outline around a station is its status color, the color the legend shows. An exception (activity, serviced, no access) also carries a mark, on the pin and in the legend, so it reads without color.
+- The picture stands just outside its saved spot, away from the house. The saved spot does not move; dragging shows it as a crosshair.
+- A map with three or more stations opens framed on them instead of on the whole photo.
+- Traps keep their own drawing. The printed report has no photo and keeps its numbered dots.

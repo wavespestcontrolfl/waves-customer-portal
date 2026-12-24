@@ -2252,6 +2252,10 @@ function calcLawnFloorPrice(sf, grassType, visits, opts = {}) {
 
 /* ── main engine ────────────────────────────────────────────── */
 
+// Mirrors TERMITE.systems.trelona in server/services/pricing-engine/constants.js (owner 2026-12-24: 20 ft on every new quote).
+const TRELONA_SPACING_FT = 20;
+const TRELONA_LINE_ALLOWANCE_FT = 12;
+
 function buildTermiteClientKnobSnapshot(tmSystem, TI, isAnnualMonitoring) {
   const ap = TERMITE_ANNUAL_PLAN;
   return {
@@ -2262,18 +2266,20 @@ function buildTermiteClientKnobSnapshot(tmSystem, TI, isAnnualMonitoring) {
     misc: TI.misc,
     installMultiplier: TI.multiplier,
     minStations: TI.minStations,
+    spacingFt: tmSystem === 'advance' ? 10 : TRELONA_SPACING_FT,
+    lineAllowanceFt: tmSystem === 'advance' ? 0 : TRELONA_LINE_ALLOWANCE_FT,
     ...(isAnnualMonitoring ? { plan: 'annual_monitoring', setupPerStation: ap.setupPerStation, annualBase: ap.annualBase, annualStep: ap.annualStep, bracketStations: ap.bracketStations, bracketFloor: ap.bracketFloor } : {}),
   };
 }
 
-function buildTermiteClientServiceRows({ monMonthly, isAnnualMonitoring, annualPlanFee, tmBond, rental }) {
+function buildTermiteClientServiceRows({ monMonthly, isAnnualMonitoring, annualPlanFee, tmBond, rental, hasPestPlan }) {
   const rows = [{
     name: 'Termite Bait',
     service: 'termite_bait',
     mo: monMonthly,
     perTreatment: isAnnualMonitoring ? annualPlanFee : Math.round(monMonthly * 3 * 100) / 100,
     visitsPerYear: isAnnualMonitoring ? 1 : 4,
-    ...(isAnnualMonitoring ? { plan: 'annual_monitoring', stationsOwnedBy: 'waves', annual: annualPlanFee, detail: 'Annual station protection (1 annual inspection + quick check on bundled pest visits; signed retreatment-only PDF)' } : {}),
+    ...(isAnnualMonitoring ? { plan: 'annual_monitoring', stationsOwnedBy: 'waves', annual: annualPlanFee, detail: `Annual station protection (1 annual inspection${hasPestPlan ? ' + quick check on bundled pest visits' : ''}; signed retreatment-only PDF)` } : {}),
     countsTowardWaveGuardTier: true,
     waveGuardTierEligible: true,
     discountable: false,
@@ -2316,7 +2322,7 @@ function buildTermiteClientMaterialSource(tmSystem, TI) {
 function resolveTermiteClientPricing(perim, tmSystem, isAnnualMonitoring, TI) {
   const ap = TERMITE_ANNUAL_PLAN;
   const staAdv = Math.max(TI.minStations, Math.ceil(perim / 10));
-  const staTre = Math.max(TI.minStations, Math.ceil(perim / 15));
+  const staTre = Math.max(TI.minStations, Math.ceil((perim + TRELONA_LINE_ALLOWANCE_FT) / TRELONA_SPACING_FT));
   const sta = tmSystem === 'advance' ? staAdv : staTre;
   const annualSetupFee = Math.round(sta * ap.setupPerStation);
   const annualBrackets = Math.max(0, Math.ceil((sta - ap.bracketFloor) / ap.bracketStations));
@@ -2327,7 +2333,7 @@ function resolveTermiteClientPricing(perim, tmSystem, isAnnualMonitoring, TI) {
   return { sta, ai, ti, monMonthly, annualSetupFee, annualPlanFee };
 }
 
-function buildTermiteBaitClientQuote({ perim, fpEff, termiteFootprintSqFt, termitePerimeterLF, termiteBaitSystem, termiteBondTerm, termiteOwnership, termitePlan }) {
+function buildTermiteBaitClientQuote({ perim, fpEff, termiteFootprintSqFt, termitePerimeterLF, termiteBaitSystem, termiteBondTerm, termiteOwnership, termitePlan, hasPestPlan }) {
   const tmPlan = String(termitePlan || '').toLowerCase() === 'annual_monitoring' ? 'annual_monitoring' : 'quarterly';
   const isAnnualMonitoring = tmPlan === 'annual_monitoring';
   const tmSystem = isAnnualMonitoring ? 'trelona' : (termiteBaitSystem || 'trelona');
@@ -2349,7 +2355,7 @@ function buildTermiteBaitClientQuote({ perim, fpEff, termiteFootprintSqFt, termi
     stationsOwnedBy: (isAnnualMonitoring || rentsStations) ? 'waves' : 'customer',
     ...(rental ? { rented: true, stationRental: rental } : {}),
   };
-  return { tmBait, tmBond, services: buildTermiteClientServiceRows({ monMonthly, isAnnualMonitoring, annualPlanFee, tmBond, rental }) };
+  return { tmBait, tmBond, services: buildTermiteClientServiceRows({ monMonthly, isAnnualMonitoring, annualPlanFee, tmBond, rental, hasPestPlan }) };
 }
 
 function computeClientPreSlabHours(sqFt, useLargeRules) {
@@ -3595,7 +3601,7 @@ export function calculateEstimate(inputs) {
         termiteBaitSystem,
         termiteBondTerm,
         termiteOwnership,
-        termitePlan,
+        termitePlan, hasPestPlan: Boolean(svcPest),
       });
       R.tmBait = builtTermite.tmBait;
       if (builtTermite.tmBond) R.tmBond = builtTermite.tmBond;

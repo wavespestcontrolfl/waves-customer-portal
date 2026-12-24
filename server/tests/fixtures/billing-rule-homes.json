@@ -164,7 +164,6 @@
     "services/service-report/lawn-report-v2.js": 3,
     "services/service-report/lawn-visit-memory.js": 1,
     "services/service-report/lawn-visit-summary-inputs.js": 1,
-    "services/service-report/neighborhood-pressure.js": 1,
     "services/service-report/report-data.js": 9,
     "services/service-report/same-line-visit.js": 1,
     "services/service-report/visit-summary-narrative.js": 1,

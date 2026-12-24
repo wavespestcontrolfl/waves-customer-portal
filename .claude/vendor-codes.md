@@ -33,6 +33,7 @@ Codes assigned in original insertion order from `20260401000019_inventory.js:50-
 | 25   | Sticker Mule              | online                |
 | 26   | Walmart Business          | online                |
 | 27   | Costco                    | online                |
+| 28   | MyPestWarehouse           | online                |
 
 ---
 

@@ -317,10 +317,9 @@ describe('ReportViewPage — Termite Report V2 (bait-station dashboard)', () => 
     expect(within(nextVisit).getByText('ACTIVE')).toBeInTheDocument();
     // TermiteBondCard is mounted by the portal's DocumentsTab
     expect(within(nextVisit).getByRole('link', { name: /View termite protection plan/ })).toHaveAttribute('href', '/?tab=documents');
-    // Tech's top recommendation is highlighted in "Your one move" and still
-    // listed in full (as a chip) in the typed record.
-    const oneMove = (await screen.findByText('Your one move')).closest('section');
-    expect(within(oneMove).getByText('Pull mulch back from foundation')).toBeInTheDocument();
+    // The technician's recommendation stays in the typed record, with no
+    // separate "Your one move" card (owner 2026-12-24).
+    expect(screen.queryByText('Your one move')).toBeNull();
     expect(within(typed).getByText('Pull mulch back from foundation')).toBeInTheDocument();
   });
 
@@ -553,19 +552,19 @@ describe('ReportViewPage — Mosquito Report V2 (flag-gated dashboard)', () => {
   it('renders the dashboard and suppresses the legacy summary, meter, and coverage map', async () => {
     const { container } = renderReport(mosquitoReportV2);
     // Hero status from the mosquitoReportV2 payload.
-    await screen.findByText('One step recommended');
+    await screen.findByText('What we found and did');
+    expect(screen.queryByText('One step recommended')).toBeNull();
 
     // The dashboard owns the summary slot — the legacy Visit Summary paragraph
     // must not render alongside it, and the anchor exists exactly once.
     expect(screen.queryByText('Visit Summary')).toBeNull();
     expect(container.querySelectorAll('#visit-summary')).toHaveLength(1);
-    // Next step + outlook cards render. The "Where we protected" habitat
+    // No generated next step (owner 2026-12-24); the outlook renders. The "Where we protected" habitat
     // diagram is retired (owner 2026-08-27) — no habitat legend rows.
     expect(screen.queryByText('Where we protected')).toBeNull();
-    await screen.findByText('Tip and toss standing water once a week');
     await screen.findByText('Mosquito outlook for July');
-    // The hero carries the pressure reading (standalone meter suppressed);
-    // the lettered coverage card STAYS for mosquito — it is the
+    expect(screen.queryByText('Tip and toss standing water once a week')).toBeNull();
+    // The lettered coverage card STAYS for mosquito — it is the
     // where-we-treated picture now that the habitat diagram is gone.
     expect(container.querySelectorAll('#map')).toHaveLength(1);
   });
@@ -576,48 +575,16 @@ describe('ReportViewPage — Mosquito Report V2 (flag-gated dashboard)', () => {
     await screen.findByText('Visit Summary');
   });
 
-  it('rating submit refreshes the pressure pill from the recalculated response', async () => {
-    // Insufficient reading: no score pill, rating picker only. The POST
-    // returns a recalculated pestPressure the hero must surface (the
-    // standalone PestPressureCard that used to own this is suppressed).
-    const insufficient = JSON.parse(JSON.stringify(mosquitoReportV2));
-    insufficient.mosquitoReportV2.supportingMetric = {
-      kind: 'pressure', score: null, max: 5, label: null, trend: null,
-      caption: 'Mosquito pressure',
-      rating: { question: 'How much mosquito activity have you noticed?' },
-      submittedRating: null,
-    };
-    vi.stubGlobal('fetch', vi.fn(async (url, opts) => {
-      if (opts && opts.method === 'POST' && String(url).includes('pest-pressure/client-rating')) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({ pestPressure: { displayScore: '2.4', maxScore: 5, label: 'Moderate', trend: 'stable' }, submittedRating: 2 }),
-        };
-      }
-      return { ok: true, status: 200, json: async () => insufficient };
-    }));
-    render(
-      <MemoryRouter initialEntries={['/report/test-mosquito-v2']}>
-        <Routes>
-          <Route path="/report/:token" element={<ReportViewPage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-    await screen.findByText('How much mosquito activity have you noticed?');
-    expect(screen.queryByText('2.4')).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Rating 2 of 5' }));
-    await screen.findByText('Thanks — your input helps us calibrate your protection plan.');
-    await screen.findByText('2.4');
-    await screen.findByText(/Moderate/); // renders as "· Moderate" beside the score
-  });
 });
 
 describe('ReportViewPage — typed pest reports compose Pest V2 WITH the ActivityCard', () => {
   it('omits the retired schematic even when an older payload still includes defense rows', async () => {
     renderReport({ ...pestReportV2, pestTraceOrNothing: false });
-    await screen.findByText('Today’s protection status');
+    await screen.findByText('What we found and did');
+    // No status word, stock line or generated next step (owner 2026-12-24).
+    for (const gone of ['Today’s protection status', 'Protected', 'Your property is in a strong position after this visit.', 'Your next step', 'Pull mulch back from the entry']) {
+      expect(screen.queryByText(gone)).toBeNull();
+    }
     expect(screen.queryByText('Where we protected')).toBeNull();
     expect(screen.queryByText('Light ant trailing noted near the garage door seal.')).toBeNull();
     expect(screen.queryByText('No active entry finding was documented.')).toBeNull();
@@ -670,22 +637,12 @@ describe('ReportViewPage — typed pest reports compose Pest V2 WITH the Activit
 
   it('renders the dashboard AND the gauge/chart/progress chip (owner ruling 2026-07-14)', async () => {
     renderReport(typedPestPayload({ conditions: { temp_f: 84, rain_24h_in: 0.18 } }));
-    await screen.findByText('Today’s protection status');
     await screen.findByText('Bed Bug Activity');
+    // Nothing of its own to say: no empty dashboard card.
+    expect(screen.queryByText('What we found and did')).toBeNull();
     await screen.findByText(/Down from 4\/5 at your first visit \(Jun 12\)/);
     expect(screen.getByText('24 Hr Rainfall')).toBeInTheDocument();
     expect(screen.queryByText('Rain last 24 hr')).toBeNull();
-  });
-
-  it('recurring pest with Pest V2 still suppresses the standalone pressure card', async () => {
-    renderReport(typedPestPayload({
-      typedReport: null,
-      activity: null,
-      pestPressure: { displayScore: '1.4', score: 1.4, maxScore: 5, label: 'Low', showOnCustomerReport: true, enabled: true },
-    }));
-    await screen.findByText('Today’s protection status');
-    expect(screen.queryByText('Bed Bug Activity')).toBeNull();
-    expect(document.querySelector('[data-section="activity"]')).toBeNull();
   });
 
   // GATE_TYPED_REPORT_NARRATIVE: with Pest V2 suppressing the legacy Visit
@@ -1031,7 +988,7 @@ describe('ReportViewPage — legacy lawn fallback (historical tokens, reportV2 n
 
     it('prints no "Used in", no area count in "What Waves did today" and no areas Ask Waves suggestion', async () => {
       const { container } = renderReport(pestWithAreas('pest'));
-      await screen.findByText('Today’s protection status');
+      await screen.findByText('What we found and did');
       expect(screen.queryByText('Used in')).toBeNull();
       expect(container.textContent).not.toMatch(/areas? serviced/i);
       expect(container.textContent).not.toMatch(/areas? completed/i);

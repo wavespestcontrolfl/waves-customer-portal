@@ -120,6 +120,16 @@ router.get('/control/lanes', async (req, res, next) => {
   }
 });
 
+// Usage by lane, model and day: the rows every Agents chart is drawn from.
+router.get('/control/usage', async (req, res, next) => {
+  try {
+    return res.json(await require('../services/agent-control/usage-read').readUsage({ window: req.query.window || undefined }));
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message });
+    return next(err);
+  }
+});
+
 // Runs (S3): every run ledger — the canonical agent_runs family plus the
 // legacy ledgers projected through services/agent-control/sources.
 router.get('/control/runs', async (req, res, next) => {

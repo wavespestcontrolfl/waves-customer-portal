@@ -12,17 +12,17 @@ vi.mock("../../components/schedule/RainOutSheet", () => ({ default: ({ service, 
     <button onClick={onClose}>Close move</button></div>) }));
 const lock = vi.hoisted(() => ({ navigationBusy: false, setNavigationBusy: () => {} }));
 vi.mock("../../components/tech/TechNavigationLock", async (original) => ({ ...(await original()), useTechNavigationLock: () => lock }));
-import FieldNotices from "./FieldNotices";
+import FieldNotices, { AlertCards } from "./FieldNotices";
 
 const answers = {};
 const VISIT = { id: "visit-9", date: "2026-12-22", status: "confirmed", customerName: "Jordan Example" };
 const Where = () => { const l = useLocation(); return <output>{l.pathname + l.search}</output>; };
 const moved = vi.fn();
 const openNotices = async () => fireEvent.click(await screen.findByRole("button", { name: /^\d+ notices?/ }));
-const show = (props) => render(
-  <MemoryRouter initialEntries={["/admin/dispatch"]}><Routes>
+const show = (props, at = "/admin/dispatch", Cards = FieldNotices) => render(
+  <MemoryRouter initialEntries={[at]}><Routes>
     <Route element={<><Outlet context={{ user: { id: "tech-1", name: "Taylor Sample", role: "technician" } }} /><Where /></>}>
-      <Route path="/admin/dispatch" element={<FieldNotices onVisitMoved={moved} {...props} />} /><Route path="*" element={null} />
+      <Route path="/admin/dispatch" element={<Cards onVisitMoved={moved} {...props} />} /><Route path="*" element={null} />
     </Route>
   </Routes></MemoryRouter>,
 );
@@ -88,11 +88,36 @@ it("lists the technician's open visits from earlier days, each with a way to fin
   expect(await screen.findByText("/admin/dispatch?tab=schedule&date=2026-12-20&completeService=visit-7&completeSheet=1")).toBeInTheDocument();
 });
 
-it("takes no space when nothing waits", async () => {
+it("shows only the time clock when nothing waits", async () => {
   const { container } = show();
   await waitFor(() => expect(fetch).toHaveBeenCalled());
   await new Promise((r) => setTimeout(r, 50));
-  expect(container.querySelector(".tf-landing-notices")).toBeEmptyDOMElement();
+  const line = container.querySelector(".tf-landing-notices");
+  expect(line.children).toHaveLength(1);
+  expect(line.firstElementChild).toBe(screen.getByRole("region", { name: "Time clock" }));
+});
+
+it("follows the technician's own stops with the clock, not a teammate's", async () => {
+  answers["/timetracking/status"] = { clockedIn: false, truckTracksMe: true, todaySummary: { shiftMinutes: 0 } };
+  const onSite = (technicianId) => [{ id: "visit-1", status: "on_site", technicianId }];
+  const { unmount } = show({ today: onSite("tech-2") });
+  await screen.findByText("Off the clock");
+  expect(screen.queryByRole("button", { name: "Start shift" })).toBeNull();
+  unmount();
+  show({ today: onSite("tech-1") });
+  expect(await screen.findByRole("button", { name: "Start shift" })).toBeInTheDocument();
+});
+
+it("hands today's visits up from its own read, and says so when that read fails", async () => {
+  const onToday = vi.fn();
+  answers["/admin/schedule?date="] = { services: [{ id: "visit-1" }], unfinishedPriorVisits: [] };
+  const { unmount } = show({ onToday });
+  await waitFor(() => expect(onToday).toHaveBeenCalledWith([{ id: "visit-1" }], expect.any(Number)));
+  unmount();
+  onToday.mockClear();
+  fetch.mockImplementation(async () => { throw new TypeError("offline"); });
+  show({ onToday });
+  await waitFor(() => expect(onToday).toHaveBeenCalledWith(null, expect.any(Number)));
 });
 
 // A storm warning is never folded away, so this one needs no tap to reach it.
@@ -146,4 +171,15 @@ it("still opens the scoreboard while the month has no score, or when it does not
   show({ hasScoreboard: true });
   await waitFor(() => expect(fetch.mock.calls.filter(([url]) => String(url).includes("rewards-scoreboard"))).toHaveLength(2));
   expect(screen.getByRole("link", { name: "Scoreboard" })).toBeInTheDocument();
+});
+
+it.each([["a technician", FieldNotices], ["an admin", AlertCards]])("opens the cards for %s who tapped a phone alert, and uses the link once", async (_who, Cards) => {
+  answers["/tech/notifications"] = { notifications: [{ id: "n9", type: "tech_line_sms", message: "Text", created_at: new Date().toISOString(),
+    payload: { headline: "Text on your line", customer_name: "Avery Example", body: "Gate is open", from: "+15555550100" } }] };
+  const intoView = vi.fn(); Element.prototype.scrollIntoView = intoView;
+  show({}, "/admin/dispatch?tab=schedule&notices=1", Cards);
+  expect(await screen.findByText("Gate is open")).toBeInTheDocument();
+  expect(screen.getByText("/admin/dispatch?tab=schedule")).toBeInTheDocument();
+  expect(intoView).toHaveBeenCalledTimes(1);
+  delete Element.prototype.scrollIntoView;
 });

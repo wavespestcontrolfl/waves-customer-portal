@@ -21,6 +21,10 @@
  *                       or a cache warm whose consumer decides for itself
  */
 
+// `termiteBaitWalls: true`: the caller prices (or feeds) a new termite bait quote, so its lookup may read the county's
+// wall drawing (GATE_TERMITE_COUNTY_WALLS, termite-bait-walls.js). A call that is not for bait may decline it; none may
+// ask for it. `termiteBaitBackfill: true`: a cache-only read may ask too, because it would otherwise never measure.
+//
 // `file`: the ONE production file that may use this id (relative to server/),
 // and `calls`: how many times that file uses it. The guard test fails when
 // an id is used anywhere else, or more times than declared, so a new
@@ -32,13 +36,13 @@
 const CALLERS = freezeEntries({
   // Staff, can answer: the admin estimate tool's own lookup route (occupancy
   // buttons on the panel; wholeProperty for an association job).
-  admin_estimate_tool: { surface: 'staff', suiteSizing: true, livePermitLookup: true, calls: 1, file: 'routes/property-lookup-v2.js', why: 'the panel asks and answers the scope question' },
+  admin_estimate_tool: { surface: 'staff', suiteSizing: true, livePermitLookup: true, termiteBaitWalls: true, calls: 1, file: 'routes/property-lookup-v2.js', why: 'the panel asks and answers the scope question' },
   // The county wall length a staff quote counts termite bait stations on: a free cache-only re-read when the estimate
   // tool prices or saves, so a length posted by a browser is never used.
   staff_bait_length: { surface: 'staff', suiteSizing: false, livePermitLookup: false, termiteBaitWalls: true, calls: 1, file: 'services/termite-bait-length-source.js', why: 'cache-only; reads the measured walls and nothing else' },
   // Automation that drafts a priced estimate from a call: the composer's own
   // commercial verdict answers for it, and an unresolved scope goes red.
-  estimator_engine: { surface: 'automation', suiteSizing: true, livePermitLookup: true, calls: 1, file: 'services/estimator-engine/index.js', why: 'the engine answers scope from the call and refuses to price an unresolved one' },
+  estimator_engine: { surface: 'automation', suiteSizing: true, livePermitLookup: true, termiteBaitWalls: true, calls: 1, file: 'services/estimator-engine/index.js', why: 'the engine answers scope from the call and refuses to price an unresolved one' },
   // Staff, but no answer surface: the legacy GET lookup route (no client
   // reads it today) and the Intelligence Bar's lookup tool. A suite question
   // raised here could not be answered, and its 409 at pricing would block
@@ -53,8 +57,8 @@ const CALLERS = freezeEntries({
   // Customer-facing: the website quote and lookup, the portal / chat pricing,
   // the service report cross-sell and its warm. Never a Places listing, never
   // a suite size (#4840: public surfaces keep the ordinary lookup).
-  public_property_lookup: { surface: 'public', suiteSizing: false, livePermitLookup: false, calls: 1, file: 'routes/public-property-lookup.js', why: 'customer surface' },
-  public_quote: { surface: 'public', suiteSizing: false, livePermitLookup: false, calls: 1, file: 'routes/public-quote.js', why: 'customer surface, cache-only' },
+  public_property_lookup: { surface: 'public', suiteSizing: false, livePermitLookup: false, termiteBaitWalls: true, calls: 1, file: 'routes/public-property-lookup.js', why: 'customer surface' },
+  public_quote: { surface: 'public', suiteSizing: false, livePermitLookup: false, termiteBaitWalls: true, calls: 1, file: 'routes/public-quote.js', why: 'customer surface, cache-only' },
   customer_pricing_ai: { surface: 'customer', suiteSizing: false, livePermitLookup: false, calls: 1, file: 'services/customer-pricing-ai.js', why: 'customer self-quote' },
   report_cross_sell: { surface: 'customer', suiteSizing: false, livePermitLookup: false, calls: 1, file: 'services/service-report/cross-sell.js', why: 'customer report, cache-only' },
   report_cross_sell_prewarm: { surface: 'automation', suiteSizing: false, livePermitLookup: false, calls: 1, file: 'services/service-report/evidence-prewarm.js', why: 'warms the cross-sell cache for a customer report' },
@@ -74,7 +78,7 @@ const CALLERS = freezeEntries({
   // The technician estimate tool's price preview (GATE_TECH_ESTIMATES): a free cache-only read of the visit's or the
   // typed address, then at most one live lookup on a miss (counted against the technician's daily budget), priced
   // at list price. A technician cannot answer a suite or whole-building question.
-  tech_estimate_tool: { surface: 'staff', suiteSizing: false, livePermitLookup: true, calls: 2, file: 'services/tech-estimate-price.js', why: 'technician price preview: a cache-only read, then one live lookup on a miss; no way to answer the scope question' },
+  tech_estimate_tool: { surface: 'staff', suiteSizing: false, livePermitLookup: true, termiteBaitWalls: true, termiteBaitBackfill: true, calls: 2, file: 'services/tech-estimate-price.js', why: 'technician price preview: a cache-only read, then one live lookup on a miss; no way to answer the scope question' },
 });
 
 function freezeEntries(registry) {
@@ -100,11 +104,13 @@ const TRIO_CALLERS = freezeEntries({
 function lookupOptionsFor(callerId, extra = {}) {
   const caller = CALLERS[callerId];
   if (!caller) throw new Error(`unknown property-lookup caller: ${callerId}`);
-  const { commercialSuiteSizing: _ignoredSuite, livePermitLookup: _ignoredLivePermit, ...rest } = extra;
+  const { commercialSuiteSizing: _ignoredSuite, livePermitLookup: _ignoredLivePermit, termiteBaitWalls: forBait, termiteBaitBackfill: _ignoredBackfill, ...rest } = extra;
   return {
     ...rest,
     ...(caller.suiteSizing ? { commercialSuiteSizing: true } : {}),
     ...(caller.livePermitLookup ? { livePermitLookup: true } : {}),
+    ...(caller.termiteBaitWalls && forBait !== false ? { termiteBaitWalls: true } : {}),
+    ...(caller.termiteBaitBackfill && forBait !== false ? { termiteBaitBackfill: true } : {}),
   };
 }
 

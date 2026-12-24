@@ -1,12 +1,14 @@
 // admin-ui-standard: v1
-// The dashboard's first screen: today, then five numbers. The number you pick fills the chart beside the list; on a phone
-// it opens under its own row.
+// The dashboard's first screen: today, the money cards, then four numbers. The number you pick fills the chart beside the
+// list; on a phone it opens under its own row.
 import { Suspense, useState } from "react";
 import { BarChart3, ChevronDown, ChevronRight, Table2 } from "lucide-react";
 import { ActionFeedback, Button, Card, CardBody, CardHeader, CardTitle, Tab, TabList, Table, TBody, TD, TH, THead, TR, Tabs, cn } from "../../../components/ui";
 import { lazyPanel } from "../../../components/LazyPanel";
 import { CHART_ALERT, CHART_INK, CHART_PRIMARY } from "../../../components/dashboard/chartPrimitives";
+import SliderCard from "../../../components/dashboard/SliderCard";
 import { buildKeyNumbers, buildToday, money } from "./key-numbers";
+import { buildMoneyCards } from "./money-cards";
 import { RowLink } from "./RowLink";
 
 const KeyNumberChart = lazyPanel(() => import("./KeyNumberChart"));
@@ -98,16 +100,13 @@ function ViewTable({ label, view, rows }) {
 
 function Explore({ item, height }) {
   const [name, setName] = useState(item.views[0].name);
-  const [months, setMonths] = useState(12);
   const [table, setTable] = useState(false);
-  const full = item.views.find((v) => v.name === name) || item.views[0];
-  const view = full.months ? { ...full, data: full.data.slice(-months), rows: full.rows.slice(-months) } : full;
-  const next = months === 12 ? 6 : 12;
+  const view = item.views.find((v) => v.name === name) || item.views[0];
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         {item.views.length > 1 && (
-          <Tabs value={full.name} onValueChange={setName}>
+          <Tabs value={view.name} onValueChange={setName}>
             <TabList aria-label={`${item.label} views`}>{item.views.map((v) => <Tab key={v.name} value={v.name}>{v.name}</Tab>)}</TabList>
           </Tabs>
         )}
@@ -118,9 +117,6 @@ function Explore({ item, height }) {
           </span>
         )}
         <span className="ml-auto flex items-center">
-          {full.months && (
-            <Button variant="ghost" className="whitespace-nowrap !px-2" onClick={() => setMonths(next)} aria-label={`Showing ${months} months. Show ${next} months`}>{months} months</Button>
-          )}
           <Button variant="ghost" className="!px-3" onClick={() => setTable(!table)} aria-label={table ? "Show chart" : "Show table"}>
             {table ? <BarChart3 size={18} aria-hidden /> : <Table2 size={18} aria-hidden />}
           </Button>
@@ -177,17 +173,20 @@ function ChartPanel({ item }) {
   );
 }
 
-const FEEDS = ["recurringPlansBridge", "opsMetrics", "capAlloc", "buyerView", "today", "staleVisits", "aging", "alerts"];
+const FEEDS = ["recurringPlansBridge", "opsMetrics", "capAlloc", "buyerView", "today", "staleVisits", "aging", "alerts", "compare", "revenueByMonth", "cashForecast"];
 
 export default function KeyNumbers({ values, errors, phone, onRetry }) {
-  const [picked, setPicked] = useState("growth");
+  const [picked, setPicked] = useState("route");
   const items = buildKeyNumbers(values, errors);
-  const failed = FEEDS.some((key) => errors[key]) || items.some((item) => item.state === "unavailable");
+  const failed = FEEDS.some((key) => errors[key] && !(key === "cashForecast" && errors[key].status === 403)) || items.some((item) => item.state === "unavailable");
   const open = items.find((item) => item.id === picked);
   return (
     <div className="space-y-4">
       {failed && <ActionFeedback error onRetry={onRetry}>Some numbers could not be refreshed.</ActionFeedback>}
       <TodayStrip {...buildToday(values)} />
+      <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {buildMoneyCards(values, errors).map((card) => <SliderCard key={card.id} title={card.title} slides={card.slides} />)}
+      </div>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         <Card className="overflow-hidden">
           <ul aria-label="Key numbers" className="m-0 flex h-full list-none flex-col p-0">

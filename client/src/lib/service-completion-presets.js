@@ -33,6 +33,30 @@ export const SERVICE_COMPLETION_PRESETS = {
     plug_spacing: "Installed plug spacing",
     plugging_scope: "Installation scope completed",
   }),
+  top_dressing: specialtyPreset("top_dressing", {
+    top_dressing_scope: "Top dressing scope completed",
+    top_dressing_depth: "Sand depth",
+  }),
+  lawn_soil_test: specialtyPreset("lawn_soil_test", {
+    soil_test_sample: "Soil sample",
+    soil_test_turf: "Turf concerns",
+  }),
+  area_addon_bed_pre_emergent: specialtyPreset("area_addon_bed_pre_emergent", { bed_weeds: "Weeds in the beds" }),
+  area_addon_fire_ant_yard: specialtyPreset("area_addon_fire_ant_yard", { fire_ant_yard_activity: "Fire ant mounds" }),
+  area_addon_hardscape_weed: specialtyPreset("area_addon_hardscape_weed", { hardscape_weeds: "Weed growth" }),
+  area_addon_lawn_insect_preventive: specialtyPreset("area_addon_lawn_insect_preventive", { preventive_insects: "Lawn insects" }),
+  area_addon_lawn_insect_spot: specialtyPreset("area_addon_lawn_insect_spot", { spot_insects: "Lawn insects" }),
+  area_addon_web_sweep: specialtyPreset("area_addon_web_sweep", {
+    web_level: "Webbing",
+    web_spiders: "Spiders",
+  }),
+  mosquito_misting_service: specialtyPreset("mosquito_misting_service", {
+    misting_system_condition: "System condition",
+    misting_nozzle_condition: "Nozzles",
+  }),
+  mosquito_misting_install: specialtyPreset("mosquito_misting_install", {
+    misting_install_scope: "Installation",
+  }),
   mosquito: specialtyPreset("mosquito", {
     mosquito_activity: "Mosquito activity",
     mosquito_source: "Breeding-source findings",

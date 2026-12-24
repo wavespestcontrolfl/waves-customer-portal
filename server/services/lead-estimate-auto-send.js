@@ -1,5 +1,6 @@
 const db = require('../models/db');
 const logger = require('./logger');
+const { HOLD_CODE, estimateCarriesHeldScope } = require('./auto-send-held-scope');
 
 const DEFAULT_DELAY_MINUTES = 5;
 const DEFAULT_LIMIT = 10;
@@ -156,7 +157,8 @@ function leadEstimateAutoSendEligibility(estimate = {}, options = {}) {
     allowedReviewReasons: DEFAULT_ALLOWED_REVIEW_REASONS,
     ...options,
   };
-  const summary = leadAutomationSummary(estimate.estimate_data || estimate.estimateData);
+  const data = parseJsonObject(estimate.estimate_data || estimate.estimateData);
+  const summary = leadAutomationSummary(data);
   const allowedReview = new Set(config.allowedReviewReasons || []);
   const disallowedReview = summary.review.filter((reason) => !allowedReview.has(reason));
   const createdAt = estimate.created_at || estimate.createdAt;
@@ -177,6 +179,12 @@ function leadEstimateAutoSendEligibility(estimate = {}, options = {}) {
   }
   if (summary.status !== 'generated' || !summary.generated) return { eligible: false, reason: 'not_generated' };
   if (summary.quoteRequired) return { eligible: false, reason: 'quote_required' };
+  // Termite and commercial quotes wait for a person (owner 2026-11-23 and
+  // 2026-12-01). The block stamp is what puts the draft on the office's
+  // held-quote reminder (draft-review-reminder.js).
+  if (estimateCarriesHeldScope(estimate, data)) {
+    return { eligible: false, reason: 'termite_or_commercial_hold' };
+  }
   // Automation delivers ONLY a price the engine verified: the row must carry
   // the explicit SERVER authority stamp (validation audit SEC-002,
   // 2026-09-02; pre-push codex P0 — a negative CLIENT_FALLBACK check failed
@@ -185,8 +193,7 @@ function leadEstimateAutoSendEligibility(estimate = {}, options = {}) {
   // An authored commercial proposal is never automation's to send (GH codex
   // P1 r30): its totals are the operator's, not generateEstimate's, even
   // when the generated draft underneath still carries the SERVER stamp.
-  const proposalData = parseJsonObject(estimate.estimate_data || estimate.estimateData)?.proposal;
-  if (proposalData && typeof proposalData === 'object') {
+  if (data.proposal && typeof data.proposal === 'object') {
     return { eligible: false, reason: 'authored_proposal' };
   }
   if (String(estimate.pricing_authority || estimate.pricingAuthority || '').toUpperCase() !== 'SERVER') {
@@ -486,6 +493,9 @@ async function claimLeadEstimateAutoSend(database, estimate, { now = new Date(),
 
   const [updated] = await database('estimates')
     .where({ id: estimate.id, source: 'lead_webhook', status: 'draft' })
+    // The exact version eligibility judged. A re-price landing in between (a pest
+    // draft becoming termite) loses the claim, and the next scan judges it afresh.
+    .whereRaw("date_trunc('milliseconds', updated_at) = ?::timestamptz", [new Date(estimate.updated_at).toISOString()])
     .whereNull('archived_at')
     .whereNull('sent_at')
     .whereNull('scheduled_at')
@@ -753,6 +763,24 @@ async function claimOrBlockConflict(database, estimate, { now, sendMethod }) {
 // Log the missing/bad cutoff once per change, not every 5-minute tick.
 let lastLoggedCutoffProblem = null;
 
+// A send that threw. A grouped property with termite or commercial work is a
+// hold, not a failure: the block stamp is what the office's held-quote reminder reads.
+async function settleFailedAutoSend(database, claimed, error, now) {
+  const held = error.code === HOLD_CODE;
+  await updateAutoSendMetadata(database, claimed, held ? {
+    blockedAt: now.toISOString(),
+    blockedReason: 'termite_or_commercial_hold',
+    blockedReviewReasons: ['grouped_property'],
+  } : {
+    attemptedAt: now.toISOString(),
+    result: 'failed',
+    error: String(error.message || error).slice(0, 1000),
+  }, 'draft', { send_method: null });
+  if (held) return 'blocked';
+  logger.error(`[lead-estimate-auto-send] estimate ${claimed.id} failed: ${error.message}`);
+  return 'failed';
+}
+
 async function processLeadEstimateAutoSendBatch({
   database = db,
   now = new Date(),
@@ -887,13 +915,7 @@ async function processLeadEstimateAutoSendBatch({
         results.failed += 1;
       }
     } catch (error) {
-      await updateAutoSendMetadata(database, claimed, {
-        attemptedAt: now.toISOString(),
-        result: 'failed',
-        error: String(error.message || error).slice(0, 1000),
-      }, 'draft', { send_method: null });
-      results.failed += 1;
-      logger.error(`[lead-estimate-auto-send] estimate ${claimed.id} failed: ${error.message}`);
+      results[await settleFailedAutoSend(database, claimed, error, now)] += 1;
     }
   }
 

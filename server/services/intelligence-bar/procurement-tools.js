@@ -18,6 +18,7 @@ const MODELS = require('../../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('../llm/anthropic-wire');
 const inventory = require('../inventory-operations');
 const { ledgerCall, ledgerCallRejected } = require('../llm-dispatch-metrics');
+const { createIbMessage } = require('./fast-mode');
 const { analysesIn } = require('../../utils/fertilizer-analysis');
 const { isToolFailure } = require('./outcomes');
 const { shippingLabel } = require('../price-scan/shipping-rules');
@@ -578,7 +579,7 @@ VENDORS: ${vendorList}
 Search vendor websites for exact prices. Return JSON only:
 {"product":"${product.name}","results":[{"vendor":"Name","price":99.99,"quantity":"32 oz","url":"https://...","pricePerOz":3.12}],"cheapest":"Vendor","summary":"Brief findings"}`;
 
-    const msg = await ledgerCall('anthropic', MODELS.FLAGSHIP, () => anthropic.messages.create({
+    const msg = await ledgerCall('anthropic', MODELS.FLAGSHIP, () => createIbMessage(anthropic, {
       model: MODELS.FLAGSHIP,
       ...anthropicEffortConfig(MODELS.FLAGSHIP),
       max_tokens: anthropicMaxTokens(MODELS.FLAGSHIP, 2000),
@@ -604,7 +605,7 @@ Search vendor websites for exact prices. Return JSON only:
         type: 'tool_result', tool_use_id: tb.id,
         content: 'Search completed. Provide final JSON response.',
       }));
-      currentMsg = await ledgerCall('anthropic', MODELS.FLAGSHIP, () => anthropic.messages.create({
+      currentMsg = await ledgerCall('anthropic', MODELS.FLAGSHIP, () => createIbMessage(anthropic, {
         model: MODELS.FLAGSHIP,
         ...anthropicEffortConfig(MODELS.FLAGSHIP),
         max_tokens: anthropicMaxTokens(MODELS.FLAGSHIP, 2000),
@@ -2069,14 +2070,19 @@ async function getRestockQueue(input, actionContext) {
   const { requests } = await require('../inventory-restock-queue').listRestockRequests({
     status, limit: input.limit || 50, showSpend: actionContext.isAdmin === true, officeDetail: actionContext.isAdmin === true, requestId: input.request_id,
   });
-  return { requests: requests.map(row => ({
+  // The Order screen lists these too: things a technician asked for that are not in Inventory or Equipment.
+  const asks = actionContext.isAdmin === true && !input.request_id
+    ? await require('../item-asks').listAsks({ isAdmin: true, status }) : [];
+  return { asks_not_listed_total: asks.length, asks_not_listed: asks.slice(0, input.limit || 50).map((ask) => ({ name: ask.name, kind: ask.kind, quantity: ask.quantity, reason: ask.reason,
+    status: ask.status, asked_by: ask.askedBy, similar_on_file: ask.onFile?.name || null, created: ask.createdAt })),
+  requests: requests.map(row => ({
     id: row.id, product_id: row.productId, product: row.productName, category: row.productCategory,
     status: row.status, priority: row.priority, requested_quantity: row.requestedQuantity, unit: row.unit,
     current_stock: row.liveStock, inventory_unit: row.inventoryUnit, vendor: row.vendor,
     vendor_sku: row.vendorSku, vendor_product_url: row.vendorProductUrl, order: row.order,
     needed_by: row.neededBy, reason: row.reason, source: row.source, created: row.createdAt,
   })), total: requests.length, status_filter: status,
-  note: 'Request status records staff workflow. The separate order field is the actual known vendor-order state.' };
+  note: 'Request status records staff workflow. The separate order field is the actual known vendor-order state. total counts requests only; asks_not_listed (counted in asks_not_listed_total) are technician asks for things with no catalog product; the office answers them on the Order screen, not with a tool.' };
 }
 
 // The only approval authority is the server execution context and its fresh

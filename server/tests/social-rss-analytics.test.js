@@ -30,6 +30,9 @@ jest.mock('../services/social-engagement', () => ({
   syncRecentEngagement: jest.fn(),
 }));
 
+let mockUploads = [];
+jest.mock('../services/youtube-api', () => ({ listUploadTimes: jest.fn(async () => mockUploads) }));
+
 let mockPosts = [];
 const mockDb = jest.fn(() => {
   const builder = {
@@ -204,5 +207,29 @@ describe('SOC-04: /analytics classifies platforms from their own outcome', () =>
     const { byPlatform } = res.body;
     expect(byPlatform.facebook).toMatchObject({ total: 2, draft: 1, scheduled: 1, success: 0, skipped: 0 });
     expect(byPlatform.gbp).toMatchObject({ total: 2, draft: 1, success: 1, skipped: 0 });
+  });
+
+  test('weekly posts count each platform once, by the Eastern day it went out, with zero weeks kept', () => {
+    const { weeklyPosts } = require('../services/social-weekly-posts');
+    const now = new Date('2026-12-23T17:00:00Z');
+    const gbp = (location) => ({ platform: 'gbp', location, success: true });
+    const weeks = weeklyPosts([
+      // Written in November, sent 11 PM Eastern on Saturday Dec 19.
+      { status: 'published', created_at: '2026-11-02T15:00:00Z', published_at: '2026-12-20T04:00:00Z', platforms_posted: JSON.stringify([gbp('venice'), gbp('parrish'), { platform: 'linkedin', success: false }]) },
+      { status: 'published', created_at: '2026-12-21T15:00:00Z', platforms_posted: ['twitter'] },
+      { status: 'draft', created_at: '2026-12-21T15:00:00Z', platforms_posted: ['facebook'] },
+    ], ['2026-12-22T15:00:00Z'], now);
+    expect(weeks).toHaveLength(12);
+    expect(weeks[0]).toEqual({ week: '2026-10-04', posts: 0, platforms: {} });
+    expect(weeks[10]).toEqual({ week: '2026-12-13', posts: 1, platforms: { gbp: 1 } });
+    expect(weeks[11]).toEqual({ week: '2026-12-20', posts: 2, platforms: { twitter: 1, youtube: 1 } });
+  });
+
+  test('the response carries YouTube uploads in the current week', async () => {
+    mockPosts = [];
+    mockUploads = [new Date().toISOString()];
+    const res = await call('GET', '/api/admin/social-media/analytics');
+    mockUploads = [];
+    expect(res.body.weeklyPosts.at(-1)).toMatchObject({ posts: 1, platforms: { youtube: 1 } });
   });
 });

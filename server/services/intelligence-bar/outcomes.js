@@ -1,4 +1,6 @@
 /** Shared interpretation of domain outcomes for execution, cards, and recall. */
+const SpokenWallet = require('./spoken-wallet');
+
 function isToolFailure(result) {
   return !!(result && typeof result === 'object'
     && (result.error || result.failed === true || result.success === false || result.blocked === true));
@@ -43,8 +45,10 @@ function isPolicyRefusal(result) {
  * count: a refusal neither adds a failure nor resets the count as a success.
  */
 function recordToolOutcome(breaker, result) {
+  const unpaid = SpokenWallet.takeNo(); // asked for every tool, so it never excuses the next one
   if (isPolicyRefusal(result)) return 'refusal';
   if (isToolFailure(result)) {
+    if (unpaid) return 'refusal'; // a long answer from the glasses ran out of money
     breaker.recordFailure();
     return 'failure';
   }

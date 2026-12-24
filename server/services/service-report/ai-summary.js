@@ -30,7 +30,6 @@ function cleanText(value) {
 
 function sourceList(findings = [], applications = []) {
   return [
-    { key: 'pressure_trend', label: 'Pressure trend', type: 'pressure_trend' },
     ...findings.map((finding) => ({
       key: `finding:${finding.id}`,
       label: cleanText(finding.title) || 'Finding',
@@ -75,20 +74,11 @@ async function loadAiSummaryRows(recordId, knex = db) {
   return { findings, applications };
 }
 
-function buildAiSummaryFacts({ record, pressureTrend, reentry, sinceLastVisit, findings = [], applications = [] } = {}) {
+function buildAiSummaryFacts({ record, reentry, findings = [], applications = [] } = {}) {
   return {
     serviceLine: record?.service_line || record?.service_type || null,
     serviceDate: record?.started_at || record?.service_date || null,
-    pressure: pressureTrend ? {
-      current: pressureTrend.current?.pressureIndex,
-      scale: '0-5',
-      percentChange: pressureTrend.percentChange,
-      direction: pressureTrend.direction,
-      lowerIsBetter: true,
-      summary: pressureTrend.customerSummary,
-    } : undefined,
     reentry,
-    sinceLastVisit,
     findings: findings.map((finding) => ({
       id: finding.id,
       sourceKey: `finding:${finding.id}`,
@@ -131,7 +121,7 @@ function validateSummary(summary, validSourceKeys) {
   return { ok: true };
 }
 
-function buildFallbackAiSummary({ record, pressureTrend, reentry, sinceLastVisit, findings = [], applications = [], now = new Date(), inputHash } = {}) {
+function buildFallbackAiSummary({ record, reentry, findings = [], applications = [], now = new Date(), inputHash } = {}) {
   const mainFinding = pickMainFinding(findings);
   const recommendation = pickRecommendation(findings);
   const appSummary = applicationSummary(applications);
@@ -140,16 +130,6 @@ function buildFallbackAiSummary({ record, pressureTrend, reentry, sinceLastVisit
     : 'Your routine service is complete.';
   const body = [findingSentence, appSummary].filter(Boolean).join(' ').slice(0, 280);
   const bullets = [
-    pressureTrend?.customerSummary ? {
-      text: pressureTrend.customerSummary,
-      sourceKeys: ['pressure_trend'],
-      severity: 'info',
-    } : null,
-    sinceLastVisit?.pressureLine ? {
-      text: sinceLastVisit.pressureLine,
-      sourceKeys: ['pressure_trend'],
-      severity: 'info',
-    } : null,
     reentry?.customerSummary ? {
       text: reentry.customerSummary,
       sourceKeys: ['advisory'],
@@ -158,9 +138,7 @@ function buildFallbackAiSummary({ record, pressureTrend, reentry, sinceLastVisit
   ].filter(Boolean).slice(0, 4);
 
   return {
-    headline: pressureTrend?.customerSummary
-      ? `Service is complete. ${pressureTrend.customerSummary}`
-      : 'Service is complete.',
+    headline: 'Service is complete.',
     body,
     bullets,
     recommendedNextStep: recommendation?.recommendation ? {
@@ -181,9 +159,7 @@ function buildFallbackAiSummary({ record, pressureTrend, reentry, sinceLastVisit
 
 async function buildWavesAiSummaryContext({
   record,
-  pressureTrend,
   reentry,
-  sinceLastVisit,
   now = new Date(),
   knex = db,
   preloadedRows = null,
@@ -193,7 +169,7 @@ async function buildWavesAiSummaryContext({
   // Only the rows a customer may see (finding-provenance.js): a bare title
   // can be a line of the raw technician note.
   const findings = provenFindingRows(rows, record.structured_notes);
-  const facts = buildAiSummaryFacts({ record, pressureTrend, reentry, sinceLastVisit, findings, applications });
+  const facts = buildAiSummaryFacts({ record, reentry, findings, applications });
   const inputHash = sha256(stableStringify(facts));
   const existing = await knex('service_report_ai_summaries')
     .where({ service_record_id: record.id, input_hash: inputHash, prompt_version: PROMPT_VERSION })
@@ -203,9 +179,7 @@ async function buildWavesAiSummaryContext({
 
   const summary = buildFallbackAiSummary({
     record,
-    pressureTrend,
     reentry,
-    sinceLastVisit,
     findings,
     applications,
     now,

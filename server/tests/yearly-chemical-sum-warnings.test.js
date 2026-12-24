@@ -287,6 +287,22 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
       expect(pahQuery.calls).toContainEqual(['where', 'pah.application_date', '<=', '2026-09-01']);
     });
 
+    test('counts Snapshot and its generic, Quali-Pro T/I, toward one 365-day total', async () => {
+      const generic = { id: 'p-ti', name: 'Quali-Pro T/I 2.5 G', epa_reg_number: '53883-435', category: 'herbicide', moa_group: null };
+      mockCheckDb({
+        product: generic,
+        familyHistory: [
+          { id: 'sn1', property_id: 'prop-1', application_date: '2026-01-15', application_rate: '4.6', rate_unit: 'lb', name: 'Snapshot 2.5TG', epa_reg_number: '62719-175' },
+          { id: 'sn2', property_id: 'prop-1', application_date: '2026-04-15', application_rate: '4.6', rate_unit: 'lb', name: generic.name, epa_reg_number: generic.epa_reg_number },
+        ],
+      });
+      // 9.2 lb recorded across both + 4.6 lb proposed = 13.8 lb (100.2%)
+      const res = await applicationLimits.checkLimits('cust-1', generic.id, new Date('2026-10-15T16:00:00Z'), db, { propertyId: 'prop-1', proposed: { ratePer1000: 4.6, unit: 'lb' } });
+      expect(res.blocks).toEqual([]);
+      expect(res.warnings).toEqual([expect.objectContaining({ severity: 'warning', matchValue: 'snapshot_2_5tg' })]);
+      expect(res.warnings[0].message).toContain('THIS APPLICATION WOULD EXCEED IT');
+    });
+
     test('warns when a proposed bed pre-emergent add-on dose would push Snapshot over 13.774 lb/1,000 in 365 days', async () => {
       mockCheckDb({
         product: snapshot,
@@ -365,10 +381,33 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
     });
   });
 
+  test.each([
+    ['Tenacity Herbicide', '100-1267', 'Torocity Herbicide', '91234-75', 0.184, 'fl_oz'],
+    ['Heritage WDG', '100-1093', 'Azoxy 50WDG Select', '89442-35', 1.9, 'oz'],
+    ['Medallion SC', '100-1448', 'Fludioxonil SC Fungicide', '42750-255', 3.1, 'fl_oz'],
+    ['Sedgehammer Halosulfuron-methyl 75% Post Emergent Soluble Herbicide', '81880-1-10163', 'Halo 75WDG Select', '89442-34', 1.8, 'g'],
+  ])('%s and its generic share one yearly total', async (brand, brandEpa, generic, genericEpa, rate, unit) => {
+    const product = { id: 'p-gen', name: generic, epa_reg_number: genericEpa, category: 'herbicide', moa_group: null };
+    const brandDose = { id: 'b1', property_id: 'prop-1', application_date: '2026-03-15', application_rate: String(rate), rate_unit: unit, name: brand, epa_reg_number: brandEpa };
+    const run = async (familyHistory) => {
+      mockCheckDb({ product, familyHistory });
+      return applicationLimits.checkLimits('cust-1', product.id, new Date('2026-10-15T16:00:00Z'), db, { propertyId: 'prop-1', proposed: { ratePer1000: rate, unit } });
+    };
+    // One dose is about half the cap; the brand's dose takes it over. A warning, never a block.
+    expect((await run([])).warnings).toEqual([]);
+    const over = await run([brandDose]);
+    expect(over).toMatchObject({ allowed: true, blocks: [], warnings: [{ type: 'yearly_chemical_sum', severity: 'warning' }] });
+    expect(over.warnings[0].message).toContain('THIS APPLICATION WOULD EXCEED IT');
+    // The names alone find the same pair; a neighbour with another label does not.
+    expect(matchChemicalSumFamily({ name: brand })?.family.key).toBe(matchChemicalSumFamily({ name: generic })?.family.key);
+    for (const name of ['Heritage G', 'Artavia 2 SC (Azoxy)', 'Sedgehammer Plus Halosulfuron-Methyl 5% Post Emergent Soluble Herbicide']) expect(matchChemicalSumFamily({ name })).toBeNull();
+  });
+
   test('matches EPA numbers even if product display name changed, and dedupes completion advisories', () => {
     expect(matchChemicalSumFamily({ name: 'Renamed Bifen', epa_reg_number: '10404-120' })?.family.key).toBe('turf_bifenthrin');
     expect(matchChemicalSumFamily({ name: 'Renamed Sulf', epa_reg_number: '101563-315' })?.member.key).toBe('dismiss_nxt');
     expect(matchChemicalSumFamily({ name: 'Renamed Pre-Em', epa_reg_number: '62719-175' })?.family.key).toBe('snapshot_2_5tg');
+    expect(matchChemicalSumFamily({ name: 'Quali-Pro T/I 2.5 G' })?.family.key).toBe('snapshot_2_5tg');
 
     const seen = new Set();
     const first = extractYearlySumAdvisoryLines([

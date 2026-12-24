@@ -11,18 +11,23 @@ const REJECT_HIDDEN = ["signed_up", "credited", "rejected"];
 
 const CONVERT_FROM = ["contacted", "estimated", "pending", "sms_failed"];
 
-function QueueRow({ referral: r, isAdmin, onStatus, onReject, onConvert }) {
+// rows: { busy: "<id>:<status>" while a row saves, locked: no row may act, error: { id, message } }.
+function QueueRow({ referral: r, isAdmin, rows, onStatus, onReject, onConvert }) {
   const contact = [r.referee_phone || r.referral_phone, r.referee_email || r.referral_email].filter(Boolean).join(" · ");
+  const off = { disabled: rows.locked };
   const actions = [
-    isAdmin && ["pending", "sms_failed"].includes(r.status) && { key: "contacted", label: "Contacted", onClick: () => onStatus(r.id, "contacted") },
-    CONVERT_FROM.includes(r.status) && { key: "convert", label: "Convert", onClick: () => onConvert(r) },
-    isAdmin && !REJECT_HIDDEN.includes(r.status) && { key: "reject", label: "Reject", quiet: true, onClick: () => onReject(r) },
+    isAdmin && ["pending", "sms_failed"].includes(r.status)
+      && { key: "contacted", label: "Contacted", ...off, loading: rows.busy === `${r.id}:contacted`, onClick: () => onStatus(r.id, "contacted") },
+    CONVERT_FROM.includes(r.status) && { key: "convert", label: "Convert", ...off, onClick: () => onConvert(r) },
+    isAdmin && !REJECT_HIDDEN.includes(r.status)
+      && { key: "reject", label: "Reject", quiet: true, ...off, loading: rows.busy === `${r.id}:rejected`, onClick: () => onReject(r) },
   ];
   return <div className={cn(ROW, "space-y-2 md:flex md:items-center md:justify-between md:gap-4 md:space-y-0")}>
     <div className="min-w-0">
       <div className="flex flex-wrap items-center gap-x-3 text-16 font-medium text-zinc-900">{friendName(r)} <StatusTag status={r.status} /></div>
       {contact && <div className="u-nums">{contact}</div>}
       <div className="text-ink-secondary">From {promoterName(r)} · {r.source || "portal"}</div>
+      {rows.error?.id === r.id && <ActionFeedback error>{rows.error.message}</ActionFeedback>}
     </div>
     <ActionSlider className="md:shrink-0" label={`Actions for ${friendName(r)}`} actions={actions} />
   </div>;
@@ -32,11 +37,11 @@ export function SubmitAction({ onClick }) {
   return <MobileCreateAction onClick={onClick}>Submit referral</MobileCreateAction>;
 }
 
-export function QueueSection({ queue, failed, isAdmin, onRetry, onStatus, onReject, onConvert }) {
+export function QueueSection({ queue, failed, isAdmin, rows, onRetry, onStatus, onReject, onConvert }) {
   if (failed) return <ErrorRow what="the referral queue" onRetry={onRetry} />;
   return <Section title={`Referral queue (${queue.length})`}>
     {!queue.length && <Empty>No pending referrals</Empty>}
-    {queue.map((r) => <QueueRow key={r.id} referral={r} isAdmin={isAdmin} onStatus={onStatus} onReject={onReject} onConvert={onConvert} />)}
+    {queue.map((r) => <QueueRow key={r.id} referral={r} isAdmin={isAdmin} rows={rows} onStatus={onStatus} onReject={onReject} onConvert={onConvert} />)}
   </Section>;
 }
 

@@ -1,0 +1,103 @@
+diff --git a/Sources/FluidAudio/TTS/KokoroAne/V3/KokoroAneNativeTail.swift b/Sources/FluidAudio/TTS/KokoroAne/V3/KokoroAneNativeTail.swift
+new file mode 100644
+index 0000000..68ba5bb
+--- /dev/null
++++ b/Sources/FluidAudio/TTS/KokoroAne/V3/KokoroAneNativeTail.swift
+@@ -0,0 +1,64 @@
++#if TTS
++import Accelerate
++import Foundation
++
++/// Waves patch. `KokoroTail_v2` in Accelerate: conv_post (128 -> 22 channels, kernel 7, padding 3) and the
++/// host inverse STFT the folded generator already uses. Same weights, read from the pinned bundle.
++struct KokoroAneNativeTail: Sendable {
++    private static let channelsIn = 128, channelsOut = 22, kernel = 7
++    private let bias: [Float]
++    /// One (22, 128) matrix per kernel position.
++    private let weights: [[Float]]
++
++    init(baseDirectory: URL) throws {
++        let file = baseDirectory.appendingPathComponent("KokoroTail_v2.mlmodelc/weights/weight.bin")
++        let data = try Data(contentsOf: file)
++        bias = try Self.blob(data, at: 64, count: Self.channelsOut)
++        let all = try Self.blob(data, at: 2176, count: Self.channelsOut * Self.channelsIn * Self.kernel)
++        weights = (0..<Self.kernel).map { k in
++            (0..<Self.channelsOut * Self.channelsIn).map { all[$0 * Self.kernel + k] }
++        }
++    }
++
++    /// A MIL blob: 64-byte header (0xDEADBEEF, type, byte count, data offset), then the values.
++    private static func blob(_ data: Data, at offset: Int, count: Int) throws -> [Float] {
++        try data.withUnsafeBytes { raw in
++            guard raw.count >= offset + 64,
++                raw.loadUnaligned(fromByteOffset: offset, as: UInt32.self) == 0xDEAD_BEEF,
++                raw.loadUnaligned(fromByteOffset: offset + 8, as: UInt64.self) == UInt64(count * 4)
++            else { throw KokoroAneError.inputProcessingFailed("Unexpected Tail weights") }
++            let start = raw.loadUnaligned(fromByteOffset: offset + 16, as: UInt64.self)
++            guard start <= UInt64(raw.count), UInt64(raw.count) - start >= UInt64(count * 4) else {
++                throw KokoroAneError.inputProcessingFailed("Truncated Tail weights")
++            }
++            return (0..<count).map { raw.loadUnaligned(fromByteOffset: Int(start) + $0 * 4, as: Float.self) }
++        }
++    }
++
++    /// `xPre` is channel-major (128, T).
++    func audio(xPre: [Float], channels: Int) throws -> [Float] {
++        let frames = xPre.count / max(1, channels)
++        guard channels == Self.channelsIn, frames > Self.kernel, xPre.count == channels * frames else {
++            throw KokoroAneError.inputProcessingFailed("Unexpected Tail input")
++        }
++        var logits = [Float](repeating: 0, count: Self.channelsOut * frames)
++        logits.withUnsafeMutableBufferPointer { out in
++            xPre.withUnsafeBufferPointer { x in
++                for c in 0..<Self.channelsOut {
++                    vDSP_vfill([bias[c]], out.baseAddress! + c * frames, 1, vDSP_Length(frames))
++                }
++                for k in 0..<Self.kernel {
++                    let shift = k - Self.kernel / 2  // out[t] += W_k * x[t + shift]
++                    let count = frames - abs(shift)
++                    cblas_sgemm(
++                        CblasRowMajor, CblasNoTrans, CblasNoTrans, Int32(Self.channelsOut), Int32(count),
++                        Int32(Self.channelsIn), 1, weights[k], Int32(Self.channelsIn),
++                        x.baseAddress! + max(0, shift), Int32(frames), 1,
++                        out.baseAddress! + max(0, -shift), Int32(frames))
++                }
++            }
++        }
++        return KokoroAneV3FoldedGenerator.tail(logits: logits, frames: frames)
++    }
++}
++#endif
+diff --git a/Sources/FluidAudio/TTS/KokoroAne/V3/KokoroAneV3Pipeline.swift b/Sources/FluidAudio/TTS/KokoroAne/V3/KokoroAneV3Pipeline.swift
+index 10bb342..68e9f97 100644
+--- a/Sources/FluidAudio/TTS/KokoroAne/V3/KokoroAneV3Pipeline.swift
++++ b/Sources/FluidAudio/TTS/KokoroAne/V3/KokoroAneV3Pipeline.swift
+@@ -98,6 +98,7 @@ final class KokoroAneV3Pipeline: Sendable {
+     private let postAlbertUnits: MLComputeUnits
+     /// Folder of the pinned base stages, for ``openBaseAlbert(baseDirectory:computeUnits:)``.
+     let baseDirectory: URL
++    private let nativeTail: KokoroAneNativeTail
+     /// Set on the Metal-free route when fold packages are present: the masked decoder then feeds
+     /// `KokoroGeneratorFold_<bucket>`, loaded and gated on its compute plan with the decoder
+     /// (``KokoroAneV3FoldedGenerator/gate(_:directory:)``).
+@@ -136,6 +137,7 @@ final class KokoroAneV3Pipeline: Sendable {
+         computeUnits: KokoroAneComputeUnits, vocoderPrecision: KokoroAneVocoderPrecision = .automatic
+     ) throws {
+         self.baseDirectory = baseDirectory
++        nativeTail = try KokoroAneNativeTail(baseDirectory: baseDirectory)
+         self.decoderDirectory = decoderDirectory
+         self.vocoderPrecision = vocoderPrecision
+         vocoderUnits = computeUnits.vocoder
+@@ -723,8 +725,10 @@ final class KokoroAneV3Pipeline: Sendable {
+             // output was 1.5x the base chain and the PyTorch reference, +3.5 dB (#1182).
+             audio = Arrays.readFloats(generatedAudio).map { $0 * Self.generatorColaGain }
+         } else if let xPre {
+-            let tail = try predict("Tail", ["x_pre": Self.single(xPre)], timings: &timings)
+-            audio = try Arrays.readFloats(Self.array(tail, "audio"))
++            // Waves patch: the Core ML Tail crashes in libBNNS on SME chips (SIGSEGV, macOS 26.6.2 M5), so it runs natively.
++            let start = Self.milliseconds()
++            audio = try nativeTail.audio(xPre: Arrays.readFloats(xPre), channels: xPre.shape[1].intValue)
++            timings["Tail", default: 0] += Self.milliseconds() - start
+         } else {
+             throw KokoroAneV3Error.missingOutput("audio/x_pre")
+         }

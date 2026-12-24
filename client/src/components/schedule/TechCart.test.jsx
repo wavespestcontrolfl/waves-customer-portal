@@ -30,17 +30,17 @@ const mount = (isAdmin, children = null) => render(
 const tech = (lines) => { answers['tech-cart'] = { readAt: '2026-12-23T10:00:00Z', lines }; };
 
 describe('the technician cart', () => {
-  it('orders one store at a time, and asks where the portal cannot order', async () => {
+  it('asks for one store at a time, and never shows a price', async () => {
     tech([line('a', 'Synthetic spray'), line('b', 'Synthetic dust', { store: SOUTH, why: 'store_by_hand' })]);
     mount(false);
     fireEvent.click(await screen.findByRole('button', { name: 'Cart 2' }));
     expect(screen.getByRole('dialog').textContent).not.toMatch(/\$|price/);
     expect(screen.getByRole('button', { name: 'Ask from South Supply' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Order from North Supply' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ask from North Supply' }));
     await waitFor(() => expect(posts()).toEqual([['/admin/inventory/tech-cart/order', { requestIds: ['r-a'] }]]));
   });
 
-  it('Order waits for an amount still saving, and amounts hold still while an order is sent', async () => {
+  it('Ask waits for an amount still saving, and amounts hold still while an order is sent', async () => {
     tech([line('a', 'Synthetic spray')]);
     mount(false);
     fireEvent.click(await screen.findByRole('button', { name: 'Cart 1' }));
@@ -49,17 +49,17 @@ describe('the technician cart', () => {
     adminFetch.mockImplementation((path, init) => (init ? new Promise((resolve) => { finish.push(resolve); }) : answer(path, init)));
     const button = (name) => screen.getByRole('button', { name });
     fireEvent.click(button('One more Synthetic spray'));
-    expect(button('Order from North Supply').disabled).toBe(true);
+    expect(button('Ask from North Supply').disabled).toBe(true);
     finish[0]({ request: { id: 'r-a', status: 'open', source: 'tech_cart', unit: 'oz', requested_quantity: '20', updated_at: '2026-12-23T10:00:09Z' } });
-    await waitFor(() => expect(button('Order from North Supply').disabled).toBe(false));
-    fireEvent.click(button('Order from North Supply'));
+    await waitFor(() => expect(button('Ask from North Supply').disabled).toBe(false));
+    fireEvent.click(button('Ask from North Supply'));
     expect(button('One more Synthetic spray').disabled).toBe(true);
     expect(posts().map(([path]) => path.split('/').pop())).toEqual(['count', 'order']);
     finish[1]({ success: true });
     await waitFor(() => expect(button('One more Synthetic spray').disabled).toBe(false));
   });
 
-  it('says the store is over the limit, and the button turns to Ask', async () => {
+  it('says before the tap that the store is over the limit', async () => {
     tech([line('a', 'Synthetic spray', { why: 'over_limit' })]);
     mount(false);
     fireEvent.click(await screen.findByRole('button', { name: /^Cart 1/ }));
@@ -86,6 +86,9 @@ describe('the technician cart', () => {
     tech([sent('approved')]);
     fireEvent.click(button);
     expect(await screen.findByText('Ordering')).toBeTruthy();
+    tech([sent('check')]);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(await screen.findByText('Check with the store')).toBeTruthy();
     tech([sent('ordered')]);
     document.dispatchEvent(new Event('visibilitychange'));
     expect(await screen.findByText('Ordered')).toBeTruthy();
@@ -125,6 +128,39 @@ describe('the office sees what a technician asked', () => {
   });
 });
 
+describe('the office buys what a technician asked for', () => {
+  const asked = (quote) => { answers['order-cart'] = { readAt: '2026-12-23T10:00:00Z', lines: [], sent: [], orderStores: [], techs: { limitCents: 50000, quotes: quote ? { q1: quote } : {}, asked: [line('a', 'Synthetic spray', { techId: 't1', techName: 'Sam Example', state: 'asked', askKey: 'q1', branch: 'Sarasota', costCents: 10000, plusShipping: false })], spent: [{ techId: 't1', name: 'Sam Example', cents: 40000 }] } }; };
+  it('at the store total, with the branch and the week next to it', async () => {
+    asked({ id: 'q1', state: 'ready', count: 1, inStock: 1, totalCents: 10700, branchId: '9' });
+    mount(true);
+    fireEvent.click(await screen.findByRole('button', { name: 'Cart 1' }));
+    expect(screen.getByText('Pick up: Sarasota')).toBeTruthy();
+    expect(screen.getByText("Over Sam's limit for the week")).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Approve|Order/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Buy from North Supply for $107.00' }));
+    await waitFor(() => expect(posts()).toEqual([['/admin/inventory/order-cart/buy', { quoteId: 'q1', totalCents: 10700 }]]));
+  });
+
+  it('or asks the store again when the price is too old', async () => {
+    asked(null);
+    mount(true);
+    fireEvent.click(await screen.findByRole('button', { name: 'Cart 1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Order Sam' }));
+    await waitFor(() => expect(posts()).toEqual([['/admin/inventory/tech-cart/decide', { requestIds: ['r-a'], approve: true }]]));
+  });
+});
+
+describe('orders that came back to the office', () => {
+  it('for two branches are asked again one at a time', async () => {
+    const back = (key, branch) => line(key, `Synthetic ${key}`, { techId: 't1', techName: 'Sam Example', state: 'asked', askKey: null, branch, costCents: 10000, plusShipping: false });
+    answers['order-cart'] = { readAt: '2026-12-23T10:00:00Z', lines: [], sent: [], orderStores: [], techs: { limitCents: 50000, quotes: {}, asked: [back('a', 'Sarasota'), back('b', 'Lakewood Ranch')], spent: [] } };
+    mount(true);
+    fireEvent.click(await screen.findByRole('button', { name: 'Cart 2' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Approve Sam' })[0]);
+    await waitFor(() => expect(posts()).toEqual([['/admin/inventory/tech-cart/decide', { requestIds: ['r-a'], approve: true }]]));
+  });
+});
+
 describe('what the technicians spent', () => {
   it('can be opened with nothing in the office cart', async () => {
     answers['order-cart'] = { readAt: '2026-12-23T10:00:00Z', lines: [], techs: { limitCents: 50000, asked: [], spent: [{ techId: 't1', name: 'Sam Example', cents: 18800 }] } };
@@ -152,7 +188,7 @@ describe('a cart that did not load', () => {
     const pick = screen.getByLabelText('Pick up at'); // one, though there are two stores
     expect(pick.value).toBe('9');
     fireEvent.change(pick, { target: { value: '238' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Order from North Supply' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ask from North Supply' }));
     await waitFor(() => expect(posts()).toEqual([['/admin/inventory/tech-cart/order', { requestIds: ['r-a'], branchId: '238' }]]));
   });
 });

@@ -9,15 +9,18 @@ import {
   STATION_FRAME_W,
   STATION_FULL_VIEW,
   STATION_MAX_ZOOM,
-  STATION_TAP_RADIUS_PX,
   clampStationView,
   createStationPointerGesture,
   draggedPinPoint,
   findNearestPin,
+  framedView,
+  layoutPins,
+  tapHitsStation,
   nudgeStationPoint,
   overlapsOtherPin,
   svgPointFromClient,
 } from "../../components/stationPinGeometry";
+import { LegendMark } from "../../components/StationPin";
 import {
   STATION_ARROW_DELTAS,
   StationPinGlyph,
@@ -207,6 +210,8 @@ import {
 } from "../../lib/protocol-completion-defaults";
 import {
   applyTaurusYearlyLimit,
+  productForVisit,
+  termiteMixNote,
   productEpaRegNumber,
   taurusYearlyNote,
   taurusYearlyOf,
@@ -222,7 +227,8 @@ import {
   specialtyCompletionFor,
   specialtyFindingActionConflict,
 } from "../../lib/service-completion-presets";
-import { LAWN_DEFAULT_AREAS, LAWN_FIELD_ACTIONS, isLawnFindingSelection, lawnPlanSelections, reconcileLawnPlanSelections, lawnPlanActionOptions, recordedLawnArea, withdrawLawnPlanSuggestions } from "../../lib/lawn-completion";
+import { LAWN_DEFAULT_AREAS, LAWN_FIELD_ACTIONS, isLawnFindingSelection, lawnPlanSelections, reconcileLawnPlanSelections, lawnPlanActionOptions, knownLawnArea, withdrawLawnPlanSuggestions } from "../../lib/lawn-completion";
+import { lawnPhotosOptional } from "../../components/lawn/lawnPhotoRequirement";
 import LawnFindingPicker from "../../components/tech/LawnFindingPicker";
 import { confirmCardHoldFeeChoice } from "../../lib/cardHoldCancel";
 import { useZeroChemPrompt } from "../../lib/closeout-zero-chem-prompt";
@@ -11604,11 +11610,12 @@ export function StationMarkingStep({
   const gestureRef = useRef(null);
 
   useEffect(() => {
-    setView(STATION_FULL_VIEW);
+    // Opens framed on the pins as they stand; a pin moved later never moves the view.
+    setView(framedView(stations, program));
     setDragPreview(null);
     setLastMove(null);
     setMoveHint("");
-  }, [map?.image?.url]);
+  }, [map?.image?.url, program]);
 
   if (!map?.available || !map.image?.url) return null;
 
@@ -11618,14 +11625,14 @@ export function StationMarkingStep({
   const hairline = dark ? "#334155" : "#e4e4e4";
   const accent = "#0ea5e9";
 
-  const pinned = stations.filter((station) => station.shape);
+  const viewScale = view.w / STATION_FRAME_W;
+  const pinned = layoutPins(stations, program, viewScale);
   const stale = stations.filter((station) => !station.shape);
   const selected = stations.find((station) => station.key === selectedKey) || null;
   const statusOf = (key) => statuses[key] || "ok";
   const activityCount = pinned.filter((station) => statusOf(station.key) === "activity").length;
 
-  const viewScale = view.w / STATION_FRAME_W;
-  const zoomLevel = Math.round(1 / viewScale);
+  const zoomLevel = 1 / viewScale;
   const canPan = view.w < STATION_FRAME_W;
 
   const svgPointFromEvent = (evt) => svgPointFromClient({
@@ -11635,11 +11642,7 @@ export function StationMarkingStep({
     view,
   });
 
-  const nearestPin = (pt) => findNearestPin(pinned, pt, {
-    radiusPx: STATION_TAP_RADIUS_PX,
-    rect: svgRef.current?.getBoundingClientRect(),
-    view,
-  });
+  const nearestPin = (pt) => findNearestPin(pinned, pt, { byPicture: true, rect: svgRef.current?.getBoundingClientRect(), view });
 
   const commitMove = (stationKey, origin, nextPt, { selectAfter = true } = {}) => {
     if (origin) setLastMove({ key: stationKey, prev: origin });
@@ -11716,8 +11719,7 @@ export function StationMarkingStep({
 
   const applyCanvasTap = (pt) => {
     if (armedMoveKey) {
-      const occupied = nearestPin(pt);
-      if (occupied && occupied.key !== armedMoveKey) return;
+      if (tapHitsStation(pinned, pt, { ownKey: armedMoveKey, rect: svgRef.current?.getBoundingClientRect(), view })) return;
       const target = stations.find((s) => s.key === armedMoveKey);
       const origin = target?.shape ? { cx: target.shape.cx, cy: target.shape.cy } : null;
       commitMove(armedMoveKey, origin, pt, { selectAfter: true });
@@ -11725,7 +11727,7 @@ export function StationMarkingStep({
       return;
     }
     if (addMode) {
-      if (nearestPin(pt) || stations.length >= maxStations) return;
+      if (tapHitsStation(pinned, pt, { rect: svgRef.current?.getBoundingClientRect(), view }) || stations.length >= maxStations) return;
       setMoveHint("");
       onAddStation({ cx: pt.x, cy: pt.y });
       return;
@@ -11803,7 +11805,9 @@ export function StationMarkingStep({
   const renderPin = (station) => (
     <StationPinGlyph
       key={station.key}
+      program={program}
       station={station}
+      status={showStatuses ? statusOf(station.key) : null}
       fill={showStatuses ? (STATION_STATUS_UI[statusOf(station.key)] || STATION_STATUS_UI.ok).color : "#64748b"}
       viewScale={viewScale}
       isSelected={station.key === selectedKey}
@@ -11862,8 +11866,8 @@ export function StationMarkingStep({
       <div style={{ position: "relative", borderRadius: 10, overflow: "hidden", border: `1px solid ${hairline}` }}>
         <svg
           ref={svgRef}
-          tabIndex={0}
-          aria-label={`${programUi.title} editor`}
+          tabIndex={0} aria-label={`${programUi.title} editor`}
+          data-in-use={[addMode, armedMoveKey, selected].some(Boolean)}
           viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
           style={{ display: "block", width: "100%", touchAction: "none", cursor: disabled ? "default" : dragPreview ? "grabbing" : "crosshair" }}
           onPointerDown={handlePointerDown}
@@ -11886,7 +11890,7 @@ export function StationMarkingStep({
         <StationZoomStack zoomLevel={zoomLevel} canPan={canPan} disabled={disabled} onZoom={changeZoom} onReset={resetZoom} />
         {canPan ? (
           <div style={{ position: "absolute", bottom: 4, left: 6, padding: "3px 8px", borderRadius: 999, background: "rgba(15,25,35,0.72)", color: "#fff", fontSize: 11, fontWeight: 500, pointerEvents: "none" }}>
-            {zoomLevel}× · drag to pan
+            {Math.round(10 / viewScale) / 10}× · drag to pan
           </div>
         ) : null}
         {map.image.attributionText ? (
@@ -11945,6 +11949,7 @@ export function StationMarkingStep({
             .map(([status, meta]) => (
               <span key={status} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: mutedInk }}>
                 <span style={{ width: 8, height: 8, borderRadius: "50%", background: meta.color }} />
+                <LegendMark program={program} status={status} />
                 {stationStatusLabel(status, program)}
               </span>
             ))}
@@ -12505,17 +12510,17 @@ export function CompletionPanel({
   const [lawnPlanReloadKey, setLawnPlanReloadKey] = useState(0);
   const lawnDefaultsEnabled = completionImprovements && lawnCompletionDefaults?.enabled === true && lawnCompletionDefaults.serviceId === service.id;
   const currentLawnPlanReady = lawnPlanReady === service.id;
-  // A lawn visit treats the whole recorded lawn, reviewed or not.
-  const recordedLawnAreaSqft = recordedLawnArea(currentPropertyAreas?.areas.lawn);
+  // A lawn visit treats the whole known lawn, reviewed or not.
+  const knownLawnAreaSqft = knownLawnArea(currentPropertyAreas?.areas.lawn);
   const propertyAreasIdentity = currentPropertyAreas ? `${currentPropertyAreas.propertyId}|${currentPropertyAreas.addressKey ?? ""}` : null;
   // A lawn area entered for one property (e.g. restored from a draft) never
   // applies to another, including the same row at a new address.
   const effectiveLawnAreaOverride = lawnAreaOverride !== undefined
     && (!propertyAreasIdentity || lawnAreaOverrideFor === null || lawnAreaOverrideFor === propertyAreasIdentity)
     ? lawnAreaOverride : undefined;
-  const lawnPlanArea = lawnDefaultsEnabled ? effectiveLawnAreaOverride ?? (currentPropertyAreas ? recordedLawnAreaSqft ?? null : undefined) : undefined;
+  const lawnPlanArea = lawnDefaultsEnabled ? effectiveLawnAreaOverride ?? (currentPropertyAreas ? knownLawnAreaSqft ?? null : undefined) : undefined;
   const lawnVisitArea = effectiveLawnAreaOverride !== undefined ? effectiveLawnAreaOverride
-    : currentPropertyAreas ? recordedLawnAreaSqft ?? "" : lawnCompletionDefaults?.lawnSqft ?? "";
+    : currentPropertyAreas ? knownLawnAreaSqft ?? "" : lawnCompletionDefaults?.lawnSqft ?? "";
   useEffect(() => {
     let live = true;
     setLawnSqftForPrefill(null);
@@ -13162,9 +13167,8 @@ export function CompletionPanel({
     }
     stationAutoCountsRef.current = counts;
   }, [stationFeatureOn, stationProgram, stationPreloads, stationNew, stationMoves, stationStatuses, stationRetired, generating, visitOutcome]);
-  // Tech-side Pest Pressure rating (0-5). Companion to the customer-side
-  // capture on the public service report — both flows write to
-  // service_records.client_pest_rating with their respective source.
+  // Technician's on-site pest activity rating (0-5), written to
+  // service_records.client_pest_rating.
   // Null = not entered; 0-5 = explicit rating; backend ignores when the
   // config flag `allowTechnicianClientRatingEntry` is off.
   const [clientPestRating, setClientPestRating] = useState(null);
@@ -13350,7 +13354,7 @@ export function CompletionPanel({
     // detectServiceCategory ↔ detectServiceLine drift (e.g. rodent
     // labels classify as `pest` client-side but `rodent` server-side).
     if (!service || !service.id) return undefined;
-    // Typed jobs never show the Pest Pressure picker — activity capture
+    // Typed jobs never show the activity rating picker — activity capture
     // happens through the findings activity gauge instead. Skip the fetch.
     if (isTypedFindings) {
       setTechRatingAllowed(false);
@@ -17416,7 +17420,7 @@ export function CompletionPanel({
 
   function buildSelectedProduct(catalogProduct, { applicationMethodOverride: methodOverride } = {}) {
     // A card-rate product (Tekko Pro on the cockroach card) keeps its card's rate and method however it lands on the form.
-    const { product, applicationMethodOverride, startRate } = cardRateRow(protocolCompletionDefaults, catalogProduct, methodOverride);
+    const { product, applicationMethodOverride, startRate } = cardRateRow(protocolCompletionDefaults, productForVisit(catalogProduct, service), methodOverride);
     // The protocol visit's own method for this line (e.g. Alpine WSG's
     // crack-and-crevice work on the German-roach protocol) wins over the
     // catalog-inferred default — Codex r2, PR #5049: Alpine WSG and
@@ -19856,7 +19860,7 @@ export function CompletionPanel({
     mixVisit: isRegularPestVisit && protocolCompletionDefaultsSettled,
     countChecked: protocolCompletionDefaultsSettled,
     service,
-  }), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults })].filter(Boolean);
+  }), termiteMixNote(service, selectedProducts), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults })].filter(Boolean);
   if (isMobile) {
     const M = CP_M;
     const font = "'Roboto', Arial, sans-serif";
@@ -20427,7 +20431,7 @@ export function CompletionPanel({
                   service={service}
                   disabled={isIncompleteVisit || submitting || generating}
                   onConfirmed={handleLawnAssessmentConfirmed}
-                  onReady={setLawnAssessmentReady}
+                  onReady={setLawnAssessmentReady} photosOptional={lawnPhotosOptional(service.completionProfile)}
                   showGaugeReading={turfHeightFlag}
                   gaugeHeightIn={turfHeight.heightIn}
                   onGaugeHeight={(v) => setTurfHeight((t) => ({ ...t, heightIn: v }))}
@@ -21734,10 +21738,7 @@ export function CompletionPanel({
               </Field>
               </>
             )}
-            {/* Tech-side Pest Pressure rating — companion to the
-                customer-side capture; either source feeds the engine's
-                client-rating component. Optional — leave null to defer
-                to the customer's input.
+            {/* Technician's pest activity rating. Optional.
 
                 Gated entirely on `techRatingAllowed`, which is computed
                 server-side per-service against the SAME classifiers and
@@ -22764,7 +22765,7 @@ export function CompletionPanel({
                 service={service}
                 disabled={isIncompleteVisit || submitting || generating}
                 onConfirmed={handleLawnAssessmentConfirmed}
-                onReady={setLawnAssessmentReady}
+                onReady={setLawnAssessmentReady} photosOptional={lawnPhotosOptional(service.completionProfile)}
                 showGaugeReading={turfHeightFlag}
                 gaugeHeightIn={turfHeight.heightIn}
                 onGaugeHeight={(v) => setTurfHeight((t) => ({ ...t, heightIn: v }))}
@@ -24124,7 +24125,7 @@ export function CompletionPanel({
             </div>
             </>
           )}
-          {/* Tech-side Pest Pressure rating — desktop variant. Mirrors the
+          {/* Technician's pest activity rating — desktop variant. Mirrors the
               mobile picker at line ~7392. Same `techRatingAllowed`
               server-computed gate, same payload field, same null-clear
               behavior. The duplication is the cost of the existing
@@ -24682,7 +24683,7 @@ export const ALL_TARGET_LINES = ["pest", "lawn", "tree_shrub", "termite", "mosqu
 // substring-loose because catalog target_pests values are free text pulled
 // from labels ("Southern Chinch Bugs", "sod webworm", "chinch bug (southern)").
 const LAWN_ONLY_TARGET_RE =
-  /chinch|sod webworm|armyworm|white grub|\bgrubs?\b|mole cricket|billbug|spittlebug|nematode|crabgrass|goosegrass|torpedograss|bahiagrass|foxtail|kyllinga|dollarweed|doveweed|chamberbitter|chickweed|burweed|pusley|buttonweed|spurge|clover|nutsedge|\bsedge\b|flatsedge|broadleaf weed|\bweeds?\b|poa annua|bluegrass|brown patch|large patch|dollar spot|leaf spot|anthracnose|summer patch|take-?all|fairy ring|pythium|yellow tuft|turf/i;
+  /chinch|sod webworm|armyworm|white grub|\bgrubs?\b|mole cricket|billbug|spittlebug|nematode|crabgrass|goosegrass|torpedograss|bahiagrass|foxtail|kyllinga|dollarweed|doveweed|chamberbitter|chickweed|burweed|pusley|buttonweed|spurge|clover|dandelion|plantain|oxalis|matchweed|pennywort|nutsedge|\bsedge\b|flatsedge|broadleaf weed|\bweeds?\b|poa annua|bluegrass|brown patch|large patch|dollar spot|leaf spot|anthracnose|summer patch|take-?all|fairy ring|pythium|yellow tuft|turf/i;
 
 // Bed/hardscape work happens on lawn AND tree & shrub visits — the quarterly
 // T&S protocol applies Snapshot for bed pre-emergence, and the bed-only
@@ -24698,7 +24699,7 @@ const BED_WORK_TARGET_RE =
 // borers, and foliar issues. Checked BEFORE the structural set so "Spider
 // mites" classifies as ornamental instead of matching the spider pattern.
 const ORNAMENTAL_ONLY_TARGET_RE =
-  /whitefl|spiraling|scale insect|soft scale|mealybug|aphid|thrips|\bmites?\b|leafminer|\bborer|weevil|sooty mold|powdery mildew|fungal leaf spot/i;
+  /whitefl|spiraling|scale insect|soft scale|mealybug|aphid|thrips|\bmites?\b|leafminer|\bborer|weevil|sooty mold|powdery mildew|fungal leaf spot|oleander\s+caterpillar/i;
 
 // Targets NOTHING controls. UF/IFAS is explicit that Ganoderma butt rot has no
 // chemical control and Thielaviopsis trunk rot has no prevention or cure, so
@@ -24779,8 +24780,9 @@ export function labelTargetLines(target) {
   if (ORNAMENTAL_DISEASE_RE.test(target)) return ["tree_shrub"];
   if (BED_WORK_TARGET_RE.test(target)) return ["lawn", "tree_shrub"];
   if (LAWN_ONLY_TARGET_RE.test(target)) return ["lawn"];
-  if (CATERPILLAR_TARGET_RE.test(target)) return ["tree_shrub", "lawn"];
+  // Before the caterpillars: the oleander caterpillar is a shrub pest only.
   if (ORNAMENTAL_ONLY_TARGET_RE.test(target)) return ["tree_shrub"];
+  if (CATERPILLAR_TARGET_RE.test(target)) return ["tree_shrub", "lawn"];
   if (TERMITE_TARGET_RE.test(target)) return ["termite"];
   if (CARPENTER_ANT_RE.test(target)) return ["termite", "pest"];
   if (MOSQUITO_TARGET_RE.test(target)) return ["mosquito"];

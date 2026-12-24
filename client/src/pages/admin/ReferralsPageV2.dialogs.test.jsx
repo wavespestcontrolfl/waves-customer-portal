@@ -242,7 +242,8 @@ describe('Referrals dialogs and payout feedback', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Approve payout' }));
-    expect(await screen.findByRole('button', { name: 'Approving...' })).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).toHaveAttribute('aria-busy', 'true'));
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
     release();
     expect(await screen.findByRole('alert')).toHaveTextContent('Insufficient promoter balance for this payout');
     expect(callsTo('/approve')).toHaveLength(1);

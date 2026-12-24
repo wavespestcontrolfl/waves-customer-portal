@@ -150,8 +150,8 @@ export default function AdsFunnelAttributionCard() {
               </ActionFeedback>
             )}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              <FunnelSection funnelData={funnelData} />
-              <SourcesSection revenueData={revenueData} />
+              {!errors.includes("funnel") && <FunnelSection funnelData={funnelData} />}
+              {!errors.includes("revenue attribution") && <SourcesSection revenueData={revenueData} />}
             </div>
           </div>
         )

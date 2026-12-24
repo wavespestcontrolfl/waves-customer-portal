@@ -136,9 +136,9 @@ describe('M4: a customer-text alert reaches a technician only for that technicia
     expect(JSON.stringify(build('admin-1'))).toContain('account number');
   });
 
-  test('gate on: the service report alerts carry scopeCustomerId and follow the same rule', async () => {
+  test('gate on: the service report alert that pushes carries scopeCustomerId and follows the same rule', async () => {
     process.env.GATE_TECH_LOGIN_PRIVACY = 'true';
-    await triggerNotification('service_report_delivery_failed', { scopeCustomerId: 'customer-own', customerName: 'Dana Example' });
+    await triggerNotification('service_report_pdf_failed', { scopeCustomerId: 'customer-own', customerName: 'Dana Example' });
     expect(pushedIds()).toEqual([['admin-1', 'tech-own']]);
     PushService.sendToAdminUsers.mockClear();
     await triggerNotification('service_report_pdf_failed', { scopeCustomerId: 'customer-elsewhere', customerName: 'Dana Example' });

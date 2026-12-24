@@ -15,9 +15,9 @@
 //     original restock) — a product that was untracked (inventory_on_hand
 //     null) returns to null, not 0, and its unit reverts with it;
 //   - deletes the agent-created product_aliases row, if any;
-//   - retires the line's own "logged a purchase" bell (unread, dedupeKey
+//   - closes the line's own "logged a purchase" bell (dedupeKey
 //     purchase-receipt:<lineId>) in the SAME transaction as the reversal,
-//     the way auto-order-revoke.js retires its own bell — it's stale once
+//     whether or not it was read — it's stale once
 //     the restock is undone;
 //   - NEVER deactivates a product, even one the agent itself created (2026-09-27
 //     review): once created, staff may have linked it somewhere this row's
@@ -201,7 +201,7 @@ async function undoLine(conn, { lineArg, execute = false, log = console.log }) {
   // Never deactivated (2026-09-27 review) — staff may have linked this row
   // somewhere the undo can't see since the agent created it.
   if (isAgentCreatedProduct) log(`  Product "${product?.name}" was created by the agent; if it shouldn't exist, deactivate it in Inventory → Products.`);
-  log('  retire the line\'s "logged a purchase" bell (mark it read)');
+  log('  close the line\'s "logged a purchase" bell');
   log('  set the line\'s status to agent_unsure, stamping agent_decision.undoneAt');
   if (!execute) {
     log('\nDry run — pass --execute to apply.');
@@ -248,9 +248,11 @@ async function undoLine(conn, { lineArg, execute = false, log = console.log }) {
     if (alias) await trx('product_aliases').where({ id: alias.id }).del();
 
     // The line's own "logged a purchase" bell is now stale — reversed, not
-    // still true — so retire it in the SAME transaction as the reversal,
-    // the same way auto-order-revoke.js retires its own bell.
-    await trx('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`purchase-receipt:${line.id}`]).whereNull('read_at').update({ read_at: new Date() });
+    // still true — so close it in the SAME transaction as the reversal. It is
+    // written already read (the quiet list), so read alone would leave it open.
+    const { doneColumns } = require('../../server/services/notification-service')._private;
+    await trx('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`purchase-receipt:${line.id}`])
+      .update(doneColumns({ by: 'inventory-agent-undo', resolution: 'The purchase was undone', keepExisting: true, conn: trx }));
 
     await trx('purchase_receipt_lines').where({ id: line.id }).update({
       status: 'agent_unsure',

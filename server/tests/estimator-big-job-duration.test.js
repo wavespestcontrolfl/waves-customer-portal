@@ -58,6 +58,19 @@ function baseProperty(overrides = {}) {
 }
 
 describe('calibrated estimator job durations (service-duration.js & pricers)', () => {
+  test('landscaping complexity never adds lawn minutes (owner 2026-12-24); pest pressure still does', () => {
+    const minutes = (features, extra = {}) => priceLawnCare(
+      baseProperty({ turfSf: 18500, ...extra, features: { trees: 'light', shrubs: 'light', ...features } }),
+      { tier: 'enhanced' },
+    ).estimatedOnSiteMinutes;
+    // 12 + 18.5*2.5 = 58.25 -> 58
+    for (const complexity of ['simple', 'moderate', 'complex']) {
+      expect(minutes({ complexity, pestPressure: 'NORMAL' })).toBe(58);
+    }
+    expect(minutes({}, { landscapeComplexity: 'COMPLEX' })).toBe(58);
+    expect(minutes({ complexity: 'moderate', pestPressure: 'HIGH' })).toBe(63);
+  });
+
   test('lawn care tapers above 20k turf sf without inflating mega-estates or mutating cost floors', () => {
     const routine = priceLawnCare(baseProperty({ turfSf: 5000 }), { tier: 'enhanced' });
     expect(routine.estimatedOnSiteMinutes).toBeLessThanOrEqual(60);
@@ -100,20 +113,20 @@ describe('calibrated estimator job durations (service-duration.js & pricers)', (
   });
 
   test('termite bait install uses 30 + stations * 3 (20 st = 90m -> 2h) while quarterly checks stay null/untouched', () => {
-    const bait14 = priceTermiteBait(baseProperty({ footprint: 2000 }), { system: 'trelona', perimeterLF: 200 });
-    // ceil(200/15) = 14 stations -> 30 + 42 = 72m
+    const bait14 = priceTermiteBait(baseProperty({ footprint: 2000 }), { system: 'trelona', perimeterLF: 260 });
+    // ceil((260 + 12) / 20) = 14 stations -> 30 + 42 = 72m
     expect(bait14.stations).toBe(14);
     expect(bait14.installEstimatedOnSiteMinutes).toBe(72);
     expect(bait14.estimatedOnSiteMinutes).toBeUndefined();
     expect(estimateLineOnSiteMinutes(bait14, { isInstall: false })).toBeNull();
     expect(estimateLineOnSiteMinutes(bait14, { isInstall: true })).toBe(72);
 
-    const bait20 = priceTermiteBait(baseProperty({ footprint: 3000 }), { system: 'trelona', perimeterLF: 300 });
+    const bait20 = priceTermiteBait(baseProperty({ footprint: 3000 }), { system: 'trelona', perimeterLF: 380 });
     expect(bait20.stations).toBe(20);
     expect(bait20.installEstimatedOnSiteMinutes).toBe(90);
     expect(roundToNearestHour(bait20.installEstimatedOnSiteMinutes)).toBe(120);
 
-    const bait24 = priceTermiteBait(baseProperty({ footprint: 4500 }), { system: 'trelona', perimeterLF: 350 });
+    const bait24 = priceTermiteBait(baseProperty({ footprint: 4500 }), { system: 'trelona', perimeterLF: 460 });
     expect(bait24.stations).toBe(24);
     expect(bait24.installEstimatedOnSiteMinutes).toBe(102);
   });
@@ -799,8 +812,8 @@ describe('Codex Round 1 regressions (capacity=true catalog pass, authoritative c
 describe('Codex Round 2 regressions (mapped termite install in recurring checks, annual-agreement precedence, mode-aware multiHourByMode)', () => {
   test('mapped recurring termite bait estimate pulls installation duration from result.oneTime.items even under SERVER authority and stays office-confirmed', () => {
     const bigTermiteEngine = generateEstimate({
-      homeSqFt: 4500,
-      footprint: 4500,
+      homeSqFt: 8000,
+      footprint: 8000,
       lotSqFt: 15000,
       turfSf: 5000,
       stories: 1,
@@ -1460,7 +1473,7 @@ describe('Codex Round 5 regression (authoritative property measurements on revis
       const engineResult = generateEstimate({
         homeSqFt: 2400,
         footprint: 2400,
-        perimeterLF: 375,
+        perimeterLF: 480,
         lotSqFt: 9000,
         stories: 1,
         serviceZone: 'A',

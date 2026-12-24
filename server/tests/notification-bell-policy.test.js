@@ -144,28 +144,26 @@ describe('NotificationService.create under the bell policy', () => {
     expect((await NotificationService.notifyAdmin('lead', 'Quote promised on call — send it', 'body')).suppressed).toBe(true);
   });
 
-  test('gate on: job applications are silent by default (own overridable category, not new_lead)', async () => {
+  test('gate on: job applications wait in the quiet list, already read (owner 2026-12-24); a new lead rings', async () => {
     gateOn();
     const notifications = chainMock([{ id: 'n3' }]);
     mockTables({ notifications, notification_preferences: chainMock([]) });
 
-    // An applicant is not a customer (owner ruling 2026-08-28): the trigger
-    // carries its own job_application category — silent by default, and the
-    // owner can re-enable it without touching the customer new_lead lane.
-    const silenced = await NotificationService.notifyAdmin(
+    // An applicant is not a customer (owner ruling 2026-08-28), so the alert never rings.
+    const listed = await NotificationService.notifyAdmin(
       'job_application', 'New job application', 'Applicant',
       { metadata: { triggerKey: 'new_job_application' } },
     );
-    expect(notifications.insert).not.toHaveBeenCalled();
-    expect(silenced.suppressed).toBe(true);
-    expect(bellPolicy.OVERRIDABLE_CATEGORY_SET.has('job_application')).toBe(true);
+    expect(listed).toEqual({ id: 'n3' });
+    expect(notifications.insert).toHaveBeenLastCalledWith(expect.objectContaining({ read_at: expect.any(Date) }));
 
     // …while new_lead (allowlisted category) rings.
     const rang = await NotificationService.notifyAdmin(
       'new_lead', 'New lead submitted', 'Prospect',
       { metadata: { triggerKey: 'new_lead' } },
     );
-    expect(notifications.insert).toHaveBeenCalledTimes(1);
+    expect(notifications.insert).toHaveBeenCalledTimes(2);
+    expect(notifications.insert.mock.calls[1][0]).not.toHaveProperty('read_at');
     expect(rang).toEqual({ id: 'n3' });
   });
 
@@ -541,7 +539,7 @@ describe('bellAllowed decision order', () => {
     for (const [category, triggerKey] of [['inbound_email', 'customer_email_received'], ['missed_call', 'customer_missed_call'], ['inbound_sms', 'sms_reply'], ['new_lead', 'new_lead'], ['voicemail_callback', 'customer_voicemail_callback'], ['schedule', 'appointment_reschedule_intent'], ['schedule', 'reservice_self_booked'], ['payment', 'payment_failed'], ['system', 'twilio_failure'], ['schedule_conflict', null], ['new_lead', 'relay_hot_lead'], ['service', 'relay_reservice_filed'], ['dispute', null]]) {
       await expect(bellPolicy.bellAllowed({ category, triggerKey })).resolves.toBe(true);
     }
-    for (const [category, triggerKey] of [['billing', null], ['job_application', 'new_job_application'], ['estimate_converted', null], ['estimate_measurement_review', null], ['system', null]]) {
+    for (const [category, triggerKey] of [['billing', null], ['estimate_converted', null], ['estimate_measurement_review', null], ['system', null]]) {
       await expect(bellPolicy.bellAllowed({ category, triggerKey })).resolves.toBe(false);
     }
   });

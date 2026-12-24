@@ -53,6 +53,13 @@ export const PRETREAT_PRODUCT_RATES = {
     concentrationPct: '0.060',
     concentrateOzPerGal: 0.8,
   },
+  // The same fipronil 9.1% as Taurus (EPA 93182-23, label PDF page 9): 0.06% at 0.8 fl oz per gallon, the same volumes.
+  'navigator sc': {
+    label: 'Navigator SC',
+    kind: 'soil_liquid',
+    concentrationPct: '0.060',
+    concentrateOzPerGal: 0.8,
+  },
   'talstar p': {
     label: 'Talstar P',
     kind: 'soil_liquid',

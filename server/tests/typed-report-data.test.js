@@ -8,6 +8,10 @@
 const fs = require('fs');
 const path = require('path');
 const { buildReportV1Data } = require('../services/service-report/report-data');
+const { buildTypedReportSnapshot, findBannedCustomerCopy } = require('../services/service-report/activity-indicators');
+const { answerServiceReportQuestion } = require('../services/service-report/report-assistant');
+const { attachTermiteReportV2 } = require('../services/service-report/termite-report-v2');
+const { DECLINED_VISIT_COPY } = require('../services/visit-outcomes');
 
 const FIXTURE_DIR = path.join(__dirname, '..', '..', 'docs', 'design', 'specialty-report-fixtures');
 const BANNED_CUSTOMER_WORDS = [
@@ -67,18 +71,15 @@ describe('typed specialty report data (golden fixtures)', () => {
     const snapshot = fixture.typedReportSnapshot;
     const expected = fixture.expected || {};
 
-    test(`${fixture.fixture}: renders snapshot, suppresses Pest Pressure`, async () => {
+    test(`${fixture.fixture}: renders snapshot, no pressure score`, async () => {
       const data = await buildReportV1Data(
         serviceRowForSnapshot(snapshot),
         'token-typed',
         stubKnex(),
-        { pestPressureConfig: { enabled: true, showOnCustomerReport: true, enabledServiceLines: [] } }
       );
 
-      // Pest Pressure never renders for typed reports — even with the
-      // engine fully enabled for the 'pest' line.
-      expect(data.pestPressure).toBeNull();
-      expect(data.pressureIndex).toBeNull();
+      expect(data).not.toHaveProperty('pestPressure');
+      expect(data).not.toHaveProperty('pressureIndex');
       expect(data.metrics.find((m) => m.key === 'pressure_index')).toBeUndefined();
 
       // The customer artifact renders from the persisted snapshot.
@@ -311,9 +312,68 @@ describe('typed specialty report data (golden fixtures)', () => {
 
     expect(data.typedReport).toBeNull();
     expect(data.activity).toBeNull();
-    // pressureIndex stays customer-visible when pestPressure view renders;
-    // with the default config (none loaded in the stub) the view may be
-    // null, but the typed path must not have been what nulled it.
+    // A stored score on the row never reaches the customer.
+    expect(JSON.stringify(data)).not.toMatch(/pressure/i);
     expect(data.metrics.find((m) => m.key === 'activity_score')).toBeUndefined();
+  });
+});
+
+describe('a visit the customer declined', () => {
+  const WORK_CLAIM = /(?<!not )\bcompleted (the|your|today)|service is complete|\bactivity (was|has|is)\b|no active signs/i;
+  const VISITS = [
+    ['rodent_trapping', 'rodent', { species: 'Unknown', trap_visit_type: 'Follow-up check' }, { indicatorKey: 'rodent_activity', label: 'Rodent Activity', score: 2 }],
+    ['rodent_trapping', 'rodent', { species: 'Unknown', trap_visit_type: 'Follow-up check' }, { indicatorKey: 'rodent_activity', label: 'Rodent Activity', score: 0 }],
+    ['rodent_bait_station', 'rodent', { total_stations: '4', stations_checked: '0', bait_consumption: 'None' }, { indicatorKey: 'rodent_activity', label: 'Bait Station Activity', score: 0 }],
+    ['termite_bait_station', 'termite', { stations_checked: '0', termite_activity: 'None observed' }, null],
+  ];
+  const build = (projectType, line, values, activity, extra = {}) => {
+    const snapshot = buildTypedReportSnapshot({ projectType, values, activity, serviceLabel: 'Fixture Service', ...extra });
+    return buildReportV1Data(serviceRowForSnapshot(snapshot, {
+      service_line: line,
+      status: 'completed',
+      completed_at: '2026-06-11T15:00:00Z',
+      structured_notes: JSON.stringify({ visitOutcome: 'customer_declined', customerRecap: 'Today we stopped by, but service was not completed at the property.' }),
+    }), 'token-typed', stubKnex());
+  };
+
+  test.each(VISITS)('%s: the result and the timeline say the service was not completed', async (projectType, line, values, activity) => {
+    const data = await build(projectType, line, values, activity);
+    expect(data.visitOutcome).toBe('customer_declined');
+    expect(data.typedReport.todaysResult).toEqual({ headline: DECLINED_VISIT_COPY.headline, body: DECLINED_VISIT_COPY.body });
+    // Nothing was checked: no finding, no gauge.
+    expect(data.typedReport.findings).toEqual([]);
+    expect(data.activity).toBeNull();
+    for (const question of ['What did you find today?', 'What should I watch for next?', 'Is it working?']) {
+      expect(answerServiceReportQuestion({ question, data })).toBe(DECLINED_VISIT_COPY.body);
+    }
+    expect(answerServiceReportQuestion({ question: 'When is my next service?', data })).not.toBe(DECLINED_VISIT_COPY.body);
+    const end = data.visitTimeline.events.find((event) => event.type === 'service_completed');
+    expect(end).toMatchObject({ label: 'Visit ended', customerDescription: DECLINED_VISIT_COPY.timelineDescription });
+    expect(JSON.stringify([data.typedReport.todaysResult, data.visitTimeline, data.workflowEvents, data.summary])).not.toMatch(WORK_CLAIM);
+  });
+
+  test('the technician’s reviewed report is still the body', async () => {
+    const { todaysResult } = (await build('rodent_bait_station', 'rodent', { bait_consumption: 'Light' }, { indicatorKey: 'rodent_activity', label: 'Bait Station Activity', score: 2 }, { technicianReportBody: 'The customer asked us not to service today.' })).typedReport;
+    expect(todaysResult).toEqual({ headline: DECLINED_VISIT_COPY.headline, body: 'The customer asked us not to service today.', bodySource: 'technician_report' });
+  });
+
+  test('its copy passes the customer copy screen', () => {
+    expect(Object.values(DECLINED_VISIT_COPY).flatMap((line) => findBannedCustomerCopy(line))).toEqual([]);
+  });
+
+  test('a termite visit gets this card, not the station dashboard', async () => {
+    const prev = process.env.TERMITE_REPORT_V2;
+    process.env.TERMITE_REPORT_V2 = 'true';
+    try {
+      const values = { total_stations: '4', stations_checked: '0', termite_activity: 'None observed' };
+      const snapshot = buildTypedReportSnapshot({ projectType: 'termite_bait_station', values, serviceLabel: 'Fixture Service' });
+      const service = serviceRowForSnapshot(snapshot, { service_line: 'termite' });
+      const dashboard = (visitOutcome) => attachTermiteReportV2({ typedReport: snapshot, termiteBaitStage: 'monitoring', visitOutcome }, service).termiteReportV2;
+      expect(dashboard('customer_declined')).toBeUndefined();
+      expect(dashboard('completed')).toBeTruthy();
+    } finally {
+      if (prev === undefined) delete process.env.TERMITE_REPORT_V2;
+      else process.env.TERMITE_REPORT_V2 = prev;
+    }
   });
 });

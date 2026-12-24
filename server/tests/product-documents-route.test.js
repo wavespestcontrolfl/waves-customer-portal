@@ -12,8 +12,11 @@ jest.mock('../models/db', () => jest.fn(() => ({
   where: ({ id }) => ({ first: async (column) => { if (id.startsWith('e')) throw Object.assign(new Error('down'), { code: 'ECONNREFUSED' }); const row = mockCatalog.get(id); return row && { [column]: row[column] }; } }),
 })));
 jest.mock('../services/estimate-product-docs', () => ({ readProductDocument: jest.fn() }));
+jest.mock('../services/photos', () => ({ getPhotoBuffer: jest.fn() }));
 
 const express = require('express');
+const PhotoService = require('../services/photos');
+const { copyKey } = require('../services/product-document-cache');
 const { readProductDocument } = require('../services/estimate-product-docs');
 
 const id = (n, first = 'a') => `${first}${String(n).padStart(7, '0')}-0000-4000-8000-000000000000`;
@@ -27,7 +30,7 @@ beforeAll(async () => {
   server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
 });
 afterAll(() => new Promise((resolve) => { server.close(resolve); }));
-beforeEach(() => { jest.clearAllMocks(); readProductDocument.mockResolvedValue(PDF); });
+beforeEach(() => { jest.clearAllMocks(); readProductDocument.mockResolvedValue(PDF); PhotoService.getPhotoBuffer.mockRejectedValue(new Error('NoSuchKey')); });
 
 test('a signed-in technician reads the catalog\'s document, and its maker is asked once', async () => {
   mockCatalog.set(id(1), { label_url: 'https://maker.example/1.pdf', sds_url: 'https://maker.example/1-sds.pdf' });
@@ -76,4 +79,66 @@ test('the memory it keeps is bounded: the oldest file goes first', async () => {
   expect(readProductDocument).not.toHaveBeenCalled();
   await (await get(`${id(10)}/documents/label`)).arrayBuffer();
   expect(readProductDocument).toHaveBeenCalledTimes(1);
+});
+
+test('the SiteOne label its site will not hand a server comes from the copy the portal carries', async () => {
+  const siteOne = 'https://www.siteone.com/medias/sys_master/PimProductImages/assets/ProductAssets/US/LESCO/labelAsset/d00001542-label/d00001542-label.pdf';
+  mockCatalog.set(id(20), { label_url: siteOne });
+  expect((await get(`${id(20)}/documents/label`)).status).toBe(200);
+  const [[address]] = readProductDocument.mock.calls;
+  expect(address).toMatch(/^\/labels\//);
+  const bytes = await jest.requireActual('../services/estimate-product-docs').readProductDocument(address);
+  // The pages on file (dilution chart, perimeter, lawn rates) were read from exactly this file.
+  expect(require('crypto').createHash('sha256').update(bytes).digest('hex')).toBe('bb8c457a02cbc140caf4b82f0973a485e61b1a8f25eaf81da77e0fcd006dd50b');
+  const { labelSections } = require('../services/protocol-product-documents');
+  expect(labelSections({ name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120', formulation: 'flowable', label_url: siteOne }))
+    .toContainEqual({ title: 'Outside and perimeter', page: 18 });
+});
+
+test('a file its site will not hand a server comes from our stored copy, and the maker is not asked', async () => {
+  const url = 'https://www.siteone.com/medias/label.pdf';
+  const copy = Buffer.from('%PDF-1.7 our copy');
+  mockCatalog.set(id(21), { label_url: url });
+  PhotoService.getPhotoBuffer.mockResolvedValue({ buffer: copy });
+  const response = await get(`${id(21)}/documents/label`);
+  expect(response.status).toBe(200);
+  expect(Buffer.from(await response.arrayBuffer()).equals(copy)).toBe(true);
+  expect(PhotoService.getPhotoBuffer.mock.calls[0][0]).toBe(copyKey(url));
+  // The Mac script names its uploads the same way.
+  expect(copyKey(url)).toBe(`product-documents/${require('crypto').createHash('sha256').update(url).digest('hex')}.pdf`);
+  expect(readProductDocument).not.toHaveBeenCalled();
+});
+
+test('a stored copy that is not a PDF, or never arrives, falls through to the maker', async () => {
+  mockCatalog.set(id(22), { label_url: 'https://maker.example/22.pdf' });
+  PhotoService.getPhotoBuffer.mockResolvedValue({ buffer: Buffer.from('<html>') });
+  expect(Buffer.from(await (await get(`${id(22)}/documents/label`)).arrayBuffer()).equals(PDF)).toBe(true);
+
+  const { readDocument } = require('../services/product-document-cache');
+  PhotoService.getPhotoBuffer.mockReturnValue(new Promise(() => {}));
+  jest.useFakeTimers();
+  try {
+    const bytes = readDocument('https://maker.example/23.pdf');
+    await jest.advanceTimersByTimeAsync(10 * 1000);
+    expect((await bytes).equals(PDF)).toBe(true);
+    // The slow download is cancelled, not left running.
+    expect(PhotoService.getPhotoBuffer.mock.calls.at(-1)[1].signal.aborted).toBe(true);
+  } finally { jest.useRealTimers(); }
+});
+
+test('cancelling a storage read stops the download itself', async () => {
+  const { PassThrough } = require('stream');
+  const { S3Client } = require('@aws-sdk/client-s3');
+  const body = new PassThrough();
+  const send = jest.spyOn(S3Client.prototype, 'send').mockResolvedValue({ Body: body, ContentType: 'application/pdf' });
+  try {
+    const stop = new AbortController();
+    const read = jest.requireActual('../services/photos').getPhotoBuffer('product-documents/x.pdf', { maxBytes: 1024, signal: stop.signal });
+    body.write('%PDF-');
+    await new Promise(setImmediate);
+    stop.abort();
+    await expect(read).rejects.toThrow('Storage read aborted');
+    expect(body.destroyed).toBe(true);
+    expect(send.mock.calls[0][1]).toEqual({ abortSignal: stop.signal });
+  } finally { send.mockRestore(); }
 });

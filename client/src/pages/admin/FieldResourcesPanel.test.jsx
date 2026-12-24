@@ -33,7 +33,7 @@ describe("Schedule > Resources", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mix" }));
     expect(screen.getByText("Mix panel")).toBeVisible();
     expect(screen.getByRole("button", { name: "Identify" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Time clock and truck check" })).toHaveAttribute("href", "/admin/today");
+    expect(screen.getByRole("link", { name: "Truck check" })).toHaveAttribute("href", "/admin/today/truck-check");
     expect(screen.getByText("Staff document list")).toBeVisible();
   });
 

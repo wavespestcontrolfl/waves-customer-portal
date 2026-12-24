@@ -9,7 +9,8 @@
 //   1. cancels the live PaymentIntent (nobody can authenticate an off-session charge, and a
 //      live intent is a double-charge risk if the office collects another way), and
 //   2. raises ONE office alert whose wording says what happened to that intent.
-// Nothing here closes the alert: a person marks it done after collecting. Never throws, so a
+// Once the month is paid, payment-failed-alert-close.js closes the alert of a cancelled intent; any other outcome is a
+// person's to close. Never throws, so a
 // Stripe or alert failure for one customer cannot abort the billing loop.
 const logger = require('./logger');
 const { insertHealthAlert } = require('./health-alert-insert');
@@ -46,20 +47,20 @@ function variantCopy(outcome, dollars) {
     return {
       actions: [(who) => `check ${who}'s pending autopay charge`, (who) => `check ${who}'s autopay`],
       why: `The ${card} is still pending at Stripe; check it before doing anything.`,
-      line: 'The charge may still be completing: it is still pending at Stripe. Check it in Stripe before doing anything, and do not collect it another way until you know whether it went through.',
+      line: 'The charge may still be completing: it is still pending at Stripe. Check it in Stripe before doing anything, and do not collect it another way until you know whether it went through. Mark this alert done once it is settled.',
     };
   }
   if (outcome === 'unverified') {
     return {
       actions: [(who) => `cancel ${who}'s autopay charge in Stripe`, (who) => `cancel ${who}'s autopay in Stripe`],
       why: `The ${card} could not be cancelled; cancel it in Stripe before collecting any other way.`,
-      line: 'The original charge could NOT be cancelled at Stripe. Cancel it in Stripe before collecting any other way, or the customer could be charged twice.',
+      line: 'The original charge could NOT be cancelled at Stripe. Cancel it in Stripe before collecting any other way, or the customer could be charged twice. Mark this alert done once it is settled.',
     };
   }
   return {
     actions: [(who) => `collect ${who}'s autopay by hand`, (who) => `collect ${who}'s autopay`],
     why: `The bank must approve this ${card}; it was not collected and will not retry.`,
-    line: 'The stuck charge was cancelled at Stripe, so collect it by hand: reach the customer to approve it with their bank, or collect it another way.',
+    line: 'The stuck charge was cancelled at Stripe, so collect it by hand: reach the customer to approve it with their bank, or collect it another way. This alert closes once the month is paid.',
   };
 }
 
@@ -92,7 +93,6 @@ async function parkScaChargeForOffice(customer, err, { amount, source }) {
         severity: 'needs-you',
         link: `/admin/customers?customerId=${encodeURIComponent(customerId)}`,
         subject: { type: 'customer', id: customerId },
-        // Nothing closes this alert automatically: a person marks it done after collecting.
         doneWhen: 'collected_and_marked_done',
         who: 'person',
       }, {
@@ -100,7 +100,7 @@ async function parkScaChargeForOffice(customer, err, { amount, source }) {
         // not allowlisted and a policy-suppressed alert resolves { id: null, suppressed: true } with
         // no row; bell: true is the sanctioned site-level opt-in (notification-bell-policy.js).
         bell: true,
-        detail: `The customer's bank must approve this ${dollars ? `${dollars} ` : ''}card charge for ${name} (3D Secure), and an automatic charge cannot do that. It was not collected and will not retry on its own. No message was sent to the customer. ${copy.line} Nothing closes this alert automatically: mark it done after you have collected. Stripe PaymentIntent ${paymentIntentId || 'unknown'}${paymentId ? `, payment record ${paymentId}` : ''}.`,
+        detail: `The customer's bank must approve this ${dollars ? `${dollars} ` : ''}card charge for ${name} (3D Secure), and an automatic charge cannot do that. It was not collected and will not retry on its own. No message was sent to the customer. ${copy.line} Stripe PaymentIntent ${paymentIntentId || 'unknown'}${paymentId ? `, payment record ${paymentId}` : ''}.`,
         dedupeKey: scaParkedAlertKey(customerId, paymentIntentId || paymentId || 'unknown'),
         metadata: trigger,
       });
@@ -134,4 +134,4 @@ async function parkScaChargeForOffice(customer, err, { amount, source }) {
   }
 }
 
-module.exports = { parkScaChargeForOffice, scaParkedAlertKey };
+module.exports = { parkScaChargeForOffice, scaParkedAlertKey, KEY_PREFIX };

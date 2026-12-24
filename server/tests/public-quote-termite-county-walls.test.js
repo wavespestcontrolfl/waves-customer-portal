@@ -104,11 +104,11 @@ test('a revision and a replay of the saved draft count on the same length', asyn
   expect(baitOf(draft.engineResult.lineItems).pricingKnobs.baitLength).toMatchObject({ source: 'county_walls', feet: 300 });
   const revision = { termiteBaitWalls: { ...WALLS, aroundCageFt: 450 } };
   await setSavedBaitLength({ engineInputs: revision }, { address: ADDRESS, storedEstimateData: draft, storedEstimateRow: { address: ADDRESS } });
-  expect(price(revision)).toMatchObject({ perimeter: 300, stations: 20 });
-  expect(price({ termitePricingKnobs: termiteKnobSignalForReplay(draft) })).toMatchObject({ perimeter: 300, stations: 20 });
+  expect(price(revision)).toMatchObject({ perimeter: 300, stations: 16 });
+  expect(price({ termitePricingKnobs: termiteKnobSignalForReplay(draft) })).toMatchObject({ perimeter: 300, stations: 16 });
 });
 
-test('a draft with no county length stores its termite line as before, and a posted length is ignored', async () => {
+test('a draft with no county length keeps none, and a posted length is ignored', async () => {
   const draft = await savedDraft(undefined, { termiteBaitWalls: WALLS, enriched: { termiteBaitWalls: WALLS } });
-  expect(baitOf(draft.engineResult.lineItems)).not.toHaveProperty('pricingKnobs');
+  expect(baitOf(draft.engineResult.lineItems).pricingKnobs).not.toHaveProperty('baitLength');
 });

@@ -3,12 +3,15 @@ import AdminLink from "../../components/admin/AdminLink";
 import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { OpenRecordForAsk } from "../../hooks/useIntelligenceBarPageData";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
+import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
+import { keepLastList, readLastList, warmLastList } from "../../lib/adminReadCache";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 import { useEstimateSend } from "../../components/admin/EstimateSendDialog";
 import React, {
   useState,
   useEffect,
   useCallback,
+  useLayoutEffect,
   useRef,
   useMemo,
 } from "react";
@@ -17,10 +20,11 @@ import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
-import LeadHeardAbout, { HeardAboutSelect } from "../../components/admin/LeadHeardAbout";
+import LeadDetails from "../../components/admin/LeadDetails";
+import { HeardAboutSelect } from "../../components/admin/LeadHeardAbout";
 import LeadSourceCell from "../../components/admin/LeadSourceCell";
-import { LeadVisitDisclosure } from "../../components/admin/SourceVisitLinks";
 import useIsMobile from "../../hooks/useIsMobile";
+import { isAdminLogin } from "../../lib/adminAuth";
 import {
   ActionFeedback,
   Badge,
@@ -47,8 +51,6 @@ import {
   cn,
   useConfirmDialog,
 } from "../../components/ui";
-import { leadAddressUnverifiedNotice } from "../../lib/leadAddressUnverified";
-import { quizAnswerLine } from "../../lib/leadQuizAnswers";
 import { LOST_REASONS } from "../../lib/leadLostReasons";
 import { etDateString, formatETDateTime } from "../../lib/timezone";
 import { isConsultationVisit } from "../../lib/consultationVisit";
@@ -205,65 +207,10 @@ function ContactEvidenceExplanation({ activity }) {
   );
 }
 
-// leads.address may hold either a street-only line or a fully composed
-// "street, City, FL zip" string depending on which intake path wrote the row —
-// only append the standalone city/zip columns when the stored address doesn't
-// already carry them, so "…, Palmetto, FL 34221, Palmetto" can never render.
-// Containment is segment-wise, not substring: a city sharing the street name
-// ("123 Palmetto Rd" + city Palmetto) must still get its city appended.
 // The catalog-style service name when the server sends one
 // (GATE_LEAD_SERVICE_DISPLAY), else the text the lead was saved with.
 function leadServiceName(lead) {
   return lead.service_display || lead.service_interest || "";
-}
-
-function formatLeadAddress(lead) {
-  const address = String(lead?.address || "").trim();
-  const city = String(lead?.city || "").trim();
-  const zip = String(lead?.zip || "").trim();
-  if (!address) return [city, zip].filter(Boolean).join(", ");
-  const segments = address
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-  const parts = [address];
-  if (city && !segments.includes(city.toLowerCase())) parts.push(city);
-  if (zip && !segments.some((seg) => seg.split(/\s+/).includes(zip)))
-    parts.push(zip);
-  return parts.join(", ");
-}
-
-// Extra properties the visitor asked to have covered — the call-extraction
-// pipeline's extracted_data.additional_properties shape (address_line1/
-// address_line2/city/state/zip), which the quote-funnel web capture also
-// writes. Capture-only; each one is follow-up-quoted manually.
-// extracted_data arrives as jsonb or a string depending on the endpoint, so
-// parse defensively.
-function leadAdditionalProperties(lead) {
-  let data = lead?.extracted_data;
-  if (typeof data === "string") {
-    try {
-      data = JSON.parse(data);
-    } catch {
-      return [];
-    }
-  }
-  const list = data?.additional_properties;
-  if (!Array.isArray(list)) return [];
-  return list
-    .map((p) => {
-      if (typeof p === "string") return p.trim();
-      if (!p || !String(p.address_line1 || "").trim()) return "";
-      const region = [p.state, p.zip]
-        .map((v) => String(v || "").trim())
-        .filter(Boolean)
-        .join(" ");
-      return [p.address_line1, p.address_line2, p.city, region]
-        .map((v) => String(v || "").trim())
-        .filter(Boolean)
-        .join(", ");
-    })
-    .filter(Boolean);
 }
 
 // Open promises on this lead's calls (call_commitments) — same data the
@@ -537,41 +484,6 @@ function leadEstimateParams(lead) {
   return params;
 }
 
-// leads.extracted_data arrives as jsonb (object) or a JSON string depending on
-// which pipeline wrote it — parse defensively, never crash the row on bad data.
-function parseLeadExtractedData(raw) {
-  if (!raw) return {};
-  try {
-    const data = typeof raw === "string" ? JSON.parse(raw) : raw;
-    return data && typeof data === "object" ? data : {};
-  } catch {
-    return {};
-  }
-}
-
-// Declared "when do you want this handled?" from the marketing-site quote
-// forms (extracted_data.timeline, server/services/lead-timeline.js). The
-// urgency badge already reflects it; this is the customer's own wording.
-const TIMELINE_LABELS = {
-  now: "Today / ASAP",
-  this_week: "This week",
-  this_month: "This month",
-  browsing: "Just pricing it out",
-};
-
-// preferred_date_time is an ET wall-clock string with NO timezone
-// ("2026-04-20T14:00" — the call extraction stores Eastern local time).
-// Don't route it through new Date(): a non-Eastern browser would reinterpret
-// the zone. Format the stated wall clock directly and label it ET.
-function fmtPreferredDateTime(value) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(value));
-  if (!m) return String(value);
-  const [, y, mo, d, h, min] = m;
-  const hour = Number(h);
-  const h12 = hour % 12 || 12;
-  const ampm = hour >= 12 ? "PM" : "AM";
-  return `${Number(mo)}/${Number(d)}/${y}, ${h12}:${min} ${ampm} ET`;
-}
 function fmtCallDuration(seconds) {
   const s = Math.max(0, Math.round(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -806,17 +718,6 @@ function LeadCustomerPicker({ lead, selectedId, onPick }) {
     </div>
   );
 }
-// Preserves cents: for exact per-lead figures
-// (e.g. monthly value) where whole-dollar rounding would misstate the amount.
-function fmtMoneyExact(v) {
-  return v != null
-    ? "$" +
-        Number(v).toLocaleString("en-US", {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        })
-    : "--";
-}
 // Minutes in plain words: "under 1 min", "12 min", "3 h 5 min", "35 d 10 h".
 // A long wait reads as days, never as a clock past 24 hours ("850:19:00").
 function fmtTime(min) {
@@ -976,6 +877,28 @@ function leadFiltersFromParams(params) {
       params.get("builder_warranty") === "expiring" ? "expiring" : "",
   };
 }
+
+function leadListPath(filters, id, search) {
+  const params = new URLSearchParams();
+  const narrow = { ...filters, id, search: search.trim() };
+  ["id", "status", "search", "source_name", "builder_warranty", "start_date", "end_date"].forEach((key) => {
+    if (narrow[key]) params.set(key, narrow[key]);
+  });
+  const sortField = { received_oldest: "first_contact_at", source_desc: "source" }[filters.sort] || filters.sort;
+  params.set("sort", sortField);
+  params.set("order", ["name", "source", "received_oldest"].includes(filters.sort) ? "asc" : "desc");
+  params.set("page", filters.page);
+  params.set("limit", String(LEAD_PAGE_SIZE));
+  return `/admin/leads?${params}`;
+}
+
+// The open leads load before the Quotes tab is tapped. Quotes is an owner tab.
+export function warmTab() {
+  if (!isAdminLogin()) return undefined;
+  const path = leadListPath(leadFiltersFromParams(new URLSearchParams()), "", "");
+  return warmLastList(path, () => adminFetch(path));
+}
+
 function LeadFilterSummary({ filters, sourcePeriodLabel, phone, onShowAllLeads, onClearFilters }) {
   const details = [
     filters.source_name,
@@ -1221,27 +1144,23 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       // must never overwrite the current view's rows — only the newest
       // request commits.
       const requestId = ++leadsRequestRef.current;
+      const path = leadListPath(filters, linkedLeadId, debouncedSearch);
+      const showList = (list) => {
+        setLeads(list.leads || []);
+        setLeadsTotal(list.total || 0);
+        setConsultationGate(list.consultationLinksEnabled === true);
+      };
       try {
         if (!silent) {
+          const last = readLastList(path);
+          if (last) showList(last);
           setPipelineLoadError(null);
-          setPipelineLoadState("loading");
+          setPipelineLoadState(last ? "held" : "loading");
         }
-        const params = new URLSearchParams();
-        const narrow = { ...filters, id: linkedLeadId, search: debouncedSearch.trim() };
-        ["id", "status", "search", "source_name", "builder_warranty", "start_date", "end_date"].forEach((key) => {
-          if (narrow[key]) params.set(key, narrow[key]);
-        });
-        const sortField = { received_oldest: "first_contact_at", source_desc: "source" }[filters.sort] || filters.sort;
-        params.set("sort", sortField);
-        params.set("order", ["name", "source", "received_oldest"].includes(filters.sort) ? "asc" : "desc");
-        params.set("page", filters.page);
-        params.set("limit", String(LEAD_PAGE_SIZE));
-        const data = await adminFetch(`/admin/leads?${params}`);
+        const data = await adminFetch(path);
         if (requestId !== leadsRequestRef.current) return; // superseded
-        const total = data.total || 0;
-        setLeads(data.leads || []);
-        setLeadsTotal(total);
-        setConsultationGate(data.consultationLinksEnabled === true);
+        showList(data);
+        keepLastList(path, data);
         // A list reload follows every lead edit on this page — drop cached
         // availability so the expanded row re-probes against the edited lead
         // (Codex #4709 r7 P2). An in-flight mint keeps its entry. The 10-second
@@ -1313,13 +1232,15 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     loadTechs();
     loadServices();
   }, [loadTechs, loadServices]);
-  useEffect(() => {
+  // Before the first paint, so the last list never flashes a loading card. The refresh timer below
+  // ends with the same kind of effect: its cleanup must run before this read starts, not after.
+  useLayoutEffect(() => {
     void loadLeads();
   }, [loadLeads]);
   useEffect(() => {
     void loadSources();
   }, [loadSources]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const id = window.setInterval(() => {
       if (isPageVisible())
         void loadLeads({
@@ -1620,8 +1541,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             {{
               loading: "Loading leads…",
               error: "Lead results unavailable",
-              success: `${leadsTotal.toLocaleString("en-US")} ${leadsTotal === 1 ? "lead" : "leads"}`,
-            }[pipelineLoadState]}
+            }[pipelineLoadState] || `${leadsTotal.toLocaleString("en-US")} ${leadsTotal === 1 ? "lead" : "leads"}`}
           </div>
         </div>
         {pipelineLoadState === "loading" && (
@@ -1633,8 +1553,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             Loading leads…
           </Card>
         )}
-        {pipelineLoadState === "success" && (
-            <Card className="p-[0px]">
+        {["held", "success"].includes(pipelineLoadState) && (
+            <HoldUntilFresh held={pipelineLoadState === "held"}><Card className="p-[0px]">
               <Table
                 className="lead-queue-table table-fixed"
                 data-mode={columnMode}
@@ -1908,211 +1828,16 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                   {" "}
                                   <div className="flex-[1_1_300px]">
                                     {" "}
-                                    <h4 className="m-0 mb-[8px] text-zinc-900 text-ui-body">
-                                      Details
-                                    </h4>{" "}
-                                    <div className="text-ui-body text-ink-secondary">
-                                      {" "}
-                                      <div>
-                                        Service:{" "}
-                                        <span className="text-zinc-900 font-medium">
-                                          {leadServiceName(lead) || "--"}
-                                        </span>
-                                        {lead.service_display && lead.service_display !== lead.service_interest && (
-                                          <div className="text-ink-secondary">
-                                            From the lead: {lead.service_interest}
-                                          </div>
-                                        )}
-                                      </div>{" "}
-                                      <div>
-                                        Phone:{" "}
-                                        <span className="text-zinc-900">
-                                          {lead.phone || "--"}
-                                        </span>
-                                      </div>{" "}
-                                      <div>
-                                        Email:{" "}
-                                        <span className="text-zinc-900">
-                                          {lead.email || "--"}
-                                        </span>
-                                      </div>{" "}
-                                      <div>
-                                        Address:{" "}
-                                        <span className="text-zinc-900">
-                                          {formatLeadAddress(lead) || "--"}
-                                        </span>
-                                      </div>{" "}
-                                      {leadAddressUnverifiedNotice(lead) && (
-                                        <div className="mt-1 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-14 text-amber-900">
-                                          {leadAddressUnverifiedNotice(lead)}
-                                        </div>
-                                      )}{" "}
-                                      {leadAdditionalProperties(lead).length >
-                                        0 && (
-                                        <div>
-                                          Also cover:{" "}
-                                          <span className="text-zinc-900">
-                                            {leadAdditionalProperties(
-                                              lead,
-                                            ).join(" · ")}
-                                          </span>
-                                        </div>
-                                      )}{" "}
-                                      <div>
-                                        Type:{" "}
-                                        <span className="text-zinc-900">
-                                          {(lead.quote_path_label || lead.lead_type || "--").replace(/_/g, " ")}
-                                        </span>
-                                      </div>{" "}
-                                      <div>
-                                        First contact:{" "}
-                                        <span className="text-zinc-900">
-                                          {lead.first_contact_at
-                                            ? `${formatETDateTime(lead.first_contact_at)} ET`
-                                            : "--"}
-                                        </span>
-                                      </div>
-                                      <div>
-                                        Builder warranty:{" "}
-                                        <span className="text-zinc-900">
-                                          {lead.builder_warranty_provider ||
-                                          lead.builder_warranty_expires_on
-                                            ? [
-                                                lead.builder_warranty_provider,
-                                                lead.builder_warranty_expires_on
-                                                  ? // DATE column arrives as an
-                                                    // ISO string; slice the date
-                                                    // part instead of new Date()
-                                                    // (UTC midnight renders as
-                                                    // the previous ET day)
-                                                    `expires ${String(lead.builder_warranty_expires_on).slice(0, 10)}`
-                                                  : null,
-                                              ]
-                                                .filter(Boolean)
-                                                .join(" — ")
-                                            : "--"}
-                                        </span>{" "}
-                                        <Button
-                                          onClick={() => {
-                                            setFormData({
-                                              leadId: lead.id,
-                                              builder_warranty_provider:
-                                                lead.builder_warranty_provider ||
-                                                "",
-                                              builder_warranty_expires_on:
-                                                String(
-                                                  lead.builder_warranty_expires_on ||
-                                                    "",
-                                                ).slice(0, 10),
-                                            });
-                                            setShowModal("builderWarranty");
-                                          }}
-                                        >
-                                          {lead.builder_warranty_provider ||
-                                          lead.builder_warranty_expires_on
-                                            ? "Edit"
-                                            : "Set"}
-                                        </Button>
-                                      </div>
-                                      {lead.monthly_value && (
-                                        <div>
-                                          Monthly value:{" "}
-                                          <span className="text-zinc-700">
-                                            {fmtMoneyExact(lead.monthly_value)}
-                                          </span>
-                                        </div>
-                                      )}
-                                      {lead.transcript_summary && (
-                                        <div>
-                                          Notes:{" "}
-                                          <span className="text-zinc-900">
-                                            {lead.transcript_summary}
-                                          </span>
-                                        </div>
-                                      )}
-                                      <div className="my-3">
-                                        <div className="mb-1 font-medium text-zinc-900">Source evidence</div>
-                                        <LeadSourceCell evidence={lead.source_evidence} legacySource={lead.source_name} />
-                                        {lead.source_evidence?.basis && <p className="mb-0 mt-1">{lead.source_evidence.basis}</p>}
-                                        <LeadHeardAbout key={`heard-${lead.id}`} lead={lead} save={(answer) => saveHeardAbout(lead.id, answer)} />
-                                        <LeadVisitDisclosure key={lead.id} id={lead.id} read={adminFetch} />
-                                      </div>
-                                      {(() => {
-                                        const ex = parseLeadExtractedData(
-                                          lead.extracted_data,
-                                        );
-                                        const quoteFlags = [
-                                          ex.quote_requested &&
-                                            "Quote requested on call",
-                                          ex.quote_promised &&
-                                            "Quote promised to caller",
-                                        ].filter(Boolean);
-                                        const timelineLabel =
-                                          TIMELINE_LABELS[ex.timeline];
-                                        const quizLine = quizAnswerLine(
-                                          ex.quiz,
-                                        );
-                                        if (
-                                          !ex.pain_points &&
-                                          !ex.preferred_date_time &&
-                                          !timelineLabel &&
-                                          !quizLine &&
-                                          quoteFlags.length === 0
-                                        )
-                                          return null;
-                                        return (
-                                          <>
-                                            {quizLine && (
-                                              <div>
-                                                {quizLine.name}
-                                                {quizLine.answers ? ":" : ""}{" "}
-                                                <span className="text-zinc-900">
-                                                  {quizLine.answers}
-                                                </span>
-                                              </div>
-                                            )}
-                                            {timelineLabel && (
-                                              <div>
-                                                Wants service:{" "}
-                                                <span className="text-zinc-900">
-                                                  {timelineLabel}
-                                                </span>
-                                              </div>
-                                            )}
-                                            {ex.pain_points && (
-                                              <div>
-                                                Concerns:{" "}
-                                                <span className="text-zinc-900">
-                                                  {ex.pain_points}
-                                                </span>
-                                              </div>
-                                            )}
-                                            {ex.preferred_date_time && (
-                                              <div>
-                                                Preferred Time:{" "}
-                                                <span className="text-zinc-900">
-                                                  {fmtPreferredDateTime(
-                                                    ex.preferred_date_time,
-                                                  )}
-                                                </span>
-                                              </div>
-                                            )}
-                                            {quoteFlags.length > 0 && (
-                                              <div className="mt-[4px]">
-                                                {quoteFlags.map((f) => (
-                                                  <LeadBadge
-                                                    key={f}
-                                                    label={f}
-                                                    tone={"neutral"}
-                                                    className="mr-[6px]"
-                                                  />
-                                                ))}
-                                              </div>
-                                            )}
-                                          </>
-                                        );
-                                      })()}
-                                    </div>{" "}
+                                    <LeadDetails lead={lead} phone={columnMode === "phone"} read={adminFetch}
+                                      saveHeardAbout={(answer) => saveHeardAbout(lead.id, answer)}
+                                      onWarranty={() => {
+                                        setFormData({
+                                          leadId: lead.id,
+                                          builder_warranty_provider: lead.builder_warranty_provider || "",
+                                          builder_warranty_expires_on: String(lead.builder_warranty_expires_on || "").slice(0, 10),
+                                        });
+                                        setShowModal("builderWarranty");
+                                      }} />
                                     <LeadOwedPromises leadId={lead.id} />
                                     {leadCalls.length > 0 && (
                                       <div className="mt-[12px]">
@@ -2336,7 +2061,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                   )}
                 </TBody>
               </Table>{" "}
-            </Card>
+            </Card></HoldUntilFresh>
         )}
         {pipelineLoadState === "success" && leadsTotal > LEAD_PAGE_SIZE && (
           <TablePagination

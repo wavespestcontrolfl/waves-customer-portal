@@ -1230,6 +1230,8 @@ app.use('/api/integrations/commitments-worker', require('./routes/integrations-c
 app.use('/api/mcp', require('./routes/mcp'));
 // Owner MCP admin reads — Intelligence Bar read tools under an mcp_read key, gated.
 app.use('/api/mcp-admin', require('./routes/mcp-admin'));
+// The signed-in page and the glasses pass of its iPhone, gated.
+app.use('/api/admin/glasses', require('./routes/admin-glasses'));
 // External ops-cron findings → ops_digest bell rows — machine auth
 // (OPS_DIGEST_INGEST_TOKEN); 404 until the token is set.
 app.use('/api/ops/digest', require('./routes/ops-digest-ingest'));
@@ -1241,7 +1243,6 @@ app.use('/api/integrations/vendor-price-worker', require('./routes/integrations-
 app.use('/api/admin/kb', require('./routes/admin-kb'));
 app.use('/api/admin/company-facts', require('./routes/admin-company-facts'));
 app.use('/api/admin/notifications', require('./routes/admin-notifications'));
-app.use('/api/admin/claude-ideas', require('./routes/admin-claude-ideas'));
 app.use('/api/admin/needs-me', require('./routes/admin-needs-me'));
 app.use('/api/customer-notifications', require('./routes/customer-notifications'));
 // GATE_PORTAL_MESSAGES: the customer's Messages page (their portal thread with the office); 404 while dark.
@@ -1283,7 +1284,6 @@ app.use('/api/admin/prospects', require('./routes/admin-prospects'));
 // Trip link summary (staff only, read only).
 app.use('/api/admin/trip-link', require('./routes/admin-trip-link'));
 app.use('/api/admin/pricing-config', require('./routes/admin-pricing-config'));
-app.use('/api/admin/pest-pressure', require('./routes/admin-pest-pressure'));
 app.use('/api/admin/pricing-proposals', require('./routes/admin-pricing-proposals'));
 app.use('/api/admin/pricing-reality-check', require('./routes/admin-pricing-reality-check'));
 app.use('/api/admin/rate-review', require('./routes/admin-rate-review'));

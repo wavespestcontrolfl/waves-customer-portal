@@ -274,12 +274,11 @@ describe("Phase 3 PR 1: in-place SMS from office screens & AdminLayoutV2", () =>
       <MemoryRouter initialEntries={["/admin/reviews"]}>
         <LocationProbe />
         <CustomerSmsProvider isAdmin markReadOnOpen userId="admin-1">
-          <ReviewVelocityEngine />
+          <ReviewVelocityEngine view="pipeline" />
         </CustomerSmsProvider>
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: /Pipeline/i }));
     await screen.findByText("Taylor Brooks");
     const smsButtons = screen.getAllByRole("button", { name: "SMS" });
     expect(smsButtons).toHaveLength(1);

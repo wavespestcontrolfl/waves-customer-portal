@@ -72,14 +72,12 @@ function AdminBellRowContent({ n, isMobile, helpers, handlers }) {
   );
 }
 
-function AdminBellRow({ n, isMobile, helpers, handlers }) {
+function AdminBellRow({ n, isMobile, helpers, handlers, onClose }) {
   const [moreOpen, setMoreOpen] = useState(false);
   // Show full text unclamps the whole card (title, quote, body) and shows the stored detail.
   const [expanded, setExpanded] = useState(false);
   const href = helpers.linkFor(n);
   const unread = !n.read_at;
-  const canSendToClaude = Boolean(n.sendToClaude && handlers.sendRowToClaude);
-  const canCopyToClaude = Boolean(!n.sendToClaude && n.sendCopyToClaude && handlers.sendRowCopyToClaude);
   const area = helpers.areaChipLabel(n);
   const title = titleWithoutArea(helpers.displayTitle(n), area);
 
@@ -124,8 +122,6 @@ function AdminBellRow({ n, isMobile, helpers, handlers }) {
         setDetailOpen={setExpanded}
         reportLink={helpers.reportLinkFor(n)}
         allowDone={helpers.canMarkDone(n, 'admin')}
-        canSendToClaude={canSendToClaude}
-        canCopyToClaude={canCopyToClaude}
         moreOpen={moreOpen}
         setMoreOpen={setMoreOpen}
         onOpen={activateRow}
@@ -133,8 +129,7 @@ function AdminBellRow({ n, isMobile, helpers, handlers }) {
         onRunAction={(e, a) => handlers.runAction(e, n, a)}
         onDone={handlers.markDone}
         onOpenReport={handlers.openReport}
-        onSendToClaude={handlers.sendRowToClaude}
-        onSendCopyToClaude={handlers.sendRowCopyToClaude}
+        onAsked={onClose}
       />
     </div>
   );
@@ -211,7 +206,7 @@ function AdminBellBody({
           {group && <div className="admin-bell-group-band">{group}</div>}
           <div className="admin-bell-list">
             {items.map((n) => (
-              <AdminBellRow key={n.id} n={n} isMobile={isMobile} helpers={helpers} handlers={handlers} />
+              <AdminBellRow key={n.id} n={n} isMobile={isMobile} helpers={helpers} handlers={handlers} onClose={onClose} />
             ))}
           </div>
         </div>
@@ -248,7 +243,7 @@ function AdminBellBody({
 export default function AdminBellPanel({
   panelRef, isMobile, unreadCount, onClose, markAllRead,
   showPushStrip, pushEnabling, pushError, handleEnablePush,
-  actionNote, undoOffer, canUndo, undoSend,
+  actionNote,
   loading, loadFailed, notifications, groups, hasMore, loadingMore, moreFailed,
   loadNotifications, loadMore, helpers, handlers, doneProps, settingsHref,
 }) {
@@ -287,11 +282,6 @@ export default function AdminBellPanel({
       {actionNote && (
         <div role="status" className="admin-bell-status">
           <span>{actionNote}</span>
-          {undoOffer && canUndo && (
-            <button type="button" className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring" onClick={undoSend}>
-              Undo
-            </button>
-          )}
         </div>
       )}
       <div className="admin-bell-scroll">
