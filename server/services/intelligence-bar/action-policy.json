@@ -2343,6 +2343,14 @@
     "approval": "ui_confirm",
     "scope": "record"
   },
+  "charge_saved_card": {
+    "module": "charge-card-tools.js",
+    "domain": "customers",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
   "void_invoice": {
     "module": "void-invoice-tools.js",
     "domain": "customers",

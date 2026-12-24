@@ -11749,3 +11749,5 @@ Office messages for a technician (`technicians.can_use_office_messages`, off for
 Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown-alerts.js`): not a public route, listed because its router also serves the public VAPID key.
 - Staff-only `POST /api/admin/push/handled-alerts` (staff sign-in, technician or admin). Body `{ keys }`: the `alertKey` ids a Waves Admin iPhone still shows, 500 at most. Answers `{ handled }`: those of the signed-in person's own phones whose alert is read, done, dismissed or out of the feed. Unknown keys and another person's keys are left out, with no error.
 - `POST /api/admin/push/native-subscribe` also takes the optional `clearsAlerts: true` (Waves Admin 1.13 and later).
+
+**Intelligence Bar saved-card charge (`GATE_IB_CHARGE_SAVED_CARD`, owner 2026-12-24): no public route changes.** `POST /api/admin/invoices/:id/charge-card` keeps its guards, body, responses and status codes; its handler is now a named function so the Intelligence Bar can run the same code in process for the owner login. The new gate is read only by the Intelligence Bar.
