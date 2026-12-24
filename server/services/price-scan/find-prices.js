@@ -165,21 +165,27 @@ async function pricesFor(product, catalog, { conn, now, scoreVendorRows }) {
   const score = scoreVendorRows || require('../../routes/admin-inventory').scoreVendorRows;
   const [prices, generics, { items }] = await Promise.all([loadAllPrices(catalog, { conn, now }), loadGenerics(conn), loadItems({ conn, now, scoreVendorRows })]);
   const byId = new Map(products.map((p) => [p.id, p]));
-  const roots = [product, ...brandsOf(product, generics, byId)];
+  const brands = brandsOf(product, generics, byId);
+  const roots = [...brands, product]; // a generic is judged as the generic of its brands, before as a product of its own
   const advice = new Map();
   const rows = roots.flatMap((root) => pricesOf(root, prices, generics, { products }).filter((row) => {
-    if (advice.has(row.id)) return false;
-    advice.set(row.id, whatToDo(row, root, generics));
-    return true;
+    const [told, says] = [advice.get(row.id), whatToDo(row, root, generics)];
+    if (!told) advice.set(row.id, says);
+    else if (root !== product && says.action !== 'buy') told.action = says.action; // all right for one brand only: ask first
+    return !told;
   }));
-  const { mode, ranked } = score(rows.map(beforeTax), product);
-  const offers = newestOfEach(ranked.map((scored) => offerOf(scored, { mode, advice, byId })))
+  const offersOf = (list) => {
+    const { mode, ranked } = score(list.map(beforeTax), product);
+    return ranked.map((scored) => offerOf(scored, { mode, advice, byId }));
+  };
+  const current = new Set(newestOfEach(offersOf(rows)).map((offer) => offer.id));
+  const offers = offersOf(rows.filter((row) => current.has(row.id))) // what is sold out has no say in how the rest is compared
     .sort((a, b) => (a.rate ?? Infinity) - (b.rate ?? Infinity) || a.price - b.price);
   const related = generics.filter((g) => g.active && !g.former_name && roots.some((root) => root.id === g.product_id));
   const family = new Set([...roots, ...products.filter((p) => related.some((g) => isGenericProduct(p, g)))].map((p) => p.id));
   const paid = items.filter((item) => family.has(item.productId)).map(paidFor);
   return {
-    product: { id: product.id, name: product.name, genericOf: roots.slice(1).map((root) => root.name) },
+    product: { id: product.id, name: product.name, genericOf: brands.map((brand) => brand.name) },
     offers: offers.map((offer) => ({ ...offer, lessThanPaid: lessThanPaid(offer, paid) })), best: offers.find(canWin)?.id || null, paid,
   };
 }

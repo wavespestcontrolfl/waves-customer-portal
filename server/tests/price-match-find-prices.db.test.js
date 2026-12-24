@@ -205,6 +205,24 @@ describeDb('finding a better price', () => {
     expect((await find({ q: 'Zorvex SC' })).result.offers.map((o) => o.price)).toEqual([99]);
   });
 
+  test('searched by its own name, a generic of two brands goes by the approvals that stand, and asks first when they differ', async () => {
+    const best = async () => (await find({ q: 'Quillmark SC' })).result.offers.find((o) => o.price === 86);
+    await knex('approved_product_generics').where({ generic_name: 'Quillmark SC' }).update({ active: false });
+    await knex('approved_product_generics').insert({ product_name: 'Zorvex SC Plus', product_id: ids.plus, generic_name: 'Quillmark SC', buy_ok: true, approved_on: '2026-12-02' });
+    expect(await best()).toMatchObject({ action: 'buy', approvedOn: '2026-12-02' });
+    await knex('approved_product_generics').where({ product_id: ids.brand }).update({ active: true, buy_ok: false });
+    expect(await best()).toMatchObject({ action: 'ask_match' });
+  });
+
+  test('a sold-out jug has no say in how the piece packs are compared', async () => {
+    await knex('products_catalog').where({ id: ids.plus }).update({ container_size: '25 count', unit_size_oz: null });
+    await price(ids.plus, ids.store, 50, { quantity: '25 count' });
+    await price(ids.plus, ids.siteone, 40, { availability_status: 'out_of_stock' });
+    const found = await find({ q: 'Zorvex SC Plus' });
+    expect(found.result.offers).toMatchObject([{ price: 50, per: 'each', rate: 2 }]);
+    expect(bestOf(found).price).toBe(50);
+  });
+
   test('a listing SiteOne took down, read without a name, is not something to buy', async () => {
     await saveReadings(new Map([['70001', { status: 'missing' }]]), { conn: knex, now });
     expect((await find({ q: 'Zorvex SC' })).result.offers.map((o) => o.price)).toEqual([86]);

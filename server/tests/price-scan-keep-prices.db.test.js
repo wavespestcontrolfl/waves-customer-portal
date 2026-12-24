@@ -78,6 +78,15 @@ d('keeping the prices of the weekly check', () => {
     expect((await kept()).map((row) => Number(row.price))).toEqual([48, 50, 50]);
   }));
 
+  test('the same price from another seller, or with another guess, is news', () => seeded(async ({ other, run, kept }) => {
+    const guess = (amount, seller) => offer(other.id, { seller_name: seller, shipping: { amount, basis: 'estimated' } });
+    await run([guess(0, 'Walmart.com')]);
+    expect(await run([guess(15, 'Walmart.com')], new Date('2026-12-29T13:00:00Z'))).toBe(1);
+    expect(await run([guess(15, 'Somebody LLC')], new Date('2026-12-29T14:00:00Z'))).toBe(1);
+    expect(await run([guess(15, 'Somebody LLC')], new Date('2026-12-29T15:00:00Z'))).toBe(0);
+    expect(await kept()).toHaveLength(3);
+  }));
+
   test('back in stock at the same price a day later is kept again', () => seeded(async ({ other, run, kept }) => {
     await run([offer(other.id)]);
     await run([offer(other.id, { availability: 'out_of_stock' })], new Date('2026-12-29T13:00:00Z'));
