@@ -42,11 +42,13 @@ const open = (tab) => render(
     <Route element={<Outlet context={{ user: { role: 'admin' } }} />}><Route path="/admin/inventory" element={<InventoryPage />} /></Route>
   </Routes></MemoryRouter>,
 );
+const openVendor = async () => fireEvent.click(await screen.findByRole('button', { name: /Synthetic Vendor/ }));
 const sent = (part) => fetch.mock.calls.filter(([url, opts]) => opts?.method === 'POST' && String(url).endsWith(part)).map(([, opts]) => JSON.parse(opts.body));
 
 test('Auto-map asks before its paid search, and Cancel sends nothing', async () => {
   open('vendors');
-  fireEvent.click(await screen.findByRole('button', { name: 'Auto-map' }));
+  await openVendor();
+  fireEvent.click(screen.getByRole('button', { name: 'Auto-map' }));
   const ask = await screen.findByRole('dialog');
   expect(ask).toHaveTextContent('Search the web for up to 8 products at Synthetic Vendor? This is a paid AI search.');
   fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
@@ -56,6 +58,17 @@ test('Auto-map asks before its paid search, and Cancel sends nothing', async () 
   fireEvent.click(screen.getByRole('button', { name: 'Auto-map' }));
   fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Auto-map' }));
   await waitFor(() => expect(sent('/price-sync/auto-map')).toEqual([{ vendorId: 'v1', limit: 8 }]));
+});
+
+test('a vendor with nothing left to do shows its type and no next step', async () => {
+  const saved = VENDOR.nextAction;
+  try {
+    VENDOR.nextAction = 'Ready for manual seed review';
+    open('vendors');
+    const row = (await screen.findByText('Synthetic Vendor')).closest('li');
+    expect(row).toHaveTextContent('Distributor');
+    expect(row).not.toHaveTextContent('Ready for');
+  } finally { VENDOR.nextAction = saved; }
 });
 
 test('two taps on Import send the mappings once, and the result shows what was imported', async () => {
@@ -71,14 +84,16 @@ test('two taps on Import send the mappings once, and the result shows what was i
   expect(sent('/price-sync/mappings/import')).toHaveLength(1);
 });
 
-test('an old Prices link opens Vendors, where one card holds the login and the price status', async () => {
+test('an old Prices link opens Vendors, where one row says what is left to do and opens the login and the price status', async () => {
   open('price-sync');
-  const card = (await screen.findByText('Synthetic Vendor')).closest('.ui-card');
-  expect(card).toHaveTextContent('Login saved');
-  expect(card).toHaveTextContent('2 current prices · 1 best');
-  expect(card).toHaveTextContent('3 mapped · 1 verified');
-  expect(card).toHaveTextContent('manual csv');
-  expect(within(card).getByRole('button', { name: 'Edit login' })).toBeInTheDocument();
+  const row = (await screen.findByText('Synthetic Vendor')).closest('li');
+  expect(row).toHaveTextContent('Needs mapping');
+  expect(row).not.toHaveTextContent('2 current');
+  await openVendor();
+  expect(row).toHaveTextContent('2 current · 1 best');
+  expect(row).toHaveTextContent('3 mapped · 1 verified');
+  expect(row).toHaveTextContent('manual csv');
+  expect(within(row).getByRole('button', { name: 'Edit login' })).toBeInTheDocument();
   const main = within(screen.getByRole('navigation', { name: 'Inventory section' }));
   await waitFor(() => expect(main.getByRole('button', { current: 'page' })).toHaveTextContent('Vendors (3)'));
   for (const name of [/Prices/, /Approvals/, /Matching/]) expect(main.queryByRole('button', { name })).not.toBeInTheDocument();
