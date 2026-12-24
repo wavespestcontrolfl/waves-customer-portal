@@ -98,6 +98,7 @@ final class KokoroSpeakerTests: XCTestCase {
         for (text, words) in [
             ("Gate at 805 Oak St., unit #12.", "Gate at 805 Oak St., unit number 12."),
             ("You are at 1207 53rd Ave E, Bradenton.", "You are at 1207 53rd Ave East, Bradenton."),
+            ("Blvd W and 9th St. N, then Palm Dr S.", "Boulevard West and 9th St. North, then Palm Dr South."),
             ("Turn on Shakedown St. The dog is loose.", "Turn on Shakedown Street. The dog is loose."),
             ("St. Pete is far.", "St. Pete is far."),
             ("Be there at 9:30 AM on Tue.", "Be there at 9:30 A M on Tuesday."),

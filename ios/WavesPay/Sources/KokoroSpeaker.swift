@@ -235,8 +235,7 @@ final class KokoroSpeaker: WavesSpeaker {
         defer { fuse?.end(.speaking) }
         var all: [Float] = []
         for piece in SpokenText.pieces(words) {
-            // From 640 frames (16 s) in one go, the small model garbles the first second on the newest chips. `pieces` stays
-            // well under that.
+            // From 640 frames (16 s) in one go the first second comes out garbled on the newest chips: see `pieces`.
             guard let made = try? await maker.synthesizeDetailed(text: piece), made.samples.allSatisfy(\.isFinite),
                 made.acousticFrames < KokoroAneVocoderPrecision.float32Frames
             else { return nil }
@@ -337,23 +336,20 @@ enum SpokenText {
     /// Names it gets wrong, in the voice's own sound signs.
     static let sayAs = ["Nguyen": "wˈɪn", "nguyen": "wˈɪn", "Thibodeaux": "tˈɪbədˌO", "thibodeaux": "tˈɪbədˌO"]
 
-    private static let rules: [(NSRegularExpression, String)] = [
+    private static let sides: [(String, String)] = ["East", "West", "North", "South"].map { (#"\b(St|Ave|Avenue|Street|Rd|Dr|Ln|Ct|Blvd|Boulevard|Way|Pl|Ter|Terrace)(\.?) \#($0.prefix(1))\b"#, "$1$2 \($0)") }
+    private static let rules: [(NSRegularExpression, String)] = (sides + [
         (#"#\s*(?=\d)"#, "number "),
         // "Shakedown St." before a new sentence or at the end; "St. Pete" stays a saint.
         (#"(\b[A-Z][a-z]{2,}) St\.(?=$| (?:The|A|An|It|She|He|They|You|Your|Her|His|Their|I|We|Please|Two|One|Park|There)\b)"#, "$1 Street."),
         (#"\bBlvd\b\.?"#, "Boulevard"), (#"\bPkwy\b\.?"#, "Parkway"), (#"\bHwy\b\.?"#, "Highway"), (#"\bCir\b\.?"#, "Circle"),
         (#"\bTer\b\.?"#, "Terrace"), (#"\bTrl\b\.?"#, "Trail"), (#"\bApt\b\.?"#, "Apartment"), (#"\bSte\b\.?"#, "Suite"),
-        (#"\b(St|Ave|Avenue|Street|Rd|Dr|Ln|Ct|Blvd|Boulevard|Way|Pl|Ter|Terrace)(\.?) E\b"#, "$1$2 East"),
-        (#"\b(St|Ave|Avenue|Street|Rd|Dr|Ln|Ct|Blvd|Boulevard|Way|Pl|Ter|Terrace)(\.?) W\b"#, "$1$2 West"),
-        (#"\b(St|Ave|Avenue|Street|Rd|Dr|Ln|Ct|Blvd|Boulevard|Way|Pl|Ter|Terrace)(\.?) N\b"#, "$1$2 North"),
-        (#"\b(St|Ave|Avenue|Street|Rd|Dr|Ln|Ct|Blvd|Boulevard|Way|Pl|Ter|Terrace)(\.?) S\b"#, "$1$2 South"),
         (#"(\d)\s*(?:AM|am|a\.m\.)(?!\w)"#, "$1 A M"), (#"(\d)\s*(?:PM|pm|p\.m\.)(?!\w)"#, "$1 P M"),
         (#"\bgal\b\.?"#, "gallon"), (#"\bsq\.? ?ft\b\.?"#, "square feet"), (#"\bappt\b\.?"#, "appointment"),
         (#"(?i)\btmrw\b|\btmr\b|\b2morrow\b"#, "tomorrow"), (#"(?i)\bthx\b"#, "thanks"), (#"(?i)\bpls\b|\bplz\b"#, "please"),
         (#"\bu\b"#, "you"), (#"\br\b"#, "are"), (#"\bur\b"#, "your"), (#"(?i)\bb4\b"#, "before"), (#"(?i)\bmsg\b"#, "message"),
         (#"\bMon\b\.?(?=[ ,.]|$)"#, "Monday"), (#"\bTues?\b\.?"#, "Tuesday"), (#"\bWed\b\.?"#, "Wednesday"),
         (#"\bThu(?:rs?)?\b\.?"#, "Thursday"), (#"\bFri\b\.?"#, "Friday"),
-    ].map { (try! NSRegularExpression(pattern: $0.0), $0.1) }
+    ]).map { (try! NSRegularExpression(pattern: $0.0), $0.1) }
     /// Key by key, with the keys around it: "#0412" is not number 412.
     private static let code = try! NSRegularExpression(pattern: #"\b([Cc]ode(?: is| to [a-z ]+ is)?:? )([#*]?\d{3,8}[#*]?)(?!\w)"#)
     private static func key(_ c: Character) -> String { c == "#" ? "pound" : c == "*" ? "star" : String(c) }
