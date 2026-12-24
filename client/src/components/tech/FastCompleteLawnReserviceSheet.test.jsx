@@ -11,6 +11,7 @@ vi.mock('../../lib/service-photo-recovery', async (original) => ({
   ...(await original()), getServicePhotos: async () => ({ staged: true, photos: [] }),
 }));
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { isOnVisit, openLine, pickProduct, searchProducts } from './productLinesTestKit';
 import FastCompleteLawnReserviceSheet, {
   AREA_OPTIONS, LAWN_CONDITION_OPTIONS, TURF_ISSUE_OPTIONS, WEED_PRESSURE_OPTIONS,
 } from './FastCompleteLawnReserviceSheet';
@@ -106,7 +107,7 @@ async function openSheet(request = makeRequest(), props = {}) {
 }
 
 const tile = (name) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
-const editorFor = (name) => screen.getByRole('group', { name });
+const editorFor = (name) => openLine(name);
 const enterAmount = (name, amount) => fireEvent.change(within(editorFor(name)).getByLabelText('How much?'), { target: { value: String(amount) } });
 // A Treating-for chip (the same label also shows as a product row's "For" chip).
 const issue = (name) => within(screen.getByRole('heading', { name: 'Treating for' }).closest('section')).getByRole('button', { name });
@@ -151,9 +152,9 @@ describe('products', () => {
   test('the last lawn visit\'s products are suggestions that start off, and nothing is assumed applied', async () => {
     await openSheet();
     for (const name of ['Celsius WG', 'Talak 7.9%', 'Headway G']) {
-      expect(tile(name).getAttribute('aria-pressed')).toBe('false');
+      expect(isOnVisit(name)).toBe(false);
     }
-    expect(screen.queryByRole('group', { name: 'Celsius WG' })).toBeNull();
+    expect(screen.queryByLabelText('How much?')).toBeNull();
     expect(completeButton().disabled).toBe(true);
     expect(screen.getByText('Select at least one product.')).toBeTruthy();
   });
@@ -181,7 +182,7 @@ describe('products', () => {
     expect(within(headway).queryByText('last time')).toBeNull();
 
     // Typing over last time's amount clears the label.
-    fireEvent.change(within(celsius).getByLabelText('How much?'), { target: { value: '2' } });
+    enterAmount('Celsius WG', 2);
     expect(within(editorFor('Celsius WG')).queryByText('last time')).toBeNull();
   });
 
@@ -204,10 +205,7 @@ describe('products', () => {
   test('"+ Other product" adds any catalog product, blank, and it can be removed', async () => {
     const request = makeRequest();
     await readyVisit(request);
-    fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
-    const picker = screen.getByRole('dialog', { name: 'Add a product' });
-    // A last-visit product already on the sheet is not offered again.
-    fireEvent.click(within(picker).getByRole('button', { name: /Empty Jug Surfactant/ }));
+    pickProduct(/Empty Jug Surfactant/);
     const editor = editorFor('Empty Jug Surfactant');
     expect(within(editor).getByLabelText('How much?').value).toBe('');
     // An added product has no method preselected, and Complete waits for a tap.
@@ -218,7 +216,7 @@ describe('products', () => {
     enterAmount('Empty Jug Surfactant', 2);
     expect(screen.getByText('Empty Jug Surfactant shows 0 in stock. Update inventory, then tap Check stock.')).toBeTruthy();
     expect(completeButton().disabled).toBe(true);
-    fireEvent.click(within(editor).getByRole('button', { name: 'Remove' }));
+    fireEvent.click(within(editor).getByRole('button', { name: 'Didn’t use' }));
     expect(screen.queryByRole('group', { name: 'Empty Jug Surfactant' })).toBeNull();
     expect(completeButton().disabled).toBe(false);
   });
@@ -227,8 +225,7 @@ describe('products', () => {
     const restocked = { ...CONTEXT, products: CATALOG.map((p) => (p.id === 'empty' ? { ...p, inventory_on_hand: 64 } : p)) };
     const request = makeRequest({ context: [CONTEXT, restocked] });
     await readyVisit(request);
-    fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: /Empty Jug Surfactant/ }));
+    pickProduct(/Empty Jug Surfactant/);
     enterAmount('Empty Jug Surfactant', 2);
     fireEvent.click(within(within(editorFor('Empty Jug Surfactant')).getByRole('group', { name: 'How' })).getByRole('button', { name: 'Spot treatment' }));
     expect(completeButton().disabled).toBe(true);
@@ -237,15 +234,13 @@ describe('products', () => {
     expect(screen.queryByRole('button', { name: 'Check stock' })).toBeNull();
   });
 
-  test('a WaveGuard lawn callback (stockAdvisory) shows the 0-stock flag but never holds Complete', async () => {
+  test('a WaveGuard lawn callback (stockAdvisory) says nothing about stock and never holds Complete', async () => {
     const request = makeRequest({ context: { ...CONTEXT, stockAdvisory: true } });
     await readyVisit(request);
-    fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: /Empty Jug Surfactant/ }));
+    pickProduct(/Empty Jug Surfactant/);
     enterAmount('Empty Jug Surfactant', 2);
     fireEvent.click(within(within(editorFor('Empty Jug Surfactant')).getByRole('group', { name: 'How' })).getByRole('button', { name: 'Spot treatment' }));
-    expect(screen.getByText('0 in stock')).toBeTruthy();
-    expect(screen.queryByText(/shows 0 in stock/)).toBeNull();
+    expect(screen.queryByText(/in stock/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Check stock' })).toBeNull();
     expect(completeButton().disabled).toBe(false);
   });
@@ -254,7 +249,7 @@ describe('products', () => {
     const request = makeRequest({ context: { ...CONTEXT, lastVisit: null } });
     render(<FastCompleteLawnReserviceSheet service={SERVICE} request={request} onClose={() => {}} />);
     expect(await screen.findByText('No earlier lawn visit products on record. Add what you applied.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: '+ Other product' })).toBeTruthy();
+    expect(screen.getByLabelText('Search products')).toBeTruthy();
   });
 });
 
@@ -334,8 +329,7 @@ describe('application method and area', () => {
   test('an added product with more than one way has no default method, and Complete waits for a tap', async () => {
     const request = makeRequest({ context: { ...CONTEXT, products: CATALOG.map((p) => (p.id === 'empty' ? { ...p, inventory_on_hand: '50.0000' } : p)) } });
     await readyVisit(request);
-    fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: /Empty Jug Surfactant/ }));
+    pickProduct(/Empty Jug Surfactant/);
     for (const label of ['Spot treatment', 'Broadcast spray']) expect(pressed('Empty Jug Surfactant', label)).toBe('false');
     enterAmount('Empty Jug Surfactant', 1);
     expect(screen.getByText('Pick how Empty Jug Surfactant went down.')).toBeTruthy();
@@ -495,8 +489,7 @@ describe('where (per product)', () => {
     await openSheet();
     fireEvent.click(tile('Celsius WG'));
     where('Celsius WG', 'Side lawns');
-    fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: /Empty Jug Surfactant/ }));
+    pickProduct(/Empty Jug Surfactant/);
     expect(wherePressed('Empty Jug Surfactant')).toEqual(['Side lawns']);
   });
 
@@ -682,14 +675,13 @@ describe('rate (mirrors the pest sheet)', () => {
       { productId: 'celsius', name: 'Celsius WG', totalAmount: 1.5, amountUnit: 'oz', method: 'spot_treatment', areaValue: null, areaUnit: null, applicationRate: null, rateUnit: null },
     ]) });
     await readyVisit(request);
-    fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: /Empty Jug Surfactant/ }));
+    pickProduct(/Empty Jug Surfactant/);
     expect(rateInput('Empty Jug Surfactant').value).toBe('');
   });
 });
 
-describe('+ Other product is lawn-aware', () => {
-  test('the last visit\'s products lead, lawn products are listed, everything else waits behind Show other products', async () => {
+describe('the product search', () => {
+  test('the last visit\'s products lead, any product is found by name, and supplies are not products', async () => {
     const catalog = [
       ...CATALOG,
       { id: 'fert', name: 'Palm Fertilizer 8-2-12', category: 'fertilizer' },
@@ -698,17 +690,12 @@ describe('+ Other product is lawn-aware', () => {
       { id: 'sign', name: 'Yard Sign', category: 'supplies' },
     ];
     await openSheet(makeRequest({ context: { ...CONTEXT, products: catalog } }));
-    fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
-    const picker = screen.getByRole('dialog', { name: 'Add a product' });
-    const group = (title) => within(picker).getByRole('group', { name: title });
-    expect(within(group('Used on the last lawn visit')).getByRole('button', { name: /Celsius WG/ })).toBeTruthy();
-    expect(within(group('Lawn products')).getByRole('button', { name: /Palm Fertilizer 8-2-12/ })).toBeTruthy();
-    expect(within(group('Lawn products')).getByRole('button', { name: /Wetting Agent X/ })).toBeTruthy();
-    expect(within(picker).queryByText('Ant Bait Station')).toBeNull();
-    expect(within(picker).queryByText('Yard Sign')).toBeNull();
-    fireEvent.click(within(picker).getByRole('button', { name: 'More' }));
-    expect(within(group('Other products')).getByRole('button', { name: /Ant Bait Station/ })).toBeTruthy();
-    expect(within(picker).queryByText('Yard Sign')).toBeNull();
+    // The last visit's products are the lines; the rest is found by name.
+    expect(isOnVisit('Celsius WG')).toBe(false);
+    expect(within(searchProducts('palm')).getByRole('button', { name: /Palm Fertilizer 8-2-12/ })).toBeTruthy();
+    expect(within(searchProducts('wetting')).getByRole('button', { name: /Wetting Agent X/ })).toBeTruthy();
+    expect(within(searchProducts('ant bait')).getByRole('button', { name: /Ant Bait Station/ })).toBeTruthy();
+    expect(searchProducts('yard sign')).toBeNull();
   });
 });
 
@@ -824,8 +811,7 @@ describe('the /complete body', () => {
   test('clearing a Treating-for chip drops it from every row, and a non-pesticide row records no target', async () => {
     const request = makeRequest();
     await readyVisit(request);
-    fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: /Empty Jug Surfactant/ }));
+    pickProduct(/Empty Jug Surfactant/);
     expect(within(editorFor('Empty Jug Surfactant')).queryByRole('group', { name: 'For' })).toBeNull();
     fireEvent.click(issue('Sedge'));
     forTarget('Celsius WG', 'Sedge');
@@ -835,7 +821,7 @@ describe('the /complete body', () => {
     // Picking Dollarweed again does not revive Celsius's old Dollarweed target.
     fireEvent.click(issue('Dollarweed'));
     expect(within(within(editorFor('Celsius WG')).getByRole('group', { name: 'For' })).getByRole('button', { name: 'Dollarweed' }).getAttribute('aria-pressed')).toBe('false');
-    fireEvent.click(within(editorFor('Empty Jug Surfactant')).getByRole('button', { name: 'Remove' }));
+    fireEvent.click(within(editorFor('Empty Jug Surfactant')).getByRole('button', { name: 'Didn’t use' }));
     fireEvent.click(issue('Sedge'));
     expect(screen.getByText('Pick what Celsius WG was for.')).toBeTruthy();
     expect(completeButton().disabled).toBe(true);

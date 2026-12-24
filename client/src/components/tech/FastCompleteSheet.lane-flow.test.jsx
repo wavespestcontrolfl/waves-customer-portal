@@ -11,6 +11,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { pickProduct } from './productLinesTestKit';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
@@ -93,9 +94,7 @@ async function openSheet(request, service = SERVICE) {
 }
 
 function addProduct(name, amount, how = null) {
-  fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-  fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
-  fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: new RegExp(`^${name}\\b`) }));
+  pickProduct(name);
   const editor = screen.getByRole('group', { name });
   if (how) fireEvent.click(within(within(editor).getByRole('group', { name: 'How' })).getByRole('button', { name: how }));
   fireEvent.change(within(editor).getByLabelText('How much?'), { target: { value: amount } });
@@ -131,7 +130,7 @@ describe('the lane record on the sheet', () => {
     const request = makeRequest();
     await openSheet(request);
     // Never the pest house mix.
-    expect(screen.getByText('None selected')).toBeTruthy();
+    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
     addProduct('Temprid FX', '1');
     await generate();
     expect(request.bodies('/lane-facts')).toEqual([{ note: NOTE }]);
@@ -584,6 +583,10 @@ describe('an area add-on visit', () => {
     const request = makeRequest({ visit, lane: key, laneFacts: read });
     await open(request);
     expect(await screen.findByText('Enter the treated square feet for Snapshot 2.5TG: see Area treated.')).toBeTruthy();
+    // Its line has no amount to type: the total follows the area and rate.
+    fireEvent.click(within(screen.getByRole('group', { name: 'Snapshot 2.5TG' })).getByRole('button'));
+    expect(screen.queryByLabelText(/amount/i)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Didn’t use' })).toBeTruthy();
     const rateBox = screen.getByLabelText('Rate, lb per 1,000 sq ft');
     expect(rateBox.value).toBe('3.45');
     fireEvent.change(rateBox, { target: { value: '5' } });
@@ -642,7 +645,7 @@ describe('the visit the tech tapped', () => {
     const visit = { ...VISIT, serviceType: 'Mud Dauber Removal', serviceKey: 'mud_dauber_removal', isCallback: true };
     const request = makeRequest({ visit, lane: 'mud_dauber_removal' });
     await openSheet(request, { ...SERVICE, serviceType: 'Mud Dauber Removal', laneKey: 'mud_dauber_removal' });
-    expect(screen.getByText('None selected')).toBeTruthy();
+    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
     expect(screen.queryByText(/Taurus SC/)).toBeNull();
   });
 });

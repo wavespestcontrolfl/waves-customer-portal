@@ -155,7 +155,7 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     say('okay so I did the perimeter outside for ants and roaches, Taurus six ounces,', 'five grams of the Advion gel, light activity, 120 linear feet,', 'note for the office the gate code changed, and some other stuff');
 
     // Products: the house row's amount changes, the other product is added like "+ Other product".
-    expect(await screen.findByRole('button', { name: /^Taurus SC — 6 fl oz/ })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: /^Taurus SC — .*6 fl oz/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /^Advion Ant Bait Gel — 5 g/ })).toBeTruthy();
     // Visit taps.
     for (const name of ['Ants', 'Roaches', 'Outside', 'Perimeter spray', 'Light']) {
@@ -215,7 +215,7 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     say('Taurus six grams');
     const check = await screen.findByRole('region', { name: 'Check' });
     expect(within(check).getByText('Heard “Taurus six grams” — enter the amount for Taurus SC.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Taurus SC — 1¾ tsp/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Taurus SC — ¾ gal · 1¾ tsp/ })).toBeTruthy();
     expect(completeButton().disabled).toBe(true);
   });
 
@@ -366,17 +366,6 @@ describe('FastCompleteSheet voice fill, gate on', () => {
 
   // The advisory Check stock waits for a voice capture like every other control (codex r1
   // on #6355): another tap would drop words still in flight.
-  test('stockAdvisory: the Check stock beside a 0-in-stock line waits for the voice capture', async () => {
-    const products = CATALOG.map((p) => (p.id === 'taurus' ? { ...p, inventory_unit: 'fl_oz', inventory_on_hand: '0.0000' } : p));
-    await openSheet(makeRequest({ products, context: { stockAdvisory: true } }));
-    expect(screen.getByText('Taurus SC shows 0 in stock. You can still send. The office will restock it.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Check stock' }).disabled).toBe(false);
-    setDictation({ listening: true, mode: 'speech' });
-    expect(screen.getByRole('button', { name: 'Check stock' }).disabled).toBe(true);
-    setDictation({ listening: false });
-    expect(screen.getByRole('button', { name: 'Check stock' }).disabled).toBe(false);
-  });
-
   test('live browser speech holds Complete until the words are in', async () => {
     await openSheet(makeRequest());
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));

@@ -359,7 +359,8 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
     const stageCall = calls.find((c) => c.path.endsWith('/stage-complete'));
     expect(stageCall.body.idempotencyKey).not.toBe('idem-undo-1');
     expect(stageCall.body.autoReportContext.rawNote).toBe('Treated foundation, swept webs, and spot-treated kitchen entry.');
-    expect(stageCall.body.sendCompletionSms).toBe(false);
+    // The completion text always goes (owner 2026-12-24), whatever an older draft says.
+    expect(stageCall.body.sendCompletionSms).toBe(true);
     expect(stageCall.body.requestReview).toBe(false);
     expect(stageCall.body.reentryExteriorMinutes).toBe(45);
     expect(stageCall.body.reentryInteriorMinutes).toBe(90);

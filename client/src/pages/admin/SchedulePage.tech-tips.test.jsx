@@ -2,7 +2,7 @@
 // matches above keyword matches above copy matches (so a tech typing the
 // vocabulary they use at the truck lands on the right tip first), and the
 // option subtext is the copy's first sentence, trimmed.
-import { describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { parkTaggedNoteLines, stripParkedTaggedLines, TECH_TIP_MAX } from './SchedulePage.jsx';
 import { rankTechTips, techTipSubtext, techTipSentLabel, techTipYardLine, techTipSourceLabels } from '../../lib/tech-tips';
 
@@ -53,6 +53,11 @@ describe('techTipSubtext', () => {
 });
 
 describe('techTipSentLabel', () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-24T16:00:00Z')); });
+  afterEach(() => { vi.useRealTimers(); });
+  test('names the year of a tip sent in another year', () => {
+    expect(techTipSentLabel('2025-08-03')).toBe('sent Aug 3, 2025');
+  });
   test('formats the calendar day itself, never the previous ET evening', () => {
     expect(techTipSentLabel('2026-08-03')).toBe('sent Aug 3');
     expect(techTipSentLabel('2026-11-01')).toBe('sent Nov 1');

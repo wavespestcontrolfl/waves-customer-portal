@@ -52,14 +52,13 @@ describe('Fast Complete shared parts', () => {
     expect(Parts.unitLabel('fl_oz')).toBe('fl oz');
   });
 
-  it('renders a product tile with the stock flag and its aria props', () => {
+  it('renders a product tile with its aria props and nothing about stock', () => {
     const row = { name: 'Taurus SC', active: true, added: false, product: { inventory_on_hand: 0, inventory_unit: 'oz' } };
     render(<Parts.ProductTileButton row={row} detail="4 fl oz" ariaProps={{ 'aria-pressed': true }} onClick={() => {}} />);
     const tile = screen.getByRole('button', { name: /Taurus SC/ });
     expect(tile.getAttribute('aria-pressed')).toBe('true');
-    expect(tile.className).toContain('tech-visit-product--stock');
     expect(tile.textContent).toContain('4 fl oz');
-    expect(tile.textContent).toContain('0 in stock');
+    expect(tile.textContent).not.toContain('in stock');
   });
 
   // The lawn sheet records no typed rate and gives AmountRow no rate unit; every

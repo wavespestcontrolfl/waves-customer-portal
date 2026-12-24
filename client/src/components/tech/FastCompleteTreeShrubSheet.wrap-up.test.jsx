@@ -122,11 +122,10 @@ describe('wrapUp key in the context', () => {
     await openSheet(request);
     fireEvent.change(await screen.findByLabelText('Adjust time on site (minutes)'), { target: { value: '40' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Increase Exterior (dry-down) by 5 minutes' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Send completion text' }));
     fireEvent.change(screen.getByLabelText('Review request timing'), { target: { value: 'customer_requested' } });
     const body = await complete(request);
     expect(body).toMatchObject({
-      sendCompletionSms: false, requestReview: true, includePayLink: true, reviewTiming: 'customer_requested', reviewDelayMinutes: 0, reviewScheduledFor: null,
+      sendCompletionSms: true, requestReview: true, includePayLink: true, reviewTiming: 'customer_requested', reviewDelayMinutes: 0, reviewScheduledFor: null,
       timeOnSite: 40, reentryExteriorMinutes: 35,
     });
     expect(body).not.toHaveProperty('reentryInteriorMinutes');
@@ -158,7 +157,7 @@ describe('while the review send time is being re-checked', () => {
   test('the form, Complete and Close are inert, a second tap does nothing, and nothing is posted', async () => {
     const onClose = vi.fn();
     const request = await startHeldComplete({ onClose });
-    expect(screen.getByRole('checkbox', { name: 'Send completion text' }).matches(':disabled')).toBe(true);
+    expect(screen.getByRole('checkbox', { name: 'Send review request' }).matches(':disabled')).toBe(true);
     expect(screen.getByRole('button', { name: /^Chelated Iron Plus/ }).closest('fieldset').disabled).toBe(true);
     const reads = () => opened(request).filter((path) => path.startsWith('/admin/reviews/send-time-preview')).length;
     const before = reads();
