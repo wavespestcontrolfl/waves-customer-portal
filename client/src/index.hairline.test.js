@@ -81,3 +81,14 @@ describe("zero-specificity admin preflight resets", () => {
     expect(stripped.trim()).toBe("");
   });
 });
+
+describe("staff sign-in page height", () => {
+  const css = fs.readFileSync(path.resolve(HERE, "index.css"), "utf8");
+
+  test("does not follow the keyboard or visual-viewport pan, which shook the page while pasting a code", () => {
+    const rule = css.match(/html\.admin-app \.admin-auth-page \{[^}]*\}/);
+    expect(rule).not.toBeNull();
+    expect(rule[0]).toContain("min-height: 100dvh;");
+    expect(rule[0]).not.toMatch(/var\(--(admin|vv|keyboard)-/);
+  });
+});
