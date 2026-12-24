@@ -318,7 +318,8 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
 
     expect(dash.results[0]).toMatchObject({ aioPresent: true, sourcesRead: false, wavesCited: false });
     expect(dash.results[1]).toMatchObject({ aioPresent: false, sourcesRead: false });
-    expect(dash).toMatchObject({ total: 2, withAIO: 1, withSources: 0, wavesCited: 0, quickWins: [] });
+    // Both were checked: the second is a page read that showed no AI Overview.
+    expect(dash).toMatchObject({ total: 2, checked: 2, withAIO: 1, withSources: 0, wavesCited: 0, quickWins: [] });
     // The latest row must be one that says something about an AI Overview: the empty row a failed check leaves is skipped.
     expect(seenSql[0]).toContain("jsonb_exists(serp_features, 'ai_overview')");
   });
@@ -333,8 +334,9 @@ describe('AIOverviewTracker.trackDaily deduplication', () => {
 
     const dash = await AIOverviewTracker.getDashboard();
 
-    expect(dash.results[1]).toMatchObject({ aioPresent: false, sourcesRead: false, wavesCited: false, sources: [] });
-    expect(dash).toMatchObject({ total: 2, withAIO: 1, withSources: 1, wavesCited: 0, citationCounts: { 'orkin.com': 1 } });
+    // Never checked is not "no AI Overview": the row and the count say it was not looked for.
+    expect(dash.results[1]).toMatchObject({ checked: false, aioPresent: false, sourcesRead: false, wavesCited: false, sources: [] });
+    expect(dash).toMatchObject({ total: 2, checked: 1, withAIO: 1, withSources: 1, wavesCited: 0, citationCounts: { 'orkin.com': 1 } });
     expect(dash.quickWins.map((r) => r.keyword)).toEqual(['pest control bradenton']);
   });
 

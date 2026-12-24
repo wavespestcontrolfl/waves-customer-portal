@@ -440,6 +440,31 @@ describe('checkKeyword', () => {
     expect(dash.summary).toMatchObject({ total: 2, checked: 2, onPageOne: 1 });
   });
 
+  test('getDashboard calls a stand-in position past the first ten neither an entry to page one nor an exit from it', async () => {
+    const page = JSON.stringify({ ai_overview: false, faq: false });
+    const row = (check_date, organic_position, serp_features = page) => ({
+      check_date, organic_position, map_pack_position: null, serp_features, ai_overview_cited: false, competitor_positions: [],
+    });
+    const standIn = (check_date, organic_position) => row(check_date, organic_position, JSON.stringify({ fallback: 'gsc' }));
+    const keywords = ['far-then-off', 'off-then-far', 'near-then-off', 'off-then-near'].map((id) => (
+      { id: `kw-${id}`, keyword: `lawn care ${id} town`, primary_city: 'Bradenton', priority: 1 }
+    ));
+
+    const dash = await dashboardAt('2026-12-20T15:00:00Z', keywords, {
+      // An average of 40 was never page one, so the page read that does not find Waves lost nothing.
+      'kw-far-then-off': [row('2026-12-20', null), standIn('2026-12-13', 40)],
+      'kw-off-then-far': [standIn('2026-12-20', 40), row('2026-12-13', null)],
+      // An average inside the first ten is page one, so these two did leave and enter it.
+      'kw-near-then-off': [row('2026-12-20', null), standIn('2026-12-13', 6)],
+      'kw-off-then-near': [standIn('2026-12-20', 6), row('2026-12-13', null)],
+    });
+
+    expect(dash.rankings.map((r) => r.movement)).toEqual(['unranked', 'unranked', 'lost', 'new']);
+    // The stand-in keeps its number on the row; the counts follow the movement.
+    expect(dash.rankings[1]).toMatchObject({ currentPosition: 40, previousPosition: null, delta: null });
+    expect(dash.summary).toMatchObject({ total: 4, checked: 4, onPageOne: 1, improving: 1, declining: 1 });
+  });
+
   test('reuses an already-populated same-day snapshot without calling DataForSEO or counting as newly tracked', async () => {
     const db = require('../models/db');
     const kwP1 = { id: 'kw-p1', keyword: 'pest control bradenton', primary_city: 'Bradenton', priority: 1 };
