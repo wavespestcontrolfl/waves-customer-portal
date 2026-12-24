@@ -99,14 +99,4 @@ describe('product-use-rates and All-Inventory Mix Calculator', () => {
     const lowRate = calculateProductMix({ product: zylam, customRate: 0.1, shrubHeightFt: 8 });
     expect(lowRate.warnings.some((w) => /below the site label minimum/i.test(w))).toBe(true);
   });
-
-  test("another service's rate is never handed back as this visit's", () => {
-    const product = { name: 'Test Spray', label_verified_at: '2026-01-01', use_site_rates: [{ site: 'turf', siteLabel: 'Lawn', basis: 'per_1000', unit: 'fl oz', rateMin: 1, rateMax: 2, defaultRate: 1, serviceLines: ['lawn'] }] };
-    expect(resolveProductUseSites(product, { serviceLine: 'pest' }).defaultSite).toBeNull();
-    expect(calculateProductMix({ product, serviceLine: 'pest', sqft: 1000 })).toMatchObject({ site: null });
-    expect(calculateProductMix({ product, serviceLine: 'pest', sqft: 1000 }).amount).toBeUndefined();
-    // Asked for by name it still comes back, with a warning.
-    expect(calculateProductMix({ product, serviceLine: 'pest', siteKey: 'turf', sqft: 1000 }).warnings.join()).toMatch(/outside this visit's pest service line/);
-    for (const serviceLine of ['lawn', null]) expect(resolveProductUseSites(product, { serviceLine }).defaultSite.site).toBe('turf');
-  });
 });

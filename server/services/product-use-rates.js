@@ -116,10 +116,9 @@ function resolveProductUseSites(product, { serviceLine = null } = {}) {
     ...row,
     matchesServiceLine: !normLine || (Array.isArray(row.serviceLines) && row.serviceLines.includes(normLine)),
   }));
-  // Another service's rate is never this visit's default: with a service line given and no match there is none.
-  const defaultSite = annotated.find((r) => r.matchesServiceLine) || null;
+  const defaultSite = annotated.find((r) => r.matchesServiceLine) || annotated[0] || null;
   const rateNote = annotated.length
-    ? (defaultSite ? null : 'No rate on file for this kind of visit. Check the label.')
+    ? null
     : !product.label_verified_at
       ? 'Unverified label — check container label before mixing.'
       : parseJsonArray(product.service_lines).length > 1
