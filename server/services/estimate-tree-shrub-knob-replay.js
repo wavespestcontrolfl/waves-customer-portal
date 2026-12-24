@@ -625,9 +625,16 @@ function storedSpacingKnobs(stamp) {
   return Number(stamp.spacingFt) > 0 ? { spacingFt: Number(stamp.spacingFt), lineAllowanceFt: Number(stamp.lineAllowanceFt) || 0 } : {};
 }
 
+// A quote that kept only its inputs and asks for termite bait was sold before the 20 ft rule, the same reading as the
+// 2026-11-28 termite discount stamp: an empty snapshot keeps its old spacing and pins nothing else.
+function inputsOnlyTermiteKnobs(estData) {
+  const kept = require('./estimate-result-container').storedEstimateContainer(estData);
+  return !kept && require('./estimate-floor-signal-replay').storedRequestsTermiteBait(estData) ? {} : null;
+}
+
 function termiteKnobSignalForReplay(estData = {}) {
   const stored = storedTermiteResult(estData);
-  if (!stored) return null;
+  if (!stored) return inputsOnlyTermiteKnobs(estData);
   const stamp = stored.stamp && typeof stored.stamp === 'object' ? stored.stamp : null;
   const stampedCost = stamp ? Number(stamp.stationCost) : NaN;
   if (Number.isFinite(stampedCost) && stampedCost > 0) {

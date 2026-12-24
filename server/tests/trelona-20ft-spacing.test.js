@@ -86,6 +86,15 @@ describe('a saved quote', () => {
     expect(draft.draftEstimateData.result.results.tmBait).toMatchObject({ sta: 17, ti: 510 });
   });
 
+  test('that kept only its inputs replays at 15 ft; one with stored prices and no termite line pins nothing', () => {
+    const { extractEngineInputs } = require('../routes/estimate-public');
+    const engineInputs = { homeSqFt: 2500, stories: 1, lotSqFt: 9000, propertyType: 'single_family', services: { termite: { ...PLAN } } };
+    const replayed = bait(generateEstimate(extractEngineInputs({ engineInputs })));
+    expect([replayed.stations, replayed.installation.price, replayed.annual]).toEqual([17, 510, 349]);
+    expect(termiteKnobSignalForReplay({ engineInputs, result: { lineItems: [{ service: 'pest_control' }] } })).toBeNull();
+    expect(termiteKnobSignalForReplay({ engineInputs: { services: { pest: {} } } })).toBeNull();
+  });
+
   test('on Advance stays at 10 ft', () => {
     expect(priceTermiteBait({}, { system: 'advance', perimeterLF: 224 }).stations).toBe(23);
     expect(priceTermiteBait({}, { system: 'advance', perimeterLF: 224, knobs: { system: 'advance', stationCost: 13.16 } }).stations).toBe(23);
