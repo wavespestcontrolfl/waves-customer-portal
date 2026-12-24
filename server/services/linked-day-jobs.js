@@ -80,7 +80,8 @@ function ownInvoiceReason(job, { payer, invoiced, sibling, annualCovered }) {
   return plain && sibling === 'none' ? null : 'Own invoice';
 }
 
-// The jobs an invoice already bills, by any of the links an invoice has to a visit. A refunded one counts: those are
+// The jobs an invoice already bills, by the links an invoice has to a visit (a combined first-application invoice is
+// siblingCoverageForSchedule's to judge). A refunded one counts: those are
 // billed again by hand.
 async function invoicedIds(conn, ids) {
   const { rows } = await conn.raw(`
@@ -88,8 +89,7 @@ async function invoicedIds(conn, ids) {
       select scheduled_service_id as job_id, id as invoice_id from invoices where scheduled_service_id = any(:ids::uuid[])
       union select sr.scheduled_service_id, i.id from service_records sr join invoices i on i.service_record_id = sr.id where sr.scheduled_service_id = any(:ids::uuid[])
       union select scheduled_service_id, invoice_id from visit_completion_packet_items where scheduled_service_id = any(:ids::uuid[])
-      union select scheduled_service_id, invoice_id from visit_billing_dispositions where scheduled_service_id = any(:ids::uuid[])
-      union select id, first_application_invoice_id from scheduled_services where id = any(:ids::uuid[]))
+      union select scheduled_service_id, invoice_id from visit_billing_dispositions where scheduled_service_id = any(:ids::uuid[]))
     select distinct b.job_id from bills b join invoices i on i.id = b.invoice_id where i.status not in ('void', 'canceled', 'cancelled')`, { ids });
   return new Set(rows.map((r) => String(r.job_id)));
 }

@@ -8,6 +8,8 @@ import { Badge, Button } from '../ui';
 import { formatTimeWindow } from './timeWindow';
 
 const startLabel = (start) => formatTimeWindow(start).replace(':00', '');
+// Schedule's selected-pill blue (waves-pill-selected), which does not reach into a dialog.
+const LIGHT_BLUE = '!rounded-[10px] !border !border-solid !bg-[var(--waves-ice)] !border-[var(--waves-ice-border)] !text-[var(--waves-ocean)]';
 const usd = (value) => Number(value).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
 async function request(visitId, options) {
@@ -35,7 +37,7 @@ function JobRow({ job, busy, onChange }) {
       </div>
       {job.canChange && (
         <Button
-          variant="secondary" density="comfortable" data-active="true" className="shrink-0 !min-h-11"
+          variant="ghost" density="comfortable" className={`${LIGHT_BLUE} shrink-0 !min-h-11`}
           disabled={busy} onClick={() => onChange(job)} aria-label={`${job.linked ? 'Unlink' : 'Link'} ${job.title}`}
         >
           {job.linked ? 'Unlink' : 'Link'}
