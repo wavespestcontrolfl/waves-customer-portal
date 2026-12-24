@@ -17,7 +17,8 @@ export default function ProductPhoto({ url, size, enlarge }) {
   return (
     <>
       <button type="button" aria-label={`Enlarge picture of ${enlarge}`} className="u-focus-ring flex min-h-11 shrink-0 cursor-zoom-in items-center border-0 bg-transparent p-0"
-        onClick={(event) => { event.stopPropagation(); setOpen(true); }}>
+        // Safari does not focus a tapped button, and closing the picture returns to what had focus.
+        onClick={(event) => { event.stopPropagation(); event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}>
         {picture}
       </button>
       {open && <PhotoViewer src={url} alt={enlarge} onClose={() => setOpen(false)} />}

@@ -129,7 +129,15 @@ function StockAdjustment({ product, showToast, onSaved }) {
 const movementLabel = (type) =>
   type === "damaged_lost" ? "Damaged/Lost" : String(type || "").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 
-// The amount as it was recorded, signed by what it did to the stock. A use
+// A movement in the unit the page shows the stock in. It converts from the unit saved on the movement: the product's own
+// unit may have changed since.
+function shownMovement(product, m) {
+  const ounces = (amount) => stockInOunces({ rateUnit: product.rateUnit, inventoryUnit: m.unit }, amount);
+  if (ounces(m.quantity) == null) return m;
+  return { ...m, quantity: ounces(m.quantity), stockBefore: ounces(m.stockBefore), stockAfter: ounces(m.stockAfter), unit: "oz" };
+}
+
+// The amount, signed by what it did to the stock. A use
 // recorded after a later count leaves the stock alone, so it carries no sign.
 function movementAmount({ stockBefore, stockAfter: left, quantity, unit }) {
   if (quantity == null) return "—";
@@ -138,17 +146,11 @@ function movementAmount({ stockBefore, stockAfter: left, quantity, unit }) {
   return `${amount} ${unitText(unit)}`.trim();
 }
 
-// The stock before and after, in the unit the rest of the page shows it in.
-function stockChange(product, m) {
-  const [before, after] = [m.stockBefore, m.stockAfter].map((amount) => stockInOunces(product, amount) ?? amount ?? "—");
-  return `${before} → ${after}${stockInOunces(product, m.stockAfter) == null ? "" : " oz"}`;
-}
-
 const MOVEMENTS_SHOWN = 10;
 function MovementList({ movements, product }) {
   const [showAll, setShowAll] = useState(false);
   if (movements.length === 0) return <div className="text-ink-secondary text-ui-body">No inventory movements yet.</div>;
-  const rows = showAll ? movements : movements.slice(0, MOVEMENTS_SHOWN);
+  const rows = (showAll ? movements : movements.slice(0, MOVEMENTS_SHOWN)).map((m) => shownMovement(product, m));
   return (
     <>
       <ul className="m-0 list-none p-0">
@@ -159,7 +161,7 @@ function MovementList({ movements, product }) {
             <span className="inv-line-meta u-nums">
               {[
                 m.createdAt && formatETDate(m.createdAt),
-                stockChange(product, m),
+                `${m.stockBefore ?? "—"} → ${m.stockAfter ?? "—"}`,
                 m.customerName || m.metadata?.reason || m.metadata?.note,
               ].filter(Boolean).join(" · ")}
             </span>

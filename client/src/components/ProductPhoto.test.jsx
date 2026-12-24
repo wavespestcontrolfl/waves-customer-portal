@@ -38,6 +38,7 @@ test('a tap shows the picture large; a tap, Close or Escape goes back, and the r
     expect(screen.getByRole('img', { name: 'Arena 50 WDG' }).getAttribute('src')).toBe('https://signed.example/a');
     goBack();
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(thumb);
   }
   expect(row).not.toHaveBeenCalled();
 });

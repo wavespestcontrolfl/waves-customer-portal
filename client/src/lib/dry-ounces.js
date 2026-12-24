@@ -9,8 +9,10 @@ export function ouncesPerStockUnit(product) {
   return (byOunce && OZ_PER_STOCK_UNIT[String(product?.inventoryUnit || "").trim().toLowerCase()]) || null;
 }
 
-/** A stock amount as people read it, or null when it reads in the stock unit. */
+/** A stock amount as people read it, or null when it reads in the stock unit. A small amount keeps two decimals. */
 export function stockInOunces(product, amount) {
   const perUnit = ouncesPerStockUnit(product);
-  return perUnit && amount != null && amount !== "" ? Number((Number(amount) * perUnit).toFixed(1)) : null;
+  if (!perUnit || amount == null || amount === "") return null;
+  const ounces = Number(amount) * perUnit;
+  return Number(ounces.toFixed(Math.abs(ounces) < 10 ? 2 : 1));
 }

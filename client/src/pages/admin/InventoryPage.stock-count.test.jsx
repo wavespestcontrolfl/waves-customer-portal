@@ -127,6 +127,19 @@ describe('a dry product rated in ounces', () => {
     expect(bodies('/adjust')[0]).toMatchObject({ setTotal: 2.5, unit: 'lb' });
   });
 
+  it('history converts each movement from the unit it was saved in', async () => {
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, opts) => String(url).endsWith('/movements') ? response({ movements: [
+      { id: 'use', movementType: 'usage', quantity: 0.125, unit: 'lb', stockBefore: 3.6959, stockAfter: 3.5709 },
+      { id: 'first-count', movementType: 'correction', quantity: 20, unit: 'oz', stockBefore: 0, stockAfter: 20 },
+    ] }) : answer(url, opts));
+    await openProduct();
+    expect(await screen.findByText('-2 oz')).toBeInTheDocument();
+    expect(screen.getByText('59.1 → 57.1')).toBeInTheDocument();
+    expect(screen.getByText('+20 oz')).toBeInTheDocument();
+    expect(screen.getByText('0 → 20')).toBeInTheDocument();
+  });
+
   it('the edit form names the pounds its boxes hold', async () => {
     await openProduct();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));

@@ -5,6 +5,7 @@ describe('dry products rated in ounces read in weight ounces', () => {
   it('turns stored pounds and grams into ounces', () => {
     expect(stockInOunces({ inventoryUnit: 'lb', rateUnit: 'oz' }, 3.5709)).toBe(57.1);
     expect(stockInOunces({ inventoryUnit: 'g', rateUnit: 'oz/acre' }, 226.7959)).toBe(8);
+    expect(stockInOunces({ inventoryUnit: 'lb', rateUnit: 'oz' }, 0.0394)).toBe(0.63);
     expect(stockInOunces({ inventoryUnit: 'lb', rateUnit: 'oz' }, 0)).toBe(0);
   });
 
