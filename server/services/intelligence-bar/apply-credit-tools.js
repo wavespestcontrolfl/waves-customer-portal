@@ -89,7 +89,7 @@ async function buildPlan(input) {
   if (balance < due) return refusal(`Not enough credit: the balance is ${dollars(balance)} and the invoice needs ${dollars(due)}.`, 'insufficient_credit');
   // noHold: a settlement whose card pins its visit never holds that visit for the report, so the card names it.
   const closeout = closeoutPin(await require('../invoice-issued-closeout').issuedCloseoutTarget(invoice, { trigger: 'paid', noHold: true }));
-  const plan = await db('payment_plans').where({ invoice_id: invoice.id, status: 'active' }).first('id');
+  const paymentPlanId = (await db('payment_plans').where({ invoice_id: invoice.id, status: 'active' }).first('id'))?.id || null;
   const customer = await db('customers').where({ id: invoice.customer_id }).first('first_name', 'last_name', 'company_name');
   return {
     preview: true,
@@ -100,13 +100,13 @@ async function buildPlan(input) {
     credit_used: dollars(due),
     credit_left: dollars(balance - due),
     closes_visit: closeout ? `${closeout.serviceType || 'visit'} on ${closeout.date}` : null,
-    ends_payment_plan: Boolean(plan),
+    ends_payment_plan: Boolean(paymentPlanId),
     has_pay_session: Boolean(invoice.stripe_payment_intent_id),
     may_ask_review: Boolean(invoice.service_record_id || invoice.visit_completion_packet_id),
-    _approved: { dueCents: due, balanceCents: balance, paymentPlanId: plan?.id || null, closeout },
+    _approved: { dueCents: due, balanceCents: balance, paymentPlanId, closeout },
     _version: {
       invoice_id: invoice.id, customer_id: invoice.customer_id, status: invoice.status, due, balance, closeout,
-      payment_plan: plan?.id || null, pay_session: invoice.stripe_payment_intent_id || null,
+      payment_plan: paymentPlanId, pay_session: invoice.stripe_payment_intent_id || null,
     },
     note: 'PREVIEW ONLY: no credit has been used. Confirm uses exactly this amount once.',
   };
