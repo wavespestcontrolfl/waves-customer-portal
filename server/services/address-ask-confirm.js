@@ -31,6 +31,12 @@ function openAddressCards(conn, customerId, reasons) {
 const versions = (cards) => (Array.isArray(cards) ? cards : [])
   .map((c) => `${c?.id}|${new Date(c?.updated_at).getTime()}`).sort().join();
 
+/** A person settled the address on this card, not the call. `pick` = what address-ask-notice.js remembers. */
+const stampSettled = (conn, id, pick, { closed = true } = {}) => conn('triage_items').where({ id }).update({
+  ...(closed ? { resolution_rule: ADDRESS_CONFIRMED_RULE } : {}),
+  ...(pick ? { payload: conn.raw("COALESCE(payload, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ address_pick: pick })]) } : {}),
+});
+
 /** { ok, notice }: whether it closed the cards, and what the box should say now. */
 async function confirmSelectedAddress({ conn, body, reasons, actorId, closeCard }) {
   const { customer_id: customerId, property_id: propertyId, service_address: serviceAddress } = body;
@@ -47,7 +53,8 @@ async function confirmSelectedAddress({ conn, body, reasons, actorId, closeCard 
     const callIds = [...new Set((await openAddressCards(trx, customerId, reasons)).map((c) => c.call_log_id).filter(Boolean))].sort();
     for (const id of callIds) await lockTriageCall(trx, id);
     await trx('call_log').whereIn('id', callIds).orderBy('id').forUpdate().select('id');
-    const seen = (await judge(trx))?.confirm;
+    const notice = await judge(trx);
+    const seen = notice?.confirm;
     if (!seen || seen.address !== body.address || versions(seen.cards) !== versions(body.cards)) refuse();
     for (const card of seen.cards) {
       const result = await closeCard({
@@ -58,7 +65,9 @@ async function confirmSelectedAddress({ conn, body, reasons, actorId, closeCard 
         expectedUpdatedAt: card.updated_at,
         requireVersion: true,
         conn: trx,
-        afterTransition: (t) => t('triage_items').where({ id: card.id }).update({ resolution_rule: ADDRESS_CONFIRMED_RULE }),
+        // Remembered like a Keep (address-pick.js): the same address does not ask again. Another home stays its own question.
+        afterTransition: (t) => stampSettled(t, card.id, notice.kind === 'unconfirmed'
+          ? { choice: 'right', by: actorId || null, at: new Date().toISOString(), card_id: card.id, address: notice.selected, heard: [] } : null),
       });
       if (result.outcome !== 'ok') refuse();
     }
@@ -66,4 +75,4 @@ async function confirmSelectedAddress({ conn, body, reasons, actorId, closeCard 
   return { ok: !changed, notice: await judge(conn) };
 }
 
-module.exports = { confirmSelectedAddress };
+module.exports = { confirmSelectedAddress, openAddressCards, stampSettled };

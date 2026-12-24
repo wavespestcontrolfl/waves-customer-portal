@@ -17,10 +17,10 @@ describe('no street heard', () => {
 
   test('says what is missing from an incomplete address', () => {
     expect(judge(card('missing_service_address', heard(null)), { selected: { line1: '418 Oak St', city: 'Bradenton' } }))
-      .toMatchObject({ kind: 'incomplete', message: 'Missing: ZIP.' });
+      .toMatchObject({ kind: 'incomplete', message: 'Missing: ZIP.\nOn file: 418 Oak St, Bradenton.' });
     expect(judge(card('missing_service_address', heard(null)), { selected: {} }).message).toBe('Missing: street, city, ZIP.');
-    expect(judge(card('missing_service_address', heard(null)), { selected: { ...HOME, line1: 'Oak St' } }).message).toBe('Missing: house number.');
-    expect(judge(card('missing_service_address', heard(null)), { selected: { ...HOME, line1: '418' } }).message).toBe('Missing: street name.');
+    expect(judge(card('missing_service_address', heard(null)), { selected: { ...HOME, line1: 'Oak St' } }).message).toContain('Missing: house number.\n');
+    expect(judge(card('missing_service_address', heard(null)), { selected: { ...HOME, line1: '418' } }).message).toContain('Missing: street name.\n');
   });
 
   test.each([
@@ -56,7 +56,7 @@ describe('a different address was heard', () => {
     const result = judge(card('address_unverified', heard(street)), { belongs: true, picked: true });
     expect(result).toMatchObject({ kind: 'differs', heading: 'Two different addresses', cardId: 'address_unverified-1', callId: 'call-1' });
     expect(result.message).toContain('On file: 418 Oak St, Bradenton, 34205.');
-    expect(result.message).toContain(`Heard on the December 23 call: ${street}`);
+    expect(result.message).toContain(`Heard on the Dec 23 call: ${street}`);
   });
 
   test('a different unit, or the same street in another ZIP, is a different door', () => {
@@ -118,7 +118,7 @@ describe('unit owed', () => {
   });
   test('shows a unit the caller gave that the address lacks', () => {
     expect(judge(card('address_unverified', heard('418 Oak St', { street_line_2: 'Unit A' })), { belongs: true }))
-      .toMatchObject({ kind: 'unit', message: 'Heard on the December 23 call: 418 Oak St Unit A. On file: 418 Oak St, Bradenton, 34205, with no unit.' });
+      .toMatchObject({ kind: 'unit', message: 'Heard on the Dec 23 call: 418 Oak St Unit A. On file: 418 Oak St, Bradenton, 34205, with no unit.' });
   });
 });
 
