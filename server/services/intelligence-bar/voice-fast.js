@@ -23,6 +23,7 @@ const { unknownWords, saysWhere, streetType } = require('./voice-known-words');
 const { holdsCode } = require('./house-note-tools');
 const { replyClaimsUngroundedLabelTiming } = require('../sms-label-facts');
 const { isReService } = require('../re-service');
+const { reentrySafetyClaimFinding } = require('../content/content-guardrails');
 const { placedOrLegacySql } = require('../stops-ahead');
 const { ACTIONS, SCHEMA, SYSTEM, UNITS, modelInput, longDay } = require('./voice-fields');
 const { TERMINAL_APPOINTMENT_STATUSES } = require('./proposal-pins');
@@ -135,7 +136,9 @@ function livingAt(found, street, words, person) {
 function withoutHisWords(fields, words) {
   if (!fields.message) return words;
   const [, afterName] = fields.person && norm(fields.message).startsWith(`${norm(fields.person)} `) ? fields.message.split(new RegExp(`^${norm(fields.person).replace(/ /g, '\\W+')}\\W+`, 'i')) : []; // the model may put the name in with them
-  return withoutSaid(afterName || fields.message, words);
+  const request = withoutSaid(afterName || fields.message, words);
+  // "Text him that Jane Doe is on the way": Jane is in the message, and somebody else gets it.
+  return afterName && /\b(?:him|her|them|that|says?|saying)\b/.test(norm(request).split(norm(fields.person))[0]) ? null : request;
 }
 
 async function customerOnScreen(fields, words, screen, find) {
@@ -202,7 +205,7 @@ function sameService(visit, service) {
   // A callback is not her regular visit, and the other way around.
   const [asked, callback] = [CALLBACK.test(norm(service)), visit.is_callback === true || isReService({ serviceType: visit.service_type })];
   if (asked !== callback && (asked || /\bregular\b/i.test(service))) return false;
-  if (asked) return (norm(service).match(KIND) || []).every((kind) => norm(visit.service_type).includes(kind));
+  if (asked) return norm(service).replace(CALLBACK, ' ').replace(/\b(?:control|care|treatment|service|visit)\b/g, ' ').split(' ').every((word) => norm(visit.service_type).includes(word));
   if (!howOften(service).every((word) => howOften(visit.service_type).includes(word))) return false; // her monthly visit is not the bi-monthly one
   return tag === 'general' ? norm(visit.service_type).includes(norm(service)) : classifyAppointmentType(visit.service_type).tag === tag;
 }
@@ -348,7 +351,8 @@ function alreadyBooked(fields, words, visits) {
 
 // "Cancel her visit" is one visit. "Cancel Jane Doe" may mean everything she has: today's path. So is a question, and any
 // word that is not understood (voice-known-words.js): who is told, the bill, a condition, her plan.
-const CANCELS = /\b(?:cancel|cancell?ed|call (?:\w+ ){0,4}off|take\b.*\boff|remove|drop|scratch|kill)\b/;
+// "Her visit is canceled" can be a question; "I need it canceled" is none.
+const CANCELS = /\b(?:cancel|(?:needs?|wants?|get|have|like|please)\b.*\bcancell?ed|call (?:\w+ ){0,4}off|take\b.*\boff|remove|drop|scratch|kill)\b/;
 const A_QUESTION = /^(?:(?:uh|um|hey|so|ok|okay|and|waves) )*(?:is|are|has|have|did|was|were|do|does)\b|\b(?:is|are|was|were|has|did|does) (?:her|his|their|the|this|that|it|she|he|they|we|you)\b/;
 const ONE_VISIT = /\b(?:visit|appointment|stop)\b/;
 function cancelsOneVisit(words, { said, pointed }) {
@@ -369,7 +373,7 @@ const A_WHILE = '(?:(?:about|maybe|like|another|only|just) )*(?:\\w+(?:[- ]\\w+)
 const NOT_THE_LABEL = new RegExp([`(?:['’](?:m|re|s)|\\b(?:am|are|is|be|running)) ${A_WHILE} (?:out|late|behind|away|early)\\b(?! of)`, `\\b(?:late|behind)(?: by)? ${A_WHILE}\\b`,
   `\\b(?:i|we)(?:['’](?:ll|m|re)| will| can| am| are)(?: be)?(?: there| over| back| at \\w+ \\w+| on (?:my|our) way)?,? (?:in|within) ${A_WHILE}\\b`,
   '\\b(?:put|keep|have|get|lock) (?:the|your) \\w+ (?:in|inside|up|away)(?= please|[.,!?]|$)'].join('|'), 'gi');
-const needsTheLabel = (message) => replyClaimsUngroundedLabelTiming(message.replace(NOT_THE_LABEL, ' '), '');
+const needsTheLabel = (message) => Boolean(reentrySafetyClaimFinding(message)) || replyClaimsUngroundedLabelTiming(message.replace(NOT_THE_LABEL, ' '), '');
 // "When is MY next stop at Tom's": another technician's visit is no answer.
 const HIS_OWN = /\b(?:my|i)\b/;
 
@@ -390,7 +394,8 @@ const BUILD = {
     if (unknownWords('cancel_visit', { ...ctx, fields, words: monthOfVisit(ctx.words) ? ctx.words.replace(MONTH_VISIT, '') : ctx.words }).length) return bar('word_not_known');
     return cancelsOneVisit(ctx.words, ctx) ? call('cancel_appointment', { appointment_id: ctx.visit.id }) : bar('cancel_what');
   },
-  async next_visit(fields, { customer, visits, words, now, technicianId }) {
+  async next_visit(fields, { customer, visits, words, now, technicianId, pointed }) {
+    if (pointed) return bar('another_question'); // "what time is this appointment": the open one, not the next
     const day = Words.daysIn(Words.fold(words), now); // "is she booked Tuesday", "her next visit at 1 PM": not simply the next one
     const time = Words.timesIn(day.rest);
     if (day.days.length || day.unsupported || time.times.length || time.unsupported || unknownWords('next_visit', { words, fields, customer, now }).length) return bar('another_question');
