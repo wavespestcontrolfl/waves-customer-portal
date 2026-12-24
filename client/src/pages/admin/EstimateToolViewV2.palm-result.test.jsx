@@ -43,7 +43,7 @@ beforeEach(() => {
     if (path.endsWith("/calculate-estimate")) return answer(structuredClone(RESULT));
     if (path.endsWith("/edit-source")) return answer(source);
     if (path.includes("/discounts")) return answer([]);
-    if (path.endsWith("/pricing-config/ts_material_rates")) return answer({ data: { palm_large_factor: 2.5 } });
+    if (path.endsWith("/pricing-config/ts_material_rates")) return answer({ data: { palm_per_palm_annual: 9, palm_large_factor: 2.5 } });
     return answer({});
   });
   vi.stubGlobal("fetch", fetchMock);
