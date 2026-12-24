@@ -51,8 +51,8 @@ async function photoBehind(shapes) {
 }
 
 // A photo is the picture of one home. The map asked for has to be that home's (its centre can sit a little off the house), or
-// the pins of a former address would show as this one's.
-const SAME_HOME_M = 40;
+// the pins of a former address, or of the house next door, would show as this one's.
+const SAME_HOME_M = 18;
 function photoHere(photo, map) {
   if (!photo) return null;
   const metres = haversineMeters(photo.center.lat, photo.center.lng, Number(map?.center?.lat), Number(map?.center?.lng));

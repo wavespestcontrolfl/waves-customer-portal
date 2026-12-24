@@ -158,7 +158,7 @@ describe('pest and bait stations on one sheet', () => {
     fireEvent.click(button('Add back'));
     expect(await screen.findByText(plan)).toBeTruthy();
     await generate();
-    expect(request.body('/generate-report').observations).toEqual(['2 rodent bait stations installed on this visit (new, not checked)']);
+    expect(request.body('/generate-report').observations).toEqual([]);
     await press('Send and finish both');
     await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
     const [pest, bait] = request.completes();

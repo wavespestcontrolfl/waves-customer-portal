@@ -147,6 +147,13 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
     expect((await plan()).spots).toHaveLength(2);
   });
 
+  test('a placement photo is never used for the house next door', () => {
+    const { photoHere } = require('../services/station-map-photo');
+    const photo = { center: { lat: 27.44, lng: -82.46 } };
+    const at = (metres) => photoHere(photo, { center: { lat: 27.44 + metres / 111320, lng: -82.46 } });
+    expect([at(0), at(16), at(19), at(30)]).toEqual([photo, photo, null, null]);
+  });
+
   test('a plan is refused once the switch is off, or the visit is at another home', async () => {
     process.env.GATE_STATION_AI_PLACEMENT = 'false';
     await expect(finish(entries(0.3, 0.6))).rejects.toMatchObject({ code: 'station_roster_changed' });
@@ -195,7 +202,7 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
       expect(result('We installed two bait stations. The stations will be checked every quarter.').bodySource).toBe('technician_report');
       expect(result('We inspected the outside walls in 2026. We installed 2 bait stations.').bodySource).toBe('technician_report');
       for (const wrong of ['We found heavy activity at the stations.', 'We checked 2 bait stations and all is well.', 'All stations were inspected.', 'We installed 8 bait stations.', 'We installed eight new rodent bait stations.',
-        'We installed bait stations around the house, 8 in total.', 'Bait stations installed: 8.', 'We installed 2 bait stations. We checked them all.', 'We installed 2 bait stations. All were checked.', 'We serviced 2 exterior rodent bait stations.',
+        'We installed bait stations around the house, 8 in total.', 'Bait stations installed: 8.', 'We installed 2 bait stations. We checked them all.', 'We installed 2 bait stations. All were checked.', 'We installed 2 bait stations. No activity was found in the stations.', 'No bait stations were installed.', 'We serviced 2 exterior rodent bait stations.',
         'We installed 2 bait stations. All bait was intact, with no consumption.']) {
         expect(result(wrong)).toEqual(copy.todaysResult);
       }
@@ -218,6 +225,7 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
     const values = { stations_checked: '2', total_stations: '2', bait_consumption: 'None', termite_activity: 'Active termites present' };
     expect(Facts.writerValues(await lines(), values)).toEqual({ total_stations: '2', termite_activity: 'Active termites present' });
     expect(Facts.writerValues(await lines(), null)).toBeNull();
+    expect([Facts.writerScore(await lines(), 0), Facts.writerScore(await lines(), 4), Facts.writerScore({}, 0)]).toEqual([null, 4, 0]);
     await trx('station_placement_plans').del();
     expect((await lines()).completed).toBe('');
     expect(Facts.writerValues(await lines(), values)).toBe(values);

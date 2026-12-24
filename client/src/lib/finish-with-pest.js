@@ -60,8 +60,8 @@ export const isRodentBait = (product) => String(product?.category || '').trim().
 /** What the technician marked on the stations, for the report writer. */
 export function stationObservations(checks, total, installed = false) {
   if (!checks) return [];
-  // Put in on this visit from the plan (server/services/station-plan.js): new, so nothing was checked.
-  if (installed) return [`${total} rodent bait station${total === 1 ? '' : 's'} installed on this visit (new, not checked)`];
+  // Put in on this visit from the plan (server/services/station-plan.js): the bait visit's own section says so once it is saved.
+  if (installed) return [];
   const flagged = checks.filter((check) => check.status !== 'ok')
     .map((check) => `Rodent bait station ${check.number}: ${stationStatusLabel(check.status, 'rodent').toLowerCase()}`);
   const rest = total - flagged.length;

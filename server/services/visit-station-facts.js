@@ -366,6 +366,8 @@ function installWriterLines(program, count) {
 }
 
 // What the form recorded, as the report writer may read it beside those lines.
+/** The form's activity score for the report writer: an install's zero is the form's default, not a reading. */
+const writerScore = (lines, score) => (lines.installs && score === 0 ? null : score);
 const writerValues = (lines, values) => (lines.installs ? require('./service-report/activity-indicators').installValues(values) : values);
 
 // The same lines for a visit, with the roster total read by the server (the
@@ -508,6 +510,7 @@ module.exports = {
   stationChecksWriterLines,
   stationChecksWriterLinesForVisit,
   writerValues,
+  writerScore,
   readStationExceptions,
   verifyStationExceptions,
   namableStations,

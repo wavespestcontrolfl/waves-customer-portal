@@ -29756,7 +29756,7 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
               values: effectiveTypedValues,
               companionFindings: companionEntries,
               allowedCompanionTypes,
-              activityScore: typedActivityScoreNum,
+              activityScore: require('../services/visit-station-facts').writerScore(stationLines, typedActivityScoreNum),
               withholdProductRecord: writerRulesGate && writerRulesInScope(groundingServiceType, reportPromptContext),
               activityGauge: writerRulesGate && writerRulesInScope(groundingServiceType, reportPromptContext),
             });
@@ -29773,7 +29773,7 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
               typedFallbackObservations.push(...sections.observations.slice(0, 8));
               typedFallbackNextSteps.push(...sections.advice.slice(0, 6));
               typedProductNameGuards.push(...sections.productValues);
-              const scoreLine = typedActivityLine(confirmedPrimaryType, typedActivityScoreNum, { words: true });
+              const scoreLine = typedActivityLine(confirmedPrimaryType, require('../services/visit-station-facts').writerScore(stationLines, typedActivityScoreNum), { words: true });
               if (scoreLine) typedFallbackObservations.push(scoreLine);
               // Selected chips deliberately stay OUT of the fallback's
               // recommendations sentence — the typed renderer appends each

@@ -1896,7 +1896,7 @@ const installValues = (values) => values && Object.fromEntries(Object.entries(va
 // Strict, as the standard words stand in: no sentence about the stations or the bait may give another number than went in, or
 // say anything of their condition.
 const ABOUT_STATIONS_RE = /\b(?:stations?|bait|them|they|all|each|every|both)\b/i;
-const CONDITION_RE = /(?<!\bbe )\b(?:checked|inspected|serviced|monitored|refilled)\b|\b(?:consumption|feeding|intact)\b/i;
+const CONDITION_RE = /(?<!\bbe )\b(?:checked|inspected|serviced|monitored|refilled)\b|\b(?:consumption|feeding|intact|activity|evidence|signs?|damaged?|found|observed|noted|saw|seen|empty|eaten|replaced|not|no|none|never)\b/i;
 function fitsInstall(snapshot, reviewed) {
   const count = String(snapshot.values?.stations_checked);
   const about = normalizeWordNumbers(reviewed).split(/[.!?](?=\s|$)|\n/).filter((sentence) => ABOUT_STATIONS_RE.test(sentence));

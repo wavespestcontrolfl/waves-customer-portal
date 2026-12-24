@@ -73,7 +73,8 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     SHEET_GATES.forEach((gate) => { process.env[gate] = 'true'; });
     // Only this suite's own visits may be picked up.
     await trx('scheduled_services').whereIn('status', ['pending', 'confirmed']).update({ status: 'cancelled' });
-    await trx('user_feature_flags').insert({ user_id: (await trx('technicians').first('id')).id, flag_key: 'station-map-v1', enabled: true });
+    const [tech] = await trx('technicians').insert({ name: 'Station Test' }).returning('id');
+    await trx('user_feature_flags').insert({ user_id: tech.id, flag_key: 'station-map-v1', enabled: true });
     Object.assign(google, { posts: [], reply: null, postStatus: 200, readStatus: 200, photoStatus: 200 });
     mockPrice = { input: 1.5, output: 7.5, cacheRead: null, cacheWrite: null, reasoning: null, tiers: [] };
     global.fetch = jest.fn(async (url, opts = {}) => {
