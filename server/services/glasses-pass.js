@@ -11,7 +11,8 @@
  *
  * Read again on every request: the row (one iPhone can be shut out alone), the sign-in it came from (sign-out ends it),
  * the account (active, the owner, no forced password change), the token version (a password change ends it) and the
- * two-step proof of that sign-in. It lives PASS_DAYS and is renewed each time the page opens.
+ * two-step proof of that sign-in. It lives PASS_DAYS and is renewed each time the page opens;
+ * one that ended (a week without the page, a password change) works again only when he turns it on.
  */
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
@@ -38,7 +39,11 @@ async function issue(tech, staffToken, { turnOn = false } = {}) {
   const sid = sidOf(staffToken);
   if (!sid) return null;
   const until = db.raw(`now() + interval '${PASS_DAYS} days'`);
-  const renew = async () => (await db('glasses_passes').where({ session_sid: sid, technician_id: tech.id }).whereNull('ended_at').update({ expires_at: until, token_version: tech.auth_token_version }).returning('*'))[0];
+  const renew = async () => {
+    const mine = db('glasses_passes').where({ session_sid: sid, technician_id: tech.id }).whereNull('ended_at');
+    if (!turnOn) mine.where({ token_version: tech.auth_token_version }).where('expires_at', '>', db.fn.now());
+    return (await mine.update({ expires_at: until, token_version: tech.auth_token_version }).returning('*'))[0];
+  };
   let row = await renew();
   if (!row && turnOn) {
     [row] = await db('glasses_passes').insert({ technician_id: tech.id, session_sid: sid, token_version: tech.auth_token_version, expires_at: until })

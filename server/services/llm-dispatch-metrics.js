@@ -265,7 +265,7 @@ function isNonOutageAllDropped(result, failures) {
 
 function rowErrorClass(effectiveOk, result, failures) {
   if (effectiveOk) return null;
-  const primaryFailure = failures.find((f) => f?.reason !== 'circuit_open') || failures[0];
+  const primaryFailure = failures.find((f) => !['circuit_open', 'not_sent'].includes(f?.reason)) || failures[0];
   return classifyFailure(primaryFailure?.reason || result?.reason || 'error', { validator: primaryFailure?.validator === true });
 }
 

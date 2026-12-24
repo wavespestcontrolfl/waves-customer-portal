@@ -102,6 +102,18 @@ suite('the glasses pass and the money of a long answer', () => {
     expect(await Pass.holderOf(pass)).toBeNull();
   });
 
+  test.each([
+    ['a week without the page', () => db('glasses_passes').where({ session_sid: sid }).update({ expires_at: db.raw("now() - interval '1 second'") }), 1],
+    ['a password change', () => db('technicians').where({ id: owner }).update({ auth_token_version: 2 }), 2],
+  ])('after %s the page does not bring it back; he turns it on', async (_label, stop, tokenVersion) => {
+    await stop();
+    const now = signIn({ tokenVersion });
+    expect((await ask(now)).body).toEqual({ on: false });
+    expect(await Pass.holderOf(pass)).toBeNull();
+    expect(await Pass.holderOf((await ask(now, { on: true })).body.pass)).not.toBeNull();
+    await db('glasses_passes').where({ session_sid: sid }).del();
+  });
+
   test('opening the page renews it for a week and never turns it on; one iPhone can be shut out alone', async () => {
     await db('glasses_passes').where({ session_sid: sid }).update({ expires_at: db.raw("now() + interval '1 hour'") });
     const again = (await ask(staff)).body;

@@ -236,6 +236,15 @@ describe('llm-dispatch-metrics', () => {
       expect(failRow).toMatchObject({ row_kind: 'chain', error_class: 'provider', chain_id: okRow.chain_id });
     });
 
+    it('files the failure of the provider that was asked, not a call that was refused before it went out', () => {
+      process.env.GATE_LLM_DISPATCH_METRICS = 'true';
+      load().recordDispatch(MODELS.TEXT_POLICIES.report, {
+        ok: false, reason: 'all_providers_failed',
+        failures: [{ provider: 'openai', model: 'model-y', reason: 'not_sent' }, { provider: 'gemini', model: 'model-z', reason: 'gemini_timeout' }],
+      });
+      expect(mockInsert.mock.calls[0][0]).toMatchObject({ error_class: 'timeout' });
+    });
+
     it('records failed chains without a provider and never throws on DB errors', () => {
       process.env.GATE_LLM_DISPATCH_METRICS = 'true';
       mockInsert.mockReturnValue(Promise.reject(new Error('db down')));
