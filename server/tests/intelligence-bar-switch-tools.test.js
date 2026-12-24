@@ -1,0 +1,56 @@
+/** "Why is this off?" (ask bar step 1, item 3): on or off, the owner's dated decision, and never a value or a guess. */
+let mockRows = [];
+let mockFails = false;
+jest.mock('../models/db', () => jest.fn(() => ({ orderBy: () => ({ select: async () => { if (mockFails) throw new Error('no table'); return mockRows; } }) })));
+const gate = (name, over) => ({ name, readByCode: true, set: true, value: 'false', readsOn: false, inverted: false, description: null, summary: null, ...over });
+const mockGates = [
+  gate('GATE_RAIN_MOVER', { summary: 'Moves stops after rain.', description: 'owner 2026-12-01: moves stops after rain; needs GATE_RAIN_CHECK' }),
+  gate('GATE_RAIN_CHECK', { value: 'true', readsOn: true, summary: 'Reads the radar.', description: 'Reads the radar.' }),
+  gate('GATE_PARTNER_LIST', { value: null, readsOn: false, summary: 'Partner logins.', description: 'Partner logins.' }),
+  gate('GATE_MYSTERY_BADGE'),
+];
+jest.mock('../services/gate-list', () => ({ listGates: () => mockGates, mentionedGates: (name, text) => (String(text || '').match(/GATE_[A-Z_]+/g) || []).filter((n) => n !== name) }));
+const { executeSwitchTool } = require('../services/intelligence-bar/switch-tools');
+const ask = (about) => executeSwitchTool('explain_switch', { about });
+
+beforeEach(() => {
+  mockFails = false;
+  mockRows = [
+    { decided_on: '2026-12-02', summary: 'Keep rain moves off until the second technician starts.', switches: ['GATE_RAIN_MOVER'] },
+    { decided_on: '2026-11-21', summary: 'Enter every local contest.', switches: [] },
+  ];
+});
+
+test('says it is off, what it needs, and the dated decision', async () => {
+  const { switches: [found] } = await ask('why is the rain mover off?');
+  expect(found).toMatchObject({ switch: 'GATE_RAIN_MOVER', is_on: false, also_needs: [{ switch: 'GATE_RAIN_CHECK', is_on: true }] });
+  expect(found.owner_decisions).toEqual([{ date: '2026-12-02', summary: 'Keep rain moves off until the second technician starts.' }]);
+});
+
+test('a switch with nothing on file says the reason is not known', async () => {
+  const { switches: [found] } = await ask('GATE_MYSTERY_BADGE');
+  expect(found.why).toMatch(/do not know why/);
+});
+
+test('a list or mode is neither on nor off, and its value never leaves', async () => {
+  const { switches: [found] } = await ask('partner list');
+  expect(found.is_on).toBeNull();
+  expect(found).not.toHaveProperty('value');
+});
+
+test('a decision with no switch is found by its words', async () => {
+  expect((await ask('what did I decide about local contests?')).other_owner_decisions.map((d) => d.date)).toEqual(['2026-11-21']);
+});
+
+test('no match is said plainly, not reported as off', async () => {
+  const none = await ask('zebra parade');
+  expect(none.switches).toEqual([]);
+  expect(none.note).toMatch(/found none, not that the feature is off/);
+});
+
+test('switches still answer when the decisions cannot be read', async () => {
+  mockFails = true;
+  const answer = await ask('rain mover');
+  expect(answer.switches[0].is_on).toBe(false);
+  expect(answer.decisions_unavailable).toBeTruthy();
+});
