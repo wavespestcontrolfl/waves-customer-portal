@@ -1704,13 +1704,8 @@ function buildProcedureFieldGuide(visit, catalog, lines) {
 }
 
 // isFollowup: the visit was booked as a follow-up of a finished visit (it carries that visit's name), so it gets the program's follow-up card.
-function resolveProtocolLines(serviceType, scheduledDate, protocols, catalog, { programKey = null, serviceKey = null, isFollowup } = {}) {
-  const match = followupVisitMatch(matchServiceProtocol(protocols, serviceType, { serviceKey }), isFollowup);
-  const program = programKey ? protocols?.[programKey] : match?.program;
-  if (!program) return { visit: null, lines: [] };
-  const ruleVisit = match && (!programKey || match.programKey === programKey) ? match.matchedVisit : null;
-  const visit = seasonalVisit(program, scheduledDate) || ruleVisit || program.visits?.[0];
-  if (!visit) return { visit: null, lines: [] };
+// Every product one protocol visit names.
+function protocolVisitLines(visit, catalog) {
   const lines = linesFromLineMeta(visit, catalog);
   // Protocol visits without lineMeta (tree & shrub, termite …) name their
   // products in the text itself — the same parse + catalog match the plan
@@ -1718,6 +1713,17 @@ function resolveProtocolLines(serviceType, scheduledDate, protocols, catalog, { 
   for (const line of linesFromProtocolText(visit, catalog)) {
     if (!lines.some((l) => l.product.id === line.product.id)) lines.push(line);
   }
+  return lines;
+}
+
+function resolveProtocolLines(serviceType, scheduledDate, protocols, catalog, { programKey = null, serviceKey = null, isFollowup } = {}) {
+  const match = followupVisitMatch(matchServiceProtocol(protocols, serviceType, { serviceKey }), isFollowup);
+  const program = programKey ? protocols?.[programKey] : match?.program;
+  if (!program) return { visit: null, lines: [] };
+  const ruleVisit = match && (!programKey || match.programKey === programKey) ? match.matchedVisit : null;
+  const visit = seasonalVisit(program, scheduledDate) || ruleVisit || program.visits?.[0];
+  if (!visit) return { visit: null, lines: [] };
+  const lines = protocolVisitLines(visit, catalog);
   // An area add-on visit (protocols.json area_addon) states the label facts the card
   // shows beside its product: rate, area basis, yearly limit, safety line, and the
   // grass its rate is bound to. The rate is a label text, never a tank amount.
@@ -3985,6 +3991,8 @@ module.exports = {
   resolveVisitProducts,
   mergeProductLines,
   resolveVisitLines,
+  protocolVisitLines,
+  loadCatalog,
   describeLine,
   BILLING_ONLY_KEYS,
   addonProgramKey,

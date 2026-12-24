@@ -95,10 +95,12 @@ describe('the order cart', () => {
     await waitFor(() => expect(posts().at(-1)).toEqual(['', { productId: 'a', count: 2, sizeKey: size.key }]));
   });
 
-  it('opens from the alert link, adds everything low, and one product opens on its own page', async () => {
+  it('opens from the alert link, adds what is low one by one, and one product opens on its own page', async () => {
     low = [lowItem('a', 'Synthetic spray', 2), lowItem('b', 'Synthetic dust')];
     mount({ at: '/admin/schedule?cart=1' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Add all, Running low' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Synthetic spray' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Synthetic dust' }));
+    expect(screen.queryByRole('button', { name: /Add all/ })).toBeNull();
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Running low' })).toBeNull());
     expect(posts()).toEqual([
       ['', { productId: 'a', count: 2, sizeKey: size.key }],
@@ -107,13 +109,18 @@ describe('the order cart', () => {
     expect(await screen.findByRole('region', { name: 'North Supply' })).toBeTruthy();
   });
 
-  it('what booked visits need is apart from what is running low, and Add all adds only its own group', async () => {
-    low = [{ ...lowItem('a', 'Synthetic spray'), forVisits: true }, { ...lowItem('b', 'Synthetic gel'), forVisits: true }, lowItem('c', 'Synthetic lawn bag')];
+  it('what booked visits need is apart from what is running low, and each says which services use it', async () => {
+    low = [
+      { ...lowItem('a', 'Synthetic spray'), forVisits: true, services: { protocol: ['pest control', 'cockroach'], recorded: [] } },
+      { ...lowItem('c', 'Synthetic lawn bag'), services: { protocol: [], recorded: [] } },
+      { ...lowItem('d', 'Synthetic bait'), services: { protocol: [], recorded: ['Lawn Care Service'] } },
+    ];
     mount({ at: '/admin/schedule?cart=1' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Add all, Needed for visits' }));
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Needed for visits' })).toBeNull());
-    expect(posts().map(([, body]) => body.productId)).toEqual(['a', 'b']);
+    const needed = within(await screen.findByRole('region', { name: 'Needed for visits' }));
+    expect(needed.getByText(/For pest control, cockroach/)).toBeTruthy();
     const running = within(screen.getByRole('region', { name: 'Running low' }));
+    expect(running.getByText(/Not in a protocol$/)).toBeTruthy();
+    expect(running.getByText(/Not in a protocol, used on Lawn Care Service/)).toBeTruthy();
     expect(running.getByRole('link', { name: 'Synthetic lawn bag' }).getAttribute('href')).toBe('/admin/inventory?tab=products&productId=c');
   });
 

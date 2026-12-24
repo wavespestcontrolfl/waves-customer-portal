@@ -62,43 +62,40 @@ function StoreGroup({ group, readAt, stockOrders, onBought, onOrder, onBuy, pick
   );
 }
 
+// The services that use a product: by its protocol, else by the visits it was recorded on.
+const servicesText = ({ protocol, recorded }) => {
+  if (protocol.length) return `For ${protocol.join(', ')}`;
+  return recorded.length ? `Not in a protocol, used on ${recorded.slice(0, 2).join(', ')}` : 'Not in a protocol';
+};
+
 // What else is low and not on the list yet. `alone`: nothing is listed above it (an empty cart, the Truck page), so it
 // also says when there is nothing. What booked visits need comes first, apart from what is only running low. A name opens the
 // product in Inventory, where "Don't restock" keeps it out of Running low.
 // `shown`: ids of products with their own Add right above. One container more is that same Add, so it is not said twice.
 export function LowGroup({ alone, stockOrders, shown = [] }) {
   const { data, error, reload } = useCart('/admin/inventory/order-cart/low', true, stockOrders.refused);
-  const [adding, setAdding] = useState(false);
   // The list shown is the last one worked out; ask again until the newer one the server is working on is in.
   useEffect(() => {
-    if (!data?.refreshing || adding) return undefined;
+    if (!data?.refreshing) return undefined;
     const timer = setTimeout(reload, 3000);
     return () => clearTimeout(timer);
-  }, [data, adding, reload]);
+  }, [data, reload]);
   if (error) return <ReadFailed error={error} onRetry={reload} />;
   if (!data) return <ActionFeedback>Checking stock...</ActionFeedback>;
   const waiting = data.low.map((item) => ({ ...item, ordersReadAt: data.readAt })).filter((item) => !stockOrders.stateOf(item).order?.onList && !(item.count === 1 && shown.includes(item.productId)));
   if (!waiting.length) return alone ? <div className="text-ink-secondary">{data.low.some((item) => shown.includes(item.productId)) ? 'Nothing else to buy.' : 'Nothing to buy.'}</div> : null;
   const add = (item) => stockOrders.setCount(item, stockOrders.stateOf(item).order, item.count);
-  const addAll = async (items) => {
-    setAdding(true);
-    for (const item of items) await add(item);
-    setAdding(false);
-  };
   const groups = [['Needed for visits', waiting.filter((item) => item.forVisits)], ['Running low', waiting.filter((item) => !item.forVisits)]];
   return groups.filter(([, items]) => items.length).map(([title, items]) => (
     <section key={title} aria-label={title} className="order-cart-store">
-      <div className="flex items-center gap-2">
-        <h3 className="order-cart-title">{title}</h3>
-        {items.length > 1 && <Button variant="primary" loading={adding} aria-label={`Add all, ${title}`} onClick={() => addAll(items)}>Add all</Button>}
-      </div>
+      <h3 className="order-cart-title">{title}</h3>
       <ul className="m-0 list-none p-0">{items.map((item) => {
         const state = stockOrders.stateOf(item);
         return (
           <ProductRow key={item.productId} photo={<ProductPhoto url={item.order.photoUrl} size={64} />} name={item.name} error={state.error}
             url={`/admin/inventory?tab=products&productId=${encodeURIComponent(item.productId)}`}
-            note={<>{item.note}<br />{`Buy ${item.count} \u00d7 ${item.order.orderSize.label}`}</>}>
-            <Button variant="primary" loading={state.busy} disabled={adding} aria-label={`Add ${item.name}`} onClick={() => add(item)}>Add</Button>
+            note={<>{item.note}<br />{`Buy ${item.count} \u00d7 ${item.order.orderSize.label}`}{item.services && <><br />{servicesText(item.services)}</>}</>}>
+            <Button variant="primary" loading={state.busy} aria-label={`Add ${item.name}`} onClick={() => add(item)}>Add</Button>
           </ProductRow>
         );
       })}</ul>

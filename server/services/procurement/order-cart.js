@@ -15,6 +15,7 @@ const { buildLowStock } = require('./low-stock-list');
 const { DISPATCHABLE_SOURCES } = require('./order-dispatch');
 const { LOOKAHEAD_DAYS, stockChangeMark } = require('./stock-outlook');
 const { heldSnapshot } = require('./held-snapshot');
+const { servicesForProducts } = require('../product-services');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
 
 const MAX_COUNT = 500; // the Order screen's own limit for the office
@@ -98,7 +99,9 @@ function suggestedItems(groups) {
 async function readSuggestedItems(now) {
   const list = await buildWeeklyBuyList({ now });
   const { lowStock } = await buildLowStock({ now, list });
-  return suggestedItems([...list.technicians, list.unassigned, lowStock]);
+  const items = suggestedItems([...list.technicians, list.unassigned, lowStock]);
+  const services = await servicesForProducts(items.map((item) => item.productId));
+  return items.map((item) => ({ ...item, services: services.get(String(item.productId)) || null }));
 }
 
 // Changes with the day, stock and orders, a product's own settings, and any booking in the days the two lists plan.
@@ -132,7 +135,7 @@ async function currentCartSuggestions({ now = new Date() } = {}) {
   const low = items.filter((item) => orders.get(String(item.productId))?.orderSize).map((item) => {
     const order = orders.get(String(item.productId));
     const count = Math.max(1, Math.ceil(item.buyQty / order.orderSize.amountPerUnit - 1e-6));
-    return { productId: String(item.productId), name: item.name, note: noteOf(item), forVisits: forVisits(item), out: !(item.onHand > 0), count: Math.min(MAX_COUNT, count), order };
+    return { productId: String(item.productId), name: item.name, note: noteOf(item), forVisits: forVisits(item), services: item.services, out: !(item.onHand > 0), count: Math.min(MAX_COUNT, count), order };
   });
   return { readAt, refreshing: Boolean(value && running), low: low.sort((a, b) => Number(b.out) - Number(a.out) || a.name.localeCompare(b.name)) };
 }

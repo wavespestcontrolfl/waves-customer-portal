@@ -86,7 +86,15 @@ const SKIP = !process.env.DATABASE_URL;
     await settled();
     const { low } = await currentCartSuggestions();
     expect(low.find((item) => item.productId === String(mixed.id))).toMatchObject({ forVisits: true, note: expect.stringMatching(/^Out of stock, booked visits need /) });
-    expect(mine(low).Empty).toMatchObject({ forVisits: false, note: 'Out of stock' });
+    // Each says which services use it: CrossCheck by its protocols, a product no protocol names by neither.
+    expect(low.find((item) => item.productId === String(mixed.id)).services.protocol).toEqual(expect.arrayContaining(['pest control', 'cockroach', 'mosquito']));
+    expect(mine(low).Empty).toMatchObject({ forVisits: false, note: 'Out of stock', services: { protocol: [], recorded: [] } });
+    // Once it is recorded on a visit, it says which.
+    const record = randomUUID();
+    await mockTrx('service_records').insert({ id: record, customer_id: customer, technician_id: technician, service_date: etDateString(), service_type: 'Lawn Care Service' });
+    await mockTrx('service_products').insert({ service_record_id: record, product_id: ids.Empty, product_name: 'Synthetic Empty' });
+    const { servicesForProducts } = require('../services/product-services');
+    expect((await servicesForProducts([ids.Empty, randomUUID()], { conn: mockTrx }))).toEqual(new Map([[ids.Empty, { protocol: [], recorded: ['Lawn Care Service'] }]]));
   });
 
   test('a second read is served at once from the last list, a moved visit refreshes it, and orders stay live', async () => {

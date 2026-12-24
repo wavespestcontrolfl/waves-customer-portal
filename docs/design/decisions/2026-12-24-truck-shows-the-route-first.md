@@ -3,7 +3,7 @@
 **Decision:** The Truck tab opens on the route. With one truck out, the office sees its Load list at once instead of a list
 of one. When today's visits are done it moves to the next day with visits, within a week, and says which day. What to buy
 sits under it in two groups, there and in the cart: "Needed for visits" (booked visits take more than there is and what is
-on order) and "Running low" (everything else). Each has its own Add all. A product in Inventory can be marked "Don't
+on order) and "Running low" (everything else). Products are added one at a time (owner 2026-12-24). A product in Inventory can be marked "Don't
 restock": it leaves Running low and the weekly alert, and is still listed when a booked visit needs it.
 
 Every product on the tab, and every one the cart offers, is one row: a 64px picture, its name at 16px, what is left and what to
