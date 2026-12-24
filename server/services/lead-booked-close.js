@@ -8,7 +8,8 @@
  * It closes a lead only when ALL of these hold:
  *   - it is 'contacted', linked to a customer, with no follow-up scheduled ahead and no open quote of its own;
  *   - that customer booked a real visit after the lead came in: on the calendar or done, not a free callback, not a
- *     Waves Assessment, not the time-less placeholder an accepted quote leaves, not a later visit of an older plan;
+ *     Waves Assessment, not the time-less placeholder an accepted quote leaves, not a later visit of an older
+ *     plan or an included follow-up of an older package;
  *   - the visit is not clearly for another service than the lead asked about;
  *   - nothing the customer asked us is still waiting for an answer (the staleness sweep's own rule);
  *   - no later event can still win it: the conversion resolver refuses this customer's leads for good.
@@ -25,13 +26,14 @@ const { whereCustomerAskUnanswered } = require('./lead-staleness');
 // The resolver's refusals that never change: the customer already had their first close, or has no lead it could win.
 const NEVER_WON = new Set(['customer_link_established', 'customer_link_not_originating', 'no_open_lead']);
 
-// One row per (lead, visit booked after it).
-function bookedLeadRows(now) {
+// One row per (lead, visit booked after it). A later series visit or an included follow-up is dated by the visit it
+// came from.
+function bookedLeadRows(conn, now) {
   return excludeAssessmentBookings(
-    db('leads')
+    conn('leads')
       .join('scheduled_services as ss', 'ss.customer_id', 'leads.customer_id')
       .leftJoin('services as sv', 'sv.id', 'ss.service_id')
-      .leftJoin('scheduled_services as series', 'series.id', 'ss.recurring_parent_id')
+      .leftJoin('scheduled_services as origin', 'origin.id', conn.raw('COALESCE(ss.recurring_parent_id, ss.parent_service_id)'))
       .where('leads.status', 'contacted')
       .whereNull('leads.converted_at')
       .whereNull('leads.deleted_at')
@@ -39,7 +41,7 @@ function bookedLeadRows(now) {
       .whereNotIn('ss.status', TERMINAL_UNBOOKED_STATUSES)
       .where((q) => q.whereNot('ss.status', 'pending').orWhereNotNull('ss.window_start'))
       .whereRaw('ss.is_callback IS NOT TRUE')
-      .whereRaw('COALESCE(series.created_at, ss.created_at) > leads.created_at')
+      .whereRaw('COALESCE(origin.created_at, ss.created_at) > leads.created_at')
       .whereNotExists(function openQuote() {
         this.select(1).from('estimates as le')
           .whereRaw("(le.id = leads.estimate_id OR le.estimate_data->>'lead_id' = leads.id::text)")
@@ -61,13 +63,14 @@ async function neverWon(customerId) {
   return NEVER_WON.has(reason) || (reason === 'ambiguous_customer_link' && customerHasWonLead(db, customerId));
 }
 
+// The list was read before the slower checks, so the lead is locked and must still qualify: staff may have set a
+// follow-up, or the visit may have been cancelled, since.
 async function closeLead(row, now) {
   return db.transaction(async (trx) => {
-    const closed = await trx('leads')
-      .where({ id: row.id, customer_id: row.customer_id, status: 'contacted' })
-      .whereNull('deleted_at')
-      .update({ status: 'handled', updated_at: now });
-    if (!closed) return 0;
+    await trx('leads').where({ id: row.id }).forUpdate().first('id');
+    const still = await bookedLeadRows(trx, now).where({ 'leads.id': row.id, 'leads.customer_id': row.customer_id, 'ss.id': row.visit_id }).first();
+    if (!still) return 0;
+    await trx('leads').where({ id: row.id }).update({ status: 'handled', updated_at: now });
     await trx('lead_activities').insert({
       lead_id: row.id,
       activity_type: 'status_change',
@@ -83,7 +86,7 @@ async function closeLead(row, now) {
 async function closeBookedLeads({ now = new Date() } = {}) {
   let closed = 0;
   try {
-    const rows = (await bookedLeadRows(now))
+    const rows = (await bookedLeadRows(db, now))
       .filter((row) => !serviceLinesConflict(linesOfServiceName(row.service_interest), linesOfServiceName(row.service_type)));
     for (const row of new Map(rows.map((r) => [r.id, r])).values()) {
       if (await neverWon(row.customer_id)) closed += await closeLead(row, now);

@@ -115,6 +115,31 @@ postgres('contacted leads whose customer booked (PostgreSQL)', () => {
     expect(await statusOf(open)).toBe('contacted');
   });
 
+  test('stays open: only an included follow-up of an older package was added', async () => {
+    const id = await established();
+    const open = await lead(id);
+    const first = await visit(id, { created_at: hours(-500), status: 'completed' });
+    await visit(id, { parent_service_id: first, followup_included: true });
+    expect(await closeBookedLeads({ now })).toBe(0);
+    expect(await statusOf(open)).toBe('contacted');
+  });
+
+  test('stays open when staff set a follow-up while the run was checking it', async () => {
+    const id = await established();
+    const open = await lead(id);
+    await visit(id);
+    const links = require('../services/lead-estimate-link');
+    const real = links.invoiceSentConversionTargets;
+    const spy = jest.spyOn(links, 'invoiceSentConversionTargets').mockImplementation(async (...args) => {
+      await mockTrx('leads').where({ id: open }).update({ next_follow_up_at: hours(24) });
+      return real(...args);
+    });
+    expect(await closeBookedLeads({ now })).toBe(0);
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+    expect(await statusOf(open)).toBe('contacted');
+  });
+
   test('stays open while its own quote is open, and while the customer waits for an answer', async () => {
     const id = await established();
     const quoteId = await insert('estimates', { customer_id: id, customer_name: 'Fixture Lead', status: 'sent', token: randomUUID(), sent_at: hours(-3), expires_at: hours(100) });
