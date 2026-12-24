@@ -280,7 +280,8 @@ function calculateProductMix(params = {}) {
   if (!site) {
     return {
       productName: product.name, site: null, spreaderInfo: spreaderInfoForProduct(product.name),
-      rateNote: resolved.rateNote, warnings: collectWarnings(product, null, { serviceLine }),
+      rateNote: resolved.rateNote || 'No rate on file for this kind of visit. Check the label.',
+      warnings: collectWarnings(product, null, { serviceLine }),
     };
   }
   const rate = resolveRateInput(customRate, site.defaultRate);
