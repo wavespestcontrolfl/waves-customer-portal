@@ -200,6 +200,28 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     expect(await plans()).toEqual([]);
   });
 
+  test('no key or price: a visit tomorrow is blank and the office told, and it is asked about once there is one', async () => {
+    await visit(await home(), { scheduled_date: day(1) });
+    delete process.env.GEMINI_API_KEY;
+    await runStationPlacement(NOON);
+    await runStationPlacement(NOON);
+    expect(await plans()).toMatchObject([{ status: 'blank', reason: 'not_ready', cost_cents: '0.000' }]);
+    expect(mockAlerts).toHaveLength(1);
+    process.env.GEMINI_API_KEY = 'test-key';
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(1);
+  });
+
+  test('an answer still out half an hour before the visit is given up, and the office is told', async () => {
+    await visit(await home(), { scheduled_date: day(0), window_start: '13:00' });
+    await runStationPlacement(NOON);
+    await runStationPlacement(new Date(NOON.getTime() + 15 * 60 * 1000));
+    expect(mockAlerts).toEqual([]);
+    await runStationPlacement(new Date(NOON.getTime() + 31 * 60 * 1000));
+    expect(await plans()).toMatchObject([{ status: 'blank', reason: 'no_answer' }]);
+    expect(mockAlerts).toHaveLength(1);
+  });
+
   test('a call that may have been billed is never sent again; a refused one or a missing photo is tried later', async () => {
     const id = await visit(await home());
     google.photoStatus = 503;
@@ -405,7 +427,9 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     const { readSpots } = require('../services/station-placement-read');
     const [{ photo }] = await plans();
     expect(readSpots(answer({ areas: [{ kind: 'water', points: box(200, 200, 270, 800) }] }), { frame: photo, program: 'termite' })).toMatchObject({ gap: null });
-    // A longer stretch along water does not hide the paved one.
+    // Water right beside the driveway, or a longer stretch of it elsewhere, does not hide the paved one.
+    const beside = [{ kind: 'driveway', points: box(300, 600, 560, 1000) }, { kind: 'water', points: box(200, 200, 270, 800) }];
+    expect(readSpots(answer({ areas: beside }), { frame: photo, program: 'termite' }).gap).toMatchObject({ side: 'south' });
     const both = [{ kind: 'water', points: box(200, 200, 270, 800) }, { kind: 'driveway', points: box(390, 600, 640, 1000) }];
     expect(readSpots(answer({ areas: both }), { frame: photo, program: 'termite' }).gap).toMatchObject({ side: 'south' });
   });

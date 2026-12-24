@@ -46,12 +46,14 @@ const centsOf = (usage, rates) => Math.ceil((llmCost.costUsd('gemini', usage, ra
 
 // What the call is sent with: the model, its prices now (kept on the row, so a later model or price change can't reprice a call
 // that is out) and the most it can cost, all of its output billed at the dearer of the answer's and the thinking's rate.
+// Null when there is no key or no known price: then nothing is sent.
 async function termsOfCall() {
+  if (!geminiBatchKey()) return null;
   const model = MODELS.GEMINI_STATION_PLACEMENT;
   const { map } = await llmCost.loadPrices();
   const rates = llmCost.batchRates(llmCost.priceFor(map, model));
   const most = Math.max(...['output_tokens', 'reasoning_tokens'].map((kind) => centsOf({ input_tokens: MOST_INPUT_TOKENS, [kind]: MAX_OUTPUT_TOKENS }, rates)));
-  if (!(most > 0)) throw new Error(`no price for ${model}: nothing sent`);
+  if (!(most > 0)) return null;
   return { most, rates: { model, input: rates.input, output: rates.output, reasoning: rates.reasoning, cacheRead: rates.cacheRead } };
 }
 
@@ -148,7 +150,7 @@ const REASONS = {
   roof_hidden: 'Trees hide the roof in the photo', shared_roof: 'The roof is shared with another home', off_the_map: 'The home does not fit the map picture',
   other_roof: 'The photo reading landed on another roof',
   too_many: 'The home needs more stations than a map holds',
-  no_photo: 'There is no county photo of the home', no_room: 'There was no room for every station', month_cap: 'The $1 monthly limit is used up',
+  no_photo: 'There is no county photo of the home', no_room: 'There was no room for every station', month_cap: 'The $1 monthly limit is used up', not_ready: 'The AI service is not set up',
 };
 const noticeKey = (visitId, program) => `station-placement:${visitId}:${program}`;
 async function raiseNotice(visit, program, { action, why, doneWhen }) {
@@ -194,22 +196,27 @@ async function monthCents(now) {
   return Number(cents) || 0;
 }
 
+const daysOff = (visit, now) => dateOnlyString(visit.scheduled_date) > etDateString(addETDays(now, 1));
+
 // The next run tries again while the visit is still days off; nothing was paid, and the run's next home gets the turn.
 async function tryLater(row, visit, now, err) {
   logger.warn(`[station-placement] visit ${visit.id} not asked: ${err.message}`);
-  if (dateOnlyString(visit.scheduled_date) > etDateString(addETDays(now, 1))) return db(TABLE).where({ id: row.id, status: 'claimed' }).del();
+  if (daysOff(visit, now)) return db(TABLE).where({ id: row.id, status: 'claimed' }).del();
   return leftBlank(row, 'no_photo', { cost_cents: 0 });
 }
 
 /** True when a call went out. */
 async function askAbout(visit, program, now) {
-  // The worst this call can cost is booked while it is out, so the month can never pass the cap. No known price, no call.
-  const { most, rates } = await termsOfCall();
+  // The worst this call can cost is booked while it is out, so the month can never pass the cap.
+  const terms = await termsOfCall();
+  if (!terms && daysOff(visit, now)) return false;
+  const { most, rates } = terms || { most: 0, rates: null };
   const capped = (await monthCents(now)) + most > MONTH_CAP_CENTS;
   const [row] = await db(TABLE).insert({
     scheduled_service_id: visit.id, program, home: homeOf(visit), status: 'claimed', cost_cents: most, rates: JSON.stringify(rates), quoted_count: await quotedCount(visit, program),
   }).onConflict(ONE_PER_VISIT()).ignore().returning('*');
   if (!row) return false;
+  if (!terms) { await leftBlank(row, 'not_ready'); return false; }
   if (capped) { await leftBlank(row, 'month_cap', { cost_cents: 0 }); return false; }
   const county = resolveRestrictionCounty({ zip: visit.zip, city: visit.service_address_city });
   let read;
@@ -251,10 +258,17 @@ async function answerOf(row) {
   }
 }
 
+// An answer is waited for a day at most, and never into the last half hour before the visit: the office hears in time.
+async function waitedEnough(row, now) {
+  if (now - new Date(row.created_at) >= GIVE_UP_HOURS * 3600 * 1000) return true;
+  const visit = await db('scheduled_services').where({ id: row.scheduled_service_id }).first('scheduled_date', 'window_start');
+  return !!visit?.window_start && parseETDateTime(`${dateOnlyString(visit.scheduled_date)}T${visit.window_start.slice(0, 5)}`) - now < 30 * 60 * 1000;
+}
+
 async function collect(row, now) {
   if (!row.answer) {
     const { done, response } = await answerOf(row);
-    if (!done && now - new Date(row.created_at) < GIVE_UP_HOURS * 3600 * 1000) return;
+    if (!done && !(await waitedEnough(row, now))) return;
     if (response) {
       const paid = { answer: JSON.stringify({ said: parsed(response) }), cost_cents: centsSpent(response, row.rates) ?? row.cost_cents };
       await settle(row.id, paid);
@@ -286,7 +300,10 @@ async function publish(row, visit) {
   if (!notice) await closeNotice(row);
 }
 
-const roomThisMonth = async (now) => (await monthCents(now)) + (await termsOfCall()).most <= MONTH_CAP_CENTS;
+const canAsk = async (now) => {
+  const terms = await termsOfCall();
+  return !!terms && (await monthCents(now)) + terms.most <= MONTH_CAP_CENTS;
+};
 
 /** Sets aside the plans of open visits that are not the install they were made for: another home, program or earlier visit, on hold, or stations already in. */
 async function setAsideWrong(now) {
@@ -295,10 +312,10 @@ async function setAsideWrong(now) {
   await each(rows, async (row) => { if (!(await installOf(row, now))) await setAside(row); });
 }
 
-/** Whether the visit has its row already. A new quoted number places the stations again; one the month's limit left blank is asked about once there is room. */
+/** Whether the visit has its row already. A new quoted number places the stations again; one left blank by the month's limit or a missing key or price is asked about once it can be. */
 async function hasRow(visit, program, now) {
   const own = await db(TABLE).where({ scheduled_service_id: visit.id, program }).whereNot('status', 'unused').first();
-  if (own?.reason === 'month_cap' && await roomThisMonth(now)) {
+  if (['month_cap', 'not_ready'].includes(own?.reason) && await canAsk(now)) {
     await setAside(own);
     return false;
   }
@@ -329,7 +346,7 @@ async function each(items, work) {
 
 async function runStationPlacement(now = new Date()) {
   const { hour } = etParts(now);
-  if (hour < OPEN_HOURS[0] || hour >= OPEN_HOURS[1] || !geminiBatchKey()) return { skipped: true };
+  if (hour < OPEN_HOURS[0] || hour >= OPEN_HOURS[1]) return { skipped: true };
   await each(await db(TABLE).whereIn('status', ['claimed', 'submitted']).select('*'), (row) => collect(row, now));
   await setAsideWrong(now);
   let asked = 0;
