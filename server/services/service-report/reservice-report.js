@@ -271,7 +271,7 @@ async function buildReserviceReport(service = {}, { serviceLine = null, knex = n
 // PDF (pest-pressure/store.js) while the Pest Pressure visibility settings
 // already ride the key's visibility signature.
 // `asksPart` (GATE_RESERVICE_ASKS, reservice-asks-report.js): the "Your
-// re-service" block REPLACES that card, so its part ('-ras1', '-ras1p') takes
+// re-service" block REPLACES that card, so its part ('-ras2', '-ras2p') takes
 // the card's place — and stands alone on a record whose copy block is null.
 // '' (gate dark, no block to show) changes nothing.
 function signatureFor(block, cardIncluded = false, asksPart = '') {

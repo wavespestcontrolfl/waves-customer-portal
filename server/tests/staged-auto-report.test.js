@@ -364,7 +364,7 @@ describe('PR 2A: GATE_FAST_COMPLETE_ONE_TAP_SEND server guards & deferred auto-r
       noSpray: false,
       sweptEaves: false,
     }));
-    const buildDeterministicFn = jest.fn(() => 'WHAT WE DID\n\nRecorded completed work: Perimeter barrier completed.\n\nWHAT WE FOUND\n\nNo separate technician finding was supplied with the structured details used for this fallback.');
+    const buildDeterministicFn = jest.fn(() => 'WHAT WE DID\n\nRecorded completed work: Perimeter barrier completed.\n\nWHAT WE FOUND\n\nThe technician recorded no other findings at this visit.');
     const screenFallbackFn = jest.fn(async () => true);
 
     expect(countNoteWords('Sprayed outside perimeter')).toBe(3);

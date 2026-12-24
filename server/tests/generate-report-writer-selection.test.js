@@ -75,7 +75,7 @@ test('the canonical pest fallback cannot borrow legacy document wording from a s
   expect(res.statusCode).toBe(200);
   expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
     fallback: true,
-    report: 'WHAT WE DID\n\nRecorded completed work: Removed exterior webs.\n\nWHAT WE FOUND\n\nNo separate technician finding was supplied with the structured details used for this fallback.',
+    report: 'WHAT WE DID\n\nRecorded completed work: Removed exterior webs.\n\nWHAT WE FOUND\n\nThe technician recorded no other findings at this visit.',
   }));
   expect(mockProvider).toHaveBeenCalledTimes(2);
   expect(mockProvider.mock.calls[0][0].system).toContain('RECURRING PEST CONTROL SERVICE MODULE');
