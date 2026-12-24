@@ -2351,6 +2351,14 @@
     "approval": "ui_confirm",
     "scope": "none"
   },
+  "place_call": {
+    "module": "place-call-tools.js",
+    "domain": "comms",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
   "schedule_sms": {
     "module": "schedule-sms-tools.js",
     "domain": "comms",
