@@ -935,7 +935,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        # One shard is enough for the suites that read screen code (`client`).
+        shard: ${{ fromJSON(needs.scope.outputs.server_unit == 'client' && '[1]' || '[1, 2, 3, 4, 5]') }}
     env:
       NODE_ENV: test
       JWT_SECRET: ci-only-test-secret
@@ -969,6 +970,7 @@ jobs:
         # this file grows that large.
         env:
           NODE_OPTIONS: --max-old-space-size=6144
+          UNIT_TESTS: ${{ needs.scope.outputs.server_unit }}
         run: npx jest --ci --silent --maxWorkers=3 --filter=./tests/helpers/unit-test-filter.js --shard=${{ matrix.shard }}/${{ strategy.job-total }} --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
       - name: Save Jest's prepared code (main, once a day)
         # A PR cannot save: what it saved would only be visible to itself.
