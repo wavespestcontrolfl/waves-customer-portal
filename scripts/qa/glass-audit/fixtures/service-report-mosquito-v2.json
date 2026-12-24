@@ -951,16 +951,7 @@
           "tone": "watch"
         },
         "statusSummary": "One customer action would help strengthen your mosquito plan between visits.",
-        "supportingMetric": {
-          "kind": "pressure",
-          "score": "1.8",
-          "max": 5,
-          "label": "Low",
-          "trend": "down",
-          "caption": "Mosquito pressure",
-          "rating": null,
-          "submittedRating": null
-        },
+        "supportingMetric": null,
         "habitat": {
           "summary": "We treated the yard and flagged the spots that can support mosquito breeding.",
           "items": [

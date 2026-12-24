@@ -1,99 +1,14 @@
-// Property Score composite rules. The overall number averages ONLY condition
-// components that actually carry a score (lawn / pest / tree & shrub) with
-// equal weights; protection components (termite, mosquito) and irrigation
-// status never enter the number. Delta pairs only components with BOTH a
-// current and previous value so movement always reflects real data.
+// Property Score: every component states presence or status; nothing is scored
+// for the customer (lawn and tree & shrub owner 2026-12-22, pest 2026-12-24).
 
 const { _test } = require('../services/property-score');
 const { lawnOverall, lawnStressDamage } = require('../services/lawn-health-shared');
 
-const { composeOverall, pressureToHealth, movementReason } = _test;
-
-describe('composeOverall', () => {
-  it('averages only scored components with equal weights', () => {
-    const result = composeOverall([
-      { key: 'lawn', status: 'scored', score: 90, previousScore: null },
-      { key: 'tree_shrub', status: 'scored', score: 70, previousScore: null },
-      { key: 'termite', status: 'active' },
-      { key: 'mosquito', status: 'not_monitored' },
-      { key: 'irrigation', status: 'status', waterStatus: 'high' },
-    ]);
-    expect(result.score).toBe(80);
-    expect(result.componentCount).toBe(2);
-    expect(result.delta).toBeNull();
-  });
-
-  it('returns null score when nothing is scored', () => {
-    const result = composeOverall([
-      { key: 'termite', status: 'active' },
-      { key: 'lawn', status: 'pending' },
-    ]);
-    expect(result).toEqual({ score: null, delta: null, componentCount: 0 });
-  });
-
-  it('suppresses delta when a scored component has no previous value (cohort mismatch)', () => {
-    const result = composeOverall([
-      { key: 'lawn', status: 'scored', score: 88, previousScore: 80 },
-      // newly appearing component — its movement is unknown, so a composite
-      // delta would attribute lawn's movement to the whole displayed score
-      { key: 'tree_shrub', status: 'scored', score: 40, previousScore: null },
-    ]);
-    expect(result.score).toBe(64);
-    expect(result.delta).toBeNull();
-  });
-
-  it('computes delta when every scored component has a previous value', () => {
-    const result = composeOverall([
-      { key: 'lawn', status: 'scored', score: 88, previousScore: 80 },
-      { key: 'tree_shrub', status: 'scored', score: 40, previousScore: 44 },
-    ]);
-    expect(result.score).toBe(64);
-    expect(result.delta).toBe(2);
-  });
-
-  it('rounds half-point declines symmetrically (never -0 → "holding steady")', () => {
-    const down = composeOverall([
-      { key: 'lawn', status: 'scored', score: 80, previousScore: 80 },
-      { key: 'tree_shrub', status: 'scored', score: 49, previousScore: 50 },
-    ]);
-    expect(down.delta).toBe(-1);
-    const up = composeOverall([
-      { key: 'lawn', status: 'scored', score: 80, previousScore: 80 },
-      { key: 'tree_shrub', status: 'scored', score: 51, previousScore: 50 },
-    ]);
-    expect(up.delta).toBe(1);
-  });
-
-  it('ignores a scored status with a null score', () => {
-    const result = composeOverall([
-      { key: 'lawn', status: 'scored', score: null, previousScore: null },
-    ]);
-    expect(result.score).toBeNull();
-  });
-});
-
-describe('pressureToHealth', () => {
-  it('rescales the 0-5 pressure scale linearly (lower pressure = higher health)', () => {
-    expect(pressureToHealth(0)).toBe(100);
-    expect(pressureToHealth(5)).toBe(0);
-    expect(pressureToHealth(2.5)).toBe(50);
-    expect(pressureToHealth(1.2)).toBe(76);
-  });
-
-  it('clamps out-of-range values and rejects non-numbers', () => {
-    expect(pressureToHealth(-1)).toBe(100);
-    expect(pressureToHealth(9)).toBe(0);
-    expect(pressureToHealth(null)).toBeNull();
-    expect(pressureToHealth('n/a')).toBeNull();
-  });
-});
-
-describe('movementReason', () => {
-  it('describes movement in plain sentences', () => {
-    expect(movementReason(4)).toBe('Up 4 points since your last assessment.');
-    expect(movementReason(-1)).toBe('Down 1 point since your last assessment.');
-    expect(movementReason(0)).toBe('Holding steady since your last assessment.');
-    expect(movementReason(null)).toBeNull();
+describe('pest component', () => {
+  it('shows the program, never a number', async () => {
+    const active = await _test.pestComponent(new Set(['pest']));
+    expect(active).toEqual({ key: 'pest', label: 'Pest', status: 'active', reason: 'Your pest protection program is active.' });
+    expect((await _test.pestComponent(new Set())).status).toBe('not_monitored');
   });
 });
 
@@ -113,10 +28,12 @@ describe('lawn-health-shared extraction', () => {
 });
 
 describe('buildPropertyScore', () => {
-  it('scores no lawn or tree & shrub (owner 2026-12-22)', async () => {
+  it('scores nothing and lists the four protection domains', async () => {
     const { buildPropertyScore } = require('../services/property-score');
     const knex = () => { throw new Error('no database'); };
-    const { components } = await buildPropertyScore('c1', knex);
+    const result = await buildPropertyScore('c1', knex);
+    const { components } = result;
+    expect(result).not.toHaveProperty('overall');
     expect(components.map((c) => c.key)).toEqual(['pest', 'termite', 'mosquito', 'irrigation']);
   });
 });

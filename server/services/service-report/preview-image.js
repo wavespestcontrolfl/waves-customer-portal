@@ -29,12 +29,11 @@ function publicPreviewUrl(token) {
   return `${base}/api/reports/${encodeURIComponent(token)}/preview.jpg`;
 }
 
-function computeSmsPreviewInputHash({ recordId, token, dynamicContext, currentPressureIndexOverride } = {}) {
+function computeSmsPreviewInputHash({ recordId, token, dynamicContext } = {}) {
   return sha256(stableStringify({
     recordId,
     token,
     dynamicContext,
-    currentPressureIndexOverride,
     renderVersion: RENDER_VERSION,
   }));
 }
@@ -93,7 +92,6 @@ async function buildAndStoreSmsPreviewImage({
   recordId,
   token,
   dynamicContext,
-  currentPressureIndexOverride,
   req,
   knex = db,
 } = {}) {
@@ -107,7 +105,6 @@ async function buildAndStoreSmsPreviewImage({
     recordId,
     token,
     dynamicContext,
-    currentPressureIndexOverride,
   });
   const existing = await knex('service_report_notification_assets')
     .where({

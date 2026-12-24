@@ -3330,6 +3330,42 @@ async function detectUnlinkedMemberAddress(database, body = {}) {
   }
 }
 
+// The lead's sent, viewed, declined or expired estimate can give way to a new one, once staff say
+// so: the first save is refused with its id, and the save that names that id archives it in the
+// same transaction. Never one that is accepted, waiting to send, being sent, a commercial proposal,
+// part of a multi-property group or tied to a move: those keep the plain refusal.
+const REPLACEABLE_LEAD_ESTIMATE_STATUSES = ['sent', 'viewed', 'declined', 'expired'];
+
+function leadEstimateReplaceable(row) {
+  return REPLACEABLE_LEAD_ESTIMATE_STATUSES.includes(row.status)
+    && !row.price_locked_at
+    && !row.estimate_group_id
+    && !linkedDraftCarriesProposal(row)
+    && !parseStoredEstimateData(row.estimate_data)?.move;
+}
+
+// Staff agreed to replace one named estimate. If the locked lead has another by now (a
+// colleague replaced it first), nothing is written: the linked-draft path below would
+// otherwise overwrite the colleague's new draft.
+function assertReplacingCurrentEstimate(lead, replaceEstimateId) {
+  if (!replaceEstimateId || String(lead.estimate_id) === String(replaceEstimateId)) return;
+  throw errorWithStatus("This lead's estimate changed since you were asked. Nothing was saved. Open the lead's current estimate before saving again.", 409);
+}
+
+async function replaceLeadEstimate(trx, existing, replaceEstimateId) {
+  const replaceable = leadEstimateReplaceable(existing);
+  if (replaceable && replaceEstimateId) {
+    await require('./estimate-archive').archiveEstimate(existing, { conn: trx });
+    return;
+  }
+  const err = errorWithStatus('Lead is already linked to an active estimate. Archive or delete the existing estimate before creating a new one.', 409);
+  if (replaceable) {
+    err.code = 'LEAD_ESTIMATE_REPLACEABLE';
+    err.metadata = { estimateId: existing.id, status: existing.status };
+  }
+  throw err;
+}
+
 async function createOrReuseAdminEstimate({
   database = db,
   body,
@@ -3343,6 +3379,7 @@ async function createOrReuseAdminEstimate({
   requireLivePricing = false,
   moveAllowed = false,
   waiveSetupFeeAllowed, priceRaiseAllowed, savePolicy, requireServerPricing, disallowPriceAdjustments,
+  replaceEstimateId,
 }) {
   // Moving PR B1: a new-home estimate's id is fixed before pricing so its
   // move stamp can name it (an admin's builder draft id, else a fresh one).
@@ -3474,6 +3511,7 @@ async function createOrReuseAdminEstimate({
         const customerStillLive = String(lead.customer_id || '') === leadCustomerId && await trx('customers').where({ id: leadCustomerId }).whereNull('deleted_at').first('id');
         if (!customerStillLive) throw errorWithStatus('This lead changed while saving; refresh and try again.', 409);
       }
+      assertReplacingCurrentEstimate(lead, replaceEstimateId);
       if (lead.estimate_id) {
         assertLeadDraftReuseAllowed({ savePolicy }, lead, clientDraftId);
         const existingEstimate = await firstForUpdate(trx('estimates').where({ id: lead.estimate_id }));
@@ -3591,10 +3629,7 @@ async function createOrReuseAdminEstimate({
         }
 
         if (existingEstimate && !existingEstimate.archived_at) {
-          throw errorWithStatus(
-            'Lead is already linked to an active estimate. Archive or delete the existing estimate before creating a new one.',
-            409,
-          );
+          await replaceLeadEstimate(trx, existingEstimate, replaceEstimateId);
         }
 
         canReplaceLinkedEstimate = true;

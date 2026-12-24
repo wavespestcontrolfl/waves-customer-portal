@@ -149,6 +149,8 @@ While the aftercare holds watering, no model sentence may tell the customer
 to water. Scrub: a house number before a street (any USPS street type, any
 case) and lockbox or keypad shorthand ("lockbox 42") are masked.
 
+**Pest and bait station visits finished together (`GATE_FINISH_PEST_AND_BAIT`, owner 2026-12-24, ships DARK by default; `server/services/finished-together.js`):** no route, auth or header changes. On the service-report payload (`/api/reports/:token/data` and the renders that share `buildReportV1Data`), a pest report whose record carries `structured_notes.joinedReportRecordId` prints the same customer's bait station visit as one more `companionReports` entry (the existing shape, built from that visit's frozen snapshot and only when that visit was customer-facing), `serviceDisplayName` names both services, `applications` also lists that visit's products (with the label facts its own completion froze), and `stationMap` reads that visit's station checks. The key is written only at completion, only while the gate is `true`, and only for the same customer, saved address, ET day and technician, when the pest visit was performed and the customer did not decline the bait station visit. A joined report stays joined after the gate goes off. The bait station visit keeps its own token and report. Every other report is unchanged.
+
 Symptom and ingestion questions (behavior change to the public route, owner review round 5, 2026-10-05; narrowed by owner option A, 2026-10-05): a question that reports a symptom, an ingestion or eye/skin contact ("the spray made me dizzy", "my dog ate the bait", "got it in my eyes", "I can't breathe", a rash) gets one fixed `answer` on every report (pest, lawn, tree & shrub) **whether `GATE_REPORT_ASK_AI` is on or off**, and never reaches a model. The fixed-rule answers had no medical handling ("the spray made me dizzy" answered "No product applications were recorded"). The answer: call Poison Control at 1-800-222-1222 (free, confidential, 24/7), call 911 in a medical emergency, call a veterinarian or emergency animal hospital for a pet, then text or call Waves at (941) 297-5749. A deterministic cue list (`medicalExposureAnswer`, `report-ask-ai.js`) decides; the reply shape, the recorded event and its `topic` are unchanged. A question that mentions spray plus a person, a pet or a body part from the cue list (`exposureSafetyLine`) and reports no symptom keeps its normal answer, with the fixed line "If anyone or a pet was exposed or feels unwell, call Poison Control at 1-800-222-1222 (free, confidential, 24/7). In an emergency, call 911." in front, gate on or off (owner 2026-10-05, option A); an unlisted word gets no line.
 
 Tips from your tech, aftercare flag (owner 2026-10-09): on the service-report
@@ -206,27 +208,24 @@ is `false` otherwise. The termite and cockroach status cards leave such a
 narrative out, since their status line, rows and next-step section print each
 of its facts. Auth, headers and routes are unchanged.
 
-Pest Pressure technician direct score (owner ruling 2026-09-24): on the
-service-report payload (`/api/reports/:token/data` and the renders that share
-`buildReportV1Data`), when the visit's rating was entered by staff
-(`client_pest_rating_source = 'technician'`) `pestPressure.score` /
-`displayScore` equal that 0–5 rating exactly, and `label` resolves from the
-active six-band labels (0 None · 1 Very Low · 2 Low · 3 Moderate · 4 Elevated ·
-5 High; a customized label set is kept). When `showComponentBreakdownToCustomer`
-is on, such reports' `components` object is a single
-`technicianActivityRating` entry (`{ value, weight: 100, present: true }`)
-instead of the five weighted components; customer-rated reports keep the
-five-component blend. Customer-visible pressure numbers no longer floor at
-0.3 — a rating of 0 reads 0.0. Auth, gates, headers and the rating POST are
-unchanged.
+Pest pressure score removed (owner 2026-12-24, "take the pressure off", ungated,
+no migration; stored scores stay in the database, unread): the service-report
+payload (`/api/reports/:token/data` and the renders that share
+`buildReportV1Data`) no longer carries `pestPressure`, `pressureIndex`, the
+`pressure_index` metric, `dynamicContext.pressureTrend`,
+`dynamicContext.neighborhoodPressure`, `dynamicContext.sinceLastVisit`,
+`dynamicContext.premiumExperience.pressureReceipt`,
+`pestReportV2.pressureReceipt` or a `supportingMetric` of kind `pressure` (a
+typed visit's `activity` kind is unchanged). The write route
+`POST /api/reports/:token/pest-pressure/client-rating` is gone (404), and
+`POST /api/reports/:token/events` no longer accepts `pressure_trend_viewed` or
+`pressure_trend_expanded`. `/api/property-score` drops `overall`; its `pest`
+component is presence only (`active` / `not_monitored`). Emails print no
+pressure line. Stored PDFs re-render under version p16. Auth, headers and rate
+limits of the remaining routes are unchanged. An already open older page reads
+the missing keys as "nothing to show".
 
 Settings audit customer-report hardening (owner-approved 2026-12-21, ungated):
-- **Pest Pressure manual overrides (`/api/reports/:token/data` + PDF):** when a
-  stored `pest_pressure_scores` row has `is_overridden = true`, `pestPressure.label`
-  and `labelKey` resolve from `displayed_score` against the active label bands,
-  and stale calculated `trend` / `trendDelta` / `summary` are withheld (`null`)
-  so the report never contradicts the overridden score. Manual override PUT
-  refuses blank/null/non-numeric values with 400 (never coercing blank to 0).
 - **A visit the customer declined (`/api/reports/:token/data`, `/ask` + PDF, ungated,
   2026-12-24):** when `visitOutcome` is `customer_declined`, every typed card
   (primary and companion) returns the "Service was not completed today." result
@@ -383,8 +382,7 @@ and the pest PDF key suffix is `-pex5` (2026-10-05, `-pex4`: the Gentrol growth 
 The same day the live page changed two client-only lines from fields it
 already receives: "Today's result" on a routine Pest V2 visit (the
 `applications[].applicationArea` labels, classed by
-`shared/treatment-area-scopes.json`, with `treatmentPerformed === true`; plus the shown `pestPressure`
-label, worded "Pest pressure: …"), and the "Your plan" card (`planSummary` counts as a sentence,
+`shared/treatment-area-scopes.json`, with `treatmentPerformed === true`), and the "Your plan" card (`planSummary` counts as a sentence,
 `planSummary.tier`, the account-wide `nextAppointment` named with its service,
 `reserviceEligible`). The one payload addition is `planSummary.tier`.
 
@@ -626,10 +624,8 @@ function returns, the same "server-internal, never on `data`" contract
 
 Findings in the dynamic context (2026-11-19; no new key): the AI summary card
 (`dynamicContext.aiSummary`, `ai-summary.js`), the premium cards
-(`dynamicContext.premiumExperience`, `premium-experience.js`), the pressure
-trend (`dynamicContext.pressureTrend` `mainDriver` and counts, this visit and
-the prior ones, `pressure-trend.js`), the since-last-visit lines
-(`since-last-visit.js`, which the staff pre-visit brief also reads) and the
+(`dynamicContext.premiumExperience`, `premium-experience.js`), the
+since-last-visit lines of the staff pre-visit brief (`since-last-visit.js`) and the
 report writer's prior-visit grounding (`report-copy-context.js`) read a
 visit's `service_findings` rows only through `provenFindingRows`
 (`service-report/finding-provenance.js`), each against that visit's own form
@@ -770,7 +766,7 @@ plan wording on the page. The plan is account-level, so the counts cover the
 account's visits, not only this property's. `visitsThisYear` counts PERFORMED
 visits in the current ET calendar year: completed, customer-visible service
 records whose outcome is not inspection-only, customer-declined or incomplete
-(the Pest Pressure prior-visit rule, `pest-pressure/first-visit.js`), never a
+(the shared prior-visit rule, `visit-history/performed-visits.js`), never a
 schedule row's status alone, and one physical stop counts once (grouped
 services share the booking's `visit_id`, and a booking's sibling completion
 records — detailed form, recap rail — count as that one booking). `reservicesThisYear` counts how many
@@ -6298,7 +6294,7 @@ stamped by the shared app-level handler in `server/index.js` so Google does not
 index raw portal JSON endpoints alongside `www.wavespestcontrol.com`.
 No feature gate: it is read-only reference content.)
 `/api/public/watering-plan` (read-only GET, no auth, no token, no request body, no database access, no LLM or other paid call, no PII, nothing sent to anyone — the free embeddable lawn watering calculator, owner 2026-10-31, backlink tools plan step 2 "ok go, approved". Dark behind GATE_PUBLIC_WATERING_PLAN (strict `true`, read at call time via `publicWateringPlanLive()`): while off, the whole `/api/public/watering-plan` surface answers the generic `{ error: 'Not found' }` 404, any method, first in server/index.js ahead of the wildcard CORS handler (so an OPTIONS preflight reads 404 and not 204), the global /api/ limiter and the route's own limiter, and again in the router ahead of its limiter. Per-IP limit 120 requests per 15 minutes (`unauthenticatedAuthLimitKey`, IPv6 /64-collapsed, in memory, skipped outside production). Intentionally CORS-open (`Access-Control-Allow-Origin: *`, `GET, OPTIONS`, no credentials) through the same app-level handler as `/pest-forecast` and `/yard-calendar`, mounted above the credentialed cors() allowlist. Query: `location` (a curated slug from `server/services/pest-forecast/locations.js`) or `zip` (5 digits, resolved to the nearest curated city; `location` wins when both are sent), `grass` (`st_augustine|zoysia|bahia|bermuda|unknown`, default the engine's St. Augustine), `head` (`spray|rotor`), `minutes` (whole number 1–240, minutes per zone you run now; only read with `head`, it drives the "minutes more/less than you run now" copy) and `sensor` (`0|1`). A value that is present and wrong is a 400 `{ error, message }` with one of `invalid_location`, `unknown_location`, `invalid_zip`, `unsupported_zip` (a ZIP outside the supported Florida prefixes is never answered with another place's weather), `location_required`, `invalid_grass`, `invalid_head`, `invalid_minutes`, `invalid_sensor`; blank values count as absent and unknown keys are ignored. Answer 200 (keys are stable): `location { slug, label, county }`, `asOf` (ET date), `week { start, end }` (the plan week, Monday to Sunday; on a Sunday the coming week), `rain { last7Inches, source }` (the 7 days ending yesterday: NOAA MRMS merged with Open-Meteo via fetchServiceWeekWeather; null when unavailable), `forecast { rainInches, et0Inches } | null` (today through the plan week's Sunday, fetchUpcomingWeekForecast), `need { targetInches, basis: evapotranspiration|seasonal, netInches }` (ET0 x crop coefficient, scaled to 7 days, else the seasonal figure; `netInches` is the target less rain carryover), `plan { action: run|hold|need_only|unavailable, events, depthInches, minutesPerEvent, conditionalOnForecast, legalMaxEvents }`, `restriction { label, maxDaysPerWeek, source } | null`, `rulesUrl`, `text { headline, action, notes[] }`, `landing`, `brand`, `disclaimer`. The decision is `buildWeekPlan` from @waves/irrigation-runtime, the engine behind the Monday irrigation email, with carryover from observed rain only (a public caller has no sprinkler schedule on file); `minutesPerEvent` is the recommended runtime per turf zone for the given head type (null without `head`). Legal ceiling (owner ruling: restrictions are a hard constraint above the model and are never invented; amended 2026-12-21 to support `IRRIGATION_RESTRICTION_POLICY=none`): `currentRestrictionPolicy(now, { county, horizonEnd: planWeekEnd })` has two modes. (a) **Unrestricted mode** (`IRRIGATION_RESTRICTION_POLICY` set to `none`/`off`/`unrestricted` or `{"unrestricted":true}`): disregards county/date watering restrictions for every county and date — including counties outside established restriction coverage (Charlotte, Hillsborough, Lee) and county-straddling ZIPs — returning a full turf-science plan (`plan.action: run|hold`, `plan.legalMaxEvents: null`, `restriction: null`, `rulesUrl: null`, policy-neutral `disclaimer`, and `text.notes` carrying only the 4–6 AM morning watering line with zero restriction/SWFWMD/permitted-day wording). (b) **Restricted mode** (a JSON policy is configured, or unset falling back to `DEFAULT_POLICY`): FAILS CLOSED. A ZIP request judges the county from the ZIP itself (`resolveRestrictionCounty`, null for a ZIP that straddles a county line), never from the nearest curated city. Covered county and a policy that lasts the whole plan week: a full plan, `restriction` filled, `legalMaxEvents` set. No policy (county outside established coverage, partly covered Charlotte, an expired or ending policy): `plan.action` is `need_only` with `events`, `depthInches`, `minutesPerEvent` and `legalMaxEvents` all null and `restriction` null; `text` states the week's need in inches, says to water only on the days the county allows, and points to `rulesUrl` (the county's water management district watering-rules page). Copy is deterministic (no model call): it reuses `renderWeekPlanReport`, says "each turf zone" and "skip your turf watering", uses "your watering day" in unrestricted mode or "your permitted watering day" in restricted mode, and never names a weekday. Weather inputs are cached in memory per location slug until the earlier of 3 hours or the next ET midnight (15 minutes while the observed or forecast half is missing, 1 minute when both are), concurrent misses share one in-flight fetch, and every upstream failure fails soft: no forecast means a plan from observed rain with the seasonal need, no data at all is a 503 `{ error: 'watering_plan_unavailable' }` (`Cache-Control: no-store`). Cache-Control on a 200 is `public, max-age=<min(3600, s)>, s-maxage=<min(10800, s)>` where s is the seconds left until that freshness instant, measured when the response is sent (so 0 after ET midnight). Cacheable (modeled, non-sensitive weather arithmetic) with `X-Robots-Tag: noindex, nofollow` stamped by the shared app-level handler in `server/index.js` so Google does not index raw portal JSON endpoints alongside `www.wavespestcontrol.com`.)
-`/api/public/pest-pressure-index` (read-only GET, no auth, no token, no request body, no LLM or other paid call, no PII, nothing sent to anyone — county averages of the technician's on-site pest-activity rating, owner 2026-11-02, backlink plan step 5 "Pest Pressure Index", the owner approved publishing county averages. Per-IP limit 120 requests per 15 minutes (`unauthenticatedAuthLimitKey`, IPv6 /64-collapsed, in memory, skipped outside production). Intentionally CORS-open (`Access-Control-Allow-Origin: *`, `GET, OPTIONS`, no credentials) through the same app-level handler as `/pest-forecast`, `/yard-calendar` and `/watering-plan`, mounted above the credentialed cors() allowlist. Query: `format` (`json`, the default, or `csv`; any other value is a 400 `invalid_format`). One read-only aggregate query over `service_records` joined to `pest_pressure_scores` and `customers`: completed visits with a `pressure_index` whose score row carries the `technicianActivityRating` component (the technician's own 0-5 tap, scored exactly since the 2026-09-24 cutover; blended and customer-submitted readings are never mixed in, checked with `jsonb_exists`), in the 90 calendar days ending yesterday (America/New_York, inclusive) and never before the cutover date. Internal test customers (`internal-test-customers.js`) are excluded by name and by id. `customers` has no county column in production, so the county is `resolveRestrictionCounty({ zip })` on the customer's first 5 ZIP digits; a visit whose ZIP does not map to one county is dropped. Groups are county x service line (`COALESCE(service_line, service_type, 'unknown')`); a group is published only with at least 20 visits (`min_visits`), smaller groups are only counted in `hidden_groups` and never named. Nothing below the county (no customer, address, ZIP, visit or date) is in the answer. 200 JSON (keys are stable): `name`, `region`, `window { start, end, days }`, `scale { min: 0, max: 5, labels { 0..5 }, meaning }`, `min_visits`, `groups[] { county, service_line, visits, average, median }` (one decimal, sorted by county then service line), `hidden_groups`, `source`, `license { name: 'CC BY 4.0', url }`, `citation`, `page_url`, `generated_at`. `?format=csv` answers `text/csv; charset=utf-8` with the header `county,service_line,visits,average,median,window_start,window_end` and the published groups only. The computed result is cached in memory for 1 hour (concurrent misses share one query); a failed query is a bare 503 `{ error: 'pest_pressure_index_unavailable' }` (`Cache-Control: no-store`, no stack, no SQL, never cached). Cache-Control on a 200 is `public, max-age=3600`. Cacheable (aggregate, non-identifying counts) with `X-Robots-Tag: noindex, nofollow` stamped by the shared app-level handler in `server/index.js` so Google does not index raw portal JSON endpoints alongside `www.wavespestcontrol.com`.)
+`/api/public/pest-pressure-index` (read-only GET, no auth, no token, no request body, no LLM or other paid call, no PII, nothing sent to anyone — county averages of the technician's on-site pest-activity rating, owner 2026-11-02, backlink plan step 5 "Pest Pressure Index", the owner approved publishing county averages. Per-IP limit 120 requests per 15 minutes (`unauthenticatedAuthLimitKey`, IPv6 /64-collapsed, in memory, skipped outside production). Intentionally CORS-open (`Access-Control-Allow-Origin: *`, `GET, OPTIONS`, no credentials) through the same app-level handler as `/pest-forecast`, `/yard-calendar` and `/watering-plan`, mounted above the credentialed cors() allowlist. Query: `format` (`json`, the default, or `csv`; any other value is a 400 `invalid_format`). One read-only aggregate query over `service_records` joined to `customers` and `scheduled_services`: completed, customer-visible visits with a `client_pest_rating` whose `client_pest_rating_source` is `technician` (the technician's own 0-5 tap; customer-submitted ratings are never mixed in), one-time treatments dropped (by service label, else by the catalog's billing type, one lookup per catalog service), in the 90 calendar days ending yesterday (America/New_York, inclusive) and never before the cutover date. Internal test customers (`internal-test-customers.js`) are excluded by name and by id. `customers` has no county column in production, so the county is `resolveRestrictionCounty({ zip })` on the customer's first 5 ZIP digits; a visit whose ZIP does not map to one county is dropped. Groups are county x service line (`COALESCE(service_line, service_type, 'unknown')`); a group is published only with at least 20 visits (`min_visits`), smaller groups are only counted in `hidden_groups` and never named. Nothing below the county (no customer, address, ZIP, visit or date) is in the answer. 200 JSON (keys are stable): `name`, `region`, `window { start, end, days }`, `scale { min: 0, max: 5, labels { 0..5 }, meaning }`, `min_visits`, `groups[] { county, service_line, visits, average, median }` (one decimal, sorted by county then service line), `hidden_groups`, `source`, `license { name: 'CC BY 4.0', url }`, `citation`, `page_url`, `generated_at`. `?format=csv` answers `text/csv; charset=utf-8` with the header `county,service_line,visits,average,median,window_start,window_end` and the published groups only. The computed result is cached in memory for 1 hour (concurrent misses share one query); a failed query is a bare 503 `{ error: 'pest_pressure_index_unavailable' }` (`Cache-Control: no-store`, no stack, no SQL, never cached). Cache-Control on a 200 is `public, max-age=3600`. Cacheable (aggregate, non-identifying counts) with `X-Robots-Tag: noindex, nofollow` stamped by the shared app-level handler in `server/index.js` so Google does not index raw portal JSON endpoints alongside `www.wavespestcontrol.com`.)
 `/api/public/ui-flags` (read-only, no auth, no token, no params, no DB
 access, no PII — compatibility shim that always returns
 `{ portalGlass: true }`. The glass release gate is retired and current
@@ -6319,6 +6315,10 @@ parcel lookup for the estimator — no auth, no token, 5 req/hour rate limit.
 REQUIRES and stores customer PII — first name, last name, email, phone, and
 address — into `leads`, and returns county parcel facts. Treat as a
 PII-accepting public endpoint: scope any change to what it stores or logs.
+With `GATE_TERMITE_COUNTY_WALLS` on (dark, 2026-12-23) a lookup of a detached
+Manatee home also reads the county's building drawing and a free roof outline;
+the lengths (`termiteBaitWalls`) stay on the server's cached lookup and are
+never in this response or the lead. Gate off: no request.
 Also accepts an OPTIONAL `prefill_lead_id` + `prefill_token` pair — the
 lead-prefill HMAC below — which, when valid, makes the lead capture UPDATE
 that existing open call-pipeline lead instead of inserting a new row; the
@@ -6480,6 +6480,10 @@ the quote invitation and booking confirmations retain their existing paths.
 A refused website publication
 withholds the booking handoff. Legacy callers keep their current `/book`
 handoff. Ordinary website lead forms do not opt into this route.
+Home termite bait (owner 2026-12-23): a `termite` service is always priced as the yearly plan, whatever `ownership`,
+`bondTerm`, `system` or `plan` the body carries (all ignored, still `200`). `per_application` is the yearly fee and
+`visits_per_year` is `1`. The one-time station setup is now part of `one_time_total` and is named by the additive
+`termite_setup_amount` (present only when there is one). Commercial bait is unchanged.
 Recurring mosquito above 2 acres (owner 2026-11-26, changed the same evening): a `mosquito` service on a
 measured lot above 87,120 sq ft (gross lot or treatable area) is PRICED for a new quote: the 2-acre per-visit
 price plus $85 per added acre (pro-rated), so it no longer answers `reason: "mosquito_lot_above_2_acres"` and the
@@ -8672,13 +8676,7 @@ its gate before its local limits. Earlier shared controls keep precedence:
 CORS can finish OPTIONS requests, and signed Staff requests receive 503
 while Staff maintenance is enabled.
 GET returns the visit summary (service type, date + window_start, the
-server-derived arrival range, plan/one-time flag, confirmed flag, and
-`vanScene` — a boolean that is exactly `GATE_VAN_SCENE` in production
-(feature-gates `vanScene`: prod dark, unset = false; every other NODE_ENV
-— local, preview, test — returns true regardless of the variable, so the
-unset kill switch is a PRODUCTION statement) telling the page to render
-the "look for this van" scene under the header card; it carries no visit
-data and no other field changes with it) plus
+server-derived arrival range, plan/one-time flag, and confirmed flag) plus
 decorations that are each individually fail-open: assigned tech first name
 + TTL-presigned photo, a same-tech-as-last-visit flag (`tech.sameAsLastVisit`),
 a fail-closed first-time-with-this-tech flag (`tech.isNewTechForCustomer`,
@@ -8861,10 +8859,7 @@ logged, never a 500. The page's "Before your lawn visit" card reads this key. Wh
 shows an "Add your pets" link to `/?tab=property#pets` (the portal's Pets section; the customer signs in there). Once
 it is true the card shows no pets link (owner 2026-11-14: no pets link after the customer adds pets). `wateringLine` (owner 2026-11-14, decision 1A; updated 2026-12-20 & 2026-12-21) is a fixed, owner-approved 4–6 AM sentence from `wateringTimeLine` in `server/services/lawn-watering-time-line.js`: when `IRRIGATION_RESTRICTION_POLICY` is set to `'none'`/`'off'`/`'unrestricted'` (disregarding county watering restrictions, owner 2026-12-21), `MORNING_LINE_UNRESTRICTED` is emitted for every home lawn visit regardless of county; otherwise `MORNING_LINE_ONE_DAY` (`maxDaysPerWeek === 1`) or `MORNING_LINE` is emitted whenever the restriction policy in force on the visit's date for the customer's county (`currentRestrictionPolicy`) permits watering (`maxDaysPerWeek !== 0`) and configures either `allowedHours` or `noHourRestriction`. The key is absent only when no policy is on file, when `maxDaysPerWeek === 0`, or when neither `allowedHours` nor `noHourRestriction` is present. The payload carries the sentence only, never the county, the hours or the policy. The card shows it as a fourth bullet. A failed read of the watering inputs drops only `wateringLine`, never `petsOnFile` or the card.
 `GET /api/booking/config` (the /book page's public config payload, no token)
-gains `van_scene` — the same `GATE_VAN_SCENE` boolean, read by booking step 4
-to show the van scene above the secure-card block. Unset gate = `false`
-in production (non-production envs return true, as above); no other field
-changes. `day_end` carries the stored `booking_config.day_end` (18:00 since
+carries the stored `day_end`: `booking_config.day_end` (18:00 since
 the 2026-09-23 migration; the code fallback is 18:00 too), and the offered
 start grid is the shared 09:00–17:00 customer grid with 12:00 present.
 `GATE_CUSTOMER_LAST_START_16` (dark) removes the 17:00 start; `day_end` is
@@ -11767,3 +11762,5 @@ Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown
 **Intelligence Bar split a visit (`GATE_IB_SPLIT_VISIT`, owner 2026-12-24): no public route changes.** `POST /api/admin/visits/:visitId/split` keeps its guard, body, responses and status codes; the Intelligence Bar calls the same `splitChild` for an admin. The new gate is read only by the Intelligence Bar.
 
 **Intelligence Bar complete a visit (`GATE_IB_COMPLETE_VISIT`, owner 2026-12-24): no public route changes.** `POST /api/admin/dispatch/:serviceId/complete` keeps its guard, body, responses and status codes; the Intelligence Bar calls the same `completeScheduledService` for an admin. The new gate is read only by the Intelligence Bar.
+
+**Intelligence Bar place a call (`GATE_IB_PLACE_CALL`, owner 2026-12-24): no public route changes.** `POST /api/admin/communications/call` keeps its guard, body, responses and status codes; the Intelligence Bar runs the same handler in process for an admin. The new gate is read only by the Intelligence Bar.

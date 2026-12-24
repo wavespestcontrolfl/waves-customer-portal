@@ -109,6 +109,48 @@ describe('draft identity and reviewed version',()=>{
  });
 });
 
+describe('a lead that already has an estimate', () => {
+ const setup=async(status)=>{
+  const creates=[];
+  const original=fetcher.getMockImplementation();
+  fetcher.mockImplementation((url,opts={})=>{
+   if(String(url)==='/api/admin/estimates'&&opts.method==='POST'){
+    const body=JSON.parse(opts.body);creates.push(body);
+    return body.replaceEstimateId
+     ?response({id:'replacement-draft',status:'draft',editVersion:'created-version',token:source.token},201)
+     :response({error:'Lead is already linked to an active estimate.',code:'LEAD_ESTIMATE_REPLACEABLE',metadata:{estimateId:'old-estimate',status}},409);
+   }
+   return original(url,opts);
+  });
+  renderEditor();
+  fireEvent.change(screen.getByLabelText('Customer name'),{target:{value:'QA Lead'}});
+  fireEvent.change(screen.getByLabelText('Service address'),{target:{value:'200 Example Court'}});
+  fireEvent.change(screen.getByLabelText('Home Sq Ft'),{target:{value:'2000'}});
+  fireEvent.click(screen.getByRole('checkbox',{name:'Pest Control',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Generate Estimate',exact:true}));
+  fireEvent.click(await screen.findByRole('button',{name:'Save',exact:true}));
+  return creates;
+ };
+ it('asks before replacing it, then saves the same draft naming the old estimate',async()=>{
+  const creates=await setup('viewed');
+  expect(await screen.findByText(/the customer's link to it stops working/)).toBeInTheDocument();
+  expect(creates).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button',{name:'Replace',exact:true}));
+  await screen.findByText(/Draft saved/);
+  expect(creates).toHaveLength(2);
+  expect(creates[0]).not.toHaveProperty('replaceEstimateId');
+  expect(creates[1]).toEqual({...creates[0],replaceEstimateId:'old-estimate'});
+ });
+ it('saves nothing when staff cancel',async()=>{
+  const creates=await setup('expired');
+  expect(await screen.findByText(/already has an expired estimate/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Cancel',exact:true}));
+  await waitFor(()=>expect(screen.queryByRole('button',{name:'Replace',exact:true})).not.toBeInTheDocument());
+  expect(creates).toHaveLength(1);
+  expect(screen.queryByText(/Draft saved/)).not.toBeInTheDocument();
+ });
+});
+
 describe('assistant estimate refresh', () => {
  const mount = () => render(<MemoryRouter><IntelligenceBarPageDataProvider><AssistantOutcome /><EstimateToolViewV2 editEstimateId={source.id} /></IntelligenceBarPageDataProvider></MemoryRouter>);
  it('refreshes the matching saved editor and publishes only its current record identifiers', async () => {
@@ -244,6 +286,17 @@ describe('automated draft service prefill (null inputs)', () => {
     await screen.findByDisplayValue('QA Contact');
     expect(screen.getByRole('checkbox', { name: 'One-Time Lawn Care Service', exact: true })).toBeChecked();
     expect(screen.getByDisplayValue('Lawn Pest (+30%)')).toHaveValue('PEST');
+  });
+
+  it.each(['quarterly', 'annual_monitoring'])('a termite bait draft with no saved form opens on the plan it was priced on: %s', async (termitePlan) => {
+    currentSource = {
+      ...structuredClone(source), inputs: null, result: null, engineRequest: null,
+      serviceInterest: 'Termite Bait Stations', draftRequestedServices: { svcTermiteBait: true, termitePlan },
+    };
+    renderEditor({ editEstimateId: source.id });
+    await screen.findByDisplayValue('QA Contact');
+    const plans = screen.getAllByRole('combobox').filter((el) => [...el.options].some((o) => o.value === 'annual_monitoring'));
+    expect(plans.map((el) => el.value)).toEqual([termitePlan]);
   });
 
   it('ignores draftRequestedServices when builder inputs were already saved', async () => {

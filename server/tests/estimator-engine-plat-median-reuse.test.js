@@ -45,6 +45,26 @@ const CONTEXT = {
 
 beforeEach(() => { lookupSubdivisionMedianLivingSqft.mockClear(); });
 
+describe('gatherPropertySignals — county wall lengths', () => {
+  it('a call about one unit declines them, though the unit is not on the street line', async () => {
+    const { performPropertyLookup } = require('../routes/property-lookup-v2');
+    lookupResult.current = { propertyRecord: null, enriched: null };
+    const place = { street_line_1: '1010 Example Loop', city: 'Bradenton', state: 'FL', postal_code: '34211' };
+    for (const [line2, asks] of [[null, true], ['Apt 2', undefined]]) {
+      performPropertyLookup.mockClear();
+      await gatherPropertySignals({ extraction: { property: { service_address: { ...place, street_line_2: line2 } } } }, { persistLookup: false });
+      const [address, options] = performPropertyLookup.mock.calls[0];
+      expect(address).not.toMatch(/apt/i);
+      expect(options.termiteBaitWalls).toBe(asks);
+    }
+    // The second look, on the address the composer settled, still knows what the caller said.
+    performPropertyLookup.mockClear();
+    const heard = { property: { service_address: { ...place, street_line_2: 'Apt 2' } } };
+    await gatherPropertySignals({ extraction: null, heard, lead: { address: '1010 Example Loop, Bradenton, FL 34211' } }, { persistLookup: false });
+    expect(performPropertyLookup.mock.calls[0][1].termiteBaitWalls).toBeUndefined();
+  });
+});
+
 describe('gatherPropertySignals — plat median reuse', () => {
   it('reuses the lookup-stamped median and never re-queries the county layer', async () => {
     const stamp = { medianSqft: 3071, sampleCount: 174, minSqft: 2101, maxSqft: 3242 };

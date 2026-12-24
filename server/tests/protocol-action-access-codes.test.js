@@ -34,7 +34,6 @@ jest.mock('../services/service-completion-profiles', () => ({
 }));
 jest.mock('../services/visit-groups', () => ({ lockStopForRow: jest.fn(async () => {}), stopBaseKey: jest.fn(() => 'fixture-stop') }));
 jest.mock('../services/feature-flags', () => ({ isUserFeatureEnabled: jest.fn(async () => false) }));
-jest.mock('../services/pest-pressure/store', () => ({ loadActiveConfig: jest.fn(async () => null) }));
 
 const db = require('../models/db');
 const attempts = require('../services/completion-attempts');

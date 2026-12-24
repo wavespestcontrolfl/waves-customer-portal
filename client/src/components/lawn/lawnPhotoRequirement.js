@@ -1,13 +1,16 @@
 // client/src/components/lawn/lawnPhotoRequirement.js
 //
 // Owner ruling 2026-12-18: Lawn Care Complete Service requires 2 turf photos
-// (Front + Close-up), with Problem spot kept optional.
+// (Front + Close-up), with Problem spot kept optional. A one-time lawn service
+// asks for none (owner 2026-12-24): `photosOptional`.
 
 export const LAWN_QUICK_SLOTS = [
-  { key: 'front', keys: ['front'], label: 'Front', required: true, instruction: 'Required: whole front lawn from the mailbox or driveway.' },
-  { key: 'close_up', keys: ['close_up', 'canopy', 'blade_crown'], label: 'Close-up', required: true, instruction: 'Required: 12-inch close-up of grass blades, weeds, or spots.' },
-  { key: 'trouble', keys: ['trouble'], label: 'Problem spot', required: false, instruction: 'Optional: only when something looks wrong.' },
+  { key: 'front', keys: ['front'], label: 'Front', required: true, instruction: 'Whole front lawn from the mailbox or driveway.' },
+  { key: 'close_up', keys: ['close_up', 'canopy', 'blade_crown'], label: 'Close-up', required: true, instruction: '12-inch close-up of grass blades, weeds, or spots.' },
+  { key: 'trouble', keys: ['trouble'], label: 'Problem spot', required: false, instruction: 'Only when something looks wrong.' },
 ];
+
+const OPTIONAL_LAWN_SLOTS = LAWN_QUICK_SLOTS.map((slot) => ({ ...slot, required: false }));
 
 export const REQUIRED_LAWN_SLOTS = LAWN_QUICK_SLOTS.filter((slot) => slot.required);
 
@@ -30,11 +33,16 @@ export function missingLawnPhotosLabel(missingSlots = []) {
   return `Add ${missingSlots[0].label} photo`;
 }
 
-export function lawnPhotoReadiness(photos = [], { compact = false, hasResult = false } = {}) {
-  const missing = compact && !hasResult ? missingRequiredLawnSlots(photos) : [];
+// A re-service shares the one-time findings form and keeps its own rule.
+export const lawnPhotosOptional = (profile) => profile?.findingsType === 'one_time_lawn_treatment' && profile.serviceKey !== 'lawn_re_service';
+
+export function lawnPhotoReadiness(photos = [], { compact = false, hasResult = false, photosOptional = false } = {}) {
+  const slotsNeeded = compact && !photosOptional;
+  const missing = slotsNeeded && !hasResult ? missingRequiredLawnSlots(photos) : [];
   return {
-    photosReady: compact ? missing.length === 0 : (Array.isArray(photos) && photos.length > 0),
+    photosReady: slotsNeeded ? missing.length === 0 : (Array.isArray(photos) && photos.length > 0),
     missingPhotoLabel: missingLawnPhotosLabel(missing),
+    slots: photosOptional ? OPTIONAL_LAWN_SLOTS : LAWN_QUICK_SLOTS,
   };
 }
 

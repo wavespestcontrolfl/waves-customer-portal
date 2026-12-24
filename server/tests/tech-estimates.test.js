@@ -311,7 +311,7 @@ describe('the engine service table', () => {
   // The office tool's own defaults for these six lines (EstimateToolViewV2 options).
   const OFFICE_DEFAULTS = {
     pestFreq: 4, mosquitoProgram: 'monthly12', termiteBaitSystem: 'trelona', termiteMonitoringTier: 'basic',
-    termiteScope: 'bait_monitoring_no_warranty', termiteOwnership: 'own',
+    termiteScope: 'bait_monitoring_no_warranty', termiteOwnership: 'own', termitePlan: 'annual_monitoring',
   };
 
   test.each(Object.keys(ENGINE_SERVICES))('%s equals what the translator emits with the office defaults', (key) => {
@@ -375,6 +375,17 @@ describe('POST /price: who, which services, and the county-confirmed home', () =
     // The free cache read comes first; here it answers, so there is no second call.
     expect(lookupSpy.mock.calls[0][1]).toEqual({ cacheOnly: true, persist: false, livePermitLookup: true });
     expect(lookupSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('only a termite bait quote asks the lookup for the county wall drawing', async () => {
+    mockState.caps = ['general', 'rodent', 'termite'].map((c) => ({ service_category: c, state: 'qualified' }));
+    lookupSpy.mockResolvedValue(null);
+    await price({ visitId: VISIT_ID, services: ['PEST', 'TERMITE_BAIT'] });
+    expect(lookupSpy.mock.calls.map((call) => call[1])).toEqual(Array(2).fill(expect.objectContaining({ termiteBaitWalls: true, termiteBaitBackfill: true })));
+    lookupSpy.mockClear();
+    await price({ visitId: VISIT_ID, services: ['PEST', 'RODENT_BAIT'] });
+    expect(lookupSpy).toHaveBeenCalledTimes(2);
+    for (const call of lookupSpy.mock.calls) expect(Object.keys(call[1]).join()).not.toMatch(/termite/);
   });
 
   test.each([

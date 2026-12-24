@@ -7910,21 +7910,6 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // DAILY 2:45AM — Build anonymized service report neighborhood pressure rolls
-  // =========================================================================
-  cron.schedule('45 2 * * *', async () => {
-    try {
-      const { buildNeighborhoodPressureAggregates } = require('./service-report/neighborhood-pressure-aggregates');
-      const result = await buildNeighborhoodPressureAggregates();
-      if (result.inserted > 0) {
-        logger.info(`[service-report-pressure] Built ${result.inserted} neighborhood aggregate row(s) for ${result.periodStart} to ${result.periodEnd}`);
-      }
-    } catch (err) {
-      logger.error(`Service report neighborhood pressure aggregate failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
-  // =========================================================================
   // EVERY 5 MINUTES — Send scheduled estimates whose time has arrived
   // =========================================================================
   cron.schedule('*/5 * * * *', async () => {

@@ -904,6 +904,22 @@ async function scopeUnresolvedQuestion(response) {
   }
 }
 
+// Saves, and when the lead already has an estimate that a new one may replace
+// (409 LEAD_ESTIMATE_REPLACEABLE), asks staff and saves again naming it.
+// Returns the response, or null when staff keep the old estimate.
+async function saveOrReplaceLeadEstimate(send, ask) {
+  const response = await send();
+  if (response.status !== 409) return response;
+  const data = await response.clone().json().catch(() => null);
+  if (data?.code !== "LEAD_ESTIMATE_REPLACEABLE") return response;
+  const { estimateId, status } = data.metadata;
+  const live = status === "sent" || status === "viewed";
+  const question = `This lead already has ${live ? "an estimate the customer can open" : status === "expired" ? "an expired estimate" : "a declined estimate"}. Replace it?\n\n`
+    + `The old estimate is archived${live ? " and the customer's link to it stops working" : ""}. `
+    + "The new one is saved as a draft. Nothing is sent.";
+  return (await ask(question, { confirmLabel: "Replace" })) ? send({ replaceEstimateId: estimateId }) : null;
+}
+
 async function summarizeEstimateResponseFailure(response, fallbackLabel) {
   try {
     const data = await response.clone().json();
@@ -2143,6 +2159,7 @@ const DRAFT_ENUM_ALLOWLIST = {
   roachType: new Set(["REGULAR", "GERMAN"]),
   germanRoachSeverity: new Set(["light", "moderate", "heavy"]),
   roachModifier: new Set(["NONE", "REGULAR", "GERMAN"]),
+  termitePlan: new Set(["quarterly", "annual_monitoring"]),
 };
 
 function hydratedDraftServicePrefillFields(d) {
@@ -2238,7 +2255,7 @@ function termiteBaitCardDisplay(tmBait, fmtInt) {
     installPrice,
     name: tmSys === "advance" ? "Advance (legacy)" : (isAnnualMon ? "Trelona (Annual)" : "Trelona"),
     detail: isAnnualMon
-      ? `${fmtInt(installPrice)} setup | ${tmBait.sta} stations | 1 annual check + bundled pest-visit check`
+      ? `${fmtInt(installPrice)} setup | ${tmBait.sta} stations | 1 station inspection a year`
       : `${fmtInt(installPrice)} install | ${tmBait.sta} stations | $${tmMon}/mo station check`,
     price: isAnnualMon ? `${fmtInt(tmAnnualFee)}/yr` : `$${Math.round((tmMon ?? 0) * 3)}/app`,
     footer: isAnnualMon
@@ -6093,14 +6110,11 @@ function EstimateToolViewV2({
       }
       // Edit mode revises the existing estimate in place; otherwise a
       // normal create.
-      const r = await transport.fetch(
+      const r = await saveOrReplaceLeadEstimate((extra) => transport.fetch(
         isEditRevision ? `/api/admin/estimates/${editMode.id}` : "/api/admin/estimates",
-        {
-          method: isEditRevision ? "PUT" : "POST",
-          headers: authHeaders,
-          body: JSON.stringify(payload),
-        },
-      );
+        { method: isEditRevision ? "PUT" : "POST", headers: authHeaders, body: JSON.stringify({ ...payload, ...extra }) },
+      ), ask);
+      if (!r) return null;
       if (!r.ok) {
         const openQuestion = await scopeUnresolvedQuestion(r);
         if (openQuestion) setScopeConflict(openQuestion);

@@ -34,7 +34,7 @@ const pull = ({ head = HEAD, comments = [], reviews = [], threads = [], labels =
   comments: { nodes: comments }, reviews: { pageInfo: { hasPreviousPage: moreReviews }, nodes: reviews },
   reviewThreads: { nodes: threads },
 });
-const tests = (conclusion, n = 1, status = 'completed', minute = 10) => ({ id: n, run_number: n, status, conclusion, created_at: at(minute), run_attempt: 1 });
+const tests = (conclusion, n = 1, status = 'completed', minute = 10) => ({ id: n, run_number: n, status, conclusion, created_at: at(minute), updated_at: at(minute + 15), run_attempt: 1 });
 const green = [tests('success')];
 const noGit = Object.assign(() => { throw new Error('git was not needed'); }, { base: 'main', try: () => null });
 const answer = (pr, runs = green, git = noGit) => { const { state, code } = decide({ pr: pull(pr), runs, git }); return `${state} ${code}`; };
@@ -195,17 +195,32 @@ describe('a new commit after the pass', () => {
 
 describe('posting', () => {
   // The real script against a stand-in `gh`: what does it stamp, and on which commit?
-  const post = ({ event, pulls, comments = [], early = [], runs = green }) => {
+  // `others`: open PRs this event is not about, with green tests that ended at minute 25. `stamps`: what their commit has,
+  // newest first. `meanwhile`: the stamps other checks post in the same moment as this one.
+  const post = ({ event, pulls, comments = [], early = [], runs = green, others = [] }) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-ready-post-'));
     const file = (name, text, mode) => { fs.writeFileSync(path.join(dir, name), text, { mode }); return path.join(dir, name); };
     const threads = { pageInfo: { hasNextPage: false }, nodes: [] };
     const withIds = (list, word) => ({ nodes: list.map((c, i) => ({ id: `${word}${i}`, ...c })) });
     const page = { ...pull(), comments: withIds(comments, 'late'), early: withIds(early, 'early'), state: 'OPEN', baseRefName: 'main', reviewThreads: threads };
-    file('data.json', JSON.stringify({ pulls, runs, page: [{ data: { repository: { pullRequest: page } } }] }));
+    const reply = (pullRequest) => [{ data: { repository: { pullRequest } } }];
+    const listed = others.map(({ sha, stamps = [] }) => ({ headRefOid: sha, commits: { nodes: [{ commit: { status: stamps[0] ? { context: { state: stamps[0].state.toUpperCase() } } : null } }] } }));
+    const pageOf = (sha, said) => { const p = pull({ head: sha, ...said }); return reply({ ...p, early: { nodes: [] }, comments: withIds(p.comments.nodes, 'other'), reviewThreads: { ...threads, ...p.reviewThreads } }); };
+    file('data.json', JSON.stringify({
+      pulls, runs, page: reply(page), open: { data: { repository: { pullRequests: { nodes: listed } } } },
+      others: others.map((o) => ({ runs: green, ...o, pull: { number: o.number, state: 'open', base: { ref: 'main' }, head: { sha: o.sha } }, page: pageOf(o.sha, o.said) })),
+    }));
     file('gh', `#!/usr/bin/env node
       const fs = require('fs'); const a = process.argv.slice(2).join(' '); const d = JSON.parse(fs.readFileSync(__dirname + '/data.json'));
+      const other = d.others.find((o) => a.endsWith('pr=' + o.number) || a.includes(o.sha));
+      const stamped = other && fs.existsSync(__dirname + '/posted') && fs.readFileSync(__dirname + '/posted', 'utf8').split('\\n').find((l) => l.includes(other.sha));
       if (a.includes('/statuses/')) fs.appendFileSync(__dirname + '/posted', a + '\\n');
-      const out = a.includes('graphql') ? d.page : a.includes('/runs?') ? { workflow_runs: d.runs } : a.includes('/commits/') ? d.pulls : d.pulls[0];
+      const read = other ? { ...other, pulls: [other.pull] } : d;
+      const mine = () => ({ id: 99, context: 'ready to merge', state: 'success', description: stamped.match(/description=(.*) -f context/)[1] });
+      const out = a.includes('/statuses?') ? [...(stamped ? [mine(), ...(other.meanwhile || [])] : []), ...(other.stamps || [])]
+        : a.includes('pullRequests(') ? d.open : a.includes('graphql') ? read.page
+        : a.includes('status=success') ? { workflow_runs: d.others.map((o) => ({ head_sha: o.sha })) }
+        : a.includes('/runs?') ? { workflow_runs: read.runs } : a.includes('/commits/') ? read.pulls : d.pulls[0];
       console.log(JSON.stringify(out));`, 0o755);
     file('git', '#!/bin/sh\necho main\n', 0o755);
     execFileSync(process.execPath, [path.join(ROOT, 'scripts/merge-ready'), '--post'], {
@@ -243,6 +258,39 @@ describe('posting', () => {
   test('a pass recorded in the first comment of a long PR is found', () => {
     const early = [summary(HEAD, 10, { status: 'completed', has_any_findings: false })];
     expect(post({ event: { workflow_run: finished }, pulls: [open()], early })).toMatch(/state=success/);
+  });
+
+  describe('other PRs that wait for a machine', () => {
+    const READY = 'c'.repeat(40);
+    const own = { event: { issue: { number: 1 } }, pulls: [open()] }; // the PR this check is about has no review yet
+    const ready = { number: 2, sha: READY, said: { comments: [request(1), clean(READY, 5)] } };
+    const stamps = (others) => post({ ...own, others }).split('\n').map((l) => l.match(/statuses\/(\w)\w+ -f state=(\w+)/).slice(1).join(' '));
+    const stamp = (state, minute) => ({ id: minute, context: 'ready to merge', state, description: 'Full tests are still running.', created_at: at(minute) });
+
+    test.each([
+      ['no stamp yet', []],
+      ['a "no" from before its tests ended', [stamp('pending', 12)]],
+    ])('are stamped too when both halves passed, after this PR has its own answer: %s', (_name, before) => {
+      expect(stamps([{ ...ready, stamps: before }])).toEqual(['a pending', 'c success']);
+    });
+
+    test.each([
+      ['Codex has not passed it', { said: { comments: [request(1)] } }],
+      ['a newer test run failed', { runs: [tests('success', 1), tests('failure', 2, 'completed', 12)] }],
+      ['it has its stamp', { stamps: [stamp('success', 12)] }],
+      ['its own check said no after its tests ended: a run started that the list does not show', { stamps: [stamp('pending', 26)] }],
+    ])('are left alone when %s', (_why, change) => {
+      expect(stamps([{ ...ready, ...change }])).toEqual(['a pending']);
+    });
+
+    const byAnother = { ...stamp('success', 27), description: "Codex and the full tests passed on this commit. Stamped by another PR's check." };
+    test.each([
+      ['a "no" is put back', [stamp('failure', 26)], ['c failure']],
+      ['also when a third PR stamped after it', [byAnother, stamp('failure', 26)], ['c failure']],
+      ['a "no" its own check already took back stays gone', [stamp('success', 27), stamp('failure', 26)], []],
+    ])('when their own check answers in the same moment, %s', (_name, meanwhile, back) => {
+      expect(stamps([{ ...ready, stamps: [stamp('pending', 12)], meanwhile }])).toEqual(['a pending', 'c success', ...back]);
+    });
   });
 
   test('nothing is stamped for an older commit, a closed PR or a PR into another branch', () => {

@@ -710,7 +710,8 @@ const REQUIRED_FINDINGS_FIELDS = {
   // No activity level: the owner dropped the question (2026-12-23). One that is sent still leads the report.
   mosquito_event: ['standing_water'],
   palm_injection: ['palm_condition'],
-  one_time_lawn_treatment: ['lawn_condition'],
+  // No lawn condition: the owner dropped the question (2026-12-24). One that is sent still shows on the report.
+  one_time_lawn_treatment: [],
   cockroach: ['species', 'activity_level'],
   // Owner spec §5: flea cooperation must be unmistakable — the aftercare
   // chips are part of the required core. activity_areas is conditionally
