@@ -60,22 +60,22 @@ describe('service-line routing — tree/shrub tokens beat fertil/weed', () => {
   });
 });
 
-describe('recurringTreeShrubRowAtRetiredCadence — premium + light backstop (9x un-retired 2026-07-23; light retired 2026-09-24)', () => {
+describe('recurringTreeShrubRowAtRetiredCadence — premium, enhanced and light backstop (light retired 2026-09-24, 9x 2026-12-24)', () => {
   const estData = (svc) => ({ recurring: { services: [svc] } });
 
-  test('restamped Enhanced selection (tree_shrub_6week key) is a live cadence', () => {
+  test('restamped Enhanced selection (tree_shrub_6week key) is retired', () => {
     expect(recurringTreeShrubRowAtRetiredCadence(estData({
       name: 'Every 6 Weeks Tree & Shrub Care Service', serviceKey: 'tree_shrub_6week', visitsPerYear: 9,
-    }))).toBe(false);
+    }))).toBe(true);
   });
 
-  test('9-visit rows pass; 12-visit Premium rows stay retired', () => {
-    expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Enhanced', visitsPerYear: 9 }))).toBe(false);
+  test('9-visit and 12-visit rows are retired', () => {
+    expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Enhanced', visitsPerYear: 9 }))).toBe(true);
     expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Premium', visitsPerYear: 12 }))).toBe(true);
   });
 
-  test('6-week wording without a visit count passes; 12-visit wording stays retired', () => {
-    expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Every 6 Weeks Tree & Shrub Care Service' }))).toBe(false);
+  test('6-week and 12-visit wording without a visit count is retired', () => {
+    expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Every 6 Weeks Tree & Shrub Care Service' }))).toBe(true);
     expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Premium (12 visits)' }))).toBe(true);
   });
 
@@ -108,10 +108,10 @@ describe('recurringTreeShrubRowAtRetiredCadence — premium + light backstop (9x
     expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Quarterly Tree & Shrub Care Service', frequency: 'quarterly', visitsPerYear: 4 }))).toBe(true);
   });
 
-  test('every converter visit-count alias is checked (codex P2 r2); 4-visit aliases are retired 2026-09-24', () => {
-    expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care', appsPerYear: 9 }))).toBe(false);
+  test('every converter visit-count alias is checked (codex P2 r2); 4-visit aliases are retired 2026-09-24, 9-visit 2026-12-24', () => {
+    expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care', appsPerYear: 9 }))).toBe(true);
     expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care', apps: 12 }))).toBe(true);
-    expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care', treatmentsPerYear: 9 }))).toBe(false);
+    expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care', treatmentsPerYear: 9 }))).toBe(true);
     expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care', appsPerYear: 4 }))).toBe(true);
     expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care', apps: 6 }))).toBe(false);
   });
@@ -119,8 +119,8 @@ describe('recurringTreeShrubRowAtRetiredCadence — premium + light backstop (9x
   test('off-count visit-count aliases (7/8/10/11) are retired even though the converter\'s generic bucketing would call them "bimonthly" (codex P1 r3 regression)', () => {
     // explicitServiceCadence's own visits fallback
     // (RecurringAppointmentSeeder.patternFromVisitsPerYear) buckets ANY
-    // count in [6,11] as 'bimonthly' — only 6 and 9 are real T&S programs,
-    // so 7/8/10/11 must stay retired across every alias spelling, not just
+    // count in [6,11] as 'bimonthly' — only 6 is a sold T&S program,
+    // so 7 to 11 must stay retired across every alias spelling, not just
     // `visitsPerYear`.
     expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care', visitsPerYear: 7 }))).toBe(true);
     expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care', visitsPerYear: 8 }))).toBe(true);
@@ -130,10 +130,10 @@ describe('recurringTreeShrubRowAtRetiredCadence — premium + light backstop (9x
     expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care', apps: 10 }))).toBe(true);
     expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care', treatmentsPerYear: 11 }))).toBe(true);
     expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care', v: 7 }))).toBe(true);
-    // The exact live counts (6, 9) still pass through every alias spelling.
+    // Only the exact live count (6) passes; 9 is retired in every alias spelling.
     expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care', visitsPerYear: 6 }))).toBe(false);
-    expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care', visitsPerYear: 9 }))).toBe(false);
-    expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care', v: 9 }))).toBe(false);
+    expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care', visitsPerYear: 9 }))).toBe(true);
+    expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care', v: 9 }))).toBe(true);
   });
 
   test('a legacy abbreviated label with NO numeric alias still resolves through the converter\'s text reader (codex P0 r2, reconfirmed r3)', () => {
@@ -145,7 +145,7 @@ describe('recurringTreeShrubRowAtRetiredCadence — premium + light backstop (9x
     // it has to fall through to the converter's cadence reader.
     expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care — 4x applications/yr' }))).toBe(true);
     expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care — 6x applications/yr' }))).toBe(false);
-    expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care — 9x applications/yr' }))).toBe(false);
+    expect(recurringTreeShrubRowAtRetiredCadence(estData({ name: 'Tree & Shrub Care — 9x applications/yr' }))).toBe(true);
   });
 
   test('the retired catalog key alone proves the retired cadence, even with a generic name and no cadence/count fields (codex P0 pre-push)', () => {
@@ -166,13 +166,13 @@ describe('recurringTreeShrubRowAtRetiredCadence — premium + light backstop (9x
     expect(recurringTreeShrubRowAtRetiredCadence(estData({
       service: 'tree_shrub_quarterly', name: 'Tree & Shrub Care',
     }))).toBe(true);
-    // The live catalog keys stay unaffected.
+    // The live catalog key stays unaffected; the 9-visit key is retired too.
     expect(recurringTreeShrubRowAtRetiredCadence(estData({
       serviceKey: 'tree_shrub_program', name: 'Tree & Shrub Care',
     }))).toBe(false);
     expect(recurringTreeShrubRowAtRetiredCadence(estData({
       serviceKey: 'tree_shrub_6week', name: 'Tree & Shrub Care',
-    }))).toBe(false);
+    }))).toBe(true);
   });
 });
 
@@ -181,18 +181,18 @@ describe('retiredTreeShrubRequoteNeeded — shared quote gate (deposit mirror co
   // shared quote requirement — the retired condition must live there, not
   // only in the accept-time 409, or a stale estimate collects a deposit the
   // accept then rejects.
-  test('an enhanced-only ladder keeps self-serve accept (9x live again 2026-07-23)', () => {
+  test('an enhanced-only ladder needs a new quote (9x retired 2026-12-24)', () => {
     expect(retiredTreeShrubRequoteNeeded({
       results: { ts: [{ key: 'enhanced', ann: 900 }] },
       recurring: { services: [{ name: 'Every 6 Weeks Tree & Shrub Care Service' }] },
-    })).toBe(false);
+    })).toBe(true);
   });
 
-  test('a selectable current tier keeps self-serve accept', () => {
-    expect(retiredTreeShrubRequoteNeeded({
-      results: { ts: [{ key: 'light' }, { key: 'standard' }, { key: 'enhanced' }] },
-      recurring: { services: [{ name: 'Every 6 Weeks Tree & Shrub Care Service' }] },
-    })).toBe(false);
+  test('a selectable current tier keeps self-serve accept, unless 9 visits was the plan sold', () => {
+    const ts = [{ key: 'light' }, { key: 'standard' }, { key: 'enhanced' }];
+    const gate = (name) => retiredTreeShrubRequoteNeeded({ results: { ts }, recurring: { services: [{ name }] } });
+    expect(gate('Bi-Monthly Tree & Shrub Care Service')).toBe(false);
+    expect(gate('Every 6 Weeks Tree & Shrub Care Service')).toBe(true);
   });
 
   test('a Premium-only (12x) ladder requotes too (codex P1 r5)', () => {
@@ -367,16 +367,16 @@ describe('rewriteTreeShrubRecurringServices — palm rows are never tier-rewritt
     })).toBe(true);
   });
 
-  // codex P0 round 5: a valid 6/9 count must not short-circuit the other
+  // codex P0 round 5: a valid count must not short-circuit the other
   // retired signals, and the restamp must clear every stale one.
   test('a valid count does not excuse a retired cadence field or catalog key (codex P0 r5)', () => {
     const gate = (svc) => recurringTreeShrubRowAtRetiredCadence({ recurring: { services: [svc] } });
     expect(gate({ name: 'Tree & Shrub Care', serviceKey: 'tree_shrub_quarterly', visitsPerYear: 6 })).toBe(true);
     expect(gate({ name: 'Tree & Shrub Care', frequency: 'quarterly', visitsPerYear: 6 })).toBe(true);
     expect(gate({ name: 'Tree & Shrub Care', recurring_pattern: 'quarterly', visitsPerYear: 9 })).toBe(true);
-    // Live rows still pass.
+    // The live 6x row still passes; the 9x row does not.
     expect(gate({ name: 'Bi-Monthly Tree & Shrub Care Service', serviceKey: 'tree_shrub_program', frequency: 'bi_monthly', visitsPerYear: 6 })).toBe(false);
-    expect(gate({ name: 'Every 6 Weeks Tree & Shrub Care Service', serviceKey: 'tree_shrub_6week', frequency: 'every_6_weeks', visitsPerYear: 9 })).toBe(false);
+    expect(gate({ name: 'Every 6 Weeks Tree & Shrub Care Service', serviceKey: 'tree_shrub_6week', frequency: 'every_6_weeks', visitsPerYear: 9 })).toBe(true);
   });
 
   test('an explicit retired tier field is retired even with no cadence wording (codex P0 r10)', () => {
@@ -385,12 +385,12 @@ describe('rewriteTreeShrubRecurringServices — palm rows are never tier-rewritt
     expect(gate({ service: 'tree_shrub', name: 'Tree & Shrub Care', tierKey: 'Light' })).toBe(true);
     expect(gate({ service: 'tree_shrub', name: 'Tree & Shrub Care', serviceTier: '4x' })).toBe(true);
     expect(gate({ service: 'tree_shrub', name: 'Tree & Shrub Care', selected_tier: 'premium' })).toBe(true);
-    // Current tiers, and a valid 6x count, pass.
+    // The current tier passes; 9x (enhanced) is retired.
     expect(gate({ service: 'tree_shrub', name: 'Tree & Shrub Care', tier: 'standard', visitsPerYear: 6 })).toBe(false);
-    expect(gate({ service: 'tree_shrub', name: 'Tree & Shrub Care', selectedTier: 'enhanced' })).toBe(false);
+    expect(gate({ service: 'tree_shrub', name: 'Tree & Shrub Care', selectedTier: 'enhanced' })).toBe(true);
   });
 
-  test.each(['standard', 'enhanced'])('restamping a fully-stale Light row onto %s clears every retired signal (codex P0 r5)', (key) => {
+  test('restamping a fully-stale Light row onto standard clears every retired signal (codex P0 r5)', () => {
     const staleLight = {
       name: 'Quarterly Tree & Shrub Care Service', serviceKey: 'tree_shrub_quarterly', service_key: 'tree_shrub_quarterly',
       frequency: 'quarterly', frequency_key: 'quarterly', recurringPattern: 'quarterly', recurring_pattern: 'quarterly',
@@ -399,9 +399,9 @@ describe('rewriteTreeShrubRecurringServices — palm rows are never tier-rewritt
     };
     expect(recurringTreeShrubRowAtRetiredCadence({ recurring: { services: [staleLight] } })).toBe(true);
     // No visitsPerYear on the selection: the tier's own count must win over the stale 4.
-    const { services } = rewriteTreeShrubRecurringServices([staleLight], { key });
+    const { services } = rewriteTreeShrubRecurringServices([staleLight], { key: 'standard' });
     expect(recurringTreeShrubRowAtRetiredCadence({ recurring: { services } })).toBe(false);
-    expect(services[0].visitsPerYear).toBe(key === 'standard' ? 6 : 9);
+    expect(services[0].visitsPerYear).toBe(6);
   });
 });
 

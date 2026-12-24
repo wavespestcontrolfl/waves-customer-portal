@@ -101,6 +101,14 @@ const OCCUPANCY_LABELS = {
 };
 const occupancyLabel = (v) => OCCUPANCY_LABELS[v] || v || "unknown";
 
+// A renter's card says why approval did not hold the booking (server: call-renter-booking.js
+// RENTER_CARD_LEAD), so its own text comes ahead of the call's summary, which it already includes.
+const RENTER_CARD_START = "The renter agreed this time with staff";
+function cardSynopsis({ summary, lead_synopsis: lead, call_summary: call }) {
+  if (summary?.startsWith(RENTER_CARD_START)) return summary;
+  return lead || call || summary || "No summary available.";
+}
+
 // Correction evidence the call processor attaches to address/email review
 // items (as-heard value, recovered/candidate values, and the exact question
 // to ask on the callback). payload is jsonb — object from pg, string if a
@@ -1659,7 +1667,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           ) : (
             <div className="divide-y divide-zinc-200">
               {items.map((item) => {
-                const synopsis = item.lead_synopsis || item.call_summary || item.summary || "No summary available.";
+                const synopsis = cardSynopsis(item);
                 const recId = item.recording_sid || item.call_log_id;
                 const busyKey = isTriage ? item.id : item.call_log_id;
                 // Bounce follow-up cards aren't call verdicts — the server

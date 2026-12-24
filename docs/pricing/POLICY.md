@@ -81,15 +81,15 @@ $/sqft rate.
 
 **Meaning.** The 6-visit Standard program is the mandated default and the only
 auto-recommended tier — it matches the `six_x` cadence in the "10/10 SWFL Tree
-& Shrub Protocol" (`server/config/protocols.json`). Enhanced (9x, every 6
-weeks) is a customer-selectable upsell. Light (4x) was
-retired for new sales by owner directive 2026-09-24 (the protocol's `four_x` text was
-removed 2026-10-09; the protocol now lists `six_x` and `nine_x`):
-`TREE_SHRUB.tiers.light.hidden` drops it from every offering surface and
-`RETIRED_SALE_SERVICE_KEYS` (`retired-sale-catalog.js`) keeps the
-`tree_shrub_quarterly` catalog row out of sales and agent catalogs. The engine
-still prices an explicit `light` request only to replay the grandfathered
-quarterly plan.
+& Shrub Protocol" (`server/config/protocols.json`). The office can also quote 4 visits (`four_x`,
+owner 2026-12-22, `officeOnly`). Two programs are retired for new sales: Light
+(the old 4x, owner 2026-09-24) and Enhanced (9x, every 6 weeks, owner
+2026-12-24, replacing the 2026-07-23 upsell). `TREE_SHRUB.tiers[...].hidden`
+drops both from every offering surface and `RETIRED_SALE_SERVICE_KEYS`
+(`retired-sale-catalog.js`) keeps their catalog rows (`tree_shrub_quarterly`,
+`tree_shrub_6week`) out of sales and agent catalogs. The engine still prices an
+explicit `light` or `enhanced` request, only to replay saved data. Lawn's 9x
+plan is separate and stays sold.
 
 **History — v4.5 retirement and later reactivation.** The engine had sold a
 9-visit Enhanced default (and a deprecated 12-visit Premium), charging labor +

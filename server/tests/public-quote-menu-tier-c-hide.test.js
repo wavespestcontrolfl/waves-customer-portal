@@ -8,6 +8,7 @@ const selectable = require('../models/migrations/20260829000020_services_public_
 const { FORMERLY_PUBLIC_KEYS } = require('../services/public-services-menu');
 const retire6x = require('../models/migrations/20260924000010_lawn_retire_bimonthly_6x');
 const retireTsQuarterly = require('../models/migrations/20260924020000_tree_shrub_retire_quarterly');
+const retireTs6week = require('../models/migrations/20261224220000_tree_shrub_retire_6week');
 
 function fakeKnex(db) {
   const knex = (table) => {
@@ -49,7 +50,7 @@ const STAYS = [
   // tree_shrub_quarterly is NOT here: it left the public quote menu via
   // 20260924020000 (owner directive 2026-09-24, mirroring lawn's 6x
   // retirement) — no longer a public product to assert survives.
-  'tree_shrub_program', 'tree_shrub_6week', 'palm_injection',
+  'tree_shrub_program', 'palm_injection',
   'termite_bait', 'termite_liquid', 'termite_trenching', 'termite_slab_pretreat', 'bora_care',
   'rodent_inspection', 'rodent_trapping', 'rodent_bait_quarterly', 'rodent_exclusion',
   'flea_tick', 'bed_bug_treatment', 'bee_wasp_removal', 'fire_ant', 'wildlife_trapping', 'wdo_inspection',
@@ -62,7 +63,7 @@ describe('20260903000020 Tier C rows leave the public quote menu', () => {
 
   test('CONTRACT: every hidden key stays accepted on /calculate as quote-on-request (cached pages, stale snapshot)', () => {
     expect([...FORMERLY_PUBLIC_KEYS].sort()).toEqual(
-      [...hide.HIDE_KEYS, retire6x.SERVICE_KEY, retireTsQuarterly.SERVICE_KEY, 'palm_injection', 'wildlife_trapping'].sort(),
+      [...hide.HIDE_KEYS, retire6x.SERVICE_KEY, retireTsQuarterly.SERVICE_KEY, retireTs6week.SERVICE_KEY, 'palm_injection', 'wildlife_trapping'].sort(),
     );
   });
 

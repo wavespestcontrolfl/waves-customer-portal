@@ -71,17 +71,17 @@ describe('resolveMonthProducts', () => {
     expect(ids('2026-08-10')).toContain('snapshot');
   });
 
-  test('every month card carries both lines and a 6x flag; quarterly 4x is retired', () => {
+  test('every month card carries both lines and the 4x and 6x flags', () => {
     for (const visit of protocols.tree_shrub.visits) {
       const lines = primaryLines(visit);
       const summer = ['Jun', 'Jul', 'Aug', 'Sep'].includes(visit.month);
       expect(lines.some((l) => /^Snapshot 2\.5TG:.*only when due \(60\+ days since the last, one per quarter\)/.test(l))).toBe(true);
       expect(lines.some((l) => (summer ? /^LESCO 0-0-16 #510513 palm fertilizer/ : /^LESCO 8-0-12 #511542 palm fertilizer/).test(l)
-        && /only when the last palm feed was 3 or more months ago/.test(l))).toBe(true);
+        && /only when the last palm feed was about 3 months ago/.test(l))).toBe(true);
       // Never the opposite-season palm SKU (8-0-12 carries N: June 1-Sept 30 blackout).
       expect(lines.some((l) => (summer ? /8-0-12/ : /0-0-16/).test(l))).toBe(false);
       expect(visit.tier_6x).toBe(true);
-      expect(visit.tier_4x).toBe(false);
+      expect(visit.tier_4x).toBe(true);
       // 6 and 9 visits a year are the sold tiers; the protocol calendar badges read these.
       expect(visit.tier_9x).toBe(true);
     }

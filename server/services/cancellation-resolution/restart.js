@@ -129,11 +129,6 @@ function seedRefusesPrice(seed, pricingKeys) {
     || (pricingKeys.includes('tree_shrub') && seed?.zeroTreeCountAmbiguous === true);
 }
 
-// A 'sending' claim this fresh is a send in flight, whatever expires_at says
-// (codex pre-push P1): a staff resend claimed just before expiry refreshes
-// expires_at only after the provider handoff. The claim stamps updated_at.
-// Sends finish in seconds; an older claim with a lapsed expiry is a crashed one.
-const SEND_CLAIM_LIVE_MS = 15 * 60 * 1000;
 function sendInFlight(row, now) {
   const { priorMintStillLive } = require('../service-report/click-estimate-mint');
   // A grouped send stamps a delivery claim on each link-visible sibling and
@@ -143,7 +138,7 @@ function sendInFlight(row, now) {
   if (require('../admin-estimate-persistence').deliveryClaimFresh(claim, Number(now))) return true;
   if (!['sending', 'scheduled'].includes(row.status)) return false;
   if (priorMintStillLive(row, now)) return true;
-  return row.status === 'sending' && now - new Date(row.updated_at || 0) < SEND_CLAIM_LIVE_MS;
+  return require('../../utils/estimate-claim-sql').sendClaimLive(row, now);
 }
 
 // Two estimate street keys name the same home: the property-scope standard

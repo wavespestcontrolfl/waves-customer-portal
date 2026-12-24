@@ -99,7 +99,7 @@ const { generateEstimate } = require('../services/pricing-engine');
 const { PEST, ONE_TIME, ANNUAL_PREPAY_DISCOUNT_PCT, LAWN_PRICING_V2, LAWN_TIERS, areaAddOnConfig } = require('../services/pricing-engine/constants');
 const { storedOneTimeAnchorPerApp, oneTimePestNoHomeAgeReplaySignal, quarterlyPerAppWithoutHomeAge } = require('../services/pricing-engine/one-time-pest-home-age');
 const { newRuleChoiceAmount } = require('../services/pricing-engine/one-time-pest-price');
-const { isRetiredTreeShrubTier, isOfficeOnlyTreeShrubTier } = require('../services/pricing-engine/retired-sale-catalog');
+const { isRetiredTreeShrubTier, isOfficeOnlyTreeShrubTier, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
 const addonDefaults = require('../config/addon-defaults-by-frequency');
 const BillingCadence = require('../services/billing-cadence');
 const {
@@ -12170,12 +12170,9 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       });
     }
     // Retired Tree & Shrub cadence backstop (v4.5 six-visit mandate; audit
-    // 2026-07-18 P2; extended 2026-09-24 for Light/4x-quarterly, owner
-    // directive to stop offering quarterly T&S): the 4-visit Light / 12-visit
-    // Premium tiers are retired — a stale sent estimate can still render its
-    // stored light/premium row, and accepting it would book a retired-cadence
-    // program at pre-reprice prices. 9-visit Enhanced is current (un-retired
-    // 2026-07-23) and passes through. Mirrors the lawn backstop above.
+    // 2026-07-18 P2; Light added 2026-09-24, 9x Enhanced 2026-12-24): a stale
+    // sent estimate can still carry a retired row, and accepting it would
+    // book a plan we no longer sell. Mirrors the lawn backstop above.
     if (!treatAsOneTime && recurringTreeShrubRowAtRetiredCadence(acceptedEstDataForPricing)) {
       return res.status(409).json({
         error: 'This estimate’s tree & shrub plan uses a retired schedule — pick one of the current plan options, or call Waves and we’ll refresh your quote.',
@@ -20394,60 +20391,57 @@ router.post('/:token/measurement-review', measurementReviewLimiter, async (req, 
 // are indistinguishable), 5 req/hr rate limit, dark behind
 // GATE_ESTIMATE_EXTENSION_REQUEST.
 //
-// First click per estimate AUTO-GRANTS a 7-day extension (owner directive
-// 2026-07-10): the shared estimate-extension service pushes expires_at,
-// revives the sweep-expired status, and texts the customer the refreshed
-// link via the `estimate_extended` template (consent/opt-out/gate
-// enforcement inside sendCustomerMessage). The auto-grant is capped at ONE
-// per estimate for the row's lifetime (`estimate_data.extensionAutoGrantedAt`
-// — a public endpoint must not be an infinite self-serve snooze button);
-// later requests fall back to notify-office-only, and the office extends
-// manually via POST /api/admin/estimates/:id/extend on their own judgment.
-// Every path raises an in-app admin notification.
-// The notify-only extension claim: group lock (same lock proposal saves,
-// grouped sends, extensions and renewals take) → re-read the row FOR UPDATE
-// and confirm it is STILL in the group just locked → fixed-hold verdict on
-// that CONFIRMED group → dedupe claim pinned to that same membership, all in
-// one transaction. `blocked` is the generic-404 answer; `claimed` 0 without a
-// block is the ordinary 24h dedupe (GH codex P1 r5 on #4309).
-//
-// Lock-then-reread ordering matches the other estimate-group lock paths
-// (proposal saves, grouped sends, extensions): the initial read is only a
-// PEEK of the group to lock — an eligible sent/viewed row can be moved into or between groups
-// while this transaction waits on that group's advisory lock (or, for an
-// initially ungrouped row, no lock is taken at all), so the code re-reads
-// `estimate_group_id` FOR UPDATE after the lock and refuses to judge or
-// claim on the stale peek if membership changed underneath it. The final
-// update is predicated on that same confirmed membership so a membership
-// change between the verdict and the write makes the update match nothing
-// rather than committing the estimate into a fixed-validity sibling's group,
-// burning `extension_requested_at`, and paging the office instead of
-// returning the contract's generic 404 (GH codex P1 r6 on #4309). Exported
-// for tests.
-async function claimNotifyOnlyExtensionRequest(estimateId, dedupeOpen) {
-  return db.transaction(async (trx) => {
-    const initial = await trx('estimates').where({ id: estimateId }).first();
-    if (!initial) return { claimed: 0, blocked: true };
-    const groupId = initial.estimate_group_id || null;
-    if (groupId) {
-      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))',
-        ['estimate-group-send', String(groupId)]);
-    }
-    // Ungrouped proposal saves also take this row lock. Re-read after it so
-    // a newly added fixed hold or group move cannot slip past the claim.
-    const fresh = await trx('estimates').where({ id: estimateId }).forUpdate().first();
-    if (!fresh || (fresh.estimate_group_id || null) !== groupId) return { claimed: 0, blocked: true };
-    if (await require('../services/estimate-extension').fixedBidBlocksExtension(trx, fresh)) return { claimed: 0, blocked: true };
-    let query = trx('estimates').where({ id: estimateId });
-    query = groupId ? query.where({ estimate_group_id: groupId }) : query.whereNull('estimate_group_id');
-    const claimed = await query
-      .where(dedupeOpen)
-      .whereRaw(REPRICE_PENDING_ABSENT_SQL)
-      // …and the county-roll address block (codex #4667 r23 P1).
-      .whereRaw(ADDRESS_UNVERIFIED_ABSENT_SQL)
-      .update({ extension_requested_at: trx.fn.now() });
-    return { claimed, blocked: false };
-  });
+// Every tap on an EXPIRED, eligible estimate reopens it for 7 days (owner
+// 2026-07-10 made the click automatic; owner 2026-12-24 removed the
+// once-per-estimate cap a builder had added): the shared estimate-extension
+// service pushes expires_at, revives the sweep-expired status, and texts and
+// emails the customer the refreshed link (consent/opt-out/gate enforcement
+// inside sendCustomerMessage). The limit is the expiry itself: only a row
+// still expired under the extension's own row lock can be reopened
+// (`onlyIfExpired`), so two taps at once are one extension and one set of
+// messages. Every reopen raises an in-app admin notification.
+
+// Refusals that mean "this token has no reopen": a hold, fixed date or
+// pricing verdict that landed after the preflight answers the same generic
+// 404 the preflight gives (codex #4667 r30 P0).
+const REOPEN_BLOCKED_CODES = new Set(['FIXED_BID_VALIDITY', 'OFF_CUSTOMER_SURFACE', 'PRICING_AUTHORITY_NOT_SERVER']);
+
+// A tap on a row that is not expired. When another tap (a second tab, a second
+// phone) already reopened it, that one sent the messages and told the office,
+// and this customer hears the same good news with the same date. Anything else
+// (unknown, accepted, archived, a draft, never reopened, or a row a tap could
+// not reopen: a fixed date, a refused price) is the generic 404.
+async function answerNotExpired(res, estimate) {
+  const extension = require('../services/estimate-extension');
+  const reopened = estimate?.extension_auto_granted_at && isEstimateAcceptActive(estimate)
+    && !(await extension.fixedBidBlocksExtension(db, estimate))
+    && await extension.extensionDeliverableUnderGate(db, estimate);
+  if (!reopened) return res.status(404).json({ error: 'Estimate not found' });
+  return res.json({ success: true, autoExtended: true, expiresAt: estimate.expires_at, smsSent: false, emailSent: false });
+}
+
+// The office must hear about every self-serve reopen (AGENTS.md contract).
+// notifyAdmin swallows insert errors and returns null, so retry once; on a
+// double failure the reopen stands (the customer already has it and the row
+// carries extension_auto_granted_at), so log loudly rather than confusing the
+// customer with a failure they can't act on.
+async function tellOfficeReopened(estimate, { newExpiry, smsResult, emailResult }) {
+  const NotificationService = require('../services/notification-service');
+  const day = (value) => new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' });
+  const sentLine = (channel, result) => (result.sent ? `confirmation ${channel} sent` : `${channel} not sent (${result.reason || 'blocked'})`);
+  const expiredLine = estimate.expires_at ? `link expired ${day(estimate.expires_at)}` : 'link expired';
+  const notify = () => NotificationService.notifyAdmin(
+    'estimate',
+    `Extension auto-granted: ${estimate.customer_name}`,
+    `${estimate.address || 'no address'} — ${expiredLine}; customer self-served +7 days (through ${day(newExpiry)}); ${sentLine('SMS', smsResult)}; ${sentLine('email', emailResult)}`,
+    // bell: true — a required operator handoff. Under GATE_ADMIN_BELL_POLICY
+    // a suppression would return a truthy sentinel that the retry below reads
+    // as delivered.
+    { icon: '⏳', link: `/admin/estimates?estimateId=${estimate.id}`, metadata: { estimateId: estimate.id, customerId: estimate.customer_id }, bell: true },
+  );
+  if (!((await notify()) || (await notify()))) {
+    logger.error(`[estimate-extension-request] auto-grant admin notification failed twice for estimate ${estimate.id} — grant stands, office unnotified`);
+  }
 }
 
 router.post('/:token/extension-request', extensionRequestLimiter, async (req, res, next) => {
@@ -20455,7 +20449,7 @@ router.post('/:token/extension-request', extensionRequestLimiter, async (req, re
     if (!featureGates.isEnabled('estimateExtensionRequest')) {
       return res.status(404).json({ error: 'Estimate not found' });
     }
-    if (!req.params.token || !EXTENSION_REQUEST_TOKEN_RE.test(req.params.token)) {
+    if (!EXTENSION_REQUEST_TOKEN_RE.test(req.params.token)) {
       return res.status(404).json({ error: 'Estimate not found' });
     }
     const estimate = await db('estimates').where({ token: req.params.token }).first();
@@ -20464,30 +20458,17 @@ router.post('/:token/extension-request', extensionRequestLimiter, async (req, re
     // r9b): when estimate-side invalidation could not be written, the
     // block lives on the call, and these routes would keep serving the
     // wrong lead's content until the scheduler drained the queue.
-    if (estimate && await callSideBlockForEstimateData(db, parseEstimateDataSafe(estimate), { estimateStatus: estimate?.status })) {
+    // Judged as the open row a reopen makes it: some verdicts spare an expired one.
+    if (estimate && await callSideBlockForEstimateData(db, parseEstimateDataSafe(estimate), { estimateStatus: 'sent' })) {
       return res.status(404).json({ error: 'Estimate not found' });
     }
-    if (!estimate || !isEstimateExtensionRequestEligible(estimate)
-      || await require('../services/estimate-extension').fixedBidBlocksExtension(db, estimate)) {
+    if (!estimate || !isEstimateExtensionRequestEligible(estimate)) return await answerNotExpired(res, estimate);
+    if (await require('../services/estimate-extension').fixedBidBlocksExtension(db, estimate)) {
       return res.status(404).json({ error: 'Estimate not found' });
     }
-
-    const NotificationService = require('../services/notification-service');
-    const expiredLine = estimate.expires_at
-      ? `link expired ${new Date(estimate.expires_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' })}`
-      : 'link expired';
-
-    // Both stamps live in DEDICATED estimates columns (migration
-    // 20260711000001), NOT estimate_data — the blob has full read-modify-
-    // write writers (e.g. the membership-snapshot reconciler) that could
-    // silently erase jsonb stamps and un-burn the lifetime cap. Columns are
-    // immune to blob races and need no shape/format/cast guards.
-    const DEDUPE_OPEN = (b) => b.whereNull('extension_requested_at')
-      .orWhere('extension_requested_at', '<', db.raw("NOW() - interval '24 hours'"));
 
     // Engine-authoritative pricing gate (#3750; uncapped codex P0 r19): a
-    // row (or group link) the verdict refuses is INELIGIBLE here — judged
-    // before the auto-grant claim so nothing is burned, and answered with the
+    // row (or group link) the verdict refuses is INELIGIBLE here, answered with the
     // same generic 404 as every other ineligible/unknown token (no
     // row-existence oracle; docs/public-route-contracts.md). The admin
     // extension keeps extendEstimate's explicit 409.
@@ -20497,155 +20478,34 @@ router.post('/:token/extension-request', extensionRequestLimiter, async (req, re
         return res.status(404).json({ error: 'Estimate not found' });
       }
     }
-    // Step 1 — try to claim THE lifetime auto-grant. One conditional UPDATE
-    // checks the 24h dedupe AND the unburned cap AND records BOTH stamps, so
-    // the burn is atomic with the claim: concurrent POSTs can't double-grant,
-    // and there is no window where an extension exists without its burn.
-    // Burn-BEFORE-grant is the fail-closed direction.
-    const autoClaimed = await db('estimates')
-      .where({ id: estimate.id })
-      .whereNull('extension_auto_granted_at')
-      .where(DEDUPE_OPEN)
-      // A clarify re-price hold that landed after the eligibility read
-      // must not burn the grant (codex r7 P0 on #3804): the zero-row
-      // falls through to the notify-office path — a human hears, no link
-      // goes out.
-      .whereRaw(REPRICE_PENDING_ABSENT_SQL)
-      // …and the county-roll address block (codex #4667 r23 P1).
-      .whereRaw(ADDRESS_UNVERIFIED_ABSENT_SQL)
-      .update({
-        extension_requested_at: db.fn.now(),
-        extension_auto_granted_at: db.fn.now(),
+    let granted;
+    try {
+      const { extendEstimate } = require('../services/estimate-extension');
+      granted = await extendEstimate({
+        estimate,
+        days: 7,
+        onlyIfExpired: true,
+        entryPoint: 'public_estimate_extension_request',
+        workflow: 'public_estimate_extension_request',
+        smsMetadata: { original_message_type: 'estimate_extended_auto' },
       });
-
-    if (autoClaimed) {
-      // Auto-grant path: the EXTENSION is the deliverable.
-      let granted;
-      try {
-        const { extendEstimate } = require('../services/estimate-extension');
-        granted = await extendEstimate({
-          estimate,
-          days: 7,
-          entryPoint: 'public_estimate_extension_request',
-          workflow: 'public_estimate_extension_request',
-          smsMetadata: { original_message_type: 'estimate_extended_auto' },
-        });
-      } catch (err) {
-        // Errors known to be pre-write — validation 400s and the guarded
-        // write's 409, both thrown before or instead of any mutation
-        // (post-write SMS plumbing inside extendEstimate never throws; see
-        // its POST-WRITE INVARIANT) — release BOTH stamps: nothing happened,
-        // a later retry may auto-grant. Any other error is ambiguous (the
-        // expiry write may have committed), so the BURN stays — un-burning
-        // over a granted extension would let this token self-serve another
-        // "first" grant once it lapses — but the DEDUPE stamp is released so
-        // the customer's retry reaches the notify-office path below and a
-        // human sees it, instead of a false "alreadyRequested" for 24h with
-        // nothing delivered.
-        const knownPreWrite = err.statusCode === 400 || err.statusCode === 409;
-        if (!knownPreWrite) {
-          logger.error(`[estimate-extension-request] ambiguous auto-grant failure for estimate ${estimate.id} — keeping burn (fail closed)`);
-        }
-        await db('estimates').where({ id: estimate.id }).update(
-          knownPreWrite
-            ? { extension_requested_at: null, extension_auto_granted_at: null }
-            : { extension_requested_at: null },
-        ).catch((e) => logger.warn(`[estimate-extension-request] auto-claim release failed for estimate ${estimate.id}: ${e.message}`));
-        if (err.code === 'FIXED_BID_VALIDITY') return res.status(404).json({ error: 'Estimate not found' });
-        // A hold (the county-roll address block, a linkage invalidation)
-        // that raced in between the claim and the locked anchor read is
-        // the generic 404 every off-surface token answer carries (codex
-        // #4667 r30 P0).
-        if (err.code === 'OFF_CUSTOMER_SURFACE') return res.status(404).json({ error: 'Estimate not found' });
-        logger.error(`[estimate-extension-request] auto-grant failed for estimate ${estimate.id}: ${err.message}`);
-        return res.status(500).json({ error: 'extension_request_failed' });
+    } catch (err) {
+      if (REOPEN_BLOCKED_CODES.has(err.code)) return res.status(404).json({ error: 'Estimate not found' });
+      if (err.code === 'ESTIMATE_NOT_EXPIRED') {
+        return await answerNotExpired(res, await db('estimates').where({ id: estimate.id }).first());
       }
-
-      // The office must hear about every self-serve grant (AGENTS.md
-      // contract). notifyAdmin swallows insert errors and returns null, so
-      // retry once; on a double failure the grant stands (the customer
-      // already has it and the row carries extensionAutoGrantedAt), so log
-      // loudly rather than confusing the customer with a failure they can't
-      // act on.
-      const smsLine = granted.smsResult.sent
-        ? 'confirmation SMS sent'
-        : `SMS not sent (${granted.smsResult.reason || 'blocked'})`;
-      const emailLine = granted.emailResult?.sent
-        ? 'confirmation email sent'
-        : `email not sent (${granted.emailResult?.reason || 'blocked'})`;
-      const notifyAutoGrant = () => NotificationService.notifyAdmin(
-        'estimate',
-        `Extension auto-granted: ${estimate.customer_name}`,
-        `${estimate.address || 'no address'} — ${expiredLine}; customer self-served +7 days (through ${granted.newExpiry.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' })}); ${smsLine}; ${emailLine}`,
-        // bell: true — this is a required operator handoff (AGENTS.md: the
-        // office must hear about every self-serve grant). Under
-        // GATE_ADMIN_BELL_POLICY a suppression would return a truthy
-        // sentinel that the retry/claim logic below reads as delivered.
-        { icon: '⏳', link: `/admin/estimates?estimateId=${estimate.id}`, metadata: { estimateId: estimate.id, customerId: estimate.customer_id }, bell: true },
-      );
-      const autoNotification = (await notifyAutoGrant()) || (await notifyAutoGrant());
-      if (!autoNotification) {
-        logger.error(`[estimate-extension-request] auto-grant admin notification failed twice for estimate ${estimate.id} — grant stands, office unnotified`);
-        // Free the 24h dedupe window (the burn stays) so a retry during a
-        // notification outage reaches the notify-only fallback below and
-        // pages the office about the grant, instead of `alreadyRequested`
-        // hiding a self-serve extension nobody heard about for a day.
-        await db('estimates').where({ id: estimate.id }).update({ extension_requested_at: null })
-          .catch((e) => logger.warn(`[estimate-extension-request] dedupe release after alert failure failed for estimate ${estimate.id}: ${e.message}`));
-      }
-
-      return res.status(201).json({
-        success: true,
-        autoExtended: true,
-        expiresAt: granted.newExpiry.toISOString(),
-        smsSent: !!granted.smsResult.sent,
-        emailSent: !!granted.emailResult?.sent,
-      });
-    }
-
-    // Step 2 — cap already burned (or the auto claim lost a race and burned
-    // the dedupe window): try the plain 24h notify-only claim. The hold
-    // predicate rides this claim too (codex r10 P0 on #3804): a hold that
-    // landed after the eligibility read zero-rows the auto claim above and
-    // must not fall through to a 201 that pages the office — the row is off
-    // the surface, so the answer is the same generic 404 as an unknown
-    // token (no enumeration). A zero row is re-read to tell the two apart.
-    // Serialized and re-judged like the auto-grant inside extendEstimate
-    // (GH codex P1 r5 on #4309): a sibling can gain a fixed date between
-    // the preflight above and this claim, and the route contract answers a
-    // fixed-validity group with the generic 404 BEFORE any claim burns the
-    // window or pages the office.
-    const { claimed, blocked } = await claimNotifyOnlyExtensionRequest(estimate.id, DEDUPE_OPEN);
-    if (blocked) return res.status(404).json({ error: 'Estimate not found' });
-    if (!claimed) {
-      const fresh = await db('estimates').where({ id: estimate.id }).first('id', 'estimate_data');
-      if (!fresh || estimateOffCustomerSurface(fresh)) {
-        return res.status(404).json({ error: 'Estimate not found' });
-      }
-      return res.json({ success: true, alreadyRequested: true });
-    }
-
-    // Notify-office-only fallback. Here the notification IS the deliverable —
-    // check the value (NotificationService.create swallows errors into null).
-    // On failure, release the claim (else the retry is suppressed for 24h
-    // with nothing delivered) and 500 so the customer gets the "call us"
-    // fallback instead of a false "request sent".
-    const notification = await NotificationService.notifyAdmin(
-      'estimate',
-      `Extension requested (again): ${estimate.customer_name}`,
-      `${estimate.address || 'no address'} — ${expiredLine}; customer already used their self-serve extension and asked for more time`,
-      // bell: true — here the notification IS the deliverable: a policy
-      // suppression's truthy sentinel would keep the 24h claim and 201
-      // "request sent" with nothing delivered to anyone.
-      { icon: '⏳', link: `/admin/estimates?estimateId=${estimate.id}`, metadata: { estimateId: estimate.id, customerId: estimate.customer_id }, bell: true },
-    );
-    if (!notification) {
-      await db('estimates').where({ id: estimate.id }).update({ extension_requested_at: null })
-        .catch((e) => logger.warn(`[estimate-extension-request] claim release failed for estimate ${estimate.id}: ${e.message}`));
+      logger.error(`[estimate-extension-request] reopen failed for estimate ${estimate.id}: ${err.message}`);
       return res.status(500).json({ error: 'extension_request_failed' });
     }
 
-    res.status(201).json({ success: true, autoExtended: false });
+    await tellOfficeReopened(estimate, granted);
+    return res.status(201).json({
+      success: true,
+      autoExtended: true,
+      expiresAt: granted.newExpiry.toISOString(),
+      smsSent: !!granted.smsResult.sent,
+      emailSent: !!granted.emailResult.sent,
+    });
   } catch (err) { next(err); }
 });
 
@@ -22360,23 +22220,82 @@ function soldOfficeFourVisits(estData) {
 }
 
 // An office 4x quote is current only while 4x is its one program. A 4x choice beside
-// 6x or 9x, or one also named as another tier, was never sold: requote.
+// 6x, or one also named as another tier, was never sold: requote.
 function officeFourVisitQuoteInconsistent(estData, [row, ...others]) {
   const tiers = [row.key, row.tier].filter(Boolean);
   return others.length > 0 || Number(row.v) !== 4 || tiers.some((tier) => tier !== 'four_x') || !soldOfficeFourVisits(estData);
 }
 
 // Tree & Shrub twin of retiredLawnRequoteNeeded (codex P1 r4): the retired
-// 4x Light / 12x Premium T&S condition must be part of the SHARED quote
+// 4x Light / 9x Enhanced / 12x Premium T&S condition must be part of the SHARED quote
 // requirement, not only the accept-time 409 — /data (canAccept),
 // /deposit-intent, and /recurring-card-intent all read this gate, and an
 // accept-only check would let a stale estimate collect a deposit or save a
 // card before PUT /accept rejects (deposit mirror contract). Estimates that
-// still render a current (standard/enhanced) tier card keep self-serve
-// accept — selecting one restamps the row and passes the accept backstop.
-// Light (4x/quarterly) joined Premium (12x) as retired 2026-09-24 (owner
-// directive: stop offering quarterly tree & shrub care) — isRetiredTreeShrubTierKey
-// covers both via TREE_SHRUB.tiers.light.hidden and the legacy premium alias.
+// still render the current 6x (standard) card keep self-serve
+// accept — selecting it restamps the row and passes the accept backstop.
+// isRetiredTreeShrubTierKey reads TREE_SHRUB.tiers[key].hidden (light since
+// 2026-09-24, enhanced/9x since 2026-12-24) plus the legacy premium alias.
+//
+// One exception: a quote SOLD at 9 visits needs a new quote even with a 6x row
+// beside it, or the customer would approve a different plan than the one quoted.
+// Older frozen cards name no service: the accept path reads those by what they include.
+function isShrubCard(card) {
+  return card?.serviceCategory ? card.serviceCategory === 'tree_shrub' : isTreeShrubTierFrequency(card || {});
+}
+// The program every saved input shape asked for: the staff builder's request, the engine's inputs and the form.
+function savedInputsAskNineVisits(estData) {
+  return [estData.engineRequest?.options?.treeShrubTier, estData.engineInputs?.services?.treeShrub?.tier, estData.inputs?.services?.treeShrub?.tier,
+    // The form keeps its last pick after shrubs are unticked.
+    estData.inputs?.svcTs === true ? estData.inputs.tsTier : null]
+    .some((tier) => treeShrubTierKey({ tier }) === 'enhanced');
+}
+// What a saved quote says it was offered: its stored tier rows, and the shrub cards and combinations frozen on its page.
+function savedShrubChoiceLists(estData) {
+  const { frequencies = [], services = [], serviceCadenceCombos = [] } = estData.sendSnapshot?.pricingBundle || {};
+  const section = (services || []).find((entry) => entry?.key === 'tree_shrub');
+  const frozen = [
+    ...(frequencies || []).filter(isShrubCard),
+    ...(section?.frequencies || []).map((card) => ({ ...card, selected: card?.selected === true || (card?.key === 'enhanced' && section.defaultFrequencyKey === 'enhanced') })),
+    ...(serviceCadenceCombos || []).map((combo) => ({ key: combo?.selection?.tree_shrub })),
+  ];
+  return [recurringResultStats(estData).ts, frozen].map((list) => {
+    const rows = (Array.isArray(list) ? list : []).filter(Boolean);
+    return { six: rows.filter((row) => treeShrubTierKey(row) === 'standard'), nine: rows.filter((row) => treeShrubTierKey(row) === 'enhanced') };
+  });
+}
+function shrubRowSaysNineVisits(svc) {
+  const words = [svc.name, svc.label, svc.displayName, svc.service, svc.serviceKey, svc.service_key].filter(Boolean).join(' ').replace(/_/g, ' ');
+  return retiredSaleKeyForLabel(`tree & shrub ${words}`) === 'tree_shrub_6week'
+    || require('../services/estimate-converter').explicitServiceCadence(svc) === 'every_6_weeks'
+    || TREE_SHRUB_VISIT_COUNT_ALIAS_KEYS.some((key) => Number(svc[key]) === 9)
+    || TREE_SHRUB_TIER_FIELD_KEYS.some((key) => svc[key] != null && treeShrubTierKey({ tier: svc[key] }) === 'enhanced');
+}
+function soldNineVisitShrubs(estData) {
+  const recurring = acceptanceServiceLists(estData).recurringSvcList || [];
+  const shrubs = recurring.filter((svc) => recurringServiceKey(svc) === 'tree_shrub');
+  if (recurring.length && !shrubs.length) return false;
+  const lists = savedShrubChoiceLists(estData);
+  if (lists.some(({ six, nine }) => nine.some((row) => row.selected === true || row.isSelected === true) || (nine.length && !six.length))) return true;
+  // Older rows name no plan at all: the price they were sold at says which one it was.
+  const cents = (values) => values.map((value) => Math.round(Number(value) * 100)).filter((value) => value > 0);
+  const { recurring: plan = {}, totals } = estData.result || estData;
+  const planTotals = recurring.length === 1 ? [plan?.monthlyTotal, plan?.grandTotal, totals?.year2mo, Number(plan?.annualAfterDiscount) / 12] : [];
+  const soldAt = (svc, rows) => cents([svc.mo, svc.monthly, ...planTotals])
+    .some((price) => cents(rows.flatMap((row) => [row.mo, row.monthly, row.monthlyBase])).includes(price));
+  const soldAtSix = (svc) => soldAt(svc, lists.flatMap((list) => list.six));
+  if (shrubs.some((svc) => shrubRowSaysNineVisits(svc) || (soldAt(svc, lists.flatMap((list) => list.nine)) && !soldAtSix(svc)))) return true;
+  // Nothing on the plan says how many visits: what was asked for decides.
+  const { explicitServiceCadence } = require('../services/estimate-converter');
+  return savedInputsAskNineVisits(estData) && shrubs.every((svc) => !explicitServiceCadence(svc) && !soldAtSix(svc));
+}
+
+// The staff gates (manual accept, booking from an open quote, wizard booking): nobody re-picks a
+// plan there, so a stored row at any retired cadence is refused as well as a quote sold at 9 visits.
+function retiredTreeShrubPlanSold(estData) {
+  return Boolean(estData) && (recurringTreeShrubRowAtRetiredCadence(estData) || soldNineVisitShrubs(estData));
+}
+
 function retiredTreeShrubRequoteNeeded(estData = null) {
   if (!estData || typeof estData !== 'object') return false;
   const resultStats = recurringResultStats(estData);
@@ -22385,11 +22304,10 @@ function retiredTreeShrubRequoteNeeded(estData = null) {
     .map((row) => treeShrubTierKey(row))
     .filter((key) => ['light', 'standard', 'enhanced', 'premium', 'four_x'].includes(key));
   if (rows.some((row) => [row.key, row.tier].includes('four_x'))) return officeFourVisitQuoteInconsistent(estData, rows);
+  if (soldNineVisitShrubs(estData)) return true;
   if (tierKeys.length) {
-    // enhanced (9x) is a live tier again as of 2026-07-23 (owner upsell
-    // directive); a ladder with a current standard/enhanced tier keeps
-    // self-serve — only an all-retired (light-only and/or premium-only)
-    // ladder forces a requote.
+    // A ladder with the current 6x tier keeps self-serve, whatever retired
+    // rows sit unselected beside it; an all-retired ladder forces a requote.
     if (tierKeys.some((key) => !isRetiredTreeShrubTierKey(key))) return false;
     const { recurringSvcList } = acceptanceServiceLists(estData);
     return (recurringSvcList || []).map(recurringServiceKey).includes('tree_shrub');
@@ -22518,12 +22436,9 @@ function isOfficeFourVisitTreeShrubRow(svc = {}) {
     && require('../services/estimate-converter').explicitServiceCadence(svc) === 'quarterly';
 }
 
-// Retired T&S tiers = the 12x Premium AND, as of 2026-09-24 (owner
-// directive: stop offering quarterly tree & shrub care), the 4x Light. The
-// 9x Enhanced (every 6 weeks, tree_shrub_6week) was un-retired 2026-07-23
-// (owner upsell directive) and is a live cadence again — the seeder/
-// plan-sync path (every_6_weeks, 42-day interval) has been live since the
-// multiservice booking lane. The one existing grandfathered quarterly
+// Retired T&S tiers = the 12x Premium, the 4x Light (owner 2026-09-24) and
+// the 9x Enhanced (every 6 weeks, tree_shrub_6week; owner 2026-12-24). The
+// seeder/plan-sync path still reads every_6_weeks rows. The one existing grandfathered quarterly
 // customer's ALREADY-SCHEDULED visits are untouched by this function — it
 // only gates a stored/open ESTIMATE from silently reaccepting at a retired
 // cadence, never scheduled_services rows.
@@ -22546,23 +22461,23 @@ function recurringTreeShrubRowAtRetiredCadence(estDataLike = null) {
     // just exactly 6 (or 4) — so a stale/malformed row carrying a raw
     // visit-count alias of 7, 8, 10 or 11 would read as the live
     // 'bimonthly' pattern below and wrongly pass as "not retired". Only 6x
-    // and 9x are current T&S programs: when ANY raw visit-count alias (the
+    // is a current T&S program here (office 4x returned above): when ANY raw visit-count alias (the
     // canonical TREE_SHRUB_VISIT_COUNT_ALIAS_KEYS list above — every alias
     // spelling selectedTreeShrubServiceRow also writes, so a freshly
     // restamped row can never carry a stale off-count value here) is
-    // present and finite, it must be exactly 6 or 9 or the row is retired,
+    // present and finite, it must be exactly 6 or the row is retired,
     // checked before the normalized pattern is ever consulted.
     const rawVisitAliases = TREE_SHRUB_VISIT_COUNT_ALIAS_KEYS
       .map((key) => Number(svc?.[key]))
       .filter((value) => Number.isFinite(value) && value > 0);
-    if (rawVisitAliases.some((value) => value !== 6 && value !== 9)) return true;
-    // An explicit retired tier (light / premium, any spelling) is retired
+    if (rawVisitAliases.some((value) => value !== 6)) return true;
+    // An explicit retired tier (light / enhanced / premium, any spelling) is retired
     // regardless of cadence wording: the cadence-less converter would
     // schedule the current 6x program at the stored Light price.
     if (TREE_SHRUB_TIER_FIELD_KEYS.some((key) => (
       svc?.[key] != null && isRetiredTreeShrubTierKey(treeShrubTierKey({ tier: svc[key] }))
     ))) return true;
-    // A valid 6/9 count is NOT proof the row is current (codex P0 round 5):
+    // A valid 6 count is NOT proof the row is current (codex P0 round 5):
     // { serviceKey: 'tree_shrub_quarterly', visitsPerYear: 6 } or
     // { frequency: 'quarterly', visitsPerYear: 6 } still carry a retired
     // signal the converter honors (explicit cadence fields win over counts;
@@ -22576,7 +22491,7 @@ function recurringTreeShrubRowAtRetiredCadence(estDataLike = null) {
     // the text and maps it to 'quarterly' — exactly how the converter
     // itself would read it.
     const pattern = converter.explicitServiceCadence(svc);
-    if (pattern && !['bimonthly', 'every_6_weeks'].includes(pattern)) return true;
+    if (pattern && pattern !== 'bimonthly') return true;
     // Wording the converter's reader doesn't cover: "N visits/apps/
     // applications" WORDY phrasing (normalizeRecurringPattern only
     // recognizes the abbreviated "Nx" form or exact words like "quarterly"/
@@ -22589,9 +22504,8 @@ function recurringTreeShrubRowAtRetiredCadence(estDataLike = null) {
     const keyText = [svc?.service, svc?.serviceKey, svc?.service_key]
       .filter(Boolean).join(' ').toLowerCase();
     const combined = `${text} ${keyText}`;
-    return /\b12\s*(visits?|apps?|applications?)\b/.test(combined)
-      || /\b4\s*(visits?|apps?|applications?)\b/.test(combined)
-      || /\bquarterly\b|_quarterly\b/.test(combined);
+    return /\b(?:4|12)\s*(visits?|apps?|applications?)\b/.test(combined)
+      || /\bquarterly\b|_quarterly\b/.test(combined) || shrubRowSaysNineVisits(svc);
   });
 }
 
@@ -23351,9 +23265,10 @@ function isEstimateExtensionRequestEligible(estimate = {}, now = new Date()) {
   // #3804); the extension writes carry the same predicate for the window
   // between this read and the claim.
   if (estimateOffCustomerSurface(estimate)) return false;
-  if (['accepted', 'declined'].includes(estimate.status)) return false;
-  if (UNPUBLISHED_ESTIMATE_STATUSES.includes(estimate.status)) return false;
+  if (['accepted', 'declined', ...UNPUBLISHED_ESTIMATE_STATUSES].includes(estimate.status)) return false;
   if (!estimate.sent_at && !estimate.viewed_at) return false;
+  // The office is resending it right now: that send sets the new date.
+  if (require('../utils/estimate-claim-sql').sendClaimLive(estimate, now)) return false;
   if (estimate.status === 'expired') return true;
   return !!(estimate.expires_at && new Date(estimate.expires_at) < now);
 }
@@ -25743,7 +25658,7 @@ function treeShrubPalmCountForEstData(estData = {}, freshEngineResult = null) {
   return tsLine ? pricedTreeShrubPalmCount(tsLine) : null;
 }
 
-const TREE_SHRUB_CADENCE_LABELS = Object.freeze({ four_x: 'Quarterly', standard: 'Bi-monthly', enhanced: 'Every 6 weeks' });
+const TREE_SHRUB_CADENCE_LABELS = Object.freeze({ four_x: 'Quarterly', standard: 'Bi-monthly' });
 
 // An office 4x row carries its year after the member discount. An existing customer
 // adding shrubs alone is shown, and accepts, that price: the one the office saved.
@@ -25769,15 +25684,12 @@ function treeShrubFrequenciesFromResultStats(estData = {}) {
   return rows
     .map((row) => {
       const tierKey = treeShrubTierKey(row);
-      // 'enhanced' retained for backward-compat with saved pre-v4.5
-      // estimates. 'light' (4x/quarterly) is DROPPED here as of 2026-09-24
-      // (owner directive: stop offering quarterly tree & shrub care) — never
-      // offered as a customer-facing cadence choice again, on new estimates
-      // or old stored ones. A stored row that still carries it fails closed
-      // to the retired-cadence requote gate (retiredTreeShrubRequoteNeeded)
-      // instead of rendering a selectable card.
+      // 'light' (owner 2026-09-24) and 'enhanced' (9x, owner 2026-12-24) are
+      // never offered as a choice again, on new estimates or old stored ones.
+      // A quote SOLD at one goes to the requote gate
+      // (retiredTreeShrubRequoteNeeded) instead of rendering a card.
       // four_x reaches a row only on an office 4x quote, as its single program.
-      if (!['standard', 'enhanced', 'four_x'].includes(tierKey) || seen.has(tierKey)) return null;
+      if (!['standard', 'four_x'].includes(tierKey) || seen.has(tierKey)) return null;
       seen.add(tierKey);
       const visits = finiteNumberOrNull(row.v ?? row.visitsPerYear ?? row.frequency);
       const monthlyBase = finiteNumberOrNull(row.mo ?? row.monthly);
@@ -25797,7 +25709,7 @@ function treeShrubFrequenciesFromResultStats(estData = {}) {
         : (monthly != null ? roundMonthly(monthly * 12) : null);
       const perTreatment = treeShrubVisitPrice({ tierKey, visits, annual, perTreatmentBase, manualDiscountAmount });
       // House convention: T&S tiers display as cadences (4=Quarterly,
-      // 6=Bi-monthly, 9=Every 6 weeks), with the visit count in parens on
+      // 6=Bi-monthly), with the visit count in parens on
       // the pill (owner 2026-07-23). labelBase stays clean for the
       // "<cadence> tree & shrub program" included line.
       const labelBase = TREE_SHRUB_CADENCE_LABELS[tierKey];
@@ -27877,14 +27789,12 @@ function nonPestTierBaseMap(resultStats = {}, programMinMonthly, { lawnCostFloor
       // Retired lawn cadences (basic/Quarterly) must not be a selectable
       // combo axis on old stored estimates either.
       if (serviceKey === 'lawn_care' && isRetiredLawnTierKey(tierKey)) continue;
-      // Retired T&S Premium (12x) and Light (4x/quarterly, retired
-      // 2026-09-24 — owner directive) likewise (estimator audit 2026-07-24
-      // P2, extended for Light the same way): pre-retirement stored rows
-      // still carry them, and the section ladder now whitelists only
-      // standard/enhanced — a retired-tier combo would price totals whose
-      // tier restamp can never apply, committing an accept whose billed
-      // total diverges from the scheduled program. Enhanced (9x) stays:
-      // un-retired as the every-6-weeks upsell (#2968).
+      // Retired T&S Premium (12x), Light (4x, 2026-09-24) and Enhanced (9x,
+      // 2026-12-24) likewise (estimator audit 2026-07-24 P2): stored rows
+      // still carry them, and the section ladder drops them — a retired-tier
+      // combo would price totals whose tier restamp can never apply,
+      // committing an accept whose billed total diverges from the scheduled
+      // program.
       if (serviceKey === 'tree_shrub' && isRetiredTreeShrubTierKey(tierKey)) continue;
       const v = finiteNumberOrNull(row.v ?? row.visits ?? row.visitsPerYear ?? row.frequency);
       let mo = finiteNumberOrNull(row.mo ?? row.monthly);
@@ -28020,6 +27930,13 @@ function serviceCadenceComboKey(selection = {}) {
     .join('|');
 }
 
+// 6x is the one shrub program sold, so it has nothing to choose from, but it stays its own
+// axis: the page sends it back at accept, which stamps the 6-visit schedule on the row.
+// Without the stamp a shrub line beside quarterly pest books one visit and never repeats.
+function isOnlyShrubProgram(serviceKey, tierKeys) {
+  return serviceKey === 'tree_shrub' && tierKeys.length === 1 && tierKeys[0] === 'standard';
+}
+
 // Precompute every selectable cadence combination for a bundle so the view can
 // look up the authoritative total locally (no per-change round-trip) and the
 // accept handler can resolve the exact same number. Returns null when there is
@@ -28035,7 +27952,7 @@ function buildServiceCadenceCombos(v1, prefs, resultStats, { pestOnly = false, p
   const tierBaseMap = nonPestTierBaseMap(resultStats, programMinMonthly, { lawnCostFloorArmed });
   const recurringKeys = Array.from(new Set(v1.services.map(recurringServiceKey).filter(Boolean)));
   const selectableNonPest = recurringKeys.filter(
-    (k) => tierBaseMap[k] && Object.keys(tierBaseMap[k]).length > 1,
+    (k) => tierBaseMap[k] && (Object.keys(tierBaseMap[k]).length > 1 || isOnlyShrubProgram(k, Object.keys(tierBaseMap[k]))),
   );
   if (!selectableNonPest.length) return null;
 
@@ -28102,7 +28019,7 @@ function bundleSectionLadderForService(serviceKey, estData, recurringService, re
   const extractor = BUNDLE_SECTION_EXTRACTOR[serviceKey];
   if (!extractor) return null;
   const entries = extractor(estData);
-  if (!Array.isArray(entries) || entries.length < 2) return null;
+  if (!Array.isArray(entries) || (entries.length < 2 && !isOnlyShrubProgram(serviceKey, entries.map((e) => e.key)))) return null;
   const d = recurringServiceReceivesTierDiscount(recurringService) ? (Number(recurringDiscount) || 0) : 0;
   // Lawn program minimum re-clamps AFTER the WaveGuard % — a Platinum 20% on
   // a floor-priced lawn section must not sell below the floor.
@@ -29933,7 +29850,21 @@ function withYearlyTermiteBaitLabel(payload, estData) {
   return { ...payload, frequencies: (payload.frequencies || []).map((f) => (f?.label === 'Quarterly' ? { ...f, label: 'Annual' } : f)) };
 }
 
-function finalizePricingBundle(payload = {}, estimate = {}, estData = {}, opts = {}) {
+// A page copy frozen when the quote was sent, or a cached one, can still carry a shrub card we no
+// longer sell. Drop it and its combinations; the prices beside it stay exactly as sent. A copy with
+// nothing else left was sold at the retired plan: soldNineVisitShrubs reads the saved copy and requotes it.
+function withoutRetiredShrubCards(payload) {
+  const { frequencies, serviceCadenceCombos } = payload;
+  return {
+    ...payload,
+    ...(Array.isArray(frequencies) ? { frequencies: frequencies.filter((f) => !(isShrubCard(f) && isRetiredTreeShrubTierKey(f.key))) } : {}),
+    ...(Array.isArray(serviceCadenceCombos)
+      ? { serviceCadenceCombos: serviceCadenceCombos.filter((combo) => !isRetiredTreeShrubTierKey(combo?.selection?.tree_shrub)) } : {}),
+  };
+}
+
+function finalizePricingBundle(rawPayload = {}, estimate = {}, estData = {}, opts = {}) {
+  const payload = withoutRetiredShrubCards(rawPayload);
   // Engine-invocation path: the displayed frequencies were priced from a
   // freshly generated anchorEngineResult, NOT the stored estData (codex
   // #3376 final head P2) — the basis must come from the SAME regenerated
@@ -33873,32 +33804,20 @@ async function composeEstimateDataPayload(estimate, {
     };
 }
 
-// Whether a tap on the expired card reopens the estimate by itself right now.
-// POST /:token/extension-request auto-grants only while the lifetime grant is
-// unused AND no request landed in the last 24 hours (its DEDUPE_OPEN); any
-// other tap only tells the office, so the card must not promise a reopen. The
-// claim's re-price hold and county-roll address checks need no copy here: they
-// already make the row ineligible (isEstimateExtensionRequestEligible →
-// estimateOffCustomerSurface).
-const EXTENSION_REQUEST_DEDUPE_MS = 24 * 60 * 60 * 1000;
-function extensionSelfServeNow(estimate, nowMs = Date.now()) {
-  if (estimate.extension_auto_granted_at) return false;
-  if (!estimate.extension_requested_at) return true;
-  const requestedMs = new Date(estimate.extension_requested_at).getTime();
-  return Number.isFinite(requestedMs) && nowMs - requestedMs >= EXTENSION_REQUEST_DEDUPE_MS;
-}
-
 // Body of the eligible-expired 404 on GET /:token/data. Only ever built for a
 // real, published estimate that died of expiry; every other 404 stays the bare
 // `{ error }` so unknown tokens remain indistinguishable (generic-404 contract).
+// extensionSelfServe is always true beside extensionRequestEligible: a tap on
+// any row that gets this body reopens it. Page bundles loaded before the
+// one-time cap was removed still read it to word the button.
 function expiredEstimateBody(estimate) {
   const body = {
     error: 'Estimate not found',
     extensionRequestEligible: true,
     expiresAt: estimate.expires_at || null,
+    extensionSelfServe: true,
   };
   if (estimate.sent_at) body.sentAt = estimate.sent_at;
-  if (extensionSelfServeNow(estimate)) body.extensionSelfServe = true;
   return body;
 }
 
@@ -33933,23 +33852,23 @@ async function recordExpiredOpen({ req, ip, estimate, extensionOffered, isPdfRen
   }
   // The office's "came back to an expired estimate" alert, not awaited so the page never waits on it
   // (estimate-stuck-alert.js; never throws).
-  require('../services/estimate-stuck-alert').noteExpiredReturn(estimate, {
-    offered: extensionOffered, selfServe: extensionSelfServeNow(estimate),
-  });
+  require('../services/estimate-stuck-alert').noteExpiredReturn(estimate, { offered: extensionOffered });
 }
 
 // The 404 body for an expired estimate that passes
 // isEstimateExtensionRequestEligible, and the record of the open. The card's button is offered only when POST
 // /:token/extension-request would act on a tap: the gate is on, no fixed bid
-// blocks it, and the pricing-authority verdict passes (that POST answers the
-// generic 404, no reopen and no office request, for any other row, so its
+// blocks it, the pricing-authority verdict passes, and the call behind it would
+// not block the reopened row (that POST answers the
+// generic 404, no reopen, for any other row, so its
 // button would only fail). Every row the button is not offered for gets the
 // bare body, byte-identical to an unknown token's.
 async function expiredEstimate404Body({ req, ip, estimate, isPdfRenderPass, docRenderPin, verifiedStaffPreview }) {
   const extension = require('../services/estimate-extension');
   const extensionOffered = featureGates.isEnabled('estimateExtensionRequest')
     && !(await extension.fixedBidBlocksExtension(db, estimate))
-    && await extension.extensionDeliverableUnderGate(db, estimate);
+    && await extension.extensionDeliverableUnderGate(db, estimate)
+    && !(await callSideBlockForEstimateData(db, parseEstimateDataSafe(estimate), { estimateStatus: 'sent' }));
   await recordExpiredOpen({ req, ip, estimate, extensionOffered, isPdfRenderPass, docRenderPin, verifiedStaffPreview });
   return extensionOffered ? expiredEstimateBody(estimate) : { error: 'Estimate not found' };
 }
@@ -34717,6 +34636,7 @@ module.exports.recurringTreeShrubRowAtRetiredCadence = recurringTreeShrubRowAtRe
 module.exports.soldOfficeFourVisits = soldOfficeFourVisits;
 module.exports.isOfficeFourVisitTreeShrubRow = isOfficeFourVisitTreeShrubRow;
 module.exports.retiredTreeShrubRequoteNeeded = retiredTreeShrubRequoteNeeded;
+module.exports.retiredTreeShrubPlanSold = retiredTreeShrubPlanSold;
 module.exports.treeShrubTierCatalogStamp = treeShrubTierCatalogStamp;
 module.exports.rewriteTreeShrubRecurringServices = rewriteTreeShrubRecurringServices;
 module.exports.storedLawnRowBelowProgramFloor = storedLawnRowBelowProgramFloor;
@@ -34729,7 +34649,6 @@ module.exports.recurringServiceReceivesTierDiscount = recurringServiceReceivesTi
 module.exports.recurringServiceCountsTowardTier = recurringServiceCountsTowardTier;
 module.exports.adminDraftPreviewEligible = adminDraftPreviewEligible;
 module.exports.isEstimateExtensionRequestEligible = isEstimateExtensionRequestEligible;
-module.exports.claimNotifyOnlyExtensionRequest = claimNotifyOnlyExtensionRequest;
 module.exports.anchoredAnnualTotal = anchoredAnnualTotal;
 module.exports.clampLawnLadderEntry = clampLawnLadderEntry;
 module.exports.pricingBundleMissingRequiredSetupFee = pricingBundleMissingRequiredSetupFee;

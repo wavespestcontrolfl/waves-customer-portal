@@ -271,10 +271,10 @@ describe('gate wiring', () => {
   });
 
   test('no gate-specific decision version exists: the write chokepoint refreshes instead (codex r5 P1)', () => {
-    expect(V2_DECISION_VERSION).toBe('v2-1.54.0');
+    expect(V2_DECISION_VERSION).toBe('v2-1.55.0');
     expect(V2_DECISION_VERSIONS.some((v) => v.includes('+'))).toBe(false);
     expect(V2_DECISION_VERSIONS[V2_DECISION_VERSIONS.length - 1]).toBe(V2_DECISION_VERSION);
-    expect(buildRouteDecision({ callLogId: 'c1', extraction: extraction(), routingResult: { allowed: true }, action: 'auto_route' }).decision_version).toBe('v2-1.54.0');
+    expect(buildRouteDecision({ callLogId: 'c1', extraction: extraction(), routingResult: { allowed: true }, action: 'auto_route' }).decision_version).toBe('v2-1.55.0');
   });
 });
 
@@ -529,7 +529,7 @@ describe('the advisory card is PROVEN before the Assessment books (codex #5371 r
     const at = src.indexOf('const demoted = await demoteOpenTriageCards(');
     const call = src.slice(at, at + 500);
     expect(call).toMatch(/routingResult\.gateDemotedFlags, procToken,/);
-    expect(call).toMatch(/buildTriageItem\(\{\s*callLogId: call\.id, flag: f, extraction: v2Extraction, severity: 'advisory'/);
+    expect(call).toMatch(/buildTriageItem\(\{\s*callLogId: call\.id, flag: f, extraction: renterCardExtraction\(f, routingResult, v2Extraction\), severity: 'advisory'/);
     expect(src.slice(at - 150, at)).not.toMatch(/try \{\s*$/);
   });
 });

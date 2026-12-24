@@ -1,9 +1,10 @@
 // The open-times box: the staff time picker on New Appointment, Edit
 // appointment, Reschedule, the drag-and-drop confirm and Quick Move
 // (calendar layout, owner 2026-12-22; replaces the 2026-10-25 list).
-//   1. The 3 best times for the route.
-//   2. A four-week calendar in date order, each open day with the minutes its
-//      best hour adds; tap a day to see it.
+//   1. Best and closest: up to 6 times in one row that swipes (owner 2026-12-24).
+//   2. A calendar in date order, each open day with the minutes its best hour
+//      adds; tap a day to see it. Two weeks show, the rest open with "More days"
+//      (owner 2026-12-24).
 //   3. The shown day's open hours, stacked best first: 3, then "Show more times"
 //      (owner 2026-12-22).
 // Only open times: no verdict sentence and no "doesn't fit" anywhere.
@@ -12,7 +13,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { fmtDay, fmtHour } from './AvailabilityStrip';
 
-const SUGGESTIONS = 3;
+const SUGGESTIONS = 6;
+const CALENDAR_DAYS_SHOWN = 14; // two calendar rows
 const DAY_TIMES = 3;
 // A day nobody could check: a far day whose lookup failed ('unchecked'), or
 // a route the engine cannot verify ('unverified': a route under way, a stop
@@ -39,7 +41,11 @@ const lateRank = (hour) => (arrivesAtWindowEnd(hour) ? 1 : 0);
 const byRoute = (a, b) => tier(a) - tier(b) || Math.round(rankDetour(a)) - Math.round(rankDetour(b)) || lateRank(a) - lateRank(b)
   || rankDetour(a) - rankDetour(b) || finite(a.detourMinutes) - finite(b.detourMinutes);
 const byBestHour = (a, b) => byRoute(a, b) || a.start.localeCompare(b.start);
-const byBestDate = (a, b) => mowRank(a) - mowRank(b) || byRoute(a, b) || a.date.localeCompare(b.date);
+// Best and closest (owner 2026-12-24): coming a day sooner is worth a minute of driving.
+const dayNumber = (date) => Date.parse(`${date}T00:00:00Z`) / 86400000;
+const waitAndDrive = (hour) => Math.round(rankDetour(hour)) + dayNumber(hour.date);
+const byBestDate = (a, b) => mowRank(a) - mowRank(b) || tier(a) - tier(b)
+  || finite(waitAndDrive(a)) - finite(waitAndDrive(b)) || lateRank(a) - lateRank(b) || a.date.localeCompare(b.date);
 
 // What the hour adds to the day's driving. The Dispatch board marks the
 // straight-line model with "~"; the box says "about". A number Google priced
@@ -70,7 +76,7 @@ const openHours = (day, techId) => (day.closed ? [] : day.hours.filter((hour) =>
 const hoursBestFirst = (day, techId) => [...openHours(day, techId)].sort(byBestHour);
 const bestHour = (day, techId) => hoursBestFirst(day, techId)[0];
 
-/** The best hour of each of the best dates, best first. */
+/** The best hour of each of the best dates, best and closest first. */
 export function suggestedTimes(days, techId = '') {
   // A last-resort day is suggested only when no other day has an open time.
   const bestOf = (list) => list.map((day) => bestHour(day, techId)).filter(Boolean);
@@ -135,6 +141,7 @@ const card = {
 const heading = { margin: 0, fontSize: 14, fontWeight: 700, color: TEXT_PRIMARY };
 const panel = { background: SURFACE_HOVER, border: `1px solid ${BORDER_DEFAULT}`, borderRadius: 10, padding: '8px 12px', color: TEXT_PRIMARY };
 const gridOf = (columns, gap) => ({ display: 'grid', gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap });
+const moreButton = { minHeight: 44, border: 0, background: 'transparent', color: OCEAN, fontFamily: 'inherit', fontSize: 16, fontWeight: 700, cursor: 'pointer' };
 const muted = { fontSize: 14, fontWeight: 400, color: TEXT_SECONDARY };
 
 function tapStyle(selected, enabled) {
@@ -145,12 +152,12 @@ function tapStyle(selected, enabled) {
   };
 }
 
-function DayTags({ late, mow }) {
+function DayTags({ late, mow, separator = ' · ' }) {
   const mowTag = mowTagFor(mow);
   return (
     <>
-      {late ? <span data-testid="already-late-tag" style={{ color: ALERT, fontWeight: 700 }}>{` · ${ALREADY_LATE_TAG}`}</span> : null}
-      {mowTag ? <span data-testid="mow-day-tag" style={{ ...muted, fontWeight: 600 }}>{` · ${mowTag}`}</span> : null}
+      {late ? <span data-testid="already-late-tag" style={{ color: ALERT, fontWeight: 700 }}>{`${separator}${ALREADY_LATE_TAG}`}</span> : null}
+      {mowTag ? <span data-testid="mow-day-tag" style={{ ...muted, fontWeight: 600 }}>{`${separator}${mowTag}`}</span> : null}
     </>
   );
 }
@@ -177,17 +184,33 @@ function TimeRow({ testId, label, hour, current, onTake }) {
 const onePerStart = (hours, isCurrent) => hours.filter((hour, i) => isCurrent(hour)
   || !hours.some((other, j) => sameStart(other.start, hour.start) && (j < i || isCurrent(other))));
 
+// One suggestion as a card in the swipe row: day, time, added drive.
+function TimeCard({ hour, current, onTake }) {
+  return (
+    <div role="listitem" style={{ flex: '0 0 auto', scrollSnapAlign: 'start' }}>
+      <button
+        type="button" data-testid="open-time-row" aria-pressed={current} disabled={!onTake || current} onClick={() => onTake(hour)}
+        style={{ ...tapStyle(current, onTake && !current), minWidth: 128, height: '100%', padding: '10px 12px', textAlign: 'left', lineHeight: 1.35, whiteSpace: 'nowrap' }}
+      >
+        <span style={{ display: 'block', fontSize: 14 }}>{fmtDay(hour.date)}</span>
+        <strong style={{ display: 'block', fontSize: 18, fontWeight: 700 }}>{fmtHour(hour.start)}</strong>
+        <span style={{ display: 'block', fontSize: 14, color: OCEAN }}>{addedDrive(hour)}</span>
+        <DayTags late={hour.dayAlreadyLate} mow={hour.mow} separator="" />
+      </button>
+    </div>
+  );
+}
+
 function Suggestions({ hours, isCurrent, onTake }) {
   return (
     <>
-      <h3 style={heading}>Best for the route</h3>
-      <div role="list" aria-label="Best for the route" style={gridOf(1, 8)}>
+      <h3 style={heading}>Best and closest</h3>
+      <div
+        role="list" aria-label="Best and closest" className="u-scroll-strip"
+        style={{ display: 'flex', gap: 8, margin: '0 -12px', padding: '0 12px', scrollPadding: '0 12px', scrollSnapType: 'x proximity' }}
+      >
         {hours.map((hour) => (
-          <TimeRow
-            key={`${hour.date}-${hour.technicianId || ''}`} testId="open-time-row"
-            label={<>{`${fmtDay(hour.date)}, ${fmtHour(hour.start)}`}<DayTags late={hour.dayAlreadyLate} mow={hour.mow} /></>}
-            hour={hour} current={isCurrent(hour)} onTake={onTake}
-          />
+          <TimeCard key={`${hour.date}-${hour.technicianId || ''}`} hour={hour} current={isCurrent(hour)} onTake={onTake} />
         ))}
       </div>
     </>
@@ -215,16 +238,20 @@ function CalendarDay({ date, day, techId, shown, onShow }) {
 }
 
 function Calendar({ range, days, techId, shownDate, onShow }) {
+  const [open, setOpen] = useState(false);
   const byDate = new Map(days.map((day) => [day.date, day]));
+  const dates = calendarDates(range);
+  // A shown day in the later weeks is never hidden.
+  const all = open || dates.indexOf(shownDate) >= CALENDAR_DAYS_SHOWN;
   return (
     <>
-      <h3 style={heading}>Or pick a day</h3>
       <div role="group" aria-label="Open days" style={{ ...gridOf(7, 4), textAlign: 'center' }}>
         {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((letter, i) => <span key={`head-${i}`} aria-hidden="true" style={muted}>{letter}</span>)}
-        {calendarDates(range).map((date, i) => (date
+        {(all ? dates : dates.slice(0, CALENDAR_DAYS_SHOWN)).map((date, i) => (date
           ? <CalendarDay key={date} date={date} day={byDate.get(date)} techId={techId} shown={date === shownDate} onShow={onShow} />
           : <span key={`pad-${i}`} />))}
       </div>
+      {!all && dates.length > CALENDAR_DAYS_SHOWN ? <button type="button" onClick={() => setOpen(true)} style={moreButton}>More days</button> : null}
     </>
   );
 }
@@ -249,8 +276,7 @@ function DayTimes({ date, day, hours, empty, isCurrent, onTake }) {
       ) : <div style={panel}>{empty}</div>}
       {shown.length < times.length ? (
         <button
-          type="button" onClick={() => setShowAll(true)}
-          style={{ minHeight: 44, border: 0, background: 'transparent', color: OCEAN, fontFamily: 'inherit', fontSize: 16, fontWeight: 700, cursor: 'pointer' }}
+          type="button" onClick={() => setShowAll(true)} style={moreButton}
         >
           Show more times
         </button>

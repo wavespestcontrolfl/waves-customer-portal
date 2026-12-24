@@ -24,7 +24,8 @@
 //
 //   isRetiredTreeShrubTier(tier) — is a Tree & Shrub TIER KEY (as opposed to
 //   a catalog service_key) retired for new sales? Mirrors
-//   TREE_SHRUB.tiers[key].hidden (light, 2026-09-24) plus the legacy
+//   TREE_SHRUB.tiers[key].hidden (light, 2026-09-24; enhanced/9x,
+//   2026-12-24) plus the legacy
 //   'premium' alias (12x, fully removed from TREE_SHRUB.tiers — never
 //   resurrected, so it can't carry a `hidden` flag and must be named
 //   explicitly). Every new-sale boundary that accepts a CALLER-CONTROLLED
@@ -35,8 +36,7 @@
 //   wrongly passes a malformed/hallucinated tier value that was never
 //   actually retired, e.g. 'gold'). customer-pricing-ai.js's tree_shrub
 //   variant ladder is closed-enum by construction instead (only
-//   'standard'/'enhanced' entries exist in its own candidate array — 'light'
-//   was dropped from the array itself in round 1, so there is no runtime
+//   'standard' exists in its own candidate array, so there is no runtime
 //   value to check). The voice-agent relay files (Sandy's get_pricing tool)
 //   never forward a caller-supplied tier for tree_shrub AT ALL — the handler
 //   hardcodes `{ access: 'easy' }` with no tier field, so the engine's own
@@ -63,7 +63,7 @@ function isRetiredLawnStandard() {
 }
 
 function retiredSaleServiceKeys() {
-  const keys = new Set(['tree_shrub_quarterly', 'lawn_care_quarterly', 'german_roach_initial']);
+  const keys = new Set(['tree_shrub_quarterly', 'tree_shrub_6week', 'lawn_care_quarterly', 'german_roach_initial']);
   if (isRetiredLawnStandard()) keys.add('lawn_care_recurring');
   return keys;
 }
@@ -120,8 +120,7 @@ function isStaffTreeShrubTier(tier) {
 // there: it also returns true for a garbage value like 'gold' (never
 // retired because it was never a tier at all), which would wrongly pass
 // validation. isSellableTreeShrubTier requires the key to be BOTH a real
-// TREE_SHRUB.tiers entry AND not hidden — true only for 'standard'/
-// 'enhanced' today.
+// TREE_SHRUB.tiers entry AND not hidden — true only for 'standard' today.
 function isSellableTreeShrubTier(tier) {
   const key = normalizedTierKey(tier);
   const entry = key ? ownTier(key) : null;
@@ -144,11 +143,15 @@ const QUARTERLY_CADENCE_RE = /\bquarterly\b|\b(?:4|four)[\s-]*(?:x|visits?|appli
 // The retired tier's own name: the catalog row is short-named
 // "Tree & Shrub (Light)" (20260718300000_tree_shrub_quarterly_catalog.js).
 const LIGHT_TIER_RE = /\blight\b/i;
+// The 9-visit shrub plan (owner 2026-12-24): its catalog names ("Every 6 Weeks ...", "T&S 6-Week"), its
+// count, its 42-day spacing and its old tier name. Only ever read beside TREE_SHRUB_LABEL_RE: lawn sells 9x.
+const NINE_VISIT_CADENCE_RE = /\b(?:9|nine)[\s-]*(?:x|visits?|apps?|applications?)\b|\b(?:6|six)[\s-]*weeks?\b|\bevery\s+(?:3[89]|4[0-8])\s+days?\b|\benhanced\b/i;
 const LAWN_CARE_LABEL_RE = /\blawn(?:\s*(?:care|treatment|program|service|spray))?\b|\bturf\b/i;
 const BIMONTHLY_CADENCE_RE = /\bbi[-\s]?monthly\b|\b(?:6|six)[\s-]*(?:x|visits?|applications?)\b|\bevery\s+(?:2|two)\s+months?\b|\bevery\s+(?:5[5-9]|6[0-5])\s+days?\b/i;
 const GERMAN_ROACH_INITIAL_LABEL_RE = /\bgerman\s+(?:cock)?roach\s+initial(?:\s+service)?\b/i;
 const RETIRED_SALE_LABEL_MATCHERS = {
   tree_shrub_quarterly: (text) => TREE_SHRUB_LABEL_RE.test(text) && (QUARTERLY_CADENCE_RE.test(text) || LIGHT_TIER_RE.test(text)),
+  tree_shrub_6week: (text) => TREE_SHRUB_LABEL_RE.test(text) && NINE_VISIT_CADENCE_RE.test(text),
   lawn_care_quarterly: (text) => LAWN_CARE_LABEL_RE.test(text) && QUARTERLY_CADENCE_RE.test(text),
   german_roach_initial: (text) => GERMAN_ROACH_INITIAL_LABEL_RE.test(text),
   lawn_care_recurring: (text) => LAWN_CARE_LABEL_RE.test(text) && BIMONTHLY_CADENCE_RE.test(text),

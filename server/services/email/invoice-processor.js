@@ -223,10 +223,13 @@ function expenseDescription(vendorName, invoiceNumber) {
 // Only a plain string or finite number up to INVOICE_NUMBER_MAX characters
 // can identify a receipt: the classifier's value is untyped, and an object
 // would stringify to "[object Object]" for every invoice.
+const PLACEHOLDER_NUMBER = /^(unknown|n\/?a|null|none|string|tbd|-+|0+)$/i;
+// As read, but a placeholder is no number: it would name the expense "#unknown" and hide it from the copy with the real one.
+const printedInvoiceNumber = (n) => (PLACEHOLDER_NUMBER.test(String(n ?? '').trim()) ? null : n);
 function scalarInvoiceNumber(n) {
   const s = typeof n === 'string' || (typeof n === 'number' && Number.isFinite(n)) ? String(n).trim() : '';
   // A placeholder ("unknown", "N/A", "string", "-") is no identifier.
-  if (!s || s.length > INVOICE_NUMBER_MAX || /^(unknown|n\/?a|null|none|string|tbd|-+|0+)$/i.test(s)) return null;
+  if (!s || s.length > INVOICE_NUMBER_MAX || PLACEHOLDER_NUMBER.test(s)) return null;
   return s;
 }
 // Only a name from the domain mapping or printed on the invoice identifies
@@ -361,8 +364,14 @@ async function findClosedPeriod(trx, invoiceDate) {
 
 async function findExactDuplicateMatch(trx, { email, vendorName, invoiceNumber, amount, invoiceDate, key }) {
   const fits = fullExpenseDescription(vendorName, invoiceNumber).length <= 300 && String(vendorName).length <= 200;
-  const copy = fits ? await findSameNoticeExpense(trx, email.id, amount, expenseDescription(vendorName, invoiceNumber)) : null;
-  if (copy) return copy;
+  const copy = fits ? await findSameNoticeExpense(trx, email.id, amount, expenseDescription(vendorName, invoiceNumber), invoiceNumber) : null;
+  if (copy) {
+    // The first copy that prints its invoice number names the expense, so a third one is held to that number.
+    if (invoiceNumber && String(copy.description).endsWith(NO_NUMBER)) {
+      await trx('expenses').where({ id: copy.id, description: copy.description }).update({ description: expenseDescription(vendorName, invoiceNumber), updated_at: trx.fn.now() });
+    }
+    return copy;
+  }
   if (!key) return null;
   await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [key]);
   return findDuplicateExpense(trx, vendorName, invoiceNumber, amount, invoiceDate);
@@ -414,26 +423,38 @@ const PAID = 'paid';
 // here (two PDF invoices can share one email template); they rely on the
 // invoice-number check. The description (vendor + invoice number) must also
 // match, so a different invoice number never matches.
-async function findSameNoticeExpense(conn, emailId, amount, description) {
+// One way around the HTML, the description and the second (2026-12-24): when the identical text prints the payment's
+// own number, that number says it is one payment. A vendor that writes to two of our inboxes puts different link codes
+// in each HTML copy, the copies can land a second apart, and the classifier can read the number in one and miss it in
+// the other. Two real payments print two numbers, so their texts differ and both are booked. The number must look like
+// one ("CLOUD K7Q2ZD", "ch_...", or six digits): "unknown", "0000", a masked number or another
+// payment's number ("Original transaction ID") proves nothing. Two copies whose own invoice
+// numbers were both read and differ are never one expense: an expense without one takes the first number a copy brings.
+const PAYMENT_NUMBER = '(?<!(original|parent|related|previous|refunded) )\\m(payment|transaction|receipt) (id|number|no|no[.]|#) *[:#] *'
+  + '(cloud [a-z0-9]{6}\\M|ch_[a-z0-9]{10,}|(?!x{2})(?=([a-z0-9_-]*[0-9]){6})[a-z0-9_-]*[1-9][a-z0-9_-]*(?=$|[^a-z0-9_*•-]))';
+const NO_NUMBER = ' Invoice — via email';
+async function findSameNoticeExpense(conn, emailId, amount, description, invoiceNumber) {
   const me = await conn('emails').where({ id: emailId }).first('from_address', 'received_at', 'subject', 'has_attachments');
   if (!me?.from_address || !me?.received_at || !me?.subject || me.has_attachments) return null;
   return conn('expenses as x')
     .join('emails as e', 'e.expense_id', 'x.id')
     .where('e.from_address', me.from_address)
     .where('e.subject', me.subject)
-    .where('x.description', description)
     .whereRaw('coalesce(e.has_attachments, false) = false')
     .whereNot('e.id', emailId)
-    // Same second, not the same instant: Gmail keeps milliseconds.
-    .whereRaw("date_trunc('second', e.received_at) = date_trunc('second', ?::timestamptz)", [me.received_at])
     // Each body compared on its own: a concatenation could equate two emails
     // that split the same characters differently between text and HTML.
     .whereRaw("md5(coalesce(e.body_text, '')) = (select md5(coalesce(body_text, '')) from emails where id = ?)", [emailId])
-    .whereRaw("md5(coalesce(e.body_html, '')) = (select md5(coalesce(body_html, '')) from emails where id = ?)", [emailId])
+    // Same second, not the same instant: Gmail keeps milliseconds.
+    .whereRaw(`((e.body_text ~* ? AND e.received_at BETWEEN ?::timestamptz - interval '10 minutes' AND ?::timestamptz + interval '10 minutes'
+        AND (?::boolean OR x.description = ? OR x.description LIKE ?))
+      OR (date_trunc('second', e.received_at) = date_trunc('second', ?::timestamptz) AND x.description = ?
+        AND md5(coalesce(e.body_html, '')) = (select md5(coalesce(body_html, '')) from emails where id = ?)))`,
+    [PAYMENT_NUMBER, me.received_at, me.received_at, !invoiceNumber, description, `%${NO_NUMBER}`, me.received_at, description, emailId])
     // The snippet too: with both bodies empty it is what the classifier read.
     .whereRaw("md5(coalesce(e.snippet, '')) = (select md5(coalesce(snippet, '')) from emails where id = ?)", [emailId])
     .whereRaw('x.amount = round(?::numeric, 2)', [String(amount)])
-    .first('x.id');
+    .first('x.id', 'x.description');
 }
 
 // expenses.amount is decimal(12,2). The value is returned as given, so
@@ -776,7 +797,7 @@ async function processVendorInvoice(email, classification) {
   // The paid check follows where the AMOUNT came from: a parsed PDF with no
   // total also falls back to the classifier.
   const amountFromClassifier = parsedInvoice?.total == null;
-  const invoiceNumber = parsedInvoice?.invoice_number || classification.extracted?.invoice_number;
+  const invoiceNumber = printedInvoiceNumber(parsedInvoice?.invoice_number) || printedInvoiceNumber(classification.extracted?.invoice_number);
   const { invoiceDate, dateFromInvoice } = receiptDate(parsedInvoice, classification.extracted?.invoice_date, email.received_at);
   const { tax_year: taxYear, quarter } = taxPeriodFor(invoiceDate);
 

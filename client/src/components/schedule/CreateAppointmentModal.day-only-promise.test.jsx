@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 /**
- * Day-only promise part E: New Appointment shows "Customer asked for this time" under the time picker; a checked box adds
- * customerAskedTime: true to the create request, and with the box unchecked the request body has no such field.
+ * New Appointment shows one "Lock from auto-dispatch" switch under the time (owner 2026-12-24). On, the create request
+ * carries customerAskedTime: true; off, the request body has no such field.
  */
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useDiscountStackingState } from '../../hooks/useDiscountStacking';
 
 vi.mock('../../hooks/useDiscountStacking', () => ({
@@ -30,9 +30,7 @@ function futureDate(days = 30) {
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
 }
 
-const estimatesBody = (reminder24hOn, omit) => ({ estimates: [], ...(omit ? {} : { reminder24hOn }) });
-
-function installFetch({ serviceKey = 'pest_re_service', serviceName = 'Pest Re-Service', services: catalog = null, probe = { enabled: false, suggestion: null }, probeFails = false, reminder24hOn = true, omitReminder = false } = {}) {
+function installFetch({ serviceKey = 'pest_re_service', serviceName = 'Pest Re-Service', services: catalog = null, probe = { enabled: false, suggestion: null }, probeFails = false } = {}) {
   const fetcher = vi.fn((input, options = {}) => {
     const url = String(input);
     if (url.includes('/admin/triage?')) return Promise.resolve(json({ items: [] }));
@@ -48,7 +46,7 @@ function installFetch({ serviceKey = 'pest_re_service', serviceName = 'Pest Re-S
     }
     if (url.endsWith('/admin/schedule') && options.method === 'POST') return Promise.resolve(json({ id: 'appt-1' }));
     if (url.includes('/properties?context=appointment_address')) return Promise.resolve(json({ properties: [] }));
-    if (url.includes('/schedule-estimates')) return Promise.resolve(json(estimatesBody(reminder24hOn, omitReminder)));
+    if (url.includes('/schedule-estimates')) return Promise.resolve(json({ estimates: [] }));
     if (url.endsWith('/admin/technicians')) return Promise.resolve(json({ technicians: [] }));
     if (url.endsWith('/admin/discounts')) return Promise.resolve(json([]));
     if (url.endsWith('/annual-prepay-availability')) return Promise.resolve(json({ enabled: false }));
@@ -80,85 +78,43 @@ async function mountWithService(query = 'Re-Service') {
 
 const schedulePosts = (fetcher) => fetcher.mock.calls.filter(([u, o]) => String(u).endsWith('/admin/schedule') && o?.method === 'POST');
 
-const BOX = 'Customer asked for this time';
-const hint = () => screen.getByTestId('asked-time-hint');
+const lock = () => screen.findByRole('switch', { name: 'Lock from auto-dispatch' });
+async function submitBody(fetcher) {
+  const submit = screen.getByRole('button', { name: 'Schedule appointment' });
+  await waitFor(() => expect(submit.disabled).toBe(false));
+  fireEvent.click(submit);
+  await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
+  return JSON.parse(schedulePosts(fetcher)[0][1].body);
+}
 
-describe('the New Appointment time picker', () => {
-
-  it('the box starts unchecked with the phone-script line; an unchecked box sends no field', async () => {
+describe('the New Appointment lock switch', () => {
+  it('starts off, blocks nothing, and sends no field', async () => {
     const fetcher = installFetch();
     await mountWithService();
-    const box = await screen.findByLabelText(BOX);
-    expect(box.checked).toBe(false);
-    await waitFor(() => expect(hint().textContent).toBe("Promise the day only: 'We'll text your arrival window the day before.'"));
-    const submit = screen.getByRole('button', { name: 'Schedule appointment' });
-    await waitFor(() => expect(submit.disabled).toBe(false));
-    fireEvent.click(submit);
-    await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
-    expect(JSON.parse(schedulePosts(fetcher)[0][1].body)).not.toHaveProperty('customerAskedTime');
+    expect((await lock()).getAttribute('aria-checked')).toBe('false');
+    expect(await submitBody(fetcher)).not.toHaveProperty('customerAskedTime');
   });
 
-  it('the phone script shows only while the day-only promise can be made (reminder on, slot beyond 24.25 h)', async () => {
-    installFetch({ reminder24hOn: false });
+  it('one press turns it on and sends customerAskedTime: true', async () => {
+    const fetcher = installFetch();
     await mountWithService();
-    await screen.findByLabelText(BOX);
-    // The customer's 24-hour reminder will not go out: the window text never comes, so the script is withheld.
-    await waitFor(() => expect(hint().textContent).toBe('Tell the customer this time.'));
+    fireEvent.click(await lock());
+    expect((await lock()).getAttribute('aria-checked')).toBe('true');
+    expect((await submitBody(fetcher)).customerAskedTime).toBe(true);
   });
 
-  it('an unknown reminder answer reads as "will not go out" (the senders\' answer for unreadable preferences)', async () => {
-    installFetch({ omitReminder: true });
+  it('a second press turns it off again', async () => {
+    const fetcher = installFetch();
     await mountWithService();
-    await screen.findByLabelText(BOX);
-    expect(hint().textContent).toBe('Tell the customer this time.');
+    fireEvent.click(await lock());
+    fireEvent.click(await lock());
+    expect(await submitBody(fetcher)).not.toHaveProperty('customerAskedTime');
   });
 
-  it('a slot inside the 24.25-hour cutoff gets "Tell the customer this time."', async () => {
+  it('shows no day-only choice and no text preview', async () => {
     installFetch();
     await mountWithService();
-    await waitFor(() => expect(hint().textContent).toContain('Promise the day only'));
-    const soon = new Date();
-    const today = [soon.getFullYear(), String(soon.getMonth() + 1).padStart(2, '0'), String(soon.getDate()).padStart(2, '0')].join('-');
-    fireEvent.change(document.getElementById('new-appt-date'), { target: { value: today } });
-    expect(hint().textContent).toBe('Tell the customer this time.');
-  });
-
-  it('customer A\'s late schedule-estimates reply after switching to customer B does not change B\'s answer', async () => {
-    let releaseA;
-    const heldA = new Promise((resolve) => { releaseA = resolve; });
-    const CUSTOMER_B = { id: 'customer-b', firstName: 'Grace', lastName: 'Hopper', phone: '5550100' };
-    const base = installFetch();
-    // Only this test's two special replies; everything else goes to the shared fake.
-    vi.stubGlobal('fetch', vi.fn((url, options) => {
-      const u = String(url);
-      if (u.includes('/schedule-estimates')) {
-        return u.includes('/customer-a/')
-          ? heldA.then(() => json({ estimates: [], reminder24hOn: false, reminder24hByProperty: {} }))
-          : Promise.resolve(json({ estimates: [], reminder24hOn: true, reminder24hByProperty: {} }));
-      }
-      return u.includes('/admin/customers?search=') ? Promise.resolve(json({ customers: [CUSTOMER_B] })) : base(url, options);
-    }));
-    await mountWithService();
-    await screen.findByLabelText(BOX);
-    fireEvent.click(screen.getByLabelText('Clear selected customer'));
-    fireEvent.change(screen.getByLabelText('Search customers by name or phone'), { target: { value: 'Grace' } });
-    fireEvent.click(await screen.findByRole('button', { name: /Grace/ }));
-    await waitFor(() => expect(hint().textContent).toContain('Promise the day only'));
-    releaseA();
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    // A's reply says "reminder off"; B's answer (on) must stand.
-    expect(hint().textContent).toContain('Promise the day only');
-  });
-
-  it('a checked box swaps the line for "Tell the customer this time." and sends customerAskedTime: true', async () => {
-    const fetcher = installFetch();
-    await mountWithService();
-    fireEvent.click(await screen.findByLabelText(BOX));
-    expect(hint().textContent).toBe('Tell the customer this time.');
-    const submit = screen.getByRole('button', { name: 'Schedule appointment' });
-    await waitFor(() => expect(submit.disabled).toBe(false));
-    fireEvent.click(submit);
-    await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
-    expect(JSON.parse(schedulePosts(fetcher)[0][1].body).customerAskedTime).toBe(true);
+    await lock();
+    expect(screen.queryByText(/day only|time promise|text preview/i)).toBeNull();
   });
 });

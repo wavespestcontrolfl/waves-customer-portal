@@ -30,7 +30,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { yardPets } = require('./pet-name-line');
-const { VISIT_HOME_COLUMNS, visitAtCustomerHome } = require('./stamped-address');
+const { VISIT_HOME_COLUMNS, visitAtCustomerHome, withPropertyPlace } = require('./stamped-address');
 const { isLawnTreatmentVisit } = require('./lawn-treatment-visit');
 const { currentRestrictionPolicy, resolveRestrictionCounty, wateringWeekdayForAddress } = require('../config/irrigation-restrictions');
 const { countyConfirmedAfterMove } = require('./irrigation-schedule-confirmation');
@@ -141,9 +141,9 @@ async function lawnPrevisitLineForVisit({ scheduledServiceId, customerId, apptTi
     const visit = await knex('scheduled_services as ss')
       .join('customers as c', 'c.id', 'ss.customer_id')
       .where('ss.id', scheduledServiceId)
-      .first('ss.service_type', 'ss.visit_id', ...VISIT_HOME_COLUMNS);
-    if (!visit || !visitAtCustomerHome(visit)) return '';
-    if (!isLawnTreatmentVisit(await visitServiceTypes(knex, visit))) return '';
+      .first('ss.service_type', 'ss.visit_id', 'ss.customer_id', 'ss.property_id', ...VISIT_HOME_COLUMNS);
+    if (!visit || !isLawnTreatmentVisit(await visitServiceTypes(knex, visit))) return '';
+    if (!visitAtCustomerHome(await withPropertyPlace(knex, visit))) return '';
     const prefs = await knex('property_preferences').where({ customer_id: customerId }).first('pets_structured');
     const { clash, before } = await wateringDayFor(knex, { customerId, home: visit, apptTime });
     return buildLawnPrevisitLine({ petsStructured: prefs?.pets_structured, wateringDayClash: clash, wateringDayBefore: before, emailLinks });
