@@ -75,6 +75,10 @@ postgres('one text for a run of homes', () => {
     await mockPg('audit_log').where({ action: 'track.one_text_per_day.bounced' })
       .whereRaw("metadata->>'sid' = ANY(?)", [made.sids]).del();
     await mockPg('appointment_reminders').whereIn('scheduled_service_id', made.rows).del();
+    await mockPg('scheduled_services').whereIn('id', made.rows).update({ visit_id: null });
+    const stops = await mockPg('service_visits').whereIn('customer_id', made.customers).pluck('id');
+    await mockPg('visit_effects').whereIn('visit_id', stops).del();
+    await mockPg('service_visits').whereIn('id', stops).del();
     await mockPg('scheduled_services').whereIn('id', made.rows).del();
     await mockPg('property_notification_prefs').whereIn('customer_id', made.customers).del();
     await mockPg('customer_properties').whereIn('customer_id', made.customers).del();
@@ -237,6 +241,22 @@ postgres('one text for a run of homes', () => {
     const rows = [await visit(c, 0, '11:00'), await visit(c, 0, '11:00'), await visit(c, 0, '11:00')];
     for (const row of rows) await enRoute(row);
     expect(sent()).toHaveLength(1);
+  });
+
+  test('a later home that is a grouped stop reads as covered too, and its notice claim is settled', async () => {
+    const c = await makeCustomer(['own_home', 'family_home']);
+    const [a, b1, b2] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00'), await visit(c, 1, '09:00')];
+    const { stopBaseKey } = require('../services/visit-groups');
+    const [stop] = await mockPg('service_visits').insert({
+      customer_id: c.id, property_id: c.props[1], technician_id: tech, scheduled_date: TODAY, window_start: '09:00', window_end: '10:00',
+      stop_base_key: stopBaseKey({ propertyId: c.props[1], customerId: c.id, scheduledDate: TODAY }),
+      stop_seq: 1, behavior_version: 1, status: 'open', created_by: 'test',
+    }).returning('id');
+    await mockPg('scheduled_services').whereIn('id', [b1.id, b2.id]).update({ visit_id: stop.id });
+    await enRoute(a);
+    expect((await enRoute(b1)).smsOutcome).toBe('covered');
+    expect(sentFor()).toEqual([a.id]);
+    expect(await mockPg('visit_effects').where({ visit_id: stop.id }).pluck('status')).toEqual(['suppressed']);
   });
 
   test('a home added, moved or given to another technician after the text is judged by its own rules', async () => {
