@@ -11,7 +11,7 @@ const reply = (body, ok = true) => vi.fn(async () => ({ ok, json: async () => bo
 const show = (fetcher, props) => {
   vi.stubGlobal('fetch', fetcher);
   const onAnswer = vi.fn();
-  render(<AddressConfirmButton notice={{ confirm: { cards } }} customerId="cust-1" propertyId="home-1" onAnswer={onAnswer} {...props} />);
+  render(<AddressConfirmButton notice={{ confirm: { address: '418 Oak St', cards } }} customerId="cust-1" propertyId="home-1" onAnswer={onAnswer} {...props} />);
   return onAnswer;
 };
 
@@ -21,7 +21,7 @@ it('sends the address and the cards that were on screen, and hands back the new 
   fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
   await waitFor(() => expect(onAnswer).toHaveBeenCalledWith(null));
   expect(fetcher.mock.calls[0][0]).toMatch(/\/admin\/triage\/confirm-address$/);
-  expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ customer_id: 'cust-1', property_id: 'home-1', cards });
+  expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ customer_id: 'cust-1', property_id: 'home-1', address: '418 Oak St', cards });
 });
 
 it('shows no button when a yes would not settle it', () => {

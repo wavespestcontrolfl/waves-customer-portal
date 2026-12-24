@@ -17,7 +17,7 @@ export default function AddressConfirmButton({ notice, customerId, propertyId, s
     try {
       const r = await adminFetch('/admin/triage/confirm-address', {
         method: 'POST',
-        body: { customer_id: customerId, property_id: propertyId, service_address: serviceAddress, cards: notice.confirm.cards },
+        body: { customer_id: customerId, property_id: propertyId, service_address: serviceAddress, ...notice.confirm },
       });
       const data = await r.json();
       if (!r.ok) setError(data.error || 'Could not confirm the address');
@@ -31,7 +31,7 @@ export default function AddressConfirmButton({ notice, customerId, propertyId, s
 
   return (
     <div className="mt-2">
-      <Button variant="secondary" size="sm" loading={saving} onClick={confirm}>Confirm</Button>
+      <Button variant="primary" size="sm" loading={saving} onClick={confirm}>Confirm</Button>
       {error && <div role="alert" className="mt-1 text-14">{error}</div>}
     </div>
   );

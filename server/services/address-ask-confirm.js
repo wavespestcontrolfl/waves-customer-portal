@@ -33,32 +33,32 @@ const versions = (cards) => (Array.isArray(cards) ? cards : [])
 /** { ok, notice }: whether it closed the cards, and what the box should say now. */
 async function confirmSelectedAddress({ conn, body, reasons, actorId, closeCard }) {
   const { customer_id: customerId, property_id: propertyId, service_address: serviceAddress } = body;
-  const judge = async () => loadAddressAskNotice(conn, {
-    customerId, propertyId, serviceAddress, cards: await openAddressCards(conn, customerId, reasons),
+  const judge = async (c) => loadAddressAskNotice(c, {
+    customerId, propertyId, serviceAddress, cards: await openAddressCards(c, customerId, reasons),
   });
-  const notice = await judge();
-  if (!notice?.confirm || versions(notice.confirm.cards) !== versions(body.cards)) return { ok: false, notice };
-
   let changed = false;
   await conn.transaction(async (trx) => {
-    for (const card of notice.confirm.cards) {
+    const refuse = () => { changed = true; throw new Error('address box changed'); }; // all of them close, or none
+    // The address cannot move while its cards close. Customer before calls: the order every writer locks in.
+    await trx('customers').where({ id: customerId }).forUpdate().select('id');
+    await trx('customer_properties').where({ customer_id: customerId }).orderBy('id').forUpdate().select('id');
+    const seen = (await judge(trx))?.confirm;
+    if (!seen || seen.address !== body.address || versions(seen.cards) !== versions(body.cards)) refuse();
+    for (const card of seen.cards) {
       const result = await closeCard({
         id: card.id,
         nextStatus: 'resolved',
-        note: `Address confirmed: ${notice.confirm.address}`,
+        note: `Address confirmed: ${seen.address}`,
         assignedTo: actorId,
         expectedUpdatedAt: card.updated_at,
         requireVersion: true,
         conn: trx,
         afterTransition: (t) => t('triage_items').where({ id: card.id }).update({ resolution_rule: ADDRESS_CONFIRMED_RULE }),
       });
-      if (result.outcome !== 'ok') {
-        changed = true;
-        throw new Error('address card changed'); // all of them close, or none
-      }
+      if (result.outcome !== 'ok') refuse();
     }
   }).catch((err) => { if (!changed) throw err; });
-  return { ok: !changed, notice: await judge() };
+  return { ok: !changed, notice: await judge(conn) };
 }
 
 module.exports = { confirmSelectedAddress };

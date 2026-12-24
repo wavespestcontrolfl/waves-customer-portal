@@ -29,7 +29,7 @@ postgres('POST /admin/triage/confirm-address', () => {
     query: { status: 'active', address_confirmation: 'true', customer_id: customerId, ...over },
   })).address_notice;
   const confirm = (notice, over = { property_id: homeId }) => run('/confirm-address', 'post', {
-    body: { customer_id: customerId, cards: notice.confirm.cards, ...over },
+    body: { customer_id: customerId, ...notice.confirm, ...over },
   });
   const card = async (callLogId, reason, street) => {
     const id = randomUUID();
@@ -94,6 +94,17 @@ postgres('POST /admin/triage/confirm-address', () => {
     expect(refused).toMatchObject({ status: 409, address_notice: { kind: 'unconfirmed' } });
     expect((await cards()).map((c) => c.status)).toEqual(['open', 'open']);
     expect(await confirm(refused.address_notice)).toMatchObject({ status: 200, address_notice: null });
+  });
+
+  test('an address edited after the box was shown is not confirmed in its place', async () => {
+    await card(callIds[0], 'missing_service_address', null);
+    await db('call_log').where({ id: callIds[0] }).update({ call_summary: 'Caller just moved into a house.' });
+    const seen = await box();
+    expect(seen).toMatchObject({ kind: 'other_home', confirm: { address: '418 Oak St, Bradenton, 34205' } });
+    await db('customer_properties').where({ id: homeId }).update({ address_line1: '419 Oak St', address_key: '419oakstreet34205' });
+    const refused = await confirm(seen);
+    expect(refused).toMatchObject({ status: 409, address_notice: { confirm: { address: '419 Oak St, Bradenton, 34205' } } });
+    expect((await cards()).map((c) => c.status)).toEqual(['open']);
   });
 
   test('an estimate for an address the customer does not have on file cannot be confirmed', async () => {

@@ -1068,7 +1068,7 @@ async function transition(req, res, nextStatus) {
   return sendTransitionResult(res, result, id, closed ? closed.status : nextStatus);
 }
 
-// POST /api/admin/triage/confirm-address   { customer_id, property_id | service_address, cards: [{ id, updated_at }] }
+// POST /api/admin/triage/confirm-address   { customer_id, property_id | service_address, address, cards }: address and cards as the box showed them
 // Confirm on the address box of New Appointment and the estimate screen. 409 = it changed; the reply carries the new box.
 router.post('/confirm-address', async (req, res) => {
   try {
