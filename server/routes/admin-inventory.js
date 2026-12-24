@@ -4103,10 +4103,10 @@ router.post('/', async (req, res, next) => {
     }
     assertSupportedInventoryUnit(inventoryUnit);
 
-    const product = await itemAsks.addForAsk(req.body.itemAskId, 'product', (trx) => inventoryOperations.createCatalogProduct({
+    const product = await inventoryOperations.createCatalogProduct({
       name, category, subcategory, activeIngredient, epaRegNumber, formulation, moaGroup,
       defaultUnit, unitSize, inventoryOnHand, inventoryUnit, lowStockThreshold,
-    }, { trx, actorId: req.adminUser?.id || req.adminUser?.email || req.adminUser?.name || null }));
+    }, { actorId: req.adminUser?.id || req.adminUser?.email || req.adminUser?.name || null });
     if (!product) return res.status(409).json({ error: 'An active product with this name already exists' });
 
     res.status(201).json(product);

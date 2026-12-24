@@ -1,8 +1,8 @@
 /**
  * "Not listed? Ask for it" on the Order screen (owner 2026-12-23): a technician asks for a product or a piece of equipment
- * that is not in Inventory or Equipment, and the office buys it, adds it, or says no.
+ * that is not in Inventory or Equipment, and the office buys it or says no.
  *
- * - An ask buys nothing and adds nothing. Only the office's own Save on the usual form adds an item.
+ * - An ask buys nothing and adds nothing. The office adds items on the usual forms.
  * - A technician reads and writes only their own asks, and is never told that a product exists but is hidden from them.
  * - The office gets one in-app alert per ask. No text, no email.
  */
@@ -118,8 +118,7 @@ async function shape(row, isAdmin) {
     photos: await Promise.all((row.photos || []).map(async (photo) => ({ url: await PhotoService.getViewUrl(photo.key, 60 * 60) }))),
   };
   if (!isAdmin) return ask;
-  const added = Boolean(row.product_id || row.equipment_id);
-  return { ...ask, askedBy: row.technician_name, added, onFile: added || row.status !== 'open' ? null : await alreadyOnFile(row) };
+  return { ...ask, askedBy: row.technician_name, onFile: row.status !== 'open' ? null : await alreadyOnFile(row) };
 }
 
 // active: what is still open, and for a technician also what was answered lately, so they see the answer. all: everything.
@@ -159,19 +158,4 @@ async function closeAsk({ id, action, adminId }) {
   });
 }
 
-// The office's Save on the usual form, when it was opened from an ask: the item and its place on the ask are written
-// together. create(trx) returns the new row, or a refusal of its own. An ask that was answered or already has an item
-// refuses, so two open tabs never add the same thing twice.
-async function addForAsk(askId, kind, create) {
-  return db.transaction(async (trx) => {
-    if (!askId) return create(trx);
-    const link = `${kind}_id`;
-    const ask = UUID_RE.test(String(askId)) && await trx('item_asks').where({ id: askId, kind, status: 'open' }).whereNull(link).forUpdate().first('id');
-    if (!ask) throw refuse(409, 'This ask was already handled. Go back to the Order list and reload it.');
-    const item = await create(trx);
-    if (item?.id) await trx('item_asks').where({ id: ask.id }).update({ [link]: item.id });
-    return item;
-  });
-}
-
-module.exports = { createAsk, listAsks, countOpenAsks, closeAsk, addForAsk };
+module.exports = { createAsk, listAsks, countOpenAsks, closeAsk };
