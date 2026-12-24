@@ -49,6 +49,12 @@ function StoreGroup({ group, readAt, stockOrders, onBought, onOrder, pickup, buy
 export function LowGroup({ alone, stockOrders }) {
   const { data, error, reload } = useCart('/admin/inventory/order-cart/low', true, stockOrders.refused);
   const [adding, setAdding] = useState(false);
+  // The list shown is the last one worked out; ask again until the newer one the server is working on is in.
+  useEffect(() => {
+    if (!data?.refreshing || adding) return undefined;
+    const timer = setTimeout(reload, 3000);
+    return () => clearTimeout(timer);
+  }, [data, adding, reload]);
   if (error) return <ReadFailed error={error} onRetry={reload} />;
   if (!data) return <ActionFeedback>Checking stock...</ActionFeedback>;
   const waiting = data.low.map((item) => ({ ...item, ordersReadAt: data.readAt })).filter((item) => !stockOrders.stateOf(item).order?.onList);
