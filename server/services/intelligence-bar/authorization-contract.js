@@ -151,6 +151,8 @@ const CUSTOMER_CONTACT_TOOL_NAMES = new Set([
   'complete_visit',
   // The customer is phoned once the operator answers and presses 1.
   'place_call',
+  // The customer gets an email or a text with a link to the document.
+  'send_contract',
   'reply_via_sms',
   'trigger_review_request',
   // The confirmed run emails and/or texts the customer their paid receipt.
@@ -207,6 +209,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('split_visit');
 CURATED_PREVIEW_TOOL_NAMES.add('complete_visit');
 // place_call: its card lines come from its own preview (place-call-tools.js cardLines).
 CURATED_PREVIEW_TOOL_NAMES.add('place_call');
+// send_contract: its card lines come from its own preview (send-contract-tools.js cardLines).
+CURATED_PREVIEW_TOOL_NAMES.add('send_contract');
 // enter_expense: its card lines come from its own preview (enter-expense-tools.js cardLines). It messages nobody.
 CURATED_PREVIEW_TOOL_NAMES.add('enter_expense');
 // The invoice edit cards: card lines come from their own previews (invoice-edit-tools.js cardLines). None sends anything.
@@ -325,6 +329,7 @@ const ACTION_LABELS = {
   split_visit: 'Separate a service into its own visit',
   complete_visit: 'Complete a pest visit',
   place_call: 'Call a customer or lead',
+  send_contract: 'Send a document to a customer',
   enter_expense: 'Record a business expense',
   edit_invoice: 'Edit an invoice’s title, notes or due date (sends nothing)',
   archive_invoice: 'Archive a voided invoice (sends nothing)',
@@ -422,6 +427,8 @@ const OWN_CARD_LINES = {
   complete_visit: (p) => require('./complete-visit-tools').cardLines(p),
   // Who is called, at which number, and whose phone rings first.
   place_call: (p) => require('./place-call-tools').cardLines(p),
+  // Which document, to which address, the message itself, and what happens to the old link.
+  send_contract: (p) => require('./send-contract-tools').cardLines(p),
   // The amount, who was paid, the category and any look-alike already in the books.
   enter_expense: (p) => require('./enter-expense-tools').cardLines(p),
 };
