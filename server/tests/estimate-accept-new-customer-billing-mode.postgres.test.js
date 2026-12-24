@@ -381,8 +381,8 @@ suite('public accept — billing lane of the customer the accept creates', () =>
   describe('a website termite bait draft is accepted on the plan it was priced on', () => {
     const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
     const { savedTermitePlanFields, NEW_TERMITE_BAIT_OFFER } = require('../services/pricing-engine/new-termite-bait-offer');
-    const websiteDraft = (termite, { priced = true } = {}) => {
-      const line = generateEstimate({ homeSqFt: 2000, lotSqFt: 9000, stories: 1, propertyType: 'single_family', services: { termite } })
+    const websiteDraft = (termite, { priced = true, knobs } = {}) => {
+      const line = generateEstimate({ homeSqFt: 2000, lotSqFt: 9000, stories: 1, propertyType: 'single_family', services: { termite }, ...(knobs ? { termitePricingKnobs: knobs } : {}) })
         .lineItems.find((l) => l.service === 'termite_bait');
       return {
         monthly: line.monthly, annual: line.annual, onetime: line.installation.price,
@@ -398,13 +398,14 @@ suite('public accept — billing lane of the customer the accept creates', () =>
       };
     };
     const OLD = { system: 'trelona', monitoringTier: 'basic' };
+    const OLD_KNOBS = { system: 'trelona', stationCost: 24 }; // no spacing stamp: priced at 15 ft
 
     test.each([
       ['an old draft', OLD, true, 72, 4, 653, 'Quarterly'],
       ['an old draft that never saved its priced request', OLD, false, 72, 4, 653, 'Quarterly'],
-      ['a new draft', NEW_TERMITE_BAIT_OFFER, true, 299, 1, 450, 'Annual'],
+      ['a new draft', NEW_TERMITE_BAIT_OFFER, true, 299, 1, 360, 'Annual'],
     ])('%s', async (_name, termite, priced, fee, visits, setup, cadence) => {
-      const { estimateId, token } = await estimateFixture(mockTransaction, websiteDraft(termite, { priced }));
+      const { estimateId, token } = await estimateFixture(mockTransaction, websiteDraft(termite, { priced, knobs: termite === OLD ? OLD_KNOBS : undefined }));
       const { pricing } = await (await fetch(`${baseUrl}/api/estimates/${token}/data`)).json();
       expect(pricing.frequencies[0]).toMatchObject({ key: 'quarterly', label: cadence });
       expect(pricing.services[0].frequencies[0]).toMatchObject({ perTreatment: fee, visitsPerYear: visits });

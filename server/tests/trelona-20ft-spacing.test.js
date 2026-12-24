@@ -95,6 +95,13 @@ describe('a saved quote', () => {
     expect(termiteKnobSignalForReplay({ engineInputs: { services: { pest: {} } } })).toBeNull();
   });
 
+  test('that names termite only in its plan rows replays at 15 ft', () => {
+    const { extractEngineInputs } = require('../routes/estimate-public');
+    const engineInputs = { homeSqFt: 2500, stories: 1, lotSqFt: 9000, propertyType: 'single_family', services: { termite: { ...PLAN } } };
+    const result = { recurring: { services: [{ service: 'termite_bait', name: 'Termite Bait', mo: 29.08, perTreatment: 349, visitsPerYear: 1 }] }, oneTime: { items: [{ service: 'termite_bait_installation', price: 510 }] } };
+    expect(bait(generateEstimate(extractEngineInputs({ engineInputs, result }))).stations).toBe(17);
+  });
+
   test('with a leftover termite line from an older version prices newly requested termite as a new quote', async () => {
     const { buildEstimateServiceRevisionDraft } = require('../services/estimate-add-service-request');
     const home = { homeSqFt: 2000, stories: 1, lotSqFt: 8000, propertyType: 'single_family' };
