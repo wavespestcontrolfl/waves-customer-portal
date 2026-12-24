@@ -1,4 +1,4 @@
-// The owner's Certainty, Celsius and Safari counts on real Postgres. Runs inside a transaction that is always rolled back.
+// The owner's lawn and pest product counts on real Postgres. Runs inside a transaction that is always rolled back.
 const { randomUUID } = require('crypto');
 const SKIP = !process.env.DATABASE_URL;
 
@@ -11,7 +11,7 @@ const SKIP = !process.env.DATABASE_URL;
   const rolledBack = async (work) => {
     const rollback = new Error('rollback');
     await expect(db.transaction(async (trx) => {
-      await trx('products_catalog').whereRaw("name ~* '^(certainty|celsius|safari)'").update({ active: false });
+      await trx('products_catalog').whereRaw("name ~* '^(certainty|celsius|safari|arena|armada|lesco 90/10|conserve|tekko pro)|antapex|imidacloprid 2F'").update({ active: false });
       const add = async (name, row = {}) => (await trx('products_catalog').insert({ name: `${name} Fixture ${randomUUID()}`, active: true, ...row }).returning('id'))[0].id;
       const stock = async (id) => {
         const row = await trx('products_catalog').where({ id }).first();
@@ -32,6 +32,21 @@ const SKIP = !process.env.DATABASE_URL;
     const moves = await trx('product_inventory_movements').where({ product_id: celsius });
     expect(moves).toHaveLength(1);
     expect(require('../services/inventory-count-guard').isCountCorrection(moves[0])).toBe(true);
+  }));
+
+  test('sets the other counts, a liquid by volume', () => rolledBack(async ({ trx, add, stock }) => {
+    const ids = {};
+    for (const [name, unit] of [['Arena 50 WDG', null], ['Armada 50 WDG', 'lb'], ['Atticus Antapex WSG', null], ['LESCO 90/10 Nonionic Surfactant', 'gal'],
+      ['Quali-Pro Imidacloprid 2F T&O', 'fl_oz'], ['Conserve SC', null], ['Tekko Pro IGR', null]]) ids[name] = await add(name, { inventory_unit: unit });
+    const wrongKind = await add('Certainty', { inventory_unit: 'fl_oz' });
+    await migration.up(trx);
+    const got = {};
+    for (const [name, id] of Object.entries(ids)) got[name] = await stock(id);
+    expect(got).toEqual({
+      'Arena 50 WDG': [35, 'oz'], 'Armada 50 WDG': [0.9375, 'lb'], 'Atticus Antapex WSG': [600, 'g'], 'LESCO 90/10 Nonionic Surfactant': [1.6666, 'gal'],
+      'Quali-Pro Imidacloprid 2F T&O': [64, 'fl_oz'], 'Conserve SC': [28, 'fl_oz'], 'Tekko Pro IGR': [16, 'fl_oz'],
+    });
+    expect(await stock(wrongKind)).toEqual([null, 'fl_oz']);
   }));
 
   test('leaves a product alone when its stock moved, its unit is not a weight, or two match', () => rolledBack(async ({ trx, add, stock }) => {
