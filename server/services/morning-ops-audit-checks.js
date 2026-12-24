@@ -707,42 +707,6 @@ async function checkSpendAndCrons(conn, nowDate) {
 }
 
 // Read-only watchdog (owner 2026-12-20): flag any unread urgent/high-stakes bell closed by quiet-72h in 24h.
-async function checkQuietUnreadCriticalExpiry(conn, nowDate) {
-  const cutoff24h = new Date(nowDate.getTime() - 24 * 3600 * 1000);
-  const quietRes = await conn.raw(`
-    SELECT COUNT(*)::int AS cnt,
-           ARRAY_AGG(DISTINCT category ORDER BY category) AS categories
-    FROM notifications
-    WHERE recipient_type = 'admin'
-      AND done_by = 'quiet-72h'
-      AND read_at IS NULL
-      AND done_at >= ?
-      AND COALESCE(metadata->>'feed', '') <> 'activity'
-      AND (
-        COALESCE(metadata->>'priority', '') = 'urgent'
-        OR COALESCE(metadata->>'severity', metadata->'card'->>'severity', '') = 'broken'
-        OR category IN ('review_low_rating', 'estimate_stuck', 'missed_call', 'payment', 'billing', 'email_alert')
-        OR COALESCE(metadata->>'dedupeKey', '') LIKE 'reservice-booked:%'
-        OR COALESCE(metadata->>'dedupeKey', '') LIKE 'bid-desk:new:%'
-        OR COALESCE(metadata->>'dedupeKey', '') LIKE 'email-regulatory:%'
-        OR COALESCE(metadata->>'dedupeKey', '') LIKE 'api-alert-email-%'
-        OR COALESCE(metadata->>'dedupeKey', '') LIKE 'accepted-schedule:%'
-      )
-  `, [cutoff24h]);
-  const quietCnt = num(quietRes?.rows?.[0]?.cnt);
-  if (quietCnt <= 0) return null;
-  const cats = (quietRes?.rows?.[0]?.categories || []).filter(Boolean).slice(0, 4).join(', ');
-  return {
-    key: `quiet-unread-critical:${etDateString(nowDate)}:${quietCnt}`,
-    bucket: 'adam',
-    title: `${quietCnt} unread urgent bell${quietCnt === 1 ? '' : 's'} auto-expired (24h)`,
-    detail: cats ? `Closed unread by quiet-72h: ${cats}` : 'Closed unread by quiet-72h',
-    dollarImpact: 0,
-    urgent48h: true,
-    link: '/admin/dashboard?bell=open',
-  };
-}
-
 async function checkUnreadCriticalBells(conn, nowDate) {
   const cutoff3d = new Date(nowDate.getTime() - 72 * 3600 * 1000);
   const res = await conn.raw(`
@@ -773,8 +737,6 @@ async function checkUnreadCriticalBells(conn, nowDate) {
     urgent48h: true,
     link: '/admin/dashboard?bell=open',
   }] : [];
-  const quietItem = await checkQuietUnreadCriticalExpiry(conn, nowDate);
-  if (quietItem) items.push(quietItem);
   return { items };
 }
 
@@ -825,6 +787,19 @@ async function checkMattLaunchWatch(conn, nowDate) {
   return { items };
 }
 
+// The job form opens a product with no unit in weight ounces, wrong for a liquid or a bag (owner 2026-12-24, Delta Dust).
+async function loadNoUnitLines(conn) {
+  const res = await conn.raw(`
+    SELECT name FROM products_catalog
+    WHERE active = true AND tech_selectable = true AND COALESCE(category, '') <> 'supplies'
+      AND NULLIF(TRIM(rate_unit), '') IS NULL AND NULLIF(TRIM(default_unit), '') IS NULL
+    ORDER BY name
+  `);
+  const names = (res?.rows || []).map((row) => row.name);
+  if (names.length === 0) return [];
+  return [`No unit set: ${names.length} active product(s) open in oz on the job form (${names.slice(0, 3).join(', ')}${names.length > 3 ? ', ...' : ''}).`];
+}
+
 async function loadChemAndStockLines(conn, today) {
   const lines = [];
   const negRes = await conn.raw(`
@@ -832,6 +807,7 @@ async function loadChemAndStockLines(conn, today) {
   `);
   const negCnt = num(negRes?.rows?.[0]?.cnt);
   if (negCnt > 0) lines.push(`Negative stock: ${negCnt} active product(s) below 0.`);
+  lines.push(...await loadNoUnitLines(conn));
   const chemRes = await conn.raw(`
     SELECT COUNT(DISTINCT sr.id)::int AS total,
            COUNT(DISTINCT sp.service_record_id)::int AS logged

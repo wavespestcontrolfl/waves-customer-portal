@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ActionFeedback, Button, Field, Input } from "../../components/ui";
 import { adminFetch, INGREDIENT_MAX, safeExternalHref } from "./inventoryCompactHelpers";
+import ItemFinds from "./InventoryItemFinds";
 
 const EPA_NUMBER = /^[1-9]\d{0,5}-[1-9]\d{0,5}$/;
 const STORE_NUMBER = /^\d+-\d+-\d+$/;
@@ -36,6 +37,7 @@ function EpaRecord({ record, picked, onPick }) {
       </div>
       {picked && !fits(record) && <ActionFeedback>The ingredient list can't be filled in. Type the active ingredient below.</ActionFeedback>}
       {record.onFile.length > 0 && <ActionFeedback>Already in Inventory: {record.onFile.join(", ")}</ActionFeedback>}
+      {record.sameActive?.length > 0 && <ActionFeedback>Same active ingredient and strength in Inventory: {record.sameActive.join(", ")}. A possible generic; the uses on the labels are not compared.</ActionFeedback>}
       <div><Button variant={picked ? "ghost" : "primary"} onClick={onPick}>{picked ? "Not this one" : "This is it"}</Button></div>
     </li>
   );
@@ -123,6 +125,7 @@ export default function ItemLookup({ form, setForm }) {
         <BottleNumber value={number} onChange={setNumber} />
       )}
       {unpicked && <Button variant="ghost" disabled={!canLook} onClick={look}>{form.lookingUp ? "Looking…" : "Look it up at EPA"}</Button>}
+      <ItemFinds kind="product" name={name} registration={form.epaRegNumber} />
     </div>
   );
 }

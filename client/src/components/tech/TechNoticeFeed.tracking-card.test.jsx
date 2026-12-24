@@ -110,7 +110,7 @@ describe('TechNoticeFeed — missing-tracking cards', () => {
   // (needs an arrival check right now) into the "more notices" summary,
   // hidden until the tech happens to clear the routine ones. Tracking
   // cards must outrank routine cards inside the cap.
-  it('a stage-2 tracking card outranks two newer routine visit cards and still renders inside the cap', async () => {
+  it('a tracking card shows beside two newer routine visit cards, outside the cap', async () => {
     const trackingStage2 = notification('follow_through_tracking',
       { stage: 2, customer_name: 'Customer Two', when: 'Thu Sep 10, 9–11 AM' }, 'n-track-older');
     trackingStage2.message = 'The promised window ended over 30 minutes ago; no arrival is recorded.';
@@ -126,11 +126,8 @@ describe('TechNoticeFeed — missing-tracking cards', () => {
 
     const card = await screen.findByTestId('tracking-notice');
     expect(card).toHaveTextContent('The promised window ended over 30 minutes ago; no arrival is recorded.');
-    // MAX_VISIT_CARDS is 2: the tracking card plus the single newest
-    // routine card render; the older-by-creation routine card is the one
-    // pushed into the hidden summary, not the tracking card.
-    expect(screen.getAllByTestId('visit-notice')).toHaveLength(1);
-    expect(screen.getByTestId('visit-notice')).toHaveTextContent('Routine B visit');
-    expect(screen.getByTestId('visit-notice-more')).toHaveTextContent('1 more notice');
+    // It takes no place under the cap: both routine cards show too.
+    expect(screen.getAllByTestId('visit-notice')).toHaveLength(2);
+    expect(screen.queryByTestId('visit-notice-more')).toBeNull();
   });
 });

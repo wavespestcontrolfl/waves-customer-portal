@@ -346,7 +346,8 @@ function fitBody(text) {
 const SIGN_IN_STANDS_SQL = "CASE WHEN jsonb_typeof(ps.subscription_data::jsonb->'session_exp') = 'number' "
   + "THEN (ps.subscription_data::jsonb->>'session_exp')::numeric > extract(epoch FROM clock_timestamp()) ELSE false END";
 const routeData = (value) => (typeof value === 'string' ? value : JSON.stringify(value ?? null));
-function namedDeviceRows(technicianId, conn) {
+// `signInStands`: a caller with a longer sign-in of its own, which it checks itself, passes 'true' (glasses-commands.js).
+function namedDeviceRows(technicianId, conn, signInStands = SIGN_IN_STANDS_SQL) {
   const { STAFF_APP_BUNDLE_ID } = require('./apns');
   const { staffMfaPushFilter } = require('./push-notifications');
   return staffMfaPushFilter(conn('push_subscriptions as ps')
@@ -357,7 +358,7 @@ function namedDeviceRows(technicianId, conn) {
     .whereRaw('ps.staff_token_version = t.auth_token_version')
     .whereRaw("ps.subscription_data::jsonb->>'topic' = ?", [STAFF_APP_BUNDLE_ID])
     .whereRaw('NOT EXISTS (SELECT 1 FROM push_subscriptions o WHERE o.id <> ps.id AND lower(o.device_token) = lower(ps.device_token))')
-    .whereRaw(SIGN_IN_STANDS_SQL))
+    .whereRaw(signInStands))
     .select('ps.id', 'ps.device_token', 'ps.subscription_data');
 }
 const deviceMap = (rows = []) => new Map(rows.map((row) => [String(row.id), { token: row.device_token, data: routeData(row.subscription_data) }]));

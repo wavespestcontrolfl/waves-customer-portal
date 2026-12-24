@@ -1511,6 +1511,7 @@ module.exports = {
   addManualProperty,
   editManualProperty,
   changePrimaryProperty,
+  preserveSettledVisitAddresses,
   removeManualProperty,
   addressCanNameProperty,
   sweepMissingPrimaryProperties,

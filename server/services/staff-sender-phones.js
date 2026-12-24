@@ -8,8 +8,8 @@
  * "Unknown" customer thread, and his call runs the customer call pipeline.
  *
  * Only the question "is this INBOUND SENDER staff?" asks this module. It must never decide who
- * receives an outbound message: the owner phone set in services/twilio.js, tech-line.js's
- * "phone on file is a Waves number" check and the outbound-voicemail admin check stay env-only.
+ * receives an outbound message: the owner phone set in services/twilio.js, and tech-line.js's
+ * "phone on file is a Waves number" check stay env-only.
  *
  * A phone that is BOTH an active technician's and on a live customer record (primary, secondary or
  * service-contact slot) stays a customer: it is left out of the set and counted in one log line

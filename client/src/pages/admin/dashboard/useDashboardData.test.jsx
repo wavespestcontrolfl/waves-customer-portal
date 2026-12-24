@@ -17,7 +17,6 @@ const response = (path) => {
   if (path.endsWith('/ops-scoreboard')) return { window: { from: '2026-06-24', to: '2026-06-30' } };
   if (path.includes('/paid-callbacks')) return { items: [] };
   if (path === '/admin/dashboard') return { path, kpis: { revenue: 100 } };
-  if (path.includes('/funnel')) return { path, funnel: {} };
   if (path.endsWith('/report-engagement')) return { path, total: {} };
   if (path.endsWith('/profit-by-zip')) return { path, zips: [] };
   if (path.endsWith('/aging')) return { path, aging: {} };
@@ -65,11 +64,11 @@ describe('dashboard request recovery', () => {
 
   it('publishes the day\'s completion while analytics is stalled', async () => {
     const stalled = deferred();
-    adminFetch.mockImplementation((path) => path.includes('/funnel') ? stalled.promise : Promise.resolve(response(path)));
+    adminFetch.mockImplementation((path) => path.includes('/service-mix') ? stalled.promise : Promise.resolve(response(path)));
     const { result } = renderHook(() => useDashboardData('all', 'period=mtd'));
     await waitFor(() => expect(result.current.values.today).toEqual({ total: 2, completed: 1 }));
-    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/dashboard/funnel?period=mtd', expect.anything()));
-    expect(result.current.pending.funnel).toBe(true);
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/dashboard/service-mix?period=mtd', expect.anything()));
+    expect(result.current.pending.mix).toBe(true);
     expect(result.current.pending.today).toBe(false);
   });
 
@@ -90,7 +89,7 @@ describe('dashboard request recovery', () => {
     expect(paths).toContain('/admin/dashboard/buyer-view');
     expect(paths).toContain('/admin/dashboard/ops-scoreboard');
     expect(paths).toContain('/admin/dashboard-ops/paid-callbacks');
-    expect(paths).not.toContain('/admin/dashboard/funnel');
+    expect(paths).not.toContain('/admin/dashboard/service-mix');
     expect(paths).not.toContain('/admin/dashboard/ebitda-bridge');
     const retainedKpis = result.current.values.kpis;
     rerender({ tab: 'profit' });
@@ -278,8 +277,6 @@ describe('dashboard request recovery', () => {
     await waitFor(() => expect(result.current.refreshing).toBe(false));
     expect(adminFetch.mock.calls.map(([path]) => path)).toEqual([
       '/admin/dashboard/core-kpis?period=qtd',
-      '/admin/dashboard/sales-capture?period=qtd',
-      '/admin/dashboard/funnel?period=qtd',
       '/admin/dashboard/revenue-by-city?period=qtd',
       '/admin/dashboard/calls-by-source?period=qtd',
       '/admin/dashboard/leads-by-source?period=qtd',
@@ -319,19 +316,17 @@ describe('dashboard request recovery', () => {
     expect(adminFetch.mock.calls.slice(4).map(([path]) => path)).toEqual([
       '/admin/dashboard/today-completion',
       '/admin/dashboard/core-kpis?period=qtd',
-      '/admin/dashboard/sales-capture?period=qtd',
-      '/admin/dashboard/funnel?period=qtd',
+      '/admin/dashboard/revenue-by-city?period=qtd',
+      '/admin/dashboard/calls-by-source?period=qtd',
     ]);
     expect(result.current.pending.today).toBe(true);
 
     await act(async () => newCycle.resolve());
     await waitFor(() => expect(result.current.refreshing).toBe(false));
-    expect(adminFetch).toHaveBeenCalledTimes(45);
-    expect(adminFetch.mock.calls.slice(4, 15).map(([path]) => path)).toEqual([
+    expect(adminFetch).toHaveBeenCalledTimes(43);
+    expect(adminFetch.mock.calls.slice(4, 13).map(([path]) => path)).toEqual([
       '/admin/dashboard/today-completion',
       '/admin/dashboard/core-kpis?period=qtd',
-      '/admin/dashboard/sales-capture?period=qtd',
-      '/admin/dashboard/funnel?period=qtd',
       '/admin/dashboard/revenue-by-city?period=qtd',
       '/admin/dashboard/calls-by-source?period=qtd',
       '/admin/dashboard/leads-by-source?period=qtd',
@@ -417,11 +412,11 @@ describe('dashboard request recovery', () => {
   });
 
   it('treats malformed analytics feeds as unavailable rather than a false empty state', async () => {
-    const malformed = ['/admin/dashboard/funnel?period=mtd', '/admin/dashboard/aging', '/admin/dashboard/review-trend'];
+    const malformed = ['/admin/dashboard/aging', '/admin/dashboard/review-trend'];
     adminFetch.mockImplementation(async (path) => (malformed.includes(path) ? {} : response(path)));
     const { result } = renderHook(() => useDashboardData('all', 'period=mtd'));
     await waitFor(() => expect(result.current.refreshing).toBe(false));
-    for (const key of ['funnel', 'aging', 'reviewTrend']) {
+    for (const key of ['aging', 'reviewTrend']) {
       expect(result.current.errors[key]).toBeInstanceOf(Error);
       expect(result.current.values[key]).toBeNull();
     }
@@ -430,7 +425,7 @@ describe('dashboard request recovery', () => {
   it('accepts an empty but well-formed analytics container as real data', async () => {
     const { result } = renderHook(() => useDashboardData('all', 'period=mtd'));
     await waitFor(() => expect(result.current.refreshing).toBe(false));
-    for (const key of ['funnel', 'aging', 'reviewTrend']) expect(result.current.errors[key]).toBeNull();
+    for (const key of ['aging', 'reviewTrend']) expect(result.current.errors[key]).toBeNull();
     expect(result.current.values.aging.aging).toEqual({});
   });
 

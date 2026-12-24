@@ -101,7 +101,8 @@ async function stampOnce(stamp, { row, meta }, clock, ready = () => true, claim 
       .where({ id: row.id, recipient_type: 'admin' })
       .whereNull('done_at')
       .whereRaw('metadata IS NOT DISTINCT FROM ?::jsonb', [JSON.stringify(meta)])
-      .update({ metadata: trx.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify(patch)]) });
+      // Unread again: nobody has acted on it.
+      .update({ read_at: null, done_at: null, done_by: null, resolution: null, metadata: trx.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify(patch)]) });
     return Number(landed) === 1 ? patch : null;
   });
 }

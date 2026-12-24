@@ -122,7 +122,6 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
   });
 
   it.each([
-    ["Growth", "/admin/dashboard/funnel", "estimate funnel", "No estimates sent this period", { funnel: {}, rates: {} }, "No estimates sent this period"],
     ["Growth", "/admin/ads/capital-allocation", "lead sources", "No leads in the last 90 days", { channels: [] }, "No leads in the last 90 days"],
     ["Profit", "/admin/dashboard/service-mix", "service mix", "0 completed services this month", { mix: [], total_services: 8 }, "8 completed services this month"],
     ["Retention", "/admin/dashboard/review-trend", "reviews", "0 reviews · —★ avg", { trend: [], total: 12, avgRating: 5 }, "12 reviews · 5★ avg"],

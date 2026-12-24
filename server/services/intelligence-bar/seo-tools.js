@@ -74,6 +74,7 @@ Use for: "which pages get the most traffic?", "best performing blog posts in GSC
   {
     name: 'query_seo_rankings',
     description: `Check keyword rank tracking positions. Shows current positions, changes over time, map pack positions, and AI overview citations.
+Each check reads Google's first page only: current_position null means Waves was not on it. direction is one of improving, declining, stable, new (entered page one), lost (left page one), single (one check, nothing to compare), unranked (checked, not on page one), unchecked (no check in the window). change is places gained, null when there is no number. checked_on is the date of the check.
 Use for: "which keywords dropped this week?", "how do we rank for pest control bradenton?", "any ranking improvements?"`,
     input_schema: {
       type: 'object',
@@ -81,9 +82,9 @@ Use for: "which keywords dropped this week?", "how do we rank for pest control b
         keyword: { type: 'string', description: 'Search for a specific keyword' },
         service_category: { type: 'string' },
         city: { type: 'string' },
-        only_drops: { type: 'boolean', description: 'Only show keywords that dropped in position' },
-        only_gains: { type: 'boolean', description: 'Only show keywords that improved' },
-        days_back: { type: 'number', description: 'Compare to N days ago (default 7)' },
+        only_drops: { type: 'boolean', description: 'Only show keywords that dropped in position or left page one' },
+        only_gains: { type: 'boolean', description: 'Only show keywords that improved or entered page one' },
+        days_back: { type: 'number', description: 'Days before the latest check to compare it with (default 7)' },
         limit: { type: 'number' },
       },
     },
@@ -537,68 +538,39 @@ async function queryTopPages(input) {
 }
 
 
+// Movement comes from the rank tracker, so the bar and the SEO Dashboard give the same answer.
+const RANK_GAINS = new Set(['improving', 'new']);
+const RANK_DROPS = new Set(['declining', 'lost']);
+
 async function querySeoRankings(input) {
   const { keyword, service_category, city, only_drops, only_gains, days_back = 7, limit: rawLimit } = input;
   const limit = Math.min(rawLimit || 30, 100);
-  const compareDate = etDateString(addETDays(new Date(), -days_back));
-
-  let kwQuery = db('seo_target_keywords as k')
-    .leftJoin(db.raw(`(
-      SELECT DISTINCT ON (keyword_id)
-        keyword_id, organic_position, map_pack_position, ai_overview_cited
-      FROM seo_rank_history
-      ORDER BY keyword_id, check_date DESC
-    ) as latest ON k.id = latest.keyword_id`))
-    .leftJoin(db.raw(`(
-      SELECT DISTINCT ON (keyword_id)
-        keyword_id, organic_position as prev_position, map_pack_position as prev_map
-      FROM seo_rank_history
-      WHERE check_date <= ?
-      ORDER BY keyword_id, check_date DESC
-    ) as prev ON k.id = prev.keyword_id`, [compareDate]))
-    .select(
-      'k.id', 'k.keyword', 'k.primary_city', 'k.service_category', 'k.target_url', 'k.monthly_volume', 'k.priority',
-      'latest.organic_position', 'latest.map_pack_position', 'latest.ai_overview_cited',
-      'prev.prev_position', 'prev.prev_map',
-    );
-
-  if (keyword) kwQuery = kwQuery.whereILike('k.keyword', `%${keyword}%`);
-  if (service_category) kwQuery = kwQuery.where('k.service_category', service_category);
-  if (city) kwQuery = kwQuery.whereILike('k.primary_city', `%${city}%`);
-
-  let rows = await kwQuery.limit(limit * 2); // fetch extra for filtering
-
-  // Calculate changes
-  rows = rows.map(r => {
-    const current = r.organic_position;
-    const prev = r.prev_position;
-    const change = (current && prev) ? prev - current : null; // positive = improved
-    return { ...r, position_change: change };
-  });
-
-  if (only_drops) rows = rows.filter(r => r.position_change != null && r.position_change < 0);
-  if (only_gains) rows = rows.filter(r => r.position_change != null && r.position_change > 0);
-
-  rows = rows.slice(0, limit);
+  const holds = (value, part) => !part || String(value || '').toLowerCase().includes(String(part).toLowerCase());
+  const { rankings } = await require('../seo/rank-tracker').getDashboard(days_back);
+  const rows = rankings
+    .filter(r => holds(r.keyword, keyword) && holds(r.primary_city, city) && (!service_category || r.service_category === service_category))
+    .filter(r => (!only_drops || RANK_DROPS.has(r.movement)) && (!only_gains || RANK_GAINS.has(r.movement)))
+    .slice(0, limit);
 
   return {
     keywords: rows.map(r => ({
       keyword: r.keyword,
       city: r.primary_city,
       category: r.service_category,
-      current_position: r.organic_position,
-      previous_position: r.prev_position,
-      change: r.position_change,
-      direction: r.position_change > 0 ? 'improved' : r.position_change < 0 ? 'dropped' : 'stable',
-      map_pack: r.map_pack_position,
-      ai_overview: r.ai_overview_cited,
+      current_position: r.currentPosition ?? null,
+      previous_position: r.previousPosition,
+      change: r.delta,
+      direction: r.movement,
+      checked_on: r.checkedOn,
+      map_pack: r.mapPackPosition ?? null,
+      ai_overview: r.aiOverviewCited ?? null,
       volume: r.monthly_volume,
       target_url: r.target_url,
     })),
     compare_days: days_back,
     total: rows.length,
-    drops: rows.filter(r => r.position_change < 0).length,
-    gains: rows.filter(r => r.position_change > 0).length,
+    drops: rows.filter(r => RANK_DROPS.has(r.movement)).length,
+    gains: rows.filter(r => RANK_GAINS.has(r.movement)).length,
   };
 }
 

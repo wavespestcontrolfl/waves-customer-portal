@@ -56,7 +56,6 @@ it("opens the visit an arrival warning is about", async () => {
   answers["/tech/notifications"] = { notifications: [{ id: "n2", type: "follow_through_tracking", message: "Window ends soon",
     created_at: new Date().toISOString(), payload: { visit_id: "visit-9", customer_name: "Jordan Example", stage: 1 }, visits: [VISIT] }] };
   show();
-  await openNotices();
   fireEvent.click(await screen.findByRole("button", { name: "Open" }));
   expect(await screen.findByText("/admin/dispatch?tab=schedule&date=2026-12-22&appointment=visit-9")).toBeInTheDocument();
 });
@@ -67,7 +66,6 @@ it("keeps the page while a reply is sending: no notice button or link leaves it"
     created_at: new Date().toISOString(), payload: { visit_id: "visit-9", customer_name: "Jordan Example", stage: 1 }, visits: [VISIT] }] };
   answers["/tech/truck-check"] = { truck: { id: "t1", name: "Truck 2" }, kit: [], due: true, lastCheck: null };
   show();
-  await openNotices();
   fireEvent.click(await screen.findByRole("button", { name: "Open" }));
   fireEvent.click(await screen.findByRole("link", { name: "Check" }));
   expect(screen.getByText("/admin/dispatch")).toBeInTheDocument();
@@ -136,21 +134,29 @@ it("opens the rain move options from a storm warning, and refreshes the schedule
 });
 
 it("keeps the alerts in one line until it is tapped, and counts the unfinished visits in it", async () => {
-  answers["/tech/notifications"] = { notifications: [{ id: "n2", type: "follow_through_tracking", message: "No arrival",
-    created_at: new Date().toISOString(), payload: { visit_id: "visit-9", customer_name: "Jordan Example", stage: 2 }, visits: [VISIT] }] };
+  answers["/tech/notifications"] = { notifications: [{ id: "n2", type: "tech_line_sms", message: "Text", created_at: new Date().toISOString(),
+    payload: { headline: "Text on your line", customer_name: "Jordan Example", body: "Gate is open", from: "+15555550100" } }] };
   answers["/admin/schedule?date="] = { services: [], unfinishedPriorVisits: [{ id: "visit-7", status: "on_site",
     scheduledDate: "2026-12-20", windowStart: "09:00:00", customerName: "Riley Example", serviceType: "Pest" }] };
   show();
-  const line = await screen.findByRole("button", { name: "2 notices 1 no arrival" });
+  const line = await screen.findByRole("button", { name: "2 notices" });
   expect(line).toHaveAttribute("aria-expanded", "false");
-  expect(screen.queryByText("Jordan Example")).toBeNull();
+  expect(screen.queryByText("Gate is open")).toBeNull();
   expect(screen.queryByText("Riley Example")).toBeNull();
   fireEvent.click(line);
-  expect(screen.getByText("Jordan Example")).toBeInTheDocument();
+  expect(screen.getByText("Gate is open")).toBeInTheDocument();
   expect(screen.getByText("Riley Example")).toBeInTheDocument();
   fireEvent.click(line);
-  expect(screen.queryByText("Jordan Example")).toBeNull();
+  expect(screen.queryByText("Gate is open")).toBeNull();
   expect(fetch.mock.calls.filter(([url]) => /\/(read|dismiss)$/.test(String(url)))).toEqual([]);
+});
+
+it("never folds a leave-now or no-arrival alert away", async () => {
+  answers["/tech/notifications"] = { notifications: [{ id: "n2", type: "follow_through_tracking", message: "Window ends soon",
+    created_at: new Date().toISOString(), payload: { visit_id: "visit-9", customer_name: "Jordan Example", stage: 1 }, visits: [VISIT] }] };
+  show();
+  expect(await screen.findByText("Jordan Example")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /notice/ })).toBeNull();
 });
 
 it("shows this month's score and reviews in one line that opens the scoreboard", async () => {

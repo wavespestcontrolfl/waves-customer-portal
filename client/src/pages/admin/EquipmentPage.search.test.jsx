@@ -252,6 +252,19 @@ describe('the list reads like Inventory', () => {
     expect(JSON.parse(put[1].body).current_miles).toBe(62000);
   });
 
+  it.each(['admin', 'technician'])("a tap on an opened item's picture shows it large, and closing leaves the item open (%s)", async (role) => {
+    rows = [{ ...METER, photoUrl: 'https://signed.example/a' }];
+    mountAssets(role);
+    const row = (await screen.findByText(METER.name)).closest('button');
+    fireEvent.click(row);
+    fireEvent.click(screen.getByRole('button', { name: `Enlarge picture of ${METER.name}` }));
+    const large = screen.getByRole('dialog', { name: METER.name });
+    expect(within(large).getByRole('img')).toHaveAttribute('src', 'https://signed.example/a');
+    fireEvent.click(within(large).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+  });
+
   it('adds a photo to an opened item, and the row shows it', async () => {
     rows = [METER, DUSTER];
     mountAssets();

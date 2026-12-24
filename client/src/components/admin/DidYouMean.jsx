@@ -32,10 +32,11 @@ export default function DidYouMean({ className = '', style }) {
         // 14px: the portal's minimum readable text.
         fontSize: 14,
         fontWeight: 500, // V2 weights are 400 and 500 only
-        color: '#71717A',
-        background: '#FAFAFA',
-        borderTop: '1px solid #E4E4E7',
-        borderBottom: '1px solid #E4E4E7',
+        // Theme colors, so dark mode gets a dark strip. The light hexes serve a page without the theme.
+        color: 'var(--text-secondary, #71717A)',
+        background: 'var(--surface-page, #FAFAFA)',
+        borderTop: '1px solid var(--border-default, #E4E4E7)',
+        borderBottom: '1px solid var(--border-default, #E4E4E7)',
         textAlign: 'left',
         ...style,
       }}

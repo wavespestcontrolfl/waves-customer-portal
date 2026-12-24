@@ -1525,7 +1525,8 @@
     "kind": "read",
     "role": "technician_or_admin",
     "approval": null,
-    "scope": "none"
+    "scope": "none",
+    "say_aloud": true
   },
   "get_zone_density": {
     "module": "schedule-tools.js",
@@ -1677,7 +1678,8 @@
     "kind": "read",
     "role": "admin",
     "approval": null,
-    "scope": "none"
+    "scope": "none",
+    "say_aloud": true
   },
   "optimize_all_routes": {
     "module": "schedule-tools.js",
@@ -1781,7 +1783,8 @@
     "kind": "read",
     "role": "admin",
     "approval": null,
-    "scope": "none"
+    "scope": "none",
+    "say_aloud": true
   },
   "query_top_pages": {
     "module": "seo-tools.js",
@@ -2458,6 +2461,14 @@
   "cancel_payout": {
     "module": "payout-tools.js",
     "domain": "banking",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "staff_login": {
+    "module": "staff-login-tools.js",
+    "domain": "staff",
     "kind": "external_action",
     "role": "admin",
     "approval": "ui_confirm",

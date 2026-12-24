@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import React from "react";
 import ActionSlider from "../../../components/admin/ActionSlider";
-import { Badge, Card, CardBody, CardHeader, CardTitle, UiSurface } from "../../../components/ui";
+import { ActionFeedback, Badge, Card, CardBody, CardHeader, CardTitle, UiSurface } from "../../../components/ui";
 
 // Visual state machine for the blog → GitHub PR → Cloudflare preview → merge →
 // live pipeline. Each `astro_status` offers only its next steps.
@@ -33,10 +33,11 @@ function siteLink(status, post) {
   return {};
 }
 
-function panelActions({ onPublish, onMerge, onRefresh, onUnpublish, publishing, merging, refreshing, unpublishing }) {
-  const step = (busy, busyLabel, label, onClick) => ({ label: busy ? busyLabel : label, disabled: busy, onClick });
+function panelActions({ onPublish, onMerge, onRefresh, onUnpublish, publishing, merging, refreshing, unpublishing, saving }) {
+  // Nothing here starts while a save is on its way: a publish saves first, and two saves must not cross.
+  const step = (busy, busyLabel, label, onClick) => ({ label: busy ? busyLabel : label, disabled: busy || saving, onClick });
   // An update and a removal must not race.
-  const changingLive = publishing || unpublishing;
+  const changingLive = publishing || unpublishing || saving;
   return {
     publish: step(publishing, "Opening PR…", "Publish to Astro (preview)", onPublish),
     retry: step(publishing, "Retrying…", "Retry", onPublish),
@@ -68,7 +69,7 @@ function PublishFacts({ post, note, link }) {
   );
 }
 
-export function PublishPanel({ post, refreshError, ...handlers }) {
+export function PublishPanel({ post, actionError, ...handlers }) {
   const status = post.astro_status || "draft";
   const state = STATES[status] || { ...STATES.draft, actions: [] };
   const available = panelActions(handlers);
@@ -84,11 +85,7 @@ export function PublishPanel({ post, refreshError, ...handlers }) {
           {state.showsError && post.astro_publish_error && (
             <p className="m-0 text-14 text-alert-fg [overflow-wrap:anywhere]">{post.astro_publish_error}</p>
           )}
-          {refreshError && (
-            <p role="alert" className="m-0 text-14 text-alert-fg">
-              Couldn&apos;t refresh the publish status: {refreshError}
-            </p>
-          )}
+          {actionError && <ActionFeedback error>{actionError}</ActionFeedback>}
           <ActionSlider label="Publishing actions" actions={state.actions.map((key) => ({ key, ...available[key] }))} />
         </CardBody>
       </Card>
@@ -96,7 +93,7 @@ export function PublishPanel({ post, refreshError, ...handlers }) {
   );
 }
 
-export function EditorActions({ status, sharing, onSave, onShare }) {
+export function EditorActions({ status, sharing, saving, note, onSave, onShare }) {
   // Share only for LIVE posts: the server enforces the same gate (409
   // otherwise). Sharing a draft or pending post publishes a dead 404 link to
   // every enabled platform.
@@ -108,7 +105,11 @@ export function EditorActions({ status, sharing, onSave, onShare }) {
       {SAVE_STOPS_AT_PORTAL[status] && (
         <p className="m-0 text-14 text-ink-secondary">{SAVE_STOPS_AT_PORTAL[status]}</p>
       )}
-      <ActionSlider label="Post actions" actions={[{ key: "save", label: "Save", onClick: onSave }, share]} />
+      <ActionSlider
+        label="Post actions"
+        actions={[{ key: "save", label: "Save", loading: saving, onClick: onSave }, share]}
+      />
+      {note && <ActionFeedback error={note.error}>{note.text}</ActionFeedback>}
     </UiSurface>
   );
 }

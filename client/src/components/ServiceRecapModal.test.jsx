@@ -38,6 +38,7 @@ const CATALOG = [
     id: 3,
     name: 'Adjourn SC',
     category: 'Insecticide',
+    epa_reg_number: '91234-243',
     active_ingredient: 'Esfenvalerate',
     moa_group: '3A',
     default_rate: '0.33-0.65',
@@ -154,25 +155,22 @@ describe('ServiceRecapModal application rates', () => {
     expect(screen.queryByLabelText('Application rate for Victor Rat Trap')).toBeNull();
   });
 
-  // The pest 4-oz perimeter house default outranks the dilution band's low
-  // bound — same precedence as CompletionPanel, via the shared resolver
-  // (codex P1 r6): the same visit and product prefill the same rate on
-  // either completion path.
-  test('a liquid perimeter-spray product prefills the 4 oz pest house default, not the dilution low bound', async () => {
+  // The label's rule for the band outranks the dilution band's low bound —
+  // same precedence as CompletionPanel, via the shared resolver (codex P1
+  // r6): the same visit and product prefill the same rate on either path.
+  test('an outside spray prefills its label rule per gallon, not 4 oz and not the dilution low bound', async () => {
     const request = makeRequest();
     render(<ServiceRecapModal service={{ id: 'svc-1' }} request={request} onClose={() => {}} />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Adjourn SC' }));
 
     const input = screen.getByLabelText('Application rate for Adjourn SC');
-    expect(input.value).toBe('4');
-    expect(screen.getByText('oz')).toBeTruthy();
-    // 4 oz is the tank's house amount, not the label's fl oz per gallon: it is
-    // never flagged over Adjourn's 0.65 fl oz/gal label.
+    expect(input.value).toBe('0.5');
+    expect(screen.getByText('fl_oz/gal')).toBeTruthy();
     expect(screen.queryByText(/label max/)).toBeNull();
   });
 
-  test('Termidor SC opens at the Taurus amount, not the 4 oz default (owner 2026-12-24)', async () => {
+  test('Termidor SC opens at the Taurus amount, never at 4 (owner 2026-12-24)', async () => {
     const termidor = { id: 8, name: 'Termidor SC', category: 'termiticide', epa_reg_number: '7969-210', default_rate: '0.8', default_unit: 'fl_oz/gal' };
     render(<ServiceRecapModal service={{ id: 'svc-1' }} request={makeRequest({ products: [termidor] })} onClose={() => {}} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Termidor SC' }));
@@ -215,6 +213,16 @@ describe('ServiceRecapModal application rates', () => {
     expect(trap.application_rate).toBeUndefined();
     expect(trap.rate_unit).toBeUndefined();
   });
+
+  test('Talus 70 DF is not offered, but a visit that recorded it still shows it', async () => {
+    const talus = { id: 9, name: 'Talus 70 DF IGR', category: 'igr', epa_reg_number: '71711-21-67690' };
+    const { unmount } = render(<ServiceRecapModal service={{ id: 'svc-1' }} request={makeRequest({ products: [...CATALOG, talus] })} onClose={() => {}} />);
+    await screen.findByRole('button', { name: 'Adjourn SC' });
+    expect(screen.queryByRole('button', { name: 'Talus 70 DF IGR' })).toBeNull();
+    unmount();
+    render(<ServiceRecapModal service={{ id: 'svc-1' }} request={makeRequest({ products: [...CATALOG, talus], existingProducts: [{ product_name: 'Talus 70 DF IGR' }] })} onClose={() => {}} />);
+    expect(await screen.findByRole('button', { name: 'Talus 70 DF IGR', pressed: true })).toBeTruthy();
+  });
 });
 
 // The default pest tank mix (lib/pest-default-mix) seeds the primary
@@ -247,7 +255,7 @@ describe('ServiceRecapModal default pest tank mix', () => {
     // band's low bound, same precedence the Adjourn SC test pins). The
     // surfactant gets its own real label rate (0.2 fl_oz/gal) — an
     // adjuvant with a genuine catalog rate is never overridden by the
-    // insecticide 4-oz house default (isAdjuvantProduct only suppresses
+    // insecticide start (isAdjuvantProduct only suppresses
     // that default for a RATELESS adjuvant).
     expect(screen.getByLabelText('Application rate for Taurus SC').value).toBe('0.292');
     expect(screen.getByLabelText('Application rate for LESCO 90/10 Nonionic Surfactant').value).toBe('0.2');

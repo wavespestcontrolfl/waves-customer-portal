@@ -283,7 +283,7 @@ function emailSender(draftSession, setSendFeedback) {
       if (isStillSignedInWith(login)) return sendEmail(...args);
       setSendFeedback(feedbackFor(args[3], "Not sent, because the sign-in changed. Your draft is still here.", true));
       return false;
-    });
+    }, args[1].to);
   };
   const undoSend = () => {
     const held = undoHeldEmail(draftSession);

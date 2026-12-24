@@ -118,13 +118,6 @@ const FIXTURES = {
     period: { series: [] },
     against: { series: [], label: "Last month" },
   },
-  "/admin/dashboard/sales-capture": {
-    captured: 0,
-    missed: 887,
-    captureRate: 0,
-    wonCount: 0,
-    lostCount: 3,
-  },
   "/admin/dashboard/today-completion": {
     date: "2026-07-01",
     completed: 3,
@@ -150,15 +143,6 @@ const FIXTURES = {
     },
   },
   "/admin/dashboard/core-kpis": CORE_KPIS,
-  "/admin/dashboard/funnel": {
-    funnel: { sent: 4, viewed: 4, accepted: 1, declined: 1, pending: 2 },
-    rates: { view_rate: 100, close_rate: 25, decline_rate: 25 },
-    by_service: [
-      { service: "Pest Control", sent: 2, won: 1, lost: 0, open: 1, wonValue: 248 },
-      { service: "Termite", sent: 2, won: 0, lost: 1, open: 1, wonValue: 0 },
-    ],
-    period: { from: "2026-07-01", to: "2026-07-01" },
-  },
   "/admin/dashboard/aging": {
     aging: {},
     invoice_count: 12,
@@ -383,14 +367,10 @@ describe("DashboardPageV2 sections", () => {
     // The SEO screen shows search and site traffic, so Growth no longer repeats it.
     expect(screen.queryByText("Organic search & website traffic")).not.toBeInTheDocument();
     expect(document.getElementById("growth")).toContainElement(
-      screen.getByText("Sales capture"),
+      screen.getByText("Revenue by city"),
     );
     expect(document.getElementById("growth")).toContainElement(
       screen.getByText("Marketing attribution"),
-    );
-    // Estimate funnel: pending row + per-requested-service outcomes
-    expect(document.getElementById("growth")).toContainElement(
-      screen.getByText("Pending"),
     );
     // Lead funnel: card + a source row with visible low-sample pill
     expect(document.getElementById("growth")).toContainElement(
@@ -399,14 +379,8 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("growth")).toContainElement(
       screen.getByText("Low sample · n=3"),
     );
-    expect(document.getElementById("growth")).toContainElement(
-      screen.getByText("What leads asked for"),
-    );
     // Channel ROI repeated "Where to put ad dollars" and Marketing attribution (owner 2026-12-21).
     expect(screen.queryByText("Channel ROI")).not.toBeInTheDocument();
-    expect(document.getElementById("growth")).toContainElement(
-      screen.getByText("Termite"),
-    );
     // PROFIT — the adjusted-EBITDA bridge is its own card NEXT TO the margin
     // tiles (company-level vs job-level; never combined).
     expect(document.getElementById("profit")).toContainElement(
@@ -660,7 +634,7 @@ describe("DashboardPageV2 sections", () => {
         customerPickerConversion: { error: "unavailable" },
       },
     };
-    const down = ["/admin/dashboard/sales-capture", "/admin/dashboard/revenue-by-city"];
+    const down = ["/admin/dashboard/service-mix", "/admin/dashboard/revenue-by-city"];
     adminFetch.mockImplementation((path, options) => {
       const key = path.split("?")[0];
       if (down.includes(key)) return Promise.reject(new Error("down"));
@@ -669,7 +643,7 @@ describe("DashboardPageV2 sections", () => {
     renderPage();
 
     // Both failed cards stay on the page and say so.
-    expect(await screen.findByText("Could not load sales capture.", {}, { timeout: 20000 })).toBeInTheDocument();
+    expect(await screen.findByText("Could not load service mix.", {}, { timeout: 20000 })).toBeInTheDocument();
     expect(screen.getByText("Could not load revenue by city.")).toBeInTheDocument();
     expect(screen.getByText("Could not load tech leaderboard.")).toBeInTheDocument();
     for (const label of [

@@ -66,7 +66,7 @@ describeOrSkip('prepay next year on the Schedule', () => {
   });
 
   test('the office and the technician see it, one answer clears the card line, another technician gets no visit', async () => {
-    const question = { ask: { yearEnds: day(80), answer: null, price: 222.3, saves: 11.7 } };
+    const question = { ask: { plan: null, yearEnds: day(80), answer: null, price: 222.3, saves: 11.7 } };
     for (const who of ['office', 'tech']) {
       expect((await feedRow(who)).prepaidYearEnds).toBe(day(80));
       expect(await call(who, `/${ids.last}/prepaid-year`)).toEqual({ status: 200, body: question });

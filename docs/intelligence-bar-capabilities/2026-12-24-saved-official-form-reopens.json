@@ -1,0 +1,3 @@
+[
+  {"id":"3c4ba2a5ba26430d6303b294","module":"shared admin","ui":{"file":"client/src/hooks/useSavedReport.js","line":22,"handler":"useSavedReport"},"operation":{"method":"GET","endpoint":"/admin/projects/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"z-7tkWnGubgqWS8hNG6mxyVUcIRwaG_agFqLVhhpmE0","tools":[],"evidence":["client/src/components/tech/CreateProjectModal.test.jsx"],"exception":{"review":"2026-12-24 A saved WDO or certificate opens on its own form.","reason":"Read-only load of the visit’s own saved report into the form it was written on. No Intelligence Bar action."}}
+]

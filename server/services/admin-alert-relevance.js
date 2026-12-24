@@ -1820,6 +1820,9 @@ const CLASSES = [
   { // call-booking-rain-flag.js — one notice per phone-booked visit
     key: 'call_booking_rain', categories: ['schedule'], prefix: 'call-booking-rain:', rule: callBookingRainSettled,
   },
+  { // station-placement.js — one notice per install visit whose station plan needs a person to know
+    key: 'station_placement', categories: ['schedule'], prefix: 'station-placement:', rule: reserviceVisitClosed,
+  },
   { // call-last-name-lookup.js — one suggestion per customer
     key: 'call_last_name_suggestion', categories: ['customer'], prefix: SUGGESTION_KEY_PREFIX, rule: lastNameSaved,
   },
@@ -2373,16 +2376,29 @@ async function draftReviewReminderPass(now, clock) {
 
 // The reminder passes below, as the fields the sweep's result carries (a pass that sent nothing adds none).
 async function reminderPasses(now, clock) {
+  const leadAlertsFolded = await leadFoldPass(now);
   const leadCallReminders = await leadCallReminderPass(now, clock);
   const newLeadRealerts = await newLeadRealertPass(now, clock);
   const voicemailCallbackReminders = await voicemailCallbackReminderPass(now, clock);
   const draftReviewReminders = await draftReviewReminderPass(now, clock);
   return {
+    ...(leadAlertsFolded ? { leadAlertsFolded } : {}),
     ...(leadCallReminders ? { leadCallReminders } : {}),
     ...(newLeadRealerts ? { newLeadRealerts } : {}),
     ...(voicemailCallbackReminders ? { voicemailCallbackReminders } : {}),
     ...(draftReviewReminders ? { draftReviewReminders } : {}),
   };
+}
+
+// One open alert per lead (lead-one-alert.js; owner 2026-12-24). After the closes, before the re-alert that makes the one
+// left louder. A failure is logged and never fails the sweep.
+async function leadFoldPass(now) {
+  try {
+    return await require('./lead-one-alert').foldLeadAlerts({ now });
+  } catch (err) {
+    logger.warn(`[alert-relevance] the lead fold pass failed: ${errSummary(err)}`);
+    return null;
+  }
 }
 
 // New-lead re-alert (new-lead-reminder.js; owner 2026-11-19): an open new-lead or repeat-form bell nobody has reached gets

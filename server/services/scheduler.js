@@ -1172,6 +1172,17 @@ async function runRescheduleLeftTick() {
   }
 }
 
+// Bait stations planned by AI before an install visit (GATE_STATION_AI_PLACEMENT). Shares the 15-minute reminder tick
+// and runs last, so it can never delay a customer reminder.
+async function runStationPlacementTick() {
+  if (!require('../config/feature-gates').stationAiPlacementLive()) return;
+  try {
+    await runExclusive('station-placement', () => require('./station-placement').runStationPlacement());
+  } catch (err) {
+    logger.error(`Station placement failed: ${err.message}`);
+  }
+}
+
 async function runAppointmentRemindersAndCatcherTick() {
   try {
     await runExclusive('appointment-reminders', async () => {
@@ -1185,6 +1196,7 @@ async function runAppointmentRemindersAndCatcherTick() {
   }
   await runOutboundCommsCatcherCron();
   await runRescheduleLeftTick();
+  await runStationPlacementTick();
 }
 
 async function runThreeMinuteRescueTick() {
@@ -3973,38 +3985,6 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // Today's unworked callbacks / follow-ups / unanswered texts (kill:
-  // UNWORKED_COMMS_WATCHER_DISABLED=1) — daily 6:17pm ET, after the 6:00pm
-  // missed-appointment check and before the 6:40pm stale-visit sweep.
-  cron.schedule('30 17 18 * * *', async () => {
-    try {
-      const lockRes = await runExclusive('unworked-comms-eod', async () => {
-        const { runUnworkedCommsWatcher } = require('./unworked-comms-watcher');
-        const result = await runUnworkedCommsWatcher();
-        logger.info(`[unworked-comms] cron run: ${JSON.stringify({ sent: result.sent || false, skipped: result.skipped || null, total: result.total || 0 })}`);
-        if (result?.skipped === 'query_failed' || result?.error
-            || result?.skipped === 'unconfigured' || result?.skipped === 'recipient') {
-          throw new Error(`unworked-comms watcher did not complete (${result.skipped || 'send_failed'})`);
-        }
-      });
-      // A pool-exhausted tick returns {skipped} instead of throwing —
-      // surface it so job_health records the missed daily run (codex r16).
-      if (lockRes && lockRes.skipped && lockRes.reason !== 'lease_held') {
-        // lease_held = another instance is running this watcher (deploy
-        // overlap) — that IS the daily run, not a miss (codex r18).
-        // job_health must record the missed daily run (codex r17) — the
-        // skip path returns before runExclusive's own bookkeeping.
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const t0 = Date.now();
-        await recordJobStart('unworked-comms-eod').catch(() => {});
-        await recordJobEnd('unworked-comms-eod', t0, new Error(`tick skipped: ${lockRes.reason || 'no_connection'}`)).catch(() => {});
-        throw new Error(`unworked-comms watcher tick skipped: ${lockRes.reason || 'no_connection'}`);
-      }
-    } catch (err) {
-      logger.error(`Unworked-comms watcher failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
   // =========================================================================
   // WEEKLY NEWSLETTER INACTIVITY SUNSET (gated: GATE_NEWSLETTER_SUNSET)
   // Monday 7:30am ET — flags subscribers with 90+ days of zero opens/clicks
@@ -5591,23 +5571,6 @@ function initScheduledJobs() {
       await runExclusive('tech-unreviewed-booking-close', () => require('./tech-unreviewed-booking-alert').closeResolved());
     } catch (err) {
       logger.error(`[tech-unreviewed-booking] close tick failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
-  // EVERY 10 MIN (offset 1) — Alert clear-up agent, SHADOW ONLY (owner 2026-11-26, PR 1 of 2; GATE_ALERT_CLEAR_AGENT=shadow):
-  // decides for each open admin alert about a customer text, email, voicemail or missed call whether the work is done and writes
-  // the verdict to alert_clear_verdicts. Closes, edits and rings no notification; texts no one. Paid model reads are capped per
-  // day. Gate off = no lock, no query. runExclusive: overlapping deploy instances would pay for the same read twice.
-  cron.schedule('5,15,25,35,45,55 * * * *', async () => {
-    // Read at tick time (a flip needs no restart); off = no lock and no job-health row.
-    if (require('../config/feature-gates').alertClearAgentMode() !== 'shadow') return;
-    try {
-      await runExclusive('alert-clear-agent', async () => {
-        const result = await require('./alert-clear-agent').runAlertClearAgent();
-        if (result && !result.skipped && result.alerts) logger.info(`[alert-clear-agent] sweep: ${JSON.stringify(result)}`);
-      });
-    } catch (err) {
-      logger.error(`[alert-clear-agent] tick failed (${err.code || err.name || 'error'})`);
     }
   }, { timezone: 'America/New_York' });
 

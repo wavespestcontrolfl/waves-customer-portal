@@ -190,6 +190,9 @@ Under `GATE_APP_PROPERTY_SCOPE` (call-time; off = tonight's behavior exactly):
   relationships inherit the customer row; `rental_owned` and
   `managed_for_client` start OFF for the five toggles (the 2026-09-06
   "rentals default off" ruling); "send these to me too" always inherits.
+- **The one exception to the quiet default** (`GATE_FIRST_STOP_RUN_TEXT`, owner 2026-12-24): for the
+  on-the-way and arrived texts only, a home that is quiet by default may speak for a back-to-back run of
+  the customer's homes (`services/first-stop-run.js`). A saved `false` on the home or the customer row wins.
 - **Two gates, read at call time.** `GATE_APP_PROPERTY_SCOPE` off: the new
   table is never read and every resolver answers the customer row.
   `GATE_APP_PROPERTY_TEXTS` off (ruling R5, shadow mode): each sender seam

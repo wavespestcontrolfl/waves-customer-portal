@@ -1070,6 +1070,10 @@ const PINNED_DISPLAY_BUILDERS = {
   change_invoice_amounts: (params, preview) => (preview?.preview === true && preview.tool === 'change_invoice_amounts'
     ? { invoice: preview.invoice_number, customer: preview.customer_name, total_before: preview.total_before, total_after: preview.total_after }
     : null),
+  // staff_login: the card names the person, the change and the full address.
+  staff_login: (params, preview) => (preview?.preview === true && preview.tool === 'staff_login'
+    ? { person: preview.name, change: preview.action.replace('_', ' '), ...(preview.new_email ? { email: preview.new_email } : {}) }
+    : null),
   // send_payout / cancel_payout: the card names the money and the speed; the lines ride the contract.
   send_payout: (params, preview) => (preview?.preview === true && preview.tool === 'send_payout'
     ? { amount: preview.amount, speed: preview.speed, fee_estimate: preview.fee_estimate, left_after: preview.left_after }
@@ -1206,6 +1210,8 @@ const VERIFIED_VERSION_PARAMS = {
   change_invoice_amounts: '_verified_invoice_amounts_version',
   // send_payout / cancel_payout bind the amount, speed, balance, the payout on its way and the one-time key, or the payout to cancel.
   send_payout: '_verified_payout_version',
+  // staff_login binds the person, their login as it was, and the change.
+  staff_login: '_verified_staff_login_version',
   cancel_payout: '_verified_payout_version',
   // switch_visit_to_annual_prepay binds the visit, the billing type and every figure the card showed (prepay-switch-tools.js _version).
   switch_visit_to_annual_prepay: '_verified_prepay_switch_version',
@@ -1594,7 +1600,7 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
     // lets ActionRegistry.execute's own allowed() check pass for an outside-
     // service write proposed by the full-access owner, and correctly refuse
     // one from anyone else even if a forged tool_use reached this far.
-    preview = await executeToolByName(toolUse.name, { ...params }, null, { fullAccess: ibFullAccess(req), staffAuthorization: req.headers.authorization });
+    preview = await executeToolByName(toolUse.name, { ...params }, null, { fullAccess: ibFullAccess(req), staffAuthorization: req.headers.authorization, typedText: typedText(req) });
     // A stock write's failed preview is judged by the stock layer below (it
     // may offer a "choose the product" card instead).
     if (isToolFailure(preview) && !STOCK_WRITE_TOOL_NAMES.has(toolUse.name)) {
@@ -3263,7 +3269,7 @@ TAX CAPABILITIES:
 - Filing calendar with overdue alerts
 - Quarterly estimated tax payment calculation
 - Profit & Loss statement for any period
-- AI Tax Advisor: run fresh analysis, view alerts, savings opportunities
+- Tax advisor: save a fresh report from portal records (no law search or savings ideas; the Tax page's own Run button does that), view saved alerts
 - Mileage summary with IRS deduction estimate (Bouncie GPS integration)
 - Accounts receivable aging
 
@@ -3836,6 +3842,7 @@ RULES:
 - Scheduled texts: schedule_sms (when it is in your tools) queues ONE plain text to a customer for a later day and time behind a confirmation card, sent at that minute Eastern. Only 8:00 AM through 7:45 PM Eastern can be scheduled (owner ruling; texts go out on a five-minute check, within about 5 minutes after the time): a later or night time is refused. If the operator did not say AM or PM, ask which; never guess ("at 9" can be morning or evening). "Text them now" is send_sms, not this tool. To see or cancel a queued text use list_queued_messages and cancel_queued_message.
 - En route: mark_en_route (when it is in your tools) marks ONE of today's visits En route behind a confirmation card, and tells the customer their technician is on the way. Look the visit up first; with more than one match, ask which.
 - Documents: send_contract (when it is in your tools) sends ONE document that already exists for a customer, or reminds them about it, behind a confirmation card. Call it without contract_id to see their open documents. If it isn't clear which one, ask. It can't make or change a document.
+- Staff logins: staff_login (when it is in your tools) adds a technician, changes the email someone signs in with, or turns a login off or back on, always on a confirmation card. An email address must be TYPED by the operator in the message that asks for it: if it was spoken, ask them to type the request. Never spell, guess or look one up. Pay, office access, PINs, Google sign-in and the owner's login are on the Staff page.
 - New documents: new_contract (when it is in your tools) fills in ONE new document for a customer and sends it, behind a confirmation card. Call it without a document to see which ones it can make. It answers with the blanks it needs: ask the operator for each one. NEVER fill in a price, date, term or name the operator didn't say. If they give a price and the document has no blank for one, tell them it won't show the price.
 - Expenses: enter_expense (when it is in your tools) records ONE business expense, behind a confirmation card. Ask for the amount or the date if it wasn't said. Leave the category out unless the operator named one; it answers with the one Waves picked, and you call it again with that name.
 - Calling: place_call (when it is in your tools) calls ONE customer or lead, behind a confirmation card. Waves rings the operator's phone first and dials the person after they press 1. Look the person up first; with more than one match, ask which. Only numbers saved on their record can be called.
@@ -3926,7 +3933,7 @@ function takesVoiceFastPath(req, images) {
 // A spoken command on the short path (services/intelligence-bar/voice-fast.js). The card is made by proposePendingWrite,
 // like every other, and always as a card: the owner's no-card edits stay with typed words. True = answered; false when
 // today's path must take the command (nothing was proposed then).
-async function answerSpokenCommand({ req, res, context, activeTask, taskContext, requestStartedAt, images, historyBase, priorThread }) {
+async function answerOnShortPath({ req, res, context, activeTask, taskContext, requestStartedAt, images, historyBase, priorThread }) {
   if (!takesVoiceFastPath(req, images)) return false;
   const VoiceFast = require('../services/intelligence-bar/voice-fast');
   const startedAt = Date.now();
@@ -3959,6 +3966,35 @@ async function answerSpokenCommand({ req, res, context, activeTask, taskContext,
   res.json(saved);
   return true;
 }
+
+// A command from the glasses (services/glasses-commands.js) asks its monthly limit before the long path starts. Past the
+// limit it ends here, with nothing proposed. True = answered.
+const spokenLimitReply = (activeTask, historyBase = []) => ({ response: 'This one needs your phone: long answers from the glasses reached their limit for this month. Ask it here.', spokenLimit: true,
+  toolActivity: [], pendingActions: [], conversationHistory: historyBase, taskId: activeTask.id, taskState: 'responded' });
+async function endAtSpokenLimit({ req, res, activeTask, historyBase }) {
+  if (!req.spokenBudget || await req.spokenBudget(activeTask.id)) return false;
+  const payload = spokenLimitReply(activeTask, historyBase);
+  await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, state: 'responded', response: payload });
+  res.json(payload);
+  return true;
+}
+
+// How a run that stopped on an error is saved. A round that had no money left (spoken-wallet.js) was never sent, so
+// nothing is unknown: the phone says why, and the cards made before it still wait.
+function stoppedTask(err, activeTask, proposals, failureTurn) {
+  if (!err?.notSent) return { state: 'outcome_unknown' };
+  const state = proposals.length ? 'awaiting_approval' : 'responded';
+  return { state, response: { ...spokenLimitReply(activeTask, failureTurn?.historyBase), taskState: state } };
+}
+
+const answerSpokenCommand = async (command) => await answerOnShortPath(command) || endAtSpokenLimit(command);
+
+// What the model is told about spoken words. The first line is for the ear only when the glasses asked.
+const FOR_THE_EAR = '\n\nSPOKEN THROUGH GLASSES:\nThe operator is outside and hears only the first line of your answer. Make it one short plain sentence that answers the request or asks the one thing you need: no list, no table, no colon, no code, no balance. Details go below it, for the phone.';
+const spokenNotes = (req, prompt) => (req.body.dictation_used === true ? `${dictatedAmountsNote(prompt)}${req.spokenBudget ? FOR_THE_EAR : ''}` : '');
+
+// The operator's own message when it was typed, else ''. staff_login takes an email address only from here.
+const typedText = (req) => (req.body?.dictation_used !== true && typeof req.body?.prompt === 'string' ? req.body.prompt : '');
 
 // How the words came in, kept with the saved task: a customer pick or a resume still asks about the dictated amount,
 // and still cards every write after pasted or dictated words (owner-direct.js, PASTED TEXT, DICTATED WORDS).
@@ -4178,7 +4214,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     if (ownerDirectCommits) systemPrompt += OwnerDirect.OWNER_DIRECT_TARGET_RULES_PROMPT;
     // A dictated message's amounts are read back (clear) or asked ($61.33 or $6,133).
     // Kept out of the cached system block so per-request amounts never bust the 1h prefix.
-    const dictatedNote = req.body.dictation_used === true ? dictatedAmountsNote(prompt) : '';
+    const dictatedNote = spokenNotes(req, prompt);
     // Live page data (current date, schedule stats, etc.) is injected on the
     // current user turn by buildUserMessageContent, NOT here — appending it to
     // the system prompt made the prefix unique per request and defeated
@@ -4869,7 +4905,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     if (ModelFailure.isModelCallError(err) && !res.headersSent
         && await answerModelFailure(req, res, { err, activeTask, pendingProposals: requestPendingProposals, failureTurn })) return;
     if (activeTask) {
-      try { await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, state: 'outcome_unknown' }); }
+      try { await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, ...stoppedTask(err, activeTask, requestPendingProposals, failureTurn) }); }
       catch { /* Existing action receipts remain authoritative. */ }
     }
     logger.error(`[intelligence-bar] Query failed (code=${err.code || 'unknown'})`);
@@ -5983,7 +6019,7 @@ router.get('/quick-actions', async (req, res, next) => {
       { id: 'equipment', group: 'Details', label: 'Depreciation', prompt: 'Which equipment is fully depreciated? Any Section 179 candidates?' },
       { id: 'mileage', group: 'Details', label: 'Mileage', prompt: 'Mileage deduction so far this year?' },
       { id: 'ar', group: 'Details', label: 'A/R Aging', prompt: "Who owes us money? Show me the accounts receivable aging." },
-      { id: 'advisor', group: 'Advise', label: 'Run Advisor', prompt: 'Run the AI tax advisor — check for savings opportunities and regulation changes.' },
+      { id: 'advisor', group: 'Advise', label: 'Run Advisor', prompt: 'Run the tax advisor and save a fresh report.' },
     ] });
   } else if (context === 'leads') {
     res.json({ actions: [
@@ -6092,6 +6128,9 @@ module.exports.CONFIRMED_ACTION_TOOL_NAMES = CONFIRMED_ACTION_TOOL_NAMES;
 module.exports.liveTeamPrompt = liveTeamPrompt;
 // Exposed for the idle-thread rollover identity test.
 module.exports.taskRequestsFor = taskRequestsFor;
+// The glasses' door runs the same two functions as /query and /confirm-action (services/glasses-commands.js).
+module.exports.queryHandler = runQueryWithConcurrency;
+module.exports.commitPendingAction = commitPendingAction;
 module.exports.startFreshWhenThreadIdle = startFreshWhenThreadIdle;
 module.exports.AGENT_ESTIMATE_TOOL_NAMES = new Set(AGENT_ESTIMATE_TOOLS.map((tool) => tool.name));
 // Exposed for the full-access tool-offering test (owner ruling 2026-09-28) —

@@ -140,7 +140,7 @@ async function raiseReminder(row, stage, today, raise) {
     dedupeKey: dedupeKeyFor(row, stage, today),
     bellDefault: true,
     ...(row.notes ? { detail: String(row.notes) } : {}),
-    metadata: { filingId: row.id, stage, dueDate: dateOnlyString(row.due_date), reminder: 'tax_deadline' },
+    metadata: { filingId: row.id, stage, dueDate: dateOnlyString(row.due_date), reminder: 'tax_deadline', ownerOnly: true },
   });
   return Boolean(result && result.id);
 }

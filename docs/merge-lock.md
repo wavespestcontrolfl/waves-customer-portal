@@ -17,6 +17,8 @@ Adam approved this on 2026-12-23: GitHub refuses a portal merge unless the full 
 
 **After merging `main` into a PR (Adam, 2026-12-24).** Start no new `tests` run when git merged it without a conflict: the earlier green counts. Comment `/ready` and it is checked. A run you start anyway decides, so the PR waits for it, and a re-run on the earlier commit updates the check too. A merge fixed by hand, or any other new commit, needs its own run. What this gives up: a clash between the PR and newer code on `main` shows in `main`'s own full run, after the merge. That was already possible, because GitHub does not ask for a PR to be up to date.
 
+**When a test failed because of `main`, and `main` is fixed now.** Merge `main` into the PR, push, and only then start a new run. Putting the `run-ci` label on again, or re-running the failed job, is not enough: GitHub can reuse the PR and `main` combined before the fix, and the same test fails again.
+
 **Batches (off).** Adam asked for this on 2026-12-24. While the repository variable `MERGE_BATCH` is `on`, PRs that Codex has passed share one full `tests` run instead of each having its own.
 
 - Up to 4 PRs that need the same kind of tests go on top of `main` together. At most 3 batches run at once. When it is quiet, a PR goes alone at once.

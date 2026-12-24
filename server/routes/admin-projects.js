@@ -1564,6 +1564,8 @@ router.get('/applicators', async (req, res, next) => {
       // Admins create certificates on behalf of the treating tech, so only a
       // tech's own session defaults the applicator to themselves.
       defaultTechnicianId: isAdmin(req) ? null : req.technicianId || null,
+      // Who is on this phone: the WDO signature box starts with their name and license.
+      sessionTechnicianId: req.technicianId || null,
     });
   } catch (err) { next(err); }
 });

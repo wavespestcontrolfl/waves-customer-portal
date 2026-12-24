@@ -67,3 +67,23 @@ it('the custom date picker shows the shift line of the picked slot, and nothing 
   fireEvent.click(screen.getByRole('button', { name: /Pick Custom Date/ }));
   expect(screen.getByTestId('slot-shift-warning')).toHaveTextContent("Synthetic Tech's shift is 8:00 AM to 5:00 PM. This visit is outside those hours.");
 });
+
+it('the custom picker starts at the visit\'s own date and time, and that slot moves nothing', async () => {
+  const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ options: [] }) }));
+  vi.stubGlobal('fetch', fetchMock);
+  render(<RescheduleModal service={{ ...service, windowStart: '13:00', windowEnd: '14:00' }} onClose={vi.fn()} onRescheduled={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: /Pick Custom Date/ }));
+  expect(screen.getByLabelText('Date')).toHaveValue('2035-01-02');
+  expect(screen.getByLabelText('Start Time')).toHaveValue('13:00');
+  fireEvent.click(screen.getByRole('button', { name: 'Reschedule', exact: true }));
+  await screen.findByText('The appointment is already scheduled at that date and time.');
+  expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
+});
+
+it('the custom picker starts at today for a past visit, and at 8 AM for an hour the list does not offer', () => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ options: [] }) })));
+  render(<RescheduleModal service={{ ...service, scheduledDate: '2020-01-02', windowStart: '19:00', windowEnd: '20:30' }} onClose={vi.fn()} onRescheduled={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: /Pick Custom Date/ }));
+  expect(screen.getByLabelText('Date')).toHaveValue(new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }));
+  expect(screen.getByLabelText('Start Time')).toHaveValue('08:00');
+});

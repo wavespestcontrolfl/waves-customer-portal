@@ -47,8 +47,10 @@ describe('the public quote contract for a bahia lawn', () => {
 
   test('/calculate answers the bahia reason with the customer message, and the contract doc quotes both', () => {
     const route = read('server/routes/public-quote.js');
-    expect(route).toContain("quoteRequiredReason === 'lawn_v13_bahia_no_program'");
-    expect(route).toContain(message);
+    // The reason and the message on the same row of the table /calculate answers from.
+    const row = route.split('\n').find((line) => line.includes("'lawn_v13_bahia_no_program'], '"));
+    expect(row).toContain(message);
+    expect(route).toContain('? MANUAL_QUOTE_MESSAGES[quoteRequiredReason]');
     const doc = read('docs/public-route-contracts.md').replace(/\s+/g, ' ');
     expect(doc).toContain("reason: 'lawn_v13_bahia_no_program'");
     expect(doc).toContain(`"${message}"`);
