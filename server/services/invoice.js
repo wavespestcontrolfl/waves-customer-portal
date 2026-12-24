@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const { isDeepStrictEqual } = require("node:util");
+const { withVisitSameDayFee, isSameDayFeeLine, sameDayFeeTotal } = require("./same-day-fee");
 const db = require("../models/db");
 const { applyListSearch } = require("./list-search-sql");
 
@@ -1850,7 +1851,7 @@ function computeStackedDocumentDiscountLines({
   // discount_id must never resolve a row from here.
   groupConflictMetaById = new Map(),
 }) {
-  const positiveServiceLines = items.filter((item) => Number(item.amount) > 0);
+  const positiveServiceLines = items.filter((item) => Number(item.amount) > 0 && !isSameDayFeeLine(item));
   const negativeItems = items.filter(
     (item) => Number(item.amount) < 0 && item.category !== "deposit_credit",
   );
@@ -7064,7 +7065,7 @@ const InvoiceService = {
     const items = await require("./invoice-property-lines").attachInvoiceLineProperties(
       database,
       customerId,
-      (lineItems || []).map((item) => {
+      (await withVisitSameDayFee(database, scheduledServiceId, lineItems || [])).map((item) => {
         const quantity = Number(item.quantity) || 1;
         const unitPrice = Number(item.unit_price) || 0;
         return {
@@ -7180,7 +7181,7 @@ const InvoiceService = {
           // rule is written instead of a second, independently-buggy copy.
           // This fix is UNCONDITIONAL (both gate states); only the
           // COMPOUNDING above is gated.
-          dollars = percentageDiscountDollars(subtotal, amt, d.max_discount_dollars);
+          dollars = percentageDiscountDollars(subtotal - sameDayFeeTotal(items), amt, d.max_discount_dollars);
         } else if (
           d.discount_type === "fixed_amount" ||
           d.discount_type === "variable_amount"

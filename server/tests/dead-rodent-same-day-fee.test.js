@@ -83,10 +83,10 @@ describe('booking the visit', () => {
 
   test('the invoice line is split, to the cent, once', () => {
     const line = { client_id: 'v', description: 'Dead Rodent Removal & Sanitation', quantity: 1, unit_price: 609.6, amount: 609.6 };
-    const split = splitSameDayFee([line], 75, () => true);
+    const split = splitSameDayFee([line], 75);
     expect(split.map((l) => [l.description, l.amount])).toEqual([['Dead Rodent Removal & Sanitation', 534.6], ['Same-Day Service Fee', 75]]);
-    expect(splitSameDayFee(split, 75, () => true)).toBe(split);
-    expect(splitSameDayFee([line], null, () => true)).toEqual([line]);
-    expect(splitSameDayFee([{ ...line, unit_price: 75 }], 75, () => true)).toHaveLength(1);
+    expect(splitSameDayFee(split, 75)).toBe(split);
+    expect(splitSameDayFee([line], null)).toEqual([line]);
+    expect(splitSameDayFee([{ ...line, unit_price: 75 }], 75)).toHaveLength(1);
   });
 });

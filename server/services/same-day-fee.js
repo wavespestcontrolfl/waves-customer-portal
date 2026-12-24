@@ -1,7 +1,7 @@
 // The $75 same-day fee on a dead rodent job, after the estimate (owner 2026-12-24). The estimate sells it as its own line
 // for one day, the day the customer contacted us. A visit booked from it must be on that day, keeps the full total in
 // estimated_price and says in same_day_fee how much of it is the fee, and its invoice prints the fee as its own line.
-const { SAME_DAY_FEE_KEY, SAME_DAY_FEE_NAME } = require('./pricing-engine/dead-rodent-lines');
+const { SAME_DAY_FEE_KEY, SAME_DAY_FEE_NAME, deadRodentKeyForText } = require('./pricing-engine/dead-rodent-lines');
 const { storedEstimateContainer } = require('./estimate-result-container');
 const { dateOnlyString } = require('../utils/date-only');
 
@@ -35,15 +35,27 @@ function stampSameDayFee(updates, { estimate, serviceMode, visitDate }) {
   return updates;
 }
 
+// The office can edit an invoice, and the edit keeps the line's category.
+const isSameDayFeeLine = (line) => line?.service_key === SAME_DAY_FEE_KEY || line?.category === SAME_DAY_FEE_NAME;
+const sameDayFeeTotal = (lines) => lines.filter(isSameDayFeeLine).reduce((sum, line) => sum + cents(line.amount), 0) / 100;
+const isDeadRodentInvoiceLine = (line) => Boolean(deadRodentKeyForText([line.service_key, line.category, line.description].join(' ')));
+
 /** The fee as its own line: taken out of the line that holds it, so the total does not move. */
-function splitSameDayFee(lineItems, amount, isVisitLine) {
+function splitSameDayFee(lineItems, amount) {
   const fee = cents(amount);
-  if (!(fee > 0) || lineItems.some((line) => line.service_key === SAME_DAY_FEE_KEY)) return lineItems;
-  const at = lineItems.findIndex((line) => isVisitLine(line) && Number(line.quantity ?? 1) === 1 && cents(line.unit_price) > fee);
+  if (!(fee > 0) || lineItems.some(isSameDayFeeLine)) return lineItems;
+  const at = lineItems.findIndex((line) => isDeadRodentInvoiceLine(line) && Number(line.quantity ?? 1) === 1 && cents(line.unit_price) > fee);
   if (at < 0) return lineItems;
   const rest = (cents(lineItems[at].unit_price) - fee) / 100;
   const feeLine = { description: SAME_DAY_FEE_NAME, quantity: 1, unit_price: fee / 100, amount: fee / 100, category: SAME_DAY_FEE_NAME, service_key: SAME_DAY_FEE_KEY };
   return [...lineItems.slice(0, at), { ...lineItems[at], unit_price: rest, amount: rest }, feeLine, ...lineItems.slice(at + 1)];
 }
 
-module.exports = { soldSameDayFee, stampSameDayFee, splitSameDayFee };
+/** An invoice for a visit prints the visit's fee as its own line. Only a dead rodent line can hold one, so no other invoice is looked up. */
+async function withVisitSameDayFee(database, visitId, lineItems) {
+  if (!visitId || !lineItems.some(isDeadRodentInvoiceLine)) return lineItems;
+  const visit = await database('scheduled_services').where({ id: visitId }).first('same_day_fee');
+  return splitSameDayFee(lineItems, visit?.same_day_fee);
+}
+
+module.exports = { soldSameDayFee, stampSameDayFee, splitSameDayFee, withVisitSameDayFee, isSameDayFeeLine, sameDayFeeTotal };

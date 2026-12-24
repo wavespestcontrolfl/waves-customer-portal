@@ -1,0 +1,66 @@
+/**
+ * The $75 same-day fee on the invoice (owner 2026-12-24): its own line, once, inside the visit's total,
+ * and never part of a percent discount. Runs the real InvoiceService.create on a stubbed database.
+ */
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/tax-calculator', () => ({ calculateTax: jest.fn(async () => ({ rate: 0, amount: 0 })) }));
+jest.mock('../services/discount-engine', () => ({ ...jest.requireActual('../services/discount-engine'), recordInvoiceDiscounts: jest.fn() }));
+jest.mock('../services/short-url', () => ({ shortenOrPassthrough: jest.fn(async (url) => url), invoiceShortCodePrefix: jest.fn(() => 'INV') }));
+
+const db = require('../models/db');
+const InvoiceService = require('../services/invoice');
+
+const PERCENT = {
+  id: 'd10', discount_key: 'ten', name: 'Ten off', discount_type: 'percentage', amount: 10, max_discount_dollars: null, is_active: true,
+  is_stackable: true, stack_group: null, priority: 0, service_key_filter: null, service_category_filter: null, show_in_invoices: true,
+};
+
+function setup({ visit, discounts = [] }) {
+  const looked = [];
+  db.mockImplementation((table) => {
+    const rows = { discounts }[table] || [];
+    const one = { customers: { id: 'c1', property_type: 'residential' }, scheduled_services: visit }[table] || null;
+    const q = { first: jest.fn(async (...columns) => { if (columns.includes('same_day_fee')) looked.push(table); return one; }) };
+    for (const m of ['where', 'whereIn', 'whereNot', 'whereNotIn', 'whereNull', 'whereNotNull', 'whereRaw', 'andWhere', 'orWhere', 'join', 'leftJoin', 'limit', 'forUpdate', 'orderBy', 'select', 'update']) q[m] = jest.fn(() => q);
+    q.insert = jest.fn((data) => ({ returning: jest.fn(async () => [{ id: 'i1', ...data }]) }));
+    q.then = (resolve, reject) => Promise.resolve(rows).then(resolve, reject);
+    return q;
+  });
+  return looked;
+}
+
+const VISIT = { id: 'v1', customer_id: 'c1', service_type: 'Dead Rodent Removal & Sanitation', same_day_fee: '75.00' };
+const line = (price, description = 'Dead Rodent Removal & Sanitation') => ({ client_id: 'v', description, quantity: 1, unit_price: price });
+async function bill({ visit = VISIT, lineItems = [line(669)], discounts = [] } = {}) {
+  const looked = setup({ visit, discounts });
+  const invoice = await InvoiceService.create({ customerId: 'c1', scheduledServiceId: 'v1', title: 'Visit', lineItems, discountIds: discounts.map((d) => d.id) });
+  const lines = typeof invoice.line_items === 'string' ? JSON.parse(invoice.line_items) : invoice.line_items;
+  return { invoice, looked, lines: lines.map((l) => [l.description, Number(l.amount)]) };
+}
+
+afterEach(() => { delete process.env.GATE_DISCOUNT_STACKING; });
+
+test('the fee is its own line and the total does not move', async () => {
+  const { invoice, lines } = await bill();
+  expect(lines).toEqual([['Dead Rodent Removal & Sanitation', 594], ['Same-Day Service Fee', 75]]);
+  expect(Number(invoice.total)).toBe(669);
+});
+
+test.each(['true', undefined])('10%% off takes $59.40 off the work and nothing off the fee (stacking %s)', async (gate) => {
+  if (gate) process.env.GATE_DISCOUNT_STACKING = gate;
+  const { invoice } = await bill({ discounts: [PERCENT] });
+  expect(Number(invoice.discount_amount)).toBe(59.4);
+  expect(Number(invoice.total)).toBe(609.6);
+});
+
+test('a visit without the fee keeps one line', async () => {
+  const { lines } = await bill({ visit: { ...VISIT, same_day_fee: null }, lineItems: [line(594)] });
+  expect(lines).toEqual([['Dead Rodent Removal & Sanitation', 594]]);
+});
+
+test('another service is billed as before, without looking up a fee', async () => {
+  const { lines, looked } = await bill({ lineItems: [line(120, 'Quarterly Pest Control')] });
+  expect(lines).toEqual([['Quarterly Pest Control', 120]]);
+  expect(looked).toEqual([]);
+});
