@@ -150,6 +150,7 @@ jest.setTimeout(60000);
     expect(aroundCounts('Zorvex 1½ gallons', ['Zorvex 1 gallons'])).toEqual({ missing: 'Zorvex 1 gallons' });
     expect(aroundCounts('1,200 lb of fernbrook', ['200 lb of fernbrook'])).toEqual({ missing: '200 lb of fernbrook' });
     expect(aroundCounts('zorvex 2 jugs', ['zorvex 2 jugs', '2 jugs'])).toEqual({ missing: '2 jugs' });
+    expect(aroundCounts('zorvex 50% full jug', ['zorvex 50 full jug'])).toEqual({ missing: 'zorvex 50 full jug' });
   });
 
   test("a name's own digits are never the amount, and a word nobody knows is asked about", () => {
@@ -159,6 +160,8 @@ jest.setTimeout(60000);
     expect(readAmount('Mefenoxam 2/3 gallons', mef).amount).toBeCloseTo(2 / 3);
     expect(readAmount('Mefenoxam 2 AQ, 2 jugs', mef)).toMatchObject({ amount: 2, unit: 'container' });
     expect(readAmount('Mefenoxam 2 1/2 gallons', mef)).toEqual({ ask: 'several' });
+    expect(readAmount('Mefenoxam 2-1/2 gallons', mef)).toEqual({ ask: 'several' });
+    for (const words of ['Fernbrook 50 lb x2', 'Fernbrook x2 50 lb bags']) expect(readAmount(words, ['Fernbrook'])).toHaveProperty('ask');
     expect(readAmount('3 traps left', ['Snap Trap'])).toMatchObject({ amount: 3, words: '' });
     expect(readAmount('3 cases of snap traps', ['Snap Trap'])).toMatchObject({ ask: 'unit', words: 'cases' });
     expect(readAmount('a third of a jug of zorvex', ['Zorvex'])).toEqual({ ask: 'words', words: 'third' });

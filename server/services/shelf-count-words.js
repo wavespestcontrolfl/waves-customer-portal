@@ -64,11 +64,13 @@ const NONE_WORDS = new Set(('none empty out no more any left container fl_oz oz 
 const isNone = (words, bare, names) => (words.match(NONE_RE) || []).length === 1 && !NOT_EMPTY_RE.test(`${words} ${bare}`) && !/\b(?:none|empty|out|no)\b/.test(clean(names.join(' '))) && !strangeWords(words, names, NONE_WORDS).length;
 
 const UNIT_WORDS = '(?:fl|oz|ounce|gal|gallon|quart|qt|pint|pt|pound|lb|gram|gm|g|kg|ml|liter|litre|l|each|piece|bag|jug|bottle|tube|can|pail|bucket|container)s?\\b';
-const MORE_NUMBER_RE = new RegExp(`^\\s+(?:[\\d.]|and\\b|half|quarter|hundred|dozen|${[...ONES, ...TENS].join('|')})`);
+const MORE_NUMBER_RE = new RegExp(`^[\\s-]+(?:[\\d.]|and\\b|half|quarter|hundred|dozen|${[...ONES, ...TENS].join('|')})`);
 
 /** The words without the numbers of the product's own name ("7.9 F", "90/10", "91-0-13", "XLR8"): those are never the amount. */
 function withoutNameNumbers(text, names) {
   const own = lower(names.join(' ')).match(/\d[\w./-]*/g) || [];
+  // "XLR8" in the name is no amount; "x2" beside it is one.
+  const codes = new Set(clean(names.join(' ')).match(/\b[a-z]+\d[a-z0-9]*\b/g));
   const strengths = new RegExp(`\\b${N}\\s*(?:%|percent\\b|(?:${CODES}|se|me|sp|tg|f)\\b)`, 'g');
   // A plain number that runs into another one ("Mefenoxam 2 1/2 gallons") could be the name's or the amount's: it stays, on its own.
   // So does one with a container behind it: an alias's "25 refills" never takes the 25 out of "25 sachets".
@@ -78,7 +80,7 @@ function withoutNameNumbers(text, names) {
   const grades = (lower(names.join(' ; ')).match(/\d+(?:\.\d+)?\s*[gl]\b/g) || []).map((grade) => new RegExp(`(?<![\\w./])${grade.replace('.', '\\.').replace(/\s*([gl])$/, '\\s*$1')}\\b`, 'g'));
   const said = grades.reduce((words, grade) => words.replace(grade, ' '), clean(text));
   return own.reduce((words, number) => words.replace(new RegExp(`(?<![\\w./])${number.replace(/[.\\/-]/g, '\\$&')}(?![\\w/]|\\.\\d|\\s*${UNIT_WORDS})`, 'g'), drop(number)), said)
-    .replace(ANALYSIS_RE, ' ').replace(strengths, ' ').replace(/\b[a-z]+\d[a-z0-9]*\b/g, ' ');
+    .replace(ANALYSIS_RE, ' ').replace(strengths, ' ').replace(/\b[a-z]+\d[a-z0-9]*\b/g, (code) => (codes.has(code) ? ' ' : code));
 }
 
 /** The words that are neither small nor the product's own. A case, a box or a pack never counts as its own. */
@@ -134,7 +136,7 @@ function unknownIn(text, known) {
 }
 
 /** The words of a message, numbers in one form ("1½" and "1 1/2" are the same). */
-const spoken = (text) => STEPS.slice(0, 2).reduce((said, [pattern, to]) => said.replace(pattern, to), clean(text)).match(new RegExp(`\\d+(?:\\.\\d+)?(?:/\\d+)?[a-z]*|[a-z0-9]+|${SIGN_RE.source}`, 'gu')) || [];
+const spoken = (text) => STEPS.slice(0, 2).reduce((said, [pattern, to]) => said.replace(pattern, to), clean(text)).match(new RegExp(`\\d+(?:\\.\\d+)?(?:/\\d+)?[a-z]*|[a-z0-9]+|%|${SIGN_RE.source}`, 'gu')) || [];
 // Words that may follow "no Zorvex" outside its quote. Any other may be its end ("no Zorvex count today").
 const JOINING = new Set('and also then next now please thanks thank you ok okay so um uh'.split(' '));
 
