@@ -2090,8 +2090,7 @@ export default function CreateProjectModal({
     known: { profile: wdoPropertyProfile, history: wdoHistory }, onProperty: fillFromProperty, onHistory: fillFromHistory,
     reportId: createdProject?.id, customerId, visitId: defaultScheduledServiceId, address: findings.property_address,
   });
-  const fillsCertificate = [isCertificate, visitCustomer, savedReport.status === 'ready', !showDraftPrompt].every(Boolean);
-  const certificate = useCertificateAnswers({ active: fillsCertificate, resumed: Boolean(resumeProjectId), customer: selectedCustomer, projectDate, warrantyType: findings.warranty_type, setFindings });
+  const certificate = useCertificateAnswers({ active: [isCertificate, visitCustomer, savedReport.status === 'ready', !showDraftPrompt].every(Boolean), resumed: Boolean(resumeProjectId), customer: selectedCustomer, projectDate, warrantyType: findings.warranty_type, setFindings });
   const dateBox = <Row field={{ key: 'project_date', type: 'date', label: DATE_LABELS[projectType] || 'Inspection / project date' }} id="create-project-date" value={projectDate} onChange={setProjectDate} />;
 
   function renderField(field, previous) {
