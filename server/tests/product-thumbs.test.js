@@ -84,6 +84,17 @@ test.each([
   ['Victor Expanded Trigger Rat Snap Trap', 'victor-expanded-trigger-rat'], ['Zylam Insecticide', 'zylam-liquid'],
 ])('%s has its picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
 
+// The Equipment page's machines, by the names on their rows.
+test.each([
+  ['Udor KAPPA-55/GR5 Pump + Honda GX160', 'udor-kappa-55-gr5-honda-gx160'], ['Udor KAPPA-55/GR5 & Honda GX160 Engine Assembly', 'udor-kappa-55-gr5-honda-gx160'],
+  ['Udor KAPPA-18/12-HP Volt Diaphragm Pump', 'udor-kappa-18-12-hp'], ['Hannay Powered Hose Reel', 'hannay-electric-hose-reel'],
+  ['Hannay Reel #1 + 300ft Line', 'hannay-electric-hose-reel'], ['FlowZone Typhoon 2.5 #1', 'flowzone-typhoon-2-5'],
+  ['110-Gallon Spray Tank #2', '110-gallon-spray-tank'], ['LESCO Lawn Spray Gun', 'lesco-lawn-spray-gun'],
+])('%s shows its machine', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
+
+test.each(['FlowZone Typhoon 3', 'FlowZone soil injector kit', 'Udor KAPPA-55/GR8', 'LESCO MAG1 Original Spray Gun', 'Ford Transit 250 AWD', '65-Gallon Fresh Water Tank'])(
+  '%s has no picture', (name) => { expect(productThumb(name)).toBeNull(); });
+
 // Sister products: another formulation, analysis or brand that must stay blank until it has its own picture.
 test.each([
   'Aloft LC SC', 'Aloft GC G', 'Artavia Xcel', 'Atticus Talak G', 'Talak 25.1 XTS', 'Bifen L/P', 'Cyper WSP', 'Conserve Naturalyte',

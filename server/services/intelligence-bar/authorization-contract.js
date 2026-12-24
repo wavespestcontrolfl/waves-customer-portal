@@ -65,6 +65,8 @@ const IRREVERSIBLE_TOOL_NAMES = new Set([
   'request_standard_payout',
   'cancel_pending_payout',
   'run_seo_pipeline',
+  'send_payout',
+  'cancel_payout',
   // A charged late-cancel fee, a voided invoice, and a reversed inspection
   // credit are all real money movement no portal path undoes (Codex
   // round-1 P2) — the status flip alone is editable, but this tool's money
@@ -180,6 +182,9 @@ CURATED_PREVIEW_TOOL_NAMES.add('charge_saved_card');
 CURATED_PREVIEW_TOOL_NAMES.add('apply_account_credit');
 // change_invoice_amounts: its card lines come from its own preview (invoice-amounts-tools.js cardLines). It sends nothing.
 CURATED_PREVIEW_TOOL_NAMES.add('change_invoice_amounts');
+// send_payout / cancel_payout: their card lines come from their own preview (payout-tools.js cardLines). No customer is contacted.
+CURATED_PREVIEW_TOOL_NAMES.add('send_payout');
+CURATED_PREVIEW_TOOL_NAMES.add('cancel_payout');
 // switch_visit_to_annual_prepay: its card lines come from its own preview (prepay-switch-tools.js cardLines). It sends nothing.
 CURATED_PREVIEW_TOOL_NAMES.add('switch_visit_to_annual_prepay');
 // schedule_sms: its card lines come from its own preview (schedule-sms-tools.js cardLines): the exact text, who and when.
@@ -244,6 +249,8 @@ const BILLING_TOOL_NAMES = new Set([
   'charge_saved_card',
   'apply_account_credit',
   'change_invoice_amounts',
+  'send_payout',
+  'cancel_payout',
 ]);
 
 const ACTION_LABELS = {
@@ -285,6 +292,8 @@ const ACTION_LABELS = {
   charge_saved_card: 'Charge a saved card or bank account',
   apply_account_credit: 'Pay an invoice with account credit',
   change_invoice_amounts: 'Change the amounts on an invoice (sends nothing)',
+  send_payout: 'Send Stripe money to the bank',
+  cancel_payout: 'Cancel a pending payout',
   switch_visit_to_annual_prepay: 'Switch a customer to annual prepay (unpaid prepay invoice; sends nothing)',
   schedule_sms: 'Schedule a text to a customer',
   edit_invoice: 'Edit an invoice’s title, notes or due date (sends nothing)',
@@ -372,6 +381,9 @@ const OWN_CARD_LINES = {
   apply_account_credit: (p) => require('./apply-credit-tools').cardLines(p),
   // Every line that changes, the old and new total, tax, and what follows.
   change_invoice_amounts: (p) => require('./invoice-amounts-tools').cardLines(p),
+  // The amount, speed, fee, what stays, and any payout already on its way.
+  send_payout: (p) => require('./payout-tools').cardLines(p),
+  cancel_payout: (p) => require('./payout-tools').cardLines(p),
 };
 
 // Tools that contact the customer only when their preview says so (notifies_customer), and how the card says it.

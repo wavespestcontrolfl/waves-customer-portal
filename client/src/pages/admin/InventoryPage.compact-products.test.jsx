@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import InventoryPage from './InventoryPage';
+import { formatStockText } from './inventoryCompactHelpers';
 import { IntelligenceBarPageDataProvider } from '../../hooks/useIntelligenceBarPageData';
 
 vi.mock('../../hooks/useRenderedTabBeacon', () => ({ default: () => {} }));
@@ -98,6 +99,24 @@ afterEach(() => {
 });
 
 describe('Inventory compact layout and products controls', () => {
+  it.each([
+    ['gal', '1 gal', '0 gal'],
+    [null, '2.5 gal', '0 gal'],
+    [null, '25 lb', '0 lb'],
+    [null, '16 oz', '0 oz'],
+    [null, '96 fl oz', '0 fl oz'],
+    [null, '400 mL (13.52 fl oz)', '0 ml'],
+    [null, '4 x 30g tubes', '0 g'],
+    [null, '100 count', '0 each'],
+    [null, null, '0'],
+  ])('reads uncounted stock with unit %s and size %s as %s', (inventoryUnit, containerSize, text) => {
+    expect(formatStockText({ inventoryOnHand: null, inventoryUnit, containerSize })).toBe(text);
+  });
+
+  it('never gives a counted amount its package unit', () => {
+    expect(formatStockText({ inventoryOnHand: 5, inventoryUnit: null, containerSize: '1 gal' })).toBe('5');
+  });
+
   it.each(['admin', 'technician'])('lists only what is in stock from the In Stock tab between All and Low Stock (%s)', async (role) => {
     mount('tab=products', role);
     const inStock = await screen.findByRole('button', { name: 'In Stock 5' });
@@ -211,15 +230,14 @@ describe('Inventory compact layout and products controls', () => {
     expect(screen.getByRole('button', { name: 'Synthetic barrier concentrate' })).toBeInTheDocument();
   });
 
-  it('renders null stock as unknown dash, expands and closes row details in place, and preserves delete confirmation', async () => {
+  it('shows uncounted stock as 0 with its unit, expands and closes row details in place, and preserves delete confirmation', async () => {
     mount('tab=products', 'admin');
     const toggle = await screen.findByRole('button', { name: 'Synthetic barrier concentrate' });
     const row = toggle.closest('tr');
     const stockCell = row.querySelector('.inv-cell-stock');
-    expect(stockCell).toHaveTextContent('—');
-    expect(stockCell).not.toHaveTextContent('0');
+    expect(stockCell).toHaveTextContent(/^0 oz$/);
 
-    // Zero stock stays 0 (never unknown dash) and shows plain "Low stock" text.
+    // Counted zero stock shows plain "Low stock" text.
     const zeroRow = screen.getByRole('button', { name: 'Zero stock bait' }).closest('tr');
     const zeroStock = zeroRow.querySelector('.inv-cell-stock');
     expect(zeroStock).toHaveTextContent('0 lb');
