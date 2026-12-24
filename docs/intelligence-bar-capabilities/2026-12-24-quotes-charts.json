@@ -1,0 +1,3 @@
+[
+  {"id":"cbc5313901da86061a5ad19c","module":"quotes","ui":{"file":"client/src/pages/admin/quotes/QuoteCharts.jsx","line":14,"handler":"QuoteChart"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"1xxoJH3vCuR9TWEy58mH24yU4bUaEcuW7_jTU9I-P58","exception":{"review":"client/src/pages/admin/quotes/QuoteCharts.test.jsx; server/tests/quote-charts-postgres.test.js; docs/design/decisions/2026-12-24-section-charts-sit-in-the-section.md","reason":"Read-only: draws the Speed to lead and Results charts in Quotes from GET /admin/leads/analytics/speed and GET /admin/estimates/results. Changes nothing."}}
+]
