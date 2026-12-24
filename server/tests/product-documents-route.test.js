@@ -121,5 +121,24 @@ test('a stored copy that is not a PDF, or never arrives, falls through to the ma
     const bytes = readDocument('https://maker.example/23.pdf');
     await jest.advanceTimersByTimeAsync(10 * 1000);
     expect((await bytes).equals(PDF)).toBe(true);
+    // The slow download is cancelled, not left running.
+    expect(PhotoService.getPhotoBuffer.mock.calls.at(-1)[1].signal.aborted).toBe(true);
   } finally { jest.useRealTimers(); }
+});
+
+test('cancelling a storage read stops the download itself', async () => {
+  const { PassThrough } = require('stream');
+  const { S3Client } = require('@aws-sdk/client-s3');
+  const body = new PassThrough();
+  const send = jest.spyOn(S3Client.prototype, 'send').mockResolvedValue({ Body: body, ContentType: 'application/pdf' });
+  try {
+    const stop = new AbortController();
+    const read = jest.requireActual('../services/photos').getPhotoBuffer('product-documents/x.pdf', { maxBytes: 1024, signal: stop.signal });
+    body.write('%PDF-');
+    await new Promise(setImmediate);
+    stop.abort();
+    await expect(read).rejects.toThrow('Storage read aborted');
+    expect(body.destroyed).toBe(true);
+    expect(send.mock.calls[0][1]).toEqual({ abortSignal: stop.signal });
+  } finally { send.mockRestore(); }
 });

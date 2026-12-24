@@ -34,8 +34,9 @@ const copyKey = (url) => `product-documents/${crypto.createHash('sha256').update
 // Null when there is no copy, storage is down or slow, or the file is not a PDF: the maker is asked, as before.
 async function storedCopy(url) {
   let timer;
-  const late = new Promise((resolve) => { timer = setTimeout(resolve, COPY_WAIT_MS, null); });
-  const read = PhotoService.getPhotoBuffer(copyKey(url), { maxBytes: COPY_MAX_BYTES })
+  const stop = new AbortController();
+  const late = new Promise((resolve) => { timer = setTimeout(() => { stop.abort(); resolve(null); }, COPY_WAIT_MS); });
+  const read = PhotoService.getPhotoBuffer(copyKey(url), { maxBytes: COPY_MAX_BYTES, signal: stop.signal })
     .then(({ buffer }) => (buffer.subarray(0, 5).toString('latin1') === '%PDF-' ? buffer : null), () => null);
   return Promise.race([read, late]).finally(() => clearTimeout(timer));
 }
