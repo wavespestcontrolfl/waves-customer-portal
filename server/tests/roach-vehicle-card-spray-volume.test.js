@@ -59,9 +59,9 @@ describe('vehicle roach services have their own cards', () => {
   test('the vehicle job: gel bait, non-repellent and growth regulator; the add-on: gel bait and growth regulator only', () => {
     expect(productsOf(visitNo(4)).sort()).toEqual(['Advion Evolution Cockroach Gel Bait', 'Atticus Antapex WSG', 'Tekko Pro IGR']);
     expect(productsOf(visitNo(5)).sort()).toEqual(['Advion Evolution Cockroach Gel Bait', 'Tekko Pro IGR']);
-    // The live service rows hold the same lists (default_products, read from production 2026-11-26).
-    expect([...visitNo(4).completionDefaultProducts].sort()).toEqual(['Advion Evolution Cockroach Gel Bait', 'Atticus Antapex WSG', 'Tekko Pro IGR']);
-    expect([...visitNo(5).completionDefaultProducts].sort()).toEqual(['Advion Evolution Cockroach Gel Bait', 'Tekko Pro IGR']);
+    // Gel is always optional (owner 2026-12-24): on the card, never a default.
+    expect(visitNo(4).completionDefaultProducts).toEqual(['Atticus Antapex WSG', 'Tekko Pro IGR']);
+    expect(visitNo(5).completionDefaultProducts).toEqual(['Tekko Pro IGR']);
     expect(JSON.stringify(visitNo(5).lineMeta)).not.toMatch(/Antapex/);
     expect(visitNo(5).primary).not.toMatch(/non-repellent/i);
   });
@@ -69,7 +69,8 @@ describe('vehicle roach services have their own cards', () => {
   test('neither card carries the house card\'s rooms, and every line is declared a treatment or not', () => {
     for (const n of [4, 5]) {
       const visit = visitNo(n);
-      const lines = visit.primary.split('\n');
+      const optional = visit.secondary.split('\n');
+      const lines = [...visit.primary.split('\n'), ...optional];
       expect(lines.join(' ')).not.toMatch(/kitchen|bathroom|appliance|plumbing|cabinet/i);
       for (const line of lines) expect(typeof visit.lineMeta[line]?.treatmentApplied).toBe('boolean');
       // The label limits a vehicle adds (Advion 100-1484, Tekko Pro 53883-335; Antapex 91234-401 on the vehicle job).
@@ -77,7 +78,8 @@ describe('vehicle roach services have their own cards', () => {
       expect(visit.notes).toMatch(/never on wiring, switches, screens or other electrical parts; do not wet carpet or seats; test a hidden spot/);
       // Drying and re-entry are steps of every job, never an "if needed" line.
       expect(visit.primary).toMatch(/Doors open until the spray dries; nobody rides and no child seat goes back in until then/);
-      expect(visit.secondary).toBe('');
+      // Only the gel and the glue boards are optional.
+      expect(optional.map((line) => line.slice(0, 29))).toEqual(['Optional: gel bait, small spo', 'Optional: place 2 glue boards']);
     }
     expect(visitNo(4).notes).toMatch(/Antapex WSG, EPA 91234-401/);
     expect(visitNo(5).notes).toMatch(/no non-repellent spray in the vehicle/);
@@ -85,8 +87,8 @@ describe('vehicle roach services have their own cards', () => {
 
   test('the close-out starts each service with its own products', () => {
     const names = (serviceType, serviceKey, isFollowup = false) => resolveCompletionDefaultProductNames({ protocols, serviceType, serviceKey, isFollowup });
-    expect(names('Vehicle German Roach Treatment (2 Visits)', 'vehicle_german_roach')).toMatchObject({ source: 'protocol_visit', names: ['Atticus Antapex WSG', 'Tekko Pro IGR', 'Advion Evolution Cockroach Gel Bait'] });
-    expect(names('Vehicle Roach Add-On', 'vehicle_roach_addon')).toMatchObject({ source: 'protocol_visit', names: ['Tekko Pro IGR', 'Advion Evolution Cockroach Gel Bait'] });
+    expect(names('Vehicle German Roach Treatment (2 Visits)', 'vehicle_german_roach')).toMatchObject({ source: 'protocol_visit', names: ['Atticus Antapex WSG', 'Tekko Pro IGR'] });
+    expect(names('Vehicle Roach Add-On', 'vehicle_roach_addon')).toMatchObject({ source: 'protocol_visit', names: ['Tekko Pro IGR'] });
     // The follow-up has no product list: the growth regulator goes down once.
     expect(names('Vehicle German Roach Treatment (2 Visits)', 'vehicle_german_roach', true).names).toEqual([]);
   });

@@ -9,8 +9,8 @@ const catalog = [product('wsg', 'Atticus Antapex WSG', 'g', '91234-401'), produc
 const plan = (serviceType, over = {}, options = {}) => plannedVisitUse({ serviceType, scheduledDate: '2026-12-28', addons: [], ...over }, { catalog, ...options });
 
 describe('planned visit use', () => {
-  test('a roach visit takes one backpack of each spray; the gel has no set amount, so the visit stays open', () => {
-    expect(plan('Cockroach Control')).toEqual({ items: [{ productId: 'wsg', need: 40, unit: 'g' }, { productId: 'igr', need: 8, unit: 'fl_oz' }], open: true });
+  test('a roach visit takes one backpack of each spray; the optional gel is not planned', () => {
+    expect(plan('Cockroach Control')).toEqual({ items: [{ productId: 'wsg', need: 40, unit: 'g' }, { productId: 'igr', need: 8, unit: 'fl_oz' }], open: false });
   });
   test('where the house mix plans the visit, only its add-on is read', () => {
     expect(plan('Quarterly Pest Control', {}, { hostPlanned: true })).toEqual({ items: [], open: false });
