@@ -156,4 +156,9 @@ it.each([
   expect(screen.getByDisplayValue(method)).toBeTruthy();
   for (const wrong of ['0.4', '0.292', 'Station check', 'Perimeter spray']) expect(screen.queryByDisplayValue(wrong)).toBeNull();
   expect(screen.queryByText(/share one yearly count/)).toBeNull();
+  const most = method === 'Soil drench' ? '1.6' : '0.8';
+  fireEvent.change(screen.getByDisplayValue('0.8'), { target: { value: most } });
+  expect(screen.queryByText(/the most its label allows/)).toBeNull();
+  fireEvent.change(screen.getByDisplayValue(most), { target: { value: '2' } });
+  expect(screen.getByText(new RegExp(`Navigator SC is over ${most} fl oz per gallon`))).toBeTruthy();
 });

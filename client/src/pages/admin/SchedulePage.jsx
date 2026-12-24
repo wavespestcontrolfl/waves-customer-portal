@@ -208,6 +208,7 @@ import {
 import {
   applyTaurusYearlyLimit,
   productForVisit,
+  termiteMixNote,
   productEpaRegNumber,
   taurusYearlyNote,
   taurusYearlyOf,
@@ -19857,7 +19858,7 @@ export function CompletionPanel({
     mixVisit: isRegularPestVisit && protocolCompletionDefaultsSettled,
     countChecked: protocolCompletionDefaultsSettled,
     service,
-  }), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults })].filter(Boolean);
+  }), termiteMixNote(service, selectedProducts), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults })].filter(Boolean);
   if (isMobile) {
     const M = CP_M;
     const font = "'Roboto', Arial, sans-serif";
