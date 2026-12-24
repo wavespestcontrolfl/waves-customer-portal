@@ -56,7 +56,7 @@ afterEach(cleanup);
 
 async function renderPage() {
   render(<MemoryRouter><ReferralsPageV2 /></MemoryRouter>);
-  await screen.findByText('Recent activity');
+  await screen.findByText('All time');
 }
 
 describe('Referrals dialogs and payout feedback', () => {
@@ -73,18 +73,18 @@ describe('Referrals dialogs and payout feedback', () => {
     expect(dialog.contains(document.activeElement)).toBe(true);
     expect(within(dialog).getByRole('combobox', { name: 'WaveGuard tier' })).toBeInTheDocument();
 
-    fireEvent.change(within(dialog).getByLabelText('Customer search'), { target: { value: 'ada' } });
+    fireEvent.change(within(dialog).getByLabelText("Friend's customer record"), { target: { value: 'ada' } });
     const result = await within(dialog).findByRole('button', { name: /Ada Lovelace/ });
     expect(result.tagName).toBe('BUTTON');
     fireEvent.click(result);
-    expect(within(dialog).getByLabelText('Customer search')).toHaveValue('Ada Lovelace');
+    expect(within(dialog).getByLabelText("Friend's customer record")).toHaveValue('Ada Lovelace');
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Convert' }));
     const alert = await within(dialog).findByRole('alert');
     expect(alert).toHaveTextContent('Customer already converted');
     // Dialog and its draft stay open; the primary action is usable again.
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(within(dialog).getByLabelText('Customer search')).toHaveValue('Ada Lovelace');
+    expect(within(dialog).getByLabelText("Friend's customer record")).toHaveValue('Ada Lovelace');
     expect(within(dialog).getByRole('button', { name: 'Convert' })).toBeEnabled();
 
     fireEvent.keyDown(document.activeElement || document.body, { key: 'Escape' });
@@ -101,8 +101,8 @@ describe('Referrals dialogs and payout feedback', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Convert' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Convert' }));
-    const busy = await within(dialog).findByRole('button', { name: 'Converting...' });
-    expect(busy).toBeDisabled();
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Convert' })).toHaveAttribute('aria-busy', 'true'));
+    expect(within(dialog).getByRole('button', { name: 'Convert' })).toBeDisabled();
     release();
     await within(dialog).findByRole('alert');
     expect(within(dialog).getByRole('button', { name: 'Convert' })).toBeEnabled();
@@ -231,7 +231,6 @@ describe('Referrals dialogs and payout feedback', () => {
       });
     await renderPage();
     fireEvent.click(screen.getByRole('button', { name: /^Promoters/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Payouts' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
     const ask = await screen.findByRole('dialog', { name: 'Approve $25.00 payout?' });
     expect(ask).toHaveTextContent("takes $25.00 off Sam Promo's referral balance");
@@ -262,7 +261,7 @@ describe('Referrals dialogs and payout feedback', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Queue/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Convert' }));
     const dialog = await screen.findByRole('dialog');
-    const field = within(dialog).getByLabelText('Customer search');
+    const field = within(dialog).getByLabelText("Friend's customer record");
 
     fireEvent.change(field, { target: { value: 'ada' } });
     fireEvent.click(await within(dialog).findByRole('button', { name: /Ada Lovelace/ }));
@@ -297,7 +296,7 @@ describe('Referrals dialogs and payout feedback', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Queue/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Convert' }));
     const dialog = await screen.findByRole('dialog');
-    const field = within(dialog).getByLabelText('Customer search');
+    const field = within(dialog).getByLabelText("Friend's customer record");
 
     fireEvent.change(field, { target: { value: 'ada' } });
     fireEvent.change(field, { target: { value: 'jor' } });
@@ -318,7 +317,7 @@ describe('Referrals dialogs and payout feedback', () => {
   it('Settings: captions are associated with their controls; toggles name setting and state', async () => {
     await renderPage();
     fireEvent.click(screen.getByRole('button', { name: /^Settings/ }));
-    expect(await screen.findByLabelText('Base URL')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Referral link starts with')).toBeInTheDocument();
     expect(screen.getByLabelText('Invite text')).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Program active' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Program active' })).toBeDisabled();
@@ -338,15 +337,15 @@ describe('Referrals dialogs and payout feedback', () => {
     expect(await screen.findByLabelText('Referrer reward ($)')).toHaveValue(25);
     expect(reward()).toBeDisabled();
     expect(screen.getByLabelText('Minimum payout ($)')).toHaveValue(19.99);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(reward(), { target: { value: '32.55' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toEqual({ referrer_reward_cents: 3255 });
-    await screen.findByRole('button', { name: 'Edit settings' });
+    await screen.findByRole('button', { name: 'Edit' });
 
     // Cancel puts the saved amount back in the box.
-    fireEvent.click(screen.getByRole('button', { name: 'Edit settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(reward(), { target: { value: '9' } });
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(reward()).toHaveValue(32.55);

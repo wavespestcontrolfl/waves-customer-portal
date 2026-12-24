@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { getAdminUser } from '../lib/adminAuth';
 import { checkGlassesCapability, setGlassesActiveStop, subscribeGlassesEvents } from '../native/wavesAdminGlasses';
+import { isFinishedVisit } from '../pages/tech/routeStops';
 import { onStopPhotosChanged, readStopPhotoFile, uploadStopPhotos } from '../lib/glasses-stop-photos';
 
 export function onReturnToApp(run) {
@@ -30,25 +31,32 @@ export function activeGlassesVisit(stop) {
   return onSite.find((service) => service.id === stop.primary?.id) || onSite[0] || null;
 }
 
+/** No other visit of the day is open: he is at the last stop, or everything is closed. A day without visits has no last stop. */
+export function isLastVisitOfDay(stop, services) {
+  const here = new Set(activeGlassesVisit(stop) ? stop.services.map((service) => service.id) : []);
+  return services.length > 0 && services.every((service) => here.has(service.id) || isFinishedVisit(service));
+}
+
 /**
  * Tells the app which visit a glasses press belongs to, from start to finish.
  * A route that is loading or failed to load clears nothing. Returns the stop it was given.
  */
-export function useGlassesActiveStop(stop, { loading, error }) {
+export function useGlassesActiveStop(stop, { loading, error, services = [] }) {
   const ready = !loading && !error;
   const visit = activeGlassesVisit(stop);
   const stopId = visit ? String(visit.id) : null;
   const stopLabel = visit?.customerName || null;
   const customerId = visit?.customerId || visit?.customer_id || null;
+  const isLastOfDay = isLastVisitOfDay(stop, services);
   useEffect(() => {
     if (!ready) return undefined;
     publishVisit(stopId ? { id: stopId, customerName: stopLabel } : null);
     let alive = true;
-    const send = async () => { if ((await checkGlassesCapability()) && alive) await setGlassesActiveStop({ stopId, stopLabel, customerId, staffId: getAdminUser()?.id || null }); };
+    const send = async () => { if ((await checkGlassesCapability()) && alive) await setGlassesActiveStop({ stopId, stopLabel, customerId, staffId: getAdminUser()?.id || null, isLastOfDay }); };
     send();
     const off = onReturnToApp(send);
     return () => { alive = false; off(); };
-  }, [ready, stopId, stopLabel, customerId]);
+  }, [ready, stopId, stopLabel, customerId, isLastOfDay]);
   useEffect(() => () => publishVisit(null), []);
   return stop;
 }

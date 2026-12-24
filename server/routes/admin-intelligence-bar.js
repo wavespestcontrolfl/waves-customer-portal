@@ -80,7 +80,6 @@ const { CUSTOMER_LINK_TOOLS, executeCustomerLinkTool } = require('../services/in
 const { REPRICE_VISITS_TOOLS, executeRepriceVisitsTool, repriceVisitsLive } = require('../services/intelligence-bar/reprice-visits-tools');
 const { BILLING_WRITE_TOOLS, executeBillingWriteTool } = require('../services/intelligence-bar/billing-write-tools');
 const { INVOICE_ACTION_TOOLS, executeInvoiceActionTool, invoiceActionsLive } = require('../services/intelligence-bar/invoice-action-tools');
-const { CALL_RESEARCH_TOOLS, executeCallResearchTool } = require('../services/intelligence-bar/call-research-tools');
 const { CUSTOMER_LIFECYCLE_TOOLS, executeCustomerLifecycleTool, mergeCustomersEnabled, deleteDuplicateCustomerEnabled } = require('../services/intelligence-bar/customer-lifecycle-tools');
 const {
   UI_GATED_WRITE_TOOL_NAMES, WRITE_TWO_STEP_TOOL_NAMES, CONFIRMED_ENDPOINT_WRITE_TOOL_NAMES,
@@ -217,7 +216,6 @@ const CUSTOMER_LINK_TOOL_NAMES = new Set(CUSTOMER_LINK_TOOLS.map(t => t.name));
 const REPRICE_VISITS_TOOL_NAMES = new Set(REPRICE_VISITS_TOOLS.map(t => t.name));
 const BILLING_WRITE_TOOL_NAMES = new Set(BILLING_WRITE_TOOLS.map(t => t.name));
 const INVOICE_ACTION_TOOL_NAMES = new Set(INVOICE_ACTION_TOOLS.map(t => t.name));
-const CALL_RESEARCH_TOOL_NAMES = new Set(CALL_RESEARCH_TOOLS.map(t => t.name));
 const CUSTOMER_LIFECYCLE_TOOL_NAMES = new Set(CUSTOMER_LIFECYCLE_TOOLS.map(t => t.name));
 // Every infra module loads with EVERY admin context (any admin page can ask
 // about deploys, errors, or webhook health) and shares the admin-only guard
@@ -257,10 +255,8 @@ const SEO_QUERY_TOOLS = SEO_TOOLS.filter(t => !SEO_CONFIRMED_ACTION_TOOL_NAMES.h
 // Base toolset for every admin context: core customer/schedule/revenue tools
 // plus read-only comms tools and the email read+reply subset, so SMS/call
 // history and the inbox are visible from any page — not just the
-// Communications/Email pages. Call-research rides here too: voice-of-customer
-// questions ("what do callers say about X?") come from any page, and the
-// tool surfaces only redacted text — no names, no customer ids.
-const BASE_TOOLS = [...TOOLS, ...COMMS_READ_TOOLS, ...EMAIL_SHARED_TOOLS, ...CALL_RESEARCH_TOOLS, ...CUSTOMER_LIFECYCLE_TOOLS];
+// Communications/Email pages.
+const BASE_TOOLS = [...TOOLS, ...COMMS_READ_TOOLS, ...EMAIL_SHARED_TOOLS, ...CUSTOMER_LIFECYCLE_TOOLS];
 
 const AGENT_ESTIMATE_TOOL_NAMES = require('../services/intelligence-bar/agent-estimate-policy');
 const apiToolDefinition = require('../services/intelligence-bar/tool-definition');
@@ -1025,6 +1021,10 @@ const PINNED_DISPLAY_BUILDERS = {
   convert_lead: (params, preview) => (preview?.preview === true && preview.tool === 'convert_lead'
     ? { lead: preview.lead_name, customer: preview.customer_name, phone_email_match: preview.matched_on, sends_to_customer: 'nothing' }
     : null),
+  // send_contract: the card names the document, the customer and the address it goes to.
+  send_contract: (params, preview) => (preview?.preview === true && preview.tool === 'send_contract'
+    ? { name: preview.name, document: preview.title, to: preview.recipient }
+    : null),
   // place_call: the card names who is called and the number dialed.
   place_call: (params, preview) => (preview?.preview === true && preview.tool === 'place_call'
     ? { name: preview.contact ? `${preview.contact} (for ${preview.name})` : preview.name, phone: preview.phone }
@@ -1207,6 +1207,10 @@ const VERIFIED_VERSION_PARAMS = {
   switch_visit_to_annual_prepay: '_verified_prepay_switch_version',
   // place_call binds the person, the number, the staff phone that rings and any call already under way.
   place_call: '_verified_place_call_version',
+  // send_contract binds the document and its last change, the customer, the recipient and the message.
+  send_contract: '_verified_contract_version',
+  // enter_expense binds every field, the category, the deductible amount and the look-alikes shown.
+  enter_expense: '_verified_expense_version',
   // schedule_sms binds the customer, the number, the From number, the text digest and the send time the card showed.
   schedule_sms: '_verified_schedule_sms_version',
   // split_visit binds the stop and every live service on it.
@@ -3552,8 +3556,7 @@ function toolsForContextUngated(context, isAdmin = false, fullAccess = false) {
   }
   if (context === 'comms') {
     // Full comms set already includes the read tools — don't double-load.
-    // Call-research re-added explicitly: this branch bypasses BASE_TOOLS.
-    return [...TOOLS, ...COMMS_TOOLS, ...(isAdmin ? [...EMAIL_SHARED_TOOLS, ...CUSTOMER_LIFECYCLE_TOOLS] : []), ...CALL_RESEARCH_TOOLS, ...infra];
+    return [...TOOLS, ...COMMS_TOOLS, ...(isAdmin ? [...EMAIL_SHARED_TOOLS, ...CUSTOMER_LIFECYCLE_TOOLS] : []), ...infra];
   }
   if (context === 'tax') {
     return [...base, ...TAX_TOOLS, ...infra];
@@ -3563,8 +3566,7 @@ function toolsForContextUngated(context, isAdmin = false, fullAccess = false) {
   }
   if (context === 'email') {
     // Full email set already includes the shared subset — don't double-load.
-    // Call-research re-added explicitly: this branch bypasses BASE_TOOLS.
-    return isAdmin ? [...TOOLS, ...COMMS_READ_TOOLS, ...EMAIL_TOOLS, ...CALL_RESEARCH_TOOLS, ...CUSTOMER_LIFECYCLE_TOOLS, ...infra] : base;
+    return isAdmin ? [...TOOLS, ...COMMS_READ_TOOLS, ...EMAIL_TOOLS, ...CUSTOMER_LIFECYCLE_TOOLS, ...infra] : base;
   }
   if (context === 'banking') {
     return [...base, ...(fullAccess ? BANKING_TOOLS : BANKING_QUERY_TOOLS), ...infra];
@@ -3719,9 +3721,6 @@ function executeToolByName(toolName, input, techContext, actionContext = {}) {
   if (INVOICE_ACTION_TOOL_NAMES.has(toolName)) {
     return executeInvoiceActionTool(toolName, input, actionContext);
   }
-  if (CALL_RESEARCH_TOOL_NAMES.has(toolName)) {
-    return executeCallResearchTool(toolName, input);
-  }
   if (CUSTOMER_LIFECYCLE_TOOL_NAMES.has(toolName)) {
     return executeCustomerLifecycleTool(toolName, input, actionContext);
   }
@@ -3830,6 +3829,8 @@ RULES:
 - Invoice reminders and payment plans (when they are in your tools): pause_invoice_reminders, resume_invoice_reminders and stop_invoice_reminders change one invoice's automatic reminders and send nothing; send_invoice_reminder_now texts and emails the customer the next reminder, and schedule_invoice_send sends the invoice later at a set Eastern time (give send_at_et as YYYY-MM-DDTHH:MM); create_payment_plan records a plan of equal installments and emails the customer the plan confirmation but never charges a card; cancel_payment_plan cancels the active plan. Each shows a confirmation card first. Never promise a plan collects money on its own.
 - Scheduled texts: schedule_sms (when it is in your tools) queues ONE plain text to a customer for a later day and time behind a confirmation card, sent at that minute Eastern. Only 8:00 AM through 7:45 PM Eastern can be scheduled (owner ruling; texts go out on a five-minute check, within about 5 minutes after the time): a later or night time is refused. If the operator did not say AM or PM, ask which; never guess ("at 9" can be morning or evening). "Text them now" is send_sms, not this tool. To see or cancel a queued text use list_queued_messages and cancel_queued_message.
 - En route: mark_en_route (when it is in your tools) marks ONE of today's visits En route behind a confirmation card, and tells the customer their technician is on the way. Look the visit up first; with more than one match, ask which.
+- Documents: send_contract (when it is in your tools) sends ONE document that already exists for a customer, or reminds them about it, behind a confirmation card. Call it without contract_id to see their open documents. If it isn't clear which one, ask. It can't make or change a document: that is done on the Contracts page.
+- Expenses: enter_expense (when it is in your tools) records ONE business expense, behind a confirmation card. Ask for the amount or the date if it wasn't said. Leave the category out unless the operator named one; it answers with the one Waves picked, and you call it again with that name.
 - Calling: place_call (when it is in your tools) calls ONE customer or lead, behind a confirmation card. Waves rings the operator's phone first and dials the person after they press 1. Look the person up first; with more than one match, ask which. Only numbers saved on their record can be called.
 - Splitting a stop: split_visit (when it is in your tools) separates ONE service from the others at its stop, behind a confirmation card. It can't be put back. If it isn't clear which service comes off, ask. Visits can't be grouped.
 - Completing a visit: complete_visit (when it is in your tools) completes ONE of today's regular pest visits or pest re-services, behind a confirmation card. Pass only products, amounts, units, methods and areas the operator said; when it answers with what is missing, ask them. NEVER fill in an amount yourself. Any other visit is completed from its own sheet.

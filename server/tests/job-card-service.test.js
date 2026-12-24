@@ -1958,7 +1958,7 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       deps: { getRecentCalls: async () => [], getHourly: async () => null, protocols: {} },
       now: new Date('2026-09-04T12:00:00Z'),
     });
-    expect(result).toEqual({ serviceId: 'svc1', checkedAt: '2026-09-04T12:00:00.000Z', issues: [{ kind: 'protocol', status: 'unknown', label: 'No products resolved' }], stock: [], products: [] });
+    expect(result).toEqual({ serviceId: 'svc1', checkedAt: '2026-09-04T12:00:00.000Z', issues: [{ kind: 'protocol', status: 'unknown', label: 'No products resolved' }], stock: [], products: [], gear: null });
     expect(update).not.toHaveBeenCalled();
   });
 

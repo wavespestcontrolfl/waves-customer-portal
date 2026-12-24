@@ -25,12 +25,10 @@ import { TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTe
 import { Button, Input } from '../ui';
 
 const WORK = 'rodent trapping';
-// An inspection only may have no trap to photograph.
-const photoSlots = (inspectionOnly) => [
-  { key: 'trapping_traps', label: 'Traps', required: !inspectionOnly, caption: 'A trap in place', photoType: 'progress', reportCaption: 'Traps' },
-  { key: 'trapping_signs', label: 'Signs or way in', required: false, caption: 'Droppings, gnawing or a gap', photoType: 'progress', reportCaption: 'What we found' },
+const PHOTO_SLOTS = [
+  { key: 'trapping_traps', label: 'Traps', caption: 'A trap in place', photoType: 'progress', reportCaption: 'Traps' },
+  { key: 'trapping_signs', label: 'Signs or way in', caption: 'Droppings, gnawing or a gap', photoType: 'progress', reportCaption: 'What we found' },
 ];
-const PHOTO_SLOTS = { completed: photoSlots(false), inspection_only: photoSlots(true) };
 const NO_ANSWERS = { outcome: 'completed', counts: {} };
 const trappingContext = (data) => ({ trapsOut: data?.trapsOut === true });
 
@@ -83,7 +81,7 @@ function TrappingForm(props) {
       work={WORK}
       visitOutcome={form.outcome}
       placeholder="Which rodent, where the traps are, what you saw, what you recommend"
-      slots={PHOTO_SLOTS[form.outcome]}
+      slots={PHOTO_SLOTS}
       state={state}
       heardNames={[...said.rodents, ...said.evidence, ...workFor(visit, said.work)]}
       reportLines={[...said.found, ...said.advice]}

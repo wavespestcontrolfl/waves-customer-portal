@@ -14,7 +14,7 @@
  *  - The search is dark with the gate off and reads only the technician's
  *    own current visit.
  *  - The pick is frozen at completion for every service but WDO, termite
- *    pre-treat, and tree, shrub & palm (blogPostAllowedFor, the
+ *    pre-treat, and palm-only visits (blogPostAllowedFor, the
  *    search's rule too), and one that is not live is an actionable 400
  *    before any write.
  *  - The report shows a frozen post only while the gate is on.
@@ -126,6 +126,7 @@ describe('blogPostAllowedFor', () => {
     ['Liquid Termite Treatment', { serviceKey: 'termite_liquid', projectType: 'termite_treatment' }],
     ['Termite Inspection', { serviceKey: 'termite_inspection' }],
     ['Lawn Care', { serviceKey: 'lawn_care' }],
+    ['Tree & Shrub Care', null],
   ])('%s carries a post', (serviceType, profile) => {
     expect(blogPostAllowedFor({ serviceType, profile })).toBe(true);
   });
@@ -137,7 +138,6 @@ describe('blogPostAllowedFor', () => {
     ['Termite Pre-Treatment', { serviceKey: 'termite_pretreatment' }],
     ['WDO Inspection', null],
     ['New Construction Termite Pretreat', null],
-    ['Tree & Shrub Care', null],
     ['Palm Injection', null],
     ['Pest Control', { serviceKey: 'pest_general', requiresProject: true }],
     ['Pest Control', { serviceKey: 'pest_general', projectBacked: true }],
@@ -816,7 +816,7 @@ describe('GET /:serviceId/blog-posts', () => {
   test.each([
     ['WDO Inspection (Termite Letter)', { serviceKey: 'wdo_inspection', projectType: 'wdo_inspection' }],
     ['Pre-Slab Termite Treatment', { serviceKey: 'termite_slab_pretreat', projectType: 'pre_treatment_termite_certificate' }],
-    ['Tree & Shrub Care', { serviceKey: 'tree_shrub_care' }],
+    ['Palm Injection', { serviceKey: 'palm_injection' }],
   ])('%s answers unavailable, as /complete would drop the pick (owner ruling 2026-10-02)', async (serviceType, profile) => {
     process.env.GATE_REPORT_BLOG_POST = 'true';
     mockResolveProfile.mockResolvedValue(profile);

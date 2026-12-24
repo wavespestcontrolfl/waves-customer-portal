@@ -2,12 +2,13 @@
 // Mosquito short form: amounts from the yard, the one question that holds Complete,
 // what is not shown, and /complete bodies checked against the server's own rules.
 import React from 'react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 vi.mock('../../lib/service-photo-recovery', async (original) => ({
   ...(await original()), getServicePhotos: async () => ({ staged: true, photos: [] }),
 }));
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { dropProduct, openLine } from './productLinesTestKit';
 import FastCompleteMosquitoSheet from './FastCompleteMosquitoSheet';
 import { forgetProductPhotos } from '../../lib/productPhotos';
 import activityIndicators from '../../../../server/services/service-report/activity-indicators.js';
@@ -47,15 +48,13 @@ const footer = () => document.querySelector('.tech-visit-complete');
 const page = () => document.querySelector('.tech-visit-form-area').textContent;
 const finish = async () => { expect(footer().disabled).toBe(false); fireEvent.click(footer()); await screen.findByText('Mosquito visit complete'); };
 
-test('a plan visit needs only the standing water answer; amounts come from the yard and nothing read is shown', async () => {
+test('a plan visit asks nothing; amounts come from the yard and nothing read is shown', async () => {
   const { body } = await open();
-  expect(page()).toContain('From the property: 6,500 sq ft of yard, 4.3 gallons');
   expect(page()).toContain('4.7 fl oz');
-  expect(page()).toContain('Any standing water?');
-  expect(footer().disabled).toBe(true);
+  expect(page()).not.toMatch(/standing water\?|None found/i);
+  expect(footer().disabled).toBe(false);
   note('Sprayed the shrubs. Dumped a bucket. Recommend cleaning the gutters.');
   expect(page()).not.toMatch(/From your note|The report will say|How many mosquitoes|Can’t take the photos/);
-  tap('Found it, dumped it');
   await finish();
   const sent = body();
   expect(sent.products.map((row) => [row.productId, row.totalAmount, row.areaValue])).toEqual([['poly', 4.7, 6500], ['tekko', 4.3, 6500]]);
@@ -66,15 +65,19 @@ test('a plan visit needs only the standing water answer; amounts come from the y
 
 test('a one-time spray with a changed amount and a dunk sends a typed record the server accepts', async () => {
   const { body } = await open({ typed: true });
-  tap('None found');
+  note('Standing water by the shed.');
   tap(/Summit Mosquito Dunk/);
-  expect(page()).toContain('You used a dunk, but standing water says None found.');
-  tap('Found it, couldn’t dump it');
-  tap('Used a different amount');
+  // An optional extra: a tap on its open line takes it off, so it has no "Didn't use".
+  expect(within(openLine('Summit Mosquito Dunk Tablets')).queryByRole('button', { name: /Didn.t use/ })).toBeNull();
+  tap(/^Summit Mosquito Dunk/);
+  expect(screen.queryByLabelText('Dunks')).toBeNull();
+  tap(/^Summit Mosquito Dunk/);
+  tap(/^Suspend Polyzone/);
   type('Gallons sprayed', '');
   expect(page()).toContain('How many gallons did you spray?');
   type('Gallons sprayed', '2');
   expect(page()).not.toContain('From the property');
+  tap(/^Summit Mosquito Dunk/);
   type('Dunks', '0');
   expect(page()).toContain('How many dunks did you use?');
   type('Dunks', '2');
@@ -85,13 +88,30 @@ test('a one-time spray with a changed amount and a dunk sends a typed record the
   expect(activityIndicators.validateTypedFindings({ ...structuredFindings, expectedType: 'mosquito_event', enforceRequired: true })).toEqual({ ok: true, errors: [], missing: [] });
 });
 
+test('a one-time spray whose note says nothing about water is a record the server accepts', async () => {
+  const { body } = await open({ typed: true });
+  note('Sprayed the shrubs.');
+  await finish();
+  const { structuredFindings } = body();
+  expect(structuredFindings.values).toEqual({ treatment_completed: 'Barrier treatment', treatment_zones: 'Shrubs & ornamentals' });
+  expect(activityIndicators.validateTypedFindings({ ...structuredFindings, expectedType: 'mosquito_event', enforceRequired: true })).toEqual({ ok: true, errors: [], missing: [] });
+});
+
+test('a plan visit whose note says nothing about water is one the server accepts', async () => {
+  const { body } = await open();
+  note('Sprayed the shrubs.');
+  await finish();
+  const sent = body();
+  expect(sent.structuredObservations).toEqual([]);
+  expect(closeouts.validateSpecialtyClosureCombination('mosquito_monthly', { observations: [], actions: sent.protocolActionsCompleted, productCount: 2, visitOutcome: 'completed' })).toBeNull();
+});
+
 test('with no size the tech types the gallons; a visit with no spray needs none', async () => {
   const { body } = await open({ yardSqft: null });
-  tap('None found');
   expect(page()).toContain('How many gallons did you spray?');
-  expect(screen.getByLabelText('Gallons sprayed').value).toBe('');
-  tap(/Suspend Polyzone/);
-  tap(/Tekko Pro/);
+  expect(within(openLine('Suspend Polyzone')).getByLabelText('Gallons sprayed').value).toBe('');
+  dropProduct('Suspend Polyzone');
+  dropProduct('Tekko Pro IGR');
   await finish();
   expect(body()).toMatchObject({ products: [], protocolActionsCompleted: ['Inspection and source assessment only'] });
 });
@@ -105,4 +125,50 @@ test('a product the tech adds shows its picture beside its name', async () => {
   const editor = screen.getByRole('group', { name: 'Synthetic extra' });
   await waitFor(() => expect(editor.querySelector('img')?.getAttribute('src')).toBe('https://signed.example/extra'));
   forgetProductPhotos();
+});
+
+// The tip, trapping and termite sheets share this section (VisitTipAndPost).
+describe('the tip and the blog post', () => {
+  const POST = { id: 'post-1', title: 'Where mosquitoes breed', url: 'https://www.wavespestcontrol.com/mosquito/where-they-breed/' };
+  const tipsLibrary = {
+    available: true, lastSent: {}, conditions: {}, blogPosts: { m_water: POST },
+    groups: [{ id: 'water', label: 'Water', tips: [{ id: 'm_water', label: 'Tip out water', keywords: [], copy: 'Tip out standing water.' }] }],
+  };
+  const openWith = async (blog) => {
+    const calls = [];
+    const request = vi.fn(async (path, options) => {
+      calls.push({ path, options });
+      if (path.endsWith('/mosquito/fast-context')) return { enabled: true, eligible: true, reason: null, service: VISIT, wrapUp: false, products: PRODUCTS, typed: false, yardSqft: 6500 };
+      if (path.endsWith('/tech-tips')) return tipsLibrary;
+      if (path.includes('/blog-posts')) return blog;
+      return { success: true };
+    });
+    render(<FastCompleteMosquitoSheet service={SERVICE} request={request} operatorId="tech-1" onClose={vi.fn()} onCompleted={vi.fn()} onFullForm={vi.fn()} />);
+    await screen.findByRole('button', { name: 'Remove tip' });
+    await waitFor(() => expect(screen.queryByText(/Checking for an unfinished/)).toBeNull());
+    return { body: () => JSON.parse(calls.findLast((call) => call.path.endsWith('/complete')).options.body) };
+  };
+
+  test('the sheet opens with both, and both are sent', async () => {
+    const { body } = await openWith({ available: true, posts: [POST] });
+    await waitFor(() => expect(page()).toContain('Where mosquitoes breed'));
+    await finish();
+    expect(body()).toMatchObject({ techTips: { ids: ['m_water'] }, blogPostId: 'post-1' });
+  });
+
+  test('taking the tip off takes its post off too', async () => {
+    const { body } = await openWith({ available: true, posts: [POST] });
+    await waitFor(() => expect(page()).toContain('Where mosquitoes breed'));
+    tap('Remove tip');
+    expect(page()).not.toContain('Where mosquitoes breed');
+    await finish();
+    expect(body()).not.toHaveProperty('blogPostId');
+  });
+
+  test('a visit that carries no post shows no blog bar and sends none', async () => {
+    const { body } = await openWith({ available: false });
+    expect(screen.queryByLabelText('Search the Waves blog')).toBeNull();
+    await finish();
+    expect(body()).not.toHaveProperty('blogPostId');
+  });
 });

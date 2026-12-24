@@ -106,6 +106,18 @@ describe('Send assessment on the Complete assessment sheet', () => {
     expect(builds(request)).toHaveLength(0);
   });
 
+  test('a lawn build carries what staff typed; pest offers no box', async () => {
+    const request = await openSection();
+    const box = () => section().queryByLabelText('What should we know? (optional)');
+    fireEvent.click(section().getByRole('button', { name: 'Pest' }));
+    expect(box()).toBeNull();
+    fireEvent.click(section().getByRole('button', { name: 'Lawn' }));
+    fireEvent.change(box(), { target: { value: ' New sod by the pool. ' } });
+    fireEvent.click(buildButton());
+    await waitFor(() => expect(builds(request)).toHaveLength(1));
+    expect(builds(request)[0].body.note).toBe('New sod by the pool.');
+  });
+
   test('the build sends this visit and the picked photos, then links to the review of what was built', async () => {
     const request = await openSection();
     fireEvent.click(section().getByRole('button', { name: 'Lawn' }));

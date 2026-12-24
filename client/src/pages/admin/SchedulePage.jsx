@@ -13471,7 +13471,7 @@ export function CompletionPanel({
   const [selectedTipIds, setSelectedTipIds] = useState([]);
   const [customTip, setCustomTip] = useState("");
   // A Waves blog post for the customer (GATE_REPORT_BLOG_POST): every service
-  // but WDO, termite pre-treat, lawn and tree, shrub & palm; the search
+  // but WDO, termite pre-treat and palm-only visits; the search
   // answers available:false elsewhere and while the switch is off.
   // Whether the server offers the blog search for this visit: "checking"
   // until it answers, then "yes" or "no"; "unknown" when it could not be
@@ -14998,11 +14998,10 @@ export function CompletionPanel({
 
   // The blog search is offered wherever the server answers available (an
   // empty query reads nothing but the visit): only where /complete keeps the
-  // pick, every service but WDO, termite pre-treat and tree, shrub & palm
-  // (blogPostAllowedFor). The tree, shrub & palm forms never ask: another
-  // lane owns those completions. Lawn asks too (tips with facts, owner
-  // 2026-10-24, decision 6).
-  const blogPostLineExcluded = ["tree_shrub", "palm"].includes(serviceLineForCloseout);
+  // pick, every service but WDO, termite pre-treat and palm-only visits
+  // (blogPostAllowedFor). Lawn asks too (owner 2026-10-24, decision 6), and
+  // tree & shrub (owner 2026-12-24).
+  const blogPostLineExcluded = serviceLineForCloseout === "palm";
   useEffect(() => {
     setBlogPost(null);
     setBlogPostFrom(null);
@@ -17402,6 +17401,11 @@ export function CompletionPanel({
     return productDimension(catalogRow || { name: sp.name, category: sp.category }) === "liquid";
   }
 
+  // Bait blocks are recorded as blocks ("each"); the server takes their weight off the stock.
+  const isBlockProduct = (product) => productDimension((products || []).find((p) => String(p.id) === String(product.id)) || product) === "block";
+  const countsBlocks = (sp) => isBlockProduct({ id: sp.productId, name: sp.name, category: sp.category });
+  const amountUnitsListed = (sp) => (countsBlocks(sp) ? [...STANDARD_AMOUNT_UNIT_OPTIONS, "each"] : STANDARD_AMOUNT_UNIT_OPTIONS);
+
   // Palm feeds (and bed-only products on a lawn visit) never take the shared
   // property area — on any path that seeds or follows it. The lawn area is a
   // whole-lawn broadcast quantity: only a broadcast method takes it; any other
@@ -17496,6 +17500,7 @@ export function CompletionPanel({
         : perBasisUnit || areaRequirement?.unit === "linear_ft"
           ? ""
           : derivedTotalAmount(prefillRate, prefillArea);
+    const catalogRow = (products || []).find((p) => String(p.id) === String(product.id));
     // A row recorded for an area add-on starts at the add-on's GOVERNED rate, never the catalog default
     // (withGovernedAddOnRate); every other row passes through unchanged.
     return withGovernedAddOnRate(service, product, {
@@ -17511,16 +17516,8 @@ export function CompletionPanel({
         // only recognizable by their active (codex P1 r5). Protocol-added
         // products are serialized without either, so fall back to the loaded
         // catalog row.
-        category:
-          product.category ??
-          product.product_category ??
-          (products || []).find((p) => String(p.id) === String(product.id))?.category ??
-          null,
-        activeIngredient:
-          product.active_ingredient ??
-          product.activeIngredient ??
-          (products || []).find((p) => String(p.id) === String(product.id))?.active_ingredient ??
-          null,
+        category: product.category ?? product.product_category ?? catalogRow?.category ?? null,
+        activeIngredient: product.active_ingredient ?? product.activeIngredient ?? catalogRow?.active_ingredient ?? null,
         epaRegNumber: productEpaRegNumber(product, products),
         rate: prefillRate,
         rateUnit: prefillRateUnit,
@@ -17529,7 +17526,7 @@ export function CompletionPanel({
         // rate, but "Total used" records a real quantity (and inventory
         // deduction can't convert a concentration), so the resolver defaults
         // the amount unit to the base unit before the "/" instead.
-        amountUnit: prefillAmountUnit,
+        amountUnit: isBlockProduct(product) ? "each" : prefillAmountUnit,
         // Per-basis products carry their band's upper bound here (codex P1
         // r18) — the high-rate review is unit-matched (rateUnitsMatch
         // against catalogRateUnit), so the ceiling compares in the label's
@@ -21502,14 +21499,15 @@ export function CompletionPanel({
                         {" "}
                         <option value="" disabled>Unit</option>
                         {offersTsp(sp) ? <option value="tsp">tsp</option> : null}{" "}
+                        {countsBlocks(sp) ? <option value="each">blocks</option> : null}{" "}
                         <option value="oz">oz</option>{" "}
                         <option value="fl_oz">fl oz</option>{" "}
                         <option value="g">g</option>{" "}
                         <option value="lb">lb</option>{" "}
                         <option value="gal">gal</option>{" "}
-                        {catalogUnitOption(baseUnitOf(sp.catalogRateUnit), STANDARD_AMOUNT_UNIT_OPTIONS)}{" "}
+                        {catalogUnitOption(baseUnitOf(sp.catalogRateUnit), amountUnitsListed(sp))}{" "}
                         {sp.amountUnit !== baseUnitOf(sp.catalogRateUnit)
-                          ? catalogUnitOption(sp.amountUnit, STANDARD_AMOUNT_UNIT_OPTIONS)
+                          ? catalogUnitOption(sp.amountUnit, amountUnitsListed(sp))
                           : null}{" "}
                       </select>{" "}
                       {productAreaPickerChoices.length > 0 && (() => {
@@ -23888,14 +23886,15 @@ export function CompletionPanel({
                     {" "}
                     <option value="" disabled>Unit</option>
                     {offersTsp(sp) ? <option value="tsp">tsp</option> : null}{" "}
+                        {countsBlocks(sp) ? <option value="each">blocks</option> : null}{" "}
                     <option value="oz">oz</option>{" "}
                     <option value="fl_oz">fl oz</option>{" "}
                     <option value="g">g</option>{" "}
                     <option value="lb">lb</option>{" "}
                     <option value="gal">gal</option>{" "}
-                    {catalogUnitOption(baseUnitOf(sp.catalogRateUnit), STANDARD_AMOUNT_UNIT_OPTIONS)}{" "}
+                    {catalogUnitOption(baseUnitOf(sp.catalogRateUnit), amountUnitsListed(sp))}{" "}
                         {sp.amountUnit !== baseUnitOf(sp.catalogRateUnit)
-                          ? catalogUnitOption(sp.amountUnit, STANDARD_AMOUNT_UNIT_OPTIONS)
+                          ? catalogUnitOption(sp.amountUnit, amountUnitsListed(sp))
                           : null}{" "}
                   </select>{" "}
                   {productAreaPickerChoices.length > 0 && (() => {

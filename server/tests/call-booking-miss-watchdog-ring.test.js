@@ -477,6 +477,11 @@ describe('the first ring stands alone', () => {
 });
 
 describe('officeClosedCall', () => {
+  test('Confirm on the address box settles the address, not the call', () => {
+    const confirmed = { status: 'resolved', resolution_source: 'human', resolution_rule: 'address_confirmed' };
+    expect(officeClosedCall([confirmed])).toBe(false);
+    expect(officeClosedCall([confirmed, { status: 'resolved', resolution_source: 'human' }])).toBe(true);
+  });
   test('no cards is not closed', () => {
     expect(officeClosedCall([])).toBe(false);
   });

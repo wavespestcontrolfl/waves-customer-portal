@@ -11,6 +11,17 @@ const {
   waitForFonts,
 } = require("./browser");
 const root = path.resolve(__dirname, "../..");
+const paid = (price, on) => ({ price, on });
+// PRICE_MATCH_WEEK=<file> shows another week than this made-up one.
+const weekFixture = () => (process.env.PRICE_MATCH_WEEK ? JSON.parse(fs.readFileSync(process.env.PRICE_MATCH_WEEK, "utf8")) : {
+  from: "2026-11-24", spent: 1000, overpaid: 30, overpaidPct: 0.03, savedFromList: 12, savedFrom: "2026-12-24", rest: [], points: { available: 2000, readOn: "2026-12-01" },
+  week: [{
+    key: "p1", name: "Fixture Termiticide SC 78 fl oz. Bottle", latest: paid(100, "2026-12-20"), lowest: paid(90, "2026-06-01"), overpaidPerUnit: 12, risePerUnit: 10, yearlySaving: 200,
+    best: { price: 88, vendor: "Fixture vendor", generic: "Fixture Generic SC", action: "ask_match", url: "https://example.invalid/generic", shipping: null },
+  }],
+  watch: { endingSoon: [], wentUp: [{ itemNumber: "ZX-1", name: "Fixture regulator, 1 pint", price: 64, up: { quote: 4 }, quote: { price: 60, expiresOn: "2026-12-02", ended: true } }] },
+  myList: [{ key: "p2", name: "Fixture bait", status: "asked", wantedPrice: 20, priceNow: 22, readOn: "2026-12-27" }],
+});
 const output = path.join(root, ".tmp/admin-price-match-foundation");
 
 async function main() {
@@ -91,6 +102,9 @@ async function main() {
         else if (url.pathname.endsWith("/unread-count"))
           body = { count: 0, conversations: 0 };
         else if (key === "POST /api/admin/usage/track") body = { ok: true };
+        else if (key === "GET /api/admin/price-match/week") body = weekFixture();
+        else if (key === "GET /api/tech/dictation/availability") body = { available: false };
+        else if (key === "GET /api/admin/inventory/stats") body = { restockRequests: { open: 0 }, approvals: { pending: 0 } };
         else if (key === "GET /api/admin/price-match/drafts") {
           body = failList
             ? { error: "Synthetic list failure" }
@@ -276,7 +290,7 @@ async function main() {
       await page.getByRole("button", { name: "Retry", exact: true }).click();
       await page.getByText("No drafts in this view.").waitFor();
       const small = await page
-        .locator("main .ui-surface")
+        .locator("main .ui-surface .ui-surface")
         .evaluate((root) =>
           [...root.querySelectorAll("button")]
             .filter(

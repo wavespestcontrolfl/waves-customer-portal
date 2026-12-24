@@ -73,7 +73,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { raiseAdminAlert, cutAtWord, MAX_HEADLINE_CHARS } = require('./admin-alert-compose');
 const { CUSTOMER_STAGES } = require('./customer-stages');
-const { QUIET_AGED_RULE, cardIsNewer } = require('./triage-auto-resolve');
+const { QUIET_AGED_RULE, ADDRESS_CONFIRMED_RULE, cardIsNewer } = require('./triage-auto-resolve');
 const { etParts, parseETDateTime, etDateString, formatETTime } = require('../utils/datetime-et');
 const { callEndedAt } = require('../utils/call-timeline');
 const {
@@ -1147,12 +1147,14 @@ function slotInScanRange(slot, now = new Date()) {
 // still open, so the answer for a call is the same before and after the sweep,
 // unless a person later settled a newer card of the same reason on that call
 // (resolved or dismissed, resolution_source 'human'; cardIsNewer orders them).
+// A card closed by Confirm on the address box settled the address, not the call.
 // `triageRows` must carry id, reason_code, created_at, status, resolution_source
 // and resolution_rule; a row missing created_at or id fails closed (the quiet
 // dismissal stays open).
 function officeClosedCall(triageRows) {
   if (!triageRows.length) return false;
-  const humanSettled = (r) => (r.status === 'resolved' || r.status === 'dismissed') && r.resolution_source === 'human';
+  const humanSettled = (r) => (r.status === 'resolved' || r.status === 'dismissed') && r.resolution_source === 'human'
+    && r.resolution_rule !== ADDRESS_CONFIRMED_RULE;
   const supersededQuiet = (q) => triageRows.some((r) => humanSettled(r) && r.reason_code === q.reason_code && cardIsNewer(r, q));
   const stillOpen = (r) => r.status === 'open' || r.status === 'in_progress'
     || (r.status === 'dismissed' && r.resolution_rule === QUIET_AGED_RULE && !supersededQuiet(r));

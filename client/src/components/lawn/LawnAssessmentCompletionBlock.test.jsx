@@ -90,7 +90,7 @@ describe('LawnAssessmentCompletionBlock', () => {
     new File(['b'], 'closeup.jpg', { type: 'image/jpeg' }),
   ];
 
-  it('its handle runs confirm only when both Front + Close-up photos are in, beside last visit\'s photos and with no score shown or asked for', async () => {
+  it('its handle runs confirm only when the Front photo is in, beside last visit\'s photos and with no score shown or asked for', async () => {
     const ref = React.createRef();
     const onProgress = vi.fn();
     const request = vi.fn(async () => ({
@@ -108,8 +108,8 @@ describe('LawnAssessmentCompletionBlock', () => {
     expect(screen.queryByLabelText(/score/i)).toBeNull();
     expect(screen.getByTestId('lawn-side-by-side-front')).toBeTruthy();
     expect(screen.getByTestId('lawn-side-by-side-close_up')).toBeTruthy();
-    // 0 photos -> canConfirm stays false until Front + Close-up are added.
-    expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ photosReady: false, canConfirm: false, missingPhotoLabel: 'Add Front & Close-up photos' }));
+    // 0 photos -> canConfirm stays false until Front is added.
+    expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ photosReady: false, canConfirm: false, missingPhotoLabel: 'Add Front photo' }));
     ref.current.confirm();
     expect(request.mock.calls.map(([path]) => path)).toEqual(['/admin/lawn-assessment/service/svc-1']);
     const open = vi.spyOn(screen.getByLabelText('Add turf photos'), 'click');
@@ -117,7 +117,7 @@ describe('LawnAssessmentCompletionBlock', () => {
     expect(open).toHaveBeenCalledTimes(1);
   });
 
-  it('a photo still being read from the untagged picker holds Confirm until both Front + Close-up reads land', async () => {
+  it('a photo still being read from the untagged picker holds Confirm until every read lands', async () => {
     const pending = [];
     class HeldFileReader { readAsDataURL() { pending.push(() => { this.result = 'data:image/jpeg;base64,cGhvdG8='; this.onload({ target: { result: this.result } }); }); } }
     class FixtureImage { set src(_v) { this.width = 800; this.height = 600; this.onload(); } }
@@ -343,7 +343,7 @@ describe('LawnAssessmentCompletionBlock', () => {
     const thumbBtn = await screen.findByTestId('lawn-baseline-front-thumb');
     expect(thumbBtn.textContent).toContain('Visit 1');
     expect(thumbBtn.querySelector('img')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Add photo for Front' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add today Front photo' }));
     fireEvent.change(screen.getByLabelText('Add turf photos'), { target: { files: [new File(['x'], 'front.jpg', { type: 'image/jpeg' })] } });
     await screen.findByAltText('Today Front');
     expect(screen.getByTestId('lawn-side-by-side-front').textContent).toContain('Today');

@@ -34,6 +34,8 @@ jest.mock('../routes/estimate-public', () => ({
   ESTIMATE_TOKEN_RE: /^[A-Za-z0-9_-]{15,64}$/,
   isEstimateCustomerViewable: (row) => !row.archived_at && !['draft', 'expired'].includes(row.status),
   isEstimateAcceptActive: (row) => ['sent', 'viewed'].includes(row.status),
+  // The real one-time verdict (the page's and the accept's own), loaded only when a quote needs it.
+  isStructuralOneTimeOnlyEstimate: (...args) => jest.requireActual('../routes/estimate-public').isStructuralOneTimeOnlyEstimate(...args),
 }));
 const mockCallSideBlock = jest.fn(async () => false);
 const mockBlockedUnderLock = jest.fn(async () => false);
@@ -573,6 +575,60 @@ describe('assessmentFirstFor (/data)', () => {
     expect(await assessmentFirstFor(estimate(), { open: true })).toBeNull();
     customerRow = { ...CUSTOMER, zip: '34236' };
     expect(await assessmentFirstFor(estimate(), { open: true })).toBeNull();
+  });
+});
+
+// Owner 2026-12-24: "this should only be for recurring".
+describe('only a quote with a recurring plan offers the free visit', () => {
+  const { assessmentFirstFor, estimateGuardFor } = router._internals;
+  const ONE_TIME = { service: 'one_time_pest', name: 'One-Time Pest Treatment', price: 245 };
+  const PLAN = { name: 'Pest Control', service: 'pest_control', mo: 45 };
+  const quote = ({ plan = [], items = [], ...row }) => estimate({
+    service_interest: 'Pest Control', monthly_total: 0, annual_total: 0,
+    onetime_total: items.reduce((sum, item) => sum + item.price, 0),
+    estimate_data: { result: { recurring: { services: plan }, oneTime: { items } } },
+    ...row,
+  });
+  const oneTime = () => quote({ items: [ONE_TIME] });
+  const OFFER = { url: `/estimate/${TOKEN}/assessment` };
+  const book = () => call(TOKEN, { method: 'POST', body: { date: '2026-11-03', time: '09:00' } });
+
+  test.each([
+    ['recurring house pest', () => quote({ plan: [PLAN], monthly_total: 45, annual_total: 540 })],
+    ['recurring plus one-time work', () => quote({ plan: [PLAN], items: [ONE_TIME], monthly_total: 45, annual_total: 540 })],
+    ['a one-time or recurring choice', () => quote({ plan: [PLAN], items: [ONE_TIME], monthly_total: 45, show_one_time_option: true })],
+    ['a plan priced only in the raw engine lines', () => quote({
+      onetime_total: 245, estimate_data: { engineResult: { lineItems: [{ service: 'pest_control', monthly: 45 }], oneTime: { items: [ONE_TIME] } } },
+    })],
+  ])('%s: offered and booked', async (_label, build) => {
+    estimateRow = build();
+    expect(await assessmentFirstFor(estimateRow, { open: true })).toEqual(OFFER);
+    expect((await book()).status).toBe(200);
+    expect(mockInspection.bookAssessmentVisit).toHaveBeenCalledTimes(1);
+  });
+
+  test('one-time only: not on /data, and the page, the search, the booking and its re-check all refuse', async () => {
+    estimateRow = oneTime();
+    expect(await assessmentFirstFor(estimateRow, { open: true })).toBeNull();
+    expect((await call(TOKEN)).body).toEqual({ state: 'gone' });
+    expect((await call(`${TOKEN}/find-slots`, { method: 'POST', body: { query: 'next tuesday' } })).body).toEqual({ state: 'gone' });
+    expect((await book()).body).toEqual({ state: 'gone' });
+    expect(mockInspection.bookAssessmentVisit).not.toHaveBeenCalled();
+    const trx = jest.fn((table) => Object.assign(tableChain(table), { forShare() { return this; } }));
+    expect(await estimateGuardFor(estimateRow, 'cust-1').revalidate(trx)).toBe('ineligible');
+  });
+
+  test('one-time only with a visit already booked: still the booked state and its reschedule link', async () => {
+    estimateRow = oneTime();
+    mockInspection.findOpenVisit.mockResolvedValue({ id: 'visit-1', scheduled_date: '2026-11-03' });
+    expect((await call(TOKEN)).body).toMatchObject({ state: 'already_booked', rescheduleUrl: '/reschedule/resched-token' });
+  });
+
+  test('a quote that shows neither: offered, and logged', async () => {
+    const logger = require('../services/logger');
+    logger.info.mockClear();
+    expect(await assessmentFirstFor(quote({}), { open: true })).toEqual(OFFER);
+    expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('no recurring plan or one-time price found'));
   });
 });
 

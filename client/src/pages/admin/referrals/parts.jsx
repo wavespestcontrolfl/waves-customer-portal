@@ -1,7 +1,9 @@
 // admin-ui-standard: v1
 // Shared pieces of the Referrals tabs.
 import { MobileActionScope } from "../../../components/admin/AdminMobileActionSlot";
-import { ActionFeedback, Badge, Button, Card, CardHeader, CardTitle, UiSurface } from "../../../components/ui";
+import { PhoneMark } from "../../../components/admin/brandMarks";
+import { ActionFeedback, Badge, Card, CardHeader, CardTitle, UiSurface } from "../../../components/ui";
+import { formatPhone } from "../../../lib/formatPhone";
 
 const MILESTONE_LABELS = {
   advocate: "Advocate",
@@ -18,14 +20,19 @@ export const words = (value) => {
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
 
-export const fc = (c) => "$" + (c / 100).toFixed(2);
+// "$1,416.00" from dollars (fd) or cents (fc). A missing amount reads as $0.00, never $NaN.
+export const fd = (d) => (Number(d) || 0).toLocaleString("en-US", { style: "currency", currency: "USD" });
 
-export const fd = (d) => "$" + parseFloat(d || 0).toFixed(2);
+export const fc = (c) => fd((Number(c) || 0) / 100);
 
 export const friendName = (r) =>
   r.referee_name || `${r.referral_first_name || ""} ${r.referral_last_name || ""}`.trim();
 
-export const promoterName = (r) => (r.promoter_first ? `${r.promoter_first} ${r.promoter_last}` : "--");
+// "" when the referral has no promoter on record.
+export const promoterName = (r) => [r.promoter_first, r.promoter_last].filter(Boolean).join(" ");
+
+// A phone number as the other admin sections show one: the green phone, then (941) 555-0100.
+export const Phone = ({ number }) => <span className="inline-flex items-center gap-2 u-nums"><PhoneMark size={20} />{formatPhone(number)}</span>;
 
 // An overlay's opener takes focus before it opens: WebKit does not always focus a tapped button, and the overlay
 // hands focus back to whatever held it.
@@ -44,7 +51,9 @@ export function PageFrame({ children }) {
   </UiSurface>;
 }
 
+// "Pending" is the normal case in the queue and the payouts, so it is not printed.
 export function StatusTag({ status }) {
+  if (status === "pending") return null;
   return <Badge tone={ATTENTION.has(status) ? "alert" : "neutral"}>{STATUS_LABELS[status] || words(status)}</Badge>;
 }
 
@@ -62,11 +71,4 @@ export function Section({ title, children }) {
 
 export const Empty = ({ children }) => <ActionFeedback className="px-4 py-3">{children}</ActionFeedback>;
 
-export function ErrorRow({ what, onRetry }) {
-  return (
-    <Card role="alert" className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-alert-fg">
-      <span>Could not load {what}. This is not an empty list.</span>
-      {onRetry && <Button onClick={onRetry}>Retry</Button>}
-    </Card>
-  );
-}
+export const ErrorRow = ({ what, onRetry }) => <ActionFeedback error onRetry={onRetry}>Could not load {what}.</ActionFeedback>;

@@ -199,8 +199,8 @@ function AnalyzePhotosDialog({ open, onClose, photos, fixedCustomerId, fixedCust
         ) : null}
         <PhotoPicker photos={photos} selectedKeys={selectedKeys} onToggle={toggle} busy={busy} />
         <div>
-          <label className="block text-14 text-zinc-500 mb-1">Note (optional)</label>
-          <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} disabled={busy} />
+          <label className="block text-14 text-zinc-500 mb-1" htmlFor="analyze-photos-note">{type === "lawn" ? "What should we know? (optional)" : "Notes (optional)"}</label>
+          <Textarea id="analyze-photos-note" rows={2} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} disabled={busy} />
         </div>
         {error ? <div className="text-14 text-alert-fg">{error}</div> : null}
       </DialogBody>

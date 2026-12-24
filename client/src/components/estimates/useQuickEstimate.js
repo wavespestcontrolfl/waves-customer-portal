@@ -10,9 +10,15 @@ const FLEA_OUTSIDE = 'svcFleaExterior';
 const hasHomeSize = (form) => Number(form.homeSqFt) > 0;
 const hasLawnSize = (tool) => Number(tool.form.lotSqFt) > 0 || tool.lawnSqFt > 0;
 
+// Priced from their own inputs when they are the only service (lib/estimate-footprint.js). Everything else needs the
+// home or the lot: Generate refuses without one of them, also when the lawn was measured.
+const PRICED_ALONE = new Set(['svcBedbug', 'svcPreslab', 'svcBoracare', 'svcFoamRecurring', 'svcMisting', 'svcFireAnt', 'svcTickControl']);
+const needsFootprint = (services) => services.length > 1 || (services.length === 1 && !PRICED_ALONE.has(services[0].key));
+
 function sizeQuestion(tool, services) {
   if (tool.lookupStatus.type === 'loading' || tool.lookupStatus.type === '') return null;
   if (services.some((service) => service.size === 'home') && !hasHomeSize(tool.form)) return { field: 'homeSqFt', label: `How many sq ft is the ${tool.commercial ? 'building' : 'home'}?`, number: true, size: true };
+  if (needsFootprint(services) && !hasHomeSize(tool.form) && !(Number(tool.form.lotSqFt) > 0)) return { field: 'lotSqFt', label: 'How many sq ft is the lot?', number: true, size: true };
   if (services.some((service) => service.size === 'lawn') && !hasLawnSize(tool)) return { field: 'measuredTurfSf', label: 'How many sq ft is the lawn?', number: true, size: true };
   return null;
 }
@@ -71,6 +77,9 @@ function useFinish(tool) {
     setSendNext(false);
     void send.current();
   }, [canSend]);
+  // An edit made while it was saving, or right after, leaves no saved version of what is on screen: Send has to be tapped again.
+  const overtaken = sendNext && !tool.saving && !tool.savedId;
+  useEffect(() => { if (overtaken) setSendNext(false); }, [overtaken]);
   return {
     send: async () => {
       if (!tool.savedId && !(await tool.save())) return;

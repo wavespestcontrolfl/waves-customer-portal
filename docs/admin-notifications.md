@@ -236,6 +236,13 @@ customer's message by this rule.
    text rewrites it (latest text as the body, "3 texts from Name" in the title, unread,
    moved to the top) and still pushes; the count restarts once the row was read or done.
    The link keeps its `?thread=<customerId>` prefix, which the thread-read matchers use.
+   One text keeps its own row instead (owner 2026-12-24): "sorry wrong number" from a customer on file
+   (`raiseWrongNumberCheck`, `server/services/messaging/unclear-wrong-number.js`, `dedupeKey`
+   `sms-wrong-number:<MessageSid>`, doneWhen `wrong_number_checked`). It quotes the text and says texts are still on, so
+   that text writes no thread row and only pushes. An answer by text does not close it. A person does, or the sweep class
+   `sms_wrong_number` once that number is suppressed (the 30-day ceiling below still applies). The opt-out alert
+   (`sms-opt-out:<MessageSid>`, `opt_out_reviewed`) closes by class `sms_opt_out` once the customer's own START clears
+   that number (both in `server/services/admin-alert-sms-consent-relevance.js`); a plain STOP alert stays open.
    A number with no customer record texting a website or van-wrap line is one subject too
    (owner screenshot 2026-11-04: two texts from one number rang two rows): its texts share
    one `new_lead` row (`dedupeKey` `sms-tracking-thread:<hash of the number>`, the same
@@ -991,7 +998,7 @@ row's own signals.
 `server/services/procurement/weekly-buy-alert.js`, job `weekly-buy-list`, Monday to Saturday 7:00 AM ET, no gate: it writes admin
 notifications only and orders, texts and charges nothing). ONE alert for everything to buy (owner 2026-12-22, "one combined alert"): a part for
 each technician (and for visits with no technician) with something to buy, a fertilizer-blackout hold or a warning for the Monday-to-Saturday
-week, then "Also low" (`low-stock-list.js`: products low by the schedule's own rule that no list names, with whole packs back to the low level),
+week, then "Also low" (`low-stock-list.js`: products low by the schedule's own rule that no list names, except one marked "Don't restock" in Inventory that no booked visit needs, with whole packs back to the low level),
 then up to 12 products missing a count, unit or container size, which never raise the alert by themselves. Raised under category `system` with
 `bell: true`, headline "Inventory — buy supplies, week of Dec 7" ("check" instead of "buy" when nothing is to be bought: only holds or
 warnings), why "<n> products to buy, preferred store <supply store>, about $<total>, <n> unpriced; <n> held for the fertilizer blackout; <n> warnings to

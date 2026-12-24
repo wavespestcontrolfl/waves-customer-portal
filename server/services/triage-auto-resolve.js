@@ -145,6 +145,8 @@ const QUIET_AGE_DAYS = 7;
 // The resolution_rule the quiet_aged sweep stamps on a card it dismisses. One
 // name for the rule table, the reopen code and the office-closed readers.
 const QUIET_AGED_RULE = 'quiet_aged';
+// Stamped by a person's Confirm on the address box (address-ask-confirm.js), never by this sweep.
+const ADDRESS_CONFIRMED_RULE = 'address_confirmed';
 // not_confirmed's bare-ask fallback (bookingCoversRequest below): how soon
 // after the CARD a live booking must be created to count as the call
 // finally getting scheduled. A booking weeks later is not evidence this
@@ -3306,6 +3308,7 @@ module.exports = {
   QUIET_AGE_CODES,
   QUIET_AGE_DAYS,
   QUIET_AGED_RULE,
+  ADDRESS_CONFIRMED_RULE,
   RULE_NOTES,
   SPAM_AGE_DAYS,
   ADVISORY_AGE_DAYS,

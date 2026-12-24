@@ -39,6 +39,7 @@ import {
   DialogFooter,
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
+import { formatETDateOnly } from "../../lib/timezone";
 import { stageOf } from "./PhotoAssessmentsPage";
 import { ReportEdits } from "./PhotoAssessmentReportEdits";
 
@@ -303,13 +304,26 @@ function LinkDialog({ open, onClose, type, id, onLinked, allowLead = true }) {
   );
 }
 
+// The new-sod date the assessment was given, and how much of the lawn it covers when that is on file.
+function SodRow({ sod }) {
+  if (!sod) return null;
+  const covers = { whole: "(whole lawn)", part: `(${sod.area || "part of the lawn"} only)` }[sod.covers];
+  return <Row label="Sod laid on">{[formatETDateOnly(sod.laid_on, { month: "short", day: "numeric", year: "numeric" }), covers].filter(Boolean).join(" ")}</Row>;
+}
+
 function LawnTechView({ contract }) {
   const findings = Array.isArray(contract?.diagnosis?.findings) ? contract.diagnosis.findings : [];
   if (!findings.length) {
-    return <div className="text-[14px] text-zinc-500">No defensible findings — the report released in minimal mode.</div>;
+    return (
+      <>
+        <SodRow sod={contract?.new_sod} />
+        <div className="text-[14px] text-zinc-500">No defensible findings — the report released in minimal mode.</div>
+      </>
+    );
   }
   return (
     <div className="space-y-3">
+      <SodRow sod={contract.new_sod} />
       {findings.map((f, i) => (
         <div key={f.finding_id || i} className="border border-hairline border-zinc-200 rounded-[14px] p-3">
           <div className="flex items-center gap-2 flex-wrap">

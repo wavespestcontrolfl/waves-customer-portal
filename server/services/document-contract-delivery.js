@@ -412,7 +412,7 @@ async function deliveryOptionsForContract(contract = {}, {
 // Sweep #7765 B2: the local suppression list (a do_not_email row, a manual unsubscribe) blocks the document email
 // the way it blocks a template send. A failed read sends nothing: the operator retries, and the reminder tick
 // releases its claim and tries again on its next run.
-async function assertEmailNotSuppressed(contract, recipient) {
+async function assertEmailNotSuppressed(contract, recipient, { alert = true } = {}) {
   let suppression;
   try {
     suppression = await documentEmailSuppression(DOCUMENT_REQUEST_EMAIL, recipient);
@@ -422,7 +422,7 @@ async function assertEmailNotSuppressed(contract, recipient) {
     throw deliveryError('Could not check the email suppression list. Nothing was sent; try again.', 503, 'EMAIL_PREFLIGHT_UNAVAILABLE');
   }
   if (!suppression) return;
-  await alertBlockedDocumentEmail(DOCUMENT_REQUEST_EMAIL, recipient, suppression);
+  if (alert) await alertBlockedDocumentEmail(DOCUMENT_REQUEST_EMAIL, recipient, suppression);
   throw deliveryError(`Recipient email is suppressed (${suppressionReason(suppression)}).`, 422, 'EMAIL_SUPPRESSED');
 }
 
@@ -456,7 +456,7 @@ function isSameCustomerMailbox(recipient, customerEmail) {
   return Boolean(recipientGoogle && customerGoogle && recipientGoogle === customerGoogle);
 }
 
-async function assertEmailRecipientAllowed(prepared, recipient, thirdParty) {
+async function assertEmailRecipientAllowed(prepared, recipient, thirdParty, options) {
   if (thirdParty && !isValidBareEmail(recipient)) {
     throw deliveryError('Third-party recipient email must be a valid bare email address.', 422, 'THIRD_PARTY_EMAIL_REQUIRED');
   }
@@ -473,16 +473,16 @@ async function assertEmailRecipientAllowed(prepared, recipient, thirdParty) {
       throw deliveryError('Recipient has email notifications disabled.', 422, 'EMAIL_OPTED_OUT');
     }
   }
-  await assertEmailNotSuppressed(prepared.contract, recipient);
+  await assertEmailNotSuppressed(prepared.contract, recipient, options);
 }
 
-async function validatePreparedChannel(prepared, channel) {
+async function validatePreparedChannel(prepared, channel, options) {
   const thirdParty = assertThirdPartyDeliveryAllowed(prepared.contract, channel);
   const recipient = recipientFor(prepared.contract, prepared.customer, channel);
   if (!recipient) {
     throw deliveryError(channel === 'email' ? 'No recipient email is available for this document request.' : 'No recipient phone is available for this document request.', 400, 'DOCUMENT_RECIPIENT_MISSING');
   }
-  if (channel === 'email') await assertEmailRecipientAllowed(prepared, recipient, thirdParty);
+  if (channel === 'email') await assertEmailRecipientAllowed(prepared, recipient, thirdParty, options);
   if (channel === 'sms') {
     const recipientPhone = trustedPhone(recipient);
     const customerPhone = trustedPhone(prepared.customer.phone);
@@ -1081,6 +1081,18 @@ async function deliverDocumentRequestChannels(contractId, req = {}, {
   };
 }
 
+// What a send or a reminder would deliver right now, for a caller that shows it before anyone approves it (the Intelligence
+// Bar's send_contract card). The delivery's own checks and wording; it saves nothing, sends nothing and alerts nobody.
+async function previewDocumentDelivery(contractId, { channel, action }) {
+  const prepared = await prepareDelivery(contractId, {}, { channel, action });
+  const { contract, customer } = prepared;
+  const { smsPurpose } = await deliveryOptionsForContract(contract, { channel, action });
+  const recipient = await validatePreparedChannel(prepared, channel, { alert: false });
+  const args = { contract, customer, action, signingUrl: '[link]' };
+  const email = channel === 'email' ? emailPayload(args) : null;
+  return { contract, customer, recipient, subject: email?.subject || null, text: email ? email.text : smsBody({ ...args, smsPurpose }) };
+}
+
 async function expireDocumentRequests({ now = new Date(), limit = AUTOMATION_BATCH_LIMIT } = {}) {
   const rows = await db('customer_contracts')
     .where({ contract_type: 'document_template' })
@@ -1307,6 +1319,7 @@ module.exports = {
   documentRequestStats,
   deliverDocumentRequest,
   deliverDocumentRequestChannels,
+  previewDocumentDelivery,
   expireDocumentRequests,
   processDueDocumentReminders,
   processDocumentWorkflow,

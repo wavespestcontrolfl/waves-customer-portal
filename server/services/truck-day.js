@@ -1,5 +1,5 @@
 /**
- * The Truck page (/admin/truck): what a truck is short of for today's route.
+ * The Truck page (/admin/truck): what a truck is short of for today's route, or the next day with visits once today's are done.
  * Read-only. Every answer comes from a record; one with no record is left out
  * (gas with no recent tracker reading, tools on a truck with no tool list),
  * because the page never guesses.
@@ -8,13 +8,16 @@ const db = require('../models/db');
 const logger = require('./logger');
 const bouncie = require('./bouncie');
 const truckKit = require('./truck-kit');
+const { gearPhotos } = require('./visit-gear');
 const communityGates = require('./community-gates');
 const { neighborhoodGateEntriesForVisits } = require('./neighborhood-access');
 const accessCodes = require('./access-code-capture');
 const { readEffectivePreferences } = require('./property-preferences-store');
-const { etDateString } = require('../utils/datetime-et');
+const { etDateString, addETDays } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 
 const DONE_STATUSES = ['completed', 'skipped', 'cancelled', 'canceled', 'no_show', 'rescheduled'];
+const NEXT_DAY_LIMIT = 7;
 const GAS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const GAS_CACHE_MS = 5 * 60 * 1000;
 const GAS_WAIT_MS = 4000;
@@ -79,10 +82,10 @@ async function visitsMissingGateCode(visits, conn = db) {
   return missing;
 }
 
-async function truckRow(truck, { conn, now }) {
+async function truckRow(truck, { conn, date }) {
   const [toolsListed, gaps] = await Promise.all([
     truckKit.truckHasKeys(truck.id, conn),
-    truck.technician_id ? truckKit.toolGapsForToday(truck.technician_id, truck, { now, conn }) : [],
+    truck.technician_id ? truckKit.toolGapsForToday(truck.technician_id, truck, { date, conn }) : [],
   ]);
   return {
     id: truck.id, name: truck.name, technicianId: truck.technician_id, technicianName: truck.technician_name,
@@ -90,17 +93,58 @@ async function truckRow(truck, { conn, now }) {
   };
 }
 
-/** `technicianId`: only that technician's truck and visits. Null (the office): every truck. */
-async function truckDay({ technicianId = null, now = new Date(), conn = db } = {}) {
-  const date = etDateString(now);
+// Visits still to do. A held time slot (no customer yet) is not a visit.
+const openVisits = (conn, technicianId) => conn('scheduled_services').whereNotIn('status', DONE_STATUSES).whereNotNull('customer_id').whereNotNull('technician_id')
+  .modify((q) => { if (technicianId) q.where({ technician_id: technicianId }); });
+
+// Today while it has visits left, or a stop someone added that is still ahead (truck-stops.js), else the next day that has some, so a truck can be loaded the night before.
+async function routeDate({ technicianId, now, conn }) {
+  const today = etDateString(now);
+  const { stopAhead } = require('./truck-stops');
+  if (await stopAhead({ technicianId, now, conn })) return today;
+  const row = await openVisits(conn, technicianId).whereBetween('scheduled_date', [today, etDateString(addETDays(now, NEXT_DAY_LIMIT))]).min('scheduled_date as day').first();
+  return row?.day ? dateOnlyString(row.day) : today;
+}
+
+// Staff placed it by hand, whatever became of an automatic order before it.
+const BY_HAND_SQL = "prr.metadata->'lastManualAction'->>'action' = 'mark_ordered'";
+
+// Walk-in stores holding an order that is bought and not received yet: a stop on the way. The store the order was sent to,
+// else the one the product is bought at. The order list has no field for shipped or collected, so a store that only ships is left out by name.
+async function readPickups(conn) {
+  const { liveOrderSql } = require('./procurement/order-dispatch');
+  const { siteOneStop } = require('./truck-stops');
+  const { counterStoresFor, isCounterStore, siteLink } = require('./procurement/order-cart');
+  const rows = await conn('product_restock_requests as prr').leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id').leftJoin('vendors as v', 'v.id', 'vo.vendor_id')
+    .where('prr.status', 'ordered').whereRaw(`(vo.id IS NULL OR ${liveOrderSql('vo')} OR ${BY_HAND_SQL})`).select('prr.product_id', 'prr.metadata', 'v.name', 'v.website');
+  const usual = await counterStoresFor([...new Set(rows.filter((row) => !row.name).map((row) => String(row.product_id)))]);
+  const stores = rows.map((row) => ({ metadata: row.metadata, ...(row.name ? { name: row.name, website: siteLink(row.website) } : usual.get(String(row.product_id))) })).filter((store) => isCounterStore(store.name))
+    .map(({ metadata, ...store }) => (/^siteone\b/i.test(store.name) ? { ...store, ...siteOneStop(metadata?.branchStoreId) } : store));
+  return [...new Map(stores.map((store) => [store.stopKey || store.name, store])).values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// A failed read never holds up the page: it names no store.
+const pickups = (conn) => readPickups(conn).catch((err) => {
+  logger.warn(`[truck-day] orders to pick up not read: ${err.message}`);
+  return [];
+});
+
+/**
+ * `technicianId`: only that technician's truck and visits. Null (the office): every truck. `day`: a day to look ahead at; a past one,
+ * or none, is the next route. Gas and orders to pick up are true now, so they go with the next route only.
+ */
+async function truckDay({ technicianId = null, day = null, now = new Date(), conn = db } = {}) {
+  const next = await routeDate({ technicianId, now, conn });
+  const date = day && day >= etDateString(now) ? day : next;
+  const isNext = date === next;
   const [trucks, visits] = await Promise.all([
     truckKit.trucksOverview(conn, { technicianId }),
-    conn('scheduled_services').where({ scheduled_date: date }).whereNotIn('status', DONE_STATUSES)
-      .modify((q) => { if (technicianId) q.where({ technician_id: technicianId }); }),
+    openVisits(conn, technicianId).where({ scheduled_date: date }),
   ]);
   const holders = [...new Set([...trucks.map((truck) => truck.technician_id), ...visits.map((visit) => visit.technician_id)].filter(Boolean))];
-  const [gas, missingGateCodes] = await Promise.all([gasByTechnician(holders, { conn, now }), visitsMissingGateCode(visits, conn)]);
-  return { date, trucks: await Promise.all(trucks.map((truck) => truckRow(truck, { conn, now }))), gas, missingGateCodes };
+  const { addedStops } = require('./truck-stops');
+  const [gas, missingGateCodes, photos, waiting, added] = await Promise.all([isNext ? gasByTechnician(holders, { conn, now }) : {}, visitsMissingGateCode(visits, conn), gearPhotos(conn), isNext ? pickups(conn) : [], addedStops({ technicianId, date, conn })]);
+  return { date, trucks: await Promise.all(trucks.map((truck) => truckRow(truck, { conn, date }))), gas, missingGateCodes, gearPhotos: photos, pickups: waiting, addedStops: added, gasPrices: require('./gas-stations').available() };
 }
 
 module.exports = { truckDay, _test: { gasOf, visitsMissingGateCode, resetGas: () => { gasRead = null; } } };

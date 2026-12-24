@@ -30,14 +30,12 @@ function settingSections(step2) {
     ]],
     ["Fraud prevention", [
       number("max_referrals_per_month", "Max referrals per month"),
-      number("cooldown_days", "Cooldown days"),
       money("min_payout_cents", "Minimum payout"),
     ]],
     ["Program", [
       toggle("program_active", "Program active"),
-      toggle("auto_credit_enabled", "Auto credit"),
       toggle("require_service_completion", "Require first service"),
-      { key: "base_url", label: "Base URL", type: "text" },
+      { key: "base_url", label: "Referral link starts with", type: "text" },
     ]],
     ["Text templates", [
       long("invite_sms_template", "Invite text"),
@@ -79,7 +77,7 @@ export function SettingsTab({ settings, step2, draft, saving, onDraft, onSave, f
         { key: "save", label: "Save", loading: saving, onClick: onSave },
         { key: "cancel", label: "Cancel", quiet: true, disabled: saving, onClick: () => onDraft(null) },
       ]} />
-      : <Button onClick={() => onDraft({ ...settings })}>Edit settings</Button>}
+      : <Button className="w-full sm:w-auto" onClick={() => onDraft({ ...settings })}>Edit</Button>}
     {settingSections(step2).map(([title, items]) => (
       <Section key={title} title={title}>
         <CardBody className={cn("grid grid-cols-1 gap-4", items[0].type !== "textarea" && "sm:grid-cols-2 lg:grid-cols-3")}>

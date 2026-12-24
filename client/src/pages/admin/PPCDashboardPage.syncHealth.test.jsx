@@ -35,7 +35,7 @@ describe("PPC dashboard load errors and Integrations hub link", () => {
     const reads = (url) => fetch.mock.calls.filter(([called]) => called === url);
     render(<PPCDashboardPage />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Campaigns did not load.");
-    expect(screen.queryByText("No Campaigns Yet")).not.toBeInTheDocument();
+    expect(screen.queryByText("0 active")).not.toBeInTheDocument();
     // Ad health and Call matching have their own reads: one failed read does not hide them.
     // The health card starts its read just after it appears, so wait for it.
     await waitFor(() => expect(reads("/api/admin/ads/health")).toHaveLength(1));
@@ -59,12 +59,14 @@ describe("PPC dashboard load errors and Integrations hub link", () => {
     });
     render(<PPCDashboardPage />);
     expect(await screen.findByRole("button", { name: "Show days for (no campaign) · Google LSA" })).toBeInTheDocument();
-    expect(screen.getByText("No Campaigns Yet")).toBeInTheDocument();
+    // No campaigns: the card keeps its title and count, and there is no "none yet" card.
+    expect(screen.getByRole("heading", { name: "Campaigns" })).toBeInTheDocument();
+    expect(screen.getByText("0 active")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open call matching" })).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith("/api/admin/ads/health", expect.anything());
   });
 
-  it("shows no alert when every load succeeds and links to Settings > Integrations for ad sync status", async () => {
+  it("shows no alert when every load succeeds and links to Integrations for ad sync status", async () => {
     stubFetch({ "/api/admin/ads/campaigns": ok({ campaigns: [CAMPAIGN] }), [RESULTS_URL]: NO_RESULTS });
     render(<PPCDashboardPage />);
     await screen.findByText("Google Search Ads");

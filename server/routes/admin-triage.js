@@ -14,6 +14,7 @@ const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { lockTriageCall } = require('../utils/triage-locks');
 const { addressNoticeAnswer } = require('../services/address-ask-notice');
+const { confirmSelectedAddress } = require('../services/address-ask-confirm');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -1066,6 +1067,22 @@ async function transition(req, res, nextStatus) {
   const result = closed || await transitionCore({ id, nextStatus, note, assignedTo: req.technicianId, expectedUpdatedAt, lineCanGetTexts, lineE164 });
   return sendTransitionResult(res, result, id, closed ? closed.status : nextStatus);
 }
+
+// POST /api/admin/triage/confirm-address   { customer_id, property_id | service_address, address, cards }: address and cards as the box showed them
+// Confirm on the address box of New Appointment and the estimate screen. 409 = it changed; the reply carries the new box.
+router.post('/confirm-address', async (req, res) => {
+  try {
+    if (!UUID_RE.test(String(req.body?.customer_id || ''))) return res.status(400).json({ error: 'customer_id must be a UUID' });
+    const { ok, notice } = await confirmSelectedAddress({
+      conn: db, body: req.body, reasons: ADDRESS_CONFIRMATION_REASONS, actorId: req.technicianId, closeCard: transitionCore,
+    });
+    return res.status(ok ? 200 : 409).json({ ...(ok ? { ok } : { error: 'This changed since you opened it. Check the address again.' }), address_notice: notice });
+  } catch (err) {
+    // Code/name only: a knex message embeds the address in the note.
+    logger.error(`[admin-triage] confirm address failed: ${err.code || err.name || 'error'}`);
+    return res.status(500).json({ error: 'Could not confirm the address' });
+  }
+});
 
 // PUT /api/admin/triage/:id/resolve   { note? }
 router.put('/:id/resolve', async (req, res) => {
