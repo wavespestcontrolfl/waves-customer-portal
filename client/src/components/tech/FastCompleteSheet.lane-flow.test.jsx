@@ -536,6 +536,26 @@ describe('a record the completion takes only beside the work (review of record o
       protocolActionsCompleted: ['Double-pass dethatching completed'],
     });
     expect(request.bodies('/generate-report')[0].actionsCompleted).toEqual(['Double-pass dethatching completed']);
+    // The server takes the declaration only on the services that can owe an application log and use no pesticide.
+    expect(sent).not.toHaveProperty('noPesticideApplied');
+  });
+
+  test('a bed bug heat visit with no product says no pesticide went down; one with a product does not', async () => {
+    const heat = { ...READ, actions: [{ action: 'Heat treatment', quote: 'heat treated' }] };
+    const finish = async (request) => {
+      await generate('Heat treated the master bedroom.');
+      fireEvent.click(await screen.findByRole('button', { name: 'Send and finish' }));
+      await screen.findByTestId('fast-complete-sent');
+      return request.bodies('/complete')[0];
+    };
+    const bare = makeRequest({ laneFacts: heat });
+    await openSheet(bare);
+    expect(await finish(bare)).toMatchObject({ products: [], noPesticideApplied: true });
+    cleanup();
+    const treated = makeRequest({ laneFacts: heat });
+    await openSheet(treated);
+    addProduct('Temprid FX', '2');
+    expect(await finish(treated)).not.toHaveProperty('noPesticideApplied');
   });
 
   test('with no work heard and no product, Complete waits for the pick, which the sheet offers', async () => {
