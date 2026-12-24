@@ -100,8 +100,10 @@ function chooseProduct(count, catalog) {
   return { problem: question(count, 'No product on file fits those words. Which product is it?') };
 }
 
+const unitOnFile = (product) => normalizeInventoryUnit(product.inventory_unit) || parsePackSize(product.container_size)?.unit;
+
 function containerAmount(count, product, { amount, size }) {
-  const unit = normalizeInventoryUnit(product.inventory_unit) || parsePackSize(product.container_size)?.unit;
+  const unit = unitOnFile(product);
   // "4 x 30 g", "4 tubes / 30 g" and "2 x 1 gal jugs" are a box of several: "two" of it could be boxes or jugs.
   const onFile = String(product.container_size || '');
   const several = (onFile.match(/\d+(?:\.\d+)?/g) || []).length > 1 || /\b(?:x|case|box|pack|of)\b/i.test(onFile);
@@ -125,7 +127,7 @@ function countedAmount(count, product) {
   if (!unit) return { problem: question(count, `${said.amount} of what?${counted}`) };
   if (unit === 'container') return containerAmount(count, product, said);
   if (!product.inventory_unit && unitDefinition(unit).dimension === 'ambiguous') return { problem: question(count, 'Is that by weight or fluid ounces?') };
-  if (packageMeasureClash(product, unit) || (product.inventory_unit && !describeInventoryConversion(1, unit, product.inventory_unit).convertible)) {
+  if (packageMeasureClash(product, unit) || (unitOnFile(product) && !describeInventoryConversion(1, unit, unitOnFile(product)).convertible)) {
     return { problem: question(count, `${unitLabel(unit)} doesn't fit this product.${counted} How much is that?`) };
   }
   const setTotal = Number(said.amount.toFixed(4));
@@ -165,7 +167,7 @@ async function previewCounts(input) {
   const counts = Array.isArray(input.counts) ? input.counts.slice(0, MAX_COUNTS + 1) : [];
   if (!counts.length || counts.length > MAX_COUNTS) return { error: `Pass 1 to ${MAX_COUNTS} counts.`, code: 'invalid_input' };
   const catalog = await loadCatalog();
-  const piece = counts.find((raw) => NOT_A_COUNT_RE.test(raw?.said) || (isPiece(raw?.said) && !productsSaid(raw?.said || '', catalog).length));
+  const piece = counts.find((raw) => NOT_A_COUNT_RE.test(raw?.said) || ((isPiece(raw?.said) || /\bno\b/i.test(raw?.said)) && !productsSaid(raw?.said || '', catalog).length));
   if (piece) return { error: `"${piece.said || ''}" is not one whole count, so no count was saved. Copy each count whole, its product and all of its amount together; if they named no product, ask which one. For a purchase, a use or a correction, ask what is on the shelf now.`, code: 'invalid_input' };
   const asked = counts.map((raw) => ({ ...raw, said: String(raw?.said || '').trim() }));
   const read = [];

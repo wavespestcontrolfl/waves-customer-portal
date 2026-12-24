@@ -20,7 +20,7 @@ const AMOUNT_RE = /(?:\b\d+(?:\.\d+)?|\.\d+)\s*(?:fl\.?\s*oz|ounces?|oz|gal(?:lo
 
 // Words that never change what a count means. "Got" alone may be a purchase, so only "have got" is one of them.
 const SMALL_WORDS = new Set(('the of and a an we i have has is are were there theres here heres that thats this these those it its on in at for to my our you me so ok okay alright all right now then next also '
-  + 'left only just still total shelf shelves truck van shop garage storage walk count counts counted counting stock inventory save record log enter update set please hey hi thanks thank um uh today done '
+  + 'left only just still total shelf shelves shop garage storage walk count counts counted counting stock inventory save record log enter update set please hey hi thanks thank um uh today done '
   + 'about around roughly approximately exactly full remaining').split(' '));
 const lower = (text) => String(text || '').toLowerCase();
 const clean = (text) => lower(text).replace(/['’]/g, '').replace(/(?<![\w.])[-−](?=\.?\d)/g, ' minus ').replace(/\b(?:ive|weve|have|has) got\b/g, 'have');
@@ -54,9 +54,10 @@ const STEPS = [
 // "two 50 lb containers": the first number counts the containers, the second is the size of one.
 const EXPRESSION_RE = new RegExp(`\\b(${N}) (?:(${N}) (${UNIT}) container|(${UNIT}))\\b`, 'g');
 const LEFT_OVER_RE = new RegExp(`\\d|\\b(?:${UNIT.replace('|g|l|', '|')})\\b`);
+const NONE_RE = /\b(?:none|empty|out|no)\b/;
 // "No count for it", "none counted" and "out in the van" are a missing count, not an empty shelf.
-const NONE_RE = /\b(?:none(?! count)|empty|out(?! (?:on|in|at|to|for|there|here)\b)|no(?! (?:stock |inventory )?(?:count|total|record|update)))\b/;
-const isNone = (words, names) => NONE_RE.test(words) && !/\b(?:about|around|roughly|approximately)\b/.test(words)
+const NO_COUNT_RE = /\b(?:about|around|roughly|approximately|count(?:s|ed|ing)?|total|record|update|out (?:on|in|at|to|for|there|here))\b/;
+const isNone = (words, names) => NONE_RE.test(words) && !NO_COUNT_RE.test(words)
   && !strangeWords(words.replace(/\b(?:none|empty|out|no|more|any|container)\b/g, ' '), names).length;
 
 const UNIT_WORDS = '(?:fl|oz|ounce|gal|gallon|quart|qt|pint|pt|pound|lb|gram|gm|g|kg|ml|liter|litre|l|each|piece|bag|jug|bottle|tube|can|pail|bucket|container)s?\\b';
