@@ -2642,16 +2642,10 @@ function initScheduledJobs() {
   // notification from the 04:40 re-plan's close-gaps numbers: the open hours in the next 7 days a new job could
   // fill, the biggest block, and what re-timing booked jobs would free under the rules being measured. Admin bell
   // only; it sends nothing to a customer and changes no visit. runExclusive records the job health.
-  const runOpenBlocksAlertTick = async () => {
-    try {
-      await runExclusive('open-blocks-alert', async () => {
-        const result = await require('./day-replan/open-blocks-alert').runOpenBlocksAlert();
-        logger.info(`[open-blocks] ${result.status}${result.openMin != null ? ` openMin=${result.openMin}` : ''}`);
-      });
-    } catch (err) {
-      logger.error(`[open-blocks] tick failed: ${err.message}`);
-    }
-  };
+  const runOpenBlocksAlertTick = () => runExclusive('open-blocks-alert', async () => {
+    const result = await require('./day-replan/open-blocks-alert').runOpenBlocksAlert();
+    logger.info(`[open-blocks] ${result.status}${result.openMin != null ? ` openMin=${result.openMin}` : ''}`);
+  }).catch((err) => logger.error(`[open-blocks] tick failed: ${err.message}`));
   cron.schedule('5 7 * * *', runOpenBlocksAlertTick, { timezone: 'America/New_York' });
   // A second run the same morning lands on the same notification (dedupe key open-blocks:<date>).
   registerDeployKillRetry('open-blocks-alert', runOpenBlocksAlertTick);
