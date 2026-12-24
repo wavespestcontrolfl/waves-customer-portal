@@ -155,7 +155,11 @@ describe("Search", () => {
     await fig("Cost by area");
     ask("tokens 30 days");
     expect(await fig("Tokens")).toHaveTextContent("14.5K");
+    const box = screen.getByRole("searchbox");
+    box.focus();
     ask("tokens today");
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
+    expect(box).toHaveFocus(); // the keyboard stays up while the hours load
     await waitFor(async () => expect(await fig("Tokens")).toHaveTextContent("250"));
     expect(urls().filter((p) => p.endsWith("window=today"))).toHaveLength(1);
     ask("");
@@ -170,6 +174,17 @@ describe("Search", () => {
     expect(await fig("Tokens")).toHaveTextContent("1.5K");
     fireEvent.click(within(await fig("Tokens by model")).getByRole("button", { name: /^Claude Opus 4.8/ }));
     expect(screen.getByTestId("search")).toHaveTextContent("area=sms&model=m1");
+  });
+
+  it("measures a change on the same lanes it counts", async () => {
+    // SMS is steady; Intelligence Bar and a lane that is gone both jump on the same model.
+    const jump = (i) => (i >= 22 ? 900 : 10);
+    const rows = DAYS.flatMap((_, i) => [row("sms_draft", "m1", i), row("ib_admin", "m1", i, { calls: jump(i) }), row("gone_lane", "m1", i, { calls: jump(i) * 9 })]);
+    serve({ month: { ...MONTH, rows } });
+    await renderTab("/admin/agents?tab=models&area=sms", "models");
+    expect(await fig("Calls")).toHaveTextContent(/70calls in 7 days1/);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await fig("Calls")).toHaveTextContent("calls in 7 days, up 4450% on the 7 days before");
   });
 
   it("idle means no calls in the period asked for, and never a lane whose calls cannot be counted", async () => {

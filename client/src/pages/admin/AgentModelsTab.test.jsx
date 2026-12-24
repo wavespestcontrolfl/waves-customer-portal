@@ -275,6 +275,16 @@ describe("useModelChanges, from the Overview", () => {
     expect(screen.getByText(/lane move after restart/)).toHaveTextContent(/^1 lane move after restart$/);
   });
 
+  it("Move waits for the model registry, so an early tap cannot lose it", async () => {
+    let answer;
+    serve({ models: () => new Promise((done) => { answer = done; }) });
+    renderTab("/admin/agents?tab=models&model=m1", "models");
+    expect(await screen.findByRole("button", { name: "Move" })).toBeDisabled();
+    await act(async () => answer(makeData()));
+    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
   it("Move to a target found by live search still classifies the set (not 'unknown model')", async () => {
     serve({ search: (path) => (path.includes("q=next") ? { results: [{ id: "m9", label: "Claude Next", provider: "anthropic" }], unavailable: [] } : { newest: [], results: [], unavailable: [] }) });
     renderTab("/admin/agents?tab=models&model=m1", "models");

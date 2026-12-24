@@ -166,7 +166,7 @@ function ModelPage({ ctx, id }) {
       <Back onBack={() => go({ model: null })} />
       <div className="flex items-center justify-between gap-3">
         <h2 className="m-0 text-18 font-semibold"><ModelName catalog={changes.catalog} id={id} /></h2>
-        {on.length + behind.length > 0 && <Button onClick={() => changes.startMove(id)}>Move</Button>}
+        {on.length + behind.length > 0 && <Button disabled={!changes.data} onClick={() => changes.startMove(id)}>Move</Button>}
       </div>
       {usage.rows.some((r) => r.model === id) && <MeasureFigures usage={usage} costed={costed} pick={(r) => r.model === id} />}
       {on.length > 0 && <Lanes ctx={ctx} title="Lanes" lanes={on} byArea />}
@@ -238,11 +238,37 @@ function useLanes(read, changes) {
   }, [read, changes.data, changes.effectiveLeg]);
 }
 
+// Usage of some lanes only, in the period and in the two stretches its change is measured on.
+function usageOf(usage, keep) {
+  const only = (rows) => rows.filter((r) => keep(r.lane));
+  return { ...usage, rows: only(usage.rows), before: usage.before && { now: only(usage.before.now), prior: only(usage.before.prior) } };
+}
+
 // The period typed, else the one the open page was reached from (so it shows the numbers that were tapped, and ends
 // with that page), else the link's.
 function usePeriod(ask, page, windowKey) {
   const [opened, setOpened] = useState(null);
   return [ask.period || (page && opened) || WINDOW_PERIODS[windowKey], () => setOpened(ask.period)];
+}
+
+// The answer to the search and the URL, counted over one period.
+function Overview({ areas, areaKey, view, model, ask, lanes, areaOf, usage, costed, changes, go, openLane }) {
+  const nameOf = (id) => changes.catalog[id]?.label || id;
+  const areaName = (key) => areas.find((a) => a.key === key)?.label;
+  const matches = wordsMatcher(ask.words);
+  const area = areas.find((a) => a.key === areaKey);
+  // Inside an area every list, chart and search counts that area alone.
+  const inArea = (key) => !area || key === area.key;
+  const shown = usageOf(usage, (id) => inArea(areaOf.get(id)));
+  const callsOf = (l) => total(shown.rows.filter((r) => r.lane === l.id)).calls;
+  const ctx = {
+    usage: shown,
+    lanes: lanes.filter((l) => inArea(l.area)),
+    costed, areas, areaOf, areaName, changes, nameOf, go, openLane,
+    laneFits: (l) => matches([l.name, l.describe, areaName(l.area), ...[...l.does, ...l.behind].map(nameOf)]) && ask.states.every((s) => inState[s](l, l.setup, changes, callsOf(l))),
+    openModel: (id) => go({ tab: "models", model: id }),
+  };
+  return <View ctx={ctx} ask={ask} view={view} area={area} model={model} />;
 }
 
 export default function AgentControlCenterTab({ areas = [], view = "areas" }) {
@@ -258,45 +284,22 @@ export default function AgentControlCenterTab({ areas = [], view = "areas" }) {
   const usage = useMemo(() => {
     const found = read && usageIn(read, period);
     // A lane that is gone from the list has no area to count under.
-    return found && { ...found, rows: found.rows.filter((r) => areaOf.has(r.lane)) };
+    return found && usageOf(found, (id) => areaOf.has(id));
   }, [read, period, areaOf]);
-
-  const search = <SearchInput value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search lanes, models and usage" />;
-  if (!usage) {
-    return (
-      <UiSurface density="comfortable" className="flex flex-col gap-4 pb-6">
-        {search}
-        {loading ? <div className="py-6 text-14 text-ink-secondary" role="status">Loading…</div> : <ReadError error={error} loading={loading} onRetry={load} />}
-      </UiSurface>
-    );
-  }
-
-  const nameOf = (id) => changes.catalog[id]?.label || id;
-  const areaName = (key) => areas.find((a) => a.key === key)?.label;
-  const matches = wordsMatcher(ask.words);
   const go = (patch) => { keepPeriod(); setQuery(""); setHubParams(patch); toTop(); };
-  const area = areas.find((a) => a.key === areaKey);
-  // Inside an area every list, chart and search counts that area alone.
-  const inArea = (key) => !area || key === area.key;
-  const shown = { ...usage, rows: usage.rows.filter((r) => inArea(areaOf.get(r.lane))) };
-  const callsOf = (l) => total(shown.rows.filter((r) => r.lane === l.id)).calls;
-  const ctx = {
-    usage: shown,
-    lanes: lanes.filter((l) => inArea(l.area)),
-    costed: read.month.costed, areas, areaOf, areaName, changes, nameOf, openLane: setOpenLaneId,
-    laneFits: (l) => matches([l.name, l.describe, areaName(l.area), ...[...l.does, ...l.behind].map(nameOf)]) && ask.states.every((s) => inState[s](l, l.setup, changes, callsOf(l))),
-    go,
-    openModel: (id) => go({ tab: "models", model: id }),
-  };
   const openLane = openLaneId && lanes.find((l) => l.id === openLaneId);
+  const costed = read?.month.costed;
+
+  // One tree whatever has loaded, so the search box keeps its focus while today's hours are read.
   return (
     <UiSurface density="comfortable" className="flex flex-col gap-4 pb-6">
       <ReadError error={error || changes.error} loading={loading || changes.loading} onRetry={() => { load(); changes.load(); }} />
-      {search}
-      {!read.month.recording && <p className="m-0 text-14 text-ink-secondary">New calls are not being counted.</p>}
-      <View ctx={ctx} ask={ask} view={view} area={area} model={model} />
+      <SearchInput value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search lanes, models and usage" />
+      {read && !read.month.recording && <p className="m-0 text-14 text-ink-secondary">New calls are not being counted.</p>}
+      {usage && <Overview {...{ areas, areaKey, view, model, ask, lanes, areaOf, usage, costed, changes, go }} openLane={setOpenLaneId} />}
+      {!usage && loading && <div className="py-6 text-14 text-ink-secondary" role="status">Loading…</div>}
       {changes.overlays}
-      {openLane && <LaneDetailSheet lane={openLane} usage={usage} costed={ctx.costed} areaOf={areaOf} changes={changes} onClose={() => setOpenLaneId(null)} />}
+      {usage && openLane && <LaneDetailSheet lane={openLane} usage={usage} costed={costed} areaOf={areaOf} changes={changes} onClose={() => setOpenLaneId(null)} />}
     </UiSurface>
   );
 }
