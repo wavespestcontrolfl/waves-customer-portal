@@ -445,15 +445,10 @@ describe('new_job_application bell', () => {
       // The Owed tab is staff-wide; its overdue bell must reach the staff
       // who work it (call-commitments-watchdog).
       'call_commitment_overdue',
-      'completion_sms_failed',
       'customer_voicemail_callback',
       'job_complete',
-      'service_report_delivery_failed',
-      'service_report_pdf_failed',
-      'service_report_token_mint_failed',
       'sms_operational_followup',
       'sms_reply',
-      'twilio_failure',
     ]);
     // Owner-only triggers must never be both adminRoleOnly and techVisible.
     for (const [key, t] of Object.entries(TRIGGER_REGISTRY)) {

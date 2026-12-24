@@ -255,6 +255,20 @@ it('the 7 PM alert lists each visit with its own Finish, and only counts what Un
   expect(where()).toBe(url('&completeService=v2&completeSheet=1'));
 });
 
+it('the evening alert also clocks out while the shift runs, and stays for the visits', async () => {
+  answers['/timetracking/status'] = () => ({ clockedIn: true });
+  show(card('tech_open_visit_nudge', { headline: '1 visit from today still open', visit_ids: ['v1'], clock_out: true }, [VISIT]));
+  expect(await screen.findByText('You are still clocked in.')).toBeInTheDocument();
+  await tap('Clock out');
+  await waitFor(() => expect(sent('POST', '/timetracking/clock-out')).toHaveLength(1));
+  expect(screen.getByRole('button', { name: 'Finish' })).toBeInTheDocument();
+  cleanup();
+  answers['/timetracking/status'] = () => ({ clockedIn: false });
+  show(card('tech_open_visit_nudge', { headline: '1 visit from today still open', visit_ids: ['v1'], clock_out: true }, [VISIT]));
+  await screen.findByRole('button', { name: 'Finish' });
+  expect(screen.queryByText('You are still clocked in.')).toBeNull();
+});
+
 it('the truck left an open stop: Close out opens that closeout with its minutes', async () => {
   show({ ...card('truck_left_stop', { visit_id: 'v1', minutes: 34 }, [{ ...VISIT, status: 'on_site' }]), message: 'Finish Avery E.?' });
   expect(await screen.findByTestId('truck-left-stop')).toHaveTextContent('Finish Avery E.?On site 34 min');

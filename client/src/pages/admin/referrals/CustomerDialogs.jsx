@@ -9,9 +9,10 @@ const RESULT = "block min-h-11 w-full cursor-pointer border-0 border-b border-so
 export const customerDisplayName = (c) =>
   [c.firstName, c.lastName].filter(Boolean).join(" ");
 
-// null = the search failed.
+// null = the search failed; "none" = it found nobody.
 export function CustomerResults({ customers, onPick, disabled }) {
   if (!customers) return <ActionFeedback error className="mt-2">Customers could not be searched. Change the text to try again.</ActionFeedback>;
+  if (customers === "none") return <ActionFeedback className="mt-2">No customers match this search</ActionFeedback>;
   if (!customers.length) return null;
   return <div className="mt-2 max-h-60 overflow-y-auto rounded-md border-hairline border-zinc-200">
     {customers.map((c) => (

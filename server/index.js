@@ -1230,6 +1230,8 @@ app.use('/api/integrations/commitments-worker', require('./routes/integrations-c
 app.use('/api/mcp', require('./routes/mcp'));
 // Owner MCP admin reads — Intelligence Bar read tools under an mcp_read key, gated.
 app.use('/api/mcp-admin', require('./routes/mcp-admin'));
+// The signed-in page and the glasses pass of its iPhone, gated.
+app.use('/api/admin/glasses', require('./routes/admin-glasses'));
 // External ops-cron findings → ops_digest bell rows — machine auth
 // (OPS_DIGEST_INGEST_TOKEN); 404 until the token is set.
 app.use('/api/ops/digest', require('./routes/ops-digest-ingest'));
@@ -1282,7 +1284,6 @@ app.use('/api/admin/prospects', require('./routes/admin-prospects'));
 // Trip link summary (staff only, read only).
 app.use('/api/admin/trip-link', require('./routes/admin-trip-link'));
 app.use('/api/admin/pricing-config', require('./routes/admin-pricing-config'));
-app.use('/api/admin/pest-pressure', require('./routes/admin-pest-pressure'));
 app.use('/api/admin/pricing-proposals', require('./routes/admin-pricing-proposals'));
 app.use('/api/admin/pricing-reality-check', require('./routes/admin-pricing-reality-check'));
 app.use('/api/admin/rate-review', require('./routes/admin-rate-review'));

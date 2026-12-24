@@ -384,7 +384,7 @@ async function main() {
         .getByRole("button", { name: "Incentives", exact: true })
         .click();
       await page
-        .getByText("No eligible post-launch Google reviews yet.")
+        .getByText("Cap per technician", { exact: true })
         .waitFor();
       await capture("incentives");
       await Promise.all([

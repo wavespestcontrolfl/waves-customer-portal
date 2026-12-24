@@ -30,10 +30,11 @@ const reportSummary = (edits, preview) => (edits.summary ? "" : preview?.summary
 
 function LawnFields({ edits, draft, setDraft, disabled }) {
   const groupId = useId();
-  const show = (name, shown) => setDraft((current) => ({
-    ...current,
-    hidden_findings: shown ? current.hidden_findings.filter((hidden) => hidden !== name) : [...current.hidden_findings, name],
-  }));
+  // One box per line on the report; `names` is every stored finding that line stands for.
+  const show = (names, shown) => setDraft((current) => {
+    const others = current.hidden_findings.filter((hidden) => !names.includes(hidden));
+    return { ...current, hidden_findings: shown ? others : [...others, ...names] };
+  });
   return (
     <>
       {edits.findings.length ? (
@@ -44,9 +45,9 @@ function LawnFields({ edits, draft, setDraft, disabled }) {
               key={finding.name}
               id={`${groupId}-${index}`}
               label={finding.label}
-              checked={!draft.hidden_findings.includes(finding.name)}
+              checked={!finding.names.every((name) => draft.hidden_findings.includes(name))}
               disabled={disabled}
-              onChange={(event) => show(finding.name, event.target.checked)}
+              onChange={(event) => show(finding.names, event.target.checked)}
             />
           ))}
           <div className="text-ui-caption text-ink-secondary">Uncheck a finding to hide it from the customer.</div>

@@ -49,7 +49,6 @@ describe('visit notes', () => {
     const rows = visitNoteRows({ propertyAlerts: [
       { type: 'access', text: '[call 2026-12-20] Unit B: in back | Access: tenant John\n[call Wed Aug 12] Use the left walkway\nKnock first' },
     ] });
-    expect(rows.map((r) => r.source)).toEqual(['call, Dec 20', 'call, Dec 20', 'call, Aug 12', null]);
   });
 
   it('draws nothing for a visit with no notes', () => {

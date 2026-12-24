@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import { ActionFeedback, Button } from "../../../components/ui";
-import { Empty, ErrorRow, ROW, Section, StatusTag, fc, words } from "./parts";
+import { Empty, ErrorRow, ROW, Section, StatusTag, fc, opening, words } from "./parts";
 
 function PayoutRow({ payout: p, rows, onApprove }) {
   return <div className={ROW}>
@@ -11,7 +11,7 @@ function PayoutRow({ payout: p, rows, onApprove }) {
         <div className={p.requires_1099 ? "text-warn-fg" : "text-ink-secondary"}>1099: {p.requires_1099 ? "Yes" : "--"}</div>
       </div>
       {p.status === "pending" && (
-        <Button className="shrink-0" onClick={() => onApprove(p)} loading={rows.busy === `${p.id}:approve`} disabled={rows.locked}>Approve</Button>
+        <Button className="shrink-0" onClick={opening(() => onApprove(p))} loading={rows.busy === `${p.id}:approve`} disabled={rows.locked}>Approve</Button>
       )}
     </div>
     {rows.error?.id === p.id && <ActionFeedback error className="mt-2">{rows.error.message}</ActionFeedback>}

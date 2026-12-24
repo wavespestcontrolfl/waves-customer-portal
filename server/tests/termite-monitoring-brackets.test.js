@@ -3,8 +3,8 @@
  *
  * The flat Basic($35)/Premier($65) tiers are retired: the quarterly station
  * check prices by STATION COUNT in 5-station brackets ($19 base ≤10, +$5 per
- * further 5), and each system installs at its label spacing — Trelona 15 ft
- * (the annual system's selling point), Advance 10 ft. Anchor: a ~23-station
+ * further 5), and each system installs at its own spacing — Trelona 20 ft
+ * (owner 2026-12-24), Advance 10 ft. Anchor: a ~23-station
  * home lands $34/mo gross — the market ~$29/mo a WaveGuard Gold member sees.
  * Menu is Trelona-only; Advance stays priceable so old estimates replay
  * unchanged in structure.
@@ -42,19 +42,19 @@ describe('bracket formula', () => {
 });
 
 describe('per-system spacing', () => {
-  test('Trelona installs at 15 ft, Advance at 10 — each priced off its own count', () => {
+  test('Trelona installs at 20 ft, Advance at 10 — each priced off its own count', () => {
     const tre = baitOf(generateEstimate(input({ termiteBaitSystem: 'trelona' })));
     const adv = baitOf(generateEstimate(input({ termiteBaitSystem: 'advance' })));
     expect(tre.perimeter).toBe(adv.perimeter);
-    expect(tre.stations).toBe(Math.max(TERMITE.minStations, Math.ceil(tre.perimeter / 15)));
+    expect(tre.stations).toBe(Math.max(TERMITE.minStations, Math.ceil((tre.perimeter + 12) / 20)));
     expect(adv.stations).toBe(Math.max(TERMITE.minStations, Math.ceil(adv.perimeter / 10)));
-    // The 2000 sqft reference home: 15 vs 23 stations, $653 vs $639 install
+    // The 2000 sqft reference home: 12 vs 23 stations, $522 vs $639 install
     // (Trelona $24.00/station since 2026-09-09 — $384 / 16-station box; it
     // was $610 at the retired $22.05), $24/mo vs $34/mo — wider spacing is
     // what makes Trelona-only sellable.
-    expect(tre.stations).toBe(15);
+    expect(tre.stations).toBe(12);
     expect(adv.stations).toBe(23);
-    expect(tre.installation.price).toBe(653);
+    expect(tre.installation.price).toBe(522);
     expect(adv.installation.price).toBe(639);
     expect(tre.monthly).toBe(24);
     expect(adv.monthly).toBe(34);
@@ -80,10 +80,10 @@ describe('per-system spacing', () => {
 
 describe('priceTermiteBait direct', () => {
   test('bracket rides the actual station count, not the perimeter', () => {
-    // Manual perimeter override: 320 LF at Trelona 15-ft → 22 stations →
-    // 21-25 bracket $34/mo.
+    // Manual perimeter override: 320 LF at Trelona 20-ft, 12 ft added → 17 stations →
+    // 16-20 bracket $29/mo.
     const priced = priceTermiteBait({}, { system: 'trelona', perimeterLF: 320 });
-    expect(priced.stations).toBe(22);
-    expect(priced.monthly).toBe(34);
+    expect(priced.stations).toBe(17);
+    expect(priced.monthly).toBe(29);
   });
 });

@@ -407,9 +407,9 @@
     "recurring": {
       "tier": "Bronze",
       "discount": 0,
-      "annualBeforeDiscount": 348,
-      "annualAfterDiscount": 348,
-      "monthlyTotal": 29,
+      "annualBeforeDiscount": 288,
+      "annualAfterDiscount": 288,
+      "monthlyTotal": 24,
       "savings": 0,
       "serviceCount": 1
     },
@@ -420,25 +420,25 @@
       "mq": [],
       "tmBait": {
         "ai": null,
-        "ti": 740,
-        "bmo": 29,
-        "pmo": 29
+        "ti": 566,
+        "bmo": 24,
+        "pmo": 24
       }
     },
     "oneTime": {
-      "total": 740,
-      "tmInstall": 740,
+      "total": 566,
+      "tmInstall": 566,
       "items": [
         {
           "name": "Trelona Installation",
-          "price": 740
+          "price": 566
         }
       ],
       "specItems": []
     },
     "totals": {
-      "year1": 1088,
-      "year2": 348
+      "year1": 854,
+      "year2": 288
     }
   },
   "v1adapter_rodent_bait_large_footprint": {

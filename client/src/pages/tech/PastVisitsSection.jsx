@@ -5,6 +5,7 @@
 // owns that choice: it renders its children (the old block) only when NO member's facts carry
 // the past_visits key (old server, read failure). An empty list is a confirmed "no earlier
 // visits" and renders nothing. Tech portal style rule: inline styles only.
+import { formatETDateOnly } from '../../lib/timezone';
 import { useState } from 'react';
 
 const INITIAL_SHOWN = 3;
@@ -25,12 +26,14 @@ const moreButtonStyle = {
   border: '1px solid var(--tfx-border, #d6d3d1)', background: 'transparent', color: 'var(--tfx-muted, #57534e)',
 };
 
+const visitDay = (date) => (date ? formatETDateOnly(String(date).slice(0, 10), { month: 'short', day: 'numeric', year: 'numeric' }) : '');
+
 function PastVisit({ visit }) {
   const names = (Array.isArray(visit.products) ? visit.products : []).map((p) => p?.name).filter(Boolean);
   return (
     <div style={entryStyle}>
       <p style={rowStyle}>
-        {String(visit.date || '').slice(0, 10)}{visit.type ? ` · ${visit.type}` : ''}
+        {visitDay(visit.date)}{visit.type ? ` · ${visit.type}` : ''}
         {visit.callback ? <span style={{ color: 'var(--tfx-amber, #854d0e)' }}> · Free return visit</span> : null}
       </p>
       {visit.notes && <p style={mutedStyle}>{visit.notes}</p>}

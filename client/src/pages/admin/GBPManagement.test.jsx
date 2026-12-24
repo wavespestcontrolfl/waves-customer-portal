@@ -119,7 +119,9 @@ describe("Google profile workspace", () => {
   }, 15000);
 
   it("offers no push to Google; Overview and Info say where to edit the live listing", async () => {
-    const { rerender } = await open();
+    const { rerender, container } = await open();
+    // The profile read carries no rating or review count: none is made up.
+    expect(container.textContent).not.toMatch(/\(0\)|reviews on Google/);
     expect(screen.queryByRole("button", { name: /Push to Google/ })).toBeNull();
     expect(screen.getByText(/To change the live listing, edit it in Google Business Profile/)).toBeInTheDocument();
     rerender(<GBPManagement view="info" />);
@@ -222,9 +224,12 @@ describe("Google profile workspace", () => {
   it("with only the Places fallback, the Google listing links still name the location's Place ID", async () => {
     routes["GET /admin/gbp/locations"] = () => response({ error: "down" }, 503);
     routes["GET /admin/reviews/gbp-locations"] = () =>
-      response({ locations: [{ id: "sarasota", name: "Fixture Sarasota", placeId: "fixture-place" }] });
+      response({ locations: [{ id: "sarasota", name: "Fixture Sarasota", placeId: "fixture-place", rating: 4.8, totalReviews: 61 }] });
     render(<GBPManagement />);
     const listing = await screen.findByRole("link", { name: "Open Google Business" });
+    // The Places read does carry the rating and the count.
+    expect(screen.getByText("(61)")).toBeInTheDocument();
+    expect(screen.getByText("61 reviews on Google")).toBeInTheDocument();
     expect(listing).toHaveAttribute("href", "https://business.google.com/dashboard/l/fixture-place");
     expect(screen.getByRole("link", { name: "Create Google Post" }).getAttribute("href")).not.toContain("undefined");
   });

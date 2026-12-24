@@ -752,3 +752,13 @@ Per-case attribution (five of 14 cases moved):
   740, so this is live prod config or catalog cost, not code — most likely
   the inventory-driven station/cartridge cost from #4313. Recorded as prod
   parity, as the 2026-07-28 recapture did.
+
+## 2026-12-24: Trelona stations at 20 ft (owner ruling, new quotes)
+
+A new Trelona quote counts `ceil((perimeter + 12) / 20)` instead of `ceil(perimeter / 15)`. LOCAL baselines only:
+
+- `termite_basic_standard_perimeter`: 15 → 12 stations, year one $941 → $810.
+- `v1adapter_termite_bait_three_systems`: 17 → 13 stations, install $740 → $566, $29 → $24 a month.
+
+The two DB baselines still hold the 15 ft figures (and an older station cost). Recapture them against live prices
+after the deploy; CI never reads them.
