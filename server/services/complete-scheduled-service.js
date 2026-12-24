@@ -3103,9 +3103,11 @@ function completionStructuredObservationAllowlist({
   resolvedSpecialtyServiceKey = null,
   completionProfile = null,
 }) {
+  // A specialty lane on the lawn line (dethatching, plugging, top dressing, soil test) sends its own findings.
+  const specialtyObservations = observationsForSpecialtyService(resolvedSpecialtyServiceKey);
   const legacyObservations = reportServiceLine === 'lawn' && !typedFindingsType
-    ? LAWN_STRUCTURED_OBSERVATIONS
-    : observationsForSpecialtyService(resolvedSpecialtyServiceKey);
+    ? [...LAWN_STRUCTURED_OBSERVATIONS, ...specialtyObservations]
+    : specialtyObservations;
   const completionIdentity = `${reportServiceLine}:${typedFindingsType || 'untyped'}`;
   let routineFamily = resolvedSpecialtyServiceKey
     ? null
@@ -9558,17 +9560,17 @@ async function completeScheduledService(completionInput, packetContext = null) {
               blackoutStatus: p.blackoutStatus || null,
             });
 
-            const deduction = await deductProductInventory(trx, {
-              product,
-              productInput: p,
-              serviceProduct,
-              serviceRecord: record,
-              scheduledService: svc,
-              overCeiling,
-            });
-            inventoryDeductions.push(deduction);
+            inventoryDeductions.push(await deductProductInventory(trx, {
+              product, productInput: p, serviceProduct, serviceRecord: record, scheduledService: svc, overCeiling,
+            }));
           }
         }
+
+        // The traps a setup visit puts out have no product line (trap-stock-usage.js), so they come off stock here.
+        inventoryDeductions.push(...await require('./trap-stock-usage').takeSetupTraps(trx, {
+          isIncompleteVisit, visitPerformed, sections: [typedFindings, ...validatedCompanions], loggedProducts: [...completionCatalogRowsById.values()],
+          deduct: deductProductInventory, serviceRecord: record, scheduledService: svc,
+        }));
 
         // 2b. FDACS compliance ledger (property_application_history) — the
         // application-record rows the DACS inspector export

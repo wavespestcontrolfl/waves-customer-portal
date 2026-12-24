@@ -12,6 +12,7 @@ import { lookupPretreatProduct, soilRunGallons } from './termitePretreatRates';
 import { submittedAmount } from './measure-units';
 import { hasAmount } from './fast-complete-products';
 import { termiteRecordFromVisit } from './typed-findings-rules';
+import { isCountedFipronil } from './taurus-yearly-limit';
 
 export const TERMITE_FINDINGS_TYPE = 'termite_treatment';
 export const isTermiteShortFormKey = (key) => Object.hasOwn(shortForm.serviceKeys, String(key || ''));
@@ -59,7 +60,8 @@ export const PROTOCOL_PRODUCTS = [
  */
 export function termiteProductKind(product) {
   const name = String(product?.name || '');
-  const rate = lookupPretreatProduct(name);
+  // A renamed Taurus, Navigator or Termidor SC is known by its EPA number: all three mix the same.
+  const rate = lookupPretreatProduct(name) || (isCountedFipronil(product) ? lookupPretreatProduct('Taurus SC') : null);
   if (rate?.kind === 'soil_liquid' && rate.concentrateOzPerGal) {
     return { kind: 'mix', ozPerGal: rate.concentrateOzPerGal, strength: `${Number(rate.concentrationPct)}%` };
   }
@@ -67,6 +69,16 @@ export function termiteProductKind(product) {
   // A ready-to-use foam goes on at the strength in the can, as the catalog lists it.
   if (/\bfoam\b/i.test(name)) return { kind: 'foam', strength: /\d*\.?\d+\s*%/.exec(String(product?.active_ingredient || ''))?.[0] || '' };
   return { kind: 'other', strength: '' };
+}
+
+// Taurus, Navigator and Termidor SC labels: 0.06% is the usual soil mix, the stronger two are for severe infestations, problem
+// soils or difficult construction (owner 2026-12-24). Spot, void, wood and foam work stays at 0.06%.
+export const SOIL_MIXES = [{ strength: '0.06%', ozPerGal: 0.8 }, { strength: '0.09%', ozPerGal: 1.2 }, { strength: '0.125%', ozPerGal: 1.6 }];
+export const hasSoilMixes = (row, work) => isSoilRun(work) && isCountedFipronil(row.product);
+/** The row at the soil strength the tech picked; any other work or product keeps its usual strength. */
+export function withSoilMix(row, work) {
+  const mix = hasSoilMixes(row, work) && SOIL_MIXES.find(({ strength }) => strength === row.soilStrength);
+  return mix ? { ...row, info: { ...row.info, ...mix } } : row;
 }
 
 const round2 = (value) => Math.round(value * 100) / 100;

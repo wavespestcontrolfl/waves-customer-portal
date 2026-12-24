@@ -48,7 +48,7 @@ export default function LeadHeardAbout({ lead, save }) {
   return (
     <div className="my-3 max-w-sm">
       <HeardAboutSelect value={picked ?? lead.heard_about} onChange={pick} disabled={picked !== null} error={error}
-        help={saved ? "Saved." : "What the customer told you. Saves when you pick."} />
+        help={saved ? "Saved." : ""} />
       {lead.heard_about_prompt && <p className="mb-0 mt-1">Asked: <span className="text-zinc-900">&ldquo;{lead.heard_about_prompt}&rdquo;</span></p>}
     </div>
   );

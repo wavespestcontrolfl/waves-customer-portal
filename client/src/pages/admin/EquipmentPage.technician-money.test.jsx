@@ -14,7 +14,7 @@ import EquipmentPage from './EquipmentPage';
 vi.mock('../../hooks/useRenderedTabBeacon', () => ({ default: () => {} }));
 
 const ok = (body) => ({ ok: true, json: async () => body });
-const VEHICLE = { id: 'v1', name: 'Synthetic truck', category: 'vehicle', status: 'active', current_hours: 40, condition_rating: 8 };
+const VEHICLE = { id: 'v1', name: 'Synthetic truck', category: 'vehicle', status: 'active', current_hours: 40, current_miles: 61234, condition_rating: 8 };
 const MONEY_VEHICLE = {
   ...VEHICLE, purchase_price: 31000, book_value: 21000, depreciation_method: 'section_179', avg_maintenance_cost: 55,
 };
@@ -91,14 +91,14 @@ describe('Assets tab', () => {
   it('shows a technician the asset with no cost, book value or "$"', async () => {
     mountPage('tab=assets', 'technician');
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${VEHICLE.name}`), expanded: false }));
-    expect(screen.getByText('Hours')).toBeInTheDocument();
+    expect(screen.getByText('Condition')).toBeInTheDocument();
     cleanText();
   });
 
   it('shows a technician no money even if a payload still carried it', async () => {
     mountPage('tab=assets', 'technician', { vehicle: MONEY_VEHICLE });
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${VEHICLE.name}`), expanded: false }));
-    expect(screen.getByText('Hours')).toBeInTheDocument();
+    expect(screen.getByText('Condition')).toBeInTheDocument();
     expect(screen.queryByText('Cost')).not.toBeInTheDocument();
     expect(screen.queryByText('Book')).not.toBeInTheDocument();
   });
