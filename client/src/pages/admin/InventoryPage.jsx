@@ -28,6 +28,7 @@ import VendorCancellationDialog from "../../components/admin/VendorCancellationD
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import { OrderAddCard } from "./InventoryOrderSection";
 import { editAmount, UsageForm, UsageLines, UsageServiceCard } from "./InventoryUsageSection";
+import { MappingTab, VendorPriceUpdates, VendorsTab } from "./InventoryVendorsSection";
 import "./inventoryCompact.css";
 import { lazyPanel } from "../../components/LazyPanel";
 import {
@@ -121,6 +122,8 @@ function formatUnitPriceList(unitPrices) {
 // The flat 13-tab bar is organized into parent groups, each revealing its leaf
 // tabs in a sub-row. `tab` state still holds the LEAF key, so every
 // {tab === "..."} render block below is unchanged.
+// Vendors is one section with these screens under it.
+const VENDOR_TABS = ["vendors", "approvals", "mapping", "price-match"];
 const TAB_GROUPS = [
   {
     key: "products",
@@ -130,9 +133,9 @@ const TAB_GROUPS = [
   },
   {
     key: "vendors",
-    label: "Sourcing",
+    label: "Vendors",
     Icon: Store,
-    tabs: ["price-sync", "approvals", "vendors", "price-match"],
+    tabs: VENDOR_TABS,
   },
   {
     key: "planning",
@@ -158,8 +161,8 @@ const LEAF_META = {
     label: "Products",
     Icon: Package,
   },
-  "price-sync": {
-    label: "Prices",
+  mapping: {
+    label: "Needs mapping",
     Icon: Store,
   },
   approvals: {
@@ -171,7 +174,7 @@ const LEAF_META = {
     Icon: Store,
   },
   "price-match": {
-    label: "Matching",
+    label: "Price match",
     Icon: Store,
   },
   forecast: {
@@ -214,13 +217,13 @@ const LEAF_META = {
 };
 const ALL_LEAF_TABS = TAB_GROUPS.flatMap((g) => g.tabs);
 // A retired tab: a saved link opens the tab that holds the same facts.
-const RETIRED_TABS = { margins: "protocols", scrape: "vendors" };
+const RETIRED_TABS = { margins: "protocols", scrape: "vendors", "price-sync": "vendors" };
 
 // Vendor credentials and pricing sync/approvals are owner-only
 // (2026-08-25 role lockdown) — techs keep products,
 // planning, content, and protocols. Server-gated in admin-inventory.js.
 const OWNER_ONLY_INVENTORY_TABS = new Set([
-  "price-sync",
+  "mapping",
   "approvals",
   "vendors",
   // Emails to the SiteOne rep (admin-price-match.js is requireAdmin).
@@ -268,11 +271,11 @@ const PriceMatchPage = lazyPanel(() => import("./PriceMatchPage"));
 const PLAIN_TABS = {
   lawnFacts: LawnFactsTab,
   lawnContent: LawnContentModulesTab,
-  "price-sync": PriceSyncTab,
+  mapping: MappingTab,
   registry: RegistryTab,
   vendors: VendorsTab,
   "price-match": PriceMatchPage,
-  approvals: ApprovalsTab,
+  approvals: (props) => <><ApprovalsTab {...props} /><VendorPriceUpdates /></>,
   limits: ReorderLimitsTab,
   "unit-review": UnitReviewTab,
 };
@@ -355,8 +358,8 @@ export default function InventoryPage() {
   const PlainTab = PLAIN_TABS[tab];
   const visibleTabs = visibleGroups.flatMap((g) => g.tabs);
   const leafLabel = (key) => {
-    if (key === "approvals" && stats?.approvals?.pending > 0)
-      return `Approvals (${stats.approvals.pending})`;
+    if (["vendors", "approvals"].includes(key) && stats?.approvals?.pending > 0)
+      return `${LEAF_META[key].label} (${stats.approvals.pending})`;
     if (key === "restock" && stats?.restockRequests?.open > 0)
       return `Order (${stats.restockRequests.open})`;
     return LEAF_META[key].label;
@@ -367,7 +370,7 @@ export default function InventoryPage() {
       className="inv-compact mx-auto max-w-[1300px] text-ui-body text-ink-primary"
     ><MobileActionScope>
       <InventorySectionHeader
-        visibleTabs={visibleTabs}
+        visibleTabs={visibleTabs} vendorTabs={VENDOR_TABS}
         tab={tab}
         leafLabel={leafLabel}
         onSelectTab={setTab}
@@ -902,334 +905,6 @@ function LawnContentModulesTab({ showToast }) {
             <Button variant="primary" className="w-full" disabled={saving} onClick={() => save("approved")}>Save + Approve</Button>
           </DialogFooter>
         </Dialog>
-      )}
-    </div>
-  );
-}
-
-// ══════════════════════════════════════════════════════════════
-// PRICE SYNC TAB — control layer shell, no connector execution
-// ══════════════════════════════════════════════════════════════
-function PriceSyncTab({ showToast }) {
-  const [view, setView] = useState("vendors");
-  const [vendors, setVendors] = useState([]);
-  const [needsMapping, setNeedsMapping] = useState([]);
-  const [reviewQueue, setReviewQueue] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [csvPreview, setCsvPreview] = useState("");
-  const [csvName, setCsvName] = useState("");
-  const [mappingImportCsv, setMappingImportCsv] = useState("");
-  const [importResult, setImportResult] = useState(null);
-  const [autoMapIds, setAutoMapIds] = useState(() => new Set());
-  const [importing, setImporting] = useState(false);
-  const [confirm, confirmDialog] = useConfirmDialog();
-  const [loadError, setLoadError] = useState(null);
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [vendorData, mappingData, reviewData] = await Promise.all([
-        adminFetch("/admin/inventory/price-sync/vendors"),
-        adminFetch("/admin/inventory/price-sync/needs-mapping"),
-        adminFetch("/admin/inventory/price-sync/review-queue"),
-      ]);
-      setVendors(vendorData.vendors || []);
-      setNeedsMapping(mappingData.products || []);
-      setReviewQueue(reviewData.approvals || []);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError(e.message);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
-  const loadCsv = async (type) => {
-    try {
-      const path = `/admin/inventory/price-sync/mappings/export?mode=${type}`;
-      const data = await adminFetch(path);
-      setCsvPreview(data.csv || "");
-      setCsvName(data.filename || "price-sync.csv");
-      showToast?.("CSV template loaded");
-    } catch (e) {
-      showToast?.(`CSV failed: ${e.message}`);
-    }
-  };
-  const copyCsv = async () => {
-    if (!csvPreview) return;
-    try {
-      await navigator.clipboard.writeText(csvPreview);
-      showToast?.(`${csvName} copied`);
-    } catch {
-      showToast?.("Copy failed. Select the text and copy it by hand.");
-    }
-  };
-  const importMappings = async () => {
-    if (!mappingImportCsv.trim()) {
-      showToast?.("Paste mapping CSV first");
-      return;
-    }
-    setImporting(true);
-    try {
-      const result = await adminFetch(
-        "/admin/inventory/price-sync/mappings/import",
-        {
-          method: "POST",
-          body: JSON.stringify({ csv: mappingImportCsv }),
-        },
-      );
-      setImportResult(result);
-      showToast?.(result.message || "Mapping import finished");
-      await load();
-    } catch (e) {
-      showToast?.(`Import failed: ${e.message}`);
-    } finally {
-      setImporting(false);
-    }
-  };
-  const autoMapVendor = async ({ id: vendorId, name }) => {
-    if (!(await confirm(`Search the web for up to 8 products at ${name}? This is a paid AI search.`, { confirmLabel: "Auto-map" }))) return;
-    setAutoMapIds((prev) => new Set(prev).add(vendorId));
-    try {
-      const result = await adminFetch("/admin/inventory/price-sync/auto-map", {
-        method: "POST",
-        body: JSON.stringify({ vendorId, limit: 8 }),
-      });
-      showToast?.(
-        result.message || `Auto-mapped ${result.mapped || 0} products`,
-      );
-      await load();
-    } catch (e) {
-      showToast?.(`Auto-map failed: ${e.message}`);
-    } finally {
-      setAutoMapIds((prev) => {
-        const next = new Set(prev);
-        next.delete(vendorId);
-        return next;
-      });
-    }
-  };
-  if (loading) {
-    return <ActionFeedback>Loading price sync...</ActionFeedback>;
-  }
-  if (loadError) return <LoadRetry what="prices" error={loadError} onRetry={load} />;
-  return (
-    <div>
-      {confirmDialog}
-      <div role="group" aria-label="Prices view" className="inv-tabs-row u-scroll-strip mb-3">
-        {[
-          ["vendors", "Vendors", vendors.length],
-          ["mapping", "Needs mapping", needsMapping.length],
-          ["csv", "CSV"],
-          ["review", "Review", reviewQueue.length],
-        ].map(([key, label, value]) => (
-          <CountTab key={key} label={label} showCount={value != null} value={value} active={view === key} onClick={() => setView(key)} />
-        ))}
-      </div>
-
-      {view === "vendors" && (
-        <Card>
-          <Table layout="records" aria-label="Vendor price status">
-            <THead>
-              <TR>
-                {[
-                  "Vendor",
-                  "Connections",
-                  "Mapped",
-                  "Verified",
-                  "Current",
-                  "Best",
-                  "Pending",
-                  "Next Action",
-                ].map((h) => (
-                  <TH key={h}>{h}</TH>
-                ))}
-              </TR>
-            </THead>
-            <TBody>
-              {vendors.map((vendor) => (
-                <TR key={vendor.id}>
-                  <TD className="font-medium text-zinc-900"><BrandName name={vendor.name} website={vendor.website} /></TD>
-                  <TD data-label="Connections">
-                    <div className="flex gap-1 flex-wrap">
-                      {(vendor.connections || []).map((connection) => (
-                        <Badge
-                          key={connection.id}
-                          title={`${connection.approvalStatus} / ${connection.credentialStatus}`}
-                          tone={connection.credentialStatus === "missing" ? "warn" : "neutral"}
-                        >
-                          {String(connection.type || "").replaceAll("_", " ")}
-                        </Badge>
-                      ))}
-                    </div>
-                  </TD>
-                  <TD nums data-label="Mapped">{vendor.mappedProducts}</TD>
-                  <TD nums data-label="Verified">{vendor.verifiedMappings}</TD>
-                  <TD nums data-label="Current">{vendor.currentPrices}</TD>
-                  <TD nums data-label="Best">{vendor.bestPrices}</TD>
-                  <TD nums data-label="Pending">{vendor.pendingApprovals}</TD>
-                  <TD>
-                    <div className="grid gap-2">
-                      <span className="text-ink-secondary">{vendor.nextAction}</span>
-                      {["Needs mapping", "Verify mappings"].includes(vendor.nextAction) && (
-                        <Button variant="primary" className="w-full" onClick={() => autoMapVendor(vendor)} disabled={autoMapIds.has(vendor.id)}>
-                          {autoMapIds.has(vendor.id) ? "Mapping…" : "Auto-map"}
-                        </Button>
-                      )}
-                    </div>
-                  </TD>
-                </TR>
-              ))}
-            </TBody>
-          </Table>
-        </Card>
-      )}
-
-      {view === "mapping" && (
-        <Card>
-          <Table layout="records" aria-label="Products that need mapping">
-            <THead>
-              <TR>
-                {[
-                  "Product",
-                  "Category",
-                  "SKU",
-                  "Package",
-                  "Status",
-                  "Mapped",
-                  "Verified",
-                  "Package Maps",
-                ].map((h) => (
-                  <TH key={h}>{h}</TH>
-                ))}
-              </TR>
-            </THead>
-            <TBody>
-              {needsMapping.map((product) => (
-                <TR key={product.id}>
-                  <TD className="font-medium text-zinc-900">{product.name}</TD>
-                  <TD data-label="Category">{product.category || "—"}</TD>
-                  <TD data-label="SKU">{product.sku || "—"}</TD>
-                  <TD data-label="Package">{product.containerSize || "—"}</TD>
-                  <TD data-label="Status">
-                    <div><Badge tone="warn">{String(product.bestPriceStatus || "needs_mapping").replaceAll("_", " ")}</Badge></div>
-                  </TD>
-                  <TD nums data-label="Mapped">{product.mappedVendors}</TD>
-                  <TD nums data-label="Verified">{product.verifiedMappings}</TD>
-                  <TD nums data-label="Package maps">{product.completePackageMaps}</TD>
-                </TR>
-              ))}
-            </TBody>
-          </Table>
-          {needsMapping.length === 0 && (
-            <div className="p-4 text-ui-body text-ink-secondary">All active products have verified mappings.</div>
-          )}
-        </Card>
-      )}
-
-      {view === "csv" && (
-        <Card className="grid gap-3 p-4">
-          <div className="grid grid-cols-2 gap-2 md:flex">
-            <Button variant="primary" className="w-full md:w-auto" onClick={() => loadCsv("needs_mapping")}>Export needs mapping</Button>
-            <Button variant="primary" className="w-full md:w-auto" onClick={() => loadCsv("existing")}>Export mappings</Button>
-          </div>
-          {csvPreview && (
-            <>
-              <Textarea readOnly aria-label={csvName} value={csvPreview} className="w-full min-h-[260px]" />
-              <Button variant="primary" className="w-full md:w-auto md:justify-self-start" onClick={copyCsv}>Copy</Button>
-            </>
-          )}
-          <div>
-            <Field label="Mapping CSV to import">
-              <Textarea value={mappingImportCsv} onChange={(e) => setMappingImportCsv(e.target.value)} className="w-full min-h-[180px]" />
-            </Field>
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              <Button variant="ghost" className="w-full" onClick={() => { setMappingImportCsv(""); setImportResult(null); }}>Clear</Button>
-              <Button variant="primary" className="w-full" disabled={importing} onClick={importMappings}>{importing ? "Importing…" : "Import mappings"}</Button>
-            </div>
-            {/* Structured, multi-row result — ActionFeedback wraps children
-                in a <span>, which can't hold these block-level divs without
-                producing invalid DOM/nesting warnings. Use a plain surfaced
-                container with the same neutral feedback styling instead. */}
-            {importResult && (
-              <div
-                role="status"
-                className="mt-[10px] rounded-lg border border-solid border-zinc-200 bg-zinc-50 p-[10px] text-ui-body text-zinc-900"
-              >
-                <div>
-                  Imported {importResult.imported || 0} of{" "}
-                  {importResult.rowsReceived || 0} rows.
-                </div>
-                {(importResult.rowErrors || []).slice(0, 8).map((err) => (
-                  <div key={err.row} className="text-alert-fg mt-[4px]">
-                    Row {err.row}: {(err.errors || []).join("; ")}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </Card>
-      )}
-
-      {view === "review" && (
-        <Card>
-          <Table layout="records" aria-label="Prices to review">
-            <THead>
-              <TR>
-                {[
-                  "Product",
-                  "Vendor",
-                  "Old",
-                  "New",
-                  "Change",
-                  "Source",
-                  "Confidence",
-                  "Reason",
-                  "Captured",
-                ].map((h) => (
-                  <TH key={h}>{h}</TH>
-                ))}
-              </TR>
-            </THead>
-            <TBody>
-              {reviewQueue.map((approval) => (
-                <TR key={approval.id}>
-                  <TD className="font-medium text-zinc-900">
-                    {approval.productName}
-                  </TD>
-                  <TD data-label="Vendor"><BrandName name={approval.vendorName} /></TD>
-                  <TD nums data-label="Old">
-                    {approval.oldPrice != null
-                      ? `$${approval.oldPrice.toFixed(2)}`
-                      : "—"}
-                  </TD>
-                  <TD nums data-label="New">
-                    {approval.newPrice != null
-                      ? `$${approval.newPrice.toFixed(2)}`
-                      : "—"}
-                  </TD>
-                  <TD nums data-label="Change">
-                    {approval.changePercent != null
-                      ? `${approval.changePercent.toFixed(1)}%`
-                      : "—"}
-                  </TD>
-                  <TD data-label="Source">{String(approval.sourceType || "—").replaceAll("_", " ")}</TD>
-                  <TD nums data-label="Confidence">
-                    {approval.confidence != null
-                      ? `${Math.round(approval.confidence * 100)}%`
-                      : "—"}
-                  </TD>
-                  <TD data-label="Reason">{approval.approvalReason || "—"}</TD>
-                  <TD nums data-label="Captured">{approval.capturedAt ? formatETDate(new Date(approval.capturedAt)) : "—"}</TD>
-                </TR>
-              ))}
-            </TBody>
-          </Table>
-          {reviewQueue.length === 0 && (
-            <div className="p-4 text-ui-body text-ink-secondary">No pending price approvals.</div>
-          )}
-        </Card>
       )}
     </div>
   );
@@ -3383,110 +3058,6 @@ function RegistryTab({ showToast }) {
             </Card>
           );
         })}
-      </div>
-    </div>
-  );
-}
-
-// ══════════════════════════════════════════════════════════════
-// VENDORS TAB
-// ══════════════════════════════════════════════════════════════
-function VendorsTab({ showToast }) {
-  const [vendors, setVendors] = useState([]);
-  const [editing, setEditing] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const load = async () => {
-    // The read had no catch, so a non-2xx left "Loading vendors..." up
-    // forever (operations audit OP-10).
-    try {
-      const d = await adminFetch("/admin/inventory/vendors");
-      setVendors(d.vendors || []);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError(e?.message || "Request failed");
-    } finally {
-      setLoading(false);
-    }
-  };
-  useEffect(() => {
-    load();
-  }, []);
-  const save = async (id, form) => {
-    try {
-      await adminFetch(`/admin/inventory/vendors/${id}`, {
-        method: "PUT",
-        body: JSON.stringify(form),
-      });
-      showToast("Vendor updated");
-      setEditing(null);
-      load();
-    } catch (e) {
-      showToast("Failed: " + e.message);
-    }
-  };
-  if (loadError) return <LoadRetry what="vendors" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
-  if (loading) return <ActionFeedback>Loading vendors...</ActionFeedback>;
-  return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] items-start gap-3">
-      {vendors.map((v) => (
-        <Card key={v.id} className="grid content-start gap-2 p-4 text-ui-body text-ink-secondary">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-3">
-              <BrandLogo name={v.name} website={v.website} />
-              <div className="min-w-0">
-                <div className="break-words font-medium text-zinc-900">{v.name}</div>
-                <div>{v.type}</div>
-              </div>
-            </div>
-            <div className="flex gap-1">
-              {v.hasCredentials && <Badge tone="neutral">Login saved</Badge>}
-              {!v.active && <Badge tone="alert">Inactive</Badge>}
-            </div>
-          </div>
-          <div>{v.productCount} products · {v.bestPriceCount} best prices</div>
-          {v.website && (
-            <a href={v.website} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center break-all text-zinc-900 underline underline-offset-2">
-              {v.website}
-            </a>
-          )}
-          {editing === v.id ? (
-            <VendorEditForm vendor={v} onSave={save} onCancel={() => setEditing(null)} />
-          ) : (
-            <Button variant="primary" className="w-full" onClick={() => setEditing(v.id)}>Edit login</Button>
-          )}
-        </Card>
-      ))}
-    </div>
-  );
-}
-// A blank password keeps the saved one, so its box asks for a new password.
-const VENDOR_LOGIN_FIELDS = [
-  ["loginUsername", "Username"], ["loginEmail", "Email", { inputMode: "email" }],
-  ["loginPassword", "New password", { type: "password", autoComplete: "new-password" }],
-  ["accountNumber", "Account number"], ["loginUrl", "Login page", { inputMode: "url" }],
-];
-function VendorEditForm({ vendor, onSave, onCancel }) {
-  const [form, setForm] = useState(() => Object.fromEntries(
-    VENDOR_LOGIN_FIELDS.map(([key]) => [key, key === "loginPassword" ? "" : vendor[key] || ""]),
-  ));
-  const [saving, setSaving] = useState(false);
-  const save = async () => {
-    setSaving(true);
-    await onSave(vendor.id, form);
-    setSaving(false);
-  };
-  return (
-    <div className="grid gap-3">
-      {VENDOR_LOGIN_FIELDS.map(([key, label, input]) => (
-        <Field key={key} label={label}>
-          {/* A phone must not capitalise or correct a login. */}
-          <Input autoCapitalize="none" autoCorrect="off" value={form[key]} onChange={(e) => setForm((prev) => ({ ...prev, [key]: e.target.value }))} {...input} />
-        </Field>
-      ))}
-      <div className="grid grid-cols-2 gap-2">
-        <Button variant="ghost" className="w-full" onClick={onCancel}>Cancel</Button>
-        <Button variant="primary" className="w-full" disabled={saving} onClick={save}>Save login</Button>
       </div>
     </div>
   );
