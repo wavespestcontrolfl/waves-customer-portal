@@ -13,7 +13,7 @@
 const db = require('../../models/db');
 const inventory = require('../inventory-operations');
 const { parsePackIntoUnit, unitLabel } = require('../inventory-order-sizes');
-const { parsePackSize } = require('../product-costing');
+const { packageMeasureClash, parsePackSize } = require('../product-costing');
 const { describeInventoryConversion, normalizeInventoryUnit, unitDefinition } = require('../inventory-units');
 const { AMOUNT_RE, ANALYSIS_RE, aroundCounts, isPiece, readAmount, strengthsIn } = require('../shelf-count-words');
 
@@ -125,8 +125,7 @@ function countedAmount(count, product) {
   if (!unit) return { problem: question(count, `${said.amount} of what?${counted}`) };
   if (unit === 'container') return containerAmount(count, product, said);
   if (!product.inventory_unit && unitDefinition(unit).dimension === 'ambiguous') return { problem: question(count, 'Is that by weight or fluid ounces?') };
-  const kind = product.inventory_unit || parsePackSize(product.container_size)?.unit;
-  if (kind && !describeInventoryConversion(1, unit, kind).convertible) {
+  if (packageMeasureClash(product, unit) || (product.inventory_unit && !describeInventoryConversion(1, unit, product.inventory_unit).convertible)) {
     return { problem: question(count, `${unitLabel(unit)} doesn't fit this product.${counted} How much is that?`) };
   }
   const setTotal = Number(said.amount.toFixed(4));
@@ -160,14 +159,14 @@ function withoutRepeats(read, counts) {
     ? { problem: question(counts[i], `${row.product.name} was counted more than once. What is the total?`) } : row));
 }
 
-// A correction on its own ("no wait, one jug") changes another count, so neither can be trusted.
-const CORRECTS_RE = /\b(?:no|not|wait|sorry|actually|make|mean|meant|scratch|instead|rather|wrong|oops|correction)\b/i;
+// "We bought ..." may cover the counts after it, and "no wait, one jug" changes the one before: then none of them is a count.
+const NOT_A_COUNT_RE = /\b(?:not|wait|sorry|actually|make|mean|meant|scratch|instead|rather|wrong|oops|correction|bought|purchased|ordered|received|(?<!\b(?:have|has|weve|we've|ive|i've) )got|used|sold|threw|tossed|add|added|minus|subtract)\b/i;
 async function previewCounts(input) {
   const counts = Array.isArray(input.counts) ? input.counts.slice(0, MAX_COUNTS + 1) : [];
   if (!counts.length || counts.length > MAX_COUNTS) return { error: `Pass 1 to ${MAX_COUNTS} counts.`, code: 'invalid_input' };
   const catalog = await loadCatalog();
-  const piece = counts.find((raw) => (isPiece(raw?.said) || CORRECTS_RE.test(raw?.said)) && !productsSaid(raw?.said || '', catalog).length);
-  if (piece) return { error: `"${piece.said || ''}" names no product. No count was saved. Copy each count whole, its product and all of its amount together; if they named no product, ask which one.`, code: 'invalid_input' };
+  const piece = counts.find((raw) => NOT_A_COUNT_RE.test(raw?.said) || (isPiece(raw?.said) && !productsSaid(raw?.said || '', catalog).length));
+  if (piece) return { error: `"${piece.said || ''}" is not one whole count, so no count was saved. Copy each count whole, its product and all of its amount together; if they named no product, ask which one. For a purchase, a use or a correction, ask what is on the shelf now.`, code: 'invalid_input' };
   const asked = counts.map((raw) => ({ ...raw, said: String(raw?.said || '').trim() }));
   const read = [];
   for (const count of asked) read.push(await readCount(count, catalog));

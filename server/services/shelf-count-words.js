@@ -55,7 +55,7 @@ const STEPS = [
 const EXPRESSION_RE = new RegExp(`\\b(${N}) (?:(${N}) (${UNIT}) container|(${UNIT}))\\b`, 'g');
 const LEFT_OVER_RE = new RegExp(`\\d|\\b(?:${UNIT.replace('|g|l|', '|')})\\b`);
 // "No count for it", "none counted" and "out in the van" are a missing count, not an empty shelf.
-const NONE_RE = /\b(?:none(?! count)|empty|out(?! (?:on|in|at|to|for|there|here)\b)|no(?! (?:count|total|record|update)))\b/;
+const NONE_RE = /\b(?:none(?! count)|empty|out(?! (?:on|in|at|to|for|there|here)\b)|no(?! (?:stock |inventory )?(?:count|total|record|update)))\b/;
 const isNone = (words, names) => NONE_RE.test(words) && !/\b(?:about|around|roughly|approximately)\b/.test(words)
   && !strangeWords(words.replace(/\b(?:none|empty|out|no|more|any|container)\b/g, ' '), names).length;
 
