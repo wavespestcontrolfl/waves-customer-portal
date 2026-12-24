@@ -117,4 +117,11 @@ describe('Sheet swipe to close', () => {
     send('touchEnd', []);
     expect(close).toHaveBeenCalledTimes(closes);
   });
+
+  it('shows the pull bar only on a sheet that can be pulled closed', () => {
+    const { rerender } = render(<Sheet open onClose={() => {}} ariaLabel="SOP" swipeToClose>Notes</Sheet>);
+    expect(screen.getByTestId('sheet-swipe-bar')).toBeTruthy();
+    rerender(<Sheet open onClose={() => {}} ariaLabel="SOP">Notes</Sheet>);
+    expect(screen.queryByTestId('sheet-swipe-bar')).toBeNull();
+  });
 });

@@ -62,6 +62,10 @@ export function Sheet({ open, onClose, children, width = 'md', className, ariaLa
           className
         )}
       >
+        {swipeToClose && (
+          // The stop menu's bar: it means this pulls down to close. Phones only.
+          <span aria-hidden="true" data-testid="sheet-swipe-bar" className="md:hidden mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-[var(--border-strong)]" />
+        )}
         {children}
       </div>
     </div>,
