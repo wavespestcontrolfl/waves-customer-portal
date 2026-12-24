@@ -471,8 +471,8 @@ async function ringDay14Bells({ now = new Date(), conn = db } = {}) {
     if (days < BELL_DAY || covered.has(row.customer_id)) continue;
     const dedupeKey = `${BELL_KEY_PREFIX}${row.id}`;
     // A bell closed only as a repeat rings again on its own row; one whose hold ended never does.
-    const again = repeatKeys.has(dedupeKey)
-      ? { dedupeVersion: 'again', refreshOnDedupe: true, metadata: { autoCleared: false, autoClearedReason: null } } : {};
+    const { dedupeVersion, metadata } = repeatKeys.has(dedupeKey)
+      ? { dedupeVersion: 'again', metadata: { autoCleared: false, autoClearedReason: null } } : {};
     const name = tidyName([row.first_name, row.last_name].filter(Boolean).join(' ')) || 'A customer';
     try {
       const result = await raiseAdminAlert(BELL_CATEGORY, {
@@ -484,7 +484,7 @@ async function ringDay14Bells({ now = new Date(), conn = db } = {}) {
         subject: { type: 'visit', id: String(row.id) },
         doneWhen: 'hold_ended',
         who: 'person',
-      }, { dedupeKey, bellDefault: true, ...again });
+      }, { dedupeKey, bellDefault: true, dedupeVersion, refreshOnDedupe: Boolean(dedupeVersion), metadata });
       if (row.customer_id) covered.add(row.customer_id);
       if (!result.suppressed && (!result.deduped || result.refreshed)) rang.push(row.id);
     } catch (err) {
