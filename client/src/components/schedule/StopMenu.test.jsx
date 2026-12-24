@@ -21,7 +21,7 @@ import StopMenu from './StopMenu';
 const VISIT = { id: 'v1', customerId: 'c1', customerName: 'Dana Sample', status: 'confirmed', technicianId: 't1', propertyId: 'h1', serviceType: 'Lawn care' };
 const TOOLS = ['Photos', 'Zone', 'Flag', 'Estimate'];
 const menu = (visit, more = {}) => (
-  <MemoryRouter><StopMenu staffId="t1" service={visit} onClose={vi.fn()} dayActions={visit && { visit, technicians: [], onProtocol: vi.fn(), onRefresh: vi.fn() }} {...more} /></MemoryRouter>
+  <MemoryRouter><StopMenu staffId="t1" service={visit} onClose={vi.fn()} dayActions={visit && { visit, technicians: [], onRefresh: vi.fn() }} {...more} /></MemoryRouter>
 );
 const shown = () => TOOLS.filter((name) => screen.queryByRole('button', { name }));
 const tap = (name) => fireEvent.click(screen.getByRole('button', { name }));
@@ -31,13 +31,12 @@ afterEach(cleanup);
 
 it.each([
   ['an own stop', VISIT, TOOLS],
-  ['an own stop on site, where the card has Photos', { ...VISIT, status: 'on_site' }, ['Zone', 'Flag', 'Estimate']],
+  ['an own stop on site', { ...VISIT, status: 'on_site' }, TOOLS],
   ['a visit with nothing to trace', { ...VISIT, traceEligible: false }, ['Photos', 'Flag', 'Estimate']],
   ['a skipped visit', { ...VISIT, status: 'skipped' }, ['Photos', 'Zone', 'Flag']],
   ["someone else's stop", { ...VISIT, technicianId: 't2' }, []],
 ])('offers the tools of %s', (_, visit, tools) => {
   render(menu(visit));
-  expect(screen.getByRole('button', { name: 'Protocol' })).toBeInTheDocument();
   expect(shown()).toEqual(tools);
 });
 

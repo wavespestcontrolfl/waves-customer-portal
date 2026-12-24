@@ -176,9 +176,6 @@
     "client/src/components/schedule/RainOutSheet.jsx": {
       "raw-hex-color": 5
     },
-    "client/src/components/schedule/RouteFocus.jsx": {
-      "raw-hex-color": 4
-    },
     "client/src/components/schedule/RouteListDay.jsx": {
       "raw-hex-color": 1
     },

@@ -28,10 +28,11 @@ export function canMarkEnRoute(service) {
   return ['pending', 'confirmed', 'rescheduled'].includes(service?.status);
 }
 
-// Keep assignment and recovery tools exposed for stops that need attention.
+// A stop under way looks like the rest (owner 2026-12-24). Keep assignment and recovery tools exposed for stops that need attention.
 export function compactDayStop(service, date) {
   return Boolean(service?.id && service.technicianId && service.technicianName && service.customerName?.trim()
-    && service.scheduledDate === date && canMarkEnRoute(service));
+    && service.scheduledDate === date
+    && (canMarkEnRoute(service) || ['en_route', 'on_site'].includes(service.status)));
 }
 
 export function scheduleDayUrl(date) {

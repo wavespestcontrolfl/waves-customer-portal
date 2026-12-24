@@ -59,7 +59,6 @@ import {
   sendEnRoute,
   fetchScheduleWithOfflineFallback,
   resolveDispatchStaff,
-  stopStepsOf,
   useDispatchOnlineReplay,
 } from "./dispatchOfflineSupport";
 import { Plus } from "lucide-react";
@@ -69,7 +68,7 @@ import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
 import { editorReportId, resumableReportId } from "../../lib/officialForms";
 import { withVisitProducts } from "../../components/schedule/VisitProductCatalog";
 import useVisitLink from "../../components/schedule/useVisitLink";
-import { canOpenMoveLink, compactDayStop } from "../../components/schedule/visitActions";
+import { canMarkEnRoute, canOpenMoveLink, compactDayStop } from "../../components/schedule/visitActions";
 import { withOfficeFields } from "../../components/schedule/useHydratedOfficeService";
 import { buildScheduleMessageTarget } from "../../components/schedule/customerMessageHref";
 import { runningLateText } from "../../lib/lateText";
@@ -83,15 +82,14 @@ import {
 import TimeGridDay from "../../components/schedule/TimeGridDay";
 import RouteListDay, { DayLayoutToggle, useDayLayout } from "../../components/schedule/RouteListDay";
 import TimeGridDays from "../../components/schedule/TimeGridDays";
-import PhoneScheduleDay, { PhoneViewSwitch, isPhoneView } from "../../components/schedule/PhoneScheduleDay";
+import PhoneScheduleDay, { PendingDayControls, PhoneViewSwitch, isPhoneView } from "../../components/schedule/PhoneScheduleDay";
 import ScheduleTotals from "../../components/schedule/ScheduleTotals";
 import DaySwipe from "../../components/schedule/DaySwipe";
 import { dayWeatherOf, finishTimeOf } from "../../components/schedule/dayFacts";
 import { plannedMinutes, rangeTotals } from "../../components/schedule/rangeTotals";
 import MobileDayStrip from "../../components/schedule/MobileDayStrip";
 import MobileDispatchList from "../../components/schedule/MobileDispatchList";
-import RouteFocus, { PendingDayControls, selectRouteFocus } from "../../components/schedule/RouteFocus";
-import BetweenStops from "../../components/schedule/BetweenStops";
+import StopBriefSheet from "../../components/schedule/StopBrief";
 import StopScope, { stopScopeOf } from "../../components/schedule/StopScope";
 import { TapPaidReviewCode } from "../../components/tech/VisitReviewCode";
 import StopMenu from "../../components/schedule/StopMenu";
@@ -333,12 +331,13 @@ function useListVisitDetails({ viewMode, isMobile, isAdminRole, onEdit, onOpen }
     if (isAdminRole && !isMobile) return onEdit(row);
     const request = ++seq.current;
     let visit = null;
+    let day = null;
     try {
-      const day = await adminFetch(`/admin/schedule?date=${row.scheduledDate}`);
+      day = await adminFetch(`/admin/schedule?date=${row.scheduledDate}`);
       visit = day?.services?.find((service) => service.id === row.id);
     } catch { /* the notice below covers it */ }
     if (request !== seq.current) return undefined;
-    return visit ? onOpen(visit) : showScheduleSaveNotice("Couldn't open that visit. Try again.");
+    return visit ? onOpen(visit, day.services) : showScheduleSaveNotice("Couldn't open that visit. Try again.");
   };
 }
 
@@ -538,12 +537,11 @@ function useDispatchVisitStepReloadHold(values) {
 
 // A menu can outlive a day refresh. Only move actions off the card when
 // the live visit still belongs to this customer on the displayed day.
-// The current stop has no list row, so its menu keeps these after it starts too.
-function phoneStopActions({ compactDay, routeFocus, services, date, stopMenuService, technicians, office, onProtocol, onEnRoute, onRefresh }) {
+function phoneStopActions({ compactDay, services, date, stopMenuService, technicians, office, onEnRoute, onRefresh }) {
   if (!compactDay || !stopMenuService || stopMenuService.scheduledDate !== date) return null;
   const visit = services.find((row) => row.id === stopMenuService.id && row.customerId === stopMenuService.customerId);
-  if (!visit || (visit.id !== routeFocus?.stop?.id && !compactDayStop(visit, date))) return null;
-  return { visit, technicians: office ? technicians : [], onProtocol, onEnRoute: !office || isToday(date) ? null : onEnRoute, onRefresh };
+  if (!visit || !compactDayStop(visit, date)) return null;
+  return { visit, technicians: office ? technicians : [], onEnRoute: !office || isToday(date) || !canMarkEnRoute(visit) ? null : onEnRoute, onRefresh };
 }
 
 function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, viewMode,
@@ -967,6 +965,7 @@ export default function DispatchPageV2({
   const [detailService, setDetailService] = useState(null);
   // The phone stop menu (owner 2026-12-03): one at a time, held here so a list refresh cannot drop it mid-tap.
   const [stopMenuService, setStopMenuService] = useState(null);
+  const [brief, setBrief] = useState(null);
   // A Quick link from the stop menu opens the message sheet with the link in the draft (useStopQuickLinks).
   const openLinkedMessage = useCallback((target) => {
     setStopMenuService(null);
@@ -992,6 +991,8 @@ export default function DispatchPageV2({
   const openListVisit = useListVisitDetails({
     viewMode, isMobile, isAdminRole, onEdit: setEditingService, onOpen: setDetailService,
   });
+  // A week row leaves out the warnings and gate codes, so its Brief reads the whole day first.
+  const openWeekBrief = useListVisitDetails({ viewMode, isMobile, isAdminRole, onOpen: (visit, dayServices) => setBrief({ visit, dayServices }) });
   const [checkoutService, setCheckoutService] = useState(null);
   const [paymentData, setPaymentData] = useState(null);
   useDispatchVisitStepReloadHold([
@@ -1731,8 +1732,6 @@ export default function DispatchPageV2({
   const compactDay = phoneDay && shown && !offlineSnapshotAt;
   const scoped = stopScopeOf({ scope: stopScope, compactDay, isAdminRole, services, staffId: fastCompleteOperatorId });
   const messageLate = (svc, line) => openLateMessage(svc, line, () => fetchSchedule(displayedDateRef.current, { silent: true }));
-  const routeFocus = selectRouteFocus({ viewMode, activeTab, date, dataDate: safeData.date, loading: loading && !held, error,
-    offlineSnapshotAt, verifiedRole, isMobile, services: scoped.services });
   const techSummary = safeData.techSummary || [];
   const technicians = safeData.technicians || [];
   const reminderCtx = buildDispatchReminderProps({ remindersState, safeData, date, isMobile, dayLayout, technicians, services, isAdminRole, verifiedRole, adminFetch, setScheduleRefreshKey, fetchSchedule, setEditingReminder, setShowBlockModal, onReassignError: setError });
@@ -1833,11 +1832,6 @@ export default function DispatchPageV2({
       {!isMobile && totals}
       <DispatchStagedHoldStrip {...holds.strip} />
       <StopScope offered={scoped.offered} scope={stopScope} onChange={setStopScope} />
-      <RouteFocus focus={routeFocus} verifiedRole={verifiedRole} staffId={fastCompleteOperatorId}
-        isMobile={isMobile} services={scoped.services} onReviewVisit={reviewMobileStop} showMoreExtra={<BetweenStops compactDay={compactDay} isAdminRole={isAdminRole} date={date} focus={routeFocus} />}
-        {...stopStepsOf({ data: holds.day, markEnRoute: handleEnRoute })}
-        onProtocol={setProtocolService} onOpenDetails={setDetailService} owesCompletion={completionResumeMarked}
-        onViewStop={editBoardVisit} onMessage={openCustomerMessages} onMessageLate={messageLate} onOpenStopMenu={setStopMenuService} held={held}>
       {(!isMobile || activeTab !== "protocols") && <DispatchDateControls phoneDay={phoneDay} date={date} dateHeader={dateHeader} setDate={setDate}
         activeTab={activeTab} viewMode={viewMode} setViewMode={setViewMode}
         isMobile={isMobile} shiftDate={shiftDate} onAppointment={handleClientSearchSelect} totals={totals}>
@@ -1846,7 +1840,6 @@ export default function DispatchPageV2({
         {!isReferencePanel && <ScheduleBlockButton verifiedRole={verifiedRole} onClick={() => setShowBlockModal(true)} />}
       </DispatchDateControls>}
       {syncMsg && <div className="text-14 text-ink-secondary mb-2">{syncMsg}</div>}
-      </RouteFocus>
       {showNewAppt && (
         <Suspense fallback={null}>
           <CreateAppointmentModal
@@ -1925,7 +1918,7 @@ export default function DispatchPageV2({
           onReminderStatusChange={reminderCtx.viewProps.onReminderStatusChange} onEditReminder={reminderCtx.viewProps.onEditReminder} onReassignReminder={reminderCtx.viewProps.onReassignReminder} reminderBusyId={reminderCtx.viewProps.reminderBusyId}
           onRefresh={() => setScheduleRefreshKey((key) => key + 1)}
           onEdit={reviewMobileStop}
-          onEnRoute={handleEnRoute}
+          onEnRoute={handleEnRoute} onBrief={openWeekBrief}
           onMessage={openCustomerMessages}
           onOpenStopMenu={setStopMenuService}
           // The week list's Protocol button opens the panel (its Plan tab holds the lawn plan).
@@ -2080,7 +2073,7 @@ export default function DispatchPageV2({
           ) : (
           <DaySwipe date={date} fresh={fresh} onSelect={setDate} warmDay={warmDay} stopScope={stopScope} verifiedRole={verifiedRole} staffId={fastCompleteOperatorId}>
           <MobileDispatchList
-            mode="day" date={date} compactDay={compactDay} routeFocus={routeFocus} onlyTechId={scoped.onlyTechId} bookingHours={safeData.bookingHours || null}
+            mode="day" date={date} compactDay={compactDay} onlyTechId={scoped.onlyTechId} bookingHours={safeData.bookingHours || null}
             dayPlan={{ range, finishTime: isToday(date) && estFinishTime, strip: isAdminRole }}
             dayWeather={dayWeather}
             outlet={outlet} place={place} dayReady={dayReady} held={held} offlineSnapshotAt={offlineSnapshotAt}
@@ -2094,7 +2087,7 @@ export default function DispatchPageV2({
             services={services} technicians={technicians} owesCompletion={completionResumeMarked} {...reminderCtx.viewProps}
             onRefresh={() => fetchSchedule(date)}
             onEdit={reviewMobileStop}
-            onEnRoute={handleEnRoute} onMessage={openCustomerMessages} onMessageLate={messageLate}
+            onEnRoute={handleEnRoute} onBrief={(visit) => setBrief({ visit })} onMessage={openCustomerMessages} onMessageLate={messageLate}
             onOpenStopMenu={setStopMenuService}
             onProtocol={(svc) => setProtocolService(svc)}
             onViewAudit={(svc) =>
@@ -2925,10 +2918,11 @@ export default function DispatchPageV2({
         isAdmin={isAdminRole}
         onClose={closeCustomerMessages}
       />
+      <StopBriefSheet dayServices={services} {...brief} onOpenDetails={setDetailService} onClose={() => setBrief(null)} />
       <StopMenu staffId={fastCompleteOperatorId}
         service={stopMenuService}
-        dayActions={phoneStopActions({ compactDay, routeFocus, services, date, stopMenuService, technicians, office: isAdminRole,
-          onProtocol: setProtocolService, onEnRoute: handleEnRoute, onRefresh: () => fetchSchedule(date) })}
+        dayActions={phoneStopActions({ compactDay, services, date, stopMenuService, technicians, office: isAdminRole,
+          onEnRoute: handleEnRoute, onRefresh: () => fetchSchedule(date) })}
         office={isAdminRole}
         onMessage={openCustomerMessages}
         onQuickLink={(svc, kind, channel) => mintQuickLink(buildScheduleMessageTarget(svc, isAdminRole), svc.id, kind, channel)}
