@@ -42,7 +42,7 @@ const VENDOR = 'siteone';
 const STORE_DOMAIN = '@siteone.com';
 const BILLING_FROM = 'siteoneus@billtrust.com';
 const INVOICE_NUMBER_RE = /\b\d{9}-\d{3}\b/g;
-const EMAIL_AMOUNT_RE = /([-(]?)\$\s*(-?[\d,]+\.\d{2})\b/; // a credit: $-5.00, -$5.00 or ($5.00)
+const EMAIL_AMOUNT_RE = /([-(]?)\$\s*(-?[\d,]+\.\d{2})\b/g; // a credit: $-5.00, -$5.00 or ($5.00)
 // Combined billing emails count from here on; the earlier ones are in the physical counts.
 const COMBINED_SINCE = new Date('2026-12-24T12:00:00Z');
 const ITEM_NUMBER_MAX = 50;
@@ -94,22 +94,26 @@ async function copyReceivedBefore(number, since, conn = db) {
     && hasAlignedAuth(email.authentication_results, domainFromAddress(email.from_address)));
 }
 
-const printedAmount = (match) => (match ? Number(match[2].replace(/,/g, '')) * (match[1] ? -1 : 1) : null);
+// The one amount printed in an invoice's own table row, or null (none, or more than one).
+function rowAmount(row) {
+  const printed = [...row.matchAll(EMAIL_AMOUNT_RE)];
+  return printed.length === 1 ? Number(printed[0][2].replace(/,/g, '')) * (printed[0][1] ? -1 : 1) : null;
+}
 
 // The invoices the email itself names, each once, in its order: the store
 // email's subject, or the billing email's body (a table of invoice number, PO
-// and amount). amount: the dollars printed in that invoice's row, or null.
+// and amount). amount: the dollars printed in that invoice's own HTML row, or
+// null; the plain text has no rows, so it only names numbers.
+const ROW_EDGE_RE = /<\/?t(?:r|able)\b[^>]*>/i;
+
 function emailInvoices(email) {
   const fromSubject = String(email.subject || '').match(/invoice\s*#\s*(\d{9}-\d{3})/i);
   if (fromSubject) return [{ number: fromSubject[1], amount: null }];
-  const amounts = new Map();
-  for (const source of [email.body_text, String(email.body_html || '').replace(/<[^>]+>/g, ' ')]) {
-    const body = String(source || '');
-    const found = [...body.matchAll(INVOICE_NUMBER_RE)];
-    found.forEach((match, index) => {
-      const row = body.slice(match.index + match[0].length, found[index + 1]?.index);
-      amounts.set(match[0], amounts.get(match[0]) ?? printedAmount(row.match(EMAIL_AMOUNT_RE)));
-    });
+  const amounts = new Map([...String(email.body_text || '').matchAll(INVOICE_NUMBER_RE)].map(([number]) => [number, null]));
+  for (const row of String(email.body_html || '').split(ROW_EDGE_RE)) {
+    const text = row.replace(/<[^>]+>/g, ' ');
+    const numbers = [...new Set(text.match(INVOICE_NUMBER_RE))];
+    for (const number of numbers) amounts.set(number, amounts.get(number) ?? (numbers.length === 1 ? rowAmount(text) : null));
   }
   return [...amounts].map(([number, amount]) => ({ number, amount }));
 }
@@ -153,9 +157,10 @@ function invoiceData(stored, number) {
   return own.length === 1 ? own[0] : null;
 }
 
-// A combined PDF was told apart: exactly the invoices the email lists.
+// A combined PDF was told apart: exactly the invoices the email lists, two or
+// more (one means the email's list was cut short).
 function splitMatchesEmail(stored, named) {
-  return Array.isArray(stored.invoices) && stored.invoices.length === named.length
+  return named.length > 1 && Array.isArray(stored.invoices) && stored.invoices.length === named.length
     && named.every(({ number }) => invoiceData(stored, number));
 }
 

@@ -545,7 +545,7 @@ jest.setTimeout(30000);
         const [email] = await mockConn('emails').insert({
           gmail_id: `gm-${randomUUID()}`, gmail_thread_id: 'thread', from_address: 'siteoneus@billtrust.com',
           subject: 'Acct No. 0000000: Your Invoices From SiteOne Landscape Supply, LLC are Attached',
-          body_html: `<td>${INVOICE}</td><td></td><td>$95.00</td><tr><td>${SECOND}</td><td></td><td>$190.00</td>`,
+          body_html: `<td>${INVOICE}</td><td></td><td>$95.00</td></tr><tr><td>${SECOND}</td><td></td><td>$190.00</td>`,
           authentication_results: 'dkim=pass header.i=@billtrust.com', received_at: receivedAt,
         }).returning('*');
         if (stored) {
@@ -611,9 +611,15 @@ jest.setTimeout(30000);
         const credit = invoice(SECOND, [{ ...taurusLine(2), unit_price: -95, total: -190 }]);
         await combinedEmail({ invoices: [invoice(INVOICE, [taurusLine(1)]), credit] });
         await mockConn('emails').where({ from_address: 'siteoneus@billtrust.com' })
-          .update({ body_html: `<td>${INVOICE}</td><td>$95.00</td><td>${SECOND}</td><td>$-190.00</td>` });
+          .update({ body_html: `<td>${INVOICE}</td><td>$95.00</td></tr><tr><td>${SECOND}</td><td>$-190.00</td>` });
         await runPurchaseReceiptRestockSweep({ notify });
         expect([await stock(), (await rows()).map((row) => row.status)]).toEqual([78, ['logged', 'returned']]);
+      });
+
+      test('a negative price on an invoice that does not add up is unverified, not a return', async () => {
+        await storeCopy([{ ...taurusLine(2), unit_price: -95 }], 190);
+        await runPurchaseReceiptRestockSweep({ notify });
+        expect([await stock(), (await rows()).map((row) => row.status)]).toEqual([0, ['unverified']]);
       });
 
       describe('a title that names no product, by its item number', () => {
@@ -654,6 +660,7 @@ jest.setTimeout(30000);
         test.each([
           ['a title that may mean a pack', {}, {}, { description: 'Example Trap 6/CS Each' }, 'size_mismatch'],
           ['a size that is not the catalog container', { container_size: '16 fl oz', inventory_unit: 'fl_oz' }, {}, { description: 'Example Trap 1 gal. Jug' }, 'size_mismatch'],
+          ['a title that sells a box', {}, {}, { description: 'Example Trap Box Each' }, 'size_mismatch'],
           ['a catalog container that is a box', { container_size: '1 box' }, {}, {}, 'size_mismatch'],
           ['a unit that is not each', {}, {}, { uom: 'CS' }, 'unverified'],
           ['a number saved on a product the title does not name', { name: 'Other Snap Trap' }, {}, {}, 'unmatched'],

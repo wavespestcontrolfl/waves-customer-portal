@@ -431,9 +431,10 @@ async function oneInvoiceLines(email, number, { now, since }) {
 // pack or count wording at all: the size it states is then that bag's. A
 // "2-Pack 50 LB BAG" sold by the bag could be one bag or two per unit, so it
 // is held like any other unit.
-// A credit prints as a negative quantity, or as a positive one at a negative price.
+// A credit prints as a negative quantity, or as a positive one at a negative price
+// (believed only when the invoice adds up).
 function siteOneHold(problem, { quantity, uom, title, unitPrice }) {
-  if (quantity < 0 || unitPrice < 0) return 'returned';
+  if (quantity < 0 || (!problem && unitPrice < 0)) return 'returned';
   return problem || !countsContainers(uom, title) ? 'unverified' : undefined;
 }
 

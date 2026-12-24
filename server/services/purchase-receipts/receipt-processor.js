@@ -281,12 +281,15 @@ function amountPerItem(title, container, aliasMatch) {
   return multipack && sizesAgree(size * count, container.amount) ? container.amount : null;
 }
 
+// A title word that may hold several pieces, whatever unit the line is sold in.
+const HOLDS_PIECES_RE = /\b(?:box|case|pack|bag|kit|carton|bundle|sleeve|tray|pail|bucket|set|pair|dozen)\b/i;
+
 // How many pieces one invoiced unit of a counted product is: 1, or null when
 // the title could mean a pack (any number of its own, or pack wording) or the
 // catalog container is one (a box, a case).
 function countPerItem(title, product) {
   if (normalizeInventoryUnit(product.inventory_unit) !== 'each') return null;
-  if (PACK_CLAIM_RE.test(title) || PLURAL_CONTAINER_RE.test(title) || /(?<![a-z\d])\d/i.test(title)) return null;
+  if (PACK_CLAIM_RE.test(title) || PLURAL_CONTAINER_RE.test(title) || HOLDS_PIECES_RE.test(title) || /(?<![a-z\d])\d/i.test(title)) return null;
   const pack = parsePackCount(product.container_size);
   if (!pack || !countUnitsCompatible(pack.unit, 'each')) return null;
   return pack.count === 1 || /\beach\b/i.test(title) ? 1 : null;

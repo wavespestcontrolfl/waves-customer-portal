@@ -69,6 +69,13 @@ describe('emailInvoices', () => {
     expect([cut, { ...combinedEmail, body_html: null }].map(isCombinedInvoiceEmail)).toEqual([true, true]);
   });
 
+  test('an amount is read only from the invoice\'s own row, never from a footer or a row holding two', () => {
+    const body = (last) => ({ ...billingEmail, body_html: `<table><tr><td>${INVOICE}</td>${last}</tr><tr><td>Total due</td><td>$999.00</td></tr></table><p>$999.00</p>` });
+    expect(emailInvoices(body('<td>$5.00</td>'))).toEqual([{ number: INVOICE, amount: 5 }]);
+    expect(emailInvoices(body('<td></td>'))).toEqual([{ number: INVOICE, amount: null }]);
+    expect(emailInvoices(body('<td>$5.00</td><td>$6.00</td>'))).toEqual([{ number: INVOICE, amount: null }]);
+  });
+
   test.each(['$-5.00', '-$5.00', '($5.00)'])('a credit row printed as %s is negative', (printed) => {
     expect(emailInvoices({ ...billingEmail, body_html: `<td>${INVOICE}</td><td>${printed}</td>` })).toEqual([{ number: INVOICE, amount: -5 }]);
   });
@@ -202,7 +209,7 @@ describe('readSiteOneInvoice', () => {
 
     test('a body cut short after the first invoice is unreadable, never one invoice', async () => {
       const cut = { ...combinedEmail, body_html: combinedEmail.body_html.split('\r\n')[0] };
-      for (const stored of [both(), extracted()]) {
+      for (const stored of [both(), extracted(), { invoices: [extracted()] }]) {
         expect((await readSiteOneInvoice(cut, cut.received_at.getTime(), conn(stored))).problem).toBe('unreadable');
       }
     });
