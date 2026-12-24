@@ -94,12 +94,16 @@ async function ownVisitId(technicianId, stopKey) {
   return visit?.id || null;
 }
 
+function assertPhotos(files) {
+  if (files.length > MAX_PHOTOS) throw refuse(400, `A message holds up to ${MAX_PHOTOS} photos.`);
+  if (files.some((file) => !photoType(file))) throw refuse(415, 'Only JPG, PNG, WebP or GIF photos can be sent.');
+}
+
 function checkInput({ clientId, body, files }) {
   const text = typeof body === 'string' ? body.trim() : '';
   if (!UUID_RE.test(String(clientId || ''))) throw refuse(400, 'clientId must be a UUID');
   if (text.length > BODY_MAX) throw refuse(400, `A message holds up to ${BODY_MAX} characters.`);
-  if (files.length > MAX_PHOTOS) throw refuse(400, `A message holds up to ${MAX_PHOTOS} photos.`);
-  if (files.some((file) => !photoType(file))) throw refuse(415, 'Only JPG, PNG, WebP or GIF photos can be sent.');
+  assertPhotos(files);
   if (!text && !files.length) throw refuse(400, 'Type a message or add a photo.');
   return text;
 }
@@ -284,4 +288,5 @@ async function markRead(technicianId, messageIds) {
 
 module.exports = {
   MAX_PHOTOS, technicianThread, askOwner, answerTechnician, messageTechnician, gotIt, listThreads, listTechnicians, getThread, markRead,
+  assertPhotos, storePhotos, discardPhotos,
 };

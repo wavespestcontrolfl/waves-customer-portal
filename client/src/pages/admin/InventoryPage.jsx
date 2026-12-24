@@ -26,6 +26,7 @@ import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from ".
 import { BrandLogo, BrandName, MakerName } from "../../components/admin/BrandLogo";
 import VendorCancellationDialog from "../../components/admin/VendorCancellationDialog";
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
+import { ItemAskList } from "./InventoryItemAsks";
 import { OrderAddCard } from "./InventoryOrderSection";
 import { editAmount, UsageForm, UsageLines, UsageServiceCard } from "./InventoryUsageSection";
 import { MappingTab, PriceChangeCard, useVendorPriceUpdates, VendorPriceUpdates, VendorsTab } from "./InventoryVendorsSection";
@@ -277,6 +278,8 @@ const allowedTab = (requested, isAdminRole) => {
   const tab = RETIRED_TABS[requested] || requested;
   return ALL_LEAF_TABS.includes(tab) && (isAdminRole || !OWNER_ONLY_INVENTORY_TABS.has(tab)) ? tab : "products";
 };
+// "Add to Inventory" on an ask opens the new-product form with the name filled in (InventoryItemAsks.jsx).
+const ASK_LINK = ["new", "name", "item_ask"];
 export default function InventoryPage() {
   const { lastMutation } = useIntelligenceBarActions();
   const inventoryRefresh =
@@ -302,6 +305,7 @@ export default function InventoryPage() {
       if (normalizedTab === tab) return;
       const next = new URLSearchParams(searchParams);
       next.set("tab", normalizedTab);
+      ASK_LINK.forEach((key) => next.delete(key));
       navigate({
         pathname: location.pathname,
         search: `?${next.toString()}`,
@@ -320,6 +324,8 @@ export default function InventoryPage() {
   const [toast, setToast] = useState("");
   const [productFilter, setProductFilter] = useState("all");
   const [showAddForm, setShowAddForm] = useState(false);
+  const itemAsk = isAdminRole && tab === "products" ? searchParams.get("item_ask") : null;
+  useEffect(() => { if (itemAsk) setShowAddForm(true); }, [itemAsk]);
 
   const loadStats = useCallback(() => {
     const sequence = ++statsSequence.current;
@@ -378,7 +384,9 @@ export default function InventoryPage() {
       )}
       {tab === "products" && (
         <ProductsTab
-          key={`${searchParams.get("search")}|${searchParams.get("productId")}`}
+          key={`${searchParams.get("search")}|${searchParams.get("productId")}|${itemAsk}`}
+          itemAsk={itemAsk}
+          askedName={itemAsk ? searchParams.get("name") : ""}
           refreshId={inventoryRefresh}
           onUpdate={loadStats}
           initialSearch={searchParams.get("search") || ""}
@@ -1531,6 +1539,8 @@ export function ProductsTab({
   onUpdate,
   initialSearch = "",
   initialProductId = null,
+  itemAsk = null, // the ask this new product answers
+  askedName = "",
   showToast,
   filter = "all",
   onFilterChange,
@@ -1578,7 +1588,7 @@ export function ProductsTab({
   // The values the open edit row started from (saveEdit sends only changes).
   const editStart = useRef({});
   const [vendors, setVendors] = useState([]);
-  const [newProduct, setNewProduct] = useState(NEW_PRODUCT);
+  const [newProduct, setNewProduct] = useState({ ...NEW_PRODUCT, name: askedName || "" });
   const [saving, setSaving] = useState(false);
   const hasName = (form) => {
     if (!form.name.trim()) showToast("Product name required");
@@ -1588,11 +1598,12 @@ export function ProductsTab({
     if (!hasName(newProduct)) return;
     setSaving(true);
     try {
-      await adminFetch("/admin/inventory", { method: "POST", body: JSON.stringify(newProduct) });
+      await adminFetch("/admin/inventory", { method: "POST", body: JSON.stringify(itemAsk ? { ...newProduct, itemAskId: itemAsk } : newProduct) });
       showToast("Product added");
       setNewProduct(NEW_PRODUCT);
       setShowAddForm(false);
       reload();
+      if (itemAsk) onSelectTab("restock"); // it still has to be bought
     } catch (e) {
       showToast(`Failed: ${e.message}`);
     } finally {
@@ -1757,7 +1768,7 @@ export function ProductsTab({
       {canAuthor && showAddForm && (
         <Card className="mb-4">
           <ProductForm title="New product" form={newProduct} setForm={setNewProduct} saving={saving}
-            onCancel={() => setShowAddForm(false)} onSave={addProduct} />
+            onCancel={() => { setShowAddForm(false); if (itemAsk) onSelectTab("restock"); }} onSave={addProduct} />
         </Card>
       )}
       <div className="inv-products-table-wrap">
@@ -1908,6 +1919,7 @@ function RestockRequestsTab({
 
   const [requests, setRequests] = useState(null); // null = this view has not loaded yet
   const [usual, setUsual] = useState(null);
+  const [itemAsks, setItemAsks] = useState([]); // asks for things that are not in Inventory or Equipment
   const [ordersRefreshId, setOrdersRefreshId] = useState(0);
   const [status, setStatus] = useState("active");
   // Back may restore the pinned URL before React commits the intermediate
@@ -1971,6 +1983,7 @@ function RestockRequestsTab({
       if (sequence !== loadSequence.current) return;
       setRequests(data.requests || []);
       setUsual(data.usual || null);
+      setItemAsks(data.itemAsks || []);
       setLoadError(null);
     } catch (err) {
       if (sequence === loadSequence.current) setLoadError(err.message);
@@ -2072,7 +2085,8 @@ function RestockRequestsTab({
       )}
       {loadError ? <LoadRetry what="restock requests" error={loadError} onRetry={load} />
         : !requests ? <ActionFeedback>Loading restock requests...</ActionFeedback>
-          : !lines.length && <div className="py-2 text-ink-secondary">{emptyListText(canAuthor, requestId)}</div>}
+          : !lines.length && !itemAsks.length && <div className="py-2 text-ink-secondary">{emptyListText(canAuthor, requestId)}</div>}
+      {requests && <ItemAskList asks={itemAsks} canAuthor={canAuthor} askFirst={askFirst} onChanged={onAdded} showToast={showToast} />}
       <ul className="m-0 list-none p-0" aria-label={listTitle}>
         {lines.map((request) => (
           <RestockRequestRow

@@ -1023,4 +1023,4 @@ module.exports = { previewStockAdjustment, adjustStock, attributeMovementTechnic
   previewRestockAction, updateRestockRequest, changeRestockCount, productIdentity, createCatalogProduct,
   lockCatalogCreate, findActiveProductByExactName, findAliasByNormalizedName, createProductAlias, stockShortfallKey,
   clearStockShortfallAlert, notifyUnverifiedStockArrival, unverifiedArrivalKey,
-  techRestockAskKey, notifyTechRestockAsk, closeTechRestockAskBell, receiptStockAddedSince };
+  cleanAlertWord, firstNameOf, techRestockAskKey, notifyTechRestockAsk, closeTechRestockAskBell, receiptStockAddedSince };

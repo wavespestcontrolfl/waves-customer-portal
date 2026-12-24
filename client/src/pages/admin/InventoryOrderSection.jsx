@@ -2,9 +2,9 @@
 // The Order tab's "add" half: search, then the products people usually need. The office adds; a technician asks.
 import { ProductPhotoById } from "../../components/ProductPhoto";
 import { useEffect, useState } from "react";
-import { Minus, Plus } from "lucide-react";
-import { ActionFeedback, Button, Card, Input, SearchInput, cn } from "../../components/ui";
-import { LoadRetry, adminFetch, unitText } from "./inventoryCompactHelpers";
+import { ActionFeedback, Button, Card, SearchInput, cn } from "../../components/ui";
+import { AskForm } from "./InventoryItemAsks";
+import { CountStepper, LoadRetry, adminFetch, unitText } from "./inventoryCompactHelpers";
 
 const SEARCH_PAUSE_MS = 180;
 
@@ -16,23 +16,6 @@ function StockLeft({ product }) {
   return (
     <div className={cn("u-nums", product.low ? "text-alert-fg font-semibold" : "text-ink-secondary")}>
       {product.low ? "Low: " : ""}{left} {unitText(product.inventoryUnit)} left
-    </div>
-  );
-}
-
-// How many containers: one less, the number (tap it to type a big one), one more.
-function CountStepper({ value, onChange, disabled }) {
-  const step = (by) => onChange(String(Math.max(1, (Number(value) || 0) + by)));
-  return (
-    <div className="flex items-center gap-1">
-      <Button variant="ghost" className="min-w-11 !px-0" aria-label="One less" disabled={disabled || !(Number(value) > 1)} onClick={() => step(-1)}>
-        <Minus size={18} aria-hidden="true" />
-      </Button>
-      <Input type="number" inputMode="numeric" min="1" step="1" aria-label="How many" className="!w-14 !px-1 text-center"
-        value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
-      <Button variant="ghost" className="min-w-11 !px-0" aria-label="One more" disabled={disabled} onClick={() => step(1)}>
-        <Plus size={18} aria-hidden="true" />
-      </Button>
     </div>
   );
 }
@@ -91,10 +74,16 @@ function OrderProductRow({ product, canAuthor, onAdded, showToast }) {
   );
 }
 
+// Always there; the next step when a search finds nothing.
+function NotListedButton({ noHits, onClick }) {
+  return <Button variant={noHits ? "primary" : "secondary"} className="mt-3 w-full" onClick={onClick}>Not listed? Ask for it</Button>;
+}
+
 export function OrderAddCard({ usual, canAuthor, refreshKey, onAdded, showToast }) {
   const [query, setQuery] = useState("");
   const [found, setFound] = useState({ products: null, error: "" });
   const [attempt, setAttempt] = useState(0);
+  const [asking, setAsking] = useState(false); // a technician is asking for something that is not listed
   const text = query.trim();
 
   useEffect(() => {
@@ -109,6 +98,21 @@ export function OrderAddCard({ usual, canAuthor, refreshKey, onAdded, showToast 
   }, [text, refreshKey, attempt]);
 
   const products = text ? found.products : usual;
+  // The form takes the search's place, so its Ask is the only one on the card.
+  if (asking) {
+    const sent = () => {
+      setAsking(false);
+      setQuery("");
+      showToast("Asked. The office sees it now.");
+      onAdded();
+    };
+    return (
+      <Card className="p-4 mb-3">
+        <h2 className="inv-detail-title">Ask for an item</h2>
+        <AskForm typed={text} onCancel={() => setAsking(false)} onSent={sent} />
+      </Card>
+    );
+  }
   return (
     <Card className="p-4 mb-3">
       <h2 className="inv-detail-title">{canAuthor ? "Add to the list" : "Ask for a product"}</h2>
@@ -124,6 +128,7 @@ export function OrderAddCard({ usual, canAuthor, refreshKey, onAdded, showToast 
           ))}
         </ul>
       </div>
+      {!canAuthor && <NotListedButton noHits={products?.length === 0} onClick={() => setAsking(true)} />}
     </Card>
   );
 }

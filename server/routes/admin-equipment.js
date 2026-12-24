@@ -209,6 +209,7 @@ router.post('/equipment', requireAdmin, async (req, res, next) => {
     if (record === 'target-gone') return res.status(409).json({ error: 'That truck is no longer a live vehicle. Reload and pick another.' });
     if (RECEIPT_REFUSALS[record]) return res.status(409).json({ error: RECEIPT_REFUSALS[record] });
 
+    await require('../services/item-asks').recordAdded(req.body.item_ask_id, { equipment_id: record.id });
     logger.info(`Equipment added: ${record.name} (${record.id})`);
     res.status(201).json({ equipment: record });
   } catch (err) {

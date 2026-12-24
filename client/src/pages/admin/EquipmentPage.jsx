@@ -425,18 +425,22 @@ function EquipmentTab({
   // the purchase is filed under the row. Opened once per link, admin only.
   const [searchParams, setSearchParams] = useSearchParams();
   const receiptLineId = searchParams.get("receipt_line") || "";
-  const openedReceipt = useRef("");
+  // An ask from the Order list ("Add to Equipment") opens the same new-row dialog: ?item_ask=<id>&new=1&name=….
+  const itemAskId = searchParams.get("item_ask") || "";
+  const linkId = receiptLineId || itemAskId;
+  const openedLink = useRef("");
   useEffect(() => {
-    if (!canEdit || !receiptLineId || loading || openedReceipt.current === receiptLineId) return;
+    if (!canEdit || !linkId || loading || openedLink.current === linkId) return;
     const editId = searchParams.get("edit");
     const row = editId ? items.find(e => e.id === editId) : null;
     if (editId && !row) return;
-    openedReceipt.current = receiptLineId;
-    setEditing(row ? { ...editableRow(row), receipt_line_id: receiptLineId } : { ...EMPTY_EQUIP, category: "tool", name: (searchParams.get("name") || "").slice(0, 200), receipt_line_id: receiptLineId });
-  }, [canEdit, receiptLineId, loading, items, searchParams, setEditing]);
-  const clearReceiptLink = () => {
+    openedLink.current = linkId;
+    const from = receiptLineId ? { receipt_line_id: receiptLineId } : { item_ask_id: itemAskId };
+    setEditing(row ? { ...editableRow(row), ...from } : { ...EMPTY_EQUIP, category: "tool", name: (searchParams.get("name") || "").slice(0, 200), ...from });
+  }, [canEdit, linkId, receiptLineId, itemAskId, loading, items, searchParams, setEditing]);
+  const clearLink = () => {
     const params = new URLSearchParams(searchParams);
-    ["receipt_line", "edit", "new", "name"].forEach(k => params.delete(k));
+    ["receipt_line", "item_ask", "edit", "new", "name"].forEach(k => params.delete(k));
     setSearchParams(params, { replace: true });
   };
   const vehicles = items.filter(isLiveTruck);
@@ -476,7 +480,7 @@ function EquipmentTab({
           });
           showToast("Equipment added");
         }
-        if (editing.receipt_line_id) clearReceiptLink();
+        if (editing.receipt_line_id || editing.item_ask_id) clearLink();
         setEditing(null);
         await reload();
       } catch (e) {

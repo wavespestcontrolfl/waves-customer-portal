@@ -2,7 +2,7 @@
 import { MakerName } from "../../components/admin/BrandLogo";
 import ProductPhoto from "../../components/ProductPhoto";
 import { useLayoutEffect, useRef, useState } from "react";
-import { ChevronRight, Plus, X } from "lucide-react";
+import { ChevronRight, Minus, Plus, X } from "lucide-react";
 import {
   ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, SearchInput, Select, cn,
 } from "../../components/ui";
@@ -26,6 +26,23 @@ export function adminFetch(path, options = {}) {
     }
     return r.json();
   });
+}
+
+// How many containers: one less, the number (tap it to type a big one), one more.
+export function CountStepper({ value, onChange, disabled }) {
+  const step = (by) => onChange(String(Math.max(1, (Number(value) || 0) + by)));
+  return (
+    <div className="flex items-center gap-1">
+      <Button variant="ghost" className="min-w-11 !px-0" aria-label="One less" disabled={disabled || !(Number(value) > 1)} onClick={() => step(-1)}>
+        <Minus size={18} aria-hidden="true" />
+      </Button>
+      <Input type="number" inputMode="numeric" min="1" step="1" aria-label="How many" className="!w-14 !px-1 text-center"
+        value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
+      <Button variant="ghost" className="min-w-11 !px-0" aria-label="One more" disabled={disabled} onClick={() => step(1)}>
+        <Plus size={18} aria-hidden="true" />
+      </Button>
+    </div>
+  );
 }
 
 // A saved link, or null when it is not a web address.
