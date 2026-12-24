@@ -27,7 +27,7 @@ function useMessageLink(enabled) {
 
 function OfficeLow() {
   const stockOrders = useStockOrders();
-  return <Card><CardBody><LowGroup alone stockOrders={stockOrders} /></CardBody></Card>;
+  return <Card><CardBody><LowGroup alone slides stockOrders={stockOrders} /></CardBody></Card>;
 }
 
 // Whose truck, and the day when it is not today. `brief`: the list beside it says the day already.

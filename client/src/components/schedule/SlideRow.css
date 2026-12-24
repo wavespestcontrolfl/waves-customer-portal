@@ -1,0 +1,27 @@
+/* The row runs to the card's edges (16px), so a tile is cut off there and not before it. */
+.slide-row {
+  display: flex;
+  gap: 12px;
+  margin: 12px -16px 0;
+  padding: 0 16px;
+  list-style: none;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: 16px;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+.slide-row::-webkit-scrollbar { display: none; }
+.slide-tile { display: flex; flex: 0 0 136px; flex-direction: column; gap: 6px; min-width: 0; font-size: 14px; line-height: 1.4; scroll-snap-align: start; }
+.slide-picture { display: flex; align-items: center; justify-content: center; height: 104px; background: #fff; border: 1px solid var(--border-subtle, #e6eff6); border-radius: 14px; }
+/* The tile stays white in dark mode, for the product photos, so its icon keeps the light mode's blue. */
+.slide-picture > svg { color: #065a8c; }
+.slide-name { font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+.slide-name.text-warn-fg { color: var(--warn-fg, #854d0e); }
+.slide-link { position: relative; display: inline-block; color: var(--waves-ocean); text-decoration: none; }
+/* The picture opens the product too. */
+.slide-link::after { content: ''; position: absolute; inset: -110px 0 0; }
+.slide-action { margin-top: auto; padding-top: 4px; }
+.slide-action > * { width: 100%; }
+.slide-action > div { justify-content: space-between; }
+@media (min-width: 1024px) { .slide-row { flex-wrap: wrap; row-gap: 20px; overflow: visible; } }

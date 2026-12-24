@@ -35,3 +35,9 @@ is now one column: Running low, On the way, Missing, Bring, Load. The Ready and 
 has the stops. The gas bar is gone: gas shows only as "Get gas" at 25% or less. A store is a stop only while an order bought there
 is not received yet (`readPickups` in `server/services/truck-day.js`), not for being short. A technician's Running low is what
 their own visits are low on; the office's is the whole list. This replaces the stop cards and the store rule above.
+
+## Same day: every section slides
+
+The owner: "everything should be on a slider ... It's much easier, much cleaner." Each section is one row of picture tiles that
+swipes sideways (`SlideRow`), the next tile showing at the edge. From 1024px, where nothing swipes, the tiles wrap. On this page a
+product to buy says only how much; the cart keeps the full lines. This replaces the picture rows above.
