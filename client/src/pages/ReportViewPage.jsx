@@ -4484,7 +4484,10 @@ function ReserviceReadyLine({ context, mode, token }) {
   );
 }
 
-function ReserviceLeadReport({ data, view, mode, token }) {
+// The re-service lead when the payload carries its items; otherwise `children`, the standard pest layout.
+function ReserviceLeadReport({ data, mode, token, children }) {
+  const view = reserviceLeadView(data, mode);
+  if (!view) return children;
   return (
     <ReserviceLead
       data={data} view={view} firstName={greetingFirstName(data)} serviceLabel={serviceDisplayName(data)} dateLabel={formatDate(data.serviceDate)}
@@ -4573,7 +4576,6 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
   const serviceCoverage = normalizeServiceCoverage(data);
   const hasApplications = (data.applications || []).length > 0;
   const dynamicContext = data.dynamicContext || {};
-  const reserviceLead = reserviceLeadView(data, mode);
   const premium = dynamicContext.premiumExperience || {};
   const isLawnReport = data.serviceLine === 'lawn' && data.lawnAssessment?.scores;
   // A live lawn report the lawn layout orders takes the story order (lawnStory.css).
@@ -4827,7 +4829,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
         <CommercialPartnerLiveSlot data={data} token={token} mode={mode} />
         <PendingAgreementBanner data={data} token={token} mode={mode} />
         {/* GATE_LAWN_REPORT_LAYOUT: LawnLayoutBody prints phone-order sections on live lawn reports; otherwise children render unchanged. */}
-        <PestLeadSwitch active={pestLeadOrderActive(data, mode, lawnLayoutOn)} layout={reserviceLead ? <ReserviceLeadReport data={data} view={reserviceLead} mode={mode} token={token} /> : <PestLeadReportView data={data} mode={mode} token={token} dynamicContext={dynamicContext} reportSections={reportSections} nextSameServiceLabel={nextSameServiceLabel} recordedFindingsList={recordedFindingsList} reviewAskOnTop={reviewAskOnTop} visitTimelineServiceType={visitTimelineServiceType} normalizedVisitTimeline={normalizedVisitTimeline} orderedProofMoments={orderedProofMoments} />}>
+        <PestLeadSwitch active={pestLeadOrderActive(data, mode, lawnLayoutOn)} layout={<ReserviceLeadReport data={data} mode={mode} token={token}><PestLeadReportView data={data} mode={mode} token={token} dynamicContext={dynamicContext} reportSections={reportSections} nextSameServiceLabel={nextSameServiceLabel} recordedFindingsList={recordedFindingsList} reviewAskOnTop={reviewAskOnTop} visitTimelineServiceType={visitTimelineServiceType} normalizedVisitTimeline={normalizedVisitTimeline} orderedProofMoments={orderedProofMoments} /></ReserviceLeadReport>}>
         <LawnLayoutSwitch
           data={data}
           mode={mode}
