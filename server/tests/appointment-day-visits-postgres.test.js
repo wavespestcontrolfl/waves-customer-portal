@@ -160,6 +160,27 @@ postgres('the appointment page lists a customer\'s day', () => {
     expect((await dayVisitsField(a, await keyOf(a))).lawnPrep).toBeUndefined();
   });
 
+  test('the address is where the technician goes: the visit\'s own stamp before its property', async () => {
+    const c = await makeCustomer();
+    const [a] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00', { service_address_line1: '77 Moved Lane', service_address_line2: 'Unit 4' })];
+    expect((await list(a, await keyOf(a))).map((v) => v.address)).toEqual(['1 Example Court', '77 Moved Lane, Unit 4']);
+  });
+
+  test('GET: the linked lawn visit at a rental with no stamped address brings no prep card; at the home it does', async () => {
+    const c = await makeCustomer();
+    const [home, rental] = [await visit(c, 0, '09:00', { service_type: 'Lawn Care' }), await visit(c, 1, '08:00', { service_type: 'Lawn Care', service_address_line1: null })];
+    const app = require('express')().use('/', require('../routes/appointment-public'));
+    const server = await new Promise((done) => { const s = app.listen(0, '127.0.0.1', () => done(s)); });
+    const page = (row) => fetch(`http://127.0.0.1:${server.address().port}/${row.reschedule_token}`).then((r) => r.json());
+    try {
+      expect(await page(home)).toMatchObject({ state: 'upcoming', lawnPrep: { petsOnFile: false } });
+      const other = await page(rental);
+      expect(other.state).toBe('upcoming');
+      expect(other).not.toHaveProperty('lawnPrep');
+      expect(other).not.toHaveProperty('dayVisits');
+    } finally { await new Promise((done) => { server.close(done); }); }
+  });
+
   test('one route: ties and visits with no window follow the route; two technicians: the window decides', async () => {
     const c = await makeCustomer(3);
     const techs = await mockPg('technicians').insert(['One', 'Two'].map((n) => ({ name: `Synthetic ${n}` }))).returning('id');

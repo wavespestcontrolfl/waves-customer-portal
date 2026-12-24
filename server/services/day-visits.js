@@ -25,11 +25,11 @@ async function loadDayVisits(conn, customerId, day) {
     .where((q) => q.whereNull('s.reservation_expires_at').orWhereRaw('s.reservation_expires_at > NOW()'))
     .whereRaw(require('./stops-ahead').placedOrLegacySql('s'));
   require('./visit-hold').excludeHeld(query, 's');
-  const rows = await query.select('s.id', 's.customer_id', 's.status', 's.track_state', 's.arrived_at',
+  const rows = await query.select('s.id', 's.customer_id', 's.property_id', 's.status', 's.track_state', 's.arrived_at',
     's.payer_id', 's.service_type', 's.scheduled_date', 's.window_start', 's.source_action', 's.customer_confirmed',
     's.service_address_line1', 's.service_address_line2', 's.service_address_city', 's.service_address_state',
     's.service_address_zip', 's.technician_id', 's.route_order', conn.raw("to_char(s.window_start, 'HH24:MI') as start"),
-    'p.address_line1', 'p.address_line2', 'p.city', 'p.zip');
+    'p.address_line1', 'p.address_line2');
   const oneRoute = new Set(rows.map((r) => r.technician_id)).size === 1;
   return require('./first-stop-run').drivingOrder(oneRoute ? rows : rows.map((r) => ({ ...r, route_order: null }))).day;
 }

@@ -690,6 +690,14 @@ async function wateringLineFor(svc) {
   }
 }
 
+// A visit with no stamped address stands at its own property, which may be a rental: only then is the property read.
+async function withPropertyPlace(svc) {
+  if (svc.service_address_line1 || !svc.property_id) return svc;
+  const p = await db('customer_properties').where({ id: svc.property_id, customer_id: svc.customer_id }).first('address_line1', 'address_line2', 'city', 'zip');
+  if (!p?.address_line1) return svc;
+  return { ...svc, service_address_line1: p.address_line1, service_address_line2: p.address_line2, service_address_city: p.city, service_address_zip: p.zip };
+}
+
 // "Before your lawn visit" card (owner 2026-11-14, no gate: a page card with no write). Additive: `{ lawnPrep: { petsOnFile,
 // wateringLine? } }` only for an upcoming lawn treatment visit at the customer's home; any other visit leaves the key absent
 // and the payload byte-identical. A grouped stop passes each member's raw service type (one lawn member is enough).
@@ -700,7 +708,7 @@ async function lawnPrepField(svc, state, members) {
   if (state !== 'upcoming') return {};
   try {
     const serviceTypes = Array.isArray(members) && members.length ? members.map((m) => m.service_type) : [svc.service_type];
-    if (!isLawnTreatmentVisit(serviceTypes) || !visitAtCustomerHome(svc)) return {};
+    if (!isLawnTreatmentVisit(serviceTypes) || !visitAtCustomerHome(await withPropertyPlace(svc))) return {};
     const prefs = await db('property_preferences').where({ customer_id: svc.customer_id }).first('pets_structured');
     let pets = prefs?.pets_structured;
     if (typeof pets === 'string') {
@@ -754,16 +762,20 @@ function dayVisitState(v) {
 }
 
 // "Before your lawn visit" for a lawn visit later in the day: its own reminder, which carries this, was not sent.
-// lawnPrepField compares the visit's stamped address with the customer's home, so it gets the home's address columns. A
-// visit with no stamp stands at its own property (v.address_line1), which may be a rental.
+// lawnPrepField compares the visit's stamped address with the customer's home, so it gets the home's address columns.
 async function dayLawnPrep(svc, { customer, visits }) {
   const { address_line1, address_line2, city, state, zip } = customer;
   for (const v of visits.filter((x) => x.id !== svc.id && dayVisitState(x) === 'scheduled')) {
-    const place = v.service_address_line1 ? v : { service_address_line1: v.address_line1, service_address_line2: v.address_line2, service_address_city: v.city, service_address_zip: v.zip };
-    const field = await lawnPrepField({ ...v, ...place, address_line1, address_line2, city, state, zip }, 'upcoming');
+    const field = await lawnPrepField({ ...v, address_line1, address_line2, city, state, zip }, 'upcoming');
     if (field.lawnPrep) return field;
   }
   return {};
+}
+
+// Where the technician goes: the address stamped on the visit, else its property, else the customer's home.
+function dayVisitAddress(v, customer) {
+  const { formatDigestAddress } = require('../services/same-day-reminder-digest');
+  return formatDigestAddress(v) || propertyStreetLine(v) || formatDigestAddress(v, customer) || null;
 }
 
 async function dayVisitsField(svc, dayKey) {
@@ -775,7 +787,7 @@ async function dayVisitsField(svc, dayKey) {
     const dayOnly = await dayOnlyIds(db, listed.visits.map((v) => ({ ...v, window_start: v.window_start && earliest })));
     return {
       dayVisits: await Promise.all(listed.visits.map(async (v) => ({
-        address: propertyStreetLine(v) || require('../services/same-day-reminder-digest').formatDigestAddress(v, listed.customer) || null,
+        address: dayVisitAddress(v, listed.customer),
         service: await memberServiceLabel(v),
         arrivalWindow: dayOnly.has(String(v.id)) ? null : arrivalWindowLabel(hhmm(v.window_start)),
         dayOnly: dayOnly.has(String(v.id)),
