@@ -23,7 +23,10 @@ describe("grouped workspaces (5 flat groups)", () => {
       ['Payers', 'payers'],
       ['Taxes', 'taxes'],
       ['dispatch', 'schedule'],
+      ['Documents', 'jobs'],
       ['Forms', 'jobs'],
+      ['Assessments', 'jobs'],
+      ['Contracts', 'jobs'],
       ['WDO', 'jobs'],
       ['Reports', 'jobs'],
       ['pipeline', 'pipeline'],
@@ -115,7 +118,7 @@ describe("getAdminMobileMenu", () => {
       "invoices", "alerts", "dashboard", "recovery", "payers", "banking", "taxes",
     ]);
     expect(menu.businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id)).not.toContain("today");
-    expect(menu.businessGroups.find(({ id }) => id === "team").items.map(({ id }) => id)).toEqual(["staff", "contracts"]);
+    expect(menu.businessGroups.find(({ id }) => id === "team").items.map(({ id }) => id)).toEqual(["staff"]);
     expect(menu.systemLinks.map(({ id }) => id)).toEqual(["agents", "settings"]);
   });
 
@@ -134,7 +137,7 @@ describe("getAdminMobileMenu", () => {
     expect(menu.quickAccess).toBeUndefined();
     expect(menu.businessGroups.map(({ id }) => id)).toEqual(["fieldOps", "team"]);
     expect(menu.businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id)).toEqual([
-      "scheduleTruck", "scheduleProtocols", "scheduleReports", "scheduleResources", "jobs", "assessments", "equipment", "knowledge",
+      "scheduleTruck", "scheduleProtocols", "scheduleReports", "scheduleResources", "jobs", "equipment", "knowledge",
     ]);
     expect(menu.businessGroups.find(({ id }) => id === "team").items.map(({ id }) => id)).toEqual(["staff"]);
     expect(menu.systemLinks.map(({ id }) => id)).toEqual(["settings"]);
@@ -196,9 +199,9 @@ describe("admin navigation registry", () => {
     expect(owner.map(({ id, items }) => ({ id, itemIds: items.map((item) => item.id) }))).toEqual([
       { id: "daily", itemIds: ["alerts", "schedule", "communications", "pipeline", "customers", "dashboard"] },
       { id: "money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes"] },
-      { id: "fieldOps", itemIds: ["jobs", "assessments", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"] },
+      { id: "fieldOps", itemIds: ["jobs", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"] },
       { id: "growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"] },
-      { id: "teamSystem", itemIds: ["staff", "contracts", "agents", "settings"] },
+      { id: "teamSystem", itemIds: ["staff", "agents", "settings"] },
     ]);
   });
 
@@ -206,7 +209,7 @@ describe("admin navigation registry", () => {
     const tech = getAdminWorkspaceGroups("technician", { agent_estimate: true });
     expect(tech.map(({ id, items }) => ({ id, itemIds: items.map((item) => item.id) }))).toEqual([
       { id: "daily", itemIds: ["schedule", "communications", "customers"] },
-      { id: "fieldOps", itemIds: ["jobs", "assessments", "equipment", "inventory", "knowledge"] },
+      { id: "fieldOps", itemIds: ["jobs", "equipment", "inventory", "knowledge"] },
       { id: "teamSystem", itemIds: ["staff", "settings"] },
     ]);
   });
@@ -249,6 +252,10 @@ describe("admin navigation registry", () => {
 });
 
 describe("isAdminNavItemActive", () => {
+  it.each(["/admin/projects", "/admin/lawn-assessments", "/admin/contracts"])("selects Documents under Field on %s", (pathname) => {
+    expect(getAdminWorkspaceSelection({ pathname })).toEqual({ groupId: "fieldOps", itemId: "jobs" });
+  });
+
   it("matches canonical, nested, and compatibility destinations", () => {
     expect(isAdminNavItemActive(ADMIN_NAV_ITEMS.dashboard, "/admin")).toBe(true);
     expect(isAdminNavItemActive(ADMIN_NAV_ITEMS.customers, "/admin/customers/duplicates")).toBe(true);
@@ -355,8 +362,8 @@ describe("isPathAdminOnly casing (Codex #5573 r11)", () => {
 });
 
 describe("shared Field item list", () => {
-  it("shares the same eight Field ids across desktop, more sections, and phone menu", () => {
-    const expected = ["jobs", "assessments", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"];
+  it("shares the same seven Field ids across desktop, more sections, and phone menu", () => {
+    const expected = ["jobs", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"];
     const desktopFieldOps = getAdminWorkspaceGroups("admin").find(({ id }) => id === "fieldOps").items.map(({ id }) => id);
     const moreFieldOps = ADMIN_MOBILE_MORE_SECTIONS.find(({ section }) => section === "Field").items.map(({ id }) => id);
     const phoneDefaultFieldOps = getAdminMobileMenu("admin").businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id);
@@ -366,7 +373,7 @@ describe("shared Field item list", () => {
     expect(moreFieldOps).toEqual(expected);
     expect(phoneDefaultFieldOps).toEqual(expected);
     expect(techPhoneFieldOps).toEqual([
-      "scheduleTruck", "scheduleProtocols", "scheduleReports", "scheduleResources", "jobs", "assessments", "equipment", "knowledge",
+      "scheduleTruck", "scheduleProtocols", "scheduleReports", "scheduleResources", "jobs", "equipment", "knowledge",
     ]);
   });
 });
