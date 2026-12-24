@@ -18,6 +18,7 @@ const { anthropicText } = require('../llm/call');
 const { etDateString, parseETDateTime, addETDays } = require('../../utils/datetime-et');
 const { sendManualCustomerSms, manualSmsDeliveryState } = require('../messaging/send-manual-customer-sms');
 const { ledgerCall, ledgerCallRejected } = require('../llm-dispatch-metrics');
+const { createIbMessage } = require('./fast-mode');
 const { extractEmailAddresses, capturedRecipients } = require('../email/email-customer-link');
 const { smsBrandRefusal, stripHandTypedEmailSignOff, appendSavedGmailSignatureHtml } = require('./safety-guards');
 
@@ -512,7 +513,7 @@ function conversationText(thread, email) {
 async function writeDraft(facts, conversation) {
   if (!Anthropic || !process.env.ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY not configured for AI drafting');
   const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-  const msg = await ledgerCall('anthropic', MODELS.FLAGSHIP, () => anthropic.messages.create({
+  const msg = await ledgerCall('anthropic', MODELS.FLAGSHIP, () => createIbMessage(anthropic, {
     model: MODELS.FLAGSHIP,
     ...anthropicEffortConfig(MODELS.FLAGSHIP),
     max_tokens: anthropicMaxTokens(MODELS.FLAGSHIP, 800),

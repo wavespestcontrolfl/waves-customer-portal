@@ -5778,6 +5778,15 @@ function priceMosquitoMisting(property, options = {}) {
 // which is what materialCostSource reports.
 // Install-price knobs for one quote: the replayed snapshot's values where
 // present and sane, else the live system/config values. See priceTermiteBait.
+// The station-count rule for one quote: { spacingFt, lineAllowanceFt }. `snap` is the
+// saved quote's snapshot or null; one from before the stamp keeps its old rule.
+function resolveTermiteStationRule(sys, snap) {
+  const live = { spacingFt: sys.spacingFt || TERMITE.stationSpacing, lineAllowanceFt: sys.lineAllowanceFt || 0 };
+  if (!snap) return live;
+  if (Number(snap.spacingFt) > 0) return { spacingFt: Number(snap.spacingFt), lineAllowanceFt: Math.max(0, Number(snap.lineAllowanceFt) || 0) };
+  return { spacingFt: sys.unstampedSpacingFt || live.spacingFt, lineAllowanceFt: 0 };
+}
+
 function resolveTermiteInstallBasis(sys, selectedSystem, knobs) {
   const snap = knobs && typeof knobs === 'object' && (!knobs.system || knobs.system === selectedSystem) ? knobs : null;
   const positive = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
@@ -5790,6 +5799,7 @@ function resolveTermiteInstallBasis(sys, selectedSystem, knobs) {
     misc: (snap && nonNegative(snap.misc)) ?? sys.misc,
     installMultiplier: (snap && positive(snap.installMultiplier)) ?? TERMITE.installMultiplier,
     minStations: (snap && positive(snap.minStations)) ?? TERMITE.minStations,
+    ...resolveTermiteStationRule(sys, snap),
   };
 }
 
@@ -6118,19 +6128,15 @@ function priceTermiteBait(property, options = {}) {
   const sys = TERMITE.systems[selectedSystem]
     || TERMITE.systems[TERMITE.defaultSystem]
     || TERMITE.systems.advance;
-  // Label-driven spacing per system (Trelona 15 ft, Advance 10 ft — owner
-  // 2026-07-28) wins over the legacy global; the DB termite_install row can
-  // still tune the FALLBACK spacing but never a system's label spacing.
-  const spacingFt = Number(sys.spacingFt) > 0 ? Number(sys.spacingFt) : TERMITE.stationSpacing;
   // Every install-price knob this quote prices under, resolved ONCE: a
   // replayed snapshot wins (only when it was stamped for THIS system — a
   // stored Trelona quote must never lend its basis to an Advance replay),
   // otherwise the live values (station cost possibly from the catalog). The
   // full set is stamped back as pricingKnobs so a later change to ANY of
-  // them — station cost, per-station buildup, multiplier, station floor —
+  // them — station cost, per-station buildup, multiplier, station floor, spacing —
   // cannot re-price an already-sent install on replay (codex #4313 r5 P1).
   const basis = resolveTermiteInstallBasis(sys, selectedSystem, knobs);
-  const stations = Math.max(basis.minStations, Math.ceil(perimeter / spacingFt));
+  const stations = Math.max(basis.minStations, Math.ceil((perimeter + basis.lineAllowanceFt) / basis.spacingFt));
   const isAnnualPlan = plan === 'annual_protection';
   const isAnnualMonitoring = plan === 'annual_monitoring';
   const annualPlan = TERMITE_ANNUAL_PLAN_MODES.has(plan) ? resolveTermiteAnnualPlanBasis(knobs) : null;
@@ -6261,6 +6267,7 @@ function priceTermiteBait(property, options = {}) {
       misc: basis.misc,
       installMultiplier: basis.installMultiplier,
       minStations: basis.minStations,
+      spacingFt: basis.spacingFt, lineAllowanceFt: basis.lineAllowanceFt,
       // The plan's own constants replay from day one (plan §A2 replay row).
       ...program.planKnobs,
     },

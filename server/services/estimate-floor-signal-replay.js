@@ -1189,6 +1189,7 @@ function pickBooleanRuleStamps(source, keys) {
 
 module.exports = {
   pickBooleanRuleStamps,
+  storedRequestsTermiteBait,
   rawEngineInputs,
   estimateLawnFloorArmed,
   savedLawnCostPlusSignal,
