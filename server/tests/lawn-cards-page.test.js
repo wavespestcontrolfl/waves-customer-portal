@@ -72,6 +72,7 @@ test('a grass our program does not treat gets no weed date and no treatment', ()
 
 test('stored cards of the wrong shape never read as a healthy lawn or break the page', () => {
   expect(pageOf({ cards: { findings: undefined } })).toBeUndefined();
+  expect(pageOf({ cards: { headline: { a: 1 }, findings: [{ ...FINDINGS[1], action_ids: [['treat_weeds'], ['feed']] }] } })).toMatchObject({ headline: null, findings: [{ visit: null }] });
   expect(pageOf({ cards: { findings: [{ ...FINDINGS[0], action_ids: 'feed' }, { ...FINDINGS[1], photos: null }, null] } })).toMatchObject({ findings: [], healthy: false });
 });
 

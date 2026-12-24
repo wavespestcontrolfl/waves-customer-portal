@@ -25,9 +25,12 @@ function sentenceList(parts) {
   return parts.length === 2 ? parts.join(' and ') : `${parts.slice(0, -1).join(', ')}, and ${parts[parts.length - 1]}`;
 }
 
+// Stored ids that are ours. Only text counts: a list holding one would read as its name.
+const ownIds = (ids, table) => (Array.isArray(ids) ? ids : []).filter((id) => typeof id === 'string' && Object.hasOwn(table, id));
+
 /** "On your first visit": one line from action ids. An id that is not ours prints nothing. */
 function visitLine(ids) {
-  const known = (Array.isArray(ids) ? ids : []).filter((id) => Object.hasOwn(ACTIONS, id)).map((id) => ACTIONS[id]);
+  const known = ownIds(ids, ACTIONS).map((id) => ACTIONS[id]);
   const checks = known.filter((action) => action.check).map((action) => action.check);
   return [checks.length ? `We check ${sentenceList(checks)}.` : '', ...known.map((action) => action.say)].filter(Boolean).join(' ') || null;
 }
@@ -36,6 +39,13 @@ function weedKillerTile(hold, assessedOn) {
   if (!hold.held) return { when: 'Now', what: 'Weed control can start', note: 'A technician confirmed the roots are holding.' };
   const soonest = hold.until ? ` No sooner than ${dayOf(hold.until, assessedOn)}.` : '';
   return { when: 'Once it has rooted', what: 'Weed control can start', note: `After we confirm the roots are holding and it has been mowed twice.${soonest}` };
+}
+
+/** The first-visit line of each finding as the page prints it: what the grass or new sod holds is left out. */
+function visitLines(contract) {
+  const { cards } = contract;
+  const held = heldOnPage(cards.grass, holdsFor(contract.new_sod, cards.assessed_on, cards.grass));
+  return (finding) => visitLine(ownIds(finding.action_ids, ACTIONS).filter((id) => !held.has(id)));
 }
 
 /** "What happens when, on new sod", from the program's own holds. Null with no sod date, or nothing left to wait for. */
@@ -57,7 +67,7 @@ function sodTimeline(sod, cards) {
 }
 
 function tipLines(ids, sod, cards) {
-  return (Array.isArray(ids) ? ids : []).filter((id) => Object.hasOwn(TIPS, id)).map((id) => {
+  return ownIds(ids, TIPS).map((id) => {
     if (id !== 'sod_date') return TIPS[id].text;
     return sod ? `Tell us the day the sod went down, if ${dayOf(sod.laid_on, cards.assessed_on)} is not right.` : null;
   }).filter(Boolean);
@@ -71,7 +81,7 @@ function publicCards(contract) {
   const ctx = { grass: cards.grass, hasSod: Boolean(sod) };
   const lineOr = (field) => (cards[field] && !lineViolations(field, cards[field], ctx).length ? cards[field] : null);
   // What the sod timeline below says is held is never promised above it.
-  const held = heldOnPage(cards.grass, holdsFor(sod, cards.assessed_on, cards.grass));
+  const visitOf = visitLines(contract);
   const findings = cards.findings
     .filter((finding) => Array.isArray(finding?.action_ids) && Array.isArray(finding.photos) && !Object.keys(findingViolations(finding, ctx)).length)
     .map((finding) => ({
@@ -79,7 +89,7 @@ function publicCards(contract) {
       title: finding.title,
       see: finding.see,
       could_be: finding.could_be,
-      visit: visitLine(finding.action_ids.filter((id) => !held.has(id))),
+      visit: visitOf(finding),
       photos: finding.photos.filter((index) => Number.isInteger(index) && index >= 0).slice(0, 2),
     }));
   return {
@@ -119,4 +129,4 @@ async function withCardPhotos(report, { diagnosticId, knex }) {
   return { ...report, cards: { ...report.cards, photo_urls: urls } };
 }
 
-module.exports = { cardFields, withCardPhotos, visitLine, sodTimeline };
+module.exports = { cardFields, withCardPhotos, visitLine, visitLines, sodTimeline };

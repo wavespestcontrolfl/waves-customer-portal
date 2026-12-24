@@ -59,6 +59,12 @@ describe('the fixed checks', () => {
     ['could_be', 'It could be dry soil. This is large patch.'],
     ['could_be', 'This is large patch, which can spread.'],
     ['could_be', 'You have chinch bugs and they may spread.'],
+    ['could_be', 'Chinch bugs are present and may spread.'],
+    ['could_be', 'This is large patch and can spread.'],
+    ['could_be', 'Chinch bugs damage the lawn and may spread.'],
+    ['intro', 'You can spray weed killer now.'],
+    ['intro', 'Turn on your sprinklers each morning.'],
+    ['see', { text: 'Tan patches show.' }],
     ['could_be', 'Dry soil may be the cause. Water each morning.'],
     ['intro', 'The lawn will recover in two weeks.'],
     ['could_be', 'It could be dry soil, so water it every day.'],
@@ -77,6 +83,8 @@ describe('the fixed checks', () => {
     ['could_be', 'New sod can brown in spots while it roots. Dry soil, missed sprinkler coverage or insects can look the same.'],
     ['could_be', 'It could be bermudagrass. A close look can tell.'],
     ['could_be', 'This may be large patch, which can spread.'],
+    ['could_be', 'The grass is thin there and could have chinch bugs.'],
+    ['could_be', 'Insects or a dull mower blade can look the same.'],
     ['could_be', 'Spots can be a leaf fungus or normal stress on new sod. Water stress can look the same.'],
   ])('passes %s: %s', (field, line) => {
     expect(lineViolations(field, line, ctx)).toEqual([]);
