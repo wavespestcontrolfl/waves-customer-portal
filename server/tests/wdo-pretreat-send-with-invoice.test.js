@@ -485,6 +485,20 @@ describe('scheduled pre-treatment application prefill', () => {
         warrantyType: 'Renewable 5-year retreatment bond',
         applications: [{ product_name: 'LESCO Crosscheck Plus', treatment_method: 'Soil barrier (chemical)', epa_registration: '10404-120' }],
       });
+
+      // A repriced estimate keeps the first price's line behind it: the certificate reads the current one.
+      const { engineResult } = estimates[0].estimate_data;
+      const sold = { service: 'pre_slab_termiticide', name: 'Pre-Slab Termiticide Treatment', price: 400, slabSqFt: 2000, productKey: 'taurus_sc', warrantyTier: 'BASIC' };
+      estimates[0].pricing_authority = 'SERVER';
+      estimates[0].estimate_data = { engineResult, result: { oneTime: { items: [sold] } } };
+      const prefill = async () => (await fetch(`${baseUrl}/admin/projects/scheduled-service/sched-57/application-prefill`, { headers: { Authorization: 'Bearer admin' } })).json();
+      expect(await prefill()).toMatchObject({
+        squareFootage: 2000, warrantyType: 'Builder 1-year, renewable yearly to year 5', applications: [{ product_name: 'Taurus SC' }],
+      });
+
+      // An authored proposal is what was agreed: the priced line behind it gives the size, not a product or warranty.
+      estimates[0].estimate_data = { engineResult, proposal: { enabled: true } };
+      expect(await prefill()).toMatchObject({ squareFootage: 2400, warrantyType: null, applications: [{ product_name: 'Taurus SC' }] });
     });
   });
 });

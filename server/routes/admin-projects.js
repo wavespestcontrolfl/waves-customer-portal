@@ -1604,17 +1604,20 @@ function parsedEstimateData(raw) {
   try { return JSON.parse(raw); } catch { return null; }
 }
 
-function preSlabLineOf(data) {
-  const lines = data.engineResult?.lineItems || data.result?.lineItems;
-  if (!Array.isArray(lines)) return {};
-  return lines.find((l) => ['pre_slab_termiticide', 'pre_slab_termidor'].includes(l?.service) || l?.legacyService === 'pre_slab_termidor') || {};
+// The slab line of the estimate's current price, never one an edit left behind. An authored proposal is what the customer
+// agreed to, so the priced line behind it gives only the size.
+function preSlabLineOf(data, pricingAuthority) {
+  const { storedPreSlabTermiticideRows, proposalIsAuthoritative } = require('../services/estimate-result-container');
+  const rows = storedPreSlabTermiticideRows(data, { pricingAuthority });
+  const line = rows.find((row) => row.productKey) || rows[0] || {};
+  return proposalIsAuthoritative(data) ? { slabSqFt: line.slabSqFt } : line;
 }
 
 // The slab job as it was sold: its size, the product and the warranty. Null when the estimate has no slab size.
-function preSlabJobFromEstimate(raw) {
-  const data = parsedEstimateData(raw);
+function preSlabJobFromEstimate(estimate) {
+  const data = parsedEstimateData(estimate?.estimate_data);
   if (!data) return null;
-  const line = preSlabLineOf(data);
+  const line = preSlabLineOf(data, estimate.pricing_authority);
   const { inp, svcCfg } = preSlabInputConfig(data);
   const candidates = [line.slabSqFt, svcCfg.slabSqFt, svcCfg.foundationSqFt, inp.slabSqFt, inp.property?.slabSqFt];
   const val = candidates.map(Number).find((n) => Number.isFinite(n) && n > 0);
@@ -1623,7 +1626,7 @@ function preSlabJobFromEstimate(raw) {
   return {
     squareFootage: Math.round(val),
     productName: SPECIALTY.preSlabTermiticide.products[line.productKey]?.catalogProductName || null,
-    warrantyType: PRETREAT_WARRANTY_BY_TIER[line.warrantyTier] || null,
+    warrantyType: PRETREAT_WARRANTY_BY_TIER[String(line.warrantyTier || '').toLowerCase()] || null,
   };
 }
 
@@ -1670,8 +1673,8 @@ async function resolvePretreatEstimateJob(database, scheduled) {
       .catch(() => null) || scheduled;
     if (scopeRow.source_estimate_id) {
       const est = await database('estimates').where({ id: scopeRow.source_estimate_id, customer_id: scopeRow.customer_id })
-        .whereNull('archived_at').first('estimate_data').catch(() => null);
-      const fromLinked = preSlabJobFromEstimate(est?.estimate_data);
+        .whereNull('archived_at').first('estimate_data', 'pricing_authority').catch(() => null);
+      const fromLinked = preSlabJobFromEstimate(est);
       if (fromLinked) return fromLinked;
     }
     const { sameResolvedProperty } = require('../services/service-report/visit-property-scope');
@@ -1679,11 +1682,11 @@ async function resolvePretreatEstimateJob(database, scheduled) {
     const effectiveScope = await resolveProvenVisitPropertyKey(database, scopeRow);
     if (!effectiveScope) return null;
     const rows = await database('estimates').where({ customer_id: scopeRow.customer_id, status: 'accepted' })
-      .whereNull('archived_at').orderBy('created_at', 'desc').limit(10).select('address', 'estimate_data').catch(() => []);
+      .whereNull('archived_at').orderBy('created_at', 'desc').limit(10).select('address', 'estimate_data', 'pricing_authority').catch(() => []);
     for (const row of rows || []) {
       const rowStreet = row.address ? normalizedEstimateStreet(row.address) : null;
       if (!rowStreet || !sameResolvedProperty(effectiveScope, rowStreet)) continue;
-      const val = preSlabJobFromEstimate(row.estimate_data);
+      const val = preSlabJobFromEstimate(row);
       if (val) return val;
     }
     return null;
