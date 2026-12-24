@@ -223,3 +223,13 @@ export function flagStationMark(marks, id) {
   if (marks.statuses[key]) return marks;
   return tapStationMark(marks, key);
 }
+
+/** A property map as one program's stations are drawn on it: on the photo they were placed on, when there is one (server/services/station-plan.js). */
+export function onStationPhoto(map, program) {
+  const photo = map?.stationPhotos?.[program];
+  if (!photo) return map;
+  const stations = map.stations.map((station) => ((station.program || 'termite') === program ? { ...station, geometryImage: photo.pins[station.id] } : station));
+  return { ...map, image: { ...map.image, ...photo }, stations };
+}
+/** The part of a saved pin's `ref` that names that photo. */
+export const photoOf = (image) => (image?.photo ? { photo: image.photo } : {});

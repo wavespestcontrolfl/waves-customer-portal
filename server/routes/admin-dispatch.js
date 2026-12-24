@@ -1430,7 +1430,8 @@ router.get('/customers/:customerId/property-map', requireAdmin, async (req, res,
       .first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
     // Same Number(null)=0 trap as the service-scoped handler above.
-    return res.json(await buildPropertyMapPayload(customer.id, coordOrNaN(customer.latitude), coordOrNaN(customer.longitude)));
+    const payload = await buildPropertyMapPayload(customer.id, coordOrNaN(customer.latitude), coordOrNaN(customer.longitude));
+    return res.json(await require('../services/station-plan').withStationPhotos(payload));
   } catch (err) { next(err); }
 });
 

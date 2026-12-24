@@ -45,20 +45,27 @@ async function canInstall(conn, visitId) {
 const onFrame = (shape, frame) => resolveZoneRowsImageDrift([{ geometry_image: shape }], frame)[0].geometry_image;
 const sameSpot = (a, b) => ['lat', 'lng'].every((key) => roundCentre(a?.[key]) === roundCentre(b?.[key]));
 
+/** A map payload with `stationPhotos`: by program, the picture its saved stations were placed on, with each pin on it (`pins`). For every screen that draws them. */
+async function withStationPhotos(payload) {
+  const stationPhotos = {};
+  for (const program of new Set((payload.stations || []).map((station) => station.program))) {
+    const saved = payload.stations.filter((station) => station.program === program);
+    const photo = photoHere(await photoBehind(saved.map((station) => station.geometryImage)).catch(() => null), payload.image);
+    if (photo) stationPhotos[program] = { ...photo, pins: Object.fromEntries(saved.map((station) => [station.id, station.geometryImage && onFrame(station.geometryImage, photo)])) };
+  }
+  return { ...payload, stationPhotos };
+}
+
 /**
  * What the visit's map payload gains: `stationPlan` { program, shapes } | null, and `stationPhoto`, the picture its stations
  * were placed on with each saved pin on it (`pins`), or null for Google's. No plan once the home ever had a station of the
  * program, or when the visit is at another spot than the one that was read.
  */
-async function planForMap(conn, { visitId, payload }) {
-  if (!payload.available || !payload.stationsLoaded) return payload;
+async function planForMap(conn, { visitId, payload: map }) {
+  if (!map.available || !map.stationsLoaded) return map;
+  const payload = await withStationPhotos(map);
   const program = await sheetProgramOf(conn, visitId);
-  const saved = payload.stations.filter((station) => station.program === program);
-  if (saved.length) {
-    const photo = photoHere(await photoBehind(saved.map((station) => station.geometryImage)), payload.image);
-    const pins = photo && Object.fromEntries(saved.map((station) => [station.id, station.geometryImage && onFrame(station.geometryImage, photo)]));
-    return { ...payload, stationPlan: null, stationPhoto: photo && { ...photo, pins } };
-  }
+  if (payload.stations.some((station) => station.program === program)) return { ...payload, stationPlan: null, stationPhoto: payload.stationPhotos[program] || null };
   const none = { ...payload, stationPlan: null, stationPhoto: null };
   if (!program || !(await canInstall(conn, visitId)) || payload.nextStationNumberByProgram[program] !== 1) return none;
   const shapes = (await planned(conn, visitId, program).first('spots'))?.spots || [];
@@ -124,4 +131,4 @@ async function plannedCount(conn, { visitId, program }) {
 /** Whether the visit put its stations in from its plan: the report's map then says installed, not inspected. */
 const installedOn = async (conn, visitId) => !!visitId && !!(await conn(TABLE).where({ scheduled_service_id: visitId, status: 'recorded' }).first('id').catch(() => null));
 
-module.exports = { ARRANGED, HOME_LAT, HOME_LNG, NEVER_INSTALLS, homeKey, installCopy, syncsAfterCommit, installedOn, planForMap, savePlan, isPlanCompletion, planCovers, markRecorded, plannedCount };
+module.exports = { ARRANGED, HOME_LAT, HOME_LNG, NEVER_INSTALLS, homeKey, installCopy, syncsAfterCommit, installedOn, withStationPhotos, planForMap, savePlan, isPlanCompletion, planCovers, markRecorded, plannedCount };

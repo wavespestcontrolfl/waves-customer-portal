@@ -73,6 +73,7 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
     expect(map.stationPhoto.photo).toBe(ref.photo);
     expect(Object.keys(map.stationPhoto.pins)).toEqual(['a', 'b']);
     expect(map.stationPhoto.pins.b.cx).toBe(0.6);
+    expect(Object.keys((await StationPlan.withStationPhotos(payload({ stations: map.stations }))).stationPhotos)).toEqual(['rodent', 'termite']);
     expect(map.stationPhoto.pins.a.cy).toBeLessThan(0.5);
   });
 
