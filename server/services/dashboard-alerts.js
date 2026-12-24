@@ -77,7 +77,7 @@ function heldCloseoutAlert({ count, label }) {
 const AUTOPAY_COVERAGE_TARGET_PCT = 50;
 
 // Standing health / hygiene alerts separated from urgent today's-fires items
-// in ActionInbox so permanent background counts (e.g. churn risk, autopay
+// in the dashboard alerts so permanent background counts (e.g. churn risk, autopay
 // coverage, unit review, duplicate review) never bury overdue AR or waiting
 // leads.
 const STANDING_ALERT_IDS = new Set([
@@ -358,13 +358,14 @@ async function collectUnmappedCallsAlert(alerts, failures) {
       // ET midnight as an instant: a bare date compares at UTC midnight and counts last evening's calls.
       .where('c.created_at', '>=', parseETDateTime(`${etDateString()}T00:00`))
       .whereNull('s.id')
-      .countDistinct('c.to_phone as count').first();
-    const count = parseInt(unmapped?.count || 0);
+      .whereNotNull('c.to_phone').distinct('c.to_phone');
+    const count = unmapped?.length || 0;
     if (count > 0) {
       alerts.push({
         id: 'calls_unmapped_today',
         severity: 'critical',
         count,
+        members: queueMembers(unmapped.map((r) => r.to_phone)),
         label: `${count} unmapped phone number${count === 1 ? '' : 's'} rang today`,
         href: '/admin/communications#tab=calls',
       });
@@ -732,6 +733,7 @@ function pushPersistedLawnSweepAlert(alerts, lawnSweep) {
   const count = Number(lawnSweep.metadata?.violationCount || 0) || 1;
   alerts.push({
     id: 'admin_lawn_pricing_invariant_sweep',
+    members: ['lawn-prices'],
     severity: lawnSweep.severity === 'critical' ? 'critical' : 'warn',
     count,
     label: lawnSweep.title || `${count} lawn pricing invariant violation${plural(count)}`,
@@ -1021,16 +1023,15 @@ async function collectLeadsUnattributedAlert(alerts, failures) {
         // non-engaged row or a second win is not a gap to nag about.
         .modify(scopeToProspects)
         .whereRaw("(first_contact_at AT TIME ZONE 'America/New_York') >= ((NOW() AT TIME ZONE 'America/New_York')::date - INTERVAL '6 days')"),
-    )
-      .count('* as count')
-      .first();
-    const count = parseInt(unattributed?.count || 0);
+    ).select('leads.id');
+    const count = unattributed?.length || 0;
     if (count > 0) {
       alerts.push({
         id: 'leads_unattributed_7d',
         kind: 'action',
         severity: 'warn',
         count,
+        members: queueMembers(unattributed.map((r) => r.id)),
         label: `${count} lead${count === 1 ? '' : 's'} this week missing a source`,
         href: '/admin/leads',
       });

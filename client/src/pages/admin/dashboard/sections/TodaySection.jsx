@@ -1,5 +1,4 @@
 // admin-ui-standard: v1
-import { ActionFeedback, Badge, Card, CardBody, CardHeader, CardTitle, buttonStyles } from "../../../../components/ui";
 import { ChartCard, fmtMoney } from "../../../../components/dashboard/chartPrimitives";
 import DashboardSection from "../DashboardSection";
 import DashboardFeed from "../DashboardFeed";
@@ -10,104 +9,8 @@ import PaidCallbacksCard from "../PaidCallbacksCard";
 import OwnerScorecard from "../OwnerScorecard";
 import PaceCard from "../PaceCard";
 import { KpiStrip, KpiTile } from "../KpiTile";
-import { RowLink } from "../RowLink";
 import FoldCard from "../FoldCard";
 import { formatETDateOnly } from "../../../../lib/timezone";
-
-const CHECK_NAMES = new Map([
-  ["ar_overdue_60", "invoices 60+ days overdue"],
-  ["payments_failed_today", "failed payments today"],
-  ["calls_unmapped_today", "unmapped phone numbers today"],
-  ["closeout_gaps_today", "visits not closed out today"],
-  ["leads_awaiting_contact", "people waiting for first contact"],
-  ["estimates_expiring", "estimates expiring within 3 days"],
-  ["estimate_drafts_unsent", "estimate drafts waiting to be sent"],
-  ["quiet_callers", "quiet callers with no quote yet"],
-]);
-
-function failedChecksMessage(failures) {
-  if (!Array.isArray(failures) || failures.length === 0) return null;
-  const names = failures.map((f) => CHECK_NAMES.get(f?.id)).filter(Boolean);
-  const unnamed = failures.length - names.length;
-  const count = failures.length === 1 ? "1 check" : `${failures.length} checks`;
-  if (names.length === 0) return `${count} couldn't run.`;
-  return `${count} couldn't run: ${names.join(", ")}${unnamed > 0 ? ` and ${unnamed} more` : ""}.`;
-}
-
-function formatCountPart(loading, unavailable, count, singular, plural, unavailableLabel) {
-  if (loading) return `loading ${plural}`;
-  if (unavailable) return unavailableLabel;
-  return `${count} ${count === 1 ? singular : plural}`;
-}
-
-function summarizeAlerts({ alerts, alertsLoading, staleVisits, errors, pending }) {
-  const urgent = (Array.isArray(alerts) ? alerts : []).filter((a) => a.tier !== "standing");
-  const criticalCount = urgent.filter((a) => a.severity === "critical").length;
-  const alertsPending = Boolean(alertsLoading && !alerts);
-  const alertsUnavailable = Boolean(errors.alerts && !alerts);
-  const stalePending = Boolean(pending.staleVisits && !staleVisits);
-  const staleUnavailable = Boolean(errors.staleVisits && !staleVisits);
-  const overdueCount = staleVisits?.total ?? 0;
-
-  const summary = alertsPending && stalePending
-    ? "Loading"
-    : [
-      formatCountPart(alertsPending, alertsUnavailable, urgent.length, "open alert", "open alerts", "alerts unavailable"),
-      criticalCount > 0 && `${criticalCount} critical`,
-      formatCountPart(stalePending, staleUnavailable, overdueCount, "overdue visit", "overdue visits", "overdue visits unavailable"),
-    ].filter(Boolean).join(" · ");
-
-  return {
-    totalCount: urgent.length + overdueCount,
-    criticalCount,
-    incomplete: alertsUnavailable || staleUnavailable,
-    loading: alertsPending || stalePending,
-    summary,
-  };
-}
-
-const LINK_BUTTON = buttonStyles({ density: "comfortable", className: "w-full no-underline sm:w-auto" });
-
-function AlertsHandoffCard({ alerts, alertFailures, alertsLoading, staleVisits, errors, pending, onRetry }) {
-  const stats = summarizeAlerts({ alerts, alertsLoading, staleVisits, errors, pending });
-  const failedNote = failedChecksMessage(alertFailures);
-  const staleErrorText = staleVisits
-    ? "Overdue visits could not be refreshed. Showing last loaded data."
-    : "Overdue visits could not be loaded.";
-
-  return (
-    <Card className="mb-4">
-      <CardHeader className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <CardTitle>Alerts</CardTitle>
-          {failedNote || stats.incomplete ? (
-            <Badge tone="neutral">incomplete</Badge>
-          ) : !stats.loading && (
-            <Badge tone={stats.criticalCount > 0 ? "alert" : "neutral"}>{stats.totalCount}</Badge>
-          )}
-        </div>
-        <span className="text-14 u-nums text-ink-secondary">{stats.summary}</span>
-      </CardHeader>
-      <CardBody className="space-y-3">
-        {failedNote && <div className="text-14 text-ink-secondary">{failedNote}</div>}
-        {errors.alerts && (
-          <ActionFeedback error onRetry={pending.alerts ? undefined : onRetry}>
-            {pending.alerts ? "Retrying alerts…" : "Alerts are out of date."}
-          </ActionFeedback>
-        )}
-        {errors.staleVisits && (
-          <ActionFeedback error onRetry={pending.staleVisits ? undefined : onRetry}>
-            {pending.staleVisits ? "Retrying overdue visits…" : staleErrorText}
-          </ActionFeedback>
-        )}
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
-          <RowLink href="/admin/alerts" className={LINK_BUTTON}>Open alerts</RowLink>
-          <RowLink href="/admin/alerts?tab=dispatch" className={LINK_BUTTON}>Board alerts</RowLink>
-        </div>
-      </CardBody>
-    </Card>
-  );
-}
 
 function TodayExtraReports({ buyerView, opsScoreboard, pending, onRetry }) {
   const day = (date) => formatETDateOnly(date, { month: "short", day: "numeric" });
@@ -142,14 +45,10 @@ function callbackSub({ callbacks, callbackCost, callbacksCosted }) {
 }
 
 export default function TodaySection({
-  alerts,
-  alertFailures,
-  alertsLoading,
   errors = {},
   pending = {},
   onRetry,
   today,
-  staleVisits,
   buyerView,
   opsScoreboard,
   paidCallbacks,
@@ -162,15 +61,6 @@ export default function TodaySection({
         items={paidCallbacks?.items}
         error={errors.paidCallbacks}
         pending={pending.paidCallbacks} onRetry={onRetry} />
-      <AlertsHandoffCard
-        alerts={alerts}
-        alertFailures={alertFailures}
-        alertsLoading={alertsLoading}
-        staleVisits={staleVisits}
-        errors={errors}
-        pending={pending}
-        onRetry={onRetry}
-      />
       <OwnerScorecard feeds={{ recurringPlansBridge, capAlloc, opsMetrics, buyerView, kpis }} errors={errors} pending={pending} onRetry={onRetry} />
       <PaceCard data={compare} pending={pending.compare} onRetry={onRetry} />
       <WorkdayOverview today={today} kpis={kpis} errors={errors} />

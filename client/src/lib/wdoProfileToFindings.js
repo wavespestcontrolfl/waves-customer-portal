@@ -81,10 +81,21 @@ export function summarizeFumigation(f) {
   ].filter(Boolean).join(', ');
 }
 
+/**
+ * "Previous treatment" starts at No. A photo or a record that shows a treatment turns it to Yes, because No beside
+ * notes about a treatment would contradict them. Nothing turns a Yes back.
+ */
+export function withPreviousTreatment(findings, evidence) {
+  const next = String(evidence || '').trim();
+  const fills = next.toLowerCase() === 'yes' || !has(findings.previous_treatment_evidence);
+  return next && fills ? { ...findings, previous_treatment_evidence: next } : findings;
+}
+
 // Map a resolved WDO treatment/permit history onto FDACS Section 4 findings.
 export function applyHistoryToWdoFindings(prev, history, { overwrite = false } = {}) {
   if (!history) return prev;
-  const next = { ...prev };
+  const found = { yes: 'Yes', no: 'No' }[history.previousTreatment];
+  const next = { ...withPreviousTreatment(prev, found) };
   const set = (k, v) => {
     if (has(v) && (overwrite || !has(next[k]))) next[k] = String(v);
   };
@@ -94,9 +105,6 @@ export function applyHistoryToWdoFindings(prev, history, { overwrite = false } =
     if (cur.includes(line)) return;
     next[k] = cur ? `${cur}\n${line}` : line;
   };
-
-  if (history.previousTreatment === 'yes') set('previous_treatment_evidence', 'Yes');
-  else if (history.previousTreatment === 'no') set('previous_treatment_evidence', 'No');
 
   const notes = [];
   if (has(history.treatmentNotes)) notes.push(clean(history.treatmentNotes));

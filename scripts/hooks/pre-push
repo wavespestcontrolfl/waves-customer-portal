@@ -1200,8 +1200,11 @@ for i in "${!REF_SHAS[@]}"; do
   # `set -m` gives each background job its own process group, so the kills
   # below take out codex's descendants and the watchdog's sleep too — not
   # just the leader PID (orphans under pid 1 otherwise outlive the hook).
+  # --disable hooks: a Stop hook on this machine can wake the audit for a second answer, and only the last answer is
+  # read below. From Dec 15 to 24, 2026 an empty second answer hid the P0/P1 findings of 36 audits.
   set -m
   codex exec \
+        --disable hooks \
         -c model_reasoning_effort="\"$CODEX_EFFORT\"" \
         --sandbox read-only \
         --skip-git-repo-check \
