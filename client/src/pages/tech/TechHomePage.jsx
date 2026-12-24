@@ -1354,7 +1354,7 @@ export default function TechHomePage({ section = 'today' }) {
               onMove={(svc) => openQuickMove(svc, quickMoveReasonForStop({ service: svc, notice: readyAlertFor(svc?.id)?.notice || null, todayET }))}
               onManage={(svc) => setDetailService(svc)}
               arrivalBanner={<VisitArrivalBanner alert={readyAlertFor(selectedTargetService?.id)} onOpenActions={setDetailService} onDismiss={trackingFeed.dismiss} />}
-              onJobCard={setJobCardService} onProtocols={openProtocolsReference} backgroundHolds={backgroundHoldsStrip} onWrongHouse={(id, wrongHouse) => { setSchedule((rows) => rows.map((row) => (row.id === id ? { ...row, wrongHouse } : row))); void fetchSchedule({ background: true }); }}
+              onJobCard={setJobCardService} onProtocols={openProtocolsReference} backgroundHolds={backgroundHoldsStrip}
             >
               {selectedVisit && <div className="tf-existing"><VisitBriefPanel
                 stop={selectedVisit} detail={stopDetail[selectedVisit.primary.id]} leadAlertsShown

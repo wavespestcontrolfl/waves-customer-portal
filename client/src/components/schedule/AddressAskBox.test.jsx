@@ -5,7 +5,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 vi.mock('../../utils/admin-fetch', async (original) => ({ ...(await original()), adminFetch: vi.fn() }));
 import { adminFetch } from '../../utils/admin-fetch';
 import AddressAskBox, { VisitAddressAsk } from './AddressAskBox';
-import FirstVisitCheck from '../tech/FirstVisitCheck';
 
 const HOME = { line1: '418 Oak St', line2: '', city: 'Bradenton', zip: '34205' };
 const HEARD = { ...HOME, line1: '412 Oak St' };
@@ -117,19 +116,6 @@ it('a booked visit shows a real mismatch only, and only while it is ahead', asyn
   expect(adminFetch).toHaveBeenCalledTimes(2);
 });
 
-it('the technician reports a wrong house and can undo it', async () => {
-  adminFetch.mockResolvedValue({ ok: true });
-  render(<FirstVisitCheck service={{ id: 'v1', firstVisit: true, wrongHouse: false, address: '418 Oak St' }} />);
-  tap('Wrong house');
-  await screen.findByText('Wrong house: the office has an alert');
-  tap('Undo, this is the right house');
-  await screen.findByText('First visit: check the house number');
-  expect(bodies().map(([url, body]) => [url, body.wrong])).toEqual([['/tech/sos/wrong-house', true], ['/tech/sos/wrong-house', false]]);
-  cleanup();
-  render(<FirstVisitCheck service={{ id: 'v1' }} />);
-  expect(screen.queryByTestId('first-visit-check')).toBeNull();
-});
-
 it('names a stop already under way, and tells the visit screen its address changed', async () => {
   const underWay = [{ id: 'v1', date: '2026-12-24', service: 'Lawn Care' }];
   const changed = vi.fn();
@@ -146,16 +132,4 @@ it('names a stop already under way, and tells the visit screen its address chang
   expect(changed).not.toHaveBeenCalled();
   tap('Done');
   expect(changed).toHaveBeenCalledTimes(1);
-});
-
-it('Wrong house tells the route, and the route row is what a reopened stop shows', async () => {
-  adminFetch.mockResolvedValue({ ok: true });
-  const onWrong = vi.fn();
-  const row = { id: 'v1', firstVisit: true, wrongHouse: false, address: '418 Oak St' };
-  const { rerender } = render(<FirstVisitCheck service={row} onChanged={onWrong} />);
-  tap('Wrong house');
-  await waitFor(() => expect(onWrong).toHaveBeenCalledWith('v1', true));
-  rerender(<FirstVisitCheck service={{ ...row, wrongHouse: true }} onChanged={onWrong} />);
-  rerender(<FirstVisitCheck service={row} onChanged={onWrong} />);
-  expect(screen.getByText('First visit: check the house number')).toBeTruthy();
 });

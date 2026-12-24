@@ -78,25 +78,5 @@
       "review": "Booked visit address box (owner 2026-12-24): AddressAskBox.test.jsx, address-pick.db.test.js, address-ask-confirm.db.test.js.",
       "reason": "Read only: whether a call heard a different address from the one on this visit."
     }
-  },
-  {
-    "id": "11b20b42a89679172762ce3b",
-    "module": "shared admin",
-    "ui": {
-      "file": "client/src/components/tech/FirstVisitCheck.jsx",
-      "line": 14,
-      "handler": "send"
-    },
-    "operation": {
-      "method": "POST",
-      "endpoint": null,
-      "resolution": "unresolved"
-    },
-    "status": "reviewed_unmapped",
-    "reviewedFingerprint": "tvvuxCQWnV6RxNZyogj8fL8sRkTr80eeXlDVbRjIfvs",
-    "exception": {
-      "review": "First visit check (owner 2026-12-24): AddressAskBox.test.jsx, first-visit-check.db.test.js.",
-      "reason": "A technician reports a wrong house on their own stop, or undoes it: an office bell and an audit row. It texts nobody and moves nothing. Technician action, not an admin one."
-    }
   }
 ]
