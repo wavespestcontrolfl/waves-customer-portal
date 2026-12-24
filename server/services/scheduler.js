@@ -2818,7 +2818,8 @@ function initScheduledJobs() {
 
   // =========================================================================
   // WEEKLY VENDOR PRICE SCAN (gated: cronJobs AND priceScanWeekly)
-  // Scans top-spend products for a cheaper competitor per-unit price and stages a
+  // Scans the ten top-spend products (all of them on the first Monday of the month) for a cheaper
+  // competitor per-unit price and stages a
   // price-match draft for the SiteOne rep in /admin/price-match. Never auto-sends.
   // Monday 6:00am ET.
   // =========================================================================
@@ -2826,8 +2827,8 @@ function initScheduledJobs() {
   // deploy interrupted, or that mostly hit fetch failures, throws here so job_health
   // records 'failed' (it used to record 'success' with nothing scanned, 2026-10-26).
   const runPriceScanBody = async () => {
-    const { runWeeklyScan, throwIfScanFailed } = require('./price-scan/weekly-scan');
-    const result = await runWeeklyScan();
+    const { runWeeklyScan, mondayRun, throwIfScanFailed } = require('./price-scan/weekly-scan');
+    const result = await runWeeklyScan({ monday: mondayRun() });
     logger.info(`[price-scan] cron run: ${JSON.stringify(result)}`);
     throwIfScanFailed(result);
   };

@@ -471,6 +471,23 @@ describe('createDraft owner-copy notification (PRICE_MATCH_NOTIFY_OWNER)', () =>
     }
   });
 
+  test('the Monday note goes on its own to the owner, never to the rep, and not at all when it is empty', async () => {
+    const { emailOwnerNote } = require('../services/price-scan/price-match-draft');
+    process.env.PRICE_MATCH_NOTIFY_OWNER = 'true';
+    const sendgrid = { isConfigured: () => true, sendOne: jest.fn(async () => ({ messageId: 'n' })) };
+    await emailOwnerNote([], { sendgrid });
+    expect(sendgrid.sendOne).not.toHaveBeenCalled();
+    await emailOwnerNote(['This week:', 'A <b>: paid $1.00'], { sendgrid });
+    const mail = sendgrid.sendOne.mock.calls[0][0];
+    expect(mail.to).not.toMatch(/siteone/);
+    expect(mail.html).toContain('A &lt;b&gt;: paid $1.00');
+    expect(mail.text).toContain('/admin/price-match');
+    process.env.PRICE_MATCH_OWNER_EMAIL = 'mmroczkowski@siteone.com';
+    await emailOwnerNote(['x'], { sendgrid });
+    delete process.env.PRICE_MATCH_OWNER_EMAIL;
+    expect(sendgrid.sendOne).toHaveBeenCalledTimes(1);
+  });
+
   test('skips the owner email when SendGrid is not configured', async () => {
     process.env.PRICE_MATCH_NOTIFY_OWNER = 'true';
     const db = makeFakeDb();
@@ -513,6 +530,11 @@ describe('one open list, and how often Mark is asked', () => {
     const sendgrid = mailer();
     expect(await sendDraft(db, small.id, {}, { sendgrid })).toMatchObject({ ok: false, reason: 'too_soon', lastSentAt: stuck.claimed_at });
     expect(sendgrid.sendOne).not.toHaveBeenCalled();
+    // Cleared by hand after it was tried: still counts. Never tried, or longer ago than a month: does not.
+    Object.assign(stuck, { status: 'dismissed', send_attempted_at: new Date() });
+    expect(await sendDraft(db, small.id, {}, { sendgrid })).toMatchObject({ ok: false, reason: 'too_soon' });
+    Object.assign(stuck, { status: 'sending', claimed_at: new Date(Date.now() - 40 * 86400000), send_attempted_at: null });
+    expect((await sendDraft(db, small.id, {}, { sendgrid })).ok).toBe(true);
   });
 
   test('Mark is not emailed twice in a month, unless one item is worth $100 a year', async () => {
