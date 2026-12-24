@@ -173,7 +173,7 @@ function ChartPanel({ item }) {
   );
 }
 
-const FEEDS = ["recurringPlansBridge", "opsMetrics", "capAlloc", "buyerView", "today", "staleVisits", "aging", "alerts", "compare", "revenueByMonth", "cashForecast"];
+const FEEDS = ["recurringPlansBridge", "opsMetrics", "capAlloc", "buyerView", "today", "staleVisits", "aging", "alerts", "compare", "revenueByMonth", "revenueByService", "cashForecast"];
 
 export default function KeyNumbers({ values, errors, phone, onRetry }) {
   const [picked, setPicked] = useState("route");
@@ -184,7 +184,7 @@ export default function KeyNumbers({ values, errors, phone, onRetry }) {
     <div className="space-y-4">
       {failed && <ActionFeedback error onRetry={onRetry}>Some numbers could not be refreshed.</ActionFeedback>}
       <TodayStrip {...buildToday(values)} />
-      <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-2">
         {buildMoneyCards(values, errors).map((card) => <SliderCard key={card.id} title={card.title} slides={card.slides} />)}
       </div>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
