@@ -135,7 +135,7 @@ describe('the blog post on the completion form', () => {
     expect(fetch.mock.calls.some(([url]) => String(url).includes(`/admin/dispatch/${service.id}/blog-posts`))).toBe(true);
   });
 
-  it.each([['Tree & Shrub Care'], ['Palm Injection']])('the %s form never asks (another lane owns it)', async (serviceType) => {
+  it.each([['Palm Injection']])('the %s form never asks (it carries no post)', async (serviceType) => {
     await act(async () => {
       render(<CompletionPanel service={{ ...service, serviceType }} products={[]} onClose={vi.fn()} onSubmit={vi.fn().mockResolvedValue({})} />);
     });
@@ -144,7 +144,7 @@ describe('the blog post on the completion form', () => {
     expect(screen.queryByLabelText('Search the Waves blog')).toBeNull();
   });
 
-  it('no picker and no pick sent while the server answers unavailable (WDO, pre-treat, lawn, tree & shrub)', async () => {
+  it('no picker and no pick sent while the server answers unavailable (WDO, pre-treat, palm only)', async () => {
     blogResponse = () => ({ available: false, posts: [] });
     localStorage.setItem(DRAFT_KEY, JSON.stringify({
       serviceId: service.id,
@@ -250,22 +250,19 @@ describe('tips with facts on the completion form (owner 2026-10-24)', () => {
     expect(screen.queryByText(NOTE)).toBeNull();
   });
 
-  it('a lawn visit asks for the blog post (tips with facts, decision 6); tree & shrub and palm still never ask', async () => {
-    tipsResponse = sourced({ line: 'lawn' });
+  it.each([['lawn', 'Lawn Care'], ['tree_shrub', 'Tree & Shrub Care']])('a %s visit asks for the blog post; a palm-only visit never does', async (line, askingType) => {
+    tipsResponse = sourced({ line });
     await act(async () => {
-      render(<CompletionPanel service={{ ...service, serviceType: 'Lawn Care' }} products={[]} onClose={vi.fn()} onSubmit={vi.fn().mockResolvedValue({})} />);
+      render(<CompletionPanel service={{ ...service, serviceType: askingType }} products={[]} onClose={vi.fn()} onSubmit={vi.fn().mockResolvedValue({})} />);
     });
     expect(await screen.findByLabelText('Search the Waves blog')).toBeTruthy();
     cleanup();
     fetch.mockClear();
-    for (const serviceType of ['Tree & Shrub Care', 'Palm Injection']) {
-      await act(async () => {
-        render(<CompletionPanel service={{ ...service, serviceType }} products={[]} onClose={vi.fn()} onSubmit={vi.fn().mockResolvedValue({})} />);
-      });
-      await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
-      expect(fetch.mock.calls.some(([url]) => String(url).includes('/blog-posts'))).toBe(false);
-      cleanup();
-    }
+    await act(async () => {
+      render(<CompletionPanel service={{ ...service, serviceType: 'Palm Injection' }} products={[]} onClose={vi.fn()} onSubmit={vi.fn().mockResolvedValue({})} />);
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/blog-posts'))).toBe(false);
   });
 });
 

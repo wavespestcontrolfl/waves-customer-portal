@@ -80,6 +80,7 @@ import { lawnSheetService } from './lawnSheetService';
 import { carriesAreaAddOnWork } from '../../lib/areaAddOns';
 import { wrapUpSheetFields } from '../../lib/completion-billing-facts';
 import { accessSheetFields } from '../../lib/schedule-access';
+import { alsoFinishFields } from '../../lib/finish-with-pest';
 import ConsultationOutcomeSheet from '../../components/ConsultationOutcomeSheet';
 import MobilePaymentSheet from '../../components/schedule/MobilePaymentSheet';
 import RouteShiftNotice from '../../components/schedule/RouteShiftNotice';
@@ -1019,7 +1020,7 @@ export default function TechHomePage({ section = 'today' }) {
   const selectedVisit = findSelectedStop(stops, selectedVisitKey);
   const selectedTargetService = resolveSelectedService(selectedVisit, selectedVisitKey);
   // The stop the tech is at: of the stops on site, the one arrived at last.
-  const fieldNextStop = useGlassesActiveStop(currentStopOf(stops), { loading, error: scheduleError });
+  const fieldNextStop = useGlassesActiveStop(currentStopOf(stops), { loading, error: scheduleError, services: myServices });
   // Reconcile FORWARD to the most advanced live member (codex r4): a sibling
   // that an admin/GPS signal already put on site pulls the whole stop to
   // on_site; the server's on-site path accepts an en_route primary.
@@ -1489,7 +1490,7 @@ export default function TechHomePage({ section = 'today' }) {
             ...wrapUpSheetFields(fastCompleteService),
             // The stop's gate and access codes for the sheet header.
             ...accessSheetFields(fastCompleteService),
-            ...drivewayBridge.fieldsFor(fastCompleteService),
+            ...drivewayBridge.fieldsFor(fastCompleteService), ...alsoFinishFields(fastCompleteService, schedule, { stationMapOff, stationSheetOn }),
             id: fastCompleteService.id,
             customerName: fastCompleteService.customer_name || fastCompleteService.customerName,
             serviceType: fastCompleteService.service_type || fastCompleteService.serviceType,

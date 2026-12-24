@@ -84,6 +84,8 @@ import RouteListDay, { DayLayoutToggle, useDayLayout } from "../../components/sc
 import TimeGridDays from "../../components/schedule/TimeGridDays";
 import PhoneScheduleDay, { PhoneViewSwitch, isPhoneView } from "../../components/schedule/PhoneScheduleDay";
 import ScheduleTotals from "../../components/schedule/ScheduleTotals";
+import DaySwipe from "../../components/schedule/DaySwipe";
+import { dayWeatherOf, finishTimeOf } from "../../components/schedule/dayFacts";
 import { plannedMinutes, rangeTotals } from "../../components/schedule/rangeTotals";
 import MobileDayStrip from "../../components/schedule/MobileDayStrip";
 import MobileDispatchList from "../../components/schedule/MobileDispatchList";
@@ -125,6 +127,7 @@ import {
   isETToday as isETTodayStr,
 } from "../../lib/timezone";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
+import { alsoFinishFields } from "../../lib/finish-with-pest";
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
 import { offersInspectionCredit, reportFlowFields, stationMapKnownOff, stationMapKnownOn } from "../../lib/pest-fast-complete";
 import {
@@ -714,8 +717,11 @@ function buildDispatchReminderProps({ remindersState, safeData, date, isMobile, 
 
 // Opening Schedule shows today, so today's visits load before the tab is tapped.
 export function warmTab() {
-  const today = etDateString();
-  return warmLastList(`day:${today}`, () => adminFetch(`/admin/schedule?date=${today}`));
+  return warmDay(etDateString());
+}
+
+function warmDay(day) {
+  return warmLastList(`day:${day}`, () => adminFetch(`/admin/schedule?date=${day}`));
 }
 
 function PendingSchedule({ date, outlet, day, onToday }) {
@@ -1716,7 +1722,6 @@ export default function DispatchPageV2({
   const reminderCtx = buildDispatchReminderProps({ remindersState, safeData, date, isMobile, dayLayout, technicians, services, isAdminRole, verifiedRole, adminFetch, setScheduleRefreshKey, fetchSchedule, setEditingReminder, setShowBlockModal, onReassignError: setError });
   const { inlineReminderIds } = reminderCtx;
   const zoneColors = safeData.zoneColors || {};
-  const zoneLabels = safeData.zoneLabels || {};
 
   // Stats source by viewMode:
   //   - Day:           single-day `services` from /admin/schedule?date=X.
@@ -1755,35 +1760,8 @@ export default function DispatchPageV2({
   // single day; on multi-day views it's suppressed since the implied
   // finish time spans days. Hide it when no remaining time is known so
   // we don't render "ETA now".
-  const estFinishTime =
-    isDayView && range.remainingMin > 0
-      ? (() => {
-          const finish = new Date(Date.now() + range.remainingMin * 60000);
-          return finish.toLocaleTimeString("en-US", {
-            hour: "numeric",
-            minute: "2-digit",
-            hour12: true,
-          });
-        })()
-      : null;
-  const weatherData = safeData.weather || {};
-  const rainProbability =
-    weatherData.rainProbability ?? weatherData.rain_probability ?? null;
-  const windSpeed = weatherData.windSpeed ?? weatherData.wind_speed ?? null;
-  const weatherTemp = weatherData.temp ?? weatherData.temperature ?? null;
-  // Per-zone NWS rain chances for the zones on today's board (day payload
-  // zoneRain: { zoneSlug: 0-100|null }). Exception-based: only zones at
-  // ≥40% surface as chips on the weather bar — amber <50, alert-red ≥50
-  // (same thresholds as the rain-alert / spray-hold lines below).
-  const zoneRainAlerts = Object.entries(safeData.zoneRain || {})
-    .filter(([, chance]) => chance != null && chance >= 40)
-    .sort(([, a], [, b]) => b - a);
-  // Rain over 50% keeps HOLD. Wind over 15 mph is a check, not a hold (owner 2026-10-31, D2;
-  // ruling 2026-10-29: weather warns, it never holds); the tech judges the wind at the nozzle.
-  // A missing reading compares false, so it falls through to UNKNOWN.
-  const sprayStatus = rainProbability > 50 ? "HOLD"
-    : windSpeed > 15 ? "CHECK WIND"
-    : rainProbability == null || windSpeed == null ? "UNKNOWN" : "GO";
+  const estFinishTime = isDayView ? finishTimeOf(range.remainingMin) : null;
+  const dayWeather = dayWeatherOf(safeData);
 
   const dateHeader =
     viewMode === "day"
@@ -2031,7 +2009,7 @@ export default function DispatchPageV2({
       {/* Board tab content */}
       {onDayBoard && (
         <div className="flex flex-col">
-          <ScheduleStatusBar hidden={isMobile} weather={{ weatherTemp, windSpeed, rainProbability, sprayStatus, zoneRainAlerts, zoneLabels }} />
+          <ScheduleStatusBar hidden={isMobile} weather={dayWeather} />
           <HeldVisitsStrip heldVisits={heldVisits} onBook={bookHeldVisit} onDismiss={dismissHeldVisit} />
           <CalendarRemindersStrip
             date={date} isAdmin={isAdminRole} currentUserId={fastCompleteOperatorId} request={adminFetch}
@@ -2084,10 +2062,11 @@ export default function DispatchPageV2({
             )}{" "}
           </div>
           ) : (
+          <DaySwipe date={date} fresh={fresh} onSelect={setDate} warmDay={warmDay} stopScope={stopScope} verifiedRole={verifiedRole} staffId={fastCompleteOperatorId}>
           <MobileDispatchList
             mode="day" date={date} compactDay={compactDay} routeFocus={routeFocus} onlyTechId={scoped.onlyTechId} bookingHours={safeData.bookingHours || null}
             dayPlan={{ range, finishTime: isToday(date) && estFinishTime, showRevenue: isAdminRole }}
-            dayWeather={{ weatherTemp, windSpeed, rainProbability, sprayStatus, zoneRainAlerts, zoneLabels }}
+            dayWeather={dayWeather}
             outlet={outlet} place={place} dayReady={dayReady} held={held} offlineSnapshotAt={offlineSnapshotAt}
             onReschedule={setRescheduleService}
             canAssign={verifiedRole === "admin"}
@@ -2109,6 +2088,7 @@ export default function DispatchPageV2({
               })
             }
           />
+          </DaySwipe>
           )}
         </div>
       )}
@@ -2299,7 +2279,7 @@ export default function DispatchPageV2({
       {pestFastService && (
         <FastCompleteSheet
           key={pestFastService.id}
-          service={pestSheetService(pestFastService)}
+          service={{ ...pestSheetService(pestFastService), ...alsoFinishFields(pestFastService, services, { stationMapOff, stationSheetOn }) }}
           request={adminFetch}
           operatorId={fastCompleteOperatorId}
           voiceFillEnabled={pestFastService.fastCompleteVoiceFillEnabled === true}

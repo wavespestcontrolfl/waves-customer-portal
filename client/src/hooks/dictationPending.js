@@ -24,6 +24,8 @@ const subscribe = (fn) => {
   return () => listeners.delete(fn);
 };
 const snapshot = () => pendingIds.size > 0;
+/** Whether words are still on their way right now, for a check made at the moment of an action. */
+export const isDictationPending = snapshot;
 // Words still on their way hold an automatic reload of an out-of-date tab.
 registerReloadHold("dictation", snapshot);
 

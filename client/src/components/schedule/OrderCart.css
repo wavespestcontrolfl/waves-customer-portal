@@ -20,3 +20,12 @@
 /* The name's tap area covers the note under it: 44px without a taller row. */
 .order-cart-link { position: relative; display: inline-block; color: var(--waves-ocean); }
 .order-cart-link::after { content: ''; position: absolute; inset: -4px 0 -24px; }
+/* A product to load or buy. Its action is the full width of the row: Add, or the count once it is in the cart. */
+.product-row { padding: 16px 0; font-size: 14px; line-height: 1.45; }
+.product-row + .product-row { border-top: 1px solid var(--border-subtle, #e6eff6); }
+.product-row:last-child { padding-bottom: 0; }
+.product-row-name { font-size: 16px; font-weight: 600; line-height: 1.35; color: var(--text-primary); overflow-wrap: anywhere; }
+.product-row-action { margin-top: 12px; }
+.product-row-action:empty { display: none; }
+.product-row-action > * { width: 100%; }
+.product-row-action > div { justify-content: space-between; }

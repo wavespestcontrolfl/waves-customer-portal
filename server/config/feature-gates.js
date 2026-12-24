@@ -115,7 +115,6 @@
  *   GATE_WALKUP_TECH_ESTIMATE=true (owner 2026-12-20 "ok go": enables Quote QR hand-phone walk-up intake + scoped full office estimator for techs with technicians.can_create_estimates, customer-consented SMS/email send with narrow 2h first-send-only any-hour SMS exemption, email-only when typed by tech, daily property lookup cap, and 2h unsent/match/failure office alerts. Customer comms + paid property lookups (~$1-$10/mo) — owner flip only. Strict `=== 'true'`, read at call time via walkupTechEstimateLive(); dark by default. Kill: unset.)
  *   GATE_LIVE_CALL_TRANSCRIPTION=true (owner 2026-11-16 "ok build all", live-call suite PR 1: when a staff member presses 1 to take an inbound call, Twilio Real-Time Transcription starts on the caller's call, both sides, and each final utterance is saved card-number scrubbed in call_live_utterances through POST /api/webhooks/twilio/live-transcription. It collects text only; the features that read it come later. Read via isEnabled('liveCallTranscription') at boot, strict 'true', dark by default; off = no transcription starts and the press-1 TwiML is unchanged. Spends money when on (Twilio, $0.027 a call minute): owner flip only. Kill: delete the variable.)
  *   GATE_LIVE_CALL_UPSET_ALERT=true (owner 2026-11-16 "ok build all", live-call suite: while a call is live, when the caller sounds upset and the owner is not the one on the call, one bell row and one phone banner tell him so he can step in. After a caller utterance is saved, a Claude Haiku 5.5 read of the last two minutes runs when the caller has 3 or more new utterances, at most once per 45 seconds and 8 times per call; mood upset or angry raises one alert per call. Needs GATE_LIVE_CALL_TRANSCRIPTION data. Read via isEnabled('liveCallUpsetAlert') at boot, strict 'true', dark by default; off = no model call, no new read, behavior byte-identical. Spends money when on (a Haiku call per check): owner flip only. Kill: delete the variable.)
- *   GATE_CALL_SCREEN_ALL_UNKNOWN=true (owner 2026-11-24 "trial", 14-day trial; needs GATE_CALL_PRECONNECT_SCREEN: every caller not on a customer record hears the press-1 prompt on any attestation, except a staff phone, a number on a live lead, or a remembered caller who talked with the office 30 s or more or left a message over 10 s on an earlier call; a failed-screen call writes its missed-call bell without a push. Named risk: a real caller who does not press 1 goes to voicemail. Kill = unset, instant off. Off = today's behavior, no extra read.)
  *   GATE_CALL_SCREEN_SMART_SIGNALS=true (owner 2026-12-08 "smart lookup"; needs GATE_CALL_PRECONNECT_SCREEN: expands safe bypasses across all press-1 screening including STIR-B — customers across 5 slots, live leads, staff/active techs, Google Ask Maps 833, remembered callers, and staff-replied SMS threads — and screens risky unknowns via $0 behavioral/network signals: active 7-digit spam blocks, repeat/cross-line silent callers, prior undelivered non-landline SMS, toll-free lines, and 180-day cached nonFixedVoip; fails open on timeout/error. Read at call time via callScreenSmartSignalsLive(); dark by default. Kill = unset.)
  *   GATE_CALL_SCREEN_VOIP_LOOKUP=true (owner 2026-12-08 "smart lookup", ~$0.48-$0.80/mo; needs GATE_CALL_PRECONNECT_SCREEN + GATE_CALL_SCREEN_SMART_SIGNALS: runs Twilio Lookup v2 line_type_intelligence on cache miss/expiry with a hard 800 ms fail-open timeout and 180-day cache in phone_line_types, screening only nonFixedVoip and never landline/fixedVoip or broken-cache reads. Read at call time via callScreenVoipLookupLive(); dark by default. Kill = unset.)
  *   GATE_CALL_SCREEN_VOICE_KEY=true (owner 2026-12-14 "OK DO THIS — Hands-free Press 1 or Say Hello", ~$1.95/mo at ~95 screened calls/mo; needs GATE_CALL_PRECONNECT_SCREEN: plays opening + FL §934.03 recording/transcription disclosure before a single <Gather input="dtmf speech"> ("press 1 or say hello", 1-5 spoken words or any key passes; Gather #2 stays $0 DTMF-only fallback and retries failed/over-cap speech; disclosed=1 prevents double disclosure). Read at call time via callScreenVoiceKeyLive(); dark by default. Kill = unset.)
@@ -177,6 +176,8 @@
  *   GATE_IB_SPLIT_VISIT=true (the Intelligence Bar's split_visit write tool, owner ruling 2026-12-24: an admin can separate ONE service from a shared stop by running the day board's split (visit-groups.js splitChild) on a confirm card (never owner-direct). It sends nothing and can't be put back. Needs GATE_IB_PLATFORM. Read at call time via ibSplitVisitLive(), strict 'true'; unset = kill)
  *   GATE_IB_COMPLETE_VISIT=true (the Intelligence Bar's complete_visit write tool, owner ruling 2026-12-24: an admin can complete ONE of today's regular pest visits or pest re-services by running the Complete sheet's own completion (complete-scheduled-service.js) on a confirm card (never owner-direct) that lists the products, the report, what the customer is sent and the bill. It asks for anything missing. Needs GATE_IB_PLATFORM. Read at call time via ibCompleteVisitLive(), strict 'true'; unset = kill)
  *   GATE_IB_PLACE_CALL=true (the Intelligence Bar's place_call write tool, owner ruling 2026-12-24: an admin can call ONE customer or lead at a number saved on their record by running the Call button's handler (POST /admin/communications/call) in process on a confirm card (never owner-direct). Waves rings the staff phone first; the customer is dialed only on press 1. Needs GATE_IB_PLATFORM. Read at call time — ibPlaceCallLive())
+ *   GATE_IB_SEND_CONTRACT=true (the Intelligence Bar's send_contract write tool, owner ruling 2026-12-24: an admin can send ONE document that already exists for ONE customer, or remind them about it, with the delivery behind the Contracts page's Email, SMS and Remind buttons, on a confirm card (never owner-direct). Only to the customer's own email or phone on file; it never makes or changes a document. Needs GATE_IB_PLATFORM. Read at call time — ibSendContractLive())
+ *   GATE_IB_ENTER_EXPENSE=true (the Intelligence Bar's enter_expense write tool, owner ruling 2026-12-24: an admin can record ONE business expense by running the Tax page's Save handler (POST /admin/tax/expenses) in process on a confirm card (never owner-direct). The card shows the category, picked by the same categorizer when none is named. Needs GATE_IB_PLATFORM. Read at call time — ibEnterExpenseLive())
  *   GATE_IB_VOID_INVOICE=true (the Intelligence Bar's void_invoice write tool, owner ruling 2026-10-12 "yes to all recommendations" on the Stage 3 plan: an admin can void ONE invoice that has collected nothing on a confirm card (never owner-direct), by running the Invoices page's own Void handler (POST /admin/invoices/:id/void) in process. Voids the invoice, stops its reminders, returns applied account credit, cancels an unconfirmed pay-page session; sends nothing. Refuses (by_owner_rule) any invoice with money received or in flight: refunds and card charges stay on the Invoices page. Needs GATE_IB_PLATFORM. Read at call time via ibVoidInvoiceLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, changing nothing.)
  *   GATE_IB_PREPAY_SWITCH=true (the Intelligence Bar's switch_visit_to_annual_prepay write tool, owner request 2026-11-05: an admin can switch ONE per-application customer to annual prepay from a live visit on a confirm card (never owner-direct), by running the Schedule on-site switch's own one-transaction switch (routes/admin-schedule.js runPrepaySwitch) in process: the unsent per-application draft for that series is voided and an UNPAID annual prepay invoice + payment_pending term are minted at the server-computed price. Sends nothing and charges nothing; the customer moves to annual prepay only when the invoice is paid (collect it from the invoice). Owner choice 2026-11-05: unlike the on-site sheet, the prepay can stay unpaid; voiding it from Invoices re-mints the per-application invoice. Needs GATE_IB_PLATFORM; independent of GATE_ONSITE_PREPAY_SWITCH. Read at call time via ibPrepaySwitchLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, changing nothing.)
  *   GATE_IB_SCHEDULE_SMS=true (the Intelligence Bar's schedule_sms write tool, owner ruling 2026-10-28 gap 5 and B1: an admin can schedule ONE plain text to a customer for a later day and time on a confirm card (never owner-direct, every login), by replaying the Communications page's own schedule-sms handler through the shared writer services/scheduled-sms-queue.js. B1: only 8:00 AM through 7:45 PM Eastern is accepted (the sender runs every five minutes with no quiet-hours check, so 7:45 PM is the latest time that always leaves before 8 PM even if two runs are missed; 8 PM to 8 AM is refused) and the bar asks for a time in that range; the page keeps its behavior. It TEXTS a customer later, so the flip is the owner's. Read at call time via ibScheduleSmsLive(), strict 'true', needs GATE_IB_PLATFORM, dark by default; off = the tool is not offered and not executable, exactly as before)
@@ -210,6 +211,7 @@
  *   GATE_ONETIME_PLAN_EXPANDED_SERVICES=true (owner 2026-11-27: widens the One-Time-to-Plan morning sweep beyond general pest and cockroach jobs to also surface unconverted completed WDO inspections, rodent trapping jobs, stinging insect removals, and free Waves Assessments (lawn_inspection) for 1-tap office review with a prefilled Estimate Tool link and $0 setup waiver metadata. Expanded services NEVER auto-send the general-pest "first plan visit" email or auto-mint a pest-only plan; in live mode they raise one office item per job so staff picks the right Pest or Lawn plan. Strict === 'true', read at call time via onetimePlanExpandedServicesLive(); ships dark by default; off = byte-identical to today's two pest/roach service keys. Kill = unset.)
  *   GATE_INVENTORY_MARGIN_WATCHDOG=true (owner 2026-11-27: daily read-only one-way inventory cost-spike and cross-service gross margin watchdog. Alerts via one dedupe-keyed admin notification when an approved vendor cost jumps >10% above catalog baseline, when any watched non-lawn service's modeled gross margin drops below 35%, or when required material COGS mappings are missing/broken. Never mutates retail prices and never auto-cuts prices on cheaper generic substitutes. Strict === 'true', read at call time via inventoryMarginWatchdogLive(); dark by default. Kill = unset.)
  *   GATE_INVENTORY_MANUAL_PRICE_COSTS=true (Keep saved shipping, tax rate and an omitted pack size on manual price edits for the same vendor item. Recalculate delivered cost and vendor selection. Off by default. Can affect future quotes and orders.)
+ *   GATE_GAS_STATIONS=true (owner 2026-12-24: a technician low on gas can look up regular gas prices along the day's route and add a station as a stop, services/gas-stations.js. At most 900 lookups a month, under Google's 1,000 free. Strict === 'true', read at call time via gasStationsLive(); ships DARK. Paid API, so the owner flips it. Kill = unset: the Truck page shows low gas with no lookup.)
  *   GATE_TECH_CART_ORDERS=true (owner 2026-12-23: technicians fill a cart on Schedule and ask for it, $500 a week each before the office is told it is over. The office buys: from a store the portal can order from (SiteOne through the Mac) at the store's own total, through services/procurement/cart-order-dispatch.js as source cart_order under GATE_AUTO_ORDER, GATE_AUTO_ORDER_SITEONE and the AUTO_ORDER_MAX_* caps; from any other store by hand. Strict === 'true', read at call time via techCartOrdersLive(); ships DARK. SPENDS MONEY once the Mac runner is on, so the owner flips it. Kill = unset: no new orders, and a line still waiting to be placed goes back to the cart.)
  *   GATE_OFFICE_CART_ORDERS=true (owner 2026-12-23: two taps in the office's cart on Schedule. Order asks the store for its own total on one store's lines and buys nothing; Buy approves exactly that total and sends them to services/procurement/cart-order-dispatch.js as one store order, source cart_order, under GATE_AUTO_ORDER, GATE_AUTO_ORDER_SITEONE and the AUTO_ORDER_MAX_* caps. No weekly limit; a price or a Buy older than 2 hours is never used. Strict === 'true', read at call time via officeCartOrdersLive(); ships DARK. SPENDS MONEY once the Mac runner is on, so the owner flips it. Kill = unset: no new orders, and a line still waiting goes back to the cart.)
  *   GATE_FULL_AUTO_INVENTORY=true (owner 2026-12-04 "build live now": turns the Friday 6:15 AM ET full-auto inventory estimator live for Taurus SC and LESCO Crosscheck Plus ONLY on Branch #238, queuing same-day SiteOne Will Call orders for the 6:30 AM Mac SiteOne runner under isolated $200/order and $450/month caps while blocking legacy auto_reorder SiteOne claims. Strict === 'true', read at call time via fullAutoInventoryLive(); ships DARK by default; off = shadow-only ($0, zero orders placed). Kill = unset — stops both Friday enqueue and mid-checkout Mac placement.)
@@ -308,7 +310,7 @@
  *   GATE_TECH_JOB_TYPE_CHECKS=true (owner 2026-10-25, second technician starts early 2027: job type from the service catalog. The capability checks (slot offers, automatic technician pick, tech-out auto-move, auto-dispatch apply, the save-time fences) today read a visit's job type from its NAME, so "Palm Tree Nutritional Treatment", "Semiannual Palm", "Palm Fert" and "Top Dress" read as general pest and a technician set to Off for Lawn can still get them. On, the category comes from the service library first (the visit's service_id, else its service key, to services.category, mapped onto the five capability categories by the same table the service-line map uses) and falls back to the name only when the catalog names none. Office saves (schedule create and edit, board assign and drag, lead booking, Dispatch New Appointment) also add a plain warning, never a block, when the chosen technician is set to Off for the visit's job type; "needs review" never warns. Strict opt-in: exactly 'true', read at call time via techJobTypeChecksLive(). Ships DARK; off = name-only classification and no extra warning, byte-identical. Sends nothing to a customer.)
  *   GATE_CALL_HOLD=true (owner 2026-11-16 "ok build all", live-call suite: on a conference-path call (GATE_CALL_CONFERENCE_PATH), the staff press star to put the caller on hold. The caller hears a short script of pest facts, the call recording pauses, and the staff press 1 to go back. Strict opt-in, read at call time via callHoldLive(); off = byte-identical staff TwiML and no new route is reached. Spends money: Twilio bills the portal's neural Say voice (TWILIO_SAY_VOICE, default Polly.Joanna-Neural) per character of the script and prompts, so the owner flips it with his yes to the cost. Sends nothing to a customer. Kill: unset.)
  *   GATE_AUTO_DISPATCH_KEEP_TECH=true (owner 2026-10-25, second technician starts early 2027: the 04:10 auto-dispatch night run keeps each visit on its own technician. On, a visit that has a technician gets candidate slots on that same technician only (other technicians' slots are dropped as `other_tech`), and the write refuses to change a technician (`TECH_CHANGE_BLOCKED`, the visit stays). An unassigned visit is handled as before. Strict opt-in: exactly 'true', read at call time via autoDispatchKeepTechLive(), resolved once per run as config.keepTech. Ships DARK; off = the night run may move a visit to another technician for a shorter drive, byte-identical to before. Sends nothing to a customer.)
- *   GATE_SHARED_ARRIVAL_WINDOWS=shadow|true (owner 2026-11-29 "ok do your reccomendations", Phase 1 + home 6: allows nightly day-replan and auto-dispatch to pack up to 2 nearby <=60-min stops into the same clock hour / shared 2-hour customer arrival window when route simulation on the free GPS-fitted drive clock proves every stop arrives inside its 2-hour window with a 15-min cushion, coherent route_order is persisted, and hired techs return to office/start point by 6:00 PM ET while admin stays flexible. Keeps on-the-hour starts, 1-hour rows, 4 PM online cutoff, and zero customer SMS changes; online self-booking checkout untouched in Phase 1. `shadow` = live behavior 100% unchanged, logs pure in-memory watch-only comparison into day_replan_plans.close_gaps.shared_windows ($0 spend). `true` = activates all Phase 1 nightly, conflict, board quality, rebooker, and recurring handoff seams together. Read at call time via sharedArrivalWindowsMode() / sharedArrivalWindowsLive(); anything else is off, byte-identical. Kill = unset.)
+ *   GATE_SHARED_ARRIVAL_WINDOWS=shadow|true (owner 2026-11-29 "ok do your reccomendations", Phase 1 + home 6: 2 nearby <=60-min stops already in one clock hour are legal when route simulation on the free GPS-fitted drive clock proves every stop arrives inside its 2-hour window with a 15-min cushion; since owner 2026-12-24 "ok do it" no night tool puts two different customers in one hour, and an hour the office gave two is held whether this gate is on or off; hired techs return to office/start point by 6:00 PM ET while admin stays flexible. Keeps on-the-hour starts, 1-hour rows, 4 PM online cutoff, and zero customer SMS changes; online self-booking checkout untouched in Phase 1. `shadow` = live behavior 100% unchanged, logs pure in-memory watch-only comparison into day_replan_plans.close_gaps.shared_windows ($0 spend). `true` = activates all Phase 1 nightly, conflict, board quality, rebooker, and recurring handoff seams together. Read at call time via sharedArrivalWindowsMode() / sharedArrivalWindowsLive(); anything else is off, byte-identical. Kill = unset.)
  *   GATE_PROMISE_RECORD_EVIDENCE=shadow|true (owner 2026-10-29, fix F4 "Stuck Alert Fixes": three false overdue bells on promises and asks the records had already answered. On, (1) an invoice Waves sent the customer after a staff promise ("I'll adjust the payment terms") is evidence the model may cite, (2) an estimate the customer accepted after a send-estimate ask counts even if it was sent before the ask, and (3) a waves row (promise or customer request) of kind other, callback or technician_follow_up whose customer has a live, non-series visit booked after the promise text and with its window end still ahead does not ring as overdue until that window end. `shadow` = change nothing; write audit_log rows for what it would have changed (sms_commitment.fulfillment.shadow, sms_commitment.on_track.shadow). Anything else = off, byte-identical. Read at call time via promiseRecordEvidenceMode(). See docs/gates-and-env.md.)
  *   GATE_SETTINGS_GATE_FLIP=true (owner 2026-11-06: Settings → Advanced → Features gets an on/off switch on every gate the portal can flip (a plain on/off gate with a description line here). Owner login only (requireFullAccess); turning a gate on asks for its name to be typed, turning it off is one click and writes 'false'; every flip writes an audit_log row (gate.flip) and goes through the same Railway variable write as the Intelligence Bar's set_railway_gate (compare-and-swap on the prior value; Railway redeploys the portal, so it restarts briefly). This gate itself, mode/timestamp gates and gates with no description stay Railway-only. Strict opt-in, read at call time via settingsGateFlipLive(); off = the page is read-only exactly as before and the flip routes answer 404)
  *   GATE_ALERT_CATALOG=watch (owner 2026-10-29, "ok go" on admin bell rebuild step D1: every notification-registry type declares how it closes, and an admin alert the 08-28 bell policy silences is counted. `watch` = when NotificationService.create silences an admin row it writes ONE audit_log row (notification.bell_policy.muted) per Eastern day per distinct alert, category + trigger key + digit-free title stem only; the bell, pushes and create()'s return are unchanged. Anything else = off, byte-identical: no read, no write. Read at call time via alertCatalogMode(). See docs/gates-and-env.md.)
@@ -2020,15 +2022,6 @@ const gates = {
   // call_log.metadata.preconnect_screen='would_gate' (shadow daily counters,
   // zero caller impact).
   callPreconnectScreen: process.env.GATE_CALL_PRECONNECT_SCREEN === 'true',
-  // Press-1 screen for every unknown caller (owner 2026-11-24 "trial", 14-day
-  // trial; needs GATE_CALL_PRECONNECT_SCREEN). On: an unknown caller on any
-  // attestation hears the press-1 prompt unless the number is a staff phone, on
-  // a live lead, or a remembered caller (talked with the office 30 s+ or left a
-  // message over 10 s before; services/press1-screen-all-unknown.js), and a
-  // failed-screen call's missed-call push is quiet. Named risk: a real caller
-  // who does not press 1. Kill = unset (instant off: code reads
-  // callScreenAllUnknownLive() at call time). Off = no extra read.
-  callScreenAllUnknown: process.env.GATE_CALL_SCREEN_ALL_UNKNOWN === 'true',
   // Smart Risk Shield — $0 behavioral/network risk signals + expanded safe bypasses
   // across all press-1 screening (owner 2026-12-08 "smart lookup"; needs
   // GATE_CALL_PRECONNECT_SCREEN; read at call time via callScreenSmartSignalsLive()).
@@ -5241,10 +5234,22 @@ function ibCompleteVisitLive() {
   return process.env.GATE_IB_COMPLETE_VISIT === 'true' && gateEnvValue('GATE_IB_PLATFORM');
 }
 
+// GATE_IB_ENTER_EXPENSE read at CALL time: strict `=== 'true'`, dark, and it needs GATE_IB_PLATFORM. The Intelligence
+// Bar's enter_expense tool (services/intelligence-bar/enter-expense-tools.js). It writes the books. Kill: unset.
+function ibEnterExpenseLive() {
+  return process.env.GATE_IB_ENTER_EXPENSE === 'true' && gateEnvValue('GATE_IB_PLATFORM');
+}
+
 // GATE_IB_PLACE_CALL read at CALL time: strict `=== 'true'`, dark, and it needs GATE_IB_PLATFORM. The Intelligence
 // Bar's place_call tool (services/intelligence-bar/place-call-tools.js). It rings phones. Kill: unset.
 function ibPlaceCallLive() {
   return process.env.GATE_IB_PLACE_CALL === 'true' && gateEnvValue('GATE_IB_PLATFORM');
+}
+
+// GATE_IB_SEND_CONTRACT read at CALL time: strict `=== 'true'`, dark, and it needs GATE_IB_PLATFORM. The Intelligence
+// Bar's send_contract tool (services/intelligence-bar/send-contract-tools.js). It emails and texts customers. Kill: unset.
+function ibSendContractLive() {
+  return process.env.GATE_IB_SEND_CONTRACT === 'true' && gateEnvValue('GATE_IB_PLATFORM');
 }
 
 // GATE_IB_PREPAY_SWITCH read at CALL time — strict `=== 'true'`, dark, and it needs
@@ -6881,13 +6886,6 @@ function callGivenVisitTextsLive() {
 
 // Staff guards (services/staff-sender-phones.js, routes/tech-track.js), read at CALL time. Strict
 // `=== 'true'`, dark in every environment; unsetting it is the kill switch.
-// Press-1 all-unknown trial (services/press1-screen-all-unknown.js, the voice
-// webhook's screenCandidate and the missed-call push quiet), read at CALL time
-// so unsetting it is an instant kill. Strict `=== 'true'`, dark by default.
-function callScreenAllUnknownLive() {
-  return process.env.GATE_CALL_SCREEN_ALL_UNKNOWN === 'true';
-}
-
 function techStaffGuardsLive() {
   return process.env.GATE_TECH_STAFF_GUARDS === 'true';
 }
@@ -8161,6 +8159,8 @@ module.exports.ibEnRouteLive = ibEnRouteLive;
 module.exports.ibSplitVisitLive = ibSplitVisitLive;
 module.exports.ibCompleteVisitLive = ibCompleteVisitLive;
 module.exports.ibPlaceCallLive = ibPlaceCallLive;
+module.exports.ibSendContractLive = ibSendContractLive;
+module.exports.ibEnterExpenseLive = ibEnterExpenseLive;
 // GATE_IB_PREPAY_SWITCH reader, on its own line.
 module.exports.ibPrepaySwitchLive = ibPrepaySwitchLive;
 // GATE_IB_SCHEDULE_SMS reader, on its own line.
@@ -8921,9 +8921,6 @@ function cardOnFileReminderMode() {
 // GATE_CARD_ON_FILE_REMINDER reader, on its own line so gate PRs never conflict.
 module.exports.cardOnFileReminderMode = cardOnFileReminderMode;
 
-// GATE_CALL_SCREEN_ALL_UNKNOWN reader, on its own line so gate PRs never conflict.
-module.exports.callScreenAllUnknownLive = callScreenAllUnknownLive;
-
 // GATE_CALL_GIVEN_VISIT_TEXTS reader, on its own line so gate PRs never conflict.
 module.exports.callGivenVisitTextsLive = callGivenVisitTextsLive;
 
@@ -9210,8 +9207,9 @@ module.exports.estimateSecondLookLive = estimateSecondLookLive;
 
 // GATE_SHARED_ARRIVAL_WINDOWS read at CALL time (owner 2026-11-29 "ok do your reccomendations", Phase 1 + home 6):
 // 'shadow' or 'true' (trimmed, any case); anything else is 'off' (byte-identical).
-// Named instant kill switch for nightly shared 2-hour arrival windows (up to 2 nearby <=60-min stops/hour on the
+// Named instant kill switch for shared 2-hour arrival windows (an existing pair of nearby <=60-min stops is legal on the
 // free GPS-fitted drive clock, 15-min arrival cushion, coherent route_order, hired tech back at office by 6 PM ET).
+// Since owner 2026-12-24 ("ok do it") night tools never create a pair of different customers.
 // Zero new paid API calls ($0/mo), zero customer comms changes. Kill = unset (no redeploy).
 function sharedArrivalWindowsMode() {
   const value = String(process.env.GATE_SHARED_ARRIVAL_WINDOWS || '').trim().toLowerCase();
@@ -10456,6 +10454,12 @@ function officeCartOrdersLive(env = process.env) {
 }
 // GATE_OFFICE_CART_ORDERS reader, on its own line so gate PRs never conflict.
 module.exports.officeCartOrdersLive = officeCartOrdersLive;
+// GATE_GAS_STATIONS read at CALL time (owner 2026-12-24, DARK by default). Strict `=== 'true'`. Paid Google lookups.
+function gasStationsLive(env = process.env) {
+  return env.GATE_GAS_STATIONS === 'true';
+}
+// GATE_GAS_STATIONS reader, on its own line so gate PRs never conflict.
+module.exports.gasStationsLive = gasStationsLive;
 
 // GATE_FINISH_PEST_AND_BAIT read at CALL time (owner 2026-12-24, DARK by default). Strict `=== 'true'`. Changes customer texts and emails.
 function finishPestAndBaitLive(env = process.env) {

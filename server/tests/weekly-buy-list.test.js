@@ -7,6 +7,7 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/waveguard-inventory-forecast', () => ({ buildWaveGuardInventoryForecast: jest.fn() }));
 jest.mock('../services/taurus-yearly-count', () => ({ projectTaurusEligibility: jest.fn() }));
+jest.mock('../services/job-card', () => ({ loadCatalog: jest.fn(async () => []), plannedVisitUse: jest.fn(() => ({ items: [], open: false })) }));
 jest.mock('../services/service-completion-profiles', () => ({
   resolveCompletionProfileForScheduledService: jest.fn(),
   resolveCompletionDeliveryPosture: jest.requireActual('../services/service-completion-profiles').resolveCompletionDeliveryPosture,
@@ -126,6 +127,21 @@ describe('demand per technician', () => {
     expect(out.warnings).toEqual(['1 lawn visit has no lawn plan']);
   });
 
+  test('any other service brings what its job card plans, and a visit with something unplanned is counted once', () => {
+    const roach = (id, over) => visit(id, 'a', 'Cockroach Control', '2026-12-07', over);
+    const groups = deriveDemand({
+      visits: [
+        roach('r1', { use: { items: [{ productId: 'igr', need: 8, unit: 'fl_oz' }], open: true } }),
+        roach('r2', { use: { items: [{ productId: 'igr', need: 8, unit: 'fl_oz' }], open: false } }),
+        visit('q1', 'a', 'Quarterly Pest Control', '2026-12-07', { use: { items: [{ productId: 'igr', need: 3, unit: 'fl_oz' }], open: false } }), // its add-on
+        roach('r3', { internal_only: true, use: { items: [{ productId: 'igr', need: 8, unit: 'fl_oz' }], open: true } }),
+      ],
+      forecast: { products: [], serviceIds: [] }, mix: noMix, kit: [],
+    });
+    expect(groups.get('a').demand.get('igr')).toMatchObject({ qty: 19, unit: 'fl_oz', reasons: new Set(['visit_protocol']) });
+    expect(groups.get('a').unplanned).toBe(1);
+  });
+
   test('an internal-only visit is excluded before the pest mix is classified: no mix, no gap, no Taurus ask', () => {
     const catalog = [{ id: 'cross', name: 'LESCO CrossCheck Plus', inventory_unit: 'fl_oz' }];
     const groups = deriveDemand({
@@ -234,7 +250,7 @@ describe('demand per technician', () => {
     expect(out.get('a').warnings).toContain('1 visit the lawn forecast planned is not read as lawn here, so its lawn products are left out');
     // its other lawn findings do not count against the lawn list either: it is a tree and shrub visit, counted once as unplanned
     expect(out.get('a').warnings).not.toContain('1 lawn visit has no usable plan, so its need is unknown');
-    expect(out.get('a').warnings).toContain('1 visit of types this list does not plan yet');
+    expect(out.get('a').warnings).toContain('1 visit needs products with no set amount, so check those by hand');
   });
 
   test('a lawn visit planned for only some of its lines is warned about', () => {
@@ -653,7 +669,7 @@ describe('buildWeeklyBuyList read wiring', () => {
     const calls = [];
     const make = (table) => {
       const chain = {};
-      for (const m of ['whereBetween', 'where', 'whereNull', 'orWhereNotIn', 'whereIn', 'whereRaw', 'leftJoin', 'orderBy', 'select', 'orWhere', 'whereNotIn', 'whereNotNull', 'orWhereNull']) {
+      for (const m of ['whereBetween', 'where', 'whereNull', 'orWhereNotIn', 'whereIn', 'whereRaw', 'leftJoin', 'orderBy', 'select', 'orWhere', 'whereNotIn', 'whereNotNull', 'orWhereNull', 'join']) {
         chain[m] = jest.fn((...args) => { if (m === 'where' && typeof args[0] === 'function') args[0].call(chain, chain); return chain; });
       }
       chain.then = (res, rej) => Promise.resolve((results[table] || []).shift() ?? []).then(res, rej);

@@ -1,5 +1,8 @@
 /**
- * GET /api/tech/truck-day: what each truck is short of for today (services/truck-day.js).
+ * GET /api/tech/truck-day?date=: what each truck is short of for that day, else for the next route (services/truck-day.js).
+ *
+ * POST /api/tech/truck-day/gas: gas stations near a technician's route (one paid lookup, GATE_GAS_STATIONS).
+ * POST /api/tech/truck-day/stops: adds gas or a SiteOne branch to a technician's day (services/truck-stops.js).
  *
  * The office reads every truck. A technician reads only their own: the truck
  * and visits come from the login, never from the request.
@@ -8,6 +11,8 @@ const express = require('express');
 const router = express.Router();
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const { truckDay } = require('../services/truck-day');
+const { gasFor, addStop, canPlan } = require('../services/truck-stops');
+const { validDateOnly } = require('../utils/date-only');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 
@@ -15,10 +20,33 @@ router.get('/', async (req, res, next) => {
   try {
     res.set('Cache-Control', 'private, no-store');
     if (req.techRole !== 'admin' && !req.technicianId) return res.status(403).json({ error: 'No technician on this login' });
-    return res.json(await truckDay({ technicianId: req.techRole === 'admin' ? null : req.technicianId }));
+    const { date } = req.query;
+    if (date !== undefined && !validDateOnly(date)) return res.status(400).json({ error: 'Invalid date' });
+    return res.json(await truckDay({ technicianId: req.techRole === 'admin' ? null : req.technicianId, day: date || null }));
   } catch (err) {
     return next(err);
   }
 });
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+// A technician plans their own day, whatever the request names; the office names one.
+const planning = (work) => async (req, res, next) => {
+  try {
+    const technicianId = req.techRole === 'admin' ? req.body?.technicianId : req.technicianId;
+    if (!UUID.test(technicianId || '')) return res.status(req.techRole === 'admin' ? 400 : 403).json({ error: 'No technician' });
+    const { date } = req.body;
+    if (!validDateOnly(date) || !canPlan(date)) return res.status(400).json({ error: 'Invalid date' });
+    return res.json(await work({ technicianId, date }, req));
+  } catch (err) {
+    if (err.isOperational) return res.status(err.status || 400).json({ error: err.message });
+    return next(err);
+  }
+};
+
+router.post('/gas', planning(async (day) => ({ stations: await gasFor(day) })));
+router.post('/stops', planning((day, req) => addStop({
+  ...day, stopKey: req.body.stopKey, station: req.body.station, actor: { id: req.technicianId, role: req.techRole, name: req.technician?.name || '' },
+})));
 
 module.exports = router;

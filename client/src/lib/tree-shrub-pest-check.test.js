@@ -98,6 +98,18 @@ describe('Distance scale hold', () => {
     }
   });
 
+  test('its generic, Defiance, is held the same way under its own name', () => {
+    const defiance = row('Defiance IGR');
+    const result = evaluatePestCheck(live(['soft_scale']), [defiance]);
+    expect(result.blockMessage).toBe('Defiance scale use is on hold. Remove Defiance or record a non-scale target supported by the label.');
+    expect(result).toMatchObject({ blockedRows: [defiance], blockedLabel: 'Defiance' });
+    const both = evaluatePestCheck(live(['soft_scale']), [row('Distance IGR'), defiance]);
+    expect(both.blockMessage).toMatch(/^Distance and Defiance scale use is on hold\. Remove Distance and Defiance or/);
+    expect(both).toMatchObject({ blockedLabel: 'Distance and Defiance' });
+    expect(both.blockedRows).toHaveLength(2);
+    expect(evaluatePestCheck(live(['whitefly']), [defiance]).blockMessage).toBe('');
+  });
+
   test('whitefly stays the supported Distance target and name matching is bounded', () => {
     expect(evaluatePestCheck(live(['whitefly']), [DISTANCE]).blockMessage).toBe('');
     expect(isDistanceProduct(DISTANCE)).toBe(true);
@@ -119,7 +131,7 @@ describe('live-finds-only rule', () => {
     expect(result.noteMessages).toEqual([]);
   });
   test('every product on the protocol list is recognised', () => {
-    for (const name of ['TriStar 8.5 SL', 'Distance IGR', 'DiPel PRO DF', 'Conserve SC', 'Mainspring GNL', 'Acelepryn Insecticide', 'Floramite SC', 'Bifenamite 2SC']) {
+    for (const name of ['TriStar 8.5 SL', 'Distance IGR', 'DiPel PRO DF', 'Conserve SC', 'Mainspring GNL', 'Acelepryn Insecticide', 'Floramite SC', 'Bifenamite 2SC', 'Defiance IGR', 'Asenra Insecticide']) {
       expect(liveFindsOnlyLabel(row(name))).not.toBe('');
     }
     expect(liveFindsOnlyLabel(row('Snapshot 2.5TG'))).toBe('');

@@ -471,6 +471,8 @@ const SCOPE_SNAPSHOT = {
     'update_customer_irrigation',
     // place_call carries customer_id or lead_id: the number called is that record's own.
     'place_call',
+    // send_contract carries customer_id: the document must be that customer's own.
+    'send_contract',
     // schedule_sms carries customer_id: the queued text is that customer's own.
     'schedule_sms',
     // mark_en_route carries appointment_id: the visit is that customer's own.

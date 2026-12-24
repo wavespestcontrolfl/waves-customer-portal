@@ -97,14 +97,14 @@ describe("Local Service Ads lead row", () => {
     const card = await mount(lsaCamps, {
       leads: 4, charged: 3, matched: 3, booked: 2, recurring: 1, spend: 70, costPerWon: 35,
     });
-    const row = within(card("google_lsa").getByText("LEADS").closest("[data-qa=lsa-leads-row]"));
+    const row = within(card("google_lsa").getByText("Leads").closest("[data-qa=lsa-leads-row]"));
     expect(row.getByText("4", { exact: true })).toBeInTheDocument();
     expect(row.getByText("3 of 4 matched")).toBeInTheDocument();
-    expect(row.getByText("BOOKED")).toBeInTheDocument();
+    expect(row.getByText("Booked")).toBeInTheDocument();
     expect(row.getByText("2", { exact: true })).toBeInTheDocument();
-    expect(row.getByText("RECURRING")).toBeInTheDocument();
+    expect(row.getByText("Recurring")).toBeInTheDocument();
     expect(row.getByText("1", { exact: true })).toBeInTheDocument();
-    expect(row.getByText("COST / WON")).toBeInTheDocument();
+    expect(row.getByText("Cost / won")).toBeInTheDocument();
     expect(row.getByText("$35.00", { exact: true })).toBeInTheDocument();
   });
 
@@ -112,14 +112,14 @@ describe("Local Service Ads lead row", () => {
     const card = await mount(lsaCamps, {
       leads: 1, charged: 1, matched: 0, booked: 0, recurring: 0, spend: 70, costPerWon: null,
     });
-    const row = card("google_lsa").getByText("COST / WON").closest("[data-qa=lsa-leads-row]");
+    const row = card("google_lsa").getByText("Cost / won").closest("[data-qa=lsa-leads-row]");
     expect(row.querySelector("[data-metric=lsa-cost-per-won]")).toHaveTextContent("--");
   });
 
   it("leaves the second row out when the response carries no summary", async () => {
     for (const summary of [undefined, null]) {
       const card = await mount(lsaCamps, summary);
-      expect(card("google_lsa").queryByText("COST / WON")).not.toBeInTheDocument();
+      expect(card("google_lsa").queryByText("Cost / won")).not.toBeInTheDocument();
       cleanup();
     }
   });
@@ -128,6 +128,6 @@ describe("Local Service Ads lead row", () => {
     const card = await mount(lsaCamps, {
       leads: 4, charged: 3, matched: 3, booked: 2, recurring: 1, spend: 70, costPerWon: 35,
     });
-    expect(card("google_search").queryByText("COST / WON")).not.toBeInTheDocument();
+    expect(card("google_search").queryByText("Cost / won")).not.toBeInTheDocument();
   });
 });

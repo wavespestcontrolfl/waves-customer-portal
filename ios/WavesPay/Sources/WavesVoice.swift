@@ -26,7 +26,7 @@ enum WavesLine {
 @MainActor
 final class WavesVoice {
     // In order: the first one that is ready speaks.
-    var speakers: [any WavesSpeaker] = [AppleSpeaker()]
+    var speakers: [any WavesSpeaker] = [KokoroSpeaker.shared, AppleSpeaker()]
     static let prepareSeconds: TimeInterval = 2
 
     private final class Message {

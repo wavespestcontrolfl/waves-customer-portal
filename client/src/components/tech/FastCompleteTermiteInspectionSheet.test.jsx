@@ -59,7 +59,9 @@ describe('termite inspection short form', () => {
     expect(screen.queryByText('Which termites?')).toBeNull();
     answer('Could you check everywhere?', 'Yes');
     answer('Notice posted?', 'Yes');
-    expect(footer().textContent).toBe('Add the 2 required photos');
+    // Photos are optional (owner 2026-12-24).
+    expect(footer().disabled).toBe(false);
+    expect(screen.queryByText(/take the photos/)).toBeNull();
     await addPhoto('Outside');
     await addPhoto('Inside');
     fireEvent.click(footer());
@@ -93,7 +95,6 @@ describe('termite inspection short form', () => {
     answer('Notice posted?', 'No');
     holds('Post the notice, then tap Yes.');
     answer('Notice posted?', 'Yes');
-    tap('Can’t take the photos?');
     expect(footer().disabled).toBe(false);
     fireEvent.click(footer());
     await screen.findByText('Termite inspection complete');
@@ -112,7 +113,6 @@ describe('termite inspection short form', () => {
     answer('Which termites?', 'Subterranean');
     answer('Could you check everywhere?', 'Yes');
     answer('Notice posted?', 'Yes');
-    tap('Can’t take the photos?');
     fireEvent.click(footer());
     await screen.findByText('Termite inspection complete');
     expect(body().offerInspectionCredit).toBe(false);
@@ -125,7 +125,6 @@ describe('termite inspection short form', () => {
     answer('What did you find?', 'Nothing');
     answer('Could you check everywhere?', 'Yes');
     answer('Notice posted?', 'Yes');
-    tap('Can’t take the photos?');
     expect(screen.getByText(/The report can’t say “infestation”/)).toBeTruthy();
     expect(footer().disabled).toBe(false);
     fireEvent.click(footer());

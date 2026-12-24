@@ -33,6 +33,7 @@ import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { Fragment, useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import AddressAutocomplete from '../AddressAutocomplete';
+import AddressAskContent from '../admin/AddressAskContent';
 import EstimateProvenanceCard from './EstimateProvenanceCard';
 import DidYouMean, { isApproximateRow } from '../admin/DidYouMean';
 import { TierMark } from '../admin/TierShield';
@@ -55,7 +56,7 @@ import {
 import { useDiscountStackingState, ensureStackingFresh } from '../../hooks/useDiscountStacking';
 import { labelNamesRetiredSale, retiredSaleServiceKeys, setLawnStandardRetired } from '../../constants/retiredSaleLabels';
 import { propertyRelationshipChip } from '../../lib/contact-roles';
-import { addressAskNotice } from '../../lib/addressAsks';
+import { addressAskQuery } from '../../lib/addressAsks';
 import { NOTICED_AMOUNT_DECLINED, sendWithNoticedAmountConfirm } from '../../lib/noticedRenewalAmount';
 import { cleanSearchInput } from '@search-query';
 import { rankDiscounts } from '../../lib/catalog-search';
@@ -115,20 +116,14 @@ export const ADDRESS_ASK_LOOKUP_TIMEOUT_MS = 10_000;
 
 export function addressAskNoticesMatch(left, right) {
   const evidence = (notice) => notice ? [
-    notice.cardId ?? null,
-    notice.callId ?? null,
-    !!notice.unitOnly,
-    !!notice.readbackOnly,
-    notice.reason || null,
-    notice.heard || null,
-    notice.building || null,
-    Array.isArray(notice.candidates) ? notice.candidates : [],
+    notice.cardId ?? null, notice.callId ?? null, notice.kind, notice.heading, notice.message,
   ] : null;
   return JSON.stringify(evidence(left)) === JSON.stringify(evidence(right));
 }
 
 export function requestAddressAskNotice({
   customerId,
+  propertyId = '',
   fetcher = adminFetch,
   timeoutMs = ADDRESS_ASK_LOOKUP_TIMEOUT_MS,
   signal,
@@ -162,14 +157,14 @@ export function requestAddressAskNotice({
     let request;
     try {
       request = fetcher(
-        `/admin/triage?address_confirmation=true&status=active&customer_id=${encodeURIComponent(customerKey)}`,
+        `/admin/triage?${addressAskQuery({ customerId: customerKey, propertyId })}`,
         { signal: controller.signal },
       );
     } catch {
       finish({ status: 'error', notice: null });
     }
     Promise.resolve(request)
-      .then((data) => finish({ status: 'ready', notice: addressAskNotice(data?.items) }))
+      .then((data) => finish({ status: 'ready', notice: data?.address_notice || null }))
       .catch(() => finish(signal?.aborted
         ? { status: 'cancelled', notice: null }
         : { status: 'error', notice: null }));
@@ -185,41 +180,45 @@ export async function recheckAddressAskAtSubmit(options) {
   };
 }
 
+// The answer belongs to one customer AT one address: picking another saved home
+// asks again.
 export function useAddressAskLookup(
-  customerId,
+  { customerId, propertyId = '' },
   fetcher = adminFetch,
   timeoutMs = ADDRESS_ASK_LOOKUP_TIMEOUT_MS,
 ) {
   const customerKey = customerId == null ? '' : String(customerId);
-  const [lookup, setLookup] = useState({ customerId: '', status: 'idle', notice: null });
+  const lookupKey = customerKey && `${customerKey}|${propertyId || ''}`;
+  const [lookup, setLookup] = useState({ lookupKey: '', status: 'idle', notice: null });
 
   useEffect(() => {
     if (!customerKey) {
-      setLookup({ customerId: '', status: 'idle', notice: null });
+      setLookup({ lookupKey: '', status: 'idle', notice: null });
       return undefined;
     }
     let cancelled = false;
     const controller = new AbortController();
-    setLookup({ customerId: customerKey, status: 'loading', notice: null });
-    requestAddressAskNotice({ customerId: customerKey, fetcher, timeoutMs, signal: controller.signal })
+    setLookup({ lookupKey, status: 'loading', notice: null });
+    requestAddressAskNotice({ customerId: customerKey, propertyId, fetcher, timeoutMs, signal: controller.signal })
       .then((result) => {
         if (!cancelled && result.status !== 'cancelled') {
-          setLookup({ customerId: customerKey, status: result.status, notice: result.notice });
+          setLookup({ lookupKey, status: result.status, notice: result.notice });
         }
       });
     return () => {
       cancelled = true;
       controller.abort();
     };
-  }, [customerKey, fetcher, timeoutMs]);
+  }, [customerKey, propertyId, lookupKey, fetcher, timeoutMs]);
 
-  const resultIsCurrent = lookup.customerId === customerKey;
+  const resultIsCurrent = lookup.lookupKey === lookupKey;
   return {
     addressAsk: resultIsCurrent ? lookup.notice : null,
     addressAskPending: !!customerKey && (!resultIsCurrent || lookup.status === 'loading'),
     addressAskStatus: resultIsCurrent ? lookup.status : (customerKey ? 'loading' : 'idle'),
     setAddressAsk: (notice) => {
-      if (customerKey) setLookup({ customerId: customerKey, status: 'ready', notice });
+      // A late answer never replaces the one for the home now selected.
+      setLookup((now) => (customerKey && now.lookupKey === lookupKey ? { lookupKey, status: 'ready', notice } : now));
     },
   };
 }
@@ -2191,9 +2190,14 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // owner-only route (technician allow-list, 2026-10-02): a technician login
   // neither looks it up nor re-checks it at submit.
   const canReadAddressAsk = !useIsTechnicianLogin();
-  const { addressAsk, addressAskPending, setAddressAsk } = useAddressAskLookup(canReadAddressAsk ? selectedCustomer?.id : null);
-  const addressAskNoticeRef = useRef(null);
   const propertyPickerActive = bookingPropertyState === 'ready';
+  // Asked once the saved homes have settled, for the home this visit is booked at.
+  const addressAskPropertyId = propertyPickerActive ? selectedPropertyId : '';
+  const { addressAsk, addressAskPending, setAddressAsk } = useAddressAskLookup({
+    customerId: canReadAddressAsk && !['idle', 'loading'].includes(bookingPropertyState) ? selectedCustomer?.id : null,
+    propertyId: addressAskPropertyId,
+  });
+  const addressAskNoticeRef = useRef(null);
   const selectedBookingProperty = propertyPickerActive
     ? bookingProperties.find((p) => String(p.id) === String(selectedPropertyId)) || null
     : null;
@@ -4854,7 +4858,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       addressSubmitRecheckRef.current = { customerId: submitCustomerId, controller: recheckController };
       const freshAddressAsk = canReadAddressAsk
         ? await recheckAddressAskAtSubmit({
-          customerId: submitCustomerId,
+          customerId: submitCustomerId, propertyId: addressAskPropertyId,
           seenNotice: addressAsk,
           signal: recheckController.signal,
         })
@@ -6362,16 +6366,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                 border: `1px solid ${D.red}`, fontSize: 14, color: D.red,
               }}
             >
-              <strong>Address still being confirmed</strong>
-              {' — '}
-              {addressAsk.reason}
-              {addressAsk.heard ? ` (heard as "${addressAsk.heard}")` : ''}
-              {'. '}
-              {addressAsk.building ? `Unit needed for: ${addressAsk.building}. ` : ''}
-              {addressAsk.candidates.length > 0
-                ? `The caller more likely said: ${addressAsk.candidates.join('; ')}. `
-                : ''}
-              Confirm it with the customer before dispatching — the callback is pending in the Triage Inbox.
+              <AddressAskContent notice={addressAsk} customerId={selectedCustomer.id} propertyId={addressAskPropertyId} onAnswer={setAddressAsk} />
             </div>
           )}
         </div>

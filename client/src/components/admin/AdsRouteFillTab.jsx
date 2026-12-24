@@ -121,7 +121,7 @@ function SpendWatchCard({ portfolio }) {
         <span className={`text-ui-body font-medium ${PORTFOLIO_TONE[status] || "text-ink-secondary"}`}>{PORTFOLIO_LABELS[status] || "Unavailable"}</span>
       </div>
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[22px] font-medium text-ink-primary u-nums">{portfolioSpendText(p)}</span>
+        <span className="text-22 font-medium text-ink-primary u-nums">{portfolioSpendText(p)}</span>
         <span className="text-ui-body text-ink-secondary u-nums">{capText}</span>
       </div>
       <div role="progressbar" aria-label="Monthly ad spend cap usage" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} className="h-2.5 w-full overflow-hidden rounded-full bg-zinc-200">
@@ -146,12 +146,12 @@ function SharedPoolCard({ pool, win }) {
       <div className="grid grid-cols-2 gap-3">
         <div className="waves-surface-tile p-3">
           <div className="text-ui-body text-ink-secondary">Staffed open stops</div>
-          <div className="text-[22px] font-medium text-ink-primary u-nums">{pool.openStops}</div>
+          <div className="text-22 font-medium text-ink-primary u-nums">{pool.openStops}</div>
           <div className="text-ui-body text-ink-secondary u-nums">of {pool.staffedCapacity} staffed ({pool.bookedStops} booked)</div>
         </div>
         <div className="waves-surface-tile p-3">
           <div className="text-ui-body text-ink-secondary">Unstaffed Sunday</div>
-          <div className="text-[22px] font-medium text-ink-primary u-nums">{pool.sundayOpen ?? 0}</div>
+          <div className="text-22 font-medium text-ink-primary u-nums">{pool.sundayOpen ?? 0}</div>
           <div className="text-ui-body text-ink-secondary">Excluded from staffed pool</div>
         </div>
       </div>
@@ -223,12 +223,10 @@ function CampaignCard({ campaign, showPerLineCapacity }) {
 function RecentChangesCard({ changes }) {
   const [showAll, setShowAll] = useState(false);
   const visible = showAll ? changes : changes.slice(0, 5);
+  if (changes.length === 0) return null;
   return (
     <Card className="p-4 flex flex-col gap-3">
       <h2 className="m-0 text-ui-body font-medium text-ink-primary">Real Google budget changes</h2>
-      {changes.length === 0 ? (
-        <div className="text-ui-body text-ink-secondary">No live Google budget changes logged yet.</div>
-      ) : (
         <div className="flex flex-col">
           {visible.map((ch, idx) => (
             <div key={`${ch.createdAt || "change"}-${idx}`} className="flex flex-col gap-1 border-t border-zinc-200 py-3 first:border-t-0 first:pt-0 last:pb-0 text-ui-body">
@@ -240,9 +238,8 @@ function RecentChangesCard({ changes }) {
               <div className="text-ink-secondary">Actor: {TRIGGER_LABEL[ch.trigger] || ch.trigger || "System"}{ch.reason ? ` · ${ch.reason}` : ""}</div>
             </div>
           ))}
-          {changes.length > 5 && <div className="pt-2"><Button variant="ghost" onClick={() => setShowAll((v) => !v)}>{showAll ? "Show fewer" : `Show all ${changes.length}`}</Button></div>}
+          {changes.length > 5 && !showAll && <div className="pt-2"><Button variant="ghost" onClick={() => setShowAll(true)}>Load</Button></div>}
         </div>
-      )}
     </Card>
   );
 }
@@ -299,9 +296,7 @@ export default function AdsRouteFillTab() {
         <SpendWatchCard portfolio={data.portfolio} />
       </div>
       <SharedPoolCard pool={data.capacityPool} win={data.window} />
-      {campaigns.length === 0 ? (
-        <Card className="p-4"><div className="text-ui-body text-ink-secondary">No Route Fill campaigns configured yet.</div></Card>
-      ) : (
+      {campaigns.length > 0 && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {campaigns.map((c) => <CampaignCard key={c.id} campaign={c} showPerLineCapacity={showPerLineCapacity} />)}
         </div>

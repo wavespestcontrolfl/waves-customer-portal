@@ -5,7 +5,8 @@
  * The visit stays a typed termite_treatment completion: the sheet submits through
  * the full /complete path, so every rule still runs there. This only says whether
  * the visit may use the sheet, which kind of work was booked, the catalog the
- * product tiles and search read, and the feet the tech traced for this visit.
+ * product tiles and search read, and what the feet and depth start from: the tech's trace
+ * for this visit, the feet on file around the home, and the depth the job was quoted at.
  *
  * New-construction pre-treats (termite_pretreatment) share the typed form but
  * keep the full form, with WDO and the slab certificate (owner 2026-12-23).
@@ -24,6 +25,7 @@ const logger = require('./logger');
 const { resolveEligibility, recapServiceIdentity, loadRecapCatalogProducts } = require('./pest-recap');
 const { loadCloseoutDosageHints } = require('./closeout-dosage-hints');
 const { trapsLeftOut } = require('./rodent-trap-visits');
+const { storedTrenchingRows } = require('./estimate-result-container');
 const { getTreatmentZoneMapForScheduledService } = require('./treatment-zone-maps');
 const { serviceKeys: BOOKED_WORK } = require('../../shared/termite-short-form.json');
 const { serviceKeys: TRAPPING_KEYS } = require('../../shared/rodent-trapping-short-form.json');
@@ -79,7 +81,7 @@ async function buildFastContext(serviceId, knex, { isOwnType, otherType, load })
 }
 
 function buildTermiteTreatmentFastContext(serviceId, knex = db) {
-  return buildFastContext(serviceId, knex, { isOwnType: isTermiteShortFormProfile, otherType: 'not_termite_treatment', load: (profile) => loadTreatment(serviceId, profile, knex) });
+  return buildFastContext(serviceId, knex, { isOwnType: isTermiteShortFormProfile, otherType: 'not_termite_treatment', load: (profile, svc) => loadTreatment(serviceId, profile, svc, knex) });
 }
 
 function buildTermiteInspectionFastContext(serviceId, knex = db) {
@@ -115,11 +117,24 @@ async function loadMosquito(profile, svc, knex) {
   return { products, typed: profile.findingsType === MOSQUITO_EVENT_TYPE, yardSqft: hints?.mosquitoAreaSqft || null };
 }
 
-async function loadTreatment(serviceId, profile, knex) {
+// The treatment depth on the trenching line the visit's own estimate was last priced at (never a stale copy a revision
+// left behind), or null (none linked, none quoted, or two that differ).
+async function loadQuotedDepth(svc, knex) {
+  if (!svc.source_estimate_id) return null;
+  const row = await knex('estimates').where({ id: svc.source_estimate_id, customer_id: svc.customer_id }).first('estimate_data', 'pricing_authority').catch(() => null);
+  const lines = storedTrenchingRows(row?.estimate_data, { pricingAuthority: row?.pricing_authority });
+  const depths = [...new Set(lines.map((line) => Number(line.trenchDepthFt)).filter((depth) => depth > 0))];
+  return depths.length === 1 ? depths[0] : null;
+}
+
+async function loadTreatment(serviceId, profile, svc, knex) {
   // With no catalog the sheet has nothing to pick from (a failed read: the tech can try again).
   const products = await loadRecapCatalogProducts(knex).catch(() => []);
   if (!products.length) return { unavailable: 'catalog_unavailable' };
-  return { products, bookedWork: BOOKED_WORK[profile.serviceKey], tracedFeet: await loadTracedFeet(serviceId, knex) };
+  const [tracedFeet, hints, quotedDepthFt] = await Promise.all([
+    loadTracedFeet(serviceId, knex), loadCloseoutDosageHints(knex, svc, { profile, catalog: products }), loadQuotedDepth(svc, knex),
+  ]);
+  return { products, bookedWork: BOOKED_WORK[profile.serviceKey], tracedFeet, homeFeet: hints?.linearFtPerimeter || null, quotedDepthFt };
 }
 
 module.exports = { buildTermiteTreatmentFastContext, buildTermiteInspectionFastContext, buildRodentTrappingFastContext, buildMosquitoFastContext, isTermiteShortFormProfile };

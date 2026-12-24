@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { Badge, Button, Card, Select as UiSelect } from "../../components/ui";
 import { adminFetch } from "../../utils/admin-fetch";
-import { formatETDateTime } from "../../lib/timezone";
+import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 
 // Technician's-voice review texts (GATE_REVIEW_ASK_TECH_VOICE, build plan
 // PR 3): what the writer drafted, the record lines behind each sentence,
@@ -98,7 +98,7 @@ function DraftCard({ d }) {
           {stepLabel(d.step, d.channel)}
           {d.technicianName ? ` · ${d.technicianName}` : ""}
           {d.serviceType ? ` · ${d.serviceType}` : ""}
-          {d.serviceDate ? ` · visit ${d.serviceDate}` : ""}
+          {d.serviceDate ? ` · visit ${formatETDateOnly(d.serviceDate, { month: "short", day: "numeric" })}` : ""}
         </span>
         {outcomeBadge(d)}
       </div>
@@ -114,11 +114,11 @@ function DraftCard({ d }) {
         </p>
       )}
       {d.sentences.length > 0 && (
-        <ul className="space-y-1 text-ui-body text-zinc-700">
+        <ul className="list-none space-y-1 text-ui-body text-zinc-700">
           {d.sentences.map((s, i) => (
             <li key={i}>
               <span className="text-zinc-900">{withLink(s.sentence)}</span>
-              {" — "}
+              {" · "}
               {s.ask_only
                 ? "the review request"
                 : s.greeting_only
@@ -167,7 +167,6 @@ export default function ReviewDraftsPanel() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="text-16 font-medium text-zinc-900 mr-auto">Tech-voice review texts</h2>
         <UiSelect
           value={days}
           onChange={(e) => setDays(e.target.value)}
@@ -183,15 +182,10 @@ export default function ReviewDraftsPanel() {
         </Button>
       </div>
       {error && <p className="text-ui-body text-alert-fg">Could not load the texts: {error}</p>}
-      {!error && !loading && drafts.length === 0 && holds.length === 0 && (
-        <p className="text-ui-body text-zinc-600">
-          Nothing in this window. Texts show here once the technician's-voice switch (GATE_REVIEW_ASK_TECH_VOICE) is on.
-        </p>
-      )}
       {holds.length > 0 && (
         <Card className="p-4 space-y-2">
           <h3 className="text-ui-label font-medium text-zinc-900">Held for payment</h3>
-          <ul className="space-y-1 text-ui-body text-zinc-700">
+          <ul className="list-none space-y-1 text-ui-body text-zinc-700">
             {holds.map((h) => (
               <li key={h.sequenceId}>
                 <span className="text-zinc-900">{h.customerName || "Customer"}</span>

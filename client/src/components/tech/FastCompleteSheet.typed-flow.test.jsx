@@ -13,6 +13,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { pickProduct } from './productLinesTestKit';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
@@ -116,10 +117,7 @@ async function openSheet(request, service = SERVICE, props = {}) {
 }
 
 function addProduct(name, amount, { more = false } = {}) {
-  fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-  fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
-  if (more) fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: 'More' }));
-  fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: new RegExp(`^${name}\\b`) }));
+  pickProduct(name);
   fireEvent.change(within(screen.getByRole('group', { name })).getByLabelText('How much?'), { target: { value: amount } });
 }
 
@@ -159,7 +157,7 @@ describe('the typed record on the sheet', () => {
     await openSheet(request);
     // Never the pest house mix, and no 1 to 5 rating: the form keeps its own
     // activity.
-    expect(screen.getByText('None selected')).toBeTruthy();
+    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
     expect(screen.queryByRole('group', { name: 'Pest activity' })).toBeNull();
     addProduct('Example Roach Gel', '1');
     await generate();
@@ -672,7 +670,7 @@ describe('counts and the technician\'s rating (step 4)', () => {
     expect(fullFormBtn).toBeTruthy();
     fireEvent.click(fullFormBtn);
     expect(onFullForm).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('None selected')).toBeTruthy();
+    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
 
     await generate('Final check, removed all 8 traps, 1 capture. I\'d call it a 1.');
     expect(within(trapCard()).getByLabelText('Traps removed (final check)').value).toBe('8');
@@ -743,7 +741,7 @@ describe('counts and the technician\'s rating (step 4)', () => {
       undoSend: { enabled: true, acceptNew: true, directAllowed: true, oneTapSend: true, holdSeconds: 60 },
     });
     await openSheet(guardedReq, { ...TRAPS, initialCustomerHome: 'not_home_partial_access', driveway });
-    expect(screen.getByText('None selected')).toBeTruthy();
+    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
     expect(screen.queryByTestId('product-sizing-badge')).toBeNull();
     expect(screen.queryByRole('group', { name: 'Tank size' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Protocol product options' })).toBeNull();
@@ -763,7 +761,7 @@ describe('counts and the technician\'s rating (step 4)', () => {
       defaultProducts: adversarialDefaults,
     });
     await openSheet(directReq, { ...TRAPS, driveway });
-    expect(screen.getByText('None selected')).toBeTruthy();
+    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
     await generate(TRAP_NOTE);
     await waitFor(() => expect(sendButton().disabled).toBe(false));
     fireEvent.click(sendButton());

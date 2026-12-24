@@ -75,14 +75,14 @@ describe("Ads page Advisor tab", () => {
     expect(screen.getByText("synthetic waste term")).toBeInTheDocument();
     expect(screen.queryByText(/No recommendations today/)).not.toBeInTheDocument();
     // Empty secondary lists render no card.
-    expect(screen.queryByText("Capacity Warnings")).not.toBeInTheDocument();
+    expect(screen.queryByText("Capacity warnings")).not.toBeInTheDocument();
     expect(screen.queryByText("Insights")).not.toBeInTheDocument();
   });
 
   it("shows a clear empty state when the advisor recommends nothing", async () => {
     stubFetch({ report: { date: "2026-10-01", grade: "B", report_data: { ...REPORT_DATA, recommendations: [], waste_alerts: [] } } });
     await openAdvisor();
-    expect(await screen.findByText("No recommendations today — nothing worth changing.")).toBeInTheDocument();
+    expect(await screen.findByText("No recommendations today")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Apply/ })).not.toBeInTheDocument();
   });
 
@@ -246,7 +246,7 @@ describe("Ads page Advisor tab", () => {
   it("with no recommendations but flagged items, the empty state points at them instead of 'nothing worth changing'", async () => {
     stubFetch({ report: { date: "2026-10-01", grade: "B", report_data: { ...REPORT_DATA, recommendations: [] } } });
     await openAdvisor();
-    expect(await screen.findByText(/see the flagged items below/)).toBeInTheDocument();
+    expect(await screen.findByText("See the flagged items below.")).toBeInTheDocument();
     expect(screen.queryByText(/nothing worth changing/)).not.toBeInTheDocument();
   });
   it("an N/A (advisor unavailable) report says no analysis ran, never 'nothing worth changing' (Codex r7)", async () => {
@@ -279,7 +279,7 @@ describe("Ads page Advisor tab", () => {
       ],
     });
     await openAdvisor();
-    expect(await screen.findByText("AI Campaign Advisor · Last run December 14, 2026")).toBeInTheDocument();
+    expect(await screen.findByText("AI campaign advisor · Last run December 14, 2026")).toBeInTheDocument();
     expect(screen.getByText("Dec 7")).toBeInTheDocument();
     expect(screen.getByText("Nov 30")).toBeInTheDocument();
     expect(screen.queryByText(/Invalid Date/)).not.toBeInTheDocument();
@@ -290,7 +290,7 @@ describe("Ads page Advisor tab", () => {
       report: { date: "2026-10-01", grade: "B", report_data: REPORT_DATA },
     });
     await openAdvisor();
-    expect(await screen.findByText("AI Campaign Advisor · Last run October 1, 2026")).toBeInTheDocument();
+    expect(await screen.findByText("AI campaign advisor · Last run October 1, 2026")).toBeInTheDocument();
   });
 
   it("falls back to 'Date unavailable' for malformed and impossible rollover dates", async () => {
@@ -303,7 +303,7 @@ describe("Ads page Advisor tab", () => {
       ],
     });
     await openAdvisor();
-    expect(await screen.findByText("AI Campaign Advisor · Last run Date unavailable")).toBeInTheDocument();
+    expect(await screen.findByText("AI campaign advisor · Last run Date unavailable")).toBeInTheDocument();
     expect(screen.getAllByText("Date unavailable")).toHaveLength(2);
     expect(screen.queryByText(/Invalid Date/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Mar/)).not.toBeInTheDocument();

@@ -4,14 +4,13 @@
 // to keep god-file growth minimal and avoid complexity bumps in legacy components.
 
 import React from 'react';
-import { pestFeetInUse, pestGallonsPatches, pestTankPatches, pestTankRows, productSizingBadge, topchoiceLimitNote } from '../../lib/fast-complete-dosage';
-import { gallonsText, pestHomeSize, pickerFeet } from '../../lib/pest-tanks';
+import { pestGallonsPatches, pestTankRows, productSizingBadge, topchoiceLimitNote } from '../../lib/fast-complete-dosage';
+import { gallonsText, pestHomeSize } from '../../lib/pest-tanks';
 import { amountText, hasAmount } from '../../lib/fast-complete-products';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { gallonsPatch, perGallonOf } from '../../lib/spray-gallons';
 import GallonsPicker from './GallonsPicker';
-import SlideRow from './SlideRow';
-import { Chip, isSendableRateUnit } from './FastCompleteParts';
+import { isSendableRateUnit } from './FastCompleteParts';
 
 /** What a product's line says: "1½ gal · 0.6 fl oz", or just the amount. */
 export function rowAmountText(row) {
@@ -47,22 +46,21 @@ export function SprayGallons({ row, method, locked, onChange }) {
   );
 }
 
-const TANKS = [['taurus', 'Taurus tank: gallons sprayed?'], ['crosscheck', 'Crosscheck tank: gallons sprayed?']];
+/** A line's amount with the gallons it is mixed in: the technician's own, else the ones worked out from the home. */
+export function plannedAmountText(row) {
+  const gallons = gallonsOf(row) || row.plannedGallons;
+  return hasAmount(row) && gallons ? `${gallonsText(gallons)} · ${amountText(row.totalAmount, row.amountUnit)}` : rowAmountText(row);
+}
 
-/** The gallons question for the pest house mix, one for each outside tank. Not answered, the visit still closes on the planned amounts. */
-export function PestTankGallons({ rows, locked, onScale }) {
-  return TANKS.map(([tank, ask]) => {
-    const row = pestTankRows(rows, tank).find((item) => item.row.active)?.row;
-    if (!row) return null;
-    const gallons = gallonsOf(row);
-    return (
-      <section key={tank} className="tech-visit-choice-section">
-        <GallonsPicker row={row} ask={ask} planned={row.plannedGallons} locked={locked} onChange={(change) => onScale(pestGallonsPatches(rows, tank, change))}>
-          <p className="tech-visit-muted" role="status">{gallons ? rowAmountText(row) : `Planned ${gallonsText(row.plannedGallons)}. Tap what you sprayed.`}</p>
-        </GallonsPicker>
-      </section>
-    );
-  });
+/** The outside tank a house-mix product is sprayed from, or null. */
+export const tankOf = (rows, row) => ['taurus', 'crosscheck'].find((tank) => pestTankRows(rows, tank).some((item) => item.row.productId === row.productId)) || null;
+
+/** The gallons buttons for one outside tank. Not answered, the visit still closes on the planned amounts. */
+export function TankGallons({ tank, rows, locked, onScale }) {
+  const { row } = pestTankRows(rows, tank)[0];
+  return (
+    <GallonsPicker quiet row={row} ask="Gallons sprayed" planned={row.plannedGallons} locked={locked} onChange={(change) => onScale(pestGallonsPatches(rows, tank, change))} />
+  );
 }
 
 export function ProductSizingBadge({ badge }) {
@@ -86,24 +84,10 @@ export function TopchoiceLimitNotice({ note }) {
   );
 }
 
-export function PestHomeSizeSwitcher({ rows, dosageHints, locked, onScale }) {
-  if (!Array.isArray(rows) || !rows.length) return null;
-  const home = pestHomeSize(dosageHints);
-  const band = dosageHints?.pestBand;
-  const inUse = pestFeetInUse(rows, home.feet, band);
-  return (
-    <SlideRow role="group" aria-label="Feet around the home">
-      {pickerFeet(home.feet).map((feet) => (
-        <Chip
-          key={feet}
-          disabled={locked}
-          label={home.known && feet === home.feet ? `This home, ${feet} ft` : `${feet} ft`}
-          pressed={inUse === feet}
-          onClick={() => onScale(pestTankPatches(rows, feet, band))}
-        />
-      ))}
-    </SlideRow>
-  );
+// The amounts come from the home's size, so nothing is said when it is known. With none on file they are a typical home's.
+function HomeSizeMissing({ dosageHints }) {
+  if (pestHomeSize(dosageHints).known) return null;
+  return <p className="tech-visit-muted" role="status">No home size on file. These amounts are for a typical home.</p>;
 }
 
 export function sizingUiFor(ctx, rows) {
@@ -124,14 +108,11 @@ export function sizingUiFor(ctx, rows) {
   };
 }
 
-export function ProductSizingControls({ rows, dosageCtx, locked, onScale }) {
+export function ProductSizingControls({ rows, dosageCtx }) {
   const { badge, topchoiceNote } = sizingUiFor(dosageCtx, rows);
   return (
     <>
-      <ProductSizingBadge badge={badge} />
-      {dosageCtx?.houseMix && (
-        <PestHomeSizeSwitcher rows={rows} dosageHints={dosageCtx.dosageHints} locked={locked} onScale={onScale} />
-      )}
+      {dosageCtx?.houseMix ? <HomeSizeMissing dosageHints={dosageCtx.dosageHints} /> : <ProductSizingBadge badge={badge} />}
       <TopchoiceLimitNotice note={topchoiceNote} />
     </>
   );

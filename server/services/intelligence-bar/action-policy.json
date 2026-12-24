@@ -2351,8 +2351,24 @@
     "approval": "ui_confirm",
     "scope": "none"
   },
+  "enter_expense": {
+    "module": "enter-expense-tools.js",
+    "domain": "tax",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
   "place_call": {
     "module": "place-call-tools.js",
+    "domain": "comms",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "send_contract": {
+    "module": "send-contract-tools.js",
     "domain": "comms",
     "kind": "external_action",
     "role": "admin",

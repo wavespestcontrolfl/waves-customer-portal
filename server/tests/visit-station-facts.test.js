@@ -768,7 +768,7 @@ describe('stationChecksWriterLines: the tech\'s statuses for the report writer',
 });
 
 describe('stationSheetProgramFor and stationFastCompleteEnabled', () => {
-  const GATES = ['GATE_STATION_FAST_COMPLETE', 'GATE_FAST_COMPLETE_REPORT', 'GATE_TYPED_VOICE_FILL'];
+  const GATES = ['GATE_STATION_FAST_COMPLETE', 'GATE_FAST_COMPLETE_REPORT', 'GATE_TYPED_VOICE_FILL', 'GATE_FINISH_PEST_AND_BAIT'];
   const saved = Object.fromEntries(GATES.map((name) => [name, process.env[name]]));
   afterEach(() => { for (const name of GATES) { if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name]; } });
   const { stationSheetProgramFor, stationFastCompleteEnabled } = require('../services/visit-station-facts');
@@ -782,15 +782,25 @@ describe('stationSheetProgramFor and stationFastCompleteEnabled', () => {
     expect(stationSheetProgramFor(null)).toBeNull();
   });
 
-  test('the row flag needs all three gates exactly "true" and such a visit', () => {
+  test('the row flag needs its three gates exactly "true" and such a visit', () => {
     for (const name of GATES) process.env[name] = 'true';
     expect(stationFastCompleteEnabled({ findingsType: 'termite_bait_station' })).toBe(true);
     expect(stationFastCompleteEnabled({ findingsType: 'rodent_trapping' })).toBe(false);
-    for (const name of GATES) {
+    for (const name of GATES.slice(0, 3)) {
       process.env[name] = 'false';
       expect(stationFastCompleteEnabled({ findingsType: 'termite_bait_station' })).toBe(false);
       process.env[name] = 'true';
     }
+  });
+
+  test('finishing with the pest visit also needs its own gate, and is for rodent bait stations only', () => {
+    const { finishWithPestOffered } = require('../services/finished-together');
+    for (const name of GATES) process.env[name] = 'true';
+    expect(finishWithPestOffered({ findingsType: 'rodent_bait_station' })).toBe(true);
+    expect(finishWithPestOffered({ findingsType: 'termite_bait_station' })).toBe(false);
+    expect(finishWithPestOffered(null)).toBe(false);
+    process.env.GATE_FINISH_PEST_AND_BAIT = 'false';
+    expect(finishWithPestOffered({ findingsType: 'rodent_bait_station' })).toBe(false);
   });
 });
 

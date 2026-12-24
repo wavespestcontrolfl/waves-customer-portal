@@ -22,7 +22,9 @@ struct RootView: View {
                 .onAppear { TerminalManager.shared.configure() }
                 // Back from another app: reconnect the reader if it dropped.
                 .onChange(of: scenePhase) { phase in
-                    if phase == .active { TerminalManager.shared.prepare() }
+                    guard phase == .active else { return }
+                    TerminalManager.shared.prepare()
+                    KokoroSpeaker.shared.warmUpInForeground()
                 }
                 .sheet(item: $glasses.pendingWiFiAwarePairing) { pairing in
                     GlassesWiFiAwarePairingSheet(handle: pairing.handle)

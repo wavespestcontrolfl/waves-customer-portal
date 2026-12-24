@@ -13471,7 +13471,7 @@ export function CompletionPanel({
   const [selectedTipIds, setSelectedTipIds] = useState([]);
   const [customTip, setCustomTip] = useState("");
   // A Waves blog post for the customer (GATE_REPORT_BLOG_POST): every service
-  // but WDO, termite pre-treat, lawn and tree, shrub & palm; the search
+  // but WDO, termite pre-treat and palm-only visits; the search
   // answers available:false elsewhere and while the switch is off.
   // Whether the server offers the blog search for this visit: "checking"
   // until it answers, then "yes" or "no"; "unknown" when it could not be
@@ -14998,11 +14998,10 @@ export function CompletionPanel({
 
   // The blog search is offered wherever the server answers available (an
   // empty query reads nothing but the visit): only where /complete keeps the
-  // pick, every service but WDO, termite pre-treat and tree, shrub & palm
-  // (blogPostAllowedFor). The tree, shrub & palm forms never ask: another
-  // lane owns those completions. Lawn asks too (tips with facts, owner
-  // 2026-10-24, decision 6).
-  const blogPostLineExcluded = ["tree_shrub", "palm"].includes(serviceLineForCloseout);
+  // pick, every service but WDO, termite pre-treat and palm-only visits
+  // (blogPostAllowedFor). Lawn asks too (owner 2026-10-24, decision 6), and
+  // tree & shrub (owner 2026-12-24).
+  const blogPostLineExcluded = serviceLineForCloseout === "palm";
   useEffect(() => {
     setBlogPost(null);
     setBlogPostFrom(null);
@@ -24683,7 +24682,7 @@ export const ALL_TARGET_LINES = ["pest", "lawn", "tree_shrub", "termite", "mosqu
 // substring-loose because catalog target_pests values are free text pulled
 // from labels ("Southern Chinch Bugs", "sod webworm", "chinch bug (southern)").
 const LAWN_ONLY_TARGET_RE =
-  /chinch|sod webworm|armyworm|white grub|\bgrubs?\b|mole cricket|billbug|spittlebug|nematode|crabgrass|goosegrass|torpedograss|bahiagrass|foxtail|kyllinga|dollarweed|doveweed|chamberbitter|chickweed|burweed|pusley|buttonweed|spurge|clover|dandelion|plantain|oxalis|matchweed|pennywort|nutsedge|\bsedge\b|flatsedge|broadleaf weed|\bweeds?\b|poa annua|bluegrass|brown patch|large patch|dollar spot|leaf spot|anthracnose|summer patch|take-?all|fairy ring|pythium|yellow tuft|turf/i;
+  /chinch|sod webworm|armyworm|cutworm|white grub|\bgrubs?\b|mole cricket|billbug|spittlebug|nematode|crabgrass|goosegrass|torpedograss|bahiagrass|foxtail|kyllinga|dollarweed|doveweed|chamberbitter|chickweed|burweed|pusley|buttonweed|spurge|clover|dandelion|plantain|oxalis|matchweed|pennywort|nutsedge|\bsedge\b|flatsedge|broadleaf weed|\bweeds?\b|poa annua|bluegrass|brown patch|large patch|dollar spot|leaf spot|anthracnose|summer patch|take-?all|fairy ring|pythium|yellow tuft|turf/i;
 
 // Bed/hardscape work happens on lawn AND tree & shrub visits — the quarterly
 // T&S protocol applies Snapshot for bed pre-emergence, and the bed-only

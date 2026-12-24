@@ -189,9 +189,9 @@ async function hydrateCandidateForSharedCheck(conn, row) {
 }
 
 async function sharedHourClearsTaken(conn, row, remaining, day, { shift = undefined } = {}) {
-  const { sharedArrivalWindowsLive, isHardConflictRow, canShareHour, verifyTechDaySharedHours } = require('./shared-arrival-windows');
+  const { sharedArrivalWindowsLive, isHardConflictRow, allSameCustomer, canShareHour, verifyTechDaySharedHours } = require('./shared-arrival-windows');
   if (!sharedArrivalWindowsLive() || !row.technician_id || row.visit_id != null || shift === 'unread') return false;
-  if (!canShareHour(row)) return false;
+  if (!allSameCustomer(remaining, row.customer_id) || !canShareHour(row)) return false;
   if (remaining.some((r) => isHardConflictRow(r, row.technician_id))) return false;
   const candidate = await hydrateCandidateForSharedCheck(conn, row);
   if (!candidate) return false;

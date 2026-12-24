@@ -393,6 +393,7 @@ function buildRouteWarnings({ counts, missingLawnSqftStops, northPortLawnStops }
 const NON_SELECTIVE_RE = /\b(roundup|quik\s*pro|ranger\s*pro|glyphosate|diquat)\b/i;
 const SEDGEHAMMER_PLUS_RE = /\bsedge\s*hammer\s*(?:\+|plus)\b|halosulfuron[^a-z0-9]*5%/i;
 const FUSILADE_RE = /\bfusilade\b|fluazifop/i;
+const VENDRA_RE = /\bvendra\b/i;
 const RECOGNITION_RE = /\brecognition\b/i;
 const SURFACTANT_RE = /\b(surfactant|surf-?ac|90\/10|non-?ionic)\b/i;
 
@@ -405,7 +406,8 @@ function summarizeTankProducts(products) {
   return {
     hasNonSelective: list.some((p) => NON_SELECTIVE_RE.test(productText(p))),
     hasHerbicide: list.some(isHerbicideProduct),
-    hasFusilade: list.some((p) => FUSILADE_RE.test(productText(p))),
+    hasVendra: list.some((p) => VENDRA_RE.test(productText(p))),
+    hasFusilade: list.some((p) => FUSILADE_RE.test(productText(p)) && !VENDRA_RE.test(productText(p))),
     hasRecognition: list.some((p) => RECOGNITION_RE.test(String(p.name || ''))),
     hasSedgePlus: list.some((p) => SEDGEHAMMER_PLUS_RE.test(productText(p))),
     hasSurfactant: list.some(isSurfactantProduct),
@@ -429,6 +431,12 @@ const SPRAYER_WARNING_CHECKS = [
     code: 'fusilade_without_recognition',
     when: (rig, f) => f.hasFusilade && !f.hasRecognition && rig?.role === 'lawn',
     message: () => 'Fusilade II without Recognition injures St. Augustine. Mix only with Recognition in a dedicated sprayer.',
+  },
+  {
+    // The same active as Fusilade II, but its label has no St. Augustine use, so Recognition does not make it right for a lawn.
+    code: 'vendra_beds_only',
+    when: (rig, f) => f.hasVendra && rig?.role === 'lawn',
+    message: () => 'Vendra II is for landscape beds only. Its label has no St. Augustine lawn use, with or without Recognition.',
   },
   {
     code: 'sedgehammer_plus_extra_surfactant',
