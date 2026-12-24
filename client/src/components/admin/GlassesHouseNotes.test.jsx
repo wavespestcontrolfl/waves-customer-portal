@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import GlassesHouseNotes from './GlassesHouseNotes';
 import GlassesStatusPill from './GlassesStatusPill';
@@ -124,6 +124,13 @@ describe('notes spoken into the glasses', () => {
     queue = [item('1')]; words = { 1: 'Noise' }; homes['visit-a'].editable = false;
     act(() => { send({ event: 'houseNote', status: 'ok', stopId: 'visit-a' }); });
     fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+    let ask = await screen.findByRole('dialog');
+    fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(queue).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    ask = await screen.findByRole('dialog');
+    fireEvent.click(within(ask).getByRole('button', { name: 'Discard' }));
     await waitFor(() => expect(screen.queryByText('Noise')).toBeNull());
     expect(queue).toEqual([]);
   });

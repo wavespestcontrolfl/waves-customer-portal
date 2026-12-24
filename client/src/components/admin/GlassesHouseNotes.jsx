@@ -2,6 +2,7 @@
 // Shows the notes spoken into the glasses once they are in the home's note, with Undo, and the ones that could not be saved.
 import React, { useCallback, useEffect, useState } from 'react';
 import { Button } from '../ui/Button';
+import { useConfirmDialog } from '../ui/ConfirmDialog';
 import { onReturnToApp } from '../../hooks/useGlassesStopPhotos';
 import { deleteHouseNote, saveHouseNotes, undoHouseNote } from '../../lib/glasses-house-notes';
 import { subscribeGlassesEvents } from '../../native/wavesAdminGlasses';
@@ -28,6 +29,7 @@ function NoteRow({ note, busy, onUndo, onClose, onRetry, onDelete }) {
 export default function GlassesHouseNotes({ available }) {
   const [notes, setNotes] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [confirm, confirmDialog] = useConfirmDialog();
   const drop = useCallback((id) => setNotes((prev) => prev.filter((note) => note.id !== id)), []);
   const run = useCallback(async () => {
     if (document.visibilityState === 'hidden') return;
@@ -53,10 +55,14 @@ export default function GlassesHouseNotes({ available }) {
       setNotes((prev) => prev.map((old) => (old.id === note.id ? { ...old, error } : old)));
     }
   });
-  const remove = (note) => act(async () => { if ((await deleteHouseNote(note))?.status === 'ok') drop(note.id); });
+  // The phone holds the only copy of these words.
+  const remove = (note) => act(async () => {
+    const sure = await confirm('Discard this note? These words are saved nowhere else.', { confirmLabel: 'Discard' });
+    if (sure && (await deleteHouseNote(note))?.status === 'ok') drop(note.id);
+  });
 
   if (!notes.length) return null;
-  return (
+  return <>
     <div
       role="status"
       aria-label="House notes from the glasses"
@@ -66,5 +72,6 @@ export default function GlassesHouseNotes({ available }) {
         <NoteRow key={note.id} note={note} busy={busy} onUndo={() => undo(note)} onClose={() => drop(note.id)} onRetry={() => act(run)} onDelete={() => remove(note)} />
       ))}
     </div>
-  );
+    {confirmDialog}
+  </>;
 }
