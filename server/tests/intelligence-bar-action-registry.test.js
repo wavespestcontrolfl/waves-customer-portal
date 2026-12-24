@@ -414,6 +414,8 @@ const SCOPE_SNAPSHOT = {
     'get_open_commitments', 'get_service_history',
     // billing readers (W9): one customer's invoices / one invoice, by customer or invoice selector
     'get_customer_invoices', 'get_invoice_detail',
+    // one customer's messages, by customer selector
+    'trace_message',
     'get_stop_details', 'get_lawn_stop_context', 'query_revenue', 'search_messages', 'list_queued_messages',
     // writes: specific customer records proven by validateRecordTarget
     // block_sender carries no record id; validateSenderBlock binds it to the task customer's own address.

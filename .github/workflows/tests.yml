@@ -655,6 +655,7 @@ jobs:
             tests/lawn-notification-deferred.db.test.js \
             tests/lawn-report-write-gate-watering-postgres.test.js \
             tests/lawn-visit-memory-postgres.test.js \
+            tests/message-trail-postgres.test.js \
             tests/newsletter-bounce-mailbox-postgres.test.js \
             tests/newsletter-merge-deliveries-postgres.test.js \
             tests/pest-recap-common-products-postgres.test.js \
