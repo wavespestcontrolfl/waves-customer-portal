@@ -15,7 +15,7 @@ const inventory = require('../inventory-operations');
 const { parsePackIntoUnit, unitLabel } = require('../inventory-order-sizes');
 const { packageMeasureClash, parsePackSize } = require('../product-costing');
 const { describeInventoryConversion, normalizeInventoryUnit, unitDefinition } = require('../inventory-units');
-const { AMOUNT_RE, ANALYSIS_RE, aroundCounts, isPiece, readAmount, strengthsIn } = require('../shelf-count-words');
+const { AMOUNT_RE, ANALYSIS_RE, aroundCounts, readAmount, strengthsIn, unknownIn } = require('../shelf-count-words');
 
 const MAX_COUNTS = 40;
 
@@ -45,7 +45,7 @@ Counts that come back in needs_answer are NOT saved; the others are on the card.
 ];
 
 // Words that never tell one product from another, and the unit words of an amount.
-const COMMON_WORDS = new Set(['the', 'of', 'and', 'a', 'an', 'we', 'have', 'got', 'is', 'on', 'shelf', 'left', 'with', 'lesco', 'insecticide', 'termiticide', 'fungicide',
+const COMMON_WORDS = new Set(['the', 'of', 'and', 'a', 'an', 'we', 'have', 'is', 'on', 'shelf', 'left', 'with', 'lesco', 'insecticide', 'termiticide', 'fungicide',
   'herbicide', 'fertilizer', 'granular', 'liquid', 'concentrate', 'professional', 'control', 'bait', 'turfgrass', 'plus', 'count', 'about', 'half', 'full',
   'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'bag', 'bags', 'jug', 'jugs', 'bottle', 'bottles', 'tube', 'tubes', 'box', 'boxes', 'can', 'cans',
   'container', 'containers', 'case', 'cases', 'pail', 'oz', 'ounce', 'ounces', 'gal', 'gallon', 'gallons', 'lb', 'lbs', 'pound', 'pounds', 'quart', 'quarts', 'pint', 'pints', 'fl', 'fluid']);
@@ -102,6 +102,9 @@ function chooseProduct(count, catalog) {
 
 const unitOnFile = (product) => normalizeInventoryUnit(product.inventory_unit) || parsePackSize(product.container_size)?.unit;
 
+// Weight for a product kept by volume, or the other way round, on file or on the package.
+const unitFits = (product, unit) => !packageMeasureClash(product, unit) && (!unitOnFile(product) || describeInventoryConversion(1, unit, unitOnFile(product)).convertible);
+
 function containerAmount(count, product, { amount, size }) {
   const unit = unitOnFile(product);
   // "4 x 30 g", "4 tubes / 30 g" and "2 x 1 gal jugs" are a box of several: "two" of it could be boxes or jugs.
@@ -109,7 +112,7 @@ function containerAmount(count, product, { amount, size }) {
   const several = (onFile.match(/\d+(?:\.\d+)?/g) || []).length > 1 || /\b(?:x|case|box|pack|of)\b/i.test(onFile);
   const pack = unit && !several ? parsePackIntoUnit(product.container_size, unit) : null;
   if (!pack) return { problem: question(count, `How much is that in ${unit ? unitLabel(unit) : 'ounces, pounds or pieces'}? The size of one ${product.name} container isn't clear on file.`) };
-  if (size && parsePackIntoUnit(`${size.amount} ${size.unit}`, unit)?.amount !== pack.amount) return { problem: question(count, `The container on file is ${pack.label}. How much is there in total?`) };
+  if (size && (!unitFits(product, size.unit) || parsePackIntoUnit(`${size.amount} ${size.unit}`, unit)?.amount !== pack.amount)) return { problem: question(count, `The container on file is ${pack.label}. How much is there in total?`) };
   return { setTotal: Number((amount * pack.amount).toFixed(4)), unit, entered: `${amount} × ${pack.label}` };
 }
 
@@ -118,6 +121,14 @@ const UNCLEAR = {
   several: () => 'Those words hold more than one amount. How much is there in total?',
   words: (said) => `"${said.words}" is not clear in that count. How much is there?`,
 };
+// What to ask when the unit he said cannot be this product's.
+function unitQuestion(count, product, unit, counted) {
+  if (!product.inventory_unit && unitDefinition(unit).dimension === 'ambiguous') return 'Is that by weight or fluid ounces?';
+  // "Dylox 10G" is a formulation: a bare G or L is an amount only for a product counted that way.
+  if (/^[gl]$/.test(unit) && unit !== unitOnFile(product) && /\d\s*[gl]\b/i.test(count.said)) return `Is "${unit.toUpperCase()}" ${unit === 'g' ? 'grams' : 'liters'}, or part of the product's name? Say the amount with the unit in full.`;
+  return unitFits(product, unit) ? null : `${unitLabel(unit)} doesn't fit this product.${counted} How much is that?`;
+}
+
 function countedAmount(count, product) {
   const said = readAmount(count.said, product.names);
   const counted = product.inventory_unit ? ` ${product.name} is counted in ${unitLabel(product.inventory_unit)}.` : '';
@@ -126,10 +137,8 @@ function countedAmount(count, product) {
   const unit = said.unit || (!said.words && (said.amount === 0 || product.inventory_unit === 'each') ? normalizeInventoryUnit(product.inventory_unit) : null);
   if (!unit) return { problem: question(count, `${said.amount} of what?${counted}`) };
   if (unit === 'container') return containerAmount(count, product, said);
-  if (!product.inventory_unit && unitDefinition(unit).dimension === 'ambiguous') return { problem: question(count, 'Is that by weight or fluid ounces?') };
-  if (packageMeasureClash(product, unit) || (unitOnFile(product) && !describeInventoryConversion(1, unit, unitOnFile(product)).convertible)) {
-    return { problem: question(count, `${unitLabel(unit)} doesn't fit this product.${counted} How much is that?`) };
-  }
+  const ask = unitQuestion(count, product, unit, counted);
+  if (ask) return { problem: question(count, ask) };
   const setTotal = Number(said.amount.toFixed(4));
   return { setTotal, unit, entered: `${setTotal} ${unitLabel(unit)}` };
 }
@@ -161,15 +170,24 @@ function withoutRepeats(read, counts) {
     ? { problem: question(counts[i], `${row.product.name} was counted more than once. What is the total?`) } : row));
 }
 
-// "We bought ..." may cover the counts after it, and "no wait, one jug" changes the one before: then none of them is a count.
-const NOT_A_COUNT_RE = /\b(?:not|wait|sorry|actually|make|mean|meant|scratch|instead|rather|wrong|oops|correction|bought|purchased|ordered|received|(?<!\b(?:have|has|weve|we've|ive|i've) )got|used|sold|threw|tossed|add|added|minus|subtract)\b/i;
+// "We bought ..." may cover the counts after it, and "no, one jug" or "plus half a jug" changes the one before. So one count
+// that names no product, or holds a word nobody here knows, stops the whole card.
+function notACount(counts, catalog) {
+  const known = new Set([...COMMON_WORDS, ...catalog.flatMap((product) => product.names.join(' ').toLowerCase().match(/\p{L}+/gu) || [])]);
+  for (const { said } of counts) {
+    const unknown = unknownIn(said, known);
+    if (unknown) return `"${unknown}" in "${said}" could change these counts`;
+    if (!productsSaid(said, catalog).length) return `"${said}" names no product on file, so it may belong to another count`;
+  }
+  return null;
+}
 async function previewCounts(input) {
   const counts = Array.isArray(input.counts) ? input.counts.slice(0, MAX_COUNTS + 1) : [];
   if (!counts.length || counts.length > MAX_COUNTS) return { error: `Pass 1 to ${MAX_COUNTS} counts.`, code: 'invalid_input' };
   const catalog = await loadCatalog();
-  const piece = counts.find((raw) => NOT_A_COUNT_RE.test(raw?.said) || ((isPiece(raw?.said) || /\bno\b/i.test(raw?.said)) && !productsSaid(raw?.said || '', catalog).length));
-  if (piece) return { error: `"${piece.said || ''}" is not one whole count, so no count was saved. Copy each count whole, its product and all of its amount together; if they named no product, ask which one. For a purchase, a use or a correction, ask what is on the shelf now.`, code: 'invalid_input' };
   const asked = counts.map((raw) => ({ ...raw, said: String(raw?.said || '').trim() }));
+  const stop = notACount(asked, catalog);
+  if (stop) return { error: `${stop}, so no count was saved. Copy each count whole, its product and all of its amount together; if they named no product, ask which one. For a purchase, a use, a correction or stock in a truck, ask for the total on hand now.`, code: 'invalid_input' };
   const read = [];
   for (const count of asked) read.push(await readCount(count, catalog));
   const checked = withoutRepeats(read, asked);

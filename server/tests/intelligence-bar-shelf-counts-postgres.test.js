@@ -3,7 +3,7 @@
  * instead of guessed, and that the counts save together or not at all. Synthetic products only.
  */
 const { randomUUID } = require('crypto');
-const { aroundCounts, readAmount } = require('../services/shelf-count-words');
+const { aroundCounts, readAmount, unknownIn } = require('../services/shelf-count-words');
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.setTimeout(60000);
 
@@ -74,12 +74,11 @@ jest.setTimeout(60000);
       { said: 'fernbrook, 3' },
       { said: 'trundle, two of them' },
       { said: 'plimsoll dust 5 oz' },
-      { said: 'the blue stuff' },
     );
     expect(card.lines.map((line) => line.product)).toEqual(['Zorvex 7.9 F']);
     expect(card.needs_answer.map((row) => row.ask)).toEqual([
       'Which one?', expect.stringMatching(/^3 of what\? .*counted in lb/), expect.stringMatching(/^2 of what\?/),
-      expect.stringMatching(/weight or fluid ounces/), expect.stringMatching(/No product on file/),
+      expect.stringMatching(/weight or fluid ounces/),
     ]);
     expect(card.needs_answer[0].choices.map((choice) => choice.name).sort()).toEqual(['Quillrite TL', 'Quillrite WDG']);
     const lines = tools.cardLines(card).map((line) => line.text).join('\n');
@@ -90,14 +89,14 @@ jest.setTimeout(60000);
   test('a wrong unit, a product counted twice and a count already on file are not saved', async () => {
     const card = await preview(
       { said: 'zorvex 2 pounds' }, { said: 'fernbrook 20 lb' },
-      { said: 'quillrite wdg on the shelf, 1 lb' }, { said: 'quillrite wdg in the truck, 2 lb' },
+      { said: 'quillrite wdg on the shelf, 1 lb' }, { said: 'quillrite wdg in the shop, 2 lb' },
     );
     expect(card).toMatchObject({ code: 'needs_answer', already_right: ['Fernbrook 91-0-13 PolyMix'] });
     expect(card.needs_answer.map((row) => row.ask)).toEqual([expect.stringMatching(/lb doesn't fit/), expect.stringMatching(/more than once/), expect.stringMatching(/more than once/)]);
   });
 
   test('one count that matches the file does not hide a second count of that product', async () => {
-    const card = await preview({ said: 'fernbrook on the shelf, 20 lb' }, { said: 'fernbrook in the truck, 2 lb' });
+    const card = await preview({ said: 'fernbrook on the shelf, 20 lb' }, { said: 'fernbrook in the shop, 2 lb' });
     expect(card).toMatchObject({ code: 'needs_answer', already_right: [] });
     expect(card.needs_answer.map((row) => row.ask)).toEqual([expect.stringMatching(/more than once/), expect.stringMatching(/more than once/)]);
   });
@@ -167,7 +166,7 @@ jest.setTimeout(60000);
     for (const words of ['zorvex is almost empty', 'zorvex is not empty', 'about none of the zorvex']) expect(readAmount(words, ['Zorvex'])).toEqual({ ask: 'none' });
   });
   test('a count cut in two, a blank one and a "not zero" save nothing', async () => {
-    expect(await preview({ said: 'zorvex one jug' }, { said: 'and a half' })).toMatchObject({ code: 'invalid_input', error: expect.stringMatching(/not one whole count/) });
+    expect(await preview({ said: 'zorvex one jug' }, { said: 'and a half' })).toMatchObject({ code: 'invalid_input', error: expect.stringMatching(/names no product/) });
     expect(await preview({ said: 'zorvex one jug' }, { said: ' ' })).toMatchObject({ code: 'invalid_input' });
     expect(await preview({ said: 'zorvex is not zero' })).toMatchObject({ code: 'invalid_input' });
     expect((await preview({ said: 'zorvex is zero' }, { said: 'fernbrook zero bags' })).lines).toEqual([expect.objectContaining({ product: 'Fernbrook 91-0-13 PolyMix', after: 0 })]);
@@ -184,18 +183,43 @@ jest.setTimeout(60000);
     const dyl = ['Dylox 6.2 G Granular Insecticide'];
     expect(readAmount('dylox 6.2G', dyl)).toEqual({ ask: 'none' });
     expect(readAmount('dylox 6.2 G, two bags', dyl)).toMatchObject({ amount: 2, unit: 'container' });
-    // Another "G" beside it could be another product's formulation; "grams" in full is an amount.
-    for (const words of ['dylox 9.3G', 'dylox 60 g']) expect(readAmount(words, dyl)).toMatchObject({ ask: 'words' });
     expect(readAmount('dylox 60 grams', dyl)).toMatchObject({ amount: 60, unit: 'g' });
     expect(readAmount('trundle 60 g', ['Trundle Roach Gel'])).toMatchObject({ amount: 60, unit: 'g' });
+  });
+  // Nothing here is a list of bad words: a count is made only of words the shelf walk knows.
+  test('part of a jug in any form, a size in the name, a bare G and dry goods in fluid ounces are never a wrong total', async () => {
+    for (const words of ['zorvex ⅓ of a jug', 'zorvex ⅔ jug', 'zorvex 2⅓ jugs']) expect(readAmount(words, ['Zorvex'])).not.toMatchObject({ amount: 1 });
+    expect(readAmount('zorvex ⅔ jug', ['Zorvex']).amount).toBeCloseTo(2 / 3);
+    expect(readAmount('zorvex 2½ jugs', ['Zorvex'])).toMatchObject({ amount: 2.5 });
+    const floramite = ['Floramite SC/LS 8 oz', 'Floramite SC/LS 8 oz. Bottle'];
+    expect(readAmount('Floramite SC/LS 8 oz', floramite)).toMatchObject({ ask: 'words' });
+    expect(readAmount('Floramite SC/LS, two 8 oz bottles', floramite)).toMatchObject({ amount: 2, unit: 'container' });
+    for (const said of ['fernbrook 10G', 'fernbrook 9.3 g']) expect((await preview({ said })).needs_answer[0].ask).toMatch(/grams/);
+    expect((await preview({ said: 'fernbrook 10 grams' })).lines[0]).toMatchObject({ entered: '10 g' });
+    expect((await preview({ said: 'trundle 60 g' })).lines[0]).toMatchObject({ after: 60 });
+    await db('products_catalog').where({ id: ids.fresh }).update({ container_size: '5 lb', inventory_unit: 'oz', inventory_on_hand: 8 });
+    expect((await preview({ said: 'plimsoll dust, two 80 fluid ounce bottles' })).needs_answer[0].ask).toMatch(/container on file is/);
+  });
+  test('"Out" or "+" in a name is only the name', () => {
+    const night = ['Zorvex Night Out 0-0-24', 'Zorvex Night + Micros'];
+    expect(readAmount('Zorvex Night Out 0-0-24', night)).toEqual({ ask: 'none' });
+    expect(readAmount('no Zorvex Night Out left', night)).toEqual({ ask: 'none' });
+    const known = new Set(['zorvex', 'night', 'micros']);
+    expect(unknownIn('Zorvex Night + Micros, two jugs', known)).toBeUndefined();
+    for (const words of ['Zorvex +2 jugs', 'Zorvex + two jugs', 'Zorvex + a jug']) expect(unknownIn(words, known)).toBe('+');
+  });
+  test('no full jugs is not an empty shelf', () => {
+    for (const words of ['zorvex no full jugs', 'zero full jugs of zorvex', 'zorvex, zero 96 oz jugs', 'no zorvex jugs counted', 'zorvex zero counted']) expect(readAmount(words, ['Zorvex'])).toEqual({ ask: 'none' });
+  });
+  test("what a refusal says of the operator's words is never logged", () => {
+    expect(require('../services/intelligence-bar/pii-tools').PII_TOOL_NAMES.has('save_shelf_counts')).toBe(true);
   });
   test('a missing count is not an empty shelf', () => {
     for (const words of ['no count for zorvex', 'zorvex, none counted', 'zorvex, out in the van', 'no total on zorvex', 'zorvex no stock count today', 'no inventory count for zorvex', 'no zorvex count today']) expect(readAmount(words, ['Zorvex'])).toEqual({ ask: 'none' });
     for (const words of ['we are out of zorvex', 'zorvex is out', 'no zorvex left', 'no more zorvex', 'no stock of zorvex', 'none left of the zorvex', 'zorvex empty']) expect(readAmount(words, ['Zorvex'])).toMatchObject({ amount: 0 });
   });
   test('a correction split from its count, a code not on file and a first count in the wrong kind of unit save nothing', async () => {
-    for (const fix of ['no wait, one jug', 'actually one jug', 'make that one jug', 'sorry, that is wrong', 'no, 3 jugs']) expect(await preview({ said: 'zorvex 2 jugs' }, { said: fix })).toMatchObject({ code: 'invalid_input' });
-    expect((await preview({ said: 'zorvex 2 jugs' }, { said: 'the blue stuff, one jug' })).lines).toHaveLength(1);
+    for (const fix of ['no wait, one jug', 'actually one jug', 'make that one jug', 'sorry, that is wrong', 'no, 3 jugs', 'plus half a jug', 'and another half', 'the blue stuff, one jug']) expect(await preview({ said: 'zorvex 2 jugs' }, { said: fix })).toMatchObject({ code: 'invalid_input' });
     await db('products_catalog').where({ id: ids.quillTl }).update({ name: 'Drovane XLR8' });
     try {
       expect((await preview({ said: 'drovane xlr9, 2 jugs' })).needs_answer[0].ask).toMatch(/do not match one product/);
@@ -212,12 +236,12 @@ jest.setTimeout(60000);
   });
   // Stock is one number for the whole company, so what is in one truck is only part of it.
   test('what is in a truck is asked about, in the count and around it', async () => {
-    expect((await preview({ said: 'zorvex 2 jugs in my truck' })).needs_answer[0].ask).toMatch(/"truck" is not clear/);
+    expect(await preview({ said: 'zorvex 2 jugs in my truck' }, { said: 'fernbrook 3 bags' })).toMatchObject({ code: 'invalid_input', error: expect.stringMatching(/"truck"/) });
     expect(aroundCounts('In the van: zorvex 2 jugs', ['zorvex 2 jugs'])).toEqual({ words: ['van'] });
     expect((await preview({ said: 'zorvex 2 jugs on the shelf' })).lines[0]).toMatchObject({ after: 192 });
   });
   test('one count that is a purchase, a use or a correction puts none of the message on a card', async () => {
-    for (const said of ['we bought zorvex 2 jugs', 'zorvex, used 2 jugs', 'got zorvex 2 jugs', 'wait, zorvex 2 jugs', 'zorvex 2 jugs, not 3']) {
+    for (const said of ['we bought zorvex 2 jugs', 'zorvex, used 2 jugs', 'got zorvex 2 jugs', 'wait, zorvex 2 jugs', 'zorvex 2 jugs, not 3', 'zorvex 2 jugs went out', 'borrowed zorvex 2 jugs', 'zorvex, need 2 jugs', 'zorvex 2 more jugs', 'zorvex +2 jugs', 'zorvex <2 jugs']) {
       expect(await preview({ said }, { said: 'fernbrook 3 bags' })).toMatchObject({ code: 'invalid_input' });
     }
     expect((await preview({ said: 'we have got zorvex 2 jugs' }, { said: 'no quillrite wdg left' }, { said: 'fernbrook a third of a bag' })).lines).toHaveLength(2);
