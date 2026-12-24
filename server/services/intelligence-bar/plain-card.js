@@ -69,8 +69,8 @@ const COVERED = {
   create_appointment: /^(When:|Booked for:|Service:)/,
   update_customer: /^Customer:/,
   cancel_appointment: /^(Cancel .* on |Runs the Dispatch cancel|Also cancels the linked)/,
-  create_invoice: /^It is not linked/,
-  send_invoice: /^(Invoice |No |Not )/,
+  create_invoice: /^(It is not linked|Creates? a draft invoice|Line: |Subtotal |Due: |No card is charged|The Invoices page)/i,
+  send_invoice: /^(Invoice |No |Not |Amount due: |Line \d|All \d+ invoice lines)/,
   schedule_sms: /^(It stays in|Queued for)/,
 };
 const RECORD_KEEPING = /\baudit (entry|row)\b|activity history|^Clears stale tracker|^Closes any open running-late/;
@@ -222,7 +222,7 @@ const WORDS = {
       title: `Make a ${preview.total} bill for ${preview.customer_name}?`,
       rows: [...rows, Number(String(preview.tax).replace(/[^\d.]/g, '')) > 0 && { label: 'Tax', value: preview.tax }],
       lines: [preview.due_date && `Due ${plainDay(preview.due_date)}.`, 'It is a draft. Nothing is sent and no card is charged.'],
-      button: 'Make draft bill', done: 'The draft bill is made. Nothing was sent.', not_done: 'No bill was made.', says: ['money', 'contact'],
+      button: 'Make draft bill', done: 'The draft bill is made. Nothing was sent.', not_done: 'No bill was made.', says: ['contact'],
     };
   },
   send_invoice({ preview, contract }) {
@@ -233,7 +233,7 @@ const WORDS = {
       lines: [preview.text, preview.email, ...contract.effects.filter((e) => e.kind === 'comms' && /reminder/i.test(e.label)).map((e) => sentence(e.label)),
         // What the send also does: closes a visit, asks for a review, uses credit.
         ...(preview.effects || []).filter((e) => !COVERED.send_invoice.test(e.text)).map((e) => sentence(e.text))],
-      button: 'Send bill', done: 'The bill is sent.', not_done: 'Not sent.', says: ['contact', 'undo', 'money'],
+      button: 'Send bill', done: 'The bill is sent.', not_done: 'Not sent.', says: ['contact', 'undo'],
     };
   },
 };
@@ -283,7 +283,8 @@ function factsOf(contract, alreadySaid, off = new Map()) {
 }
 /** Which visits the card changes: a list, or a list for each technician. Never cut, so two approvals never read the same. */
 function stopRows(preview) {
-  const stops = preview.stops || preview.ordered_stops || [];
+  // A route card's `stops` is only a count; the list is `ordered_stops`.
+  const stops = [preview.ordered_stops, preview.stops].find((list) => list && typeof list === 'object') || [];
   const pairs = Array.isArray(stops) ? stops.map((stop) => [null, stop]) : Object.entries(stops).flatMap(([tech, list]) => [].concat(list).map((stop) => [tech, stop]));
   return pairs.filter(([, stop]) => stop && typeof stop === 'object').map(([tech, stop]) => {
     return {
@@ -333,7 +334,7 @@ function uncovered(contract, toolName) {
 }
 
 // The warnings the words above did not say, from the contract itself. A message's own words are never reworded.
-function unsaid(contract, says) {
+function unsaid(contract, says, toolName) {
   const spoken = (kind) => contract.effects.filter((e) => e.kind === kind && isSentence(e.label) && !DOUBLE_BOOKED.test(e.label));
   const lines = [];
   const warnings = [];
@@ -343,9 +344,7 @@ function unsaid(contract, says) {
     }
     lines.push(...spoken('comms').filter((e) => !CONTACTED.test(e.label)).map((e) => messageLine(e.label).replace(NO_ONE, '$1.')));
   }
-  if (!says.includes('money')) {
-    lines.push(...spoken('billing').filter((e) => !(says.includes('price') && /^price/i.test(e.label))).map((e) => sentence(e.label)));
-  }
+  lines.push(...spoken('billing').filter((e) => !COVERED[toolName]?.test(e.label) && !(says.includes('price') && /^price/i.test(e.label))).map((e) => sentence(e.label)));
   if (!says.includes('overlap')) warnings.push(...contract.effects.filter((e) => DOUBLE_BOOKED.test(e.label)).map((e) => sentence(e.label)));
   if (!says.includes('undo') && contract.irreversible) warnings.push("This can't be undone.");
   return { lines, warnings };
@@ -359,9 +358,9 @@ function plainCard({ toolName, params, preview, contract, place = null }) {
   let words = null;
   try { words = WORDS[toolName]?.(about); } catch { /* a preview of another shape gets the common words */ }
   const { says, ...said } = words || commonWords(about);
-  const rest = unsaid(contract, says);
-  // A tool's own words that did not cover the money get the contract's money facts as well.
-  const money = words && !says.includes('money') ? factsOf(contract, [JSON.stringify(said)]).filter((f) => (f.kind === 'billing' || /\$\d/.test(f.value)) && !(says.includes('price') && /^price/i.test(f.key))) : [];
+  const rest = unsaid(contract, says, toolName);
+  // A tool's own words get the contract's money facts they left out as well.
+  const money = words ? factsOf(contract, [JSON.stringify(said)]).filter((f) => (f.kind === 'billing' || /\$\d/.test(f.value)) && !(says.includes('price') && /^price/i.test(f.key))) : [];
   const card = {
     ...said,
     rows: [...(said.rows || []).filter((row) => row && row.value != null), ...money.map(asRow)],

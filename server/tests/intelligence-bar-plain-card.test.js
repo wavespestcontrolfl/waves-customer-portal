@@ -190,3 +190,19 @@ test('a detail with parts that no row spells out points to Show details', () => 
   const contract = contractOf({ effects: [{ kind: 'operational', label: 'old plan: { name: Gold; visits: 4 }' }] });
   expect(said(plainCard({ toolName: 'a_tool_with_no_words', preview: {}, contract }))).toMatch(/more under Show details/);
 });
+
+test('a new route order names the visits in order, not only how many', () => {
+  const preview = { proposal: true, stops: 2, ordered_stops: [{ position: 1, id: 'v2', customer: 'Kim Lake', service: 'Pest Control' }, { position: 2, id: 'v1', customer: 'Sam Rivera', service: 'Lawn Care' }] };
+  const contract = AuthorizationContract.buildContract({ toolName: 'optimize_tech_route', params: {}, displayParams: {}, preview });
+  expect(plainCard({ toolName: 'optimize_tech_route', params: {}, preview, contract }).rows.map((r) => r.label).filter((name) => /Lake|Rivera/.test(name))).toEqual(['Kim Lake', 'Sam Rivera']);
+});
+
+test('a draft bill for a visit that already has one keeps the warning above the button', () => {
+  const preview = { preview: true, customer_name: 'Sam Rivera', total: '$90.00', tax: '$0.00', due_date: '2027-01-22', lines: ['Lawn care: 1 x $90.00 = $90.00'] };
+  const warning = 'Check before approving: INV-7 (sent, $90.00) already bills this visit.';
+  const card = plainCard({ toolName: 'create_invoice', preview, contract: contractOf({ effects: [
+    { kind: 'billing', label: 'Creates a DRAFT invoice for Sam Rivera: $90.00 ($90.00 plus $0.00 tax), due 2027-01-22.' }, { kind: 'billing', label: warning }, { kind: 'billing', label: 'No card is charged and no payment is recorded.' },
+  ] }) });
+  expect(card.lines).toContain(warning);
+  expect(card.lines.join()).not.toMatch(/Creates a DRAFT|No card is charged and/);
+});
