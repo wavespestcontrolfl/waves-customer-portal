@@ -5754,8 +5754,10 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // While the property list is loading a multi-property customer has no
   // resolved address yet — a submit then would omit propertyId and book the
   // primary before the operator was shown the choice.
-  const canSubmit = canSubmitAppointments({ ...bookingFields, alreadySubmitting: saving })
-    && !discountSaveBlockedReason && !previewConfirming && !previewGroupError && !tierCatalogBlocksSave;
+  const canSubmit = [
+    canSubmitAppointments({ ...bookingFields, alreadySubmitting: saving }),
+    !discountSaveBlockedReason, !previewConfirming, !previewGroupError, !tierCatalogBlocksSave,
+  ].every(Boolean);
   // One Save books a new caller. With no customer
   // selected and the New customer block open, Save first adds the customer
   // (the same quick-add the Add customer button sends), then books through
