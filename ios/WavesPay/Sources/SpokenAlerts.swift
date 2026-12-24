@@ -18,6 +18,7 @@ struct SpokenMessage {
     // The truck was seen at the house with its engine off, at this time.
     let atStop: Bool
     let engineOffAt: Date?
+    var provenEngineOff: Date? { atStop ? engineOffAt : nil }
     let items: [Item]
 
     init?(_ payload: Any?) {
@@ -60,13 +61,25 @@ enum ParkedCheck: Equatable {
         at.map { (-clockSkew...maxAge).contains(now.timeIntervalSince($0)) } ?? false
     }
 
-    // A fresh speed decides. Else the truck, for the first seconds at a stop. Else the phone's motion sensor.
-    static func decide(speed: Double?, speedAt: Date?, engineOffAt: Date?, motion: Motion?, now: Date = Date()) -> ParkedCheck {
+    // What the motion sensor said since it was started. Once it has said anything but driving, driving is a new drive.
+    struct Readings {
+        private(set) var latest: Motion?
+        private(set) var sawTheStop = false
+        mutating func take(_ reading: Motion) {
+            latest = reading
+            if reading != .driving { sawTheStop = true }
+        }
+    }
+
+    // A fresh speed decides. Else the truck, for the first seconds at a stop, unless the sensor saw him stop and drive on.
+    // Else the sensor.
+    static func decide(speed: Double?, speedAt: Date?, engineOffAt: Date?, motion: Readings, now: Date = Date()) -> ParkedCheck {
         if let speed, speed.isFinite, speed >= 0, isFresh(speedAt, maxAge: speedMaxAge, now: now) {
             return speed > GlassesGuardrails.drivingLockSpeedMps ? .driving : .parked
         }
-        if isFresh(engineOffAt, maxAge: truckTrust, now: now) { return .parked }
-        switch motion {
+        let droveOn = motion.latest == .driving && motion.sawTheStop
+        if isFresh(engineOffAt, maxAge: truckTrust, now: now), !droveOn { return .parked }
+        switch motion.latest {
         case .still: return .parked
         case .driving: return .driving
         case .unsure: return .unsure
@@ -77,8 +90,8 @@ enum ParkedCheck: Equatable {
 
 @MainActor
 protocol MotionSensing: AnyObject {
-    // nil until the sensor has answered.
-    var latest: ParkedCheck.Motion? { get }
+    // Empty after a start, until the sensor has answered.
+    var readings: ParkedCheck.Readings { get }
     func start()
     func stop()
 }
@@ -86,21 +99,19 @@ protocol MotionSensing: AnyObject {
 @MainActor
 final class PhoneMotion: MotionSensing {
     private let manager = CMMotionActivityManager()
-    private(set) var latest: ParkedCheck.Motion?
+    private(set) var readings = ParkedCheck.Readings()
 
     func start() {
+        readings = .init()
         // Only askOnce may raise the question: here the phone can be in a pocket.
         guard CMMotionActivityManager.isActivityAvailable(), CMMotionActivityManager.authorizationStatus() == .authorized else {
-            latest = .unsure
-            return
+            return readings.take(.unsure)
         }
-        latest = nil
         listen()
     }
 
     func stop() {
         manager.stopActivityUpdates()
-        latest = nil
     }
 
     func askOnce() {
@@ -114,7 +125,7 @@ final class PhoneMotion: MotionSensing {
             let answer = ParkedCheck.motion(
                 automotive: activity.automotive, stationary: activity.stationary, walking: activity.walking, confidence: activity.confidence
             )
-            MainActor.assumeIsolated { self?.latest = answer }
+            MainActor.assumeIsolated { self?.readings.take(answer) }
         }
     }
 }
@@ -135,8 +146,6 @@ final class SpokenAlerts {
     // iOS gives a push about 30 seconds.
     var speakWithin: TimeInterval = 20
     var motionWithin: TimeInterval = 3
-    // An alert he has just heard passed the parked check, so pressing twice within this time of it needs no new one.
-    var pressTrust: TimeInterval = 60
     private static let receiptsMax = 50
 
     private let bridge: GlassesBridge
@@ -148,7 +157,7 @@ final class SpokenAlerts {
     // Grows at every sign-out. What was asked for before it neither starts nor goes on, also when somebody signs in again.
     private var signOuts = 0
     // What pressing twice reads out. In memory only: it holds a customer's words.
-    private var last: (words: String, at: Date)?
+    private var last: (words: String, engineOffAt: Date?)?
 
     init(bridge: GlassesBridge? = nil, motion: (any MotionSensing)? = nil, store: UserDefaults = .standard) {
         self.bridge = bridge ?? .shared
@@ -212,7 +221,7 @@ final class SpokenAlerts {
             markHeard(heard.flatMap(\.ids))
             // Every text he heard about, in the same order: each one said that pressing twice reads it.
             let whole = heard.compactMap(\.more)
-            if let said = heard.last?.say { last = (whole.isEmpty ? said : whole.joined(separator: " "), Date()) }
+            if let said = heard.last?.say { last = (whole.isEmpty ? said : whole.joined(separator: " "), message.provenEngineOff) }
         }
         let known = heardToday
         receipts.append(Receipt(
@@ -224,7 +233,7 @@ final class SpokenAlerts {
     private var isBusy: Bool { bridge.isBusyForAlerts || isOnCall() }
 
     private func check(engineOffAt: Date?) -> ParkedCheck {
-        ParkedCheck.decide(speed: bridge.lastValidSpeedMps, speedAt: bridge.lastSpeedAt, engineOffAt: engineOffAt, motion: motion.latest)
+        ParkedCheck.decide(speed: bridge.lastValidSpeedMps, speedAt: bridge.lastSpeedAt, engineOffAt: engineOffAt, motion: motion.readings)
     }
 
     // Waits for the glasses to have the sound (the truck can hold it until he opens the door), then says it.
@@ -233,7 +242,7 @@ final class SpokenAlerts {
         motion.start()
         defer { motion.stop() }
         let motionBy = Date().addingTimeInterval(motionWithin), asked = signOuts
-        let engineOffAt = message.atStop ? message.engineOffAt : nil
+        let engineOffAt = message.provenEngineOff
         var reason = Outcome.expired
         var triedSound = false
         while Date() < deadline, asked == signOuts {
@@ -256,7 +265,6 @@ final class SpokenAlerts {
             // Trying for the sound lowers the truck's music, so after the first try only when the glasses have it.
             if !triedSound || bridge.glassesHaveSound() {
                 triedSound = true
-                let lags = sensorLags(while: { ParkedCheck.isFresh(engineOffAt, maxAge: ParkedCheck.truckTrust, now: Date()) })
                 var startedAt: Date?
                 var refused: Outcome?
                 let said = await bridge.sayToGlasses(sentences) { [self] in
@@ -264,11 +272,11 @@ final class SpokenAlerts {
                         guard Date() < deadline else { refused = .expired; return false }
                     }
                     guard asked == signOuts else { return false }
-                    refused = stopReason(sensorLags: lags())
+                    refused = stopReason(engineOffAt: engineOffAt)
                     if refused == nil, startedAt == nil { startedAt = Date() }
                     return refused == nil
                 }
-                if let said { return (said, startedAt, refused ?? stopReason(sensorLags: lags()) ?? .busy) }
+                if let said { return (said, startedAt, refused ?? stopReason(engineOffAt: engineOffAt) ?? .busy) }
             }
             reason = .no_glasses
             await nap(0.5)
@@ -276,23 +284,10 @@ final class SpokenAlerts {
         return (0, nil, reason)
     }
 
-    // Asked before every sentence: may the sensor still be reporting the drive that just ended? Only as long as something
-    // better says he is parked, and not after it has said anything else.
-    private func sensorLags(while parked: @escaping @MainActor () -> Bool) -> @MainActor () -> Bool {
-        var lags = true
-        return { [self] in
-            lags = lags && parked() && (motion.latest ?? .driving) == .driving
-            return lags
-        }
-    }
-
-    // Between two sentences only a sign of driving stops it.
-    private func stopReason(sensorLags: Bool) -> Outcome? {
+    // Asked before every sentence. Here only a sign of driving stops it, not an unclear answer.
+    private func stopReason(engineOffAt: Date?) -> Outcome? {
         if isBusy { return .busy }
-        let moving = ParkedCheck.decide(
-            speed: bridge.lastValidSpeedMps, speedAt: bridge.lastSpeedAt, engineOffAt: nil, motion: sensorLags ? nil : motion.latest
-        ) == .driving
-        if moving { return .driving }
+        if check(engineOffAt: engineOffAt) == .driving { return .driving }
         return bridge.glassesHaveSound() ? nil : .no_glasses
     }
 
@@ -307,23 +302,21 @@ final class SpokenAlerts {
 
     private func sayLast() async {
         guard isSignedIn, !isBusy else { return }
-        // Counted from the alert, which passed the parked check. Reading it out proves nothing new, so it adds no time.
-        let heardAt = last.map(\.at), asked = signOuts
-        let trusted = { [pressTrust] in ParkedCheck.isFresh(heardAt, maxAge: pressTrust, now: Date()) }
+        // The alert's own proof, for as long as it counts. An alert he heard says nothing about now: he can have driven off.
+        let engineOffAt = last?.engineOffAt, asked = signOuts
         motion.start()
         defer { motion.stop() }
-        guard await mayReadLast(trusted: trusted()), asked == signOuts else { return }
+        guard await mayReadLast(engineOffAt: engineOffAt), asked == signOuts else { return }
         let words = last?.words ?? WavesLine.nothingToRead
-        let lags = sensorLags(while: trusted)
         _ = await bridge.sayToGlasses(WavesVoice.sentences(words)) { [self] in
-            asked == signOuts && stopReason(sensorLags: lags()) == nil
+            asked == signOuts && stopReason(engineOffAt: engineOffAt) == nil
         }
     }
 
-    private func mayReadLast(trusted: Bool) async -> Bool {
+    private func mayReadLast(engineOffAt: Date?) async -> Bool {
         let motionBy = Date().addingTimeInterval(motionWithin)
         while true {
-            switch check(engineOffAt: trusted ? Date() : nil) {
+            switch check(engineOffAt: engineOffAt) {
             case .parked: return true
             case .driving, .unsure: return false
             case .waiting:

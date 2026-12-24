@@ -4,12 +4,13 @@ import XCTest
 
 @MainActor
 private final class FakeMotion: MotionSensing {
-    var answer: ParkedCheck.Motion?
+    var answer: ParkedCheck.Motion? { didSet { if running { take() } } }
     var running = false
-    var latest: ParkedCheck.Motion? { running ? answer : nil }
+    private(set) var readings = ParkedCheck.Readings()
     init(_ answer: ParkedCheck.Motion?) { self.answer = answer }
-    func start() { running = true }
+    func start() { running = true; readings = .init(); take() }
     func stop() { running = false }
+    private func take() { if let answer { readings.take(answer) } }
 }
 
 @MainActor
@@ -54,7 +55,9 @@ final class SpokenAlertsTests: XCTestCase {
         let now = Date()
         func ago(_ seconds: TimeInterval) -> Date { now.addingTimeInterval(-seconds) }
         func decide(_ speed: Double?, _ at: Date?, off: Date? = nil, _ motion: ParkedCheck.Motion?) -> ParkedCheck {
-            ParkedCheck.decide(speed: speed, speedAt: at, engineOffAt: off, motion: motion, now: now)
+            var readings = ParkedCheck.Readings()
+            if let motion { readings.take(motion) }
+            return ParkedCheck.decide(speed: speed, speedAt: at, engineOffAt: off, motion: readings, now: now)
         }
         XCTAssertEqual(decide(9, ago(5), off: ago(5), .still), .driving, "The speed wins over the truck and the sensor.")
         XCTAssertEqual(decide(0, ago(5), .driving), .parked)
@@ -97,6 +100,18 @@ final class SpokenAlertsTests: XCTestCase {
         let lagging = rig(motion: .driving)
         await lagging.alerts.received(push(items: two, atStop: true, offAgo: 6), appStarted: false)
         XCTAssertEqual(lagging.voice.said, ["Jane texted.", "Bob texted."])
+    }
+
+    func testADriveThatStartsWhileItWaitsForTheGlassesIsNotTheOldOne() async {
+        let rig = rig(motion: .still)
+        rig.bridge.glassesHaveSound = { false }
+        let task = Task { await rig.alerts.received(push(atStop: true, offAgo: 6), appStarted: false) }
+        try? await Task.sleep(nanoseconds: 700_000_000)
+        rig.motion.answer = .driving
+        rig.bridge.glassesHaveSound = { true }
+        await task.value
+        XCTAssertEqual(rig.voice.said, [])
+        XCTAssertEqual(outcomes(rig), [.driving])
     }
 
     func testDrivingOffEndsTheMessageAndOnlyWhatWasSaidIsHeard() async {
@@ -250,9 +265,9 @@ final class SpokenAlertsTests: XCTestCase {
 
         await rig.alerts.readLast()
         XCTAssertEqual(rig.voice.said, [WavesLine.nothingToRead])
-        await rig.alerts.received(push(items: [["ids": ["text:1"], "say": "Jane texted.", "more": "Jane wrote: The gate is open. Please close it."], ["ids": ["house:pet:1"], "say": "Pets: 2 dogs."]]), appStarted: false)
+        await rig.alerts.received(push(items: [["ids": ["text:1"], "say": "Jane texted.", "more": "Jane wrote: The gate is open. Please close it."], ["ids": ["house:pet:1"], "say": "Pets: 2 dogs."]], atStop: true, offAgo: 6), appStarted: false)
         rig.voice.said = []
-        rig.motion.answer = .driving // The sensor lags right after he parked; the alert he just heard proves the stop.
+        rig.motion.answer = .driving // The sensor lags right after he parked; the truck proves the stop.
         await rig.alerts.readLast()
         XCTAssertEqual(rig.voice.said, ["Jane wrote: The gate is open.", "Please close it."])
         rig.voice.said = []
@@ -271,16 +286,12 @@ final class SpokenAlertsTests: XCTestCase {
         await rig.alerts.readLast()
         XCTAssertEqual(rig.voice.said, [], "Never while driving.")
     }
-    func testReadingItOutAddsNoTimeToTheTrust() async {
-        let rig = rig()
-        rig.alerts.pressTrust = 2
+    func testDrivingOffBetweenTheAlertAndThePressStaysSilent() async {
+        let rig = rig(motion: .still)
         await rig.alerts.received(push(), appStarted: false)
-        rig.motion.answer = .driving
         rig.voice.said = []
+        rig.motion.answer = .driving
         await rig.alerts.readLast()
-        XCTAssertEqual(rig.voice.said, ["Jane wrote: The gate is open."])
-        try? await Task.sleep(nanoseconds: 2_100_000_000)
-        await rig.alerts.readLast()
-        XCTAssertEqual(rig.voice.said.count, 1, "The sensor says he drives, and the alert is too long ago.")
+        XCTAssertEqual(rig.voice.said, [])
     }
 }
