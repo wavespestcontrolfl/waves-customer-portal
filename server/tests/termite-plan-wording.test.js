@@ -12,7 +12,7 @@ test('the app FAQ is true for a yearly and a quarterly plan, and names the stati
   try {
     const { categories } = await (await fetch(`http://127.0.0.1:${server.address().port}/feed/faq`)).json();
     const { a } = categories.flatMap((c) => c.questions).find(({ q }) => /bait stations be checked/.test(q));
-    expect(a).toMatch(/once a year/);
+    expect(a).toMatch(/every station we can reach once a year/);
     expect(a).toMatch(/quarterly, we check every three months/);
     expect(a).toMatch(/Trelona/);
     expect(JSON.stringify(categories)).not.toMatch(/Sentricon/);
