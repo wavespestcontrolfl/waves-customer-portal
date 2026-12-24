@@ -17,11 +17,17 @@ function channelsLeftOut(channels) {
   return count > 0 && `${count} ${count === 1 ? "channel" : "channels"} under ${FEW} customers left out`;
 }
 
+// Channels too small to judge never count as making no profit.
+function profitLeader(top, channels) {
+  if (top?.profitAfterCost > 0) return `${top.source} leads`;
+  if (!top) return channels.some((c) => plans(c) > 0) ? "Too few customers to compare" : "No plan customers won yet";
+  return `No channel with ${FEW} customers made a profit`;
+}
+
 function profitByChannel(channels) {
   const rows = channels.filter((c) => plans(c) >= FEW).sort((a, b) => b.profitAfterCost - a.profitAfterCost);
-  const top = rows[0];
   return {
-    name: "Profit", say: top?.profitAfterCost > 0 ? `${top.source} leads` : "No channel has made a profit yet", sub: "First-year profit by channel, last 90 days",
+    name: "Profit", say: profitLeader(rows[0], channels), sub: "First-year profit by channel, last 90 days",
     rows: rows.map((c) => channelRow(c, c.profitAfterCost, money(c.profitAfterCost))), note: channelsLeftOut(channels),
   };
 }
@@ -30,7 +36,7 @@ function valueByChannel(channels, { blendedLtv: ltv, blendedLtvCac: times }) {
   const each = (c) => c.planLifetimeValue / plans(c);
   const rows = channels.filter((c) => plans(c) >= FEW && c.planLifetimeValue != null).sort((a, b) => each(b) - each(a));
   return {
-    name: "LTV", say: ltv == null ? "No paid customers yet" : `${money(ltv)} a customer${times == null ? "" : `, ${times}x the cost`}`, sub: "First-year profit per plan customer, last 90 days",
+    name: "LTV", say: ltv == null ? "No paid customers yet" : `${money(ltv)} a paid customer${times == null ? "" : `, ${times}x the cost`}`, sub: "First-year profit per plan customer, last 90 days",
     rows: rows.map((c) => channelRow(c, each(c), money(each(c)))), note: channelsLeftOut(channels),
   };
 }
@@ -81,7 +87,8 @@ function columnColor({ ownerProfitPct, ownerPayCounted }) {
 
 function costSlide({ spend, revenue, month, ownerPayCounted }) {
   const sub = `Where each $100 went, ${monthName(month)}`;
-  if (!spend || !(revenue > 0)) return { name: "Costs", say: "No costs recorded yet", sub };
+  if (!spend) return { name: "Costs", say: "Breakdown unavailable", sub };
+  if (!(revenue > 0)) return { name: "Costs", say: "No revenue that month", sub };
   const row = (key, label, color) => ({ key, label, amount: Math.max(0, spend[key]), value: money((spend[key] / revenue) * 100), color });
   const costs = SPEND_LABELS.filter(([key]) => spend[key] > 0).map(([key, label]) => row(key, label, CHART_BAR_SOFT)).sort((a, b) => b.amount - a.amount);
   return {

@@ -20,7 +20,7 @@ describe("customers won", () => {
     const { Profit, LTV } = customers(capAlloc);
     expect(Profit).toMatchObject({ say: "Google Business leads", note: "1 channel under 5 customers left out" });
     expect(rows(Profit)).toEqual([["Google Business (25)", "$2,500"], ["Google Ads (9)", "$900"]]);
-    expect(LTV.say).toBe("$540 a customer, 8.6x the cost");
+    expect(LTV.say).toBe("$540 a paid customer, 8.6x the cost");
   });
 
   it("leads the costs with money that won nobody, and marks a cost that is not all recorded", () => {
@@ -34,9 +34,15 @@ describe("customers won", () => {
     expect(customers(capAlloc).New.rows).toHaveLength(3);
   });
 
+  it("never says channels too small to judge made no profit", () => {
+    const say = (...channels) => customers({ ...capAlloc, channels }).Profit.say;
+    expect(say(channel("Yard sign", 2))).toBe("Too few customers to compare");
+    expect(say(channel("Yard sign", 2), channel("Google Ads", 9, { profitAfterCost: -50 }))).toBe("No channel with 5 customers made a profit");
+  });
+
   it("names no winner when nothing was won, and tells loading from failed", () => {
     const none = customers({ headline: { blendedCac: null, blendedLtv: null, blendedLtvCac: null }, channels: [] });
-    expect([none.Profit.say, none.LTV.say, none.Cost.say, none.New.say]).toEqual(["No channel has made a profit yet", "No paid customers yet", "No paid customers yet", "0 plan customers won"]);
+    expect([none.Profit.say, none.LTV.say, none.Cost.say, none.New.say]).toEqual(["No plan customers won yet", "No paid customers yet", "No paid customers yet", "0 plan customers won"]);
     expect(customers(null).Profit.say).toBe("Loading");
     expect(customers(null, { capAlloc: new Error("x") }).Profit.say).toBe("Unavailable");
   });
@@ -58,6 +64,7 @@ describe("profit", () => {
     expect(Costs.note).toBe("Your pay is not fully counted yet");
     expect(rows(Costs).at(-1)[0]).toBe("Profit before your pay");
     expect(profit([month(11, -4)]).Month).toMatchObject({ say: "You lost 4% after your pay", tone: "bad" });
+    expect(profit([{ ...month(11, 14), spend: null }]).Costs.say).toBe("Breakdown unavailable");
     expect(profit([]).Month.say).toBe("No data yet");
   });
 });

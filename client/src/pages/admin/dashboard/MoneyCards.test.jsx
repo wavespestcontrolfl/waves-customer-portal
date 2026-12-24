@@ -79,6 +79,11 @@ describe("buildMoneyCards", () => {
     expect(Kept.rows.map((row) => row.value)).toEqual(["$9,901", "$1,299"]);
   });
 
+  it("calls equal adds and losses even, and says when what was kept is missing", () => {
+    const { Changes, Kept } = slides({ ...values, recurringPlansBridge: { months: [plan("12", 12000, 200, 200, true)] } }).recurring;
+    expect([Changes.say, Kept.say]).toEqual(["Added and lost plans are even", "No data yet"]);
+  });
+
   it("names the lowest cash week, and marks a balance below zero", () => {
     const { Weeks } = slides(values).cash;
     expect(Weeks).toMatchObject({ say: "Cash short the week of Jan 3", tone: "bad", sub: "Cash at the end of each week, next 2 weeks", note: "Booked work only." });

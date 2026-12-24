@@ -64,7 +64,7 @@ const share = (part, whole) => `${Math.round((part / whole) * 100)}%`;
 
 function serviceRows(name, services, when, note) {
   const ranked = inOrder(services);
-  if (!ranked.length) return { name, say: "No completed work yet", sub: `Completed work by service, ${when}`, note };
+  if (!ranked.length) return { name, say: "No priced work yet", sub: `Completed work by service, ${when}`, note };
   const total = sum(ranked, ([, amount]) => amount);
   return {
     name, note, say: `${serviceName(ranked[0][0])} is ${share(ranked[0][1], total)} of the work`, sub: `Completed work by service, ${when}: ${money(total)}`,
@@ -123,8 +123,14 @@ function planSteps(now) {
   };
 }
 
+function againstLost(net) {
+  if (Math.round(net) === 0) return "Added and lost plans are even";
+  return net < 0 ? "Lost plans beat added plans" : "Added plans beat lost plans";
+}
+
 // Of the plan dollars coming in a year ago, what still comes in.
 function keptSlide(kept) {
+  if (!kept) return blank("Kept", {});
   if (kept?.pct == null) return { name: "Kept", say: "No plans that old yet", sub: "Plan dollars from a year ago" };
   const left = Math.max(0, kept.monthly - kept.keptMonthly);
   return {
@@ -146,7 +152,7 @@ function recurringSlides({ recurringPlansBridge: bridge }, errors) {
   return [
     { name: "Month", say: change(now.net, "this month"), tone: bad(now.net), sub: `${money(now.monthly)} a month. ${moved(now)}`, floor, columns,
       note: floor > 0 && `Columns start at ${money(floor)}` },
-    { name: "Changes", say: net < 0 ? "Lost plans beat added plans" : "Added plans beat lost plans", tone: bad(net), sub: `Plan dollars by month. ${moved({ added: { count: added }, lost: { count: lost } })}`,
+    { name: "Changes", say: againstLost(net), tone: bad(net), sub: `Plan dollars by month. ${moved({ added: { count: added }, lost: { count: lost } })}`,
       legend: [["Added", CHART_BAR], ["Lost", CHART_ALERT]],
       columns: months.map((m) => ({
         ...monthColumn(m.month, isLast(m)), value: signedMoney(m.net), text: signedMoney(m.net),
