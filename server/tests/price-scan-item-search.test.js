@@ -8,7 +8,7 @@ const offer = (rest = {}) => ({
   availability: 'in_stock', source_url: 'https://store.example/taurus', shipping: { amount: 0, basis: 'free' }, ...rest,
 });
 // The real matching, with each store's page answer given here.
-const search = (answers) => searchStores(item, Object.keys(answers).map((name) => ({ vendor_id: name, name })), {
+const search = (answers, wanted = item) => searchStores(wanted, Object.keys(answers).map((name) => ({ vendor_id: name, name })), {
   scan: (product, vendors) => scanProduct(product, vendors, {
     fetchCandidate: async (_adapter, vendor) => {
       const answer = answers[vendor.name];
@@ -29,10 +29,16 @@ test('says found, not found, blocked and error apart', async () => {
   expect(result.best).toBe('A');
 });
 
-test('a price without this product\'s EPA number is not a price for it', async () => {
-  const result = await search({ A: offer({ text: 'EPA Reg. No. 999-1' }), B: offer({ text: '' }) });
-  expect(result.stores.map((row) => [row.status, row.offer])).toEqual([['not_found', null], ['not_found', null]]);
+test('a page with only the name is a link to open, with no price; another product is not found', async () => {
+  const result = await search({ A: offer({ text: '' }), B: offer({ name: 'Synthetic Repellent', text: '' }) });
+  expect(result.stores.map((row) => [row.status, row.offer, row.url])).toEqual([['unproven', null, 'https://store.example/taurus'], ['not_found', null, null]]);
   expect(result.best).toBeNull();
+});
+
+test('with the pack size given, the name and size prove a price whose page prints no EPA number', async () => {
+  const result = await search({ A: offer({ text: '' }), B: offer({ text: '', quantity: '20 oz' }) }, { ...item, quantity: '78 oz' });
+  expect(store(result, 'A')).toMatchObject({ status: 'found', offer: { priceUsd: 100, epaOnPage: false } });
+  expect(store(result, 'B')).toMatchObject({ status: 'unproven', offer: null });
 });
 
 test('a guessed delivery cost is no number and never the best, however low the price', async () => {
