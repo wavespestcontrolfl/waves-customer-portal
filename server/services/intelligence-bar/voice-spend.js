@@ -85,7 +85,8 @@ async function payForCall(params, call) {
   if (!wallet) return call();
   if (wallet.state !== 'open') throw Wallet.unpaid('This spoken command is not open');
   if (Wallet.searchesWeb(params)) throw Wallet.unpaid('A web search has no known price before it runs');
-  const claim = await reserve({ lane: wallet.lane, model: params.model, maxInputTokens: mostTokens(params), maxOutputTokens: params.max_tokens, cached: true, keepUsd: wallet.keepUsd, taskId: wallet.taskId });
+  const claim = await reserve({ lane: wallet.lane, model: params.model, maxInputTokens: mostTokens(params), maxOutputTokens: params.max_tokens, cached: true, keepUsd: wallet.keepUsd, taskId: wallet.taskId })
+    .catch((err) => { throw Object.assign(err, { notSent: true }); }); // our database, not the provider
   if (claim.refused) {
     refuse(wallet, claim);
     throw Wallet.unpaid('The monthly limit for spoken commands is reached', 'SPOKEN_LIMIT');

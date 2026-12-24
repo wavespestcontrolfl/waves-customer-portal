@@ -381,6 +381,40 @@ suite('the glasses pass and the money of a long answer', () => {
       }
     });
 
+    test('the database fails while the money is reserved: no call, and no provider is blamed', async () => {
+      const { tagModelCallError, isModelCallError } = require('../services/intelligence-bar/model-failure');
+      const call = jest.fn(async () => message());
+      const err = await inWallet(async () => {
+        const down = jest.spyOn(require('../services/llm-cost'), 'loadPrices').mockRejectedValueOnce(new Error('database down'));
+        try { return await Spend.payForCall(params, call).catch((e) => e); } finally { down.mockRestore(); }
+      });
+      expect(err).toMatchObject({ message: 'database down', notSent: true });
+      expect(isModelCallError(tagModelCallError(err))).toBe(false);
+      expect(call).not.toHaveBeenCalled();
+    });
+
+    test('a chain whose every call was refused here is no provider failure in the daily count', async () => {
+      const metrics = require('../services/llm-dispatch-metrics');
+      const { dispatchWithFallback } = require('../services/llm/call');
+      const counted = jest.spyOn(metrics, 'recordDispatch').mockImplementation(() => {});
+      const realFetch = global.fetch;
+      const keys = { OPENAI_API_KEY: process.env.OPENAI_API_KEY, GEMINI_API_KEY: process.env.GEMINI_API_KEY };
+      Object.assign(process.env, { OPENAI_API_KEY: 'made-up', GEMINI_API_KEY: 'made-up' });
+      global.fetch = jest.fn(async () => ({ ok: false, status: 500, text: async () => 'down', json: async () => ({}), headers: new Map() }));
+      const chain = () => dispatchWithFallback({ name: 'glassesRefused', primary: { provider: 'openai', model: 'gpt-5.4' }, fallback: { provider: 'gemini', model: 'gemini-3.8-flash' } }, { text: 'x', maxTokens: 100 });
+      try {
+        const refused = await Wallet.within({ ...wallet, state: 'open', left: 0, mostFor: () => 1 }, chain);
+        expect(refused.failures.map(({ reason }) => reason)).toEqual(['not_sent', 'not_sent']);
+        expect(global.fetch).not.toHaveBeenCalled();
+        expect(counted).not.toHaveBeenCalled();
+        await chain(); // asked and failed: counted
+        expect(counted).toHaveBeenCalledTimes(1);
+      } finally {
+        counted.mockRestore(); global.fetch = realFetch;
+        for (const [key, value] of Object.entries(keys)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+      }
+    });
+
     test('the knowledge search uses words only: an embedding call has no reserve', async () => {
       const { embedQuery } = require('../services/llm/embed');
       const realFetch = global.fetch;
