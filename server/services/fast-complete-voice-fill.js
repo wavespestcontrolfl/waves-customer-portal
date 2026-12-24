@@ -688,6 +688,7 @@ function readNumber(tokens, i) {
 function readUnit(tokens, i) {
   if ((tokens[i] === 'fl' || tokens[i] === 'fluid') && own(UNIT_WORDS, tokens[i + 1]) === 'oz') return { unit: 'fl_oz', length: 2 };
   if (tokens[i] === 'linear' && own(UNIT_WORDS, tokens[i + 1]) === 'ft') return { unit: 'ft', length: 2 };
+  if (tokens[i] === 'bait' && own(UNIT_WORDS, tokens[i + 1]) === 'block') return { unit: 'block', length: 2 };
   const unit = own(UNIT_WORDS, tokens[i]);
   return unit ? { unit, length: 1 } : { unit: null, length: 0 };
 }
@@ -1241,13 +1242,14 @@ function heardUnit(spoken, product) {
 // stations are named one way at most: "eight blocks in four stations". Any other mention of a
 // station, or a word like each or per, leaves the count to the tech.
 const BLOCKS_IN_STATIONS = /\bblocks?(?: of(?: \w+){1,4}?)? (?:in|into|across) (\w+) (?:\w+ )?(?:stations|boxes)\b/;
-const STATION_OR_RATE = /\b(?:stations?|box(?:es)?|placements?|each|every|apiece|per|times|x|blocks? an?)\b/;
+const BLOCK_RATE = /\b(?:each|every|apiece|per|times|x|blocks? an?)\b/;
+const STATION_WORD = /\b(?:stations?|box(?:es)?|placements?)\b/;
 function countsBlocks(q, product, world) {
   const { from, to } = sentenceSpan(q, world);
   const sentence = world.tokens.slice(from, to).join(' ');
   const stations = BLOCKS_IN_STATIONS.exec(sentence)?.[1];
   if (stations && !(q.value >= readNumber([stations], 0)?.value)) return false; // "two blocks in four stations" is two in each
-  if (STATION_OR_RATE.test(sentence.replace(BLOCKS_IN_STATIONS, ''))) return false;
+  if (BLOCK_RATE.test(sentence) || STATION_WORD.test(sentence.replace(BLOCKS_IN_STATIONS, ''))) return false;
   return q.unit === 'block'
     || (q.unit === null && world.mentions.some((m) => m.id === product.id && m.start === q.end && world.tokens[m.end] === 'blocks'));
 }
