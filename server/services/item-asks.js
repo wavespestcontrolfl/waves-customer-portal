@@ -124,14 +124,15 @@ async function shape(row, isAdmin) {
 // active: what is still open, and for a technician also what was answered lately, so they see the answer. all: everything.
 // Anything else is one status, as on the restock queue.
 async function listAsks({ isAdmin, technicianId, status = 'active' }) {
-  const query = db('item_asks').orderBy('created_at', 'desc').limit(LIST_LIMIT);
+  const query = db('item_asks').orderBy('created_at', 'desc');
   if (!isAdmin) query.where({ technician_id: technicianId });
   if (status === 'active') {
     query.where((q) => {
       q.where({ status: 'open' });
       if (!isAdmin) q.orWhereRaw(`closed_at > now() - interval '${ANSWER_DAYS} days'`);
     });
-  } else if (status !== 'all') query.where({ status: String(status) });
+  } else if (status === 'all') query.limit(LIST_LIMIT); // only the full history is cut: an open ask always shows
+  else query.where({ status: String(status) });
   return Promise.all((await query).map((row) => shape(row, isAdmin)));
 }
 

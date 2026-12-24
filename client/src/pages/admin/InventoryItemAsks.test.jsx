@@ -70,6 +70,17 @@ describe('a technician', () => {
     expect(within(list).getByRole('listitem')).toHaveTextContent('wasp foam2 \u00b7 Dec 23Asked');
     expect(within(list).queryByRole('button')).toBeNull();
   });
+
+  it('asks before a tab change drops an ask that was not sent', async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirm);
+    mount('technician');
+    fireEvent.click(await screen.findByRole('button', { name: 'Not listed? Ask for it' }));
+    fireEvent.change(screen.getByLabelText('Why (optional)'), { target: { value: 'The old one leaks' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Forecast' }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('Why (optional)')).toHaveValue('The old one leaks');
+  });
 });
 
 describe('the office', () => {

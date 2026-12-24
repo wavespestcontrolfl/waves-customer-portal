@@ -26,6 +26,7 @@ import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from ".
 import { BrandLogo, BrandName, MakerName } from "../../components/admin/BrandLogo";
 import VendorCancellationDialog from "../../components/admin/VendorCancellationDialog";
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
+import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
 import { ItemAskList } from "./InventoryItemAsks";
 import { OrderAddCard } from "./InventoryOrderSection";
 import { editAmount, UsageForm, UsageLines, UsageServiceCard } from "./InventoryUsageSection";
@@ -300,7 +301,7 @@ export default function InventoryPage() {
   const setTab = useCallback(
     (nextTab) => {
       const normalizedTab = allowedTab(nextTab, isAdminRole);
-      if (normalizedTab === tab) return;
+      if (normalizedTab === tab || !confirmLeaveIfGuarded()) return;
       const next = new URLSearchParams(searchParams);
       next.set("tab", normalizedTab);
       next.delete("ask");

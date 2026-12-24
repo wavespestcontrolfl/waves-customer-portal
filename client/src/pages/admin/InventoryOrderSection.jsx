@@ -6,6 +6,7 @@ import { Camera, Minus, Plus } from "lucide-react";
 import { PhotoTray, useDraftPhotos } from "../../components/admin/StaffChat";
 import { ActionFeedback, Button, Card, Field, Input, Radio, SearchInput, cn } from "../../components/ui";
 import { adminFetch as adminFetchFile } from "../../utils/admin-fetch";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { uuid } from "../../utils/ibSession";
 import { LoadRetry, adminFetch, unitText } from "./inventoryCompactHelpers";
 
@@ -162,6 +163,8 @@ function AskForm({ typed, onCancel, onSent }) {
   const [error, setError] = useState("");
   const draft = useDraftPhotos(setError);
   const { sending, send } = useSendAsk(onSent, setError);
+  // A slow upload left halfway would lose the photos, and a second try could reach the office twice.
+  useUnsavedLeaveGuard(sending || draft.photos.length > 0 || Boolean(reason), "Leave? This ask has not been sent.");
   const ready = name.trim() && kind && Number(count) >= 1 && !draft.preparing;
   return (
     <form className="grid gap-3" aria-label="Ask for something not listed"
