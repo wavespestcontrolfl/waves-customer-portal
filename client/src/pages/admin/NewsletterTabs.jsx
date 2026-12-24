@@ -87,7 +87,7 @@ function parseSubscriberCsv(text) {
   const indexOf = (...keys) =>
     headers.findIndex((header) => keys.includes(header));
   const emailIndex = indexOf("email", "emailaddress");
-  if (emailIndex < 0) throw new Error("CSV needs an email column");
+  if (emailIndex < 0) throw new Error("This file needs an email column.");
   const firstIndex = indexOf("firstname", "first");
   const lastIndex = indexOf("lastname", "last");
   return rows
@@ -982,46 +982,165 @@ function AddSubscriberDialog({ open, onClose, onAdded }) {
   );
 }
 
+const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+// What an import did, from the route's counts.
+function importAnswer({ inserted = 0, skipped = 0, confirmationsQueued: queued = 0 }, preConsented) {
+  const parts = [preConsented ? `Added ${plural(inserted, "subscriber")}.` : `Added ${inserted.toLocaleString()} as pending.`];
+  if (queued) parts.push(`${plural(queued, "confirmation email")} ${queued === 1 ? "is" : "are"} going out.`);
+  if (skipped) parts.push(`Skipped ${skipped.toLocaleString()}: already on the list, repeated or not valid.`);
+  return parts.join(" ");
+}
+// Import: pick a CSV, then one question that holds the consent choice and says
+// who gets a confirmation email. `onDone` gets the line that says what happened.
+function ImportSubscribers({ onDone }) {
+  const [subscribers, setSubscribers] = useState(null);
+  const [preConsented, setPreConsented] = useState(false);
+  const [error, setError] = useState("");
+  const [importing, setImporting] = useState(false);
+  const inputRef = useRef(null);
+  const inFlightRef = useRef(false);
+  const close = () => {
+    if (inFlightRef.current) return;
+    setSubscribers(null);
+    setError("");
+  };
+  const importCsv = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const parsed = parseSubscriberCsv(await file.text());
+      if (!parsed.length) throw new Error("No addresses were found in this file.");
+      setPreConsented(false);
+      setSubscribers(parsed);
+    } catch (e) {
+      onDone(e.message, true);
+    }
+  };
+  const confirmImport = async () => {
+    if (!subscribers || inFlightRef.current) return;
+    inFlightRef.current = true;
+    setImporting(true);
+    setError("");
+    try {
+      const result = await adminFetch("/admin/newsletter/subscribers/import", {
+        method: "POST",
+        body: JSON.stringify({ subscribers, source: "admin_import", preConsented }),
+      });
+      setSubscribers(null);
+      onDone(importAnswer(result, preConsented));
+    } catch (e) {
+      // A refused file comes back as a sentence; anything else is a fault to try again.
+      setError(e.status === 400 ? e.message : "Could not import this file. Try again.");
+    } finally {
+      inFlightRef.current = false;
+      setImporting(false);
+    }
+  };
+  return (
+    <>
+      <Input ref={inputRef} type="file" accept=".csv,text/csv" onChange={importCsv} className="hidden" aria-label="CSV file" />
+      <Button onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); inputRef.current?.click(); }}>
+        <Upload size={14} strokeWidth={1.75} className="mr-2" aria-hidden />
+        Import CSV
+      </Button>
+      <Dialog open={Boolean(subscribers)} onClose={close} size="sm">
+        <DialogHeader>
+          <DialogTitle>Import subscribers?</DialogTitle>
+        </DialogHeader>
+        <form onSubmit={(event) => { event.preventDefault(); confirmImport(); }}>
+          <DialogBody className="space-y-3">
+            <p className="text-ui-body text-ink-secondary">{plural(subscribers?.length || 0, "row")} in this file.</p>
+            <Checkbox label="They already agreed to get our emails" checked={preConsented} disabled={importing}
+              onChange={(event) => setPreConsented(event.target.checked)} />
+            <p className="text-ui-body text-zinc-900">
+              {preConsented
+                ? "Each new address is subscribed right away. No confirmation email goes out."
+                : "Each address that is new, or never got its confirmation email, gets one now and joins the list after they click it."}
+            </p>
+            {error && <ActionFeedback error>{error}</ActionFeedback>}
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="ghost" onClick={close} disabled={importing}>Cancel</Button>
+            <Button type="submit" loading={importing} autoFocus>
+              {preConsented ? "Import" : "Import and email"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </Dialog>
+    </>
+  );
+}
+// The unsubscribe question for one row. It sends the address the row showed, so a
+// row that changed since is refused. `onDone` gets the line that says what happened.
+function UnsubscribeDialog({ target, onClose, onDone }) {
+  const [error, setError] = useState("");
+  const [unsubscribing, setUnsubscribing] = useState(false);
+  const inFlightRef = useRef(false);
+  const close = () => {
+    if (inFlightRef.current) return;
+    setError("");
+    onClose();
+  };
+  const removeSubscriber = async () => {
+    if (!target || inFlightRef.current) return;
+    inFlightRef.current = true;
+    setUnsubscribing(true);
+    setError("");
+    try {
+      const { alreadyUnsubscribed } = await adminFetch(`/admin/newsletter/subscribers/${target.id}`, {
+        method: "DELETE",
+        body: JSON.stringify({ email: target.email }),
+      });
+      onDone(alreadyUnsubscribed ? `${target.email} was already unsubscribed.` : `${target.email} is unsubscribed.`);
+    } catch (e) {
+      if (e.code === "SUBSCRIBER_CHANGED") onDone("This subscriber changed. Nothing was done.", true);
+      else setError("Could not unsubscribe this address. Try again.");
+    } finally {
+      inFlightRef.current = false;
+      setUnsubscribing(false);
+    }
+  };
+  return (
+    <Dialog open={Boolean(target)} onClose={close} size="sm">
+      <DialogHeader>
+        <DialogTitle>Unsubscribe subscriber?</DialogTitle>
+      </DialogHeader>
+      <form onSubmit={(event) => { event.preventDefault(); removeSubscriber(); }}>
+        <DialogBody className="space-y-3">
+          {target && <p className="text-ui-body text-ink-secondary u-nums">Unsubscribe {target.email}?</p>}
+          {error && <ActionFeedback error>{error}</ActionFeedback>}
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="ghost" onClick={close} disabled={unsubscribing}>Cancel</Button>
+          <Button type="submit" loading={unsubscribing} autoFocus>
+            Unsubscribe
+          </Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
+  );
+}
 export function SubscribersView({ mobileActionTarget }) {
   const [subs, setSubs] = useState([]);
   const [counts, setCounts] = useState({});
   const [filter, setFilter] = useState("active");
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
+  const [loadError, setLoadError] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [offset, setOffset] = useState(0);
   const [status, setStatus] = useState("");
   const [statusError, setStatusError] = useState(false);
-  const [importPreConsented, setImportPreConsented] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
-  const [importConfirmation, setImportConfirmation] = useState(null);
-  const [importError, setImportError] = useState("");
-  const [importing, setImporting] = useState(false);
   const [unsubscribeTarget, setUnsubscribeTarget] = useState(null);
-  const [unsubscribeError, setUnsubscribeError] = useState("");
-  const [unsubscribing, setUnsubscribing] = useState(false);
-  const importInputRef = useRef(null);
   const subscribersAbortRef = useRef(null);
-  const importInFlightRef = useRef(false);
-  const unsubscribeInFlightRef = useRef(false);
 
   const showStatus = (message, error = false) => {
     setStatus(message);
     setStatusError(error);
   };
-  const closeImportDialog = () => {
-    if (importInFlightRef.current) return;
-    setImportConfirmation(null);
-    setImportError("");
-  };
-  const closeUnsubscribeDialog = () => {
-    if (unsubscribeInFlightRef.current) return;
-    setUnsubscribeTarget(null);
-    setUnsubscribeError("");
-  };
-
   // Initial / filter-changed fetch — resets the list. Re-runs whenever
   // the filter or search query changes (via the useEffect below). Each run
   // gets a new controller, which loadMore uses to drop a page that belongs
@@ -1032,7 +1151,7 @@ export function SubscribersView({ mobileActionTarget }) {
     subscribersAbortRef.current = controller;
     setLoading(true);
     setLoadingMore(false);
-    setLoadError("");
+    setLoadError(false);
     const qs = subscriberQuery(filter, q, 0);
     adminFetch(`/admin/newsletter/subscribers?${qs}`, { signal: controller.signal })
       .then((d) => {
@@ -1049,16 +1168,23 @@ export function SubscribersView({ mobileActionTarget }) {
         // failure shows with Retry instead of reading as an empty filter.
         setSubs([]);
         setHasMore(false);
-        setLoadError(e.message || "Subscribers could not be loaded.");
+        setLoadError(true);
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
   }, [filter, q]);
   useEffect(() => {
+    // A new search or state starts clean: the line from an earlier action goes.
+    setStatus("");
     load();
     return () => subscribersAbortRef.current?.abort();
   }, [load]);
+  // What an action did: its line, then the list as it is now.
+  const acted = (message, error) => {
+    showStatus(message, error);
+    load();
+  };
   const loadMore = async () => {
     // The list's controller stands for its query: load() aborts and
     // replaces it on every filter or search change (and on unmount), so a
@@ -1077,9 +1203,9 @@ export function SubscribersView({ mobileActionTarget }) {
       setSubs((prev) => [...prev, ...next]);
       setOffset((cur) => cur + next.length);
       setHasMore(next.length === SUBSCRIBERS_PAGE_SIZE);
-    } catch (e) {
+    } catch {
       if (stale()) return;
-      showStatus("Load more failed: " + e.message, true);
+      showStatus("More subscribers could not be loaded. Try again.", true);
     } finally {
       if (!stale()) setLoadingMore(false);
     }
@@ -1110,62 +1236,8 @@ export function SubscribersView({ mobileActionTarget }) {
       a.remove();
       URL.revokeObjectURL(url);
       showStatus("CSV downloaded.");
-    } catch (e) {
-      showStatus("Export failed: " + e.message, true);
-    }
-  };
-  const importCsv = async (event) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    try {
-      const subscribers = parseSubscriberCsv(await file.text());
-      if (!subscribers.length) throw new Error("No subscriber rows found");
-      setImportError("");
-      setImportConfirmation({ subscribers, preConsented: importPreConsented });
-    } catch (e) {
-      showStatus("Import failed: " + e.message, true);
-    }
-  };
-  const confirmImport = async () => {
-    if (!importConfirmation || importInFlightRef.current) return;
-    importInFlightRef.current = true;
-    setImporting(true);
-    setImportError("");
-    const { subscribers, preConsented } = importConfirmation;
-    try {
-      const result = await adminFetch("/admin/newsletter/subscribers/import", {
-        method: "POST",
-        body: JSON.stringify({ subscribers, source: "admin_import", preConsented }),
-      });
-      showStatus(
-        `Imported ${result.inserted.toLocaleString()} subscriber${result.inserted === 1 ? "" : "s"}; ${result.skipped.toLocaleString()} skipped or already present.`,
-      );
-      setImportConfirmation(null);
-      load();
-    } catch (e) {
-      setImportError("Import failed: " + e.message);
-    } finally {
-      importInFlightRef.current = false;
-      setImporting(false);
-    }
-  };
-  const removeSubscriber = async () => {
-    if (!unsubscribeTarget || unsubscribeInFlightRef.current) return;
-    unsubscribeInFlightRef.current = true;
-    setUnsubscribing(true);
-    setUnsubscribeError("");
-    try {
-      await adminFetch(`/admin/newsletter/subscribers/${unsubscribeTarget.id}`, {
-        method: "DELETE",
-      });
-      setUnsubscribeTarget(null);
-      load();
-    } catch (e) {
-      setUnsubscribeError("Failed: " + e.message);
-    } finally {
-      unsubscribeInFlightRef.current = false;
-      setUnsubscribing(false);
+    } catch {
+      showStatus("Could not build the CSV. Try again.", true);
     }
   };
   return (
@@ -1184,39 +1256,7 @@ export function SubscribersView({ mobileActionTarget }) {
             </p>{" "}
           </div>{" "}
           <div className="flex items-center gap-2 flex-wrap">
-            <Input
-              ref={importInputRef}
-              type="file"
-              accept=".csv,text/csv"
-              onChange={importCsv}
-              className="hidden"
-              aria-label="Existing opt-in consent"
-            />
-            <label
-              className="inline-flex items-center gap-1.5 text-ui-body text-ink-secondary"
-              title="Leave unchecked for unverified lists; they remain pending and cannot receive campaigns."
-            >
-              <Checkbox
-                checked={importPreConsented}
-                onChange={(e) => setImportPreConsented(e.target.checked)}
-                className="shrink-0"
-              />
-              Existing opt-in consent
-            </label>
-            <Button
-              onClick={(event) => {
-                event.currentTarget.focus({ preventScroll: true });
-                importInputRef.current?.click();
-              }}
-            >
-              <Upload
-                size={14}
-                strokeWidth={1.75}
-                className="mr-2"
-                aria-hidden
-              />
-              Import CSV
-            </Button>{" "}
+            <ImportSubscribers onDone={(message, error) => (error ? showStatus(message, true) : acted(message))} />{" "}
             <Button onClick={exportCsv}>
               {" "}
               <Download
@@ -1278,20 +1318,21 @@ export function SubscribersView({ mobileActionTarget }) {
             {status}
           </ActionFeedback>
         )}
-        {loading ? (
+        {loading && !subs.length ? (
           <div className="text-ui-body text-ink-secondary p-6 text-center">
             Loading…
           </div>
         ) : loadError ? (
           <ActionFeedback error onRetry={load} className="m-4">
-            Subscribers could not be loaded: {loadError}
+            Subscribers could not be loaded.
           </ActionFeedback>
         ) : subs.length === 0 ? (
           <div className="text-ui-body text-ink-secondary p-8 text-center">
             No subscribers in this filter.
           </div>
         ) : (
-          <div>
+          // Rows of the last list stay while the next one is read; a slow read dims them.
+          <div aria-busy={loading} className={cn("transition-opacity", loading && "opacity-50 delay-300")}>
             {subs.map((s) => (
               <div
                 key={s.id}
@@ -1330,10 +1371,8 @@ export function SubscribersView({ mobileActionTarget }) {
                     type="button"
                     onClick={(event) => {
                       event.currentTarget.focus({ preventScroll: true });
-                      setUnsubscribeError("");
                       setUnsubscribeTarget({ id: s.id, email: s.email });
                     }}
-                    className=""
                     variant="ghost"
                   >
                     Unsubscribe
@@ -1341,7 +1380,7 @@ export function SubscribersView({ mobileActionTarget }) {
                 )}
               </div>
             ))}
-            {hasMore && (
+            {hasMore && !loading && (
               <div className="px-5 py-4 text-center">
                 {" "}
                 <Button
@@ -1366,65 +1405,13 @@ export function SubscribersView({ mobileActionTarget }) {
       <AddSubscriberDialog
         open={addOpen}
         onClose={() => setAddOpen(false)}
-        onAdded={(message) => { showStatus(message); load(); }}
+        onAdded={acted}
       />
-      <Dialog
-        open={Boolean(importConfirmation)}
-        onClose={closeImportDialog}
-        size="sm"
-      >
-        <DialogHeader>
-          <DialogTitle>Import subscribers?</DialogTitle>
-        </DialogHeader>
-        <form onSubmit={(event) => { event.preventDefault(); confirmImport(); }}>
-          <DialogBody className="space-y-3">
-            {importConfirmation && (
-              <p className="text-ui-body text-ink-secondary">
-                Import {importConfirmation.subscribers.length.toLocaleString()} subscriber rows as{" "}
-                {importConfirmation.preConsented
-                  ? "active and immediately mailable"
-                  : "pending confirmation"}?
-              </p>
-            )}
-            {importError && <ActionFeedback error>{importError}</ActionFeedback>}
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="ghost" onClick={closeImportDialog} disabled={importing}>
-              Cancel
-            </Button>
-            <Button type="submit" loading={importing} autoFocus>
-              Import subscribers
-            </Button>
-          </DialogFooter>
-        </form>
-      </Dialog>
-      <Dialog
-        open={Boolean(unsubscribeTarget)}
-        onClose={closeUnsubscribeDialog}
-        size="sm"
-      >
-        <DialogHeader>
-          <DialogTitle>Unsubscribe subscriber?</DialogTitle>
-        </DialogHeader>
-        <form onSubmit={(event) => { event.preventDefault(); removeSubscriber(); }}>
-          <DialogBody className="space-y-3">
-            {unsubscribeTarget && (
-              <p className="text-ui-body text-ink-secondary u-nums">
-                Unsubscribe {unsubscribeTarget.email}?
-              </p>
-            )}
-            {unsubscribeError && <ActionFeedback error>{unsubscribeError}</ActionFeedback>}
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="ghost" onClick={closeUnsubscribeDialog} disabled={unsubscribing}>
-              Cancel
-            </Button>
-            <Button type="submit" loading={unsubscribing} autoFocus>
-              Unsubscribe
-            </Button>
-          </DialogFooter>
-        </form>
-      </Dialog>
+      <UnsubscribeDialog
+        target={unsubscribeTarget}
+        onClose={() => setUnsubscribeTarget(null)}
+        onDone={(message, error) => { setUnsubscribeTarget(null); acted(message, error); }}
+      />
     </UiSurface>
   );
 }

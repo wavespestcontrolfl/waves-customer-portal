@@ -27036,10 +27036,10 @@
       },
       "baselineFingerprint": "rmoQCxRwTCjuyQbaSCWw1nBxVtOlRwa6esujkJcsCQ4",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "VHbeW9v3FfRLSIhL8llurgh3HMYguAnfwf-S5bi6BwU",
+      "reviewedFingerprint": "vQwmFOFbTLqjwkOXMs62mWVX-86K_NBxDOfZZoiLlDQ",
       "exception": {
-        "review": "2026-09-12 subscriber dialog presentation migration; endpoint, method, and subscriber-id path semantics retained.",
-        "reason": "The existing unsubscribe mutation remains unsupported by Intelligence Bar; this change only replaces its native confirmation with a reviewed dialog."
+        "review": "2026-09-12 subscriber dialog presentation migration; endpoint, method, and subscriber-id path semantics retained. 2026-12-24: the same request now also sends the address the row showed, so the server refuses a row that changed since (409 SUBSCRIBER_CHANGED); endpoint and method unchanged.",
+        "reason": "The existing unsubscribe mutation remains unsupported by Intelligence Bar; the 2026-09-12 change only replaced its native confirmation with a reviewed dialog, and the 2026-12-24 change only adds the address check."
       }
     },
     {
