@@ -265,20 +265,11 @@ describe('the list reads like Inventory', () => {
     expect(row).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it('adds a photo to an opened item, and the row shows it', async () => {
-    rows = [METER, DUSTER];
+  it('an opened item offers no way to upload a picture', async () => {
+    rows = [{ ...METER, photoUrl: 'https://signed.example/a' }];
     mountAssets();
-    const name = await screen.findByText(METER.name);
-    const row = name.closest('button');
-    expect(row.querySelector('img')).toBeNull();
-    fireEvent.click(row);
-    expect(screen.getByRole('button', { name: 'Add photo' })).toBeInTheDocument();
-    rows = [{ ...METER, photoUrl: 'https://signed.example/a' }, DUSTER];
-    fireEvent.change(screen.getByLabelText(`Photo of ${METER.name}`), { target: { files: [new File(['synthetic'], 'meter.jpg', { type: 'image/jpeg' })] } });
-    await screen.findByRole('button', { name: 'Replace photo' });
-    const [url, init] = fetch.mock.calls.find(([path]) => String(path).endsWith('/photo'));
-    expect(String(url)).toContain(`/admin/equipment/equipment/${METER.id}/photo`);
-    expect(init.body.get('photo').name).toBe('meter.jpg');
-    expect(screen.getByText(METER.name).closest('button').querySelector('img')).toHaveAttribute('src', 'https://signed.example/a');
+    fireEvent.click((await screen.findByText(METER.name)).closest('button'));
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /(add|replace) photo/i })).not.toBeInTheDocument();
   });
 });
