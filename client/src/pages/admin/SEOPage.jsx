@@ -1277,6 +1277,12 @@ function BacklinkGapsPanel({ data }) {
   );
 }
 
+// The day of the newest answer on the page. While scans are off, the numbers stop there.
+const lastMeasured = (grid) => {
+  const newest = (grid || []).map((row) => String(row.check_date)).sort().pop();
+  const day = formatETDateOnly(newest, { month: "short", day: "numeric", year: "numeric" });
+  return day ? ` · last measured ${day}` : "";
+};
 function LlmHeaderCard({ llmDash, llmError, llmScanning, scanError, handleLlmScan, canRunSeoActions, onRetry }) {
   return (
     <UiCard className="p-6">
@@ -1287,7 +1293,7 @@ function LlmHeaderCard({ llmDash, llmError, llmScanning, scanError, handleLlmSca
           </h3>
           <p className="text-ui-body text-ink-secondary [margin:0px]">
             {llmDash
-              ? `${llmDash.summary.queriesTracked} active queries observed across ${llmDash.summary.platforms.length} engines`
+              ? `${llmDash.summary.queriesTracked} active queries observed across ${llmDash.summary.platforms.length} engines${lastMeasured(llmDash.grid)}`
               : llmError
                 ? "Observations could not be loaded."
                 : "Loading observations…"}

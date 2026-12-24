@@ -191,6 +191,19 @@ describe("Links, Mentions", () => {
     expect(count(/^synthetic question \d\d/)).toBe(20);
     expect(screen.getAllByRole("button", { name: "Load" })).toHaveLength(2);
   });
+
+  it("says the day of the newest answer, so numbers that have stopped do not read as today's", async () => {
+    const grid = [answers[0], { ...answers[1], check_date: "2026-12-14T00:00:00.000Z" }, answers[2]];
+    answer({ "/admin/seo/llm-mentions": { ...dash, grid } });
+    renderPage("?view=backlinks&linksTab=llm");
+    expect(await screen.findByText("25 active queries observed across 1 engines · last measured Dec 14, 2026")).toBeInTheDocument();
+  });
+
+  it("says no day when there is no answer to date it by", async () => {
+    answer({ "/admin/seo/llm-mentions": { ...dash, grid: [] } });
+    renderPage("?view=backlinks&linksTab=llm");
+    expect(await screen.findByText("25 active queries observed across 1 engines")).toBeInTheDocument();
+  });
 });
 
 describe("Links, Overview", () => {
