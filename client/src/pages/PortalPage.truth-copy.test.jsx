@@ -88,6 +88,45 @@ describe('My Plan tree & shrub card does not invent the retired quarterly cadenc
   });
 });
 
+describe('My Plan termite card is true for a yearly and a quarterly plan', () => {
+  // The card counts this calendar year, so the clock is fixed: a visit days ahead in late December would be next year's.
+  beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); vi.setSystemTime(new Date('2026-06-10T15:00:00Z')); });
+  afterEach(() => vi.useRealTimers());
+  const visit = { id: 'station-check', date: '2026-06-15', serviceType: 'Termite Bait Station Service', status: 'pending', isRecurring: true, isCallback: false };
+
+  it('names no cadence and shows only the real visit', async () => {
+    api.getSchedule.mockResolvedValue({ upcoming: [visit] });
+    api.getNextService.mockResolvedValue({ next: visit });
+    const { container } = render(<MyPlanTab customer={customer} />);
+    await screen.findByText('Included Services');
+    expect(await screen.findByText('Station checks on your plan’s schedule')).toBeInTheDocument();
+    expect(screen.getByText('0/1 applications')).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/Basic \(annual|Premier|quarterly monitoring/i);
+  });
+
+  it.each([
+    [1, 'Termite Bait Station Service'],
+    [2, 'Termite Bait Station Service'],
+    [1, 'Annual Termite Active Bait Station Service'],
+  ])('coming visit number %i, "%s", is a station check, and names no brand we do not install', async (visitNumber, serviceType) => {
+    api.getSchedule.mockResolvedValue({ upcoming: [{ ...visit, serviceType, visitNumber }] });
+    const { container } = render(<ScheduleTab customer={customer} properties={[]} onRequestVisit={() => {}} />);
+    expect((await screen.findAllByText(/Termite station check, bait replaced when needed/)).length).toBeGreaterThan(0);
+    expect(container.textContent).not.toMatch(/Sentricon/);
+  });
+
+  it.each([
+    ['Termite Trenching Service', 'Scheduled termite visit'],
+    ['Termite Inspection Service', 'Scheduled termite visit'],
+    ['Termite Monitoring Service', 'Termite station check'],
+  ])('%s reads "%s", with no promise of bait or treatment', async (serviceType, line) => {
+    api.getSchedule.mockResolvedValue({ upcoming: [{ ...visit, serviceType, visitNumber: 1 }] });
+    const { container } = render(<ScheduleTab customer={customer} properties={[]} onRequestVisit={() => {}} />);
+    expect((await screen.findAllByText(new RegExp(`${line}$`))).length).toBeGreaterThan(0);
+    expect(container.textContent).not.toMatch(/bait replaced|inspection \+ treatment/i);
+  });
+});
+
 describe('My Plan pest card names the plan\'s own cadence', () => {
   // Dates run from the real clock: the card only needs upcoming recurring pest visits in date order.
   const dayFromNow = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);

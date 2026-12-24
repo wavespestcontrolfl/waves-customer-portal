@@ -196,9 +196,10 @@ describeOrSkip('Staff search reach', () => {
     expect([pages[0].total, ids.length, new Set(ids).size]).toEqual([202, 202, 202]); // the crowd and the target;
   });
 
-  test('a review request search reaches a customer outside the 200 listed, by phone or name', async () => {
+  test('the review request list holds every eligible customer, past the 200 it once stopped at, and a search finds one by phone or name', async () => {
     const listed = async (extra) => (await get(`/reviews/outreach-candidates${extra}`)).customers.map((c) => c.id);
-    expect(await listed('')).not.toContain(target);
+    // The oldest contact date was the first one cut: 46 of 246 eligible customers were missing in production (2026-12-24).
+    expect((await listed('')).filter((id) => id === target || crowd.includes(id))).toHaveLength(crowd.length + 1);
     expect(await listed(`?search=${q(typed)}`)).toEqual([target]);
     expect(await listed(`?search=${q(`Quill ${tag}`)}`)).toEqual([target]);
   });

@@ -24,7 +24,7 @@ final class NativeBridge {
         "glassesStatus", "glassesPair", "glassesSpeak", "glassesStopSpeaking",
         "glassesCapturePhoto", "glassesStartClip", "glassesStopClip",
         "glassesStartVoice", "glassesStopVoice", "glassesMockPair",
-        "glassesSetInCase", "glassesSetActiveStop", "glassesSetPhotoWindow", "glassesClearLastSeen", "glassesAllowNotes",
+        "glassesSetInCase", "glassesSetActiveStop", "glassesSetPhotoWindow", "glassesClearLastSeen", "glassesAllowNotes", "glassesSetPass",
         "glassesConsumeVoiceCommand",
         "glassesQueueList", "glassesQueueRead", "glassesQueueMarkStatus", "glassesQueueDelete",
     ]
@@ -78,6 +78,7 @@ final class NativeBridge {
                 offered.append("glasses")
                 offered.append("glassesOfflineQueue")
                 offered.append("glassesStopPhotos")
+                offered.append("glassesCommands")
             }
             Self.dispatch(Self.capabilitiesEvent, ["capabilities": offered], requestId: requestId, to: page)
         case "handoffOpen":
@@ -114,6 +115,9 @@ final class NativeBridge {
             }
         case "glassesAllowNotes":
             glasses.houseNotes.microphone.ask()
+            reply(["status": "ok", "action": type])
+        case "glassesSetPass":
+            glasses.commands.setPass(body["pass"] as? String)
             reply(["status": "ok", "action": type])
         case "glassesSpeak":
             let privateOnly = (body["privateOnly"] as? Bool) ?? true

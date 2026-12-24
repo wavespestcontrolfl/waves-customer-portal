@@ -56,8 +56,8 @@ targets:
       path: Resources/Info.plist
       properties:
         CFBundleDisplayName: Waves Admin
-        CFBundleShortVersionString: "1.14"
-        CFBundleVersion: "17"
+        CFBundleShortVersionString: "1.15"
+        CFBundleVersion: "18"
         LSRequiresIPhoneOS: true
         UILaunchScreen:
           UIColorName: ""
@@ -118,8 +118,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Resources/WavesPay.entitlements
         CODE_SIGN_STYLE: Automatic
         GENERATE_INFOPLIST_FILE: NO
-        CURRENT_PROJECT_VERSION: 17
-        MARKETING_VERSION: "1.14"
+        CURRENT_PROJECT_VERSION: 18
+        MARKETING_VERSION: "1.15"
         WAVES_META_APP_ID: "0"
         WAVES_META_CLIENT_TOKEN: "0"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -160,6 +160,7 @@ targets:
       - path: Tests/KokoroSpeakerTests.swift
       - path: Tests/SpokenAlertsTests.swift
       - path: Tests/HouseNotesTests.swift
+      - path: Tests/GlassesCommandsTests.swift
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
