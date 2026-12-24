@@ -844,6 +844,17 @@ function paragraphForVisit(facts) {
 
 // ── Spray check ─────────────────────────────────────────────────────────────
 
+// Work the wind and rain cautions do not apply to (owner 2026-12-24: "wind caution doesn't apply to inside work"): the
+// services rain-fit.js classes rain-OK (cockroach, bed bug, rodent, inspections ...), and flea, which is inside work too
+// ("goes along with the cockroach"). Flea is named here, not on RAIN_OK_KEYS, so booking and rain-outs are unchanged.
+// Any other service, one with no known work included, keeps its cautions.
+function weatherExempt(service) {
+  const name = String(service?.name ?? service ?? '');
+  const serviceKey = service?.serviceKey || null;
+  if (serviceKey ? serviceKey === 'flea_tick' : /\bfleas?\b/i.test(name) && !/yard|exterior|outdoor|lawn/i.test(name)) return true;
+  return require('./scheduling/rain-fit').rainClassOf(service) === 'ok';
+}
+
 // The Waves rain rule of a product (owner 2026-10-26, D2 = A), for a tank spray whose label
 // has no rain rule: the weather rebooker's own classifier and table (reschedule-rules.js serviceSensitivity), the
 // strictest among the services whose lines name the product on the visit (a Tree & Shrub add-on's product on a pest
@@ -851,10 +862,9 @@ function paragraphForVisit(facts) {
 // ranker classes rain-OK (rain-fit.js: Bora-Care, termite foam, palm injection, rodent checks ...) needs no dry hours,
 // so it adds no rule (owner 2026-11-01). Null when none needs rain-free time (granular lawn, interior pest).
 function wavesRainRule(serviceTypes) {
-  const { rainClassOf } = require('./scheduling/rain-fit');
   let strictest = null;
   for (const service of serviceTypes) {
-    if (rainClassOf(service) === 'ok') continue;
+    if (weatherExempt(service)) continue;
     const key = require('./service-sensitivity').classifyServiceSensitivity(service?.name ?? service, service?.serviceKey);
     const sensitivity = RESCHEDULE_RULES.serviceSensitivity[key];
     if (sensitivity?.needs_rain_free && sensitivity.rain_free_hours > (strictest?.hours ?? 0)) strictest = { key, hours: sensitivity.rain_free_hours };
@@ -872,10 +882,13 @@ function lineService(line, facts) {
 
 // The rain rules' inputs, on the card and in the tank search alike: each product's Waves rule and the services whose
 // lines name it (a label line for one kind of job, Cyper TC's termite wind line, reads the same services, by name).
+// exempt: every one of those services is weatherExempt, so one outdoor service using the product keeps
+// its cautions. Exempt drops the wind and rain checks; a temperature limit is still judged.
 function rainRulesFor(products, servicesOf) {
   return {
     waves: Object.fromEntries(products.map((p) => [p.id, wavesRainRule(servicesOf(p))])),
     services: Object.fromEntries(products.map((p) => [p.id, servicesOf(p).map((s) => s?.name ?? s)])),
+    exempt: Object.fromEntries(products.map((p) => [p.id, servicesOf(p).length > 0 && servicesOf(p).every(weatherExempt)])),
   };
 }
 
@@ -1089,7 +1102,7 @@ function buildSprayCheck({ products = [], hourly = null, now = new Date(), label
       dry && rainCheck({ hours: dry, source: 'label advice', gapIsUnknown: false, text: (pct) => `rain ${pct}% within ${dry} h — label advises ${dry} h to dry` }),
       limits.rainFreeHours != null && rainCheck({ hours: limits.rainFreeHours, source: 'product limit', text: (pct) => `rain ${pct}% inside ${limits.rainFreeHours} h` }),
       waves && rainCheck({ hours: waves.hours, source: 'Waves rule', text: (pct) => `rain ${pct}% inside ${waves.hours} h — Waves rule` }),
-    ].filter(Boolean);
+    ].filter((c) => c && (c.kind === 'temperature' || !rainRules.exempt?.[product.id]));
   };
 
   const judge = (productId, checks, review) => {
