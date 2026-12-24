@@ -127,9 +127,9 @@ function TrapsUsed({ label, text, locked, onChange }) {
     <div>
       <label htmlFor={id} className="tech-product-editor-label">{label}</label>
       <div className="tech-visit-stepper">
-        <Button type="button" variant="secondary" className="tech-visit-action" aria-label="One less trap" disabled={locked} onClick={() => step(-1)}>−</Button>
+        <Button type="button" className="tech-visit-action tech-visit-primary" aria-label="One less trap" disabled={locked} onClick={() => step(-1)}>−</Button>
         <Input id={id} className="tech-visit-control" type="text" inputMode="numeric" placeholder="0" disabled={locked} value={text} onChange={(e) => onChange(e.target.value)} />
-        <Button type="button" variant="secondary" className="tech-visit-action" aria-label="One more trap" disabled={locked} onClick={() => step(1)}>+</Button>
+        <Button type="button" className="tech-visit-action tech-visit-primary" aria-label="One more trap" disabled={locked} onClick={() => step(1)}>+</Button>
       </div>
       <p className="tech-visit-muted" role="status">{used ? stockLine(used) : ''}</p>
     </div>
