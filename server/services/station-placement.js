@@ -3,7 +3,7 @@
 // Bait stations planned by AI before an install visit (GATE_STATION_AI_PLACEMENT, owner 2026-12-23 and 2026-12-24).
 //
 // Each run: read the answers that are back, then ask about new install visits. A home is asked about ONCE: its row is
-// claimed before the paid call, a claimed row is never sent again, and a rebooked visit takes over the answer already paid for. The call goes through Gemini's batch API (half price,
+// claimed before the paid call, a claimed row is never sent again, and any other visit there uses the answer already paid for. The call goes through Gemini's batch API (half price,
 // back within minutes to hours), so a visit is picked up days ahead.
 //
 // An install visit is the first bait station visit of a program at a home with no station of that program, ever: installs
@@ -32,12 +32,12 @@ const TABLE = 'station_placement_plans';
 const DAYS_AHEAD = 7;
 const PER_RUN = 5;
 const MONTH_CAP_CENTS = 100;
-const LANE = 'station_placement';
 // The most one call can use: the photo and question measure about 2,000 tokens in, and maxOutputTokens stops the answer.
 const MOST_INPUT_TOKENS = 6000;
 const GIVE_UP_HOURS = 24;
 const OPEN_HOURS = [7, 20];
 
+const ONE_PER_VISIT = () => db.raw("(scheduled_service_id, program) WHERE status <> 'unused'");
 const settle = (id, patch) => db(TABLE).where({ id }).update({ ...patch, updated_at: db.fn.now() });
 
 const centsOf = (usage, rates) => (llmCost.costUsd('gemini', usage, rates) || 0) * 100;
@@ -168,37 +168,39 @@ async function monthCents(now) {
   return Number(cents) || 0;
 }
 
-// The next run tries again while the visit is still days off; nothing was paid.
+// The next run tries again while the visit is still days off; nothing was paid, and the run's next home gets the turn.
 async function tryLater(row, visit, now, err) {
   logger.warn(`[station-placement] visit ${visit.id} not asked: ${err.message}`);
   if (dateOnlyString(visit.scheduled_date) > etDateString(addETDays(now, 1))) return db(TABLE).where({ id: row.id, status: 'claimed' }).del();
   return leftBlank(row, visit, 'no_photo', { cost_cents: 0 });
 }
 
+/** True when a call went out. */
 async function askAbout(visit, program, now) {
   // The worst this call can cost is booked while it is out, so the month can never pass the cap. No known price, no call.
   const { most, rates } = await termsOfCall();
   const capped = (await monthCents(now)) + most > MONTH_CAP_CENTS;
   const [row] = await db(TABLE).insert({
     scheduled_service_id: visit.id, program, home: homeOf(visit), status: 'claimed', cost_cents: most, rates: JSON.stringify(rates), quoted_count: await quotedCount(visit, program),
-  }).onConflict(db.raw("(scheduled_service_id, program) WHERE status <> 'unused'")).ignore().returning('*');
-  if (!row) return;
-  if (capped) { await leftBlank(row, visit, 'month_cap', { cost_cents: 0 }); return; }
+  }).onConflict(ONE_PER_VISIT()).ignore().returning('*');
+  if (!row) return false;
+  if (capped) { await leftBlank(row, visit, 'month_cap', { cost_cents: 0 }); return false; }
   const county = resolveRestrictionCounty({ zip: visit.zip, city: visit.service_address_city });
   let read;
   try {
     read = !row.home ? null : await buildRead({ lat: Number(visit.home_lat), lng: Number(visit.home_lng), county });
     if (read) await saveStationPhoto(read.frame.photo, read.mapPhoto);
-  } catch (err) { await tryLater(row, visit, now, err); return; }
-  if (!read) { await leftBlank(row, visit, 'no_photo', { cost_cents: 0 }); return; }
+  } catch (err) { await tryLater(row, visit, now, err); return false; }
+  if (!read) { await leftBlank(row, visit, 'no_photo', { cost_cents: 0 }); return false; }
   try {
     const batchName = await submitGeminiBatch(rates.model, read.request, { name: 'station-placement', key: row.id });
     await settle(row.id, { status: 'submitted', batch_name: batchName, photo: JSON.stringify(read.frame) });
   } catch (err) {
     // Refused before any work = free, so it may be asked again. Anything else may have been billed: never sent twice.
-    if (err.status >= 400 && err.status < 500) await tryLater(row, visit, now, err);
-    else await leftBlank(row, visit, 'no_answer');
+    if (err.status >= 400 && err.status < 500) { await tryLater(row, visit, now, err); return false; }
+    await leftBlank(row, visit, 'no_answer');
   }
+  return true;
 }
 
 // ── Reading the answers ───────────────────────────────────────────────────
@@ -214,7 +216,7 @@ async function answerOf(row) {
   // A claim whose run died after the call may have been billed: it keeps its cost and is not sent again.
   if (!row.batch_name) return { done: false };
   try {
-    return await readGeminiBatch(row.batch_name, row.rates.model, { laneId: LANE, policyLabel: LANE });
+    return await readGeminiBatch(row.batch_name, row.rates.model, { laneId: 'station_placement', policyLabel: 'station_placement' });
   } catch (err) {
     logger.warn(`[station-placement] answer not read: ${err.message}`);
     return { done: false };
@@ -240,36 +242,39 @@ async function collect(row, now) {
 async function publish(row, visit) {
   if (!row.answer) { await leftBlank(row, visit, 'no_answer'); return; }
   const quoted = await quotedCount(visit, row.program);
-  const { spots, blank } = readSpots(row.answer.said, { frame: row.photo, program: row.program, quoted });
-  if (blank) { await leftBlank(row, visit, blank); return; }
-  await settle(row.id, { status: 'planned', spots: JSON.stringify(spots), quoted_count: quoted });
-  if (quoted && spots.length > quoted) {
-    await tellOffice(visit, row.program, 'more stations than quoted',
-      `The map plans ${spots.length} ${row.program} stations and the estimate has ${quoted}, so bring extra; the price does not change.`, 'install_finished');
-  }
+  const { spots, gap, blank } = readSpots(row.answer.said, { frame: row.photo, program: row.program, quoted });
+  if (blank) { await leftBlank(row, visit, blank, { spots: null, quoted_count: quoted }); return; }
+  await settle(row.id, { status: 'planned', reason: null, spots: JSON.stringify(spots), quoted_count: quoted });
+  const notes = [
+    quoted && spots.length > quoted && `The map plans ${spots.length} ${row.program} stations and the estimate has ${quoted}, so bring extra; the price does not change.`,
+    gap && `There is no soil for ${gap.feet} ft on the ${gap.side} side, so a drilled station may be needed there.`,
+  ].filter(Boolean);
+  if (notes.length) await tellOffice(visit, row.program, quoted && spots.length > quoted ? 'more stations than quoted' : 'wide gap between stations', notes.join(' '), 'install_finished');
 }
 
-/** Whether the visit has its row already. A finished one read for another home (the visit's address changed) is set aside. */
+/** Whether the visit has its row already. One read for another home (the visit's address changed) is set aside; a new quoted number places the stations again. */
 async function hasRow(visit, program) {
-  const own = await db(TABLE).where({ scheduled_service_id: visit.id, program }).whereNot('status', 'unused').first('id', 'home', 'status');
-  if (!own || own.home === homeOf(visit) || !['planned', 'blank'].includes(own.status)) return !!own;
-  await settle(own.id, { status: 'unused' });
-  return false;
+  const own = await db(TABLE).where({ scheduled_service_id: visit.id, program }).whereNot('status', 'unused').first();
+  if (!own || !['planned', 'blank'].includes(own.status)) return !!own;
+  if (own.home !== homeOf(visit)) {
+    await settle(own.id, { status: 'unused' });
+    return false;
+  }
+  if (own.answer && own.quoted_count !== await quotedCount(visit, program)) await publish(own, visit);
+  return true;
 }
 
-/** The answer already paid for at this home goes to its install visit. False when there is none. */
-async function takeOver(visit, program, now) {
-  const paid = homeOf(visit) && await db(`${TABLE} as p`).leftJoin('scheduled_services as ss', 'ss.id', 'p.scheduled_service_id')
-    .where({ 'p.home': homeOf(visit), 'p.program': program }).where('p.cost_cents', '>', 0)
-    .whereNot('p.status', 'recorded')
-    // Another customer's visit at the same point (two units of one building) keeps its own, unless it was called off.
-    .where((q) => q.whereNull('ss.id').orWhere('p.status', 'unused').orWhere('ss.customer_id', visit.customer_id)
-      .orWhereNotIn('ss.status', ['pending', 'confirmed', ...DONE_OR_UNDERWAY]))
-    .orderBy('p.created_at', 'desc').first('p.*');
+/** Uses the answer already paid for at this home, whichever visit or program it was asked for. False when none was. */
+async function usePaidAnswer(visit, program) {
+  const home = homeOf(visit);
+  const paid = home && await db(TABLE).where({ home }).where('cost_cents', '>', 0).orderBy('created_at', 'desc').first();
   if (!paid) return false;
-  const moved = { scheduled_service_id: visit.id, status: 'submitted', reason: null, spots: null };
-  await settle(paid.id, moved);
-  await collect({ ...paid, ...moved }, now);
+  // Still out: this visit gets its copy once it is back.
+  if (['claimed', 'submitted'].includes(paid.status)) return true;
+  const [copy] = await db(TABLE).insert({
+    scheduled_service_id: visit.id, program, home, status: 'submitted', photo: JSON.stringify(paid.photo), answer: paid.answer && JSON.stringify(paid.answer), quoted_count: null,
+  }).onConflict(ONE_PER_VISIT()).ignore().returning('*');
+  if (copy) await publish(copy, visit);
   return true;
 }
 
@@ -288,9 +293,8 @@ async function runStationPlacement(now = new Date()) {
   await each(await upcomingVisits(now), async (visit) => {
     if (asked >= PER_RUN) return;
     const program = stationSheetProgramFor(await profileOf(visit));
-    if (!LINES[program] || await hasRow(visit, program) || !(await isInstall(visit, program, now)) || await takeOver(visit, program, now)) return;
-    asked += 1;
-    await askAbout(visit, program, now);
+    if (!LINES[program] || await hasRow(visit, program) || !(await isInstall(visit, program, now)) || await usePaidAnswer(visit, program)) return;
+    if (await askAbout(visit, program, now)) asked += 1;
   });
   return { asked };
 }

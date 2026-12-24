@@ -83,6 +83,8 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
   const visit = async (customerId, over = {}, key = 'rodent_bait_quarterly') => (await trx('scheduled_services').insert({
     customer_id: customerId, scheduled_date: day(4), status: 'confirmed', service_id: services[key].id, service_type: services[key].name, ...over,
   }).returning('id'))[0].id;
+  // Homes of their own: visits at one point share its answer.
+  const homes = (n) => Array.from({ length: n }, (_, i) => home({ latitude: 27.44 + i / 100 })).reduce(async (all, one) => [...await all, await one], Promise.resolve([]));
   const plans = () => trx('station_placement_plans').orderBy('created_at');
   const answered = (value, usage = { promptTokenCount: 2000, candidatesTokenCount: 1000, totalTokenCount: 3000 }) => {
     google.reply = { done: true, response: { inlinedResponses: { inlinedResponses: [{ response: { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(value) }] } }], usageMetadata: usage } }] } } };
@@ -142,7 +144,7 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
 
   test('a call out counts at the most it can cost (1.95 cents here), so three can never pass the cap', async () => {
     await trx('station_placement_plans').insert({ program: 'rodent', status: 'planned', cost_cents: 96 });
-    for (let i = 0; i < 3; i += 1) await visit(await home());
+    for (const customerId of await homes(3)) await visit(customerId);
     await runStationPlacement(NOON);
     expect(google.posts).toHaveLength(2);
   });
@@ -189,7 +191,8 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
   });
 
   test('trees over the roof: blank and the office told, unless the visit was called off', async () => {
-    const [a, b] = [await visit(await home()), await visit(await home())];
+    const [one, two] = await homes(2);
+    const [a, b] = [await visit(one), await visit(two)];
     await runStationPlacement(NOON);
     await trx('scheduled_services').where({ id: b }).update({ status: 'cancelled' });
     answered(answer({ home: 'hidden' }));
@@ -201,8 +204,9 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
   test('the quoted number: rodent places exactly it; termite places what the walls need and tells the office when that is more', async () => {
     const [{ id: rodent }] = await trx('estimates').insert({ estimate_data: JSON.stringify({ engineResult: { lineItems: [{ service: 'rodent_bait', stations: 6 }] } }) }).returning('id');
     const [{ id: termite }] = await trx('estimates').insert({ estimate_data: JSON.stringify({ engineResult: { lineItems: [{ service: 'termite_bait', stations: 9 }] } }) }).returning('id');
-    await visit(await home(), { source_estimate_id: rodent });
-    await visit(await home(), { source_estimate_id: termite }, 'termite_bait');
+    const [one, two] = await homes(2);
+    await visit(one, { source_estimate_id: rodent });
+    await visit(two, { source_estimate_id: termite }, 'termite_bait');
     await runStationPlacement(NOON);
     answered(answer());
     await runStationPlacement(NOON);
@@ -212,12 +216,23 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     expect(mockAlerts.map((alert) => alert.headline)).toEqual(['Schedule — Sample: more stations than quoted']);
   });
 
-  test('a visit switched to the other program is asked about for that program', async () => {
-    const id = await visit(await home());
+  test('termite and rodent at one home, or a visit switched between them, share one paid answer', async () => {
+    const customerId = await home();
+    const rodent = await visit(customerId);
+    await visit(customerId, {}, 'termite_bait');
     await runStationPlacement(NOON);
-    await trx('scheduled_services').where({ id }).update({ service_id: services.termite_bait.id, service_type: services.termite_bait.name });
     await runStationPlacement(NOON);
-    expect((await plans()).map((p) => p.program).sort()).toEqual(['rodent', 'termite']);
+    answered(answer());
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(1);
+    const both = await plans();
+    expect(both.map((p) => [p.program, p.status, p.cost_cents]).sort()).toEqual([['rodent', 'planned', '0.525'], ['termite', 'planned', '0.000']].sort());
+    await trx('station_placement_plans').where({ program: 'termite' }).del();
+    await trx('scheduled_services').where({ customer_id: customerId }).whereNot({ id: rodent }).del();
+    await trx('scheduled_services').where({ id: rodent }).update({ service_id: services.termite_bait.id, service_type: services.termite_bait.name });
+    await runStationPlacement(NOON);
+    expect(await trx('station_placement_plans').where({ program: 'termite' })).toMatchObject([{ scheduled_service_id: rodent, status: 'planned' }]);
+    expect(google.posts).toHaveLength(1);
   });
 
   test('an answer with missing or partial token counts, or a dearer thinking rate, keeps the most the call can cost', async () => {
@@ -247,7 +262,9 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     expect(await plans()).toMatchObject([{ status: 'planned', cost_cents: '0.525' }]);
   });
 
-  test('a rebooked visit takes over the answer already paid for, before or after it came back', async () => {
+  test('a rebooked visit uses the answer already paid for, and a new quoted number places the stations again', async () => {
+    const planOf = async (id) => (await trx('station_placement_plans').where({ scheduled_service_id: id }))[0];
+    const quote = async (stations) => (await trx('estimates').insert({ estimate_data: JSON.stringify({ engineResult: { lineItems: [{ service: 'rodent_bait', stations }] } }) }).returning('id'))[0].id;
     const customerId = await home();
     const first = await visit(customerId);
     await runStationPlacement(NOON);
@@ -255,25 +272,48 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     const second = await visit(customerId);
     answered(answer());
     await runStationPlacement(NOON);
-    expect(await plans()).toMatchObject([{ scheduled_service_id: second, status: 'planned' }]);
-    // Deleted and booked again, now with a quote: the same answer gives the quoted number.
+    expect(await planOf(first)).toMatchObject({ status: 'unused' });
+    expect(await planOf(second)).toMatchObject({ status: 'planned', cost_cents: '0.000' });
+    // The estimate is linked, then changed.
+    for (const stations of [6, 5]) {
+      await trx('scheduled_services').where({ id: second }).update({ source_estimate_id: await quote(stations) });
+      await runStationPlacement(NOON);
+      const plan = await planOf(second);
+      expect(plan).toMatchObject({ status: 'planned', quoted_count: stations });
+      expect(plan.spots).toHaveLength(stations);
+    }
+    // Deleted and booked again.
     await trx('scheduled_services').where({ id: second }).del();
-    const [{ id: estimate }] = await trx('estimates').insert({ estimate_data: JSON.stringify({ engineResult: { lineItems: [{ service: 'rodent_bait', stations: 6 }] } }) }).returning('id');
-    const third = await visit(customerId, { source_estimate_id: estimate });
+    const third = await visit(customerId);
     await runStationPlacement(NOON);
-    const [plan] = await plans();
-    expect(plan).toMatchObject({ scheduled_service_id: third, status: 'planned', quoted_count: 6 });
-    expect(plan.spots).toHaveLength(6);
-    // An earlier visit is booked: it is the install now.
-    const earlier = await visit(customerId, { scheduled_date: day(1), source_estimate_id: estimate });
-    await runStationPlacement(NOON);
-    expect(await plans()).toMatchObject([{ scheduled_service_id: earlier, status: 'planned' }]);
+    expect(await planOf(third)).toMatchObject({ status: 'planned' });
     expect(google.posts).toHaveLength(1);
+  });
+
+  test('homes whose photo keeps failing never hold up the next one', async () => {
+    const all = await homes(7);
+    for (const customerId of all) await visit(customerId);
+    const fetched = global.fetch;
+    const bad = new Set();
+    // The first six homes' photos fail; the seventh loads.
+    mockSaved.mockImplementation(async (name) => { if (!name.includes('/27.50000')) { bad.add(name); throw new Error('storage down'); } });
+    await runStationPlacement(NOON);
+    expect(global.fetch).toBe(fetched);
+    expect(bad.size).toBe(6);
+    expect(google.posts).toHaveLength(1);
+  });
+
+  test('a wide paved stretch with no soil is flagged to the office', async () => {
+    await visit(await home(), {}, 'termite_bait');
+    await runStationPlacement(NOON);
+    answered(answer({ areas: [{ kind: 'driveway', points: box(390, 600, 640, 1000) }] }));
+    await runStationPlacement(NOON);
+    expect(await plans()).toMatchObject([{ status: 'planned' }]);
+    expect(mockAlerts.map((alert) => alert.headline)).toEqual(['Schedule — Sample: wide gap between stations']);
   });
 
   test('a visit that changed while the answer was out gets no plan and no alert', async () => {
     const changes = [
-      (id) => trx('scheduled_services').where({ id }).update({ service_id: services.termite_bait.id, service_type: services.termite_bait.name }),
       (id) => trx('scheduled_services').where({ id }).update({ lat: 27.5, lng: -82.5 }),
       async (id) => trx('termite_stations').insert({ customer_id: (await trx('scheduled_services').where({ id }).first()).customer_id, program: 'rodent', station_number: 1, geometry_image: JSON.stringify({ type: 'circle', cx: 0.5, cy: 0.5, r: 0.035 }) }),
     ];
@@ -336,16 +376,16 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     expect((await plans()).map((p) => p.scheduled_service_id)).toEqual([morning]);
   });
 
-  test('another customer at the same point never takes a plan that is in use', async () => {
+  test('another customer at the same point leaves the first one\'s plan alone and pays nothing', async () => {
     const mine = await visit(await home());
     await runStationPlacement(NOON);
     answered(answer());
     await runStationPlacement(NOON);
     await trx('scheduled_services').where({ id: mine }).update({ status: 'en_route' });
-    await visit(await home());
+    const theirs = await visit(await home());
     await runStationPlacement(NOON);
-    expect(await trx('station_placement_plans').where({ scheduled_service_id: mine })).toMatchObject([{ status: 'planned' }]);
-    expect(await plans()).toHaveLength(2);
+    expect((await plans()).map((p) => [p.scheduled_service_id, p.status])).toEqual(expect.arrayContaining([[mine, 'planned'], [theirs, 'planned']]));
+    expect(google.posts).toHaveLength(1);
   });
 
   test('an older estimate that keeps the count only in its mapped result, in every shape it was saved in', async () => {
@@ -353,9 +393,10 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
       ['termite_bait', { result: { results: { tmBait: { sta: 9 } } } }], ['termite_bait', { result: { tmBait: { sta: 9 } } }],
       ['rodent_bait_quarterly', { result: { results: { rodentBait: { stations: 9 } } } }], ['rodent_bait_quarterly', { results: { rodBait: { stations: 9 } } }],
     ];
-    for (const [key, data] of shapes) {
+    const customers = await homes(shapes.length);
+    for (const [i, [key, data]] of shapes.entries()) {
       const [{ id: estimate }] = await trx('estimates').insert({ estimate_data: JSON.stringify(data) }).returning('id');
-      await visit(await home(), { source_estimate_id: estimate }, key);
+      await visit(customers[i], { source_estimate_id: estimate }, key);
     }
     await runStationPlacement(NOON);
     expect((await plans()).map((p) => p.quoted_count)).toEqual([9, 9, 9, 9]);
@@ -370,10 +411,10 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     const second = await visit(customerId);
     await runStationPlacement(NOON);
     expect(google.posts).toHaveLength(1);
-    expect(await plans()).toMatchObject([{ scheduled_service_id: second, status: 'submitted', cost_cents: '1.950' }]);
+    expect(await plans()).toMatchObject([{ scheduled_service_id: first, status: 'claimed', cost_cents: '1.950' }]);
     await trx('station_placement_plans').update({ created_at: new Date(NOON.getTime() - 25 * 3600 * 1000) });
     await runStationPlacement(NOON);
-    expect(await plans()).toMatchObject([{ status: 'blank', reason: 'no_answer' }]);
+    expect(await trx('station_placement_plans').where({ scheduled_service_id: second })).toMatchObject([{ status: 'blank', reason: 'no_answer', cost_cents: '0.000' }]);
     expect(google.posts).toHaveLength(1);
   });
 

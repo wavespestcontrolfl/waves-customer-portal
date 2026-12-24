@@ -1,11 +1,11 @@
 /**
  * station_placement_plans: bait stations PLANNED by AI for one install visit (GATE_STATION_AI_PLACEMENT, owner 2026-12-24).
  * One open row per visit and program, written before the paid call. A paid answer belongs to the home (`home`, the map's rounded
- * centre): when the visit is rebooked its row moves to the new visit, so a home is not paid for twice.
+ * centre): another visit or program there gets a copy that cost nothing, so a home is not paid for twice.
  *
  * status: claimed (photo and call in progress), submitted (batch_name holds the call), planned (spots are ready),
  *         blank (no reliable outline; reason says why; the map stays empty), recorded (the finished visit saved them),
- *         unused (the visit is no longer that home's install; a later one can take the answer over).
+ *         unused (the visit is no longer that home's install; the answer is kept for the one that is).
  * spots:  [circle shapes in the termite_stations.geometry_image contract]. A plan is never an installed station.
  * photo:  the frame the answer is measured in. answer: what the model said. rates: the model and the prices the call was sent at.
  * cost_cents: the most the call can cost while it is out, then the real cost.
@@ -32,7 +32,7 @@ exports.up = async function up(knex) {
     t.decimal('cost_cents', 8, 3).notNullable().defaultTo(0);
     t.timestamps(true, true);
     t.index(['status'], 'station_placement_plans_status_idx');
-    t.index(['home', 'program'], 'station_placement_plans_home_idx');
+    t.index(['home'], 'station_placement_plans_home_idx');
   });
   await knex.raw(`CREATE UNIQUE INDEX station_placement_plans_visit_program ON ${TABLE} (scheduled_service_id, program) WHERE status <> 'unused'`);
 };
