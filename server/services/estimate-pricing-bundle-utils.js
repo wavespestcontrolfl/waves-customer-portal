@@ -317,7 +317,8 @@ function yearlyBaitPlanRows(estData, estimate, serviceKeyOf, ctx) {
   const lines = (Array.isArray(estData.engineResult?.lineItems) ? estData.engineResult.lineItems : [])
     .filter((li) => Number(li?.annual) > 0);
   if (!lines.some((li) => li.service === 'termite_bait' && li.plan === 'annual_monitoring')) return null;
-  if (ctx.acceptedRecurringKeys && ctx.acceptedRecurringKeys.length !== lines.length) return null;
+  // A revision can leave the old quote's lines behind: they must be the services this quote sells now.
+  if (ctx.acceptedRecurringKeys && [...ctx.acceptedRecurringKeys].sort().join() !== lines.map(serviceKeyOf).sort().join()) return null;
   const rows = lines.map((line) => {
     const visitsPerYear = firstFiniteNumber([line.visitsPerYear, line.visits, line.appsPerYear, line.frequency]);
     if (fallbackLineNeedsReview(line) || !visitsPerYear) return null;

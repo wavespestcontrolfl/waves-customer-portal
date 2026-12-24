@@ -371,6 +371,11 @@ describe('PDF and customer document synthesis for website lead quarterly quotes'
     const sent = { ...row.estimate_data, sendSnapshot: { pricingBundle: await buildPricingBundle(row, { monthlyBilled: false }) } };
     const resolved = perApplicationRecurringResolution(row, sent, null);
     expect(resolved?.lines).toEqual([expect.objectContaining({ frequency: 'per_application', unitPrice: 299, visitsPerYear: 1 })]);
+    // Bait lines left behind by a revision to another service at the same totals price nothing.
+    const { withReconciledFallbackPerApplication } = require('../services/estimate-pricing-bundle-utils');
+    const old = legacyNullFallbackSnapshot({ frequency: { monthly: 24.92, annual: 299 } });
+    expect(withReconciledFallbackPerApplication(old, row, row.estimate_data, { acceptedRecurringKeys: ['pest_control'] })).toBe(old);
+    expect(withReconciledFallbackPerApplication(old, row, row.estimate_data, { acceptedRecurringKeys: ['termite_bait'] })).not.toBe(old);
     // A customer billed monthly keeps the monthly reading.
     const monthly = await buildPricingBundle(row, { monthlyBilled: true });
     expect(JSON.stringify(monthly)).not.toContain('billedPerApplication');

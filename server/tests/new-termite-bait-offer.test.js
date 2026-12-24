@@ -166,6 +166,11 @@ describe('the quick check rides a pest visit, so it is promised only beside a re
     expect(text).toContain('1 standalone annual inspection per year');
     expect(text.includes('quick visual checks')).toBe(promised);
   });
+
+  test('a pest line left behind by a revision promises nothing', async () => {
+    const estimate = { estimate_data: JSON.stringify({ result: quoted({}), engineResult: { lineItems: [{ service: 'pest_control', annual: 540 }] } }) };
+    expect(JSON.stringify(await buildServiceDetailsContent('termite_bait', estimate))).not.toContain('quick visual checks');
+  });
 });
 
 // The plan was missed in six places because each wrote its own request. A new file that writes one lands here and fails:
