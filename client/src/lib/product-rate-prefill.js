@@ -281,20 +281,22 @@ function pestHouseRate(product) {
   return product?.houseAmount ?? entry?.totalAmount ?? PEST_HOUSE_RATE_DEFAULT;
 }
 
+// A per-1,000 rate is written in rate_unit, so it always shows in that unit, even when default_unit differs (Delta Dust
+// showed its 0.5 lb as 0.5 oz until 2026-12-24). "fl oz" is a stored spelling /complete refuses.
+function prefillUnit(product, catalogRate) {
+  const rateUnit = String(product.rateUnit || product.rate_unit || "").replace(/^fl oz\b/i, "fl_oz");
+  return (catalogRate !== "" && rateUnit) || product.defaultUnit || product.default_unit || rateUnit || "oz";
+}
+
 // The rate-prefill decision. Returns everything the caller needs to build
 // its selected-product state: the prefill rate, the rate unit, the amount
 // unit (per-basis rates record the amount in the base unit before the "/"
 // — inventory deduction can't convert a concentration), and the flags the
 // downstream derivations key on.
 export function resolveRatePrefill(product = {}, { applicationMethod = "", serviceLine = "" } = {}) {
-  const defaultUnit =
-    product.defaultUnit ||
-    product.default_unit ||
-    product.rateUnit ||
-    product.rate_unit ||
-    "oz";
   const catalogRate =
     product.defaultRatePer1000 ?? product.default_rate_per_1000 ?? product.ratePer1000 ?? "";
+  const defaultUnit = prefillUnit(product, catalogRate);
   // General-pest perimeter sprays: when the catalog carries no rate, start
   // at the house default (4 oz, or the house mix's own amount for a product
   // in it: pestHouseRate; rate/total units move together with it so

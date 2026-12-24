@@ -27,7 +27,7 @@
 const crypto = require('crypto');
 const Joi = require('joi');
 const db = require('../models/db');
-const { describeInventoryConversion, normalizeInventoryUnit, unitDefinition } = require('./inventory-units');
+const { describeInventoryConversion, isValidRateUnit, normalizeInventoryUnit, unitDefinition } = require('./inventory-units');
 const { findLiveRestockRequest } = require('./procurement/live-restock-request');
 const { AUTO_REORDER_SOURCE } = require('./procurement/auto-reorder');
 const { validCalendarDate } = require('../utils/datetime-et');
@@ -748,7 +748,8 @@ async function createCatalogProduct(fields, options = {}) {
       epa_reg_number: catalogEpaNumber(epaRegNumber, leaveEpaBlank),
       ...(labelUrl ? { label_url: labelUrl } : {}),
       moa_group: moaGroup || null,
-      default_unit: defaultUnit || 'oz',
+      // The job form opens in this unit: the stock's own, when a visit can record in it, before a guessed oz.
+      default_unit: defaultUnit || [inventoryUnit, 'oz'].find(isValidRateUnit),
       container_size: unitSize || null,
       formulation: formulation || 'unspecified',
       inventory_on_hand: initialStock,

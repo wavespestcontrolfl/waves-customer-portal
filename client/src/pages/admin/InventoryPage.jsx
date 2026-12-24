@@ -1530,7 +1530,7 @@ const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing
 const EDIT_FIELDS = ["name", "displayName", "category", "activeIngredient", "moaGroup", "containerSize", "formulation", "sku",
   "inventoryOnHand", "inventoryUnit", "lowStockThreshold"];
 const NEW_PRODUCT = {
-  name: "", category: "", activeIngredient: "", moaGroup: "", defaultUnit: "oz",
+  name: "", category: "", activeIngredient: "", moaGroup: "", defaultUnit: "",
   inventoryOnHand: "", inventoryUnit: "", lowStockThreshold: "",
 };
 export function ProductsTab({
