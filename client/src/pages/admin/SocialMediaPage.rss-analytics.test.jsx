@@ -143,10 +143,10 @@ describe("Analytics tab", () => {
       },
     });
     renderTab("analytics");
-    expect(await screen.findByText(/Analytics unavailable: HTTP 503/)).toBeInTheDocument();
+    expect(await screen.findByText(/Analytics unavailable/)).toBeInTheDocument();
     expect(screen.queryByText("No analytics data yet")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(screen.getByText("Performance by Platform")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Platforms")).toBeInTheDocument());
   });
 
   it("keeps the empty message for a successful empty response", async () => {
@@ -165,5 +165,37 @@ describe("Analytics tab", () => {
     });
     renderTab("analytics");
     expect(await screen.findByText("1 skipped")).toBeInTheDocument();
+  });
+
+  it("keeps a quiet week on the chart as zero", async () => {
+    const week = (day, total) => ({ week: day, total, published: total, failed: 0 });
+    routeFetch({
+      "GET /admin/social-media/analytics": async () => response({ weeklyTrend: [week("2026-11-01", 3), week("2026-11-22", 1)], summary: {} }),
+    });
+    renderTab("analytics");
+    await screen.findByText("Posts each week");
+    expect(screen.getAllByLabelText(/^Week of/).map((bar) => bar.getAttribute("aria-label"))).toEqual([
+      "Week of Nov 1: 3 posts", "Week of Nov 8: 0 posts", "Week of Nov 15: 0 posts", "Week of Nov 22: 1 post",
+    ]);
+  });
+
+  it("names every result for a platform and only the reactions a post has", async () => {
+    routeFetch({
+      "GET /admin/social-media/analytics": async () => response({
+        byPlatform: { gbp: { total: 9, success: 5, failed: 2, skipped: 0, draft: 1, scheduled: 1 } },
+        summary: { totalPosts: 9, successRate: 56, postsPerWeek: 0.8, engagementRanked: true },
+        topPosts: [
+          { id: 1, title: "Ant post", publishedAt: "2026-11-02T15:00:00Z", engagement: { likes: 1, comments: 2, shares: null, score: 5 } },
+          { id: 2, title: "New post", publishedAt: "2026-11-03T15:00:00Z", engagement: null },
+        ],
+      }),
+    });
+    renderTab("analytics");
+    expect(await screen.findByText("9 posts, 56% published, 0.8 a week")).toBeInTheDocument();
+    expect(screen.getByText("5 of 9 posted")).toBeInTheDocument();
+    expect(screen.getByText("2 failed")).toHaveClass("text-alert-fg");
+    expect(screen.getByText("1 draft, 1 scheduled")).toBeInTheDocument();
+    expect(screen.getByText("1 like, 2 comments")).toBeInTheDocument();
+    expect(screen.getByText("New post").closest("li")).not.toHaveTextContent(/like/);
   });
 });
