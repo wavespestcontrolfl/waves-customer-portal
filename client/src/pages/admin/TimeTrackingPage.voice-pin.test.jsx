@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TechVoicePinField } from './staff/TeamForm';
 import { TeamTab } from './staff/TeamTab';
+import { personButton } from './staff/rosterTestKit';
 
 // The voice line PIN field on the Team tab's technician form: digits only, 4 to 6, sent once
 // to the PIN route, and never kept or shown after the request.
@@ -46,11 +47,9 @@ describe('TechVoicePinField', () => {
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ technicians: [tech('tech-1', 'River Tech'), tech('tech-2', 'Lake Tech')] }) }));
     vi.stubGlobal('fetch', fetchMock);
     render(<TeamTab showToast={() => {}} />);
-    await screen.findByText('River Tech');
-    const edits = () => screen.getAllByRole('button', { name: 'Edit' });
-    fireEvent.click(edits()[0]);
+    fireEvent.click(await personButton('Edit', 'River Tech'));
     fireEvent.change(screen.getByLabelText('Voice line PIN'), { target: { value: '4512' } });
-    fireEvent.click(edits()[1]);
+    fireEvent.click(await personButton('Edit', 'Lake Tech'));
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Lake Tech');
     expect(screen.getByLabelText('Voice line PIN')).toHaveValue('');
     expect(screen.getByRole('button', { name: 'Set PIN' })).toBeDisabled();
