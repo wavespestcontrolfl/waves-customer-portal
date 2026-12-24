@@ -194,7 +194,7 @@ describe("Analytics tab", () => {
     routeFetch({
       "GET /admin/social-media/analytics": async () => response({
         byPlatform: { gbp: { total: 9, success: 5, failed: 2, skipped: 0, draft: 1, scheduled: 1 } },
-        summary: { totalPosts: 9, successRate: 56, postsPerWeek: 0.8, engagementRanked: true },
+        summary: { totalPosts: 9, successRate: 56, postsPerWeek: 0.8, mostActivePlatform: "gbp", engagementRanked: true },
         topPosts: [
           { id: 1, title: "Ant post", publishedAt: "2026-11-02T15:00:00Z", engagement: { likes: 1, comments: 2, shares: null, score: 5 } },
           { id: 2, title: "New post", publishedAt: "2026-11-03T15:00:00Z", engagement: null },
@@ -202,7 +202,7 @@ describe("Analytics tab", () => {
       }),
     });
     renderTab("analytics");
-    expect(await screen.findByText("9 posts, 56% published")).toBeInTheDocument();
+    expect(await screen.findByText("9 posts, 56% published, 0.8 a week, most on Google Business")).toBeInTheDocument();
     const platform = screen.getByText("Posted").closest("ul");
     expect(within(platform).getAllByRole("listitem").map((part) => part.textContent)).toEqual(["Posted 5", "Failed 2", "Scheduled 1", "Draft 1"]);
     expect(screen.getByText("1 like, 2 comments")).toBeInTheDocument();

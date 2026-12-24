@@ -14,11 +14,16 @@ const LIST = "m-0 grid list-none grid-cols-1 gap-4 p-0";
 const counted = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const weekLabel = (week) => formatETDateOnly(week, { month: "short", day: "numeric" });
 
+function totals({ totalPosts = 0, successRate = 0, postsPerWeek = 0, mostActivePlatform }) {
+  const busiest = mostActivePlatform ? `, most on ${platformLabel(mostActivePlatform)}` : "";
+  return `${counted(totalPosts, "post")}, ${successRate}% published, ${postsPerWeek} a week${busiest}`;
+}
+
 // Every platform's posts are split by how they ended, so each bar is one whole.
 function PlatformResults({ byPlatform, summary }) {
   const rows = Object.entries(byPlatform).sort((a, b) => b[1].total - a[1].total);
   return (
-    <ChartCard animate title="Platforms" sub={`${counted(summary.totalPosts || 0, "post")}, ${summary.successRate || 0}% published`}>
+    <ChartCard animate title="Platforms" sub={totals(summary)}>
       <ul className={LIST}>
         {rows.map(([platform, { total, success, failed, skipped, draft, scheduled }]) => (
           <li key={platform}>
