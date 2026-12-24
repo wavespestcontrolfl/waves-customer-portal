@@ -27,6 +27,7 @@ const { publicFindingEvidence, publicBasis } = require('../services/lawn-diagnos
 const { lawnReportInForce } = require('../services/assessment-staff-edits');
 const { groupByReading, labeledFindings, newSodLine, publicConfidence, wateringSequenceInForce } = require('../services/lawn-public-findings');
 const { cardFields, withCardPhotos } = require('../services/lawn-cards/page');
+const { liveLawnQuote } = require('../services/lawn-cards/quote');
 const featureGates = require('../config/feature-gates');
 
 function evidenceGateLive() {
@@ -269,10 +270,11 @@ function setPrivacyHeaders(res) {
   res.setHeader('Referrer-Policy', 'no-referrer');
 }
 
-// A card report with its photos signed. Any other as it is.
+// A card report with its photos signed, and the customer's own live lawn quote when there is one. Any other as it is.
 async function cardReport(row, built) {
   if (!built?.cards) return built;
-  return withCardPhotos(built, { diagnosticId: row.id, knex: db });
+  const [report, quote] = await Promise.all([withCardPhotos(built, { diagnosticId: row.id, knex: db }), liveLawnQuote(row)]);
+  return quote ? { ...report, quote } : report;
 }
 
 // GET /api/public/lawn-diagnostic/:token

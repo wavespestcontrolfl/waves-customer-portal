@@ -87,11 +87,18 @@ function SodCard({ sod }) {
   );
 }
 
-export default function LawnPhotoCards({ cards }) {
-  const urls = cards.photo_urls || {};
+export default function LawnPhotoCards({ cards, withHeadline = false, hidePhotos = false }) {
+  const urls = hidePhotos ? {} : cards.photo_urls || {};
   return (
     <>
       <style>{LAYOUT_CSS}</style>
+      {withHeadline ? (
+        <SectionCard>
+          <SectionTitle>{headlineFor(cards, null)}</SectionTitle>
+          {cards.intro ? <p style={LINE}>{cards.intro}</p> : null}
+          <p style={{ margin: '10px 0 0', color: TEXT, fontSize: 14, fontWeight: 600 }}>{cards.dated}</p>
+        </SectionCard>
+      ) : null}
       <SectionCard>
         <SectionTitle>What we found</SectionTitle>
         {cards.findings.length ? (
@@ -114,5 +121,22 @@ export default function LawnPhotoCards({ cards }) {
         </SectionCard>
       ) : null}
     </>
+  );
+}
+
+// The customer's own live quote: its price, as the quote page shows it, and the way back to it.
+export function LawnQuoteCard({ quote }) {
+  const price = Number(quote.per_visit).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return (
+    <SectionCard>
+      <SectionTitle>Your lawn plan</SectionTitle>
+      <div style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 32, lineHeight: 1.1, color: TEXT }}>
+        ${price}<span style={{ fontSize: 16, fontWeight: 600, color: BODY }}> / visit</span>
+      </div>
+      <p style={{ ...LINE, margin: '6px 0 14px' }}>{quote.visits} visits a year</p>
+      <a href={quote.url} data-glass-accent="" data-glass-size="primary" className="waves-focus-ring" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 48, padding: '0 16px', borderRadius: 10, background: COLORS.yellow, color: TEXT, fontFamily: FONTS.heading, fontSize: 16, fontWeight: 700, textDecoration: 'none' }}>
+        See my quote and pick a time
+      </a>
+    </SectionCard>
   );
 }

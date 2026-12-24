@@ -43,6 +43,7 @@ const featureGates = require('../config/feature-gates');
 const { isUuid, parseJson, sameHome, copyIsCurrent } = require('./estimate-walkthrough-snapshot');
 const { etDateString, formatETDateWithYear } = require('../utils/datetime-et');
 const { asIfReleased, RELEASE_DRAFT_SQL } = require('./assessment-staff-edits');
+const { withCardPhotos } = require('./lawn-cards/page');
 
 const TABLE = 'estimate_photo_assessment_links';
 // The estimate page has its own greeting, its own price and its own next step.
@@ -71,8 +72,6 @@ const assessmentStreetAddress = (assessment) => streetLine(parseJson(assessment.
  * use). An assessment with no recorded address stands on the customer match alone.
  */
 function attachRefusal(assessment, estimate) {
-  // Its photo cards have no place on the estimate page yet (lawn-cards/).
-  if (parseJson(assessment.report_contract, null)?.cards) return 'This assessment cannot go on an estimate yet. Send it on its own.';
   if (!assessment.customer_id) return 'Link this assessment to its customer first.';
   if (!estimate.customer_id) return 'This estimate is not tied to a customer yet. Send the assessment and the estimate separately.';
   if (!sameId(assessment.customer_id, estimate.customer_id)) {
@@ -152,6 +151,11 @@ async function isAssessedHome(assessment, estimate, knex) {
   return Boolean(street) && sameHome(street, estimate.address);
 }
 
+// May this assessment's own page point at this estimate (lawn-cards/quote.js)? The rule the Send window's box uses.
+async function assessmentIsForEstimate(assessment, estimate, knex = db) {
+  return !attachRefusal(assessment, estimate) && isAssessedHome(assessment, estimate, knex);
+}
+
 // The report the box would put on this estimate, or null when the box may not offer this assessment.
 async function offeredReport(type, assessment, estimate, knex, { lock = false } = {}) {
   const report = await nextSendReport({ assessment_type: type, assessment_id: assessment.id }, estimate, knex, { saved: true, lock });
@@ -160,7 +164,7 @@ async function offeredReport(type, assessment, estimate, knex, { lock = false } 
 
 // "Lawn assessment, Dec 21, 2026: chinch bug activity": which assessment staff are about to show.
 function offerLabel(type, assessment, report) {
-  const found = type === 'lawn' ? report.primary_finding || report.overall_status : report.identified?.label;
+  const found = type === 'lawn' ? report.cards?.findings[0]?.title || report.primary_finding || report.overall_status : report.identified?.label;
   return `${TYPE_LABELS[type]}, ${formatETDateWithYear(etDateString(new Date(assessment.created_at)))}${found ? `: ${found}` : ''}`;
 }
 
@@ -293,10 +297,12 @@ async function photoAssessmentDocBlock(estimate, { staffPreview = false, isPdfRe
     const link = await knex(TABLE).where({ estimate_id: estimate.id }).first();
     if (!link) return {};
     const type = link.assessment_type;
-    if (copyServable(link, estimate)) return { photoAssessment: { type, report: parseJson(link.snapshot) } };
+    // The copy names its card photos; their links are signed now, for this page view.
+    const served = (report) => withCardPhotos(report, { diagnosticId: link.assessment_id, knex });
+    if (copyServable(link, estimate)) return { photoAssessment: { type, report: await served(parseJson(link.snapshot)) } };
     if (!staffPreview) return {};
     const report = await nextSendReport(link, estimate, knex, { saved: true });
-    return report ? { photoAssessment: { type, report, preview: true } } : {};
+    return report ? { photoAssessment: { type, report: await served(report), preview: true } } : {};
   } catch (err) {
     logger.warn(`[estimate-photo-assessment] doc block skipped for estimate ${estimate.id}: ${errCode(err)}`);
     return {};
@@ -304,7 +310,7 @@ async function photoAssessmentDocBlock(estimate, { staffPreview = false, isPdfRe
 }
 
 module.exports = {
-  TABLE, enabled, attachRefusal, attachToEstimate, detachFromEstimate,
+  TABLE, enabled, attachRefusal, assessmentIsForEstimate, attachToEstimate, detachFromEstimate,
   sendPreviewOffer, sendChoice, assertSendChoiceReady, sendResultField,
   freezePhotoAssessmentForEstimate, photoAssessmentDocBlock,
 };

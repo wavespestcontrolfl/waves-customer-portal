@@ -87,8 +87,8 @@ function publicCards(contract) {
   const visitOf = visitLines(contract);
   const findings = cards.findings
     .filter((finding) => Array.isArray(finding?.action_ids) && Array.isArray(finding.photos) && !Object.keys(findingViolations(finding, ctx)).length)
-    .map((finding) => ({
-      id: String(finding.id),
+    .map((finding, index) => ({
+      id: `card-${index + 1}`,
       title: finding.title,
       see: finding.see,
       could_be: finding.could_be,
@@ -100,8 +100,8 @@ function publicCards(contract) {
     intro: lineOr('intro'),
     dated: `Assessed ${formatETDay(noon(cards.assessed_on))}, ${formatETDate(noon(cards.assessed_on))}, ${cards.assessed_on.slice(0, 4)}`,
     findings,
-    // A finding the checks left off is not a healthy lawn.
-    healthy: !cards.findings.length,
+    // Said only when the read saw a healthy lawn. No finding, or one the checks left off, is not that.
+    healthy: cards.healthy === true && !cards.findings.length,
     sod: sodTimeline(sod, cards),
     tips: tipLines(cards.tip_ids, sod, cards),
   };
