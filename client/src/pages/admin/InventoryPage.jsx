@@ -1577,9 +1577,8 @@ export function ProductsTab({
   const loadSequence = useRef(0);
   const [editing, setEditing] = useState(null);
   const [editForm, setEditForm] = useState({});
-  // The values the open edit row started from (saveEdit sends only changes).
+  // The values the open edit row started from (saveEdit sends only changes), and `held`: the count then, as the server has it.
   const editStart = useRef({});
-  const editFrom = useRef("");
   const [vendors, setVendors] = useState([]);
   const [newProduct, setNewProduct] = useState({ ...NEW_PRODUCT, name: ask.name });
   const [saving, setSaving] = useState(false);
@@ -1679,10 +1678,8 @@ export function ProductsTab({
   };
   const startEdit = (p, e) => {
     e && e.stopPropagation();
-    const form = Object.fromEntries(EDIT_FIELDS.map((field) => [field, p[field] ?? ""]));
-    for (const field of STOCK_AMOUNTS) form[field] = shownStock(p, form[field]).amount;
-    editStart.current = form;
-    editFrom.current = p.inventoryOnHand ?? "";
+    const form = Object.fromEntries(EDIT_FIELDS.map((field) => [field, STOCK_AMOUNTS.includes(field) ? shownStock(p, p[field] ?? "").amount : p[field] ?? ""]));
+    editStart.current = { ...form, held: p.inventoryOnHand ?? "" };
     setEditing(p.id);
     setEditForm(form);
   };
@@ -1703,9 +1700,7 @@ export function ProductsTab({
       return;
     }
     for (const field of STOCK_AMOUNTS) if (field in changes) changes[field] = storedStock(p, changes[field]);
-    // The count the form opened on, as the server holds it.
-    if ("inventoryOnHand" in changes)
-      changes.inventoryOnHandBefore = editFrom.current;
+    if ("inventoryOnHand" in changes) changes.inventoryOnHandBefore = start.held;
     setSaving(true);
     try {
       await adminFetch(`/admin/inventory/${p.id}`, {

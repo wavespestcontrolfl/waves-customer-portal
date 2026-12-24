@@ -17499,6 +17499,7 @@ export function CompletionPanel({
         : perBasisUnit || areaRequirement?.unit === "linear_ft"
           ? ""
           : derivedTotalAmount(prefillRate, prefillArea);
+    const catalogRow = (products || []).find((p) => String(p.id) === String(product.id));
     // A row recorded for an area add-on starts at the add-on's GOVERNED rate, never the catalog default
     // (withGovernedAddOnRate); every other row passes through unchanged.
     return withGovernedAddOnRate(service, product, {
@@ -17514,16 +17515,8 @@ export function CompletionPanel({
         // only recognizable by their active (codex P1 r5). Protocol-added
         // products are serialized without either, so fall back to the loaded
         // catalog row.
-        category:
-          product.category ??
-          product.product_category ??
-          (products || []).find((p) => String(p.id) === String(product.id))?.category ??
-          null,
-        activeIngredient:
-          product.active_ingredient ??
-          product.activeIngredient ??
-          (products || []).find((p) => String(p.id) === String(product.id))?.active_ingredient ??
-          null,
+        category: product.category ?? product.product_category ?? catalogRow?.category ?? null,
+        activeIngredient: product.active_ingredient ?? product.activeIngredient ?? catalogRow?.active_ingredient ?? null,
         epaRegNumber: productEpaRegNumber(product, products),
         rate: prefillRate,
         rateUnit: prefillRateUnit,
