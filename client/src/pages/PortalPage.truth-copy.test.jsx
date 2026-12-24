@@ -89,8 +89,10 @@ describe('My Plan tree & shrub card does not invent the retired quarterly cadenc
 });
 
 describe('My Plan termite card is true for a yearly and a quarterly plan', () => {
-  const day = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10);
-  const visit = { id: 'station-check', date: day, serviceType: 'Termite Bait Station Service', status: 'pending', isRecurring: true, isCallback: false };
+  // The card counts this calendar year, so the clock is fixed: a visit days ahead in late December would be next year's.
+  beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); vi.setSystemTime(new Date('2026-06-10T15:00:00Z')); });
+  afterEach(() => vi.useRealTimers());
+  const visit = { id: 'station-check', date: '2026-06-15', serviceType: 'Termite Bait Station Service', status: 'pending', isRecurring: true, isCallback: false };
 
   it('names no cadence and shows only the real visit', async () => {
     api.getSchedule.mockResolvedValue({ upcoming: [visit] });
@@ -107,6 +109,13 @@ describe('My Plan termite card is true for a yearly and a quarterly plan', () =>
     const { container } = render(<ScheduleTab customer={customer} properties={[]} onRequestVisit={() => {}} />);
     expect((await screen.findAllByText(/Termite station check, bait replaced when needed/)).length).toBeGreaterThan(0);
     expect(container.textContent).not.toMatch(/Sentricon/);
+  });
+
+  it.each(['Termite Trenching Service', 'Termite Inspection Service'])('%s is not called a station check', async (serviceType) => {
+    api.getSchedule.mockResolvedValue({ upcoming: [{ ...visit, serviceType, visitNumber: 1 }] });
+    const { container } = render(<ScheduleTab customer={customer} properties={[]} onRequestVisit={() => {}} />);
+    expect((await screen.findAllByText(new RegExp(serviceType))).length).toBeGreaterThan(0);
+    expect(container.textContent).not.toMatch(/bait replaced/i);
   });
 });
 

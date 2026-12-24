@@ -4407,9 +4407,10 @@ const SCHEDULE_TREATMENT_DESCRIPTIONS = {
     'Bait station inspection + replenishment — exterior perimeter',
     'Rodent exclusion check + bait rotation',
   ],
-  'Termite': [
-    'Termite station check, bait replaced when needed',
-  ],
+  // Station checks only: an inspection, trenching or a station installation reads as the plain line below.
+  'Termite Bait Station Service': ['Termite station check, bait replaced when needed'],
+  'Termite Bait Monitoring': ['Termite station check, bait replaced when needed'],
+  'Termite Monitoring': ['Termite station check, bait replaced when needed'],
 };
 
 function getScheduleVisitDescription(serviceType, visitNumber) {
