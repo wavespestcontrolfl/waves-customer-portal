@@ -65,7 +65,7 @@ describe('Pipeline queue navigation', () => {
     expect(name).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(name);
     expect(await screen.findByText('Contact form')).toBeVisible();
-    expect(screen.getByText('+19415550123')).toBeVisible();
+    expect(screen.getByText('(941) 555-0123')).toBeVisible();
     expect(name).toHaveAttribute('aria-expanded', 'true');
   });
 
