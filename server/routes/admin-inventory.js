@@ -3299,8 +3299,13 @@ const techCartRoute = (work, live = 'techCartOrdersLive') => async (req, res, ne
     return next(err);
   }
 };
-// The office's own Order, behind GATE_OFFICE_CART_ORDERS: one store's lines at the total on the button.
-router.post('/order-cart/order', requireAdmin, techCartRoute((techCart, req, requestIds) => techCart.orderOfficeCart({ requestIds, shownCents: req.body.shownCents, branchId: req.body.branchId, adminId: req.technicianId }), 'officeCartOrdersLive'));
+// The office's own Order, behind GATE_OFFICE_CART_ORDERS: asks the store for its total on one store's lines. Buys nothing.
+router.post('/order-cart/order', requireAdmin, techCartRoute((techCart, req, requestIds) => techCart.orderOfficeCart({ requestIds, shownCents: req.body.shownCents, branchId: req.body.branchId }), 'officeCartOrdersLive'));
+// Buy, the second tap, for the office's lines and a technician's: the store's own total, exactly as shown (buyQuote checks each cart's switch).
+router.post('/order-cart/buy', requireAdmin, techCartRoute((techCart, req) => {
+  if (!UUID_RE.test(req.body?.quoteId)) throw Object.assign(new Error('Invalid cart'), { statusCode: 400 });
+  return techCart.buyQuote({ quoteId: req.body.quoteId, totalCents: req.body.totalCents, adminId: req.technicianId });
+}, 'anyCartOrdersLive'));
 router.get('/tech-cart', (req, res, next) => (require('../config/feature-gates').techCartOrdersLive() ? next() : res.json({ enabled: false })), techCartRoute((techCart, req) => techCart.readTechCart({ techId: req.technicianId })));
 // A line in the technician's own cart is not an ask yet, so the office hears nothing.
 router.post('/tech-cart/lines', techCartRoute((techCart, req) => require('../services/inventory-order-sizes').createOrderScreenRequest({
