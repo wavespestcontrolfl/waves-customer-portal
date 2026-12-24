@@ -2213,12 +2213,13 @@ async function resolveCallBridgePhone({ relatedCommitmentId, technicianId, admin
     if (!cell) return { errorStatus: 409, error: 'Your staff profile needs a cell number before calls can bridge to you' };
     return { bridgePhone: cell };
   }
-  if (!technicianId) return { bridgePhone: adminPhone };
+  if (!technicianId) return { bridgePhone: adminPhone, own: false };
   const staff = await db('technicians')
     .where({ id: technicianId, employment_status: 'active' })
     .first('id', 'phone')
     .catch(() => null);
-  return { bridgePhone: (staff && require('../services/tech-line').usableCell(staff)) || adminPhone };
+  const cell = staff && require('../services/tech-line').usableCell(staff);
+  return { bridgePhone: cell || adminPhone, own: Boolean(cell) };
 }
 
 async function callHandler(req, res, next) {
@@ -5263,6 +5264,8 @@ function placeCallFromAlert({ body, technicianId }) {
   });
 }
 module.exports.placeCallFromAlert = placeCallFromAlert;
+// The phone an office login's call rings first, as callHandler picks it, for the Intelligence Bar's card: { bridgePhone, own }.
+module.exports.staffBridgePhone = (technicianId) => resolveCallBridgePhone({ technicianId, adminPhone: process.env.ADAM_PHONE || '+19415993489' });
 // The like's text (POST /messages/:id/like): the same handler with the fields
 // "Text back" posts for the liked text, run in-process like sendSmsFromBar.
 // req.officeLikeTarget adds the like's provider-boundary check. A line we no

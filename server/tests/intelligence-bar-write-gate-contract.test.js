@@ -93,6 +93,7 @@ beforeAll(() => {
   process.env.GATE_IB_SCHEDULE_SMS = 'true';
   process.env.GATE_IB_EN_ROUTE = 'true';
   process.env.GATE_IB_SPLIT_VISIT = 'true';
+  process.env.GATE_IB_PLACE_CALL = 'true';
   process.env.GATE_IB_INVOICE_EDITS = 'true';
   process.env.GATE_IB_INVOICE_REMINDERS = 'true';
   process.env.GATE_IB_PAYMENT_PLAN = 'true';
@@ -130,6 +131,7 @@ afterAll(() => {
   delete process.env.GATE_IB_SCHEDULE_SMS;
   delete process.env.GATE_IB_EN_ROUTE;
   delete process.env.GATE_IB_SPLIT_VISIT;
+  delete process.env.GATE_IB_PLACE_CALL;
   delete process.env.GATE_IB_INVOICE_EDITS;
   delete process.env.GATE_IB_INVOICE_REMINDERS;
   delete process.env.GATE_IB_PAYMENT_PLAN;
@@ -238,6 +240,7 @@ const WRITE_TWO_STEP = [
   'schedule_sms',
   'mark_en_route',
   'split_visit',
+  'place_call',
   'edit_invoice',
   'archive_invoice',
   'unarchive_invoice',
@@ -942,6 +945,10 @@ const UNCONFIRMED_CALLS = [
     ['schedule-sms-tools', 'executeScheduleSmsTool', 'schedule_sms', { customer_id: '00000000-0000-0000-0000-00000000f311', message: 'Synthetic scheduled text.', send_date: '2099-02-03', send_time: '10:00' }, {
       customers: [{ id: '00000000-0000-0000-0000-00000000f311', first_name: 'Pat', last_name: 'Tester', phone: '+19415550188', deleted_at: null }],
     }],
+    // place_call reads the customer, the staff phone and any live call; intelligence-bar-place-call.test.js covers the card.
+    ['place-call-tools', 'executePlaceCallTool', 'place_call', { customer_id: '00000000-0000-0000-0000-00000000f351' }, {
+      customers: [{ id: '00000000-0000-0000-0000-00000000f351', first_name: 'Pat', last_name: 'Tester', phone: '+19415550188', deleted_at: null }], technicians: [], call_log: [],
+    }],
     // split_visit reads the service and its stop; intelligence-bar-split-visit.test.js covers the card.
     ['split-visit-tools', 'executeSplitVisitTool', 'split_visit', { appointment_id: '00000000-0000-0000-0000-00000000f332' }, {
       'scheduled_services as s': [{ id: '00000000-0000-0000-0000-00000000f332', visit_id: 'stop-1', status: 'confirmed', scheduled_date: '2027-01-05', service_type: 'Lawn Care', first_name: 'Pat', last_name: 'Tester' }],
@@ -1564,6 +1571,7 @@ describe('contract-test registry flags gated bare writes as sideEffects', () => 
     // send_payout and cancel_payout (_sideEffects): their confirmed runs move or stop real money (live smoke must not).
     // switch_visit_to_annual_prepay (_sideEffects): its confirmed run voids the per-application draft and mints a prepay invoice.
     // schedule_sms (_sideEffects): its confirmed run queues a customer text (live smoke must not).
+    // place_call (_sideEffects): its confirmed run rings phones (live smoke must not).
     // split_visit (_sideEffects): its confirmed run separates a real stop for good.
     // mark_en_route (_sideEffects): its confirmed run messages a customer (live smoke must not).
     // The invoice edit cards (_sideEffects): their confirmed runs edit (title, notes, due date), archive, unarchive or unvoid an invoice.
@@ -1576,6 +1584,6 @@ describe('contract-test registry flags gated bare writes as sideEffects', () => 
     // resolve_dispatch_alert / unblock_sender (_sideEffects): their confirmed runs resolve an Action Queue card / remove a blocklist entry and its Gmail filter.
     // link_customer_family / unlink_customer_family (_sideEffects): their confirmed runs change a Same family link.
     // The invoice reminder and payment-plan tools (_sideEffects): their confirmed runs change reminders, send, schedule or create a plan.
-    expect(explicitlySkipped).toEqual(['save_customer_estimate', 'switch_appointment_property', 'resend_receipt', 'create_customer_link', 'send_autopay_setup_link', 'send_estimate', 'send_invoice', 'record_payment', 'void_invoice', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'switch_visit_to_annual_prepay', 'schedule_sms', 'mark_en_route', 'split_visit', 'edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice', 'pause_invoice_reminders', 'resume_invoice_reminders', 'stop_invoice_reminders', 'send_invoice_reminder_now', 'schedule_invoice_send', 'create_payment_plan', 'cancel_payment_plan', 'create_invoice', 'compose_email', 'set_customer_bill_to', 'set_customer_service_contact', 'update_customer_irrigation', 'approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft', 'resolve_dispatch_alert', 'unblock_sender', 'link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'propose_admin_edit']);
+    expect(explicitlySkipped).toEqual(['save_customer_estimate', 'switch_appointment_property', 'resend_receipt', 'create_customer_link', 'send_autopay_setup_link', 'send_estimate', 'send_invoice', 'record_payment', 'void_invoice', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'switch_visit_to_annual_prepay', 'schedule_sms', 'mark_en_route', 'split_visit', 'place_call', 'edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice', 'pause_invoice_reminders', 'resume_invoice_reminders', 'stop_invoice_reminders', 'send_invoice_reminder_now', 'schedule_invoice_send', 'create_payment_plan', 'cancel_payment_plan', 'create_invoice', 'compose_email', 'set_customer_bill_to', 'set_customer_service_contact', 'update_customer_irrigation', 'approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft', 'resolve_dispatch_alert', 'unblock_sender', 'link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'propose_admin_edit']);
   });
 });

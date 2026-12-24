@@ -11750,3 +11750,5 @@ Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown
 **Intelligence Bar En route (`GATE_IB_EN_ROUTE`, owner 2026-12-24): no public route changes.** `PUT /api/admin/schedule/:id/status` keeps its guard, body, responses and status codes; the Intelligence Bar runs the same registered handler in process for an admin. The new gate is read only by the Intelligence Bar.
 
 **Intelligence Bar split a visit (`GATE_IB_SPLIT_VISIT`, owner 2026-12-24): no public route changes.** `POST /api/admin/visits/:visitId/split` keeps its guard, body, responses and status codes; the Intelligence Bar calls the same `splitChild` for an admin. The new gate is read only by the Intelligence Bar.
+
+**Intelligence Bar place a call (`GATE_IB_PLACE_CALL`, owner 2026-12-24): no public route changes.** `POST /api/admin/communications/call` keeps its guard, body, responses and status codes; the Intelligence Bar runs the same handler in process for an admin. The new gate is read only by the Intelligence Bar.

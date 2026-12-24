@@ -246,6 +246,11 @@ WORDS.send_sms = ({ params, preview }) => {
   };
 };
 WORDS.reply_via_sms = WORDS.send_sms;
+WORDS.place_call = ({ preview, contract }) => preview.preview === true && {
+  title: `Call ${preview.contact || preview.name}?`, place: preview.contact ? `A contact for ${preview.name}` : null,
+  lines: contract.effects.filter((e) => ['comms', 'operational'].includes(e.kind) && !CONTACTED.test(e.label)).map((e) => e.label),
+  button: 'Call', done: 'The call is starting. Answer the phone and press 1.', not_done: 'Nobody was called.', says: ['contact', 'undo'],
+};
 WORDS.schedule_sms = ({ preview }) => preview.preview === true && {
   title: `Text ${preview.customer_name} later?`, quote: preview.message,
   lines: [`Goes ${preview.send_time_et} to the number ending ${preview.to_last4}.`, 'You can cancel it before it goes.'],
