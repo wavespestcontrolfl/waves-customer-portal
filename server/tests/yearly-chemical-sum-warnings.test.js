@@ -425,6 +425,54 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
     expect(lawn.warnings).toEqual([]);
   });
 
+  describe('outside pest sprays: the amounts on one home in a calendar year against a yearly maximum by area', () => {
+    const demand = { id: 'p-dem', name: 'Demand CS', epa_reg_number: '100-1066', category: 'insecticide', moa_group: null };
+    // 200 ft around is a 1,200 sq ft band: Demand's 1.2 fl oz per 1,000 a year is 1.44 fl oz.
+    const spray = (flOz, extra = {}) => ({
+      property_id: 'home-1', name: 'Demand CS', epa_reg_number: '100-1066', application_date: '2026-06-01', application_method: 'perimeter_spray',
+      sp_total_amount: flOz, sp_amount_unit: 'fl_oz', sp_area_value: 200, sp_area_unit: 'linear_ft', ...extra,
+    });
+    const check = async (familyHistory, { product = demand, homes = [], opts = { propertyId: 'home-1', serviceType: 'Quarterly Pest Control' } } = {}) => {
+      mockCheckDb({ product, familyHistory });
+      const base = db.getMockImplementation();
+      db.mockImplementation((table) => (table === 'customer_properties' ? chain({ rows: homes }) : base(table)));
+      const res = await applicationLimits.checkLimits('cust-1', product.id, new Date('2026-12-22T16:00:00Z'), db, opts);
+      expect(res).toMatchObject({ allowed: true, blocks: [] });
+      return res.warnings.filter((w) => w.type === 'yearly_chemical_sum');
+    };
+
+    test('four visits at the starting rate are not over; a fifth is, and says so without blocking', async () => {
+      const four = [0.35, 0.35, 0.35, 0.35].map((flOz) => spray(flOz));
+      expect(await check(four)).toEqual([expect.objectContaining({ severity: 'info', current: 97.2 })]);
+      expect(await check([...four, spray(0.35)])).toEqual([expect.objectContaining({ severity: 'warning', matchValue: 'lambda_cyhalothrin_band', message: expect.stringContaining('yearly maximum (1.2 fl oz/1,000 sq ft a year)') })]);
+      expect(await check([spray(0.35), spray(0.35)])).toEqual([]);
+    });
+
+    test('Cyzmic counts with Demand, and a tsp amount is read as one', async () => {
+      const cyzmic = { name: 'Cyzmic CS', epa_reg_number: '53883-389' };
+      expect(await check([spray(0.8), spray(4.2, { ...cyzmic, sp_amount_unit: 'tsp' })])).toEqual([expect.objectContaining({ severity: 'warning', current: 104.2 })]);
+    });
+
+    test.each([['Scion Insecticide', '101563-363', 1.05], ['Temprid FX', '101563-165', 0.73]])('%s has its own maximum', async (name, epa, cap) => {
+      const product = { ...demand, name, epa_reg_number: epa };
+      const at = (share) => [spray(share * cap * 1.2, { name, epa_reg_number: epa })];
+      expect(await check(at(1.05), { product })).toEqual([expect.objectContaining({ severity: 'warning', current: 105 })]);
+      expect(await check(at(0.7), { product })).toEqual([]);
+    });
+
+    test('spot work is spread over the size saved for the home; with no size it is not counted, and indoor work never is', async () => {
+      const spot = spray(1.6, { application_method: 'spot_treatment', sp_area_value: null, sp_area_unit: null });
+      expect(await check([spot], { homes: [{ id: 'home-1', linear_ft_perimeter: 200 }] })).toEqual([expect.objectContaining({ severity: 'warning' })]);
+      expect(await check([spot])).toEqual([]);
+      expect(await check([spray(5, { application_method: 'crack_crevice' })])).toEqual([]);
+    });
+
+    test('two homes of one customer are never added together', async () => {
+      const rows = [spray(0.8), spray(0.8, { property_id: 'home-2' })];
+      expect(await check(rows, { opts: { serviceType: 'Quarterly Pest Control' } })).toEqual([]);
+    });
+  });
+
   test('matches EPA numbers even if product display name changed, and dedupes completion advisories', () => {
     expect(matchChemicalSumFamily({ name: 'Renamed Bifen', epa_reg_number: '10404-120' })?.family.key).toBe('turf_bifenthrin');
     expect(matchChemicalSumFamily({ name: 'Renamed Sulf', epa_reg_number: '101563-315' })?.member.key).toBe('dismiss_nxt');
