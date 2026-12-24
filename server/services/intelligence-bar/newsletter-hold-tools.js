@@ -20,9 +20,12 @@ const NEWSLETTER_HOLD_TOOLS = [
     name: 'hold_newsletter',
     description: `Stop a newsletter that is scheduled, so it does not go out. It goes back to draft. The first call changes nothing; the owner approves on the confirmation card. Owner login only.
 It can not send, schedule or resume a newsletter: that is done on the Newsletter page.
-If it answers with a list, ask which one; never pick.
+If it answers with a list, ask which one, by subject and time, then pass its newsletter_id; never pick.
 Use for: "hold this week's newsletter", "don't send the newsletter on Thursday".`,
-    input_schema: { type: 'object', properties: { subject: { type: 'string', maxLength: 255, description: 'The subject line, or part of it, if the operator named one' } } },
+    input_schema: { type: 'object', properties: {
+      subject: { type: 'string', maxLength: 255, description: 'The subject line, or part of it, if the operator named one' },
+      newsletter_id: { type: 'string', description: 'From this tool’s own list, for the one the operator chose' },
+    } },
     _sideEffects: true,
   },
 ];
@@ -35,10 +38,11 @@ async function findScheduled(input) {
   const rows = await db('newsletter_sends').where({ status: 'scheduled' }).orderBy('scheduled_for').orderBy('id');
   if (!rows.length) return refusal('No newsletter is scheduled, so there is nothing to hold.', 'none_scheduled');
   const said = String(input.subject || '').trim().toLowerCase();
-  const found = rows.filter((row) => row.subject.toLowerCase().includes(said));
+  // Two issues can have the same subject, so one from the list is named by its id.
+  const found = rows.filter((row) => (input.newsletter_id ? row.id === input.newsletter_id : row.subject.toLowerCase().includes(said)));
   if (found.length === 1) return { send: found[0] };
-  const newsletters = (found.length ? found : rows).map((row) => ({ subject: row.subject, scheduled: when(row) }));
-  return refusal(found.length ? 'More than one newsletter is scheduled. Ask which one.' : `No scheduled newsletter has “${input.subject}” in its subject.`, 'choose_newsletter', { newsletters });
+  const newsletters = (found.length ? found : rows).map((row) => ({ newsletter_id: row.id, subject: row.subject, scheduled: when(row) }));
+  return refusal(found.length ? 'More than one newsletter is scheduled. Ask which one.' : 'That newsletter is not scheduled. These are.', 'choose_newsletter', { newsletters });
 }
 
 const AFTER = {

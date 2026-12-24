@@ -101,6 +101,23 @@ const [WEEK, AT] = ['2039-01-06', new Date('2039-01-06T12:00:00Z')];
     expect([(await row(one.id)).status, (await row(two.id)).status]).toEqual(['scheduled', 'draft']);
   });
 
+  test('two issues with the same subject are told apart by the one chosen from the list', async () => {
+    const subject = 'Synthetic twin issue';
+    const later = new Date('2039-01-13T12:00:00Z');
+    const [one, two] = [await put({ subject }), await put({ subject, scheduled_for: later })];
+    const asked = await run({ subject });
+    expect(asked.code).toBe('choose_newsletter');
+    const chosen = asked.newsletters.find((row) => /Jan(uary)? 13/.test(row.scheduled));
+    expect(chosen.newsletter_id).toBe(two.id);
+    const input = { subject, newsletter_id: chosen.newsletter_id };
+    const card = await run(input);
+    expect(words(card)).toMatch(/Jan(uary)? 13/);
+    expect(await confirm(card, input)).toMatchObject({ success: true });
+    expect([(await row(one.id)).status, (await row(two.id)).status]).toEqual(['scheduled', 'draft']);
+    // Once it is held, its id finds nothing, and the other is offered, not picked.
+    expect(await run(input)).toMatchObject({ code: 'choose_newsletter', newsletters: [expect.objectContaining({ newsletter_id: one.id })] });
+  });
+
   test('a changed issue needs a fresh card, and one that is going out is not called held', async () => {
     const send = await put();
     const card = await run();
