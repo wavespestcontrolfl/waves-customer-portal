@@ -1,7 +1,9 @@
 // admin-ui-standard: v1
 import { Fragment, useState } from "react";
 import { ChevronRight } from "lucide-react";
-import { MakerName } from "../../components/admin/BrandLogo";
+import { BrandLogo } from "../../components/admin/BrandLogo";
+import { makerLogo } from "../../lib/makerBrands";
+import ProductPhoto from "../../components/ProductPhoto";
 import { Button, Card, Field, Select, cn } from "../../components/ui";
 import EquipmentListFilters, { matchesEquipmentSearch, vehicleLabel } from "./EquipmentListFilters";
 import { CountTab } from "./inventoryCompactHelpers";
@@ -97,31 +99,34 @@ function usageText(e) {
 }
 
 // One line per item, laid out as on Inventory; a tap opens the rest of what is stored, and Edit for the office.
+// The item's own picture; until it has one, its maker's logo in the same space.
+function EquipmentPicture({ item: e }) {
+  return <span className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-md border border-zinc-200 bg-white">
+      {e.photoUrl ? <ProductPhoto url={e.photoUrl} size={64} /> : <BrandLogo name={e.make || e.name} logo={makerLogo(e.make || e.name)} size="lg" />}
+    </span>;
+}
 function EquipmentRow({ item: e, canEdit, saving, expanded, onToggle, onEdit }) {
   const attention = attentionText(e);
   const usage = usageText(e);
   const maker = [e.make, e.model].filter(Boolean).join(" ");
   const facts = [
+    ["Model", !e.name.toLowerCase().includes(maker.toLowerCase()) && maker],
     ["Status", !["active", "retired", "sold"].includes(e.status) && !attention && e.status], ["Tag", e.asset_tag], ["Truck", e.assigned_vehicle_name], ["Holder", e.assigned_to && e.assigned_tech_name],
     ...ASSET_DETAIL_CELLS.filter(cell => (canEdit || !cell.money) && cell.show(e)).map(cell => [cell.label, cell.value(e)]),
     ["Next service", e.next_service_type], ...parseSpecEntries(e.specs).map(([, label, value]) => [label, value]),
   ].filter(([, value]) => value);
   return <li className="border-t border-zinc-200 first:border-t-0">
-      <button type="button" aria-expanded={expanded} onClick={onToggle} className="u-focus-ring flex min-h-[64px] w-full items-center justify-between gap-3 border-0 bg-transparent px-3 py-2 text-left">
-        <span className="min-w-0 [overflow-wrap:anywhere]">
-          <span className="block text-16 font-semibold text-ink-primary">
-            <MakerName of={e.make} product={e.name}>{e.name}</MakerName>
-            {isGone(e) && <span className="font-medium text-ink-secondary"> · {e.status === "sold" ? "Sold" : "Retired"}</span>}
+      <button type="button" aria-expanded={expanded} onClick={onToggle} className="u-focus-ring flex min-h-[88px] w-full items-center gap-3 border-0 bg-transparent px-3 py-3 text-left">
+        <EquipmentPicture item={e} />
+        <span className="min-w-0 flex-1">
+          <span className="line-clamp-2 text-16 font-semibold text-ink-primary [overflow-wrap:anywhere]">{e.name}</span>
+          <span className="mt-1 flex flex-wrap gap-x-3 text-14">
+            {isGone(e) && <span className="text-ink-secondary">{e.status === "sold" ? "Sold" : "Retired"}</span>}
+            {usage && <span className="font-medium text-ink-secondary u-nums">{usage}</span>}
+            {attention && <span className="font-semibold text-alert-fg">{attention}</span>}
           </span>
-          {maker && !e.name.toLowerCase().includes(maker.toLowerCase()) && <span className="block text-14 text-ink-secondary">{maker}</span>}
         </span>
-        <span className="flex shrink-0 items-center gap-1.5">
-          <span className="flex flex-col items-end">
-            {usage && <span className="text-16 font-bold text-ink-primary u-nums">{usage}</span>}
-            {attention && <span className="text-14 font-semibold text-alert-fg">{attention}</span>}
-          </span>
-          <ChevronRight size={16} aria-hidden="true" className={cn("shrink-0 text-ink-tertiary transition-transform", expanded && "rotate-90")} />
-        </span>
+        <ChevronRight size={16} aria-hidden="true" className={cn("shrink-0 text-ink-tertiary transition-transform", expanded && "rotate-90")} />
       </button>
       {expanded && <div className="px-3 pb-3">
           <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-14">

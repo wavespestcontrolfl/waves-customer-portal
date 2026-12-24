@@ -184,7 +184,11 @@ describe('toast', () => {
 
 describe('the list reads like Inventory', () => {
   const tool = (id, name, more) => ({ ...METER, id, name, make: '', model: '', status: 'active', location: 'van', assigned_vehicle_id: null, current_hours: 0, next_service_hours: null, ...more });
-  const listed = () => within(screen.getByRole('list')).getAllByRole('button').map((row) => row.textContent);
+  const listed = () => within(screen.getByRole('list')).getAllByRole('button').map((row) => {
+    const shown = row.cloneNode(true);
+    shown.querySelectorAll('[aria-hidden]').forEach((mark) => mark.remove());
+    return shown.textContent;
+  });
   const show = (name) => fireEvent.click(within(screen.getByRole('group', { name: 'Show' })).getByRole('button', { name }));
 
   it('puts what needs attention first, then trucks with their miles, then the rest', async () => {
@@ -213,15 +217,25 @@ describe('the list reads like Inventory', () => {
     await screen.findByText('Synthetic reel');
     expect(listed()).toEqual(['Synthetic reel']);
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search equipment' }), { target: { value: 'undecided' } });
-    expect(listed()).toEqual(['Synthetic undecided truck · Retired']);
+    expect(listed()).toEqual(['Synthetic undecided truckRetired']);
   });
 
-  it('leaves out a make and model that only repeat the name', async () => {
+  it('shows the make and model in the details, unless the name already says them', async () => {
     rows = [tool('a', 'Sample Transit 250', { make: 'Sample', model: 'Transit 250' }), tool('b', 'Tank #1', { make: 'Sample', model: '42349' })];
     mountAssets();
-    await screen.findByText('Sample Transit 250');
-    // Each name follows its maker's letter tile.
-    expect(listed()).toEqual(['SSample Transit 250', 'STank #1Sample 42349']);
+    fireEvent.click(await screen.findByText('Sample Transit 250'));
+    expect(screen.queryByText('Model')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Tank #1'));
+    expect(screen.getByText('Model')).toBeInTheDocument();
+    expect(screen.getByText('Sample 42349')).toBeInTheDocument();
+  });
+
+  it("shows an item's picture, and its maker's letter when it has none", async () => {
+    rows = [tool('a', 'Synthetic reel', { photoUrl: 'https://signed.example/a' }), tool('b', 'Tank #1', { make: 'Sample' })];
+    mountAssets();
+    const row = (await screen.findByText('Synthetic reel')).closest('button');
+    expect(row.querySelector('img')).toHaveAttribute('src', 'https://signed.example/a');
+    expect(screen.getByText('Tank #1').closest('button')).toHaveTextContent(/^S/);
   });
 
   it('edits a truck in its place on the list, saves its miles, and keeps the form through a search', async () => {
