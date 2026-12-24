@@ -43,15 +43,19 @@ const savedVisit = ({ id, serviceType, customerName, completionInvoiceAlreadySen
 
 /**
  * Sends the pest visit, then saves the bait station visit's own copy on the device before the pest visit's is cleared:
- * a sheet closed meanwhile sends nothing more, and the schedule offers that copy to finish it.
+ * a sheet closed meanwhile sends nothing more, and the schedule offers that copy to finish it. A closed sheet that
+ * could not save it (a full device) answers as not confirmed, which keeps the copy that holds both for a retry.
  */
-async function sendPest(request, keep) {
+async function sendPest(request, keep, isClosed) {
+  const keepBait = async () => {
+    if ((await keep()) === false && isClosed()) throw new Error('The bait station visit is not finished.');
+  };
   try {
     const result = await request();
-    await keep();
+    await keepBait();
     return result;
   } catch (err) {
-    if (completionFailureOutcome(err, { confirmable: true }) === 'saved') await keep();
+    if (completionFailureOutcome(err, { confirmable: true }) === 'saved') await keepBait();
     throw err;
   }
 }
@@ -73,13 +77,18 @@ export function useBothVisits({ service, request, operatorId, useContext }) {
   // What this sheet saves on the device for the pest visit also holds the bait station visit's completion, so a retry
   // after a reload still finishes both. It is taken off here, before the pest visit's own request.
   const bodyRef = useRef(null);
+  const closedRef = useRef(false);
+  useEffect(() => {
+    closedRef.current = false;
+    return () => { closedRef.current = true; };
+  }, []);
   const send = useCallback((path, options) => {
     if (!options?.body?.includes?.('"alsoFinish"')) return request(path, options);
     const { alsoFinish, ...body } = JSON.parse(options.body);
     bodyRef.current = alsoFinish;
     if (alsoFinish.visit.id !== bait?.id) setSaved(alsoFinish.visit);
     const keep = () => operatorId && putFastCompletionAttempt(alsoFinish.visit.id, operatorId, { body: alsoFinish.body, summary: '', expectedBody: null });
-    return sendPest(() => request(path, { ...options, body: JSON.stringify(body) }), keep);
+    return sendPest(() => request(path, { ...options, body: JSON.stringify(body) }), keep, () => closedRef.current);
   }, [request, bait, operatorId]);
   return { visit, submission, bodyRef, send, ctx: contextForBoth({ own, bait, baitCtx, submission, included, setIncluded }) };
 }

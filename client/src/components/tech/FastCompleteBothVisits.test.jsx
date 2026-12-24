@@ -236,6 +236,30 @@ describe('pest and bait stations on one sheet', () => {
     expect(request.completes()).toHaveLength(1);
   });
 
+  test('the sheet is closed and the device is full: the copy that holds both stays', async () => {
+    const request = makeRequest();
+    await toReport(request, { operatorId: 'tech-a' });
+    await generate();
+    setBaitAmount();
+    const inner = request.getMockImplementation();
+    let arrive;
+    request.mockImplementation(async (path, options) => {
+      const result = await inner(path, options);
+      if (path.endsWith('svc-pest/complete')) await new Promise((resolve) => { arrive = resolve; });
+      return result;
+    });
+    await press('Send and finish both');
+    await waitFor(() => expect(arrive).toBeTruthy(), { timeout: 5000 });
+    cleanup();
+    // Saving is refused; reading and deleting still work, as on a full device.
+    const refused = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError'); });
+    arrive();
+    await waitFor(() => expect(refused).toHaveBeenCalled());
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+    const { attempt } = await getFastCompletionAttempt('svc-pest', 'tech-a');
+    expect(attempt.body.alsoFinish.body).toMatchObject({ finishedWith: 'svc-pest' });
+  });
+
   test.each([
     ['on', { wrapUp: true }],
     ['off', {}],
