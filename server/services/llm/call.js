@@ -843,7 +843,7 @@ async function callAnthropic({ model, system, text, images = [], documents = [],
     const req = anthropicRequest({
       model, system, text, images, documents, tools, jsonMode, jsonSchema, maxTokens, effort, cacheTtl,
     });
-    spendWriteGuard.observeLlmDispatch({ provider: 'anthropic', model, policy: policyLabel }, { laneId, request: req, maxTokens: req.max_tokens });
+    spendWriteGuard.observeLlmDispatch({ provider: 'anthropic', model, policy: policyLabel }, { laneId, request: req, maxTokens: req.max_tokens, attempts: timeoutMs && 1 });
     // maxRetries:0 whenever a budget is supplied — the SDK's per-request
     // timeout applies to EACH attempt, so its default retry policy (2 retries)
     // could hold a caller for ~3x its ceiling. Callers with a timeoutMs budget
@@ -1294,9 +1294,12 @@ async function runFallbackChain(policy, payload, { validate, onIncomplete, befor
 // digest. Lazy-required and fire-and-forget so the metrics path can never
 // slow down or break the dispatch it observes.
 function recordDispatchOutcome(policy, outcome) {
-  if (!outcome.ok && outcome.failures.length && outcome.failures.every(({ reason }) => reason === NOT_SENT)) return; // no provider was asked
+  // A leg that was refused here says nothing about a provider, and a chain that asked none has nothing to count.
+  const failures = outcome.failures.filter(({ reason }) => reason !== NOT_SENT);
+  const nobodyAsked = !outcome.ok && failures.length < outcome.failures.length && failures.every(({ reason }) => reason === 'circuit_open');
+  if (nobodyAsked) return;
   try {
-    metrics.recordDispatch(policy, outcome);
+    metrics.recordDispatch(policy, { ...outcome, failures });
   } catch (err) {
     logger.debug(`[llm] dispatch metrics skipped: ${err.message}`);
   }

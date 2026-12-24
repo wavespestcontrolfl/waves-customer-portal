@@ -369,6 +369,17 @@ suite('the glasses pass and the money of a long answer', () => {
       expect(() => Wallet.beforeCall('a lane by name', null)).not.toThrow(); // and outside a command nothing is asked
     });
 
+    test('a call with its own time limit is tried once, so it counts once', async () => {
+      const create = jest.fn(async () => message());
+      const { callAnthropic } = require('../services/llm/call');
+      const deeper = (over) => callAnthropic({ model: MODEL, text: 'x', jsonMode: false, maxTokens: 2000, laneId: 'someone_elses', anthropicClient: { messages: { create } }, ...over });
+      await Wallet.within({ ...wallet, state: 'open', left: 0.5, mostFor: () => 0.4 }, async () => {
+        expect((await deeper({})).ok).toBe(false); // three tries would be $1.20
+        expect((await deeper({ timeoutMs: 5000 })).ok).toBe(true);
+      });
+      expect(create).toHaveBeenCalledTimes(1);
+    });
+
     test('a call that was refused here is no cost row: one without usage would blind its lane for a week', async () => {
       const { ledgerCall } = require('../services/llm-dispatch-metrics');
       const { callWorkersAIDecision } = require('../services/llm/call');
@@ -421,11 +432,15 @@ suite('the glasses pass and the money of a long answer', () => {
         expect(counted).not.toHaveBeenCalled();
         await chain(); // asked and failed: counted
         expect(counted).toHaveBeenCalledTimes(1);
+        // Refused here, then a provider that failed: only that one is counted.
+        const some = ({ provider }) => (provider === 'openai' ? 5 : 0.1);
+        await Wallet.within({ ...wallet, state: 'open', left: 1, mostFor: some }, chain);
+        expect(counted.mock.calls[1][1].failures).toEqual([expect.objectContaining({ provider: 'gemini', reason: 'gemini_500' })]);
         // The first is refused here, the second answers: that chain is counted too.
         global.fetch = jest.fn(async () => ({ ok: true, status: 200, headers: new Map(), json: async () => ({ candidates: [{ content: { parts: [{ text: '{"a":1}' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 } }) }));
-        const saved = await Wallet.within({ ...wallet, state: 'open', left: 1, mostFor: ({ provider }) => (provider === 'openai' ? 5 : 0.1) }, chain);
+        const saved = await Wallet.within({ ...wallet, state: 'open', left: 1, mostFor: some }, chain);
         expect(saved).toMatchObject({ ok: true, provider: 'gemini', failures: [{ reason: 'not_sent' }] });
-        expect(counted).toHaveBeenCalledTimes(2);
+        expect(counted).toHaveBeenCalledTimes(3);
       } finally {
         counted.mockRestore(); global.fetch = realFetch;
         for (const [key, value] of Object.entries(keys)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
