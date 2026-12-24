@@ -818,9 +818,9 @@ describe('admin communications SMS route', () => {
     }
     const stamps = [];
     beforeEach(() => { stamps.length = 0; });
-    const send = (baseUrl, extra = { customerId: 'cust-A' }) => fetch(`${baseUrl}/admin/communications/sms`, {
+    const send = (baseUrl, extra = { customerId: 'cust-A' }, login = 'admin') => fetch(`${baseUrl}/admin/communications/sms`, {
       method: 'POST',
-      headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${login}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ to: '+15551234567', body: SECURE_BODY, messageType: 'manual', ...extra }),
     });
 
@@ -889,10 +889,37 @@ describe('admin communications SMS route', () => {
         expect(claim.sent).toBe(0); // claimed before dispatch
         // The canonical funnel was re-run at the send, then the service's own finalizer marked the request.
         const { requestCardForAppointment, markCardLinkSendOutcome } = require('../services/appointment-card-request');
-        expect(requestCardForAppointment).toHaveBeenCalledWith({ scheduledServiceId: 'v-77', trigger: 'admin', delivery: 'inline' });
+        expect(requestCardForAppointment).toHaveBeenCalledWith({ scheduledServiceId: 'v-77', trigger: 'admin', delivery: 'inline', skipAutoSecure: false });
         expect(markCardLinkSendOutcome).toHaveBeenCalledWith('v-77', claim.payload.card_link_sent_at);
         expect(stamps.filter((s) => s.table === 'scheduled_services')).toHaveLength(1); // never released
       });
+    });
+
+    test('a technician sending a card request never uses a card saved since they inserted it', async () => {
+      const gates = require('../config/feature-gates');
+      gates.techQuickLinkTextsLive = () => true;
+      const { requestCardForAppointment } = require('../services/appointment-card-request');
+      requestCardForAppointment.mockClear();
+      requestCardForAppointment.mockResolvedValueOnce({ requested: false, action: 'skipped', reason: 'saved_card_on_file' });
+      wireCardDb();
+      // The technician's own-route check chains more builder methods than the card reads do.
+      const wired = db.getMockImplementation();
+      db.mockImplementation((table) => {
+        const chain = new Proxy(wired(table), { get: (target, key) => (key in target || key === 'then' ? target[key] : () => chain) });
+        return chain;
+      });
+      try {
+        await withServer(async (baseUrl) => {
+          const res = await send(baseUrl, { customerId: 'cust-A' }, 'tech');
+          expect((await res.json()).error).toMatch(/already has a saved card.*remove the card request link/);
+          expect(res.status).toBe(409);
+        });
+      } finally {
+        delete gates.techQuickLinkTextsLive;
+      }
+      expect(requestCardForAppointment).toHaveBeenCalledTimes(1);
+      expect(requestCardForAppointment).toHaveBeenCalledWith(expect.objectContaining({ skipAutoSecure: true }));
+      expect(sendCustomerMessage).not.toHaveBeenCalled();
     });
 
     test('the funnel refusing at the send (visit repriced to $0 meanwhile) refuses BEFORE any claim or provider call', async () => {

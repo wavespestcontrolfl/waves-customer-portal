@@ -2442,7 +2442,7 @@ describe('weed spots and the spot area', () => {
     await open();
     addWeedSpots();
     const ask = within(weedCard()).getByRole('group', { name: 'How many gallons did you spray at this stop?' });
-    expect(within(ask).getAllByRole('button').map((b) => b.textContent)).toEqual(['¼', '½', '¾', '1', '1½', '2', '3', 'Other']);
+    expect(within(ask).getAllByRole('button').map((b) => b.textContent)).toEqual(['¼', '½', '¾', '1', '1½', '2', '3', '4', 'Other']);
     for (const chip of within(ask).getAllByRole('button')) expect(chip.getAttribute('aria-pressed')).toBe('false');
     expect(screen.queryByLabelText(AREA_LABEL)).toBeNull();
     expect(within(weedCard()).queryByText(/ gal = /)).toBeNull();

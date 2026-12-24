@@ -1,0 +1,3 @@
+[
+  {"id":"16c04b4e47678d58e96bc3cd","module":"shared admin","ui":{"file":"client/src/components/schedule/MobileServicePickerSheet.jsx","line":56,"handler":"MobileServicePickerSheet"},"operation":{"method":"GET","endpoint":"/admin/schedule/:param/checkout-services","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"aEoy3VFx4FYjFLrbRBQoqnjFn9myObXclH64fO2HaAw","exception":{"review":"server/tests/tech-price-changes-postgres.test.js; client/src/components/schedule/MobileServicePickerSheet.test.jsx","reason":"GET-only list of the services one visit's checkout can add, for the office and the visit's own technician. It replaces the catalog read this picker made. No Intelligence Bar tool is added."}}
+]

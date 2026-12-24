@@ -89,8 +89,7 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
     expect(composed.why).toBe(why);
   });
 
-  test('runCloseoutSweep triggers shared free open-visit nudge and raises one admin bell', async () => {
-    const nudgeRunner = jest.fn(async () => ({ status: 'ok', sent: 1, skipped: 0 }));
+  test('runCloseoutSweep raises one admin bell', async () => {
     const stuckRow = {
       id: 'v-stuck-1',
       customer_id: 'cust-1',
@@ -177,16 +176,14 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
       { raw: jest.fn((sql) => sql) },
     );
 
-    const res = await runCloseoutSweep({ now: new Date('2026-12-01T23:05:00Z'), conn, nudgeRunner });
+    const res = await runCloseoutSweep({ now: new Date('2026-12-01T23:05:00Z'), conn });
     expect(res).toMatchObject({
       skipped: false,
       stuckCount: 1,
       unbilledCount: 1,
       unbilledDollars: 140,
-      techNotified: 1,
       alerted: true,
     });
-    expect(nudgeRunner).toHaveBeenCalledWith({ now: new Date('2026-12-01T23:05:00Z'), technicianIds: ['tech-1'] });
     expect(stuckQueryChain.select.mock.calls.flat()).not.toContain('sr.status as service_record_status');
     expect(mockRaiseAdminAlert).toHaveBeenCalledTimes(1);
     expect(unbilledQueryChain.whereRaw).toHaveBeenCalledWith('COALESCE(ss.payer_id, c.payer_id) IS NULL');
@@ -287,7 +284,6 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
   });
 
   test('queries 7-day lookback for stuck on_site stops while keeping confirmed scoped to today so prior bells do not auto-close while past on_site stops remain open', async () => {
-    const nudgeRunner = jest.fn(async () => ({ status: 'ok', sent: 1, skipped: 0 }));
     const fridayOnSiteRow = {
       id: 'v-fri-onsite',
       customer_id: 'cust-fri-1',
@@ -330,7 +326,7 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
       { raw: jest.fn((sql) => sql) },
     );
 
-    const res = await runCloseoutSweep({ now: new Date('2026-12-19T23:05:00Z'), conn, nudgeRunner });
+    const res = await runCloseoutSweep({ now: new Date('2026-12-19T23:05:00Z'), conn });
     expect(res).toMatchObject({ skipped: false, stuckCount: 1, unbilledCount: 0, alerted: true });
     expect(stuckWhereRawCalls[0]).toEqual([
       "(ss.scheduled_date::text = ? OR (ss.status = 'on_site' AND ss.scheduled_date::text >= ? AND ss.scheduled_date::text <= ?))",

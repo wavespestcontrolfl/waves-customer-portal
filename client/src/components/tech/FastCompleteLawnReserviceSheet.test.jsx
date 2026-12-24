@@ -880,9 +880,12 @@ describe('the /complete body', () => {
 });
 
 describe('full form and blocked visits', () => {
-  test('Full form calls onFullForm', async () => {
+  test('the header has no Full form; the perimeter spray line under a product\'s methods opens it', async () => {
     const onFullForm = vi.fn();
     await openSheet(makeRequest(), { onFullForm });
+    expect(screen.queryByRole('button', { name: 'Full form' })).toBeNull();
+    fireEvent.click(tile('Celsius WG'));
+    expect(screen.getByText(/Perimeter spray\?/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Full form' }));
     expect(onFullForm).toHaveBeenCalledTimes(1);
   });
@@ -892,6 +895,7 @@ describe('full form and blocked visits', () => {
     const onClose = vi.fn();
     render(<FastCompleteLawnReserviceSheet service={SERVICE} request={makeRequest({ context: err })} onClose={onClose} />);
     expect(await screen.findByText('This visit needs the full form.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Full form' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalledWith({ refresh: true });
   });

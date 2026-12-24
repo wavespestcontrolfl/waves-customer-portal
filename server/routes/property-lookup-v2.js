@@ -85,7 +85,7 @@ const {
     hasPartBuildingEvidence: shadowHasPartBuildingEvidence,
   },
 } = require('../services/estimator-engine/property-facts-shadow');
-const { isSellableTreeShrubTier } = require('../services/pricing-engine/retired-sale-catalog');
+const { isStaffTreeShrubTier } = require('../services/pricing-engine/retired-sale-catalog');
 const { normalizePropertyType: normalizePricingPropertyType } = require('../services/pricing-engine/commercial-helpers');
 const { hasStructuredCommercialAiSignal } = require('../services/property-lookup/commercial-ai-signal');
 const { lookupPalmCountIsTrustworthy, structuralFactIsRecordBacked, structuralTrustVerdicts } = require('../services/lookup-confidence');
@@ -5839,7 +5839,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     const enumInput = (value, fallback) => (isBlankInput(value) ? fallback
       : (typeof value === 'string' ? value.trim().toLowerCase() : value));
     const tsTier = enumInput(o.treeShrubTier, 'standard');
-    if (!isSellableTreeShrubTier(tsTier)) throw treeShrubInputError('Tree & Shrub program must be standard or enhanced.');
+    if (!isStaffTreeShrubTier(tsTier)) throw treeShrubInputError('Tree & Shrub program must be 6x, 9x or 4x.');
     const tsAccess = enumInput(o.treeShrubAccess, 'easy');
     if (!TREE_SHRUB_ACCESS.has(tsAccess)) throw treeShrubInputError('Tree & Shrub access must be easy, moderate, or difficult.');
     // Palms: the same resolution the property block uses below — the
@@ -5957,11 +5957,8 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     services.trenching = {
       productKey: o.trenchingProductKey || o.trenchingTermiticideProductKey || o.productKey || 'taurus_sc',
       applicationRate: o.trenchingApplicationRate || o.applicationRate || 'standard',
-      // 0.5 ft (6 in) is the canonical baseline trench depth (SPECIALTY.trenching
-      // .defaultTrenchDepthFt) — must match the admin-form default so a V2/server
-      // estimate without an explicit depth prices at the ×1.0 baseline, not the
-      // retired 1.0 ft (+15%) tier with doubled chemical volume.
-      trenchDepthFt: o.trenchingDepthFt || o.trenchDepthFt || 0.5,
+      // Blank takes the engine's starting depth (SPECIALTY.trenching.defaultTrenchDepthFt).
+      trenchDepthFt: o.trenchingDepthFt || o.trenchDepthFt,
       concreteVolumePadPct: o.trenchingConcreteVolumePadPct || o.concreteVolumePadPct,
       warrantyTier: o.trenchingWarrantyTier || o.warrantyTier || 'one_year_retreat',
       labelConfirmed: o.trenchingLabelConfirmed === true || o.labelConfirmed === true ||
@@ -6499,7 +6496,18 @@ async function resolveCalculateQualifyingEvidence(options = {}, resolver = null)
   };
 }
 
-router.post('/calculate-estimate', async (req, res) => {
+// The technician walk-up wrapper refuses the office-only 4x shrub program before it calls the handler below; this
+// refuses it for a technician who posts here directly.
+function refuseOfficeOnlyProgramForTechnician(req, res, next) {
+  try {
+    if (req.techRole !== 'admin') require('../services/pricing-engine/operator-price-adjustments').assertNoOfficeOnlyProgram(req.body);
+    return next();
+  } catch (err) {
+    return res.status(err.status || 403).json({ error: err.message, code: err.code });
+  }
+}
+
+router.post('/calculate-estimate', refuseOfficeOnlyProgramForTechnician, async (req, res) => {
   try {
     const { profile, selectedServices, options, lead, operatorSetupFeeWaiver, operatorFirstVisitDiscount } = req.body;
     if (!profile) return res.status(400).json({ error: 'Profile required' });

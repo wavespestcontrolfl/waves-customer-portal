@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { MakerName } from "../../components/admin/BrandLogo";
+import { BesideProductPhoto } from "../../components/ProductPhoto";
 import React, { useEffect, useRef, useState } from "react";
 import { Button, Badge, Card, Input, ScanStrip, Select } from "../../components/ui";
 import { cn } from "../../components/ui/cn";
@@ -619,9 +620,8 @@ export function ProtocolMixCard({
       item.jobMix || item.plannedMix || item.fullTankMix || item.plannedFullTankMix || tankFillLines(item).length,
   );
   const rows = items.map((item, idx) => {
-    const checked = item.conditional
-      ? selectedConditionalIds.includes(String(item.product?.id)) || item.selected
-      : true;
+    const productId = item.product?.id;
+    const checked = item.conditional ? selectedConditionalIds.includes(String(productId)) || item.selected : true;
     const areaMix = item.jobMix || item.plannedMix;
     const tankMix = item.fullTankMix || item.plannedFullTankMix;
     const plannedOnly = !item.jobMix && !!item.plannedMix;
@@ -633,17 +633,17 @@ export function ProtocolMixCard({
       key: `${idx}-${item.raw}`,
       hasProduct: !!item.product,
       product: (
-        <div className="flex items-start gap-2">
-          {item.conditional && item.product?.id && (
+        <div className="flex items-start gap-2 [overflow-wrap:anywhere]">
+          {item.conditional && productId && (
             <input
               type="checkbox"
               checked={checked}
-              onChange={() => onToggleConditional(item.product.id)}
+              onChange={() => onToggleConditional(productId)}
               className="mt-0.5 h-4 w-4 accent-zinc-900"
               aria-label={`Select ${item.product.name}`}
             />
           )}
-          <div className="min-w-0 [overflow-wrap:anywhere]">
+          <BesideProductPhoto top productId={productId}>
             <div className="text-13 font-medium text-zinc-900">
               {item.product?.name || item.raw}
             </div>
@@ -651,7 +651,7 @@ export function ProtocolMixCard({
               {item.raw}
             </div>
             {/* The same lines as the tank card, by product id: each Do not mix or Caution pair of this line's tank. */}
-            {directionLines(itemMixWarnings(item, plan), { productId: item.product?.id, verdicts: ["never", "caution"] }).map((text) => (
+            {directionLines(itemMixWarnings(item, plan), { productId, verdicts: ["never", "caution"] }).map((text) => (
               <div key={text} className="text-11 font-medium text-alert-fg leading-normal mt-1">{text}</div>
             ))}
             <div className="mt-1 flex gap-1.5 flex-wrap">
@@ -679,7 +679,7 @@ export function ProtocolMixCard({
                 {item.spot.note}
               </div>
             )}
-          </div>
+          </BesideProductPhoto>
         </div>
       ),
       label: (
@@ -1000,13 +1000,13 @@ function MixOrderSteps({ steps, tanks, mixCheck, nameClass, textClass }) {
           <div className="h-6 w-6 rounded-xs bg-zinc-900 text-white text-12 u-nums flex items-center justify-center flex-shrink-0">
             {step.step}
           </div>
-          <div>
+          <BesideProductPhoto top productId={step.productId}>
             <div className={`${nameClass} font-medium text-zinc-900`}>{step.productName}</div>
             <div className={`${textClass} text-ink-secondary leading-normal mt-1`}>{step.instruction}</div>
             {directionLines(warnings, { productId: step.productId }).map((text) => (
               <div key={text} className={`${textClass} font-medium text-alert-fg mt-1`}>{text}</div>
             ))}
-          </div>
+          </BesideProductPhoto>
         </div>
       ))}
     </>
@@ -1045,8 +1045,7 @@ function ProductLabelsCard({ items }) {
               className="rounded-sm border-hairline border-zinc-200 p-3 flex flex-col md:flex-row md:items-start gap-2 md:gap-4"
             >
               {" "}
-              <div className="flex-1 min-w-0">
-                {" "}
+              <BesideProductPhoto productId={product.id}>
                 <div className="text-13 font-medium text-zinc-900">
                   {product.name}
                 </div>{" "}
@@ -1070,7 +1069,7 @@ function ProductLabelsCard({ items }) {
                     {product.labelSourceNote}
                   </div>
                 )}
-              </div>{" "}
+              </BesideProductPhoto>{" "}
               <div className="flex gap-2 flex-wrap flex-shrink-0 md:pt-0.5">
                 {labelLink || product.sdsUrl ? (
                   <LabelLinks product={product} />

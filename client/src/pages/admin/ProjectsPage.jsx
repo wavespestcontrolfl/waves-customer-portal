@@ -2,8 +2,8 @@
 import { getAdminUser } from "../../lib/adminAuth";
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Calendar, ClipboardList, Pencil, Trash2 } from "lucide-react";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { Calendar, Pencil, Trash2 } from "lucide-react";
+import DocumentsHeader from "../../components/admin/DocumentsHeader";
 import {
   ActionFeedback, Badge, Button, Card, Checkbox, Dialog, DialogBody, DialogFooter, Field, Input, SearchInput, Textarea, UiSurface,
   buttonStyles, cn, useConfirmDialog,
@@ -1348,10 +1348,7 @@ export default function ProjectsPage() {
 
   return (
     <div className="max-w-[1300px] mx-auto text-ink-primary [--report-bar-top:-24px] max-md:[--report-bar-top:-16px]">
-      {showDirectory && <AdminCommandHeader
-        title="Forms"
-        icon={ClipboardList}
-      />}
+      {showDirectory && <DocumentsHeader section="forms" />}
       {showDirectory && <SearchInput density="touch" className="mb-3" value={query} onChange={(e) => setQuery(e.target.value)} />}
       <ReportFieldsFailed fields={reportFields} className="mb-3" />
       {error && <ActionFeedback error onRetry={loadProjects} className="mb-3">{error}</ActionFeedback>}

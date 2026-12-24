@@ -20,6 +20,8 @@ import { getAdminUser } from '../../lib/adminAuth';
 import { onStopPhotosChanged } from '../../lib/glasses-stop-photos';
 import RATE_UNITS from '../../../../shared/rate-units.json';
 import DictationButton from './DictationButton';
+import SlideRow from './SlideRow';
+import { ProductPhotoById } from '../ProductPhoto';
 import NoteDictationAssist from './NoteDictationAssist';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import FastCompleteProductPicker, { WarningIcon } from './FastCompleteProductPicker';
@@ -292,8 +294,11 @@ export function detailsHandler(ctx, onViewDetails, done) {
   return done || ctx?.loading || ctx?.loadError || ctx?.blockedReason ? undefined : onViewDetails;
 }
 
-// `fullFormOffered` (the pest sheet, owner 2026-10-08): false hides the Full
-// form button until the sheet itself says the visit needs the full form.
+// Whether a sheet's header offers the Full form: it could not open this visit, or the visit is not one it takes.
+export const offersFullForm = (ctx) => !!(ctx.loadError || ctx.blockedReason);
+
+// `fullFormOffered` (the pest sheet, owner 2026-10-08; every sheet, owner
+// 2026-12-24): false hides the Full form button until the sheet itself says the visit needs the full form.
 // The title is centred between Close and Full form; Details sits in the contact
 // row (VisitDetailsContext, owner 2026-12-22).
 // The customer's phone as (941) 555-0100; any other shape shows as stored.
@@ -497,7 +502,7 @@ function QuickAmountChips({ unit, value, disabled, onPick }) {
   if (!presets.length) return null;
   const labelUnit = unitLabel(unit);
   return (
-    <div className="tech-quick-amounts" role="group" aria-label={`Quick amounts in ${labelUnit || 'units'}`}>
+    <SlideRow role="group" aria-label={`Quick amounts in ${labelUnit || 'units'}`}>
       {presets.map((preset) => {
         const text = String(preset);
         return (
@@ -510,7 +515,7 @@ function QuickAmountChips({ unit, value, disabled, onPick }) {
           />
         );
       })}
-    </div>
+    </SlideRow>
   );
 }
 
@@ -777,6 +782,7 @@ export function ProductTileButton({ tileRef, row, detail, off = false, added = f
     >
       {/* Two lines on the tile (the amount never wraps apart from its unit);
           one name for assistive tech: "Taurus SC — 4 fl oz". */}
+      <ProductPhotoById productId={row.productId} size={40} />
       <span className="tech-visit-product-name">{row.name}</span>
       <span className="sr-only"> — </span>
       <span className="tech-visit-product-amount">{detail}</span>

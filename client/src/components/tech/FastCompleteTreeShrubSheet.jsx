@@ -42,6 +42,7 @@
 // Context, visit identity and the catalog come from GET
 // /admin/dispatch/:id/tree-shrub/fast-context (404 {enabled:false} when the
 // gate is off: this visit then needs the full form).
+import { ProductPhotoById } from '../ProductPhoto';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import useIsMobile from '../../hooks/useIsMobile';
 import { bedFeedCountyLimitLine, bedFeedRatePer1000 } from '../../lib/bed-feed-rate';
@@ -50,6 +51,7 @@ import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
+import { CustomerContact } from './FastCompleteLawnSheet';
 import VisitPhotoReview from './VisitPhotoReview';
 import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
 import { defaultApplicationMethodForLine } from '../../lib/product-rate-prefill';
@@ -62,7 +64,7 @@ import { WarningIcon } from './FastCompleteProductPicker';
 import {
   AmountEntry, CLOSED_VISIT_STATUSES, Chip, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, submissionHolds, ProductTileButton, SavedView,
   SheetHeader, TimeOnSite, TipSection, VisitBody, VisitNote, fittingChoices, methodLabel, techTipsOf, toggleInSet, useDictationSources, useFastCompleteCloseGuard, useProductPicker, useTipLibrary,
-  visitChangedSinceSchedule, detailsHandler,
+  visitChangedSinceSchedule, detailsHandler, offersFullForm,
   SEND_LABEL,
 } from './FastCompleteParts';
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
@@ -604,7 +606,7 @@ export default function FastCompleteTreeShrubSheet({ service, request, operatorI
 
   return (
     <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: locked || dictationPending }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={sheetSuspended} dialogClassName="tech-lawn-sheet" {...frameProps}>
-      <SheetHeader titleId={titleId} title={done ? 'Tree & shrub complete' : 'Complete tree & shrub'} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} onClose={close} bodyContact />
+      <SheetHeader titleId={titleId} title={done ? 'Tree & shrub complete' : 'Complete tree & shrub'} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} fullFormOffered={offersFullForm(ctx)} onClose={close} bodyContact />
       <SheetBody service={service} operatorId={operatorId} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onCompleted={onCompleted} onFullForm={onFullForm} isMobile={isMobile} onWrapChecking={setWrapChecking} collectOnSheet={collectOnSheet} onPaymentOpen={setPaymentOpen} />
     </FastCompleteFrame>
   );
@@ -719,7 +721,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
 
   return (
     <div className="tech-visit-form-area">
-      <VisitBody service={service} ctx={ctx} {...picker.coverProps}>
+      <VisitBody service={service} ctx={ctx} {...picker.coverProps} contact={<CustomerContact service={service} visit={ctx.visit} request={request} />}>
         {wrapUp.enabled && (
           <ClockHeader enabled={phase1} service={service} standardMinutes={25}>
             <TimeOnSite since={service?.onSiteAt} />
@@ -1047,6 +1049,7 @@ function ProductEditor({ row, suggestedDose = null, form = null, setField = null
   return (
     <div role="group" aria-labelledby={nameId} className="tech-product-editor">
       <div className="tech-product-editor-head">
+        <ProductPhotoById productId={row.productId} size={44} />
         <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
         <span className="tech-visit-muted">{[categoryLabel(row.product), row.added ? 'added by you' : 'this month'].filter(Boolean).join(' · ')}</span>
       </div>

@@ -699,7 +699,8 @@ jest.setTimeout(30000);
     expect(savedLine.agent_created_product_id).toBe(created.id);
     expect(await mockConn('product_aliases').where({ product_id: created.id })).toHaveLength(1);
     const [loggedBell] = await bellsFor(line.id);
-    expect(loggedBell.read_at).toBeNull(); // the "logged a purchase" bell starts unread
+    // Nothing left to do: it waits in the quiet list, open and already read (admin-alert-levels.js).
+    expect(loggedBell).toMatchObject({ read_at: expect.any(Date), done_at: null });
 
     const logged = [];
     const outcome = await undoLine(mockConn, { lineArg: savedLine.id, execute: true, log: (msg) => logged.push(msg) });
@@ -714,9 +715,9 @@ jest.setTimeout(30000);
 
     expect(logged.some((l) => l.includes('was created by the agent') && l.includes('Inventory'))).toBe(true);
     // Item 5, 2026-09-27 round 7 review: the stale "logged a purchase" bell
-    // is retired (marked read) in the SAME transaction as the reversal.
+    // is closed in the SAME transaction as the reversal.
     const [retiredBell] = await bellsFor(line.id);
-    expect(retiredBell.read_at).not.toBeNull();
+    expect(retiredBell).toMatchObject({ done_at: expect.any(Date), done_by: 'inventory-agent-undo', resolution: 'The purchase was undone' });
   });
 
   test('undo refuses a --line argument that is neither a full id nor an EXACT 8-character prefix, before any query (review item 3)', async () => {
@@ -1155,8 +1156,12 @@ jest.setTimeout(30000);
       'purchase_receipt_lines.product_id', 'purchase_receipt_lines.agent_created_product_id',
       // tank mix safety rules: a verdict and a reason for a product pair, no rate, unit or stock
       'product_mix_rules.product_a_id', 'product_mix_rules.product_b_id',
+      // approved brand/generic pairs: names only, no rate, unit or stock; a removed product only empties the link
+      'approved_product_generics.product_id', 'approved_product_generics.generic_product_id',
       // shadow-mode auto-inventory estimator: derived weekly telemetry with its own pack specs, recomputed from stock movements
       'auto_inventory_shadow_runs.product_id', 'auto_inventory_truck_sku_state.product_id',
+      // a technician's ask for something not listed: a count and a name, no unit, rate or stock; a deleted product only clears it
+      'item_asks.product_id',
     ];
     const classified = new Set([...operational, ...notOperational]);
     expect(rows.map((row) => row.ref).filter((ref) => !classified.has(ref)).sort()).toEqual([]);

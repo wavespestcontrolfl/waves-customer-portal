@@ -21,11 +21,14 @@
 
 const HORIZONTAL_GAL_PER_SQFT = 1 / 10;
 const VERTICAL_GAL_PER_LF_PER_FT_DEPTH = 4 / 10;
-// 6 in / 0.5 ft is the label-standard residential trench depth — the same
-// default the pricing engine's finished-gallons math uses
-// (server/services/pricing-engine/constants.js defaultTrenchDepthFt), so a
-// certificate never prints different chemistry than the priced work order.
-const DEFAULT_TRENCH_DEPTH_FT = 0.5;
+
+// The finished solution for a run of soil, or null until its feet and treatment depth are both known. The depth runs from
+// grade to the top of the footing: a 6 in trench is how the soil is opened, never the depth (owner 2026-12-23).
+export function soilRunGallons(linearFeet, depthFt, volumeFactor = 1) {
+  return linearFeet > 0 && depthFt > 0 ? roundGallons(linearFeet * VERTICAL_GAL_PER_LF_PER_FT_DEPTH * depthFt * volumeFactor) : null;
+}
+
+export const NEEDS_DEPTH_NOTE = 'Pick the foundation type and enter the treatment depth to work out the gallons.';
 
 // The admin product catalog seeds the bait stations as "Trelona ATBS" (and
 // "Trelona ATBS Bait Station", "Trelona ATBS RFID" — the prefix match picks
@@ -46,6 +49,13 @@ export const PRETREAT_PRODUCT_RATES = {
   },
   'taurus sc': {
     label: 'Taurus SC',
+    kind: 'soil_liquid',
+    concentrationPct: '0.060',
+    concentrateOzPerGal: 0.8,
+  },
+  // The same fipronil 9.1% as Taurus (EPA 93182-23, label PDF page 9): 0.06% at 0.8 fl oz per gallon, the same volumes.
+  'navigator sc': {
+    label: 'Navigator SC',
     kind: 'soil_liquid',
     concentrationPct: '0.060',
     concentrateOzPerGal: 0.8,
@@ -146,11 +156,11 @@ function formatGallons(value) {
  *   { status: 'not_applicable', kind, note }
  *     — bait / wood-treatment product; concentration & gallons don't apply.
  *   { status: 'ok', concentrationPct, gallons, gallonsText,
- *     horizontalGallons, verticalGallons, assumedDepth, volumeAdjusted, note }
+ *     horizontalGallons, verticalGallons, needsDepth, volumeAdjusted, note }
  *     — soil liquid. `gallons` is null when neither sq ft nor linear feet
- *       is filled in yet (concentration still applies). `assumedDepth` is
- *       true when linear feet were given without a trench depth and the
- *       0.5-ft label-standard depth was used. The returned
+ *       is filled in yet (concentration still applies). `needsDepth` is
+ *       true when linear feet were given without both a foundation type and
+ *       a treatment depth: there are no gallons until both are in. The returned
  *       `concentrationPct` is always the label standard (the value the forms
  *       auto-fill). The `concentrationPct` input is the dilution the form
  *       holds now: when it is the stronger dilution of the product's Volume
@@ -171,7 +181,7 @@ function computeConcentrateInfo(product, gallons, volumeAdjusted, concentrationP
   return { concentrateOz, concentrateNote };
 }
 
-export function computePretreatChemistry({ productName, squareFootage, linearFeet, trenchDepthFt, concentrationPct } = {}) {
+export function computePretreatChemistry({ productName, squareFootage, linearFeet, foundationType, trenchDepthFt, concentrationPct } = {}) {
   const product = lookupPretreatProduct(productName);
   if (!product) return { status: 'unknown_product' };
   if (product.kind !== 'soil_liquid') {
@@ -181,28 +191,22 @@ export function computePretreatChemistry({ productName, squareFootage, linearFee
   const sqFt = parseMeasure(squareFootage);
   const lf = parseMeasure(linearFeet);
   const depth = parseDepthFt(trenchDepthFt);
-  const assumedDepth = Boolean(lf && !depth);
+  const needsDepth = Boolean(lf && !(depth && foundationType));
   const adjustment = product.volumeAdjustment;
   const volumeAdjusted = adjustment?.concentrationPct === parsePercent(concentrationPct);
   const volumeFactor = volumeAdjusted ? adjustment.volumeFactor : 1;
   const chartNote = volumeAdjusted ? `, the label's ${adjustment.label} volume adjustment` : '';
 
-  const horizontalGallons = sqFt ? roundGallons(sqFt * HORIZONTAL_GAL_PER_SQFT * volumeFactor) : 0;
-  const verticalGallons = lf ? roundGallons(lf * VERTICAL_GAL_PER_LF_PER_FT_DEPTH * (depth || DEFAULT_TRENCH_DEPTH_FT) * volumeFactor) : 0;
-  const gallons = sqFt || lf ? roundGallons(horizontalGallons + verticalGallons) : null;
+  const horizontalGallons = roundGallons(sqFt * HORIZONTAL_GAL_PER_SQFT * volumeFactor);
+  const verticalGallons = needsDepth ? 0 : soilRunGallons(lf, depth, volumeFactor) || 0;
+  const gallons = needsDepth ? null : roundGallons(horizontalGallons + verticalGallons) || null;
   const { concentrateOz, concentrateNote } = computeConcentrateInfo(product, gallons, volumeAdjusted, concentrationPct);
 
-  const noteParts = [];
-  if (sqFt) {
-    noteParts.push(`${formatGallons(horizontalGallons)} gal horizontal (${formatGallons(10 * HORIZONTAL_GAL_PER_SQFT * volumeFactor)} gal / 10 sq ft${chartNote})`);
-  }
-  if (lf) {
-    noteParts.push(
-      `${formatGallons(verticalGallons)} gal vertical (${formatGallons(10 * VERTICAL_GAL_PER_LF_PER_FT_DEPTH * volumeFactor)} gal / 10 LF per ft of depth${chartNote}${assumedDepth ? ', assuming the 0.5 ft label-standard depth' : ''})`,
-    );
-  }
-  const baseNote = noteParts.join(' + ');
-  const gallonsAutoNote = baseNote ? (concentrateNote ? `${baseNote}. (${concentrateNote})` : `${baseNote}.`) : '';
+  const baseNote = needsDepth ? NEEDS_DEPTH_NOTE : [
+    sqFt && `${formatGallons(horizontalGallons)} gal horizontal (${formatGallons(10 * HORIZONTAL_GAL_PER_SQFT * volumeFactor)} gal / 10 sq ft${chartNote})`,
+    lf && `${formatGallons(verticalGallons)} gal vertical (${formatGallons(10 * VERTICAL_GAL_PER_LF_PER_FT_DEPTH * volumeFactor)} gal / 10 LF per ft of depth${chartNote})`,
+  ].filter(Boolean).join(' + ');
+  const gallonsAutoNote = baseNote && [`${baseNote}.`, concentrateNote && `(${concentrateNote})`].filter(Boolean).join(' ');
 
   return {
     status: 'ok',
@@ -214,7 +218,7 @@ export function computePretreatChemistry({ productName, squareFootage, linearFee
     gallonsAutoNote,
     horizontalGallons,
     verticalGallons,
-    assumedDepth,
+    needsDepth,
     volumeAdjusted,
     note: baseNote,
   };

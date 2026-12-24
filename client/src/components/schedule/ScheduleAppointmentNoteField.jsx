@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 export function initialEditableServiceNotes(service) {
   if (!service || service.notesRedacted) return undefined;
@@ -10,7 +10,14 @@ export function useSyncedAppointmentNote(service) {
   const redacted = Boolean(service?.notesRedacted);
   const [note, setNote] = useState(rawNotes);
   const [noteSavedAt, setNoteSavedAt] = useState(null);
-  useEffect(() => { setNote(rawNotes); setNoteSavedAt(null); }, [service?.id, rawNotes]);
+  // Reset while rendering, never in an effect: an effect runs after the field is on
+  // screen, and wipes what was typed in between.
+  const [source, setSource] = useState({ id: service?.id, rawNotes });
+  if (source.id !== service?.id || source.rawNotes !== rawNotes) {
+    setSource({ id: service?.id, rawNotes });
+    setNote(rawNotes);
+    setNoteSavedAt(null);
+  }
   const updateNote = (nextValue) => { setNote(nextValue); setNoteSavedAt(null); };
   return { note, setNote, updateNote, noteSavedAt, setNoteSavedAt, noteDirty: !redacted && rawNotes !== note };
 }

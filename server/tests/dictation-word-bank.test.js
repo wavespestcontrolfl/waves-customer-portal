@@ -92,7 +92,7 @@ beforeEach(() => {
   resetWordBankCache();
   resetNameCache();
   mockCatalog.mockResolvedValue([
-    { id: 1, name: 'Examplex Concentrate 78 oz', display_name: 'Examplex', category: 'insecticide', active_ingredient: 'Synthrin' },
+    { id: 1, name: 'Examplex Concentrate 78 oz', display_name: 'Examplex', category: 'insecticide', active_ingredient: 'Synthrin 12.5%' },
   ]);
 });
 

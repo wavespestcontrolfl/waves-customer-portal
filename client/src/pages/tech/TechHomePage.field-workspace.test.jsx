@@ -115,7 +115,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
   it('shows visits from calls that are not on the calendar to an admin login only', async () => {
     const heldReads = () => fetchMock.mock.calls.filter(([path]) => String(path).includes('/held-visits'));
     mount('/admin/today', { role: 'admin', techRole: 'admin' });
-    expect(await screen.findByText('11:00 AM · Riley Example')).toBeInTheDocument();
+    expect(await screen.findByText('Riley Example')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Dispatch' })).toBeInTheDocument();
     expect(screen.queryByText('Shift time')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'My hours' })).not.toBeInTheDocument();
@@ -124,7 +124,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
     mount('/admin/today', { role: 'technician', techRole: 'technician' });
     expect(await screen.findByText('Fixture one')).toBeInTheDocument();
     expect(heldReads()).toHaveLength(0);
-    expect(screen.queryByText('11:00 AM · Riley Example')).not.toBeInTheDocument();
+    expect(screen.queryByText('Riley Example')).not.toBeInTheDocument();
     expect(screen.getByText('Shift time')).toBeInTheDocument();
   });
 

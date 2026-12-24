@@ -310,7 +310,7 @@ function PhoneStopFacts({ stop, visitsById, onLate, onProtocol }) {
   const rain = stop.rainAtStop;
   return (
     <>
-      <div className="route-focus-tags"><VisitFactTags service={{ ...stop, tier: null, ...(stop.prepaidYearEnds && { prepaidAmount: null, checkoutPrepaidCredit: null }) }} /></div>
+      <div className="route-focus-tags"><VisitFactTags service={{ ...stop, tier: null, ...(stop.prepaidYearEnds && { prepaidAmount: null }) }} /></div>
       <div className="route-focus-facts">
         <DriveLine service={stop} visitsById={visitsById} onMessage={onLate} />
         {Number.isFinite(rain) && rain >= 40 && <span className="route-focus-rain">{rain}% rain<RainCloud rain={rain} /></span>}

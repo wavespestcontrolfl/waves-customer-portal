@@ -501,6 +501,13 @@ describe('resolveVisitProducts reuses the appointment plan for lawn visits (Code
     expect(hyd).toMatchObject({ planned: { amount: 6, unit: 'fl oz' }, amountNote: 'Label rate not yet verified' });
   });
 
+  test('a product carries the label pages on file only for the exact label they were read from', async () => {
+    const acelepryn = { id: 'ace', name: 'Acelepryn Insecticide', epa_reg_number: '100-1489', formulation: 'SC', label_url: 'https://www3.epa.gov/pesticides/chem_search/ppls/000100-01489-20240111.pdf' };
+    const card = async (product) => (await jobCard._test.buildProductCards({ facts: { customerId: 'c1', scheduledDate: '2026-09-04' }, lines: [{ product, raw: 'Acelepryn', selected: true }], verdicts: [], packSizes: {} }))[0];
+    expect((await card(acelepryn)).labelSections).toEqual([{ title: 'Lawn grubs', page: 21 }]);
+    expect((await card({ ...acelepryn, label_url: 'https://maker.example/newer.pdf' })).labelSections).toBeUndefined();
+  });
+
   test('only the primary lawn plan\'s "if needed" and bermuda step lines are marked for a Use tick; an add-on\'s conditional line is not', async () => {
     const cat = [
       { id: 'opt', name: 'Optional', rate_unit: 'fl oz', label_verified_at: '2026-08-01' },

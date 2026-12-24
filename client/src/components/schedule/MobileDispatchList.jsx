@@ -17,6 +17,7 @@ import { ChevronDown, MoreHorizontal } from 'lucide-react';
 import { usePhoneListPosition, PhoneListPreview } from '../../hooks/usePhoneListReturn';
 import { canMarkEnRoute, canRescheduleVisit, compactDayStop } from './visitActions';
 import { Badge, buttonStyles } from '../ui';
+import { TierMark } from '../admin/TierShield';
 import { serviceColor } from '../../lib/service-colors';
 import { TIMEZONE, etDateString, etParts, isETToday, addETDays } from '../../lib/timezone';
 import InlineTechPicker from './InlineTechPicker';
@@ -452,11 +453,11 @@ function visitProgressTag(service, done) {
 
 // Everything else a tag can say: tier, closeout, report and prepaid.
 export function VisitFactTags({ service, done, owesCompletion }) {
-  const prepaidVal = service.prepaidAmount ?? service.checkoutPrepaidCredit;
+  const prepaidVal = service.prepaidAmount;
   const hasPrepaid = prepaidVal != null && Number(prepaidVal) > 0;
   return (
     <>
-      {service.tier && <Badge tone="neutral">{service.tier}</Badge>}
+      <TierMark tier={service.tier} />
       {owesCompletion?.(service) && <Badge tone="alert" active>Closeout owed</Badge>}
       {paidReportNotSent(service) && <Badge tone="warn" active>Paid, report not sent</Badge>}
       {hasPrepaid && (

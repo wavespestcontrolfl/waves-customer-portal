@@ -137,17 +137,17 @@ describe('termite measurement overrides and safeguards', () => {
     expect(existing.concretePct).toBe(0.35);
     expect(existing.dirtLF).toBe(156);
     expect(existing.concreteLF).toBe(84);
-    expect(existing.price).toBe(2736);
+    expect(existing.price).toBe(3146);
     expect(existing.renewal).toBe(325);
     expect(existing.productKey).toBe('taurus_sc');
     expect(existing.productSurcharge).toBe(0);
-    expect(existing.baseInstallPrice).toBe(2736);
-    // Default trench depth is now the 0.5 ft baseline (×1.0 install premium), so
-    // finished gallons halve vs. the retired 1.0 ft default; base price is unchanged.
-    expect(existing.trenchDepthPriceMultiplier).toBe(1);
+    expect(existing.baseInstallPrice).toBe(3146);
+    // A quote nobody set a depth on starts at 1 ft (owner 2026-12-23): $2,736 × 1.15.
+    expect(existing.trenchDepthFt).toBe(1);
+    expect(existing.trenchDepthPriceMultiplier).toBe(1.15);
     expect(existing.highRatePriceMultiplier).toBe(1);
-    // (156 dirt + 84 concrete × 1.2 pad) × 4 gal/10LF × 0.5 ft depth
-    expect(existing.finishedGallons).toBe(51.36);
+    // (156 dirt + 84 concrete × 1.2 pad) × 4 gal/10LF × 1 ft depth
+    expect(existing.finishedGallons).toBe(102.72);
 
     const manual = priceTrenching({}, {
       measurements: { perimeterLF: 240, concreteLF: 120 },
@@ -155,7 +155,7 @@ describe('termite measurement overrides and safeguards', () => {
     expect(manual.concretePct).toBe(0.5);
     expect(manual.dirtLF).toBe(120);
     expect(manual.concreteLF).toBe(120);
-    expect(manual.price).toBe(2880);
+    expect(manual.price).toBe(3312);
     expect(manual.concreteLFSource).toBe('manual_override');
 
     const allDirt = priceTrenching({}, {
@@ -164,7 +164,7 @@ describe('termite measurement overrides and safeguards', () => {
     expect(allDirt.concretePct).toBe(0);
     expect(allDirt.concreteLF).toBe(0);
     expect(allDirt.dirtLF).toBe(240);
-    expect(allDirt.price).toBe(2400);
+    expect(allDirt.price).toBe(2760);
     expect(allDirt.concreteLFSource).toBe('manual_override');
   });
 
@@ -209,8 +209,7 @@ describe('termite measurement overrides and safeguards', () => {
     expect(normalizeTrenchingApplicationRate('0.06%').applicationRate).toBe('standard');
     expect(normalizeTrenchingApplicationRate('problem soil').applicationRate).toBe('high');
 
-    // Pin depth to 1 ft so the documented per-LF chemical costs are independent
-    // of the 0.5 ft default (chemical volume scales linearly with trench depth).
+    // The documented per-LF chemical costs are at 1 ft (chemical volume scales linearly with trench depth).
     const base = { measurements: { perimeterLF: 100, dirtLF: 100, concreteLF: 0 }, concreteVolumePadPct: 0, trenchDepthFt: 1 };
     // SiteOne member prices read 2026-11-01: Termidor SC $174.72 and Taurus SC $95 per 78 oz, x 0.32 oz per LF.
     expect(priceTrenching({}, { ...base, productKey: 'termidor_sc' }).chemicalCostPerLF).toBeCloseTo(0.72, 2);
@@ -227,13 +226,13 @@ describe('termite measurement overrides and safeguards', () => {
       productKey: 'termidor_sc',
       labelConfirmed: true,
     });
-    // Chemical figures reflect the 0.5 ft baseline default (half the retired 1.0 ft).
-    expect(termidor.finishedGallons).toBe(51.84);
-    expect(termidor.productOz).toBeCloseTo(41.47, 2);
-    expect(termidor.allocatedChemicalCost).toBeCloseTo(92.9, 2);
-    expect(termidor.includedChemicalCost).toBeCloseTo(50.51, 2);
-    expect(termidor.chemicalPremiumCost).toBeCloseTo(42.39, 2);
-    expect(termidor.productSurcharge).toBe(61);
+    // Chemical figures at the 1 ft starting depth.
+    expect(termidor.finishedGallons).toBe(103.68);
+    expect(termidor.productOz).toBeCloseTo(82.94, 2);
+    expect(termidor.allocatedChemicalCost).toBeCloseTo(185.79, 2);
+    expect(termidor.includedChemicalCost).toBeCloseTo(101.02, 2);
+    expect(termidor.chemicalPremiumCost).toBeCloseTo(84.77, 2);
+    expect(termidor.productSurcharge).toBe(123);
     expect(termidor.price).toBe(termidor.baseInstallPrice + termidor.productSurcharge);
 
     const bifen = priceTrenching({}, {
@@ -244,7 +243,7 @@ describe('termite measurement overrides and safeguards', () => {
     expect(bifen.allocatedChemicalCost).toBeLessThan(bifen.includedChemicalCost);
     expect(bifen.chemicalPremiumCost).toBe(0);
     expect(bifen.productSurcharge).toBe(0);
-    expect(bifen.price).toBe(2784);
+    expect(bifen.price).toBe(3202);
     expect(bifen.warnings).toContain('Repellent pyrethroid barrier; not equivalent to non-repellent fipronil.');
   });
 
@@ -253,7 +252,7 @@ describe('termite measurement overrides and safeguards', () => {
   // the full volume.
   test('a bifenthrin high rate is the stronger dilution at a reduced volume: the same product per foot and the same price', () => {
     const measurements = { perimeterLF: 400, dirtLF: 400, concreteLF: 0 };
-    const trench = (extra) => priceTrenching({}, { measurements, productKey: 'talstar_p', labelConfirmed: true, ...extra });
+    const trench = (extra) => priceTrenching({}, { measurements, productKey: 'talstar_p', labelConfirmed: true, trenchDepthFt: 0.5, ...extra });
     const standard = trench({});
     const high = trench({ applicationRate: 'high' });
     expect(standard).toMatchObject({ finishedGallons: 80, productOzPerFinishedGallon: 1, productOz: 80, concentrationLabel: '0.06%', price: 4000 });
@@ -264,7 +263,7 @@ describe('termite measurement overrides and safeguards', () => {
     expect(high.warnings.join(' ')).toMatch(/reduced finished volume, the same active ingredient per foot/);
     // The label's two conditions for a reduced volume, named on the line by the engine that applies it; a check sent without the
     // Crosscheck Plus bottle mark does not count (pre-push audit 29). The reduced volume stays in review whatever the label check: the
-    // estimate tool's box confirms the label rate and trench depth, and cannot see the configured dilution (pre-push audit at the
+    // estimate tool's box confirms the label rate and treatment depth, and cannot see the configured dilution (pre-push audit at the
     // second push).
     expect(high.warnings.join(' '))
       .toMatch(/only where the soil will not accept the labeled volume and a continuous barrier can still be achieved/);
@@ -323,7 +322,7 @@ describe('termite measurement overrides and safeguards', () => {
     } finally {
       products.talstar_p.label = savedLabel;
     }
-    const taurus = priceTrenching({}, { measurements, productKey: 'taurus_sc', applicationRate: 'high', labelConfirmed: true });
+    const taurus = priceTrenching({}, { measurements, productKey: 'taurus_sc', applicationRate: 'high', labelConfirmed: true, trenchDepthFt: 0.5 });
     expect(taurus).toMatchObject({ finishedGallons: 80, productOz: 128 });
     expect(taurus.warnings).toContain('High/problem-soil rate increases chemical usage and requires label confirmation.');
     // A custom dilution is a manual override (sent to review). The chart's own dilution typed in prices what the high rate does
@@ -349,7 +348,7 @@ describe('termite measurement overrides and safeguards', () => {
   // applied volume, and the line reports the pad's gallons on their own (pre-push audit at the fourteenth push).
   test('an all-concrete trench at the label chart\'s 0.06% pair passes the chart check and reports the volume pad apart', () => {
     const measurements = { perimeterLF: 100, dirtLF: 0, concreteLF: 100 };
-    const trench = (extra) => priceTrenching({}, { measurements, productKey: 'talstar_p', labelConfirmed: true, ...extra });
+    const trench = (extra) => priceTrenching({}, { measurements, productKey: 'talstar_p', labelConfirmed: true, trenchDepthFt: 0.5, ...extra });
     const padded = trench({});
     // 100 LF at 4 gal per 10 LF per foot of depth, 0.5 ft deep: 20 gal applied, and the 20% pad's 4 gal on top.
     expect(padded).toMatchObject({ concreteFinishedGallons: 24, concreteVolumePadGallons: 4, productOz: 24, concentrationLabel: '0.06%' });
@@ -367,7 +366,7 @@ describe('termite measurement overrides and safeguards', () => {
     const savedStandard = trenching.products.talstar_p.productOzPerFinishedGallonAtStandardRate;
     const measurements = { perimeterLF: 400, dirtLF: 400, concreteLF: 0 };
     const trench = (extra = { applicationRate: 'high' }) => priceTrenching({}, {
-      measurements, productKey: 'talstar_p', labelConfirmed: true, labelBottle: 'lesco_crosscheck_plus', ...extra,
+      measurements, productKey: 'talstar_p', labelConfirmed: true, labelBottle: 'lesco_crosscheck_plus', trenchDepthFt: 0.5, ...extra,
     });
     try {
       trenching.finishedGallonsPer10LFPerFtDepth = 3; // 400 LF x 0.3 x 0.5 ft = 60 labeled gallons
@@ -994,7 +993,7 @@ describe('termite measurement overrides and safeguards', () => {
     expect(pricedTrench.perimeter).toBeGreaterThan(0);
   });
 
-  test('v2 adapter defaults trenching depth to the 0.5 ft baseline (no +15% on depth-less estimates)', () => {
+  test('a quote sent with no treatment depth starts at 1 ft', () => {
     const v1Input = translateV2CallToV1Input(
       { homeSqFt: 2400, stories: 1, lotSqFt: 9000 },
       ['TRENCHING'],
@@ -1002,19 +1001,15 @@ describe('termite measurement overrides and safeguards', () => {
         trenchingPerimeterLF: 240,
         trenchingConcreteLF: 96,
         trenchingLabelConfirmed: true,
-        // no trenchingDepthFt — must fall back to the 0.5 ft canonical baseline,
-        // not the retired 1.0 ft (+15%) tier with doubled chemical volume.
       }
     );
-    expect(v1Input.services.trenching.trenchDepthFt).toBe(0.5);
 
     const estimate = generateEstimate(v1Input);
     const trench = estimate.lineItems.find((item) => item.service === 'trenching');
-    expect(trench.trenchDepthFt).toBe(0.5);
-    expect(trench.trenchDepthPriceMultiplier).toBe(1);
-    // 144 LF dirt + 96 LF concrete at the baseline → the unchanged LF install model.
-    expect(trench.baseInstallPrice).toBe(2784);
-    expect(trench.price).toBe(2784);
+    expect(trench.trenchDepthFt).toBe(1);
+    // 144 LF dirt + 96 LF concrete is $2,784, × 1.15.
+    expect(trench.price).toBe(3202);
+    expect(trench.manualReviewReasons).not.toContain('trench_depth_manual_override_used');
   });
 
   test('missing termite bait measurement is not listed as priced recurring service', () => {
@@ -1036,6 +1031,38 @@ describe('termite measurement overrides and safeguards', () => {
   });
 });
 
+// New quotes start at 1 ft (owner 2026-12-23). A quote saved without a depth replays the depth its own line was priced at, on the
+// customer's page and in the office's recompute, so no price already given moves.
+describe('a saved trench quote with no depth in its inputs keeps its price', () => {
+  const inputs = { homeSqFt: 2400, stories: 1, lotSqFt: 9000, propertyType: 'single_family', services: { trenching: { perimeterLF: 150, concreteLF: 0, productKey: 'taurus_sc' } } };
+  const trenchLine = (estimate) => estimate.lineItems.find((line) => line.service === 'trenching');
+  const withDepth = (trenchDepthFt) => generateEstimate({ ...inputs, services: { trenching: { ...inputs.services.trenching, trenchDepthFt } } });
+  const replayed = async (stored) => {
+    const { extractEngineInputs } = require('../routes/estimate-public');
+    const { serverRecomputeFromEstimateData } = require('../services/admin-estimate-persistence');
+    const office = await serverRecomputeFromEstimateData(stored, { ...REPLAY_DEPS, replaySavedPricingKnobs: true });
+    return [trenchLine(generateEstimate(extractEngineInputs(stored))), trenchLine(office.rawEngineResult)];
+  };
+
+  test.each([
+    ['priced at 6 in before the change', () => withDepth(0.5), 1500],
+    ['priced at the 1 ft start', () => generateEstimate(inputs), 1725],
+  ])('%s', async (_label, quote, price) => {
+    const engineResult = quote();
+    expect(trenchLine(engineResult).price).toBe(price);
+    for (const stored of [{ engineInputs: inputs, engineResult }, { engineInputs: inputs, result: mapV1ToLegacyShape(engineResult) }]) {
+      for (const line of await replayed(stored)) expect(line.price).toBe(price);
+    }
+  });
+
+  test('a line from before depth moved the price replays at the price it was sold at, whatever depth it printed', async () => {
+    const engineResult = withDepth(0.5);
+    const { trenchDepthPriceMultiplier: _none, ...line } = trenchLine(engineResult);
+    const stored = { engineInputs: inputs, engineResult: { ...engineResult, lineItems: [{ ...line, trenchDepthFt: 1 }] } };
+    for (const priced of await replayed(stored)) expect(priced.price).toBe(1500);
+  });
+});
+
 // priceTrenching reads the line's review flag from its base result, where a custom price counts before it adds its own reason, and
 // a bottle with no concentration label of its own takes its rate's (Codex round 1 on #8140: the function keeps only the checks a
 // review reason does not already count).
@@ -1043,7 +1070,7 @@ describe('trench review flag and concentration label', () => {
   const trench = (extra) => priceTrenching({ perimeter: 200 }, { productKey: 'termidor_sc', labelConfirmed: true, ...extra });
 
   test('a custom price alone sends the line to review', () => {
-    expect(trench({})).toMatchObject({ price: 2250, requiresManualReview: false, manualReviewReasons: [] });
+    expect(trench({})).toMatchObject({ price: 2630, requiresManualReview: false, manualReviewReasons: [] });
     expect(trench({ customPriceOverride: 950 }))
       .toMatchObject({ price: 950, requiresManualReview: true, manualReviewReasons: ['product_manual_override_used'] });
   });
@@ -1384,7 +1411,7 @@ describe('a sent trench quote keeps the product surcharge it priced with', () =>
   const replay = require('../services/estimate-tree-shrub-knob-replay');
   const products = require('../services/pricing-engine/constants').SPECIALTY.trenching.products;
   const PROFILE = { homeSqFt: 2400, stories: 1, lotSqFt: 9000, propertyType: 'single_family' };
-  const input = (extra = {}) => ({ ...PROFILE, services: { trenching: { perimeterLF: 400, productKey: 'talstar_p', applicationRate: 'high', ...extra } } });
+  const input = (extra = {}) => ({ ...PROFILE, services: { trenching: { perimeterLF: 400, productKey: 'talstar_p', applicationRate: 'high', trenchDepthFt: 0.5, ...extra } } });
   const trenchLine = (estimate) => estimate.lineItems.find((line) => line.service === 'trenching');
   const saved = { taurus: { ...products.taurus_sc }, talstar: { ...products.talstar_p } };
   // A lower configured Taurus cost ($30 / 78 oz, the included chemistry): the earlier bottle cost more per labeled finished gallon than

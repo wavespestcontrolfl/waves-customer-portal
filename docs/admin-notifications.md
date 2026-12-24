@@ -291,12 +291,16 @@ customer's message by this rule.
    is about, and only by the repo's shared witnesses: the Messages "needs a reply" reader
    for a text, a person's text, a person's call back, a call a human answered, a booked
    visit, a quote handed off, a person's Gmail reply. Never because someone opened or read
-   the bell (`read_at` is not evidence). Two more rules close by themselves: a voicemail
+   the bell (`read_at` is not evidence). Emailing someone back counts for every kind (owner 2026-12-24): a
+   person's email to that customer (or to a lead's own address), in any thread, closes their text, voicemail,
+   missed call and new lead, and so does an estimate handed off to them. A reply the lead agent sent by itself
+   never counts (`personEmailsAfter`, `admin-alert-contact-witnesses.js`). The sweep runs every 2 minutes. A text
+   on a technician's own line leaves their Today by the same facts (`TEXT_ANSWERED_SQL`, `tech-notice-scope.js`). Two more rules close by themselves: a voicemail
    closes once the customer's own visit completed after it the same Eastern day, or once the Communications
-   Voicemail tab counts it done: Mark done on its call (`call_log.voicemail_done_at`; Reopen there re-arms the bell, and from then on only contact after the reopen counts)
+   Voicemail list (a filter inside Calls) counts it done: Done on its call (`call_log.voicemail_done_at`; Reopen there re-arms the bell, and from then on only contact after the reopen counts)
    or the caller's later call the AI answered (owner 2026-12-21); the unreturned-voicemail reminder reads the same
    two. A Leads bell
-   with `doneWhen: 'lead_contacted'` and a lead id closes once the lead was texted or called back,
+   with `doneWhen: 'lead_contacted'` and a lead id closes once a person reached the lead (text, call or email),
    booked or quoted after the bell. A portal chat hand-off bell (`doneWhen: 'customer_answered'`)
    closes once a person called back, answered the customer's call, texted or emailed that
    customer after the bell (never the email-change bell).
@@ -424,8 +428,8 @@ customer's message by this rule.
    settled): the `billing`, `payment`, `dispute`, `refund`, `tax`, `payout`, `payroll` and `llm_cost` categories
    (`KEEP_UNTIL_SETTLED_CATEGORIES`, one line each; `payment_failed` and `bill_payment_error` both write `payment`).
    A person marks them done; a dispute alert stays until then, which covers "until the dispute closes". Unanswered
-   customer texts and emails (`KEEP_OPEN_CONTACT_CATEGORIES`: `inbound_sms`, `inbound_email`; owner ruling
-   2026-12-04 `"fast path"`) are also excluded from `quiet-72h` so they stay open until answered, closed by a
+   customer texts and emails (`KEEP_OPEN_CONTACT_CATEGORIES`: `inbound_sms`, `inbound_email`, `new_lead`; owner ruling
+   2026-12-04 `"fast path"`; `voicemail_callback`, owner 2026-12-24) are also excluded from `quiet-72h` so they stay open until answered, closed by a
    person, or hit the 30-day `age30` safety ceiling; any left unanswered >72 hours also appear in the Monday review
    bell (`monday-review-fell-off.js` `loadStaleOpenContacts`, linking to `/admin/communications?needsResponse=true`). A customer's call
    request on an estimate (category `estimate_change_request` with a `call_back` button; owner 2026-12-22) stays the
@@ -629,6 +633,24 @@ nothing; a write inside a nested transaction waits for the outermost commit). It
 `pushOnly`, to admin-role phones, with the row's own title, body and link and a tag per row. A new kind of this sort is one
 line in `BELL_BANNER_KINDS`, one registry entry whose `build` takes `alertTitle` / `alertBody` / `alertLink`, and a sound line.
 
+Quiet and off alerts (owner 2026-12-24): `server/services/admin-alert-levels.js` names them, and
+`NotificationService.notifyAdmin` applies it to every admin alert. **Off** writes nothing: forgotten money, quiet overdue
+invoices, unsent drafts, untouched leads, the email digest, the Monday review, the weekly bad-call count, and a time request
+that closed because the customer booked. **List** writes the row already read, so it waits in the bell with no dot, count,
+sound or banner: visits left open or not closed out, truck kit, restock asks, job applications, a report or completion text
+that failed, and any alert with nothing left to do (`doneWhen: 'already_done'`), such as an accepted estimate that is booked
+and paid. An accepted estimate with a next step still rings.
+
+Two alerts that close themselves (owner 2026-12-24): a parked Auto Pay charge (`autopay-sca-parked:`) closes once its month
+is paid, only if the stuck charge was cancelled at Stripe; a blocked visit text (`property-prefs-unreadable:`) closes once a
+person contacts that customer.
+
+Chargebacks (owner 2026-12-24): the `dispute` category rings by default (Settings can still turn it off). A chargeback that
+opens also sends one phone banner (kind `dispute_opened`, the payment sound, none from 9:00 PM to 7:00 AM Eastern). How a
+dispute ended, with nothing left to do, goes to the Feed without ringing; a won dispute that needs reconciling rings.
+Also ringing since then: a phone booking that overlaps the schedule, an appointment notice that reached nobody, a paid deposit
+not credited, and a customer who opts out of, or asks for a call back from, a billing call.
+
 New-lead email banner (owner 2026-11-04, "ring new"): a lead created from an email, and a follow-up email that completed a quote request, put ONE phone
 banner on the owner's phone at any hour (kind `new_lead_email`, the New lead sound). The writer (`email-actions.js`) keys the
 existing `new_lead` bell row on the email id (`email-lead:<lead|draft>:<email id>`) and names the kind with
@@ -777,18 +799,26 @@ device send began may have reached a phone, so its claim is kept. Both are failu
 throws inside the cron's `runExclusive` callback, so job health records the run as failed; a skip stays a success. The cron is `0 9 * * *` in `America/New_York` (`scheduler.js`). Each admin turns it off in Push Settings
 (Alerts group, "Morning list: estimates to call today"). It sends nothing to a customer.
 
-The owner's open-visit banner (owner 2026-11-04, "banner"): the 7 PM open-visit nudge
-(`server/services/tech-open-visit-nudge.js`) reaches the owner as a Waves Admin banner instead of a text. It is the
+The owner's open-visit banner (owner 2026-11-04, "banner"): the evening open-visit nudge
+(`server/services/tech-open-visit-nudge.js`; when it goes out: `evening-nudge-timing.js`, owner 2026-12-23) reaches the owner as a Waves Admin banner instead of a text. It is the
 `open_visits_nudge` trigger, sent `pushOnly` to his own admin user only (`onlyUserIds`): no bell row, one banner per ET day
 (the nudge's own per-technician claim), same words as the text, a tap opens `/tech`. It counts as delivered only when a phone
-accepted it; otherwise the text goes out as before. The owner can turn the type off in Push Settings (Alerts group,
+accepted it; otherwise the text goes out (only with `GATE_TECH_OPEN_VISIT_NUDGE` on). The owner can turn the type off in Push Settings (Alerts group,
 "Evening nudge: visits still open"), which sends the text instead. It sends nothing to a customer.
 
 "Finish Dana P.?" (owner 2026-12-23; no gate): `server/services/truck-left-stop.js` runs on each truck position the
 Bouncie receiver handles. When the truck is over 400 m from a visit still marked On site, and was within 250 m of it since
-the arrival, that visit's technician (the owner included) gets one Today card (`truck_left_stop`) and one push whose tap
-opens the visit's closeout. One per arrival (`dedupe_key`); none while a closeout waits out its 60-second undo. The card
+the arrival, a 5-minute wait starts (owner 2026-12-23), counted from when the truck was last at the stop. If the visit is
+still On site then and the truck has not come back, that visit's technician (the owner included) gets one Today card
+(`truck_left_stop`) and one push whose tap opens the visit's closeout; the every-minute push sweep sends it. One per arrival (`dedupe_key`); none while a closeout waits out its 60-second undo. The card
 goes by itself once the visit is no longer On site. It sends nothing to a customer.
+
+Handled alerts leave the iPhone screen (owner 2026-12-23; no gate, needs Waves Admin 1.13 on the phone):
+`server/services/shown-alerts.js` records each staff alert sent to such a phone (`push_shown_alerts`) with the bell row,
+technician card or staff chat message it speaks for (`alertRef` on the notification a sender builds). Once that row is
+read, done, dismissed or no longer in the feed, on any device, the alert comes off the phone: the open app asks every 30
+seconds, and an every-minute sweep sends one background push per phone. A new staff push that writes a row must pass
+`alertRef`, or its banner stays until it is tapped or swiped away.
 
 Stuck-booking alert (owner 2026-11-05, "1, 2 and 3": the estimate page audit's fix 3 and fix 1's second step; no gate):
 `server/services/estimate-stuck-alert.js` raises one standing bell per estimate (category `estimate_stuck`, dedupeKey
@@ -918,6 +948,14 @@ Waves Pest Insider" (or "the Waves Newsletter"), why "Gmail readers opened 2 of 
 (50%).", link `/admin/newsletter?tab=history`, done-when `report_read`, who `person`. dedupeKey `newsletter-gmail-check:<send id>`
 with neither `dedupeOpenOnly` nor `refreshOnDedupe`: one bell per issue, and a person's Done stays done, so no `RERING` entry is
 owed. A failed read or an alert that could not be written throws, so `job_health` shows it. It holds no send and sends nothing to a customer.
+
+**A technician changed a visit's price** (owner 2026-12-23; `server/services/tech-price-changes.js`, `GATE_TECH_PRICE_CHANGES`). One row per
+change, never folded into an earlier one: category `billing` with `bell: true`, area Billing, headline "Billing — check <name>'s new visit
+price", why "<Tech> changed the Dec 23 visit from $135.00 to $110.00: <reason>" (the reason is left out of the why when it does not fit or
+breaks a copy rule; `detail` always has it), link the customer's record, subject the visit, done-when `admin_reviewed`, who `person`,
+dedupeKey `tech-price:<visit id>:<row version before the change>`. An item or discount a technician adds at checkout rings the same way when
+it lands on a new invoice: headline "Billing — check <name>'s checkout", why "<Tech> added $45.00 to and took $20.00 off the Dec 23 visit:
+<reason>", every line in `detail`, dedupeKey `tech-extras:<invoice id>`.
 
 **Stripe webhook health** (owner 2026-11-26, "shouldn't these all be admin notifications now"; `server/services/stripe-webhook-health.js`,
 daily 7:04 AM ET, kill `STRIPE_WEBHOOK_HEALTH_DISABLED`). It replaced the daily FIX email to contact@. The check finds Stripe events the app

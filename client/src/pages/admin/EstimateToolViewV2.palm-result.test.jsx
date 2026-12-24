@@ -1,0 +1,98 @@
+// @vitest-environment jsdom
+// Palms on the Tree & Shrub result (owner 2026-12-22): the count, what it adds,
+// rows named by visit count, and a tap on a row picks that program.
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { MemoryRouter } from "react-router-dom";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import EstimateToolViewV2 from "./EstimateToolViewV2";
+
+vi.mock("../../components/admin/EstimateSendDialog", () => ({ useEstimateSend: () => vi.fn() }));
+
+const RESULT = {
+  hasRecurring: true,
+  recurring: { tier: "Bronze", grandTotal: 47.92, annualAfterDiscount: 575, services: [{ service: "tree_shrub", name: "Tree & Shrub", mo: 47.92, annual: 575 }] },
+  oneTime: { total: 0, items: [] },
+  results: {
+    ts: [
+      { tier: "standard", name: "Standard", pa: 95.83, v: 6, ann: 575, mo: 47.92, recommended: true },
+      { tier: "enhanced", name: "Enhanced", pa: 86.11, v: 9, ann: 775, mo: 64.58, dimmed: true },
+    ],
+    tsMeta: { eb: 1400, et: 3, palmCount: 4, palmCountSource: "service_line", palmAddPerVisit: 15.83 },
+  },
+  totals: { year2mo: 47.92, year1: 575 },
+};
+const SOURCE = {
+  id: "qa-palm-estimate", status: "draft", editable: true, editVersion: "v1",
+  customerName: "QA Contact", address: "300 Example Court, Venice, FL 34285",
+  inputs: { svcTs: true, homeSqFt: "2000", lotSqFt: "9000", bedArea: "1400", treeCount: "3", largePalmCount: "1" },
+  // Palms on the saved profile, none in the box: they are priced all the same.
+  engineProfile: { homeSqFt: 2000, lotSqFt: 9000, stories: 1, palmCount: 4 },
+  result: RESULT,
+};
+
+const answer = (body, status = 200) => ({ ok: status < 400, status, json: async () => body, clone() { return this; }, text: async () => JSON.stringify(body) });
+let fetchMock;
+let source;
+beforeEach(() => {
+  localStorage.setItem("waves_admin_token", "qa-token");
+  source = structuredClone(SOURCE);
+  fetchMock = vi.fn(async (url) => {
+    const path = String(url);
+    if (path.endsWith("/calculate-estimate")) return answer(structuredClone(RESULT));
+    if (path.endsWith("/edit-source")) return answer(source);
+    if (path.includes("/discounts")) return answer([]);
+    if (path.endsWith("/pricing-config/ts_material_rates")) return answer({ data: { palm_per_palm_annual: 9, palm_large_factor: 2.5 } });
+    return answer({});
+  });
+  vi.stubGlobal("fetch", fetchMock);
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
+
+const open = () => render(<MemoryRouter><EstimateToolViewV2 editEstimateId="qa-palm-estimate" /></MemoryRouter>);
+const calculated = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/calculate-estimate")).map(([, init]) => JSON.parse(init.body));
+
+it("shows the palms, what they add, and the chosen program by its visit count", async () => {
+  open();
+  expect(await screen.findByText("1,400 sq ft beds | 3 trees | 4 palms (1 large)")).toBeInTheDocument();
+  expect(screen.getByText("4 palms add $15.83 a visit, before discounts")).toBeInTheDocument();
+  expect(screen.queryByText("Standard")).not.toBeInTheDocument();
+  expect(screen.queryByText("Enhanced")).not.toBeInTheDocument();
+  const row = (v) => screen.getByText(new RegExp(`/app x ${v}$`)).parentElement;
+  expect(row(6)).toHaveTextContent("6x applications/yr");
+  expect(row(6).className).toContain("ring-2");
+  expect(row(9).className).not.toContain("ring-2");
+
+  fireEvent.click(row(9));
+  await waitFor(() => expect(calculated()).toHaveLength(1));
+  expect(calculated()[0].options.treeShrubTier).toBe("enhanced");
+  await waitFor(() => expect(row(9).className).toContain("ring-2"));
+  expect(screen.getByLabelText("Program")).toHaveValue("enhanced");
+});
+
+it("fills the palm box with the palms that will be priced, without marking the quote as edited", async () => {
+  open();
+  await waitFor(() => expect(screen.getByLabelText("Palms on property")).toHaveValue(4));
+  expect(await screen.findByText("Canopy wider than about 15 ft. Each counts as 2.5 palms in the price.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Review and send", exact: true })).toBeEnabled();
+});
+
+it("keeps a palm box the operator cleared blank, and prices no palms", async () => {
+  Object.assign(source.inputs, { palmCount: "", _palmCountAuto: false, largePalmCount: "" });
+  open();
+  await screen.findByText("4 palms add $15.83 a visit, before discounts");
+  expect(screen.getByLabelText("Palms on property")).toHaveValue(null);
+  fireEvent.click(screen.getByText(/\/app x 9$/).parentElement);
+  await waitFor(() => expect(calculated()).toHaveLength(1));
+  expect(calculated()[0].profile.palmCount).toBeUndefined();
+});
+
+it("does not let staff pick a retired program's row on an old quote", async () => {
+  source.result.results.ts.push({ pa: 60, v: 4, ann: 240, mo: 20, name: "Light", tier: "light", selected: false });
+  open();
+  const row = await screen.findByText(/\/app x 4$/);
+  fireEvent.click(row.parentElement);
+  expect(calculated()).toHaveLength(0);
+  expect(screen.getByLabelText("Program")).toHaveValue("standard");
+});

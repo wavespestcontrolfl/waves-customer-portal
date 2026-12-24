@@ -112,6 +112,72 @@ describe("Blog editor keeps unsaved edits (BLOG-06)", () => {
   });
 });
 
+describe("Blog editor fields", () => {
+  it("saves each edited detail and flags a meta description that is too short", async () => {
+    let saved;
+    routes["PUT /api/admin/content/blog/post-17"] = (_url, options) => {
+      saved = JSON.parse(options.body);
+      return json({ post: { ...basePost, ...saved } });
+    };
+    await openEditor(basePost);
+    const edits = {
+      Title: "New title", Keyword: "new keyword", Tag: "Ants",
+      "Meta description": "Too short", "Post content": "New body text",
+    };
+    for (const [label, value] of Object.entries(edits)) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    expect(screen.getByLabelText("City")).toHaveAttribute("readonly");
+    expect(screen.getByText(/^9 characters/)).toHaveClass("text-alert-fg");
+    expect(screen.getByText("3 words")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(saved).toMatchObject({
+        title: "New title", keyword: "new keyword", tag: "Ants",
+        meta_description: "Too short", content: "New body text",
+      }),
+    );
+  });
+
+  it("saves the byline, category and service areas", async () => {
+    let saved;
+    routes["PUT /api/admin/content/blog/post-17"] = (_url, options) => {
+      saved = JSON.parse(options.body);
+      return json({ post: { ...basePost, ...saved } });
+    };
+    routes["GET /api/admin/content/authors"] = () =>
+      json({ authors: [{ slug: "author-1", name: "Writer" }, { slug: "tech-1", name: "Licensed", fdacs_license: "JE1" }] });
+    routes["GET /api/public/service-areas"] = () =>
+      json({ serviceAreas: [{ slug: "sarasota", city: "Sarasota" }, { slug: "venice", city: "Venice" }] });
+    await openEditor({ ...basePost, fact_checked_at: "2026-07-15T00:00:00.000Z" });
+
+    await screen.findByRole("option", { name: "Licensed (JE1)" });
+    const reviewer = screen.getByLabelText("Technical reviewer");
+    expect([...reviewer.options].map((option) => option.text)).toEqual(["None", "Licensed"]);
+    expect(screen.getByLabelText("Fact-check date")).toHaveValue("2026-07-15");
+    const edits = {
+      Author: "tech-1", "Technical reviewer": "tech-1", "Technical review date": "2026-08-01",
+      "Fact-check date": "", Category: "termite", "Post type": "cost", "Hero image alt text": "New alt",
+    };
+    for (const [label, value] of Object.entries(edits)) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    expect(screen.getByRole("button", { name: "Sarasota" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Venice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sarasota" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(saved).toMatchObject({
+        author_slug: "tech-1", reviewer_slug: "tech-1", technically_reviewed_at: "2026-08-01",
+        fact_checked_at: null, category: "termite", post_type: "cost",
+        hero_image_alt: "New alt", service_areas_tag: ["Venice"],
+      }),
+    );
+  });
+});
+
 describe("Blog editor failures are visible (BLOG-11)", () => {
   it("a failed status refresh says so", async () => {
     routes["POST /api/admin/content/blog/post-17/refresh-astro"] = () =>
@@ -195,6 +261,73 @@ describe("Live posts publish in-place update PRs without unpublishing", () => {
     );
     await act(async () => finishPublish());
     await screen.findByRole("link", { name: /open preview/i });
+  });
+});
+
+describe("Optimization suggestions", () => {
+  const suggestions = {
+    suggested_title: "Better title", suggested_meta: "Better description", suggested_keyword: "better keyword",
+    seo_improvements: ["Add a table"], missing_internal_links: [{ anchor_text: "termite help", url: "/termite-control-venice-fl/" }],
+    estimated_new_score: 88,
+  };
+
+  it("shows every suggestion and applies only the description and keyword", async () => {
+    const title = await openEditor({ ...basePost, optimization_suggestions: JSON.stringify(suggestions) });
+    for (const text of [/Better title/, /Better description/, /better keyword/, /Add a table/, /termite help/, /\/termite-control-venice-fl\//, /88/])
+      expect(document.body).toHaveTextContent(text);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Apply/ }));
+    expect(screen.getByRole("dialog")).toHaveTextContent(/Applied suggested meta \+ keyword/);
+    expect(screen.getByLabelText("Meta description")).toHaveValue("Better description");
+    expect(screen.getByLabelText("Keyword")).toHaveValue("better keyword");
+    expect(title).toHaveValue(basePost.title);
+    expect(fetch.mock.calls.filter(([, options]) => options?.method === "PUT")).toEqual([]);
+  });
+
+  it.each([null, { parse_error: true, suggested_meta: "Broken" }])("stays hidden without usable suggestions (%j)", async (value) => {
+    await openEditor({ ...basePost, optimization_suggestions: value });
+    expect(screen.queryByRole("button", { name: /^Apply/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("Publish panel actions", () => {
+  const PR = { astro_branch_name: "b-1", astro_pr_number: 7, astro_preview_url: "https://preview.invalid/p" };
+  const LIVE = { status: "published", astro_live_url: "https://www.wavespestcontrol.invalid/synthetic/" };
+  const PANEL = /Publish|Refresh|Approve|Retry|Unpublish|Share/;
+  const posts = () =>
+    fetch.mock.calls.filter(([, options]) => options?.method === "POST").map(([url]) => String(url).split("/").at(-1))
+      .filter((name) => name.endsWith("-astro"));
+
+  it.each([
+    ["draft", {}, ["Publish to Astro (preview)"], null],
+    ["pr_open", PR, ["Refresh status", "Approve & Go Live"], "Open Preview"],
+    ["build_failed", PR, ["Refresh status", "Retry"], "Open Preview"],
+    ["merged", LIVE, [/^Refresh/, "Publish Update (preview)", "Unpublish"], "Expected Live URL"],
+    ["live", LIVE, ["Publish Update (preview)", "Unpublish", "Share to Social Media"], "View Live"],
+    ["unpublish_pending", PR, ["Refresh status", "Approve & Remove"], null],
+    ["publish_failed", {}, ["Retry"], null],
+  ])("%s offers only its own actions", async (status, fields, buttons, link) => {
+    await openEditor({ ...basePost, ...fields, astro_status: status });
+    const shown = screen.getAllByRole("button").map((node) => node.textContent.trim()).filter((name) => PANEL.test(name));
+    expect(shown).toEqual(buttons.map((name) => (name instanceof RegExp ? expect.stringMatching(name) : name)));
+    const links = screen.queryAllByRole("link").map((node) => node.textContent.trim());
+    expect(links).toEqual(link ? [link] : []);
+  });
+
+  it.each([
+    ["Approve & Go Live", { ...PR, astro_status: "pr_open" }, /go live on wavespestcontrol.com/, "Publish post", "merge-astro"],
+    ["Unpublish", { ...LIVE, astro_status: "live" }, /take this post offline/, "Open removal PR", "unpublish-astro"],
+  ])("%s sends nothing until staff confirm", async (button, fields, question, confirm, endpoint) => {
+    await openEditor({ ...basePost, ...fields });
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    expect(screen.getByRole("dialog")).toHaveTextContent(question);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(posts()).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    fireEvent.click(screen.getByRole("button", { name: confirm }));
+    await waitFor(() => expect(posts()).toEqual([endpoint]));
   });
 });
 
@@ -299,6 +432,25 @@ describe("Posts list (BLOG-08, BLOG-12)", () => {
     fireEvent.change(search, { target: { value: "termite" } });
     expect(search).toHaveValue("termite");
     await act(async () => release());
+  });
+
+  it("each post is a button that keeps its details and names a low score", async () => {
+    routes["GET /api/admin/content/blog"] = () =>
+      json({
+        posts: [{ ...basePost, tag: "Termites", city: "Sarasota", keyword: "swarmers", word_count: 900, seo_score: 38, publish_date: "2026-07-15T00:00:00.000Z" }],
+        counts: {},
+        total: 1,
+      });
+    render(
+      <MemoryRouter initialEntries={["/admin/blog?status=draft"]}>
+        <BlogPage />
+      </MemoryRouter>,
+    );
+    const row = await screen.findByRole("button", { name: /Synthetic termite guide/ });
+    for (const detail of ["SEO 38 of 100, needs optimization", "Termites", "Sarasota", "swarmers", "Jul 15, 2026", "900 words"]) {
+      expect(row).toHaveTextContent(detail);
+    }
+    expect(screen.getByText("1 post")).toBeInTheDocument();
   });
 
   it("pages by offset and shows the range of the total", async () => {

@@ -643,7 +643,7 @@ describe('the typed forms the Fast Complete sheet records (GATE_TYPED_VOICE_FILL
     const { PROJECT_TYPES } = require('../services/project-types');
     const tapOnly = Object.entries(PROJECT_TYPES).flatMap(([form, cfg]) => (cfg.findingsFields || [])
       .filter((field) => field.tapOnly).map((field) => [form, field.key]));
-    expect(tapOnly).toEqual([['termite_inspection', 'inspection_notice_affixed'], ['termite_treatment', 'posted_notice']]);
+    expect(tapOnly).toEqual([['termite_inspection', 'inspection_notice_affixed'], ['termite_treatment', 'foundation_type'], ['termite_treatment', 'posted_notice']]);
     const facts = Object.values(VISIT_FACTS_CONTRACT).flatMap((line) => line.facts || []);
     for (const [form, key] of tapOnly) {
       for (const fact of facts.filter((f) => f.typedForm === form && f.key === key)) {

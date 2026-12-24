@@ -1,3 +1,4 @@
+jest.mock('../services/pest-band-sprayer', () => ({ pestBandForVisit: async () => ({ status: 'target' }) }));
 const { loadCloseoutDosageHints } = require('../services/closeout-dosage-hints');
 
 function fakeDb(tables) {
@@ -69,7 +70,9 @@ describe('loadCloseoutDosageHints', () => {
     );
     expect(out).toEqual({
       homeSqft: 3800,
+      pestBand: { status: 'target' },
       homeSqftSource: 'estimate',
+      firstFloorSqft: null,
       mosquitoAreaSqft: 7400,
       mosquitoAreaEstimated: false,
       lawnSqft: 6200,
@@ -198,6 +201,16 @@ describe('loadCloseoutDosageHints', () => {
         },
       );
       expect(storedOut.homeSqft).toBe(3150);
+      expect(storedOut.firstFloorSqft).toBe(2200); // the building's outline, not both floors
+
+      // No outline on file: the living area over the home's floors.
+      const floors = async (snap) => (await loadCloseoutDosageHints(db, { id: 's7b', customer_id: 'c5', property_id: 'p5' }, {
+        catalog: CATALOG,
+        deps: { getCachedLookup: async () => ({ enriched_snapshot: snap }), getStoredPropertyDimensions: async () => null },
+      })).firstFloorSqft;
+      expect(await floors({ homeSqFt: 3000, stories: 2 })).toBe(1500);
+      expect(await floors({ homeSqFt: 3000 })).toBeNull();
+      expect(await floors({ homeSqFt: 3000, stories: 6, unitCount: 12 })).toBeNull();
       expect(storedOut.homeSqftSource).toBe('lookup');
       expect(storedOut.mosquitoAreaSqft).toBe(9000);
 

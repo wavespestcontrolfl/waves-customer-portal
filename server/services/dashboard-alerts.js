@@ -898,8 +898,8 @@ const withoutInternalTests = (rows) => rows.filter((r) => !INTERNAL_TEST_CUSTOME
 
 async function collectQuietCallersAlert(alerts, failures) {
   // 9c. Callers from the last 2 to 14 days with no quote and no visit (owner
-  //     2026-12-22: a count here, in place of the Quotes Follow-Up tab). The
-  //     Messages work queue lists them by name.
+  //     2026-12-22: a count here, in place of the Quotes Follow-Up tab). More
+  //     than one opens the Leads list.
   try {
     const { loadQuietCallersBucket } = require('./lead-followup-queue');
     const callers = withoutInternalTests(await loadQuietCallersBucket(db, new Date()));
@@ -914,7 +914,7 @@ async function collectQuietCallersAlert(alerts, failures) {
         label: `${count} quiet caller${count === 1 ? '' : 's'} with no quote yet`,
         href: count === 1
           ? `/admin/pipeline?tab=leads&lead=${encodeURIComponent(callers[0].leadId)}`
-          : '/admin/communications#tab=queue',
+          : '/admin/pipeline?tab=leads',
       });
     }
   } catch (err) { failures.push({ id: 'quiet_callers' }); logger.error(`[dashboard-alerts] quiet_callers: ${err.message}`); }

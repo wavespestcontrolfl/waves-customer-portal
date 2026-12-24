@@ -254,6 +254,17 @@ describe('P2-5: SYSTEM_PROMPT send_invoice guidance follows GATE_IB_INVOICE_EMAI
     });
   });
 
+  test('every request carries the plain-answer rules: no made-up reason, normal dates, no ID numbers', async () => {
+    mockMessagesCreate.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] });
+    await withServer(async (baseUrl) => {
+      expect((await postQuery(baseUrl, { prompt: 'hello', context: 'revenue' })).status).toBe(200);
+      const text = JSON.stringify(mockMessagesCreate.mock.calls[0][0].system);
+      expect(text).toContain('Never guess a reason and never make one up.');
+      expect(text).toContain('Never write 2027-01-20 or 14:00.');
+      expect(text).toContain('Never show record ID numbers');
+    });
+  });
+
   test('describes both text and email with optional CC when GATE_IB_INVOICE_EMAIL=true and GATE_IB_INVOICE_ACTIONS=true', async () => {
     process.env.GATE_IB_INVOICE_ACTIONS = 'true';
     process.env.GATE_IB_INVOICE_EMAIL = 'true';

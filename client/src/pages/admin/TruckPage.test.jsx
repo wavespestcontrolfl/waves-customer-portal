@@ -4,6 +4,7 @@ import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { etDateString } from '../../lib/timezone';
 import { adminFetch } from '../../utils/admin-fetch';
+import AdminCommandHeader from '../../components/admin/AdminCommandHeader';
 import TruckPage from './TruckPage';
 
 vi.mock('../../utils/admin-fetch', async (original) => ({ ...(await original()), adminFetch: vi.fn() }));
@@ -15,10 +16,11 @@ const visit = (id, technicianId, technicianName) => ({ id, technicianId, technic
 const truck = (technicianId, name) => ({ id: name, name, technicianId, technicianName: null, toolsListed: true, missingTools: [] });
 
 let answers;
-function mount(role, path = '/admin/truck') {
+const hubHeader = (own) => <AdminCommandHeader title="Schedule" {...own} />;
+function mount(role, path = '/admin/dispatch?tab=truck') {
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <Routes><Route element={<Outlet context={{ user: { id: 'u', role } }} />}><Route path="/admin/truck" element={<TruckPage />} /></Route></Routes>
+      <Routes><Route element={<Outlet context={{ user: { id: 'u', role } }} />}><Route path="/admin/dispatch" element={<TruckPage renderHubHeader={hubHeader} />} /></Route></Routes>
     </MemoryRouter>,
   );
 }
@@ -57,7 +59,7 @@ describe('TruckPage', () => {
   });
 
   it('a corrected phone number reaches Text on the next refresh, without starting the checks over', async () => {
-    mount('admin', '/admin/truck?tech=t1');
+    mount('admin', '/admin/dispatch?tab=truck&tech=t1');
     const text = await screen.findByRole('link', { name: 'Text Sample Customer' });
     expect(decodeURIComponent(text.getAttribute('href'))).toContain('2025550100');
     await screen.findByRole('button', { name: 'Add Product A' });
@@ -81,7 +83,7 @@ describe('TruckPage', () => {
 
   it('leaves out what has no reading, and says so when nothing loads', async () => {
     answers['/tech/truck-day'] = { trucks: [], gas: {}, missingGateCodes: [] };
-    const page = mount('admin', '/admin/truck?tech=t2');
+    const page = mount('admin', '/admin/dispatch?tab=truck&tech=t2');
     expect(await screen.findByText('No truck assigned.')).toBeTruthy();
     expect(screen.queryByText('Gas')).toBeNull();
     expect(screen.queryByText('Ready', { selector: 'span' })).toBeNull();

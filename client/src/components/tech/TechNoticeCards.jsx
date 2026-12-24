@@ -6,6 +6,7 @@ import {
 import { useVisitPrepPhotoState } from '../../hooks/useVisitPrepPhotoUrls';
 import { etDateString, formatETDate, formatETDateOnly, formatETTime } from '../../lib/timezone';
 import ActionSlider from '../admin/ActionSlider';
+import arrivalAlertTitle from '../schedule/arrivalAlertTitle';
 import { formatTimeWindow } from '../schedule/timeWindow';
 import { punchClock, timeClockRequest } from './TechTimeTrackingCard';
 import LineTextBox from './LineTextBox';
@@ -107,7 +108,7 @@ const VIEWS = {
   visit_unassigned: visitCard(CalendarX2, (p, acted) => [dot(p.service_type, p.when), dot(visitNowLine(p), acted)]),
   visit_cancelled: visitCard(CalendarX2, (p, acted) => [dot(p.service_type, p.when), acted], 'warn'),
   follow_through_tracking: (n) => ({
-    icon: AlertTriangle, tone: n.payload.stage === 2 ? 'late' : 'warn', kind: n.payload.stage === 2 ? 'No arrival marked' : 'Arrival window passed',
+    icon: AlertTriangle, tone: n.payload.stage === 2 ? 'late' : 'warn', kind: n.payload.stage === 2 ? 'No arrival marked' : arrivalAlertTitle(n.payload),
     title: n.payload.customer_full_name || n.payload.customer_name || 'Customer', lines: [dot(n.payload.service_type, n.payload.when), lateLine(n)], testId: 'tracking-notice',
   }),
   tech_line_sms: ({ payload: p }) => ({
@@ -125,6 +126,7 @@ const VIEWS = {
   tech_clock_notice: (n) => plain(Clock, 'Time clock', n.payload.kind === 'not_clocked_in' ? 'warn' : undefined)(n),
   tech_auto_clock_out: plain(Clock, 'Your shift was closed automatically', 'warn'),
   truck_left_stop: (n) => ({ icon: ClipboardList, tone: 'warn', kind: 'Still on site', title: n.message, lines: [`On site ${n.payload.minutes} min`], testId: 'truck-left-stop' }),
+  onsite_assessment_visit1: (n) => ({ icon: CalendarPlus, kind: 'Treat today approved', title: visitName(n) || n.payload.customer_name, lines: [n.payload.service_type], testId: 'treat-today-notice' }),
   schedule_block_reminder: plain(CalendarDays, 'Block time'),
   series_handover: plain(CalendarDays, 'Visits moved to your schedule'),
 };

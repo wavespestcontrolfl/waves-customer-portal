@@ -31,7 +31,6 @@ const GATED = [
   ['POST', 'extension-request', 'estimateExtensionRequest', 'Estimate not found', null],
   ['POST', 'change-request', 'estimateSoftExit', 'Estimate not found', null],
   ['POST', 'promo-code', 'estimatePromoCode', 'Estimate not found', 'no-store'],
-  ['POST', 'service-details/send', null, 'Estimate not found', PDF_HEADERS],
   ['GET', 'service-details/lawn_care/pdf', null, 'Estimate not found', PDF_HEADERS],
 ];
 

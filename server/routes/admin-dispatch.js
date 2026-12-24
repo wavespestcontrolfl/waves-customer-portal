@@ -30,7 +30,6 @@ const { seriesNoticeNameVars } = require('../services/placement-service-name');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const {
   isTechnicianRequest,
-  adminOnlyFields,
   technicianCurrentVisitFilter,
   lockOwnedLiveVisit,
   technicianVisitRowInScope,
@@ -1641,19 +1640,6 @@ function orderDispatchDayRows(services) {
   return out;
 }
 
-function stripTechDispatchBillingFields(req, row) {
-  if (!isTechnicianRequest(req)) return row;
-  for (const field of [
-    'monthlyRate', 'autopayActive', 'autopayEnabled', 'estimatedPrice',
-    'prepaidAmount', 'prepaidMethod', 'prepaidNote', 'prepaidAt',
-    'prepaidSeriesContext', 'createInvoiceOnComplete',
-    'checkoutInvoiceId', 'checkoutInvoiceStatus', 'checkoutInvoiceTotal',
-  ]) {
-    delete row[field];
-  }
-  return row;
-}
-
 // GET /api/admin/dispatch/today (or /:date)
 router.get('/:date?', async (req, res, next) => {
   try {
@@ -1790,7 +1776,7 @@ router.get('/:date?', async (req, res, next) => {
         isTechnicianRequest(req) ? redactFreeTextAccessCodes(lastService?.technician_notes, knownCodes) : lastService?.technician_notes,
       );
 
-      const row = stripTechDispatchBillingFields(req, {
+      const row = {
         id: s.id,
         routeOrder: s.route_order,
         customerName: `${s.first_name} ${s.last_name}`,
@@ -1809,7 +1795,7 @@ router.get('/:date?', async (req, res, next) => {
         technicianName: s.tech_name,
         customerConfirmed: s.customer_confirmed,
         waveguardTier: s.waveguard_tier,
-        ...adminOnlyFields(req, { monthlyRate: parseFloat(s.monthly_rate || 0) }),
+        monthlyRate: parseFloat(s.monthly_rate || 0),
         isCallback: !!s.is_callback,
         autopayActive,
         autopayEnabled: s.autopay_enabled !== false,
@@ -1912,7 +1898,7 @@ router.get('/:date?', async (req, res, next) => {
           at: l.at,
           notes: allowTechVisitWindow ? (l.notes || null) : (redactFreeTextAccessCodes(l.notes, knownCodes) || null),
         })),
-      });
+      };
       if (isTechnicianRequest(req)) {
         techRecheckCandidates.push({
           visit: s, row, prefs, hadWindow: allowTechVisitWindow, hadPrimary: allowTechPrimaryPrefs,
@@ -3825,10 +3811,10 @@ router.get('/:serviceId/complete-preview', async (req, res, next) => {
 router.get('/:serviceId/default-products', async (req, res, next) => {
   try {
     const scheduled = await technicianCurrentVisitFilter(req,
-      db('scheduled_services').where({ id: req.params.serviceId })).first('id', 'service_type', 'customer_id', 'property_id', 'scheduled_date');
+      db('scheduled_services').where({ id: req.params.serviceId })).first('id', 'service_type', 'customer_id', 'property_id', 'scheduled_date', 'technician_id', 'assigned_equipment_system_id');
     if (!scheduled) return res.status(404).json({ error: 'Service not found' });
     const { resolveCompletionProductDefaults } = require('../services/completion-product-defaults');
-    const result = await resolveCompletionProductDefaults({ db, serviceId: req.params.serviceId });
+    const result = await require('../services/pest-band-sprayer').withPestBand(await resolveCompletionProductDefaults({ db, serviceId: req.params.serviceId }), scheduled);
     // The resolution reads the visit's application history; a reassignment
     // during that read must not hand it to the former technician (same
     // before-and-after check as the Job Card route).

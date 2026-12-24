@@ -199,3 +199,20 @@ describe('count disputes survive a fail-soft station sync', () => {
       .toBe(true);
   });
 });
+
+test('no summary is written for a visit the customer declined: the recap stands', async () => {
+  const prev = process.env.GATE_TYPED_REPORT_NARRATIVE;
+  process.env.GATE_TYPED_REPORT_NARRATIVE = 'true';
+  try {
+    const visit = (visitOutcome) => ({ ...serviceRow(null), structured_notes: JSON.stringify({ visitOutcome, customerRecap: 'We stopped by.' }) });
+    applyTypedReportNarrative.mockClear();
+    const declined = await buildReportV1Data(visit('customer_declined'), 'token-declined', stubKnex(), { mode: 'live' });
+    expect(applyTypedReportNarrative).not.toHaveBeenCalled();
+    expect(declined.summary).toBe('We stopped by.');
+    await buildReportV1Data(visit('completed'), 'token-completed', stubKnex(), { mode: 'live' });
+    expect(applyTypedReportNarrative).toHaveBeenCalled();
+  } finally {
+    if (prev === undefined) delete process.env.GATE_TYPED_REPORT_NARRATIVE;
+    else process.env.GATE_TYPED_REPORT_NARRATIVE = prev;
+  }
+});

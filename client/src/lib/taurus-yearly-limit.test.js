@@ -119,8 +119,52 @@ describe('notes', () => {
     expect(taurusYearlyNote(FULL, [{ name: 'Taurus SC' }], { service: { serviceKey: 'pest_termite_bait_quarterly', serviceType: 'Pest Control + Termite Bait Monitoring (Quarterly)' } })).toMatch(/^Over the label's yearly Taurus limit/);
     expect(isTermiteTaurusExempt({ serviceKey: 'termite_slab_pretreat', serviceType: 'Termite Pre-Slab Treatment' })).toBe(true);
     expect(isTermiteTaurusExempt({ serviceKey: 'pest_termite_bait_quarterly', serviceType: 'Pest Control + Termite Bait Monitoring (Quarterly)' })).toBe(false);
+    expect(isTermiteTaurusExempt({ serviceKey: 'termite_spot_treatment', serviceType: 'Termite Spot Treatment Service' })).toBe(true);
+    expect(isTermiteTaurusExempt({ serviceType: 'Termite Spot Treatment Service' })).toBe(true);
     expect(isTermiteTaurusExempt({ serviceKey: 'termite_bait', serviceType: 'Termite Bait Station Monitoring' })).toBe(false);
     expect(taurusYearlyNote(ROOM, [], { mixVisit: true })).toBeNull();
+  });
+
+  it('exempts the two foam services by key and by name, and still judges a perimeter spray recorded on a termite visit', () => {
+    for (const [serviceKey, serviceType] of [['foam_drill', 'Drill-and-Foam Termite'], ['foam_recurring', 'Recurring Foam Treatment']]) {
+      expect(isTermiteTaurusExempt({ serviceKey })).toBe(true);
+      expect(isTermiteTaurusExempt({ serviceType })).toBe(true);
+    }
+    for (const serviceType of ['Termite Foam Service', 'Recurring Termite Foam Service', 'Quarterly Recurring Termite Foam Service']) expect(isTermiteTaurusExempt({ serviceType })).toBe(true);
+    const service = { serviceKey: 'termite_spot_treatment', serviceType: 'Termite Spot Treatment Service' };
+    const row = (applicationMethod) => [{ name: 'Navigator SC', applicationMethod }];
+    expect(taurusYearlyNote(FULL, row('spot_treatment'), { service })).toBeNull();
+    expect(taurusYearlyNote(null, row('spot_treatment'), { service })).toBeNull();
+    expect(taurusYearlyNote(FULL, [], { service, mixVisit: true })).toBeNull();
+    expect(taurusYearlyNote(FULL, row('perimeter_spray'), { service })).toMatch(/^Over the label's yearly Taurus limit/);
+    expect(taurusYearlyNote(null, row('perimeter_spray'), { service })).toMatch(/count is unavailable/);
+  });
+});
+
+describe('Navigator SC and Termidor SC share the yearly count', () => {
+  const SHARED = 'Taurus, Navigator and Termidor SC share one yearly count.';
+  const OVER = "Over the label's yearly Taurus limit at this home.";
+
+  it.each([
+    [{ name: 'Navigator SC' }], [{ name: 'Termidor SC' }], [{ name: 'Renamed row', epaRegNumber: '93182-23' }], [{ name: 'Renamed row', epaRegNumber: '7969-210' }],
+  ])('warns about %j over the limit and says why; none is the house Taurus row', (product) => {
+    expect(taurusYearlyNote(FULL, [product], { mixVisit: true })).toBe(`${OVER} ${SHARED}`);
+    expect(taurusYearlyNote(null, [product], { mixVisit: true })).toBe(`${UNKNOWN_SELECTED_WARNING} ${SHARED}`);
+    expect(taurusYearlyNote(ROOM, [product], { mixVisit: true })).toBeNull();
+    expect(isTaurusProduct(product)).toBe(false);
+  });
+
+  it('judges 0.06% Navigator by the 0.06% room, and leaves termite soil work alone', () => {
+    const threeLow = { high: 0, low: 3, count: 3, eligible: true, eligibleHigh: false, year: 2026 };
+    expect(taurusOverLimitWarning(threeLow, [{ name: 'Navigator SC', rate: '0.4', rateUnit: 'fl_oz/gal' }])).toBeNull();
+    expect(taurusOverLimitWarning(threeLow, [{ name: 'Navigator SC', rate: '0.8', rateUnit: 'fl_oz/gal' }])).toBe(`${OVER} ${SHARED}`);
+    expect(taurusYearlyNote(FULL, [{ name: 'Termidor SC' }], { service: { serviceKey: 'termite_liquid_perimeter', serviceType: 'Subterranean Termite Liquid Treatment' } })).toBeNull();
+  });
+
+  it('does not take in the other fipronil products', () => {
+    for (const product of [{ name: 'Termidor Foam', epaRegNumber: '499-563' }, { name: 'Termidor HE', epaRegNumber: '7969-329' }, { name: 'Navigator SCX' }, { name: 'x', epaRegNumber: '17969-210' }]) {
+      expect(taurusOverLimitWarning(FULL, [product])).toBeNull();
+    }
   });
 });
 

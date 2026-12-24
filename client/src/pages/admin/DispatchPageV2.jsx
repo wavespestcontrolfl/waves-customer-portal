@@ -94,8 +94,7 @@ import useDispatchReadiness from "../../components/schedule/useDispatchReadiness
 import OrderCart from "../../components/schedule/OrderCart";
 import { StockOrdersProvider } from "../../components/schedule/StockOrders";
 import ScheduleClientSearch from "../../components/schedule/ScheduleClientSearch";
-import { onSiteTimeOf } from "../../lib/on-site-time";
-import { completionBillingFacts, wrapUpSheetFields } from "../../lib/completion-billing-facts";
+import { wrapUpSheetFields } from "../../lib/completion-billing-facts";
 import { accessSheetFields } from "../../lib/schedule-access";
 import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBannerV2";
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
@@ -771,10 +770,26 @@ function useScheduleCustomer(isAdminRole) {
   };
 }
 
+// The time clock above the route follows a stop as it is started or finished here.
+function useReportToday(data, onToday) {
+  useEffect(() => {
+    if (data?.date === etDateString() && Array.isArray(data.services)) onToday?.(data.services);
+  }, [data, onToday]);
+}
+
+// Who is signed in, and a ref to it for requests that settle after a render.
+function useDispatchStaff(outlet) {
+  const staff = resolveDispatchStaff(outlet);
+  const ref = useRef(staff);
+  ref.current = staff;
+  return [staff, ref];
+}
+
 export default function DispatchPageV2({
   activeTab: requestedTab = "board",
   calendarRef,
   setOpenCreateHandler,
+  onToday,
 } = {}) {
   const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -819,9 +834,7 @@ export default function DispatchPageV2({
   // GATE_STATION_FAST_COMPLETE: with the map known ON, a termite or rodent bait
   // station visit also opens the sheet, which carries the station checks.
   const stationSheetOn = stationMapKnownOn(stationMap);
-  const dispatchStaff = resolveDispatchStaff(outlet);
-  const dispatchStaffRef = useRef(dispatchStaff);
-  dispatchStaffRef.current = dispatchStaff;
+  const [dispatchStaff, dispatchStaffRef] = useDispatchStaff(outlet);
   const [offlineSnapshotAt, setOfflineSnapshotAt] = useState(null);
   const fastCompleteOperatorId = fastCompleteOperatorOf(outlet);
   // The role AdminLayout verified; the stored copy only as a fallback (a failed
@@ -1179,6 +1192,8 @@ export default function DispatchPageV2({
   useLayoutEffect(() => {
     fetchSchedule(date);
   }, [date, fetchSchedule]);
+
+  useReportToday(data, onToday);
 
   const refreshScheduleSilently = useCallback(() => {
     void fetchSchedule(displayedDateRef.current, { silent: true });
@@ -2181,9 +2196,7 @@ export default function DispatchPageV2({
             address: shortAddress(treeShrubFastService.address) || treeShrubFastService.address || "",
             timeLabel: serviceWindowLabel(treeShrubFastService) || "",
             // The Wrap-up: the customer for the next visit, the Time on-site clock, and the billing keys.
-            customerId: treeShrubFastService.customerId || treeShrubFastService.customer_id || null,
-            onSiteAt: onSiteTimeOf(treeShrubFastService) || null,
-            ...completionBillingFacts(treeShrubFastService),
+            ...wrapUpSheetFields(treeShrubFastService),
             // The stop's gate and access codes for the sheet header.
             ...accessSheetFields(treeShrubFastService), ...holds.sheetFields(treeShrubFastService),
             // The visit the user opened, checked against the live context
@@ -2257,6 +2270,8 @@ export default function DispatchPageV2({
             address: shortAddress(assessmentFastService.address) || assessmentFastService.address || "",
             // The whole address, for the "Create estimate" prefill (the line above is display only).
             fullAddress: assessmentFastService.address || "",
+            // Call and Text in the contact row, and the same prefill.
+            customerPhone: assessmentFastService.customerPhone || "",
             // The stop's gate and access codes for the sheet header.
             ...accessSheetFields(assessmentFastService),
             timeLabel: serviceWindowLabel(assessmentFastService) || "",
@@ -2561,12 +2576,13 @@ export default function DispatchPageV2({
           service={detailService}
           // A technician login (the tech portal's Edit / Book next hand-off
           // lands here too) sees no office-only controls the server refuses.
-          adminActions={verifiedRole === "admin"}
+          adminActions={verifiedRole === "admin"} canEditPrice={safeData.techPriceChanges}
           openCancelPanel={cancelPanelFor === detailService}
           onClose={() => setDetailService(null)}
           onMessage={(svc) => { closeFastSheetsBehindDetails(); openCustomerMessages(svc); }}
           onMessageOnSite={(svc, contact) => { closeFastSheetsBehindDetails(); openOnSiteMessages(svc, contact); }}
-          onEdit={leaveVisitDetails(setEditingService)}
+          // GATE_TECH_PRICE_CHANGES: a technician's Edit is the visit's price; the office's is the whole appointment.
+          onEdit={leaveVisitDetails((svc) => (isAdminRole ? setEditingService : setEditingLineService)(svc))}
           onTreatmentPlan={leaveVisitDetails(openTreatmentPlan)}
           onReviewCheckout={leaveVisitDetails(setCheckoutService)}
           onCompleteService={(svc) => {
@@ -2693,7 +2709,7 @@ export default function DispatchPageV2({
         <MobileCheckoutSheet
           key={checkoutService.id}
           service={checkoutService}
-          isAdmin={verifiedRole === "admin"}
+          isAdmin={verifiedRole === "admin"} canEditPrice={safeData.techPriceChanges}
           desktopVisible
           onClose={() => setCheckoutService(null)}
           onChargeSuccess={({
@@ -2731,7 +2747,7 @@ export default function DispatchPageV2({
       )}
       {editingLineService && (
         <MobileServiceEditModal
-          desktopVisible
+          desktopVisible priceOnly={!isAdminRole}
           service={editingLineService}
           technicians={technicians}
           onClose={() => setEditingLineService(null)}
@@ -2744,12 +2760,12 @@ export default function DispatchPageV2({
             // reopening checkout from a stale week row would hand the
             // pre-edit totals right back.
             setScheduleRefreshKey((k) => k + 1);
-            // Re-seat the checkout sheet on the updated service record so
-            // the new totals render immediately without the tech having
-            // to close + reopen the sheet.
+            // Re-seat the sheet the edit came from (checkout, or a
+            // technician's visit details) on the updated service record so
+            // the new totals render immediately.
             const updated = fresh?.services?.find((s) => s.id === svcId);
             if (updated) {
-              setCheckoutService(updated);
+              (checkoutService ? setCheckoutService : setDetailService)(updated);
               return;
             }
             // The line edit saved, but the refresh failed or the visit
@@ -2758,7 +2774,7 @@ export default function DispatchPageV2({
             // reopening re-derives fresh state.
             setCheckoutService(null);
             showScheduleSaveNotice(
-              "Line saved, but the schedule refresh didn't return this visit — reopen checkout to continue with updated totals.",
+              "Saved, but the schedule refresh didn't return this visit. Open it again to continue with the updated totals.",
             );
           }}
         />

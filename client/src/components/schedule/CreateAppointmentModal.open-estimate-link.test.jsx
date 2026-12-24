@@ -1,7 +1,8 @@
 /**
  * Booking-win tracking (owner 2026-11-23): booking a visit for a customer who has an open estimate sent in the last
- * 60 days shows "Link it". The button is the same pick as choosing the estimate in the Estimate source picker, so the
- * existing accept-on-book path and its refusals decide the rest. Nothing links, fills or changes without a tap.
+ * 60 days links it by itself when it is the only one (owner 2026-12-23), and "Link it" puts it back once staff take it
+ * off. Both are the same pick as choosing the estimate in the Estimate source picker, so the existing accept-on-book
+ * path and its refusals decide the rest.
  */
 // @vitest-environment jsdom
 import React from 'react';
@@ -55,9 +56,20 @@ describe('isRecentOpenEstimate', () => {
   });
 });
 
-describe('pickAutoScheduleEstimate never auto-links an open estimate', () => {
-  it('returns nothing for a recent open estimate (it must be picked, or linked with the button)', () => {
-    expect(pickAutoScheduleEstimate({ customerId: 'cust-1', estimates: [est()], nowMs: NOW })).toBeNull();
+describe('pickAutoScheduleEstimate and an open estimate', () => {
+  const lines = [{ name: 'Fixture service' }];
+  const pick = (over) => pickAutoScheduleEstimate({ customerId: 'cust-1', estimates: [est({ lines })], openQuoteId: 'est-1', ...over });
+  it('picks the one open estimate, once, and only into an empty booking', () => {
+    expect(pick()?.estimate.id).toBe('est-1');
+    expect(pick({ serviceCount: 1 })).toBeNull();
+    expect(pick({ appliedKey: 'cust-1:est-1' })).toBeNull();
+  });
+  it('picks nothing when no single estimate qualified, or when it has no services to show', () => {
+    expect(pick({ openQuoteId: null })).toBeNull();
+    expect(pick({ estimates: [est({ lines: [] })] })).toBeNull();
+  });
+  it('an accepted estimate still comes first', () => {
+    expect(pick({ estimates: [est({ lines }), est({ id: 'won', status: 'accepted', lines })] })?.estimate.id).toBe('won');
   });
 });
 
@@ -164,18 +176,39 @@ describe('the New Appointment form for a customer with an open estimate', () => 
   beforeEach(() => { installFetch(); });
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-  it('shows the notice with a Link it button, and links nothing and fills nothing until it is tapped', async () => {
+  const linked = () => waitFor(() => expect(pickerValue()).toBe('est-1'));
+  const takeOff = async () => {
+    await linked();
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove line item' }));
+    await screen.findByRole('button', { name: 'Link it' });
+  };
+
+  it('the only open estimate links by itself: its services fill, the form says saving accepts it, and the booking carries it', async () => {
+    const fetcher = installFetch();
     mount();
-    expect(await screen.findByText('This customer has an open estimate from ' + new Date(Date.now() - 5 * 86400000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' }) + '. Link it so this booking counts as won.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Link it' })).toBeTruthy();
+    expect(await screen.findByText(/saving marks it accepted and links it/)).toBeTruthy();
+    expect(pickerValue()).toBe('est-1');
+    expect(screen.getAllByText('Quarterly Lawn Care').length).toBeGreaterThan(0);
+    const submit = screen.getByRole('button', { name: 'Schedule appointment' });
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    await waitFor(() => expect(posts(fetcher)).toHaveLength(1));
+    expect(posts(fetcher)[0].sourceEstimateId).toBe('est-1');
+  });
+
+  it('removing its last service takes the estimate off; it does not link itself again, and Link it offers it back', async () => {
+    mount();
+    await takeOff();
     expect(pickerValue()).toBe('');
     expect(screen.queryByText('Quarterly Lawn Care')).toBeNull();
     expect(screen.queryByText(/saving marks it accepted and links it/)).toBeNull();
+    expect(screen.getByTestId('open-estimate-link-notice').textContent).toContain('Link it so this booking counts as won.');
   });
 
   it('Link it is the manual pick: the estimate is chosen in the picker, its lines fill, and the notice goes away', async () => {
     const fetcher = installFetch();
     mount();
+    await takeOff();
     fireEvent.click(await screen.findByRole('button', { name: 'Link it' }));
     await waitFor(() => expect(pickerValue()).toBe('est-1'));
     expect(await screen.findByText(/saving marks it accepted and links it/)).toBeTruthy();
@@ -188,10 +221,59 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     expect(posts(fetcher)[0].sourceEstimateId).toBe('est-1');
   });
 
-  it('the notice goes away once a service is added, and a booking made without the tap sends no estimate link', async () => {
+  // Owner 2026-12-22: the office 4x shrub program.
+  const officeFourVisitQuote = (shrubPrice, lawnPrice = 66) => quote({
+    lines: [
+      { name: 'Every 6 Weeks Lawn Care Service', serviceKey: 'lawn_care_6week', serviceId: 'svc-lawn', price: lawnPrice, priceRequired: true, cadence: 'custom', intervalDays: 42, duration: 30 },
+      { name: 'Quarterly Pest Control Service', serviceKey: 'pest_quarterly', serviceId: 'svc-pestq', price: 95.2, cadence: 'quarterly', duration: 30, priceRequired: true },
+      { name: 'Quarterly Tree & Shrub Care Service', serviceKey: 'tree_shrub_quarterly', serviceId: 'svc-4x', price: shrubPrice, priceRequired: true, cadence: 'quarterly', duration: 30, officeFourVisit: true },
+    ],
+  });
+  async function submitLinked(estimates, edit = () => {}) {
+    const fetcher = installFetch({ estimates });
+    mount();
+    // The customer's one open quote links itself.
+    expect(await screen.findByText(/saving marks it accepted and links it/)).toBeTruthy();
+    edit();
+    const submit = screen.getByRole('button', { name: 'Schedule appointment' });
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    return fetcher;
+  }
+
+  it('an office 4x quote books one series per cadence, so quarterly lines never ride 9-visit lawn dates', async () => {
+    const fetcher = await submitLinked([officeFourVisitQuote(103.91)]);
+    await waitFor(() => expect(posts(fetcher)).toHaveLength(2));
+    const [lawn, quarterly] = posts(fetcher);
+    expect(lawn).toMatchObject({ serviceId: 'svc-lawn', recurringPattern: 'custom', recurringIntervalDays: 42, estimatedPrice: 66 });
+    expect(lawn.serviceAddons || []).toEqual([]);
+    expect(quarterly).toMatchObject({ serviceId: 'svc-pestq', recurringPattern: 'quarterly', sourceEstimateId: 'est-1', estimatedPrice: 199.11 });
+    expect(quarterly.serviceAddons).toEqual([expect.objectContaining({ serviceId: 'svc-4x', price: 103.91, recurringPattern: 'quarterly' })]);
+  });
+
+  it('keeps pest on its own dates when staff remove the shrubs from an office 4x quote', async () => {
+    const fetcher = await submitLinked([officeFourVisitQuote(103.91)], () => fireEvent.click(screen.getAllByRole('button', { name: /^Remove/ }).at(-1)));
+    await waitFor(() => expect(posts(fetcher)).toHaveLength(2));
+    expect(posts(fetcher).map((body) => [body.serviceId, body.recurringPattern, body.serviceAddons || []])).toEqual([['svc-lawn', 'custom', []], ['svc-pestq', 'quarterly', []]]);
+  });
+
+  it('does not split an office 4x quote that carries a first-visit discount', async () => {
+    const discounted = officeFourVisitQuote(103.91);
+    const fetcher = await submitLinked([{ ...discounted, lines: discounted.lines.map((line) => ({ ...line, oneFirstBill: true })) }]);
+    expect(await screen.findByText(/first-visit discount. Have the customer accept it online/)).toBeTruthy();
+    expect(posts(fetcher)).toHaveLength(0);
+  });
+
+  it.each([['shrub', null, 66], ['lawn', 103.91, null]])('an office 4x quote with a blank %s price is not booked until staff enter it', async (_line, shrubPrice, lawnPrice) => {
+    const fetcher = await submitLinked([officeFourVisitQuote(shrubPrice, lawnPrice)]);
+    expect(await screen.findByText('Enter a price for every service on this quote')).toBeTruthy();
+    expect(posts(fetcher)).toHaveLength(0);
+  });
+
+  it('a booking for something else, after the estimate\'s services are removed, sends no estimate link', async () => {
     const fetcher = installFetch();
     mount();
-    await screen.findByRole('button', { name: 'Link it' });
+    await takeOff();
     await addService('Pest', 'Pest Control Visit');
     // A pick would replace the service list, so the notice is gone once staff add a service.
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Link it' })).toBeNull());
@@ -204,19 +286,21 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     expect(posts(fetcher)[0].serviceId).toBe('svc-pest');
   });
 
-  it('shows no notice for a plan-start or unwon invoice-proposal quote (the server marks it not bookable)', async () => {
+  it('neither links nor offers a plan-start or unwon invoice-proposal quote (the server marks it not bookable)', async () => {
     installFetch({ estimates: [quote({ bookable: false })] });
     mount();
     await waitFor(() => expect(document.querySelector('option[value="est-1"]')).not.toBeNull());
     expect(screen.queryByTestId('open-estimate-link-notice')).toBeNull();
+    expect(pickerValue()).toBe('');
     expect(screen.queryByRole('button', { name: 'Link it' })).toBeNull();
   });
 
-  it('shows no notice for an estimate older than 60 days', async () => {
+  it('neither links nor offers an estimate older than 60 days', async () => {
     installFetch({ estimates: [quote({ sentAt: new Date(Date.now() - 90 * 86400000).toISOString() })] });
     mount();
     await waitFor(() => expect(document.querySelector('option[value="est-1"]')).not.toBeNull());
     expect(screen.queryByTestId('open-estimate-link-notice')).toBeNull();
+    expect(pickerValue()).toBe('');
   });
 
   it('updates when the booking address changes: a quote for the other address no longer counts', async () => {
@@ -226,45 +310,48 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     });
     mount();
     // prop-1 is the default address, and the quote was priced for it.
-    expect(await screen.findByRole('button', { name: 'Link it' })).toBeTruthy();
+    await linked();
     const radio = (id) => document.querySelector(`input[name="booking-property"][value="${id}"]`);
     await waitFor(() => expect(radio('prop-2')).not.toBeNull());
     fireEvent.click(radio('prop-2'));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Link it' })).toBeNull());
     expect(screen.queryByTestId('open-estimate-link-notice')).toBeNull();
+    expect(screen.queryByText('Quarterly Lawn Care')).toBeNull();
     fireEvent.click(radio('prop-1'));
     expect(await screen.findByRole('button', { name: 'Link it' })).toBeTruthy();
   });
 
-  it('with one active property (picker hidden) a quote for another address gives no notice; an address-free or matching quote does', async () => {
+  it('with one active property (picker hidden) a quote for another address is left alone; an address-free or matching quote links', async () => {
     installFetch({ estimates: [quote({ propertyId: 'old-address' })], properties: [propertyRow('prop-1', true)] });
     mount();
     await waitFor(() => expect(document.querySelector('option[value="est-1"]')).not.toBeNull());
     await waitFor(() => expect(screen.queryByText('Loading estimates...')).toBeNull());
     expect(screen.queryByTestId('open-estimate-link-notice')).toBeNull();
+    expect(pickerValue()).toBe('');
     cleanup();
     installFetch({ estimates: [quote({ propertyId: 'prop-1' })], properties: [propertyRow('prop-1', true)] });
     mount();
-    expect(await screen.findByRole('button', { name: 'Link it' })).toBeTruthy();
+    await linked();
     cleanup();
     installFetch({ estimates: [quote({ propertyId: null })], properties: [propertyRow('prop-1', true)] });
     mount();
-    expect(await screen.findByRole('button', { name: 'Link it' })).toBeTruthy();
+    await linked();
   });
 
-  it('a quote tied to no property that carries a street of its own gets no notice (it may be for another address)', async () => {
+  it('a quote tied to no property that carries a street of its own is left alone (it may be for another address)', async () => {
     installFetch({ estimates: [quote({ propertyId: null, hasQuotedAddress: true })], properties: [propertyRow('prop-1', true)] });
     mount();
     await waitFor(() => expect(document.querySelector('option[value="est-1"]')).not.toBeNull());
     await waitFor(() => expect(screen.queryByText('Loading estimates...')).toBeNull());
     expect(screen.queryByTestId('open-estimate-link-notice')).toBeNull();
+    expect(pickerValue()).toBe('');
     cleanup();
     installFetch({ estimates: [quote({ propertyId: null, hasQuotedAddress: false })], properties: [propertyRow('prop-1', true)] });
     mount();
-    expect(await screen.findByRole('button', { name: 'Link it' })).toBeTruthy();
+    await linked();
   });
 
-  it('a street-only quote beside an address-free quote: no notice at all (fail closed)', async () => {
+  it('a street-only quote beside an address-free quote: nothing links and nothing is offered (fail closed)', async () => {
     installFetch({
       estimates: [quote({ id: 'est-1' }), quote({ id: 'est-2', propertyId: null, hasQuotedAddress: true })],
       properties: [propertyRow('prop-1', true)],
@@ -273,25 +360,27 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     await waitFor(() => expect(document.querySelector('option[value="est-1"]')).not.toBeNull());
     await waitFor(() => expect(screen.queryByText('Loading estimates...')).toBeNull());
     expect(screen.queryByTestId('open-estimate-link-notice')).toBeNull();
+    expect(pickerValue()).toBe('');
     expect(screen.queryByRole('button', { name: 'Link it' })).toBeNull();
   });
 
-  it('two estimates that qualify give no notice at all', async () => {
+  it('two estimates that qualify: nothing links and nothing is offered', async () => {
     installFetch({ estimates: [quote(), quote({ id: 'est-2' })] });
     mount();
     await waitFor(() => expect(document.querySelector('option[value="est-1"]')).not.toBeNull());
     await waitFor(() => expect(screen.queryByText('Loading estimates...')).toBeNull());
     expect(screen.queryByTestId('open-estimate-link-notice')).toBeNull();
+    expect(pickerValue()).toBe('');
     expect(screen.queryByText(/open estimates/)).toBeNull();
   });
 
-  it('one qualifying estimate among quotes for other addresses still gets the notice', async () => {
+  it('one qualifying estimate among quotes for other addresses still links', async () => {
     installFetch({
       estimates: [quote({ id: 'est-1' }), quote({ id: 'est-2', propertyId: 'old-address' })],
       properties: [propertyRow('prop-1', true)],
     });
     mount();
-    expect(await screen.findByRole('button', { name: 'Link it' })).toBeTruthy();
+    await linked();
   });
 
   it('is hidden while the appointment is saving', async () => {
@@ -303,7 +392,7 @@ describe('the New Appointment form for a customer with an open estimate', () => 
       String(input).endsWith('/admin/schedule') && options.method === 'POST' ? hold.promise : impl(input, options)
     ))(fetcher.getMockImplementation()));
     mount();
-    await screen.findByRole('button', { name: 'Link it' });
+    await takeOff();
     await addService('Pest', 'Pest Control Visit');
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
     await waitFor(() => expect(submit.disabled).toBe(false));
@@ -318,7 +407,7 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     vi.spyOn(window, 'alert').mockImplementation(() => {});
     const fetcher = installFetch({ failSecondPost: true });
     mount();
-    await screen.findByRole('button', { name: 'Link it' });
+    await takeOff();
     await addService('First', 'First seasonal service');
     await addService('Second', 'Second seasonal service');
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });

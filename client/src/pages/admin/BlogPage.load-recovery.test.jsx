@@ -77,7 +77,13 @@ it('returns from a list-opened editor without leaving a duplicate list history e
 it('shows a failed bookmarked-post read with retry and a way back to the list', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url) => new Response(JSON.stringify(String(url).endsWith('/blog/missing') ? { error: 'Post not found' } : { byStatus: {} }), { status: String(url).endsWith('/blog/missing') ? 404 : 200 })));
   render(<MemoryRouter initialEntries={['/admin/blog?post=missing']}><BlogPage /></MemoryRouter>);
-  expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load this post — Post not found");
+  expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load this post: Post not found");
   expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument();
+});
+
+it('reports a broken post=undefined link instead of opening an empty editor', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({}))));
+  render(<MemoryRouter initialEntries={['/admin/blog?post=undefined']}><BlogPage /></MemoryRouter>);
+  expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load this post: Post not found");
 });

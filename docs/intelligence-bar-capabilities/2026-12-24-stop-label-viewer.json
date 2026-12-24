@@ -1,0 +1,3 @@
+[
+  {"id":"f7e261d7eb531061a93271c5","module":"shared admin","ui":{"file":"client/src/lib/pdfDocument.js","line":16,"handler":"openProductDocument"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"TT-0IZ1LwZKhrDQSoAoGjUqg-7v2cVx2IvvD6FVJy5I","exception":{"review":"2026-12-24 A label opens over the stop: StopDocument.test.jsx and product-documents-route.test.js.","reason":"Stop screen: read-only load of one catalog product's own label or safety sheet PDF. No write or Intelligence Bar action."}}
+]

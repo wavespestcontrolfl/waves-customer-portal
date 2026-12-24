@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, Card } from "../ui";
 import { SourceLabel } from "./brandMarks";
+import { BarList, CHART_SUCCESS, CHART_WARN, ChartFigures } from "../dashboard/chartPrimitives";
 import { formatETDateOnly } from "../../lib/timezone";
 
 // Ads -> Dashboard: read-only "Ad results" card (owner 2026-11-23, plan v2). One line per campaign with its days
@@ -93,6 +94,15 @@ function ResponseSummary({ leads, response }) {
   );
 }
 
+function FirstContact({ data }) {
+  return (
+    <div className="col-span-full flex flex-wrap items-baseline gap-x-4 gap-y-1">
+      <span className="font-medium text-ink-primary">First staff contact</span>
+      <ResponseSummary leads={data.leads} response={data.response} />
+    </div>
+  );
+}
+
 function MetricGrid({ data }) {
   const items = [
     ["Spend", money(data.spend)],
@@ -113,10 +123,42 @@ function MetricGrid({ data }) {
           <div className="font-medium text-ink-primary break-words">{val}</div>
         </div>
       ))}
-      <div className="col-span-full flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <span className="font-medium text-ink-primary">First staff contact</span>
-        <ResponseSummary leads={data.leads} response={data.response} />
+      <FirstContact data={data} />
+    </div>
+  );
+}
+
+// A later step can outgrow the one before it (leads by phone, repeat bookings), so a share shows only when it is one.
+const shareOf = (n, base, of) => (base > 0 && n <= base ? `${count(n)} · ${Math.round((n / base) * 100)}% of ${of}` : count(n));
+
+// Totals as bars. A single day keeps the plain figures above.
+function ResultBars({ data }) {
+  return (
+    <div className="flex flex-col gap-4 text-ui-body u-nums">
+      <div className="grid grid-cols-1 gap-x-8 gap-y-4 lg:grid-cols-2">
+        <div>
+          <h3 className="m-0 mb-2 text-ui-body font-medium text-ink-secondary">From click to paying customer</h3>
+          <BarList rows={[
+            { label: "Clicks", amount: data.clicks, value: count(data.clicks) },
+            { label: "Leads", amount: data.leads, value: shareOf(data.leads, data.clicks, "clicks") },
+            { label: "Booked", amount: data.booked, value: shareOf(data.booked, data.leads, "leads") },
+            { label: "Paid", amount: data.paid_customers, value: shareOf(data.paid_customers, data.booked, "booked"), color: CHART_SUCCESS },
+          ]} />
+        </div>
+        <div>
+          <h3 className="m-0 mb-2 text-ui-body font-medium text-ink-secondary">Money in and out</h3>
+          <BarList rows={[
+            { label: "Spend", amount: data.spend, value: money(data.spend), color: CHART_WARN },
+            { label: "Collected 90 d", amount: data.paid90, value: money(data.paid90), color: CHART_SUCCESS },
+          ]} />
+        </div>
       </div>
+      <ChartFigures items={[
+        ["Calls", count(data.calls)],
+        ["Plan / one-time", `${count(data.plan_customers)} / ${count(data.one_time_customers)}`],
+        ["Cancels", count(data.cancels)],
+      ]} />
+      <FirstContact data={data} />
     </div>
   );
 }
@@ -137,7 +179,7 @@ function CampaignResultRow({ group }) {
         <span aria-hidden="true" className="text-ink-secondary shrink-0">{open ? "−" : "+"}</span>
       </button>
       <div className="mt-1">
-        <MetricGrid data={group.total} />
+        <ResultBars data={group.total} />
       </div>
       {open && (
         <div className="mt-3 flex flex-col gap-2 pl-3 border-l-2 border-zinc-200">
@@ -226,7 +268,7 @@ export default function AdsResultsCard() {
           {groups.map((g) => <CampaignResultRow key={g.key} group={g} />)}
           <div className="border-t border-zinc-200 pt-3 mt-1">
             <div className="text-ui-body font-medium text-ink-primary mb-2">All campaigns</div>
-            <MetricGrid data={data.totals} />
+            <ResultBars data={data.totals} />
           </div>
         </div>
       )}

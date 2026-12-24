@@ -12,6 +12,9 @@
 // ============================================================
 
 const { priceTopDressing, priceTreeShrub, assertFinitePriceFields } = require('./service-pricing');
+const { TREE_SHRUB } = require('./constants');
+const { pricedTreeShrubPalmCount } = require('./tree-shrub-palm-priced');
+const { isOfficeOnlyTreeShrubTier } = require('./retired-sale-catalog');
 const { hasIncludedReentryGuarantee, includedReentryGuaranteeFields } = require('../../../shared/estimate-purchased-warranty.cjs');
 const { roofStyleRowFields } = require('../estimate-roof-style-replay');
 const { isMistingSelection, mistingCustomerFacts } = require('../../utils/mosquito-misting-system');
@@ -80,8 +83,30 @@ const effectiveOneTimePrice = (li = {}) => {
 // prices 'light' correctly when called explicitly (grandfathered plans).
 const TREE_SHRUB_LEGACY_TIERS = ['standard', 'enhanced'];
 
+// What a saved office 4x row says about itself: its key (the retired-plan gate
+// tells it from an old quarterly row by it), its schedule and its catalog row. It
+// has no picker to stamp these at accept, so without them a bundle booked it on
+// the pest cadence. 6x and 9x rows get nothing here.
+function officeOnlyTreeShrubRowFields(tsLI) {
+  if (!isOfficeOnlyTreeShrubTier(tsLI?.tier)) return {};
+  return { tier: tsLI.tier, frequency: 'quarterly', serviceKey: 'tree_shrub_quarterly' };
+}
+
+// An office-only 4x quote (owner 2026-12-22) shows its own program and nothing
+// else; a 6x or 9x quote never carries a 4x row, so no customer can pick it.
+function officeOnlyTreeShrubRows(tsLI) {
+  const label = treeShrubTierLabel(tsLI.tier);
+  return [{
+    pa: tsLI.perApp, v: tsLI.frequency, ann: tsLI.annual, mo: tsLI.monthly,
+    // The year after the bundle or member discount: the page bills from this row when shrubs are quoted alone.
+    annualAfterDiscount: tsLI.annualAfterDiscount,
+    name: label, tier: tsLI.tier, selected: true, isSelected: true, recommended: false, dimmed: false,
+  }];
+}
+
 function treeShrubTierLabel(tier) {
   if (tier === 'light') return 'Light';
+  if (tier === 'four_x') return require('./constants').TREE_SHRUB.tiers.four_x.label;
   if (tier === 'enhanced') return 'Enhanced';
   return 'Standard';
 }
@@ -158,7 +183,25 @@ function roundedTreeShrubTierQuote(v1Result = {}, tsLI = {}, tier = 'standard') 
   };
 }
 
+// What the priced palms add to ONE visit of the selected program: its price
+// minus the same quote with no palms, both on the quote's stamped rates.
+// Display only. 0 means the monthly minimum sets both prices. The field is
+// left out when there is nothing true to say (no priced palms, or taking them
+// out brings back density-guessed trees that cost as much).
+function treeShrubPalmAddFields(v1Result, tsLI, rows) {
+  if (!pricedTreeShrubPalmCount(tsLI)) return {};
+  const { tier } = rows.find((row) => row.selected);
+  // A price raise is the same on both sides, so it is left out.
+  const line = { ...tsLI, priceRaised: false };
+  const withPalms = roundedTreeShrubTierQuote(v1Result, line, tier);
+  const without = roundedTreeShrubTierQuote(v1Result, { ...line, palmCount: 0, largePalmCount: 0 }, tier);
+  const add = roundMoney(withPalms.pa - without.pa);
+  const atMinimum = add === 0 && withPalms.ann === Math.round(TREE_SHRUB.tiers[tier].monthlyFloor * 12);
+  return add > 0 || atMinimum ? { palmAddPerVisit: add } : {};
+}
+
 function treeShrubLegacyTierRows(v1Result = {}, tsLI = {}) {
+  if (isOfficeOnlyTreeShrubTier(tsLI.tier)) return officeOnlyTreeShrubRows(tsLI);
   // priceableTier is the tier tsLI's raw pa/v/ann/mo fields ACTUALLY price —
   // only true when tsLI.tier is still on this (now standard/enhanced-only)
   // ladder. selectedTier is the DISPLAY fallback when it isn't (a replayed
@@ -450,6 +493,7 @@ const TERMITICIDE_METADATA_FIELDS = [
   'requestedApplicationRate',
   'concentrationLabel',
   'trenchDepthFt',
+  'trenchDepthPriceMultiplier',
   'concreteVolumePadPct',
   // The trench line's finished gallons and the concrete volume pad's share of them, an allowance beyond the applied volume
   // (pre-push audit at the sixteenth push).
@@ -972,7 +1016,7 @@ function mapV1ToLegacyShape(v1Result) {
       // beds and trees only).
       palmCount: tsLI.palmCount ?? 0,
       palmCountSource: tsLI.palmCountSource || 'none',
-      treeCountSource: tsLI.treeCountSource || null,
+      treeCountSource: tsLI.treeCountSource || null, ...treeShrubPalmAddFields(v1Result, tsLI, R.ts),
     };
   }
 
@@ -1186,7 +1230,7 @@ function mapV1ToLegacyShape(v1Result) {
     // recurring row and `detail` is the no-visits fallback / JSON field.
     ...(pestLI?.scopeNote ? { detail: pestLI.scopeNote, scopeNote: pestLI.scopeNote } : {}),
   });
-  svcAdd('Tree & Shrub', tsLI, { service: 'tree_shrub' });
+  svcAdd('Tree & Shrub', tsLI, { service: 'tree_shrub', ...officeOnlyTreeShrubRowFields(tsLI) });
   if (mqLI) {
     const selectedTier = (mqLI.tiers || []).find(t => t.tier === mqLI.tier)
       || (mqLI.tiers || []).find(t => t.selected || t.isSelected)

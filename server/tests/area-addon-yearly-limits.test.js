@@ -311,6 +311,12 @@ describe('the history reader', () => {
     expect(out.byKey.bed_pre_emergent.dates).toEqual([daysBefore(40), daysBefore(25)]);
   });
 
+  test('a Quali-Pro T/I application counts toward the Snapshot add-on', async () => {
+    const catalog = [...CATALOG, { id: 'p-ti', name: 'Quali-Pro T/I 2.5 G', active: true, epa_reg_number: '53883-435' }];
+    const out = await load(world({ products_catalog: catalog, property_application_history: [ledger('p-snap', 90), ledger('p-ti', 25)] }));
+    expect(out.byKey.bed_pre_emergent.dates).toHaveLength(2);
+  });
+
   test('a limited add-on whose product has no catalog row is an unreadable history, never an empty one', async () => {
     const catalog = CATALOG.filter((row) => row.id !== 'p-snap');
     await expect(load(world({ products_catalog: catalog, property_application_history: [ledger('p-snap', 25)] })))

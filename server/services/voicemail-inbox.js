@@ -50,10 +50,14 @@ function whereMissed(qb) {
 }
 
 // GET /ai/admin/calls (call_log as cl), apart from the Calls search and page:
-// ?voicemail=1 is the Voicemail tab's own list, ?waiting=1 every call somebody still has to return.
+// ?voicemail=1 is the Voicemail tab's own list, ?waiting=1 every call somebody still has to return,
+// ?promised=1 every call with an open callback promise of ours.
 function whereVoicemailList(qb, query) {
   if (query?.voicemail === '1') whereVoicemail(qb, 'cl.');
   if (query?.waiting === '1') qb.whereIn('cl.id', waitingCalls());
+  if (query?.promised === '1') {
+    qb.whereIn('cl.id', db('call_commitments').select('call_log_id').where({ status: 'open', party: 'waves', kind: 'callback' }));
+  }
 }
 
 // Every test is null-safe: under NOT, one NULL would hide a real voicemail.
