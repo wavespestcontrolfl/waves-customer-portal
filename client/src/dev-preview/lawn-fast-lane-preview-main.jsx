@@ -66,6 +66,7 @@ const CATALOG = [
   { id: '77777777-7777-4777-8777-000000000002', name: 'Advion WDG Granular', category: 'insecticide', formulation: 'WDG', service_lines: ['pest'], inventory_on_hand: '10.0000', inventory_unit: 'oz' },
 ];
 const LAWN_SQFT = 5750;
+const LAWN_AREA = ONE_TIME ? { sqft: 18500, source: 'imagery', reviewedAt: null } : { sqft: LAWN_SQFT, source: 'recorded', reviewedAt: null };
 const PLANNED = [
   { productId: IDS.celsius, name: 'Celsius WG', applicationMethod: 'broadcast_spray', amount: 3.4, amountUnit: 'oz', treatedSqft: LAWN_SQFT, areaUnit: 'sqft', ratePer1000: 0.59, rateUnit: 'oz' },
   { productId: IDS.headway, name: 'Headway G', applicationMethod: 'granular_broadcast', amount: 17.3, amountUnit: 'lb', treatedSqft: LAWN_SQFT, areaUnit: 'sqft', ratePer1000: 3, rateUnit: 'lb' },
@@ -224,7 +225,7 @@ async function request(path, options = {}) {
   }
   if (path.includes('/blog-posts')) return path.includes('?q=') ? { available: true, posts: POSTS } : { available: true, posts: [] };
   // The visit's own property areas (the sheet reads nothing customer-wide).
-  if (path.endsWith('/property-areas')) return { enabled: true, propertyId: 'prop-preview', customerId: 'cust-preview', addressKey: 'preview', version: 'c'.repeat(64), areas: { beds: null, mosquito: null, lawn: ONE_TIME ? { sqft: 18500, source: 'imagery', reviewedAt: null } : { sqft: LAWN_SQFT, source: 'recorded', reviewedAt: null } } };
+  if (path.endsWith('/property-areas')) return { enabled: true, propertyId: 'prop-preview', customerId: 'cust-preview', addressKey: 'preview', version: 'c'.repeat(64), areas: { beds: null, mosquito: null, lawn: LAWN_AREA } };
   if (path.endsWith('/complete')) {
     await wait(700);
     return { success: true, invoiceId: null };

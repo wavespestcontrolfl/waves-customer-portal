@@ -20432,8 +20432,7 @@ export function CompletionPanel({
                   service={service}
                   disabled={isIncompleteVisit || submitting || generating}
                   onConfirmed={handleLawnAssessmentConfirmed}
-                  onReady={setLawnAssessmentReady}
-                  photosOptional={lawnPhotosOptional(service.completionProfile)}
+                  onReady={setLawnAssessmentReady} photosOptional={lawnPhotosOptional(service.completionProfile)}
                   showGaugeReading={turfHeightFlag}
                   gaugeHeightIn={turfHeight.heightIn}
                   onGaugeHeight={(v) => setTurfHeight((t) => ({ ...t, heightIn: v }))}
@@ -22770,8 +22769,7 @@ export function CompletionPanel({
                 service={service}
                 disabled={isIncompleteVisit || submitting || generating}
                 onConfirmed={handleLawnAssessmentConfirmed}
-                onReady={setLawnAssessmentReady}
-                photosOptional={lawnPhotosOptional(service.completionProfile)}
+                onReady={setLawnAssessmentReady} photosOptional={lawnPhotosOptional(service.completionProfile)}
                 showGaugeReading={turfHeightFlag}
                 gaugeHeightIn={turfHeight.heightIn}
                 onGaugeHeight={(v) => setTurfHeight((t) => ({ ...t, heightIn: v }))}
