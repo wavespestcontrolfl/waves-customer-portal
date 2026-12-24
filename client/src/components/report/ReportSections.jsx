@@ -14,14 +14,22 @@ export function reportSectionsForText(sections, text) {
   return joined && joined === normalize(text) ? sections : null;
 }
 
-// `text` renders as before (one paragraph) unless `sections` match it.
+// `text` renders as before (one paragraph, under `heading` when given) unless `sections` match it.
 // `nextVisitLabel` (live view only: the next booked visit on this report's
 // own service line) opens "What's next".
 export default function ReportText({
-  text, sections = null, nextVisitLabel = null, className, style, titleStyle,
+  text, sections = null, nextVisitLabel = null, className, style, titleStyle, heading = null,
 }) {
   const matched = reportSectionsForText(sections, text);
-  if (!matched) return text ? <p className={className} style={style}>{text}</p> : null;
+  if (!matched) {
+    if (!text) return null;
+    return (
+      <>
+        {heading && <h2 className="sr-v2-hero-title" style={{ fontWeight: 500, fontSize: 20, margin: 0, ...titleStyle }}>{heading}</h2>}
+        <p className={className} style={style}>{text}</p>
+      </>
+    );
+  }
   return (
     <div data-report-sections="">
       {matched.map((section) => (

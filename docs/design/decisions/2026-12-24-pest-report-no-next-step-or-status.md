@@ -1,0 +1,5 @@
+# 2026-12-24 — Pest reports: no "next step", no "Protected", one button style, local pests only
+
+**Decision** Pest, mosquito and termite reports, web and PDF, no longer print the generated "Your next step". Pest and mosquito reports open their main card with "What we found and did" and print no status word, "strong position" line or house badge. Every gold button in the shared report template draws like "Rate today's visit". Product copy names no pest the owner does not count as a Southwest Florida pest; scorpions are the first.
+**Why** Owner, 2026-12-24: "pull mulch back is lame. We should not have this next step thing. The protected thing is really lame", and "we don't list insects or bugs that are not native or not around Southwest Florida".
+**Retained** The technician's own note and recommendations. Termite station status, map and the technician's next-step commitment. Lawn and tree reports' insight steps. Pest pressure stays in this change only: the owner decided the same day to remove it completely, which ships as its own change. The pest ID catalog and the technician's target picker still know scorpions.
