@@ -6,8 +6,8 @@ import { productForVisit } from './taurus-yearly-limit';
 // Arborjet rows in ml/inch dbh, Palm-Jet in ml/palm, SUPERthrive and Bloom
 // City Clean Kelp in ml/gal), but no completion form prefills or offers it
 // (owner ruling 2026-09-27; every service 2026-09-29). Such a row starts with
-// a blank rate and its amount in fl oz; the pest 4 oz house default still
-// applies where it would, in oz.
+// a blank rate and its amount in fl oz; a spray around the home is blank
+// too, with a note to check the label.
 const IMA_JET = {
   id: 'ima-jet', name: 'Arborjet Ima-Jet 10', category: 'insecticide',
   default_rate: '1-6', default_unit: 'ml/inch dbh', application_method: 'trunk_injection',

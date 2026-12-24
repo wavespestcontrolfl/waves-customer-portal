@@ -325,7 +325,7 @@ function loadRecapCatalogProducts(knex = db, { extraColumns = [] } = {}) {
       // the persisted rate is technician-confirmed, never a silent default.
       // application_method is a prefill INPUT too (codex P1 r7): an
       // explicit catalog method (e.g. foliar_spray) suppresses the pest
-      // perimeter-spray inference and with it the 4-oz house default —
+      // perimeter-spray inference and with it the label's outside rule —
       // omitting it here would feed the shared resolver different inputs
       // than CompletionPanel receives.
       'default_rate', 'default_unit', 'rate_unit', 'default_rate_per_1000',

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { pestFeetInUse, pestTankPatches, productSizingBadge, sizedForMethod, withOutsideSpray } from './fast-complete-dosage';
+import { filterRankedProducts, isNotForHomes, lawnProductGroup, productGroup } from './fast-complete-products';
 import { nestRateFor, outsideSprayFor, outsideSprayMix, tracedSprayFill } from './outside-spray-rules';
 import { pickedFeetByStop } from './pest-tanks';
 import { resolveRatePrefill } from './product-rate-prefill';
@@ -122,4 +123,13 @@ it('the full form fills once from a trace and never over what was entered', () =
   const row = { byFeet: true, epaRegNumber: '101563-143', carrierGallons: '', totalAmount: '' };
   expect(tracedSprayFill(row, HOME)).toEqual({ carrierGallons: 2, totalAmount: 1 });
   for (const other of [{ ...row, totalAmount: 3 }, { ...row, carrierGallons: 1 }, { ...row, byFeet: false }]) expect(tracedSprayFill(other, HOME)).toEqual({});
+});
+
+it('Talus 70 DF is never offered: its label bars residential areas', () => {
+  const talus = spray('Talus 70 DF IGR', '71711-21-67690', { category: 'igr' });
+  const other = spray('Tekko Pro IGR', '53883-335', { category: 'igr' });
+  expect([talus, { name: 'Renamed', epaRegNumber: '71711-21' }, other, { name: 'Other', epa_reg_number: '71711-210' }].map(isNotForHomes)).toEqual([true, true, false, false]);
+  expect([productGroup(talus), lawnProductGroup(talus), productGroup(other)]).toEqual(['hidden', 'hidden', 'pest']);
+  expect(filterRankedProducts([talus, other], '')).toEqual([other]);
+  expect(filterRankedProducts([talus, other], 'talus')).not.toContain(talus);
 });

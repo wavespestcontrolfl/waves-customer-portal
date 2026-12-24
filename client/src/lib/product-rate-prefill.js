@@ -116,7 +116,7 @@ export function applyTankDose(row) {
   // manual only so a rate or area edit cannot recompute it. Stating the
   // carrier volume is the technician saying what actually went out, so the
   // seed gives way and the row becomes derived from here on — otherwise a
-  // seeded 4 oz stands while the rate and gallons say 8 (Codex r5 P1).
+  // seeded total stands while the rate and gallons say 8 (Codex r5 P1).
   if (row.totalAmountManual && !row.totalAmountSeeded) return row;
   const dose = derivedTankTotal(row.rate, row.carrierGallons);
   if (row.totalAmountSeeded && dose === "") return row;
@@ -210,7 +210,7 @@ export function isDryFormProduct(product = {}) {
 }
 
 // Adjuvants (surfactants) ride the tank as mix partners, not pest products —
-// the 4-oz pest perimeter house default is an insecticide rate and must not
+// the pest perimeter start is an insecticide rate and must not
 // prefill for them; with no catalog rate of their own they start blank.
 export function isAdjuvantProduct(product = {}) {
   return /adjuvant|surfactant/i.test(

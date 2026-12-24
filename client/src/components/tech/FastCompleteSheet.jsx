@@ -355,7 +355,7 @@ function rowMethod(row, sprayMethod) {
 
 // The row's rate at its submitted method, plus the label ceiling the recap
 // editor warns against: per-basis bands carry their upper bound; per-1,000
-// rates use the verified catalog max; the 4-oz house default has none. A
+// rates use the verified catalog max; the house mix's own amount has none. A
 // rate unit /complete would refuse, or one in mL, leaves the row without a
 // rate. An added product's rate is only what the tech types in Edit amounts:
 // its editor shows none, so a label band or the house default would go on
@@ -364,7 +364,7 @@ function rowMethod(row, sprayMethod) {
 function rowRate(row, sprayMethod) {
   const resolved = resolveRatePrefill(row.product, { applicationMethod: rowMethod(row, sprayMethod), serviceLine: laneProductLine(row.lane).serviceLine });
   // An added product has a rate only in its label's own unit: never the pest
-  // house default (4 oz, the house mix's rate), nor the resolver's bare "oz"
+  // house default (the house mix's amount), nor the resolver's bare "oz"
   // for a catalog row that names no unit at all.
   const labelRate = !(row.added && (resolved.usePestSprayDefault || !row.labelUnit));
   const rateUnit = labelRate && isSendableRateUnit(resolved.rateUnit) ? resolved.rateUnit : '';
