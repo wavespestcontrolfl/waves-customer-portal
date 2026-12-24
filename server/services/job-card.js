@@ -74,7 +74,7 @@ const spreaderSettings = require('./spreader-settings');
 const { lawnDoseForCard } = require('./lawn-dose-plan');
 const { attachProductFacts } = require('./product-card-facts');
 const { loadPrefsForVisit } = require('./call-notes-by-house');
-const { bandMixRow } = require('./pest-band-sprayer');
+const { bandMixRow, bandForRows, bandOfRows, bandWarning } = require('./pest-band-sprayer');
 
 // Office fallback when a property has no coordinates — the same point the
 // day feed's current-conditions call uses (routes/admin-schedule.js).
@@ -2497,7 +2497,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   ];
   attachMixCalibrationWarnings(procedureEntries, tank, facts.rig, systems);
   // One entry per catalog product: a host's line and an add-on's line of the same product are two cards, one spray check.
-  const products = mergeSprayCheckProducts([...new Map(lines.map((l) => [l.product.id, l.product])).values()], withTestedPestBand(procedureEntries, pestSizing), catalog);
+  const products = mergeSprayCheckProducts([...new Map(lines.map((l) => [l.product.id, l.product])).values()], await withTestedPestBand(procedureEntries, facts, dbh), catalog);
   // Limits are judged from the appointment start (now once the window has
   // begun): a 3 pm stop opened at 8 am is checked against the 3 pm hours.
   const labelSources = await checkReviewedWeatherSources(products);
@@ -2661,7 +2661,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
   // not the primary lawn plan (an off-protocol / blackout block of the lawn
   // plan says nothing about a pest or tree & shrub mix), and a line the
   // protocol lists as "if needed" warns exactly as the card does.
-  const { line: addonLine, treatment, primaryIsLawn, lawnAddon, owners } = await protocolLineForProduct(dbh, serviceId, svc, product, etCalendarDayOf(svc.scheduled_date || now), deps);
+  const { line: addonLine, treatment, primaryIsLawn, lawnAddon, owners } = await protocolLineForProduct(dbh, serviceId, svc, product, etCalendarDayOf(svc.scheduled_date || now), deps, equipmentSystemId);
   // A lawn visit's plan governs the search too: its blocks warn beside the dose
   // exactly as they warn beside the card's amounts (owner 2026-11-26), and a product the plan
   // already resolved (substitution rate override, nutrient-target rate)
@@ -2721,7 +2721,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
   //     (less water). With no rig named, `tank` is whichever calibration is on file and says nothing of the sprayer in the
   //     tech's hand, so it is not judged.
   const lineCarrier = lineCarrierOf(lineBand, protocolLine);
-  const rigCtx = buildMixRigCtx({ pickedRig, rigSys, svc, tank });
+  const rigCtx = buildMixRigCtx({ pickedRig, rigSys, svc, tank, line: protocolLine });
   // Plan-wide blocks first; then THIS product through the same guards the
   // closeout applies (manager approvals: off-protocol, unselected
   // conditional, PGR on stressed turf, label max rate, rotation) plus the
@@ -3100,12 +3100,17 @@ function disallowedSprayerWarning(allowedSprayers, rigCtx, productName) {
   return `${rigCtx.rigName} is not allowed for ${productName}.`;
 }
 
-function buildMixRigCtx({ pickedRig, rigSys = null, svc, tank }) {
+function buildMixRigCtx({ pickedRig, rigSys = null, svc, tank, line = null }) {
   const assigned = rigAssignment(svc);
   const namedRig = Boolean(pickedRig || assigned.equipmentSystemId || assigned.calibrationId);
   const rigCarrier = namedRig && tank.source === 'rig' && Number(tank.carrierGalPer1000) > 0 ? Number(tank.carrierGalPer1000) : null;
   const rigName = pickedRig?.name || rigSys?.name || tank.systemName || 'This rig';
   const rigKey = namedRig ? rigSprayerKey(tank, rigSys, rigName) : null;
+  // This sprayer's own test on the pest band is what it puts down there, not its general calibration.
+  const band = line?.conflictLines ? null : line?.pestBand;
+  if (band?.equipmentSystemId && String(band.equipmentSystemId) === String(rigSys?.id)) {
+    return { namedRig, rigCarrier: band.galPer1000, rigKey, uncalibratedReason: null, rigName, rigGalPer1000: band.galPer1000 };
+  }
   return {
     namedRig,
     rigCarrier,
@@ -3266,9 +3271,15 @@ function attachMixCalibrationWarnings(entries, tank, rig, systems = []) {
   }
 }
 
-// A pest visit's band rows at the sprayer's tested output. No size on the card (another service) changes nothing.
-function withTestedPestBand(entries, { pestSizing } = {}) {
-  for (const entry of entries) mapProcedureMixRates(entry, (row) => bandMixRow(row, pestSizing?.pestBand));
+// The pest band rows of the visit and its add-ons at the sprayer's tested output, for the card and the Tank search alike.
+async function applyPestBand(entries, visit, dbh) {
+  const band = await bandForRows(entries.flatMap(entryMixRateRows), visit, dbh);
+  for (const entry of entries) mapProcedureMixRates(entry, (row) => bandMixRow(row, band));
+  return band;
+}
+
+async function withTestedPestBand(entries, facts, dbh) {
+  await applyPestBand(entries, { id: facts.serviceId, technician_id: facts.technicianId, assigned_equipment_system_id: facts.rig?.equipmentSystemId }, dbh);
   return entries;
 }
 
@@ -3468,6 +3479,8 @@ function mixWarnings(c) {
     ...c.planWide.map((block) => [Boolean(block?.message), clean(block?.message, 200)]),
     ...otherBlocks.map((message) => [Boolean(message), message]),
     [Boolean(lineFacts.labelHold), lineFacts.labelHold],
+    // The Crosscheck mix was lowered for the sprayer's tested output, or its tests could not be read.
+    [true, bandWarning(lineFacts.pestBand)],
     // An area add-on dose follows the treated area sold: this tank amount is the catalog rate, not the sold-area rate.
     [Boolean(lineFacts.governed), AREA_ADDON_NO_TANK],
     // The booked rate's own words (its carrier instruction) and its grass restriction (owner 2026-11-26: warned, never blocked).
@@ -3696,7 +3709,7 @@ function protocolHitRate(h) {
   return { rate: fromRaw, declared: false };
 }
 
-async function protocolLineForProduct(dbh, serviceId, svc, product, scheduledDate, deps = {}) {
+async function protocolLineForProduct(dbh, serviceId, svc, product, scheduledDate, deps = {}, pickedSystemId = null) {
   const protocols = deps.protocols || require('../config/protocols.json');
   const primaryKey = primaryProgramKey(svc, protocols);
   const treatment = primaryKey !== null;
@@ -3722,10 +3735,9 @@ async function protocolLineForProduct(dbh, serviceId, svc, product, scheduledDat
   const catalog = await loadCatalog(dbh);
   // Every candidate whose lines name the product owns its rain rule (`owners`); the
   // first selected line governs the dose, else the first "if needed" one.
-  const candidateMatches = candidates.map((c) => {
-    const resolved = resolveProtocolLines(c.name, scheduledDate, protocols, catalog, { programKey: c.programKey || null, serviceKey: c.serviceKey || null, isFollowup: c.isFollowup === true });
-    return { c, entries: candidateProtocolHits(c, resolved, product) };
-  });
+  const resolvedLines = candidates.map((c) => resolveProtocolLines(c.name, scheduledDate, protocols, catalog, { programKey: c.programKey || null, serviceKey: c.serviceKey || null, isFollowup: c.isFollowup === true }));
+  const pestBand = await applyPestBand(resolvedLines, { ...svc, id: serviceId, assigned_equipment_system_id: pickedSystemId || svc.assigned_equipment_system_id }, dbh);
+  const candidateMatches = candidates.map((c, i) => ({ c, entries: candidateProtocolHits(c, resolvedLines[i], product) }));
   const owners = candidateMatches.filter(({ entries }) => entries.length).map(({ c }) => ({ name: c.name, serviceKey: c.serviceKey || null }));
   const hits = candidateMatches.flatMap(({ entries }) => entries);
   const selectedHits = hits.filter(({ hit }) => hit.selected !== false);
@@ -3762,6 +3774,7 @@ async function protocolLineForProduct(dbh, serviceId, svc, product, scheduledDat
       ...(hit.labelHold ? { labelHold: hit.labelHold } : {}),
       ...(hit.selected === false ? { useText: clean(stripPriceTokensFromText(String(hit.raw || '')).replace(/\s+/g, ' ').trim(), 2000) } : {}),
       ...carrierField,
+      pestBand: bandOfRows(rows, pestBand),
     };
   };
   if (!hits.length) return found(null, owners);

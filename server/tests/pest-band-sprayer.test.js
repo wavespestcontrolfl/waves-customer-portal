@@ -20,7 +20,7 @@ describe('the Crosscheck mix at a tested output', () => {
 
   test('at 2.0 gal it drops to 2 fl oz per 4 gal and says why; at 1.6 the full mix still fits', () => {
     expect(bandFromTest(test1({ gal_per_1000: '2.000' }))).toEqual({
-      status: 'tested', galPer1000: 2, crosscheckPerGal: 0.5, lowered: true,
+      status: 'tested', equipmentSystemId: 'sys-2', galPer1000: 2, crosscheckPerGal: 0.5, lowered: true,
       note: 'Crosscheck is mixed weaker: 2 fl oz per 4 gal, not 2.5. FlowZone #2 puts down 2 gal per 1,000 sq ft, and the label allows 1 fl oz there.',
     });
     expect(bandFromTest(test1({ gal_per_1000: '1.600' }))).toMatchObject({ crosscheckPerGal: 0.625, lowered: false });

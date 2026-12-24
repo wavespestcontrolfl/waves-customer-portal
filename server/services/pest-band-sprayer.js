@@ -36,6 +36,7 @@ function bandFromTest(test) {
   const tested = `${test.system_name} puts down ${plain(galPer1000)} gal per 1,000 sq ft`;
   return {
     status: 'tested',
+    equipmentSystemId: test.equipment_system_id,
     galPer1000,
     crosscheckPerGal: perGal,
     lowered,
@@ -74,6 +75,15 @@ async function pestBandForVisit(visit, knex = db) {
 }
 
 const isBandRow = (row) => row.epa === CROSSCHECK_EPA && row.perGallon?.amount === HOUSE_FL_OZ_PER_GAL;
+
+/** The band for a visit whose mix rows spray Crosscheck on it, else null with nothing read. */
+const bandForRows = async (rows, visit, knex = db) => (rows.some(isBandRow) ? pestBandForVisit(visit, knex) : null);
+
+/** The band when these rows (after bandMixRow) are its own, not another job's Crosscheck (ticks, wasps, mosquitoes). */
+const bandOfRows = (rows, band) => (band && rows.some((row) => isBandRow(row) || (row.epa === CROSSCHECK_EPA && row.perGallon?.amount === band.crosscheckPerGal)) ? band : null);
+
+/** What the technician is told beside an amount: the mix was lowered, or the tests could not be read. */
+const bandWarning = (band) => (band?.lowered || band?.status === 'unread' ? band.note : null);
 
 /** A visit card's mix row at the tested output. A row for another job (ticks, wasps, mosquitoes) mixes at its own rate: unchanged. */
 function bandMixRow(row, band) {
@@ -142,4 +152,4 @@ function recordTest({ systemId, test, recordedBy }, knex = db) {
 /** Takes a test out of use. The row stays, so what past visits were mixed from can still be read. */
 const retireTest = (id, knex = db) => knex(TABLE).where({ id, active: true }).update({ active: false, updated_at: knex.fn.now() });
 
-module.exports = { pestBandForVisit, bandFromTest, bandMixRow, withPestBand, listTests, readTest, recordTest, retireTest };
+module.exports = { pestBandForVisit, bandFromTest, bandMixRow, bandForRows, bandOfRows, bandWarning, withPestBand, listTests, readTest, recordTest, retireTest };
