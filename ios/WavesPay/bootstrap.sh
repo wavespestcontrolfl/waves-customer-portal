@@ -32,6 +32,9 @@ if ! command -v xcodegen >/dev/null 2>&1; then
   brew install xcodegen
 fi
 
+echo "▸ Getting the Waves voice (free, pinned, about 110 MB the first time)"
+./VoiceKit/fetch-voice.sh
+
 echo "▸ Running xcodegen generate"
 xcodegen generate
 

@@ -82,6 +82,7 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/dictation$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/dictation\/tidy$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/dictation\/outcome$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/dictation\/when$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/field-lead(\/.*)?$/ },
   // Field Tech Hub Emergency SOS office alert & 1-tap field tip flag (owner 2026-11-28).
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/sos\/(alert|field-flag)$/ },

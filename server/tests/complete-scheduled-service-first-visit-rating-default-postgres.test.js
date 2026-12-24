@@ -1,6 +1,6 @@
 /**
  * Owner ruling 2026-09-29: the first-visit default pest rating (owner ruling
- * 2026-09-24 — server/services/pest-pressure/first-visit.js, #4741 / #4767)
+ * 2026-09-24 — server/services/visit-history/performed-visits.js, #4741 / #4767)
  * must be flagged on write so email-division's activity averages can
  * exclude it later. This runs the real completeScheduledService transaction
  * (complete-scheduled-service.js ~6607-6627) against a migrated, private

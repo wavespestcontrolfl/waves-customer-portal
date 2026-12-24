@@ -4,6 +4,7 @@
 const { AsyncLocalStorage } = require('async_hooks');
 const logger = require('./logger');
 const agentContext = require('./agent-control/context');
+const SpokenWallet = require('./intelligence-bar/spoken-wallet');
 const { gateEnvValue } = require('../config/feature-gates');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { diffDateOnlyDays, validDateOnly } = require('../utils/date-only');
@@ -232,6 +233,7 @@ function resolveLlmLane(route, payload) {
 }
 
 function observeLlmDispatch(route, payload, opts = {}) {
+  SpokenWallet.beforeCall(route, payload); // the one place here that can stop a call: a long answer from the glasses
   const rawLane = resolveLlmLane(route, payload);
   if (DELEGATED_LLM_LANES.has(rawLane) && delegatedLaneStore.getStore()?.has(rawLane)) return;
   const budgetKey = `llm:${sanitizeLaneKey(rawLane)}`;

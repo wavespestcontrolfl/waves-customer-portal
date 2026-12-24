@@ -40,7 +40,7 @@ const { heatSafetyFromRows } = require('./heat-index');
 // The classifier that stamps service_records.service_line — a callback
 // visit is 'pest' there, so the history filter must agree.
 const { detectServiceLine } = require('./service-report/service-line-configs');
-const { SEVERITY_RANK } = require('./service-report/pressure-trend');
+const { SEVERITY_RANK } = require('./service-report/premium-experience');
 const { addETDays, etDateString, etCalendarDayOf, parseETDateTime, formatETTime } = require('../utils/datetime-et');
 const contextAggregator = require('./context-aggregator');
 const { awayWatchCardLines } = require('./away-watch');

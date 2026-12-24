@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import AdminLink from "../../components/admin/AdminLink";
-import { Badge, Button, buttonStyles, Card as UiCard, UiSurface } from "../../components/ui";
+import { ActionFeedback, Badge, Button, buttonStyles, Card as UiCard, UiSurface } from "../../components/ui";
 import AdsHealthCard from "../../components/admin/AdsHealthCard";
 import AdsResultsCard from "../../components/admin/AdsResultsCard";
 import { SourceLabel } from "../../components/admin/brandMarks";
@@ -31,23 +31,16 @@ function ranInPeriod(c, period) {
   return Boolean(p && PERIOD_METRICS.some((k) => Number(p[k]) > 0));
 }
 
-function SyncHealthNotice({ loadErrors }) {
+function IntegrationsLink() {
   return (
-    <div className="flex flex-col gap-2">
-      {loadErrors.length > 0 && (
-        <div role="alert" className="waves-tint-alert p-3 text-ui-body text-alert-fg font-medium">
-          Couldn&apos;t load {loadErrors.join(", ")}. What&apos;s shown may be missing or out of date -- reload to try again.
-        </div>
-      )}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-zinc-200 px-3.5 py-2.5 text-ui-body text-ink-secondary">
-        <span>Ad platform connections and sync status live in Settings &gt; Integrations.</span>
-        <AdminLink
-          href="/admin/settings?tab=integrations&category=ads"
-          className="font-medium text-[var(--waves-ocean)] underline"
-        >
-          Open Integrations
-        </AdminLink>
-      </div>
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-zinc-200 px-3.5 py-2.5 text-ui-body text-ink-secondary">
+      <span>Ad platform connections and sync status live in Settings &gt; Integrations.</span>
+      <AdminLink
+        href="/admin/settings?tab=integrations&category=ads"
+        className="font-medium text-[var(--waves-ocean)] underline"
+      >
+        Open Integrations
+      </AdminLink>
     </div>
   );
 }
@@ -357,25 +350,40 @@ function CallMatchingRow({ onOpenCallBridge }) {
   );
 }
 
+// The campaigns read, when it is not simply done. A retry keeps the rest of the
+// page in place: Ad results and Ad health have their own reads.
+function CampaignsLoadState({ phase, onRetry }) {
+  if (phase === "ready") return null;
+  return (
+    <UiCard className="p-4">
+      {phase === "failed"
+        ? <ActionFeedback error onRetry={onRetry}>Campaigns did not load.</ActionFeedback>
+        : <ActionFeedback>Loading campaigns...</ActionFeedback>}
+    </UiCard>
+  );
+}
+
 export default function WavesPPCDashboard({ onOpenCallBridge } = {}) {
-  const [loading, setLoading] = useState(true);
+  // first | loading | ready | failed
+  const [phase, setPhase] = useState("first");
   const [campaigns, setCampaigns] = useState([]);
   const [lsaSummary, setLsaSummary] = useState(null);
-  const [loadErrors, setLoadErrors] = useState([]);
 
-  useEffect(() => {
-    setLoading(true);
-    const failed = [];
-    const guard = (label, fallback) => () => { failed.push(label); return fallback; };
-    adminFetch("/admin/ads/campaigns")
-      .catch(guard("campaigns", { campaigns: [] }))
+  const load = useCallback(() => {
+    setPhase((current) => (current === "first" ? current : "loading"));
+    return adminFetch("/admin/ads/campaigns")
       .then((campRes) => {
         setCampaigns(campRes?.campaigns || []);
         setLsaSummary(campRes?.lsaSummary || null);
-        setLoadErrors(failed);
-        setLoading(false);
+        setPhase("ready");
+      })
+      .catch(() => {
+        setCampaigns([]);
+        setLsaSummary(null);
+        setPhase("failed");
       });
   }, []);
+  useEffect(() => { load(); }, [load]);
 
   const totals = useMemo(() => computeTotals(campaigns), [campaigns]);
   const roasNum = totals.spent > 0 ? totals.revenue / totals.spent : NaN;
@@ -383,42 +391,43 @@ export default function WavesPPCDashboard({ onOpenCallBridge } = {}) {
   const overallCPL = !totals.cplUnavailable && totals.conversions > 0 ? fmtMoney(totals.spent / totals.conversions) : "--";
   const overallCTR = totals.impressions > 0 ? fmtPct((totals.clicks / totals.impressions) * 100) : "--";
 
-  if (loading) {
+  if (phase === "first") {
     return <div className="py-12 text-center text-ui-body text-ink-secondary">Loading PPC dashboard...</div>;
   }
-  if (campaigns.length === 0) {
-    return (
-      <div className="flex flex-col gap-4">
-        <SyncHealthNotice loadErrors={loadErrors} />
-        <AdsResultsCard />
-        {!loadErrors.includes("campaigns") && (
-          <UiCard className="p-8 text-center flex flex-col gap-2">
-            <div className="text-18 font-medium text-ink-primary">No Campaigns Yet</div>
-            <div className="text-ui-body text-ink-secondary">
-              Connect your Google Ads account and add campaigns to start tracking PPC performance.
-            </div>
-          </UiCard>
-        )}
-      </div>
-    );
-  }
+  const hasCampaigns = campaigns.length > 0;
 
+  // Ad results, Ad health and Call matching each have their own read, so they
+  // stay on screen when the campaigns read fails or returns nothing.
   return (
     <UiSurface className="flex flex-col gap-5 pb-8">
-      <SyncHealthNotice loadErrors={loadErrors} />
+      <IntegrationsLink />
+      <CampaignsLoadState phase={phase} onRetry={load} />
 
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
-        <KpiTile label="7-Day Spend" value={fmtMoney(totals.spent)} sub={`of ${fmtMoney(totals.budget)} base budget`} />
-        <KpiTile label="Reported value (7d)" value={fmtMoney(totals.revenue)} sub="ad-platform conversion value, not booked revenue" metric="revenue" />
-        <KpiTile label="Reported ROAS" value={overallROAS} sub="return on ad spend" metric="roas" toneClass={roasToneClass(roasNum)} />
-        <KpiTile label="Conversions" value={fmt(totals.conversions)} sub={`${fmt(totals.clicks)} clicks`} />
-        <KpiTile label="Cost per reported conversion" value={overallCPL} sub={totals.cplUnavailable ? "unavailable — LSA includes PMax" : "all campaigns"} />
-        <KpiTile label="Avg CTR" value={overallCTR} sub="search campaigns" />
-      </div>
+      {hasCampaigns && (
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+          <KpiTile label="7-Day Spend" value={fmtMoney(totals.spent)} sub={`of ${fmtMoney(totals.budget)} base budget`} />
+          <KpiTile label="Reported value (7d)" value={fmtMoney(totals.revenue)} sub="ad-platform conversion value, not booked revenue" metric="revenue" />
+          <KpiTile label="Reported ROAS" value={overallROAS} sub="return on ad spend" metric="roas" toneClass={roasToneClass(roasNum)} />
+          <KpiTile label="Conversions" value={fmt(totals.conversions)} sub={`${fmt(totals.clicks)} clicks`} />
+          <KpiTile label="Cost per reported conversion" value={overallCPL} sub={totals.cplUnavailable ? "unavailable — LSA includes PMax" : "all campaigns"} />
+          <KpiTile label="Avg CTR" value={overallCTR} sub="search campaigns" />
+        </div>
+      )}
 
       <AdsResultsCard />
-      <CampaignsCard campaigns={campaigns} />
-      <PlatformSplit campaigns={campaigns} lsaSummary={lsaSummary} />
+      {hasCampaigns ? (
+        <>
+          <CampaignsCard campaigns={campaigns} />
+          <PlatformSplit campaigns={campaigns} lsaSummary={lsaSummary} />
+        </>
+      ) : phase === "ready" && (
+        <UiCard className="p-8 text-center flex flex-col gap-2">
+          <div className="text-18 font-medium text-ink-primary">No Campaigns Yet</div>
+          <div className="text-ui-body text-ink-secondary">
+            Connect your Google Ads account and add campaigns to start tracking PPC performance.
+          </div>
+        </UiCard>
+      )}
       <AdsHealthCard />
       <Breakdowns30dCard campaigns={campaigns} />
       <CallMatchingRow onOpenCallBridge={onOpenCallBridge} />

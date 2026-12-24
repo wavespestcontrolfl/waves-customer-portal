@@ -92,7 +92,6 @@ describe('PestReportV2Section — expectations composition', () => {
       primaryMove: null,
       customerConcern: null,
       bugFiles: [],
-      pressureReceipt: null,
       weatherCall: null,
       aiSummary: null,
       forecast: null,

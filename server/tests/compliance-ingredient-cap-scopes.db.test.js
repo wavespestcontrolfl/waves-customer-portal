@@ -68,6 +68,26 @@ describeDb('compliance: ingredient cap lawns', () => {
     expect(await row(c.customerId)).toMatchObject({ status: 'ok' });
   });
 
+  // A mix lists its ingredients in any order; a row of it counts wherever the capped one stands.
+  test.each([['the catalog text', {}], ['only the ledger text', { product_id: null }]])('a mix that lists the ingredient second counts toward the cap (%s)', async (_from, ledger) => {
+    const text = `Synthetic other 20% + ${key} 1%`;
+    const [mix] = await db('products_catalog').insert({ name: `Ingredient cap mix ${randomUUID()}`, category: 'herbicide', active_ingredient: text, active: true }).returning('*');
+    made.products.push(mix.id);
+    const c = await customer({ current: 1, deleted: 0 });
+    expect(await row(c.customerId)).toMatchObject({ status: 'ok' });
+    const mixRow = { customer_id: c.customerId, product_id: mix.id, active_ingredient: text, application_date: etDateString(), application_rate: 2, rate_unit: 'lb', ...ledger };
+    const lawn = randomUUID();
+    await db('property_application_history').insert({ ...mixRow, property_id: c.propertyId });
+    await db('property_application_history').insert({ ...mixRow, property_id: lawn });
+    // No yearly amount is on file for the mix, so it cannot be sized: the check says so instead of passing in silence.
+    expect(await row(c.customerId)).toMatchObject({ status: 'warning' });
+    expect(await ComplianceService.lawnScopesFor(c.customerId, `${etDateString().slice(0, 4)}-01-01`, [key])).toEqual([c.propertyId, lawn].sort());
+    if (ledger.product_id === null) return;
+    const [mixLimit] = await db('product_limits').insert({ product_id: mix.id, match_type: 'active_ingredient', match_value: key, limit_type: 'annual_max_rate', limit_value: 3, limit_unit: 'lb/1000sf/year', severity: 'hard_block', description: 'fixture' }).returning('*');
+    made.limits.push(mixLimit.id);
+    expect(await row(c.customerId)).toMatchObject({ status: 'exceeded' }); // 2 of 3 lb, twice, on one lawn
+  });
+
   test('the deleted lawn can be the one over the cap', async () => {
     const c = await customer({ current: 1, deleted: 2 });
     expect(await row(c.customerId)).toMatchObject({ status: 'exceeded' });

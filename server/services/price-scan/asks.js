@@ -9,6 +9,7 @@ const { addETDaysAtWallClock } = require('../../utils/datetime-et');
 const ASKED_DAYS = 90;
 const MATERIAL_GAIN = 0.03; // of the price: 3 cents more off each dollar
 const ROUNDING = 1e-9;
+const SAME_PRICE = 0.01;
 const TOP_LINES = 5;
 const TOP_MIN_YEARLY = 50;
 const MARK_ANYTIME_YEARLY = 100; // worth asking Mark about without the month's wait (price-match-draft.js)
@@ -43,10 +44,13 @@ async function loadPastAsks(db, { now = new Date() } = {}) {
 
 const isWorthAsking = (m) => m.yearlySaving == null || m.yearlySaving >= TOP_MIN_YEARLY; // a list from before the sums has none
 
-// Whether an open ask still says what this run found: same seller, about the same saving, the same side of both limits.
+// Whether an open ask still says what this run found: same seller, the same prices, the same side of both limits.
 function stillTrue(ask, matches) {
   const now = matches.find((m) => answerKey(m.product, m.competitor?.vendor) === answerKey(ask.product, ask.competitor?.vendor));
-  if (!now || savingsOf(now) <= savingsOf(ask) - MATERIAL_GAIN + ROUNDING) return false;
+  if (!now) return false;
+  const [was, is] = [lineFor(ask), lineFor(now)];
+  const moved = (a, b) => !(Math.abs(a - b) <= Math.abs(a) * SAME_PRICE);
+  if (moved(was.siteLanded, is.siteLanded) || moved(was.compLanded, is.compLanded) || was.siteQty !== is.siteQty || was.compQty !== is.compQty) return false;
   if (ask.yearlySaving == null) return false; // from before the sums: take this run's, with its worth
   return [TOP_MIN_YEARLY, MARK_ANYTIME_YEARLY].every((limit) => (now.yearlySaving >= limit) === (ask.yearlySaving >= limit));
 }

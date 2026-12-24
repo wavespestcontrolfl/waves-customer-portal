@@ -130,7 +130,7 @@ Retired from the customer-facing menu at flip: quarterly monitoring (activity-dr
 
 1. **Price shape**: P1 — setup `stations × (stationCost + $6)` at 1.0× (≈ $450 at 15 with the $24 station, $366 at $18.37) + annual $249 base / $50 per 5-station bracket above 10 ($299 at 11–15) (rec); or P2 — today's $653 install + $249/yr. Customer name for the plan.
 2. **Term**: none — 12-month prepaid coverage, annual renewal (rec). Commitment-for-waived-setup only as a later promotion.
-3. **Spacing**: 15 ft estimating default; 20 ft label maximum; field placement authoritative.
+3. **Spacing**: 20 ft for every new quote since 2026-12-24 (was 15 ft; see `docs/TERMITE-PRICING.md`); 20 ft label maximum; field placement authoritative.
 4. **Replacement assumption**: 33% of installed cartridges (2 per station) until the ledger measures it.
 5. **Coverage**: retreatment-only, subterranean-only, drywood and damage repair excluded on the first page; no bond rider on this plan; Bora-Care quoted separately; Formosan/invasive exclusion — Adam's call.
 6. **Quarterly monitoring**: retire from the customer-facing menu at flip; activity-driven visits operational (reserve 0.25/yr in the cost model).

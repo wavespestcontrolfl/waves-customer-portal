@@ -115,7 +115,6 @@
  *   GATE_WALKUP_TECH_ESTIMATE=true (owner 2026-12-20 "ok go": enables Quote QR hand-phone walk-up intake + scoped full office estimator for techs with technicians.can_create_estimates, customer-consented SMS/email send with narrow 2h first-send-only any-hour SMS exemption, email-only when typed by tech, daily property lookup cap, and 2h unsent/match/failure office alerts. Customer comms + paid property lookups (~$1-$10/mo) — owner flip only. Strict `=== 'true'`, read at call time via walkupTechEstimateLive(); dark by default. Kill: unset.)
  *   GATE_LIVE_CALL_TRANSCRIPTION=true (owner 2026-11-16 "ok build all", live-call suite PR 1: when a staff member presses 1 to take an inbound call, Twilio Real-Time Transcription starts on the caller's call, both sides, and each final utterance is saved card-number scrubbed in call_live_utterances through POST /api/webhooks/twilio/live-transcription. It collects text only; the features that read it come later. Read via isEnabled('liveCallTranscription') at boot, strict 'true', dark by default; off = no transcription starts and the press-1 TwiML is unchanged. Spends money when on (Twilio, $0.027 a call minute): owner flip only. Kill: delete the variable.)
  *   GATE_LIVE_CALL_UPSET_ALERT=true (owner 2026-11-16 "ok build all", live-call suite: while a call is live, when the caller sounds upset and the owner is not the one on the call, one bell row and one phone banner tell him so he can step in. After a caller utterance is saved, a Claude Haiku 5.5 read of the last two minutes runs when the caller has 3 or more new utterances, at most once per 45 seconds and 8 times per call; mood upset or angry raises one alert per call. Needs GATE_LIVE_CALL_TRANSCRIPTION data. Read via isEnabled('liveCallUpsetAlert') at boot, strict 'true', dark by default; off = no model call, no new read, behavior byte-identical. Spends money when on (a Haiku call per check): owner flip only. Kill: delete the variable.)
- *   GATE_CALL_SCREEN_ALL_UNKNOWN=true (owner 2026-11-24 "trial", 14-day trial; needs GATE_CALL_PRECONNECT_SCREEN: every caller not on a customer record hears the press-1 prompt on any attestation, except a staff phone, a number on a live lead, or a remembered caller who talked with the office 30 s or more or left a message over 10 s on an earlier call; a failed-screen call writes its missed-call bell without a push. Named risk: a real caller who does not press 1 goes to voicemail. Kill = unset, instant off. Off = today's behavior, no extra read.)
  *   GATE_CALL_SCREEN_SMART_SIGNALS=true (owner 2026-12-08 "smart lookup"; needs GATE_CALL_PRECONNECT_SCREEN: expands safe bypasses across all press-1 screening including STIR-B — customers across 5 slots, live leads, staff/active techs, Google Ask Maps 833, remembered callers, and staff-replied SMS threads — and screens risky unknowns via $0 behavioral/network signals: active 7-digit spam blocks, repeat/cross-line silent callers, prior undelivered non-landline SMS, toll-free lines, and 180-day cached nonFixedVoip; fails open on timeout/error. Read at call time via callScreenSmartSignalsLive(); dark by default. Kill = unset.)
  *   GATE_CALL_SCREEN_VOIP_LOOKUP=true (owner 2026-12-08 "smart lookup", ~$0.48-$0.80/mo; needs GATE_CALL_PRECONNECT_SCREEN + GATE_CALL_SCREEN_SMART_SIGNALS: runs Twilio Lookup v2 line_type_intelligence on cache miss/expiry with a hard 800 ms fail-open timeout and 180-day cache in phone_line_types, screening only nonFixedVoip and never landline/fixedVoip or broken-cache reads. Read at call time via callScreenVoipLookupLive(); dark by default. Kill = unset.)
  *   GATE_CALL_SCREEN_VOICE_KEY=true (owner 2026-12-14 "OK DO THIS — Hands-free Press 1 or Say Hello", ~$1.95/mo at ~95 screened calls/mo; needs GATE_CALL_PRECONNECT_SCREEN: plays opening + FL §934.03 recording/transcription disclosure before a single <Gather input="dtmf speech"> ("press 1 or say hello", 1-5 spoken words or any key passes; Gather #2 stays $0 DTMF-only fallback and retries failed/over-cap speech; disclosed=1 prevents double disclosure). Read at call time via callScreenVoiceKeyLive(); dark by default. Kill = unset.)
@@ -176,6 +175,8 @@
  *   GATE_IB_EN_ROUTE=true (the Intelligence Bar's mark_en_route write tool, owner ruling 2026-12-24: an admin can mark ONE of today's visits En route by running the Schedule page's status handler (PUT /admin/schedule/:id/status) in process, on a confirm card (never owner-direct). It MESSAGES THE CUSTOMER that their technician is on the way. Needs GATE_IB_PLATFORM. Read at call time via ibEnRouteLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, sending nothing.)
  *   GATE_IB_SPLIT_VISIT=true (the Intelligence Bar's split_visit write tool, owner ruling 2026-12-24: an admin can separate ONE service from a shared stop by running the day board's split (visit-groups.js splitChild) on a confirm card (never owner-direct). It sends nothing and can't be put back. Needs GATE_IB_PLATFORM. Read at call time via ibSplitVisitLive(), strict 'true'; unset = kill)
  *   GATE_IB_COMPLETE_VISIT=true (the Intelligence Bar's complete_visit write tool, owner ruling 2026-12-24: an admin can complete ONE of today's regular pest visits or pest re-services by running the Complete sheet's own completion (complete-scheduled-service.js) on a confirm card (never owner-direct) that lists the products, the report, what the customer is sent and the bill. It asks for anything missing. Needs GATE_IB_PLATFORM. Read at call time via ibCompleteVisitLive(), strict 'true'; unset = kill)
+ *   GATE_IB_PLACE_CALL=true (the Intelligence Bar's place_call write tool, owner ruling 2026-12-24: an admin can call ONE customer or lead at a number saved on their record by running the Call button's handler (POST /admin/communications/call) in process on a confirm card (never owner-direct). Waves rings the staff phone first; the customer is dialed only on press 1. Needs GATE_IB_PLATFORM. Read at call time — ibPlaceCallLive())
+ *   GATE_IB_ENTER_EXPENSE=true (the Intelligence Bar's enter_expense write tool, owner ruling 2026-12-24: an admin can record ONE business expense by running the Tax page's Save handler (POST /admin/tax/expenses) in process on a confirm card (never owner-direct). The card shows the category, picked by the same categorizer when none is named. Needs GATE_IB_PLATFORM. Read at call time — ibEnterExpenseLive())
  *   GATE_IB_VOID_INVOICE=true (the Intelligence Bar's void_invoice write tool, owner ruling 2026-10-12 "yes to all recommendations" on the Stage 3 plan: an admin can void ONE invoice that has collected nothing on a confirm card (never owner-direct), by running the Invoices page's own Void handler (POST /admin/invoices/:id/void) in process. Voids the invoice, stops its reminders, returns applied account credit, cancels an unconfirmed pay-page session; sends nothing. Refuses (by_owner_rule) any invoice with money received or in flight: refunds and card charges stay on the Invoices page. Needs GATE_IB_PLATFORM. Read at call time via ibVoidInvoiceLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, changing nothing.)
  *   GATE_IB_PREPAY_SWITCH=true (the Intelligence Bar's switch_visit_to_annual_prepay write tool, owner request 2026-11-05: an admin can switch ONE per-application customer to annual prepay from a live visit on a confirm card (never owner-direct), by running the Schedule on-site switch's own one-transaction switch (routes/admin-schedule.js runPrepaySwitch) in process: the unsent per-application draft for that series is voided and an UNPAID annual prepay invoice + payment_pending term are minted at the server-computed price. Sends nothing and charges nothing; the customer moves to annual prepay only when the invoice is paid (collect it from the invoice). Owner choice 2026-11-05: unlike the on-site sheet, the prepay can stay unpaid; voiding it from Invoices re-mints the per-application invoice. Needs GATE_IB_PLATFORM; independent of GATE_ONSITE_PREPAY_SWITCH. Read at call time via ibPrepaySwitchLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, changing nothing.)
  *   GATE_IB_SCHEDULE_SMS=true (the Intelligence Bar's schedule_sms write tool, owner ruling 2026-10-28 gap 5 and B1: an admin can schedule ONE plain text to a customer for a later day and time on a confirm card (never owner-direct, every login), by replaying the Communications page's own schedule-sms handler through the shared writer services/scheduled-sms-queue.js. B1: only 8:00 AM through 7:45 PM Eastern is accepted (the sender runs every five minutes with no quiet-hours check, so 7:45 PM is the latest time that always leaves before 8 PM even if two runs are missed; 8 PM to 8 AM is refused) and the bar asks for a time in that range; the page keeps its behavior. It TEXTS a customer later, so the flip is the owner's. Read at call time via ibScheduleSmsLive(), strict 'true', needs GATE_IB_PLATFORM, dark by default; off = the tool is not offered and not executable, exactly as before)
@@ -257,6 +258,7 @@
  *   GATE_TECH_VISIT_TEXTS=true (owner 2026-11-26 "ALL REC" + "also include pictures they send": the technician's Visit Brief shows, for his own visit only, the texts between that visit's customer and Waves since the customer's last completed service (7 days before the visit when there is none) up to now, with the photos the customer texted in. Texts about bills, cards and payments, texts that contain a number of 3+ digits (a gate or door code, a phone number, a house number), and every text type not on the visit allow-list, stay hidden and show only as a count; no call words, no model call. GET /:id/visit-texts answers 404 {enabled:false} and reads nothing while off. Read at call time via techVisitTextsLive(), strict 'true', dark by default; customer free text on a technician's screen needs an instant off switch, so the owner flips it. Rollback = unset.)
  *   GATE_SAME_DAY_REMINDER_DIGEST=true (owner 2026-12-18: combines 2+ eligible SMS-channel 72h or 24h appointment reminders for the same customer_id on the same ET calendar day — both multi-home landlords and same-home multi-service visits at different times or techs — into one GSM-7 list; En Route and On Site stay untouched, never merges across customer accounts, dark by default via sameDayReminderDigestLive(), $0/mo, owner flips; kill = unset)
  *   GATE_STAFF_REVIEW_TEXT=true (owner 2026-12-21 "ok go, build": a technician or the office texts a review link to a known customer from the Review code, and finds that customer by name; off = no search and no send; dark by default via staffReviewTextLive(), about $0.0083 a text, owner flips; kill = unset)
+ *   GATE_TECH_ESTIMATE_DISCOUNTS=true (owner 2026-12-24 "Yes, they can give discounts": a technician may put one set discount from the Discounts list on a walk-up estimate, never a typed amount; it lowers a customer price; off = the office gives discounts; dark by default via techEstimateDiscountsLive(), owner flips; kill = unset)
  *   GATE_WALKUP_LINK_TEXT=true (owner 2026-12-21 "ok go, build": a person types their own number on a staff phone and gets one text with the quote link; off = no button and no send; dark by default via walkupLinkTextLive(), about $0.0083 a text, owner flips; kill = unset)
  *   GATE_TECH_QUICK_LINK_TEXTS=true (owner 2026-12-21 "ok go, build": a technician may text a customer on their own route that customer's personal link from Quick Links; off = the link shows as a QR code only and POST /sms refuses a technician's text that carries one; dark by default via techQuickLinkTextsLive(), about $0.0083 a segment, owner flips; kill = unset)
  *   GATE_PARTNER_REFERRAL_TEXTS=true (owner 2026-12-18: enables the optional second-tap zero-customer-PII heads-up SMS to an opted-in referral partner after staff sends a customer referral text from Quick Links; dark by default via partnerReferralTextsLive(), ~$0.0083/segment on existing Twilio line, owner flips after checking A2P fit; kill = unset)
@@ -279,9 +281,11 @@
  *   GATE_IB_RECORD_PAYMENT=true (the Intelligence Bar's record_payment write tool, owner ruling 2026-10-12 "yes to all recommendations" on the Stage 3 plan: an admin can record money ALREADY RECEIVED outside the portal (cash, check, Zelle, Venmo, PayPal or other) against one open invoice on a confirm card (never owner-direct), by running the Invoices page's own Record payment handler (POST /admin/invoices/:id/record-payment) in process. Settles the whole amount due and sends NO receipt (a receipt is the separate resend_receipt tool or the Invoices page). It never charges a card, creates a Stripe payment, refunds or voids; read at call time via ibRecordPaymentLive(), strict === 'true', dark by default, needs GATE_IB_PLATFORM; kill: unset)
  *   GATE_IB_RECORD_PAYMENT_PARTIAL=true (the Intelligence Bar's record_payment card may record PART of a bill (an amount less than the balance due) when GATE_PARTIAL_PAYMENTS is on too, owner 2026-10-28/29 "the bar does what the Invoices page does": the same recordManualPayment writer, a bar-only internal marker, the Invoices page's part-payment refusals, and the amount owed the card showed pinned and re-checked at Confirm. Never a receipt, never a card charge; read at call time via ibRecordPaymentPartialLive(), strict === 'true', dark by default; needs GATE_IB_RECORD_PAYMENT, GATE_IB_PLATFORM and GATE_PARTIAL_PAYMENTS; kill: unset)
  *   GATE_IB_VOICE_FAST=true (needs GATE_IB_PLATFORM; the Intelligence Bar's short path for SPOKEN commands, owner "yes" 2026-12-21 to glasses build 3. It has a gate because each spoken command is a paid model call, well under 1 cent on Haiku 5.5. The server checks a $25 a month limit for all glasses builds before each call (services/intelligence-bar/voice-spend.js); at the limit, on an error, or for an action the short path does not know, the command takes the usual path with the same words. Every result is a confirm card or one short question: a spoken command on this path never saves without the card. Typed text never takes it. Read at call time via ibVoiceFastLive(), strict 'true', dark by default; off = no read, no call, spoken commands as before. Kill: unset.)
+ *   GATE_GLASSES_COMMANDS=true (needs GATE_IB_PLATFORM; commands spoken into the glasses while the iPhone is locked, owner "yes" 2026-12-21, and "Yes." 2026-12-24 to the pass. It has a gate because it adds a way in without a staff sign-in and because a long answer is a paid model call: POST /api/glasses/command runs the words through the Intelligence Bar as spoken words, so every change is a confirm card, and the owner's iPhone holds a pass (services/glasses-pass.js) that opens the two glasses doors only and ends at sign-out, a password change, or a week without opening the app. Long answers share the $25 a month limit of voice-spend.js, with the last $2 kept for the short path. Read at call time via glassesCommandsLive(), strict 'true', dark by default; off = the doors answer 404 and no pass is given out. Kill: unset.)
  *   GATE_IB_ACCEPT_ESTIMATE=true (the Intelligence Bar's accept_estimate marks one sent or viewed estimate accepted from the bar, exactly as the estimate page's Mark accepted does (same handler, same conversion), always behind a confirm card that shows the service lines, the monthly bill before and after, the billing lane and tier, and every customer message; owner ruling 2026-10-07 Q5. Read at call time via ibAcceptEstimateLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, changing nothing.)
  *   GATE_IB_SEND_ESTIMATE=true (the Intelligence Bar's send_estimate sends ONE existing unsent draft estimate to the customer from the bar, through the same handler the estimate page's Send dialog uses (same preview, review pins, send attempt record and pricing-authority gate), always behind a confirm card that shows the recipient, channel, the exact message and the totals; owner ruling 2026-11-24. Read at call time via ibSendEstimateLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, sending nothing.)
  *   GATE_SERIES_MOVE_CARRIES_VISIT=true (staff whole-schedule moves carry each grouped visit partner to the new stop in the same transaction instead of refusing with VISIT_SERIES_MOVE_UNSUPPORTED; read at call time via seriesMoveCarriesVisitLive(), dark by default; customer self-serve moves unchanged; frozen visits still refuse)
+ *   GATE_FINISH_PEST_AND_BAIT=true (owner 2026-12-24: a rodent bait station visit finished on the same sheet as the pest visit of the same stop joins the pest report as a section, and the pest visit's completion text and report email are the only ones the customer gets; each visit keeps its own completion, price and invoice, and a bait station bill that needs its pay link still sends its own text. Has a gate because it changes which texts and emails a customer gets; services/finished-together.js; read at call time via finishPestAndBaitLive(), dark by default; reports already joined stay joined when it goes off)
  *   GATE_ONE_TEXT_PER_CUSTOMER_DAY=true (owner 2026-10-12/13: one on-the-way text and one arrived text per customer, service address, technician and ET day, however many services or visits that day has; appointment reminders are NOT changed (the existing same-slot merge owns them); the rule never reads visit_id, service_visits or visit_effects; read at call time via oneTextPerCustomerDayLive(), dark by default; off = every tracker text is byte-identical to before)
  *   GATE_SERIES_MOVE_TEXT_COALESCE=true (when staff move a recurring series from the board or the edit modal, the customer text waits 3 minutes and only the newest move's date is sent; an older move's text is dropped when a newer staff move covers the same visit; reminders and other move effects stay immediate; read at call time via seriesMoveTextCoalesceLive(), dark by default; customer-facing)
  *   GATE_MULTI_TECH_TEXT_TIMES=true (the lead reply agent's next-available check, the text drafter's open-times fallback and the estimate converter's first service day read the website booking engine (per technician, route-aware) instead of the old by-city engine; a lead with only a city is placed at that city's centre; read at call time via multiTechTextTimesLive(), dark by default; customer-facing; off = the old by-city engine, byte-identical)
@@ -305,7 +309,7 @@
  *   GATE_TECH_JOB_TYPE_CHECKS=true (owner 2026-10-25, second technician starts early 2027: job type from the service catalog. The capability checks (slot offers, automatic technician pick, tech-out auto-move, auto-dispatch apply, the save-time fences) today read a visit's job type from its NAME, so "Palm Tree Nutritional Treatment", "Semiannual Palm", "Palm Fert" and "Top Dress" read as general pest and a technician set to Off for Lawn can still get them. On, the category comes from the service library first (the visit's service_id, else its service key, to services.category, mapped onto the five capability categories by the same table the service-line map uses) and falls back to the name only when the catalog names none. Office saves (schedule create and edit, board assign and drag, lead booking, Dispatch New Appointment) also add a plain warning, never a block, when the chosen technician is set to Off for the visit's job type; "needs review" never warns. Strict opt-in: exactly 'true', read at call time via techJobTypeChecksLive(). Ships DARK; off = name-only classification and no extra warning, byte-identical. Sends nothing to a customer.)
  *   GATE_CALL_HOLD=true (owner 2026-11-16 "ok build all", live-call suite: on a conference-path call (GATE_CALL_CONFERENCE_PATH), the staff press star to put the caller on hold. The caller hears a short script of pest facts, the call recording pauses, and the staff press 1 to go back. Strict opt-in, read at call time via callHoldLive(); off = byte-identical staff TwiML and no new route is reached. Spends money: Twilio bills the portal's neural Say voice (TWILIO_SAY_VOICE, default Polly.Joanna-Neural) per character of the script and prompts, so the owner flips it with his yes to the cost. Sends nothing to a customer. Kill: unset.)
  *   GATE_AUTO_DISPATCH_KEEP_TECH=true (owner 2026-10-25, second technician starts early 2027: the 04:10 auto-dispatch night run keeps each visit on its own technician. On, a visit that has a technician gets candidate slots on that same technician only (other technicians' slots are dropped as `other_tech`), and the write refuses to change a technician (`TECH_CHANGE_BLOCKED`, the visit stays). An unassigned visit is handled as before. Strict opt-in: exactly 'true', read at call time via autoDispatchKeepTechLive(), resolved once per run as config.keepTech. Ships DARK; off = the night run may move a visit to another technician for a shorter drive, byte-identical to before. Sends nothing to a customer.)
- *   GATE_SHARED_ARRIVAL_WINDOWS=shadow|true (owner 2026-11-29 "ok do your reccomendations", Phase 1 + home 6: allows nightly day-replan and auto-dispatch to pack up to 2 nearby <=60-min stops into the same clock hour / shared 2-hour customer arrival window when route simulation on the free GPS-fitted drive clock proves every stop arrives inside its 2-hour window with a 15-min cushion, coherent route_order is persisted, and hired techs return to office/start point by 6:00 PM ET while admin stays flexible. Keeps on-the-hour starts, 1-hour rows, 4 PM online cutoff, and zero customer SMS changes; online self-booking checkout untouched in Phase 1. `shadow` = live behavior 100% unchanged, logs pure in-memory watch-only comparison into day_replan_plans.close_gaps.shared_windows ($0 spend). `true` = activates all Phase 1 nightly, conflict, board quality, rebooker, and recurring handoff seams together. Read at call time via sharedArrivalWindowsMode() / sharedArrivalWindowsLive(); anything else is off, byte-identical. Kill = unset.)
+ *   GATE_SHARED_ARRIVAL_WINDOWS=shadow|true (owner 2026-11-29 "ok do your reccomendations", Phase 1 + home 6: 2 nearby <=60-min stops already in one clock hour are legal when route simulation on the free GPS-fitted drive clock proves every stop arrives inside its 2-hour window with a 15-min cushion; since owner 2026-12-24 "ok do it" no night tool puts two different customers in one hour, and an hour the office gave two is held whether this gate is on or off; hired techs return to office/start point by 6:00 PM ET while admin stays flexible. Keeps on-the-hour starts, 1-hour rows, 4 PM online cutoff, and zero customer SMS changes; online self-booking checkout untouched in Phase 1. `shadow` = live behavior 100% unchanged, logs pure in-memory watch-only comparison into day_replan_plans.close_gaps.shared_windows ($0 spend). `true` = activates all Phase 1 nightly, conflict, board quality, rebooker, and recurring handoff seams together. Read at call time via sharedArrivalWindowsMode() / sharedArrivalWindowsLive(); anything else is off, byte-identical. Kill = unset.)
  *   GATE_PROMISE_RECORD_EVIDENCE=shadow|true (owner 2026-10-29, fix F4 "Stuck Alert Fixes": three false overdue bells on promises and asks the records had already answered. On, (1) an invoice Waves sent the customer after a staff promise ("I'll adjust the payment terms") is evidence the model may cite, (2) an estimate the customer accepted after a send-estimate ask counts even if it was sent before the ask, and (3) a waves row (promise or customer request) of kind other, callback or technician_follow_up whose customer has a live, non-series visit booked after the promise text and with its window end still ahead does not ring as overdue until that window end. `shadow` = change nothing; write audit_log rows for what it would have changed (sms_commitment.fulfillment.shadow, sms_commitment.on_track.shadow). Anything else = off, byte-identical. Read at call time via promiseRecordEvidenceMode(). See docs/gates-and-env.md.)
  *   GATE_SETTINGS_GATE_FLIP=true (owner 2026-11-06: Settings → Advanced → Features gets an on/off switch on every gate the portal can flip (a plain on/off gate with a description line here). Owner login only (requireFullAccess); turning a gate on asks for its name to be typed, turning it off is one click and writes 'false'; every flip writes an audit_log row (gate.flip) and goes through the same Railway variable write as the Intelligence Bar's set_railway_gate (compare-and-swap on the prior value; Railway redeploys the portal, so it restarts briefly). This gate itself, mode/timestamp gates and gates with no description stay Railway-only. Strict opt-in, read at call time via settingsGateFlipLive(); off = the page is read-only exactly as before and the flip routes answer 404)
  *   GATE_ALERT_CATALOG=watch (owner 2026-10-29, "ok go" on admin bell rebuild step D1: every notification-registry type declares how it closes, and an admin alert the 08-28 bell policy silences is counted. `watch` = when NotificationService.create silences an admin row it writes ONE audit_log row (notification.bell_policy.muted) per Eastern day per distinct alert, category + trigger key + digit-free title stem only; the bell, pushes and create()'s return are unchanged. Anything else = off, byte-identical: no read, no write. Read at call time via alertCatalogMode(). See docs/gates-and-env.md.)
@@ -2017,15 +2021,6 @@ const gates = {
   // call_log.metadata.preconnect_screen='would_gate' (shadow daily counters,
   // zero caller impact).
   callPreconnectScreen: process.env.GATE_CALL_PRECONNECT_SCREEN === 'true',
-  // Press-1 screen for every unknown caller (owner 2026-11-24 "trial", 14-day
-  // trial; needs GATE_CALL_PRECONNECT_SCREEN). On: an unknown caller on any
-  // attestation hears the press-1 prompt unless the number is a staff phone, on
-  // a live lead, or a remembered caller (talked with the office 30 s+ or left a
-  // message over 10 s before; services/press1-screen-all-unknown.js), and a
-  // failed-screen call's missed-call push is quiet. Named risk: a real caller
-  // who does not press 1. Kill = unset (instant off: code reads
-  // callScreenAllUnknownLive() at call time). Off = no extra read.
-  callScreenAllUnknown: process.env.GATE_CALL_SCREEN_ALL_UNKNOWN === 'true',
   // Smart Risk Shield — $0 behavioral/network risk signals + expanded safe bypasses
   // across all press-1 screening (owner 2026-12-08 "smart lookup"; needs
   // GATE_CALL_PRECONNECT_SCREEN; read at call time via callScreenSmartSignalsLive()).
@@ -4756,6 +4751,8 @@ const gates = {
   ibCancelWithEffects: process.env.GATE_IB_CANCEL_WITH_EFFECTS === 'true',
   // Intelligence Bar short path for spoken commands. For logGateStatus only; the call-time reader is ibVoiceFastLive() below.
   ibVoiceFast: process.env.GATE_IB_VOICE_FAST === 'true',
+  // Commands from the glasses. For logGateStatus only; the call-time reader is glassesCommandsLive() below.
+  glassesCommands: process.env.GATE_GLASSES_COMMANDS === 'true',
   // Intelligence Bar move of a recurring-plan visit together with its later visits (gap #22): the card lists every
   // visit's old and new date and Confirm runs the Dispatch board's own staff move. Ships DARK; also needs
   // GATE_ADMIN_COLLECTIVE_MOVE. For logGateStatus only; the call-time reader is ibSeriesMoveLive() below.
@@ -5236,6 +5233,18 @@ function ibCompleteVisitLive() {
   return process.env.GATE_IB_COMPLETE_VISIT === 'true' && gateEnvValue('GATE_IB_PLATFORM');
 }
 
+// GATE_IB_ENTER_EXPENSE read at CALL time: strict `=== 'true'`, dark, and it needs GATE_IB_PLATFORM. The Intelligence
+// Bar's enter_expense tool (services/intelligence-bar/enter-expense-tools.js). It writes the books. Kill: unset.
+function ibEnterExpenseLive() {
+  return process.env.GATE_IB_ENTER_EXPENSE === 'true' && gateEnvValue('GATE_IB_PLATFORM');
+}
+
+// GATE_IB_PLACE_CALL read at CALL time: strict `=== 'true'`, dark, and it needs GATE_IB_PLATFORM. The Intelligence
+// Bar's place_call tool (services/intelligence-bar/place-call-tools.js). It rings phones. Kill: unset.
+function ibPlaceCallLive() {
+  return process.env.GATE_IB_PLACE_CALL === 'true' && gateEnvValue('GATE_IB_PLATFORM');
+}
+
 // GATE_IB_PREPAY_SWITCH read at CALL time — strict `=== 'true'`, dark, and it needs
 // GATE_IB_PLATFORM (the tool exists only on the platform path). The Intelligence
 // Bar's switch_visit_to_annual_prepay tool (services/intelligence-bar/prepay-switch-tools.js):
@@ -5391,6 +5400,12 @@ function customerTextToVisitTechLive() {
 // Strict `=== 'true'`, dark in every environment: each command is a paid model call.
 function ibVoiceFastLive() {
   return process.env.GATE_IB_VOICE_FAST === 'true';
+}
+
+// Commands from the glasses (routes/glasses-commands.js), read at CALL time. Strict `=== 'true'`, dark in every
+// environment; the monthly limit and the cards live on the Intelligence Bar platform path, so it needs that too.
+function glassesCommandsLive() {
+  return process.env.GATE_GLASSES_COMMANDS === 'true' && gateEnvValue('GATE_IB_PLATFORM');
 }
 
 // Intelligence Bar accept_estimate (services/intelligence-bar/estimate-accept-tools.js),
@@ -6864,13 +6879,6 @@ function callGivenVisitTextsLive() {
 
 // Staff guards (services/staff-sender-phones.js, routes/tech-track.js), read at CALL time. Strict
 // `=== 'true'`, dark in every environment; unsetting it is the kill switch.
-// Press-1 all-unknown trial (services/press1-screen-all-unknown.js, the voice
-// webhook's screenCandidate and the missed-call push quiet), read at CALL time
-// so unsetting it is an instant kill. Strict `=== 'true'`, dark by default.
-function callScreenAllUnknownLive() {
-  return process.env.GATE_CALL_SCREEN_ALL_UNKNOWN === 'true';
-}
-
 function techStaffGuardsLive() {
   return process.env.GATE_TECH_STAFF_GUARDS === 'true';
 }
@@ -8029,6 +8037,8 @@ module.exports.moneyNoticeCatchupLive = moneyNoticeCatchupLive;
 module.exports.staffDocPrefillLive = staffDocPrefillLive;
 // GATE_IB_VOICE_FAST reader, on its own line.
 module.exports.ibVoiceFastLive = ibVoiceFastLive;
+// GATE_GLASSES_COMMANDS reader, on its own line.
+module.exports.glassesCommandsLive = glassesCommandsLive;
 // GATE_IB_ACCEPT_ESTIMATE reader, on its own line.
 module.exports.ibAcceptEstimateLive = ibAcceptEstimateLive;
 // GATE_IB_SEND_ESTIMATE reader, on its own line.
@@ -8141,6 +8151,8 @@ module.exports.ibPayoutsLive = ibPayoutsLive;
 module.exports.ibEnRouteLive = ibEnRouteLive;
 module.exports.ibSplitVisitLive = ibSplitVisitLive;
 module.exports.ibCompleteVisitLive = ibCompleteVisitLive;
+module.exports.ibPlaceCallLive = ibPlaceCallLive;
+module.exports.ibEnterExpenseLive = ibEnterExpenseLive;
 // GATE_IB_PREPAY_SWITCH reader, on its own line.
 module.exports.ibPrepaySwitchLive = ibPrepaySwitchLive;
 // GATE_IB_SCHEDULE_SMS reader, on its own line.
@@ -8901,9 +8913,6 @@ function cardOnFileReminderMode() {
 // GATE_CARD_ON_FILE_REMINDER reader, on its own line so gate PRs never conflict.
 module.exports.cardOnFileReminderMode = cardOnFileReminderMode;
 
-// GATE_CALL_SCREEN_ALL_UNKNOWN reader, on its own line so gate PRs never conflict.
-module.exports.callScreenAllUnknownLive = callScreenAllUnknownLive;
-
 // GATE_CALL_GIVEN_VISIT_TEXTS reader, on its own line so gate PRs never conflict.
 module.exports.callGivenVisitTextsLive = callGivenVisitTextsLive;
 
@@ -9190,8 +9199,9 @@ module.exports.estimateSecondLookLive = estimateSecondLookLive;
 
 // GATE_SHARED_ARRIVAL_WINDOWS read at CALL time (owner 2026-11-29 "ok do your reccomendations", Phase 1 + home 6):
 // 'shadow' or 'true' (trimmed, any case); anything else is 'off' (byte-identical).
-// Named instant kill switch for nightly shared 2-hour arrival windows (up to 2 nearby <=60-min stops/hour on the
+// Named instant kill switch for shared 2-hour arrival windows (an existing pair of nearby <=60-min stops is legal on the
 // free GPS-fitted drive clock, 15-min arrival cushion, coherent route_order, hired tech back at office by 6 PM ET).
+// Since owner 2026-12-24 ("ok do it") night tools never create a pair of different customers.
 // Zero new paid API calls ($0/mo), zero customer comms changes. Kill = unset (no redeploy).
 function sharedArrivalWindowsMode() {
   const value = String(process.env.GATE_SHARED_ARRIVAL_WINDOWS || '').trim().toLowerCase();
@@ -10371,6 +10381,15 @@ function walkupLinkTextLive(env = process.env) {
 // GATE_WALKUP_LINK_TEXT reader, on its own line so gate PRs never conflict.
 module.exports.walkupLinkTextLive = walkupLinkTextLive;
 
+// GATE_TECH_ESTIMATE_DISCOUNTS read at CALL time (owner 2026-12-24 "Yes, they can give discounts", DARK by default).
+// Strict 'true'. A technician may put one set discount from the Discounts list on a walk-up estimate
+// (services/pricing-engine/tech-catalog-discount.js); never an amount they type. Kill = unset.
+function techEstimateDiscountsLive(env = process.env) {
+  return env.GATE_TECH_ESTIMATE_DISCOUNTS === 'true';
+}
+// GATE_TECH_ESTIMATE_DISCOUNTS reader, on its own line so gate PRs never conflict.
+module.exports.techEstimateDiscountsLive = techEstimateDiscountsLive;
+
 // GATE_RESCHEDULE_REQUEST_BOX read at CALL time, strict `=== 'true'`, dark (owner 2026-12-21, "ok build"). It has a gate
 // because POST /api/public/reschedule/:token/request is a new public link route. Kill = unset.
 function rescheduleRequestBoxLive() {
@@ -10433,3 +10452,10 @@ function gasStationsLive(env = process.env) {
 }
 // GATE_GAS_STATIONS reader, on its own line so gate PRs never conflict.
 module.exports.gasStationsLive = gasStationsLive;
+
+// GATE_FINISH_PEST_AND_BAIT read at CALL time (owner 2026-12-24, DARK by default). Strict `=== 'true'`. Changes customer texts and emails.
+function finishPestAndBaitLive(env = process.env) {
+  return env.GATE_FINISH_PEST_AND_BAIT === 'true';
+}
+// GATE_FINISH_PEST_AND_BAIT reader, on its own line so gate PRs never conflict.
+module.exports.finishPestAndBaitLive = finishPestAndBaitLive;

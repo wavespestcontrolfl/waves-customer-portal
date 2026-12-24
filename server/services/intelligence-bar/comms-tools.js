@@ -22,6 +22,7 @@ const {
 } = require('../messaging/send-manual-customer-sms');
 const { excludeRecruitingSmsLog, isRecruitingMessageType } = require('../../utils/recruiting-thread-scope');
 const { ledgerCall, ledgerCallRejected } = require('../llm-dispatch-metrics');
+const { createIbMessage } = require('./fast-mode');
 // cancel_queued_message is SMS-only (owner ruling, dunning-unification-style
 // "simple only" sweep, 2026-09-28): an email_messages 'queued' row is never
 // a scheduled email — sendTemplate dispatches it to SendGrid within seconds
@@ -106,6 +107,22 @@ Use for: "why isn't Henderson getting texts?", "did Smith opt out?", "is this nu
         customer_id: { type: 'string', format: 'uuid' },
         customer_name: { type: 'string', description: 'Customer name (partial match OK)' },
         phone: { type: 'string', description: 'Phone number' },
+      },
+    },
+  },
+  {
+    name: 'trace_message',
+    description: `Why ONE customer did not get something, or proof that they did. One trail for a visit confirmation, reminder, on-the-way message, service report, receipt, bill or estimate: was it due, each text, email and app notice tried, whether it arrived, what stopped it, whether one would go today, and the tool that sends it again. Read only: it sends nothing.
+How to answer: say first whether they got it and why not, then one next step. Reasons come only from \`because\` and \`would_it_go_today\`. When reason_on_file is false, say no reason is on file; never suggest one. If could_not_read is not empty, say what could not be checked. "delivery not confirmed" is not proof they got it, and "cannot tell" is not proof they missed it. When allowed is "some", name each reminder with its own answer. To send again, offer the record's send_again tool: it shows a card first. If would_it_go_today says that way is stopped, say what to fix first and offer the other way.
+Use for: "why didn't Henderson get the reminder?", "she says she never got the receipt", "did the report go out to Smith?", "did he open the estimate?"`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        customer_id: { type: 'string', format: 'uuid' },
+        customer_name: { type: 'string', description: 'Customer name (partial match OK)' },
+        phone: { type: 'string', description: 'Phone number' },
+        kind: { type: 'string', enum: require('../message-trail').KINDS, description: 'What they say they did not get. on_the_way is also the arrived message. Leave out for every recent text and email.' },
+        days: { type: 'integer', minimum: 1, maximum: 90, description: 'How far back to look (default 14)' },
       },
     },
   },
@@ -291,6 +308,7 @@ const COMMS_READ_TOOL_NAMES = new Set([
   'get_unanswered_threads',
   'get_conversation_thread',
   'get_customer_text_status',
+  'trace_message',
   'search_messages',
   'get_sms_stats',
   'get_call_log',
@@ -310,7 +328,8 @@ const COMMS_READ_TOOLS = COMMS_TOOLS.filter(t => COMMS_READ_TOOL_NAMES.has(t.nam
 const COMMS_TOOL_HANDLERS = {
   get_unanswered_threads: (input) => getUnansweredThreads(input),
   get_conversation_thread: (input) => getConversationThread(input),
-  get_customer_text_status: (input) => customerTextStatus(input),
+  get_customer_text_status: (input) => aboutCustomer(input, (customer) => require('../customer-text-status').getCustomerTextStatus(customer)),
+  trace_message: (input) => aboutCustomer(input, (customer) => require('../message-trail').messageTrail(customer, input)),
   search_messages: (input) => searchMessages(input),
   get_sms_stats: (input) => getSmsStats(input.days || 30),
   get_call_log: (input) => getCallLog(input),
@@ -1038,12 +1057,12 @@ async function getConversationThread(input) {
 }
 
 
-// Why one customer is or is not getting texts (gap #23). The reader is services/customer-text-status.js.
-async function customerTextStatus(input) {
+// One customer's reads: customer-text-status.js (gap #23) and message-trail.js.
+async function aboutCustomer(input, reader) {
   const customer = await resolveCustomer(input);
   if (!customer) return { error: 'Customer not found' };
   if (customer.error) return customer;
-  return require('../customer-text-status').getCustomerTextStatus(customer);
+  return reader(customer);
 }
 
 const FTS_TSQ = "websearch_to_tsquery('english', ?)";
@@ -1872,7 +1891,7 @@ async function draftSmsReply(input) {
 
   const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
-  const msg = await ledgerCall('anthropic', MODELS.FLAGSHIP, () => client.messages.create({
+  const msg = await ledgerCall('anthropic', MODELS.FLAGSHIP, () => createIbMessage(client, {
     model: MODELS.FLAGSHIP,
     ...anthropicEffortConfig(MODELS.FLAGSHIP),
     max_tokens: anthropicMaxTokens(MODELS.FLAGSHIP, 200),

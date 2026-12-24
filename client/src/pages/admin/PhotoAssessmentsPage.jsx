@@ -34,6 +34,7 @@ import {
   DialogTitle,
   DialogBody,
   DialogFooter,
+  Field,
   Input,
   SearchInput,
   Select,
@@ -45,6 +46,7 @@ import {
 import { BarRow, fmtInt } from "../../components/dashboard/chartPrimitives";
 import { adminFetch } from "../../lib/adminFetch";
 import { formatPhone } from "../../lib/formatPhone";
+import { etDateString } from "../../lib/timezone";
 import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import PhotoAssessmentDetailSheet from "./PhotoAssessmentDetailSheet";
@@ -210,12 +212,67 @@ function AssessmentContact({ customer, onCustomer, contact, onContact }) {
   );
 }
 
+// How much of the lawn the saved sod record covers, in words. A date typed here
+// records no coverage, so nothing is said about it.
+const sodCoverage = (record) => (record.sod_covers === "part"
+  ? `part of the lawn${record.sod_area ? ` (${record.sod_area})` : ""}`
+  : "the whole lawn");
+
+// When new sod went down, for a lawn assessment. A picked customer's saved
+// record fills the box; staff can change or clear it for this assessment, and
+// the customer's record is never written from here. `value` null = staff have
+// not answered and nothing is on file, so the server reads the record itself.
+function SodLaidOn({ customerId, value, onChange }) {
+  const [saved, setSaved] = useState(null);
+  useEffect(() => {
+    setSaved(null);
+    if (!customerId) return undefined;
+    let current = true;
+    adminFetch(`/admin/customers/${customerId}/new-sod`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const record = data?.newSod?.record;
+        if (!current || !record?.sod_laid_on) return;
+        const day = String(record.sod_laid_on).slice(0, 10);
+        setSaved({ day, covers: sodCoverage(record) });
+        onChange((typed) => typed ?? day);
+      })
+      .catch(() => { /* the server reads the record when the box was not answered */ });
+    return () => { current = false; };
+  }, [customerId, onChange]);
+
+  const help = saved && saved.day === value
+    ? `From this customer's record: ${saved.covers}. Clear the date if these photos show a different lawn.`
+    : "Leave blank if the lawn has no new sod.";
+  return (
+    <Field label="Sod laid on (optional)" help={help}>
+      <Input type="date" max={etDateString()} value={value || ""} onChange={(e) => onChange(e.target.value)} />
+    </Field>
+  );
+}
+
+const NOTE_COPY = {
+  lawn: { label: "What should we know? (optional)", help: "The customer never sees this. The analysis uses it: recent treatments, watering, what they are seeing." },
+  other: { label: "Notes (optional)", help: "For staff only. The analysis does not read this." },
+};
+
+// What staff already know. Only a lawn analysis reads it.
+function StaffNote({ type, value, onChange }) {
+  const copy = type === "lawn" ? NOTE_COPY.lawn : NOTE_COPY.other;
+  return (
+    <Field label={copy.label} help={copy.help}>
+      <Textarea rows={3} maxLength={500} value={value} onChange={(e) => onChange(e.target.value)} />
+    </Field>
+  );
+}
+
 function NewAssessmentDialog({ open, onClose, onCreated }) {
   const [type, setType] = useState("lawn");
   const [files, setFiles] = useState([]);
   const [customer, setCustomer] = useState(null);
   const [contact, setContact] = useState({ first_name: "", last_name: "", email: "", phone: "" });
   const [note, setNote] = useState("");
+  const [sodLaidOn, setSodLaidOn] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -226,10 +283,15 @@ function NewAssessmentDialog({ open, onClose, onCreated }) {
       setCustomer(null);
       setContact({ first_name: "", last_name: "", email: "", phone: "" });
       setNote("");
+      setSodLaidOn(null);
       setError("");
       setBusy(false);
     }
   }, [open]);
+
+  const isLawn = type === "lawn";
+  // The sod date belongs to one lawn: leaving a picked customer starts it over.
+  const pickCustomer = (next) => { if (customer) setSodLaidOn(null); setCustomer(next); };
 
   const runAnalysis = async () => {
     if (busy) return;
@@ -241,7 +303,7 @@ function NewAssessmentDialog({ open, onClose, onCreated }) {
       const r = await adminFetch(`/admin/photo-assessments/${type}`, {
         method: "POST",
         // A picked customer goes by id: the server reads their contact details itself.
-        body: { photos, note: note.trim() || undefined, ...(customer ? { customer_id: customer.id } : { contact }) },
+        body: { photos, note: note.trim() || undefined, ...(isLawn && sodLaidOn !== null ? { sod_laid_on: sodLaidOn } : {}), ...(customer ? { customer_id: customer.id } : { contact }) },
       });
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(data.error || `Create failed (${r.status})`);
@@ -281,11 +343,9 @@ function NewAssessmentDialog({ open, onClose, onCreated }) {
           />
           {files.length ? <div className="mt-1 text-[14px] text-zinc-500">{files.length} photo{files.length > 1 ? "s" : ""} selected</div> : null}
         </div>
-        <AssessmentContact customer={customer} onCustomer={setCustomer} contact={contact} onContact={setContact} />
-        <div>
-          <label className="block text-[14px] font-medium text-zinc-500 mb-1">What are they seeing? (optional)</label>
-          <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
-        </div>
+        <AssessmentContact customer={customer} onCustomer={pickCustomer} contact={contact} onContact={setContact} />
+        {isLawn ? <SodLaidOn customerId={customer?.id} value={sodLaidOn} onChange={setSodLaidOn} /> : null}
+        <StaffNote type={type} value={note} onChange={setNote} />
         {error ? <div className="text-[14px] text-alert-fg">{error}</div> : null}
       </DialogBody>
       <DialogFooter>

@@ -1017,7 +1017,7 @@ async function stationMapPdfSignature(service, knex) {
     // (station_id, service_record_id) upsert without touching any station, so
     // geometry alone would leave the cached PDF showing the old outcome.
     const checks = await knex('termite_station_checks')
-      .where({ service_record_id: service.id })
+      .where({ service_record_id: require('./finished-together').joinedStationMap(service).recordId })
       .max({ updated: 'updated_at' })
       .count({ n: '*' })
       .first();
@@ -1045,7 +1045,7 @@ async function stationMapPdfSignature(service, knex) {
       const companions = Array.isArray(sd?.companionReportSnapshots)
         ? sd.companionReportSnapshots.map((c) => c && c.type).filter(Boolean)
         : [];
-      typedTypes = [primary, ...companions].filter(Boolean);
+      typedTypes = [primary, ...companions, ...require('./finished-together').joinedStationMap(service).types].filter(Boolean);
     } catch { typedTypes = []; }
     const stationVisit = checkCount > 0
       || STATION_PROGRAMS.some((prog) => typedTypes.includes(PROGRAM_TYPED_FLOW[prog]));

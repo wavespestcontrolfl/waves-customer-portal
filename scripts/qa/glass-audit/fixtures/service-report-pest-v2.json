@@ -18,16 +18,7 @@
           "tone": "good"
         },
         "statusSummary": "Your property is in a strong position after this visit.",
-        "supportingMetric": {
-          "kind": "pressure",
-          "score": "1.4",
-          "max": 5,
-          "label": "Low",
-          "trend": "down",
-          "caption": "Pest pressure",
-          "rating": null,
-          "submittedRating": null
-        },
+        "supportingMetric": null,
         "defense": {
           "summary": "Your property is in a strong position after this visit.",
           "items": [
@@ -68,19 +59,6 @@
             "yourMove": "Pull mulch back from the slab"
           }
         ],
-        "pressureReceipt": {
-          "headline": "Since starting WaveGuard",
-          "stats": [
-            {
-              "label": "Visits completed",
-              "value": "6"
-            },
-            {
-              "label": "Interior findings",
-              "value": "0"
-            }
-          ]
-        },
         "weatherCall": {
           "headline": "Good treatment window.",
           "body": "Low rainfall in the next 24 hours."

@@ -14,15 +14,6 @@ jest.mock('@aws-sdk/client-s3', () => ({
   GetObjectCommand: jest.fn(),
 }));
 jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: jest.fn() }));
-jest.mock('../services/pest-pressure/orchestrate', () => ({
-  runAndSwallowErrors: jest.fn().mockResolvedValue(null),
-  calculateAndPersistForServiceRecord: jest.fn().mockResolvedValue(null),
-}));
-jest.mock('../services/pest-pressure/store', () => ({
-  loadActiveConfig: jest.fn(),
-  loadScoreForServiceRecord: jest.fn(),
-  loadHistoryForCustomer: jest.fn().mockResolvedValue([]),
-}));
 jest.mock('../services/service-report/dynamic-context', () => ({
   buildServiceReportDynamicContext: jest.fn().mockResolvedValue({}),
 }));

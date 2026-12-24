@@ -48,6 +48,8 @@ describe("Tech-voice review texts panel", () => {
     render(<ReviewDraftsPanel />);
     expect(await screen.findByText("Marta R")).toBeInTheDocument();
     expect(fetch.mock.calls[0][0]).toContain("/admin/review-requests/tech-voice-drafts?days=14");
+    // The visit day reads as a date, not as the stored value.
+    expect(screen.getByText("Text 1 · Adam · Pest Control · visit Oct 1")).toBeInTheDocument();
     expect(screen.getByText(/I flagged moisture under the sink\. A Google review helps: \[review link\]/)).toBeInTheDocument();
     expect(screen.getByText(/from the record: "Moisture under the sink"/)).toBeInTheDocument();
     expect(screen.getByText(/the review request/)).toBeInTheDocument();
@@ -120,9 +122,12 @@ describe("Tech-voice review texts panel", () => {
     expect(screen.queryByText("Marta R")).not.toBeInTheDocument();
   });
 
-  it("says when nothing has been drafted yet", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => response({ days: 14, drafts: [], paymentHolds: [] })));
-    render(<ReviewDraftsPanel />);
-    expect(await screen.findByText(/once the technician's-voice switch/)).toBeInTheDocument();
+  it("an empty window shows the time window and Refresh alone: no title, no switch name", async () => {
+    const fetch = vi.fn(async () => response({ days: 14, drafts: [], paymentHolds: [] }));
+    vi.stubGlobal("fetch", fetch);
+    const { container } = render(<ReviewDraftsPanel />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled());
+    expect(screen.getByLabelText("Time window")).toHaveValue("14");
+    expect(container.textContent).not.toMatch(/GATE_|Nothing in this window|review texts/);
   });
 });

@@ -71,18 +71,15 @@ describe('typed specialty report data (golden fixtures)', () => {
     const snapshot = fixture.typedReportSnapshot;
     const expected = fixture.expected || {};
 
-    test(`${fixture.fixture}: renders snapshot, suppresses Pest Pressure`, async () => {
+    test(`${fixture.fixture}: renders snapshot, no pressure score`, async () => {
       const data = await buildReportV1Data(
         serviceRowForSnapshot(snapshot),
         'token-typed',
         stubKnex(),
-        { pestPressureConfig: { enabled: true, showOnCustomerReport: true, enabledServiceLines: [] } }
       );
 
-      // Pest Pressure never renders for typed reports — even with the
-      // engine fully enabled for the 'pest' line.
-      expect(data.pestPressure).toBeNull();
-      expect(data.pressureIndex).toBeNull();
+      expect(data).not.toHaveProperty('pestPressure');
+      expect(data).not.toHaveProperty('pressureIndex');
       expect(data.metrics.find((m) => m.key === 'pressure_index')).toBeUndefined();
 
       // The customer artifact renders from the persisted snapshot.
@@ -315,9 +312,8 @@ describe('typed specialty report data (golden fixtures)', () => {
 
     expect(data.typedReport).toBeNull();
     expect(data.activity).toBeNull();
-    // pressureIndex stays customer-visible when pestPressure view renders;
-    // with the default config (none loaded in the stub) the view may be
-    // null, but the typed path must not have been what nulled it.
+    // A stored score on the row never reaches the customer.
+    expect(JSON.stringify(data)).not.toMatch(/pressure/i);
     expect(data.metrics.find((m) => m.key === 'activity_score')).toBeUndefined();
   });
 });

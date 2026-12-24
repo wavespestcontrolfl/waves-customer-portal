@@ -200,10 +200,6 @@ function serviceReportTemplatePayload({ recipient, data, reportUrl, serviceLabel
   const reentryParts = appendPetAdvisory(baseReentryParts, petLine);
   const serviceDate = data?.serviceDate ? formatDate(data.serviceDate) : '';
   const technicianName = data?.technicianName || '';
-  const pressureMetric = (data?.metrics || []).find((metric) => /pressure/i.test(metric.label || ''));
-  const pressureValue = pressureMetric?.value != null && pressureMetric.value !== ''
-    ? String(pressureMetric.value)
-    : (data?.pressureIndex != null ? String(data.pressureIndex) : '');
 
   return {
     // A recipient's own name greets by its first token; the customer's own
@@ -224,7 +220,8 @@ function serviceReportTemplatePayload({ recipient, data, reportUrl, serviceLabel
       : '',
     application_summary: countLabel(applications.length, 'application'),
     reentry_summary: reentryParts.join(' '),
-    pressure_summary: dynamicContext.pressureTrend?.customerSummary || (pressureValue ? `Pressure index: ${pressureValue}` : ''),
+    // Saved email templates may still name this variable: blank drops its row.
+    pressure_summary: '',
     // Empty string = the template block vanishes (renderBlocks drops
     // blocks whose rendered content is empty) — non-credit visits read
     // exactly as before.
@@ -469,10 +466,6 @@ function buildServiceReportV1Email({ data, reportUrl, pdfAttached = false, inspe
   const topFindings = findings.slice(0, 3);
   const exteriorReadyAt = readyAt(dynamicContext, 'exterior');
   const interiorReadyAt = readyAt(dynamicContext, 'interior');
-  const pressureMetric = (data?.metrics || []).find((metric) => /pressure/i.test(metric.label || ''));
-  const pressureValue = pressureMetric?.value != null && pressureMetric.value !== ''
-    ? String(pressureMetric.value)
-    : (data?.pressureIndex != null ? String(data.pressureIndex) : null);
 
   const findingsHtml = topFindings.length
     ? `<p style="margin:16px 0 6px 0;"><strong>Top findings</strong></p><ul style="margin:0 0 0 18px;padding:0;">${topFindings.map((finding) => `<li>${escapeHtml(finding.title || 'Finding documented')}</li>`).join('')}</ul>`
@@ -483,11 +476,7 @@ function buildServiceReportV1Email({ data, reportUrl, pdfAttached = false, inspe
   const reentrySummary = rawReentrySummary ? appendPetAdvisory([rawReentrySummary], petLine).join(' ') : '';
   const heroSummary = hasActionRequiredFinding(findings)
     ? 'One recommendation needs attention to help reduce recurring activity.'
-    : dynamicContext.pressureTrend?.direction === 'down'
-      ? dynamicContext.pressureTrend.customerSummary
-      : reentrySummary
-        || dynamicContext.pressureTrend?.customerSummary
-        || 'Your routine service is complete.';
+    : reentrySummary || 'Your routine service is complete.';
 
   const intro = [
     `<p style="margin:0;">Hi ${escapeHtml(first)}, ${escapeHtml(tech)} completed ${escapeHtml(serviceLine)}${location}${serviceDate ? ` on ${escapeHtml(serviceDate)}` : ''}.</p>`,
@@ -500,9 +489,7 @@ function buildServiceReportV1Email({ data, reportUrl, pdfAttached = false, inspe
   // One statement of the re-entry timing: the hero already prints the summary
   // when it is the headline, so the detail rows only carry it when the hero
   // says something else, and fall back to per-area rows without a summary.
-  const heroShowsReentry = !hasActionRequiredFinding(findings)
-    && dynamicContext.pressureTrend?.direction !== 'down'
-    && Boolean(reentrySummary);
+  const heroShowsReentry = !hasActionRequiredFinding(findings) && Boolean(reentrySummary);
   const fallbackEntries = reentrySummary ? [] : fallbackReentryEntries(exteriorReadyAt, interiorReadyAt, advisory);
   const reentryRows = reentrySummary
     ? (heroShowsReentry ? [] : [['Ready to re-enter', escapeHtml(reentrySummary), true]])
@@ -513,18 +500,14 @@ function buildServiceReportV1Email({ data, reportUrl, pdfAttached = false, inspe
     serviceDate ? ['Date', escapeHtml(serviceDate)] : null,
     ['Applications', escapeHtml(countLabel(applications.length, 'application'))],
     findings.length ? ['Findings', escapeHtml(countLabel(findings.length, 'finding'))] : null,
-    pressureValue ? ['Pressure index', escapeHtml(pressureValue), true] : null,
     ...reentryRows,
-    dynamicContext.pressureTrend?.customerSummary ? ['Pressure trend', escapeHtml(dynamicContext.pressureTrend.customerSummary), true] : null,
   ].filter(Boolean);
 
   const subject = hasActionRequiredFinding(findings)
     ? 'Your Waves report is ready — one recommendation needs attention'
-    : dynamicContext.pressureTrend?.direction === 'down'
-      ? 'Your Waves report is ready — pest pressure is down'
-      : exteriorReadyAt
-        ? `Your Waves report is ready — exterior ready at ${exteriorReadyAt}`
-        : `Your Waves service report — ${serviceLine}${serviceDate ? ` ${serviceDate}` : ''}`;
+    : exteriorReadyAt
+      ? `Your Waves report is ready — exterior ready at ${exteriorReadyAt}`
+      : `Your Waves service report — ${serviceLine}${serviceDate ? ` ${serviceDate}` : ''}`;
   const followLine = followUsLine();
   const html = wrapEmail({
     preheader: `Your Waves service report is ready${serviceDate ? ` for ${serviceDate}` : ''}.`,
@@ -548,8 +531,6 @@ function buildServiceReportV1Email({ data, reportUrl, pdfAttached = false, inspe
     ...(reentrySummary
       ? [reentrySummary]
       : [...fallbackEntries.map((entry) => `${entry.label}: ${entry.value}`), petLine || null]),
-    dynamicContext.pressureTrend?.customerSummary || null,
-    pressureValue ? `Pressure index: ${pressureValue}` : null,
     inspectionCreditNote || null,
     findings.length ? `Findings: ${countLabel(findings.length, 'finding')}` : null,
     '',

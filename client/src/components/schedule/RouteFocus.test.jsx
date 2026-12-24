@@ -332,7 +332,7 @@ describe('the brief on the phone card', () => {
     showMore();
     expect(row('Get in')).toHaveTextContent('#4812');
     expect(await screen.findByText('Some of this visit could not load.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Full brief' })).toHaveAttribute('href', '/admin/today?visit=row%3Asvc-1');
+    expect(screen.getByRole('button', { name: 'Details' })).toBeInTheDocument();
   });
 
   it("never shows one stop's answer on another, and closes again at the next stop", async () => {

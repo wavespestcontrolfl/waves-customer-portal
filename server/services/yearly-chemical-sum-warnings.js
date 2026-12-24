@@ -12,7 +12,7 @@
  *   2. Combined sulfentrazone (Blindside 101563-327 / 279-3411 at 0.23 oz/1,000,
  *      Dismiss 101563-284 / 279-3295 at 0.2755 fl oz/1,000, Dismiss NXT
  *      101563-315 / 279-3459 at 0.35 fl oz/1,000): 0.375 lb ai/acre/yr shared
- *      calendar-year turf cap across formulations.
+ *      turf cap across formulations, over a rolling 365 days.
  *   3. Snapshot 2.5TG (EPA 62719-175) + its generic Quali-Pro T/I 2.5 G (EPA 53883-435): 600 lb/acre = 13.774 lb / 1,000 sq ft
  *      over a rolling 365-day window across scheduled T&S, manual T&S, and
  *      area_addon_bed_pre_emergent applications.
@@ -66,7 +66,8 @@ const SULFENTRAZONE_FAMILY = {
   key: 'sulfentrazone',
   label: 'combined sulfentrazone (Blindside + Dismiss / Dismiss NXT)',
   capSummary: '0.375 lb ai/A/yr',
-  window: 'calendar',
+  // Sulfentrazone 4SC Select's label counts 12 months from the first application, so a December spray still counts in January.
+  window: 'rolling365',
   turfOnly: false,
   readsServiceProducts: false,
   members: [
@@ -94,10 +95,11 @@ const SULFENTRAZONE_FAMILY = {
     },
     {
       key: 'dismiss',
-      epaRegs: ['101563-284', '279-3295'],
-      epaRe: epaTokenPattern(['101563-284', '279-3295']),
-      nameRe: /\bdismiss\b(?!\s*nxt\b)/i,
-      sqlNamePattern: '\\ydismiss\\y',
+      // Sulfentrazone 4SC Select (89442-36) is the same strength under the same 12 fl oz per acre limit.
+      epaRegs: ['101563-284', '279-3295', '89442-36'],
+      epaRe: epaTokenPattern(['101563-284', '279-3295', '89442-36']),
+      nameRe: /\bdismiss\b(?!\s*nxt\b)|\bsulfentrazone\s*4\s*sc\b/i,
+      sqlNamePattern: '\\y(?:dismiss|sulfentrazone\\s*4\\s*sc)\\y',
       cap: 0.2755,
       unit: 'fl_oz',
       useCatalogDefaultFallback: true,
@@ -129,24 +131,40 @@ const SNAPSHOT_ROLLING_FAMILY = {
 };
 
 // A brand and its generic: same active, same strength, same yearly cap on both labels, so their doses add up.
-const samePairFamily = (key, label, { cap, unit, capSummary, window = 'calendar' }, epaRegs, names) => ({
+const samePairFamily = (key, label, { cap, unit, capSummary, window = 'calendar', turfOnly = false }, epaRegs, names) => ({
   key,
   label,
   capSummary,
   window,
-  turfOnly: false,
+  turfOnly,
   readsServiceProducts: true,
   members: [{
     key, epaRegs, epaRe: epaTokenPattern(epaRegs), nameRe: new RegExp(`\\b(?:${names})\\b`, 'i'), sqlNamePattern: `\\y(?:${names})\\y`, cap, unit,
     useCatalogDefaultFallback: true, fallbackRate: null,
   }],
 });
+// All three labels: 0.5 lb of chlorantraniliprole per acre a year from any product. Acelepryn and Asenra hold 1.67 lb per gallon,
+// Acelepryn Xtra 0.835, so an ounce of Xtra counts half.
+const chlorantraniliprole = (key, cap, epaRegs, names) => samePairFamily(key, '', { cap, unit: 'fl_oz' }, epaRegs, names).members[0];
+const CHLORANTRANILIPROLE_FAMILY = {
+  ...samePairFamily('chlorantraniliprole', 'Acelepryn + Asenra + Acelepryn Xtra', { capSummary: '0.5 lb ai/A a year' }, [], ''),
+  members: [
+    chlorantraniliprole('acelepryn_xtra', 76.6 / 43.56, ['100-1680'], 'acelepryn\\s+xtra'),
+    chlorantraniliprole('acelepryn', 38.3 / 43.56, ['100-1489', '91234-365'], 'acelepryn(?!\\s+xtra)|asenra'),
+  ],
+};
 const GENERIC_PAIR_FAMILIES = [
   samePairFamily('mesotrione_40', 'Tenacity + Torocity', { cap: 16 / 43.56, unit: 'fl_oz', capSummary: '16 fl oz/A a year' }, ['100-1267', '91234-75'], 'tenacity|torocity'),
   samePairFamily('azoxystrobin_50_wdg', 'Heritage WDG + Azoxy 50WDG', { cap: 160 / 43.56, unit: 'oz', capSummary: '10 lb/A a year' }, ['100-1093', '89442-35'], 'heritage\\s*wdg|azoxy\\s*50\\s*wdg'),
   samePairFamily('fludioxonil_sc', 'Medallion SC + Fludioxonil SC', { cap: 6, unit: 'fl_oz', capSummary: '6 fl oz/1,000 sq ft a year' }, ['100-1448', '42750-255'], 'medallion\\s*sc|fludioxonil\\s*sc'),
   // SedgeHammer's label counts a 12-month period, Halo's a season.
   samePairFamily('halosulfuron_75', 'SedgeHammer 75% + Halo 75WDG', { cap: (16 / 3) / 43.56, unit: 'oz', capSummary: '5 1/3 oz/A in 12 months', window: 'rolling365' }, ['81880-1', '89442-34'], 'halo\\s*75\\s*wdg|sedgehammer\\s*(?:halosulfuron-methyl\\s*)?75'),
+  CHLORANTRANILIPROLE_FAMILY,
+  // Lawn only: tree and shrub drenches are measured by trunk or height, and tree-shrub-neonic-ledger.js counts those.
+  samePairFamily('imidacloprid_2f', 'Merit 2F + LESCO Bandit 2F + Quali-Pro Imidacloprid 2F on lawns', { cap: 25.6 / 43.56, unit: 'fl_oz', capSummary: '1.6 pt/A a year', turfOnly: true }, ['101563-60', '432-1312', '53883-514'], '(?:merit|bandit|imidacloprid)\\s*2\\s*f'),
+  samePairFamily('myclobutanil_20ew', 'Gravex + Eagle 20EW + Quali-Pro Myclobutanil', { cap: 13.8, unit: 'fl_oz', capSummary: '13.8 fl oz/1,000 sq ft a year' }, ['91234-283', '62719-463', '53883-431'], 'gravex|eagle\\s*20\\s*ew|myclobutanil\\s*20\\s*ew'),
+  // Both labels: 1.125 lb of fluazifop per acre a year from any product, 72 fl oz of either.
+  samePairFamily('fluazifop', 'Fusilade II + Vendra II', { cap: 72 / 43.56, unit: 'fl_oz', capSummary: '72 fl oz/A a year' }, ['100-1084', '91234-309'], 'fusilade|vendra'),
 ];
 
 // Caps in oz of product per 1,000 sq ft in 365 days. Celsius label: "7.4 oz (210 g) of product per acre (0.17 oz or 4.8 g of product

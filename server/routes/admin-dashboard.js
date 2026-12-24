@@ -2396,6 +2396,20 @@ router.delete('/widgets/:id', requireAiChartsEnabled, async (req, res, next) => 
   }
 });
 
+// GET /api/admin/dashboard/revenue-by-month
+// Money collected in each of the last 12 ET months, this one so far: the same basis as /compare and Revenue MTD.
+router.get('/revenue-by-month', dashboardCache, async (_req, res, next) => {
+  try {
+    const today = etDateString();
+    const byMonth = new Map();
+    for (const { date, total } of await paidRevenueDaily(etMonthStart(new Date(), -11), today)) {
+      const month = `${date.slice(0, 7)}-01`;
+      byMonth.set(month, (byMonth.get(month) || 0) + total);
+    }
+    res.json({ today, months: [...byMonth].map(([month, total]) => ({ month, total: Math.round(total * 100) / 100 })) });
+  } catch (err) { next(err); }
+});
+
 // GET /api/admin/dashboard/recurring-plans-bridge?months=12
 // All active WaveGuard recurring plans across every billing lane (per-application,
 // annual prepay, monthly dues, per-visit). Distinct from MRR (#3669).
@@ -2437,6 +2451,7 @@ router.get('/cash-runway', requireFullAccess, cacheRoute(600), async (_req, res,
       opening: { ...forecast.opening, card_partial: cardPartial, card_owed_usd: forecast.opening.card_owed_usd || (cardPartial ? null : 0) },
       expected_available: forecast.expected_available,
       lowest: forecast.lowest,
+      week_ends: (forecast.weeks || []).map((week) => ({ week_start: week.week_start, booked: week.end_booked, expected: week.end_expected })),
       months_of_cash: monthsOfCash(forecast, cardPartial),
     });
   } catch (err) { next(err); }

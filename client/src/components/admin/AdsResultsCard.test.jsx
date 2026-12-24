@@ -122,10 +122,14 @@ describe('AdsResultsCard', () => {
     await waitFor(() => expect(globalThis.fetch.mock.calls.at(-1)[0]).toContain('period=30d'));
   });
 
-  it('shows a muted line when the server fails', async () => {
+  it('a failed read says so and retries', async () => {
     reply({ error: 'x' }, 500);
     render(<AdsResultsCard />);
-    expect(await screen.findByText(/Ad results could not load: HTTP 500/)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ad results could not load: HTTP 500');
+    reply({ period: '90d', since: 'x', until: 'y', rows, totals: zero });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Test Campaign A')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('renders staff response timing alongside booked and collected 90d, including daily detail and platform grouping', async () => {

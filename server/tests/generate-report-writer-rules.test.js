@@ -21,7 +21,6 @@ jest.mock('../services/service-report/visit-promises', () => ({
   resolveVisitPromiseMarks: (...args) => mockResolveMarks(...args),
 }));
 jest.mock('../services/llm/call', () => ({ callOpenAI: (...args) => mockProvider(...args), callAnthropic: (...args) => mockProvider(...args) }));
-jest.mock('../services/pest-pressure/store', () => ({ loadActiveConfig: async () => null }));
 jest.mock('../services/service-completion-profiles', () => ({
   ...jest.requireActual('../services/service-completion-profiles'),
   resolveCompletionProfileForScheduledService: async () => mockProfile,

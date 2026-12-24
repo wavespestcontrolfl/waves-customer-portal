@@ -134,17 +134,25 @@ const areasOf = (f) => mockPg('lawn_trouble_areas').where({ customer_id: f.custo
 
 postgres('closeout: the place of a spot treatment', () => {
   const saved = Object.fromEntries(GATES.map((name) => [name, process.env[name]]));
+  let celsiusStock;
   const gates = (on) => { for (const name of GATES) { if (on) process.env[name] = 'true'; else delete process.env[name]; } };
   beforeAll(async () => {
     process.env.DATA_HYGIENE_VAULT_KEY = 'synthetic-visit-summary-test-key';
     mockPg = knex({ client: 'pg', connection, pool: { min: 0, max: 4 } });
+    // The catalog may hold a real Celsius count, which these visits would run below zero (a stock warning of its own).
+    celsiusStock = await mockPg('products_catalog').where({ name: 'Celsius WG' }).first('id', 'inventory_on_hand');
+    await mockPg('products_catalog').where({ id: celsiusStock.id }).update({ inventory_on_hand: 1000 });
   });
   beforeEach(() => { gates(true); require('../config/lawn-v13-count-caps').resetV13CapIdentity(); });
   afterEach(() => {
     for (const name of GATES) { if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name]; }
     jest.restoreAllMocks();
   });
-  afterAll(async () => { if (mockPg) await mockPg.destroy(); });
+  afterAll(async () => {
+    if (!mockPg) return;
+    if (celsiusStock) await mockPg('products_catalog').where({ id: celsiusStock.id }).update({ inventory_on_hand: celsiusStock.inventory_on_hand });
+    await mockPg.destroy();
+  });
 
   test('a 3rd Celsius spot of the year at ANOTHER place: recorded with its place on the product record and the ledger, the store gets the area, no limit flag', async () => {
     const f = await seedLawnVisit();

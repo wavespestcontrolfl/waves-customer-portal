@@ -530,7 +530,6 @@ const AdminBlogPage = lazyWithRetry(() => import('./pages/admin/BlogPage'));
 const AgentsHubPage = lazyWithRetry(() => import('./pages/admin/AgentsHubPage'));
 const KnowledgeHubPage = lazyWithRetry(() => import('./pages/admin/KnowledgeHubPage'));
 const AdminSettingsPage = lazyWithRetry(() => import('./pages/admin/SettingsPage'));
-const PestPressureSettingsPage = lazyWithRetry(() => import('./pages/admin/PestPressureSettingsPage'));
 const RatePage = lazyWithRetry(() => import('./pages/RatePage'));
 const CareersInterviewPage = lazyWithRetry(() => import('./pages/CareersInterviewPage'));
 const CareersOfferPage = lazyWithRetry(() => import('./pages/CareersOfferPage'));
@@ -932,7 +931,6 @@ export default function App() {
             <Route path="payers" element={<Suspense fallback={<RouteFallback label="Loading payers..." />}><PayersPage /></Suspense>} />
             <Route path="inventory" element={<Suspense fallback={<RouteFallback label="Loading inventory..." />}><AdminInventoryPage /></Suspense>} />
             <Route path="settings" element={<Suspense fallback={<RouteFallback label="Loading settings..." />}><AdminSettingsPage /></Suspense>} />
-            <Route path="settings/pest-pressure" element={<Suspense fallback={<RouteFallback label="Loading Pest Pressure settings..." />}><PestPressureSettingsPage /></Suspense>} />
             <Route path="health" element={<AdminTabRedirect to="/admin/customers" tab="health" queryKey="view" />} />
             <Route path="timetracking" element={<Suspense fallback={<RouteFallback label="Loading time tracking..." />}><TimeTrackingPage /></Suspense>} />
             <Route path="leads" element={<AdminTabRedirect to="/admin/pipeline" tab="leads" />} />

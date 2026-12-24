@@ -17,7 +17,7 @@ const showMore = () => fireEvent.click(screen.getByRole('button', { name: 'Show 
 
 afterEach(() => { cleanup(); adminFetch.mockReset(); });
 
-it('starts closed with only the safety warnings showing, and one tap opens and closes the rest', async () => {
+it('closed, it is only Show more, warnings included, and one tap opens and closes the rest', async () => {
   adminFetch.mockResolvedValue(brief({ text: 'Skip the back yard', accountWide: true }));
   render(show({
     ...VISIT, lastLineServiceDate: '2026-10-28', lastLineServiceNotes: 'Treated lanai', billingLane: { openBalance: 45 },
@@ -30,8 +30,7 @@ it('starts closed with only the safety warnings showing, and one tap opens and c
   const rest = ['Side gate sticks', 'Dog in backyard', 'Skip the back yard', /Treated lanai/, /#4812/, /\$45/];
   const warnings = ['Asthma in the home', 'Exterior only', 'herb bed'];
   const expectClosed = () => {
-    warnings.forEach((text) => expect(screen.getByText(text)).toBeVisible());
-    rest.forEach((text) => expect(screen.queryByText(text)).toBeNull());
+    expect(screen.getByTestId('stop-brief')).toHaveTextContent(/^Show more$/);
   };
   expectClosed();
   showMore();
@@ -99,7 +98,7 @@ it('opens cut-off notes from the last visit in place with a tap, and leaves shor
   long.mockRestore(); shown.mockRestore();
 });
 
-it('leads with why we are here and what we promised, each with where and when it was said', async () => {
+it('leads with why we are here and what we promised, without where or when it was said', async () => {
   adminFetch.mockResolvedValue({ facts: { past_visits: [], visit_context: {
     why: { source: 'call', at: '2026-12-20T15:00:00Z', text: 'Fire ants by the front door.' },
     we_owe: [{ text: 'Check the lanai', since: '2026-12-21', source: 'sms' }],
@@ -116,13 +115,13 @@ it('leads with why we are here and what we promised, each with where and when it
   const rows = [...document.querySelectorAll('.stop-brief-row')].map((row) => [...row.children].map((cell) => cell.textContent));
   expect(rows).toEqual([
     ['Sensitivity', 'Asthma in the home'],
-    ['Why', 'Fire ants by the front door.call, Dec 20'],
-    ['We owe', 'Check the lanaitext, Dec 21'],
-    ['Waiting', 'Wants the lawn reportemail, Dec 22'],
-    ['Emailed', 'Asks if the spray is safe for dogs.Dec 19'],
-    ['Dog', 'uses front doorcall, Dec 20'],
-    ['Community/HOA', 'Twin Riverscall, Dec 20'],
-    ['Last visit', 'None yet, new customer'],
+    ['Why', 'Fire ants by the front door.'],
+    ['We owe', 'Check the lanai'],
+    ['Waiting', 'Wants the lawn report'],
+    ['Emailed', 'Asks if the spray is safe for dogs.'],
+    ['Dog', 'uses front door'],
+    ['Community/HOA', 'Twin Rivers'],
+    ['Last visit', 'New customer'],
   ]);
 });
 
@@ -149,7 +148,7 @@ it('says the words may be about another home when the customer has several', asy
   adminFetch.mockResolvedValue({ facts: { visit_context: { why: { source: 'lead', at: '2026-12-20T15:00:00Z', text: 'Lawn care' }, account_wide: true } } });
   render(show(VISIT));
   showMore();
-  expect(await screen.findByText('quote request, Dec 20, may be about another home')).toBeVisible();
+  expect(await screen.findByText('May be about another home')).toBeVisible();
 });
 
 it.each([
@@ -157,6 +156,9 @@ it.each([
   ['Self-booked. Notes: Text me first — Unit: 5', 'Unit: 5'],
   ['Self-booked. Notes: Text me first', null],
   ['Text me first thing in the morning', 'Text me first thing in the morning'],
+  ['Booked via phone call. Call SID: CA0123456789abcdef. Auto-assigned technician: Taylor Fixture. Roof rats in the attic.', 'Roof rats in the attic.'],
+  ['Booked via phone call. Call SID: CA0123456789abcdef.', null],
+  ['Booked via phone call. Text me first', null],
 ])('takes only the words already under Customer asked out of the visit note %j', async (note, left) => {
   adminFetch.mockResolvedValue(brief({ kind: 'booking_note', text: 'Text me first' }));
   render(show({ ...VISIT, propertyAlerts: [{ type: 'note', text: note }] }));
@@ -179,10 +181,97 @@ it('names the service behind each reason and note on a stop with two, and shows 
   await act(async () => {});
   showMore();
   expect([...document.querySelectorAll('.stop-brief-row')].map((row) => [...row.children].map((cell) => cell.textContent))).toEqual([
-    ['Why', 'Ants in the kitchen.Pest Control, call, Dec 20'],
-    ['Why', 'Brown spots in the lawn.Lawn Assessment, call, Dec 20'],
-    ['We owe', 'Check the lanaitext, Dec 21'],
+    ['Why', 'Ants in the kitchen.Pest Control'],
+    ['Why', 'Brown spots in the lawn.Lawn Assessment'],
+    ['We owe', 'Check the lanai'],
     ['Mowing', 'Mowed on Tuesdays'],
     ['Visit', 'Bring the soil probeLawn Assessment'],
   ]);
+});
+
+it('shows what to be careful of in red, hazards first, and leaves out a warning marked wrong', async () => {
+  const flag = (questionId, title, tone, more) => ({ questionId, title, tone, status: 'open', source: 'Customer text', ...more });
+  adminFetch.mockResolvedValue({
+    accessFlags: [
+      flag('notice', 'Someone at home needs notice or care', 'plain', { quote: 'Knock first' }),
+      flag('dog', 'Dog or other animal may be loose', 'amber', { quote: 'Max is out back until noon' }),
+      flag('access', 'Access problem on an earlier visit', 'amber', { status: 'wrong' }),
+    ],
+    facts: {
+      labelAnimalWarnings: [{ kind: 'dog', label: 'Dog', names: ['Max'], lines: ['Keep off until dry.'] }],
+      labelGrassWarnings: { heading: 'St. Augustine', lines: ['Do not use Product X.'] },
+      lawnPreSprayBrief: { summary: 'Mow height 4 in', alerts: [{ code: 'wind', text: 'Wind over 10 mph', severity: 'warn' }] },
+    },
+  });
+  render(show(VISIT));
+  await act(async () => {});
+  expect(document.querySelectorAll('.stop-brief-row')).toHaveLength(0);
+  showMore();
+  const rows = [...document.querySelectorAll('.stop-brief-row')].map((row) => [...row.children].map((cell) => cell.textContent).concat(row.className.includes('--warn')));
+  expect(rows).toEqual([
+    ['Careful', 'Dog or other animal may be loose. Max is out back until noon', true],
+    ['Label', 'Dog on file\nKeep off until dry.', true],
+    ['Label', 'St. Augustine\nDo not use Product X.', true],
+    ['Spray', 'Wind over 10 mph', true],
+    ['Careful', 'Someone at home needs notice or care. Knock first', false],
+    ['Spray', 'Mow height 4 in', false],
+  ]);
+});
+
+it("shows the customer's photos once, marks them seen only after Show more, and has one button", async () => {
+  const flagged = [{ id: 'p1', photoIds: ['a', 'b'], note: 'Nest by the garage' }];
+  adminFetch.mockImplementation(async (path) => (path.endsWith('/visit-prep-photos')
+    ? { photos: [{ id: 'a', url: 'https://example.test/a.jpg' }] } : { facts: { customerFlagged: flagged } }));
+  const onOpenDetails = vi.fn();
+  render(<MemoryRouter><StopBrief services={[VISIT, { ...VISIT, id: 'v2' }]} onOpenDetails={onOpenDetails} /></MemoryRouter>);
+  await act(async () => {});
+  expect(adminFetch.mock.calls.every(([path]) => path.endsWith('?peek=1'))).toBe(true);
+  showMore();
+  await act(async () => {});
+  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/v1/visit-brief');
+  expect(adminFetch).not.toHaveBeenCalledWith('/admin/schedule/v2/visit-brief');
+  expect(screen.getAllByText('Nest by the garage')).toHaveLength(1);
+  const opened = vi.spyOn(window, 'open').mockReturnValue(null);
+  fireEvent.click(screen.getByRole('button', { name: 'Open customer photo' }));
+  expect(opened).toHaveBeenCalledWith('https://example.test/a.jpg', '_blank', 'noopener,noreferrer');
+  opened.mockRestore();
+  expect(screen.queryByRole('link')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+  expect(onOpenDetails).toHaveBeenCalledWith(VISIT);
+});
+
+it('keeps each note with its own spot and photos when the customer sent more than once', async () => {
+  const flagged = [
+    { id: 'p1', photoIds: ['a', 'b'], note: 'Nest by the door', locationOnProperty: 'garage_lanai' },
+    { id: 'p2', photoIds: ['c'], note: 'Brown patch', locationOnProperty: 'other' },
+    { id: 'p3', photoIds: [], locationOnProperty: 'back_yard' },
+  ];
+  adminFetch.mockImplementation(async (path) => (path.endsWith('/visit-prep-photos')
+    ? { photos: ['a', 'b', 'c'].map((id) => ({ id, url: `https://example.test/${id}.jpg` })) } : { facts: { customerFlagged: flagged } }));
+  render(show(VISIT));
+  await act(async () => {});
+  showMore();
+  await act(async () => {});
+  const sent = [...document.querySelectorAll('.stop-brief-sent')].map((el) => [el.textContent, ...[...el.querySelectorAll('img')].map((img) => img.getAttribute('src'))]);
+  expect(sent).toEqual([
+    ['Nest by the doorGarage / lanai', 'https://example.test/a.jpg', 'https://example.test/b.jpg'],
+    ['Brown patch', 'https://example.test/c.jpg'],
+    ['Back yard'],
+  ]);
+});
+
+it.each([
+  ['a pest that stings', { status: 'done', commonName: 'Paper wasp', hazards: { stinging: true, structural_threat: true } }, ['Photo may show Paper wasp: stinging']],
+  ['a pest it could not name', { status: 'done', commonName: null, hazards: { stinging: true, venomous: true } }, ['Photo may show something: stinging, venomous']],
+  ['a plant', { status: 'done', kind: 'plant', safetyLines: ['The sap burns skin.'], hazards: { toxic: true } }, ['The sap burns skin.']],
+  ['both', { status: 'done', kind: 'combo', pest: { groupLabel: 'Wasps', hazards: { stinging: true } }, plant: { safetyLines: ['The sap burns skin.'] } }, ['Photo may show Wasps: stinging', 'The sap burns skin.']],
+  ['nothing that hurts', { status: 'done', commonName: 'Ghost ant', hazards: { disease_vector: true } }, []],
+  ['a read still running', { status: 'pending' }, []],
+])("warns in red about what is in the customer's photo: %s", async (_, read, warnings) => {
+  adminFetch.mockResolvedValue({ facts: { customerFlagged: [{ id: 'p1', photoIds: [], note: 'Look', read }] } });
+  render(show(VISIT));
+  await act(async () => {});
+  showMore();
+  await act(async () => {});
+  expect([...document.querySelectorAll('.stop-brief-row--warn dd')].map((el) => el.textContent)).toEqual(warnings);
 });

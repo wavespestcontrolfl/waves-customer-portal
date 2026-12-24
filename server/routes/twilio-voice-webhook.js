@@ -85,7 +85,7 @@ function phoneDigits(value) {
 
 // Shared with the admin spam-disposition guard (utils/known-caller-phone).
 const { customerPhoneLookupKey, knownCallerPhoneExists, voiceKnownCallerPhoneExists } = require('../utils/known-caller-phone');
-const press1ScreenAllUnknown = require('../services/press1-screen-all-unknown');
+const callScreenCallerReads = require('../services/call-screen-caller-reads');
 const callSmartScreen = require('../services/call-smart-screen');
 const callScreenVoiceKey = require('../services/call-screen-voice-key');
 const {
@@ -798,28 +798,20 @@ const VOICEMAIL_COMPLETE_ACTION = '/api/webhooks/twilio/voicemail-complete';
 // metadata.preconnect_screen='would_gate' so daily volume is judgeable
 // before any caller ever hears the prompt. Lifecycle stamps: 'gated' at the
 // challenge, then 'passed' (key pressed) or 'failed' (fell to voicemail).
-//
-// All-unknown trial (GATE_CALL_SCREEN_ALL_UNKNOWN, owner 2026-11-24 "trial"):
-// every unknown caller on any attestation is challenged, except a staff phone,
-// a number on a live lead, and a remembered caller
-// (services/press1-screen-all-unknown.js). `allUnknownHit` is true only with
-// that gate on.
-function preconnectScreenDecision({ knownCaller, stirVerstat, gateOn, allUnknownHit = false, smartHit = false }) {
+function preconnectScreenDecision({ knownCaller, stirVerstat, gateOn, smartHit = false }) {
   if (knownCaller) return 'none';
   if (smartHit === 'voicemail') return gateOn ? 'voicemail' : 'none';
-  if (!/-B$/.test(String(stirVerstat || '')) && !allUnknownHit && !smartHit) return 'none';
+  if (!/-B$/.test(String(stirVerstat || '')) && !smartHit) return 'none';
   return gateOn ? 'gate' : 'would_gate';
 }
 
 // The call_log.metadata stamps of one first delivery's screen decision.
 //  - preconnect_screen: 'would_gate' (shadow, gate off) or 'gated' (challenge
 //    issued), later 'passed'/'failed'/'abandoned'. Absent when nothing triggered.
-//  - preconnect_screen_all_unknown: 'gated' when the trial challenged the call
-//    (not attestation B). The 14-day watch reads these rows.
 //  - preconnect_screen_smart + preconnect_screen_reason: 'gated' when Smart Risk
 //    Shield challenged the call, or 'voicemail' when GATE_CALL_SCREEN_VOIP_C_VOICEMAIL
 //    routed an unknown out-of-area virtual-VoIP + STIR-C caller directly to voicemail.
-function preconnectScreenStamps({ screenDecision, allUnknownTrigger, smartTrigger = false, smartReason = null, silentVoicemailRoute = false }) {
+function preconnectScreenStamps({ screenDecision, smartTrigger = false, smartReason = null, silentVoicemailRoute = false }) {
   if (screenDecision === 'voicemail') {
     const stamps = { spam_route: 'silent_voicemail', preconnect_screen_smart: 'voicemail' };
     if (smartReason) stamps.preconnect_screen_reason = smartReason;
@@ -828,7 +820,6 @@ function preconnectScreenStamps({ screenDecision, allUnknownTrigger, smartTrigge
   const stamps = {};
   if (screenDecision !== 'none') stamps.preconnect_screen = screenDecision === 'gate' ? 'gated' : 'would_gate';
   if (screenDecision === 'gate') {
-    if (allUnknownTrigger) stamps.preconnect_screen_all_unknown = 'gated';
     if (smartTrigger) stamps.preconnect_screen_smart = 'gated';
     if (smartReason && (smartTrigger || smartReason === 'prior_spam')) stamps.preconnect_screen_reason = smartReason;
   }
@@ -837,54 +828,44 @@ function preconnectScreenStamps({ screenDecision, allUnknownTrigger, smartTrigge
 }
 
 // Who the screen may challenge, for a caller with no primary-phone customer
-// match on a first (non-re-entry) delivery: attestation B, Smart Risk Shield,
-// or the all-unknown trial where B does not already screen. Service-contact
-// slot phones (spouse/tenant — the canonical inbound identity set) also bypass
+// match on a first (non-re-entry) delivery: attestation B or Smart Risk
+// Shield. Service-contact slot phones (spouse/tenant — the canonical inbound identity set) also bypass
 // the screen; checked only when it could change the outcome, so the extra query
 // never runs on ordinary calls. A check failure fails OPEN — never challenge
 // a caller because Postgres hiccupped.
-const NO_SCREEN = Object.freeze({ knownCaller: false, allUnknownTrigger: false });
+const NO_SCREEN = Object.freeze({ knownCaller: false });
 
 function screenGateFlags({ redelivery = false } = {}) {
   const gates = require('../config/feature-gates');
   const screenOn = Boolean(gates.isEnabled('callPreconnectScreen'));
-  const trialOn = screenOn && gates.callScreenAllUnknownLive();
   const smartOn = screenOn && gates.callScreenSmartSignalsLive();
-  const extraOn = smartOn && !trialOn && !redelivery;
+  const extraOn = smartOn && !redelivery;
   const voipLookupOn = extraOn && gates.callScreenVoipLookupLive();
   const voipCVoicemailOn = extraOn && gates.callScreenVoipCVoicemailLive();
-  return { screenOn, trialOn, smartOn, voipLookupOn, voipCVoicemailOn };
+  return { screenOn, smartOn, voipLookupOn, voipCVoicemailOn };
 }
 
-// Replay a stored trial or smart challenge/voicemail route on a Twilio redelivery
+// Replay a stored smart challenge/voicemail route on a Twilio redelivery
 // before the customer match and screen reads, so one call never gets two answers
 // or runs a paid lookup twice. Fails open on error.
 async function replayStoredScreenChallenge({ owned, callSid, screenReentry, langReentry, silentVoicemailRoute }) {
-  const noReplay = { replayedTrial: false, replayedSmart: false, smartReason: null };
+  const noReplay = { replayedSmart: false, smartReason: null };
   if ([owned, !callSid, screenReentry, langReentry, silentVoicemailRoute].some(Boolean)) return noReplay;
-  const { trialOn, smartOn } = screenGateFlags();
-  if (trialOn) {
-    const trial = await press1ScreenAllUnknown.storedTrialDecision(callSid, { withReason: true });
-    if (trial === true || (trial && trial.gated)) {
-      return { replayedTrial: true, replayedSmart: false, smartReason: trial.reason || null };
-    }
-  }
-  if (!smartOn) return noReplay;
+  if (!screenGateFlags().smartOn) return noReplay;
   const smart = await callSmartScreen.storedSmartDecision(callSid);
   return {
-    replayedTrial: false,
     replayedSmart: smart.routeVoicemail ? 'voicemail' : Boolean(smart.gated),
     smartReason: smart.reason || null,
   };
 }
 
-// The customer-slot check. With the all-unknown trial or Smart Shield on it
+// The customer-slot check. With Smart Shield on it
 // sits in front of most unknown calls, so it gets the bounded read (a timeout
 // counts as known). A failure counts as known too: never challenge on a broken read.
 async function screenKnownCaller(from, useBounded) {
   try {
     return useBounded
-      ? await press1ScreenAllUnknown.knownCallerWithinLimit(from)
+      ? await callScreenCallerReads.knownCallerWithinLimit(from)
       : await voiceKnownCallerPhoneExists(db, from);
   } catch (err) {
     // A code only: a Knex error echoes the bound values, here the caller's number.
@@ -896,27 +877,19 @@ async function screenKnownCaller(from, useBounded) {
 function smartCandidateResult(smart) {
   if (smart.bypassed) return { ...NO_SCREEN, knownCaller: true };
   if (smart.routeVoicemail) {
-    return { knownCaller: false, allUnknownTrigger: false, smartTrigger: 'voicemail', smartReason: smart.reason };
+    return { knownCaller: false, smartTrigger: 'voicemail', smartReason: smart.reason };
   }
-  if (smart.hit) return { knownCaller: false, allUnknownTrigger: false, smartTrigger: true, smartReason: smart.reason };
-  if (smart.reason === 'prior_spam') return { knownCaller: false, allUnknownTrigger: false, smartReason: 'prior_spam' };
+  if (smart.hit) return { knownCaller: false, smartTrigger: true, smartReason: smart.reason };
+  if (smart.reason === 'prior_spam') return { knownCaller: false, smartReason: 'prior_spam' };
   return null;
-}
-
-function trialCandidateResult(trialRes) {
-  const hit = Boolean(trialRes && typeof trialRes === 'object' ? trialRes.hit : trialRes);
-  const priorSpam = Boolean(trialRes && typeof trialRes === 'object' && trialRes.priorSpam);
-  return priorSpam
-    ? { knownCaller: false, allUnknownTrigger: hit, smartReason: 'prior_spam' }
-    : { knownCaller: false, allUnknownTrigger: hit };
 }
 
 async function screenCandidate(from, stirVerstat, opts = {}) {
   const redelivery = Boolean(opts.redelivery);
-  const { trialOn, smartOn, voipLookupOn, voipCVoicemailOn } = screenGateFlags({ redelivery });
+  const { smartOn, voipLookupOn, voipCVoicemailOn } = screenGateFlags({ redelivery });
   const attestationB = /-B$/.test(String(stirVerstat || ''));
-  if (!attestationB && (redelivery || !(trialOn || smartOn))) return NO_SCREEN;
-  if (await screenKnownCaller(from, trialOn || smartOn)) return { ...NO_SCREEN, knownCaller: true };
+  if (!attestationB && (redelivery || !smartOn)) return NO_SCREEN;
+  if (await screenKnownCaller(from, smartOn)) return { ...NO_SCREEN, knownCaller: true };
   if (smartOn) {
     const smart = await callSmartScreen.evaluateSmartScreen({
       from, to: opts.to, callSid: opts.callSid, attestationB, stirVerstat,
@@ -925,9 +898,7 @@ async function screenCandidate(from, stirVerstat, opts = {}) {
     const outcome = smartCandidateResult(smart);
     if (outcome) return outcome;
   }
-  const trialRes = trialOn && !redelivery && !attestationB
-    && await press1ScreenAllUnknown.screenAllUnknownHit(from, { withReason: true });
-  return trialCandidateResult(trialRes);
+  return NO_SCREEN;
 }
 
 // Press-1 prompt words. The end of the first prompt lives in ONE constant so
@@ -1514,29 +1485,27 @@ router.post('/voice', async (req, res) => {
 
     const silentVoicemailRoute = isSilentVoicemailRoute(blockResult, screenReentry, langReentry);
 
-    // Replays any stored trial/smart challenge on redelivery before customer lookup.
+    // Replays any stored smart challenge on redelivery before customer lookup.
     const replayedScreen = await replayStoredScreenChallenge({
       owned: voiceClaim.owned, callSid: CallSid, screenReentry, langReentry, silentVoicemailRoute,
     });
-    const replayedAnyChallenge = replayedScreen.replayedTrial || replayedScreen.replayedSmart;
 
     // Single customer match links call_log; 2+ matches still bypass screening.
-    const customerPhoneMatches = replayedAnyChallenge ? [] : await findCustomerPhoneMatches(db, From);
+    const customerPhoneMatches = replayedScreen.replayedSmart ? [] : await findCustomerPhoneMatches(db, From);
     const { customer, linkStamp } = await ringingCaller(From, customerPhoneMatches);
 
     let knownCaller = customerPhoneMatches.length > 0;
-    let allUnknownTrigger = replayedScreen.replayedTrial;
     let smartTrigger = replayedScreen.replayedSmart;
     let smartReason = replayedScreen.smartReason;
     const screenSkip = silentVoicemailRoute || Boolean(screenReentry) || langReentry;
-    if (!screenSkip && !knownCaller && !allUnknownTrigger && !smartTrigger) {
-      ({ knownCaller, allUnknownTrigger, smartTrigger = false, smartReason = null } = await screenCandidate(
+    if (!screenSkip && !knownCaller && !smartTrigger) {
+      ({ knownCaller, smartTrigger = false, smartReason = null } = await screenCandidate(
         From, req.body.StirVerstat, { to: To, callSid: CallSid, redelivery: !voiceClaim.owned },
       ));
     }
     const screenDecision = screenSkip ? 'none' : preconnectScreenDecision({
       knownCaller, stirVerstat: req.body.StirVerstat, gateOn: isEnabled('callPreconnectScreen'),
-      allUnknownHit: allUnknownTrigger, smartHit: smartTrigger,
+      smartHit: smartTrigger,
     });
 
     // No caller-name lookup here. One used to run on every unknown inbound
@@ -1570,7 +1539,7 @@ router.post('/voice', async (req, res) => {
         // that absence is itself a finding (Marchex was silent for months).
         stir_verstat: req.body.StirVerstat || null,
         addons: parseAddOnsForAudit(req.body.AddOns),
-        ...preconnectScreenStamps({ screenDecision, allUnknownTrigger, smartTrigger, smartReason, silentVoicemailRoute }),
+        ...preconnectScreenStamps({ screenDecision, smartTrigger, smartReason, silentVoicemailRoute }),
         ...promiseChaserEligibilityStamp(),
         ...linkStamp,
       });

@@ -49,6 +49,7 @@
 const { whereOf, pestsOf, hasLiquidApplication, SAFETY_LINE } = require('../reservice-fixed-recap');
 const { pestLabels, normalizeRequestPests } = require('../reservice-request');
 const ActivityIndicators = require('./activity-indicators');
+const { ACTIVITY_SCALE_LABELS } = require('../technician-activity-rating');
 
 const GATE_ENV = 'GATE_RESERVICE_REPORT_CARD';
 function reserviceReportCardGateOn() {
@@ -239,16 +240,11 @@ function productRows(products) {
   }));
 }
 
-// The technician's own tap, worded exactly as the gauge beside it: the label
-// PERSISTED on this record's Pest Pressure score row (a tech rating IS the
-// score), never re-resolved from the live label config — a relabel changes
-// neither until that score is recalculated, and a recalculation already
-// clears the cached PDF (pest-pressure/store.js). A score that is not the
-// tap (an override, an older scale) prints no word rather than a second,
-// disagreeing one. An untouched first-visit default and a customer's own
-// rating say nothing about what this visit found, so neither counts. Pest
-// line only (lawn re-services carry no activity tap).
-function foundActivity(service, lane, scoreRow) {
+// The technician's own tap, named from the activity scale. An untouched
+// first-visit default and a customer's own rating say nothing about what this
+// visit found, so neither counts. Pest line only (lawn re-services carry no
+// activity tap).
+function foundActivity(service, lane) {
   if (lane !== 'pest') return null;
   if (service?.client_pest_rating == null || service.client_pest_rating === '') return null;
   const rating = Number(service.client_pest_rating);
@@ -258,44 +254,25 @@ function foundActivity(service, lane, scoreRow) {
   // first-visit default (2026-09-24) and its flag column (2026-09-29) carry
   // NULL, and an untouched default must never print as a finding.
   if (service.client_pest_rating_defaulted !== false) return null;
-  if (!scoreRow || scoreRow.displayed_score == null || Number(scoreRow.displayed_score) !== rating) return null;
-  const name = typeof scoreRow.label_name === 'string' ? scoreRow.label_name.trim() : '';
-  return name ? { rating, label: name.charAt(0).toUpperCase() + name.slice(1) } : null;
-}
-
-// The "Activity seen" label the card would print for this record given its
-// persisted score row — the PDF cache key carries it (reservice-report.js).
-// Mirrors buildWhatWeDid: performed visits only.
-function activityLabelFor(service, block, scoreRow) {
-  if (!block || block.outcome !== 'treated') return null;
-  return foundActivity(service, block.serviceLine, scoreRow)?.label || null;
+  return { rating, label: ACTIVITY_SCALE_LABELS[rating] };
 }
 
 // PDF render fence: what the card prints that can change OUTSIDE the record
-// between the server payload and the browser's own /data fetch — the gate,
-// and the score row the "Activity seen" word reads (plus the asks report's
-// gates). Snapshot before the
-// payload, compare after the render; null (unreadable) never matches.
-async function reserviceCardRenderFence(service, knex) {
-  // The asks report's own gates (GATE_RESERVICE_ASKS and the approved product
-  // wording gate) ride the same snapshot; '' while GATE_RESERVICE_ASKS is dark,
-  // so a dark gate leaves the fence value as it was.
+// between the server payload and the browser's own /data fetch: this gate and
+// the asks report's own gates (GATE_RESERVICE_ASKS and the approved product
+// wording gate; '' while GATE_RESERVICE_ASKS is dark). Snapshot before the
+// payload, compare after the render.
+function reserviceCardRenderFence() {
   const asks = require('./reservice-asks-report').reserviceAsksFenceStamp();
-  if (!reserviceReportCardGateOn()) return `off${asks}`;
-  try {
-    const row = await require('../pest-pressure/store').loadScoreForServiceRecord(knex, service?.id);
-    return `on:${row?.displayed_score ?? ''}|${row?.label_name ?? ''}${asks}`;
-  } catch {
-    return null;
-  }
+  return `${reserviceReportCardGateOn() ? 'on' : 'off'}${asks}`;
 }
 
-function buildWhatWeDid(service, block, { products, areas, pestPressureScore }) {
+function buildWhatWeDid(service, block, { products, areas }) {
   if (block.outcome !== 'treated' || NOT_PERFORMED_OUTCOMES.has(block.outcome)) return null;
   const rows = productRows(products);
   const pests = pestsOf(rows);
   const where = block.serviceLine === 'lawn' ? lawnWhereOf(asStringArray(areas)) : pestWhereOf(asStringArray(areas));
-  const found = foundActivity(service, block.serviceLine, pestPressureScore);
+  const found = foundActivity(service, block.serviceLine);
   const safetyLine = hasLiquidApplication(rows) ? SAFETY_LINE : null;
   if (!pests.length && !where && !found && !safetyLine) return null;
   return { pests, where: where || null, found, safetyLine };
@@ -392,11 +369,10 @@ function stillSeeingTopic(lane, whatWeDid, youToldUs) {
  * @param {object|null} args.block   buildReserviceReport's result
  * @param {Array} args.products      service_products rows (targets, application_method)
  * @param {Array|string} args.areas  service_records.areas_serviced
- * @param {object} [args.pestPressureScore] this record's pest_pressure_scores row
  * @param {Function} [args.scrub]    override the customer-words scrub (tests)
  */
 function buildReserviceReportCard(service = {}, {
-  block = null, products = [], areas = null, pestPressureScore = null, scrub,
+  block = null, products = [], areas = null, scrub,
 } = {}) {
   if (!reserviceReportCardGateOn()) return null;
   if (!block || typeof block !== 'object') return null;
@@ -405,7 +381,6 @@ function buildReserviceReportCard(service = {}, {
   const whatWeDid = buildWhatWeDid(service, { ...block, serviceLine: lane }, {
     products,
     areas: areas ?? service.areas_serviced,
-    pestPressureScore,
   });
   return {
     version: CARD_VERSION,
@@ -424,7 +399,6 @@ module.exports = {
   freezeReserviceRequest,
   readFrozenReserviceRequest,
   buildReserviceReportCard,
-  activityLabelFor,
   reserviceCardRenderFence,
   // Shared with the asks report (reservice-asks-report.js).
   productRows,

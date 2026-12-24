@@ -226,7 +226,7 @@ describe('twilio_failure lead lookup and email fallback', () => {
     expect(leadsQuery.limit).not.toHaveBeenCalled();
   });
 
-  test('falls back to unambiguous open lead, marks alert adminOnly, and includes email fallback', async () => {
+  test('falls back to unambiguous open lead, stays with the office, and includes email fallback', async () => {
     db.mockImplementation((table) => {
       if (table === 'customers') return mockQuery([]);
       if (table === 'leads') {
@@ -260,9 +260,10 @@ describe('twilio_failure lead lookup and email fallback', () => {
         leadId: 'lead-uk-01',
         fallbackEmail: 'morgan.reed@example.com',
         errorCode: '21211',
-      }),
-      { adminOnly: true }
+      })
     );
+    // No technician ever gets this alert, so the lead's details stay with the office.
+    expect(TRIGGER_REGISTRY.twilio_failure.techVisible).toBeFalsy();
   });
 
   test('does not fall through to leads when multiple live customers share the phone', async () => {

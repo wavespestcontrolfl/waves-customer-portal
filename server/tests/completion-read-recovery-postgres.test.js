@@ -102,15 +102,10 @@ postgres('recoverable completion reads on PostgreSQL', () => {
     });
   });
 
-  test.each(['table probe', 'config row'])('Pest Pressure %s failure preserves its default config', async (read) => {
-    const { loadActiveConfig } = require('../services/pest-pressure/store');
-    const matches = read === 'table probe'
-      ? (query) => query.sql.includes('information_schema.tables') && query.bindings.includes('pest_pressure_configs')
-      : (query) => query.sql.includes('from "pest_pressure_configs"');
-    await withReadFailure(matches, async (trx) => {
-      expect(await loadActiveConfig(trx)).toMatchObject({
-        _source: read === 'table probe' ? 'default_no_table' : 'default_no_row',
-      });
+  test('a failed activity rating settings read uses the defaults', async () => {
+    const { loadActivityRatingSettings } = require('../services/technician-activity-rating');
+    await withReadFailure((query) => query.sql.includes('from "pest_pressure_configs"'), async (trx) => {
+      expect(await loadActivityRatingSettings(trx)).toEqual({ entryAllowed: true, enabledServiceLines: ['pest', 'mosquito'] });
     });
   });
 

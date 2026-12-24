@@ -134,6 +134,7 @@ jest.mock('sharp', () => jest.fn(() => ({
 const express = require('express');
 const adminRouter = require('../routes/admin-photo-assessments');
 const assessmentCreate = require('../services/photo-assessment-create');
+const { etDateString } = require('../utils/datetime-et');
 
 const ROW_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 const LEAD_ID = 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff';
@@ -1059,6 +1060,35 @@ describe('POST /:type (admin create)', () => {
       expect(inserts.ad_service_attribution).toBeUndefined();
       expect(mockSendEmail).not.toHaveBeenCalled();
     });
+  });
+
+  test('a lawn create gives the analysis the staff note and sod date, and stores the sod on the assessment alone', async () => {
+    mockLadder.mockResolvedValue({ findings: [{ name: 'Thin turf', confidence: 'low', severity: 'mild' }], findingsSource: 'challenge_degraded', fallbackReason: null, provenance: {} });
+    const post = (base, body) => fetch(`${base}/api/admin/photo-assessments/lawn`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ photos: [{ data: 'aGVsbG8=' }], ...body }),
+    });
+    const laid = etDateString(new Date(Date.now() - 20 * 86400000));
+    await withServer(async (base) => {
+      expect((await post(base, { note: 'Fertilized last week.', sod_laid_on: laid })).status).toBe(201);
+      const { background } = mockLadder.mock.calls[0][0];
+      expect(background).toMatchObject({ note: 'Fertilized last week.', sod: { laid_on: laid, covers: null, recorded: 'staff' } });
+      expect(JSON.parse(inserts.lawn_diagnostics[0].report_contract).new_sod).toEqual(background.sod);
+      expect(updates.property_preferences).toBeUndefined();
+      expect(inserts.property_preferences).toBeUndefined();
+
+      // A date that cannot be right is refused before anything is paid for.
+      const refused = await post(base, { sod_laid_on: '2999-01-01' });
+      expect(refused.status).toBe(400);
+      expect((await refused.json()).error).toMatch(/future/);
+      expect(mockLadder).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  test('a texted-photo triage gives the analysis no background', async () => {
+    mockLadder.mockResolvedValue({ findings: [], findingsSource: 'minimal_fallback', fallbackReason: null, provenance: {} });
+    await assessmentCreate.createAdminAssessment({ type: 'lawn', source: 'auto_triage', photos: [{ data: 'aGVsbG8=' }], note: 'customer words', sod_laid_on: '2026-12-01' });
+    expect(mockLadder.mock.calls[0][0].background).toBeNull();
+    expect(JSON.parse(inserts.lawn_diagnostics[0].report_contract)).not.toHaveProperty('new_sod');
   });
 
   test('requires at least one photo', async () => {

@@ -711,6 +711,14 @@
     "approval": null,
     "scope": "record"
   },
+  "trace_message": {
+    "module": "comms-tools.js",
+    "domain": "comms",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "record"
+  },
   "get_dataforseo_balance": {
     "module": "dataforseo-ops-tools.js",
     "domain": "dataforseo-ops",
@@ -2342,6 +2350,22 @@
     "role": "admin",
     "approval": "ui_confirm",
     "scope": "none"
+  },
+  "enter_expense": {
+    "module": "enter-expense-tools.js",
+    "domain": "tax",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "place_call": {
+    "module": "place-call-tools.js",
+    "domain": "comms",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
   },
   "schedule_sms": {
     "module": "schedule-sms-tools.js",
