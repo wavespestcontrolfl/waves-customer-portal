@@ -2,7 +2,7 @@
 const WHY = {
   over_per_order_cap: 'Over the limit for one order', over_monthly_cap: 'Over the limit for this month', caps_unconfigured: 'No spending limit is set',
   over_approved: 'The total went up', price_jump: 'The price went up', no_price: 'No price on file', no_pack_size: 'No size on file', no_sku: 'No item number on file',
-  not_available: 'Not in stock', sku_not_found: 'Not found at the store', item_changed: 'The item number or size changed', cart_changed: 'The cart changed', approval_expired: 'Not ordered in time', vendor_gated: 'Ordering was switched off',
+  not_available: 'Not in stock', by_request: 'Available by request only', store_mismatch: 'Not at this branch', sku_not_found: 'Not found at the store', item_changed: 'The item number or size changed', cart_changed: 'The cart changed', approval_expired: 'Not ordered in time', vendor_gated: 'Ordering was switched off',
   dry_run: 'Test run, nothing was bought', switch_changed: 'A setting changed', cart_not_empty: 'Empty the store cart first', branch_not_changed: 'The branch did not change', run_died: 'The Mac stopped', duplicate_item: 'The same item is on it twice',
 };
 const whyWords = (why) => WHY[why] || 'The store page did not match';

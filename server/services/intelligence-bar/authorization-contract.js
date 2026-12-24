@@ -53,6 +53,8 @@ const PROPERTY_ACTION_TOOL_NAMES = new Set(['add_customer_property', 'update_cus
 // Tools whose commit cannot be undone from the portal (a message leaves,
 // money moves, a public reply posts). Everything else is editable after.
 const IRREVERSIBLE_TOOL_NAMES = new Set([
+  // Grouping visits is retired, so a separated service can't be put back.
+  'split_visit',
   // A removed saved property has no restore in the portal or the bar, and the
   // same address cannot be added again (the add path dedups against it).
   'remove_customer_property',
@@ -193,6 +195,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('switch_visit_to_annual_prepay');
 CURATED_PREVIEW_TOOL_NAMES.add('schedule_sms');
 // mark_en_route: its card lines come from its own preview (en-route-tools.js cardLines). It messages the customer.
 CURATED_PREVIEW_TOOL_NAMES.add('mark_en_route');
+// split_visit: its card lines come from its own preview (split-visit-tools.js cardLines). It messages nobody.
+CURATED_PREVIEW_TOOL_NAMES.add('split_visit');
 // The invoice edit cards: card lines come from their own previews (invoice-edit-tools.js cardLines). None sends anything.
 for (const name of ['edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice']) CURATED_PREVIEW_TOOL_NAMES.add(name);
 // The invoice reminder and payment-plan cards: their card lines come from their own previews (invoice-reminder-tools.js and
@@ -301,6 +305,7 @@ const ACTION_LABELS = {
   switch_visit_to_annual_prepay: 'Switch a customer to annual prepay (unpaid prepay invoice; sends nothing)',
   schedule_sms: 'Schedule a text to a customer',
   mark_en_route: 'Mark a visit En route (messages the customer)',
+  split_visit: 'Separate a service into its own visit',
   edit_invoice: 'Edit an invoice’s title, notes or due date (sends nothing)',
   archive_invoice: 'Archive a voided invoice (sends nothing)',
   unarchive_invoice: 'Unarchive an invoice (sends nothing)',
@@ -391,6 +396,8 @@ const OWN_CARD_LINES = {
   cancel_payout: (p) => require('./payout-tools').cardLines(p),
   // Who is told, the visit, the technician, and the other visits that move with it.
   mark_en_route: (p) => require('./en-route-tools').cardLines(p),
+  // The service that comes off, what stays, and that it can't be put back.
+  split_visit: (p) => require('./split-visit-tools').cardLines(p),
 };
 
 // Tools that contact the customer only when their preview says so (notifies_customer), and how the card says it.

@@ -141,6 +141,21 @@ describe('report flow voice fill', () => {
     expect(await hear()).not.toHaveProperty('panCount');
   });
 
+  test('the note mic is told the most-used products first; equal use keeps catalog order, and a failed read changes nothing', async () => {
+    const wordBank = require('../services/dictation-word-bank');
+    const snapshot = jest.spyOn(wordBank, 'getDictationWordBankSnapshot').mockReturnValue({ productUsage: new Map([['p-zenith', 338]]) });
+    try {
+      await dictate();
+      const [, hint] = transcribeWithOpenAI.mock.calls[0];
+      expect(hint.prompt).toContain('may be said: Zenith, Taurus SC, Atticus Talak 7.9 F, Talstar P.');
+      expect(hint.keywords).toEqual(['Zenith', 'Taurus SC', 'Atticus Talak 7.9 F', 'Talstar P']);
+      snapshot.mockImplementation(() => { throw new Error('down'); });
+      const res = await dictate();
+      expect(res.body.text).toContain('Taurus');
+      expect(transcribeWithOpenAI.mock.calls[1][1].keywords[0]).toBe('Taurus SC');
+    } finally { snapshot.mockRestore(); }
+  });
+
   test.each([
     [PRODUCTS_PATH, 3],
     [DICTATION_PATH, 5],
