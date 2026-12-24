@@ -14,7 +14,10 @@ const ASKS = {
   message: new Set(`${COMMON} text texted send message sms tell let know saying say says shoot drop give gets fire off by via quick in one needs heads up`.split(' ')),
   note: new Set(`${COMMON} add put stick jot log down make save keep leave write take new house home note notes about says saying of in visit stop one get place property`.split(' ')),
 };
-const AFTER_THAT = new Set('was is will would should looks look sounds works one time day'.split(' '));
+// After "that": these begin his sentence ("that we're late" says "We're late"), and with those "that" belongs to it ("that won't
+// work"). Before any other word it could be either.
+const BEGINS = new Set('i im ill ive id we were well weve wed the her his my our your you youre he hes she shes they theyre there theres it its a an these those if when'.split(' '));
+const AFTER_THAT = new Set('was is will would should looks look sounds works one time day wont wasnt isnt needs has can cant could doesnt didnt'.split(' '));
 // "Text her the invoice", "text Jane Doe her gate code": something to send, not the words to send.
 const A_THING = /^(?:her|his|their)\b|^(?:the|a|an|my|our)(?: \w+){1,2}$/;
 // "Ask her if the dog is inside", "when I am done", "about the invoice": told to Waves, not to the customer.
@@ -57,14 +60,19 @@ function withoutHisName(wanted, said, names, value) {
   return true;
 }
 
+// Takes a "that" which only leads to his words off the front. False when it could be either.
+function dropsThat(wanted) {
+  if (wanted[0]?.raw !== 'that' || AFTER_THAT.has(wanted[1]?.word)) return true;
+  return BEGINS.has(wanted[1]?.word) && Boolean(wanted.shift());
+}
+
 // The message or note without the words around it that are not his, or null when it is none.
 function hisOwn(kind, value, said, names) {
   const wanted = tokens(value);
   if (kind === 'note' && !withoutHisName(wanted, said, names, value)) return null;
   // "House note on John Carver in Venice park on the street": the city belongs to the name, not to his words.
   if (wanted[0]?.word === 'in' && names.has(wanted[1]?.word)) dropNames(wanted, names);
-  // "tell her that we're late" says "We're late"; "tell her that was a wasp nest" keeps its first word.
-  if (wanted[0]?.raw === 'that' && !AFTER_THAT.has(wanted[1]?.word)) wanted.shift();
+  if (!dropsThat(wanted)) return null;
   return wanted.length && !(kind === 'message' && notAMessage(wanted.map((w) => w.word).join(' '))) ? wanted : null;
 }
 
@@ -77,6 +85,7 @@ function saidExactly(kind, value, words, known) {
   const starts = said.map((_, i) => i).filter((i) => wanted.every((w, j) => said[i + j]?.word === w.word));
   if (starts.length !== 1) return null;
   const [start] = starts;
+  if (said[start - 1]?.raw === 'that' && AFTER_THAT.has(wanted[0].word)) return null; // "that won't work" without its "that"
   const isRequest = ({ word }) => ASKS[kind].has(word) || names.has(word);
   const after = said.slice(start + wanted.length);
   const { end } = said[start + wanted.length - 1];

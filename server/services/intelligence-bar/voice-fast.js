@@ -78,7 +78,7 @@ async function allCustomers() {
 }
 
 /** The customer's open visits from today on, soonest first. */
-const VISIT_COLUMNS = ['id', 'scheduled_date', 'window_start', 'service_type', 'property_id', 'technician_id', 'service_address_line1', 'service_address_city'];
+const VISIT_COLUMNS = ['id', 'scheduled_date', 'window_start', 'service_type', 'property_id', 'technician_id', 'service_address_line1', 'service_address_city', 'status', 'track_state'];
 
 async function openVisits(customerId, now = new Date()) {
   const rows = await db('scheduled_services').where({ customer_id: customerId }).where('scheduled_date', '>=', etDateString(now))
@@ -90,10 +90,11 @@ async function openVisits(customerId, now = new Date()) {
 /** What is really booked for the customer, soonest first: no visit that was moved away, is held, is over, or waits for a day. */
 async function comingVisits(customerId, now = new Date()) {
   const { liveStops } = require('../visit-tech-relay');
+  const { atStop } = require('../tech-instant-answers');
   const rows = await liveStops(db('scheduled_services').where({ customer_id: customerId }).where('scheduled_date', '>=', etDateString(now)), db)
     .whereRaw(placedOrLegacySql()).orderBy([{ column: 'scheduled_date' }, { column: 'window_start' }]).limit(60)
     .select(VISIT_COLUMNS);
-  return rows.map((row) => ({ ...row, date: dateOnlyString(row.scheduled_date), time: String(row.window_start || '').slice(0, 5) }));
+  return rows.map((row) => ({ ...row, here: atStop(row), date: dateOnlyString(row.scheduled_date), time: String(row.window_start || '').slice(0, 5) }));
 }
 
 async function visitById(id) {
@@ -375,7 +376,7 @@ const A_WHILE = '(?:\\w+ )?(?:\\d+|an?|few|couple(?: of)?) (?:minutes?|hours?|da
 const WHO_OR_WHERE = '(?:dogs?|cats?|pets?|puppy|kids?|children|baby|people|every(?:one|body)|lawn|grass|yard|walk|play|go (?:back )?(?:in|out|on)|back (?:in|out|on)(?:side)?)';
 const ABOUT_SAFETY = new RegExp([/\b(?:safe(?:ly)?(?! (?:once|when|as soon as) (?:\w+ ){0,3}dr(?:y|ies|ied)\b)|harmless|(?:non ?)?toxic|poison(?:ous)?|re ?ent(?:ry|er\w*)|treated (?:area|lawn|yard|room|spot)s?|epa)\b/.source, `\\b(?:keep|stay|wait|dry|dries|leave|let)\\b.*\\b${A_WHILE}\\b`,
   `\\b${WHO_OR_WHERE}\\b.*\\b(?:after|for|until|at least|within) ${A_WHILE}\\b`, `\\b(?:after|for|at least) ${A_WHILE}\\b.*\\b${WHO_OR_WHERE}\\b`,
-  `\\b(?:can|ok|okay|fine|may)\\b.*\\b${WHO_OR_WHERE}\\b.*\\bin ${A_WHILE}\\b`].join('|'));
+  `\\b(?:can|ok|okay|fine|may)\\b.*\\b${WHO_OR_WHERE}\\b.*\\bin ${A_WHILE}\\b`, `\\b${WHO_OR_WHERE} (?:can|may|will|are|is)\\b.*\\bin ${A_WHILE}\\b`, '\\b(?:pets?|dogs?|cats?|kids?|child|family) (?:safe|friendly)\\b'].join('|'));
 // "When is MY next stop at Tom's": another technician's visit is no answer.
 const HIS_OWN = /\b(?:my|i)\b/;
 
@@ -458,8 +459,9 @@ const MOVES = /\b(?:move|push|bump|slide|shift|reschedule|change)\b/i;
 const WITH_A_DAY = new Set([...ON_A_VISIT, 'book_visit']);
 
 /** He said the street or the city, and a visit is at another home of this customer. */
-function atAnotherHome({ customer, visits, exact }, street) {
-  if (!customer.address || !(street || (customer.city && ` ${norm(exact)} `.includes(` ${customer.city} `)))) return false;
+function atAnotherHome({ customer, visits, exact }) {
+  const street = streetKey(customer.address).replace(/^\d+ /, '');
+  if (!street || ![street, customer.city].some((place) => place && ` ${norm(exact)} `.includes(` ${place} `))) return false;
   return visits.some((v) => norm(v.service_address_line1) && (homeKey(v.service_address_line1) !== homeKey(customer.address) || (v.service_address_city && norm(v.service_address_city) !== customer.city)));
 }
 
@@ -472,7 +474,8 @@ async function addVisits(fields, ctx, find) {
   if (pointed.kind) return pointed;
   ctx.pointed = pointed;
   ctx.visits = await (REALLY_BOOKED.has(fields.action) ? find.comingVisits : find.openVisits)(ctx.customer.id, ctx.now);
-  if (atAnotherHome(ctx, fields.street)) return bar('visit_at_another_home');
+  if (ctx.visits.some((v) => v.here)) return bar('visit_under_way'); // is "her next visit" this one or the one after it?
+  if (atAnotherHome(ctx)) return bar('visit_at_another_home');
   if (!ON_A_VISIT.has(fields.action)) return null;
   const picked = pickVisit(ctx.visits, fields, { ...ctx.said, pointed, next: NEXT_VISIT.test(norm(ctx.words)) }, ctx.screen);
   ctx.visit = picked.visit;
@@ -511,21 +514,15 @@ function readSaid(fields, words, now) {
   return readDayAndTime({ ...fields, ...on }, words, now);
 }
 
-// The small model may take a question for the nearest one of these three. The words of another question, or of somebody
-// else's day, go to today's path: a wrong fact said aloud is as bad as a wrong card.
-const DAY_WORD = '(?:today|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday)';
-const SOMEBODYS = `\\b(?!${DAY_WORD}|what|who|where|it|that|year)[a-z]+['’]s (?:next |first |last )?(?:schedule|route|day|stops?|visits?|calendar|jobs?)\\b|\\b(?:his|her|their|everybody|everyone|team|crew|guys)\\b`;
+// The small model may take a question for the nearest one of these three. A word that is not known (another town,
+// a technician, "last") goes to today's path: a wrong fact said aloud is as bad as a wrong card.
 const AFTER_THIS_ONE = /\b(?:after|once|when) (?:this(?: (?:one|stop|house|visit|job))?|here|I(?:['’]m| am)? (?:done|finished?|wrap(?:ped)? up|leave)(?: here| this(?: one)?)?)(?=[,.?!]|$| (?:where|who|what)\b)/i;
-const OTHER_QUESTION = {
-  next_stop: new RegExp(`\\bafter\\b|\\b(?:once|last|first|second|third|previous|before|yesterday|how|why|owe|price|code)\\b|\\b(?!today)${DAY_WORD}\\b|${SOMEBODYS}`, 'i'),
-  my_schedule: new RegExp(`\\b(?:weeks?|weekend|months?|days|(?<!new )year|yesterday|was|did|how much|how long|make|made|open|free|room|fit)\\b|\\bnext (?!${DAY_WORD})|${SOMEBODYS}`, 'i'),
-};
 
 /** What is left of his own day, or another day of his. A day that is over has no open stops to tell. */
 async function groundOwnDay(fields, words, { now, find, technicianId }) {
   if (!technicianId) return bar('no_own_route');
   const question = words.replace(AFTER_THIS_ONE, '');
-  if (OTHER_QUESTION[fields.action].test(question)) return bar('another_question');
+  if (unknownWords(fields.action, { words: question, fields, now }).length) return bar('another_question');
   const today = etDateString(now);
   if (fields.action === 'next_stop') {
     const day = Words.daysIn(Words.fold(question), now); // "my next stop on December 30th", "at three"
@@ -551,7 +548,7 @@ const ONWARD = /\b(?:(?:going|moving) forward|from (?:now|here) on(?: out)?)\b/g
 
 /** Words the fields do not hold and the card would lose, or ''. "In Venice" stays, for onlyWhere() to compare with the customer. */
 function leftOver(fields, words) {
-  // Some answers copy the whole question here. It holds nothing the question itself does not (OTHER_QUESTION reads it).
+  // Some answers copy the whole question here. It holds nothing the question itself does not (unknownWords reads it).
   if (ANSWERS.has(fields.action) && norm(fields.left_over) === norm(words)) return '';
   // "The garage code changed, it's now 2580": only the code again.
   if (fields.action === 'save_access' && onlyTheCode(fields.left_over, fields)) return '';

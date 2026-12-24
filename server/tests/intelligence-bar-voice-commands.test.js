@@ -244,7 +244,7 @@ describe('three questions answered by code', () => {
     expect((await check('what do I have Friday', { action: 'my_schedule', day: '2026-12-25' }, { technicianId: null })).kind).toBe('full_bar');
   });
   test.each([
-    ['my_schedule', 'what does my week look like'], ['my_schedule', "what's Miguel's schedule"], ['my_schedule', 'what did I do yesterday'], ['my_schedule', 'how much do I make today'],
+    ['my_schedule', 'what does my week look like'], ['my_schedule', 'how many stops do I have in Venice today'], ['my_schedule', 'what does Miguels route look like today'], ['my_schedule', 'how many lawn visits do I have today'], ['my_schedule', 'who am I working with today'], ['my_schedule', "what's Miguel's schedule"], ['my_schedule', 'what did I do yesterday'], ['my_schedule', 'how much do I make today'],
     ['next_stop', "who's after my next stop"], ['next_stop', "what's my first stop tomorrow"], ['next_stop', "what's my next stop on December 30th"], ['next_stop', "what's my next stop at 4 PM"], ['next_stop', "what's Miguel's next stop"], ['next_stop', 'how far is my next stop'],
     ['next_visit', 'when is the March visit for Jane Doe'], ['next_visit', "when is Jane Doe's next pest visit"], ['next_visit', "when is Jane Doe's next visit at 1 PM"], ['next_visit', 'when is Jane Doe next and what does she owe'], ['next_visit', 'is Jane Doe booked on Tuesday'], ['next_visit', "when was Jane Doe's last visit"], ['next_visit', "who's doing Jane Doe's next visit"], ['next_visit', "how much is Jane Doe's next visit"],
   ])("another question, whatever the model made of it: %s, %s", async (action, words) => {
@@ -283,6 +283,17 @@ test('a monthly visit is not a bi-monthly one', async () => {
   for (const often of ['bimonthly', 'bi-monthly']) expect((await cancel(often)).toolUse.input.appointment_id).toBe('robert-lawn');
 });
 
+test.each([["that won't work", "That won't work"], ["won't work", null], ['that needs to be fixed', 'That needs to be fixed'], ['that spray smells', null]])('the "that" of his own sentence stays: %s', async (message, said) => {
+  expect((await check(`text Jane Doe that ${message.replace(/^that /, '')}`, { action: 'text_customer', person: 'Jane Doe', message })).toolUse?.input.message ?? null).toBe(said);
+});
+
+test('a visit that is under way, or at another home than the street he said, is not canceled', async () => {
+  const cancel = (words, over) => check(words, { action: 'cancel_visit', person: 'Jane Doe' }, { find: { ...World.find, comingVisits: async (id) => (await World.find.comingVisits(id)).map((v, i) => (i ? v : { ...v, ...over })) } });
+  expect(await cancel("cancel Jane Doe's next appointment", { here: true })).toMatchObject({ kind: 'full_bar', reason: 'visit_under_way' });
+  expect(await cancel("cancel Jane Doe's visit on Oak Street", { service_address_line1: '9 Rental Road' })).toMatchObject({ kind: 'full_bar', reason: 'visit_at_another_home' });
+  expect((await cancel("cancel Jane Doe's visit on Oak Street", {})).kind).toBe('action');
+});
+
 test('a callback is not the regular visit', async () => {
   expect((await check("cancel Jane Doe's pest callback visit", { action: 'cancel_visit', person: 'Jane Doe', service: 'pest callback' })).kind).not.toBe('action');
 });
@@ -298,7 +309,7 @@ test('a message keeps the point of a number', async () => {
   expect((await check('text Jane Doe .5 inches of water is enough', { action: 'text_customer', person: 'Jane Doe', message: '.5 inches of water is enough' })).toolUse.input.message).toBe('.5 inches of water is enough');
 });
 
-test.each(['the spray is safe for pets', 'keep the dog inside for 30 minutes', 'stay off the lawn for an hour', 'the dog can go out after thirty minutes', 'the kids can play in 2 hours', 'you can reenter the treated area in 30 minutes'])('what the label decides goes to the usual path: %s', async (message) => {
+test.each(['the spray is safe for pets', 'keep the dog inside for 30 minutes', 'stay off the lawn for an hour', 'the dog can go out after thirty minutes', 'the kids can play in 2 hours', 'you can reenter the treated area in 30 minutes', 'pets can go outside in 30 minutes', 'the spray is pet safe once it dries'])('what the label decides goes to the usual path: %s', async (message) => {
   expect(await check(`text Jane Doe ${message}`, { action: 'text_customer', person: 'Jane Doe', message })).toMatchObject({ kind: 'full_bar', reason: 'label_facts_first' });
 });
 
