@@ -23210,12 +23210,28 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "D2k909Wuvc_LEK52XjA5C6Y45GiozmNeGqGhp0rD8bQ",
-      "status": "reviewed_unmapped",
+      "status": "partially_verified",
       "reviewedFingerprint": "NQPoEI-DBVu2T9SV-iKT4-3WjK1oR96bFsG5o9JTCZ8",
-      "exception": {
-        "review": "PR #4682 (ADMIN-BUG-R47: the charge-card-on-file sheet now quotes first and binds the total); carries forward the reviewed_unmapped status from docs/design/admin-financial-ui-request-census-2026-09-09.md#invoices (PR #4323).",
-        "reason": "Same POST /admin/invoices/:id/charge-card endpoint, method and handler; the payload gains one additional field (expectedTotal, the quoted total from the new charge-card-quote call) so the server's existing changed-amount guard actually engages. No new Intelligence Bar tool or verified capability is introduced by this change; this site remains unsupported/unverified."
-      }
+      "tools": [
+        "charge_saved_card"
+      ],
+      "domainOperation": "routes/admin-invoices.chargeCardHandler (chargeSavedCardFromBar) -> StripeService.chargeInvoiceWithSavedCard",
+      "permission": "Owner login only (FULL_ACCESS_TWO_STEP_TOOL_NAMES), narrower than the route. Dark behind GATE_IB_CHARGE_SAVED_CARD, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The invoice, saved method, quoted total, billing hold and payment plan are pinned and re-derived at Confirm; any difference refuses as preview_changed, and the quoted total is bound into the charge as expectedTotal.",
+      "inputsAndEffects": "invoice_id, optional payment_method_id. Charges the whole balance due, applies account credit as the sheet does, marks the invoice paid or processing and sends the customer a receipt. An unconfirmed outcome is reported as unknown.",
+      "verifiedScopes": [
+        "owner login: one open invoice, whole balance, one saved card or bank account, through the page handler"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "part charges, payer-billed invoices and a new card",
+          "reason": "Refused with the reason; the bar takes no card numbers."
+        }
+      ],
+      "review": "Exact request reviewed with server/routes/admin-invoices.js and server/services/stripe.js (owner 2026-12-24).",
+      "evidence": [
+        "server/tests/intelligence-bar-charge-saved-card.test.js"
+      ]
     },
     {
       "id": "8a2a34fc1796e0c092d62494",
