@@ -9,7 +9,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const { checkDeclinedCards, checkReviewWaits } = require('../services/morning-ops-audit-list-checks');
 const { checkAutopayNeverTried, checkAgreedNotBooked } = require('../services/morning-ops-audit-gap-checks');
-const { _private: { checkYesterdayCloseout } } = require('../services/morning-ops-audit-checks');
+const { _private: { checkYesterdayCloseout, checkUpcomingPrices } } = require('../services/morning-ops-audit-checks');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
 jest.setTimeout(120000);
@@ -75,6 +75,24 @@ postgres('morning email checks on real tables', () => {
     await invoice({ total: 80, attempts: ['failed', newer] });
     expect((await checkDeclinedCards(trx)).items).toEqual([]);
     expect(await lateBills()).toMatchObject({ dollarImpact: 80 });
+  });
+
+  test('a visit made free on purpose is not a missing price', async () => {
+    const visit = async (fields) => (await trx('scheduled_services').insert({
+      customer_id: customerId, scheduled_date: etDateString(addETDays(NOW, 1)), service_type: 'Quarterly Pest Control Service', status: 'confirmed', ...fields,
+    }).returning('id'))[0].id;
+    await visit({ estimated_price: 0, primary_line_price: 120 });
+    const unpriced = await visit({ estimated_price: null });
+    const { items } = await checkUpcomingPrices(trx, NOW, {});
+    expect(items.map((i) => i.key).filter((key) => key.startsWith('zero-visit:'))).toEqual([`zero-visit:${unpriced}`]);
+  });
+
+  test('a late bill that a payer pays on its statement is not collection work', async () => {
+    const id = await invoice({ total: 80 });
+    expect(await lateBills()).toMatchObject({ ids: [id] });
+    const [payer] = await trx('payers').insert({ display_name: 'Synthetic payer' }).returning('id');
+    await trx('invoices').where({ id }).update({ payer_id: payer.id });
+    expect(await lateBills()).toBeUndefined();
   });
 
   test('paid, void and draft invoices are not listed', async () => {

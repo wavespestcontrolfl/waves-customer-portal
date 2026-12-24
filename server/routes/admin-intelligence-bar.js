@@ -1859,7 +1859,7 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
         } catch {
           return { failed: true, modelResult: { error: 'Could not read this customer\'s billing — nothing was proposed. Try again in a moment.' } };
         }
-        if (billing.error) return { failed: true, modelResult: { error: billing.error, code: billing.code } };
+        if (billing.error) return { failed: true, modelResult: { error: billing.error, code: billing.code, blocking_visits: billing.blocking_visits } };
         params._ib_billing_pin = billing.pin;
         params._ib_customer_version = billing.version;
         // A billing edit carries no notes; the task path below reuses this

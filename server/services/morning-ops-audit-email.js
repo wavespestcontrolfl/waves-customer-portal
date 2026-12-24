@@ -69,8 +69,9 @@ async function loadBaselineState(conn) {
     if (!row?.value) return null;
     const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value;
     return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch {
-    return null;
+  } catch (err) {
+    logger.warn(`[morning-ops-audit] state read failed (${err.code || err.name || 'error'})`);
+    return { unreadable: true, seenKeys: [] };
   }
 }
 
@@ -112,6 +113,10 @@ function backlogOf(rest) {
   return { oldBacklogCount: rest.length, oldBacklogDollars: rest.reduce((sum, i) => sum + itemDollarValue(i), 0) };
 }
 
+// What the owner has seen of an item: each bill or visit of a grouped line on its own, so one that is settled does not make the
+// rest look new.
+const seenKeysOf = (item) => (item.ids ? item.ids.map((id) => `${item.key.split(':')[0]}#${id}`) : [item.key]);
+
 function selectSurfacedItems(allItems, priorState) {
   const sortStanding = (a, b) => itemDollarValue(b) - itemDollarValue(a);
   // alwaysOpen: a wait with no dollars (a review with no reply) stays in STILL OPEN until it is handled.
@@ -124,7 +129,7 @@ function selectSurfacedItems(allItems, priorState) {
     return { isDay1: true, surfaced, stillOpen: waits, ...backlogOf(standing.slice(TOP_STANDING)) };
   }
   const seen = new Set(priorState.seenKeys);
-  const isOld = (i) => seen.has(i.key) && !i.urgent48h;
+  const isOld = (i) => seenKeysOf(i).every((key) => seen.has(key)) && !i.urgent48h;
   const surfaced = listed.filter((i) => !isOld(i)).sort(sortDisplayPriority);
   const old = listed.filter(isOld).sort(sortStanding);
   const topOld = old.filter((i) => itemDollarValue(i) > 0).slice(0, TOP_STANDING);
@@ -230,7 +235,10 @@ function extractMetaLines(checks, isFriday, nowDate) {
   return { oldestHoldLine, alertAudit: alertAuditLines(checks), lsaSimulation, fridaySupplies, fridayHygiene };
 }
 
-function composeMorningOpsAuditEmail({ checks, isFriday, priorState, autoDispatchNote, nightLines = [], nowDate = new Date() }) {
+const SEEN_LIST_BROKE = { key: 'seen_items', label: 'What you have already seen', ok: false, error: 'not readable, so everything open is listed', items: [], meta: {} };
+
+function composeMorningOpsAuditEmail({ checks: ran, isFriday, priorState, autoDispatchNote, nightLines = [], nowDate = new Date() }) {
+  const checks = priorState?.unreadable ? [...ran, SEEN_LIST_BROKE] : ran;
   const allItems = checks.flatMap((c) => c.items || []);
   const brokenChecks = checks.filter((c) => !c.ok);
   const selection = selectSurfacedItems(allItems, priorState);
@@ -247,14 +255,11 @@ function composeMorningOpsAuditEmail({ checks, isFriday, priorState, autoDispatc
   const body = isQuiet
     ? renderQuietBody(subject, backlogLine, footerLine, lsaSimulation, alertAudit)
     : renderFullBody({ subject, nightLines, adamAll, officeAll, stillOpen, oldestHoldLine, alertAudit, lsaSimulation, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine });
-  const shownKeys = [
-    ...adamAll.slice(0, MAX_PER_BUCKET).map((i) => i.key),
-    ...officeAll.slice(0, MAX_PER_BUCKET).map((i) => i.key),
-  ];
+  const shownKeys = [...adamAll.slice(0, MAX_PER_BUCKET), ...officeAll.slice(0, MAX_PER_BUCKET)].flatMap(seenKeysOf);
   const priorSeen = Array.isArray(priorState?.seenKeys) ? priorState.seenKeys : [];
-  const activeKeySet = new Set(allItems.map((i) => i.key));
+  const activeKeySet = new Set(allItems.flatMap(seenKeysOf));
   const nextSeenKeys = isDay1
-    ? allItems.map((i) => i.key)
+    ? [...activeKeySet]
     : [...new Set([...priorSeen.filter((k) => activeKeySet.has(k)), ...shownKeys])];
   return {
     subject, ...body, isQuiet,
@@ -317,7 +322,8 @@ async function runMorningOpsAuditEmail(opts = {}) {
   });
   if (!delivery.sent) return delivery;
   await deps.stampSentToday(conn, nowDate);
-  await deps.saveState(conn, {
+  // The saved list could not be read: leave it as it is, or what was seen would be lost.
+  if (!priorState?.unreadable) await deps.saveState(conn, {
     baselineDate: priorState?.baselineDate || todayEt,
     lastRunAt: nowDate.toISOString(),
     seenKeys: composed.allKeys,

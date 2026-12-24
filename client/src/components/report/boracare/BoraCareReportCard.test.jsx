@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import React from 'react';
 import { describe, it, expect, afterEach } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
-import BoraCareReportCard, { formatBoraCareVolumeLine } from './BoraCareReportCard';
+import BoraCareReportCard, { formatBoraCareVolumeLine, resolveBoraCareAreaLabel } from './BoraCareReportCard';
 import ServiceReportDocument from '../../../pages/ServiceReportDocument';
 
 afterEach(() => cleanup());
@@ -57,9 +57,21 @@ describe('BoraCareReportCard', () => {
     );
 
     expect(screen.getByText('7 gal concentrate (1:1 mix · 14 gal mixed solution)')).toBeInTheDocument();
-    expect(screen.queryByText('Confirmed attic floor')).toBeNull();
+    expect(screen.queryByText('Attic floor')).toBeNull();
     expect(screen.queryByText('Areas treated')).toBeNull();
     expect(screen.queryByText('Florida treatment notice')).toBeNull();
+  });
+
+  it('never says Bora-Care went on the whole property, and leaves the other products of a mixed visit alone', () => {
+    const summary = { treatedAreas: ['Attic trusses', 'Top plates'] };
+    const boraCare = { product: { name: 'Bora-Care', epa_reg: '64405-1' } };
+    const other = { product: { name: 'Demand CS', epa_reg: '100-1066' } };
+    const label = (raw, app, from = summary) => resolveBoraCareAreaLabel(raw, from, { fallbackToTreatedAreas: true, app });
+    expect(label('Your whole property', boraCare)).toBe('Attic trusses, Top plates');
+    expect(label('Whole property', boraCare, { treatedAreas: [] })).toBeNull();
+    expect(label('Your whole property', boraCare, null)).toBeNull(); // a mixed visit with no Bora-Care summary
+    expect(label('Garage, Attic', boraCare)).toBe('Garage, Attic');
+    expect(label('Your whole property', other)).toBe('Your whole property');
   });
 
   it('formats concentrate and mixed volume cleanly', () => {

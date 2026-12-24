@@ -20,6 +20,8 @@ const NO_STAGE_SOP = 'There is no separate SOP for this stage of the service. Us
 const OTHER_PROGRAM = 'This visit is booked on another lawn program. Use the job card.';
 const UNSURE_GRASS = 'The grass on file is mixed or unknown. Check the grass first, then use the job card.';
 const NOT_SAVED = 'No SOP was saved when this visit was finished.';
+const ONE_TIME_LAWN = 'A one-time lawn visit is not a visit of the lawn program. Use the job card.';
+const FINISHED_LATE = 'This visit was finished on a later day, so the SOP of that day is not known.';
 const NO_GRASS = 'No grass type with a lawn program is on file.';
 
 async function catalogService(conn, visit, facts) {
@@ -68,6 +70,7 @@ async function currentSop(visitId, conn, labelCheck = false) {
   if (!service) return none(NO_CATALOG);
   const ownMonth = Number(String(facts.scheduledDate).slice(5, 7));
   const { isLawn } = library().resolveServiceProtocol(service, protocols, {});
+  if (service.service_key === 'lawn_care_one_time') return none(ONE_TIME_LAWN);
   const selection = isLawn ? await lawnSelection(conn, visit, facts, ownMonth) : otherSelection(service, facts, ownMonth);
   if (selection.reason) return none(selection.reason);
   const detail = await library().loadFieldServiceDetail(conn, protocols, service.id, { ...selection, labelCheck });
@@ -98,10 +101,16 @@ async function keepRevision(conn, { generatedDate: _opened, ...content }) {
   return content.revision;
 }
 
-/** Save which SOP applied, as the visit is finished. The first save stands. Never throws: a visit always finishes. */
+/**
+ * Save which SOP applied, as the visit is finished. The first save stands. Never throws: a visit always finishes.
+ * A visit finished, or arrived at, on an earlier day (ET) was done under the wording of that day, which today's SOP does not show.
+ */
 async function saveVisitSop(visitId, conn = db) {
   try {
-    const detail = await currentSop(visitId, conn);
+    const visit = await conn('scheduled_services').where({ id: visitId }).first();
+    const late = (visit.completed_at && etDateString(visit.completed_at) < etDateString())
+      || require('./complete-scheduled-service').lateFormArrivalDay(visit);
+    const detail = late ? none(FINISHED_LATE) : await currentSop(visitId, conn);
     if (!detail) return;
     const saved = detail.available ? { revision: await keepRevision(conn, detail) } : { reason: detail.unavailableReason };
     await conn('visit_sops').insert({ scheduled_service_id: visitId, ...saved }).onConflict('scheduled_service_id').ignore();

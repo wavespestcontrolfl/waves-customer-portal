@@ -3867,7 +3867,7 @@ function initScheduledJobs() {
       await runExclusive('lead-speed-sla-alarm', async () => {
         const { runLeadSpeedSlaAlarm, settleUnsentDraftQuotesAlarm } = require('./lead-quote-sla-alarms');
         await runLeadSpeedSlaAlarm();
-        await settleUnsentDraftQuotesAlarm();
+        await Promise.all([settleUnsentDraftQuotesAlarm(), require('./estimate-stuck-alert').settleUnsentDraftDigest()]);
         await require('./untouched-leads-morning-bell').runUntouchedLeadsMorningBellIfDue();
       });
     } catch (err) { logger.error(`[lead-speed-sla] tick failed (${err?.code || err?.name || 'error'})`); }
