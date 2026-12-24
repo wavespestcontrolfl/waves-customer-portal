@@ -44,9 +44,10 @@ function choiceMeant(answer, choices) {
 /** The first command and the answer as one: { words, customerId? }, or null when today's path must read the answer. `customerId` = picked in an earlier answer. */
 function together({ reason, words, choices, people = [], customerId: picked }, answer) {
   if (!ADDS_WHAT_WAS_MISSING.has(reason) || SOMETHING_ELSE.test(answer) || plain(answer).split(' ').length > LONGEST_ANSWER) return null;
-  const customerId = ['two_people', 'no_person'].includes(reason) ? people[choiceMeant(answer, choices)] : picked;
-  if (customerId) return { words, customerId };
-  return reason === 'two_people' ? null : { words: `${words}, ${answer}` }; // it names none of the two, or both
+  const chosen = ['two_people', 'no_person'].includes(reason) && people[choiceMeant(answer, choices)];
+  if (chosen) return { words, customerId: chosen };
+  if (reason === 'two_people') return null; // it names none of them, or two
+  return { words: `${words}, ${answer}`, ...(picked ? { customerId: picked } : {}) };
 }
 
 /** What is open on his screen, as the question keeps it: "this visit" must still be the same one when he answers. */

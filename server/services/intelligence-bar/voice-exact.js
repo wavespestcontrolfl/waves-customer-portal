@@ -60,6 +60,7 @@ function saidExactly(kind, value, words, known) {
   const [start] = starts;
   const isRequest = ({ word }) => ASKS[kind].has(word) || names.has(word);
   const after = said.slice(start + wanted.length);
+  if (/\bat one\b/i.test(words.slice(0, said[start].index))) return null; // "text her at one that ...": a time, and the card sends now
   // The request comes first, or all of it comes after: "we're ten minutes out, send that as a text to Jane Doe".
   if (!said.slice(0, start).every(isRequest) || !after.every(start ? ({ word }) => POLITE.has(word) : isRequest)) return null;
   // "Text her please unlock the gate": that "please" is for the customer. "Please text her" and "text Jane please, ..." are not.

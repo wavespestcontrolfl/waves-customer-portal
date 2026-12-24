@@ -41,6 +41,7 @@ describe('a text: his own words, cut from what he said', () => {
     ['nothing to say', 'text Jane Doe', ''],
     ['a thing to send', 'text Jane Doe her gate code', 'her gate code'],
     ['a thing to send', 'text Jane Doe the invoice', 'the invoice'],
+    ['a time to send it', "text Jane Doe at one that we'll be late", "we'll be late"],
     ['a request to Waves', 'text Jane Doe and ask her if the dog is inside', 'ask her if the dog is inside'],
     ['a request to Waves', 'text Jane Doe to see if she is home', 'see if she is home'],
     ['a condition', 'text Jane Doe when I am done', 'when I am done'],
@@ -63,6 +64,10 @@ describe('a text: his own words, cut from what he said', () => {
     ["text Mary Smith we're at 88 Lake Drive now", "we're at 88 Lake Drive now", '88 Lake Drive'],
   ])('a place in the message does not say which customer: %s', async (words, message, street) => {
     expect((await check(words, { ...text(message, 'Mary Smith'), street })).kind).not.toBe('action');
+  });
+  test('more people than he can be asked about: no question about only some of them', async () => {
+    const more = [1, 2, 3].map((n) => ({ ...World.customers.find((c) => c.id === 'mary1'), id: `mary-${n}`, address_line1: `${n} Test St` }));
+    expect(await check("text Mary Smith I'm late", text("I'm late", 'Mary Smith'), { find: { ...World.find, allCustomers: async () => [...World.customers, ...more] } })).toMatchObject({ reason: 'too_many_people' });
   });
   test('two records that read the same are no question he can answer', async () => {
     const twin = { ...World.customers.find((c) => c.id === 'mary1'), id: 'mary3' };
@@ -150,7 +155,7 @@ describe('a cancellation is one visit', () => {
     ["cancel Jane Doe's visit", {}, 'jane-pest'],
     ['cancel Jane Doe tomorrow', { day: '2026-12-22' }, 'jane-pest'],
     ["call off Jane Doe's March visit", {}, 'jane-pest-2'],
-    ["take Jane Doe's visit off the schedule", {}, 'jane-pest'], ["Jane Doe's not happening tomorrow, cancel it", { current_day: '2026-12-22' }, 'jane-pest'],
+    ["take Jane Doe's visit off the schedule", {}, 'jane-pest'], ["Jane Doe's visit, call it off", {}, 'jane-pest'], ["okay so go ahead and just cancel Jane Doe's visit for me please, thanks", {}, 'jane-pest'], ["Jane Doe's not happening tomorrow, cancel it", { current_day: '2026-12-22' }, 'jane-pest'],
     ['cancel the Jon Carver Ellenton visit', { person: 'Jon Carver', street: 'Ellenton' }, 'jon-pest'],
     ["cancel Robert Fielding's lawn visit", { person: 'Robert Fielding', service: 'lawn' }, 'robert-lawn'],
   ])('%s', async (words, over, id) => {
@@ -168,6 +173,7 @@ describe('a cancellation is one visit', () => {
     ['cancel Jane Doe', {}], ["cancel Jane Doe's service", { service: 'service' }], ["cancel Jane Doe's plan visit", {}], ["cancel all of Jane Doe's visits", {}],
     ["cancel Jane Doe's visit and don't text her", {}], ["cancel Jane Doe's visit and charge the fee", {}], ["cancel Jane Doe's visit because she moved", {}],
     ["don't lose Jane Doe's visit", {}], ["Do not cancel Jane Doe's appointment tomorrow", { day: '2026-12-22' }], ["don't cancel Jane Doe's visit", {}], ["never cancel Jane Doe's visit tomorrow", { day: '2026-12-22' }],
+    ["cancel Jane Doe's visit without sending her an SMS", {}], ["cancel Jane Doe's visit quietly", {}], ["have we canceled Jane Doe's visit tomorrow", { current_day: '2026-12-22' }], ["cancel Jane Doe's lawn visit", {}], ["cancel Jane Doe's visit and call her", {}],
     ["cancel Jane Doe's visit tomorrow if it rains", { day: '2026-12-22' }], ["cancel Jane Doe's visit unless she calls", {}], ["did we cancel Jane Doe's visit tomorrow", { day: '2026-12-22' }],
     ["should I cancel Jane Doe's visit tomorrow", { day: '2026-12-22' }], ["I don't want you to go ahead and cancel Jane Doe's visit tomorrow", { day: '2026-12-22' }],
   ])("today's path: %s", async (words, over) => { expect((await check(words, cancel(over))).kind).toBe('full_bar'); });
@@ -175,6 +181,10 @@ describe('a cancellation is one visit', () => {
     const jon = (left_over) => check("I gotta cancel Jon Carver's appointment, the Ellenton one on River Road", cancel({ person: 'Jon Carver', left_over }));
     expect((await jon('the Ellenton one on River Road')).toolUse?.input).toEqual({ appointment_id: 'jon-pest' });
     expect((await jon('the Venice one')).kind).toBe('full_bar');
+  });
+  test('what is really booked: a visit that was moved away is not the next one', async () => {
+    const find = { ...World.find, comingVisits: async () => (await World.find.openVisits('jane')).slice(1) };
+    expect((await check("cancel Jane Doe's visit", cancel(), { find })).toolUse.input.appointment_id).toBe('jane-pest-2');
   });
   test('two kinds of visit: which one?', async () => {
     expect(await check("cancel Robert Fielding's visit", cancel({ person: 'Robert Fielding' }))).toMatchObject({ kind: 'ask', reason: 'two_visits' });
@@ -228,7 +238,7 @@ describe('three questions answered by code', () => {
   test.each([
     ['my_schedule', 'what does my week look like'], ['my_schedule', "what's Miguel's schedule"], ['my_schedule', 'what did I do yesterday'], ['my_schedule', 'how much do I make today'],
     ['next_stop', "who's after my next stop"], ['next_stop', "what's my first stop tomorrow"], ['next_stop', "what's Miguel's next stop"], ['next_stop', 'how far is my next stop'],
-    ['next_visit', 'when is the March visit for Jane Doe'], ['next_visit', 'is Jane Doe booked on Tuesday'], ['next_visit', "when was Jane Doe's last visit"], ['next_visit', "who's doing Jane Doe's next visit"], ['next_visit', "how much is Jane Doe's next visit"],
+    ['next_visit', 'when is the March visit for Jane Doe'], ['next_visit', "when is Jane Doe's next pest visit"], ['next_visit', 'when is Jane Doe next and what does she owe'], ['next_visit', 'is Jane Doe booked on Tuesday'], ['next_visit', "when was Jane Doe's last visit"], ['next_visit', "who's doing Jane Doe's next visit"], ['next_visit', "how much is Jane Doe's next visit"],
   ])("another question, whatever the model made of it: %s, %s", async (action, words) => {
     expect((await check(words, { action, ...(action === 'next_visit' ? { person: 'Jane Doe' } : {}) })).kind).toBe('full_bar');
   });

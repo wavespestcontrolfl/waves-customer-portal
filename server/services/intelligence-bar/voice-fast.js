@@ -20,6 +20,7 @@ const Words = require('./voice-words');
 const Question = require('./voice-question');
 const { saidExactly } = require('./voice-exact');
 const { nextStop, mySchedule, nextVisit, clockText } = require('./voice-answers');
+const { unknownWords } = require('./voice-known-words');
 const { holdsCode } = require('./house-note-tools');
 const { isPlacedOrLegacyDateOnly, placedOrLegacySql } = require('../stops-ahead');
 const { ACTIONS, SCHEMA, SYSTEM, UNITS, modelInput, longDay } = require('./voice-fields');
@@ -35,7 +36,8 @@ const CODES = { gate_code: 'property_gate_code', community_gate_code: 'neighborh
 const dollars = (n) => `$${Number(n).toFixed(2).replace(/\.00$/, '')}`;
 
 const bar = (reason) => ({ kind: 'full_bar', reason });
-const ask = (reason, question, choices = []) => ({ kind: 'ask', reason, question, choices: [...new Set(choices)].slice(0, 4) });
+const CHOICES = 4;
+const ask = (reason, question, choices = []) => ({ kind: 'ask', reason, question, choices: [...new Set(choices)].slice(0, CHOICES) });
 const reply = (text) => ({ kind: 'answer', reply: text });
 const norm = (value) => String(value || '').toLowerCase().replace(/[’']s\b/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 const saidIn = (value, words) => {
@@ -82,7 +84,7 @@ async function comingVisits(customerId, now = new Date()) {
   const { liveStops } = require('../visit-tech-relay');
   const rows = await liveStops(db('scheduled_services').where({ customer_id: customerId }).where('scheduled_date', '>=', etDateString(now)), db)
     .whereRaw(placedOrLegacySql()).orderBy([{ column: 'scheduled_date' }, { column: 'window_start' }]).limit(60)
-    .select('id', 'scheduled_date', 'window_start', 'service_type');
+    .select('id', 'scheduled_date', 'window_start', 'service_type', 'property_id');
   return rows.map((row) => ({ ...row, date: dateOnlyString(row.scheduled_date), time: String(row.window_start || '').slice(0, 5) }));
 }
 
@@ -156,7 +158,8 @@ async function findCustomer(fields, words, screen, find, chosenId) {
   if (one) return asCustomer(one);
   const label = (c) => [nameOf(c), c.address_line1, c.city].filter(Boolean).join(', ');
   if (new Set(found.map(label)).size < found.length) return bar('people_look_the_same');
-  return { ...ask('two_people', `More than one customer is named ${fields.person}. Which one?`, found.map(label)), people: found.slice(0, 4).map((c) => c.id) };
+  if (found.length > CHOICES) return bar('too_many_people');
+  return { ...ask('two_people', `More than one customer is named ${fields.person}. Which one?`, found.map(label)), people: found.map((c) => c.id) };
 }
 
 // Words that name a visit in a way this file does not follow ("her March visit", "the last one", "both visits"). Without
@@ -166,7 +169,6 @@ const OTHER_VISIT = new RegExp(`\\b(?:(?:last|final|second|third|fourth|fifth|2n
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 // "Her March visit", "the January lawn visit": the month names the visit, it is not the day to move it to.
 const MONTH_VISIT = new RegExp(`\\b(${MONTHS.join('|')}) (?=(?:(?!to |for |on )[a-z]+ )?(?:visit|appointment|stop|service)\\b)`, 'i');
-const A_MONTH = new RegExp(`\\b(?:${MONTHS.join('|')})\\b`, 'i');
 const monthOfVisit = (words) => { const m = MONTH_VISIT.exec(words); return m ? MONTHS.indexOf(m[1].toLowerCase()) + 1 : null; };
 const MANY_VISITS = /\b(?:visits|appointments|stops|all|every|each|everything|rest of)\b/;
 const ONE_PRICE = new RegExp(`\\b(?:(?:next|first|upcoming) (?:[a-z]+ ){0,2}${VISIT}|just|only|once|one time|this time)\\b`);
@@ -326,14 +328,14 @@ function alreadyBooked(fields, words, visits) {
   return same ? ask('already_booked', `There is already a visit: ${visitText(same)}. Move that one, or book another?`, ['Move that one', 'Book another']) : null;
 }
 
-// "Cancel her visit" is one visit. "Cancel Jane Doe" or "her plan" may mean everything she has, and a word about who is
-// told, the bill or a new day is more than the card's own question: today's path.
-const CANCELS = /\b(?:cancel|cancell?ed|call off|take\b.*\boff|remove|drop)\b/;
+// "Cancel her visit" is one visit. "Cancel Jane Doe" may mean everything she has: today's path. So is a question, and any
+// word that is not understood (voice-known-words.js): who is told, the bill, a condition, her plan.
+const CANCELS = /\b(?:cancel|cancell?ed|call (?:\w+ ){0,4}off|take\b.*\boff|remove|drop|scratch|kill)\b/;
+const A_QUESTION = /^(?:(?:uh|um|hey|so|ok|okay|and|waves) )*(?:is|are|has|have|did|was|were|do|does)\b/;
 const ONE_VISIT = /\b(?:visit|appointment|stop)\b/;
-const MORE_THAN_THE_VISIT = /\b(?:did|was|were|already|should|why|who|maybe|think|plan|account|membership|subscription|contract|program|services|text|texts|texting|tell|telling|notify|notifying|message|letting|know|call|fee|charge|refund|credit|bill|because|rebook|new)\b/;
 function cancelsOneVisit(words, { said, pointed }) {
   const plain = norm(words);
-  return CANCELS.test(plain) && !MORE_THAN_THE_VISIT.test(plain.replace(/\bcall off\b/, ''))
+  return CANCELS.test(plain) && !A_QUESTION.test(plain)
     && Boolean(ONE_VISIT.test(plain) || pointed || said.currentDay || said.currentTime);
 }
 const HOUSE_NOTE = /\b(?:house|home) notes?\b/;
@@ -356,11 +358,12 @@ const BUILD = {
     return note ? call('add_house_note', { customer_id: customer.id, note }) : bar('note_not_exact');
   },
   async cancel_visit(fields, ctx) {
+    if (unknownWords('cancel_visit', { ...ctx, fields, words: monthOfVisit(ctx.words) ? ctx.words.replace(MONTH_VISIT, '') : ctx.words }).length) return bar('word_not_known');
     return cancelsOneVisit(ctx.words, ctx) ? call('cancel_appointment', { appointment_id: ctx.visit.id }) : bar('cancel_what');
   },
   async next_visit(fields, { customer, visits, words, now }) {
     const day = Words.daysIn(Words.fold(words), now); // "her March visit", "is she booked Tuesday": not the next one
-    if (OTHER_QUESTION.next_visit.test(words) || A_MONTH.test(words) || day.days.length || day.unsupported) return bar('another_question');
+    if (day.days.length || day.unsupported || unknownWords('next_visit', { words, fields, customer, now }).length) return bar('another_question');
     return reply(nextVisit(customer, visits, fields.service, (v) => sameService(v, fields.service)));
   },
   async move_visit(fields, { said, visit }) {
@@ -412,6 +415,7 @@ const STOCK = {
 };
 const ON_A_VISIT = new Set(['move_visit', 'assign_technician', 'cancel_visit']);
 const NEEDS_VISITS = new Set([...ON_A_VISIT, 'visit_price', 'next_visit']);
+const REALLY_BOOKED = new Set(['cancel_visit', 'next_visit']); // what is read aloud as the next one is what is canceled
 const MOVES = /\b(?:move|push|bump|slide|shift|reschedule|change)\b/i;
 const WITH_A_DAY = new Set([...ON_A_VISIT, 'book_visit']);
 
@@ -421,7 +425,7 @@ async function addVisits(fields, ctx, find) {
   const pointed = pointsAtVisit(ctx.words, ctx.customer, ctx.screen);
   if (pointed.kind) return pointed;
   ctx.pointed = pointed;
-  ctx.visits = await (fields.action === 'next_visit' ? find.comingVisits : find.openVisits)(ctx.customer.id, ctx.now);
+  ctx.visits = await (REALLY_BOOKED.has(fields.action) ? find.comingVisits : find.openVisits)(ctx.customer.id, ctx.now);
   if (!ON_A_VISIT.has(fields.action)) return null;
   const picked = pickVisit(ctx.visits, fields, { ...ctx.said, pointed, next: NEXT_VISIT.test(norm(ctx.words)) }, ctx.screen);
   ctx.visit = picked.visit;
@@ -466,7 +470,6 @@ const AFTER_THIS_ONE = /\b(?:after|once|when) (?:this(?: (?:one|stop|house|visit
 const OTHER_QUESTION = {
   next_stop: new RegExp(`\\bafter\\b|\\b(?:once|last|first|second|third|previous|before|yesterday|how|why|owe|price|code)\\b|\\b(?!today)${DAY_WORD}\\b|${SOMEBODYS}`, 'i'),
   my_schedule: new RegExp(`\\b(?:weeks?|weekend|months?|days|(?<!new )year|yesterday|was|did|how much|how long|make|made|open|free|room|fit)\\b|\\bnext (?!${DAY_WORD})|${SOMEBODYS}`, 'i'),
-  next_visit: /\b(?:last|previous|was|did|been|who|whose|why|how|after|price|cost|owe|every|all|first|second)\b/i,
 };
 
 /** What is left of his own day, or another day of his. A day that is over has no open stops to tell. */
