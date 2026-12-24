@@ -426,6 +426,20 @@ describe('checkKeyword', () => {
     expect(dash.summary).toEqual({ total: 6, checked: 5, onPageOne: 3, improving: 1, declining: 1, stable: 1, inMapPack: 0 });
   });
 
+  test('getDashboard counts a Search Console stand-in position as page one only inside the first ten', async () => {
+    const standIn = (organic_position) => [{
+      check_date: '2026-12-20', organic_position, map_pack_position: null,
+      serp_features: JSON.stringify({ fallback: 'gsc' }), ai_overview_cited: false, competitor_positions: [],
+    }];
+    const keywords = ['far', 'near'].map((id) => ({ id: `kw-${id}`, keyword: `lawn care ${id} town`, primary_city: 'Bradenton', priority: 1 }));
+
+    const dash = await dashboardAt('2026-12-20T15:00:00Z', keywords, { 'kw-far': standIn(42), 'kw-near': standIn(7) });
+
+    // Both keep their number; only the one inside the first ten is counted as on page one.
+    expect(dash.rankings.map((r) => r.currentPosition)).toEqual([42, 7]);
+    expect(dash.summary).toMatchObject({ total: 2, checked: 2, onPageOne: 1 });
+  });
+
   test('reuses an already-populated same-day snapshot without calling DataForSEO or counting as newly tracked', async () => {
     const db = require('../models/db');
     const kwP1 = { id: 'kw-p1', keyword: 'pest control bradenton', primary_city: 'Bradenton', priority: 1 };

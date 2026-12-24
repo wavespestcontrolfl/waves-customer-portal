@@ -323,6 +323,15 @@ const NO_CHECK = Object.freeze({ check_date: null });
 const IMPROVED = new Set(['improving', 'new']);
 const DECLINED = new Set(['declining', 'lost']);
 
+// A results-page check reads page one only, so any position it stores is on
+// it. The Search Console stand-in (no results page to read) stores an average
+// position that can be far past it.
+function isOnPageOne(row) {
+  const position = row.currentPosition;
+  if (!position) return false;
+  return parseSerpFeatures(row.serpFeatures)?.fallback !== 'gsc' || position <= 10;
+}
+
 const inFlightKeywordClaims = new Map();
 const dailyAlertSerial = new Map();
 
@@ -655,7 +664,7 @@ class RankTracker {
       summary: {
         total: rankings.length,
         checked: count(r => r.checkedOn),
-        onPageOne: count(r => r.currentPosition),
+        onPageOne: count(isOnPageOne),
         improving: count(r => IMPROVED.has(r.movement)),
         declining: count(r => DECLINED.has(r.movement)),
         stable: count(r => r.movement === 'stable'),
