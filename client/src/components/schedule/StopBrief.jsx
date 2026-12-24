@@ -207,7 +207,7 @@ function MoreBrief({ services, memberBits, byService, failed, fullBriefHref, onO
   );
 }
 
-export default function StopBrief({ services, fullBriefHref, onOpenDetails }) {
+export default function StopBrief({ services, fullBriefHref, onOpenDetails, children }) {
   const [open, setOpen] = useState(false);
   const { byService, failed } = useStopBriefs(services);
   const memberBits = services.map((service) => ({ service, facts: byService[service.id]?.brief?.facts }));
@@ -231,6 +231,7 @@ export default function StopBrief({ services, fullBriefHref, onOpenDetails }) {
         <MoreBrief services={services} memberBits={memberBits} byService={byService} failed={failed}
           fullBriefHref={fullBriefHref} onOpenDetails={onOpenDetails} />
       )}
+      {open && children}
       <button type="button" className="stop-brief-toggle u-focus-ring" aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? 'Show less' : 'Show more'}
         <ChevronDown size={18} aria-hidden="true" style={open ? { transform: 'rotate(180deg)' } : undefined} />
