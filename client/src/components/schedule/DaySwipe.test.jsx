@@ -7,11 +7,12 @@ import { HoldUntilFresh } from '../../hooks/usePhoneListReturn';
 import { forgetLastLists, keepLastList } from '../../lib/adminReadCache';
 
 const day = (date, name) => ({ date, services: [{ id: date, customerName: name, technicianId: 't1' }], technicians: [], weather: { temp: 70 } });
-const List = ({ date, services, held, dayWeather, onEdit }) => (
+const List = ({ date, services, held, dayWeather, reminders = [], onEdit }) => (
   <HoldUntilFresh held={held}>
     <button onClick={() => onEdit(date)}>{services[0].customerName}</button>
     <span data-testid={`weather-${date}`}>{dayWeather?.weatherTemp}</span>
     <div style={{ overflowX: 'auto' }} data-testid={`row-${date}`}>Buttons</div>
+    <ul>{reminders.map((r) => <li key={r.id}>{r.title}</li>)}</ul>
     <input aria-label={`Note ${date}`} />
   </HoldUntilFresh>
 );
@@ -24,7 +25,8 @@ function Page({ held = false }) {
   return (
     <DaySwipe date={date} fresh={!held} onSelect={(next) => { picked(next); setDate(next); }} warmDay={warmDay}
       stopScope="mine" verifiedRole="admin" staffId="t1">
-      <List date={date} services={day(date, `Visit on ${date}`).services} held={held} onEdit={onEdit} />
+      <List date={date} services={day(date, `Visit on ${date}`).services} held={held} onEdit={onEdit}
+        reminders={[{ id: 'r1', title: 'Reminder of the open day', status: 'active' }]} />
     </DaySwipe>
   );
 }
@@ -79,6 +81,18 @@ it('shows the next day beside a left swipe and opens it on release', () => {
   expect(picked.mock.calls).toEqual([['2026-12-25']]);
   expect(screen.queryByTestId('day-beside')).toBeNull();
   expect(visit().closest('.relative').style.transform).toBe('');
+});
+
+it("shows that day's own active reminders, never the open day's", () => {
+  keepLastList('day:2026-12-25', { ...day('2026-12-25', 'Casey Sample'), calendarReminders: [
+    { id: 'r2', title: 'Call the supplier', status: 'active' }, { id: 'r3', title: 'Finished one', status: 'completed' },
+  ] });
+  render(<Page />);
+  drag(visit(), [300, 300], [120, 300]);
+  const { textContent } = screen.getByTestId('day-beside');
+  expect(textContent).toContain('Call the supplier');
+  expect(textContent).not.toContain('Finished one');
+  expect(textContent).not.toContain('Reminder of the open day');
 });
 
 it('opens the day before on a right swipe, and says when that day is not here yet', () => {

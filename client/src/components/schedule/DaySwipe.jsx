@@ -32,7 +32,7 @@ function previewOf(list, day, { date, stopScope, verifiedRole, staffId }) {
     onlyTechId: scoped.onlyTechId, technicians: day.technicians || [], bookingHours: day.bookingHours || null,
     dayPlan: { range, finishTime: isETToday(date) && finishTimeOf(range.remainingMin), showRevenue: isAdminRole },
     dayWeather: dayWeatherOf(day), scheduleBlocks: day.scheduleBlocks || [], dayDriveMinutes: day.dayDriveMinutes ?? null,
-    reminders: mergeScheduleFeedReminders(list.props.reminders || [], day.calendarReminders || []),
+    reminders: mergeScheduleFeedReminders([], day.calendarReminders),
   });
 }
 
