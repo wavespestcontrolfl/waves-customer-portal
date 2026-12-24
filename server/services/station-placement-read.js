@@ -17,6 +17,7 @@ const VIEW_PX = 1024;
 const MAP = Object.freeze({ width: 640, height: 340, zoom: 20 });
 const PIN_RADIUS = 0.035;
 const HIDDEN_TENTHS = 5;
+const MAX_OUTPUT_TOKENS = 4000;
 const EDGE = 0.02;
 const MIN_HOUSE_SQFT = 300;
 // The roof-read's Sarasota source covers only the city; the county's own covers all of it.
@@ -126,7 +127,7 @@ async function buildRead({ lat: rawLat, lng: rawLng, county }) {
     frame: { lat, lng, source: source.source, x: centre.x, y: centre.y },
     request: {
       contents: [{ role: 'user', parts: [{ inline_data: { mime_type: 'image/jpeg', data: image.toString('base64') } }, { text: prompt(!!outline) }] }],
-      generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, maxOutputTokens: 4000, thinkingConfig: { thinkingLevel: 'LOW' } },
+      generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, maxOutputTokens: MAX_OUTPUT_TOKENS, thinkingConfig: { thinkingLevel: 'LOW' } },
     },
   };
 }
@@ -187,4 +188,4 @@ function readSpots(answer, { frame, program, quoted = null }) {
   return { spots };
 }
 
-module.exports = { buildRead, readSpots };
+module.exports = { buildRead, readSpots, MAX_OUTPUT_TOKENS };

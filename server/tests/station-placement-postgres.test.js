@@ -19,10 +19,11 @@ jest.mock('../services/admin-alert-compose', () => {
 });
 const mockLedger = jest.fn(async (_provider, _model, fn) => fn());
 jest.mock('../services/llm-dispatch-metrics', () => ({ ...jest.requireActual('../services/llm-dispatch-metrics'), ledgerCall: (...a) => mockLedger(...a) }));
+let mockPrice;
 jest.mock('../services/llm-cost', () => {
   const actual = jest.requireActual('../services/llm-cost');
   const model = require('../config/models').GEMINI_STATION_PLACEMENT;
-  return { ...actual, loadPrices: async () => ({ map: new Map([[actual.normalizeModelId(model), { input: 1.5, output: 7.5, cacheRead: null, cacheWrite: null, reasoning: null, tiers: [] }]]) }) };
+  return { ...actual, loadPrices: async () => ({ map: new Map(mockPrice ? [[actual.normalizeModelId(model), mockPrice]] : []) }) };
 });
 
 const sharp = require('sharp');
@@ -41,7 +42,7 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
   let photo;
   let services;
   const realFetch = global.fetch;
-  const google = { posts: [], reply: null, postStatus: 200, photoStatus: 200 };
+  const google = {};
 
   beforeAll(async () => {
     database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL });
@@ -59,14 +60,15 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     process.env.GEMINI_API_KEY = 'test-key';
     // Only this suite's own visits may be picked up.
     await trx('scheduled_services').whereIn('status', ['pending', 'confirmed']).update({ status: 'cancelled' });
-    Object.assign(google, { posts: [], reply: null, postStatus: 200, photoStatus: 200 });
+    Object.assign(google, { posts: [], reply: null, postStatus: 200, readStatus: 200, photoStatus: 200 });
+    mockPrice = { input: 1.5, output: 7.5, cacheRead: null, cacheWrite: null, reasoning: null, tiers: [] };
     global.fetch = jest.fn(async (url, opts = {}) => {
       const to = String(url);
       const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
       if (to.includes('FeatureServer')) return json({ features: [] });
       if (to.includes('generativelanguage')) {
         if (opts.method === 'POST') { google.posts.push(JSON.parse(opts.body)); return json({ name: `batches/${google.posts.length}` }, google.postStatus); }
-        return json(google.reply || { metadata: { state: 'BATCH_STATE_RUNNING' } });
+        return json(google.reply || { metadata: { state: 'BATCH_STATE_RUNNING' } }, google.readStatus);
       }
       return { ok: google.photoStatus < 400, status: google.photoStatus, arrayBuffer: async () => photo };
     });
@@ -133,11 +135,19 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     expect(mockAlerts).toHaveLength(1);
   });
 
-  test('calls still out count toward the month at their ceiling', async () => {
+  test('a call out counts at the most it can cost (1.95 cents here), so three can never pass the cap', async () => {
     await trx('station_placement_plans').insert({ program: 'rodent', status: 'planned', cost_cents: 96 });
     for (let i = 0; i < 3; i += 1) await visit(await home());
     await runStationPlacement(NOON);
     expect(google.posts).toHaveLength(2);
+  });
+
+  test('a model with no known price is never called', async () => {
+    await visit(await home());
+    mockPrice = null;
+    await runStationPlacement(NOON);
+    expect(google.posts).toEqual([]);
+    expect(await plans()).toEqual([]);
   });
 
   test('a call that may have been billed is never sent again; a refused one or a missing photo is tried later', async () => {
@@ -152,13 +162,16 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     await runStationPlacement(NOON);
     await runStationPlacement(NOON);
     expect(google.posts).toHaveLength(2);
-    expect(await plans()).toMatchObject([{ scheduled_service_id: id, status: 'blank', reason: 'no_answer', cost_cents: '1.500' }]);
+    expect(await plans()).toMatchObject([{ scheduled_service_id: id, status: 'blank', reason: 'no_answer', cost_cents: '1.950' }]);
     expect(mockAlerts).toMatchObject([{ headline: 'Schedule — Sample: rodent station map is blank', opts: { dedupeKey: `station-placement:${id}:rodent`, metadata: { scheduledServiceId: id } } }]);
   });
 
-  test('an answer that never comes leaves the map blank after a day', async () => {
+  test('an answer that never comes, or can\'t be read, leaves the map blank after a day', async () => {
     await visit(await home());
     await runStationPlacement(NOON);
+    google.readStatus = 404;
+    await runStationPlacement(NOON);
+    expect(await plans()).toMatchObject([{ status: 'submitted' }]);
     await trx('station_placement_plans').update({ created_at: new Date(NOON.getTime() - 25 * 3600 * 1000) });
     await runStationPlacement(NOON);
     expect(await plans()).toMatchObject([{ status: 'blank', reason: 'no_answer' }]);
@@ -186,6 +199,14 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     expect(byProgram.rodent.spots).toHaveLength(6);
     expect(byProgram.termite.spots.length).toBeGreaterThan(9);
     expect(mockAlerts.map((alert) => alert.headline)).toEqual(['Schedule — Sample: more stations than quoted']);
+  });
+
+  test('a visit switched to the other program is asked about for that program', async () => {
+    const id = await visit(await home());
+    await runStationPlacement(NOON);
+    await trx('scheduled_services').where({ id }).update({ service_id: services.termite_bait.id, service_type: services.termite_bait.name });
+    await runStationPlacement(NOON);
+    expect((await plans()).map((p) => p.program).sort()).toEqual(['rodent', 'termite']);
   });
 
   test('outside 7 AM to 8 PM nothing runs', async () => {
