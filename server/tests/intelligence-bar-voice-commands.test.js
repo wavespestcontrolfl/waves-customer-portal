@@ -263,7 +263,7 @@ test('a callback is not the regular visit', async () => {
 
 test('"next" with a long name of the service is the next one, whichever is open; a question cancels nothing', async () => {
   const words = 'cancel her next quarterly pest control visit';
-  const screen = 'jane:jane-pest-2';
+  const screen = 'jane-pest-2';
   const over = { screen, find: World.find };
   expect((await check(words, { action: 'cancel_visit', open_record: true, service: 'quarterly pest control' }, over)).toolUse?.input.appointment_id).toBe('jane-pest');
   expect((await check('Jane Doe, is her appointment canceled?', { action: 'cancel_visit', person: 'Jane Doe' })).kind).toBe('full_bar');
