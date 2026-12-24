@@ -37,26 +37,34 @@ const publicConfidence = (value) => oneOf(CONFIDENCES, value);
 
 /**
  * Each stored finding with the customer label it may carry. A confidence that
- * is missing or not one of ours is null, and its label never names a cause. A
- * severity is read the same way, so the ranking sees what the page prints.
+ * is missing or not one of ours is null, and its label never names a cause. Its
+ * severity prints only when it is one of ours, and ranks (weight) as the builder
+ * reads it, so one stored in older words still counts.
  */
 function labeledFindings(diagnosis) {
   const stored = (diagnosis || {}).findings;
   return (Array.isArray(stored) ? stored.filter(Boolean) : []).map((finding) => {
-    const confidence = publicConfidence(finding.confidence);
     // Read at call time: lawn-diagnostic-report requires this module.
-    return { ...finding, confidence, severity: oneOf(SEVERITIES, finding.severity), label: require('./lawn-diagnostic-report').safeConditionLabel(finding.name, confidence || 'unknown') };
+    const { normalizeSeverity, safeConditionLabel } = require('./lawn-diagnostic-report');
+    const confidence = publicConfidence(finding.confidence);
+    return {
+      ...finding,
+      confidence,
+      severity: oneOf(SEVERITIES, finding.severity),
+      weight: normalizeSeverity(finding.severity),
+      label: safeConditionLabel(finding.name, confidence || 'unknown'),
+    };
   }).filter((finding) => finding.label);
 }
 
 // The order buildDiagnosis picks the main finding by: severity, then confidence.
 function stronger(a, b) {
-  return (rank(SEVERITY_RANK, a.severity) - rank(SEVERITY_RANK, b.severity)
+  return (rank(SEVERITY_RANK, a.weight) - rank(SEVERITY_RANK, b.weight)
     || rank(CONFIDENCE_RANK, a.confidence) - rank(CONFIDENCE_RANK, b.confidence)) > 0;
 }
 
 /**
- * Findings ({ label, severity, confidence, ... }) grouped by how they read, in
+ * Labeled findings (labeledFindings) grouped by how they read, in
  * first-seen order: [{ lead, members }]. The lead is the strongest one and
  * speaks for the group with its OWN confidence, so a severe finding the photos
  * only hint at never borrows the certainty of a milder one.

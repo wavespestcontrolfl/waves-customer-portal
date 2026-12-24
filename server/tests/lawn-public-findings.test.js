@@ -150,6 +150,21 @@ describe('findings that read the same are listed once', () => {
     expect(buildPublicLawnReport(hidden).overall_status).toBe(before);
   });
 
+  test('a severe finding stored in old words still speaks for its line', () => {
+    const contract = contractOf(FOUR);
+    contract.diagnosis.findings = [{ name: 'Turf color stress', confidence: 'low', severity: 'mild' }, { name: 'Yellowing turf', confidence: 'low', severity: 'high' }];
+    expect(buildPublicLawnReport(rowOf(contract)).findings.map((f) => f.name)).toEqual(['color and nutrient stress']);
+    expect(describeEdits('lawn', rowOf(contract)).findings.map((f) => f.label)).toEqual(['color and nutrient stress']);
+  });
+
+  test.each([[['high']], ['certain'], [{}]])('a report whose own confidence is %p names no cause in its summary or main finding', (confidence) => {
+    const contract = contractOf([{ name: 'Chinch bugs', confidence: 'high', severity: 'severe' }]);
+    contract.customer_summary = 'Chinch bugs are damaging the front lawn.';
+    contract.diagnosis.confidence = confidence;
+    const page = buildPublicLawnReport(rowOf(contract));
+    expect(`${page.summary} ${page.primary_finding}`).not.toMatch(/chinch/i);
+  });
+
   test('nor do the summary and main finding, when the main finding has no usable confidence', () => {
     const contract = contractOf(FOUR);
     contract.customer_summary = 'Chinch bugs are damaging the front lawn.';

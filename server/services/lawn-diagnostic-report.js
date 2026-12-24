@@ -1235,6 +1235,7 @@ module.exports = {
   normalizeFindings,
   normalizeProductLabelConstraints,
   normalizeProducts,
+  normalizeSeverity,
   runQaSafetyCheck,
   scrubCustomerText,
   safeConditionLabel,

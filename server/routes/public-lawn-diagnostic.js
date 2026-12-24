@@ -141,6 +141,19 @@ function publicExpectations(expectations, findings) {
   };
 }
 
+// Gate the hero summary + primary label by the MORE CONSERVATIVE of the top-level
+// diagnosis confidence and the matching primary finding's own confidence. A stale or
+// inconsistent contract (diagnosis.confidence 'high' but the primary finding 'low')
+// must not publish a named pest in the hero just because the top-level value is high.
+// Either one that is not a confidence of ours counts as unknown.
+function heroConfidenceOf(diagnosis) {
+  const read = (value) => publicConfidence(value) || 'unknown';
+  const primaryRow = Array.isArray(diagnosis.findings)
+    ? diagnosis.findings.find((f) => f && f.name === diagnosis.primary_finding)
+    : null;
+  return lowerConfidence(diagnosis.confidence == null ? null : read(diagnosis.confidence), primaryRow && read(primaryRow.confidence));
+}
+
 /**
  * Whitelist a stored diagnostic into the customer-facing report payload.
  * Pure + exhaustive allowlist: only the fields named here ever leave the server.
@@ -165,16 +178,7 @@ function buildPublicLawnReport(diagnostic = {}, { photoCount = null } = {}) {
     || (typeof contact.name === 'string' ? contact.name.trim().split(/\s+/)[0] : null)
     || null;
 
-  // Gate the hero summary + primary label by the MORE CONSERVATIVE of the top-level
-  // diagnosis confidence and the matching primary finding's own confidence. A stale or
-  // inconsistent contract (diagnosis.confidence 'high' but the primary finding 'low')
-  // must not publish a named pest in the hero just because the top-level value is high.
-  const primaryRow = Array.isArray(diagnosis.findings)
-    ? diagnosis.findings.find((f) => f && f.name === diagnosis.primary_finding)
-    : null;
-  const heroConfidence = lowerConfidence(diagnosis.confidence, primaryRow && (publicConfidence(primaryRow.confidence) || 'unknown'));
-
-
+  const heroConfidence = heroConfidenceOf(diagnosis);
   const newSod = newSodLine(contract);
 
   return {
