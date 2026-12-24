@@ -37,7 +37,7 @@ function ReplyStatus({ email, editor, busy, wordsPending }) {
     {feedback?.messageId === email.id && <ActionFeedback error={feedback.error} className="mt-2">{feedback.message}</ActionFeedback>}
     <ScheduleUnconfirmed editor={editor} replyId={email.id} className="mt-2" />
     {editor.draftError?.messageId === email.id && <ActionFeedback error className="mt-2">Could not create an AI draft. Your text is still here.</ActionFeedback>}
-    {draftWaits && <ActionFeedback className="mt-2">Draft ready. Tap AI draft to put it in your reply.</ActionFeedback>}
+    {draftWaits && <ActionFeedback className="mt-2">Draft ready. Tap the box, then AI draft, to put it in your reply.</ActionFeedback>}
     {editor.draftResult && <DraftLoaded draft={editor.draftResult} editor={editor} disabled={busy || wordsPending} />}
   </>;
 }
@@ -62,7 +62,7 @@ function ReplyEditor({ active, email, mailbox, editor, busy, wordsPending }) {
     onInsertLink={(link) => setText(appendStaticLinkClause(text, link))}
     editor={editor} replyId={email.id}
     tools={<Button onClick={() => editor.handleAiDraft(email, mailbox.isSelected)} loading={editor.drafting === email.id} disabled={busy || wordsPending || Boolean(editor.drafting)}>AI draft</Button>}
-    placeholder="Type your reply…" field={{ "aria-label": "Reply" }} />;
+    placeholder="Type your reply…" aria-label="Reply" />;
 }
 
 function ReplyCopies({ email, mailbox, editor, busy }) {

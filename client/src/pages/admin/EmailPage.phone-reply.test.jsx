@@ -55,7 +55,10 @@ async function openEmail(width) {
 async function openReply() {
   await openEmail(390);
   fireEvent.click(screen.getByRole("button", { name: "Reply", exact: true }));
-  return screen.findByRole("dialog", { name: "Reply to Avery Sample" });
+  const dialog = await screen.findByRole("dialog", { name: "Reply to Avery Sample" });
+  // The box shows its buttons once it is tapped.
+  fireEvent.focus(within(dialog).getByRole("textbox", { name: "Reply" }));
+  return dialog;
 }
 
 it("adds spoken words to the text as it is when they arrive, and sends them", async () => {
@@ -151,6 +154,7 @@ it("keeps the mic when the phone turns sideways, until the reply is closed", asy
 
 it("keeps the mic when the phone turns upright, until the words land", async () => {
   await openEmail(844);
+  fireEvent.focus(screen.getByRole("textbox", { name: "Reply" }));
   const mic = screen.getByRole("button", { name: "Talk to text" });
   act(() => setDictationPending("fixture", true));
   turnTo(390);
@@ -168,7 +172,8 @@ it("puts the reply away for ten seconds, and Undo brings it back unsent", async 
   try {
     fireEvent.click(dialog.getByRole("button", { name: "Send" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Resume reply" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Resume reply" })).not.toBeInTheDocument();
+    expect(screen.getByText("Sending to Avery Sample")).toBeInTheDocument();
     act(() => vi.advanceTimersByTime(9900));
     expect(sends).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
@@ -184,4 +189,16 @@ it("puts the reply away for ten seconds, and Undo brings it back unsent", async 
     expect(screen.getByText("Reply sent.")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   } finally { vi.useRealTimers(); }
+});
+
+it("shows the box's buttons only once it is tapped, even over words already in it", async () => {
+  const dialog = within(await openReply());
+  fireEvent.change(dialog.getByRole("textbox", { name: "Reply" }), { target: { value: "Half a reply" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Close reply" }));
+  fireEvent.click(screen.getByRole("button", { name: "Resume reply" }));
+  const back = within(screen.getByRole("dialog")), names = ["AI draft", "Quick Links", "Attach", "Talk to text"];
+  expect(back.getByRole("textbox", { name: "Reply" })).toHaveValue("Half a reply");
+  for (const name of names) expect(back.queryByRole("button", { name })).not.toBeInTheDocument();
+  fireEvent.focus(back.getByRole("textbox", { name: "Reply" }));
+  for (const name of names) expect(back.getByRole("button", { name })).toBeInTheDocument();
 });

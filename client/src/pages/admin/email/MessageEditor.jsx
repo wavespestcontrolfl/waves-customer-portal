@@ -13,21 +13,20 @@ import { FileList } from "./EmailFiles";
 // An email runs longer than a text: the box grows to here, then scrolls.
 const EMAIL_BOX_MAX_HEIGHT = 360;
 
-// The box a reply and a new email are written in, the same as Messages: only the Waves face at
-// rest, then its words and round buttons once tapped, and for as long as it holds words or files.
-// `field` goes to the text area (its id or accessible name); `tools` come first in the buttons.
-export default function MessageEditor({ active, busy, text, setText, customerId, recipient, onInsertLink, tools, editor, replyId = null, placeholder, field }) {
+// The box a reply and a new email are written in, the look of Messages: only the Waves face at rest.
+// Its buttons show once it is tapped, and never before, even over words already in it (owner 2026-12-24).
+// Anything else passed goes to the text area (its id or accessible name); `tools` come first in the buttons.
+export default function MessageEditor({ active, busy, text, setText, customerId, recipient, onInsertLink, tools, editor, replyId = null, placeholder, ...field }) {
   // Dictated words land after a transcription: they join the text as it is then.
   const textRef = useRef(text);
   textRef.current = text;
   const boxRef = useRef(null), inputRef = useRef(null);
   const [hearing, setHearing] = useState(false);
   const { open, stayOpen, onBlur } = useBoxInUse(boxRef, (target) => inOwnDialog(boxRef.current, target));
-  const files = editor.filesOf(replyId).length + editor.uploadsOf(replyId).length;
-  const inUse = open || hearing || Boolean(text.trim()) || files > 0;
+  const inUse = open || hearing;
   useAutoGrowTextarea(inputRef, text, EMAIL_BOX_MAX_HEIGHT);
   return <div data-own-mic="true" className="space-y-3">
-    <div ref={boxRef} className={`ask-bar ui-talk-composer ui-talk-composer--email${inUse ? " ask-bar--active" : ""}`} onFocus={stayOpen} onBlur={onBlur}>
+    <div ref={boxRef} className={`ask-bar ui-talk-composer ui-talk-composer--email${inUse || text.trim() ? " ask-bar--active" : ""}${hearing ? " ui-talk-composer--hearing" : ""}`} onFocus={stayOpen} onBlur={onBlur}>
       <div className="ask-bar__line">
         <WavesFace className="ask-bar__face" />
         <Textarea {...field} ref={inputRef} rows={1} value={text} onChange={(event) => setText(event.target.value)}

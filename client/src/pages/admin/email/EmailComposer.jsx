@@ -140,13 +140,11 @@ export default function EmailComposer({ active, editor, onSent }) {
           <Field id="email-compose-subject" label="Subject">
             <Input value={composeForm.subject} onChange={(event) => setComposeForm((form) => ({ ...form, subject: event.target.value }))} />
           </Field>
-          <div className="ui-field">
-          <label className="ui-label" htmlFor="email-compose-body">Message{!composeForm.forward && <span aria-hidden="true"> *</span>}</label>
-          <MessageEditor active={visible} busy={composeBusy} text={composeForm.body} recipient={composeForm.to} editor={editor}
-            setText={(body) => setComposeForm((form) => ({ ...form, body }))}
-            onInsertLink={(link) => setComposeForm((form) => ({ ...form, subject: form.subject.trim() || !link.subject ? form.subject : link.subject, body: appendStaticLinkClause(form.body, link) }))}
-            placeholder="Type your email…" field={{ id: "email-compose-body", required: !composeForm.forward }} />
-          </div>
+          <Field id="email-compose-body" label="Message" required={!composeForm.forward}>
+            <MessageEditor active={visible} busy={composeBusy} text={composeForm.body} recipient={composeForm.to} editor={editor} placeholder="Type your email…"
+              setText={(body) => setComposeForm((form) => ({ ...form, body }))}
+              onInsertLink={(link) => setComposeForm((form) => ({ ...form, subject: form.subject.trim() || !link.subject ? form.subject : link.subject, body: appendStaticLinkClause(form.body, link) }))} />
+          </Field>
           <ForwardedOriginal forward={composeForm.forward} />
           {!composeSending && <EmailSendOutcome attempt={editor.sendAttempts.compose} onResolve={outcome => editor.reconcileSend("compose", outcome)} />}
           {editor.sendFeedback.compose && <ActionFeedback error={editor.sendFeedback.compose.error}>{editor.sendFeedback.compose.message}</ActionFeedback>}
