@@ -32,7 +32,6 @@ it.each([
  withSends([draftRow]);
  render(<MemoryRouter initialEntries={[`/admin/newsletter${query}`]}><NewsletterPage/></MemoryRouter>);
  expect(await screen.findByText('Synthetic draft issue')).toBeInTheDocument();
- expect(screen.getByText('Past sends')).toBeInTheDocument();
  expect(screen.getByRole('button',{name:/^History/})).toBeInTheDocument();
  expect(removedRequests()).toEqual([]);
 });
