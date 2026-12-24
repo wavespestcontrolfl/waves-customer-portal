@@ -4,6 +4,7 @@
 const NON_SELECTIVE_RE = /\b(roundup|quik\s*pro|ranger\s*pro|glyphosate|diquat)\b/i;
 const SEDGEHAMMER_PLUS_RE = /\bsedge\s*hammer\s*(?:\+|plus)\b|halosulfuron[^a-z0-9]*5%/i;
 const FUSILADE_RE = /\bfusilade\b|fluazifop/i;
+const VENDRA_RE = /\bvendra\b/i;
 const RECOGNITION_RE = /\brecognition\b/i;
 const SURFACTANT_NAME_RE = /\b(surfactant|surf-?ac|90\/10|non-?ionic|nis)\b/i;
 
@@ -23,6 +24,7 @@ export function tankWarningsForRow(row, allRows = []) {
   if (FUSILADE_RE.test(name) && !rows.some((r) => RECOGNITION_RE.test(String(r?.name || '')))) {
     warnings.push('Fusilade II without Recognition injures St. Augustine. Mix only with Recognition in a dedicated sprayer.');
   }
+  if (VENDRA_RE.test(name)) warnings.push('Vendra II is for landscape beds only. Its label has no St. Augustine lawn use, with or without Recognition.');
   if (SEDGEHAMMER_PLUS_RE.test(name) && rows.some((r) => r !== row && isSurfactantRow(r))) {
     warnings.push('SedgeHammer+ already contains surfactant — remove extra nonionic surfactant from this tank.');
   }

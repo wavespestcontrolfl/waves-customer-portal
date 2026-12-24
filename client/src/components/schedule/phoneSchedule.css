@@ -25,6 +25,10 @@
   background: var(--waves-ice);
   color: var(--waves-ocean);
 }
+/* The day list slides sideways to the next day. Clip, not hidden, so its totals row still sticks. It fills
+   the screen under the day picker, so a day with few visits can be swiped too. */
+.phone-day-swipe { min-height: calc(100vh - 280px); margin-inline: -16px; padding-inline: 16px; overflow-x: clip; }
+.phone-day-beside { position: absolute; width: 100%; box-sizing: border-box; pointer-events: none; }
 .phone-day-stop {
   margin-block: 8px;
   border: 1px solid var(--border-default);

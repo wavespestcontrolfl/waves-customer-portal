@@ -333,6 +333,11 @@ describe("labelTargetLines", () => {
     expect(unclassified).toEqual([]);
   });
 
+  it("reads cutworms as a lawn pest, so Asenra opens on the three caterpillars its opening rate controls", () => {
+    const targets = ["Fall armyworms", "Tropical sod webworms", "Cutworms", "White grubs"];
+    expect(filterLabelTargetsForLine(targets, lines("Lawn Care")).slice(0, 3)).toEqual(targets.slice(0, 3));
+  });
+
   it("keeps the oleander caterpillar off a lawn visit", () => {
     const targets = ["Oleander caterpillar", "Armyworms", "Sod webworms"];
     expect(filterLabelTargetsForLine(targets, lines("Lawn Care"))).toEqual(["Armyworms", "Sod webworms"]);

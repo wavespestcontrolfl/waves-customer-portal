@@ -658,6 +658,10 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
 @media screen and (prefers-reduced-motion: no-preference) {
   .admin-shell-v2 [data-chart-draw="wait"] .waves-chart-mark { clip-path: inset(0 100% 0 0); }
   .admin-shell-v2 [data-chart-draw="go"] .waves-chart-mark { animation: waves-chart-draw 700ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+  /* Report charts (exhibits.jsx): columns rise, staggered by an inline delay. */
+  .admin-shell-v2 [data-chart-draw="wait"] .waves-chart-rise { opacity: 0; }
+  .admin-shell-v2 [data-chart-draw="go"] .waves-chart-rise { animation: waves-chart-rise 400ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+  .admin-shell-v2 figure [data-chart-draw="go"] .waves-chart-mark { animation-duration: 400ms; }
 }
 /* Rounded columns grow from the bottom; the slides of a chart card swipe sideways. */
 @media screen and (prefers-reduced-motion: no-preference) {
