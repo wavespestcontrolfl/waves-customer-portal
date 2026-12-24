@@ -26,6 +26,7 @@ describe('a text: his own words, cut from what he said', () => {
     ['Jane Doe needs a heads up, text her please unlock the gate', 'unlock the gate', 'Please unlock the gate'],
     ["please text Jane Doe please, we're late", "we're late", "We're late"],
     ['text Jane Doe Hi José!', 'Hi José!', 'Hi José!'], ['text Jane Doe your discount is 10%', 'your discount is 10%', 'Your discount is 10%'], ['text Jane Doe see you at gate #4', 'see you at gate 4', 'See you at gate #4'],
+    ["tell Jane Doe by text that we're close", "we're close", "We're close"], ["can you text Jane Doe that we're close", "we're close", "We're close"],
     ["text Jane Doe that we're on the way", "that we're on the way", "We're on the way"],
     ['tell Jane Doe that was a wasp nest', 'that was a wasp nest', 'That was a wasp nest'],
     ['let Jane Doe know we are 3.5 miles out', 'We are 3.5 miles out.', 'We are 3.5 miles out'],
@@ -42,6 +43,9 @@ describe('a text: his own words, cut from what he said', () => {
     ['a thing to send', 'text Jane Doe her gate code', 'her gate code'],
     ['a thing to send', 'text Jane Doe the invoice', 'the invoice'],
     ['a time to send it', "text Jane Doe at one that we'll be late", "we'll be late"],
+    ['a time to send it', "we'll be late, text Jane Doe at one", "we'll be late"],
+    ['his own "I can" lost', 'text Jane Doe I can be there at 3', 'be there at 3'],
+    ['"you need to" lost', 'text Jane Doe you need to let the dog in', 'let the dog in'],
     ['a request to Waves', 'text Jane Doe and ask her if the dog is inside', 'ask her if the dog is inside'],
     ['a request to Waves', 'text Jane Doe to see if she is home', 'see if she is home'],
     ['a condition', 'text Jane Doe when I am done', 'when I am done'],
@@ -64,6 +68,12 @@ describe('a text: his own words, cut from what he said', () => {
     ["text Mary Smith we're at 88 Lake Drive now", "we're at 88 Lake Drive now", '88 Lake Drive'],
   ])('a place in the message does not say which customer: %s', async (words, message, street) => {
     expect((await check(words, { ...text(message, 'Mary Smith'), street })).kind).not.toBe('action');
+  });
+  test('the last s is dropped only where it says whose visit it is', async () => {
+    const one = { ...World.customers.find((c) => c.id === 'jane'), id: 'alex', first_name: 'Alex', last_name: 'Adam' };
+    const find = { ...World.find, allCustomers: async () => [...World.customers, one] };
+    expect(await check("text Alex Adams I'm outside", text("I'm outside", 'Alex Adams'), { find })).toMatchObject({ kind: 'full_bar', reason: 'person_not_found' });
+    expect((await check('cancel Jane Does visit', { action: 'cancel_visit', person: 'Jane Does' })).toolUse.input.appointment_id).toBe('jane-pest');
   });
   test('more people than he can be asked about: no question about only some of them', async () => {
     const more = [1, 2, 3].map((n) => ({ ...World.customers.find((c) => c.id === 'mary1'), id: `mary-${n}`, address_line1: `${n} Test St` }));
@@ -173,7 +183,7 @@ describe('a cancellation is one visit', () => {
     ['cancel Jane Doe', {}], ["cancel Jane Doe's service", { service: 'service' }], ["cancel Jane Doe's plan visit", {}], ["cancel all of Jane Doe's visits", {}],
     ["cancel Jane Doe's visit and don't text her", {}], ["cancel Jane Doe's visit and charge the fee", {}], ["cancel Jane Doe's visit because she moved", {}],
     ["don't lose Jane Doe's visit", {}], ["Do not cancel Jane Doe's appointment tomorrow", { day: '2026-12-22' }], ["don't cancel Jane Doe's visit", {}], ["never cancel Jane Doe's visit tomorrow", { day: '2026-12-22' }],
-    ["cancel Jane Doe's visit without sending her an SMS", {}], ["cancel Jane Doe's visit quietly", {}], ["have we canceled Jane Doe's visit tomorrow", { current_day: '2026-12-22' }], ["cancel Jane Doe's lawn visit", {}], ["cancel Jane Doe's visit and call her", {}],
+    ["cancel Jane Doe's visit without sending her an SMS", {}], ["cancel Jane Doe's visit quietly", {}], ["cancel Jane Doe's pest and lawn visit", { service: 'pest and lawn' }], ["cancel Jane Doe's visit", { service: 'lawn' }], ["have we canceled Jane Doe's visit tomorrow", { current_day: '2026-12-22' }], ["cancel Jane Doe's lawn visit", {}], ["cancel Jane Doe's visit and call her", {}],
     ["cancel Jane Doe's visit tomorrow if it rains", { day: '2026-12-22' }], ["cancel Jane Doe's visit unless she calls", {}], ["did we cancel Jane Doe's visit tomorrow", { day: '2026-12-22' }],
     ["should I cancel Jane Doe's visit tomorrow", { day: '2026-12-22' }], ["I don't want you to go ahead and cancel Jane Doe's visit tomorrow", { day: '2026-12-22' }],
   ])("today's path: %s", async (words, over) => { expect((await check(words, cancel(over))).kind).toBe('full_bar'); });
@@ -238,7 +248,7 @@ describe('three questions answered by code', () => {
   test.each([
     ['my_schedule', 'what does my week look like'], ['my_schedule', "what's Miguel's schedule"], ['my_schedule', 'what did I do yesterday'], ['my_schedule', 'how much do I make today'],
     ['next_stop', "who's after my next stop"], ['next_stop', "what's my first stop tomorrow"], ['next_stop', "what's Miguel's next stop"], ['next_stop', 'how far is my next stop'],
-    ['next_visit', 'when is the March visit for Jane Doe'], ['next_visit', "when is Jane Doe's next pest visit"], ['next_visit', 'when is Jane Doe next and what does she owe'], ['next_visit', 'is Jane Doe booked on Tuesday'], ['next_visit', "when was Jane Doe's last visit"], ['next_visit', "who's doing Jane Doe's next visit"], ['next_visit', "how much is Jane Doe's next visit"],
+    ['next_visit', 'when is the March visit for Jane Doe'], ['next_visit', "when is Jane Doe's next pest visit"], ['next_visit', "when is Jane Doe's next visit at 1 PM"], ['next_visit', 'when is Jane Doe next and what does she owe'], ['next_visit', 'is Jane Doe booked on Tuesday'], ['next_visit', "when was Jane Doe's last visit"], ['next_visit', "who's doing Jane Doe's next visit"], ['next_visit', "how much is Jane Doe's next visit"],
   ])("another question, whatever the model made of it: %s, %s", async (action, words) => {
     expect((await check(words, { action, ...(action === 'next_visit' ? { person: 'Jane Doe' } : {}) })).kind).toBe('full_bar');
   });
@@ -280,6 +290,9 @@ describe("the answer to Waves' own question", () => {
     expect(Question.together(onScreen, 'yes please')).toEqual({ words: 'move to Thursday', customerId: 'tom' });
     expect(Question.together(onScreen, 'Jane Doe')).toEqual({ words: 'move to Thursday, Jane Doe' });
     expect(Question.together(question('no_day', { customerId: 'mary2' }), 'Thursday')).toEqual({ words: 'move Mary Smith to Tuesday at 2, Thursday', customerId: 'mary2' }); // picked one question earlier
+    const four = question('two_people', { people: ['a', 'b', 'c', 'd'], choices: ['Mary Smith, 1 Oak Street', 'Mary Smith, 2 Elm Street', 'Mary Smith, 3 Fig Street', 'Mary Smith, 4 Bay Street'] });
+    expect(Question.together(four, 'the second one')).toBeNull(); // four are not read aloud, so there is no second
+    expect(Question.together(four, 'Elm Street')).toMatchObject({ customerId: 'b' });
     expect(Question.together(question('day_unclear'), 'Wednesday')).toBeNull();
     expect(Question.together(question('already_booked'), 'book another')).toBeNull();
   });

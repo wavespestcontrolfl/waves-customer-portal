@@ -20,6 +20,22 @@ const A_THING = /^(?:her|his|their)\b|^(?:the|a|an|my|our)(?: \w+){1,2}$/;
 // "Ask her if the dog is inside", "when I am done", "about the invoice": told to Waves, not to the customer.
 const TOLD_TO_WAVES = /^(?:(?:ask|tell|remind|let|thank|warn|wish|give|invite|see|check|find out) (?:her|him|them|if|whether|when|what|where|which|how|about|for)|(?:something|anything)(?: \w+){0,2} (?:about|for|to|like|saying)|if|whether|about|when|once|after|before|as soon as|later)\b/;
 const notAMessage = (text) => A_THING.test(text) || TOLD_TO_WAVES.test(text);
+// The request has an order. "I need", "can you" stand before its verb, and after the person only these lead to a message:
+// "text Jane Doe I can be there at 3" says "I can" to the customer.
+const LEADS_IN = new Set('i you can could need want'.split(' '));
+const VERB = new Set('text texted send message sms tell let shoot drop give fire add put stick jot log make save keep leave write take'.split(' '));
+const PERSON = new Set(['her', 'him', 'them', 'customer']);
+const TO_THE_MESSAGE = new Set('that to saying say says and tell text texted send message sms note let her him them know please a quick needs gets heads up um uh so hey ok okay by over via as'.split(' '));
+
+/** Is every word before the message (or, when it came first, after it) part of the request, in its place? */
+function onlyTheRequest(kind, before, names) {
+  const verb = before.findIndex(({ word }) => VERB.has(word));
+  if (before.some(({ word }, i) => LEADS_IN.has(word) && verb >= 0 && i > verb && !names.has(word))) return false;
+  if (kind === 'note') return true; // "Jane Doe's place, new house note": staff words, many orders
+  const person = before.findLastIndex(({ word }) => names.has(word) || PERSON.has(word));
+  const gap = person < 0 ? [] : before.slice(person + 1);
+  return gap.every(({ word }, i) => TO_THE_MESSAGE.has(word) || (i === 0 && word === 'one')); // "the Venice one"
+}
 const POLITE = new Set(['please', 'thanks', 'thank', 'you', 'okay', 'ok']);
 
 // Takes "Jon Carver on River Road" off the front of the words.
@@ -60,12 +76,12 @@ function saidExactly(kind, value, words, known) {
   const [start] = starts;
   const isRequest = ({ word }) => ASKS[kind].has(word) || names.has(word);
   const after = said.slice(start + wanted.length);
-  if (/\bat one\b/i.test(words.slice(0, said[start].index))) return null; // "text her at one that ...": a time, and the card sends now
+  const { end } = said[start + wanted.length - 1];
+  if (/\bat one\b/i.test(`${words.slice(0, said[start].index)}|${words.slice(end)}`)) return null; // "text her at one that ...": a time, and the card sends now
   // The request comes first, or all of it comes after: "we're ten minutes out, send that as a text to Jane Doe".
-  if (!said.slice(0, start).every(isRequest) || !after.every(start ? ({ word }) => POLITE.has(word) : isRequest)) return null;
+  if (!said.slice(0, start).every(isRequest) || !after.every(start ? ({ word }) => POLITE.has(word) : isRequest) || !onlyTheRequest(kind, said.slice(0, start), names)) return null;
   // "Text her please unlock the gate": that "please" is for the customer. "Please text her" and "text Jane please, ..." are not.
   const please = start > 1 && said[start - 1].word === 'please' && /^\s+$/.test(words.slice(said[start - 1].end, said[start].index));
-  const { end } = said[start + wanted.length - 1];
   const exact = words.slice(said[start - Number(please)].index, end) + /^[.?!]*/.exec(words.slice(end))[0];
   return exact[0].toUpperCase() + exact.slice(1);
 }

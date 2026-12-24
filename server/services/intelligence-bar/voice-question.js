@@ -33,7 +33,7 @@ const NOTHING_MORE = new Set('the one in on at over yes yeah yep please thanks u
 function choiceMeant(answer, choices) {
   const said = plain(answer);
   const place = ORDER.findIndex((order) => order.test(said));
-  if (place >= 0) return place < choices.length ? place : -1;
+  if (place >= 0) return choices.length <= ORDER.length && place < choices.length ? place : -1; // a longer list was not read aloud to him
   const words = said.split(' ');
   const listed = choices.map((choice) => plain(choice).split(' '));
   const own = listed.map((_, i) => i).filter((i) => listed[i].some((word) => words.includes(word) && !(NOTHING_MORE.has(word) && word !== 'yes')

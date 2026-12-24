@@ -65,6 +65,13 @@ function namedLike(customers, said) {
 
 // "Karen whitlocks visit": speech to text leaves the apostrophe out.
 const withoutS = (name) => name.replace(/(?<=[a-z]{3})s$/, '');
+// Only where it can be one: "cancel Karen whitlocks visit". In "text Alex Adams I'm outside" the s is his name.
+const MODIFIER = '(?:next|first|upcoming|lawn|pest|control|care|mosquito|termite|rodent|tree|and|shrub|quarterly|today|tomorrow|[a-z]+day|january|february|march|april|may|june|july|august|september|october|november|december|\\d+|am|pm|morning|afternoon)';
+function ownsIt({ action, person }, words) {
+  const his = norm(person);
+  if (['text_customer', 'house_note'].includes(action)) return new RegExp(`\\b${his} (?:house|home|place)\\b`).test(norm(words));
+  return new RegExp(`\\b${his} (?:${MODIFIER} ){0,4}(?:visit|appointment|stop|service|job|house|home|place|gate|garage|lockbox|code|price|technician)s?\\b|\\b(?:to|at) ${his}$`).test(norm(words));
+}
 const nameSaid = (person, words) => saidIn(person, words) || saidIn(`${norm(person)}s`, words);
 
 async function allCustomers() {
@@ -114,6 +121,12 @@ const POINTS_AT_SCREEN = /^(?:this|that|the|her|him|them|his|their)(?: (?:custom
 
 const streetKey = (address) => (/^(?:\d+ )?[a-z0-9]+/.exec(norm(address)) || [''])[0];
 
+/** The customers with that name, and the ones whose name sounds like it. */
+function namedAs(everyone, fields, words) {
+  const asSaid = namedLike(everyone, norm(fields.person));
+  return !asSaid.exact.length && ownsIt(fields, words) ? namedLike(everyone, withoutS(norm(fields.person))) : asSaid;
+}
+
 /** "Mary Smith at 88 Lake Drive": the house number and the street's first word, both said. "Mary Smith in Bradenton": the city. */
 function livingAt(found, street, words, person) {
   const said = ` ${norm(words)} `;
@@ -145,7 +158,7 @@ async function findCustomer(fields, words, screen, find, chosenId) {
   if (!fields.person || POINTS_AT_SCREEN.test(norm(fields.person))) return customerOnScreen(fields, words, screen, find);
   if (!nameSaid(fields.person, words)) return bar('person_not_in_words');
   const everyone = await find.allCustomers();
-  const [{ exact, alike }] = [norm(fields.person), withoutS(norm(fields.person))].map((said) => namedLike(everyone, said)).sort((a, b) => !a.exact.length - !b.exact.length);
+  const { exact, alike } = namedAs(everyone, fields, words);
   if (!exact.length) return bar('person_not_found');
   const found = [...exact, ...alike];
   // "This Smith" with a Smith on screen is that Smith.
@@ -194,6 +207,10 @@ function sameService(visit, service) {
 }
 
 const visitText = (v) => `${v.service_type}, ${longDay(v.date)}${v.time ? ` at ${clockText(v.time)}` : ''}`;
+
+// "Her pest and lawn visit" is two of them: one card cannot hold both.
+const KIND = /\b(?:pest|lawn|mosquito|termite|rodent|tree|shrub|palm|wdo|flea|roach|bed bug)/g;
+const manyKinds = (service) => new Set((norm(service).match(KIND) || []).map((kind) => kind.replace('shrub', 'tree'))).size > 1;
 
 // "Her next appointment" is the next one booked, whichever is open.
 const NEXT_VISIT = new RegExp(`\\b(?:next|upcoming) (?:[a-z]+ ){0,2}${VISIT}\\b`);
@@ -362,8 +379,9 @@ const BUILD = {
     return cancelsOneVisit(ctx.words, ctx) ? call('cancel_appointment', { appointment_id: ctx.visit.id }) : bar('cancel_what');
   },
   async next_visit(fields, { customer, visits, words, now }) {
-    const day = Words.daysIn(Words.fold(words), now); // "her March visit", "is she booked Tuesday": not the next one
-    if (day.days.length || day.unsupported || unknownWords('next_visit', { words, fields, customer, now }).length) return bar('another_question');
+    const day = Words.daysIn(Words.fold(words), now); // "is she booked Tuesday", "her next visit at 1 PM": not simply the next one
+    const time = Words.timesIn(day.rest);
+    if (day.days.length || day.unsupported || time.times.length || time.unsupported || unknownWords('next_visit', { words, fields, customer, now }).length) return bar('another_question');
     return reply(nextVisit(customer, visits, fields.service, (v) => sameService(v, fields.service)));
   },
   async move_visit(fields, { said, visit }) {
@@ -422,6 +440,8 @@ const WITH_A_DAY = new Set([...ON_A_VISIT, 'book_visit']);
 // The customer's visits on ctx, and for a move or a technician the one visit meant. Returns a question, today's path, or null.
 async function addVisits(fields, ctx, find) {
   if (visitNotFollowed(fields.action, ctx.words)) return bar('visit_not_followed');
+  if (manyKinds(fields.service)) return bar('many_kinds');
+  if (REALLY_BOOKED.has(fields.action) && fields.service && !saidIn(fields.service, ctx.words)) return bar('service_not_in_words');
   const pointed = pointsAtVisit(ctx.words, ctx.customer, ctx.screen);
   if (pointed.kind) return pointed;
   ctx.pointed = pointed;
