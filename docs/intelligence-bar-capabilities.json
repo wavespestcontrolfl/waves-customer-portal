@@ -6375,24 +6375,6 @@
       "status": "unmapped"
     },
     {
-      "id": "25418f0adc1315db20746c13",
-      "module": "AutonomousContentReviewPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/AutonomousContentReviewPage.jsx",
-        "line": 136,
-        "handler": "AutonomousContentReviewPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/content/internal-links",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "tckEALAZyH2NNKsNzcXptX69wZaHsgm0_WmhqnXKV3E",
-      "status": "unmapped",
-      "relocatedFrom": "5efa211c5f084b71a03d8a11",
-      "relocationReview": "PR #4714 admin auto-refresh reliability, 2026-09-24: source review plus focused internal-link polling, dirty-note, selection, request-ownership, and error-recovery regressions. The unchanged internal-link list GET moved into the request-sequenced loadLinks callback, which is reused for visible-page refresh without changing its route or query."
-    },
-    {
       "id": "258309358bc3e322acce6532",
       "module": "EstimatesPageV2.jsx",
       "ui": {
@@ -16085,22 +16067,6 @@
         "server/tests/admin-invoices-create-handler-replay.test.js",
         "server/tests/intelligence-bar-write-gate-contract.test.js"
       ]
-    },
-    {
-      "id": "5efa211c5f084b71a03d8a11",
-      "module": "AutonomousContentReviewPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/AutonomousContentReviewPage.jsx",
-        "line": 131,
-        "handler": "loadLinks"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/content/internal-links",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "tckEALAZyH2NNKsNzcXptX69wZaHsgm0_WmhqnXKV3E",
-      "status": "unmapped"
     },
     {
       "id": "5f09d481def70366f1f6b475",
@@ -28618,30 +28584,6 @@
       "status": "unmapped"
     },
     {
-      "id": "abc9c0c64f787162272d89d2",
-      "module": "AutonomousContentReviewPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/AutonomousContentReviewPage.jsx",
-        "line": 285,
-        "handler": "submitLinkDecision"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/content/internal-links/:param/decision",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "Nwxb_F3v0DCj2xMZzVYiCEqpyBYhnH7fSoXNdezNeC8",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "cCFCevtNqm3PGdA3be09awxabOrNtAc1kEiUQSUUZH4",
-      "evidence": [
-        "client/src/pages/admin/AutonomousContentReviewPage.test.jsx"
-      ],
-      "exception": {
-        "review": "PR #4714 admin auto-refresh reliability, 2026-09-24: source review plus focused internal-link polling, dirty-note, selection, request-ownership, and error-recovery regressions.",
-        "reason": "Existing authenticated POST /admin/content/internal-links/:id/decision now captures the selected link ID before submitting and applies the response only while that selection still owns it. Decision, note payload, authorization, and server effects are unchanged; the surrounding guards prevent stale reads and responses from overwriting a newer selection or dirty note. Intelligence Bar parity remains unsupported/unverified."
-      }
-    },
-    {
       "id": "abd0d3d1b98cd3832c351c41",
       "module": "Customer360ProfileV2.jsx",
       "ui": {
@@ -29790,22 +29732,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "OI47SukbBknX3fwwmaRC5W3Bmt-cJsXuQj2_9LGfMRk",
-      "status": "unmapped"
-    },
-    {
-      "id": "b21d17a94257af40f0298de4",
-      "module": "AutonomousContentReviewPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/AutonomousContentReviewPage.jsx",
-        "line": 214,
-        "handler": "AutonomousContentReviewPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/content/internal-links/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "uRdlN4zHDyUJWdcxP23txvNMdTb29pvMJbR_vjd39NE",
       "status": "unmapped"
     },
     {

@@ -8,7 +8,6 @@ const logger = require('../services/logger');
 const { invalidSpokeSites } = require('../services/content-astro/spoke-sites');
 const { isIdentificationPost } = require('../services/content/licensed-photo-library');
 const autonomousReviewQueue = require('../services/content/autonomous-review-queue');
-const internalLinkReviewQueue = require('../services/content/internal-link-review-queue');
 const { isEnabled } = require('../config/feature-gates');
 
 router.use(adminAuthenticate, requireAdmin);
@@ -470,40 +469,6 @@ router.post('/autonomous/run-now', aiContentLimiter, async (req, res, next) => {
     });
     logger.info(`[content] manual run-now by ${req.technicianId || 'admin'}: outcome=${run.outcome} action=${run.action_type || '-'} opp=${run.opportunity_id || '-'} pr=${run.astro_pr_url || '-'}`);
     res.json({ success: true, mined, run });
-  } catch (err) { next(err); }
-});
-
-// GET /api/admin/content/internal-links?status=patch_candidate&limit=100
-router.get('/internal-links', async (req, res, next) => {
-  try {
-    const review = await internalLinkReviewQueue.listTasks({
-      status: req.query.status,
-      limit: req.query.limit,
-    });
-    res.json(review);
-  } catch (err) { next(err); }
-});
-
-// GET /api/admin/content/internal-links/:id
-router.get('/internal-links/:id', async (req, res, next) => {
-  try {
-    const item = await internalLinkReviewQueue.getTask(req.params.id);
-    if (!item) return res.status(404).json({ error: 'Internal-link task not found' });
-    res.json({ item });
-  } catch (err) { next(err); }
-});
-
-// POST /api/admin/content/internal-links/:id/decision
-// Body: { decision: "requeue" | "dismiss" | "verify_now", note?: string }
-router.post('/internal-links/:id/decision', async (req, res, next) => {
-  try {
-    const item = await internalLinkReviewQueue.decideTask(req.params.id, {
-      decision: req.body?.decision,
-      note: req.body?.note,
-      reviewer: req.technicianId || 'admin',
-    });
-    if (!item) return res.status(404).json({ error: 'Internal-link task not found' });
-    res.json({ success: true, item });
   } catch (err) { next(err); }
 });
 
