@@ -3196,7 +3196,7 @@ function ApprovalsTab({ showToast, onUpdate }) {
           No pending approvals
         </Card>
       ) : (
-        <div className="grid gap-[8px]">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] gap-3">
           {approvals.map((a) => {
             const percent = a.price_change_pct || (Number(a.old_price) > 0
               ? (((a.new_price - a.old_price) / a.old_price) * 100).toFixed(1) : null);

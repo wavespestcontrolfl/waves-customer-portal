@@ -38,7 +38,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 test('an approval shows the pack the price is for and the page it came from', async () => {
-  expect(await screen.findByText('2.5 gal')).toBeInTheDocument();
+  expect(await screen.findByText('test · 2.5 gal')).toBeInTheDocument();
   expect(screen.getByText('$10.00')).toBeInTheDocument();
   expect(screen.getByText('+25.0%')).toBeInTheDocument();
   expect(screen.getByRole('link', { name: /Price page/ })).toHaveAttribute('href', 'https://vendor.example/item');

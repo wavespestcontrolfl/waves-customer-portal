@@ -91,7 +91,8 @@ test('a vendor price update shows its pack and source, and a double tap on Appro
   updates = [UPDATE];
   open('approvals');
   const list = within((await screen.findByRole('heading', { name: 'Vendor price updates' })).closest('section'));
-  for (const text of ['2.5 gal', '$8.00', '$10.00', '+25.0%']) expect(list.getByText(text)).toBeInTheDocument();
+  expect(list.getByRole('heading', { name: 'Synthetic Vendor' })).toBeInTheDocument();
+  for (const text of ['Bait · 2.5 gal', '$8.00', '$10.00', '+25.0%']) expect(list.getByText(text)).toBeInTheDocument();
   expect(list.getByRole('link', { name: /Price page/ })).toHaveAttribute('href', 'https://vendor.example/item');
   expect(screen.queryByText('No pending approvals')).not.toBeInTheDocument();
   const statsReads = () => fetch.mock.calls.filter(([url]) => String(url).endsWith('/inventory/stats')).length;
