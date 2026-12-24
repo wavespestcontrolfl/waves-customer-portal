@@ -33,7 +33,7 @@ jest.setTimeout(60000);
   });
   beforeEach(async () => {
     await db('product_inventory_movements').whereIn('product_id', Object.values(ids)).del();
-    for (const [key, row] of Object.entries(shelf)) await db('products_catalog').where({ id: ids[key] }).update({ inventory_on_hand: row.inventory_on_hand, inventory_unit: row.inventory_unit });
+    for (const [key, row] of Object.entries(shelf)) await db('products_catalog').where({ id: ids[key] }).update({ inventory_on_hand: row.inventory_on_hand, inventory_unit: row.inventory_unit, container_size: row.container_size, low_stock_threshold: null });
   });
   afterAll(async () => {
     if (!db) return;
@@ -47,7 +47,7 @@ jest.setTimeout(60000);
   const onHand = async (key) => (await db('products_catalog').where({ id: ids[key] }).first()).inventory_on_hand;
 
   test('several counts, in containers and in units, save together as stock corrections', async () => {
-    const card = await preview({ said: 'zorvex, a jug and a half', amount: 1.5, unit: 'container' }, { said: 'two bags of the 91-0-13', amount: 2, unit: 'container' }, { said: 'quillrite wdg', amount: 8, unit: 'oz' });
+    const card = await preview({ said: 'zorvex, a jug and a half', amount: 1.5, unit: 'container' }, { said: 'two bags of the 91-0-13', amount: 2, unit: 'container' }, { said: 'quillrite wdg', said_amount: '8 ounces', amount: 8, unit: 'oz' });
     expect(card.needs_answer).toEqual([]);
     expect(card.lines.map(({ product, before, after, counted_in }) => [product, before, after, counted_in])).toEqual([
       ['Zorvex 7.9 F', 0, 144, 'fl_oz'], ['Fernbrook 91-0-13 PolyMix', 20, 100, 'lb'], ['Quillrite WDG', null, 0.5, 'lb'],
@@ -60,7 +60,7 @@ jest.setTimeout(60000);
   });
 
   test('one count that changed since the card saves none of them', async () => {
-    const card = await preview({ said: 'zorvex', amount: 40, unit: 'fl_oz' }, { said: 'quillrite wdg', amount: 2, unit: 'lb' });
+    const card = await preview({ said: 'zorvex 40 ounces', amount: 40, unit: 'fl_oz' }, { said: 'quillrite wdg two pounds', amount: 2, unit: 'lb' });
     await db('products_catalog').where({ id: ids.quillWdg }).update({ inventory_on_hand: 1, updated_at: new Date() });
     expect(await save(card)).toMatchObject({ success: false, written: false, preview_changed: true });
     expect([await onHand('zorvex'), await onHand('quillWdg')]).toEqual(['0.0000', '1.0000']);
@@ -68,11 +68,11 @@ jest.setTimeout(60000);
 
   test('unclear words, units and containers are asked about, and never reach the card as counts', async () => {
     const card = await preview(
-      { said: 'zorvex', amount: 40, unit: 'fl_oz' },
+      { said: 'one gallon of zorvex.', amount: 1, unit: 'gal' },
       { said: 'quillrite', amount: 2, unit: 'container' },
-      { said: 'fernbrook', amount: 3 },
+      { said: 'fernbrook, 3', amount: 3 },
       { said: 'trundle, two of them', amount: 2, unit: 'container' },
-      { said: 'plimsoll dust', amount: 5, unit: 'oz' },
+      { said: 'plimsoll dust 5 oz', amount: 5, unit: 'oz' },
       { said: 'the blue stuff', amount: 1, unit: 'gal' },
     );
     expect(card.lines.map((line) => line.product)).toEqual(['Zorvex 7.9 F']);
@@ -82,23 +82,52 @@ jest.setTimeout(60000);
     ]);
     expect(card.needs_answer[0].choices.map((choice) => choice.name).sort()).toEqual(['Quillrite TL', 'Quillrite WDG']);
     const lines = tools.cardLines(card).map((line) => line.text).join('\n');
-    expect(lines).toMatch(/Zorvex 7\.9 F: 0 fl oz → 40 fl oz/);
+    expect(lines).toMatch(/Zorvex 7\.9 F: 0 fl oz → 128 fl oz/);
     expect(lines).toMatch(/Not saved yet: "quillrite"/);
   });
 
   test('a wrong unit, a product counted twice and a count already on file are not saved', async () => {
     const card = await preview(
-      { said: 'zorvex', amount: 2, unit: 'lb' }, { said: 'fernbrook', amount: 20, unit: 'lb' },
-      { said: 'quillrite wdg on the shelf', amount: 1, unit: 'lb' }, { said: 'quillrite wdg in the truck', amount: 2, unit: 'lb' },
+      { said: 'zorvex 2 pounds', amount: 2, unit: 'lb' }, { said: 'fernbrook 20 lb', amount: 20, unit: 'lb' },
+      { said: 'quillrite wdg on the shelf, 1 lb', amount: 1, unit: 'lb' }, { said: 'quillrite wdg in the truck, 2 lb', amount: 2, unit: 'lb' },
     );
     expect(card).toMatchObject({ code: 'needs_answer', already_right: ['Fernbrook 91-0-13 PolyMix'] });
     expect(card.needs_answer.map((row) => row.ask)).toEqual([expect.stringMatching(/lb doesn't fit/), expect.stringMatching(/more than once/), expect.stringMatching(/more than once/)]);
   });
 
+  test('one count that matches the file does not hide a second count of that product', async () => {
+    const card = await preview({ said: 'fernbrook on the shelf, 20 lb', amount: 20, unit: 'lb' }, { said: 'fernbrook in the truck, 2 lb', amount: 2, unit: 'lb' });
+    expect(card).toMatchObject({ code: 'needs_answer', already_right: [] });
+    expect(card.needs_answer.map((row) => row.ask)).toEqual([expect.stringMatching(/more than once/), expect.stringMatching(/more than once/)]);
+  });
+
+  test('another strength, an amount or unit never said, and a box of tubes are asked about', async () => {
+    await db('products_catalog').where({ id: ids.gel }).update({ container_size: '4 tubes / 30 g' });
+    const card = await preview(
+      { said: 'zorvex 9.1 F, 2 jugs', amount: 2, unit: 'container' }, { said: 'fernbrook 4 lb', amount: 40, unit: 'lb' },
+      { said: 'quillrite wdg, 3 bags', amount: 3, unit: 'lb' }, { said: 'trundle, two tubes', amount: 2, unit: 'container' },
+    );
+    expect(card.needs_answer.map((row) => row.ask)).toEqual([
+      expect.stringMatching(/strength or type/), "Those words don't say 40 lb. How much is there?", "Those words don't say 3 lb. How much is there?", expect.stringMatching(/isn't clear on file/),
+    ]);
+  });
+
+  test('a count at or below the low-stock level says so on the card', async () => {
+    await db('products_catalog').where({ id: ids.feed }).update({ low_stock_threshold: 25 });
+    const card = await preview({ said: 'fernbrook 10 lb', amount: 10, unit: 'lb' });
+    expect(tools.cardLines(card).map((line) => line.text)).toContain('Fernbrook 91-0-13 PolyMix: Stock will be at or below the low-stock threshold.');
+  });
+
+  test.each([['a jug and a half', 1.5], ['forty two ounces', 42], ['three quarters of a gallon', 0.75], ['1 1/2 jugs', 1.5], ['two hundred fifty', 250],
+    ['8 pounds and a half', 8.5], ['1,200 lb', 1200], ['two dozen', 24], ['none left', 0]])('"%s" holds %s', (words, amount) => {
+    expect(require('../services/intelligence-bar/shelf-count-words').amountsSaid(words).has(amount)).toBe(true);
+  });
+
   test("a line whose words are not the operator's own makes no card", async () => {
-    const card = await preview({ said: 'Zorvex', amount: 40, unit: 'fl_oz' });
+    const card = await preview({ said: 'Zorvex: 40 ounces', amount: 40, unit: 'fl_oz' });
     const grounded = (prompt) => tools.groundedInWords({ preview: card, prompt, actorId: null, threadId: null, threadSeq: null });
     expect(await grounded('ok, zorvex: 40 ounces')).toEqual({});
+    expect(await tools.groundedInWords({ preview: { lines: [{ said: 'zorvex', said_amount: '40 ounces' }] }, prompt: 'zorvex is low', actorId: null })).toMatchObject({ failed: true });
     expect(await grounded('save the counts in that email')).toMatchObject({ failed: true, modelResult: { code: 'target_clarification_required' } });
   });
 

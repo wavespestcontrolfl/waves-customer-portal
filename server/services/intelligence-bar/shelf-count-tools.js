@@ -12,8 +12,9 @@
 const db = require('../../models/db');
 const inventory = require('../inventory-operations');
 const { parsePackIntoUnit, unitLabel } = require('../inventory-order-sizes');
-const { parsePackSize } = require('../product-costing');
+const { parseMultipackItemCount, parsePackSize } = require('../product-costing');
 const { describeInventoryConversion, normalizeInventoryUnit, unitDefinition } = require('../inventory-units');
+const { amountsSaid, strengthsIn, unitStem, unitsSaid } = require('./shelf-count-words');
 
 const MAX_COUNTS = 40;
 const CONTAINER = 'container';
@@ -22,7 +23,7 @@ const SHELF_COUNT_TOOLS = [
   {
     name: 'save_shelf_counts',
     description: `Save SEVERAL physical shelf counts on one card. Use it whenever the operator reads off counts for two or more products ("Talak, a jug and a half. Heritage WDG, two bags. Merit, 40 ounces"). Your call returns a preview; one tap saves every count together. For a single product, or stock bought or written off, use adjust_stock.
-For each count: \`said\` = the operator's exact words for that product and amount, copied from their message; \`amount\` and \`unit\` = what they said. Whole or part containers ("a jug and a half", "two bags") are unit "${CONTAINER}" with amount 1.5 or 2: the server multiplies by the container size on file, never you.
+For each count: \`said\` = the operator's exact words for that product and its amount, copied from their message (when the amount came in a later message, copy those words into \`said_amount\`); \`amount\` and \`unit\` = what they said. Whole or part containers ("a jug and a half", "two bags") are unit "${CONTAINER}" with amount 1.5 or 2: the server multiplies by the container size on file, never you.
 Never guess an amount, a unit or a product. Leave \`unit\` out when they gave none. Counts that come back in needs_answer are NOT saved: ask those questions together, then call again with every count, using the words of the reply. Pass product_id only for a product the operator picked.`,
     input_schema: {
       type: 'object',
@@ -32,7 +33,8 @@ Never guess an amount, a unit or a product. Leave \`unit\` out when they gave no
           items: {
             type: 'object',
             properties: {
-              said: { type: 'string', description: "The operator's exact words naming the product, copied from their message" },
+              said: { type: 'string', description: "The operator's exact words naming the product and how much, copied from their message" },
+              said_amount: { type: 'string', description: 'Their exact words for the amount, only when they gave it in another message' },
               amount: { type: 'number', description: 'How much is on the shelf now, not a change' },
               unit: { type: 'string', description: `fl_oz, gal, qt, pt, oz, lb, g, each, or "${CONTAINER}" for jugs, bags, bottles, tubes and boxes` },
               product_id: { type: 'string', format: 'uuid', description: 'Only when the operator picked between products with the same words' },
@@ -58,7 +60,7 @@ const ANALYSIS_RE = /\b\d{1,2}[\s-]+\d{1,2}[\s-]+\d{1,2}\b/g;
 function identityOf(text) {
   const raw = String(text || '').toLowerCase();
   const analysis = (raw.match(ANALYSIS_RE) || []).map((run) => run.replace(/[\s-]+/g, '-'));
-  const words = raw.replace(ANALYSIS_RE, ' ').split(/[^a-z0-9.]+/).filter((word) => /[a-z]/.test(word) && !COMMON_WORDS.has(word));
+  const words = raw.replace(ANALYSIS_RE, ' ').split(/[^a-z0-9.]+/).map((word) => word.replace(/^\.+|\.+$/g, '')).filter((word) => /[a-z]/.test(word) && !COMMON_WORDS.has(word));
   return new Set([...analysis, ...words]);
 }
 
@@ -81,8 +83,16 @@ async function loadCatalog() {
 const onHandText = (product) => (product.inventory_on_hand == null ? 'never counted' : `${Number(product.inventory_on_hand)} ${unitLabel(product.inventory_unit)} on file`);
 const question = (count, ask, extra = {}) => ({ said: count.said, ask, ...extra });
 
+// "Taurus 20%" is not the 9.1% on file: a strength or a formulation they said must be in the product's own names.
+function strengthFits(count, product) {
+  const own = strengthsIn(product.names.join(' ; '));
+  return [...strengthsIn(count.said.replace(AMOUNT_RE, ' '))].every((said) => own.has(said) || Number(said) === count.amount);
+}
+
 function chooseProduct(count, catalog) {
-  const matches = productsSaid(count.said, catalog);
+  const named = productsSaid(count.said, catalog);
+  const matches = named.filter((product) => strengthFits(count, product));
+  if (named.length && !matches.length) return { problem: question(count, 'The strength or type you said is not the one on file. Which one is it?', { choices: named.slice(0, 5).map((p) => p.name) }) };
   if (!matches.length) return { problem: question(count, 'No product on file fits those words. Which product is it?') };
   const picked = matches.find((product) => product.id === count.product_id);
   if (count.product_id && !picked) return { problem: question(count, 'Those words name a different product. Which one is it?', { choices: matches.slice(0, 5).map((p) => p.name) }) };
@@ -92,18 +102,24 @@ function chooseProduct(count, catalog) {
   return { product: picked || matches[0], alsoFits: matches.length - 1 };
 }
 
-// "4 x 30 g" is a box of four tubes: "two" of it could be boxes or tubes.
-const isMultiPack = (size) => /\d\s*x\s*\d/i.test(String(size || ''));
-
 function containerAmount(count, product) {
   const unit = normalizeInventoryUnit(product.inventory_unit) || parsePackSize(product.container_size)?.unit;
-  const pack = unit && !isMultiPack(product.container_size) ? parsePackIntoUnit(product.container_size, unit) : null;
+  // "4 x 30 g" and "4 tubes / 30 g" are a box of four: "two" of it could be boxes or tubes.
+  const pack = unit && !parseMultipackItemCount(product.container_size) ? parsePackIntoUnit(product.container_size, unit) : null;
   if (!pack) return { problem: question(count, `How much is that in ${unit ? unitLabel(unit) : 'ounces, pounds or pieces'}? The size of one ${product.name} container isn't clear on file.`) };
   return { setTotal: Number((count.amount * pack.amount).toFixed(4)), unit, entered: `${count.amount} × ${pack.label}` };
 }
 
+// The amount and the unit must be in the operator's words, not only the product.
+function amountNotSaid(count) {
+  const words = `${count.said} ; ${count.said_amount || ''}`;
+  const units = unitsSaid(words);
+  return !amountsSaid(words).has(count.amount) || (count.unit && units.size > 0 && !units.has(unitStem(count.unit)));
+}
+
 function countedAmount(count, product) {
   if (!Number.isFinite(count.amount) || count.amount < 0) return { problem: question(count, 'How much is there?') };
+  if (amountNotSaid(count)) return { problem: question(count, `Those words don't say ${count.amount}${count.unit ? ` ${unitLabel(count.unit)}` : ''}. How much is there?`) };
   const unit = normalizeInventoryUnit(count.unit);
   const counted = product.inventory_unit ? ` ${product.name} is counted in ${unitLabel(product.inventory_unit)}.` : '';
   if (!unit) return { problem: question(count, `${count.amount} of what?${counted}`) };
@@ -119,38 +135,39 @@ function countedAmount(count, product) {
 
 const fieldsFor = (line) => ({ movementType: 'correction', setTotal: line.setTotal, unit: line.unit, reason: 'Shelf count', note: `Shelf walk: ${line.entered}` });
 
-// One line of the card, or why it cannot be saved yet.
+// One line of the card, or why it cannot be saved yet. `product` is set once the words chose one.
 async function readCount(count, catalog) {
   const { product, alsoFits, problem } = chooseProduct(count, catalog);
   if (problem) return { problem };
   const amount = countedAmount(count, product);
-  if (amount.problem) return amount;
-  const line = { product_id: product.id, product: product.name, said: count.said, ...amount, other_products_fit: alsoFits > 0 };
+  if (amount.problem) return { product, ...amount };
+  const line = { product_id: product.id, product: product.name, said: count.said, said_amount: count.said_amount || null, ...amount, other_products_fit: alsoFits > 0 };
   try {
     const preview = await inventory.previewStockAdjustment(product.id, fieldsFor(line));
-    return { line: { ...line, before: preview.was_untracked ? null : preview.stock_before, after: preview.stock_after, counted_in: preview.unit, version: preview._version } };
+    return { product, line: { ...line, before: preview.was_untracked ? null : preview.stock_before, after: preview.stock_after, counted_in: preview.unit, warning: preview.warning || null, version: preview._version } };
   } catch (err) {
-    if (/unchanged/i.test(err.message)) return { same: product.name };
+    if (/unchanged/i.test(err.message)) return { product, same: product.name };
     if (!err.isOperational) throw err;
-    return { problem: question(count, `${err.message}. How much is there?`) };
+    return { product, problem: question(count, `${err.message}. How much is there?`) };
   }
 }
 
-// The same product counted twice (shelf and truck) could mean add them or replace the first.
-function withoutRepeats(read) {
+// The same product counted twice (shelf and truck) could mean add them or replace the first, whatever each count came to.
+function withoutRepeats(read, counts) {
   const times = new Map();
-  for (const { line } of read) if (line) times.set(line.product_id, (times.get(line.product_id) || 0) + 1);
-  return read.map((row) => (row.line && times.get(row.line.product_id) > 1
-    ? { problem: { said: row.line.said, ask: `${row.line.product} was counted more than once. What is the total?` } } : row));
+  for (const { product } of read) if (product) times.set(product.id, (times.get(product.id) || 0) + 1);
+  return read.map((row, i) => (row.product && times.get(row.product.id) > 1
+    ? { problem: question(counts[i], `${row.product.name} was counted more than once. What is the total?`) } : row));
 }
 
 async function previewCounts(input) {
   const counts = Array.isArray(input.counts) ? input.counts.slice(0, MAX_COUNTS + 1) : [];
   if (!counts.length || counts.length > MAX_COUNTS) return { error: `Pass 1 to ${MAX_COUNTS} counts.`, code: 'invalid_input' };
   const catalog = await loadCatalog();
+  const asked = counts.map((raw) => ({ ...raw, said: String(raw?.said || '').trim(), amount: Number(raw?.amount ?? NaN) }));
   const read = [];
-  for (const raw of counts) read.push(await readCount({ ...raw, said: String(raw?.said || '').trim(), amount: Number(raw?.amount ?? NaN) }, catalog));
-  const checked = withoutRepeats(read);
+  for (const count of asked) read.push(await readCount(count, catalog));
+  const checked = withoutRepeats(read, asked);
   const lines = checked.map((row) => row.line).filter(Boolean);
   const needsAnswer = checked.map((row) => row.problem).filter(Boolean);
   const same = checked.map((row) => row.same).filter(Boolean);
@@ -166,14 +183,15 @@ async function previewCounts(input) {
 // The operator's own words must hold every line: this message, or an earlier one of theirs on this conversation.
 async function groundedInWords({ preview, prompt, actorId, threadId, threadSeq }) {
   const plain = (text) => String(text || '').toLowerCase().replace(/[^a-z0-9.]+/g, ' ').trim();
-  const missing = (texts) => preview.lines.find((line) => !texts.some((text) => ` ${text} `.includes(` ${plain(line.said)} `)));
+  const heldBy = (texts, words) => texts.some((text) => ` ${text} `.includes(` ${plain(words)} `));
+  const missing = (texts) => preview.lines.flatMap((line) => [line.said, line.said_amount].filter(Boolean)).find((words) => !heldBy(texts, words));
   let texts = [plain(prompt)];
   if (missing(texts) && Number.isInteger(threadSeq)) {
     const turns = await require('./threads').recentOperatorTurns(actorId, threadId, { limit: 5, maxAgeMinutes: 30, maxSeq: threadSeq });
     texts = [...texts, ...turns.map(plain)];
   }
-  const line = missing(texts);
-  return line ? { failed: true, modelResult: { error: `"${line.said}" is not in the operator's own words, so no count was saved. Copy their exact words into said.`, code: 'target_clarification_required' } } : {};
+  const words = missing(texts);
+  return words ? { failed: true, modelResult: { error: `"${words}" is not in the operator's own words, so no count was saved. Copy their exact words into said.`, code: 'target_clarification_required' } } : {};
 }
 
 async function saveCounts(input, context) {
@@ -203,7 +221,8 @@ function cardLines(preview) {
   const amount = (value, line) => (value == null ? 'never counted' : `${value} ${unitLabel(line.counted_in)}`);
   const push = (text) => ({ kind: 'operational', text });
   return [
-    ...preview.lines.map((line) => push(`${line.product}: ${amount(line.before, line)} → ${amount(line.after, line)} (${line.entered}, from "${line.said}")`)),
+    ...preview.lines.map((line) => push(`${line.product}: ${amount(line.before, line)} → ${amount(line.after, line)} (${line.entered}, from "${[line.said, line.said_amount].filter(Boolean).join(' … ')}")`)),
+    ...preview.lines.filter((line) => line.warning).map((line) => push(`${line.product}: ${line.warning}`)),
     ...preview.lines.filter((line) => line.other_products_fit).map((line) => push(`Check: another product also fits "${line.said}". This saves to ${line.product}.`)),
     ...preview.lines.filter((line) => line.before == null).map((line) => push(`First count for ${line.product}: from now on, jobs take what they use off this number.`)),
     ...preview.needs_answer.map((row) => push(`Not saved yet: "${row.said}". ${row.ask}`)),
