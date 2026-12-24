@@ -1535,6 +1535,7 @@ function mapV1ToLegacyShape(v1Result) {
         service: li.service, name, price, det: mappedDetail,
         ...(li.catalogServiceKey ? { catalogServiceKey: li.catalogServiceKey } : {}),
         ...(li.addOnKey ? { addOnKey: li.addOnKey } : {}),
+        ...(li.sameDayDate ? { sameDayDate: li.sameDayDate } : {}),
         ...(Number(li.areaSqFt) > 0 ? { areaSqFt: Number(li.areaSqFt) } : {}),
         ...(Number(li.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(li.onSiteMinutes)) } : {}),
         ...standaloneFireAntSpecFields(li),

@@ -30,7 +30,7 @@ const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
 const db = require('../models/db');
 const { applyAssignable, absentTechDays, loadTechShifts, shiftBounds } = require('./technician-eligibility');
 const logger = require('./logger');
-const { DEAD_RODENT_LINE_KEYS, isDeadRodentLine } = require('./pricing-engine/dead-rodent-lines');
+const { DEAD_RODENT_LINE_KEYS, isDeadRodentLine, SAME_DAY_FEE_KEY } = require('./pricing-engine/dead-rodent-lines');
 const { findAvailableSlots } = require('./scheduling/find-time');
 const {
   isOutdoorHoldGateLive, loadActiveOutdoorHolds, isOutdoorSelfBookingResolved,
@@ -705,7 +705,7 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
   // lane (codex #3485 r21 P1). It stays on the invoice/billing side; the
   // rodent_guarantee_combo bundle is NOT excluded — it carries real field
   // work.
-  const NON_SERVICE = ['waveguard_setup', 'manual_discount', 'rodent_bundle_discount', 'rodent_guarantee'];
+  const NON_SERVICE = ['waveguard_setup', 'manual_discount', 'rodent_bundle_discount', 'rodent_guarantee', SAME_DAY_FEE_KEY];
   // The area add-ons the estimate sells NOW, by its row's pricing authority (estimate-result-container storedAreaAddOnRows:
   // a SERVER reprice can leave an empty `result` beside a stale `engineResult` that still lists an add-on). The gate and
   // the limit recheck read this set; the booking profile must not carry an add-on they do not see.

@@ -6901,9 +6901,13 @@ function readDeadAnimalInput({ deadAnimalRemoval: input, sanitation: separateSan
   if (input !== true && Object.prototype.toString.call(input) !== '[object Object]') {
     throw buildPricingError('deadAnimalRemoval must be an object like { tier }', { field: 'deadAnimalRemoval' });
   }
-  const { tier, sanitation } = input;
+  const { tier, sanitation, sameDayDate } = input;
   wantsLightSanitation(sanitation, separateSanitation);
-  return { tier, sanitation, separateSanitation };
+  // The day the customer contacted us, as a real date: the booking is checked against it.
+  if (sameDayDate !== undefined && sameDayDate !== null && !(/^\d{4}-\d{2}-\d{2}$/.test(sameDayDate) && !Number.isNaN(Date.parse(`${sameDayDate}T12:00:00Z`)))) {
+    throw buildPricingError('deadAnimalRemoval.sameDayDate must be a YYYY-MM-DD date or left out', { field: 'deadAnimalRemoval.sameDayDate' });
+  }
+  return { tier, sanitation, separateSanitation, sameDayDate };
 }
 
 function priceDeadAnimalRemoval(options = {}) {
@@ -11196,7 +11200,7 @@ function areaAddOnCatalog() {
 const AREA_ADDON_NON_HOST_SERVICES = new Set([
   'area_addon', 'waveguard_setup', 'manual_discount', 'rodent_bundle_discount', 'rodent_guarantee',
   // Fees, riders and agreements that ride another line (no visit of their own).
-  'rodent_bait_setup', 'rodent_trapping_emergency_surcharge', 'termite_bond', 'termite_station_rental',
+  'rodent_bait_setup', 'rodent_trapping_emergency_surcharge', 'dead_rodent_same_day_fee', 'termite_bond', 'termite_station_rental',
   'trap_only_retainer', 'trap_only_setup', 'trap_only_extra_callback',
 ]);
 // pest_initial_roach is one service key for two lines: the first-visit fee the engine adds to a recurring pest plan
@@ -12640,7 +12644,7 @@ module.exports = {
   termiteMonitoringMonthlyForStations,
   priceRodentBait, rodentBaitBracketFor, priceRodentTrapping,
   priceRodentTrappingFollowups, priceSanitation, priceBaitSetup,
-  priceDeadAnimalRemoval, readDeadAnimalInput,
+  priceDeadAnimalRemoval, readDeadAnimalInput, withSameDayFee: require('./dead-rodent-lines').withSameDayFee,
   priceRodentInspection, priceTrapOnlyRetainer, priceRodentWireMesh,
   estimateRodentWireMeshLinearFeet, priceRodentBirdBoxes,
   selectRodentBundle, applyRodentBundle,

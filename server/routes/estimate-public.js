@@ -3,7 +3,7 @@ const router = express.Router();
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const config = require('../config');
-const { isDeadRodentLine, deadRodentKeyForText } = require('../services/pricing-engine/dead-rodent-lines');
+const { isDeadRodentLine, deadRodentKeyForText, isSameDayFeeLine } = require('../services/pricing-engine/dead-rodent-lines');
 const db = require('../models/db');
 const { dayOnlyIds, dayOnlyFields } = require('../services/time-display');
 const { createDefaultCustomerRows } = require('../services/customer-default-rows');
@@ -22099,6 +22099,7 @@ function normalizeOneTimeBreakdown(estData) {
         // family token (flea → 'flea'), never a catalog key (codex #3842 r5 P1).
         ...breakdownIdentityFields(item, service, estData, result, list),
         ...(Number(item.areaSqFt) > 0 ? { areaSqFt: Number(item.areaSqFt) } : {}),
+        ...(item.sameDayDate ? { sameDayDate: item.sameDayDate } : {}),
         ...(Number(item.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(item.onSiteMinutes)) } : {}),
         ...(item.isCommercial === true ? { isCommercial: true } : {}),
         ...(item.commercialPricingMode ? { commercialPricingMode: item.commercialPricingMode } : {}),
@@ -24754,7 +24755,7 @@ function isNonServiceOneTimeItem(item = {}) {
   if (item?.kind === 'discount' || service === 'manual_discount') return true;
   // Label-based WaveGuard check too: legacy saved rows carry only a
   // "WaveGuard Setup" label without service: 'waveguard_setup'.
-  if (service === 'waveguard_setup' || service === 'rodent_bundle_discount' || isWaveGuardSetupOneTimeItem(item)) return true;
+  if (service === 'waveguard_setup' || service === 'rodent_bundle_discount' || isSameDayFeeLine(item) || isWaveGuardSetupOneTimeItem(item)) return true;
   // A POSITIVE one_time_adjustment is the residual "Other one-time services"
   // charge normalizeOneTimeBreakdown mints when the saved one-time total
   // exceeds the classified rows — that's real unclassified work, so it stays

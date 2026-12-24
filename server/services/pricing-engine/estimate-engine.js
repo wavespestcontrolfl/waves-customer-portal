@@ -320,7 +320,7 @@ const {
   calculateExclusionPrice, calculateRodentGuaranteeCombo,
   resolvePalmCount, resolveGuaranteeHomeSize,
   normalizeRoachType, assertFinitePriceFields,
-  priceDeadAnimalRemoval, readDeadAnimalInput, buildPricingError,
+  priceDeadAnimalRemoval, readDeadAnimalInput, withSameDayFee, buildPricingError,
 } = require('./service-pricing');
 const {
   determineWaveGuardTier, getEffectiveDiscount, applyDiscount, applyMarginGuard, lineFlagsBlockPercentDiscount,
@@ -3608,7 +3608,7 @@ function generateEstimate(rawInput, opts) {
     if (!useCommercialManualQuote(services.deadAnimalRemoval, 'pest_control')) {
       const result = priceDeadAnimalRemoval(deadAnimalInput);
       (result.manualReviewReasons || []).forEach(addManualReviewReason);
-      lineItems.push(result);
+      lineItems.push(...withSameDayFee(result, deadAnimalInput.sameDayDate));
     }
   }
 
