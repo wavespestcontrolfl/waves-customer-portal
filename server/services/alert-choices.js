@@ -84,22 +84,18 @@ async function sectionFor(section, rows, viewer) {
   return { name: section.name, alerts, groups };
 }
 
-/** The page for one login. A technician gets the Tech lane, with the office alerts that reach technicians in one section. */
 // One person's choices change one at a time, and a read waits for a save still being written: a page whose save timed out
 // reads the settings again, and must see what that save left.
-const PREFS_LOCK = (adminUserId) => [`admin_push_prefs:${adminUserId}`];
+const withPrefs = (adminUserId, lock, work) => db.transaction(async (trx) => {
+  await trx.raw(`SELECT ${lock}(hashtext(?))`, [`admin_push_prefs:${adminUserId}`]);
+  return work(trx);
+});
 
+/** The page for one login. A technician gets the Tech lane, with the office alerts that reach technicians in one section. */
 async function readAlertSettings(adminUserId, viewer) {
-  const stored = await db.transaction(async (trx) => {
-    await trx.raw('SELECT pg_advisory_xact_lock_shared(hashtext(?))', PREFS_LOCK(adminUserId));
-    return trx('notification_preferences').where({ admin_user_id: adminUserId });
-  });
+  const stored = await withPrefs(adminUserId, 'pg_advisory_xact_lock_shared', (trx) => trx('notification_preferences').where({ admin_user_id: adminUserId }));
   const rows = new Map(stored.map((r) => [r.trigger_key, r]));
-  const build = async (sections) => {
-    const built = [];
-    for (const section of sections) built.push(await sectionFor(section, rows, viewer));
-    return built;
-  };
+  const build = (sections) => Promise.all(sections.map((section) => sectionFor(section, rows, viewer)));
   const tech = { name: 'Tech', sections: await build(TECH) };
   if (viewer.role === 'admin') return { lanes: [{ name: 'Office', sections: await build(OFFICE) }, tech] };
   const shared = (await build(OFFICE)).flatMap((section) => section.alerts);
@@ -119,8 +115,7 @@ async function saveAlertChoice(adminUserId, viewer, { id, level }) {
   const group = GROUPS.find((g) => `group:${g.id}` === id);
   if (group) {
     if (viewer.role !== 'admin' || !groupOptions(group).includes(level)) return false;
-    await db.transaction(async (trx) => {
-      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', PREFS_LOCK(adminUserId));
+    await withPrefs(adminUserId, 'pg_advisory_xact_lock', async (trx) => {
       for (const category of group.categories) {
         const key = `category:${category}`;
         if (level === 'main') await trx('notification_preferences').where({ admin_user_id: adminUserId, trigger_key: key }).del();
@@ -132,10 +127,7 @@ async function saveAlertChoice(adminUserId, viewer, { id, level }) {
   }
   const row = ALERTS.get(id);
   if (!row || !mayChoose(id, viewer) || !alertOptions(row).includes(level)) return false;
-  await db.transaction(async (trx) => {
-    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', PREFS_LOCK(adminUserId));
-    await saveRow(trx, adminUserId, id, { ...FLAGS[level], level });
-  });
+  await withPrefs(adminUserId, 'pg_advisory_xact_lock', (trx) => saveRow(trx, adminUserId, id, { ...FLAGS[level], level }));
   return true;
 }
 
