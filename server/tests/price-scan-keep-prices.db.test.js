@@ -78,6 +78,15 @@ d('keeping the prices of the weekly check', () => {
     expect((await kept()).map((row) => Number(row.price))).toEqual([48, 50, 50]);
   }));
 
+  test('the same price with another delivery cost is news, also when the cost was a guess before', () => seeded(async ({ other, run, kept }) => {
+    const tuesday = new Date('2026-12-29T14:00:00Z');
+    const guessed = offer(other.id, { shipping: { amount: 15, basis: 'estimated' } });
+    const flat = offer(other.id, { shipping: { amount: 15, basis: 'published_rule' } });
+    expect(await run([guessed])).toBe(1);
+    expect(await run([guessed, flat, offer(other.id)], tuesday)).toBe(2);
+    expect((await kept()).map((row) => (row.shipping_estimate == null ? null : Number(row.shipping_estimate))).sort()).toEqual([0, 15, null]);
+  }));
+
   test('a save that fails costs the check nothing but the kept prices', async () => {
     const conn = () => { throw new Error('no database'); };
     expect(await keepPrices([{ product: { product_id: 'p' }, scan: { verified: [offer('v')] } }], { conn, now: NOW })).toBe(0);

@@ -25,7 +25,9 @@ function rowOf(product, candidate, now) {
   };
 }
 
-const sameOffer = (row) => [row.product_id, row.vendor_id, Number(row.price), row.quantity, row.source_url].join('|');
+// The delivery cost is part of the offer: the same price with another one, or with one that was a guess before, is news.
+const deliveryOf = (row) => (row.shipping_estimate == null ? 'unknown' : Number(row.shipping_estimate));
+const sameOffer = (row) => [row.product_id, row.vendor_id, Number(row.price), row.quantity, row.source_url, deliveryOf(row)].join('|');
 
 /** Saves a run's proven prices. Monday's check run again on Tuesday adds only what changed. Never throws: returns how many. */
 async function keepPrices(results, { conn = dbModule, now = new Date() } = {}) {
@@ -33,7 +35,7 @@ async function keepPrices(results, { conn = dbModule, now = new Date() } = {}) {
     const rows = (results || []).flatMap(({ product, scan }) => (scan?.verified || []).map((c) => rowOf(product, c, now))).filter(Boolean);
     if (!rows.length) return 0;
     const recent = await conn('price_snapshots').where({ source_type: SOURCE }).where('captured_at', '>', addETDays(now, -2))
-      .select('product_id', 'vendor_id', 'price', 'quantity', 'source_url');
+      .select('product_id', 'vendor_id', 'price', 'quantity', 'source_url', 'shipping_estimate');
     const known = new Set(recent.map(sameOffer));
     const fresh = [...new Map(rows.map((row) => [sameOffer(row), row])).values()].filter((row) => !known.has(sameOffer(row)));
     if (fresh.length) await conn('price_snapshots').insert(fresh);
