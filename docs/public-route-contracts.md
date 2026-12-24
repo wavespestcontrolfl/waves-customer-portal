@@ -8876,6 +8876,19 @@ and the GET payload is byte-identical to before this lane. A prepPhotos
 lookup failure on GET fails soft — the key is omitted and a warning is
 logged, never a 500).
 
+Under `GATE_DAY_REMINDER_FIRST_STOP` `GET /api/public/appointment/:token?day=<key>` also carries an additive top-level
+`dayVisits`, in every page state, until the day is over: one entry per live visit of the same customer that ET day, in order,
+with exactly `address` (street line), `service`, `arrivalWindow` (null when only the day is promised or no window is set), `dayOnly` (true: the window comes the day before; judged at the day's earliest visit, so one 24-hour text releases them all), `state` (`scheduled`,
+`en_route`, `on_property`, `complete`, from `customerTrackState`; `past` when it is still open after its time) and `thisVisit`; no ids, tokens, notes, access codes, city or
+coordinates. `day` is an HMAC over this visit, the customer and the visit's date (`services/appointment-link.js`
+`dayListKeyValid`, `JWT_SECRET`); only the link in that day's one reminder text carries it, under its own short code
+(`appointment_day`), because the visit's token may have been given to a tenant or buyer who has since left the account. A
+missing, wrong or old key (another visit, another date) leaves `dayVisits` out and changes nothing else. It is also absent on an
+account with a service contact or a third-party payer (`linkReachesOnlyAccountHolder`, re-read on every load, this visit's own
+payer included when it is cancelled), on a day with a grouped stop (`visit_id`), on a failed read,
+and when no other visit is left that day. When a later visit that day is a lawn treatment, `lawnPrep` (below) comes from that
+visit. Read-only; no new route.
+
 `GET /api/public/appointment/:token` also gains an additive top-level `lawnPrep: { petsOnFile: boolean, wateringLine?: string }` (owner 2026-11-14,
 no gate: a page card with no write, no new route and no new token). The key is present only when the page state is
 `upcoming`, the visit is a lawn treatment visit (`isLawnTreatmentVisit` in `server/services/lawn-treatment-visit.js`; a

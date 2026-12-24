@@ -26,6 +26,7 @@
  * "send the message without the link".
  */
 
+const crypto = require('node:crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const { portalUrl } = require('../utils/portal-url');
@@ -39,7 +40,31 @@ function smsLineFor(url, label = 'Everything about your visit') {
   return url ? `${label}: ${url}\n\n` : '';
 }
 
-async function buildAppointmentLink(scheduledServiceId, { customerId = null, label } = {}) {
+// The `?day=` key of the one text that speaks for a customer's whole day (reminder-day.js): the page lists that day only
+// for a link that carries it. The visit's own token is not enough: an earlier message may have given it to a tenant or a
+// buyer who has left the account since. Signed over the visit, the customer and the date, so it opens nothing after a move.
+function dayListKey({ id, customer_id: customerId }, day) {
+  const secret = process.env.JWT_SECRET;
+  if (!secret || !id || !customerId || !day) return null;
+  return crypto.createHmac('sha256', secret).update(`waves-appointment-day.v1|${id}|${customerId}|${day}`).digest('hex').slice(0, 40);
+}
+
+function dayListKeyValid(svc, day, key) {
+  const expected = dayListKey(svc, day);
+  if (!expected || typeof key !== 'string' || key.length !== expected.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(key), Buffer.from(expected));
+}
+
+// Path and short-code identity of the link. The day link has its own `kind`, so no other message about the visit reuses it.
+function linkTarget(svc, day) {
+  const path = `/appointment/${svc.reschedule_token}`;
+  if (!day) return { path, code: { kind: 'appointment' } };
+  const key = dayListKey(svc, day);
+  return key && { path: `${path}?day=${key}`, code: { kind: 'appointment_day', purpose: `day_${day}` } };
+}
+
+// `day` (YYYY-MM-DD): only reminder-day.js, for a text that goes to the account holder alone.
+async function buildAppointmentLink(scheduledServiceId, { customerId = null, label, day = null } = {}) {
   try {
     // Mint nothing while the gate is off: the page this URL points at 404s,
     // the v2 template that would embed it never renders, and every legacy
@@ -54,7 +79,9 @@ async function buildAppointmentLink(scheduledServiceId, { customerId = null, lab
       .first('id', 'customer_id', 'reschedule_token');
     if (!svc?.reschedule_token) return { url: null, line: '' };
 
-    const longUrl = portalUrl(`/appointment/${svc.reschedule_token}`);
+    const target = linkTarget(svc, day);
+    if (!target) return { url: null, line: '' };
+    const longUrl = portalUrl(target.path);
     // Idempotent per visit: the page URL is deterministic (one token, one
     // page), so the FIRST minted code serves every message about this
     // visit — confirmation now, the 24h reminder later. This also caps an
@@ -62,11 +89,11 @@ async function buildAppointmentLink(scheduledServiceId, { customerId = null, lab
     // paths) at one reused row per visit rather than an orphan per render.
     const { existingShortUrlFor } = require('./short-url');
     const reused = await existingShortUrlFor({
-      kind: 'appointment', entityType: 'scheduled_services', entityId: svc.id,
+      ...target.code, entityType: 'scheduled_services', entityId: svc.id,
     });
     if (reused) return { url: reused, line: smsLineFor(reused, label) };
     const url = await shortenOrPassthrough(longUrl, {
-      kind: 'appointment',
+      ...target.code,
       entityType: 'scheduled_services',
       entityId: svc.id,
       customerId: customerId || svc.customer_id || null,
@@ -79,4 +106,4 @@ async function buildAppointmentLink(scheduledServiceId, { customerId = null, lab
   }
 }
 
-module.exports = { buildAppointmentLink, smsLineFor };
+module.exports = { buildAppointmentLink, dayListKeyValid, smsLineFor };
