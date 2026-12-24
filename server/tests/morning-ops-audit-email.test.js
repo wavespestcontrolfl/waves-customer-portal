@@ -110,6 +110,29 @@ describe('Morning Ops & Money Audit Email', () => {
     expect(out.oldBacklogCount).toBe(0);
   });
 
+  test('one paid bill does not make the late bills left look new; a bill not seen before does', () => {
+    const late = (ids) => ({ ...dollarItem(`overdue-invoices:${ids.join('')}`, 'office', `${ids.length} invoices >7d past due`, 100 * ids.length), ids });
+    const seen = composeDay2([late(['a', 'b', 'c'])], []).allKeys;
+    expect(composeDay2([late(['a', 'c'])], seen).text).toContain('STILL OPEN (1):\n- 2 invoices');
+    expect(composeDay2([late(['a', 'c', 'd'])], seen).text).toContain('OFFICE (VIRGINIA) DOES (1):\n- 3 invoices');
+  });
+
+  test('a list of seen items that cannot be read is said, everything open is listed, and the saved list is left alone', async () => {
+    const sendOne = jest.fn();
+    const saveState = jest.fn();
+    const conn = () => ({ where: () => ({ first: async () => { throw new Error('connection lost'); } }) });
+    const res = await runMorningOpsAuditEmail({
+      db: conn, nowDate: SAMPLE_DATE, to: 'contact@wavespestcontrol.com', saveState, stampSentToday: async () => {},
+      alreadySentToday: async () => false, loadCrossCheck: async () => '', loadNightLines: async () => [],
+      runChecks: async () => ({ checks: [makeCheck('late', 'Late bills', Array.from({ length: 5 }, (_, i) => dollarItem(`bill-${i}`, 'office', `Bill ${i}`, 100)))], isFriday: false }),
+      sendgrid: { isConfigured: () => true, sendOne },
+    });
+    expect(res.sent).toBe(true);
+    expect(res.subject).toContain('CHECK BROKE');
+    expect(res.text).toContain('OFFICE (VIRGINIA) DOES (5)');
+    expect(saveState).not.toHaveBeenCalled();
+  });
+
   test('late bills the owner already saw stay in the email, and that morning is not quiet', () => {
     const out = composeDay2([LATE_BILLS], [LATE_BILLS.key]);
     expect(out.isQuiet).toBe(false);

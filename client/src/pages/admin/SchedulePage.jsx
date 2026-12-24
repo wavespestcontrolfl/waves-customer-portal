@@ -97,7 +97,6 @@ import { STATION_PROGRAM_UI, STATION_STATUS_UI, stationAutoCounts, stationStatus
 export { completionAreasForTypedFindings, typedActivityScoreConflict, typedFieldLabel, typedFieldRequiredNow, typedTreatmentAreaField };
 import useModalFocus from "../../hooks/useModalFocus";
 import CompletionPricingCard from "../../components/schedule/CompletionPricingCard";
-import PromiseCheck, { currentMark, promiseMarksPayload, promiseMarksSignature } from "../../components/schedule/PromiseCheck";
 import BlogPostPicker from "../../components/schedule/BlogPostPicker";
 import NoteBoxPhotos from "../../components/schedule/NoteBoxPhotos";
 import VisitPhotoReview from "../../components/tech/VisitPhotoReview";
@@ -270,6 +269,7 @@ import { InlineSearchInput } from "../../components/InlineSearchInput";
 import ProjectFindingFieldInput from "../../components/tech/ProjectFindingFieldInput";
 import TechTreatmentZoneModal from "../../components/tech/TechTreatmentZoneModal";
 import EstimateProvenanceCard from "../../components/schedule/EstimateProvenanceCard";
+import { VisitAddressAsk } from "../../components/schedule/AddressAskBox";
 import { seriesScopeSaveNotice, showScheduleSaveNotice } from "../../components/schedule/ScheduleSaveNotice";
 import SlotConflictNotice from "../../components/schedule/SlotConflictNotice";
 import { useSlotConflicts } from "../../components/schedule/useSlotConflicts";
@@ -1219,18 +1219,16 @@ export function shouldCaptureHandwrittenNotes({ notes, installedText = null, dra
 // something the report leaves out. Returns the confirm() text, or null for
 // any other error. Like the reconciliation 409 it keeps the idempotency key,
 // so the confirmed resubmit replays under the same key.
-export const PROMISE_MARKS_LOADING_ALERT = "Still loading the promises you marked. Try again in a moment.";
 // An open photo description (GATE_NOTE_BOX_PHOTOS) may hold typed or
 // dictated words not yet on the photo: Generate and Complete wait for it.
 export const PHOTO_DESCRIPTION_OPEN_ALERT = "Save or cancel the photo description first.";
-// The promise list is an optional read: a stalled one gives up rather than
-// hold the form (Codex #5516).
-const PROMISE_CHECK_TIMEOUT_MS = 15000;
 
+// This form no longer marks promises (owner 2026-12-24). A stop's packet saved
+// before that can still carry marks, so its 409 still asks (visit-closeout-packet.js).
 export function completionPromiseMarksPrompt(error) {
   if (error?.code !== "promise_marks_changed") return null;
   const lead = String(error?.message || "").trim();
-  return `${lead}\n\nOK — send as is.\nCancel — go back (the promise list reloads).`;
+  return `${lead}\n\nOK — send as is.\nCancel — go back.`;
 }
 
 // A dismissed question can lead to the next reason. Leaving the visit ends the sequence.
@@ -1242,8 +1240,6 @@ async function chooseFirstAskReason(reasons, ask) {
   }
   return null;
 }
-
-export const PROMISE_MARKS_CHANGED_PROMPT = "You changed a promise mark after the report was written, so the report may not match it.\n\nOK — send as is.\nCancel — go back and write the report again.";
 
 export function completionReportRulesPrompt(error) {
   if (error?.code !== "report_rules_review") return null;
@@ -2039,7 +2035,7 @@ function EditModalCompleteButton({ service, onComplete, busy, confirmLeave, clas
 
 import { CardSetupButton, useDiscountEntry, useJobCostRetry, useLeaveEditor } from "../../components/schedule/AppointmentDialogs";
 
-export function EditServiceModal({ service, technicians, onClose, onSaved, onMarkPrepaid, onComplete }) {
+export function EditServiceModal({ service, technicians, onClose, onSaved, onMarkPrepaid, onComplete, onAddressChanged }) {
   // Reactive (rotation-safe) — the module-level snapshot never recomputes.
   const isMobile = useIsMobile(640);
   const D = {
@@ -2624,7 +2620,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       })
       .catch(() => { if (!cancelled) setAddressState("error"); });
     return () => { cancelled = true; };
-  }, [service.customerId, service.customer_id, service.id]);
+  }, [service.customerId, service.customer_id, service.id, service.homesReadAt]);
   const [customerData, setCustomerData] = useState(null);
   const [customerLoading, setCustomerLoading] = useState(false);
   const [payers, setPayers] = useState([]);
@@ -5492,7 +5488,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             {" "}
             <section style={{ ...sectionStyle, order: 2 }}>
               {" "}
-              <h2 data-editor-section="location" tabIndex={-1} style={sectionTitleStyle}>Location</h2>{" "}
+              <h2 data-editor-section="location" tabIndex={-1} style={sectionTitleStyle}>Location</h2><VisitAddressAsk className="mb-3" visitId={service.id} customerId={service.customerId} status={service.status} onChanged={onAddressChanged} homes={addressOptions} onUseHome={setSelectedPropertyId} disabled={saving} />{" "}
               <label style={labelStyle}>Appointment location</label>{" "}
               <div
                 style={{
@@ -13278,10 +13274,6 @@ export function CompletionPanel({
   // merely use the report's headings, and is the base completion compares
   // the submitted report against for the edit heads-up (Codex #5500).
   const installedReportDraftRef = useRef(null);
-  // The promise marks the installed report was written with (pending while
-  // a Generate request is out): a later change asks before sending.
-  const pendingGenerationPromiseSignatureRef = useRef(null);
-  const generationPromiseSignatureRef = useRef(null);
   const [generatedReportCleared, setGeneratedReportCleared] = useState(false);
   // Whether the CURRENTLY INSTALLED draft was actually generated with photo
   // grounding — the server's own photoGroundingUsed flag on its response
@@ -13459,21 +13451,6 @@ export function CompletionPanel({
   // and the tech's picks. `techTips.available === false` (gate off) keeps
   // the observations/recommendations textareas above in place.
   const [techTips, setTechTips] = useState(null);
-  // The promise check (owner "ok yes add these" 2026-10-01): the open
-  // promises the tech can mark, and the marks by promise id.
-  const [promiseCheck, setPromiseCheck] = useState(null);
-  const [promiseCheckLoading, setPromiseCheckLoading] = useState(true);
-  const [promiseReloadKey, setPromiseReloadKey] = useState(0);
-  // Older promises a restored draft had marked, beyond the newest ten the
-  // list shows: asked for by id so the mark is kept and shown (Codex #5516).
-  // `promiseIncludeAnswered` is the include list the last load answered.
-  const [promiseIncludeIds, setPromiseIncludeIds] = useState([]);
-  const [promiseIncludeAnswered, setPromiseIncludeAnswered] = useState("");
-  // The last load failed (or timed out): kept apart from a list that came
-  // back empty, so a failed read never drops the marks (Codex #5516).
-  const [promiseCheckUnavailable, setPromiseCheckUnavailable] = useState(false);
-  const promiseIncludeKey = promiseIncludeIds.join(",");
-  const [promiseMarks, setPromiseMarks] = useState({});
   const [techTipsLoading, setTechTipsLoading] = useState(true);
   const [techTipsError, setTechTipsError] = useState("");
   const [selectedTipIds, setSelectedTipIds] = useState([]);
@@ -15090,93 +15067,6 @@ export function CompletionPanel({
     return () => { cancelled = true; };
   }, [service.id]);
 
-  // The promise check: listed only while the writer rules are live on a
-  // visit the writer covers (the server decides). A failed load shows no
-  // card and keeps any marks as they stand; marking is optional.
-  useEffect(() => {
-    let cancelled = false;
-    setPromiseCheck(null);
-    if (!service.id) {
-      setPromiseCheckLoading(false);
-      return () => { cancelled = true; };
-    }
-    setPromiseCheckLoading(true);
-    const include = promiseIncludeKey;
-    // A deadline on every supported browser (AbortSignal.timeout is missing
-    // on older WebKit): a controller and a timer, which also cancels a load
-    // this effect has moved on from (Codex #5516).
-    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const deadline = controller ? setTimeout(() => controller.abort(), PROMISE_CHECK_TIMEOUT_MS) : null;
-    const timeout = controller ? { signal: controller.signal } : {};
-    adminFetch(`/admin/dispatch/${service.id}/promises${include ? `?include=${encodeURIComponent(include)}` : ""}`, timeout)
-      .then((data) => {
-        if (cancelled) return;
-        setPromiseCheck(data?.available === true && Array.isArray(data.promises) && data.promises.length ? data : null);
-        setPromiseCheckUnavailable(false);
-        setPromiseIncludeAnswered(include);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setPromiseCheck(null);
-        setPromiseCheckUnavailable(true);
-      })
-      .finally(() => {
-        clearTimeout(deadline);
-        if (!cancelled) setPromiseCheckLoading(false);
-      });
-    return () => {
-      cancelled = true;
-      clearTimeout(deadline);
-      controller?.abort();
-    };
-  }, [service.id, promiseReloadKey, promiseIncludeKey]);
-  const visitPromises = promiseCheck?.promises || [];
-  // Marks on promises the list has not shown yet and has not been asked
-  // for: kept as they stand until the list answers for them. Nothing is
-  // asked of a list that could not be read.
-  const unlistedMarkIds = promiseCheckLoading || promiseCheckUnavailable ? [] : Object.keys(promiseMarks).filter((id) => (
-    !visitPromises.some((promise) => promise.id === id)
-    && !(promiseIncludeAnswered ? promiseIncludeAnswered.split(",") : []).includes(id)
-  ));
-  const unlistedMarkKey = unlistedMarkIds.join(",");
-  useEffect(() => {
-    if (!unlistedMarkKey) return;
-    setPromiseIncludeIds((ids) => [...new Set([...ids, ...unlistedMarkKey.split(",")])].slice(0, 50));
-  }, [unlistedMarkKey]);
-  // No marks while Quick complete hides the report, on a backdated closeout
-  // (the marks would never apply) or on a visit that did no work: declined
-  // or incomplete (Codex #5516).
-  const promiseMarksSuppressed = quickComplete || backfillCloseout
-    || visitOutcome === "customer_declined" || visitOutcome === "incomplete";
-  // Marked, listed promises only, each with the wording version the tech saw.
-  // While the list cannot be read, the marks go as the technician made them:
-  // the server checks each one against the promise as it stands, and asks
-  // when one changed (Codex #5516).
-  const markedPromises = Object.entries(promiseMarks || {}).map(([id, entry]) => ({ id, version: entry?.version }));
-  const promiseMarksForRequest = promiseMarksSuppressed ? []
-    : promiseMarksPayload(promiseMarks, promiseCheckUnavailable ? markedPromises : visitPromises);
-  // The marks that still hold: once the list loads, only marks on a listed
-  // promise's current wording (a restored mark on a reworded promise drops
-  // out); while it loads, or while it has yet to answer for a marked
-  // promise it did not show, the marks as they stand (so a restore never
-  // clears a good report early).
-  const validPromiseMarks = promiseCheckLoading || promiseCheckUnavailable || unlistedMarkIds.length
-    ? promiseMarks
-    : Object.fromEntries(visitPromises.flatMap((promise) => {
-      const entry = currentMark(promiseMarks, promise);
-      return entry ? [[promise.id, entry]] : [];
-    }));
-  // Marks the list has not answered for yet (still loading, or an older
-  // promise still being asked for): a report written now would leave them
-  // out while completion later applied them, so Generate and Complete wait
-  // (Codex #5516).
-  // Marks that will not be sent (a declined or incomplete visit, Quick
-  // complete, a backdated closeout) never hold anything (Codex #5516).
-  const promiseMarksPending = !promiseMarksSuppressed && promiseMarksSignature(promiseMarks).length > 0
-    && (promiseCheckLoading || unlistedMarkIds.length > 0);
-  // The marks as the staleness check and the report heads-up compare them.
-  const effectivePromiseSignature = JSON.stringify(promiseMarksSignature(promiseMarksSuppressed ? {} : validPromiseMarks));
-
   useEffect(() => {
     let cancelled = false;
     setProtocolActions([]);
@@ -15566,8 +15456,6 @@ export function CompletionPanel({
       customTip.trim() ||
       // A picked blog post is tech input on its own.
       blogPost ||
-      // A promise mark is tech input on its own (a mark-only draft saves).
-      promiseMarksSignature(promiseMarks).length ||
       parkedFound.trim() ||
       parkedNext.trim() ||
       nextVisitNote.trim() ||
@@ -15736,9 +15624,6 @@ export function CompletionPanel({
         // restored draft stays invalidatable on later typed edits (codex r24).
         generatedReportText: generatedReportTextRef.current,
         installedReportDraft: installedReportDraftRef.current,
-        // The promise check's marks restore with the draft they shaped.
-        promiseMarks,
-        generationPromiseSignature: generationPromiseSignatureRef.current,
         // Whether that installed report was actually generated WITH photo
         // grounding (pre-push P2, Codex #5145 r3) — restores alongside it so
         // a reload/billing-detour doesn't forget a grounded draft is
@@ -15872,9 +15757,7 @@ export function CompletionPanel({
     service.address,
     service.serviceAddress,
     service.propertyAddress,
-    // A mark is operator input: a mark-only change must save the draft.
-    promiseMarks,
-    // So is a picked blog post.
+    // A picked blog post is operator input.
     blogPost,
     // And a typed gauge reading.
     turfHeight,
@@ -16182,12 +16065,6 @@ export function CompletionPanel({
     installedReportDraftRef.current = typeof savedDraft.installedReportDraft === "string" && savedDraft.installedReportDraft
       ? savedDraft.installedReportDraft
       : generatedReportTextRef.current;
-    setPromiseMarks(savedDraft.promiseMarks && typeof savedDraft.promiseMarks === "object" && !Array.isArray(savedDraft.promiseMarks)
-      ? savedDraft.promiseMarks
-      : {});
-    generationPromiseSignatureRef.current = typeof savedDraft.generationPromiseSignature === "string"
-      ? savedDraft.generationPromiseSignature
-      : null;
     // Restores with it (pre-push P2, Codex #5145 r3) — older drafts lack the
     // field, which defaults to false (byte-identical to this fix not
     // existing yet: nothing tracked, nothing invalidates).
@@ -16692,7 +16569,6 @@ export function CompletionPanel({
     // the OLD flag/shape, self-invalidating a draft the tech never touched
     // the instant the flag changes.
     generationInputsRef.current = buildGenerationInputsSnapshot();
-    generationPromiseSignatureRef.current = pendingGenerationPromiseSignatureRef.current;
   }
   // Deselect handle after an AI draft: remove a structured selection from its
   // label array (and its recorded re-entry/treatment scope, for protocol
@@ -17024,10 +16900,6 @@ export function CompletionPanel({
       await inform("The protocol card is still loading. Try again in a moment.");
       return;
     }
-    if (promiseMarksPending) {
-      await inform(PROMISE_MARKS_LOADING_ALERT);
-      return;
-    }
     if (dictation.listening) dictation.toggle();
     if (!laneVoiceFill && !typedVoiceFill) {
       await runGenerate();
@@ -17244,11 +17116,8 @@ export function CompletionPanel({
       // on the customer report" directly, with no separate opt-in step).
       ...(reportPhotoSummary ? { photoSummary: reportPhotoSummary } : {}),
       includeCustomerComms: aiReportIncludeComms,
-      // The promise check: the report says only what the tech marked.
-      ...(promiseMarksForRequest.length ? { promiseMarks: promiseMarksForRequest } : {}),
       ...typedFindingsPayload,
     };
-    pendingGenerationPromiseSignatureRef.current = effectivePromiseSignature;
     const hasReportInput =
       Boolean(payload.serviceNotes) ||
       productsApplied.length > 0 ||
@@ -17258,7 +17127,7 @@ export function CompletionPanel({
       recommendations.length > 0 ||
       Boolean(concern) ||
       payload.pestActivityRating !== null ||
-      typedHasFindingInput ||
+      typedHasFindingInput;
       // Reviewed photo captions do NOT open Generate on their own here
       // (pre-push P2, Codex #5145 r1) — GATE_REPORT_PHOTO_CONTENT is a
       // deploy-wide GATE_* flag, not a per-user flag `useFeatureFlag` can
@@ -17270,8 +17139,6 @@ export function CompletionPanel({
       // still RIDE ALONG in the payload above whenever some other input
       // already opens Generate — this only removes them as an independent
       // opener; the server stays the sole authority on whether they count.
-      // A marked promise is visit detail the report can speak to (Codex #5516).
-      promiseMarksForRequest.length > 0;
     return { payload, hasReportInput };
   }
   function recordActionScope(label, scope, treatmentApplied, dryDown) {
@@ -18211,7 +18078,7 @@ export function CompletionPanel({
   });
 
   async function handleSubmit(reconcileConfirmed = false, submitOpts = {}) {
-    const { resumingPoll = false, rulesConfirmed = false, promisesConfirmed = false, zeroChemConfirmed } = submitOpts;
+    const { resumingPoll = false, rulesConfirmed = false, zeroChemConfirmed } = submitOpts;
     // The status poll's "resumable" verdict re-enters here while submitting
     // is STILL true (the button stayed in its completing state through the
     // whole chain) — that re-entry is the continuation of the same logical
@@ -18253,22 +18120,6 @@ export function CompletionPanel({
       await inform(PHOTO_DESCRIPTION_OPEN_ALERT);
       return;
     }
-    // Marks restored with a draft are checked against the promise list once
-    // it loads; completing before then would drop them (Codex #5516).
-    if (!reconcileConfirmed && !rulesConfirmed && !promisesConfirmed && !resumingPoll && promiseMarksPending) {
-      await inform(PROMISE_MARKS_LOADING_ALERT);
-      return;
-    }
-    // A promise mark changed after the report was written and the tech kept
-    // their edited report (an untouched one clears itself): the report may
-    // not match the marks, so the tech decides (Codex #5516).
-    if (!reconcileConfirmed && !rulesConfirmed && !resumingPoll
-      && installedReportDraftRef.current
-      && generationPromiseSignatureRef.current != null
-      && generationPromiseSignatureRef.current !== effectivePromiseSignature
-      && !(await ask(PROMISE_MARKS_CHANGED_PROMPT, { confirmLabel: "OK" }))) {
-      return;
-    }
     const specialtyPrecheckAlert = [
       addonCheck.completionPanelHold({ quickComplete, isIncompleteVisit: visitOutcome === "incomplete" }),
       exclusiveProtocolProductConflict(
@@ -18301,7 +18152,7 @@ export function CompletionPanel({
       await inform(specialtyPrecheckAlert);
       return;
     }
-    if (zeroChem.shouldPrompt([zeroChemConfirmed, resumingPoll, reconcileConfirmed, rulesConfirmed, promisesConfirmed].some(Boolean))) return;
+    if (zeroChem.shouldPrompt([zeroChemConfirmed, resumingPoll, reconcileConfirmed, rulesConfirmed].some(Boolean))) return;
     // Don't complete while an AI draft is in flight — the response is about to
     // replace the notes, and submitting now would either lose the generated copy
     // or rebuild the structured fields from soon-to-be-overwritten notes.
@@ -18754,12 +18605,6 @@ export function CompletionPanel({
         // edited from, and the tech's "send as is" on the resubmit.
         reportDraftBase: installedReportDraftRef.current || null,
         ...(rulesConfirmed ? { reportRulesConfirmed: true } : {}),
-        // The tech chose to send though a marked promise changed since the
-        // report was written (promise_marks_changed).
-        ...(promisesConfirmed ? { promiseMarksConfirmed: true } : {}),
-        // The promise check: Done closes the promise in the office list,
-        // Partly adds the still-left note (applied after the save).
-        ...(promiseMarksForRequest.length ? { promiseMarks: promiseMarksForRequest } : {}),
         // customerRecap is intentionally NOT sent: the report summary is generated
         // server-side from the technician notes (there's no recap editor here).
         // Sending a hidden/restored stale draft would bypass that and become
@@ -19084,7 +18929,7 @@ export function CompletionPanel({
       const result = await onSubmit(service.id, body);
       if (await finishCompletionSuccess(result) === "closed") return;
     } catch (e) {
-      return settleCompletionSubmitError(e, reconcileConfirmed, rulesConfirmed, promisesConfirmed);
+      return settleCompletionSubmitError(e, reconcileConfirmed, rulesConfirmed);
     }
     setSubmitting(false);
   }
@@ -19106,7 +18951,7 @@ export function CompletionPanel({
 
   // Every non-success outcome of a completion POST — the fresh build and
   // the committed replay end here.
-  async function settleCompletionSubmitError(e, reconcileConfirmed, rulesConfirmed = false, promisesConfirmed = false) {
+  async function settleCompletionSubmitError(e, reconcileConfirmed, rulesConfirmed = false) {
     // Any outcome but another quiet side-effects retry ends the retry
     // COUNT — the committed flag and body snapshot deliberately survive
     // (see the ref declarations): after a committed 409, even the manual
@@ -19131,7 +18976,7 @@ export function CompletionPanel({
     if (reconcileText) {
       setSubmitting(false);
       if (await ask(reconcileText, { confirmLabel: "OK" })) {
-        return handleSubmit(true, { rulesConfirmed, promisesConfirmed });
+        return handleSubmit(true, { rulesConfirmed });
       }
       return;
     }
@@ -19141,20 +18986,8 @@ export function CompletionPanel({
     if (rulesText) {
       setSubmitting(false);
       if (await ask(rulesText, { confirmLabel: "OK" })) {
-        return handleSubmit(reconcileConfirmed, { rulesConfirmed: true, promisesConfirmed });
+        return handleSubmit(reconcileConfirmed, { rulesConfirmed: true });
       }
-      return;
-    }
-    // A marked promise changed after the report was written (409, key
-    // preserved): OK sends as is; Cancel reloads the promises so the tech
-    // can mark them again and write the report again.
-    const promiseText = completionPromiseMarksPrompt(e);
-    if (promiseText) {
-      setSubmitting(false);
-      if (await ask(promiseText, { confirmLabel: "OK" })) {
-        return handleSubmit(reconcileConfirmed, { rulesConfirmed, promisesConfirmed: true });
-      }
-      setPromiseReloadKey((key) => key + 1);
       return;
     }
     if (completionResumeOwedError(e)) {
@@ -19532,9 +19365,6 @@ export function CompletionPanel({
       // below invalidates an in-flight response on settle like any other
       // input
       aiReportIncludeComms,
-      // a promise marked (or re-marked) after generation changes what the
-      // report should say about it
-      effectivePromiseSignature,
       // a late no-card answer drops the card actions the report may already describe
       noCardConfirmed,
       // changing an add-on from Done to Not done (or editing its done note) changes what the report may describe
@@ -19559,20 +19389,7 @@ export function CompletionPanel({
   }, [areasServiced, observationsText, recommendationsText,
     customerInteraction, customerConcern, clientPestRating,
     servicePhotos, typedPhotoSummary, generating, lawnAssessmentId, lawnAssessmentRevision,
-    aiReportIncludeComms, selectedProducts, serviceTypeForArea, effectivePromiseSignature, noCardConfirmed, addonCheck.answers]);
-  // The installed report was written with promise marks that no longer
-  // hold (a restored draft whose promise was reworded since, which the
-  // restore's fresh watcher baseline cannot see): an untouched report clears
-  // itself like any changed input; an edited one asks at submit (Codex #5516).
-  useEffect(() => {
-    if (promiseCheckLoading || generating) return;
-    const written = generationPromiseSignatureRef.current;
-    if (written == null || written === effectivePromiseSignature) return;
-    const installed = generatedReportTextRef.current;
-    if (installed && String(notes || "").trim() === installed) invalidateGeneratedReportOnTypedEdit();
-    // promiseMarks: a restore sets marks and the report together, and its
-    // stale marks may leave the effective signature itself unchanged.
-  }, [effectivePromiseSignature, promiseCheckLoading, generating, promiseMarks]);
+    aiReportIncludeComms, selectedProducts, serviceTypeForArea, noCardConfirmed, addonCheck.answers]);
   // A typed edit AFTER generation settles invalidates an UNTOUCHED draft —
   // the installed prose described the old facts, and completion would
   // publish it beside contradicting structured findings (codex r23). Prose
@@ -20887,16 +20704,6 @@ export function CompletionPanel({
                   style={{ ...mTextarea, opacity: generating ? 0.55 : 1 }}
                 />{" "}
               </Field>
-            )}
-            {!promiseMarksSuppressed && promiseCheck && (
-              <PromiseCheck
-                promises={visitPromises}
-                total={promiseCheck.total}
-                marks={promiseMarks}
-                onChange={setPromiseMarks}
-                disabled={generating || submitting}
-                tokens={{ ink: M.ink, muted: M.ink3, border: M.hairline, card: M.card, onInk: M.selectedFg, selectedBg: M.selectedBg, selectedFg: M.selectedFg, selectedBorder: M.selectedBorder, font }}
-              />
             )}
             {/* AI report — drafts customer-facing visit copy into the notes box
                 from the structured visit data (actions, observations, products,
@@ -23318,17 +23125,6 @@ export function CompletionPanel({
               </div>
             )}{" "}
           </div>
-          {!promiseMarksSuppressed && promiseCheck && (
-            <PromiseCheck
-              promises={visitPromises}
-              total={promiseCheck.total}
-              marks={promiseMarks}
-              onChange={setPromiseMarks}
-              disabled={generating || submitting}
-              compact
-              tokens={{ ink: D.text, muted: D.muted, border: D.border, card: D.card, onInk: D.selectedFg, selectedBg: D.teal, selectedFg: D.selectedFg, selectedBorder: D.teal }}
-            />
-          )}
           {/* AI Service Report — drafts customer-facing visit copy into the
               notes box from the structured visit data, for the tech to
               review/edit before completing. */}

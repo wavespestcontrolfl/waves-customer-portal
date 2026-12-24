@@ -155,6 +155,7 @@ Customer app guide captures also use these standalone entries:
 - `/preview-schedule-flow.html`: real reschedule picker, fictional dates and
   times, with working local search and confirmation. `?flow=reservice` shows
   the callback flow; `?scenario=collective` shows the later-visit disclosure.
+- `/preview-appointment.html`: the appointment page (`?day=1` the customer's whole day, `&early=1`, `&state=cancelled`).
 - `/preview-track.html`: real arrival countdown and contact action.
   `?state=scheduled`, `?state=on_property`, and `?state=complete` cover the
   other service-day states. The fixture has no coordinates and shows the

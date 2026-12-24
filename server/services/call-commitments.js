@@ -1825,8 +1825,9 @@ async function confirmedPromisedSlot(conn, commitment, call, after) {
   return confirmed && confirmed.dateET === slot.day && confirmed.minutes === slot.minutes ? slot : null;
 }
 
-async function slotBookingProof(conn, slot, customerId, after) {
+async function slotBookingProof(conn, slot, { customerId, propertyId }, after) {
   const booked = await conn("scheduled_services")
+    .modify(require("./schedule-visit-proof").atProperty(propertyId))
     .where("customer_id", customerId)
     .where("created_at", ">", after)
     // A row entered once the slot had come is a record of it, not the
@@ -1952,9 +1953,10 @@ async function humanTextTo(conn, { after, until = null, phone, customerId }) {
 // A booking someone made — never a child the system generated on its own
 // (the nightly series top-up, a booking's seeded follow-ups) — that is
 // still on the books.
-async function bookedVisit(conn, { after, until, customerId }) {
+async function bookedVisit(conn, { after, until, customerId, propertyId }) {
   if (!customerId) return null;
   const row = await conn("scheduled_services")
+    .modify(require("./schedule-visit-proof").atProperty(propertyId))
     .where("customer_id", customerId)
     .where("created_at", ">", after)
     .where("created_at", "<=", until)
@@ -1969,9 +1971,11 @@ async function bookedVisit(conn, { after, until, customerId }) {
 
 // A finished visit keeps a promise to schedule one only when it was created, or moved, after the promise
 // (`promisedFrom`): the next visit of a running plan was coming anyway.
-async function completedVisit(conn, { after, until, customerId, promisedFrom }) {
+async function completedVisit(conn, { after, until, customerId, promisedFrom, propertyId }) {
   if (!customerId) return null;
-  const row = await require("./schedule-visit-proof").whereMadeSince(conn("scheduled_services"), conn, promisedFrom)
+  const { whereMadeSince, atProperty } = require("./schedule-visit-proof");
+  const row = await whereMadeSince(conn("scheduled_services"), conn, promisedFrom)
+    .modify(atProperty(propertyId))
     .where({ customer_id: customerId, status: "completed" })
     .where("completed_at", ">", after)
     .where("completed_at", "<=", until)
@@ -3204,10 +3208,12 @@ async function resolveScheduleVisit(ctx) {
   }
   if (!customerId) return null;
   const slot = await confirmedPromisedSlot(conn, commitment, call, after);
-  const slotProof = slot && await slotBookingProof(conn, slot, customerId, after);
+  const propertyId = await require("./schedule-visit-proof").promisedPropertyId(conn, { kind: commitment.kind, call_log_id: call.id, customer_id: customerId });
+  const slotProof = slot && await slotBookingProof(conn, slot, { customerId, propertyId }, after);
   if (slotProof) return slotProof;
-  const proof = await associationProof(ctx, [async () => {
-    const visit = await bookedVisit(conn, associated);
+  const atHome = { ...associated, propertyId };
+  const proof = await associationProof({ ...ctx, associated: atHome }, [async () => {
+    const visit = await bookedVisit(conn, atHome);
     return visit ? { kind: "appointment_booked", record_type: "scheduled_service", record_id: visit.id, matched_at: visit.at, strength: "association", basis: `visit_booked_for_same_customer_within_${ASSOCIATION_WINDOW_DAYS}_days` } : null;
   }]);
   // A promise for a slot the call confirmed is kept only by a booking for that

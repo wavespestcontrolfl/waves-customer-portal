@@ -368,6 +368,11 @@ describe('a new payer (IB gap #19)', () => {
     expect(await preview({ ...NEW, new_payer_name: '   ' })).toMatchObject({ code: 'invalid_target' });
   });
 
+  test('two invoice emails are refused with the reason: a payer holds one', async () => {
+    const refused = await preview({ ...NEW, new_payer_email: 'one@example.test, two@example.test' });
+    expect(refused).toMatchObject({ code: 'one_invoice_email', error: expect.stringContaining('one invoice email') });
+  });
+
   test('a customer who already has a payer, or open invoices, is refused before anything is added', async () => {
     state.open = OPEN;
     expect(await preview(NEW)).toMatchObject({ code: 'needs_customer_page', reason: 'open_invoices' });

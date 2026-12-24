@@ -1523,7 +1523,7 @@ export default function ServiceReportDocument({ data, token }) {
                             {!hideAreas && Array.isArray(app.targets) && app.targets.length > 0 && (
                               <div><strong style={{ color: INK, fontWeight: 600 }}>Target:</strong> {app.targets.join(', ')}</div>
                             )}
-                            {resolveBoraCareAreaLabel(zoneNames(app, data.zones, data.serviceLine), data.boraCareSummary, { hideAreas }) && (
+                            {resolveBoraCareAreaLabel(zoneNames(app, data.zones, data.serviceLine), data.boraCareSummary, { hideAreas, app }) && (
                               <div><strong style={{ color: INK, fontWeight: 600 }}>Areas:</strong> {zoneNames(app, data.zones, data.serviceLine)}</div>
                             )}
                             {(product.precaution_summary || product.reentry_summary) && (

@@ -5406,7 +5406,7 @@ const ReviewService = {
         triggered_by: triggeredBy,
         channel: actualChannel,
         template_key: recordedTemplateKey,
-        custom_body: persistedBody,
+        custom_body: persistedBody, approved_phone: approvedPhone,
         sequence_id: sequenceId,
         sequence_step: sequenceStep,
         status: "pending",

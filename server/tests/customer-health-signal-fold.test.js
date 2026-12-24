@@ -19,7 +19,7 @@ jest.mock('../services/customer-intelligence/signal-detector', () => ({
   SIGNAL_TYPES: {
     COMPETITOR_MENTIONED: { weight: -25, severity: 'critical' },
     PRICE_COMPLAINT: { weight: -15, severity: 'warning' },
-    SERVICE_GAP_30_DAYS: { weight: -10, severity: 'info' },
+    CALLBACK_SINGLE: { weight: -5, severity: 'info' },
     PAYMENT_ON_TIME: { weight: 5, severity: 'info' },
     REFERRAL_GIVEN: { weight: 20, severity: 'info' },
   },
@@ -55,8 +55,7 @@ describe('summarizeBehavioralSignals', () => {
 
   test('info signals affect the adjustment but never become drivers', () => {
     const out = summarizeBehavioralSignals([
-      { signal_type: 'SERVICE_GAP_30_DAYS' }, // -10, info → no driver
-      { signal_type: 'PAYMENT_ON_TIME' },     // +5, info
+      { signal_type: 'CALLBACK_SINGLE' }, // -5, info → no driver
     ]);
     expect(out.adjustment).toBe(-5);
     expect(out.churnSignals).toEqual([]);

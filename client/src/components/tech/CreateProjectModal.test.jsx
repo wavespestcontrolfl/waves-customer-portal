@@ -46,6 +46,9 @@ vi.mock('../ui', async (importOriginal) => ({
   useConfirmDialog: () => [async (question) => confirm(question), null],
 }));
 
+import { etDateString } from '../../lib/timezone';
+import { slabFeet } from '../../lib/certificateAnswers';
+import { warrantyRenewalDate } from '../../lib/pretreatWarrantyValues';
 import CreateProjectModal, { wdoFeeSeedFromVisit } from './CreateProjectModal';
 import * as projectTypesModule from '../../../../server/services/project-types.js';
 
@@ -1262,6 +1265,8 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
 
     // The primary application (the form's sync effect) and an additional row (the repeater) follow the same label chart.
     const base = 'create-project-pre_treatment_termite_certificate';
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    fireEvent.change(document.getElementById(`${base}-foundation_type`), { target: { value: '' } });
     for (const prefix of [base, `${base}-additional_applications-0`]) {
       const input = (key) => document.getElementById(`${prefix}-${key}`);
       fireEvent.change(input('linear_feet'), { target: { value: '200' } });
@@ -1319,9 +1324,130 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
 
     expect(await screen.findByDisplayValue('Termidor SC')).toBeTruthy();
     expect(screen.getByDisplayValue('Bora-Care')).toBeTruthy();
-    expect(screen.getByText(/2 planned applications found on the scheduled service/)).toBeTruthy();
     expect(screen.getByText(/Scheduled · Termite Pretreatment Service/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: '+ Add unplanned application' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '+ Add another product' })).toBeTruthy();
+  });
+
+  function openCertificate({ prefill, customer = {}, projects = {} } = {}) {
+    const baseFetch = fetch;
+    const saved = [];
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/application-prefill')) return jsonResponse(prefill || {
+        squareFootage: 2400,
+        warrantyType: 'Builder 1-year, renewable yearly to year 5',
+        applications: [{ treatment_method: 'Soil barrier (chemical)', product_name: 'Termidor SC', epa_registration: '7969-210', active_ingredient: 'fipronil' }],
+      });
+      if (u.includes('/estimates-summary')) return jsonResponse({ customer: { ...customerPayload, ...customer }, estimates: [] });
+      if (/\/admin\/projects(\/cert-1)?$/.test(u) && opts.method) saved.push(JSON.parse(opts.body).findings);
+      return baseFetch(url, opts);
+    }));
+    renderCertificateSheet(projects);
+    return { saved, input: (key) => document.getElementById(`create-project-pre_treatment_termite_certificate-${key}`) };
+  }
+
+  it('opens filled in from the estimate, and asks only what this job needs', async () => {
+    const { input } = openCertificate({ projects: { defaultProjectDate: etDateString() } });
+    await waitFor(() => expect(input('gallons_applied')?.value).toBe('240'));
+    expect(screen.getByText('EPA 7969-210 · fipronil · 0.060%')).toBeTruthy();
+    expect(input('warranty_type').value).toBe('Builder 1-year, renewable yearly to year 5');
+    await waitFor(() => expect(input('renewal_due').value).toBe(warrantyRenewalDate(etDateString(), 'Builder 1-year')));
+    expect(input('treatment_time').value).toMatch(/^\d{2}:\d{2}$/);
+    expect(screen.getByText('Subterranean termites')).toBeTruthy();
+    for (const key of ['epa_registration', 'treatment_method', 'linear_feet', 'foundation_type', 'framing_inspection_date', 'final_exterior_date']) {
+      expect(input(key)).toBeNull();
+    }
+    // The applicator's own statement is never ticked for them.
+    expect(screen.getByRole('checkbox').checked).toBe(false);
+  });
+
+  it('leaves the time blank for another day, and the renewal date for a builder’s lot', async () => {
+    const { input } = openCertificate({ customer: { company_name: 'Sample Homes LLC' }, projects: { defaultProjectDate: '2026-01-05' } });
+    await waitFor(() => expect(input('builder_contractor')?.value).toBe('Sample Homes LLC'));
+    await waitFor(() => expect(input('warranty_type').value).toBe('Builder 1-year, renewable yearly to year 5'));
+    expect(input('treatment_time').value).toBe('');
+    expect(input('renewal_due').value).toBe('');
+  });
+
+  it('adds the trench to the gallons, asks for its feet before sending, and clears it on No', async () => {
+    const { input, saved } = openCertificate();
+    await waitFor(() => expect(input('gallons_applied')?.value).toBe('240'));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    // Worked out from the slab's size, with other sizes one tap away.
+    await waitFor(() => expect(input('gallons_applied').value).toBe('326'));
+    expect(screen.getByRole('button', { name: '215', pressed: true })).toBeTruthy();
+    fireEvent.change(input('square_footage'), { target: { value: '1500' } });
+    await waitFor(() => expect(input('linear_feet').value).toBe(String(slabFeet('1500').feet)));
+    fireEvent.change(input('square_footage'), { target: { value: '2400' } });
+    await waitFor(() => expect(input('linear_feet').value).toBe('215'));
+    fireEvent.click(screen.getByRole('button', { name: '300' }));
+    await waitFor(() => expect(input('gallons_applied').value).toBe('360'));
+    fireEvent.change(input('linear_feet'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save and send certificate' }));
+    expect(await screen.findByText(/Enter the feet around the slab/)).toBeTruthy();
+    expect(saved).toEqual([]);
+    fireEvent.change(input('linear_feet'), { target: { value: '215' } });
+    await waitFor(() => expect(input('gallons_applied').value).toBe('326'));
+    fireEvent.click(screen.getByRole('button', { name: 'No' }));
+    await waitFor(() => expect(input('gallons_applied').value).toBe('240'));
+    expect(input('linear_feet')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save and send certificate' }));
+    await waitFor(() => expect(saved.length).toBe(1));
+    expect(saved[0]).toMatchObject({ linear_feet: '', trench_depth_ft: '', gallons_applied: '240', applicator_attestation: expect.stringContaining('I am the licensed Florida applicator') });
+  });
+
+  it('previews the sticker and certificate from the boxes, without saving', async () => {
+    const { saved } = openCertificate({ projects: { defaultProjectDate: '2026-12-24' } });
+    await waitFor(() => expect(screen.getByText('EPA 7969-210 · fipronil · 0.060%')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Preview sticker and certificate' }));
+    const preview = await screen.findByRole('dialog', { name: 'Sticker and certificate' });
+    const sticker = within(preview).getByTestId('termite-notice-sticker');
+    for (const text of ['12/24/2026', '12/24/2027', 'Termidor SC / fipronil', '2,400 sq ft', '240 gal']) expect(sticker.textContent).toContain(text);
+    expect(within(preview).getByText('WV-002')).toBeTruthy();
+    // Not signed until the applicator ticks the statement.
+    expect(within(preview).queryByText(/Signed electronically/i)).toBeNull();
+    fireEvent.click(within(preview).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Sticker and certificate' })).toBeNull();
+    expect(saved).toEqual([]);
+  });
+
+  it.each([
+    ['typed', (input) => { fireEvent.change(input('linear_feet'), { target: { value: '21' } }); fireEvent.change(input('linear_feet'), { target: { value: '215' } }); }],
+    ['picked', () => fireEvent.click(screen.getByRole('button', { name: '215' }))],
+  ])('keeps feet somebody %s, even when they match the guess', async (_how, enter) => {
+    const { input } = openCertificate();
+    await waitFor(() => expect(input('gallons_applied')?.value).toBe('240'));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    await waitFor(() => expect(input('linear_feet').value).toBe('215'));
+    enter(input);
+    fireEvent.change(input('square_footage'), { target: { value: '1500' } });
+    await waitFor(() => expect(input('gallons_applied').value).toBe('236'));
+    expect(input('linear_feet').value).toBe('215');
+  });
+
+  it('changes the method with the product, and asks the Bora-Care questions only for Bora-Care', async () => {
+    const { input } = openCertificate();
+    await waitFor(() => expect(input('product_name')?.value).toBe('Termidor SC'));
+    fireEvent.change(input('product_name'), { target: { value: 'Bora-Care' } });
+    await waitFor(() => expect(input('framing_inspection_date')).toBeTruthy());
+    expect(input('treatment_method')).toBeNull();
+    expect(input('gallons_applied')).toBeNull();
+    fireEvent.change(input('product_name'), { target: { value: 'Something new' } });
+    await waitFor(() => expect(input('treatment_method')).toBeTruthy());
+    expect(input('epa_registration')).toBeTruthy();
+    // Clearing the answer keeps the question: the certificate cannot be sent without it.
+    fireEvent.change(input('treatment_method'), { target: { value: '' } });
+    expect(input('treatment_method')).toBeTruthy();
+  });
+
+  it('records a final exterior treatment when it is asked for', async () => {
+    const { input } = openCertificate();
+    await waitFor(() => expect(input('product_name')?.value).toBe('Termidor SC'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add a final exterior treatment' }));
+    fireEvent.change(input('final_exterior_date'), { target: { value: '2026-12-20' } });
+    expect(input('final_exterior_date').value).toBe('2026-12-20');
+    expect(input('final_exterior_applicator_name')).toBeTruthy();
   });
 
   it('uses the saved applicator attestation, sends the invoice with the certificate, and closes the service', async () => {

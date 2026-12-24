@@ -8,20 +8,16 @@ const TAGS = [
 ];
 const META_MIN = 115;
 const META_MAX = 160;
-const WORDS_PER_MINUTE = 250;
 
 const sentenceCase = (value) => {
   const text = String(value || "").replace(/_/g, " ");
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
 
-function MetaLength({ length }) {
-  const offTarget = length > 0 && (length < META_MIN || length > META_MAX);
-  return (
-    <span className={offTarget ? "text-alert-fg" : undefined}>
-      {length} characters. Aim for {META_MIN} to {META_MAX}.
-    </span>
-  );
+// Said only when the length is off target: a description that fits needs no note.
+function metaLengthNote(length) {
+  if (length === 0 || (length >= META_MIN && length <= META_MAX)) return undefined;
+  return <span className="text-alert-fg">{length} characters. Aim for {META_MIN} to {META_MAX}.</span>;
 }
 
 // `onChange` takes only the fields that changed: the editor merges them, so a
@@ -57,7 +53,7 @@ export function PostBasics({ post, onChange }) {
               </Select>
             </Field>
           </div>
-          <Field label="Meta description" help={<MetaLength length={meta.length} />}>
+          <Field label="Meta description" help={metaLengthNote(meta.length)}>
             <Input value={meta} onChange={(event) => onChange({ meta_description: event.target.value })} />
           </Field>
         </CardBody>
@@ -66,17 +62,9 @@ export function PostBasics({ post, onChange }) {
   );
 }
 
-function ContentFacts({ content, score }) {
+function ContentFacts({ content }) {
   const words = content.split(/\s+/).filter(Boolean).length;
-  return (
-    <p className="u-nums m-0 flex flex-wrap gap-x-4 text-14 text-ink-secondary">
-      <span>{words} words</span>
-      <span>{Math.ceil(words / WORDS_PER_MINUTE)} min read</span>
-      {score != null && (
-        <span className={score > 0 && score < 50 ? "font-medium text-alert-fg" : undefined}>SEO {score} of 100</span>
-      )}
-    </p>
-  );
+  return <p className="u-nums m-0 text-14 text-ink-secondary">{words} words</p>;
 }
 
 export function PostContent({ post, onChange }) {
@@ -106,12 +94,10 @@ export function PostContent({ post, onChange }) {
                 onChange={(event) => onChange({ content: event.target.value })}
                 rows={18}
               />
-              <ContentFacts content={post.content || ""} score={post.seo_score} />
+              <ContentFacts content={post.content || ""} />
             </>
           ) : (
-            <p className="m-0 py-8 text-center text-14 text-ink-secondary">
-              No content yet. New posts come from Autopilot; this one has no body to edit or publish.
-            </p>
+            <p className="m-0 py-8 text-center text-14 text-ink-secondary">No content yet.</p>
           )}
         </CardBody>
       </Card>

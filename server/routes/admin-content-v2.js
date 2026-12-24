@@ -3,12 +3,9 @@ const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const db = require('../models/db');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
-const BlogWriter = require('../services/content/blog-writer');
 const logger = require('../services/logger');
 const { invalidSpokeSites } = require('../services/content-astro/spoke-sites');
-const { isIdentificationPost } = require('../services/content/licensed-photo-library');
 const autonomousReviewQueue = require('../services/content/autonomous-review-queue');
-const internalLinkReviewQueue = require('../services/content/internal-link-review-queue');
 const { isEnabled } = require('../config/feature-gates');
 
 router.use(adminAuthenticate, requireAdmin);
@@ -50,27 +47,6 @@ const BLOG_UPDATE_FIELDS = new Set([
 // every edit of a row in the missing state.
 const BLOG_STATUS_VALUES = new Set(['idea', 'queued', 'draft', 'wp_draft', 'scheduled', 'published', 'archived']);
 
-// Astro states in which the row's content is load-bearing outside this table
-// (an open PR, a merged commit, or a live page hangs off it) — destructive
-// row operations must go through the astro lifecycle endpoints instead.
-// build_failed keeps its open PR/branch; publish_failed can too when the
-// failure landed after PR creation — and publishAstro can fail AFTER
-// creating a branch but BEFORE the PR exists, leaving astro_branch_name as
-// the row's ONLY reference to the surviving branch (the scheduler reclaims
-// it rather than retrying blind). So both external markers count as active,
-// not just the PR number.
-const ASTRO_PIPELINE_ACTIVE = new Set(['pr_open', 'build_failed', 'merged', 'live', 'unpublish_pending']);
-
-function astroActivePost(post) {
-  return Boolean(post && (
-    ASTRO_PIPELINE_ACTIVE.has(post.astro_status) || post.astro_pr_number || post.astro_branch_name
-  ));
-}
-
-// Atomic variant of the same predicate for WHERE clauses — the read-side
-// check alone is a check-then-act race (a publisher can open a PR between
-// the read and the destructive write). NULL semantics: whereNotIn excludes
-// NULL astro_status rows, hence the orWhereNull.
 // Manual-publish claim window: a publish_claimed_at younger than this owns
 // the row (the manual /publish-astro lane sets it; pages-poll never reads
 // it, so it can't be mistaken for scheduler auto-merge authorization).
@@ -86,18 +62,6 @@ function publishClaimActive(post) {
 function whereNoLivePublishClaim(query) {
   return query.where((q) => q.whereNull('publish_claimed_at')
     .orWhere('publish_claimed_at', '<', new Date(Date.now() - PUBLISH_CLAIM_STALE_MS)));
-}
-
-function whereNotAstroActive(query) {
-  return whereNoLivePublishClaim(
-    query
-      .whereNull('astro_pr_number')
-      .whereNull('astro_branch_name')
-      // Mid-publish scheduler claim: markers don't exist yet but a publisher
-      // owns the row.
-      .where((q) => q.whereNull('publish_status').orWhereNot('publish_status', 'publishing'))
-      .where((q) => q.whereNull('astro_status').orWhereNotIn('astro_status', Array.from(ASTRO_PIPELINE_ACTIVE))),
-  );
 }
 
 const BLOG_SORT_COLUMNS = new Set([
@@ -210,59 +174,6 @@ function parseBoundedInt(value, { defaultValue, min, max, name }) {
     throw operationalBadRequest(`${name} must be an integer between ${min} and ${max}`);
   }
   return parsed;
-}
-
-// ── Hero-image generator ────────────────────────────────────────────
-//
-// Used by POST /blog/:id/regenerate-image (operator-triggered retry).
-// Returns a `data:` URL on success; throws a typed Error otherwise so the
-// caller can surface the reason to the UI instead of silent-failing.
-//
-// Goes through the publisher's generatePlannedImage so an admin hero gets
-// the same per-post variation plan (seeded by the row's slug, so it never
-// shares a style with the body slots planned at publish time) and the same
-// text/logo screen + one retry as an autonomous hero (Codex r4 P2 on
-// #3964). The row keeps only the data URL — publishAstro treats it as
-// curated — so a screen still flagged after the retry is logged here for
-// the operator, who sees the picture in the editor and can regenerate.
-//
-// Call sites are expected to wrap this in try/catch and store the
-// error string alongside the post for display.
-async function generateFeaturedImage({ title, topic, keyword, slug, identification = false }) {
-  const AstroPublisher = require('../services/content-astro/astro-publisher');
-  try {
-    // identification: an identification post never gets a people-free hero
-    // (image-generator planFor; owner 2026-11-19).
-    const hero = await AstroPublisher.generatePlannedImage({ title, topic, keyword, mode: 'blog-hero', slug, index: 0, identification });
-    logger.info(`[content] Generated featured image for "${title}" via ${hero.model} (${hero.plan.style}, ${String(hero.plan.setting).split(',')[0]})`);
-    if (hero.screen?.checked && !hero.screen.ok) {
-      logger.warn(`[content] Featured image for "${title}" still failed the text/logo screen after a retry (${hero.screen.reasons.join('; ')}) — operator review`);
-    }
-    // The row keeps only the data URL: stamp the logo-reference and/or
-    // van-wrap-reference markers on it so the publish-time re-screen allows
-    // the uniform logo and/or the van wrap (see astro-publisher
-    // stampLogoReference / stampVanWrapReference). generatePlannedImage
-    // opts every yard-plan hero into both references, so a plan that places
-    // a van in frame can come back with vanWrapReference: true here just
-    // like an autonomous hero (Codex r2 P2 on #4785 — this marker was
-    // previously dropped, so an admin-generated van-wrap hero re-screened
-    // at publish time without allowVanWrap and its own legitimate branding
-    // was reported as forbidden).
-    let dataUrl = hero.dataUrl;
-    if (hero.logoReference) dataUrl = AstroPublisher._internals.stampLogoReference(dataUrl);
-    if (hero.vanWrapReference) dataUrl = AstroPublisher._internals.stampVanWrapReference(dataUrl);
-    // Publish refuses an unmarked editor hero on an identification post: the
-    // marker says this one was planned under that post type's rules.
-    if (hero.plan && hero.plan.identification === true) dataUrl = AstroPublisher._internals.stampIdentificationPlan(dataUrl);
-    return dataUrl;
-  } catch (err) {
-    // Match the legacy throw contract — single-line Error the
-    // /blog/:id/regenerate-image handler stores against the post.
-    const attempts = (err.attempts || [])
-      .map((a) => `${a.provider}:${a.result.status || a.result.reason || (a.result.dataUrl ? 'ok' : 'unknown')}`)
-      .join(', ');
-    throw new Error(`image-generator: ${err.message}${attempts ? ` (attempts: ${attempts})` : ''}`);
-  }
 }
 
 // =========================================================================
@@ -473,40 +384,6 @@ router.post('/autonomous/run-now', aiContentLimiter, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/content/internal-links?status=patch_candidate&limit=100
-router.get('/internal-links', async (req, res, next) => {
-  try {
-    const review = await internalLinkReviewQueue.listTasks({
-      status: req.query.status,
-      limit: req.query.limit,
-    });
-    res.json(review);
-  } catch (err) { next(err); }
-});
-
-// GET /api/admin/content/internal-links/:id
-router.get('/internal-links/:id', async (req, res, next) => {
-  try {
-    const item = await internalLinkReviewQueue.getTask(req.params.id);
-    if (!item) return res.status(404).json({ error: 'Internal-link task not found' });
-    res.json({ item });
-  } catch (err) { next(err); }
-});
-
-// POST /api/admin/content/internal-links/:id/decision
-// Body: { decision: "requeue" | "dismiss" | "verify_now", note?: string }
-router.post('/internal-links/:id/decision', async (req, res, next) => {
-  try {
-    const item = await internalLinkReviewQueue.decideTask(req.params.id, {
-      decision: req.body?.decision,
-      note: req.body?.note,
-      reviewer: req.technicianId || 'admin',
-    });
-    if (!item) return res.status(404).json({ error: 'Internal-link task not found' });
-    res.json({ success: true, item });
-  } catch (err) { next(err); }
-});
-
 // =========================================================================
 // BLOG POSTS — CRUD + FILTERING
 // =========================================================================
@@ -547,33 +424,6 @@ router.get('/blog', async (req, res, next) => {
     const matching = await filtered().count('* as count').first();
 
     res.json({ posts, total: Number(matching?.count) || 0, offset: boundedOffset });
-  } catch (err) { next(err); }
-});
-
-// ── Named blog routes (must be before /:id to avoid being shadowed) ──
-
-// GET /api/admin/content/blog/overlap-check
-router.get('/blog/overlap-check', async (req, res, next) => {
-  try {
-    const queued = await db('blog_posts').where('status', 'queued');
-    const published = await db('blog_posts').where('status', 'published');
-    const overlaps = [];
-
-    for (const q of queued) {
-      const qkw = (q.keyword || '').toLowerCase();
-      if (!qkw || qkw.length < 5) continue;
-      for (const p of published) {
-        const pkw = (p.keyword || '').toLowerCase();
-        if (pkw && (qkw.includes(pkw) || pkw.includes(qkw))) {
-          overlaps.push({
-            queued: { id: q.id, title: q.title, keyword: q.keyword, city: q.city },
-            existing: { id: p.id, title: p.title, keyword: p.keyword, city: p.city },
-          });
-        }
-      }
-    }
-
-    res.json({ overlaps, count: overlaps.length });
   } catch (err) { next(err); }
 });
 
@@ -643,135 +493,9 @@ router.put('/blog/:id', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// DELETE /api/admin/content/blog/:id
-router.delete('/blog/:id', async (req, res, next) => {
-  try {
-    assertBlogPostId(req.params.id);
-    // A row whose PR/page is live outside this table can't be hard-deleted:
-    // deleting a pr_open post orphans an open astro PR forever (pages-poll
-    // only iterates existing rows), and deleting a live post strands the
-    // live page with no unpublish path. The guard lives INSIDE the delete's
-    // WHERE (not a separate read) so a publisher opening a PR mid-request
-    // can't slip between check and delete.
-    // status != published: legacy published rows (pre-astro; astro_status
-    // defaulted to 'draft', no PR/branch markers) represent externally
-    // published content too — require an explicit un-publish (status change
-    // or unpublish-astro) before a hard delete.
-    const deleted = await whereNotAstroActive(
-      db('blog_posts').where('id', req.params.id).whereNot('status', 'published'),
-    ).del();
-    if (!deleted) {
-      const post = await db('blog_posts').where('id', req.params.id).first();
-      if (!post) return res.status(404).json({ error: 'Post not found' });
-      const why = (post.publish_status === 'publishing' || publishClaimActive(post))
-        ? 'Post is being published right now (publisher claim) — retry after it finishes.'
-        : post.status === 'published' && !astroActivePost(post)
-          ? "Post is published — un-publish it first (set status to draft, or unpublish-astro if it has a live page), then delete."
-          : `Post has Astro state '${post.astro_status || 'pending'}'${post.astro_pr_number ? ` (PR #${post.astro_pr_number})` : ''} — unpublish it first (unpublish-astro), then delete.`;
-      return res.status(409).json({ error: why });
-    }
-    res.json({ success: true });
-  } catch (err) { next(err); }
-});
-
-// =========================================================================
-// CONTENT GENERATION
-// =========================================================================
-
-// POST /api/admin/content/blog/:id/optimize — generate optimization suggestions
-router.post('/blog/:id/optimize', aiContentLimiter, async (req, res, next) => {
-  try {
-    const result = await BlogWriter.optimizeExistingPost(req.params.id);
-    res.json({ optimization: result });
-  } catch (err) { next(err); }
-});
-
-// POST /api/admin/content/blog/:id/regenerate-image — Gemini retry.
-//
-// Lets the operator replace a missing or rejected hero from the editor
-// (missing API key, Gemini safety block, network blip on an earlier try).
-router.post('/blog/:id/regenerate-image', aiContentLimiter, async (req, res) => {
-  try {
-    assertBlogPostId(req.params.id);
-    const post = await db('blog_posts').where('id', req.params.id).first();
-    if (!post) return res.status(404).json({ error: 'Post not found' });
-    // A publisher owns the row mid-publish: publishAstro has already read
-    // featured_image_url for its hero resolve — swapping it now would ship
-    // a PR hero different from the DB record. Editing while a PR is merely
-    // OPEN stays allowed (that's the edit→Refresh-PR lane).
-    if (post.publish_status === 'publishing' || publishClaimActive(post)) {
-      return res.status(409).json({ error: 'Post is being published right now — retry after it finishes.' });
-    }
-    // The picture is planned from the SAVED row. The editor sends the post
-    // type it has selected: one that would make the post an identification
-    // post, not saved yet, would buy a hero planned without that post type's
-    // picture limits, which publish then refuses. Refuse before the image
-    // call. A hero planned for an identification post is safe on any post,
-    // so the other direction goes on. (A caller that sends no post_type, e.g.
-    // a tab opened before this change, skips this check; the publish-time
-    // marker check still holds.)
-    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'post_type')
-        && !isIdentificationPost(post)
-        && isIdentificationPost({ ...post, post_type: req.body.post_type || null })) {
-      return res.status(409).json({ error: 'Save the post type change first: the picture is planned from the saved post type.' });
-    }
-    // The save stores the hero as a data URL of several MB. In production
-    // featured_image_url is varchar(255) (migration 20260401000034; read
-    // 11-19), so the save cannot hold it: refuse before the paid image call
-    // instead of paying and then failing. Where the column has no small
-    // length limit, the button works. An unreadable column counts as too short.
-    const heroColumn = await db('blog_posts').columnInfo('featured_image_url').catch(() => null);
-    if (!heroColumn?.type || (heroColumn.maxLength != null && Number(heroColumn.maxLength) < 10e6)) {
-      return res.status(409).json({ error: 'The editor cannot save a generated picture yet: the featured image field is too short for one. No picture was made.' });
-    }
-
-    const url = await generateFeaturedImage({
-      title: post.title,
-      topic: post.meta_description,
-      keyword: post.keyword,
-      slug: blogSlug(post),
-      identification: isIdentificationPost(post),
-    });
-
-    // Same predicates ATOMICALLY on the write (the image call above is slow —
-    // a publish can start during it). A hero planned for a post that is not
-    // an identification post must not land on a row that became one mid-call
-    // (isIdentificationPost: the trimmed post_type is 'diagnostic'): the row's
-    // type must be unchanged, null, or free of the word 'diagnostic', which
-    // every identification type contains. A change between two other post
-    // types keeps the paid picture. A hero planned for an identification post
-    // is safe on any row.
-    let save = db('blog_posts')
-      .where('id', req.params.id)
-      .where((q) => q.whereNull('publish_status').orWhereNot('publish_status', 'publishing'));
-    if (!isIdentificationPost(post)) {
-      save = save.where((q) => {
-        q.whereNull('post_type').orWhereRaw("strpos(post_type, 'diagnostic') = 0");
-        if (post.post_type != null) q.orWhere('post_type', post.post_type);
-      });
-    }
-    const [updated] = await whereNoLivePublishClaim(save)
-      .update({ featured_image_url: url, updated_at: new Date() })
-      .returning('*');
-    if (!updated) return res.status(409).json({ error: 'The post changed while the picture was made (a publish started, or its post type changed) — retry.' });
-
-    res.json({ success: true, post: updated });
-  } catch (err) {
-    logger.warn(`[content] regenerate-image failed: ${err.message}`);
-    res.status(400).json({ error: err.message });
-  }
-});
-
 // =========================================================================
 // PUBLISH TO SITE
 // =========================================================================
-
-// POST /api/admin/content/blog/:id/publish — publish to wavespestcontrol.com
-router.post('/blog/:id/publish', async (req, res, next) => {
-  res.status(410).json({
-    error: 'Legacy direct blog publish is retired. Use /blog/:id/publish-astro to open an Astro PR, then merge after preview review.',
-  });
-});
 
 // Shared atomic lifecycle lease (`publish_claimed_at`) used by both
 // POST /blog/:id/publish-astro and POST /blog/:id/unpublish-astro so update
@@ -838,38 +562,49 @@ async function withBlogLifecycleLease({ postId, label, applyAstroFilter, conflic
   }
 }
 
+// Claim-specific predicate: draft, live, merged, and retryable failed states
+// (build_failed and publish_failed) MAY claim — publishAstro handles in-place
+// updates for live/merged posts via the existing file SHA (no unpublish needed)
+// and reconciles stale PR/branches on retry. Only active in-flight PRs
+// (pr_open / unpublish_pending), scheduler markers, and live claims block.
+const CLAIM_BLOCKING_ASTRO = ['pr_open', 'unpublish_pending'];
+
+// Open the preview PR of one post under the shared lease. Also called in
+// process by the Intelligence Bar (services/intelligence-bar/blog-publish-tools.js),
+// whose `recheck` runs once the lease is held, when no save can change the post
+// any more; it throws to stop before anything is made.
+function openBlogPreview(postId, { recheck = null } = {}) {
+  return withBlogLifecycleLease({
+    postId,
+    label: 'publish-astro',
+    applyAstroFilter: (q) => q.where((sub) => sub.whereNull('astro_status').orWhereNotIn('astro_status', CLAIM_BLOCKING_ASTRO)),
+    conflictReason: (post) => (
+      CLAIM_BLOCKING_ASTRO.includes(post.astro_status)
+        ? `Post already has Astro state '${post.astro_status}'${post.astro_pr_number ? ` (PR #${post.astro_pr_number})` : ''} — use refresh/merge/unpublish instead.`
+        : 'Post is already being published.'
+    ),
+  }, async () => {
+    if (recheck) await recheck();
+    const AstroPublisher = require('../services/content-astro/astro-publisher');
+    return AstroPublisher.publishAstro(postId, { humanApproved: true });
+  });
+}
+
+// Refusals the author can fix in the post itself.
+const BLOG_AUTHOR_ERRORS = new Set([
+  'BLOG_FRONTMATTER_INVALID', 'BLOG_GUARDRAILS_FAILED', 'BLOG_COMPARISON_GATE_FAILED',
+  'BLOG_TOPIC_TARGETING_BLOCKED', 'BLOG_MDX_UNSUPPORTED', 'BLOG_OWNER_LIST_BLOCKED',
+]);
+const isBlogAuthorError = (err) => BLOG_AUTHOR_ERRORS.has(err.code);
+
 // POST /api/admin/content/blog/:id/publish-astro — create branch + PR
 router.post('/blog/:id/publish-astro', async (req, res) => {
-  // Claim-specific predicate: draft, live, merged, and retryable failed states
-  // (build_failed and publish_failed) MAY claim — publishAstro handles in-place
-  // updates for live/merged posts via the existing file SHA (no unpublish needed)
-  // and reconciles stale PR/branches on retry. Only active in-flight PRs
-  // (pr_open / unpublish_pending), scheduler markers, and live claims block.
-  const CLAIM_BLOCKING_ASTRO = ['pr_open', 'unpublish_pending'];
   try {
-    const outcome = await withBlogLifecycleLease({
-      postId: req.params.id,
-      label: 'publish-astro',
-      applyAstroFilter: (q) => q.where((sub) => sub.whereNull('astro_status').orWhereNotIn('astro_status', CLAIM_BLOCKING_ASTRO)),
-      conflictReason: (post) => (
-        CLAIM_BLOCKING_ASTRO.includes(post.astro_status)
-          ? `Post already has Astro state '${post.astro_status}'${post.astro_pr_number ? ` (PR #${post.astro_pr_number})` : ''} — use refresh/merge/unpublish instead.`
-          : 'Post is already being published.'
-      ),
-    }, async () => {
-      const AstroPublisher = require('../services/content-astro/astro-publisher');
-      return AstroPublisher.publishAstro(req.params.id, { humanApproved: true });
-    });
+    const outcome = await openBlogPreview(req.params.id);
     res.status(outcome.status).json(outcome.body);
   } catch (err) {
     logger.error(`[content] publish-astro failed: ${err.message}`);
-    const isClientErr = err.code === 'BLOG_FRONTMATTER_INVALID'
-      || err.code === 'BLOG_GUARDRAILS_FAILED'
-      || err.code === 'BLOG_COMPARISON_GATE_FAILED'
-      || err.code === 'BLOG_TOPIC_TARGETING_BLOCKED'
-      || err.code === 'BLOG_MDX_UNSUPPORTED'
-      || err.code === 'BLOG_OWNER_LIST_BLOCKED';
-    const status = isClientErr ? 400 : err.code === 'BLOG_PR_RETIRE_PENDING' ? 409 : 500;
+    const status = isBlogAuthorError(err) ? 400 : err.code === 'BLOG_PR_RETIRE_PENDING' ? 409 : 500;
     res.status(status).json({ error: err.message, details: err.details });
   }
 });
@@ -1102,4 +837,5 @@ router.delete('/schedule/:id', async (req, res, next) => {
 module.exports = router;
 module.exports.parseBoundedInt = parseBoundedInt;
 module.exports.normalizeBlogUpdates = normalizeBlogUpdates;
-module.exports._internals = { generateFeaturedImage };
+module.exports.openBlogPreview = openBlogPreview;
+module.exports.isBlogAuthorError = isBlogAuthorError;

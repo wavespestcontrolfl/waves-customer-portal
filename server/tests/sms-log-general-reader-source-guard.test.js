@@ -62,6 +62,11 @@ const WINDOW_SPAN = 15;
 // apply. Default is ZERO — every OTHER unwrapped site fails.
 const ALLOWLIST = [
   {
+    file: 'services/review-praise-card.js',
+    snippet: "const inbound = await db('sms_log').where({ id: smsLogId }).first('from_phone');",
+    reason: 'praiseWriterContact: single-row lookup by id of the praise text, for its number only; no message is shown.',
+  },
+  {
     file: 'services/admin-alert-sms-consent-relevance.js',
     snippet: "const texts = await conn('sms_log').where({ direction: 'inbound' }).whereIn('twilio_sid', sids).select('twilio_sid', 'from_phone');",
     reason: "suppressedSids: inbound rows named by their MessageSid, read only for the sender's number; a send reservation is always an outbound row. No message is shown.",

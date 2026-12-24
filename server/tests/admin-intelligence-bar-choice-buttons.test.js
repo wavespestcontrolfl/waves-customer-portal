@@ -396,15 +396,36 @@ describe('offer_choices on /query', () => {
     });
   });
 
-  test('the "too many steps" answer never carries choices, even when offer_choices was the last tool', async () => {
-    mockMessagesCreate.mockReset();
-    mockMessagesCreate.mockImplementation(async () => ({ content: [offer(AMOUNTS, `tu_${mockMessagesCreate.mock.calls.length}`)] }));
+  // Dec 24 2026, 2:01 PM: the reply after offer_choices was empty, and the bar said "too many steps" and dropped the buttons.
+  test('an empty reply after offer_choices is asked once more, with tools off, and its question keeps the buttons', async () => {
+    scriptModelTurns([[offer(AMOUNTS)], [], QUESTION]);
     await withServer(async (baseUrl) => {
-      const { status, body } = await postQuery(baseUrl, { prompt: 'Set the price', context: 'customers' });
-      expect(status).toBe(200);
-      expect(body.response).toMatch(/too many steps/);
-      expect(mockMessagesCreate.mock.calls.length).toBeGreaterThan(1);
-      expect('choices' in body).toBe(false);
+      const { body } = await postQuery(baseUrl, { prompt: 'Set the price', context: 'customers' });
+      expect(body.response).toBe(QUESTION[0].text);
+      expect(body.choices).toEqual(AMOUNTS);
+    });
+    const calls = mockMessagesCreate.mock.calls.map(([request]) => request);
+    expect(calls.map(request => request.tool_choice)).toEqual([undefined, undefined, { type: 'none' }]);
+    expect(calls[2].messages.at(-1).content.at(-1).text).toMatch(/^\[Your last reply was empty/);
+  });
+
+  test('empty twice after offer_choices: the buttons stay under a plain question, and no limit is claimed', async () => {
+    scriptModelTurns([[offer(AMOUNTS)], [], []]);
+    await withServer(async (baseUrl) => {
+      const { body } = await postQuery(baseUrl, { prompt: 'Set the price', context: 'customers' });
+      expect(body.response).toBe('Which one do you want?');
+      expect(body.choices).toEqual(AMOUNTS);
+      expect(mockMessagesCreate).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  test('empty twice after a card: one card, made once, and the reply says it waits', async () => {
+    scriptModelTurns([[{ type: 'tool_use', id: 'tu_write', name: 'update_customer', input: { customer_id: 'c1', updates: { city: 'Venice' } } }], [], []]);
+    await withServer(async (baseUrl) => {
+      const { body } = await postQuery(baseUrl, { prompt: 'Set the city', context: 'customers' });
+      expect(body.pendingActions).toHaveLength(1);
+      expect(body.response).toBe('The AI sent back an empty reply twice. Ask again. 1 card waits for your Confirm.');
+      expect(mockMessagesCreate.mock.calls.at(-1)[0].tool_choice).toEqual({ type: 'none' });
     });
   });
 

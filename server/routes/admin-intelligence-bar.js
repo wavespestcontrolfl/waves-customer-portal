@@ -100,6 +100,9 @@ const { getBreaker } = require('../services/intelligence-bar/circuit-breaker');
 const { recordToolEvent } = require('../services/intelligence-bar/tool-events');
 const { gapReportPromptLine, createGapCollector } = require('../services/agent-gap-reports');
 const ToolAdditions = require('../services/intelligence-bar/tool-additions');
+const { likelyTools } = require('../services/intelligence-bar/likely-tools');
+const { currentStopHint } = require('../services/intelligence-bar/current-stop-hint');
+const TurnLimits = require('../services/intelligence-bar/turn-limits');
 const { isUserFeatureEnabled } = require('../services/feature-flags');
 const { approvedAgentEstimateMemoryPrompt } = require('../services/agent-estimate-memory');
 const { agentEstimatePreviewFingerprint } = require('../services/agent-estimate-preview');
@@ -129,12 +132,6 @@ const MODEL = process.env.INTELLIGENCE_BAR_MODEL || MODELS.FLAGSHIP;
 const MAX_TOOL_ROUNDS = 12;
 const DISCOVER_CAPABILITIES_LINE = 'Use discover_capabilities to load tools from any other domain before saying a capability is unavailable.';
 
-function withTurnEndingText(messages, text) {
-  const last = messages[messages.length - 1];
-  if (!last || last.role !== 'user' || !Array.isArray(last.content)) return messages;
-  return [...messages.slice(0, -1), { ...last, content: [...last.content, { type: 'text', text }] }];
-}
-
 function mergeDiscoveredTools(tools, definitions) {
   const present = new Set(tools.map(tool => tool.name));
   const added = [];
@@ -149,12 +146,6 @@ function appendRoundMessages(messages, response, results) {
   return results.length ? [...messages, assistant, { role: 'user', content: results }] : [...messages, assistant];
 }
 
-// The last round may not call a tool: the model answers with what it has
-// found and names what is left, in place of the generic "too many steps" line.
-const FINAL_ROUND_NOTE = '[Step limit reached. Do not call a tool. Answer now: say what you found, what you changed or proposed, and what is still left to do.]';
-function finalRoundMessages(messages) {
-  return withTurnEndingText(messages, FINAL_ROUND_NOTE);
-}
 // What the gap collector needs beside a tool result: the round, and whether
 // this call proposed a card or committed an owner-direct write.
 function gapToolMeta(round, proposedCard, result) {
@@ -1081,6 +1072,17 @@ const PINNED_DISPLAY_BUILDERS = {
   buy_store_order: (params, preview) => (preview?.preview === true && preview.tool === 'buy_store_order'
     ? { store: preview.store, ...(preview.branch ? { branch: preview.branch } : {}), total: preview.amount }
     : null),
+  // hold_newsletter: the card names the issue and the time it was to go out.
+  hold_newsletter: (params, preview) => (preview?.preview === true && preview.tool === 'hold_newsletter'
+    ? { newsletter: preview.subject, scheduled: preview.scheduled }
+    : null),
+  // open_blog_preview / publish_blog_post: the card names the post and what it does to the website; the rest rides the contract.
+  open_blog_preview: (params, preview) => (preview?.preview === true && preview.tool === 'open_blog_preview'
+    ? { post: preview.title, goes_live: 'no' }
+    : null),
+  publish_blog_post: (params, preview) => (preview?.preview === true && preview.tool === 'publish_blog_post'
+    ? { post: preview.title, goes_live: 'yes' }
+    : null),
   // post_to_social: the card names the pages; the exact words ride the contract.
   post_to_social: (params, preview) => (preview?.preview === true && preview.tool === 'post_to_social'
     ? { pages: preview.places }
@@ -1226,6 +1228,11 @@ const VERIFIED_VERSION_PARAMS = {
   // price_store_order / buy_store_order bind the store, the branch, every line and the total.
   price_store_order: '_verified_store_order_version',
   buy_store_order: '_verified_store_order_version',
+  // hold_newsletter binds the issue, its subject, its time and what follows.
+  hold_newsletter: '_verified_newsletter_hold_version',
+  // open_blog_preview / publish_blog_post bind the post, its text, its publishing state and the commit that goes live.
+  open_blog_preview: '_verified_blog_publish_version',
+  publish_blog_post: '_verified_blog_publish_version',
   // post_to_social binds the text, the link, its title and every page.
   post_to_social: '_verified_social_post_version',
   cancel_payout: '_verified_payout_version',
@@ -1865,7 +1872,7 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
         } catch {
           return { failed: true, modelResult: { error: 'Could not read this customer\'s billing — nothing was proposed. Try again in a moment.' } };
         }
-        if (billing.error) return { failed: true, modelResult: { error: billing.error, code: billing.code } };
+        if (billing.error) return { failed: true, modelResult: { error: billing.error, code: billing.code, blocking_visits: billing.blocking_visits } };
         params._ib_billing_pin = billing.pin;
         params._ib_customer_version = billing.version;
         // A billing edit carries no notes; the task path below reuses this
@@ -3179,6 +3186,7 @@ FIELD CAPABILITIES (READ-ONLY):
 - Knowledge base: pest ID, treatment guidance, SWFL-specific advice
 - Weather: current conditions, spray/no-spray recommendation
 - Lawn & irrigation context (get_lawn_stop_context): grass type, irrigation numbers on file, county fertilizer blackout, and last application date for any product (e.g. "when was Celsius last applied?")
+- Mix sheet (get_mix_sheet): what the stop's Job tab says to put down. For "what do I mix here?" read this first, word for word, with its warnings. A product it says to skip is skipped.
 - Chemical mix coach (get_mix_coach): morning tank loads, partial top-offs, LESCO spreader settings, palm canopy, bed granular, soil drench, and WALES mixing order. Always read its server-computed \`speak\` numbers verbatim — never do mental mix math.
 
 RESPONSE STYLE:
@@ -3860,6 +3868,8 @@ RULES:
 - Documents: send_contract (when it is in your tools) sends ONE document that already exists for a customer, or reminds them about it, behind a confirmation card. Call it without contract_id to see their open documents. If it isn't clear which one, ask. It can't make or change a document.
 - Staff logins: staff_login (when it is in your tools) adds a technician, changes the email someone signs in with, or turns a login off or back on, always on a confirmation card. An email address must be TYPED by the operator in the message that asks for it: if it was spoken, ask them to type the request. Never spell, guess or look one up. Pay, office access, PINs, Google sign-in and the owner's login are on the Staff page.
 - Ordering supplies: price_store_order then buy_store_order (when they are in your tools), each on its own confirmation card. The first asks the store for its total and buys nothing; the second buys at that total. Never say something was ordered when it was only priced or approved, and never pick a store or a branch. create_restock_request adds a product to the cart.
+- Newsletters: hold_newsletter (when it is in your tools) stops a scheduled issue from going out, on its own confirmation card. You can never send, schedule or resume a newsletter; that is done on the Newsletter page. Never pick between issues.
+- Blog posts: open_blog_preview then publish_blog_post (when they are in your tools), each on its own confirmation card. The first opens a preview and nothing goes live; the second puts that preview on the public website. Never say a post is live when only its preview was opened or it was just approved, and never pick a post. Writing, scheduling and taking a post down stay on the Blog page.
 - Social posts: post_to_social (when it is in your tools) posts publicly on the pages the operator named, on its own confirmation card. Pass their words exactly; if they asked you to write it, show them the text first. Never pick the pages. Pictures, videos and Instagram stay on the Social page.
 - New documents: new_contract (when it is in your tools) fills in ONE new document for a customer and sends it, behind a confirmation card. Call it without a document to see which ones it can make. It answers with the blanks it needs: ask the operator for each one. NEVER fill in a price, date, term or name the operator didn't say. If they give a price and the document has no blank for one, tell them it won't show the price.
 - Expenses: enter_expense (when it is in your tools) records ONE business expense, behind a confirmation card. Ask for the amount or the date if it wasn't said. Leave the category out unless the operator named one; it answers with the one Waves picked, and you call it again with that name.
@@ -3911,10 +3921,12 @@ WHAT YOU CAN DO (read only):
 - Read the technician's own route, the stop details for a customer on that route, and the service history of that customer.
 - Look up a product's label facts and a treatment protocol.
 - Check a customer's status on the route: plan tier, whether the account is active, and the last service.
+- Read the saved mix sheet of a stop on the route word for word, and how much of a product is on hand.
 - Search the field knowledge base, check weather conditions for spraying, and read the technician's truck kit.
 
 WHAT YOU CANNOT DO:
 - You cannot change any record, schedule or note, and you cannot send a text, email or invoice.
+- You cannot report a problem yourself. When something is wrong (a broken tool, a low product, a customer issue, a wrong step), tell the technician to tap Office and say it there. Never say it was reported.
 - You cannot read customers who are not on the technician's current route, other technicians' work, prices, billing, text or call history, or email. If asked, say this portal cannot do it and the office can.
 
 ${PLAIN_ANSWERS}
@@ -4270,7 +4282,8 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     const messages = [
       ...conversationHistory.slice(-10).map(stripInternalHistoryMarkers),
       { role: 'user', content: buildUserMessageContent(`Current Eastern date: ${etDateString()}\n\n${prompt}`,
-        images, taskContext ? { ...pageData, validated_task_context: ModelContext.modelContext(taskContext) } : pageData) },
+        images, taskContext ? { ...pageData, validated_task_context: ModelContext.modelContext(taskContext),
+          ...(await currentStopHint({ technicianId: req.technicianId, taskContext })) } : pageData) },
     ];
 
     let currentMessages = req.ibResumedTask?.checkpoint?.length ? [...IbTasks.stripLegacySearchBlocks(req.ibResumedTask.checkpoint)] : messages;
@@ -4315,6 +4328,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
       // turn and `tools` stays as the saved thinking blocks saw it (tool-additions.js restore).
       tools = toolAdditions.restore(previouslyLoaded, tools);
     }
+    toolAdditions.queue(likelyTools({ prompt, conversationHistory, scope: actionScope, resumed: req.ibResumedTask }), tools);
     let finalResponse = null;
     const toolCalls = [];
     const persistedToolCalls = []; // names + field keys only — telemetry never stores argument values
@@ -4374,12 +4388,12 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
 
     // Tool-use loop
     let lastToolResponse = null;
-    let stepLimitReached = false; // the final, tool-less round ran: the request used every step
-    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-      const finalRound = round === MAX_TOOL_ROUNDS - 1;
-      stepLimitReached = finalRound;
-      currentMessages = toolAdditions.beforeCall(currentMessages, finalRound);
-      const requestMessages = withCacheBreakpoint(finalRound ? finalRoundMessages(currentMessages) : currentMessages);
+    // When the request must end (steps, time, the same failure twice, an empty reply): turn-limits.js.
+    const limits = TurnLimits.create({ maxRounds: MAX_TOOL_ROUNDS, startedAt: attemptStartedAt.getTime() });
+    for (let round = 0; limits.mayStart(round); round++) {
+      const turn = limits.turn();
+      currentMessages = toolAdditions.beforeCall(currentMessages, turn.toolsOff);
+      const requestMessages = withCacheBreakpoint(turn.messages(currentMessages));
       const response = await ledgerCall('anthropic', model, () => createIbMessage(anthropic, {
         model: model,
         // INTELLIGENCE_BAR_EFFORT (IB only) wins over the global pin; unset or invalid = the pin.
@@ -4396,7 +4410,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
           ...(dictatedNote ? [{ type: 'text', text: dictatedNote.trimStart() }] : []),
         ],
         tools,
-        ...(finalRound ? { tool_choice: { type: 'none' } } : {}),
+        ...turn.toolChoice,
         messages: requestMessages,
       }, ToolAdditions.requestOptions(requestMessages)), { laneId: context === 'tech' ? 'ib_tech' : 'ib_admin' })
         // Tagged here so the catch below can tell a failed MODEL call from any other error.
@@ -4431,7 +4445,8 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
         // earlier round correctly used a tool; flag it on the response that
         // actually produced it.
         if (!finalResponse.trim()) ledgerCallRejected(response, 'invalid_output');
-        break;
+        limits.noteReply(finalResponse); // ends the loop, or asks once more when the reply is empty
+        continue;
       }
       lastToolResponse = response;
 
@@ -4478,11 +4493,11 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
           failed = true;
           errorMessage = result.error;
         } else if (platformEnabled && toolUse.name === ActionRegistry.DISCOVERY_TOOL.name) {
-          const discovered = ActionRegistry.discover(toolUse.input, actionScope);
+          const discovered = ActionRegistry.discover(toolUse.input, actionScope, new Set([...tools.map(tool => tool.name), ...toolAdditions.names()]));
           result = discovered.result;
           const definitions = discovered.definitions.map(apiToolDefinition);
           if (!toolAdditions.queue(definitions, tools)) tools = mergeDiscoveredTools(tools, definitions);
-          gapCollector?.discovery(toolUse.input, result);
+          gapCollector?.discovery(toolUse.input, result, discovered.closestDomain);
         } else if (platformEnabled && !tools.some(tool => tool.name === toolUse.name) && !toolAdditions.offers(toolUse.name)) {
           result = { error: 'Discover this capability before using it', code: 'capability_not_loaded' };
           failed = true;
@@ -4683,6 +4698,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
         // later round; an unrelated or sibling call succeeding does not answer it.
         if (result?.code === 'target_clarification_required') unresolvedClarifications.set(callKey(toolUse), { operation: operationKey(toolUse), round });
         else if (!isToolFailure(result)) settleClarification(toolUse, round);
+        limits.noteCall(callKey(toolUse), AuthorizationContract.activityLabel(toolUse.name), failed);
         toolActivity.push({
           tool: toolUse.name,
           label: AuthorizationContract.activityLabel(toolUse.name),
@@ -4697,12 +4713,10 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     }
     // finalResponse is still null only when every round was tool_use and the
     // loop ran out — fail the round that ended it (Codex r12 on #4884).
-    const noReply = !finalResponse; // no terminal answer: the loop ended on a tool call
-    if (finalResponse === null && lastToolResponse) ledgerCallRejected(lastToolResponse, 'tool_loop_exhausted');
-    if (!finalResponse) {
-      finalResponse = 'I ran into a complex query that needed too many steps. Try breaking it into smaller questions.';
-      offeredChoices = null; // no question was asked, so there is nothing to answer
-    }
+    const { stepLimitReached, noReply } = limits;
+    if (finalResponse === null && stepLimitReached) ledgerCallRejected(lastToolResponse, 'tool_loop_exhausted');
+    // No answer: the real reason, and what was done. Buttons already offered keep a plain question.
+    if (noReply) finalResponse = limits.closing({ choices: offeredChoices, cards: pendingProposals.length, saved: directActionIds.length, uncertain: directOutcomeUncertain, partial: directOutcomePartial });
     // Gap reports: records only when this reply says the bar could not do
     // something. Awaited — flush() never rejects and writes nothing on an
     // ordinary request. `ask` is the tech-bar's fallback signal (no

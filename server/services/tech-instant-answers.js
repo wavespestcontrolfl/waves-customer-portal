@@ -1,6 +1,6 @@
 /**
- * Tech instant answers — three deterministic, read-only answers for a
- * technician's own route today: next stop, access notes, last treatment.
+ * Tech instant answers — deterministic, read-only answers for a technician's
+ * own route today: next stop, access notes, last treatment, mix sheet and more.
  *
  * No model call, no write, no cost. The same functions back the tech
  * Intelligence Bar chips (GET /api/tech/answers) and, later, a voice line.
@@ -19,6 +19,7 @@ const { deterministicVisitFacts } = require('./previsit-brief');
 const { redactAccessCodes } = require('./context-aggregator');
 const { liveStops } = require('./visit-tech-relay');
 const { readHomeNote } = require('./home-note');
+const { stopMixSheet, mixSheetLines } = require('./stop-mix-sheet');
 const { buildCallbackPhotoAnchor } = require('./waves-vision-field');
 const { evaluateArrivalPromises, evaluateCompanionServices, evaluatePreRollGate, openArrivalPromises } = require('./tech-pre-roll-gate');
 
@@ -31,6 +32,7 @@ const INSTANT_ANSWER_KINDS = {
   next_stop: 'Next stop',
   access_notes: 'Access notes',
   last_treatment: 'Last treatment',
+  mix_sheet: 'Mix sheet',
   departure_check: 'Departure check',
   callback_anchor: 'Callback photo check',
   promises: 'Customer promises',
@@ -246,6 +248,10 @@ async function departureCheckLines(conn, stop) {
 async function stopAnswer(conn, kind, stop, now = new Date()) {
   if (kind === 'next_stop') {
     return { title: atStop(stop) ? 'Current stop' : 'Next stop', lines: nextStopLines(stop) };
+  }
+  if (kind === 'mix_sheet') {
+    const sheet = await stopMixSheet(stop.id);
+    return { title: INSTANT_ANSWER_KINDS.mix_sheet, lines: sheet ? [present('Service', stop.service_type), ...mixSheetLines(sheet)].filter(Boolean) : ['The mix sheet could not be read. Open the stop\'s Job tab.'] };
   }
   if (kind === 'departure_check') {
     return { title: INSTANT_ANSWER_KINDS.departure_check, lines: await departureCheckLines(conn, stop) };

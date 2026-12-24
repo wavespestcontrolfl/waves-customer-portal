@@ -224,7 +224,9 @@ describe('refusal gap rows on /query (platform mode)', () => {
   });
 
   test('a tool loop that runs out of steps writes one blocked row', async () => {
-    mockMessagesCreate.mockResolvedValue({ content: [toolUse('no_such_tool')] });
+    // A different call each time: the same one failing twice ends the request before the step limit.
+    let n = 0;
+    mockMessagesCreate.mockImplementation(async () => { n += 1; return { content: [toolUse('no_such_tool', { n }, `t${n}`)] }; });
     await withServer(async (baseUrl) => {
       const { status } = await postQuery(baseUrl, { prompt: SYNTHETIC_ASK, context: 'customers' });
       expect(status).toBe(200);

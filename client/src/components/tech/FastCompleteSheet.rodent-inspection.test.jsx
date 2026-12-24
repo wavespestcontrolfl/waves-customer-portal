@@ -70,7 +70,6 @@ function makeRequest(completeReturn = { success: true }) {
     }
     if (path.endsWith('/tech-rating-allowed')) return { allowed: false };
     if (path.endsWith('/tech-tips')) return { available: true, tips: [{ id: 'tip-1', title: 'Water lawn early' }] };
-    if (path.split('?')[0].endsWith('/promises')) return { available: false, promises: [] };
     if (path.split('?')[0].endsWith('/blog-posts')) return { available: false, posts: [] };
     if (path.endsWith('/photos')) return { photos: [] };
     if (path.split('?')[0].endsWith('/treatment-zone')) return { enabled: false, treatmentZone: null };
@@ -199,7 +198,6 @@ describe('FastCompleteSheet — Rodent Inspection Mode', () => {
       visitIdentity: null,
       tipsAvailable: false,
       customerText: {},
-      promiseMarks: [],
       visitPhotos: { loaded: true, failed: false, photos: [] },
       timeOnSiteField: { timeOnSite: 35 },
       recordedApplication: () => ({}),

@@ -4945,8 +4945,8 @@ router.get('/actuals-variance', async (req, res, next) => {
 // flagged, per flag field, per priority) and by price band, plus the
 // recurring-band × flag cross, plus (estimator audit 2026-08-29) loss
 // dispositions, service-line / lead-source / WaveGuard-tier win rates and
-// the sent-cohort funnel. Won = accepted; lost = declined/expired — same
-// semantics as the client's PipelineAnalytics. Read-only analytics.
+// the sent-cohort funnel. Won = accepted; lost = declined/expired.
+// Read-only analytics.
 router.get('/win-loss-slices', async (req, res, next) => {
   try {
     const days = Math.min(365, Math.max(7, parseInt(req.query.days, 10) || 90));

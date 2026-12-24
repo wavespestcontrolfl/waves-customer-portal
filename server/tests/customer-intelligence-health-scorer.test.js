@@ -19,7 +19,7 @@ jest.mock('../services/logger', () => ({
 jest.mock('../services/customer-intelligence/signal-detector', () => ({
   SIGNAL_TYPES: {
     COMPETITOR_MENTIONED: { weight: -25, severity: 'critical' },
-    SERVICE_GAP_60_DAYS: { weight: -20, severity: 'warning' },
+    PRICE_COMPLAINT: { weight: -15, severity: 'warning' },
   },
 }));
 
@@ -138,10 +138,10 @@ describe('health-scorer enrichment (customer_health_scores)', () => {
         [{ signal: 'COMPETITOR_MENTIONED' }], []);
       expect(out).toMatch(/^CALL:.*competitor/);
     });
-    test('high + service gap → SMS re-engage', () => {
+    test('high + price complaint → SMS value reminder', () => {
       const out = healthScorer.determineNextAction(customer, 'high',
-        [{ signal: 'SERVICE_GAP_60_DAYS' }], []);
-      expect(out).toMatch(/^SMS: Re-engage/);
+        [{ signal: 'PRICE_COMPLAINT' }], []);
+      expect(out).toMatch(/^SMS: Value reminder/);
     });
     test('moderate → MONITOR', () => {
       const out = healthScorer.determineNextAction(customer, 'moderate', [], []);

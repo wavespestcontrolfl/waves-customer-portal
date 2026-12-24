@@ -123,8 +123,8 @@ export default function ReviewAiRewriteBar({ meta, state, parsedDays, disabled, 
   };
 
   const applyAiResult = (result) => {
-    state.setAiSkipReason?.(result.skipReason || '');
-    setError(result.error);
+    // A failed rewrite leaves the typed note in the text: finishing waits until staff say it can go as written.
+    state.setAiSkipReason?.(result.skipReason || (result.error && `${result.error} The text would say your note word for word.`) || '');
     setOptions(result.options);
     if (result.skipReason) {
       state.setReviewCustomNote('');
@@ -148,7 +148,7 @@ export default function ReviewAiRewriteBar({ meta, state, parsedDays, disabled, 
       const result = await fetchAiReviewOptions({ request, cue, meta, parsedDays });
       if (reqIdRef.current === myReq && latestNoteRef.current === cue) applyAiResult(result);
     } catch (err) {
-      if (reqIdRef.current === myReq) setError(err?.message || 'Could not generate AI options right now.');
+      if (reqIdRef.current === myReq) applyAiResult({ skipReason: '', options: [], error: err?.message || 'Could not generate AI options right now.' });
     } finally {
       if (reqIdRef.current === myReq) {
         setBusy(false);

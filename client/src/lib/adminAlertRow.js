@@ -141,7 +141,7 @@ export function voicemailRecordingFor(n, type) {
 // focus=reply so CommunicationsPageV2 focuses the reply composer on load (owner 2026-12-04 "fast path").
 const SMS_THREAD_LINK_RE = /^\/admin\/communications\?(?:.*&)?(?:thread|message)=/;
 export function replyLinkFor(n, type) {
-  if (!canMarkDone(n, type) || n.category !== 'inbound_sms') return null;
+  if (n?.text || !canMarkDone(n, type) || n.category !== 'inbound_sms') return null; // `text`: answered in the row
   const href = linkFor(n);
   if (typeof href !== 'string' || !SMS_THREAD_LINK_RE.test(href)) return null;
   try {

@@ -1312,7 +1312,7 @@ async function foldCustomerAlerts(trx, { customerId, ids }) {
       [customerId, key, ids, ids])
     .orderBy('created_at', 'desc').orderBy('id', 'desc').forUpdate().select('id', 'read_at', 'metadata'))
     .map((row) => [row, alertMeta(row)])
-    .map(([row, meta]) => ({ id: row.id, unread: !row.read_at, key: meta.dedupeKey, scope: alertScope(meta),
+    .map(([row, meta]) => ({ id: row.id, unread: require('./bell-inbox').isUnread(row.read_at, meta), key: meta.dedupeKey, scope: alertScope(meta),
       spoke: [...(Array.isArray(meta.spoke_for) ? meta.spoke_for : []), meta.sms_log_id].filter(Boolean).map(String) }))
     .filter((row) => row.scope);
   const open = await alertPromises(trx, { ids: found.flatMap((row) => row.scope.ids) });

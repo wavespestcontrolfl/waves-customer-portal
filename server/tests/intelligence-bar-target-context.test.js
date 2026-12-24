@@ -663,6 +663,9 @@ test('scoped customer-row readers fail closed for an explicitly named customer w
   expect((await Context.prepareReadInput({ service_id: appointment }, unresolved, { toolName: 'get_closeout_status', schema: closeout })).code).toBe('target_clarification_required');
   expect(await Context.prepareReadInput({ service_id: appointment }, context(B), { toolName: 'get_closeout_status', schema: closeout })).toEqual({ input: { service_id: appointment } });
   expect((await Context.prepareReadInput({}, unresolved, { toolName: 'get_closeout_status', schema: closeout })).code).toBe('customer_scope_required');
+  // A technician asking about one customer never gets another stop's mix sheet.
+  expect(await Context.prepareReadInput({ service_id: appointment }, context(B), { toolName: 'get_mix_sheet', schema: closeout })).toMatchObject({ input: { service_id: appointment } });
+  expect(await Context.prepareReadInput({ service_id: appointment }, context(A), { toolName: 'get_mix_sheet', schema: closeout })).toHaveProperty('error');
 });
 
 test('calendar words after a selector are date filters, not customer names', async () => {

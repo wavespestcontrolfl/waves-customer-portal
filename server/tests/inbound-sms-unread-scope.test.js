@@ -170,7 +170,7 @@ test('Mark all read selects unread inbound texts up to the boundary, never recru
   // A backlog-reset tagged row joins the scope so the writer strips its rollback tag.
   expect(select.sql).toContain(`or jsonb_exists(COALESCE(m.metadata, '{}'::jsonb), 'backlog_reset')`);
   // A read text with a live bell joins too, so a retry finishes its bell (inbound_sms or SMS-scoped new_lead).
-  expect(select.sql).toContain(`or "m"."twilio_sid" in (select n.metadata->'payload'->>'twilioSid' from "notifications" as "n" where "n"."recipient_type" = ? and "n"."category" in (?, ?) and ("n"."category" = ? or "n"."link" like ?) and "n"."read_at" is null)`);
+  expect(select.sql).toContain(`or "m"."twilio_sid" in (select n.metadata->'payload'->>'twilioSid' from "notifications" as "n" where "n"."recipient_type" = ? and "n"."category" in (?, ?) and ("n"."category" = ? or "n"."link" like ?) and ${require('../services/bell-inbox').unreadSql('n.')})`);
   const read = mockQueries.find((q) => q.method === 'update' && q.sql.includes('"read_by_admin_user_id" = ?'));
   expect(read.sql).toContain('"id" in (?, ?)');
   expect(read.bindings).toEqual(expect.arrayContaining(['m-1', 'm-2', 'admin-1']));
