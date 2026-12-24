@@ -165,6 +165,30 @@ describeDb('the Price Match week through PostgreSQL', () => {
     expect(await saved()).toHaveLength(2);
   });
 
+  test('one SiteOne number sold two ways keeps a decision for each', async () => {
+    const single = { key: 'p1', name: 'Single', itemNumber: 'ZX-1', size: 'null|16' };
+    await decide({ ...single, status: 'asked', wantedPrice: 80, note: 'Told Mark' }, { conn: knex, now });
+    await decide({ ...single, name: 'Case', size: 'null|zorvex CS', status: 'skipped' }, { conn: knex, now });
+    await decide({ key: 'item:ZX-1', name: 'Listing', itemNumber: 'ZX-1', status: 'open' }, { conn: knex, now }); // a unit we never bought it in
+    const saved = () => knex('price_match_list').orderBy('name').select('name', 'status', 'note');
+    expect(await saved()).toEqual([
+      { name: 'Case', status: 'skipped', note: null }, { name: 'Listing', status: 'open', note: null }, { name: 'Single', status: 'asked', note: 'Told Mark' }]);
+    await decide({ ...single, size: 'zorvexol|16', status: 'bought' }, { conn: knex, now }); // the same single, by its generic
+    expect(await saved()).toMatchObject([{ name: 'Case' }, { name: 'Listing' }, { name: 'Single', status: 'bought' }]);
+  });
+
+  test('a price read before our last purchase is not the price of today', async () => {
+    const last = { price: 100, on: '2026-12-28' };
+    await decide({ key: 'p1', name: 'Quart', itemNumber: 'ZX-1', size: '32', status: 'asked', wantedPrice: 65 }, { conn: knex, now: new Date(now.getTime() - 7 * DAY) });
+    const line = watched('ZX-1', { key: 'p1', size: '32', last });
+    setFindings([], { lines: [line] });
+    const read = await week();
+    expect(read.myList).toMatchObject([{ priceNow: null }]);
+    expect(await clearMatched(read, { conn: knex, now })).toEqual([]);
+    setFindings([], { lines: [{ ...line, readOn: '2026-12-28' }] });
+    expect(await clearMatched(await week(), { conn: knex, now })).toMatchObject([{ name: 'Quart' }]);
+  });
+
   test('two taps at once are one row', async () => {
     const tap = () => decide({ key: 'p1', name: 'Quart', size: '32', status: 'open' }, { conn: knex, now });
     await Promise.all([tap(), tap()]);

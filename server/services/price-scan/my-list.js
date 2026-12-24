@@ -37,11 +37,20 @@ function isSettled(seen, decision, since) {
   return new Date(decision.decidedAt) >= since && !(later && limit != null && seen.price > limit);
 }
 
-// Whether two rows (a finding, a listing at SiteOne, a decision) are the same item: by SiteOne's number when both have it,
-// else by product and size. One product has several sizes, each with its own price.
-const sameItem = (a, b) => (a.itemNumber && b.itemNumber ? a.itemNumber === b.itemNumber
-  : Boolean(a.key) && a.key === b.key && (a.size ?? null) === (b.size ?? null));
-const findItem = (rows, item) => rows.find((row) => row.itemNumber && row.itemNumber === item.itemNumber) || rows.find((row) => sameItem(row, item));
+// The container in a size (`generic|container`): a brand and its generic share it.
+const containerIn = (size) => (size ? size.slice(size.indexOf('|') + 1) : null);
+
+// Whether a row (a decision, a finding) is about an item: by SiteOne's number when both have it, else by product and size.
+// One product has several sizes, and one number can be sold two ways (a single and a case), each with its own price. A row
+// with a number and no size is about whatever has that number.
+const sameItem = (row, item) => (row.itemNumber && item.itemNumber
+  ? row.itemNumber === item.itemNumber && (!row.size || containerIn(row.size) === containerIn(item.size))
+  : Boolean(row.key) && row.key === item.key && (row.size ?? null) === (item.size ?? null));
+const findSame = (rows, item) => rows.find((row) => sameItem(row, item) && containerIn(row.size) === containerIn(item.size));
+const findItem = (rows, item) => findSame(rows, item) || rows.find((row) => sameItem(row, item));
+
+// SiteOne's price of today: not one read before we last bought the item.
+const priceToday = (line) => (line && !(line.last?.on > line.readOn) ? line.price : null);
 
 const only = (list) => (list.length === 1 ? list[0] : null);
 
@@ -53,7 +62,7 @@ const pointsOf = (snapshot) => (snapshot?.points?.available == null ? null
 // brand and its generic are one family. An item we never bought (`item:<number>`) has no earlier price to save on.
 function savedByList(decisions, { savedByItem, familyOf }) {
   const acted = decisions.filter((row) => row.actedAt && familyOf.has(row.key))
-    .map((row) => ({ family: familyOf.get(row.key), day: etDateString(new Date(row.actedAt)), size: row.size?.slice(row.size.indexOf('|') + 1) }));
+    .map((row) => ({ family: familyOf.get(row.key), day: etDateString(new Date(row.actedAt)), size: containerIn(row.size) }));
   const counts = (family, bought) => acted.some((a) => a.family === family && a.day <= bought.on && (!a.size || a.size === bought.size));
   const saved = [...savedByItem].flatMap(([family, purchases]) => purchases.filter((bought) => counts(family, bought)));
   return Math.round(saved.reduce((sum, bought) => sum + bought.dollars, 0) * 100) / 100;
@@ -70,13 +79,13 @@ async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRo
   const since = addETDays(now, -SKIP_DAYS);
   // The listing of a finding at SiteOne: the one whose last purchase is the finding's.
   const listingOf = ({ key, size, latest }) => only(watch.lines.filter((line) => line.key === key && line.size === size && line.last?.on === latest.on && line.last.price === latest.price));
-  const findings = [...top, ...rest].map((finding) => ({ ...finding, itemNumber: listingOf(finding)?.itemNumber ?? null, priceNow: listingOf(finding)?.price ?? null }))
+  const findings = [...top, ...rest].map((finding) => ({ ...finding, itemNumber: listingOf(finding)?.itemNumber ?? null, priceNow: priceToday(listingOf(finding)) }))
     .filter((finding) => !isSettled(finding.latest, findItem(decisions, finding), since));
   const week = findings.filter((finding) => finding.yearlySaving >= TOP_MIN_YEARLY).slice(0, TOP_LINES);
   // SiteOne's price of today for a decision: never one of another size, sold another way, or only on request.
-  const lineOf = (row) => only(watch.lines.filter((line) => !line.byRequest && sameItem(row, line) && (!row.size || row.size === line.size)));
+  const lineOf = (row) => only(watch.lines.filter((line) => !line.byRequest && sameItem(row, line)));
   const myList = decisions.filter((row) => LIVE.includes(row.status))
-    .map((row) => ({ ...row, priceNow: lineOf(row)?.price ?? null, readOn: lineOf(row)?.readOn ?? null }));
+    .map((row) => ({ ...row, priceNow: priceToday(lineOf(row)), readOn: lineOf(row)?.readOn ?? null }));
   // What went up and is not said already: neither one of this week's items nor one he decided about.
   const said = (line) => week.some((finding) => sameItem(finding, line));
   const isNews = (line) => !said(line) && !isSettled({ price: line.price, on: line.readOn }, findItem(decisions, line), since);
@@ -101,7 +110,7 @@ async function decide({ key, name, itemNumber, size, status, seenPrice, wantedPr
     seen_price: positive(seenPrice), wanted_price: positive(wantedPrice), wanted_from: text(wantedFrom, 200),
     note: text(note, 1000), decided_by: by, decided_at: now, updated_at: now, acted_at: ['asked', 'bought'].includes(status) ? now : null,
   };
-  const before = findItem((await conn(TABLE).orderBy('decided_at', 'desc').select('*')).map(toRow), toRow(row));
+  const before = findSame((await conn(TABLE).orderBy('decided_at', 'desc').select('*')).map(toRow), toRow(row));
   const [saved] = before ? await replace(conn, before, row)
     : await conn(TABLE).insert(row).onConflict(conn.raw(LISTING)).merge().returning('*'); // two taps at once are one row
   return toRow(saved);
@@ -110,7 +119,7 @@ async function decide({ key, name, itemNumber, size, status, seenPrice, wantedPr
 // The new decision takes the old one's place, and keeps what it knew of the listing and the first time he acted.
 function replace(conn, before, row) {
   return conn(TABLE).where({ id: before.id }).update({
-    ...row, item_number: row.item_number ?? before.itemNumber, size: row.size ?? before.size, acted_at: before.actedAt ?? row.acted_at,
+    ...row, item_number: row.item_number ?? before.itemNumber, acted_at: before.actedAt ?? row.acted_at,
   }).returning('*');
 }
 
