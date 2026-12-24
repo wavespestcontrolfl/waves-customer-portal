@@ -62,6 +62,15 @@ export const isNavigatorProduct = (product) => matchesProduct(product, /^navigat
 // Any product the yearly count covers: Taurus SC, Navigator SC or Termidor SC.
 export const isCountedFipronil = (product) => matchesProduct(product, COUNTED_RE, COUNTED_EPA_RE);
 
+// Termite work with Taurus, Navigator or Termidor SC starts at 0.8 fl oz per gallon (0.06%), the least their labels allow
+// (owner ruling 2026-12-24). Soil work may go to 1.6 (0.125%) for severe infestations, problem soils or difficult
+// construction; spot, void, wood and foam work stays at 0.06%. Never the pest perimeter mix or a station check.
+export const productForVisit = (product, service) => {
+  if (!isTermiteTaurusExempt(service) || !isCountedFipronil(product)) return product;
+  const spot = /spot|foam/i.test(`${service.completionProfile?.serviceKey || service.serviceKey || ''} ${service.serviceType || service.service_type || ''}`);
+  return { ...product, default_rate: spot ? '0.8' : '0.8-1.6', default_unit: 'fl_oz/gal', application_method: spot ? 'spot_treatment' : 'soil_drench' };
+};
+
 // The server's `taurusYearly` object when it answers whether another application fits; null when unknown.
 export function taurusYearlyOf(taurusYearly) {
   return typeof taurusYearly?.eligible === 'boolean' ? taurusYearly : null;
