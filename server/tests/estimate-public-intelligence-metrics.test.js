@@ -74,6 +74,10 @@ describe('Trees/Shrubs fact names the palms the price includes', () => {
     const guessed = { et: 6, treeCountSource: 'density_estimate' };
     expect(fact({ ...guessed, palmCount: 4, palmCountSource: 'service_line' }, { treeCount: undefined })).toBe('4 palms, Moderate shrubs');
     expect(fact(guessed, { treeCount: undefined })).toBe('6 trees, Moderate shrubs');
+    // The density word is the same guess, so it goes too.
+    const heavy = { treeCount: undefined, features: { trees: 'heavy', shrubs: 'moderate' } };
+    expect(fact({ ...guessed, palmCount: 4, palmCountSource: 'service_line' }, heavy)).toBe('4 palms, Moderate shrubs');
+    expect(fact({}, heavy)).toBe('Heavy trees, Moderate shrubs');
   });
 
   test('a count that was not priced, or a raw lookup count, is never named', () => {

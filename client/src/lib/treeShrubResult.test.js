@@ -16,6 +16,12 @@ describe("tree & shrub result facts", () => {
     expect(facts({ ...guessed, palmCount: 0 }, "")).toBe("1,400 sq ft beds | 6 trees");
   });
 
+  it("keeps the guessed trees when the palms were not priced", () => {
+    const unpriced = { eb: 1400, et: 6, treeCountSource: "density_estimate", palmCount: 4, palmCountSource: "property" };
+    expect(facts({ ...unpriced, pricingKnobs: { perPalmAnnual: 0, minutesPerPalmVisit: 0 } }, "")).toBe("1,400 sq ft beds | 6 trees | 4 palms");
+    expect(facts({ ...unpriced, pricingKnobs: { perPalmAnnual: 9 } }, "")).toBe("1,400 sq ft beds | 4 palms");
+  });
+
   it("says nothing about palms when there are none", () => {
     expect(facts({ eb: 1400, et: 3, palmCount: 0 }, "2")).toBe("1,400 sq ft beds | 3 trees");
     expect(facts({ eb: 1400, et: 3 }, "")).toBe("1,400 sq ft beds | 3 trees");
@@ -38,8 +44,10 @@ describe("what the palms add", () => {
 
 describe("large palm help", () => {
   it("reads the multiplier from the setting and leaves it out when it cannot", () => {
-    expect(largePalmHelpText({ palm_large_factor: 2.5 })).toBe("Canopy wider than about 15 ft. Each counts as 2.5 palms in the price.");
-    expect(largePalmHelpText({ palm_large_factor: 1 })).toBe("Canopy wider than about 15 ft.");
+    expect(largePalmHelpText({ palm_large_factor: 2.5, palm_per_palm_annual: 9 })).toBe("Canopy wider than about 15 ft. Each counts as 2.5 palms in the price.");
+    expect(largePalmHelpText({ palm_large_factor: 1, palm_per_palm_annual: 9 })).toBe("Canopy wider than about 15 ft.");
+    // Both palm rates at zero: a large palm prices like any other.
+    expect(largePalmHelpText({ palm_large_factor: 2.5, palm_per_palm_annual: 0, palm_minutes_per_visit: 0 })).toBe("Canopy wider than about 15 ft.");
     expect(largePalmHelpText(null)).toBe("Canopy wider than about 15 ft.");
   });
 });

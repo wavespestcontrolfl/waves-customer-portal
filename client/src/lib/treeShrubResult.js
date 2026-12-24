@@ -13,13 +13,20 @@ function countOf(n, noun) {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
 }
 
+// Palms found on the property are free while both palm rates are zero (quotes
+// from before Sept 24); palms typed on the service line always price.
+function palmsArePriced(meta) {
+  const rates = meta.pricingKnobs || {};
+  return meta.palmCountSource !== "property" || Number(rates.perPalmAnnual) > 0 || Number(rates.minutesPerPalmVisit) > 0;
+}
+
 // "1,400 sq ft beds | 3 trees | 4 palms (1 large)"
 export function treeShrubFactsText(meta, largePalms) {
   const palms = Number(meta?.palmCount) || 0;
   const large = Math.min(Number(largePalms) || 0, palms);
   // Trees guessed from density give way to priced palms (they may be the same
   // plants), so a guess is never shown beside a palm count.
-  const treesReplaced = palms > 0 && meta.treeCountSource === "density_estimate";
+  const treesReplaced = palms > 0 && palmsArePriced(meta) && meta.treeCountSource === "density_estimate";
   return [
     `${(Number(meta?.eb) || 0).toLocaleString()} sq ft beds`,
     treesReplaced ? null : countOf(Number(meta?.et) || 0, "tree"),
@@ -39,10 +46,11 @@ export function treeShrubPalmAddText(meta) {
 }
 
 // The large-palm multiplier from the live price settings, as help text. The
-// multiplier is left out when the setting cannot be read or changes nothing.
+// multiplier is left out when the settings cannot be read or it changes nothing.
 export function largePalmHelpText(materialRates) {
   const factor = Number(materialRates?.palm_large_factor);
-  return factor > 1 && factor <= 5
+  const palmRateOn = Number(materialRates?.palm_per_palm_annual) > 0 || Number(materialRates?.palm_minutes_per_visit) > 0;
+  return palmRateOn && factor > 1 && factor <= 5
     ? `Canopy wider than about 15 ft. Each counts as ${factor} palms in the price.`
     : "Canopy wider than about 15 ft.";
 }
