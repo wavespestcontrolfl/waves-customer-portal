@@ -944,6 +944,16 @@ describe('bundled pushes for any other mover (owner 2026-10-22)', () => {
       expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', expect.objectContaining({ tag: 'visit-v-2', techAlert: 'tech_visit_rescheduled' }));
     });
 
+    test('the banner speaks for the cards it names, so clearing those takes it down', async () => {
+      mockTurnedDown.add('tech_visit_assigned');
+      await officeMove('v-1', { kind: 'assigned' });
+      await officeMove('v-2');
+      cardRows[1].id = '00000000-0000-4000-8000-000000000002';
+      cardRows[0].id = '00000000-0000-4000-8000-000000000001';
+      await notices.flushBundledPushes({ now: quiet() });
+      expect(mockSendToAdminUser.mock.calls[0][1].alertRef).toEqual({ source: 'card', ids: [cardRows[1].id] });
+    });
+
     test('a bundle of nothing else sends no push and is done', async () => {
       mockTurnedDown.add('tech_visit_rescheduled');
       await officeMove('v-1');
