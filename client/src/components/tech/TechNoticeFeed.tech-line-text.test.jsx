@@ -81,6 +81,33 @@ describe('TechNoticeFeed — tech line text card', () => {
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
   });
 
+  it('a text somebody answered says so even when another customer texts at the same moment', async () => {
+    const feed = [TEXT];
+    stubFeed(feed);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
+    await screen.findByTestId('tech-line-text');
+    feed.splice(0, 1, { ...TEXT, id: 'n-other', payload: { ...TEXT.payload, customer_name: 'Sam Ortiz', from: '+19415550177' } });
+    await poll();
+    expect(await screen.findByText('Cleared: Maria Ruiz, answered')).toBeInTheDocument();
+  });
+
+  it('Undo waits for the X to land, so the close cannot arrive after it', async () => {
+    const calls = stubFeed([TEXT]);
+    const served = global.fetch;
+    let land;
+    vi.stubGlobal('fetch', vi.fn((url, init) => (String(url).endsWith('/dismiss')
+      ? new Promise((resolve) => { land = () => resolve({ ok: true, json: async () => ({}) }); }) : served(url, init))));
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    const restores = () => calls.filter(({ url }) => url.endsWith('/restore'));
+    expect(restores()).toHaveLength(0);
+    await act(async () => { land(); });
+    expect(await screen.findByTestId('tech-line-text')).toBeInTheDocument();
+    expect(restores()).toHaveLength(1);
+  });
+
   // Reply (C17): the server names the visit (reply_visit_id) only for the tech's own visit when
   // the phone on file texted; Reply sends from the tech's own line through POST /tech/line/sms.
   const LINE = { line: { number: '+19413529161', formatted: '(941) 352-9161', label: 'Tech line' } };
