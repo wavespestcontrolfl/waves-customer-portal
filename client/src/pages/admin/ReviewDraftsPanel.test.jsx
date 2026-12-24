@@ -72,6 +72,10 @@ describe("Tech-voice review texts panel", () => {
     // a fallback has no draft: its time is when the fixed text was chosen, never "Drafted"
     expect(screen.getByText(/Fixed text chosen .* · not sent yet/)).toBeInTheDocument();
     expect(screen.getAllByText(/^Drafted /)).toHaveLength(2);
+    // a draft wears no badge (a sent one read "Drafted"); a text that did not go out as drafted does
+    expect(screen.queryAllByText("Drafted")).toHaveLength(0);
+    expect(screen.getByText("Held: repeat")).toBeInTheDocument();
+    expect(screen.getByText("Fixed text")).toBeInTheDocument();
   });
 
   it("a draft that went out as the fixed text (full link too long) says so on both cards", async () => {
