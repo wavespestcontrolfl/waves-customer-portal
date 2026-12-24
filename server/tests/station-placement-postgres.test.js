@@ -133,13 +133,50 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     expect((await plans()).map((p) => p.scheduled_service_id)).toEqual([first]);
   });
 
-  test('the $1 month is a hard stop: no call past it, and the office is told', async () => {
-    await trx('station_placement_plans').insert({ program: 'rodent', status: 'planned', cost_cents: 98.6 });
-    await visit(await home());
+  test('the $1 month is a hard stop: no call past it, the office is told once, and the visit is asked about when there is room again', async () => {
+    const spent = (await trx('station_placement_plans').insert({ program: 'rodent', status: 'planned', cost_cents: 98.6 }).returning('id'))[0].id;
+    const id = await visit(await home());
+    await runStationPlacement(NOON);
     await runStationPlacement(NOON);
     expect(google.posts).toEqual([]);
-    expect(await plans()).toEqual(expect.arrayContaining([expect.objectContaining({ status: 'blank', reason: 'month_cap', cost_cents: '0.000' })]));
+    expect(await trx('station_placement_plans').where({ scheduled_service_id: id })).toMatchObject([{ status: 'blank', reason: 'month_cap', cost_cents: '0.000' }]);
     expect(mockAlerts).toHaveLength(1);
+    await trx('station_placement_plans').where({ id: spent }).update({ cost_cents: 90 });
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(1);
+  });
+
+  test('a cost is stored rounded up, never down', async () => {
+    await visit(await home());
+    await runStationPlacement(NOON);
+    answered(answer(), { promptTokenCount: 2239, candidatesTokenCount: 335, thoughtsTokenCount: 849, totalTokenCount: 3423 });
+    await runStationPlacement(NOON);
+    // 0.611925 cents.
+    expect(await plans()).toMatchObject([{ cost_cents: '0.612' }]);
+    await trx('station_placement_plans').del();
+    await runStationPlacement(NOON);
+    answered(answer(), { promptTokenCount: 2239, candidatesTokenCount: 336, thoughtsTokenCount: 849, totalTokenCount: 3424 });
+    await runStationPlacement(NOON);
+    // 0.6123 cents.
+    expect(await plans()).toMatchObject([{ cost_cents: '0.613' }]);
+  });
+
+  test('a plan is set aside when an earlier visit or installed stations make it wrong, and its notice closes', async () => {
+    const customerId = await home();
+    const later = await visit(customerId);
+    await runStationPlacement(NOON);
+    answered(answer());
+    await runStationPlacement(NOON);
+    await trx('notifications').insert({ recipient_type: 'admin', category: 'schedule', title: 'x', body: 'x', metadata: JSON.stringify({ dedupeKey: `station-placement:${later}:rodent` }) });
+    const earlier = await visit(customerId, { scheduled_date: day(1) });
+    await runStationPlacement(NOON);
+    const statusOf = async (id) => (await trx('station_placement_plans').where({ scheduled_service_id: id })).map((p) => p.status);
+    expect([await statusOf(later), await statusOf(earlier)]).toEqual([['unused'], ['planned']]);
+    expect((await trx('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`station-placement:${later}:rodent`]).first()).done_at).not.toBeNull();
+    await trx('termite_stations').insert({ customer_id: customerId, program: 'rodent', station_number: 1, geometry_image: JSON.stringify({ type: 'circle', cx: 0.5, cy: 0.5, r: 0.035 }) });
+    await runStationPlacement(NOON);
+    expect(await statusOf(earlier)).toEqual(['unused']);
+    expect(google.posts).toHaveLength(1);
   });
 
   test('a call out counts at the most it can cost (1.95 cents here), so three can never pass the cap', async () => {
@@ -310,6 +347,10 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     await runStationPlacement(NOON);
     expect(await plans()).toMatchObject([{ status: 'planned' }]);
     expect(mockAlerts.map((alert) => alert.headline)).toEqual(['Schedule — Sample: wide gap between stations']);
+    // Water beside the house also leaves a gap, by rule: nothing to drill there.
+    const { readSpots } = require('../services/station-placement-read');
+    const [{ photo }] = await plans();
+    expect(readSpots(answer({ areas: [{ kind: 'water', points: box(200, 200, 270, 800) }] }), { frame: photo, program: 'termite' })).toMatchObject({ gap: null });
   });
 
   test('a visit that changed while the answer was out gets no plan and no alert', async () => {

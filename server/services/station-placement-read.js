@@ -164,7 +164,7 @@ function pinAt(frame, spot) {
   };
 }
 
-// { points, gap }: `gap` is a stretch of over 30 ft with no soil to put a termite station in, { feet, side }, for the office.
+// { points, gap }: `gap` is a paved stretch of over 30 ft with no soil for a termite station, { feet, side }, for the office.
 const DRILL_FT = 30;
 const sideOf = (p, house) => {
   const [dx, dy] = [p.x - middle(house.map((q) => q.x)), p.y - middle(house.map((q) => q.y))];
@@ -174,9 +174,13 @@ function spotsFor(program, { house, by, door, cover, count }) {
   const [cages, patios, paved, water] = ['cage', 'patio', 'driveway', 'water'].map(by);
   if (program === 'termite') {
     const route = G.routeAround(house, cages, G.TERMITE_OFFSET_FT, { patios, water });
-    const spots = G.placeTermite(route, house, [...paved, ...patios]);
+    const hard = [...paved, ...patios];
+    const spots = G.placeTermite(route, house, hard);
     const { feet, from } = G.widestGap(route, spots);
-    return { points: spots.map((d) => G.pointAt(route, d)), gap: feet > DRILL_FT ? { feet: Math.round(feet), side: sideOf(G.pointAt(route, from + feet / 2), house) } : null };
+    const mid = G.pointAt(route, from + feet / 2);
+    // Stations keep clear of water by rule: only pavement is a place to drill.
+    const drill = feet > DRILL_FT && hard.some((area) => G.pointInPolygon(mid, area));
+    return { points: spots.map((d) => G.pointAt(route, d)), gap: drill ? { feet: Math.round(feet), side: sideOf(mid, house) } : null };
   }
   const wall = G.routeAround(house, [], G.RODENT_OFFSET_FT, { water });
   const outside = G.routeAround(house, cages, G.RODENT_OFFSET_FT, { patios, water });

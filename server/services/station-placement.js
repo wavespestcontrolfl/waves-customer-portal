@@ -24,6 +24,7 @@ const { storedEstimateContainer } = require('./estimate-result-container');
 const { roundCentre } = require('./roof-imagery-geometry');
 const { resolveRestrictionCounty } = require('../config/irrigation-restrictions');
 const { raiseAdminAlert } = require('./admin-alert-compose');
+const NotificationService = require('./notification-service');
 const { buildRead, readSpots, MAX_OUTPUT_TOKENS } = require('./station-placement-read');
 const { saveStationPhoto } = require('./station-map-photo');
 const { etDateString, addETDays, parseETDateTime, dateOnlyString, etParts } = require('../utils/datetime-et');
@@ -40,7 +41,8 @@ const OPEN_HOURS = [7, 20];
 const ONE_PER_VISIT = () => db.raw("(scheduled_service_id, program) WHERE status <> 'unused'");
 const settle = (id, patch) => db(TABLE).where({ id }).update({ ...patch, updated_at: db.fn.now() });
 
-const centsOf = (usage, rates) => (llmCost.costUsd('gemini', usage, rates) || 0) * 100;
+// Rounded up to what the column holds, so many small calls never add up to more than the month shows.
+const centsOf = (usage, rates) => Math.ceil((llmCost.costUsd('gemini', usage, rates) || 0) * 100 * 1000 - 1e-6) / 1000;
 
 // What the call is sent with: the model, its prices now (kept on the row, so a later model or price change can't reprice a call
 // that is out) and the most it can cost, all of its output billed at the dearer of the answer's and the thinking's rate.
@@ -146,14 +148,19 @@ const REASONS = {
   too_many: 'The home needs more stations than a map holds',
   no_photo: 'There is no county photo of the home', no_room: 'There was no room for every station', month_cap: 'The $1 monthly limit is used up',
 };
+const noticeKey = (visit, program) => `station-placement:${visit.id}:${program}`;
 async function tellOffice(visit, program, action, why, doneWhen) {
   const name = String(visit.first_name || '').trim().slice(0, 14).trim() || 'Customer';
   await raiseAdminAlert('schedule', {
     area: 'Schedule', action: `${name}: ${action}`, why, severity: 'needs-you', who: 'person', doneWhen,
     link: `/admin/customers?customerId=${encodeURIComponent(visit.customer_id)}`,
     subject: { type: 'visit', id: String(visit.id) },
-  }, { bell: true, dedupeKey: `station-placement:${visit.id}:${program}`, metadata: { customerId: visit.customer_id, scheduledServiceId: visit.id } });
+  }, { bell: true, dedupeKey: noticeKey(visit, program), dedupeOpenOnly: true, refreshOnDedupe: true, metadata: { customerId: visit.customer_id, scheduledServiceId: visit.id } });
 }
+// The notice no longer fits: the plan changed, or the visit is not the install any more.
+const closeNotice = (visit, program) => NotificationService._private.openToCloser(db('notifications').where({ recipient_type: 'admin' }), 'station-placement')
+  .whereRaw("metadata->>'dedupeKey' = ?", [noticeKey(visit, program)])
+  .update(NotificationService._private.doneColumns({ by: 'station-placement', resolution: 'The station plan changed', at: new Date(), keepExisting: true, conn: db }));
 const leftBlank = async (row, visit, reason, patch = {}) => {
   await settle(row.id, { status: 'blank', reason, ...patch });
   await tellOffice(visit, row.program, `${row.program} station map is blank`,
@@ -249,15 +256,23 @@ async function publish(row, visit) {
     quoted && spots.length > quoted && `The map plans ${spots.length} ${row.program} stations and the estimate has ${quoted}, so bring extra; the price does not change.`,
     gap && `There is no soil for ${gap.feet} ft on the ${gap.side} side, so a drilled station may be needed there.`,
   ].filter(Boolean);
-  if (notes.length) await tellOffice(visit, row.program, quoted && spots.length > quoted ? 'more stations than quoted' : 'wide gap between stations', notes.join(' '), 'install_finished');
+  if (!notes.length) await closeNotice(visit, row.program);
+  else await tellOffice(visit, row.program, quoted && spots.length > quoted ? 'more stations than quoted' : 'wide gap between stations', notes.join(' '), 'install_finished');
 }
 
-/** Whether the visit has its row already. One read for another home (the visit's address changed) is set aside; a new quoted number places the stations again. */
-async function hasRow(visit, program) {
+const roomThisMonth = async (now) => (await monthCents(now)) + (await termsOfCall()).most <= MONTH_CAP_CENTS;
+
+/**
+ * Whether the visit has its row already. It is set aside when it was read for another home (the address changed), when the visit
+ * is not the install any more, or when the month's limit left it blank and has room again. A new quoted number places the
+ * stations again.
+ */
+async function hasRow(visit, program, now) {
   const own = await db(TABLE).where({ scheduled_service_id: visit.id, program }).whereNot('status', 'unused').first();
   if (!own || !['planned', 'blank'].includes(own.status)) return !!own;
-  if (own.home !== homeOf(visit)) {
+  if (own.home !== homeOf(visit) || !(await isInstall(visit, program, now)) || (own.reason === 'month_cap' && await roomThisMonth(now))) {
     await settle(own.id, { status: 'unused' });
+    await closeNotice(visit, program);
     return false;
   }
   if (own.answer && own.quoted_count !== await quotedCount(visit, program)) await publish(own, visit);
@@ -293,7 +308,7 @@ async function runStationPlacement(now = new Date()) {
   await each(await upcomingVisits(now), async (visit) => {
     if (asked >= PER_RUN) return;
     const program = stationSheetProgramFor(await profileOf(visit));
-    if (!LINES[program] || await hasRow(visit, program) || !(await isInstall(visit, program, now)) || await usePaidAnswer(visit, program)) return;
+    if (!LINES[program] || await hasRow(visit, program, now) || !(await isInstall(visit, program, now)) || await usePaidAnswer(visit, program)) return;
     if (await askAbout(visit, program, now)) asked += 1;
   });
   return { asked };
