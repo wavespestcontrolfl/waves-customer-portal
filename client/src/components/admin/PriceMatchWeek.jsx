@@ -48,7 +48,8 @@ function findingActions(finding, decide) {
   const { best, overpaidPerUnit } = finding;
   const cheaper = Boolean(best) && overpaidPerUnit > 0;
   const base = {
-    key: finding.key, name: nameWithSize(finding), itemNumber: finding.itemNumber, size: finding.size, seenPrice: finding.latest.price,
+    key: finding.key, name: nameWithSize(finding), itemNumber: finding.itemNumber, size: finding.size,
+    seenPrice: Math.max(finding.latest.price, finding.priceNow ?? 0), // the higher price on the screen: a skipped item is back only above it
     wantedPrice: cheaper ? best.price : finding.lowest?.price, wantedFrom: cheaper ? best.vendor : null,
   };
   const choices = [["open", "Add to my list for Mark"], ["bought", "I bought the cheaper one"], ["skipped", "Skip"]];

@@ -265,6 +265,15 @@ describeDb('the Price Match week through PostgreSQL', () => {
     expect(names((await week()).week)).toEqual(['p1']);
   });
 
+  test('a skipped item stays away at the price it was skipped at, and is back above it', async () => {
+    const at = (price) => setFindings([finding('p1', { size: '32' })], { lines: [watched('ZX-1', { key: 'p1', size: '32', price, last: { price: 100, on: '2026-12-20' }, up: { quote: 0, first: 0, last: 10 } })] });
+    await decide({ key: 'p1', name: 'p1', size: '32', status: 'skipped', seenPrice: 110 }, { conn: knex, now: new Date(now.getTime() - 3 * DAY) });
+    at(110);
+    expect((await week()).week).toEqual([]);
+    at(112);
+    expect(names((await week()).week)).toEqual(['p1']);
+  });
+
   test("a price over Mark's is said with the week's item, or stays in the news when the item does not know its listing", async () => {
     const over = { key: 'p1', size: '32', price: 90, quote: { price: 80, expiresOn: '2026-12-02', ended: true }, up: { quote: 10, first: 0, last: 0 } };
     setFindings([finding('p1', { size: '32' })], { lines: [watched('ZX-1', { ...over, last: { price: 100, on: '2026-12-20' } })] });

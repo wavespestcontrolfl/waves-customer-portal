@@ -35,6 +35,13 @@ it("shows two sizes of one product apart, and that SiteOne asks more now", async
   expect(screen.getAllByText(/SiteOne asks/)).toHaveLength(1);
 });
 
+it("skipping an item that SiteOne already asks more for remembers that price", async () => {
+  await show(week({ week: [finding({ priceNow: 110 })] }));
+  fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+  await waitFor(() => expect(adminFetch).toHaveBeenCalledTimes(3));
+  expect(JSON.parse(adminFetch.mock.calls[1][1].body)).toMatchObject({ status: "skipped", seenPrice: 110 });
+});
+
 it("says when SiteOne asks more than Mark's price, also when it is under what we last paid", async () => {
   await show(week({ week: [finding({ priceNow: 90, overQuote: { price: 80, expiresOn: "2026-12-02", ended: true } })] }));
   expect(screen.getByText("SiteOne asks $90.00 now, over Mark's $80.00")).toBeInTheDocument();
