@@ -184,7 +184,6 @@ describe('Victor traps and inventory', () => {
     minus(); minus(); minus();
     expect(screen.getByLabelText('Victor traps').value).toBe('-3');
     expect(page()).toContain('3 back in inventory');
-    tap('Can’t take the photos?');
     await finish();
     expect(body().trapsUsed).toBe(-3);
     expect(values(body())).toMatchObject({ trap_visit_type: 'Follow-up check', traps_checked: '3' });
@@ -194,7 +193,6 @@ describe('Victor traps and inventory', () => {
     tap('One more trap'); tap('One more trap');
     expect(page()).toContain('2 off inventory');
     minus(); minus();
-    tap('Can’t take the photos?');
     await finish();
     expect(second.body()).not.toHaveProperty('trapsUsed');
   });
@@ -203,7 +201,6 @@ describe('Victor traps and inventory', () => {
     const { body } = await open({ maps: NO_MAP });
     type('Traps set', '-3');
     expect(screen.getByLabelText('Victor traps').value).toBe('-3');
-    tap('Can’t take the photos?');
     await finish();
     expect(body().trapsUsed).toBe(-3);
     expect(values(body())).toEqual({ species: 'Unknown', trap_visit_type: 'Follow-up check' });
@@ -215,7 +212,6 @@ describe('Victor traps and inventory', () => {
     tap('Inspection only');
     expect(screen.queryByRole('button', { name: 'One less trap' })).toBeNull();
     tap('Completed');
-    tap('Can’t take the photos?');
     await finish();
     expect(body()).not.toHaveProperty('trapsUsed');
     expect(values(body())).toMatchObject({ trap_visit_type: 'Initial setup', traps_checked: '8' });
