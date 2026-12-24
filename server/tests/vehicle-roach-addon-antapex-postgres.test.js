@@ -5,6 +5,7 @@ const knex = require('knex');
 const migration = require('../models/migrations/20261224150000_vehicle_roach_addon_antapex');
 const protocols = require('../config/protocols.json');
 
+const SKIP = !process.env.DATABASE_URL;
 const { SERVICE_KEY, BEFORE, AFTER, ARTICLE, RULES } = migration._test;
 
 test('the list is the add-on card\'s products, its optional gel included', () => {
@@ -12,7 +13,7 @@ test('the list is the add-on card\'s products, its optional gel included', () =>
   expect([...AFTER].sort()).toEqual([...card.completionDefaultProducts, 'Advion Evolution Cockroach Gel Bait'].sort());
 });
 
-(process.env.DATABASE_URL ? describe : describe.skip)('the vehicle add-on list, on PostgreSQL', () => {
+(SKIP ? describe.skip : describe)('the vehicle add-on list, on PostgreSQL', () => {
   let database;
   let trx;
   beforeAll(async () => {
