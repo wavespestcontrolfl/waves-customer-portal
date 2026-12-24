@@ -24941,7 +24941,8 @@ router.put('/:id/status', async (req, res, next) => {
       // the visit notice (covered / claim in flight / claim error / lease
       // expired) does not push at all.
       const nonOwner = enRouteResult && ['covered', 'claim_in_flight', 'claim_error', 'lease_expired'].includes(String(enRouteResult.smsOutcome || ''));
-      if (!nonOwner && enRouteResult?.enRouteAt) {
+      // coveredByRun: the text from an earlier home of the same run already told them (first-stop-run.js).
+      if (!nonOwner && !enRouteResult?.coveredByRun && enRouteResult?.enRouteAt) {
         try {
           const NotificationService = require('../services/notification-service');
           await NotificationService.notifyCustomer(svc.customer_id, 'service', 'Technician en route', `Your Waves technician is on the way.`, {

@@ -53,9 +53,10 @@ const {
   isServiceDateToday,
   isPlacedOrLegacyDateOnly,
 } = require('../services/stops-ahead');
-const { gateEnvValue, isEnabled } = require('../config/feature-gates');
+const { gateEnvValue, isEnabled, firstStopRunTextLive } = require('../config/feature-gates');
 const { customerTrackState } = require('../services/track-transitions');
-const { dayOnlyVisit } = require('../services/time-display');
+const { dayOnlyVisit, dayOnlyIds } = require('../services/time-display');
+const { propertyStreetLine } = require('../utils/property-display');
 const { dateOnlyString } = require('../utils/date-only');
 
 // If tech_status hasn't been pinged in this long, hide coords so the
@@ -941,6 +942,8 @@ async function holderTrackGet(req, res, next) {
     const dayOnlyAutoPlaced = customerState === 'scheduled' ? await autoPlacedDayOnly(row) : false;
     const visitChange = await buildVisitChange(row, customerState, new Date(), { dayOnlyAutoPlaced });
 
+    const homes = await runHomes(row);
+
     const response = {
       state: customerState,
       tech: row.technician_id
@@ -999,6 +1002,8 @@ async function holderTrackGet(req, res, next) {
       summary: customerState === 'complete' ? await buildSummary(row) : null,
       // GATE_DOC_CROSS_SELL: absent keys = no cards (see trackCards).
       ...(customerState === 'complete' ? await trackCards(req.params.token) : {}),
+      // Absent key = no list (see runHomes).
+      ...homes,
       cancellation: customerState === 'cancelled'
         ? { reason: row.cancellation_reason || null, cancelledAt: row.cancelled_at }
         : null,
@@ -1024,8 +1029,9 @@ async function holderTrackGet(req, res, next) {
         // drop into range as stops complete).
         pollIntervalSeconds: customerState === 'en_route'
           ? EN_ROUTE_POLL_SECONDS
-          : (scheduledRouteTracking && gateEnvValue('GATE_STOPS_AWAY')
-              && isServiceDateToday(row.scheduled_date)
+          : ((scheduledRouteTracking && gateEnvValue('GATE_STOPS_AWAY')
+              && isServiceDateToday(row.scheduled_date))
+              || runStillGoing(homes.runHomes)
             ? SCHEDULED_POLL_SECONDS
             : 0),
       },
@@ -1215,6 +1221,35 @@ async function trackCardCustomerId(token) {
   return row.customer_id;
 }
 
+// ── The run's homes (GATE_FIRST_STOP_RUN_TEXT, owner 2026-12-24) ──
+// One on-the-way text goes out for a customer's homes back to back (services/first-stop-run.js), so the page it links
+// to lists that day's homes. Same audience rule as the cards above, inside loadRun: no list on an account whose links
+// also reach a service contact or a third-party payer. Holder payload only (recipientTrackPayload is a whitelist),
+// only on the visit's own day. Street, service, start and state: no ids, tokens, notes or codes.
+// Best-effort: any failure renders the tracker without the list.
+async function runHomes(row) {
+  if (!firstStopRunTextLive() || !row.property_id || !isServiceDateToday(row.scheduled_date)) return {};
+  try {
+    const run = await require('../services/first-stop-run').loadRun(db, row.id, 'en_route');
+    if (!run || !run.stops.some((s) => String(s.property_id) !== String(row.property_id))) return {};
+    const dayOnly = await dayOnlyIds(db, run.stops);
+    return {
+      runHomes: run.stops.map((s) => ({
+        address: propertyStreetLine(s),
+        service: s.service_type || null,
+        windowStart: dayOnly.has(String(s.id)) ? null : composeWindowIso(s.day, s.window_start),
+        state: publicTrackState(s),
+      })),
+    };
+  } catch (err) {
+    logger.warn(`[track-public] run homes suppressed (code=${err?.code || 'none'})`);
+    return {};
+  }
+}
+
+// A page that lists homes still ahead keeps refreshing after its own visit is done.
+const runStillGoing = (homes) => (homes || []).some((h) => ['scheduled', 'en_route', 'on_property'].includes(h.state));
+
 // Best-effort: any failure renders the tracker without the cards.
 async function trackCards(token) {
   try {
@@ -1240,6 +1275,7 @@ router._test = {
   allowsScheduledRouteTracking,
   publicTrackState,
   trackCards,
+  runHomes,
   recipientTrackPayload,
 };
 

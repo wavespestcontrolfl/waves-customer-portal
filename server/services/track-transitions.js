@@ -511,7 +511,7 @@ async function claimAndSendEnRoute({ svc, serviceId, opts, staleFieldClears = {}
   // deterministic suppression (opt-out / covered sibling / already handled)
   // must read differently from a provider failure ('retry').
   let smsOutcome = opts.suppressCustomerSms ? 'suppressed' : 'already_handled';
-  let visitClaim = null, claimToken = null, enRouteCtx = null;
+  let visitClaim = null, claimToken = null, enRouteCtx = null, coveredByRun = false;
   const guardOpen = !svc.track_sms_sent_at || 'track_sms_sent_at' in staleFieldClears;
   const attemptFence = {
     id: serviceId,
@@ -585,6 +585,8 @@ async function claimAndSendEnRoute({ svc, serviceId, opts, staleFieldClears = {}
           scheduledServiceId: svc.id, ...enRouteOnSiteOpt(coveredPhones),
         });
       }, { fence: attemptFence, technicianId: svc.technician_id });
+      coveredByRun = result?.coveredByRun === true;
+      if (coveredByRun) await TwilioService.dispatchVisitPeopleEnRoute?.({ scheduledServiceId: svc.id, customerId: svc.customer_id, techName, etaMinutes, coveredPhones });
       enRouteCtx = await finalizeEnRouteOnSite(svc, { senderRan, coveredPhones, techName, etaMinutes });
 
       // undefined = deterministic opt-out (tech_en_route off / SMS disabled,
@@ -623,7 +625,7 @@ async function claimAndSendEnRoute({ svc, serviceId, opts, staleFieldClears = {}
       }
     }
   }
-  return { smsSent, smsOutcome, visitClaim, claimToken, enRouteCtx };
+  return { smsSent, smsOutcome, visitClaim, claimToken, enRouteCtx, coveredByRun };
 }
 
 // The tracker flip runs under the visit's row lock with the street-level hold re-read on the
@@ -965,6 +967,7 @@ async function markEnRouteCore(serviceId, opts = {}) {
     visitClaimToken: claimToken || null,
     alreadyEnRoute: false,
     _row: svc, _enRouteCtx: sendResult.enRouteCtx,
+    ...(sendResult.coveredByRun ? { coveredByRun: true } : {}),
     actor: opts.actorType ? { type: opts.actorType, id: opts.actorId || null } : null,
     ...(opts.suppressCustomerSms ? { smsSuppressed: 'visit' } : {}),
   };

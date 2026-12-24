@@ -250,7 +250,7 @@ async function customerPreferenceEnabled(customerId, preferenceKey, { scheduledS
       .where({ customer_id: customerId })
       .first(...(propertyOwned ? [...new Set([...PropertyTexts.PROPERTY_PREF_COLUMNS, preferenceKey])] : [preferenceKey]));
     if (propertyOwned) {
-      prefs = await PropertyTexts.prefsForVisit(prefs, customerId, scheduledServiceId, 'bell');
+      prefs = await PropertyTexts.prefsForVisit(prefs, customerId, scheduledServiceId, 'bell', db, { trackText: PropertyTexts.trackTextOf(preferenceKey) });
     }
     return !prefs || prefs[preferenceKey] !== false;
   } catch (err) {

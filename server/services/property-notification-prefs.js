@@ -19,6 +19,11 @@
  *                              decision; the customer decision is what sends.
  *                              on: the property decision is enforced.
  *
+ * ONE EXCEPTION to the quiet default (GATE_FIRST_STOP_RUN_TEXT, first-stop-run.js): for the on-the-way and
+ * arrived texts only (`trackText`), a home that is quiet by default may speak for a back-to-back run of the
+ * customer's homes. A toggle the customer chose for the home, or turned off on their own row, always wins,
+ * and a run that cannot be read leaves the home quiet.
+ *
  * Failure posture: a property lookup that FAILS (not "no property") answers
  * the customer row in shadow mode (today's behavior, logged) and THROWS under
  * enforcement — a sender must hold rather than text a rental whose toggles it
@@ -38,6 +43,8 @@ const APPOINTMENT_TOGGLES = Object.freeze(Object.keys(SECONDARY_PROFILE_APPOINTM
 const PROPERTY_PREF_COLUMNS = Object.freeze([...APPOINTMENT_TOGGLES, 'appointment_notify_primary']);
 // Ruling R1: relationships whose appointment texts start OFF (the same ruling
 // for saved properties). Vocabulary: constants/property-relationships.js.
+const TRACK_TEXT_TOGGLE = Object.freeze({ en_route: 'tech_en_route', arrived: 'tech_arrived' });
+const trackTextOf = (column) => Object.keys(TRACK_TEXT_TOGGLE).find((kind) => TRACK_TEXT_TOGGLE[kind] === column) || null;
 const QUIET_RELATIONSHIPS = Object.freeze(['rental_owned', 'managed_for_client']);
 for (const rel of QUIET_RELATIONSHIPS) {
   if (!PROPERTY_RELATIONSHIPS.includes(rel)) throw new Error(`property-notification-prefs: unknown relationship "${rel}"`);
@@ -183,6 +190,24 @@ async function recordDecision({ customerId, property, scheduledServiceId, source
 }
 
 /**
+ * The visit's toggles with the on-the-way (`en_route`) or arrived (`arrived`) one switched on when this home,
+ * quiet only by default, is the one that speaks for its run of homes (first-stop-run.js); else `toggles` itself.
+ * `run_lent` marks the answer: people named for the visit alone keep the home's own rules (twilio.js). Read only.
+ */
+async function withRunText({ customerId, scheduledServiceId, trackText, row, customerPrefs, toggles }, knex = db) {
+  const column = TRACK_TEXT_TOGGLE[trackText];
+  if (!column || toggles[column] !== false || row?.[column] === false || customerPrefs?.[column] !== true) return toggles;
+  try {
+    const speaks = await require('./first-stop-run').runSpeaksForQuietHome(knex, scheduledServiceId, trackText);
+    return speaks ? { ...toggles, [column]: true, run_lent: true } : toggles;
+  } catch (err) {
+    if (knex.isTransaction) throw err;
+    logger.error(`[property-texts] run of homes unreadable for customer ${customerId} visit ${scheduledServiceId} (home stays quiet): ${err.message}`);
+    return toggles;
+  }
+}
+
+/**
  * Resolve the appointment toggles that apply to ONE visit.
  *
  * @param {object} args
@@ -191,12 +216,13 @@ async function recordDecision({ customerId, property, scheduledServiceId, source
  * @param {object|null} args.prefs — the customer's notification_prefs row
  *   (null/undefined = no row: table defaults)
  * @param {string} args.source — the sender seam, for the shadow log
+ * @param {'en_route'|'arrived'|null} args.trackText — set when the answer is for that tracker text (withRunText)
  * @returns {{ prefs: object, property: object|null, propertyDecided: boolean,
  *   propertyToggles: object|null }} `prefs` is the row to READ toggles from:
  *   the customer row (unchanged object) or, under enforcement for a non-
  *   primary saved property, a copy with the six columns overlaid.
  */
-async function resolveAppointmentPrefs({ customerId, scheduledServiceId = null, prefs = null, source = 'unknown' }, knex = db) {
+async function resolveAppointmentPrefs({ customerId, scheduledServiceId = null, prefs = null, source = 'unknown', trackText = null }, knex = db) {
   const unchanged = { prefs, property: null, propertyDecided: false, propertyToggles: null };
   if (!appPropertyScopeEnabled() || !scheduledServiceId || !customerId) return unchanged;
   const enforced = propertyTextsEnforced();
@@ -217,13 +243,14 @@ async function resolveAppointmentPrefs({ customerId, scheduledServiceId = null, 
   const effective = effectivePropertyToggles(property, row, prefs || {});
   await recordDecision({ customerId, property, scheduledServiceId, source, customer, effective, row, enforced });
   if (!enforced) return { ...unchanged, property, propertyToggles: effective };
-  return { prefs: overlayPropertyPrefs(property, row, prefs), property, propertyDecided: true, propertyToggles: effective };
+  const toggles = await withRunText({ customerId, scheduledServiceId, trackText, row, customerPrefs: prefs, toggles: overlayPropertyPrefs(property, row, prefs) }, knex);
+  return { prefs: toggles, property, propertyDecided: true, propertyToggles: effective };
 }
 
 // Convenience for the senders that hold a prefs row and a visit id: the row
 // to read toggles from. Same failure posture as resolveAppointmentPrefs.
-async function prefsForVisit(prefs, customerId, scheduledServiceId, source, knex = db) {
-  const resolved = await resolveAppointmentPrefs({ customerId, scheduledServiceId, prefs, source }, knex);
+async function prefsForVisit(prefs, customerId, scheduledServiceId, source, knex = db, { trackText = null } = {}) {
+  const resolved = await resolveAppointmentPrefs({ customerId, scheduledServiceId, prefs, source, trackText }, knex);
   return resolved.prefs;
 }
 
@@ -259,6 +286,9 @@ module.exports = {
   propertyPrefsRow,
   resolveAppointmentPrefs,
   prefsForVisit,
+  withRunText,
+  trackTextOf,
+  TRACK_TEXT_TOGGLE,
   overlayPropertyPrefs,
   loadVisitProperties,
   qualifyingProperty,
