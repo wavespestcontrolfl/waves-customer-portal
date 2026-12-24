@@ -121,7 +121,8 @@ postgres('contacted leads whose customer booked (PostgreSQL)', () => {
     const open = await lead(id);
     const first = await visit(id, { created_at: hours(-500), status: 'completed' });
     await visit(id, { parent_service_id: first, followup_included: true });
-    await visit(id, { followup_source_service_id: first });
+    const second = await visit(id, { followup_source_service_id: first });
+    await visit(id, { followup_source_service_id: second }); // a chained follow-up
     expect(await closeBookedLeads({ now })).toBe(0);
     expect(await statusOf(open)).toBe('contacted');
   });

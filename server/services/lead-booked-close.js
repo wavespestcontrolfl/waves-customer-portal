@@ -9,7 +9,7 @@
  *   - it is 'contacted', linked to a customer, with no follow-up scheduled ahead and no open quote of its own;
  *   - that customer booked a real visit after the lead came in: on the calendar or done, not a free callback, not a
  *     Waves Assessment, not the time-less placeholder an accepted quote leaves, not a later visit of an older
- *     plan or an included follow-up of an older package;
+ *     plan, not a follow-up of another visit;
  *   - the visit is not clearly for another service than the lead asked about;
  *   - nothing the customer asked us is still waiting for an answer (the staleness sweep's own rule);
  *   - no later event can still win it: the conversion resolver refuses this customer's leads for good.
@@ -27,14 +27,14 @@ const { whereCustomerAskUnanswered } = require('./lead-staleness');
 // The resolver's refusals that never change: the customer already had their first close, or has no lead it could win.
 const NEVER_WON = new Set(['customer_link_established', 'customer_link_not_originating', 'no_open_lead']);
 
-// One row per (lead, visit booked after it). A later series visit or an included follow-up is dated by the visit it
-// came from.
+// One row per (lead, visit booked after it). A later series visit is dated by when its series was
+// booked; a follow-up of another visit is left out, since the visit it belongs to counts by itself.
 function bookedLeadRows(conn, now) {
   return excludeAssessmentBookings(
     conn('leads')
       .join('scheduled_services as ss', 'ss.customer_id', 'leads.customer_id')
       .leftJoin('services as sv', 'sv.id', 'ss.service_id')
-      .leftJoin('scheduled_services as origin', 'origin.id', conn.raw('COALESCE(ss.recurring_parent_id, ss.parent_service_id, ss.followup_source_service_id)'))
+      .leftJoin('scheduled_services as origin', 'origin.id', 'ss.recurring_parent_id')
       .where('leads.status', 'contacted')
       .whereNull('leads.converted_at')
       .whereNull('leads.deleted_at')
@@ -42,6 +42,8 @@ function bookedLeadRows(conn, now) {
       .whereNotIn('ss.status', TERMINAL_UNBOOKED_STATUSES)
       .where((q) => q.whereNot('ss.status', 'pending').orWhereNotNull('ss.window_start'))
       .whereRaw('ss.is_callback IS NOT TRUE')
+      .whereNull('ss.parent_service_id')
+      .whereNull('ss.followup_source_service_id')
       .whereRaw('COALESCE(origin.created_at, ss.created_at) > leads.created_at')
       .whereNotExists(function openQuote() {
         this.select(1).from('estimates as le')
