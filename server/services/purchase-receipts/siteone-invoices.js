@@ -135,7 +135,8 @@ async function invoiceExtraction(emailId, conn) {
  *   branchNumber: the SiteOne branch/store number printed on the invoice, or null.
  *   purchasedOn: the day printed on the invoice (YYYY-MM-DD), or null.
  *   taxed: the invoice prints a sales tax. Without one, its unit prices may include it.
- *   lines: [{ title, quantity, lineNo, uom, unitPrice }] — unitPrice is before tax, or null; lineNo is the invoice line's
+ *   lines: [{ title, quantity, lineNo, uom, unitPrice, amount }] — unitPrice and amount (the line's own total) are
+ *   before tax, or null; lineNo is the invoice line's
  *   own position, so both copies of an invoice key the same line the same
  *   way; uom is the line's unit of measure, upper-cased, or null.
  */
@@ -154,13 +155,13 @@ async function readSiteOneInvoice(email, now = Date.now(), conn = db) {
   const problem = verificationProblem(extracted, number);
   const lines = items.map((line, index) => ({
     title: String(line.description || ''), quantity: Number(line.quantity), lineNo: index + 1, uom: lineUom(line),
-    unitPrice: realNumber(line.unit_price),
+    unitPrice: realNumber(line.unit_price), amount: realNumber(line.total),
   }));
   return {
     number,
     problem,
     lines,
-    taxed: Number(extracted.tax) > 0,
+    taxed: Boolean(realNumber(extracted.tax)),
     purchaseOrder: extractedPurchaseOrder(extracted),
     branchName: extractedBranchName(extracted),
     branchNumber: extractedBranchNumber(extracted),

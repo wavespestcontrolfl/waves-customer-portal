@@ -5,6 +5,7 @@
 // - An invoice that does not add up, or prints no sales tax (its prices may include it), is not compared.
 // - The price row is not always the item bought: the Taurus product carries Navigator's price. So a line is
 //   matched by the listing it names, and the better price is shown under the approved generic's name.
+// - Both sides are before sales tax, delivered. Each line is priced by the size it names. A case is not a piece.
 // - A best price far below what we paid is more likely the wrong item or size than a saving: it is listed to
 //   check and never counted as money lost.
 const dbModule = require('../../models/db');
@@ -14,6 +15,7 @@ const { domainFromAddress } = require('../email/spam-blocker');
 const { eligibleVendorPricing } = require('../vendor-pricing-eligibility');
 const { loadMatchCatalog, matchTitleInCatalog } = require('../purchase-receipts/product-matcher');
 const siteOne = require('../purchase-receipts/siteone-invoices');
+const { countsContainers } = require('../purchase-receipts/sweep');
 const { extractSizeToken, quantityToOz } = require('./extract');
 const { addETDays, etDateString, startOfETDay } = require('../../utils/datetime-et');
 
@@ -57,6 +59,7 @@ function withoutReturns(lines) {
     for (let i = kept.length - 1; i >= 0 && left > 0; i -= 1) {
       if (compact(kept[i].title) !== key || cents(kept[i].unitPrice) !== cents(line.unitPrice)) continue;
       const off = Math.min(left, kept[i].quantity);
+      kept[i].amount = cents(kept[i].amount * (1 - off / kept[i].quantity));
       kept[i].quantity -= off;
       left -= off;
     }
@@ -104,8 +107,8 @@ async function loadPrices(conn, now) {
   return byProduct;
 }
 
-async function loadListingKeys(conn) {
-  const rows = await conn('vendor_pricing').join('vendors', 'vendor_pricing.vendor_id', 'vendors.id')
+async function loadListingKeys(conn, now) {
+  const rows = await eligibleVendorPricing(conn('vendor_pricing'), now).join('vendors', 'vendor_pricing.vendor_id', 'vendors.id')
     .whereRaw("LOWER(vendors.name) = 'siteone'").whereNotNull('vendor_pricing.vendor_product_url')
     .select('vendor_pricing.product_id', 'vendor_pricing.vendor_product_url');
   const keys = new Map();
@@ -124,61 +127,80 @@ function productOf(title, { catalog, listingKeys, byId }) {
   return match.matched ? match.product : null;
 }
 
-// How many ounces one invoiced unit holds, or null for a piece ("... Each").
-const ouncesOf = (title) => quantityToOz(extractSizeToken(title));
+// A saved price as it is before sales tax: SiteOne's invoice prices are.
+const beforeTax = (row) => (Number(row.tax_rate) > 0 ? { ...row, tax_rate: null, landed_cost: null, landed_unit_price: null } : row);
 
-// The best approved delivered price for one unit of the size bought, or null.
-function bestFor(product, rows, ounces, generics, scoreVendorRows) {
+// The best approved delivered price of a product, per ounce or per piece, or null.
+function bestFor(product, rows, generics, scoreVendorRows) {
   if (!rows?.length) return null;
-  const { mode, pool } = scoreVendorRows(rows, product);
+  const { mode, pool } = scoreVendorRows(rows.map(beforeTax), product);
   const top = pool[0];
-  if (!top || top.rank == null || (mode === 'oz') !== (ounces != null)) return null;
+  if (!top || top.rank == null) return null;
   const generic = generics.find((g) => g.product_id === product.id && !g.former_name
     && listingKey(top.row.vendor_product_url).startsWith(compact(g.generic_name)));
   return {
-    price: cents(top.rank * (ounces || 1)), vendor: top.row.vendor_name, generic: generic ? generic.generic_name : null,
+    rate: top.rank, byOunce: mode === 'oz', vendor: top.row.vendor_name, generic: generic ? generic.generic_name : null,
     url: top.row.vendor_product_url || null, checkedOn: etDateString(new Date(top.row.last_checked_at)),
   };
 }
 
+// What the size on this line would cost at the best price. Null when the line is not one container (a case), or its
+// size cannot be put on the best price's basis.
+function bestPriceOf(line, best) {
+  if (!best || !(line.uom == null || countsContainers(line.uom, line.title))) return null;
+  if (best.byOunce !== (line.ounces != null)) return null;
+  return cents(best.rate * (line.ounces || 1));
+}
+
 // ---- the comparison ---------------------------------------------------------
 
-function gapOf(unitPrice, best) {
-  if (!best) return { overpaid: 0, checkItem: false };
-  const gap = cents(unitPrice - best.price);
-  if (gap <= unitPrice * MIN_GAP_PCT) return { overpaid: 0, checkItem: false };
-  return gap > unitPrice * WRONG_ITEM_PCT ? { overpaid: 0, checkItem: true } : { overpaid: gap, checkItem: false };
+function gapOf(line, best) {
+  const price = bestPriceOf(line, best);
+  const gap = price == null ? 0 : cents(line.unitPrice - price);
+  if (gap <= line.unitPrice * MIN_GAP_PCT) return { overpaid: 0, checkItem: false };
+  return gap > line.unitPrice * WRONG_ITEM_PCT ? { overpaid: 0, checkItem: true } : { overpaid: gap, checkItem: false };
 }
+
+// Two lines sold the same way: the same size and unit (older invoices were read without a unit). A price more than
+// WRONG_ITEM_PCT apart is a case against a piece, not a price change.
+function sameUnit(a, b) {
+  return a.ounces === b.ounces && (a.uom === b.uom || a.uom == null || b.uom == null)
+    && Math.min(a.unitPrice, b.unitPrice) >= Math.max(a.unitPrice, b.unitPrice) * (1 - WRONG_ITEM_PCT);
+}
+
+const sumOf = (lines, value) => lines.reduce((sum, line) => sum + value(line), 0);
 
 // Dollars saved since SAVED_FROM on one item, from invoices only: lower than the last price paid before that day.
 function savedOn(lines) {
   const before = lines.filter((l) => l.paidOn < SAVED_FROM);
-  return lines.filter((l) => l.paidOn >= SAVED_FROM).reduce((sum, l) => {
-    const old = before.filter((b) => b.ounces === l.ounces).pop();
-    return old ? sum + Math.max(0, old.unitPrice - l.unitPrice) * l.quantity : sum;
-  }, 0);
+  return sumOf(lines.filter((l) => l.paidOn >= SAVED_FROM), (l) => {
+    const old = before.filter((b) => sameUnit(b, l)).pop();
+    return old ? Math.max(0, old.unitPrice - l.unitPrice) * l.quantity : 0;
+  });
 }
 
 // One product's (or one unmatched listing's) lines in date order -> what we pay now against the best and the past.
 function summarizeItem(key, lines, { best, product, fromDay }) {
   const latest = lines[lines.length - 1];
   const recent = lines.filter((l) => l.paidOn >= fromDay);
-  const before = lines.filter((l) => l.paidOn < latest.paidOn && l.ounces === latest.ounces);
+  const alike = lines.filter((l) => sameUnit(l, latest));
+  const before = alike.filter((l) => l.paidOn < latest.paidOn);
   const lowest = before.reduce((low, l) => (!low || l.unitPrice <= low.unitPrice ? l : low), null);
-  const previous = before[before.length - 1] || null;
-  const { overpaid, checkItem } = gapOf(latest.unitPrice, best);
+  const { overpaid } = gapOf(latest, best);
   const rise = lowest && latest.unitPrice > lowest.unitPrice * (1 + MIN_RISE_PCT) ? cents(latest.unitPrice - lowest.unitPrice) : 0;
-  const yearlyUnits = lines.filter((l) => l.ounces === latest.ounces).reduce((sum, l) => sum + l.quantity, 0);
   const paid = (l) => (l ? { price: cents(l.unitPrice), on: l.paidOn } : null);
+  const bestPrice = bestPriceOf(latest, best);
   return {
     key, productId: product ? product.id : null, name: product ? product.name : latest.title, title: latest.title,
-    latest: paid(latest), previous: paid(previous), lowest: paid(lowest),
-    boughtInWindow: recent.reduce((sum, l) => sum + l.quantity, 0),
-    yearlySpend: cents(lines.reduce((sum, l) => sum + l.quantity * l.unitPrice, 0)),
+    latest: paid(latest), previous: paid(before[before.length - 1]), lowest: paid(lowest),
+    boughtInWindow: sumOf(recent, (l) => l.quantity),
+    yearlySpend: cents(sumOf(lines, (l) => l.amount)),
     saved: cents(savedOn(lines)),
-    best, checkItem, overpaidPerUnit: overpaid, risePerUnit: rise,
-    yearlySaving: cents(Math.max(overpaid, rise) * yearlyUnits),
-    overpaidInWindow: cents(recent.reduce((sum, l) => sum + (l.ounces === latest.ounces ? gapOf(l.unitPrice, best).overpaid * l.quantity : 0), 0)),
+    best: bestPrice == null ? null : { price: bestPrice, vendor: best.vendor, generic: best.generic, url: best.url, checkedOn: best.checkedOn },
+    checkItem: recent.some((l) => gapOf(l, best).checkItem),
+    overpaidPerUnit: overpaid, risePerUnit: rise,
+    yearlySaving: cents(Math.max(overpaid, rise) * sumOf(alike, (l) => l.quantity)),
+    overpaidInWindow: cents(sumOf(recent, (l) => gapOf(l, best).overpaid * l.quantity)),
   };
 }
 
@@ -188,7 +210,7 @@ function groupLines(lines, lookup) {
     const product = productOf(line.title, lookup);
     const key = product ? String(product.id) : `title:${compact(line.title)}`;
     if (!groups.has(key)) groups.set(key, { product, lines: [] });
-    groups.get(key).lines.push({ ...line, ounces: ouncesOf(line.title) });
+    groups.get(key).lines.push({ ...line, ounces: quantityToOz(extractSizeToken(line.title)) });
   }
   return groups;
 }
@@ -205,24 +227,24 @@ async function loadGenerics(conn) {
 async function runInvoiceCheck({ conn = dbModule, now = new Date(), days = DEFAULT_WINDOW_DAYS, scoreVendorRows } = {}) {
   const score = scoreVendorRows || require('../../routes/admin-inventory').scoreVendorRows;
   const [{ lines, skipped }, catalog, prices, listingKeys, generics] = await Promise.all([
-    loadSiteOneLines(conn, { now }), loadMatchCatalog(conn), loadPrices(conn, now), loadListingKeys(conn), loadGenerics(conn),
+    loadSiteOneLines(conn, { now }), loadMatchCatalog(conn), loadPrices(conn, now), loadListingKeys(conn, now), loadGenerics(conn),
   ]);
   const byId = new Map(catalog.products.map((p) => [p.id, p]));
   const fromDay = etDateString(addETDays(now, 1 - days));
   const items = [...groupLines(lines, { catalog, listingKeys, byId })].map(([key, group]) => {
-    const ounces = group.lines[group.lines.length - 1].ounces;
-    const best = group.product ? bestFor(group.product, prices.get(group.product.id), ounces, generics, score) : null;
+    const best = group.product ? bestFor(group.product, prices.get(group.product.id), generics, score) : null;
     return summarizeItem(key, group.lines, { best, product: group.product, fromDay });
   });
-  const spent = cents(lines.filter((l) => l.paidOn >= fromDay).reduce((sum, l) => sum + l.quantity * l.unitPrice, 0));
-  const overpaid = cents(items.reduce((sum, item) => sum + item.overpaidInWindow, 0));
-  const worth = items.filter((i) => i.yearlySaving > 0).sort((a, b) => b.yearlySaving - a.yearlySaving);
+  const spent = cents(sumOf(lines.filter((l) => l.paidOn >= fromDay), (l) => l.amount));
+  const overpaid = cents(sumOf(items, (item) => item.overpaidInWindow));
+  const worth = items.filter((i) => i.yearlySaving > 0 || i.overpaidInWindow > 0)
+    .sort((a, b) => b.yearlySaving - a.yearlySaving || b.overpaidInWindow - a.overpaidInWindow);
   const top = worth.filter((i) => i.yearlySaving >= TOP_MIN_YEARLY).slice(0, TOP_LINES);
   return {
     from: fromDay, to: etDateString(now), spent, overpaid, overpaidPct: spent > 0 ? overpaid / spent : null,
-    saved: cents(items.reduce((sum, item) => sum + item.saved, 0)), savedFrom: SAVED_FROM,
+    saved: cents(sumOf(items, (item) => item.saved)), savedFrom: SAVED_FROM,
     top, rest: worth.filter((i) => !top.includes(i)),
-    checkItems: items.filter((i) => i.checkItem && i.boughtInWindow > 0),
+    checkItems: items.filter((i) => i.checkItem),
     skipped: skipped.filter((s) => s.receivedOn >= fromDay),
   };
 }
@@ -231,12 +253,12 @@ async function runInvoiceCheck({ conn = dbModule, now = new Date(), days = DEFAU
 async function invoiceSpendByProduct(conn = dbModule, { now = new Date() } = {}) {
   try {
     const [{ lines }, catalog, listingKeys] = await Promise.all([
-      loadSiteOneLines(conn, { now }), loadMatchCatalog(conn), loadListingKeys(conn),
+      loadSiteOneLines(conn, { now }), loadMatchCatalog(conn), loadListingKeys(conn, now),
     ]);
     const byId = new Map(catalog.products.map((p) => [p.id, p]));
     const spend = new Map();
     for (const { product, lines: bought } of groupLines(lines, { catalog, listingKeys, byId }).values()) {
-      if (product) spend.set(product.id, cents(bought.reduce((sum, l) => sum + l.quantity * l.unitPrice, 0)));
+      if (product) spend.set(product.id, cents(sumOf(bought, (l) => l.amount)));
     }
     return spend;
   } catch (err) {

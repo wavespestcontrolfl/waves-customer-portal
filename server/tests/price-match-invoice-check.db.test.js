@@ -21,9 +21,9 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
   const ids = { taurus: randomUUID(), tekko: randomUUID(), gentrol: randomUUID(), siteone: randomUUID(), amazon: randomUUID() };
   let knex;
 
-  // One invoice email with its read lines: [title, quantity, unit price].
+  // One invoice email with its read lines: [title, quantity, unit price, unit].
   async function invoice(number, day, lines, { tax = 7, from = 'orders@siteone.com', total } = {}) {
-    const subtotal = lines.reduce((sum, [, q, p]) => sum + q * p, 0);
+    const subtotal = lines.reduce((sum, [, q, p]) => sum + Math.round(q * p * 100) / 100, 0);
     const billing = from.endsWith('billtrust.com');
     const [email] = await knex('emails').insert({
       gmail_id: randomUUID(), gmail_thread_id: randomUUID(), from_address: from, received_at: new Date(`${day}T18:00:00Z`),
@@ -35,7 +35,7 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
       email_id: email.id ?? email, filename: 'invoice.pdf', is_invoice: true,
       extracted_data: JSON.stringify({
         invoice_number: number, invoice_date: day, subtotal, tax, total: total ?? subtotal + tax,
-        line_items: lines.map(([description, quantity, price]) => ({ description, quantity, unit_price: price, total: quantity * price, uom: 'EA' })),
+        line_items: lines.map(([description, quantity, price, uom = 'EA']) => ({ description, quantity, unit_price: price, total: Math.round(quantity * price * 100) / 100, uom })),
       }),
     });
   }
@@ -121,5 +121,60 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
     const result = await runInvoiceCheck({ conn: knex, now });
     expect(result.saved).toBe(24); // 2 x (100 - 88)
     expect(item(result, 'Taurus SC')?.overpaidPerUnit ?? 0).toBe(0);
+  });
+
+  describe('one product at a time', () => {
+    let count = 200;
+    const next = () => `100000${count += 1}-001`;
+    // A product of its own, with an approved Amazon price for one 16 oz bottle.
+    async function product(name, amount, extra = {}) {
+      const id = randomUUID();
+      await knex('products_catalog').insert({ id, name, category: 'insecticide', container_size: '16 fl oz', unit_size_oz: 16, active: true });
+      await price(id, ids.amazon, amount, '16 fl oz', `https://www.amazon.com/dp/${id}`, extra);
+      return name;
+    }
+    const check = async (name) => item(await runInvoiceCheck({ conn: knex, now }), name);
+
+    test('an overpay stays on the list, by its own size, after we buy another size at a fair price', async () => {
+      const name = await product('Zorvex Alpha', 88);
+      await invoice(next(), '2026-12-10', [[`${name} 16 oz.`, 1, 100]]);
+      await invoice(next(), '2026-12-15', [[`${name} 8 oz.`, 1, 44]]);
+      expect(await check(name)).toMatchObject({ overpaidInWindow: 12, overpaidPerUnit: 0, previous: null });
+    });
+
+    test('a case is not compared with a bottle: not with the best price, not with the last bottle', async () => {
+      const name = await product('Zorvex Bravo', 90);
+      await invoice(next(), '2026-12-10', [[`${name} 16 oz.`, 1, 130, 'CS']]);
+      await invoice(next(), '2026-12-26', [[`${name} 16 oz.`, 1, 88]]);
+      expect(await check(name)).toBeUndefined();
+    });
+
+    test('a saved price that includes sales tax is compared before tax', async () => {
+      const name = await product('Zorvex Charlie', 100, { tax_rate: 0.07, landed_cost: 107 });
+      await invoice(next(), '2026-12-10', [[`${name} 16 oz.`, 1, 105]]);
+      expect(await check(name)).toMatchObject({ overpaidInWindow: 5, best: { price: 100 } });
+    });
+
+    test('a return on an invoice of its own, with negative tax, takes the purchase back', async () => {
+      const name = await product('Zorvex Delta', 80);
+      await invoice(next(), '2026-12-10', [[`${name} 16 oz.`, 2, 100]]);
+      await invoice(next(), '2026-12-12', [[`${name} 16 oz. (Credit Reason: Unopened)`, -1, 100]], { tax: -7 });
+      expect(await check(name)).toMatchObject({ boughtInWindow: 1, overpaidInWindow: 20, yearlySpend: 100 });
+    });
+
+    test('a rejected listing never says what a line bought', async () => {
+      const name = await product('Zorvex Echo', 80);
+      const [{ id }] = await knex('products_catalog').where({ name }).select('id');
+      await price(id, ids.siteone, 80, '16 fl oz', siteOneUrl('999-mystery-bottle-16-oz'), { approval_status: 'rejected' });
+      await invoice(next(), '2026-12-10', [['Mystery Bottle 16 oz.', 1, 100]]);
+      expect(await check(name)).toBeUndefined();
+    });
+
+    test('dollars are the invoice line totals, to the cent', async () => {
+      const name = await product('Zorvex Foxtrot', 70);
+      await invoice(next(), '2026-12-10', [[`${name} 16 oz.`, 1, 82.345]]);
+      await invoice(next(), '2026-12-11', [[`${name} 16 oz.`, 1, 82.345]]);
+      expect((await check(name)).yearlySpend).toBe(164.7);
+    });
   });
 });
