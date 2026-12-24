@@ -227,6 +227,15 @@ Settings audit customer-report hardening (owner-approved 2026-12-21, ungated):
   and stale calculated `trend` / `trendDelta` / `summary` are withheld (`null`)
   so the report never contradicts the overridden score. Manual override PUT
   refuses blank/null/non-numeric values with 400 (never coercing blank to 0).
+- **A visit the customer declined (`/api/reports/:token/data`, `/ask` + PDF, ungated,
+  2026-12-24):** when `visitOutcome` is `customer_declined`, every typed card
+  (primary and companion) returns the "Service was not completed today." result
+  (the technician's reviewed report text, when there is one, stays as its body),
+  `findings: []` and a `null` activity gauge and trend; `termiteReportV2` is
+  absent; the closing event in `visitTimeline` and `workflowEvents` reads "Visit
+  ended"; no live narrative is written over `summary`; and `/ask` answers
+  about findings, results, next steps or the visit itself say the service was not
+  completed. The stored record is unchanged.
 - **Service Coverage map privacy & internal notes (`/api/reports/:token/data` + PDF):**
   `technicianNote` and `internalDescription` are always `null` and
   `showTechnicianNoteToCustomer` is always `false` (owner ruling 2026-07-16);
