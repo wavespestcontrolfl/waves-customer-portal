@@ -50,14 +50,12 @@ function best(rows, asked, nameOf, textOf) {
 }
 
 /**
- * On or off only for a plain on/off word or no setting; null for a mode, date or list ("shadow" runs, but it is not "on").
- * A switch that takes a mode or a date is never called on for the word "true": its reader may not take that word.
+ * On or off only when every reader of the switch agrees: it is not set, or it holds exactly `true` or `false`. Anything
+ * else (a mode, a date, a list, or another spelling that some readers take and some do not) is null.
  */
-const PLAIN_WORD = /^(true|false|on|off|1|0|yes|no)?$/i;
 function isOn(gate) {
-  if (!gate.set) return gate.readsOn;
-  if (gate.value === null || !PLAIN_WORD.test(gate.value.trim())) return null;
-  return gate.takesMode && gate.readsOn ? null : gate.readsOn;
+  if (!gate.set || gate.value === 'false') return gate.readsOn;
+  return gate.value === 'true' && !gate.takesMode ? gate.readsOn : null;
 }
 
 // The decisions list is hand-picked without these subjects, so a switch's own note about one stays out of the answer too.
@@ -77,7 +75,7 @@ function describeSwitch(gate, all, decisions) {
     what_it_does: hidden ? null : gate.summary,
     ...(hidden ? { note_withheld: 'Its note is about a private subject such as staff pay. It is on the Settings page, under Features.' } : {}),
     is_on: on,
-    ...(on === null ? { is_on_note: 'It is set to a mode, a date or a list, not plain on or off, so it may be running in part.' } : {}),
+    ...(on === null ? { is_on_note: 'It is not set to plain true or false (it may be a mode, a date or a list), so it may be running in part.' } : {}),
     ...(gate.inverted ? { caution: 'This switch turns something off: on means the thing is off.' } : {}),
     ...(gate.set ? {} : { not_set_now: true }),
     // Named in its note, which does not make it a requirement: the note says how the two relate.
