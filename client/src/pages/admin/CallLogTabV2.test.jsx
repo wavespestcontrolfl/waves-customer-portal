@@ -616,11 +616,16 @@ describe("CallLogTabV2 Call back section", () => {
   });
 
   it("keeps a promised callback on a call too old for the list", async () => {
-    oldPromised = [call("6", "Theo", { created_at: at(200) })];
+    const text = "Please call me about termites";
+    oldPromised = [call("6", "Theo", { created_at: at(200), transcription: text, recording_available: true, transcript_structured: { segments: [{ speaker: "caller", start_ms: 0, end_ms: 2000, text }] } })];
     promises.push({ call_log_id: "6", description: "Call Theo about termites" });
     await show();
     await waitFor(() => expect(names("Call back")).toContain("6"));
     expect(screen.getByText("Call Theo about termites")).toBeInTheDocument();
+    // Its transcript follows the recording like any other call's.
+    fireEvent.click(screen.getByRole("button", { name: /^Theo/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Transcript" }));
+    expect(screen.getByRole("button", { name: new RegExp(text) })).toBeInTheDocument();
   });
 
   it("drops a callback from the section once its promise is closed inside the call", async () => {
