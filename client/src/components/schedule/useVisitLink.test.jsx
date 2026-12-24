@@ -17,9 +17,10 @@ function Page() {
   const [params, setParams] = useSearchParams();
   const [date, setDate] = useState('2026-12-24');
   const [viewMode, setViewMode] = useState('day');
+  const [selected, setSelected] = useState(null);
   go = useNavigate();
-  const { arrival, missingVisit } = useVisitLink({ params, setParams, loading: false, data: { ...day('v1'), date }, date, viewMode, setDate, setViewMode, fetchDay, onOpen, onGone });
-  return <><output data-testid="url">{useLocation().search}</output><output data-testid="arrival">{arrival?.id}</output><output data-testid="day">{date}</output><button onClick={() => setDate('2026-12-25')}>Next day</button>{missingVisit}</>;
+  const { arrival, missingVisit } = useVisitLink({ params, setParams, loading: false, data: { ...day('v1'), date }, date, viewMode, setDate, setViewMode, fetchDay, selected, onOpen, onGone });
+  return <><output data-testid="url">{useLocation().search}</output><output data-testid="arrival">{arrival?.id}</output><output data-testid="day">{date}</output><button onClick={() => setDate('2026-12-25')}>Next day</button><button onClick={() => setSelected({ id: 'v1' })}>Open v1</button>{missingVisit}</>;
 }
 const open = (search) => render(<MemoryRouter initialEntries={[`/admin/dispatch?${search}`]}><Page /></MemoryRouter>);
 afterEach(cleanup);
@@ -59,11 +60,20 @@ it.each([['moved away', day('v1'), 'Visit not on this day'], ['unread', null, 'C
   expect(onOpen).not.toHaveBeenCalled(); expect(onGone).not.toHaveBeenCalled();
 });
 
-it('a late answer opens nothing after the person moved to another day', async () => {
+it('a plain link opened meanwhile wins over the late alert', async () => {
   let answer; fetchDay.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
   open('date=2026-12-24&appointment=v2&alert=visit');
   await waitFor(() => expect(fetchDay).toHaveBeenCalled());
-  fireEvent.click(screen.getByRole('button', { name: 'Next day' }));
+  act(() => go('/admin/dispatch?date=2026-12-24&appointment=v1'));
+  await act(async () => answer(day('v1', 'v2')));
+  expect(onOpen.mock.calls.map(([visit]) => visit.id)).toEqual(['v1']);
+});
+
+it.each(['Next day', 'Open v1'])('a late answer opens nothing after the person tapped %s', async (tap) => {
+  let answer; fetchDay.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+  open('date=2026-12-24&appointment=v2&alert=visit');
+  await waitFor(() => expect(fetchDay).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole('button', { name: tap }));
   await act(async () => answer(day('v2')));
   expect(onOpen).not.toHaveBeenCalled(); expect(screen.queryByRole('dialog')).toBeNull();
 });

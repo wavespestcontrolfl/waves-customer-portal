@@ -9,6 +9,7 @@
 - A visit no longer on that day says so in a small box, and the schedule stays under it.
 - A visit moved off the route or cancelled opens the cards: there is no visit left to open.
 - An admin who runs a route has no cards above Schedule, so a tapped alert brings them for that visit to the page.
+- En route on a person's own stop now goes through the route Today used, everywhere on Schedule. It moves their other visits in the same driveway too; Schedule's own route did not.
 - Links live in one place, `server/services/field-links.js`. Alerts already on a phone still open Today, which stays for now.
 
 **Revisit if:** "Full brief", alert settings and opening with no signal move to Schedule. The Today page can then go.

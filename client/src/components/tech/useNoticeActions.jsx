@@ -70,7 +70,8 @@ export default function useNoticeActions({ techLine, request, onVisitMoved, onCh
     const service = inDay(day, visit.id);
     if (!canMarkEnRoute(service)) throw new Error('This visit changed. Open it to see where it stands.');
     if (!(await confirmEnRouteWithOpenOnSiteStop(day, service, confirm))) return;
-    await request(`/admin/schedule/${visit.id}/status`, { method: 'PUT', body: JSON.stringify({ status: 'en_route' }) });
+    // The feed holds only this person's own visits, so this is Today's route: it moves their other visits in that driveway too.
+    await request(`/tech/services/${visit.id}/en-route`, { method: 'POST' });
     onVisitMoved?.();
     onChanged?.();
   }, [request, confirm, onVisitMoved, onChanged]);

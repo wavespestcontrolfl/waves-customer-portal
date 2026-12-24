@@ -32,23 +32,25 @@ const UNREAD = { title: 'Could not load this visit', body: 'Check your signal, t
 
 /**
  * Waits until the page shows the linked day. `onOpen(visit, params)` opens it; `onGone` tells a plain
- * link its visit is not there. Returns the open arrival alert, for the visit's sheet, and the dialog to render.
+ * link its visit is not there. `selected` is the visit whose sheet is open. Returns the open arrival alert, for the visit's sheet, and the dialog to render.
  */
-export default function useVisitLink({ params, setParams, loading, data, date, viewMode, setDate, setViewMode, fetchDay, onOpen, onGone }) {
+export default function useVisitLink({ params, setParams, loading, data, date, viewMode, setDate, setViewMode, fetchDay, selected, onOpen, onGone }) {
   const [arrival, setArrival] = useState(null);
   const [missing, setMissing] = useState(null);
   const latest = useRef({});
-  latest.current = { date, onOpen, onGone };
+  latest.current = { date, selected, onOpen, onGone };
   const turn = useRef(0);
   useEffect(() => () => { turn.current += 1; }, []);
 
   const openFromAlert = useCallback(async (id, day, known, linked) => {
     turn.current += 1;
     const mine = turn.current;
+    const before = latest.current.selected;
     setMissing(null);
     const [fresh, notice] = await Promise.all([fetchDay(day, { silent: true }), readArrival(id)]);
-    // Another alert was tapped, or the person moved to another day, while this one was read.
-    if (turn.current !== mine || latest.current.date !== day) return;
+    // Another link, another day, or a visit the person opened while this was read: that comes first. The alert's card stays.
+    const { selected: open, date: shown } = latest.current;
+    if (turn.current !== mine || shown !== day || (open && open !== before)) return;
     const visit = rowIn(fresh || known, id);
     setArrival(visit ? notice : null);
     if (visit) latest.current.onOpen(visit, linked);
@@ -69,6 +71,7 @@ export default function useVisitLink({ params, setParams, loading, data, date, v
     ['appointment', 'moveVisit', 'alert'].forEach((key) => next.delete(key));
     setParams(next, { replace: true });
     if (params.has('alert')) { void openFromAlert(id, date, data, params); return; }
+    turn.current += 1;
     const visit = rowIn(data, id);
     if (visit) latest.current.onOpen(visit, params);
     else latest.current.onGone();

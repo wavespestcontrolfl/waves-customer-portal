@@ -132,6 +132,14 @@ export function blockOfflineEnRoute(notify) {
   return true;
 }
 
+// A person's own stop goes en route through the same route as Today, which also moves their other visits in that driveway;
+// the office marks someone else's stop on the schedule. Go leaves for Maps while this saves (keepalive).
+export function sendEnRoute(service, staffId, onOthersMoved) {
+  return staffId && String(service.technicianId ?? '') === staffId
+    ? adminFetch(`/tech/services/${encodeURIComponent(service.id)}/en-route`, { method: 'POST', keepalive: true }).then(onOthersMoved)
+    : adminFetch(`/admin/schedule/${service.id}/status`, { method: 'PUT', body: JSON.stringify({ status: 'en_route' }), keepalive: true });
+}
+
 // The current stop's On site. A person's own stop goes through the same route as Today, which also moves the other
 // visits at that door and keeps the tap when there is no signal; the office marks someone else's stop on the schedule.
 // Resolves to the notice to show, if any.

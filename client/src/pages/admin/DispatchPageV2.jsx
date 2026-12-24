@@ -55,6 +55,7 @@ import { Link, useNavigate, useOutletContext, useSearchParams } from "react-rout
 import {
   DispatchOfflineBanner,
   blockOfflineEnRoute,
+  sendEnRoute,
   fetchScheduleWithOfflineFallback,
   resolveDispatchStaff,
   stopStepsOf,
@@ -1236,7 +1237,7 @@ export default function DispatchPageV2({
   // Auto-Dispatch audit links open the existing appointment detail sheet.
   // Inspecting a move must never enter the completion or new-booking flows.
   const { arrival, closeArrival, missingVisit } = useVisitLink({
-    params: scheduleParams, setParams: setSearchParams, loading, data, date, viewMode, setDate, setViewMode, fetchDay: fetchSchedule,
+    params: scheduleParams, setParams: setSearchParams, loading, data, date, viewMode, setDate, setViewMode, fetchDay: fetchSchedule, selected: ibSelectedService,
     onOpen: (visit, link) => (canOpenMoveLink(visit, {
       moveId: link.get("moveVisit"), targetDate: link.get("date"), dataDate: data.date, isAdminRole,
       offlineSnapshotAt, hasScheduleError, online: navigator.onLine,
@@ -1518,10 +1519,7 @@ export default function DispatchPageV2({
       if (blockOfflineEnRoute(confirm)) return false;
       if (!(await confirmEnRouteWithOpenOnSiteStop(holds.day, service, confirm))) return false;
       try {
-        await adminFetch(`/admin/schedule/${service.id}/status`, {
-          method: "PUT",
-          body: JSON.stringify({ status: "en_route" }), keepalive: true, // Go leaves for Maps while this saves.
-        });
+        await sendEnRoute(service, String(dispatchStaffRef.current.staffId || ""), refreshScheduleSilently);
         handleStatusChange(service.id, "en_route");
         return true;
       } catch (e) {
@@ -1529,7 +1527,7 @@ export default function DispatchPageV2({
         return false;
       }
     },
-    [holds.day, handleStatusChange, confirm],
+    [holds.day, handleStatusChange, confirm, refreshScheduleSilently],
   );
 
   // Post-response completion bookkeeping across POST and staged/fast sheets.
