@@ -28,7 +28,7 @@ function readingStatus(reading) {
 
 // A listing with several sizes names its size apart from its title. When the two differ both are kept, and nothing is compared.
 function titleOf({ title, sizeText }) {
-  const named = title && (!sizeText || (isSingle(sizeText) && [null, ouncesIn(title)].includes(ouncesIn(sizeText)))) ? title : [title, sizeText].filter(Boolean).join(' ');
+  const named = title && (!sizeText || sizeText === title || (isSingle(sizeText) && [null, ouncesIn(title)].includes(ouncesIn(sizeText)))) ? title : [title, sizeText].filter(Boolean).join(' ');
   return text(named, 300);
 }
 
@@ -78,11 +78,14 @@ const nameKey = (title) => itemKey(String(title || '').replace(/\((?:QGCY|Agency
 
 const sameUnit = (a, b) => !a || !b || a === b;
 
+// The names without their marks lose the point of "1.6 oz", so the size must agree too.
+const sameName = (a, b) => nameKey(a) === nameKey(b) && ouncesIn(a) === ouncesIn(b);
+
 // Whether two names can be one container: the same name, or neither is a pack or states two sizes and their sizes do not
 // differ. The one rule for a listing against an invoice line and against a price sheet.
 const isSingle = (title) => sizesIn(title).length < 2 && isOneContainer({ title, uom: null, ounces: ouncesIn(title) });
 function sameContainer(a, b) {
-  if (!a || !b || nameKey(a) === nameKey(b)) return true;
+  if (!a || !b || sameName(a, b)) return true;
   const [size, other] = [ouncesIn(a), ouncesIn(b)];
   return isSingle(a) && isSingle(b) && (size == null || other == null || size === other);
 }
@@ -94,7 +97,7 @@ const sameThing = (a, b) => nameKey(a).slice(0, SAME_START) === nameKey(b).slice
 function boughtFinder(items, numbers) {
   return (reading) => {
     if (!reading.title) return null;
-    const named = items.filter((item) => item.titles.some((title) => nameKey(title) === nameKey(reading.title)));
+    const named = items.filter((item) => item.titles.some((title) => sameName(title, reading.title)));
     const sold = named.length > 1 ? named.filter((item) => sameUnit(item.uom, reading.uom)) : named; // a single and a case
     if (named.length) return sold.length === 1 ? sold[0] : null;
     const fits = items.filter((item) => (numbers.get(item.productId) || []).includes(reading.item_number)
@@ -113,10 +116,10 @@ async function itemsToRead({ conn = dbModule, now = new Date() } = {}) {
     loadItems({ conn, now, eachSize: true }), newestByItem(conn, 'account', today), newestByItem(conn, 'quote', today), siteOneItemNumbers(conn),
   ]);
   const quoted = [...quotes.values()].filter((quote) => quote.status === 'priced');
-  const known = new Map([...account.values(), ...quoted].map((row) => [nameKey(row.title), row.item_number]));
-  const numberOf = (item) => item.titles.map((title) => known.get(nameKey(title))).find(Boolean);
-  const itemNumbers = [...items.flatMap((item) => [numberOf(item), ...(numbers.get(item.productId) || [])]), ...quoted.map((quote) => quote.item_number)];
-  return { itemNumbers: [...new Set(itemNumbers.filter(Boolean))], names: items.filter((item) => !numberOf(item)).map((item) => item.title) };
+  const known = [...account.values(), ...quoted];
+  const numbersOf = (item) => known.filter((row) => item.titles.some((title) => sameName(title, row.title))).map((row) => row.item_number);
+  const itemNumbers = [...items.flatMap((item) => [...numbersOf(item), ...(numbers.get(item.productId) || [])]), ...quoted.map((quote) => quote.item_number)];
+  return { itemNumbers: [...new Set(itemNumbers.filter(Boolean))], names: items.filter((item) => !numbersOf(item).length).map((item) => item.title) };
 }
 
 // How far a price read on a day is above an earlier one ({ price, on }): null when it is not, when the two cannot be the
@@ -132,7 +135,7 @@ function quoteOf(row, today) {
   return { title: row.title, price: cents(row.price), on: row.read_on, number: row.quote_number, expiresOn: row.expires_on, ended: Boolean(row.expires_on && row.expires_on < today), uom: row.uom };
 }
 
-const NOT_BOUGHT = { name: null, productId: null, first: null, latest: null, best: null, boughtInYear: 0 };
+const NOT_BOUGHT = { key: null, size: null, name: null, productId: null, first: null, latest: null, best: null, boughtInYear: 0 };
 
 function endsBetween(sheet, today, soon) {
   return Boolean(sheet?.expiresOn) && sheet.expiresOn >= today && sheet.expiresOn <= soon;
@@ -145,7 +148,7 @@ function watchLine(reading, { item, quote, today, soon }) {
   const up = { quote: above(price, reading.read_on, sheet), first: above(price, reading.read_on, paid.first), last: above(price, reading.read_on, paid.latest) };
   const { first, latest: last, best, boughtInYear, productId } = paid;
   return {
-    itemNumber: reading.item_number, name: item?.name || reading.title, productId, first, last, best, boughtInYear,
+    itemNumber: reading.item_number, key: paid.key, size: paid.size, name: item?.name || reading.title, productId, first, last, best, boughtInYear,
     price, uom: reading.uom, readOn: reading.read_on, byRequest: reading.status === 'by_request', quote: sheet, up,
     yearlyCost: cents(Math.max(...Object.values(up)) * boughtInYear),
     quoteEndsSoon: boughtInYear > 0 && endsBetween(sheet, today, soon),
@@ -177,7 +180,7 @@ async function runPriceWatch({ conn = dbModule, now = new Date() } = {}) {
     .sort((a, b) => b.yearlyCost - a.yearlyCost || a.name.localeCompare(b.name));
   return {
     readOn: lines.reduce((newest, line) => (line.readOn > newest ? line.readOn : newest), '') || null,
-    read: lines.length, wentUp, endingSoon: endingSoon(quotes, lines, { bought, today, soon }),
+    read: lines.length, lines, wentUp, endingSoon: endingSoon(quotes, lines, { bought, today, soon }),
     notRead: items.filter((item) => !seen.has(item)).map((item) => item.name), // bought, but with no price of SiteOne's to compare
   };
 }

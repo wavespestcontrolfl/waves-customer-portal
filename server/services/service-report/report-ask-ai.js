@@ -173,26 +173,6 @@ function weatherFact(conditions = {}) {
   return parts.length ? parts.join(', ') : null;
 }
 
-// Every pressure reading the rule answer (answerTrend) reads: the labeled
-// gauge, the trend summary and the bare index (pre-push audit P1). A labeled
-// gauge carries its own score; without one, the bare index stands in.
-const PRESSURE_SCALE = '0 to 5, lower is better';
-function pressureFact(data) {
-  const gauge = data.pestPressure?.label ? data.pestPressure : null;
-  const trendSummary = clip(data.dynamicContext?.pressureTrend?.customerSummary, 300);
-  const bareIndex = readingOrNull(data.pressureIndex);
-  if (!gauge && !trendSummary && bareIndex === null) return null;
-  return {
-    label: cleanText(gauge?.label) || null,
-    trend: cleanText(gauge?.trend) || null,
-    score_out_of_5: gauge ? readingOrNull(gauge.score) : bareIndex,
-    what_it_means: cleanText(gauge?.howCalculated) || null,
-    trend_summary: trendSummary || null,
-    // The bare index has no gauge to say which way is good; answerTrend says it.
-    ...(!gauge && bareIndex !== null ? { scale: PRESSURE_SCALE } : {}),
-  };
-}
-
 // ── Re-entry readiness ──────────────────────────────────────────────────
 function reentryFacts(data = {}, now = new Date()) {
   const reentry = data.dynamicContext?.reentry;
@@ -237,7 +217,7 @@ function petPrecautionFact(data = {}, requiredLines = []) {
   return reviewedLine(recorded);
 }
 
-// A pressure reading, or null for a missing one: Number(null) is 0, and a
+// A reading, or null for a missing one: Number(null) is 0, and a
 // made-up zero would contradict the report (pre-push audit P1).
 function readingOrNull(value) {
   if (value === null || value === undefined || value === '') return null;
@@ -892,7 +872,6 @@ function buildReportAskFacts({
     // The visit's own conditions only. Rain over the past week is in
     // lawn_report (water_this_week, rain_by_day_last_7_days).
     weather_during_visit: weatherFact(data.conditions || {}),
-    pest_pressure: pressureFact(data),
     products,
     asked_about_product: named.map((product) => product.name).join(', '),
     products_note: products.length ? null : 'No product applications are recorded on this report.',
@@ -1298,9 +1277,9 @@ function statesADate(text, { requiredLines, facts, question }) {
 const NUMBER_RE = /(?:(?<=^|[\s(])[-−])?\d+(?:\.\d+)?/g;
 const numberValue = (text) => Number(String(text).replace('−', '-'));
 const NUMBER_KINDS = [
-  // The pest pressure gauge is 0 to 5 (pressureFact, score_out_of_5) (Codex P2 #5964 r15).
+  // No report carries a pest pressure score, so a stated "3 out of 5" matches no fact.
   ['pressure', /^\s*(?:out\s+of\s+5\b|\/\s*5\b)/i, /out_of_5/],
-  ['score', /^\s*(?:out\s+of\s+100|points?\b|\/\s*100)/i, /out_of_100|score(?!_out_of_5)/],
+  ['score', /^\s*(?:out\s+of\s+100|points?\b|\/\s*100)/i, /out_of_100|score/],
   ['inches', /^\s*(?:inch(?:es)?\b|in\.(?!\w)|["”])/i, /inches/],
 ];
 // Words in the sentence that name one measurement, and the fact keys it may
@@ -1396,7 +1375,7 @@ const TIME_OR_COUNT_NOUNS = new Set(['day', 'week', 'month', 'year', 'hour', 'mi
 function numberIsKnown(value, after, sentence, known) {
   const unitText = after.replace(RANGE_TAIL_RE, '');
   const found = NUMBER_KINDS.find(([, unitRe]) => unitRe.test(unitText));
-  // "out of 5" is the pressure gauge only when the clause names it; "4 out of
+  // "out of 5" is a pressure score only when the clause names it; "4 out of
   // 5 plants" is a count (Codex P1 #5964 r17).
   const kind = found && found[0] === 'pressure' && !PRESSURE_WORDS.test(sentence) ? null : found;
   const matched = MEASUREMENTS.filter(([wordRe]) => wordRe.test(sentence));
@@ -1819,36 +1798,19 @@ function contradictsReadings(lower, sheet) {
   return /\bdry\s+air\b/.test(lower) && humid !== 'dry';
 }
 
-// A pressure level or direction must fit pest_pressure: "Yes, pest pressure
-// was high" on a Low report (Codex P1 #5964 r40).
-const PRESSURE_LEVELS = [['none', /\bno\s+(?:pest\s+)?(?:pressure|activity)\b|\bnone\b/], ['very low', /\bvery\s+low\b/], ['low', /\b(?<!very\s)low\b|\blight\b|\bminimal\b|\bminor\b/], ['moderate', /\bmoderate\b|\bmedium\b/], ['elevated', /\belevated\b/], ['high', /\bhigh\b|\bheavy\b|\bsevere\b/]];
+// No report states a pest pressure level or direction, so an answer that names
+// one ("Yes, pest pressure was high") made it up (Codex P1 #5964 r40).
+const PRESSURE_LEVELS = [/\bno\s+(?:pest\s+)?(?:pressure|activity)\b|\bnone\b/, /\bvery\s+low\b/, /\b(?<!very\s)low\b|\blight\b|\bminimal\b|\bminor\b/, /\bmoderate\b|\bmedium\b/, /\belevated\b/, /\bhigh\b|\bheavy\b|\bsevere\b/];
 const PRESSURE_UP = /\b(?:worsen\w*|increas\w*|ris(?:e|es|ing|en)|rose|climb\w*|grow\w*|spik\w*|up\b|higher|getting\s+worse|worse)\b/;
 const PRESSURE_DOWN = /\b(?:improv\w*|decreas\w*|fall\w*|fell|declin\w*|drop\w*|down\b|lower|better|eas(?:ed|ing))\b/;
-const PRESSURE_FLAT = /\b(?:stable|steady|flat|unchanged|same|holding)\b/;
-function contradictsPressure(text, facts) {
-  const fact = facts?.pest_pressure;
-  const label = String(fact?.label || '').toLowerCase();
-  const trendText = `${fact?.trend || ''} ${fact?.trend_summary || ''}`.toLowerCase();
+const PRESSURE_SUBJECT = /\bpressure\b|\bactivity\s+(?:level|score|rating)\b/i;
+function statesPressureLevel(text) {
+  // A later clause ("it was high") carries the subject of the first.
+  if (!PRESSURE_SUBJECT.test(text)) return false;
   return clausesOf(text).some((sentence) => {
     const lower = sentence.toLowerCase();
-    if (UNCERTAIN_RE.test(lower)) return false;
-    // "Pressure was not low" denies a Low gauge (Codex P1 #5964 r53).
-    const negated = NOT_CONFIRMED_RE.test(lower) || NEGATION_RE.test(lower);
-    if (negated) {
-      if (!fact || !/\bpressure\b|\bactivity\s+(?:level|score|rating)\b/i.test(text)) return false;
-      // "Has not improved" on an improving trend fails too (Codex P1 #5964 r54).
-      return PRESSURE_LEVELS.filter(([, re]) => re.test(lower)).some(([name]) => name === label)
-        || (PRESSURE_DOWN.test(lower) && /improv|decreas|lower|better|down/.test(trendText))
-        || (PRESSURE_UP.test(lower) && /increas|worse|rising/.test(trendText));
-    }
-    // "Activity may stay up for a few days" is the normal flush, not the gauge.
-    // A later clause ("it was high") carries the subject of the first.
-    if (!/\bpressure\b|\bactivity\s+(?:level|score|rating)\b/.test(lower) && !/\bpressure\b|\bactivity\s+(?:level|score|rating)\b/i.test(text)) return false;
-    if (!fact) return PRESSURE_LEVELS.some(([, re]) => re.test(lower)) || PRESSURE_UP.test(lower) || PRESSURE_DOWN.test(lower);
-    const levels = PRESSURE_LEVELS.filter(([, re]) => re.test(lower)).map(([name]) => name);
-    if (levels.length && !levels.includes(label)) return true;
-    const ways = [[PRESSURE_UP, /increas|worse|rising|significant_increase/], [PRESSURE_DOWN, /improv|decreas|lower|better|down/], [PRESSURE_FLAT, /stable|steady|flat|unchanged|same/]];
-    return ways.some(([said, recorded]) => said.test(lower) && !recorded.test(trendText));
+    if (UNCERTAIN_RE.test(lower) || NOT_CONFIRMED_RE.test(lower) || NEGATION_RE.test(lower)) return false;
+    return [...PRESSURE_LEVELS, PRESSURE_UP, PRESSURE_DOWN].some((re) => re.test(lower));
   });
 }
 
@@ -2308,7 +2270,7 @@ const ASK_CHECKS = [
   ['grass_type', (text, { facts }) => namesWrongGrass(text, facts)],
   ['unrecorded_work', (text, { facts }) => claimsUnrecordedWork(text, facts)],
   ['health_claim', (text, { facts }) => contradictsHealth(text, facts)],
-  ['pressure_claim', (text, { facts }) => contradictsPressure(text, facts)],
+  ['pressure_claim', (text) => statesPressureLevel(text)],
   ['technician_name', (text, { facts }) => namesWrongTechnician(text, facts)],
   ['weather_claim', (text, { facts }) => contradictsWeather(text, facts)],
   ['missing_required_line', (text, { requiredLines }) => {
@@ -2673,8 +2635,8 @@ function asksAboutUnrecordedProduct(question, data = {}) {
 // - next_steps: the report's own instructions are the answer, and the model
 //   has no ground for care steps or care permission (Codex P1s #5964 r31, r57).
 // - results: owner 2026-10-08 ("fixed answers"): lawn and plant results, pest
-//   pressure and weather keep the fixed answer, so no AI wording can contradict
-//   a score, a trend, the gauge or a weather reading.
+//   pressure and weather questions keep the fixed answer, so no AI wording can
+//   contradict a finding, a trend or a weather reading.
 const FIXED_TOPICS = new Set(['next_visit', 'reentry', 'watering', 'next_steps', 'results']);
 // Question intents that keep the fixed answer, checked in order:
 // [reason, (question, data) => matches].

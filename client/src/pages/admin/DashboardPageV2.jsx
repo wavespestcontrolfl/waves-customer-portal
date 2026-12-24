@@ -46,7 +46,7 @@ function KeyNumbersView({ isMobile }) {
   const { values, errors, refreshing, refresh } = useDashboardData("key", "");
   const rateLimited = Object.values(errors).some(isRateLimitError);
   return (
-    <DashboardAccessState forbidden={Object.values(errors).some(isForbiddenError)}>
+    <DashboardAccessState forbidden={Object.entries(errors).some(([key, error]) => key !== "cashForecast" && isForbiddenError(error))}>
       <KeyNumbers values={values} errors={errors} phone={isMobile} onRetry={rateLimited || refreshing ? undefined : refresh} />
     </DashboardAccessState>
   );

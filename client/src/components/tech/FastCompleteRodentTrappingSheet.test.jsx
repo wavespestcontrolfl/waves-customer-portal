@@ -177,6 +177,52 @@ describe('the trap map on the form', () => {
   });
 });
 
+describe('Victor traps and inventory', () => {
+  const minus = () => tap('One less trap');
+
+  test('on a check, minus three puts three back; plus takes them off; a zero sends nothing', async () => {
+    const { body } = await open({ maps: [mapWith(1, 2, 3)] });
+    minus(); minus(); minus();
+    expect(screen.getByLabelText('Victor traps').value).toBe('-3');
+    expect(page()).toContain('3 back in inventory');
+    tap('Can’t take the photos?');
+    await finish();
+    expect(body().trapsUsed).toBe(-3);
+    expect(values(body())).toMatchObject({ trap_visit_type: 'Follow-up check', traps_checked: '3' });
+
+    cleanup();
+    const second = await open({ serviceKey: 'rodent_trapping_followup', maps: NO_MAP });
+    tap('One more trap'); tap('One more trap');
+    expect(page()).toContain('2 off inventory');
+    minus(); minus();
+    tap('Can’t take the photos?');
+    await finish();
+    expect(second.body()).not.toHaveProperty('trapsUsed');
+  });
+
+  test('a minus on what looked like a setup makes it a check', async () => {
+    const { body } = await open({ maps: NO_MAP });
+    type('Traps set', '-3');
+    expect(screen.getByLabelText('Victor traps').value).toBe('-3');
+    tap('Can’t take the photos?');
+    await finish();
+    expect(body().trapsUsed).toBe(-3);
+    expect(values(body())).toEqual({ species: 'Unknown', trap_visit_type: 'Follow-up check' });
+  });
+
+  test('a setup sends its count on the record only, and an inspection only has no box', async () => {
+    const { body } = await open({ maps: NO_MAP });
+    type('Traps set', '8');
+    tap('Inspection only');
+    expect(screen.queryByRole('button', { name: 'One less trap' })).toBeNull();
+    tap('Completed');
+    tap('Can’t take the photos?');
+    await finish();
+    expect(body()).not.toHaveProperty('trapsUsed');
+    expect(values(body())).toMatchObject({ trap_visit_type: 'Initial setup', traps_checked: '8' });
+  });
+});
+
 test('Inspection only needs no photo, sets no traps, and sends just the traps tapped', async () => {
   const { body } = await open({ maps: [mapWith(1, 2, 3)] });
   tap('Inspection only');

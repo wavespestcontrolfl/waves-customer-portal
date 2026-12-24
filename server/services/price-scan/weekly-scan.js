@@ -12,13 +12,14 @@
 const dbModule = require('../../models/db');
 const logger = require('../logger');
 const { runScanMany } = require('./scanner');
-const { createDraft, retireDrafts, DRAFTS_CHANGED } = require('./price-match-draft');
+const { createDraft, emailOwnerNote, retireDrafts, DRAFTS_CHANGED } = require('./price-match-draft');
 const { loadPastAsks, planAsks, withYearlySaving, answerKey } = require('./asks');
 const { selectAdapterKey, getAdapter } = require('./adapters/registry');
 const { quantityToOz } = require('./extract');
+const { isUnavailable } = require('./compare');
 const { getVendorLoginCredentials } = require('../vendor-credentials');
 const { invoiceSpendByProduct } = require('./invoice-check');
-const { addETDays, etDateString } = require('../../utils/datetime-et');
+const { addETDays, etCalendarDaysUntil, etDateString, etParts } = require('../../utils/datetime-et');
 
 // A pack size is only usable if it normalizes to oz — that's exactly what verifyMatch's
 // size gate and the per-unit ($/oz) comparison need. In practice vendor_pricing.quantity
@@ -36,6 +37,24 @@ function realPackSize(v) {
 // How many top-spend products to scan per run. Kept modest — each product is scraped
 // across every scrapable vendor, so this bounds total live page loads.
 const DEFAULT_LIMIT = Number(process.env.PRICE_SCAN_MAX_PRODUCTS) || 25;
+const WEEKLY_LIMIT = 10;
+const FIRST_MONDAY = new Date('2026-01-05T17:00:00Z'); // weeks are counted from here
+
+// The Monday this run belongs to, also for its rerun on Tuesday, else undefined: the catch-up also reruns a check that was
+// started by hand on another day, and that one carries no note.
+function mondayRun(now = new Date()) {
+  const day = etParts(now).dayOfWeek;
+  return [1, 2].includes(day) ? addETDays(now, 1 - day) : undefined;
+}
+
+// The Monday run checks the ten products we spend most on, and a share of the others: over four Mondays, all of them, or
+// over more when they do not fit in DEFAULT_LIMIT a run. `ranked` is biggest first.
+function mondayShare(ranked, now = new Date()) {
+  const others = ranked.slice(WEEKLY_LIMIT);
+  const turns = Math.max(4, Math.ceil(others.length / Math.max(1, DEFAULT_LIMIT - WEEKLY_LIMIT)));
+  const turn = Math.floor(etCalendarDaysUntil(etDateString(now), FIRST_MONDAY) / 7) % turns;
+  return [...ranked.slice(0, WEEKLY_LIMIT), ...others.filter((_, i) => i % turns === turn)].slice(0, DEFAULT_LIMIT);
+}
 
 // The spend a product ranks on: the material cost job costing booked for it over the last
 // 12 months (owner 2026-11-20, *scan*). It replaced the hand-typed
@@ -207,7 +226,7 @@ async function attachLoginCredentials(db, specs, deps = {}) {
 // `limit`, and shape each into a scan spec. A product with no spend in the
 // window is not scanned. `urlByProduct` is a Map of product_id -> Map(vendor_id -> url);
 // `spendByProduct` is a Map of product_id -> spend (rankingSpendByProduct).
-function assembleScanSpecs(baselineRows, urlByProduct, { limit = DEFAULT_LIMIT, vendors = [], spendByProduct = new Map() } = {}) {
+function assembleScanSpecs(baselineRows, urlByProduct, { limit = DEFAULT_LIMIT, monday, vendors = [], spendByProduct = new Map() } = {}) {
   const byProduct = new Map();
   for (const r of baselineRows || []) if (!byProduct.has(r.id)) byProduct.set(r.id, r);
   const spendOf = (r) => Number(spendByProduct.get(r.id)) || 0;
@@ -219,13 +238,13 @@ function assembleScanSpecs(baselineRows, urlByProduct, { limit = DEFAULT_LIMIT, 
     r, vendors, urlByProduct && urlByProduct.get ? urlByProduct.get(r.id) : null, spendOf(r),
   ));
   const eligible = vendors.length ? specs.filter((s) => s.vendors.length > 0) : specs;
-  return eligible.slice(0, Math.max(0, limit));
+  return monday ? mondayShare(eligible, monday) : eligible.slice(0, Math.max(0, limit));
 }
 
 // Fetch the products that have an APPROVED SiteOne baseline, their booked spend + each
 // scrapable vendor's APPROVED, on-host product URL, then assemble scan specs. Wrapped so
 // a schema surprise degrades to an empty list (the cron logs zero rather than crashing).
-async function selectScanProducts(db, { limit = DEFAULT_LIMIT, siteoneId, vendors = [] } = {}) {
+async function selectScanProducts(db, { limit = DEFAULT_LIMIT, monday, siteoneId, vendors = [] } = {}) {
   try {
     const baselineRows = await db('products_catalog as pc')
       .join('vendor_pricing as so', 'so.product_id', 'pc.id')
@@ -262,7 +281,7 @@ async function selectScanProducts(db, { limit = DEFAULT_LIMIT, siteoneId, vendor
         if (!pm.has(r.vendor_id)) pm.set(r.vendor_id, r.vendor_product_url);
       }
     }
-    return assembleScanSpecs(baselineRows, urlByProduct, { limit, vendors, spendByProduct });
+    return assembleScanSpecs(baselineRows, urlByProduct, { limit, monday, vendors, spendByProduct });
   } catch (err) {
     logger.error(`[price-scan] product selection failed: ${err.message}`);
     return [];
@@ -417,7 +436,7 @@ function throwIfScanFailed(result) {
 
 // Run one weekly scan. Returns a summary; never throws. deps are injectable for tests:
 //   { db, scanMany, createDraft, selectSpecs, scrapableVendors, vendorByName, specs,
-//     vendors, pastAsks, limit, selectOnly }
+//     vendors, pastAsks, limit, selectOnly, monday }   (monday: the date of the scheduled run)
 async function runWeeklyScan(opts = {}) {
   const db = opts.db || dbModule;
   const scanMany = opts.scanMany || runScanMany;
@@ -436,7 +455,7 @@ async function runWeeklyScan(opts = {}) {
     return { ok: false, reason: 'no_scrapable_vendors', evaluated: 0 };
   }
 
-  const specs = opts.specs || await (opts.selectSpecs || selectScanProducts)(db, { limit, siteoneId: siteone.id, vendors });
+  const specs = opts.specs || await (opts.selectSpecs || selectScanProducts)(db, { limit, monday: opts.monday, siteoneId: siteone.id, vendors });
 
   // Verification mode: prove the selection without launching the browser.
   if (opts.selectOnly) {
@@ -445,6 +464,7 @@ async function runWeeklyScan(opts = {}) {
   }
   if (!specs.length) {
     logger.info('[price-scan] weekly scan: no products with an approved SiteOne baseline to scan');
+    await noteAlone(db, opts);
     return { ok: true, evaluated: 0, scanned: 0, opportunities: 0, draftId: null, vendors: vendors.map((v) => v.name) };
   }
 
@@ -458,15 +478,19 @@ async function runWeeklyScan(opts = {}) {
   }
 }
 
-// The sellers that really answered this run, by product: a price we could read and check. Anything else (a failed fetch, a
-// blocked page, no price found) says nothing, so an open ask from that seller stays on the list.
+// The sellers that really answered this run, by product: a price we could compare with SiteOne's, or sold out. Anything
+// else (a failed fetch, a blocked page, no price or size found) says nothing, so an open ask from that seller stays.
 function answeredSellers(results) {
-  return new Set(results.flatMap((r) => (r.scan?.verified || []).map((entry) => answerKey(r.product?.name, entry.vendor))));
+  return new Set(results.flatMap(({ product, scan }) => {
+    const { baseline, ranked = [] } = scan?.opportunity || {};
+    const answers = [...(baseline?.landedPerOz != null ? ranked : []), ...(scan?.verified || []).filter((entry) => isUnavailable(entry))];
+    return answers.map((entry) => answerKey(product?.name, entry.vendor));
+  }));
 }
 
 // Stage this run's list as THE open draft, replacing the one still waiting. Nothing new worth asking and nothing
 // outdated on it: nothing changes.
-async function stageAsks({ db, create, matches, results, pastAsks }) {
+async function stageAsks({ db, create, matches, results, pastAsks, note }) {
   const past = pastAsks || await loadPastAsks(db);
   const { duplicates, top, rest, retire } = planAsks(matches, past, answeredSellers(results));
   const openIds = past.open.map((draft) => draft.id);
@@ -475,7 +499,7 @@ async function stageAsks({ db, create, matches, results, pastAsks }) {
     logger.info('[price-scan] weekly scan: no new ask worth staging (already asked, or under $50 a year)');
     return { duplicates, draftId: null, includedCount: 0 };
   }
-  const row = await create(db, top, { rest, replaces: openIds });
+  const row = await create(db, top, { rest, note, replaces: openIds });
   return { duplicates, draftId: row ? row.id : null, includedCount: row ? row.included_count : 0 };
 }
 
@@ -487,6 +511,31 @@ async function stageAsksOnce(args) {
     if (err.code !== DRAFTS_CHANGED) throw err;
     return stageAsks({ ...args, pastAsks: null });
   }
+}
+
+// What we overpaid, what went up and the owner's list (my-list.js). A scan never fails because the note could not be made.
+async function loadNote(db, opts) {
+  if (!opts.monday) return [];
+  try {
+    return await (opts.mondayNote || require('./my-list').mondayNote)({ conn: db });
+  } catch (err) {
+    logger.error(`[price-scan] the Monday note could not be made: ${err.message}`);
+    return [];
+  }
+}
+
+// One Monday email: the note rides on the new list, or goes alone when there is none. Only the scheduled run has it
+// (`opts.monday`), and not when it failed: that one is run again.
+async function stageWithNote({ db, create, matches, results, opts, failure }) {
+  const note = failure ? [] : await loadNote(db, opts);
+  const staged = await stageAsksOnce({ db, create, matches, results, pastAsks: opts.pastAsks, note });
+  if (!staged.draftId) await (opts.emailNote || emailOwnerNote)(note);
+  return staged;
+}
+
+// A week with nothing to search still has invoices and a list to tell about.
+async function noteAlone(db, opts) {
+  await (opts.emailNote || emailOwnerNote)(await loadNote(db, opts));
 }
 
 async function scanAndStage({ db, scanMany, create, specs, vendors, opts, interrupt }) {
@@ -535,7 +584,7 @@ async function scanAndStage({ db, scanMany, create, specs, vendors, opts, interr
   summary.fetchFailed = failedProducts.length;
   const failure = interrupt.signal ? 'interrupted' : (degraded ? 'degraded' : null);
 
-  const { duplicates, draftId, includedCount } = await stageAsksOnce({ db, create, matches, results, pastAsks: opts.pastAsks });
+  const { duplicates, draftId, includedCount } = await stageWithNote({ db, create, matches, results, opts, failure });
   summary.duplicates = duplicates;
   logger.info(`[price-scan] weekly scan: ${summary.evaluated} eval, ${summary.scanned} scanned, ${summary.productsMatched} matched, ${summary.opportunities} opps, ${summary.duplicates} dup, ${summary.errors} err, ${summary.fetchFailed} fetch-failed -> draft ${draftId || 'none'} (${includedCount} items)${failure ? ` [${failure}${interrupt.signal ? ` by ${interrupt.signal}` : ''}]` : ''}; per-vendor=${JSON.stringify(summary.vendorBreakdown)}`);
   if (failure) {
@@ -546,6 +595,8 @@ async function scanAndStage({ db, scanMany, create, specs, vendors, opts, interr
 
 module.exports = {
   runWeeklyScan,
+  mondayShare,
+  mondayRun,
   selectScanProducts,
   assembleScanSpecs,
   toScanSpec,

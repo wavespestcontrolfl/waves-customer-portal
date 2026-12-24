@@ -406,26 +406,6 @@ export default function SettingsPage() {
             </ActionFeedback>
           )}
           <AccountProfileCard user={user} />
-          {isAdminRole && (
-            <Card>
-              <CardBody>
-                <Link to="/admin/settings/pest-pressure" className="flex min-h-11 items-center justify-between gap-3 rounded-sm no-underline u-focus-ring">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-sm bg-[var(--waves-ice)] text-[color:var(--waves-ocean)]">
-                      <Activity size={18} aria-hidden />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="font-medium text-ink-primary">Pest pressure</div>
-                      <div className="mt-1 text-ui-caption text-ink-secondary">
-                        Configure the 0–5 score on customer service reports — service-line scope, weights, labels, trend thresholds, overrides, audit log.
-                      </div>
-                    </div>
-                  </div>
-                  <ChevronRight size={18} aria-hidden className="shrink-0 text-ink-secondary" />
-                </Link>
-              </CardBody>
-            </Card>
-          )}
         </div>
       )}
       {Panel && <Panel />}

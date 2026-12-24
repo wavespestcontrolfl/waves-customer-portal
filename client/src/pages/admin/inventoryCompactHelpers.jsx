@@ -82,6 +82,7 @@ export function ProductForm({ title, form, setForm, saving, onCancel, onSave }) 
         {"defaultUnit" in form ? (
           <Field label="Default unit">
             <Select value={form.defaultUnit} onChange={set("defaultUnit")}>
+              <option value="">Match the stock unit</option>
               {["oz", "fl_oz", "ml", "gal", "lb", "g", "each"].map((unit) => <option key={unit} value={unit}>{unitText(unit)}</option>)}
             </Select>
           </Field>

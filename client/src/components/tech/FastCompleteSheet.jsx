@@ -223,7 +223,7 @@ const BROADCAST_FORM = /\bgranul\w*/i;
 const PEST_CHIPS = ['Ants', 'Roaches', 'Spiders', 'Silverfish', 'Wasps', 'Earwigs'];
 const PEST_CHIPS_MORE = ['Fleas', 'Crickets', 'Centipedes', 'Other'];
 const AREA_CHIPS = ['Inside', 'Outside', 'Garage'];
-// Four taps on the server's 0–5 pest-pressure scale. Labels come from the
+// Four taps on the server's 0–5 activity scale. Labels come from the
 // server's active scale (tech-rating-allowed) so the tap means what the
 // report will say; these are only the fallback.
 const ACTIVITY_LEVELS = [

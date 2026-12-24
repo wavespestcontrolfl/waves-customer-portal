@@ -5,12 +5,12 @@
  * is to make the (mostly invisible) protection work visible and to reassure — or
  * escalate. So the hero leads with a STATUS (Protected / We're watching / Action
  * needed), derived from the already-built premium-experience "property defense
- * status", with the numeric pest-pressure / activity reading kept as SUPPORTING
+ * status", with a typed visit's activity reading kept as SUPPORTING
  * evidence rather than the headline.
  *
  * This is a thin, PURE arranger over intelligence that already exists and is
  * already wired into dynamicContext.premiumExperience (see premium-experience.js):
- *   propertyDefenseStatus · primaryMove · bugFiles · pressureReceipt ·
+ *   propertyDefenseStatus · primaryMove · bugFiles ·
  *   weatherCall · aiSummaryPersonality.
  * Phase 1 surfaces that work (it was built but never rendered) and adds a seasonal
  * "what to expect" forecast (pest-forecast/, resolved + fetched by the caller and
@@ -30,7 +30,6 @@ const { attachLivingVisualsFields } = require('./living-visuals-meta');
 // propertyDefenseStatus.overallLabel → the customer-facing protection status.
 // tone drives the client accent (good = green, watch = amber, attention = red).
 const STATUS_BY_DEFENSE_LABEL = {
-  strong: { key: 'protected', label: 'Protected', tone: 'good' },
   watch: { key: 'watching', label: 'We’re watching', tone: 'watch' },
   needs_attention: { key: 'recommended', label: 'One step recommended', tone: 'watch' },
   action_required: { key: 'action', label: 'Action needed', tone: 'attention' },
@@ -95,32 +94,7 @@ function buildBugFiles(bugFiles) {
   })).filter((bug) => bug.suspectLabel);
 }
 
-function buildSupportingMetric({ pestPressure, activity }) {
-  if (pestPressure && pestPressure.showOnCustomerReport !== false && pestPressure.enabled !== false) {
-    const score = pestPressure.displayScore ?? pestPressure.score;
-    // A visible-but-insufficient pressure view (score still null) can still
-    // carry the one-shot client-rating calibration. Since the dashboard
-    // suppresses the standalone PestPressureCard, the rating prompt must
-    // ride this metric or first/insufficient reports lose the calibration
-    // flow entirely (parity with the same codex finding on Mosquito V2).
-    // The client hides the score pill when score is null.
-    if (score != null || pestPressure.canCaptureClientRating) {
-      return {
-        kind: 'pressure',
-        score: score != null ? String(score) : null,
-        max: pestPressure.maxScore || 5,
-        label: score != null ? (pestPressure.label || null) : null,
-        trend: score != null ? (pestPressure.trend || null) : null,
-        caption: 'Pest pressure',
-        // Keep the one-shot client-rating calibration flow that the suppressed
-        // legacy PestPressureCard used to own.
-        rating: pestPressure.canCaptureClientRating
-          ? { question: pestPressure.clientRatingQuestion || 'Over the past 3 months, how much pest activity have you noticed?' }
-          : null,
-        submittedRating: pestPressure.submittedClientRating ?? null,
-      };
-    }
-  }
+function buildSupportingMetric(activity) {
   if (activity && (activity.levelWord || activity.score != null)) {
     return {
       kind: 'activity',
@@ -204,7 +178,6 @@ function buildForecast(forecast) {
  * is no pest intelligence to surface (premium-experience produced nothing).
  *
  * @param {object}  premiumExperience  dynamicContext.premiumExperience
- * @param {object}  pestPressure       data.pestPressure (recurring view) | null
  * @param {object}  activity           data.activity (typed view) | null
  * @param {object}  forecast           raw pest-forecast payload (caller-fetched) | null
  * @param {string}  technicianReport   tech-reviewed AI report copy (caller passes
@@ -213,7 +186,6 @@ function buildForecast(forecast) {
  */
 function buildPestReportV2({
   premiumExperience,
-  pestPressure = null,
   activity = null,
   forecast = null,
   technicianReport = null,
@@ -256,7 +228,7 @@ function buildPestReportV2({
   const defense = suppressDefense ? null : buildDefense(defenseStatus);
   const primaryMove = buildPrimaryMove(premiumExperience.primaryMove);
   const bugFiles = buildBugFiles(premiumExperience.bugFiles);
-  const supportingMetric = buildSupportingMetric({ pestPressure, activity });
+  const supportingMetric = buildSupportingMetric(activity);
   // The tech-reviewed AI report copy is the most visit-specific summary we
   // have — it takes the hero's summary slot over the deterministic
   // personality copy. Re-screened here so this pure module never trusts the
@@ -288,7 +260,7 @@ function buildPestReportV2({
   // Nothing meaningful to show → don't render an empty V2 shell. Under
   // suppressDefense the DELIBERATE removal of the schematic must not be
   // what empties the shell (codex P1 r1): a callback whose remaining
-  // content is the concern card, the tech-reviewed summary, the receipt,
+  // content is the concern card, the tech-reviewed summary,
   // or the weather call keeps the dashboard — on a complaint visit those
   // are exactly the customer-issue content. Regular visits keep the
   // original predicate unchanged. `expectations` now counts too (gate off
@@ -296,8 +268,8 @@ function buildPestReportV2({
   if (suppressDefense) {
     // Callback emptiness counts ONLY fields the composed section MOUNTS
     // (codex P2 r4 + r5): the hero (supportingMetric + aiSummary), the
-    // primary move, and the concern card. Bug files, the forecast, the
-    // receipt, and the weather call were removed from the composed section
+    // primary move, and the concern card. Bug files, the forecast, and the
+    // weather call were removed from the composed section
     // 2026-07-09 — counting them kept an empty status-hero shell alive
     // that also suppressed the legacy summary/coverage sections.
     if (!primaryMove && !supportingMetric && !aiSummary && !concernCard && !expectations) {
@@ -324,7 +296,6 @@ function buildPestReportV2({
     primaryMove,
     customerConcern: concernCard,
     bugFiles,
-    pressureReceipt: premiumExperience.pressureReceipt || null,
     weatherCall: premiumExperience.weatherCall || null,
     aiSummary,
     forecast: forecastCard,

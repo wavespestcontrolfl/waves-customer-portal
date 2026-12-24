@@ -544,7 +544,13 @@ const TECH_ALLOWED_ESTIMATE_DATA_KEYS = Object.freeze([
   'summary',
   'engineRequest',
   'engineInputs',
+  'catalogDiscountKey',
 ]);
+
+const CLIENT_NOTE_MAX = 1000;
+function clientNote(raw) {
+  return typeof raw === 'string' ? raw.trim().slice(0, CLIENT_NOTE_MAX) : '';
+}
 
 function sanitizeCallerEstimateData(rawEstimateData, isAdmin) {
   if (!isPlainObject(rawEstimateData)) return {};
@@ -594,7 +600,7 @@ function scopeEstimateDataToIntake(rawEstimateData, intake, { isAdmin, leadIdFor
       address: intake.submitted_address,
       propertyId: null,
       billByInvoice: false,
-      notes: isAdmin ? (ed.inputs.notes || '') : '',
+      notes: isAdmin ? (ed.inputs.notes || '') : clientNote(ed.inputs.notes),
     };
   }
   return sanitizePersistedEstimateDataForDisallowedAdjustments(ed, Boolean(isAdmin));
@@ -640,7 +646,7 @@ function buildScopedEstimateBody(intake, rawBody = {}, opts = {}) {
     address: intake.submitted_address,
     propertyId: null,
     billByInvoice: false,
-    notes: isAdmin ? String(raw.notes || '') : '',
+    notes: isAdmin ? String(raw.notes || '') : clientNote(raw.notes),
     estimateData: scopeEstimateDataToIntake(raw.estimateData, intake, {
       isAdmin, leadIdForCreate, isRevise, effectiveCustomerId,
     }),
@@ -854,6 +860,11 @@ function formatAddressUnverifiedForEditSource(estData) {
   };
 }
 
+// A technician sees the note only when it was written for the customer; older notes can be office text.
+function editSourceNote(estimate, inputs, isAdmin) {
+  return isAdmin || inputs?.clientNoteShown === true ? String(estimate.notes || '') : '';
+}
+
 function buildScopedEditSourcePayload({ intake, estimate, estData, block, editVersion, isAdmin, effectiveCustomerId }) {
   const { stripInternalMarginFieldsDeep } = require('../routes/estimate-public');
   const inputs = asObjOrNull(estData.inputs);
@@ -875,7 +886,7 @@ function buildScopedEditSourcePayload({ intake, estimate, estData, block, editVe
     customerPhone: intake.consent_phone_normalized,
     customerEmail: intake.submitted_email || null,
     address: intake.submitted_address,
-    notes: isAdmin && estimate.notes ? String(estimate.notes) : '',
+    notes: editSourceNote(estimate, inputs, isAdmin),
     serviceInterest: estimate.service_interest || null,
     showOneTimeOption: Boolean(estimate.show_one_time_option),
     offerTiersRequested: estData.offerTiersRequested === true,
