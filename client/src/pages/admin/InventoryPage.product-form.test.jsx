@@ -52,9 +52,9 @@ describe('adding a product', () => {
       .toEqual(['', 'fl_oz', 'gal', 'qt', 'pt', 'ml', 'l', 'oz', 'lb', 'g', 'kg', 'each']);
     expect(within(screen.getByLabelText('Default unit')).getByRole('option', { name: 'fl oz' })).toHaveValue('fl_oz');
     type(/Product name/, 'Synthetic bait');
-    type('On hand', '4');
+    type(/^On hand/, '4');
     type('Stock unit', 'lb');
-    type('Low at', '1');
+    type(/^Low at/, '1');
     tap('Save');
     tap('Saving…');
     await waitFor(() => expect(setShowAddForm).toHaveBeenCalledWith(false));
@@ -88,7 +88,7 @@ describe('editing a product in the list', () => {
     write = () => new Promise((resolve) => { finish = () => resolve(response({ success: true })); });
     await openList();
     tap('Edit');
-    type('On hand', '12');
+    type(/^On hand/, '12');
     tap('Save');
     tap('Saving…');
     finish();
@@ -110,7 +110,7 @@ describe('editing a product in the list', () => {
     await openList();
     tap('Edit');
     expect(screen.getByLabelText('Stock unit')).toHaveDisplayValue('ounces');
-    type('Low at', '3');
+    type(/^Low at/, '3');
     tap('Save');
     await waitFor(() => expect(sent('PUT')).toEqual([{ lowStockThreshold: '3' }]));
   });
