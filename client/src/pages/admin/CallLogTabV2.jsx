@@ -636,7 +636,8 @@ function callPreview(call, promise) {
 }
 
 function CallTranscript({ call, segments, currentMs, onSeek, highlight }) {
-  if (segments) return <div className="px-3 py-2"><CallTranscriptSync segments={segments} currentMs={currentMs} onSeek={onSeek} /></div>;
+  // A Jump marks its quote in the plain text; closing the transcript brings the follow-along back.
+  if (segments && !highlight) return <div className="px-3 py-2"><CallTranscriptSync segments={segments} currentMs={currentMs} onSeek={onSeek} /></div>;
   return (
     <p className="m-0 whitespace-pre-line px-4 py-3 text-14 leading-relaxed text-ink-primary">
       {renderTranscriptWithHighlight(displayTranscript(call), highlight, call.id)}
@@ -1183,7 +1184,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
         <SandyTransferCard handoff={parseJsonObject(c.metadata)?.relay_handoff} />
       </div>
       {c.transcription && (!isVoicemailCall(c) || syncedSegmentsById.has(c.id) || transcriptHighlights.has(c.id)) && (
-        <DisclosureRow title="Transcript" open={opened.has(`${c.id}:transcript`)} onToggle={() => toggleOpen(`${c.id}:transcript`)}>
+        <DisclosureRow title="Transcript" open={opened.has(`${c.id}:transcript`)} onToggle={() => { toggleOpen(`${c.id}:transcript`); setTranscriptHighlights((prev) => new Map(prev).set(c.id, null)); }}>
           <CallTranscript call={c} segments={syncedSegmentsById.get(c.id)} currentMs={playbackById[c.id] ?? -1} highlight={transcriptHighlights.get(c.id)}
             onSeek={(ms) => playerRefs.current.get(c.id)?.seekTo(ms / 1000)} />
         </DisclosureRow>

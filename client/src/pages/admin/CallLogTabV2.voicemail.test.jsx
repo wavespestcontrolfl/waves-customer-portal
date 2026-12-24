@@ -247,6 +247,27 @@ describe("CallLogTabV2 voicemail view", () => {
     expect(screen.getByRole("button", { name: "Transcript" })).toBeInTheDocument();
   });
 
+  it("jumps from the evidence to the quoted words in a voicemail that follows along", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const text = "Please call me about ants";
+    const synced = { ...CALLS[0], transcription: text, recording_available: true, transcript_structured: { segments: [{ speaker: "caller", start_ms: 0, end_ms: 2000, text }] } };
+    const intelligence = {
+      summary: null, outcome: {}, intent: { pests_observed: [] }, property: {}, appointment: {}, prices: {}, objections: [], buying_signals: [],
+      links: { customer_link: {} }, recordings: { additional: [], superseded: [] }, processing: { phase: "complete" },
+      outcomes: { lead: null, estimates: [], appointments: [], invoices: [], revenue_cents: 0 },
+      commitments: [{ id: "p1", party: "waves", kind: "callback", description: "Call Nora", status: "open", source: "ai", evidence: [{ quote: "call me about ants", matched: true }] }],
+    };
+    vi.stubGlobal("fetch", vi.fn(async (url) => ok(String(url).includes("/intelligence") ? { features: {}, intelligence } : { calls: String(url).includes("voicemail=1") ? [synced] : [] })));
+    const { container } = render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Nora Open" }));
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Jump" }));
+    expect(container.querySelector(`#call-transcript-mark-${synced.id}`)).toHaveTextContent("call me about ants");
+    fireEvent.click(screen.getByRole("button", { name: "Transcript" }));
+    fireEvent.click(screen.getByRole("button", { name: "Transcript" }));
+    expect(container.querySelector(`#call-transcript-mark-${synced.id}`)).toBeNull();
+  });
+
   it("shows the whole voicemail once its row is opened", async () => {
     stubFetch([]);
     render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
