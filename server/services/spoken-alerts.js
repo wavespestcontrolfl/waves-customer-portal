@@ -169,7 +169,7 @@ async function speakableTexts(now, customers, messageSid = null) {
     return { row, customerId: row.customer_id || contact?.customerId || null, contact };
   }).filter(({ customerId }) => customers.has(customerId));
   const hidden = await privateTexts(known);
-  return known.map(({ row, customerId, contact }, i) => ({ item: textItem(row, hidden[i]), customerId, contact }));
+  return known.map(({ row, customerId, contact }, i) => ({ item: textItem(row, hidden[i]), customerId, contact, at: row.created_at }));
 }
 
 async function missedCalls(route, now, callLogId = null) {
@@ -221,12 +221,10 @@ async function openReports(mine, current, names) {
 // what is on its way to the phone at this moment.
 async function heardIds(trx, technicianId, now, speaking) {
   const rows = await trx('spoken_alerts').where({ technician_id: technicianId })
-    .where('created_at', '>=', dayStart(now)).select('kind', 'items', 'outcome', 'heard', 'sent_at', 'engine_event_at');
+    .where('created_at', '>=', dayStart(now)).select('items', 'outcome', 'heard', 'expires_at');
   const idsOf = (row) => row.items.map((item) => item.id);
   if (!speaking) return new Set(rows.filter((row) => row.outcome === 'dry_run').flatMap(idsOf));
-  // Until the push itself runs out: counted from the engine off for a parked message, else from the send.
-  const onItsWay = (row) => ['sending', 'sent'].includes(row.outcome)
-    && now - new Date(row.kind === 'parked' ? row.engine_event_at : row.sent_at) < VALID_MS;
+  const onItsWay = (row) => ['sending', 'sent'].includes(row.outcome) && new Date(row.expires_at) > now;
   return new Set(rows.flatMap((row) => row.heard || (onItsWay(row) ? idsOf(row) : [])));
 }
 
@@ -238,9 +236,13 @@ const writeRow = (conn, row) => conn('spoken_alerts')
   })
   .onConflict('dedupe_key').ignore().returning('id');
 
-// Read again right before the push: every customer in the message is still on this technician's route, and a note about a
-// house, a report or the stop itself belongs to that very visit, still his and still open. Otherwise nothing goes out.
-async function stillHis({ technician_id: technicianId, scheduled_service_id: here }, items, atStop, now) {
+// Read again right before the push: his truck has not started since, every customer in the message is still on his route,
+// and a note about a house, a report or the stop itself belongs to that very visit, still his and still open. Otherwise
+// nothing goes out.
+async function stillTrue({ technician_id: technicianId, scheduled_service_id: here }, items, { atStop, offAtMs = 0 }, now) {
+  const truck = await db('technicians').where({ id: technicianId }).first('bouncie_imei');
+  const engine = truck?.bouncie_imei ? await engineState(truck.bouncie_imei, now) : null;
+  if (!truck?.bouncie_imei || (engine?.on && engine.atMs >= offAtMs)) return false;
   const mine = (await routeOn(now)).filter((visit) => visit.technician_id === technicianId);
   const isOpen = (id, customer) => mine.some((visit) => visit.id === id && visit.customer_id === customer && visit.status !== 'completed');
   if (atStop && !mine.some((visit) => visit.id === here && visit.status !== 'completed')) return false;
@@ -263,11 +265,11 @@ async function writeUnheard({ speech, ...row }, now) {
       if (row.kind === 'parked') await writeRow(trx, { ...row, items, outcome: 'nothing_to_say' });
       return null;
     }
-    const sending = phones.length ? { outcome: 'sending', sent_at: now } : {};
+    const sending = phones.length ? { outcome: 'sending', sent_at: now, expires_at: new Date(speech.validUntilMs) } : {};
     const [written] = await writeRow(trx, { ...row, items, dropped, ...sending });
     return written && { id: written.id, sentences, items };
   });
-  if (message && phones.length) await spokenPush.sendSpoken(row.technician_id, { ...message, ...speech, sentAt: now, isStillHis: () => stillHis(row, message.items, speech.atStop, now) });
+  if (message && phones.length) await spokenPush.sendSpoken(row.technician_id, { ...message, ...speech, sentAt: now, isStillTrue: () => stillTrue(row, message.items, speech, now) });
 }
 
 const customersOf = (visits) => new Set(visits.map((visit) => visit.customer_id));
@@ -287,9 +289,12 @@ async function decideNow(entry, route, now) {
   if (!engine) return { ...row, outcome: 'no_engine_state' };
   // Driving: the next trip-end picks this up.
   if (engine.on) return null;
+  // A text counts from when it came in: too old by now, it waits for the next engine off. A missed call is known only now.
+  const validUntilMs = new Date(entry.at || now).getTime() + VALID_MS;
   return {
-    ...row, items: [named(entry, namesOn(route))], engine_event_at: new Date(engine.atMs), outcome: 'dry_run',
-    speech: engine.verified ? { validUntilMs: now.getTime() + VALID_MS, atStop: false } : null,
+    ...row, items: [named(entry, namesOn(route))], engine_event_at: new Date(engine.atMs),
+    outcome: now.getTime() > validUntilMs ? 'expired' : 'dry_run',
+    speech: engine.verified ? { validUntilMs, atStop: false } : null,
   };
 }
 

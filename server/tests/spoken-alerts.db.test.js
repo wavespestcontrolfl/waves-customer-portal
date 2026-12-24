@@ -502,7 +502,7 @@ describeDb('spoken alerts dry run', () => {
       await spokenPush.setOn(tech.id, true);
       await text(await addText(null, 'We are locked out', { from: '+12025550155' }));
       const [{ speak }] = pushes();
-      expect(speak).toMatchObject({ atStop: false, exp: at(90).getTime() / 1000, items: [{ say: `Someone at ${SECRET}'s home texted about getting in.` }] });
+      expect(speak).toMatchObject({ atStop: false, exp: at(30).getTime() / 1000, items: [{ say: `Someone at ${SECRET}'s home texted about getting in.` }] });
       expect(speak).not.toHaveProperty('offAt');
     });
 
@@ -579,6 +579,7 @@ describeDb('spoken alerts dry run', () => {
 
     test.each([
       ['moved to somebody else', (visit, other) => trx('scheduled_services').where({ id: visit }).update({ technician_id: other.id })],
+      ['left behind, the truck drives again', () => logTrip('trip-start', -2, 'trip-9')],
       ['cancelled', (visit) => trx('scheduled_services').where({ id: visit }).update({ status: 'cancelled' })],
     ])('the visit was %s between the decision and the send: nothing goes out, and the row says so', async (_, change) => {
       const customer = await addCustomer('+12025550101');
@@ -623,6 +624,22 @@ describeDb('spoken alerts dry run', () => {
       await spokenPush.setOn(tech.id, true);
       await engineOff(await logTrip('trip-end', -5));
       expect(pushes()[0].speak.items.map((item) => item.say)).toEqual(['Pets: 2 pets.']);
+    });
+
+    test('a text that reached us late runs out 90 seconds after it came in; too old, it waits for the next engine off', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await logTrip('trip-end', -600);
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      await text(await addText(customer, 'The gate is open', { seconds: -70 }));
+      expect(pushes()).toMatchObject([{ speak: { exp: at(20).getTime() / 1000 } }]);
+      const old = await addText(customer, 'The dog is out', { seconds: -91 });
+      await text(old);
+      expect(pushes()).toHaveLength(1);
+      expect((await rows()).find((row) => row.trigger_ref === old)).toMatchObject({ outcome: 'expired', sent_at: null });
+      await engineOff(await logTrip('trip-end', -5, 'trip-2'));
+      expect(pushes()[1].speak.items[0].ids).toEqual([`text:${old}`]);
     });
 
     test('a truck clock ahead of ours: a little counts as now, more is no engine state', async () => {
@@ -728,7 +745,7 @@ describeDb('spoken alerts dry run', () => {
       await trx('spoken_alerts').insert({ kind: 'text', trigger_ref: 'x', dedupe_key: 'x', technician_id: tech.id, outcome: 'sending', items: '[]', sent_at: NOW });
       const [{ id }] = await rows();
       await trx('push_subscriptions').where({ admin_user_id: tech.id }).update({ active: false });
-      await spokenPush.sendSpoken(tech.id, { id, sentences: [], items: [], sentAt: NOW, validUntilMs: NOW.getTime(), atStop: false, isStillHis: async () => true });
+      await spokenPush.sendSpoken(tech.id, { id, sentences: [], items: [], sentAt: NOW, validUntilMs: NOW.getTime(), atStop: false, isStillTrue: async () => true });
       expect(await rows()).toMatchObject([{ outcome: 'not_sent' }]);
       expect(apns.send).not.toHaveBeenCalled();
     });
@@ -762,6 +779,19 @@ describeDb('spoken alerts dry run', () => {
       expect(apns.send).toHaveBeenCalledTimes(3);
     });
 
+    test('a list of receipts the page may not count as saved is refused whole', async () => {
+      const handler = require('../routes/admin-push').stack.find((layer) => layer.route?.path === '/spoken/receipts').route.stack[0].handle;
+      const send = async (receipts) => {
+        const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json: jest.fn() };
+        await handler({ technicianId: tech.id, body: { receipts } }, res, (err) => { throw err; });
+        return res.statusCode;
+      };
+      const unknown = { id: '00000000-0000-4000-8000-000000000000', outcome: 'spoken' };
+      expect(await send(Array(50).fill(unknown))).toBe(200);
+      expect(await send(Array(51).fill(unknown))).toBe(400);
+      expect(await send('nonsense')).toBe(400);
+    });
+
     test('a receipt: only for his own alert, only a known answer, and spoken is never taken back', async () => {
       const customer = await addCustomer('+12025550101');
       await addVisit(customer);
@@ -775,7 +805,6 @@ describeDb('spoken alerts dry run', () => {
       await spokenPush.saveReceipts(other.id, [{ id: rowId, outcome: 'spoken', heard: [id], seconds: 1 }]);
       await receipt(rowId, 'The gate is open');
       await receipt('not-an-id', 'spoken');
-      await spokenPush.saveReceipts(tech.id, 'nonsense');
       expect(await rows()).toMatchObject([{ outcome: 'sent', heard: null }]);
       await receipt(rowId, 'spoken', [id], { seconds: 9999 });
       await receipt(rowId, 'no_glasses');

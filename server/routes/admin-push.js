@@ -261,9 +261,12 @@ router.put('/spoken', async (req, res, next) => {
 
 router.post('/spoken/receipts', async (req, res, next) => {
   try {
-    await spokenPush.saveReceipts(req.technicianId, req.body?.receipts);
-    res.json({ ok: true });
-  } catch (err) { next(err); }
+    // The app keeps at most this many. A longer list is refused whole: the page tells the phone to forget what was saved.
+    const receipts = req.body?.receipts;
+    if (!Array.isArray(receipts) || receipts.length > spokenPush.RECEIPTS_MAX) return res.status(400).json({ error: `receipts must be a list of at most ${spokenPush.RECEIPTS_MAX}` });
+    await spokenPush.saveReceipts(req.technicianId, receipts);
+    return res.json({ ok: true });
+  } catch (err) { return next(err); }
 });
 
 router.put('/spoken/:id/not-useful', async (req, res, next) => {

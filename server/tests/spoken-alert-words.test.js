@@ -60,6 +60,14 @@ test('a private text: its topic only, on its own, and its words nowhere', () => 
   ]);
 });
 
+test('a correction is never read before what it corrects', () => {
+  const { sentences } = composeMessage([text(1, 'pet', 'a '.repeat(250)), text(2, 'time', 'b '.repeat(70)), text(3, 'time', 'No, at 4')]);
+  expect(sentences.map((sentence) => sentence.ids)).toEqual([['text:SM1'], ['text:SM2', 'text:SM3']]);
+  const secret = { id: 'text:SM2', code: 'way_in', customer: 'Jane', who: 'Jane', private: true };
+  expect(composeMessage([text(1, 'none', 'Hello'), secret, text(3, 'none', 'Bye')]).sentences.map((sentence) => sentence.ids))
+    .toEqual([['text:SM1'], ['text:SM2'], ['text:SM3']]);
+});
+
 test('a hundred texts from one person: the push stays small, and what did not fit stays unheard', () => {
   const items = Array.from({ length: 100 }, (_, n) => text(`${n}`.padStart(32, 'a'), 'pet', 'Hi'));
   const { sentences, items: kept, dropped } = composeMessage(items);

@@ -35,9 +35,9 @@ async function isOn(technicianId) {
 // Read at every send.
 const speakingPhones = async (technicianId) => (await isOn(technicianId) ? phonesThatSpeak(technicianId) : []);
 
-// The switch, the phones and the visits (`isStillHis`) are read again here, right before the send: he may have signed out,
-// or a visit may have moved to somebody else, since the decision. A read that fails sends nothing.
-async function sendSpoken(technicianId, { id, sentences, items, sentAt, validUntilMs, atStop, offAtMs, isStillHis }) {
+// The switch, the phones, the truck and the visits (`isStillTrue`) are read again here, right before the send: he may have
+// signed out or driven off, or a visit may have moved to somebody else, since the decision. A read that fails sends nothing.
+async function sendSpoken(technicianId, { id, sentences, items, sentAt, validUntilMs, atStop, offAtMs, isStillTrue }) {
   const push = require('./push-notifications');
   const notification = {
     title: 'Waves', body: countLine(items), url: '/admin/today', tag: 'waves-spoken', silent: true,
@@ -48,8 +48,8 @@ async function sendSpoken(technicianId, { id, sentences, items, sentAt, validUnt
     },
   };
   const decided = () => db('spoken_alerts').where({ id, outcome: 'sending' });
-  // No longer his: it never counts as sent, so his list does not name the customer.
-  if (!await isStillHis().catch(() => false)) return void await decided().update({ outcome: 'not_sent', sent_at: null });
+  // No longer true: it never counts as sent, so his list does not name the customer.
+  if (!await isStillTrue().catch(() => false)) return void await decided().update({ outcome: 'not_sent', sent_at: null });
   const phones = await speakingPhones(technicianId);
   const results = await Promise.all(phones.map((phone) => push.sendToPhone(phone, notification)));
   // A receipt that came first stands.
@@ -77,8 +77,7 @@ async function saveReceipt(technicianId, { id, outcome, heard, seconds, appStart
 
 // From the open Waves Admin page. A receipt this server cannot use is dropped, so the phone never sends it forever.
 async function saveReceipts(technicianId, receipts) {
-  const usable = (Array.isArray(receipts) ? receipts : []).slice(0, RECEIPTS_MAX)
-    .filter((receipt) => UUID_RE.test(String(receipt?.id)) && RECEIPT_OUTCOMES.has(receipt.outcome));
+  const usable = receipts.filter((receipt) => UUID_RE.test(String(receipt?.id)) && RECEIPT_OUTCOMES.has(receipt.outcome));
   for (const receipt of usable) await saveReceipt(technicianId, receipt);
 }
 
@@ -110,4 +109,5 @@ async function speechSettings(technicianId) {
 const markNotUseful = (technicianId, id, notUseful) => db('spoken_alerts').where({ id, technician_id: technicianId })
   .update({ not_useful_at: notUseful ? new Date() : null });
 
-module.exports = { PREFERENCE_KEY, UUID_RE, speakingPhones, sendSpoken, saveReceipts, setOn, speechSettings, markNotUseful };
+module.exports = {
+  RECEIPTS_MAX, PREFERENCE_KEY, UUID_RE, speakingPhones, sendSpoken, saveReceipts, setOn, speechSettings, markNotUseful };

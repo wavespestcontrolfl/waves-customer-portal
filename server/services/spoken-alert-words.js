@@ -67,17 +67,24 @@ const SENTENCE = {
 };
 
 // In the order given; the texts of one person, and their calls, share the first one's place. A group holds only what
-// pressing twice can read out in full, so no text counts as heard with its words left out.
+// pressing twice can read out in full, so no text counts as heard with its words left out. A new text only joins that
+// person's latest group: a correction is never read before what it corrects.
 function groupItems(items) {
-  const groups = new Map();
-  const isFull = (group, item) => group.length === GROUP_MAX_ITEMS || (item.body && wholeOf([...group, item]).length > MORE_MAX_CHARS);
+  const groups = [];
+  const latest = new Map();
+  const hasRoom = (group, item) => group.length < GROUP_MAX_ITEMS && Boolean(group[0].private) === Boolean(item.private)
+    && !(item.body && wholeOf([...group, item]).length > MORE_MAX_CHARS);
   for (const item of items) {
     const kind = kindOf(item);
-    let key = kind === 'text' || kind === 'call' ? `${kind}:${Boolean(item.private)}:${item.customer}:${item.who}` : item.id;
-    while (groups.has(key) && isFull(groups.get(key), item)) key += '+';
-    groups.set(key, [...(groups.get(key) || []), item]);
+    const sender = kind === 'text' || kind === 'call' ? `${kind}:${item.customer}:${item.who}` : item.id;
+    if (latest.has(sender) && hasRoom(latest.get(sender), item)) {
+      latest.get(sender).push(item);
+    } else {
+      latest.set(sender, [item]);
+      groups.push(latest.get(sender));
+    }
   }
-  return [...groups.values()];
+  return groups;
 }
 
 // { sentences, items, dropped }: what fits in one message and in one push. The first sentence always does.
