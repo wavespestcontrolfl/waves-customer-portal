@@ -26,7 +26,7 @@ let listed;
 let linked;
 let requests;
 
-const listUrls = () => requests.filter((r) => r.method === "GET" && /\/ai\/admin\/calls\?(?!id=)/.test(r.url)).map((r) => r.url);
+const listUrls = () => requests.filter((r) => r.method === "GET" && /\/ai\/admin\/calls\?(?!id=|waiting=|promised=)/.test(r.url)).map((r) => r.url);
 const posts = (path) => requests.filter((r) => r.method === "POST" && r.url.includes(path));
 
 function answer(url, method) {
@@ -108,12 +108,12 @@ describe("Calls reloads keep what the screen shows", () => {
     listed = Array.from({ length: 200 }, (_, i) => row({ id: `call-${i}`, customer_id: `cust-${i}`, first_name: "Example" }));
     show();
     // Text queries: a role query over 200 rows takes too long.
-    const older = await screen.findByText("Show older calls", {}, { timeout: 10000 });
+    const older = await screen.findByText("Load", {}, { timeout: 10000 });
     expect(listUrls().at(-1)).toContain("limit=200");
     fireEvent.click(older);
     await waitFor(() => expect(listUrls().at(-1)).toContain("limit=400"));
     // 200 of 400 came back: there is nothing older.
-    await waitFor(() => expect(screen.queryByText("Show older calls")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText("Load")).not.toBeInTheDocument());
   });
 });
 
@@ -146,15 +146,15 @@ describe("A link to one call", () => {
     expect(screen.queryByText("The linked call is not in the call log.")).not.toBeInTheDocument();
   });
 
-  it("shows the linked call although the list was set to Missed", async () => {
+  it("opens the linked call with its Details", async () => {
     listed = [row(), row({ id: "call-2", from_phone: "+19415550124", answered_by: "missed", duration_seconds: 0 })];
     function Harness() {
       const location = useLocation();
       return <output data-testid="hash">{location.hash}</output>;
     }
     render(<MemoryRouter><Routes><Route path="*" element={<><Harness /><CallLogTabV2 /></>} /></Routes></MemoryRouter>);
-    fireEvent.click((await screen.findAllByRole("button", { name: /^Missed/ }))[0]);
-    await waitFor(() => expect(document.getElementById("call-intel-call-1")).toBeNull());
+    await waitFor(() => expect(document.getElementById("call-row-call-1")).not.toBeNull());
+    expect(document.getElementById("call-intel-call-1")).toBeNull();
     await act(async () => {
       window.location.hash = LINK;
       window.dispatchEvent(new HashChangeEvent("hashchange"));
@@ -212,7 +212,8 @@ describe("Call row actions", () => {
       ? new Promise((resolve) => { finish = () => resolve({ ok: true, status: 200, json: async () => ({}) }); })
       : answerNow(url, options)));
     show();
-    (await screen.findAllByRole("button", { name: "Call intelligence" })).forEach((panel) => fireEvent.click(panel));
+    (await screen.findAllByRole("button", { name: /^\(941\) 555/ })).forEach((row) => fireEvent.click(row));
+    screen.getAllByRole("button", { name: "Details" }).forEach((details) => fireEvent.click(details));
     const right = await screen.findAllByRole("button", { name: "Right" });
     fireEvent.click(right[0]);
     await waitFor(() => expect(right[1]).toBeDisabled());

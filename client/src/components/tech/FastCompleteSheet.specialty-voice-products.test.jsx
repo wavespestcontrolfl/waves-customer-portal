@@ -34,6 +34,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const CATALOG = [
   { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'temprid', name: 'Temprid FX', category: 'Insecticide' },
+  { id: 'cc', name: 'LESCO Crosscheck Plus', category: 'Insecticide', default_rate: '0.33-1', default_unit: 'fl_oz/gal' },
 ];
 const VISIT = {
   id: 'svc-bb', customerName: 'Pat Jones', customerId: 'cust-1', propertyId: 'prop-1', catalogServiceId: 'cat-bb',
@@ -179,6 +180,23 @@ describe('a specialty visit, voice fill on', () => {
     await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
     expect(request.bodies('generate-report')[0].products[0].applicationMethod).toBe('broadcast_spray');
     expect(within(screen.getByRole('region', { name: 'Confirm what I filled' })).getByText(/Temprid FX — 1 fl oz · Broadcast spray/)).toBeTruthy();
+  });
+
+  test('Crosscheck said in the note works out from the tested sprayer strength when the gallons are picked', async () => {
+    const request = makeRequest({ fill: read([{ productId: 'cc', amount: 1, unit: 'fl_oz', sameAsLast: false, method: 'perimeter_spray', heard: 'one ounce of Crosscheck' }]) });
+    await openSheet((path, options) => (path.endsWith('/default-products')
+      ? Promise.resolve({ programKey: 'cockroach', source: 'none', products: [], pestBand: { status: 'tested', galPer1000: 4, crosscheckPerGal: 0.25, lowered: true, note: 'Crosscheck is mixed weaker.' } })
+      : request(path, options)));
+    await generate();
+    await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
+    fireEvent.click(screen.getByRole('button', { name: /back/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^LESCO Crosscheck Plus\s*—/ }));
+    const editor = screen.getByRole('group', { name: 'LESCO Crosscheck Plus' });
+    fireEvent.click(within(editor).getByRole('button', { name: '4' }));
+    expect(screen.getByText('Crosscheck is mixed weaker.')).toBeTruthy();
+    // The label allows 1 fl oz; the catalog's 0.33 would make it 1.32.
+    expect(within(editor).getByLabelText('How much?').value).toBe('1');
   });
 
   test('a product the tech already added is read beside the lane\'s own read, and its spoken amount fills in', async () => {

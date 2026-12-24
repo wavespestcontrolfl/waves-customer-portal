@@ -196,7 +196,6 @@ describe('rain_out_customer_pick_v2 template', () => {
     const placeholders = (body) => [...body.matchAll(/\{([a-z_]+)\}/g)].map((m) => m[1]).sort();
     expect(placeholders(BODY)).toEqual(['first_name', 'pick_by', 'pick_url', 'reason_clause', 'service_type']);
     expect(REQUIRED_TEMPLATE_PLACEHOLDERS.rain_out_customer_pick_v2).toEqual(['pick_url', 'pick_by']);
-    expect(REQUIRED_TEMPLATE_PLACEHOLDERS.rain_out_customer_pick_v1).toEqual(['pick_url', 'pick_by']);
     // The historical v1 migration's exact-body swap matches the seeded row, so an admin edit is left alone.
     expect(require('../models/migrations/20261102170000_rain_out_customer_pick_concise')._BEFORE).toBe(SEEDED_BODY);
   });

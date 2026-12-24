@@ -9,16 +9,12 @@ export function defaultDesktopOpen() {
   return window.matchMedia("(min-width: 768px)").matches;
 }
 
-const CALL_FILTERS = [["all", "All"], ["missed", "Missed"], ["answered", "Answered"], ["voicemail", "Voicemail"]];
-
-export function CallLogFilterBars({ view, callFilter, onChange, missed, unavailable }) {
-  const value = view === "voicemail" ? view : callFilter;
+export function CallLogFilterBars({ view, onView }) {
+  const shown = view === "voicemail" ? "voicemail" : "calls";
   return (
-    <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap" role="group" aria-label="Filter calls">
-      {CALL_FILTERS.map(([key, label]) => (
-        <Button key={key} aria-pressed={value === key} onClick={() => onChange(key)}>
-          {label}{key === "missed" && <span className="ml-1.5 font-mono u-nums">{unavailable ? "—" : missed}</span>}
-        </Button>
+    <div className="flex gap-2" role="group" aria-label="Filter calls">
+      {[["calls", "All"], ["voicemail", "Voicemail"]].map(([key, label]) => (
+        <Button key={key} aria-pressed={shown === key} onClick={() => onView?.(key)}>{label}</Button>
       ))}
     </div>
   );

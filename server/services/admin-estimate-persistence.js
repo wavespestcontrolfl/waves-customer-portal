@@ -1246,8 +1246,8 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   if (source === 'ENGINE_INPUTS' && deps.replaySavedPricingKnobs !== true) {
     const tsTier = v1Input.services?.treeShrub?.tier;
     const tierAbsent = tsTier === undefined || tsTier === null || (typeof tsTier === 'string' && tsTier.trim() === '');
-    if (!tierAbsent && !require('./pricing-engine/retired-sale-catalog').isSellableTreeShrubTier(tsTier)) {
-      const err = new Error('Tree & Shrub program must be standard or enhanced.');
+    if (!tierAbsent && !require('./pricing-engine/retired-sale-catalog').isStaffTreeShrubTier(tsTier)) {
+      const err = new Error('Tree & Shrub program must be 6x, 9x or 4x.');
       err.statusCode = 400;
       err.code = 'TREE_SHRUB_INPUT_INVALID';
       err.failClosed = true;

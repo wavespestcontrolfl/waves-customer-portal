@@ -54,9 +54,9 @@ function lastEngagementMs(estimate) {
 }
 
 // The row checks every Call today row passes, held rows on the page too: a VIEWED, unarchived offer someone delivered,
-// with a phone to call.
+// with a phone to call, whose customer has not booked since it went out (owner 2026-12-23).
 function isCallableEstimate(estimate) {
-  if (estimate?.status !== 'viewed' || estimate.archivedAt || estimate.undeliveredSelfServe) return false;
+  if (estimate?.status !== 'viewed' || estimate.archivedAt || estimate.undeliveredSelfServe || estimate.bookedSinceSent) return false;
   return !!String(estimate.customerPhone || '').trim();
 }
 
@@ -75,8 +75,8 @@ function isCallableEstimate(estimate) {
 // A customer who sent a reason under "What would help you decide?" (stillDeciding) skips the 2h wait: that wait gives
 // a customer time to book alone, and this one has said what they need. The row shows at once and stays until someone
 // answers the reason (a call, a follow-up or an outcome after it) or 48h pass since the last touch. The skip itself
-// lasts 48h from the reason: an older reason is not a pending request (the call read goes back 30 days only, so an
-// old reason could look unanswered), and a later open then follows the plain 2h rule.
+// lasts 48h from the reason: an older reason is not a pending request (nobody may have logged how it was
+// answered), and a later open then follows the plain 2h rule.
 function isCallTodayEstimate(estimate, nowMs = Date.now()) {
   if (!isCallableEstimate(estimate) || estimate.callOutcomeUnknown) return false;
   const last = lastEngagementMs(estimate);
@@ -92,4 +92,14 @@ function isCallTodayEstimate(estimate, nowMs = Date.now()) {
   return reasonWaits || age >= 2 * HOUR;
 }
 
-module.exports = { HOUR, CALL_OUTCOMES, STILL_DECIDING_HELP, lastEngagementMs, isCallableEstimate, isCallTodayEstimate };
+// Has a person already followed up on this quote? They called, logged a call outcome or sent a follow-up text after the
+// customer's last touch (or, on a quote never opened, after it went out). An automatic nudge is not a person
+// (lastStaffFollowUpAt, never lastFollowUpAt). The customer opening the quote again makes it false.
+function staffFollowedUp(estimate) {
+  const since = lastEngagementMs(estimate) ?? stampMs(estimate?.sentAt);
+  if (since == null) return false;
+  return [estimate.lastCalledAt, estimate.lastStaffFollowUpAt, estimate.lastCallOutcome?.at]
+    .map(stampMs).some((ts) => ts != null && ts > since);
+}
+
+module.exports = { staffFollowedUp, HOUR, CALL_OUTCOMES, STILL_DECIDING_HELP, lastEngagementMs, isCallableEstimate, isCallTodayEstimate };

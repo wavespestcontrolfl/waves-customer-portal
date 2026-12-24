@@ -74,7 +74,7 @@ import usePriorTrapsSet, { needsTrapCountOutRoster } from '../../hooks/usePriorT
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { shownFeetByStop } from '../../lib/pest-tanks';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
-import { mixRateFor, sprayersFor } from '../../lib/spray-gallons';
+import { mixRateFor, pestBandNote, sprayersFor } from '../../lib/spray-gallons';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
 import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
 import { methodsForProduct } from '@application-method';
@@ -137,7 +137,7 @@ import {
 import {
   AmountEntry, AmountRow, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, ProductTileButton,
   SavedView, VisitBody, SheetHeader, TipSection, fittingChoices, VisitNote, customerNameOf, isSendableRateUnit, methodLabel, techTipsOf, toggleInSet, useFastCompleteCloseGuard, usePhotoManager,
-  useDictationSources, useProductPicker, useTipLibrary, visitChangedSinceSchedule, withFreshStock, detailsHandler,
+  useDictationSources, useProductPicker, useTipLibrary, visitChangedSinceSchedule, withFreshStock, detailsHandler, offersFullForm,
   SEND_LABEL,
 } from './FastCompleteParts';
 
@@ -572,7 +572,7 @@ function initialSheetRows({
     return {
       ...baseRow,
       ...(rated.applicationMethodOverride && { methodInput: rated.applicationMethodOverride }),
-      ...(rated.startRate != null && { rateInput: String(rated.startRate), rateMethod: null }),
+      ...(rated.startRate != null && { rateInput: String(rated.startRate), mixRate: String(rated.startRate), rateMethod: null }),
     };
   }));
   return propertySizedAutofill
@@ -745,7 +745,7 @@ function sheetTitle(reportFlow, visit, done) {
 // instead (FastCompleteStationInspection.jsx, owner 2026-12-23).
 function fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, typedType = null }) {
   if (!reportFlow || fullFormNeeded || typedType === 'rodent_trapping') return true;
-  return !!(ctx.loadError || ctx.blockedReason);
+  return offersFullForm(ctx);
 }
 
 const inspectionPhotoModalProps = (service) => {
@@ -902,7 +902,7 @@ function useProductRows(ctx, serviceType, lane = null, restoredFromUndo = null) 
     ctx.rows,
     restoredFromUndo,
     ctx.products,
-    (product) => productRow(product, { serviceType, added: true, lane }),
+    (product) => ({ ...productRow(product, { serviceType, added: true, lane }), mixRate: mixRateFor(product, ctx) }),
   ));
   const [editingId, setEditingId] = useState(null);
   const removedIdsRef = useRef(new Set());
@@ -1026,8 +1026,8 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
   // prop): off, nothing below renders and the sheet is as it always was.
   const voiceOps = useMemo(() => ({
     ...VOICE_SHEET_OPS,
-    makeRow: (product, extras) => productRow(product, { serviceType: service?.serviceType, added: true, ...extras }),
-  }), [service?.serviceType]);
+    makeRow: (product, extras) => ({ ...productRow(product, { serviceType: service?.serviceType, added: true, ...extras }), mixRate: mixRateFor(product, ctx) }),
+  }), [service?.serviceType, ctx]);
   const voice = useVoiceFillSheet({
     enabled: voiceFillEnabled,
     request,
@@ -1130,7 +1130,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
             onToggleEdit={() => setEditAmounts((on) => !on)}
             other={picker.button}
             popover={picker.popover} search={picker.inlineSearch}
-            taurusNote={taurusNoteFor(ctx, rows.filter((row) => row.active), form.method)}
+            taurusNote={productNoteFor(ctx, rows.filter((row) => row.active), form.method)}
             quickAmounts={ctx.fastCompletePhase1 === true}
             dosageCtx={dosageCtxFor(ctx)}
           />
@@ -1699,8 +1699,8 @@ function writerSources({ productCount, photoCount, marked, rated }) {
 }
 
 // Taurus SC's yearly label limit at this home: the line saying it was left off the house mix, or the warning when it
-// is on the sheet over the limit. Warns only; null when the count is under the limit.
-function taurusNoteFor(ctx, active, sprayMethod) {
+// is on the sheet over the limit; then why Crosscheck is mixed weaker (pestBandNote). Warns only; null with nothing to say.
+function productNoteFor(ctx, active, sprayMethod) {
   // A Taurus row mixed above the house mix (rate or amount, same rule as the ledger) is a 0.06% application:
   // judged on its own label scenario.
   const rows = active.map((row) => ({
@@ -1710,7 +1710,7 @@ function taurusNoteFor(ctx, active, sprayMethod) {
     amountUnit: row.amountUnit,
     ...rowRate(row, sprayMethod),
   }));
-  return taurusYearlyNote(ctx?.taurusYearly, rows, { mixVisit: ctx?.houseMix === true, countChecked: Boolean(ctx) });
+  return [taurusYearlyNote(ctx?.taurusYearly, rows, { mixVisit: ctx?.houseMix === true, countChecked: Boolean(ctx) }), pestBandNote(active, ctx)].filter(Boolean).join(' ') || null;
 }
 
 // The products as one line ("Taurus SC 4 fl oz · …"), opened to the full product tiles on Edit: a termite
@@ -2292,8 +2292,8 @@ function ReportFlowForm({
   const voiceOps = useMemo(() => ({
     ...VOICE_SHEET_OPS,
     ...(mode ? { followsVisitMethod: () => false } : {}),
-    makeRow: (product, extras) => productRow(product, { serviceType: service.serviceType, added: true, lane: productLane, ...extras }),
-  }), [service.serviceType, mode, productLane]);
+    makeRow: (product, extras) => ({ ...productRow(product, { serviceType: service.serviceType, added: true, lane: productLane, ...extras }), mixRate: mixRateFor(product, ctx) }),
+  }), [service.serviceType, mode, productLane, ctx]);
   // One-tap: no AI read of the note for products (the tech picks them); the note's mic and its facts read stay.
   const productVoice = useProductVoiceFill({ enabled: diagUi.productVoiceEnabled(voiceFill, oneTap), request, serviceId: service.id, products, ctx, ops: voiceOps, sprayFromNote: !mode });
   const oneBreath = useOneBreathCloseout({ gate: ctx.oneBreathCloseout, oneTap, mode, serviceId: service.id, note: form.note, setForm, noteOutcome, productVoice, activeRows: active, needsProduct: !!noProductHold(mode), hasAmountFn: hasAmount, onUpdateRow: products.updateRow, wrapUp, dictationPending, defaultMethod: DEFAULT_METHOD, restoredFromUndo: service?.restoredFromUndo });
@@ -2711,11 +2711,11 @@ function VisitStepProducts({
           method={sprayMethod} stickyPicks editAmounts={editAmounts} locked={locked}
           onToggleEdit={() => setEditAmounts((on) => !on)}
           other={picker.button} popover={picker.popover} search={classic ? null : picker.inlineSearch} classic={classic} onCollapse={() => setProductsOpen(false)}
-          taurusNote={taurusNoteFor(ctx, active, sprayMethod)} quickAmounts={phase1}
+          taurusNote={productNoteFor(ctx, active, sprayMethod)} quickAmounts={phase1}
           dosageCtx={dosageCtxFor(ctx, stationServicedCount)}
         />
       ) : (
-        <Folded active={active} locked={locked} onOpen={() => setProductsOpen(true)} search={picker.inlineSearch} taurusNote={taurusNoteFor(ctx, active, sprayMethod)} sizing={sizingUiFor(ctx, products.rows)} />
+        <Folded active={active} locked={locked} onOpen={() => setProductsOpen(true)} search={picker.inlineSearch} taurusNote={productNoteFor(ctx, active, sprayMethod)} sizing={sizingUiFor(ctx, products.rows)} />
       )}
       {stockNotices}
     </>

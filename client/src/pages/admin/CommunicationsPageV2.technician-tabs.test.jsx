@@ -87,7 +87,7 @@ describe("Communications tabs by role", () => {
       const base = fetch;
       vi.stubGlobal("fetch", vi.fn((url, init) => (String(url).includes("/ai/admin/calls") ? Promise.resolve(Response.json({ calls: [shown] })) : base(url, init))));
       mount("technician", "/admin/communications#tab=calls", office);
-      expect(within(await screen.findByRole("group", { name: /^Actions for/ })).getAllByRole("button").map((button) => button.textContent)).toEqual(["Call", "Text"]);
+      expect(within(await screen.findByRole("group", { name: /^Actions for/ })).getAllByRole("button").map((button) => button.textContent)).toEqual(["Call", "Done", "Text"]);
       for (const name of ["Lead", "Process", "Reprocess"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
       expect(screen.queryByText("Call analytics & pipeline")).not.toBeInTheDocument();
       expect(asked().some((url) => /route-calibration|call-recordings\/stats/.test(url))).toBe(false);

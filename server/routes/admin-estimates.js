@@ -109,6 +109,7 @@ const {
   lastCalledAtByEstimateId,
   lastCallOutcomeByEstimateId,
   stillDecidingByEstimateId,
+  handledByEstimateId,
   callTodayFields,
 } = require('../services/estimate-call-list');
 const {
@@ -5143,6 +5144,13 @@ async function acceptanceRecordIdSet(estimates) {
   }
 }
 
+// A list enricher that could not be read: log it and carry on with no rows. Never err.message: a Knex error carries
+// the SQL with its bindings (customer phones).
+const noneOnFailedRead = (what) => (err) => {
+  logger.warn(`[estimates] ${what} read failed (${err?.code || 'no code'})`);
+  return new Map();
+};
+
 // GET /api/admin/estimates — list
 router.get('/', async (req, res, next) => {
   try {
@@ -5215,6 +5223,7 @@ router.get('/', async (req, res, next) => {
       lastCalledById,
       lastCallOutcomeById,
       stillDecidingById,
+      handledById,
     ] = await Promise.all([
       (async () => {
         if (!includePricingRisk || !estimates.length) return;
@@ -5232,19 +5241,14 @@ router.get('/', async (req, res, next) => {
       })(),
       acceptanceRecordIdSet(estimates),
       loadSoldByForList(db, estimates),
-      lastCalledAtByEstimateId(db, estimates).catch((err) => {
-        // Never err.message: a Knex error carries the SQL with its bindings (customer phones).
-        logger.warn(`[estimates] call-list lastCalledAt read failed (${err?.code || 'no code'})`);
-        return new Map();
-      }),
+      lastCalledAtByEstimateId(db, estimates).catch(noneOnFailedRead('call-list lastCalledAt')),
       lastCallOutcomeByEstimateId(db, ids).catch((err) => {
         logger.warn(`[estimates] call-list call outcome read failed (${err?.code || 'no code'})`);
         return null;
       }),
-      stillDecidingByEstimateId(db, ids).catch((err) => {
-        logger.warn(`[estimates] call-list still-deciding read failed (${err?.code || 'no code'})`);
-        return new Map();
-      }),
+      stillDecidingByEstimateId(db, ids).catch(noneOnFailedRead('call-list still-deciding')),
+      // On a failed read nothing reads as handled, so every row and its Follow up stay.
+      handledByEstimateId(db, estimates).catch(noneOnFailedRead('handled')),
     ]);
 
     res.json({
@@ -5310,6 +5314,8 @@ router.get('/', async (req, res, next) => {
           // call): one mapping shared with the 9 AM push (services/estimate-call-list.js callTodayFields).
           // undeliveredSelfServe also keeps the quote out of Going cold and Follow-up overdue, and its
           // mint stamp out of sentAt.
+          // lastStaffFollowUpAt and visitBooked: what staff already did about it.
+          ...handledById.get(e.id),
           ...callTodayFields(e, {
             lastClickedAt: clickStats.get(e.id)?.last_clicked_at,
             lastCalledAt: lastCalledById.get(e.id),
@@ -6362,7 +6368,7 @@ router.get('/:id/schedule-source', async (req, res, next) => {
       );
     if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
 
-    const { indexServicesForSchedule, scheduleLinesFromEstimate } = require('./admin-customers')._private;
+    const { indexServicesForSchedule, scheduleLinesFromEstimate, priceLikeOnlineAccept } = require('./admin-customers')._private;
     const serviceRows = await db('services')
       .where({ is_active: true })
       .select(
@@ -6372,7 +6378,7 @@ router.get('/:id/schedule-source', async (req, res, next) => {
       )
       .catch(() => []);
     const serviceIndex = indexServicesForSchedule(serviceRows);
-    const lines = scheduleLinesFromEstimate(estimate, serviceIndex);
+    const lines = await priceLikeOnlineAccept(estimate, scheduleLinesFromEstimate(estimate, serviceIndex));
 
     // Already linked to a live appointment?
     let linked = null;

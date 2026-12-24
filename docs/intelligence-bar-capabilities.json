@@ -300,7 +300,28 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "FO35Uw4Puue4LWG_048RHQ4lerVLN49E-RhSFPvilqc",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "FO35Uw4Puue4LWG_048RHQ4lerVLN49E-RhSFPvilqc",
+      "tools": [
+        "refund_payment"
+      ],
+      "domainOperation": "routes/admin-customers.refundPaymentHandler (refundPaymentFromBar) -> StripeService.refund",
+      "permission": "Owner login only (FULL_ACCESS_TWO_STEP_TOOL_NAMES), narrower than the route. Dark behind GATE_IB_REFUND_PAYMENT, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The payment, the amount and what was already refunded are pinned and re-derived at Confirm; any difference refuses as preview_changed.",
+      "inputsAndEffects": "customer_id with full_refund or amount, optional payment_id. Refunds the original card or bank account, writes the page's audit row and emails the customer a refund notice; a full refund marks the invoice refunded. An unconfirmed outcome is reported as unknown.",
+      "verifiedScopes": [
+        "owner login: one Stripe payment, in full or in part, through the page handler"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "payments outside Stripe, combined charges, payer payments and invoices also paid partly by hand",
+          "reason": "Refused with the reason; they are handled in the Stripe dashboard or by hand."
+        }
+      ],
+      "review": "Exact request reviewed with server/routes/admin-customers.js and server/services/stripe.js (owner 2026-12-24).",
+      "evidence": [
+        "server/tests/intelligence-bar-refund-payment.test.js"
+      ]
     },
     {
       "id": "013ffcfd11e2df9e657e1842",

@@ -990,6 +990,19 @@ describe("isCallTodayEstimate", () => {
     }
   });
 
+  it("drops an offer from every follow-up bucket once the customer books (owner 2026-12-23)", () => {
+    const cases = [
+      [isCallTodayEstimate, viewedOffer(10)],
+      [isGoingColdEstimate, viewedOffer(72)],
+      [isFollowUpOverdueEstimate, viewedOffer(8 * 24)],
+      [isFollowUpOverdueEstimate, estimate({ status: "sent", sentAt: hoursAgo(80) })],
+    ];
+    for (const [bucket, offer] of cases) {
+      expect(bucket({ ...offer, bookedSinceSent: false }, NOW_MS)).toBe(true);
+      expect(bucket({ ...offer, bookedSinceSent: true }, NOW_MS)).toBe(false);
+    }
+  });
+
   it("never shares an offer with Going cold or Follow-up overdue", () => {
     for (let minutes = 0; minutes <= 9 * 24 * 60; minutes += 37) {
       const offer = viewedOffer(0, { viewedAt: minutesAgo(minutes), lastViewedAt: minutesAgo(minutes) });

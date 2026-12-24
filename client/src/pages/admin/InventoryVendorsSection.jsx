@@ -1,0 +1,394 @@
+// admin-ui-standard: v1
+// Inventory > Vendors: one card per vendor, the products not linked to a vendor listing yet, and the
+// price updates vendors sent in.
+import { useCallback, useEffect, useState } from "react";
+import ActionSlider from "../../components/admin/ActionSlider";
+import { BrandLogo, BrandName } from "../../components/admin/BrandLogo";
+import {
+  ActionFeedback, Badge, Button, Card, Field, Input, Table, TBody, TD, TH, THead, TR, Textarea, useConfirmDialog,
+} from "../../components/ui";
+import { LoadRetry, adminFetch, safeExternalHref } from "./inventoryCompactHelpers";
+
+const spaced = (value) => String(value || "").replaceAll("_", " ");
+const HeadRow = ({ labels }) => <THead><TR>{labels.map((label) => <TH key={label}>{label}</TH>)}</TR></THead>;
+
+// The login record and the price status of one vendor come from two reads; the card shows them together.
+async function readVendors() {
+  const [logins, prices] = await Promise.all([
+    adminFetch("/admin/inventory/vendors"),
+    adminFetch("/admin/inventory/price-sync/vendors"),
+  ]);
+  const statusById = new Map((prices.vendors || []).map((status) => [status.id, status]));
+  return (logins.vendors || []).map((vendor) => ({ ...vendor, status: statusById.get(vendor.id) }));
+}
+
+export function VendorsTab({ showToast }) {
+  const [vendors, setVendors] = useState([]);
+  const [editing, setEditing] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+  const [mappingIds, setMappingIds] = useState(() => new Set());
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const load = useCallback(async () => {
+    try {
+      setVendors(await readVendors());
+      setLoadError(null);
+    } catch (e) {
+      setLoadError(e?.message || "Request failed");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const save = async (id, form) => {
+    try {
+      await adminFetch(`/admin/inventory/vendors/${id}`, { method: "PUT", body: JSON.stringify(form) });
+      showToast("Vendor updated");
+      setEditing(null);
+      load();
+    } catch (e) {
+      showToast("Failed: " + e.message);
+    }
+  };
+  const autoMap = async ({ id, name }) => {
+    if (!(await confirm(`Search the web for up to 8 products at ${name}? This is a paid AI search.`, { confirmLabel: "Auto-map" }))) return;
+    setMappingIds((prev) => new Set(prev).add(id));
+    try {
+      const result = await adminFetch("/admin/inventory/price-sync/auto-map", {
+        method: "POST",
+        body: JSON.stringify({ vendorId: id, limit: 8 }),
+      });
+      showToast(result.message || `Auto-mapped ${result.mapped || 0} products`);
+      await load();
+    } catch (e) {
+      showToast(`Auto-map failed: ${e.message}`);
+    } finally {
+      setMappingIds((prev) => new Set([...prev].filter((other) => other !== id)));
+    }
+  };
+  if (loadError) return <LoadRetry what="vendors" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
+  if (loading) return <ActionFeedback>Loading vendors...</ActionFeedback>;
+  return (
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] items-start gap-3">
+      {confirmDialog}
+      {vendors.map((vendor) => (
+        <VendorCard key={vendor.id} vendor={vendor} editing={editing === vendor.id} onEdit={setEditing} onSave={save}
+          mapping={mappingIds.has(vendor.id)} onAutoMap={autoMap} />
+      ))}
+    </div>
+  );
+}
+
+function VendorCard({ vendor, editing, onEdit, onSave, mapping, onAutoMap }) {
+  return (
+    <Card className="grid content-start gap-2 p-4 text-ui-body text-ink-secondary">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-3">
+          <BrandLogo name={vendor.name} website={vendor.website} />
+          <div className="min-w-0">
+            <h3 className="m-0 break-words text-16 font-semibold text-zinc-900">{vendor.name}</h3>
+            <div>{vendor.type}</div>
+          </div>
+        </div>
+        <div className="flex shrink-0 gap-1">
+          {vendor.hasCredentials && <Badge tone="neutral">Login saved</Badge>}
+          {!vendor.active && <Badge tone="alert">Inactive</Badge>}
+        </div>
+      </div>
+      {vendor.status && <VendorPriceStatus status={vendor.status} />}
+      {vendor.website && (
+        <a href={vendor.website} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center break-all text-zinc-900 underline underline-offset-2">
+          {vendor.website.replace(/^https?:\/\/(www\.)?/, "").split("/")[0]} ↗
+        </a>
+      )}
+      {editing ? (
+        <VendorEditForm vendor={vendor} onSave={onSave} onCancel={() => onEdit(null)} />
+      ) : (
+        <div className="flex gap-2">
+          {["Needs mapping", "Verify mappings"].includes(vendor.status?.nextAction) && (
+            <Button variant="primary" className="flex-1" disabled={mapping} onClick={() => onAutoMap(vendor)}>{mapping ? "Mapping…" : "Auto-map"}</Button>
+          )}
+          <Button variant="primary" className="flex-1" onClick={() => onEdit(vendor.id)}>Edit login</Button>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function VendorPriceStatus({ status }) {
+  return (
+    <>
+      <div className="font-medium text-zinc-900">{status.nextAction}</div>
+      {status.connections?.length > 0 && (
+        <div className="flex flex-wrap gap-x-3 gap-y-1">
+          {status.connections.map((connection) => (
+            <Badge key={connection.id} title={`${connection.approvalStatus} / ${connection.credentialStatus}`}
+              tone={connection.credentialStatus === "missing" ? "warn" : "neutral"}>
+              {spaced(connection.type)}
+            </Badge>
+          ))}
+        </div>
+      )}
+      <div className="u-nums">{status.currentPrices} current prices · {status.bestPrices} best</div>
+      <div className="u-nums">
+        {status.mappedProducts} mapped · {status.verifiedMappings} verified
+        {status.pendingApprovals > 0 && ` · ${status.pendingApprovals} pending`}
+      </div>
+    </>
+  );
+}
+
+// A blank password keeps the saved one, so its box asks for a new password.
+const VENDOR_LOGIN_FIELDS = [
+  ["loginUsername", "Username"], ["loginEmail", "Email", { inputMode: "email" }],
+  ["loginPassword", "New password", { type: "password", autoComplete: "new-password" }],
+  ["accountNumber", "Account number"], ["loginUrl", "Login page", { inputMode: "url" }],
+];
+function VendorEditForm({ vendor, onSave, onCancel }) {
+  const [form, setForm] = useState(() => Object.fromEntries(
+    VENDOR_LOGIN_FIELDS.map(([key]) => [key, key === "loginPassword" ? "" : vendor[key] || ""]),
+  ));
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    setSaving(true);
+    await onSave(vendor.id, form);
+    setSaving(false);
+  };
+  return (
+    <div className="grid gap-3">
+      {VENDOR_LOGIN_FIELDS.map(([key, label, input]) => (
+        <Field key={key} label={label}>
+          {/* A phone must not capitalise or correct a login. */}
+          <Input autoCapitalize="none" autoCorrect="off" value={form[key]} onChange={(e) => setForm((prev) => ({ ...prev, [key]: e.target.value }))} {...input} />
+        </Field>
+      ))}
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="ghost" className="w-full" onClick={onCancel}>Cancel</Button>
+        <Button variant="primary" className="w-full" disabled={saving} onClick={save}>Save login</Button>
+      </div>
+    </div>
+  );
+}
+
+// Products with no verified vendor listing, and the CSV files that link them.
+export function MappingTab({ showToast }) {
+  const [products, setProducts] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [exported, setExported] = useState(null);
+  const load = useCallback(async () => {
+    try {
+      const data = await adminFetch("/admin/inventory/price-sync/needs-mapping");
+      setProducts(data.products || []);
+      setLoadError(null);
+    } catch (e) {
+      setLoadError(e.message);
+    }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const exportCsv = async (mode) => {
+    try {
+      const data = await adminFetch(`/admin/inventory/price-sync/mappings/export?mode=${mode}`);
+      setExported({ csv: data.csv || "", name: data.filename || "price-sync.csv" });
+    } catch (e) {
+      showToast(`CSV failed: ${e.message}`);
+    }
+  };
+  if (loadError) return <LoadRetry what="products to map" error={loadError} onRetry={() => { setLoadError(null); load(); }} />;
+  if (!products) return <ActionFeedback>Loading products to map...</ActionFeedback>;
+  return (
+    <div className="grid gap-3">
+      <ActionSlider
+        label="Mapping files"
+        actions={[
+          { key: "import", label: "Import CSV", "aria-expanded": importOpen, onClick: () => setImportOpen((open) => !open) },
+          { key: "needs", label: "Export needs mapping", onClick: () => exportCsv("needs_mapping") },
+          { key: "existing", label: "Export mappings", onClick: () => exportCsv("existing") },
+        ]}
+      />
+      {importOpen && <MappingImport showToast={showToast} onImported={load} onClose={() => setImportOpen(false)} />}
+      {exported && <MappingExport file={exported} showToast={showToast} onClose={() => setExported(null)} />}
+      {products.length > 0 && <h2 className="inv-detail-title u-nums">{products.length} products</h2>}
+      <Card>
+        {products.length === 0
+          ? <div className="p-4 text-ui-body text-ink-secondary">All active products have verified mappings.</div>
+          : <NeedsMappingTable products={products} />}
+      </Card>
+    </div>
+  );
+}
+
+function MappingExport({ file, showToast, onClose }) {
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(file.csv);
+      showToast(`${file.name} copied`);
+    } catch {
+      showToast("Copy failed. Select the text and copy it by hand.");
+    }
+  };
+  return (
+    <Card className="grid gap-2 p-4">
+      <Textarea readOnly aria-label={file.name} value={file.csv} className="w-full min-h-[260px]" />
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="ghost" className="w-full" onClick={onClose}>Close</Button>
+        <Button variant="primary" className="w-full" onClick={copy}>Copy</Button>
+      </div>
+    </Card>
+  );
+}
+
+function MappingImport({ showToast, onImported, onClose }) {
+  const [csv, setCsv] = useState("");
+  const [result, setResult] = useState(null);
+  const [importing, setImporting] = useState(false);
+  const importMappings = async () => {
+    if (!csv.trim()) {
+      showToast("Paste mapping CSV first");
+      return;
+    }
+    setImporting(true);
+    try {
+      const data = await adminFetch("/admin/inventory/price-sync/mappings/import", { method: "POST", body: JSON.stringify({ csv }) });
+      setResult(data);
+      showToast(data.message || "Mapping import finished");
+      await onImported();
+    } catch (e) {
+      showToast(`Import failed: ${e.message}`);
+    } finally {
+      setImporting(false);
+    }
+  };
+  return (
+    <Card className="grid gap-2 p-4">
+      <Field label="Mapping CSV to import">
+        <Textarea value={csv} onChange={(e) => setCsv(e.target.value)} className="w-full min-h-[180px]" />
+      </Field>
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="ghost" className="w-full" disabled={importing} onClick={onClose}>Close</Button>
+        <Button variant="primary" className="w-full" disabled={importing} onClick={importMappings}>{importing ? "Importing…" : "Import mappings"}</Button>
+      </div>
+      {/* ActionFeedback wraps its children in a span, which cannot hold these rows. */}
+      {result && (
+        <div role="status" className="rounded-lg border border-solid border-zinc-200 bg-zinc-50 p-[10px] text-ui-body text-zinc-900">
+          <div>Imported {result.imported || 0} of {result.rowsReceived || 0} rows.</div>
+          {(result.rowErrors || []).slice(0, 8).map((err) => (
+            <div key={err.row} className="mt-1 text-alert-fg">Row {err.row}: {(err.errors || []).join("; ")}</div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function NeedsMappingTable({ products }) {
+  return (
+    <Table layout="records" aria-label="Products that need mapping">
+      <HeadRow labels={["Product", "Category", "SKU", "Package", "Status", "Mapped", "Verified", "Package Maps"]} />
+      <TBody>
+        {products.map((product) => (
+          <TR key={product.id}>
+            <TD className="font-medium text-zinc-900">{product.name}</TD>
+            <TD data-label="Category">{product.category || "—"}</TD>
+            <TD data-label="SKU">{product.sku || "—"}</TD>
+            <TD data-label="Package">{product.containerSize || "—"}</TD>
+            <TD data-label="Status">
+              <div><Badge tone="warn">{spaced(product.bestPriceStatus || "needs_mapping")}</Badge></div>
+            </TD>
+            <TD nums data-label="Mapped">{product.mappedVendors}</TD>
+            <TD nums data-label="Verified">{product.verifiedMappings}</TD>
+            <TD nums data-label="Package maps">{product.completePackageMaps}</TD>
+          </TR>
+        ))}
+      </TBody>
+    </Table>
+  );
+}
+
+const priceAndPack = (price, pack) => [`$${Number(price).toFixed(2)}`, pack].filter(Boolean).join(" · ");
+function unitChangeText({ percent, unit }) {
+  if (!percent) return `Same per ${unit} as the saved price`;
+  return `${Math.abs(percent)}% ${percent > 0 ? "more" : "less"} per ${unit} than the saved price`;
+}
+
+// One price change to decide. The vendor heads the card, then the product, the saved price and the new one, and
+// Reject or Approve. A percentage shows only when the two packs can be compared per unit. `select` is the tick
+// box of a list that decides several at once.
+export function PriceChangeCard({ change, select, disabled, onDecide }) {
+  const source = safeExternalHref(change.sourceUrl);
+  const { unitChange } = change;
+  return (
+    <Card className="grid content-start gap-3 p-4 text-ui-body text-zinc-900">
+      <div className="flex items-center gap-3">
+        <BrandLogo name={change.vendorName} />
+        <h3 className="m-0 min-w-0 flex-1 break-words text-16 font-semibold">{change.vendorName}</h3>
+        {select}
+      </div>
+      <div>
+        <div className="font-medium">{change.productName}</div>
+        <div className="text-ink-secondary">{change.category}</div>
+        {change.notes && <div className="text-ink-secondary">{change.notes}</div>}
+      </div>
+      <div className="u-nums">
+        {change.savedPrice != null && <div className="text-ink-secondary line-through">{priceAndPack(change.savedPrice, change.savedPack)}</div>}
+        <div className="text-18 font-semibold">{priceAndPack(change.newPrice, change.pack)}</div>
+        {unitChange && <Badge tone={unitChange.percent > 0 ? "warn" : "neutral"}>{unitChangeText(unitChange)}</Badge>}
+      </div>
+      {source && (
+        <a href={source} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center justify-self-start text-zinc-900 underline underline-offset-2">
+          Price page ↗
+        </a>
+      )}
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="ghost" className="w-full" disabled={disabled} onClick={() => onDecide("reject")}>Reject</Button>
+        <Button variant="primary" className="w-full" disabled={disabled} onClick={() => onDecide("approve")}>Approve</Button>
+      </div>
+    </Card>
+  );
+}
+
+// Price updates vendors sent in. The server keeps them in their own list (price_approval_events), apart
+// from the approvals above them, so each one is decided through its own route.
+export function VendorPriceUpdates({ updates, onReload, showToast, onUpdate }) {
+  const [deciding, setDeciding] = useState(false);
+  // Held until the new list is on screen: rows move up, so a second tap could land on another product.
+  const decide = async (id, action) => {
+    setDeciding(true);
+    try {
+      await adminFetch(`/admin/inventory/price-sync/review-queue/${id}/${action}`, { method: "POST" });
+      showToast(action === "approve" ? "Approved" : "Rejected");
+    } catch (e) {
+      showToast(`Failed: ${e.message}`);
+    }
+    // A refusal can mean it was decided elsewhere, so the list and the counts are read again either way.
+    onUpdate();
+    await onReload();
+    setDeciding(false);
+  };
+  return (
+    <section className="mt-4">
+      <h2 className="inv-detail-title">Vendor price updates</h2>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] gap-3">
+        {updates.map((update) => (
+          <PriceChangeCard key={update.id} disabled={deciding} onDecide={(action) => decide(update.id, action)}
+            change={{ ...update, notes: update.approvalReason }} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+// The vendor price updates waiting for a decision; `error` is set when they could not be read.
+export function useVendorPriceUpdates() {
+  const [state, setState] = useState({ updates: [], error: null });
+  const load = useCallback(async () => {
+    try {
+      const data = await adminFetch("/admin/inventory/price-sync/review-queue");
+      setState({ updates: data.approvals || [], error: null });
+    } catch (e) {
+      setState({ updates: [], error: e.message });
+    }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  return { ...state, load };
+}

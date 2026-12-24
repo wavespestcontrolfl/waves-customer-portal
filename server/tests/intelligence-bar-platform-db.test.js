@@ -897,6 +897,13 @@ suite('platform IB outcomes against isolated Postgres (scripted model)', () => {
       const task = await db('ib_tasks').where('id', pasted.body.taskId).first('request');
       expect((typeof task.request === 'string' ? JSON.parse(task.request) : task.request).pasted_text).toBe(true);
       await db('ib_pending_actions').where('id', pasted.body.pendingActions[0].id).update({ status: 'cancelled' });
+
+      // Spoken words can be misheard: the same edit from the microphone keeps its card too.
+      proposeNote(customerA, 'Spoken note');
+      const spoken = await api('/query', request(`update ${nameA} notes`, { session_id: crypto.randomUUID(), dictation_used: true }), ownerToken);
+      expect(spoken.body.pendingActions).toHaveLength(1);
+      expect((await db('customers').where('id', customerA).first('crm_notes')).crm_notes).toBeNull();
+      await db('ib_pending_actions').where('id', spoken.body.pendingActions[0].id).update({ status: 'cancelled' });
     } finally {
       delete process.env.IB_FULL_ACCESS_EMAILS;
       delete process.env.GATE_IB_OWNER_DIRECT;

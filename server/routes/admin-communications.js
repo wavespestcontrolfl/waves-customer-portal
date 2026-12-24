@@ -97,6 +97,13 @@ async function technicianTextGuard(req, res, customerId, text) {
   return !error;
 }
 
+async function messagesForTechnician(conn, rows) {
+  const shown = rows.filter((row) => !isTechnicianHiddenText(row));
+  const pieces = await require('../services/tech-visit-texts').numberPieces(conn, shown.map((row) => ({
+    from: row.direction === 'inbound' ? row.effective_contact_phone || row.contact_phone : null, body: row.body, at: row.created_at, sid: row.twilio_sid })));
+  return shown.filter((_row, i) => !pieces[i]);
+}
+
 router.use(adminAuthenticate, requireTechOrAdmin);
 
 const ADMIN_PHONE_RAW = '9415993489';
@@ -2623,7 +2630,7 @@ router.get('/log', async (req, res, next) => {
       ? await filtered.clone().where('messages.twilio_sid', anchorSid).first()
       : null;
     const rawRows = await require('../services/sms-inbox-triage').appendPage1NeedsReplyRows({ filtered, pageRows, anchorRow, requestedPage, filters: { searchTerm, needsResponse, contactFilter, direction, messageType, customerId }, isTechnician: ownRouteOnly(req), excludePhones: ADMIN_PHONES, logger });
-    const rows = isTechnicianRequest(req) ? rawRows.filter((r) => !isTechnicianHiddenText(r)) : rawRows;
+    const rows = isTechnicianRequest(req) ? await messagesForTechnician(db, rawRows) : rawRows;
     const priorOutboundBodies = await loadPriorOutboundBodies(db, rows, { customerScoped: !!customerId });
     for (const row of rows) {
       if (priorOutboundBodies.has(String(row.id))) {
@@ -2787,9 +2794,11 @@ router.get('/agent-draft', async (req, res, next) => {
 });
 
 // The sms_log rows a reply draft may read.
-function draftHistory(req, rows) {
+async function draftHistory(req, rows) {
   if (!isTechnicianRequest(req)) return rows;
-  return rows.filter((s) => !isTechnicianHiddenText({ message_type: s.message_type, body: s.message_body, metadata: s.metadata }));
+  const pieces = await require('../services/tech-visit-texts').numberPieces(db, rows.map((s) => ({
+    from: s.direction === 'inbound' ? s.from_phone : null, body: s.message_body, at: s.created_at, sid: s.twilio_sid })));
+  return rows.filter((s, i) => !pieces[i] && !isTechnicianHiddenText({ message_type: s.message_type, body: s.message_body, metadata: s.metadata }));
 }
 
 // A technician who may use office messages reads the texts their inbox shows. A text with card details or to an applicant in the
@@ -3078,8 +3087,8 @@ router.post('/ai-draft', async (req, res, next) => {
       .orderBy('created_at', 'desc')
       .limit(5);
 
-    // A technician's draft never repeats a text about a bill.
-    const conversationContext = draftHistory(req, recentSms).reverse().map(s =>
+    // A technician's draft never repeats card details.
+    const conversationContext = (await draftHistory(req, recentSms)).reverse().map(s =>
       `${s.direction === 'inbound' ? 'Customer' : 'Waves'}: ${s.message_body}`
     ).join('\n');
 
@@ -5289,5 +5298,6 @@ router._technicianAllowedFromNumber = technicianAllowedFromNumber;
 router._pickedSender = pickedSender;
 // Test seam for the like's send verdict.
 router._officeLikeSendVerdict = officeLikeSendVerdict;
+router._techTextPrivacy = { messagesForTechnician, draftHistory };
 module.exports.soonestUpcomingVisit = soonestUpcomingVisit;
 module.exports.customerIdsForAccount = customerIdsForAccount;

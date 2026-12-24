@@ -52,6 +52,19 @@ describe("the pest mix sheet", () => {
     expect(screen.queryByText("Full cards")).toBeNull();
   });
 
+  it("mixes Crosscheck weaker for a sprayer over the label, says why, and Waves AI and the close-out get the same amount", () => {
+    const pestBand = { status: "tested", galPer1000: 2, crosscheckPerGal: 0.5, lowered: true, note: "Crosscheck is mixed weaker." };
+    const mixRates = HOUSE.map((row) => (row.epa === "10404-120" ? { ...row, perGallon: { ...row.perGallon, amount: 0.5 } } : row));
+    show(cardWith({ mixRates, pestSizing: { linearFtPerimeter: 220, pestBand, taurusYearly: { eligible: true } } }));
+    expect(section(CROSSCHECK).getByText("Fill 2½ gal once.")).toBeInTheDocument();
+    expect(section(CROSSCHECK).getByText("Crosscheck is mixed weaker.")).toBeInTheDocument();
+    expect(amount(CROSSCHECK, "Crosscheck Plus")).toBe("1.25 fl oz");
+    expect(section(TAURUS).queryByText(/mixed weaker/)).toBeNull();
+    expect(screen.getByText(/"sprayer":"Crosscheck is mixed weaker."/)).toBeInTheDocument();
+    const row = { productId: "x", name: "LESCO Crosscheck Plus" };
+    expect(pestTankPatches([row], 220, pestBand).x).toMatchObject({ totalAmount: "1.25", rateInput: "0.5", sprayedGallons: 2.5 });
+  });
+
   it("splits a bigger home into fills, never a double dose in one tank", () => {
     show(cardWith({ pestSizing: { linearFtPerimeter: 500, taurusYearly: { eligible: true } } }));
     expect(section(TAURUS).getByText("Fill 1½ gal once.")).toBeInTheDocument();

@@ -29,7 +29,7 @@ const knex = require('knex');
 const sharp = require('sharp');
 const PhotoService = require('../services/photos');
 const catalog = require('../services/species-catalog');
-const { guidePhotos } = require('../services/pest-id-photos');
+const { approvedPhotosOf, guidePhotos } = require('../services/pest-id-photos');
 const { fieldChecksForSpecies } = require('../services/species-field-checks');
 const migration = require('../models/migrations/20261222060000_pest_id_photos');
 
@@ -78,8 +78,11 @@ describeDb('Pest ID photos (PostgreSQL)', () => {
     const { status, photo } = await add();
     expect(status).toBe(201);
     expect((await call('GET', '/photos')).photos).toEqual([]);
+    expect(await approvedPhotosOf('chinch-bug')).toEqual([]);
     expect((await call('GET', '/pest-photos')).photos).toMatchObject([{ id: photo.id, approved: false }]);
     expect((await approve(photo.id)).status).toBe(200);
+    expect(await approvedPhotosOf('chinch-bug')).toMatchObject([{ id: photo.id, subject: 'chinch-bug' }]);
+    expect(await approvedPhotosOf('big-eyed-bug')).toEqual([]);
     const [card] = (await call('GET', '/photos?line=lawn')).photos;
     const entry = catalog.getEntry('chinch-bug');
     expect(card).toMatchObject({ name: entry.common_name, looksLike: entry.traits, handCheck: fieldChecksForSpecies('chinch-bug').join(' '), fieldNotes: entry.tech_notes, caption: 'Adult on a blade' });
