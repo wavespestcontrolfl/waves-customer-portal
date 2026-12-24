@@ -1,6 +1,6 @@
 /**
  * Intelligence Bar: the amounts, units and strengths in an operator's spoken shelf count
- * server/services/intelligence-bar/shelf-count-words.js
+ * server/services/shelf-count-words.js
  *
  * Read only to CHECK what the model passed against the words it quoted ("a jug and a half" holds 1.5, not 15). Generous on
  * purpose: a number these words could mean is allowed, and the card shows the words beside it. Never used to fill one in.

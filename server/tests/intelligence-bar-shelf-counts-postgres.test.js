@@ -153,7 +153,7 @@ jest.setTimeout(60000);
 
   test.each([['a jug and a half', 1.5], ['forty two ounces', 42], ['three quarters of a gallon', 0.75], ['1 1/2 jugs', 1.5], ['two hundred fifty', 250],
     ['8 pounds and a half', 8.5], ['1,200 lb', 1200], ['two dozen', 24], ['none left', 0], ['.5 gallons', 0.5]])('"%s" holds %s', (words, amount) => {
-    const { amountsSaid } = require('../services/intelligence-bar/shelf-count-words');
+    const { amountsSaid } = require('../services/shelf-count-words');
     expect(amountsSaid(words).has(amount)).toBe(true);
     expect(amountsSaid('.5 gallons').has(5)).toBe(false);
   });

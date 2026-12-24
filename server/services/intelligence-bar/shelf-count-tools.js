@@ -14,7 +14,7 @@ const inventory = require('../inventory-operations');
 const { parsePackIntoUnit, unitLabel } = require('../inventory-order-sizes');
 const { parseMultipackItemCount, parsePackSize } = require('../product-costing');
 const { describeInventoryConversion, normalizeInventoryUnit, unitDefinition } = require('../inventory-units');
-const { AMOUNT_RE, ANALYSIS_RE, amountsSaid, strengthsIn, unitStem, unitsSaid } = require('./shelf-count-words');
+const { AMOUNT_RE, ANALYSIS_RE, amountsSaid, strengthsIn, unitStem, unitsSaid } = require('../shelf-count-words');
 
 const MAX_COUNTS = 40;
 const CONTAINER = 'container';
