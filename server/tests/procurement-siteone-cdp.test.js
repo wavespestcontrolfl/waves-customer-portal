@@ -152,7 +152,7 @@ function screens(w) {
     [S.brandItemNumber]: [el({ text: sku === SKU ? w.brandText : `CSI-PEST : ${sku}` })],
     [S.formBrandItemNumber]: [el({ visible: false, value: sku === SKU ? w.formSku : sku })],
     [S.formStoreId]: [el({ visible: false, value: w.formStore })],
-    [S.sessionStore]: cart[S.sessionStore],
+    [S.sessionStore]: w.productSession ? [el({ visible: false, value: w.productSession })] : cart[S.sessionStore],
     [S.nearbyNote]: w.nearbyNote ? [el({ text: w.nearbyNote })] : [],
     [S.byRequest]: w.byRequest.includes(sku) ? [el({ text: 'Available by Request' })] : [],
     [S.uomRow]: w.uomRows.map((r) => el({ attrs: r.attrs || {}, text: r.label })),
@@ -376,7 +376,7 @@ test('a product only a nearby branch has can be added while the login shops at o
   const ok = await run({ ...nearby, nearbyNote, delay: true });
   expect(ok.result).toMatchObject({ externalOrderNumber: '7700123', evidence: { delayAccepted: true } });
   expect(ok.w.clicks.filter((c) => c === 'accept-delay')).toHaveLength(1);
-  for (const over of [{ ...nearby, nearbyNote: 'Additional charges may apply.' }, { ...nearby, nearbyNote, staleBranch: '9' }]) {
+  for (const over of [{ ...nearby, nearbyNote: 'Additional charges may apply.' }, { ...nearby, nearbyNote, productSession: '9' }]) {
     const { w, error } = await run(over);
     expect(error.refuse).toBe('store_mismatch');
     expect(w.clicks).not.toContain('add-to-cart');
