@@ -27,6 +27,10 @@ function hideTurnedDown(query, adminUserId, { counting = false } = {}) {
   return query.whereRaw(`${LEVEL_SQL} <> ALL(?::text[])`, [adminUserId, counting ? ['off', 'list'] : ['off']]);
 }
 
+/** A column: true when somebody turned this row's alert off, so another alert must not be replaced by it. */
+const hiddenFromSomeoneColumn = (conn) => conn.raw(`(COALESCE(notifications.metadata->>'usual', '') = 'off' OR EXISTS (SELECT 1 FROM notification_preferences choice
+  WHERE choice.trigger_key = ${SWITCH_KEY_SQL} AND ${PICK_SQL} = 'off')) AS hidden_from_someone`);
+
 /** A column for the bell list: true when the alert is on this person's list. */
 const listedColumn = (conn, adminUserId) => conn.raw(`${LEVEL_SQL} = 'list' AS listed`, [adminUserId]);
 
@@ -98,4 +102,4 @@ function hideTurnedOffCards(query, technicianId, card = 'tech_notifications') {
     AND choice.level = 'off' AND choice.trigger_key = ${cardKeySql(card)})`, [technicianId]);
 }
 
-module.exports = { turnedDown, listedStamp, forWhoOpenedTheGroup, turnedUp, hideTurnedDown, listedColumn, hideTurnedOffCards };
+module.exports = { hiddenFromSomeoneColumn, turnedDown, listedStamp, forWhoOpenedTheGroup, turnedUp, hideTurnedDown, listedColumn, hideTurnedOffCards };
