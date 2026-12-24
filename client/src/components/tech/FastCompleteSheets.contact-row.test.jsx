@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Every one-screen Complete sheet shows Call, Text, Email and Details in the admin shell (owner
 // 2026-12-23): the schedule row has the phone and no email, so the email comes from the customer
-// record. Full form is in the header only for rodent trapping, whose trap map is on that form.
+// record. No sheet that opened its visit offers the Full form (owner 2026-12-24).
 import React from 'react';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import { cleanup, render, screen, within } from '@testing-library/react';
@@ -33,14 +33,14 @@ async function request(path) {
 }
 
 test.each([
-  ['assessment', FastCompleteAssessmentSheet, false],
-  ['tree & shrub', FastCompleteTreeShrubSheet, false],
-  ['lawn re-service', FastCompleteLawnReserviceSheet, false],
-  ['termite treatment', FastCompleteTermiteTreatmentSheet, false],
-  ['termite inspection', FastCompleteTermiteInspectionSheet, false],
-  ['mosquito', FastCompleteMosquitoSheet, false],
-  ['rodent trapping', FastCompleteRodentTrappingSheet, true],
-])('%s: Call, Text, Email, Details', async (_label, Sheet, fullForm) => {
+  ['assessment', FastCompleteAssessmentSheet],
+  ['tree & shrub', FastCompleteTreeShrubSheet],
+  ['lawn re-service', FastCompleteLawnReserviceSheet],
+  ['termite treatment', FastCompleteTermiteTreatmentSheet],
+  ['termite inspection', FastCompleteTermiteInspectionSheet],
+  ['mosquito', FastCompleteMosquitoSheet],
+  ['rodent trapping', FastCompleteRodentTrappingSheet],
+])('%s: Call, Text, Email, Details', async (_label, Sheet) => {
   render(
     <MemoryRouter>
       <Routes>
@@ -59,5 +59,5 @@ test.each([
   expect(row.getByText('Call')).toBeTruthy();
   expect(row.getByRole('link', { name: 'Text' })).toBeTruthy();
   expect(row.getByRole('button', { name: 'Details' })).toBeTruthy();
-  expect(screen.queryAllByRole('button', { name: 'Full form' })).toHaveLength(fullForm ? 1 : 0);
+  expect(screen.queryByRole('button', { name: 'Full form' })).toBeNull();
 });

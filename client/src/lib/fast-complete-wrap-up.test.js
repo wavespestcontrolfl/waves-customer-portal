@@ -106,6 +106,14 @@ describe('re-entry seeds and billing facts', () => {
     expect(wrapUpBilling({ estimatedPrice: 90, createInvoiceOnComplete: true })).toEqual({ willInvoice: true, reviewAwaitsPayment: true, payerBanner: null });
     expect(wrapUpBilling(undefined).willInvoice).toBe(false);
   });
+
+  test('only a completed visit offers to skip the saved card', () => {
+    const service = { billingLane: { canSkipCardCharge: true } };
+    expect(wrapUpBilling(service).canSkipCardCharge).toBe(true);
+    for (const outcome of ['inspection_only', 'customer_declined']) {
+      expect(wrapUpBilling(service, false, outcome)).not.toHaveProperty('canSkipCardCharge');
+    }
+  });
 });
 
 describe('Visit-1 trapping same-day exclusion helper', () => {
