@@ -63,6 +63,7 @@ export function UnitSelect({ value, ...rest }) {
   );
 }
 
+export const INGREDIENT_MAX = 100; // service_products.active_ingredient: a finished visit copies it there
 const AMOUNT = { type: "number", inputMode: "decimal", step: "0.0001" };
 // The form takes the place of a tall opened product, so its top can start above the screen.
 const showForm = (el) => { el?.focus({ preventScroll: true }); el?.scrollIntoView?.({ block: "nearest" }); };
@@ -78,7 +79,7 @@ export function ProductForm({ title, form, setForm, saving, onCancel, onSave, ch
         {children && <div className="col-span-full">{children}</div>}
         {"displayName" in form && <Field label="Short name" className="col-span-2"><Input value={form.displayName} maxLength={80} onChange={(e) => setForm((f) => ({ ...f, displayName: e.target.value.trimStart() }))} /></Field>}
         {box("category", "Category")}
-        {box("activeIngredient", "Active ingredient")}
+        {box("activeIngredient", "Active ingredient", { maxLength: INGREDIENT_MAX })}
         {box("moaGroup", "MOA/FRAC group")}
         {"defaultUnit" in form ? (
           <Field label="Default unit">

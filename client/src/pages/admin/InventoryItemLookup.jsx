@@ -3,10 +3,10 @@
 // bottle. A picked record fills the form; nothing is saved until Save.
 import { useEffect, useRef, useState } from "react";
 import { ActionFeedback, Button, Field, Input } from "../../components/ui";
-import { adminFetch, safeExternalHref } from "./inventoryCompactHelpers";
+import { adminFetch, INGREDIENT_MAX, safeExternalHref } from "./inventoryCompactHelpers";
 
 const EPA_NUMBER = /^[1-9]\d{0,5}-[1-9]\d{0,5}$/;
-const INGREDIENT_MAX = 100; // service_products.active_ingredient: a finished visit copies it there
+const STORE_NUMBER = /^\d+-\d+-\d+$/;
 const NOT_FOUND = {
   generic_name: "Several makers sell this under almost the same name.",
   distributor_product: "Stores sell this under their own EPA numbers.",
@@ -41,6 +41,15 @@ function EpaRecord({ record, picked, onPick }) {
   );
 }
 
+function BottleNumber({ value, onChange }) {
+  return (
+    <>
+      <Field label="EPA number on the bottle"><Input value={value} placeholder="53883-279" onChange={(e) => onChange(e.target.value)} /></Field>
+      {STORE_NUMBER.test(value.trim()) && <p className="m-0">Three parts is a store's own number, which can't be looked up here. Save leaves the EPA number empty.</p>}
+    </>
+  );
+}
+
 export default function ItemLookup({ form, setForm }) {
   const name = form.name.replace(/\s+/g, " ").trim();
   const [number, setNumber] = useState("");
@@ -51,7 +60,14 @@ export default function ItemLookup({ form, setForm }) {
   useEffect(() => {
     if (answer && !found) { setAnswer(null); setForm((f) => without(f, answer.candidates)); }
   }, [answer, found, setForm]);
-  useEffect(() => { setNumber(""); setError(""); }, [name]);
+  // So does a failed one: a name that was never looked up is saved as it always was.
+  const current = useRef(name);
+  useEffect(() => {
+    current.current = name;
+    setNumber("");
+    setError("");
+    setForm(({ epaUnknown, ...f }) => f);
+  }, [name, setForm]);
   // Closing the form drops the lookup too: the draft is kept, and would come back with an EPA number nobody can see.
   const open = useRef(false);
   const last = useRef(null);
@@ -73,8 +89,9 @@ export default function ItemLookup({ form, setForm }) {
       setForm((f) => ({ ...without(f), lookupId: next.id }));
     } catch (err) {
       if (!open.current) return;
-      setError(err.message);
-      setForm((f) => ({ ...without(f), epaUnknown: true })); // no answer is not "it has no EPA number"
+      const same = current.current === name;
+      if (same) setError(err.message);
+      setForm((f) => ({ ...without(f), ...(same && { epaUnknown: true }) })); // no answer is not "it has no EPA number"
     }
   };
   const pick = (record) => setForm((f) => (f.epaRegNumber === record.registration
@@ -96,7 +113,7 @@ export default function ItemLookup({ form, setForm }) {
       {found?.reason && <p role="status" className="m-0">Not found at EPA. {NOT_FOUND[found.reason]}</p>}
       {error && <ActionFeedback error>{error}</ActionFeedback>}
       {unpicked && (found || error) && (
-        <Field label="EPA number on the bottle"><Input value={number} placeholder="53883-279" onChange={(e) => setNumber(e.target.value)} /></Field>
+        <BottleNumber value={number} onChange={setNumber} />
       )}
       {unpicked && <Button variant="ghost" disabled={!canLook} onClick={look}>{form.lookingUp ? "Looking…" : "Look it up at EPA"}</Button>}
     </div>

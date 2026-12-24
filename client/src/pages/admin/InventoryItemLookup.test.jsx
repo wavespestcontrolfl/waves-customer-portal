@@ -107,6 +107,7 @@ it('a long ingredient list shows whole and is never cut to fit', async () => {
   expect(screen.getByText(/number Three of a mix 1.5%$/)).toBeInTheDocument();
   expect(screen.getByText(/Type the active ingredient below/)).toBeInTheDocument();
   expect(form.activeIngredient).toBe('');
+  expect(screen.getByLabelText('Active ingredient')).toHaveAttribute('maxlength', '100'); // typed by hand, it still fits a visit
 });
 
 it('after an error, another name starts without the old bottle number', async () => {
@@ -119,6 +120,26 @@ it('after an error, another name starts without the old bottle number', async ()
   fireEvent.change(screen.getByLabelText('EPA number on the bottle'), { target: { value: '53883-279' } });
   fireEvent.change(screen.getByLabelText(/^Product name/), { target: { value: 'Demand CS' } });
   expect(screen.queryByText('EPA has no active record')).toBeNull();
+  expect(form).not.toHaveProperty('epaUnknown');
   fireEvent.click(screen.getByRole('button', { name: 'Look it up at EPA' }));
   expect(sent()[1]).toEqual({ name: 'Demand CS' });
+});
+
+it('a failure that arrives after the name changed says nothing about the new name', async () => {
+  let fail;
+  fetch.mockReturnValueOnce(new Promise((resolve) => { fail = resolve; }));
+  await look();
+  fireEvent.change(screen.getByLabelText(/^Product name/), { target: { value: 'Demand CS' } });
+  await act(async () => fail({ ok: false, status: 502, json: async () => ({ error: 'EPA did not answer' }) }));
+  expect(screen.queryByText('EPA did not answer')).toBeNull();
+  expect(form).not.toHaveProperty('epaUnknown');
+  expect(form).not.toHaveProperty('lookingUp');
+});
+
+it("a store's own three-part number says why it cannot be looked up", async () => {
+  answer = { candidates: [], reason: 'distributor_product' };
+  await look();
+  fireEvent.change(await screen.findByLabelText('EPA number on the bottle'), { target: { value: '53883-279-100' } });
+  expect(screen.getByText(/Three parts is a store's own number/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Look it up at EPA' })).toBeDisabled();
 });
