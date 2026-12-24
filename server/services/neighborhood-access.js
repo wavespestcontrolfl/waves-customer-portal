@@ -14,7 +14,7 @@
  */
 
 const db = require('../models/db');
-const { LAST_WORKED_SQL } = require('./gate-code-results');
+const { LAST_WORKED_SQL, failedHere } = require('./gate-code-results');
 const {
   lookupCountyParcelByPoint, lookupSarasotaPlatNames, lookupCountyParcelsByAddress, subdivisionBaseName,
 } = require('./property-lookup/county-parcel-gis');
@@ -960,14 +960,16 @@ async function neighborhoodGateEntriesForVisits(conn, visits) {
     .whereIn('neighborhood_id', conn('neighborhoods').where({ active: true }).select('id'))
     .where((w) => w.where('status', 'active')
       .orWhere((q) => q.where('status', 'needs_confirm').where('access_type', 'keypad').whereNotNull('code')))
-    // The code that worked last comes first; one reported wrong since comes last.
-    .orderByRaw(`flagged_wrong_at IS NOT NULL, ${LAST_WORKED_SQL} DESC NULLS LAST, status, gate_label, code`)
+    // Confirmed codes first, the one that worked last on top; one reported wrong comes last.
+    .orderByRaw(`flagged_wrong_at IS NOT NULL, status, ${LAST_WORKED_SQL} DESC NULLS LAST, gate_label, code`)
     .select('id', 'neighborhood_id', 'gate_label', 'access_type', 'code', 'instructions', 'status', 'flagged_wrong_at');
+  const failed = await failedHere(conn, entries.map((e) => e.id));
   const byNeighborhood = new Map();
   for (const e of entries) byNeighborhood.set(e.neighborhood_id, [...(byNeighborhood.get(e.neighborhood_id) || []), e]);
   for (const [visitId, n] of visitNeighborhood) {
     const list = byNeighborhood.get(n);
-    if (list?.length) out.set(visitId, list);
+    // Said from this very stop, so the stop has answered; another stop's report leaves this one free to say the same.
+    if (list?.length) out.set(visitId, list.map((e) => ({ ...e, failed_here: failed.has(`${visitId}:${e.id}`) })));
   }
   return out;
 }

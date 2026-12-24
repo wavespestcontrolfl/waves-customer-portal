@@ -23,7 +23,9 @@ const WARN = { background: '#FEF3C7', border: '#FCD34D', text: '#854D0E' };
 
 export function lineTag(line) {
   if (!line.neighborhood) return null;
-  return line.unconfirmed ? 'confirm on site' : 'neighborhood';
+  if (!line.unconfirmed) return 'neighborhood';
+  // This stop's own report shows beside the code, where its button was.
+  return line.reportedWrong && !line.failedHere ? 'reported wrong' : 'confirm on site';
 }
 
 // The list row: every code of the stop on one wrapping line, under the time.
@@ -144,7 +146,7 @@ function PanelLine({ line }) {
 }
 
 function WrongCodeControl({ line, actions, onAsk }) {
-  if (line.reportedWrong) return <span className="text-ink-secondary" style={{ fontSize: 14, flexShrink: 0 }}>Reported wrong</span>;
+  if (line.failedHere) return <span className="text-ink-secondary" style={{ fontSize: 14, flexShrink: 0 }}>Reported wrong</span>;
   return (
     <button type="button" className={sheetButton} style={{ padding: '6px 12px', fontSize: 14, flexShrink: 0 }} disabled={actions.busy} onClick={onAsk}>
       Wrong code

@@ -124,6 +124,7 @@ function sanitizePropertyAlert(alert) {
     neighborhoodEntryId: alert.neighborhoodEntryId || null,
     neighborhoodEntryCode: alert.neighborhoodEntryCode || null,
     reportedWrong: alert.reportedWrong === true,
+    ...(alert.failedHere === true ? { failedHere: true } : {}),
   };
 }
 

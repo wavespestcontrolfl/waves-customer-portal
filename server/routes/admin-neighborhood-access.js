@@ -424,6 +424,7 @@ router.post('/visits/:visitId/entries', requireTechOrAdmin, async (req, res) => 
       if (where.home) return saveHomeGateCode(trx, { ...where.home, code, staffId: req.technicianId });
       if (where.status) return where;
       const { neighborhoodId } = where;
+      const opened = { visitId: req.params.visitId, staffId: req.technicianId, code, worked: true };
       // The code that worked at the gate is the confirmed one (owner ruling
       // 2026-10-03): live at once, and every other confirmed code there now
       // needs confirming, the office-add rule.
@@ -440,6 +441,7 @@ router.post('/visits/:visitId/entries', requireTechOrAdmin, async (req, res) => 
           status: 'active', last_confirmed_at: trx.fn.now(), updated_at: trx.fn.now(), ...WRONG_REPORT_CLEARED,
         });
         await demoteOtherActiveCodes(trx, neighborhoodId, existing.id);
+        await recordResult(trx, { entryId: existing.id, ...opened });
         return { status: 200, body: { id: existing.id, status: 'active' } };
       }
       const [ins] = await trx('neighborhood_access').insert({
@@ -454,6 +456,7 @@ router.post('/visits/:visitId/entries', requireTechOrAdmin, async (req, res) => 
       }).returning('id');
       const newId = ins.id ?? ins;
       await demoteOtherActiveCodes(trx, neighborhoodId, newId);
+      await recordResult(trx, { entryId: newId, ...opened });
       return { status: 201, body: { id: newId, status: 'active' } };
     });
     await announceGateChange(req, result);

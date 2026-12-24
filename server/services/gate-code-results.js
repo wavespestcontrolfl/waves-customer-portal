@@ -22,6 +22,14 @@ async function recordResult(trx, { entryId, visitId, staffId, code, worked }) {
     .onConflict(['neighborhood_access_id', 'scheduled_service_id', 'code']).merge(['technician_id', 'worked', 'tried_at']);
 }
 
+// `visit:entry` for every report behind these entries' wrong flags.
+async function failedHere(conn, entryIds) {
+  const rows = await conn('gate_code_results as r').join('neighborhood_access as e', 'e.id', 'r.neighborhood_access_id')
+    .whereIn('e.id', entryIds).where({ 'r.worked': false }).whereNotNull('e.flagged_wrong_at').whereRaw('lower(e.code) = lower(r.code)')
+    .select('r.scheduled_service_id', 'r.neighborhood_access_id');
+  return new Set(rows.map((r) => `${r.scheduled_service_id}:${r.neighborhood_access_id}`));
+}
+
 // Reported wrong and not answered by the office yet, with failures on two different visits since it last worked.
 async function loadFailingCodes(conn = db) {
   const { rows } = await conn.raw(`SELECT neighborhood_access.id, n.id AS neighborhood_id, n.name
@@ -43,4 +51,4 @@ async function loadFailingCodes(conn = db) {
 // An entry for attention-bell-kinds.js: it closes itself once the code works again, is changed, confirmed or retired.
 const FAILING_CODE_KIND = { prefix: 'gate-code-failing:', category: 'schedule', load: () => loadFailingCodes(), done: 'The code was checked, changed, or worked again' };
 
-module.exports = { LAST_WORKED_SQL, recordResult, loadFailingCodes, FAILING_CODE_KIND };
+module.exports = { LAST_WORKED_SQL, failedHere, recordResult, loadFailingCodes, FAILING_CODE_KIND };

@@ -177,7 +177,7 @@ postgres('neighborhood gate codes from a visit', () => {
     const feed = await neighborhoodGateEntriesForVisits(trx, [v]);
     const alerts = compilePropertyAlerts({ neighborhoodGate: feed.get(v.id), neighborhoodActions: true });
     expect(alerts).toEqual([{
-      type: 'gate', text: 'Gate: 5555 (neighborhood, confirm on site)', neighborhoodEntryId: id, neighborhoodEntryCode: '5555', reportedWrong: true,
+      type: 'gate', text: 'Gate: 5555 (neighborhood, confirm on site)', neighborhoodEntryId: id, neighborhoodEntryCode: '5555', reportedWrong: true, failedHere: true,
     }]);
     // The office sees who reported it, and confirming clears the report.
     mockStaff = admin;
@@ -240,6 +240,39 @@ postgres('neighborhood gate codes from a visit', () => {
       expect((await worked((await visit(n, { technician_id: otherTech.id })).id, id, '4141')).status).toBe(404);
       expect((await call('POST', `/visits/${v.id}/entries/${id}/maybe`, { code: '4141' })).status).toBe(403);
       expect(await trx('gate_code_results')).toEqual([]);
+    });
+
+    test('a code typed at the gate is one that worked: listed first, and its old failures no longer count', async () => {
+      const n = await neighborhood('Elm Crossing');
+      const older = await entry(n, { code: '7171' });
+      const v = await visit(n);
+      await worked(v.id, older, '7171');
+      await nextDay();
+      await wrong(v.id, older);
+      await call('POST', `/visits/${v.id}/entries`, { code: '8181' });
+      expect(await shown(v)).toEqual(['8181', '7171']);
+      await nextDay();
+      await call('POST', `/visits/${(await visit(n)).id}/entries`, { code: '7171' });
+      expect(await shown(v)).toEqual(['7171', '8181']);
+      await wrong((await visit(n)).id, older);
+      expect((await loadFailingCodes(trx)).map((bell) => bell.id)).not.toContain(older);
+    });
+
+    test('a report from one stop leaves the next stop free to report the same code', async () => {
+      const n = await neighborhood('Ash Landing');
+      const id = await entry(n, { code: '9191' });
+      const [first, second] = [await visit(n), await visit(n)];
+      await wrong(first.id, id);
+      const feed = await neighborhoodGateEntriesForVisits(trx, [first, second]);
+      const [here, next] = [first, second].map((v) => compilePropertyAlerts({ neighborhoodGate: feed.get(v.id), neighborhoodActions: true })[0]);
+      expect([here.reportedWrong, here.failedHere]).toEqual([true, true]);
+      expect([next.reportedWrong, next.failedHere]).toEqual([true, undefined]);
+    });
+
+    test("a technician's login reaches both answers and nothing else on a code", () => {
+      const { technicianMayReach } = require('../middleware/technician-scope');
+      const at = (answer) => `/api/admin/neighborhood-access/visits/${randomUUID()}/entries/${randomUUID()}/${answer}`;
+      expect(['worked', 'wrong', 'retire'].map((answer) => Boolean(technicianMayReach('POST', at(answer))))).toEqual([true, true, false]);
     });
 
     test('two visits in a row that could not get in ring the office, by neighborhood and never with the code', async () => {

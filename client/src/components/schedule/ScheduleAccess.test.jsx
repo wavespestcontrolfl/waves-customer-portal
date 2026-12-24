@@ -84,7 +84,7 @@ describe('ScheduleAccessSection (Details)', () => {
 
   it('reports a wrong code only after the in-page confirm, then shows the fresh row', async () => {
     fetch.mockResolvedValueOnce(json(200, { accessCodes: [] }));
-    const fresh = { ...SERVICE, propertyAlerts: [{ type: 'gate', text: 'Gate: #4821 (neighborhood)', neighborhoodEntryId: 'entry-1', neighborhoodEntryCode: '#4821', reportedWrong: true }] };
+    const fresh = { ...SERVICE, propertyAlerts: [{ type: 'gate', text: 'Gate: #4821 (neighborhood)', neighborhoodEntryId: 'entry-1', neighborhoodEntryCode: '#4821', reportedWrong: true, failedHere: true }] };
     const onChanged = vi.fn().mockResolvedValue(fresh);
     render(<ScheduleAccessSection service={SERVICE} variant="sheet" actions onChanged={onChanged} />);
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
@@ -105,6 +105,15 @@ describe('ScheduleAccessSection (Details)', () => {
     expect(onChanged).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Reported wrong')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Wrong code' })).not.toBeInTheDocument();
+  });
+
+  it('a code reported wrong from another stop says so and can still be reported from this one', async () => {
+    fetch.mockResolvedValueOnce(json(200, { accessCodes: [] }));
+    const service = { ...SERVICE, propertyAlerts: [{ type: 'gate', text: 'Gate: #4821 (neighborhood, confirm on site)', neighborhoodEntryId: 'entry-1', neighborhoodEntryCode: '#4821', reportedWrong: true }] };
+    render(<ScheduleAccessSection service={service} variant="sheet" actions />);
+    expect(screen.getByText('Gate · reported wrong')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Wrong code' })).toBeEnabled();
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
   });
 
   it('offers Worked only where the neighborhood has two codes, and saves it in one tap', async () => {
