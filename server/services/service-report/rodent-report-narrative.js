@@ -179,11 +179,11 @@ function stationFacts(stationSummary = null, program = null, countDisputed = fal
   // recorded at 7 traps" can publish beside "Traps set: 6". The typed
   // findings still carry the tech's own counts — captures included — and
   // those are the ratified numbers.
-  if (countDisputed) return { program: program || null, countDisputed: true };
+  if (countDisputed) return { program, countDisputed: true };
   // New stations: nothing was checked, so no fact may say so.
-  if (stationSummary.installed) return { program: program || null, stationsInstalledThisVisit: stationSummary.total };
+  if (stationSummary.installed) return { program, stationsInstalledThisVisit: stationSummary.total };
   const base = {
-    program: program || null,
+    program,
     total: stationSummary.total,
     checked: stationSummary.checked || 0,
     serviced: stationSummary.serviced || 0,

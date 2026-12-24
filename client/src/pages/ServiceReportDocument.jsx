@@ -92,6 +92,7 @@ const STATION_OK_LEGEND = {
 };
 
 // The visit that put the traps out, or the bait stations in (mirrors StationMapCard).
+const SETUP_DONE = { termite: 'installed', rodent: 'installed', trapping: 'set' };
 const isSetupMap = (stationMap) => [stationMap.initialSetup, stationMap.summary?.installed].includes(true);
 
 function stationStatusMeta(status, program, initialSetup = false) {
@@ -1646,7 +1647,7 @@ export default function ServiceReportDocument({ data, token }) {
                   // being avoided (mirrors stationSummaryLine).
                   stationMap.summary.checked != null
                     ? (isSetupMap(stationMap)
-                      ? (stationMap.setupCountVerified === false ? null : `${stationMap.summary.checked} ${stationMap.program === 'trapping' ? 'set' : 'installed'} this visit`)
+                      ? (stationMap.setupCountVerified === false ? null : `${stationMap.summary.checked} ${SETUP_DONE[stationMap.program]} this visit`)
                       : `${stationMap.summary.checked} checked`)
                     : null,
                   stationMap.summary.serviced ? `${stationMap.summary.serviced} serviced this visit` : null,
