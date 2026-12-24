@@ -1,5 +1,6 @@
 const { PRODUCT_ROWS } = require('../config/lawn-expectations');
 const { lawnResultTimingViolation } = require('./service-report/report-writer-rules');
+const { wateringSequenceInForce } = require('./lawn-public-findings');
 
 const FLAG_TYPES = new Set([
   'untreated_condition',
@@ -1198,7 +1199,7 @@ function buildDiagnosticReportContract(input = {}) {
     watering,
     reconciliationFlags,
   });
-  return {
+  const contract = {
     input_assessment: inputAssessment,
     diagnosis,
     treatment_rationale: treatmentRationale,
@@ -1214,6 +1215,8 @@ function buildDiagnosticReportContract(input = {}) {
     // backward compatibility with the stored report_contract shape.
     human_review_required: false,
   };
+  watering.customer_sequence = wateringSequenceInForce(contract);
+  return contract;
 }
 
 module.exports = {

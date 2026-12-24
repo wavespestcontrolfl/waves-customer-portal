@@ -29,6 +29,7 @@
  */
 
 const { buildDiagnosis, safeConditionLabel } = require('./lawn-diagnostic-report');
+const { groupByReading } = require('./lawn-public-findings');
 const { deriveOverallScore } = require('./lawn-diagnostic-analyze');
 const { PEST_LIBRARY } = require('./pest-identification');
 const { customerCopyViolations } = require('./service-report/technician-report-copy');
@@ -149,14 +150,16 @@ function planPestDraft(row, body) {
   return { draft: { species_slug: slug } };
 }
 
-// Each stored finding once, under the label the customer's page gives it.
+// The findings as the customer's page lists them. Stored findings that read the
+// same are one line there, so they are one box here: `names` is every stored
+// name behind it, and hiding the line hides them all.
 function editableFindings(row) {
-  const byName = new Map();
-  for (const finding of storedFindings(parseObject(row.report_contract))) {
-    const label = safeConditionLabel(finding.name, finding.confidence);
-    if (label && !byName.has(finding.name)) byName.set(finding.name, { name: finding.name, label });
-  }
-  return [...byName.values()];
+  const labeled = storedFindings(parseObject(row.report_contract))
+    .map((finding) => ({ ...finding, label: safeConditionLabel(finding.name, finding.confidence) }))
+    .filter((finding) => finding.label);
+  return groupByReading(labeled).map(({ lead, members }) => ({
+    name: lead.name, label: lead.label, names: [...new Set(members.map((member) => member.name))],
+  }));
 }
 
 const EDITORS = {

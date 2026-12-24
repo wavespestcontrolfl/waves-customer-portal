@@ -1,0 +1,115 @@
+// The customer's lawn report says each thing once, and says nothing about
+// watering when no product was applied (owner 2026-12-24 "fix it"). Applied
+// where the page is built, so a report already stored reads right too.
+// Synthetic data only.
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+
+const { buildDiagnosticReportContract } = require('../services/lawn-diagnostic-report');
+const { buildPublicLawnReport } = require('../routes/public-lawn-diagnostic');
+const { describeEdits, planDraft } = require('../services/assessment-staff-edits');
+
+const OLD_LINE = 'Return to normal irrigation only after product-specific label directions are satisfied.';
+// The four findings of the report the owner caught: two pairs that read alike.
+const FOUR = [
+  { name: 'Yellowing turf', confidence: 'low', severity: 'moderate', observed_evidence: ['yellow blades'] },
+  { name: 'Matted area', confidence: 'low', severity: 'mild', observed_evidence: ['matting'] },
+  { name: 'Turf color stress', confidence: 'low', severity: 'mild', observed_evidence: ['uneven color'] },
+  { name: 'Seams visible', confidence: 'low', severity: 'mild', observed_evidence: ['seams'] },
+];
+const contractOf = (findings, over = {}) => buildDiagnosticReportContract({
+  photos: [{ photo_id: 'photo-1', quality: 'adequate', limitations: [] }], findings, products: [], compliance: {}, seasonal_context: '', ...over,
+});
+const rowOf = (contract, over = {}) => ({ id: 'diag-1', overall_score: 55, created_at: '2026-12-01T15:00:00Z', report_contract: JSON.stringify(contract), ...over });
+const report = (findings, over) => buildPublicLawnReport(rowOf(contractOf(findings), over));
+
+describe('findings that read the same are listed once', () => {
+  test('four stored findings read as two, and the watch list follows', () => {
+    const page = report(FOUR);
+    expect(page.findings.map((f) => f.name)).toEqual(['color and nutrient stress', 'a lawn condition we are monitoring']);
+    expect(page.watch_items).toHaveLength(2);
+    expect(page.primary_finding).toBe('color and nutrient stress');
+  });
+
+  test('the strongest finding speaks for the group with its own confidence', () => {
+    const lead = (findings) => report(findings).findings.map(({ name, severity, confidence }) => ({ name, severity, confidence }));
+    // A severe finding the photos only hint at never borrows the certainty of a mild one.
+    expect(lead([
+      { name: 'Turf color stress', confidence: 'high', severity: 'mild' },
+      { name: 'Yellowing turf', confidence: 'low', severity: 'severe' },
+    ])).toEqual([{ name: 'color and nutrient stress', severity: 'severe', confidence: 'low' }]);
+    expect(lead([
+      { name: 'Turf color stress', confidence: 'low', severity: 'mild' },
+      { name: 'Discolored blades', confidence: 'moderate', severity: 'mild' },
+    ])).toEqual([{ name: 'color stress', severity: 'mild', confidence: 'moderate' }]);
+  });
+
+  test('findings that read differently all stay, in order', () => {
+    expect(report([
+      { name: 'Chinch bug damage', confidence: 'high', severity: 'severe' },
+      { name: 'Broadleaf weeds', confidence: 'moderate', severity: 'moderate' },
+      { name: 'Thin turf', confidence: 'low', severity: 'mild' },
+    ]).findings.map((f) => f.name)).toEqual(['chinch bug activity', 'weed pressure', 'thinning turf']);
+  });
+
+  test('the stored contract keeps every finding with its evidence for staff', () => {
+    const contract = contractOf(FOUR);
+    const row = rowOf(contract);
+    buildPublicLawnReport(row);
+    expect(JSON.parse(row.report_contract)).toEqual(contract);
+    expect(contract.diagnosis.findings).toHaveLength(4);
+  });
+
+  test('staff edit the lines the customer reads, and hiding one hides every finding behind it', () => {
+    const row = rowOf(contractOf(FOUR));
+    const { findings } = describeEdits('lawn', row);
+    expect(findings).toEqual([
+      { name: 'Yellowing turf', label: 'color and nutrient stress', names: ['Yellowing turf', 'Turf color stress'] },
+      { name: 'Matted area', label: 'a lawn condition we are monitoring', names: ['Matted area', 'Seams visible'] },
+    ]);
+    const planned = planDraft({ type: 'lawn', row, body: { hidden_findings: findings[1].names }, buildPreview: buildPublicLawnReport });
+    expect(planned.error).toBeUndefined();
+    const page = buildPublicLawnReport({ ...row, staff_edits: { released: planned.draft } });
+    expect(page.findings.map((f) => f.name)).toEqual(['color and nutrient stress']);
+  });
+});
+
+describe('the watering line', () => {
+  const label = (over) => ({ product_id: 'P1', product_name: 'Synthetic product', category: 'fungicide', role: 'corrective', ...over });
+  const RESTRICTION = { irrigation_compliance: { assigned_days: ['Wednesday'], allowed_time_windows: ['before 10 AM'] } };
+
+  test('nothing applied and no restriction on file: no line in a new contract', () => {
+    expect(contractOf(FOUR).watering.customer_sequence).toBeNull();
+  });
+
+  test('a stored report that carries the old line with nothing applied stops showing it', () => {
+    const contract = contractOf(FOUR);
+    contract.watering.customer_sequence = OLD_LINE;
+    expect(buildPublicLawnReport(rowOf(contract)).watering).toEqual({ customer_sequence: null, restriction_summary: null });
+  });
+
+  test('a contract that does not say whether a product was applied keeps its line', () => {
+    const contract = contractOf(FOUR);
+    contract.watering.customer_sequence = OLD_LINE;
+    delete contract.treatment_rationale;
+    expect(buildPublicLawnReport(rowOf(contract)).watering.customer_sequence).toBe(OLD_LINE);
+  });
+
+  test('nothing applied with a restriction on file: the restriction stays', () => {
+    const page = buildPublicLawnReport(rowOf(contractOf(FOUR, { compliance: RESTRICTION })));
+    expect(page.watering.customer_sequence).toBe('You may water Wednesday only, before 10 AM.');
+    expect(page.watering.restriction_summary).toBe('You may water Wednesday only, before 10 AM.');
+  });
+
+  // Every rule for a product that WAS applied stays, in the builder and on the page.
+  test.each([
+    ['no watering directive on its label', label({ label_constraints: { confidence: 'db_authoritative', requires_label_review: false } }), {}],
+    ['a hold on its label', label({ label_constraints: { post_app_irrigation: 'hold 24h', confidence: 'db_authoritative', requires_label_review: false } }), RESTRICTION],
+    ['a water-in label', label({ label_constraints: { post_app_irrigation: 'water in after application', confidence: 'db_authoritative', requires_label_review: false } }), {}],
+    ['no reviewed label', label(), {}],
+  ])('a product applied with %s: its line reaches the page', (_case, product, compliance) => {
+    const contract = contractOf(FOUR, { products: [product], compliance });
+    expect(contract.watering.customer_sequence).toMatch(/irrigation|hold|Water in/);
+    expect(buildPublicLawnReport(rowOf(contract)).watering.customer_sequence).toBe(contract.watering.customer_sequence);
+  });
+});
