@@ -288,10 +288,19 @@ function applyAnchorDispositionGuard(anchor, revivedStatus, updates, refuseStaff
 // its lock may be reopened, so of two taps at once the second stops before any
 // write or message. extension_auto_granted_at records when a customer last
 // reopened it (the page's "expiration date was extended" line reads it).
-function claimExpiredAnchor(anchor, updates, onlyIfExpired) {
+// The call behind the quote is judged as the open row this makes it (some
+// verdicts spare an expired row): never text a link the page would refuse.
+async function claimExpiredAnchor(trx, anchor, updates, onlyIfExpired) {
   if (!onlyIfExpired) return;
+  const { callSideBlockedUnderLock, sendClaimLive } = require('../utils/estimate-claim-sql');
+  if (await callSideBlockedUnderLock(trx, { ...anchor, status: 'sent' })) {
+    const err = new Error('Estimate is blocked by its call.');
+    err.statusCode = 409;
+    err.code = 'OFF_CUSTOMER_SURFACE';
+    throw err;
+  }
   const timeRanOut = anchor.status === 'expired' || (anchor.expires_at && new Date(anchor.expires_at) < new Date());
-  if (!timeRanOut || anchor.archived_at || !EXTENDABLE_STATUSES.includes(anchor.status)) {
+  if (!timeRanOut || anchor.archived_at || sendClaimLive(anchor) || !EXTENDABLE_STATUSES.includes(anchor.status)) {
     const err = new Error('Estimate is no longer an expired one.');
     err.statusCode = 409;
     err.code = 'ESTIMATE_NOT_EXPIRED';
@@ -418,7 +427,7 @@ function clearPricingCachesForIds(ids) {
 
 function lockedAnchorColumns(refuseStaffLoss, refusePriceIncrease) {
   const cols = [
-    'status', 'expires_at', 'archived_at', 'price_locked_at', 'pricing_authority',
+    'status', 'expires_at', 'updated_at', 'archived_at', 'price_locked_at', 'pricing_authority',
     'estimate_data', 'disposition', 'disposition_source',
   ];
   if (refuseStaffLoss || refusePriceIncrease) {
@@ -546,7 +555,7 @@ async function extendEstimate({
         ['estimate-group-send', String(estimate.estimate_group_id)]);
       lockedGroup = await trx('estimates').where({ estimate_group_id: estimate.estimate_group_id })
         .orderBy('id').forUpdate().select(
-          'id', 'status', 'expires_at', 'archived_at', 'price_locked_at', 'pricing_authority', 'customer_id', 'address', 'property_id',
+          'id', 'status', 'expires_at', 'updated_at', 'archived_at', 'price_locked_at', 'pricing_authority', 'customer_id', 'address', 'property_id',
           'onetime_total', 'monthly_total', 'annual_total', 'estimate_data',
           'disposition', 'disposition_source', 'decline_reason', 'competitor_name', 'competitor_price',
         );
@@ -589,7 +598,7 @@ async function extendEstimate({
       throw err;
     }
     await assertExtensionDeliverable(trx, { ...estimate, ...anchor });
-    claimExpiredAnchor(anchor, updates, onlyIfExpired);
+    await claimExpiredAnchor(trx, anchor, updates, onlyIfExpired);
     await stripAnchorReturningWaiverInTx(trx, {
       estimate, anchor, updates, strippedIds: strippedReturningIds, refusePriceIncrease,
     });

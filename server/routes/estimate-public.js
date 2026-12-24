@@ -10,7 +10,7 @@ const { greetingFirstToken, estimateGreetingFirstToken, estimateGreetingFirstNam
 // TTL-aware "no LIVE delivery claim" predicate + marker fragments,
 // shared with the admin routes so every whole-blob write applies the same
 // rule (dependency-free module: partial test mocks can't blank a guard).
-const { DELIVERY_CLAIM_NOT_LIVE_SQL, REPRICE_PENDING_ABSENT_SQL, ADDRESS_UNVERIFIED_ABSENT_SQL, callSideBlockForEstimateData, estimateOffCustomerSurface } = require('../utils/estimate-claim-sql');
+const { DELIVERY_CLAIM_NOT_LIVE_SQL, REPRICE_PENDING_ABSENT_SQL, ADDRESS_UNVERIFIED_ABSENT_SQL, callSideBlockForEstimateData, estimateOffCustomerSurface, sendClaimLive } = require('../utils/estimate-claim-sql');
 const { lockCustomerComms, tryLockCustomerComms } = require('../utils/customer-comms-lock');
 const { applyContactNormalization } = require('../utils/intake-normalize');
 const { verifyStaffBearer } = require('../middleware/admin-auth');
@@ -20449,7 +20449,8 @@ router.post('/:token/extension-request', extensionRequestLimiter, async (req, re
     // r9b): when estimate-side invalidation could not be written, the
     // block lives on the call, and these routes would keep serving the
     // wrong lead's content until the scheduler drained the queue.
-    if (estimate && await callSideBlockForEstimateData(db, parseEstimateDataSafe(estimate), { estimateStatus: estimate?.status })) {
+    // Judged as the open row a reopen makes it: some verdicts spare an expired one.
+    if (estimate && await callSideBlockForEstimateData(db, parseEstimateDataSafe(estimate), { estimateStatus: 'sent' })) {
       return res.status(404).json({ error: 'Estimate not found' });
     }
     if (!estimate || !isEstimateExtensionRequestEligible(estimate)) return await answerNotExpired(res, estimate);
@@ -23199,9 +23200,10 @@ function isEstimateExtensionRequestEligible(estimate = {}, now = new Date()) {
   // #3804); the extension writes carry the same predicate for the window
   // between this read and the claim.
   if (estimateOffCustomerSurface(estimate)) return false;
-  if (['accepted', 'declined'].includes(estimate.status)) return false;
-  if (UNPUBLISHED_ESTIMATE_STATUSES.includes(estimate.status)) return false;
+  if (['accepted', 'declined', ...UNPUBLISHED_ESTIMATE_STATUSES].includes(estimate.status)) return false;
   if (!estimate.sent_at && !estimate.viewed_at) return false;
+  // The office is resending it right now: that send sets the new date.
+  if (sendClaimLive(estimate, now)) return false;
   if (estimate.status === 'expired') return true;
   return !!(estimate.expires_at && new Date(estimate.expires_at) < now);
 }
@@ -33748,7 +33750,8 @@ async function recordExpiredOpen({ req, ip, estimate, extensionOffered, isPdfRen
 // The 404 body for an expired estimate that passes
 // isEstimateExtensionRequestEligible, and the record of the open. The card's button is offered only when POST
 // /:token/extension-request would act on a tap: the gate is on, no fixed bid
-// blocks it, and the pricing-authority verdict passes (that POST answers the
+// blocks it, the pricing-authority verdict passes, and the call behind it would
+// not block the reopened row (that POST answers the
 // generic 404, no reopen, for any other row, so its
 // button would only fail). Every row the button is not offered for gets the
 // bare body, byte-identical to an unknown token's.
@@ -33756,7 +33759,8 @@ async function expiredEstimate404Body({ req, ip, estimate, isPdfRenderPass, docR
   const extension = require('../services/estimate-extension');
   const extensionOffered = featureGates.isEnabled('estimateExtensionRequest')
     && !(await extension.fixedBidBlocksExtension(db, estimate))
-    && await extension.extensionDeliverableUnderGate(db, estimate);
+    && await extension.extensionDeliverableUnderGate(db, estimate)
+    && !(await callSideBlockForEstimateData(db, parseEstimateDataSafe(estimate), { estimateStatus: 'sent' }));
   await recordExpiredOpen({ req, ip, estimate, extensionOffered, isPdfRenderPass, docRenderPin, verifiedStaffPreview });
   return extensionOffered ? expiredEstimateBody(estimate) : { error: 'Estimate not found' };
 }

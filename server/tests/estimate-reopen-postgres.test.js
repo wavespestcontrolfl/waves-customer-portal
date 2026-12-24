@@ -63,7 +63,7 @@ postgres('POST /:token/extension-request (PostgreSQL)', () => {
     if (!privateQa && !ci) throw new Error('Use a private QA or isolated CI database');
     admin = knex({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } });
     await admin.schema.createSchema(schema);
-    for (const table of ['estimates', 'estimate_followup_jobs', 'estimate_followup_sends']) {
+    for (const table of ['estimates', 'estimate_followup_jobs', 'estimate_followup_sends', 'call_log', 'leads']) {
       await admin.raw('CREATE TABLE ??.?? (LIKE public.?? INCLUDING ALL)', [schema, table, table]);
     }
     mockScoped = knex({
@@ -246,6 +246,7 @@ postgres('POST /:token/extension-request (PostgreSQL)', () => {
       ['a fixed date', { estimate_data: JSON.stringify({ proposal: { enabled: true, validThrough: '2026-11-04' } }) }],
       ['an accept', { status: 'accepted' }],
       ['an archive', { archived_at: new Date() }],
+      ['a staff resend', { status: 'sending', updated_at: new Date() }],
       ['a resend scheduled for later', { status: 'scheduled', expires_at: new Date(Date.now() + 9 * DAY_MS) }],
     ])('%s that lands between the check and the write: the generic 404, no reopen, nobody told', async (_label, change) => {
       const extension = require('../services/estimate-extension');
@@ -262,6 +263,56 @@ postgres('POST /:token/extension-request (PostgreSQL)', () => {
       expect(await rowOf(row)).toEqual(changed);
       expect(sendCustomerMessage).not.toHaveBeenCalled();
       expect(sendTemplate).not.toHaveBeenCalled();
+      expect(notifyAdmin).not.toHaveBeenCalled();
+    });
+  });
+
+  test('a send that crashed long ago still reopens; one in flight does not', async () => {
+    const crashed = await seed({ status: 'sending', updated_at: ago(3600000) });
+    await expectReopened(crashed, await tap(crashed));
+    const inFlight = await seed({ status: 'sending', updated_at: new Date() });
+    expect(await tap(inFlight)).toEqual({ status: 404, body: BARE });
+    expect(await rowOf(inFlight)).toEqual(inFlight);
+  });
+
+  describe('a quote drafted from a call', () => {
+    const { QUARANTINE_QUEUE_KEY } = require('../utils/estimate-claim-sql');
+    const settled = { processing_status: 'processed', metadata: '{}' };
+    // This verdict spares an expired row and blocks an open one.
+    const priceAgreed = { metadata: JSON.stringify({ [QUARANTINE_QUEUE_KEY]: { price_agreed: { reason: 'price_agreed_on_call' } } }) };
+    async function seedFromCall(call) {
+      const [{ id }] = await mockScoped('call_log').insert({ ...settled, ...call }).returning('id');
+      return { callId: id, row: await seed({ estimate_data: JSON.stringify({ estimatorEngine: { callLogId: id } }) }) };
+    }
+    // A bot user agent: the open is not recorded as a customer's.
+    const card = async (row) => (await fetch(`http://127.0.0.1:${server.address().port}/estimates/${row.token}/data`, {
+      headers: { 'user-agent': 'Googlebot/2.1', 'x-forwarded-for': '198.51.100.250' },
+    })).json();
+
+    test('a settled call: the card offers the button and the tap reopens it', async () => {
+      const { row } = await seedFromCall({});
+      expect(await card(row)).toMatchObject({ extensionRequestEligible: true, extensionSelfServe: true });
+      await expectReopened(row, await tap(row));
+    });
+
+    test('a call that would block the reopened page: no button, and the tap is the generic 404', async () => {
+      const { row } = await seedFromCall(priceAgreed);
+      expect(await card(row)).toEqual(BARE);
+      expect(await tap(row)).toEqual({ status: 404, body: BARE });
+      expect(await rowOf(row)).toEqual(row);
+    });
+
+    test('a block that lands on the call between the check and the write: the generic 404, no reopen, nobody told', async () => {
+      const extension = require('../services/estimate-extension');
+      const { callId, row } = await seedFromCall({});
+      const preflight = jest.spyOn(extension, 'extensionDeliverableUnderGate').mockImplementationOnce(async () => {
+        await mockScoped('call_log').where({ id: callId }).update(priceAgreed);
+        return true;
+      });
+      expect(await tap(row)).toEqual({ status: 404, body: BARE });
+      preflight.mockRestore();
+      expect(await rowOf(row)).toEqual(row);
+      expect(sendCustomerMessage).not.toHaveBeenCalled();
       expect(notifyAdmin).not.toHaveBeenCalled();
     });
   });
