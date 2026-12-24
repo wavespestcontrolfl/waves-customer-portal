@@ -1,15 +1,14 @@
-/** Part C of the commands from the glasses: a text, a cancellation, a house note, three questions answered by code, and
- * the answer to Waves' own question. Made-up customers, no model, no database. */
+/** Part C of the commands from the glasses: a text, a cancellation, a house note, and three questions answered by
+ * code. Made-up customers, no model, no database. */
 jest.mock('../models/db', () => jest.fn(() => { throw new Error('no database here'); }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const VoiceFast = require('../services/intelligence-bar/voice-fast');
-const Question = require('../services/intelligence-bar/voice-question');
 const World = require('./fixtures/ib-voice/world');
 
 const empty = Object.fromEntries(Object.entries(VoiceFast.SCHEMA.properties).map(([k, v]) => [k, v.type === 'number' ? 0 : v.type === 'boolean' ? false : '']));
-const check = (words, fields, { screen = '', exact, answer, customerId, visitId, technicianId = World.TECHNICIAN, find = World.find } = {}) => VoiceFast.ground({ ...empty, ...fields },
-  { words, exact, answer, customerId, visitId, screen: World.screenOf(screen), now: World.NOW, find, technicianId });
+const check = (words, fields, { screen = '', technicianId = World.TECHNICIAN, find = World.find } = {}) => VoiceFast.ground({ ...empty, ...fields },
+  { words, screen: World.screenOf(screen), now: World.NOW, find, technicianId });
 
 describe('a text: his own words, cut from what he said', () => {
   const text = (message, person = 'Jane Doe') => ({ action: 'text_customer', person, message });
@@ -54,15 +53,6 @@ describe('a text: his own words, cut from what he said', () => {
     ['words on both sides', "text Jane Doe we're late, send that to Tom", "we're late"],
   ])("%s is today's path", async (_why, words, message) => {
     expect(await check(words, text(message))).toMatchObject({ kind: 'full_bar', reason: 'message_not_exact' });
-  });
-  test('two people with that name: a question, and the answer picks one; no stored address goes to the model', async () => {
-    const first = "text Mary Smith I'm on my way to you";
-    const fields = text("I'm on my way to you", 'Mary Smith');
-    const asked = await check(first, fields);
-    expect(asked).toMatchObject({ kind: 'ask', reason: 'two_people', people: ['mary1', 'mary2'] });
-    const next = Question.together({ words: first, ...asked }, 'the second one');
-    expect(next).toEqual({ words: first, customerId: 'mary2' });
-    expect((await check(next.words, fields, { exact: first, customerId: 'mary2' })).toolUse.input).toEqual({ customer_id: 'mary2', message: "I'm on my way to you" });
   });
   test.each([
     ['text Mary Smith we are in Bradenton and running late', 'we are in Bradenton and running late', ''],
@@ -277,50 +267,6 @@ describe('three questions answered by code', () => {
     const find = { ...World.find, comingVisits: async () => [] }; // on the calendar, but held, moved away or done
     expect((await check('when is Jane Doe booked next', { action: 'next_visit', person: 'Jane Doe' }, { find })).reply).toBe('Jane Doe has no visit booked.');
     expect((await next('Mary Smith')).kind).toBe('ask');
-  });
-});
-
-describe("the answer to Waves' own question", () => {
-  test('a text has no place for a time in the answer to "which customer?"', async () => {
-    const answered = (answer) => check(`text I'm running late, ${answer}`, { action: 'text_customer', person: 'Jane Doe', message: "I'm running late" }, { exact: "text I'm running late", answer });
-    expect((await answered('Jane Doe')).toolUse.input).toEqual({ customer_id: 'jane', message: "I'm running late" });
-    expect(await answered('Jane Doe tomorrow morning')).toMatchObject({ kind: 'full_bar', reason: 'more_than_who' });
-  });
-  test('the visit he was asked about is the one that moves, or none', async () => {
-    const asked = await check('move Jane Doe', { action: 'move_visit', person: 'Jane Doe' });
-    expect(asked).toMatchObject({ kind: 'ask', reason: 'no_day', visitId: 'jane-pest' });
-    const answered = (visitId) => check('move Jane Doe, Friday at 3', { action: 'move_visit', person: 'Jane Doe', day: '2026-12-25', time: '15:00' }, { visitId });
-    expect((await answered('jane-pest')).toolUse.input.appointment_id).toBe('jane-pest');
-    expect(await answered('closed-meanwhile')).toMatchObject({ kind: 'full_bar', reason: 'visit_changed' });
-  });
-  test('a customer picked before does not cover somebody else he names now', async () => {
-    const move = (words, person) => check(words, { action: 'move_visit', person, day: '2026-12-25', time: '15:00' }, { customerId: 'mary2' });
-    expect(await move('move Mary Smith to Friday at 3, Jane Doe', 'Mary Smith')).toMatchObject({ kind: 'full_bar', reason: 'another_person_named' });
-    expect(await move('move Mary Smith, Jane to Friday at 3', 'Jane')).toMatchObject({ kind: 'full_bar', reason: 'another_person_named' });
-    expect(Question.together({ reason: 'no_day', words: 'move Mary Smith', choices: [], customerId: 'mary2' }, 'move Jane Doe to Friday')).toBeNull();
-  });
-  const question = (reason, over = {}) => ({ words: 'move Mary Smith to Tuesday at 2', action: 'move_visit', reason, choices: [], people: [], ...over });
-  const twins = { choices: ['Mary Smith, 4 Palm Ave, Sarasota', 'Mary Smith, 88 Lake Dr, Bradenton'], people: ['mary1', 'mary2'] };
-  test.each([
-    ['the one on Palm', 'mary1'], ['Bradenton', 'mary2'], ['the second one', 'mary2'], ['um the Bradenton one please', 'mary2'], ['Mary Smith on Lake Drive', 'mary2'], ['Palm Avenue in Sarasota', 'mary1'],
-  ])('"%s" is one of the two', (answer, customerId) => {
-    expect(Question.together(question('two_people', twins), answer)).toEqual({ words: 'move Mary Smith to Tuesday at 2', customerId });
-  });
-  test.each([['Mary Smith'], ['the third one'], ['Sarasota or Bradenton'], ['never mind'], ['no, Tom Nguyen'], ["cancel that, what's my next stop"],
-    ['Bradenton but wait until tomorrow'], ['the Bradenton one and make it 3'], ['Bradenton at 3'], ['the second one if she is home']])('"%s" picks none', (answer) => {
-    expect(Question.together(question('two_people', twins), answer)).toBeNull();
-  });
-  test('a day or a yes completes the command; an answer that replaces something is read by today\'s path', () => {
-    expect(Question.together(question('no_day', { words: 'move Jane Doe' }), 'Thursday at three')).toEqual({ words: 'move Jane Doe, Thursday at three' });
-    const onScreen = question('no_person', { words: 'move to Thursday', choices: ['Yes, Tom Nguyen'], people: ['tom'] });
-    expect(Question.together(onScreen, 'yes please')).toEqual({ words: 'move to Thursday', customerId: 'tom' });
-    expect(Question.together(onScreen, 'Jane Doe')).toEqual({ words: 'move to Thursday, Jane Doe' });
-    expect(Question.together(question('no_day', { customerId: 'mary2' }), 'Thursday')).toEqual({ words: 'move Mary Smith to Tuesday at 2, Thursday', customerId: 'mary2' }); // picked one question earlier
-    const four = question('two_people', { people: ['a', 'b', 'c', 'd'], choices: ['Mary Smith, 1 Oak Street', 'Mary Smith, 2 Elm Street', 'Mary Smith, 3 Fig Street', 'Mary Smith, 4 Bay Street'] });
-    expect(Question.together(four, 'the second one')).toBeNull(); // four are not read aloud, so there is no second
-    expect(Question.together(four, 'Elm Street')).toMatchObject({ customerId: 'b' });
-    expect(Question.together(question('day_unclear'), 'Wednesday')).toBeNull();
-    expect(Question.together(question('already_booked'), 'book another')).toBeNull();
   });
 });
 

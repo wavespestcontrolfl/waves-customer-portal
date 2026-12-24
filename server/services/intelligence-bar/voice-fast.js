@@ -17,7 +17,6 @@ const { classifyAppointmentType } = require('../appointment-tagger');
 const TaskContext = require('./task-context');
 const Spend = require('./voice-spend');
 const Words = require('./voice-words');
-const Question = require('./voice-question');
 const { saidExactly, withoutSaid } = require('./voice-exact');
 const { nextStop, mySchedule, nextVisit, clockText } = require('./voice-answers');
 const { unknownWords } = require('./voice-known-words');
@@ -144,26 +143,14 @@ function withoutHisWords(fields, words) {
 
 async function customerOnScreen(fields, words, screen, find) {
   if (!screen.customerId) return ask('no_person', 'Which customer?');
-  if (!fields.open_record && !fields.person) return { ...ask('no_person', `Do you mean ${screen.name}, the customer on your screen?`, [`Yes, ${screen.name}`]), people: [screen.customerId] };
+  if (!fields.open_record && !fields.person) return ask('no_person', `Do you mean ${screen.name}, the customer on your screen?`, [`Yes, ${screen.name}`]);
   // The model can miss a name he did say: then it is not the one on his screen.
   const said = ` ${norm(words)} `;
   const another = (await find.allCustomers()).some((c) => String(c.id) !== String(screen.customerId) && norm(nameOf(c)).includes(' ') && said.includes(` ${norm(nameOf(c))} `));
   return another ? bar('another_person_named') : { customer: { id: screen.customerId, name: screen.name } };
 }
 
-// The record he picked from the ones he was asked about. A name in his words that is not this customer's is somebody else.
-async function customerPicked(fields, words, find, chosenId) {
-  const everyone = await find.allCustomers();
-  const chosen = everyone.find((c) => String(c.id) === String(chosenId));
-  if (!chosen) return bar('person_not_found');
-  const said = ` ${norm(words)} `;
-  const another = everyone.some((c) => norm(nameOf(c)).includes(' ') && soundOf(nameOf(c)) !== soundOf(nameOf(chosen)) && said.includes(` ${norm(nameOf(c))} `));
-  const { exact, alike } = fields.person ? namedAs([chosen], fields, words) : { exact: [chosen], alike: [] };
-  return another || !(exact.length + alike.length || POINTS_AT_SCREEN.test(norm(fields.person)) || soundOf(fields.person) === soundOf(nameOf(chosen))) ? bar('another_person_named') : asCustomer(chosen);
-}
-
-async function findCustomer(fields, words, screen, find, chosenId) {
-  if (chosenId) return customerPicked(fields, words, find, chosenId);
+async function findCustomer(fields, words, screen, find) {
   if (!fields.person || POINTS_AT_SCREEN.test(norm(fields.person))) return customerOnScreen(fields, words, screen, find);
   if (!nameSaid(fields.person, words)) return bar('person_not_in_words');
   const everyone = await find.allCustomers();
@@ -181,7 +168,7 @@ async function findCustomer(fields, words, screen, find, chosenId) {
   const label = (c) => [nameOf(c), c.address_line1, c.city].filter(Boolean).join(', ');
   if (new Set(found.map(label)).size < found.length) return bar('people_look_the_same');
   if (found.length > CHOICES) return bar('too_many_people');
-  return { ...ask('two_people', `More than one customer is named ${fields.person}. Which one?`, found.map(label)), people: found.map((c) => c.id) };
+  return ask('two_people', `More than one customer is named ${fields.person}. Which one?`, found.map(label));
 }
 
 // Words that name a visit in a way this file does not follow ("her March visit", "the last one", "both visits"). Without
@@ -397,7 +384,7 @@ const BUILD = {
     return reply(nextVisit(customer, visits, fields.service, (v) => sameService(v, fields.service)));
   },
   async move_visit(fields, { said, visit }) {
-    if (!said.day && !said.time) return { ...ask('no_day', 'What day and time should it move to?'), visitId: visit.id };
+    if (!said.day && !said.time) return ask('no_day', 'What day and time should it move to?');
     return call('reschedule_appointment', { appointment_id: visit.id, new_date: said.day || visit.date, new_time_window: said.time });
   },
   async book_visit(fields, { said, customer, words, now, find }) {
@@ -409,7 +396,7 @@ const BUILD = {
     return await alreadyBooked(fields, words, await find.openVisits(customer.id, now)) || call('create_appointment', { customer_id: customer.id, scheduled_date: said.day, service_type: fields.service, time_window: said.time });
   },
   async assign_technician(fields, { visit, words }) {
-    if (!fields.technician) return { ...ask('no_technician', 'Which technician?'), visitId: visit.id };
+    if (!fields.technician) return ask('no_technician', 'Which technician?');
     if (!saidIn(fields.technician, words)) return bar('technician_not_in_words');
     return call('assign_technician', { service_ids: [visit.id], technician_name: fields.technician });
   },
@@ -461,7 +448,6 @@ async function addVisits(fields, ctx, find) {
   if (!ON_A_VISIT.has(fields.action)) return null;
   const picked = pickVisit(ctx.visits, fields, { ...ctx.said, pointed, next: NEXT_VISIT.test(norm(ctx.words)) }, ctx.screen);
   ctx.visit = picked.visit;
-  if (ctx.visitId && picked.visit && String(picked.visit.id) !== String(ctx.visitId)) return bar('visit_changed'); // the one he was asked about is gone
   return picked.visit ? null : picked;
 }
 
@@ -588,19 +574,16 @@ function notFollowed(fields, left) {
   return notUsed(fields) ? 'field_not_used' : null;
 }
 
-// The customer of a command. For a text or a note his own words are taken out first, and an answer may only have said who.
+// The customer of a command. For a text or a note his own words are taken out first.
 const NOT_EXACT = { text_customer: 'message_not_exact', house_note: 'note_not_exact' };
-async function whoIsMeant(fields, { words, answer, customerId, screen, find }) {
+async function whoIsMeant(fields, { words, screen, find }) {
   const request = withoutHisWords(fields, words);
   if (request === null) return bar(NOT_EXACT[fields.action] || 'message_not_exact');
-  const person = await findCustomer(fields, request, screen, find, customerId);
-  const more = person.customer && NOT_EXACT[fields.action] && answer && !customerId && !Question.onlyWho(answer, Object.values(person.customer).join(' '));
-  return more ? bar('more_than_who') : person;
+  return findCustomer(fields, request, screen, find);
 }
 
 /** The model's fields checked against the words: { kind: 'action', toolUse } | { kind: 'ask', question, choices } | { kind: 'full_bar', reason }. */
-// `exact`, `answer`, `customerId`: when he answered a question, the first command as he said it, the answer, and the customer he picked.
-async function ground(heard, { words, exact = words, answer, customerId, visitId, screen, now, find = LOOKUPS, technicianId }) {
+async function ground(heard, { words, screen = {}, now = new Date(), find = LOOKUPS, technicianId }) {
   const fields = cleaned(heard);
   const left = leftOver(fields, words);
   const unread = notFollowed(fields, left);
@@ -608,10 +591,10 @@ async function ground(heard, { words, exact = words, answer, customerId, visitId
   if (STOCK[fields.action]) return groundStock(fields, words, now);
   if (OWN_DAY.has(fields.action)) return groundOwnDay(fields, words, { now, find, technicianId });
   if (!ANSWERS.has(fields.action) && notAnOrder(fields, words)) return bar('not_an_order');
-  const person = await whoIsMeant(fields, { words, answer, customerId, screen, find });
+  const person = await whoIsMeant(fields, { words, screen, find });
   if (!person.customer) return person;
   if (!onlyWhere(left, person.customer)) return bar('words_left_over');
-  const ctx = { ...person, exact, words: withoutStreet(fields, words, person.customer), screen, now, find, said: {}, visitId };
+  const ctx = { ...person, exact: words, words: withoutStreet(fields, words, person.customer), screen, now, find, said: {} };
   if (WITH_A_DAY.has(fields.action)) {
     ctx.said = readSaid(fields, ctx.words, now);
     if (ctx.said.kind) return ctx.said;
@@ -659,21 +642,18 @@ function talkedAbout(fields, history) {
 }
 
 /** One spoken command. Never throws: any failure is today's path. */
-async function run({ words: heard, pageData, history = [], thread, taskId = null, now = new Date(), actorId, technicianId }) {
+async function run({ words, pageData, history = [], taskId = null, now = new Date(), technicianId }) {
   let id = null;
   try {
-    if (String(heard).length > MAX_WORDS) return bar('too_long');
+    if (String(words).length > MAX_WORDS) return bar('too_long');
+    if (asked(history)) return bar('answers_a_question');
     const screen = await screenRecord(pageData);
-    const command = asked(history) ? await Question.finished(actorId, thread, heard, screen) : { words: heard };
-    if (!command) return bar('answers_a_question');
-    const decided = await decide(command.words, { screen, taskId, now });
+    const decided = await decide(words, { screen, taskId, now });
     id = decided.id;
     if (!decided.fields) return { ...bar(decided.reason), id };
     const { action } = decided.fields;
-    // The answer to a question finishes the command it was asked about, and no other.
-    const changed = command.action ? action !== command.action : talkedAbout(decided.fields, history);
-    if (changed) return { ...bar('follows_the_conversation'), id, action };
-    return { ...(await ground(decided.fields, { ...command, screen, now, technicianId })), id, action, words: command.words, customerId: command.customerId, on: Question.onScreen(screen) };
+    if (talkedAbout(decided.fields, history)) return { ...bar('follows_the_conversation'), id, action };
+    return { ...(await ground(decided.fields, { words, screen, now, technicianId })), id, action };
   } catch (err) {
     logger.warn(`[ib-voice-fast] short path failed (${err?.code || err?.name || 'error'})`);
     return { ...bar('error'), id };
@@ -688,9 +668,9 @@ async function record(result, { outcome, reason = result.reason, startedAt }) {
 }
 
 /** A question or an answer of the short path as the bar's reply, or null when it is neither. */
-function spokenReply({ kind, question, choices, people, reply: answer, reason, action, words, customerId, visitId, on }) {
+function spokenReply({ kind, question, choices, reply: answer, reason, action }) {
   const none = { pendingActions: [], toolActivity: [] };
-  if (kind === 'ask') return { response: question, choices, ...none, spokenAsk: { reason, action, words, people, customerId, visitId, on } };
+  if (kind === 'ask') return { response: question, choices, ...none, spokenAsk: { reason, action } };
   return kind === 'answer' ? { response: answer, ...none } : null;
 }
 
