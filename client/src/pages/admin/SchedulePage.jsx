@@ -5491,7 +5491,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             {" "}
             <section style={{ ...sectionStyle, order: 2 }}>
               {" "}
-              <h2 data-editor-section="location" tabIndex={-1} style={sectionTitleStyle}>Location</h2><VisitAddressAsk className="mb-3" visitId={service.id} customerId={service.customerId || service.customer_id} status={service.status} onChanged={onAddressChanged} />{" "}
+              <h2 data-editor-section="location" tabIndex={-1} style={sectionTitleStyle}>Location</h2><VisitAddressAsk className="mb-3" visitId={service.id} customerId={service.customerId} status={service.status} onChanged={onAddressChanged} />{" "}
               <label style={labelStyle}>Appointment location</label>{" "}
               <div
                 style={{

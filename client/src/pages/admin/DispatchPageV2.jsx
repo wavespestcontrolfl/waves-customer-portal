@@ -959,8 +959,7 @@ export default function DispatchPageV2({
     return () => { active = false; };
   }, [continueProjectId, projectTypesRegistry, projectTypesRetry]);
   const [rescheduleService, setRescheduleService] = useState(null);
-  const [editingService, setEditingService] = useState(null);
-  const onAddressChanged = (visit) => showChangedAddress(visit, { date, fetchSchedule, setScheduleRefreshKey, setDetailService, setEditingService });
+  const [editingService, setEditingService] = useState(null); const onAddressChanged = (visit) => showChangedAddress(visit, { date, fetchSchedule, setScheduleRefreshKey, setDetailService, setEditingService });
   const [detailService, setDetailService] = useState(null);
   // The phone stop menu (owner 2026-12-03): one at a time, held here so a list refresh cannot drop it mid-tap.
   const [stopMenuService, setStopMenuService] = useState(null);
