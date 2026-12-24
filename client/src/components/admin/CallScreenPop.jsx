@@ -50,8 +50,9 @@ function buildMoveUrl(visit) {
 
 const countLabel = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
-function callBarItems({ callerName, address, visitCount, questionCount }) {
+function callBarItems({ callerName, address, visitCount, questionCount }, status) {
   return [
+    { id: 'status', label: status },
     { id: 'name', Icon: User, label: callerName },
     address && { id: 'address', Icon: MapPin, label: address },
     visitCount > 0 && { id: 'visits', Icon: CalendarCheck, label: countLabel(visitCount, 'visit') },
@@ -67,25 +68,23 @@ function CallStatus({ activeCall, elapsedSec }) {
   return <strong className="call-status u-nums">{barStatusText(activeCall.state, elapsedSec)}</strong>;
 }
 
-// MOCKUP ONLY: 'x' | 'tap' | 'words'. The losing versions go once Adam picks one.
-const barStyle = () => window.__CALL_BAR || 'x';
-
-// On a phone the caller's facts slide past in the Schedule ticker, so nothing is cut off. A computer has room for them all.
-function ThinCallBar({ isMobile, activeCall, items, elapsedSec, open, onToggle, onDismiss }) {
-  const style = barStyle();
+// On a phone the call and the caller's facts slide past on one line in the Schedule ticker, so nothing is cut off.
+// A computer has room for them all. A tap anywhere but the X opens the caller; the phone is the button a keyboard reaches.
+function ThinCallBar({ isMobile, activeCall, items, open, onToggle, onDismiss }) {
+  const onTap = () => {
+    // The ticker holds still while focused, and the tap focused it.
+    document.activeElement?.blur();
+    onToggle();
+  };
   return (
     <div role="region" aria-label="Active inbound call bar" data-testid="call-screen-pop-bar" data-phone={isMobile || undefined} className="call-bar">
-      <CallMark state={activeCall.state} />
-      <div className="call-bar__facts" onClick={style === 'tap' ? onToggle : undefined}>
-        <CallStatus activeCall={activeCall} elapsedSec={elapsedSec} />
+      <button type="button" aria-label={open ? 'Minimize call' : 'Open call'} onClick={onToggle} className="call-bar__open u-focus-ring"><CallMark state={activeCall.state} /></button>
+      <div className="call-bar__facts" data-testid="call-screen-pop-facts" onClick={onTap}>
         {isMobile
           ? <StatusTicker items={items} label="Caller summary" />
-          : <div className="call-bar__row">{items.map((item) => <StatusItem key={item.id} item={item} />)}</div>}
+          : items.map((item) => <StatusItem key={item.id} item={item} />)}
       </div>
-      {style !== 'tap' && <Button density="comfortable" onClick={onToggle}>{open ? 'Minimize' : 'Open'}</Button>}
-      <Button density="comfortable" variant="ghost" onClick={onDismiss} aria-label="Dismiss call screen-pop" className={style === 'words' ? undefined : 'call-x'}>
-        {style === 'words' ? 'Dismiss' : <X size={20} aria-hidden="true" />}
-      </Button>
+      <Button density="comfortable" variant="ghost" onClick={onDismiss} aria-label="Dismiss call screen-pop" className="call-x"><X size={20} aria-hidden="true" /></Button>
     </div>
   );
 }
@@ -256,7 +255,7 @@ export default function CallScreenPop({ isMobile = false }) {
 
   return (
     <div style={{ fontFamily: 'Roboto, sans-serif' }} data-testid="call-screen-pop-root">
-      <ThinCallBar isMobile={isMobile} activeCall={activeCall} items={callBarItems(view)} elapsedSec={elapsedSec} open={open} onToggle={() => setOpen((v) => !v)} onDismiss={dismiss} />
+      <ThinCallBar isMobile={isMobile} activeCall={activeCall} items={callBarItems(view, barStatusText(activeCall.state, elapsedSec))} open={open} onToggle={() => setOpen((v) => !v)} onDismiss={dismiss} />
       {open && <ScreenPopDrawer isMobile={isMobile} activeCall={activeCall} elapsedSec={elapsedSec} detail={detail} loadingDetail={loadingDetail} callerName={callerName} callerType={callerType} address={address} onClose={() => setOpen(false)} onSelectProperty={selectProperty} onNavigate={onNavigate} />}
     </div>
   );

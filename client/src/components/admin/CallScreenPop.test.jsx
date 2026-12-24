@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act, cleanup, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import CallScreenPop from './CallScreenPop';
 
@@ -272,7 +272,8 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
 
     renderPop({ initialUrl: `/admin/schedule?callPop=${newCallerDetail.call_id}`, isMobile: true });
 
-    expect(await screen.findAllByText('Call ended')).toHaveLength(2);
+    const endedDrawer = await screen.findByTestId('call-screen-pop-drawer');
+    expect(await within(endedDrawer).findByText('Call ended')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Enter address to see 5 best slots' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Book' })).toBeInTheDocument();
     // callPop query param stripped cleanly
@@ -302,7 +303,13 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
     renderPop({ isMobile: true });
     await screen.findByText('Questions', { selector: 'h3' });
     const facts = [...document.querySelectorAll('[data-ticker-primary] .schedule-status-item')].map((el) => el.textContent);
-    expect(facts).toEqual(['Tom Miller', '1240 Palm Ct, Bradenton, 34211', '1 visit', '2 questions']);
+    expect(facts[0]).toMatch(/^Live call \d+:\d\d$/);
+    expect(facts.slice(1)).toEqual(['Tom Miller', '1240 Palm Ct, Bradenton, 34211', '1 visit', '2 questions']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize call screen-pop' }));
+    expect(screen.queryByTestId('call-screen-pop-drawer')).toBeNull();
+    fireEvent.click(screen.getByTestId('call-screen-pop-facts'));
+    expect(screen.getByTestId('call-screen-pop-drawer')).toBeInTheDocument();
   });
 
   it('keeps a dismissed call dismissed after the app restarts and when the same call signals again', async () => {

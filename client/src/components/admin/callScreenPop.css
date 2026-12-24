@@ -18,14 +18,15 @@
 .call-bar[data-phone] {
   top: calc(52px + env(safe-area-inset-top));
   left: 0;
-  gap: 8px;
-  min-height: 60px;
-  padding: 7px 8px 7px 16px;
+  gap: 4px;
+  padding: 2px 8px;
 }
-.call-bar__facts { display: flex; flex: 1; align-items: center; gap: 20px; min-width: 0; }
-.call-bar[data-phone] .call-bar__facts { flex-direction: column; align-items: stretch; gap: 2px; }
+.call-bar__open { display: grid; flex: none; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 10px; background: transparent; cursor: pointer; }
+.call-bar__facts { display: flex; flex: 1; align-items: center; gap: 20px; min-width: 0; min-height: 44px; overflow: hidden; cursor: pointer; }
+/* The live call is yellow with a navy phone, in both themes. */
+[data-testid="call-screen-pop-root"] .phone-drive-car { color: var(--waves-gold-ink); background: var(--waves-gold); }
+[data-testid="call-screen-pop-root"] .phone-drive-car::after { border-color: var(--waves-gold-border); }
 .call-status { flex: none; font-size: 14px; font-weight: 700; line-height: 1.35; white-space: nowrap; color: var(--waves-navy); }
-.call-bar__row { display: flex; gap: 20px; min-width: 0; overflow: hidden; }
 [data-testid="call-screen-pop-root"] .phone-drive-car[data-still]::after { animation: none; }
 .call-x.call-x { flex: none; width: 44px; min-width: 44px; padding: 0; color: var(--waves-navy); }
 .call-drawer {

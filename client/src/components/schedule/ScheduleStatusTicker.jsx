@@ -121,7 +121,7 @@ export function StatusItem({ item }) {
       )}
       title={item.title}
     >
-      <Icon size={15} strokeWidth={1.9} aria-hidden="true" className="schedule-status-item__icon" />
+      {Icon && <Icon size={15} strokeWidth={1.9} aria-hidden="true" className="schedule-status-item__icon" />}
       <span>{item.label}</span>
     </span>
   );
