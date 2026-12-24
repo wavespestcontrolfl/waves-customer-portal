@@ -57,7 +57,7 @@ describe("NamedSearchesTable", () => {
         }}
       />,
     );
-    expect(screen.getByText('Not tracked: add "lawn care" under Edit keywords')).toBeInTheDocument();
+    expect(screen.getByText('Not tracked: add "lawn care" under Keywords')).toBeInTheDocument();
   });
 });
 
@@ -90,7 +90,7 @@ describe("stale rows", () => {
 
   it("a keyword removed from the scan keeps its numbers and says they will not update", () => {
     const row = search({ keyword: "lawn care", tracked: false });
-    expect(scannedText(row)).toBe('10/4, no longer tracked: add "lawn care" under Edit keywords');
+    expect(scannedText(row)).toBe('10/4, no longer tracked: add "lawn care" under Keywords');
     render(<NamedSearchesTable data={{ searches: [row], weeklyScanBlockedBy: [] }} />);
     expect(screen.getByText("3.2")).toBeInTheDocument();
     expect(screen.getByText(/no longer tracked/)).toBeInTheDocument();

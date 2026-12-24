@@ -197,14 +197,14 @@ describe("Links, Overview", () => {
   it("keeps the link scan and the link totals off the other Links tabs", async () => {
     answer({ "/admin/seo/backlinks": { total: 7, citations: [], citationStats: { total: 0 } } });
     renderPage("?view=backlinks");
-    expect(await screen.findByRole("button", { name: "Scan Backlinks" })).toBeInTheDocument();
-    expect(screen.getByText("Total Links")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Scan" })).toBeInTheDocument();
+    expect(screen.getByText("Total links")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Citations" }));
-    expect(await screen.findByText("Directory Citations (0)")).toBeInTheDocument();
+    expect(await screen.findByText("Directory citations (0)")).toBeInTheDocument();
     expect(screen.queryByRole("searchbox", { name: "Search citations" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Scan Backlinks" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Total Links")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Scan" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Total links")).not.toBeInTheDocument();
   });
 });
 

@@ -50,7 +50,7 @@ function positionText(search) {
 // the scan list keeps its old numbers but says they will not update.
 export function scannedText(search) {
   const { current, tracked, keyword } = search;
-  const untracked = `add "${keyword}" under Edit keywords`;
+  const untracked = `add "${keyword}" under Keywords`;
   if (!current) return tracked ? "Not scanned yet" : `Not tracked: ${untracked}`;
   const date = shortDate(current.scanDate);
   return tracked ? date : `${date}, no longer tracked: ${untracked}`;

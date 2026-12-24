@@ -154,18 +154,16 @@ function SyncHealthCard() {
   );
 }
 function SeoAdvisorRunBar({ lastRun, generating, onRun }) {
-  const lastRunText = lastRun
-    ? `Last run ${formatETDateOnly(String(lastRun).slice(0, 10), { month: "long", day: "numeric", year: "numeric" })}`
-    : "No SEO reports yet";
+  const lastRunDate = lastRun && formatETDateOnly(String(lastRun).slice(0, 10), { month: "long", day: "numeric", year: "numeric" });
   return (
     <UiCard className="flex flex-wrap items-center justify-between gap-3 p-4">
       <div className="text-ui-body text-ink-secondary">
-        <div className="text-ink-primary">{lastRunText}.</div>
+        {lastRunDate && <div className="text-ink-primary">Last run {lastRunDate}.</div>}
         <div>Runs only when you press the button.</div>
       </div>
       {onRun && (
         <Button onClick={onRun} disabled={generating}>
-          {generating ? "Syncing & generating..." : "Sync GSC & Generate Report"}
+          {generating ? "Regenerating..." : "Regenerate"}
         </Button>
       )}
     </UiCard>
@@ -285,7 +283,7 @@ function AdvisorTab() {
           <div className="[flex:1]">
             {" "}
             <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:4px]">
-              SEO Grade
+              SEO grade
             </div>{" "}
             <div className="text-ui-body text-zinc-900 [line-height:1.5]">
               {data.overall_assessment}
@@ -524,42 +522,38 @@ function GeoGridTab() {
             </option>
           ))}
         </Select>
-        <Button
-          onClick={openKwEditor}
-          title="Edit the tracked keywords"
-        >
-          Edit keywords
-        </Button>
-        <Select
-          className="!w-auto"
-          value={scanGridSize}
-          onChange={(e) => setScanGridSize(Number(e.target.value))}
-          title="Grid size for the next scan (N×N pins per office)"
-        >
-          {(cfg.gridSizeOptions || [cfg.gridSize]).map((n) => (
-            <option key={n} value={n}>
-              {n}×{n}
-            </option>
-          ))}
-        </Select>
-        <Button onClick={runScan} disabled={running || cfg.gated}>
-          {running ? "Scanning…" : "Run scan"}
-        </Button>
-        <Button
-          onClick={downloadCsv}
-          disabled={!pins.length}
-          title="Export this heat map to CSV"
-        >
-          Export
-        </Button>
+        {/* Three actions stay on one row at every width; the row scrolls when it is too narrow. */}
+        <div className="u-scroll-strip flex gap-2 items-center max-w-full max-md:w-full [&>*]:shrink-0 [&>*]:whitespace-nowrap -m-1 p-1">
+          <Button onClick={openKwEditor} title="Edit the tracked keywords">
+            Keywords
+          </Button>
+          <Select
+            className="!w-auto"
+            value={scanGridSize}
+            onChange={(e) => setScanGridSize(Number(e.target.value))}
+            title="Grid size for the next scan (N×N pins per office)"
+          >
+            {(cfg.gridSizeOptions || [cfg.gridSize]).map((n) => (
+              <option key={n} value={n}>
+                {n}×{n}
+              </option>
+            ))}
+          </Select>
+          <Button onClick={runScan} disabled={running || cfg.gated}>
+            {running ? "Scanning…" : "Scan"}
+          </Button>
+          <Button onClick={downloadCsv} disabled={!pins.length} title="Export this heat map to CSV">
+            Export
+          </Button>
+        </div>
         {cfg.gated && <span className="text-zinc-700 text-ui-body">Scans are switched off.</span>}
         <div className="[margin-left:auto] inline-flex rounded-sm overflow-hidden border-hairline border-zinc-200">
-          {["grid", "map"].map((v) => (
+          {[["grid", "Grid"], ["map", "Map"]].map(([v, label]) => (
             <Button
               key={v}
               onClick={() => setView(v)} aria-pressed={view === v}
             >
-              {v}
+              {label}
             </Button>
           ))}
         </div>
@@ -757,8 +751,8 @@ function MonitorTable({ title, rows, count, accent }) {
           <THead>
             <TR>
               <TH>Page</TH>
-              <TH className="text-right u-nums">Pos Before</TH>
-              <TH className="text-right u-nums">Pos Now</TH>
+              <TH className="text-right u-nums">Pos before</TH>
+              <TH className="text-right u-nums">Pos now</TH>
               <TH className="text-right u-nums">Change</TH>
               <TH className="text-right u-nums">Clicks</TH>
               <TH className="text-right u-nums">Imp</TH>
@@ -791,8 +785,8 @@ function MonitorTable({ title, rows, count, accent }) {
                       </div>
                     )}
                   </TD>
-                  <TD data-label="Pos Before" className="text-right u-nums">{p.pos_before ?? "—"}</TD>
-                  <TD data-label="Pos Now" className="text-right u-nums text-zinc-900">
+                  <TD data-label="Pos before" className="text-right u-nums">{p.pos_before ?? "—"}</TD>
+                  <TD data-label="Pos now" className="text-right u-nums text-zinc-900">
                     {p.pos_now ?? "—"}
                   </TD>
                   <TD data-label="Change"
@@ -877,7 +871,7 @@ function RankingsMonitorTab() {
       <div className="flex [gap:4px] bg-zinc-100 rounded-md [padding:3px]">
         {[7, 28, 90].map((p) => (
           <Button key={p} onClick={() => setPeriod(p)} aria-pressed={period === p}>
-            {p === 7 ? "7 Days" : p === 28 ? "28 Days" : "3 Months"}
+            {p}d
           </Button>
         ))}
       </div>
@@ -935,12 +929,12 @@ function RankingsMonitorTab() {
           sub={deltaSub(s.impressions_delta)}
         />
         <KpiCard
-          label="Avg Position"
+          label="Avg position"
           value={s.avg_position ?? "—"}
           sub={deltaSub(s.avg_position_delta, true)}
         />
         <KpiCard
-          label="Pages Tracked"
+          label="Pages tracked"
           value={(s.pages_tracked || 0).toLocaleString()}
           sub={deltaSub(s.pages_tracked_delta)}
         />
@@ -1004,7 +998,7 @@ function BacklinkStatsRow({ data }) {
   {/* Stats */}
   <div className="seo-kpi-grid-5 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(5,_1fr)] [gap:10px]">
     {" "}
-    <KpiCard label="Total Links" value={data.total || 0} />{" "}
+    <KpiCard label="Total links" value={data.total || 0} />{" "}
     <KpiCard
       label="Critical"
       value={data.critical || 0}
@@ -1115,7 +1109,7 @@ function BacklinkOverviewPanel({ data, sevColor }) {
         <UiCard className="p-6">
           {" "}
           <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Anchor Text Distribution
+            Anchor text distribution
           </div>
           {Object.entries(data.anchorDistribution).map(([type, count]) => (
             <div
@@ -1152,7 +1146,7 @@ function BacklinkOverviewPanel({ data, sevColor }) {
         <UiCard className="p-6">
           {" "}
           <div className="text-ui-body font-medium text-alert-fg [margin-bottom:12px]">
-            Toxic Links
+            Toxic links
           </div>
           {data.recentToxic.map((l, i) => (
             <div
@@ -1179,13 +1173,13 @@ function BacklinkOverviewPanel({ data, sevColor }) {
       {(data.recentlyLost || []).length > 0 && (
         <UiCard className="p-6">
           <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Recently Lost Links
+            Recently lost links
           </div>
           <div className="overflow-x-auto">
             <Table layout="records" className="[width:100%] [border-collapse:collapse]">
               <THead>
                 <TR>
-                  <TH>Source Domain</TH>
+                  <TH>Source domain</TH>
                   <TH className="text-right u-nums">DR</TH>
                   <TH>Anchor</TH>
                   <TH>Target</TH>
@@ -1238,7 +1232,7 @@ function BacklinkGapsPanel({ data }) {
     <UiCard className="p-6">
       {" "}
       <div className="text-ui-body font-medium text-zinc-700 [margin-bottom:12px]">
-        Competitor Gap Opportunities ({(data.competitorGaps || []).length})
+        Competitor gap opportunities ({(data.competitorGaps || []).length})
         {data.newGapsSince7d > 0 && (
           <span className="[margin-left:8px] [padding:2px_8px] rounded-sm text-ui-body font-medium text-zinc-900 [background:var(--waves-tint-success-bg)]">
             {data.newGapsSince7d} new this week
@@ -1312,7 +1306,7 @@ function LlmHeaderCard({ llmDash, llmError, llmScanning, scanError, handleLlmSca
             onClick={handleLlmScan}
             disabled={llmScanning}
           >
-            {llmScanning ? "Scanning…" : "Run Scan"}
+            {llmScanning ? "Scanning…" : "Scan"}
           </Button>
         )}
       </div>
@@ -1921,7 +1915,7 @@ function CitationsPanel({ data, canRunSeoActions, editor }) {
   return (
     <UiCard className="p-6">
       <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-        Directory Citations ({stats.total || 0})
+        Directory citations ({stats.total || 0})
       </div>
       <div className="flex flex-wrap [gap:8px] [margin-bottom:12px]">
         {CITATION_STATES.map(([key, label, color]) => (
@@ -2038,7 +2032,7 @@ function BacklinksTab({ subTab }) {
     <div className="flex flex-col [gap:16px]">
       {subTab === "overview" && canRunSeoActions && (
         <Button onClick={handleScan} disabled={scan.busy} className="self-end">
-          {scan.busy ? "Scanning..." : "Scan Backlinks"}
+          {scan.busy ? "Scanning..." : "Scan"}
         </Button>
       )}
       {scan.error && <ActionFeedback error>{scan.error}</ActionFeedback>}
@@ -2349,7 +2343,7 @@ function LinkBuildingBoard({ canRun }) {
           <div className="flex [gap:8px]">
             <MobileCreateAction hideOnMobile={view === "approvals"} onClick={() => setAdding((a) => !a)}>+ Add prospect</MobileCreateAction>
             <Button onClick={runVerify} disabled={busy}>
-              {busy ? "Verifying..." : "Verify now"}
+              {busy ? "Verifying..." : "Verify"}
             </Button>
           </div>
         )}
@@ -5200,7 +5194,7 @@ function RefreshAuditTab() {
   const qa = useSeoAction();
   const [enq, setEnq] = useState({}); // blogPostId -> 'queuing'|'queued'|'error'|'no_gsc'
   const [enqErr, setEnqErr] = useState({}); // blogPostId -> why the page was not queued (shown under its button)
-  // Queue refresh + Run QA batch POST to requireAdmin routes — non-admins (tech/
+  // Queue and Score POST to requireAdmin routes — non-admins (tech/
   // CSR) can VIEW the ranking but would only get a 403, so hide the actions.
   const isAdmin = isAdminUser();
   // publishedOnly: the audit only ranks published pages — don't spend the
@@ -5278,7 +5272,7 @@ function RefreshAuditTab() {
             title="Score up to 100 unscored pages with the Content QA gate, then re-rank"
             className="whitespace-nowrap max-sm:w-full"
           >
-            {qa.busy ? "Scoring…" : "Run QA batch"}
+            {qa.busy ? "Scoring…" : "Score"}
           </Button>
         )}
       </div>
@@ -5385,7 +5379,7 @@ function RefreshAuditTab() {
                             ].includes(st)}
                             className="whitespace-nowrap"
                           >
-                            {st === "already" ? enqErr[c.blogPostId] : QUEUE_LABEL[st] || "Queue refresh"}
+                            {st === "already" ? enqErr[c.blogPostId] : QUEUE_LABEL[st] || "Queue"}
                           </Button>
                           {QUEUE_REFUSED.includes(st) && (
                             <div className="text-ui-body text-ink-secondary [white-space:normal]">{enqErr[c.blogPostId]}</div>
@@ -5472,7 +5466,7 @@ function BySiteTab() {
       </div>
       <div className="seo-kpi-grid-4 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(4,_1fr)] [gap:12px]">
         <KpiCard
-          label="Inbound Calls"
+          label="Inbound calls"
           value={num(t.calls)}
           sub={{
             text: `${num(t.missedCalls)} missed`,
@@ -5488,14 +5482,14 @@ function BySiteTab() {
           }}
         />
         <KpiCard
-          label="Site Calls"
+          label="Site calls"
           value={num(t.siteCalls)}
           sub={{
             text: "attributed to a fleet domain",
           }}
         />
         <KpiCard
-          label="Site Leads"
+          label="Site leads"
           value={num(t.siteLeads)}
           sub={{
             text: "attributed to a fleet domain",
@@ -5504,7 +5498,7 @@ function BySiteTab() {
       </div>
       <UiCard className="p-6">
         <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-          Calls + Leads by Site
+          Calls + leads by site
         </div>
         <div className="overflow-x-auto">
           <Table layout="records" className="[width:100%] [border-collapse:collapse]">
@@ -5514,8 +5508,8 @@ function BySiteTab() {
                 <TH>Lane</TH>
                 <TH className="text-right u-nums">Calls</TH>
                 <TH className="text-right u-nums">Missed</TH>
-                <TH className="text-right u-nums">Form Leads</TH>
-                <TH className="text-right u-nums">Call Leads</TH>
+                <TH className="text-right u-nums">Form leads</TH>
+                <TH className="text-right u-nums">Call leads</TH>
                 <TH className="text-right u-nums">Leads</TH>
                 <TH className="text-right u-nums">Won</TH>
               </TR>
@@ -5537,8 +5531,8 @@ function BySiteTab() {
                   >
                     {cell(s.missedCalls)}
                   </TD>
-                  <TD data-label="Form Leads" className="text-right u-nums">{cell(s.formLeads)}</TD>
-                  <TD data-label="Call Leads" className="text-right u-nums">{cell(s.callLeads)}</TD>
+                  <TD data-label="Form leads" className="text-right u-nums">{cell(s.formLeads)}</TD>
+                  <TD data-label="Call leads" className="text-right u-nums">{cell(s.callLeads)}</TD>
                   <TD data-label="Leads" className="text-right u-nums">{cell(s.leads)}</TD>
                   <TD data-label="Won"
                     style={{
@@ -5803,7 +5797,7 @@ function AnalyticsTab() {
   const dmTone = (config) => (config?.configured ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)");
   const dmMetric = (config, key) => fmt(config?.candidates?.[key] || 0);
   const dmResultText = dataManagerResult
-    ? `${dataManagerResult.conversionType === "qualified_lead" ? "Qualified Lead" : "Completed Revenue"}: ${dataManagerResult.synced ? `${fmt(dataManagerResult.sent || 0)} event${Number(dataManagerResult.sent || 0) === 1 ? "" : "s"} validated` : dataManagerResult.error || "Validation failed"}`
+    ? `${dataManagerResult.conversionType === "qualified_lead" ? "Qualified lead" : "Completed revenue"}: ${dataManagerResult.synced ? `${fmt(dataManagerResult.sent || 0)} event${Number(dataManagerResult.sent || 0) === 1 ? "" : "s"} validated` : dataManagerResult.error || "Validation failed"}`
     : null;
   return (
     <div className="flex flex-col [gap:16px]">
@@ -5840,28 +5834,28 @@ function AnalyticsTab() {
         <>
           <div className="seo-kpi-grid-3 grid max-sm:!grid-cols-1 [grid-template-columns:repeat(4,_1fr)] [gap:12px]">
             <KpiCard
-              label="GBP Interactions"
+              label="GBP interactions"
               value={fmt(localGbp.interactions)}
               sub={{
                 text: `${fmt(localGbp.calls)} calls · ${fmt(localGbp.directionRequests)} directions`,
               }}
             />
             <KpiCard
-              label="GBP Website Clicks"
+              label="GBP website clicks"
               value={fmt(localGbp.websiteClicks)}
               sub={{
                 text: "4-profile blended total",
               }}
             />
             <KpiCard
-              label="GBP UTM Sessions"
+              label="GBP UTM sessions"
               value={fmt(localGa4.sessions)}
               sub={{
                 text: `${fmt(localGa4.conversions)} GA4 key events`,
               }}
             />
             <KpiCard
-              label="GBP CRM Revenue"
+              label="GBP CRM revenue"
               value={money(localCrm.acceptedEstimateRevenue)}
               sub={{
                 text: `${fmt(localCrm.leads)} leads · ${fmt(localCrm.bookedJobs)} booked`,
@@ -5871,7 +5865,7 @@ function AnalyticsTab() {
           <UiCard className="p-6">
             <div className="flex justify-between [gap:16px] items-start [margin-bottom:12px]">
               <div className="text-ui-body font-medium text-zinc-900">
-                Local Performance By Profile
+                Local performance by profile
               </div>
               <div className="text-ui-body text-ink-secondary">
                 {fmt(readiness.eligible)}/{fmt(readiness.leads)} upload-ready
@@ -5883,12 +5877,12 @@ function AnalyticsTab() {
                 <THead>
                   <TR>
                     <TH>Profile</TH>
-                    <TH className="text-right u-nums">GBP Clicks</TH>
-                    <TH className="text-right u-nums">GA4 Sessions</TH>
+                    <TH className="text-right u-nums">GBP clicks</TH>
+                    <TH className="text-right u-nums">GA4 sessions</TH>
                     <TH className="text-right u-nums">Leads</TH>
                     <TH className="text-right u-nums">Booked</TH>
                     <TH className="text-right u-nums">Revenue</TH>
-                    <TH className="text-right u-nums">Upload Ready</TH>
+                    <TH className="text-right u-nums">Upload ready</TH>
                   </TR>
                 </THead>
                 <TBody>
@@ -5907,10 +5901,10 @@ function AnalyticsTab() {
                           {profile.trackingUrl}
                         </a>
                       </TD>
-                      <TD data-label="GBP Clicks" className="text-right u-nums">
+                      <TD data-label="GBP clicks" className="text-right u-nums">
                         {fmt(profile.gbp?.websiteClicks)}
                       </TD>
-                      <TD data-label="GA4 Sessions" className="text-right u-nums">
+                      <TD data-label="GA4 sessions" className="text-right u-nums">
                         {fmt(profile.ga4?.sessions)}
                       </TD>
                       <TD data-label="Leads" className="text-right u-nums">
@@ -5922,7 +5916,7 @@ function AnalyticsTab() {
                       <TD data-label="Revenue" className="text-right u-nums">
                         {money(profile.crm?.acceptedEstimateRevenue)}
                       </TD>
-                      <TD data-label="Upload Ready" className="text-right u-nums">
+                      <TD data-label="Upload ready" className="text-right u-nums">
                         {fmt(profile.crm?.dataManagerEligible)}
                       </TD>
                     </TR>
@@ -5933,7 +5927,7 @@ function AnalyticsTab() {
           </UiCard>
           <UiCard className="[padding:16px]">
             <div className="text-ui-body font-medium text-zinc-900">
-              GA4 And Google Ads Setup
+              GA4 and Google Ads setup
             </div>
             <div className="grid max-sm:!grid-cols-1 [grid-template-columns:repeat(3,_1fr)] [gap:12px] [margin-top:12px]">
               <div className="text-ui-body text-zinc-900 [line-height:1.5]">
@@ -5987,8 +5981,8 @@ function AnalyticsTab() {
             </div>
             <div className="grid max-sm:!grid-cols-1 [grid-template-columns:repeat(2,_1fr)] [gap:12px] [margin-top:14px] [padding-top:12px] border-t border-hairline border-zinc-200">
               {[
-                ["Qualified Lead", dmQualified],
-                ["Completed Revenue", dmCompleted],
+                ["Qualified lead", dmQualified],
+                ["Completed revenue", dmCompleted],
               ].map(([label, config]) => (
                 <div
                   key={label}
@@ -6036,11 +6030,11 @@ function AnalyticsTab() {
             value: fmt(data.users),
           },
           {
-            label: "New Users",
+            label: "New users",
             value: fmt(data.newUsers),
           },
           {
-            label: "Bounce Rate",
+            label: "Bounce rate",
             value: pct(data.bounceRate),
             color:
               data.bounceRate > 0.6
@@ -6050,11 +6044,11 @@ function AnalyticsTab() {
                   : "var(--waves-ring-quality)",
           },
           {
-            label: "Avg Session",
+            label: "Avg session",
             value: dur(data.avgSessionDuration),
           },
           {
-            label: "Pages / Session",
+            label: "Pages / session",
             value: data.pageviewsPerSession
               ? Number(data.pageviewsPerSession).toFixed(1)
               : "—",
@@ -6073,7 +6067,7 @@ function AnalyticsTab() {
         <UiCard className="p-6">
           {" "}
           <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Traffic Sources
+            Traffic sources
           </div>{" "}
           <div className="flex flex-col [gap:6px]">
             {sources.map((s, i) => {
@@ -6130,7 +6124,7 @@ function AnalyticsTab() {
         <UiCard className="p-6">
           {" "}
           <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Top Landing Pages
+            Top landing pages
           </div>{" "}
           <div className="flex flex-col [gap:4px]">
             {" "}
@@ -6193,12 +6187,10 @@ function SiteAuditTab() {
   if (!data.hasData)
     return (
       <UiCard className="text-center [padding:60px]">
-        <div className="text-[18px] font-medium text-zinc-900 [margin-bottom:8px]">
-          No Audit Data Yet
-        </div>{" "}
+        <div className="text-[18px] font-medium text-zinc-900 [margin-bottom:8px]">Site audit</div>{" "}
         {canRunSeoActions && (
           <Button onClick={runAudit} disabled={running}>
-            {running ? "Auditing..." : "Run Site Audit"}
+            {running ? "Auditing..." : "Audit"}
           </Button>
         )}{" "}
         {audit.error && <ActionFeedback error>{audit.error}</ActionFeedback>}
@@ -6240,7 +6232,7 @@ function SiteAuditTab() {
         <UiCard className="[padding:16px] text-center">
           {" "}
           <div className="text-ui-body text-ink-secondary">
-            Site Health Score
+            Site health score
           </div>{" "}
           <div
             style={{
@@ -6299,7 +6291,7 @@ function SiteAuditTab() {
         </div>{" "}
         {canRunSeoActions && (
           <Button onClick={runAudit} disabled={running}>
-            {running ? "Running..." : "Re-run Audit"}
+            {running ? "Auditing..." : "Audit"}
           </Button>
         )}{" "}
       </div>
@@ -6310,7 +6302,7 @@ function SiteAuditTab() {
         <UiCard className="p-6">
           {" "}
           <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Top Issues
+            Top issues
           </div>{" "}
           <div className="flex flex-col [gap:8px]">
             {issues.slice(0, 15).map((iss, i) => (
@@ -6602,7 +6594,7 @@ function SiteAuditTab() {
         <UiCard className="p-6">
           {" "}
           <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Audit History
+            Audit history
           </div>{" "}
           <div
             className="seo-audit-history-grid grid max-sm:!grid-cols-3 [gap:8px]"
