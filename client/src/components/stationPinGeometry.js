@@ -193,3 +193,11 @@ export function framedView(stations, program) {
   const h = STATION_FRAME_H * share;
   return clampStationView({ x: (box.x0 + box.x1 - w) / 2, y: (box.y0 + box.y1 - h) / 2, w, h });
 }
+
+// A read-only map's pins: the part of the photo it shows, and each pin's picture in it.
+export function framedPins(stations, program) {
+  const placed = stations.map((station, index) => ({ ...station, index, shape: { cx: station.cx, cy: station.cy } }));
+  const frame = framedView(placed, program);
+  const scale = frame.w / STATION_FRAME_W;
+  return { frame, scale, pins: layoutPins(placed, program, scale) };
+}

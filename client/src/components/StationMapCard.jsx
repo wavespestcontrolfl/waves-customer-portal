@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { COLORS as B } from '../theme-brand';
 import { resolveApiAssetUrl } from '../utils/apiAssetUrl';
 import { LegendMark, StationPin } from './StationPin';
-import { STATION_FRAME_H, STATION_FRAME_W, framedView, layoutPins, pinRingRadius } from './stationPinGeometry';
+import { STATION_FRAME_H, STATION_FRAME_W, framedPins, pinRingRadius } from './stationPinGeometry';
 
 // Bait station map (station-map-v1) — numbered station pins over the live
 // satellite image. Extracted verbatim from ReportViewPage so the customer
@@ -420,9 +420,10 @@ function buildStationLegend(stations, programMeta, plan, initialSetup, onFileMet
 }
 
 function StationPinMarker({
-  program, station, index, at, scale, meta, pinKey, pinNoun, isSelected,
+  program, station, scale, meta, pinKey, pinNoun, isSelected,
   useTrapPins, useStationPinAnim, animate, ratRun, onToggle, onKeyDown,
 }) {
+  const { index, at } = station;
   const { x: cx, y: cy } = at;
   const ring = pinRingRadius(program) * scale;
   const pinLabel = `${pinNoun} ${station.number}${station.label ? ` — ${station.label}` : ''}: ${meta.label}`;
@@ -560,10 +561,7 @@ export function StationMapCard({ stationMap, sectionId = 'station-map', variant 
   const onPinKeyDown = (event, key) => handlePinActivateKey(event, key, togglePin);
   const combinedStyles = combinedStationStyles(useTrapPins, useStationPinAnim);
   // Product pins open framed on the home, so the pictures and numbers read on a phone.
-  const placed = stations.map((station, index) => ({ station, index, shape: station }));
-  const frame = framedView(placed, stationMap.program);
-  const scale = frame.w / width;
-  const pins = layoutPins(placed, stationMap.program, scale);
+  const { frame, scale, pins } = framedPins(stations, stationMap.program);
   const ratTarget = useTrapPins && ratRun?.phase === 'run' ? stations[ratRun.stationIdx] : null;
   return (
     <Wrapper {...wrapperProps}>
@@ -587,15 +585,13 @@ export function StationMapCard({ stationMap, sectionId = 'station-map', variant 
             preserveAspectRatio="xMidYMid slice"
           />
           <style>{combinedStyles}</style>
-          {pins.map(({ station, index, at }) => {
-            const pinKey = stationPinKey(station, index);
+          {pins.map((station) => {
+            const pinKey = stationPinKey(station, station.index);
             return (
               <StationPinMarker
                 key={pinKey}
                 program={stationMap.program}
                 station={station}
-                index={index}
-                at={at}
                 scale={scale}
                 meta={resolveStationMeta(station.status, programMeta, plan, initialSetup, onFileMeta)}
                 pinKey={pinKey}
