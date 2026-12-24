@@ -220,6 +220,8 @@ function normalizeProductName(name) {
 
 const PRODUCT_EXPECTATION_CLASS = new Map([
   ['taurus sc', 'non_repellent'],
+  // Owner 2026-12-24: on reports like Taurus, once its catalog row is approved for them (APPROVED_ONLY below).
+  ['navigator sc', 'non_repellent'],
   ['alpine wsg', 'non_repellent'],
   // The catalog row is Atticus Antapex WSG since 2026-10-26 (owner); visit lines
   // recorded before keep the name 'Alpine WSG', so both stay mapped.
@@ -263,9 +265,12 @@ const PRODUCT_EXPECTATION_CLASS = new Map([
   ['lesco 90/10 nonionic surfactant', null],
 ].map(([name, cls]) => [normalizeProductName(name), cls]));
 
+// Products that get a line only when the report found their catalog row approved for service reports.
+const APPROVED_ONLY = new Set(['navigator sc']);
+
 function classifyProductExpectation(product = {}) {
   const name = normalizeProductName(product?.name);
-  if (!name) return null;
+  if (!name || (product.productType === null && APPROVED_ONLY.has(name))) return null;
   return PRODUCT_EXPECTATION_CLASS.get(name) ?? null;
 }
 
@@ -276,6 +281,7 @@ function classifyProductExpectation(product = {}) {
 // not the insecticide, so only esfenvalerate is named.
 const PRODUCT_ACTIVE_INGREDIENT = new Map([
   ['taurus sc', 'fipronil'],
+  ['navigator sc', 'fipronil'],
   ['alpine wsg', 'dinotefuran'],
   ['atticus antapex wsg', 'dinotefuran'],
   ['atticus talak', 'bifenthrin'],
@@ -564,6 +570,9 @@ function toExpectationProduct(raw = {}) {
     // The tech's structured target tags for THIS application (codex P1
     // round 4) — null when the caller has no per-application data.
     targets: Array.isArray(raw?.targets) ? raw.targets.map((t) => cleanText(t)).filter(Boolean) : null,
+    // report-data.js always sets product_type, null when the catalog row is not approved for service reports. The other
+    // caller (report-copy-context.js) lists approved products only and has no such key.
+    productType: product?.product_type,
   };
 }
 

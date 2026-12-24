@@ -105,6 +105,8 @@ function buildApnsPayload(notification = {}) {
   // `silent: true` (an admin who turned Sound off) leaves aps.sound out: iOS shows the banner with no sound.
   if (silent !== true) aps.sound = sound || 'default';
   if (typeof badge === 'number') aps.badge = badge;
+  // A spoken alert (spoken-alert-push.js): a quiet line on the screen that also wakes Waves Admin, which says it.
+  if (rest.speak) { aps['interruption-level'] = 'passive'; aps['content-available'] = 1; }
   // The notification category an app registered with action buttons (Waves Admin: WAVES_CALL, the bell's Call;
   // alert-call-button.js). An app that registered none shows the notification as before.
   if (typeof apnsCategory === 'string' && apnsCategory) aps.category = apnsCategory;
@@ -118,7 +120,7 @@ function buildApnsPayload(notification = {}) {
 function pushTypeHeaders(notification) {
   return notification?.clearAlerts
     ? { 'apns-push-type': 'background', 'apns-priority': '5', 'apns-expiration': String(Math.floor(Date.now() / 1000) + 86400) }
-    : { 'apns-push-type': 'alert' };
+    : { 'apns-push-type': 'alert', ...(notification?.speak ? { 'apns-priority': '10' } : {}) };
 }
 
 /**

@@ -59,6 +59,10 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'switch_visit_to_annual_prepay',
   // schedule_sms previews name the customer, the last four digits of the number and the exact text.
   'schedule_sms',
+  // mark_en_route previews name the customer, the visit and any other customer still marked On site.
+  'mark_en_route',
+  // split_visit previews name the customer and the services at the stop.
+  'split_visit',
   // The invoice edit cards name the customer and the invoice (edit_invoice also its title and notes).
   'edit_invoice',
   'archive_invoice',

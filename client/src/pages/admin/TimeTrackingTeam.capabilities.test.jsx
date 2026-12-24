@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TeamTab } from './staff/TeamTab';
+import { openPerson } from './staff/rosterTestKit';
 
 const ROSTER = { technicians: [{ id: 'tech-1', name: 'River Tech', role: 'technician', active: true, employment_status: 'active' }] };
 const GENERAL_STAMP = '2026-12-01T15:00:00.000Z';
@@ -35,9 +36,10 @@ function stubFetch({ read = () => respond(CAPABILITIES), put = () => respond({ c
 const capabilityReads = (fetchMock) => fetchMock.mock.calls.filter(([url, opts = {}]) => String(url).endsWith('/capabilities') && opts.method !== 'PUT').length;
 
 async function openCapabilities() {
+  await openPerson('River Tech');
   const actions = await screen.findByRole('group', { name: 'Actions for River Tech' });
-  fireEvent.click(within(actions).getByRole('button', { name: 'Capabilities' }));
-  const dialog = await screen.findByRole('dialog', { name: 'Capabilities for River Tech' });
+  fireEvent.click(within(actions).getByRole('button', { name: 'Skills' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Skills for River Tech' });
   await within(dialog).findByRole('group', { name: 'General pest' });
   return dialog;
 }
@@ -81,7 +83,7 @@ describe('Roster capabilities', () => {
         { service_category: 'mosquito', state: 'review_required', notes: null, expected_updated_at: null },
       ],
     });
-    expect(showToast).toHaveBeenCalledWith('Capabilities saved — 2 upcoming visits in a category now off; reassign on the Schedule');
+    expect(showToast).toHaveBeenCalledWith('Skills saved — 2 upcoming visits in a category now off; reassign on the Schedule');
   });
 
   it('reads again after a save someone else beat, and stays open', async () => {
@@ -94,10 +96,10 @@ describe('Roster capabilities', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(capabilityReads(fetchMock)).toBe(2));
-    expect(showToast).toHaveBeenCalledWith("Someone else changed this technician's capabilities — reloaded, please review and save again", { error: true });
+    expect(showToast).toHaveBeenCalledWith("Someone else changed this technician's skills — reloaded, please review and save again", { error: true });
     const general = await within(dialog).findByRole('group', { name: 'General pest' });
     expect(within(general).getByRole('radio', { name: 'Qualified' })).toBeChecked();
-    expect(screen.getByRole('dialog', { name: 'Capabilities for River Tech' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Skills for River Tech' })).toBeInTheDocument();
   });
 
   it('says a failed read plainly and reads again on Retry', async () => {
@@ -105,11 +107,12 @@ describe('Roster capabilities', () => {
     const fetchMock = stubFetch({ read: () => (fail ? respond({ error: 'Technician not found' }, 404) : respond(CAPABILITIES)) });
     render(<TeamTab showToast={vi.fn()} />);
 
-    const actions = await screen.findByRole('group', { name: 'Actions for River Tech' });
-    fireEvent.click(within(actions).getByRole('button', { name: 'Capabilities' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Capabilities for River Tech' });
+    await openPerson('River Tech');
+  const actions = await screen.findByRole('group', { name: 'Actions for River Tech' });
+    fireEvent.click(within(actions).getByRole('button', { name: 'Skills' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Skills for River Tech' });
     const alert = await within(dialog).findByRole('alert');
-    expect(alert).toHaveTextContent('Could not load capabilities: Technician not found');
+    expect(alert).toHaveTextContent('Could not load skills: Technician not found');
     expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled();
 
     fail = false;

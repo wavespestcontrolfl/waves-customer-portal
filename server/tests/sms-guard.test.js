@@ -21,6 +21,20 @@ describe('sms-guard outbound validation', () => {
     expect(result).toEqual({ ok: true });
   });
 
+  test.each([
+    'Your visit is set for December 31, 1969 at 9 AM.', 'See you Wed, Dec 31, 1969.', 'Paid on 12/31/1969.', 'Dues for December 1969', 'Wed Dec 31 1969 19:00:00 GMT-0500',
+    'Your visit is set for January 1, 1970 at 9 AM.', 'See you Thu, Jan 1, 1970.', 'Paid on 1/1/1970.', 'Paid on 01/01/1970.', '1970-01-01T00:00:00.000Z',
+  ])('refuses a missing date, printed as day zero: %s', (body) => {
+    expect(validateOutbound(body)).toEqual({ ok: false, reason: expect.stringMatching(/^broken-render:.*(1969|1970)/) });
+  });
+
+  test.each([
+    'We are on our way to 1970 Oak Terrace.', 'Your receipt for invoice WPC-2027-1970 is ready.', 'Your receipt for invoice TST-119705c3 is ready.',
+    'Gate code 1970 still works', 'Call us at (941) 555-1970.', 'Your balance is $1970.00.', 'Paid on 11/1/1970.',
+  ])('sends a text that only has the number 1970 in it: %s', (body) => {
+    expect(validateOutbound(body)).toEqual({ ok: true });
+  });
+
   describe('month names no longer block sends', () => {
     const NOW = new Date('2026-06-16T12:00:00-04:00'); // June
     const APRIL_BODY =

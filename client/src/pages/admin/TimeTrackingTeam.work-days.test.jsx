@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../components/AddressAutocomplete', () => ({ default: () => null }));
 
 import { TeamTab } from './staff/TeamTab';
+import { openPerson, personButton } from './staff/rosterTestKit';
 
 // GATE_TECH_WORK_DAYS (owner 2026-10-25): the Team tab "Work days" row of seven
 // day toggles, shown only when the server says the gate is on.
@@ -50,9 +51,9 @@ describe('TeamTab work days', () => {
 
   it('gate off: no row, no summary, and nothing about work days is sent', async () => {
     const { writes } = setup({ ...BASE_TECH, work_days: MON_THU }, { enabled: false });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     expect(screen.queryByRole('group', { name: 'Work days' })).not.toBeInTheDocument();
-    expect(screen.queryByText(/^Works /)).not.toBeInTheDocument();
+    expect(screen.queryByText('Days')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].body).not.toHaveProperty('workDays');
@@ -60,7 +61,8 @@ describe('TeamTab work days', () => {
 
   it('shows seven toggles in Mon-to-Sun order and the saved days on the row', async () => {
     setup({ ...BASE_TECH, work_days: MON_THU });
-    expect(await screen.findByText('Works Mon–Thu')).toBeInTheDocument();
+    await openPerson();
+    expect(screen.getByText('Mon to Thu')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const group = screen.getByRole('group', { name: 'Work days' });
     expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(DAYS);
@@ -71,15 +73,15 @@ describe('TeamTab work days', () => {
 
   it('a row that works every day (NULL) says nothing and loads with all seven on', async () => {
     setup({ ...BASE_TECH, work_days: null });
-    await screen.findByRole('button', { name: 'Edit' });
-    expect(screen.queryByText(/^Works /)).not.toBeInTheDocument();
+    await personButton('Edit');
+    expect(screen.queryByText('Days')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     for (const day of DAYS) expect(toggle(day)).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('sends the picked days stored 0 = Sunday', async () => {
     const { writes } = setup({ ...BASE_TECH, work_days: null });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     for (const day of ['Fri', 'Sat', 'Sun']) fireEvent.click(toggle(day));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
@@ -88,7 +90,7 @@ describe('TeamTab work days', () => {
 
   it('a Sunday-and-Saturday pick is stored as [0, 6]', async () => {
     const { writes } = setup({ ...BASE_TECH, work_days: MON_THU });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     for (const day of ['Mon', 'Tue', 'Wed', 'Thu', 'Sat', 'Sun']) fireEvent.click(toggle(day));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
@@ -97,7 +99,7 @@ describe('TeamTab work days', () => {
 
   it('all seven days on is sent as null (works every day)', async () => {
     const { writes } = setup({ ...BASE_TECH, work_days: MON_THU });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     for (const day of ['Fri', 'Sat', 'Sun']) fireEvent.click(toggle(day));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
@@ -106,7 +108,7 @@ describe('TeamTab work days', () => {
 
   it('zero days picked shows "Pick at least one work day" and blocks the save', async () => {
     const { writes } = setup({ ...BASE_TECH, work_days: MON_THU });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     for (const day of ['Mon', 'Tue', 'Wed', 'Thu']) fireEvent.click(toggle(day));
     expect(screen.getByRole('alert')).toHaveTextContent('Pick at least one work day');
     const update = screen.getByRole('button', { name: 'Save' });

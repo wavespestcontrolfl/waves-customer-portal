@@ -1,5 +1,5 @@
 /**
- * Starter pictures for the products we use (owner 2026-12-22: "add the photos for all"), for staff screens only.
+ * Starter pictures for the products and the equipment we use (owner 2026-12-22: "add the photos for all"), for staff screens only.
  * Shop photos of the containers, from solutionsstores.com or the maker (us.envu.com), kept small in assets/product-thumbs. A photo the office takes
  * (product-photos.js) always wins. Customer pages use the in-house renders (assets/product-images), never these.
  *
@@ -79,6 +79,10 @@ const ALSO = {
   'kphite-7lp': ['kphite 7lp systemic fungicide'],
   // The catalog's Atrazine 4L is Drexel's (EPA 19713-11); a name with another maker or a LESCO blend stays blank.
   'drexel-atrazine-4l': ['atrazine 4l'],
+  // Equipment page: the machines we run.
+  'udor-kappa-55-gr5-honda-gx160': ['udor kappa 55 gr5 pump honda gx160', 'udor kappa 55 gr5 honda gx160 engine assembly'],
+  'udor-kappa-18-12-hp': ['udor kappa 18 12 hp volt diaphragm pump'],
+  'hannay-electric-hose-reel': ['hannay powered hose reel', 'hannay reel'],
   'quali-pro-ppz-14-3': ['quali pro ppz 14 3 propiconazole'],
 };
 

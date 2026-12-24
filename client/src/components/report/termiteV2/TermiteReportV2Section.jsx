@@ -6,8 +6,7 @@
 //   3. Station details — ONE card: exceptions ("Needs attention") first,
 //      normals collapsed behind "View all stations"
 //   4. What happens next (the tech's required next-step commitment)
-//   5. Your one move (tech's top recommendation)
-//   6. Your termite protection (program · same-line next visit · warranty)
+//   5. Your termite protection (program · same-line next visit · warranty)
 // The typed findings card (activity signs, bait/station issues and actions,
 // conducive conditions, recommendations) still renders below the dashboard
 // from ReportViewPage, minus the fields the hero already carries.
@@ -17,7 +16,6 @@ import {
   TermiteStationRecord,
   TermiteStationSyncNote,
   TermiteWhatsNext,
-  TermiteNextStep,
   TermiteProtection,
 } from './TermiteReportV2';
 
@@ -82,7 +80,6 @@ export default function TermiteReportV2Section({
         </>
       )}
       <TermiteWhatsNext nextStep={data.nextStep} />
-      <TermiteNextStep primaryMove={data.primaryMove} />
       <TermiteProtection nextVisitLabel={nextVisitLabel} bondLines={bondLines} />
     </div>
   );

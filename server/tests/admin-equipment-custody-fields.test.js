@@ -512,3 +512,21 @@ describe('receipt_line_id (receipt → equipment link)', () => {
   });
 });
 
+
+describe('miles', () => {
+  const put = (current_miles) => run('put', '/equipment/:id', { params: { id: VEHICLE }, body: { current_miles } });
+  test.each([[61234, 61234], ['61234', 61234], ['', null], [null, null]])('saves %p as %p', async (sent, stored) => {
+    expect((await put(sent)).statusCode).toBe(200);
+    expect(db.__state.updated.current_miles).toBe(stored);
+  });
+  test.each([[-1], [12.5], ['many'], [2000001]])('refuses %p', async (sent) => {
+    const res = await put(sent);
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toMatch(/^Miles must be/);
+    expect(db.__state.updated).toBeNull();
+  });
+  test('a save without miles leaves them alone', async () => {
+    await run('put', '/equipment/:id', { params: { id: VEHICLE }, body: { name: 'Synthetic van' } });
+    expect(db.__state.updated).not.toHaveProperty('current_miles');
+  });
+});
