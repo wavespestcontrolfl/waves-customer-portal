@@ -1,10 +1,13 @@
 // admin-ui-standard: v1
-import { useState } from 'react';
-import { X } from 'lucide-react';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { ChevronLeft, Settings, X } from 'lucide-react';
+import { lazyPanel } from '../LazyPanel';
 import AdminLink from './AdminLink';
 import '../../styles/admin-bell.css';
 import { titleWithoutArea } from '../../lib/adminAlertRow';
 import AdminBellActions, { AdminVoicemailListen, MoreToggleButton } from './AdminBellActions';
+
+const PushSettingsV2 = lazyPanel(() => import('./PushSettingsV2'));
 
 function AdminPushStrip({ enabling, error, onClick }) {
   return (
@@ -184,7 +187,7 @@ export function RecentlyDoneSection({
 
 function AdminBellBody({
   isMobile, loading, loadFailed, notifications, groups, hasMore, loadingMore, moreFailed,
-  loadNotifications, loadMore, helpers, handlers, doneProps, settingsHref, onClose,
+  loadNotifications, loadMore, helpers, handlers, doneProps, onClose,
 }) {
   if (loading) return <div className="admin-bell-empty">Loading{'\u2026'}</div>;
   if (loadFailed) {
@@ -231,12 +234,55 @@ function AdminBellBody({
           </AdminLink>
         </div>
       )}
-      {settingsHref && (
-        <div className="admin-bell-footer-block">
-          <AdminLink href={settingsHref} className="admin-bell-settings-link waves-focus-ring">Notification settings {'\u2192'}</AdminLink>
-        </div>
-      )}
     </>
+  );
+}
+
+// The title row. The gear opens the alert settings in this same panel; Back returns to the list (owner 2026-12-24).
+function AdminBellHeader({ isMobile, unreadCount, reading, onMarkAllRead, alertSettings, onClose }) {
+  const inSettings = alertSettings?.open === true;
+  // The button just pressed is gone: focus moves to the one that undoes it, never out of the dialog.
+  const swapRef = useRef(null);
+  const wasInSettings = useRef(inSettings);
+  useEffect(() => {
+    if (wasInSettings.current !== inSettings) swapRef.current?.focus();
+    wasInSettings.current = inSettings;
+  }, [inSettings]);
+  return (
+    <div className="admin-bell-header">
+      <div className="admin-bell-header-actions">
+        {inSettings && (
+          <button ref={swapRef} type="button" className="admin-bell-close waves-focus-ring" onClick={alertSettings.back} aria-label="Back">
+            <ChevronLeft size={22} aria-hidden="true" />
+          </button>
+        )}
+        <h2 className="admin-bell-title">{inSettings ? 'Settings' : 'Notifications'}</h2>
+      </div>
+      <div className="admin-bell-header-actions">
+        {!inSettings && unreadCount > 0 && (
+          <button type="button" className="admin-bell-btn admin-bell-btn--link waves-focus-ring" onClick={onMarkAllRead} disabled={reading}>
+            Mark all read
+          </button>
+        )}
+        {alertSettings && !inSettings && (
+          <button ref={swapRef} type="button" className="admin-bell-close waves-focus-ring" onClick={alertSettings.show} aria-label="Settings">
+            <Settings size={20} aria-hidden="true" />
+          </button>
+        )}
+        <button type="button" className="admin-bell-close waves-focus-ring" onClick={onClose} aria-label={isMobile ? 'Close' : 'Close notifications'}>
+          <X size={20} aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// admin-shell-v2: the panel sits outside the admin frame, and the settings use the frame's colors.
+function AdminBellSettings() {
+  return (
+    <div className="admin-shell-v2 admin-bell-scroll admin-bell-settings">
+      <Suspense fallback={<div role="status" className="admin-bell-empty">Loading{'\u2026'}</div>}><PushSettingsV2 /></Suspense>
+    </div>
   );
 }
 
@@ -245,7 +291,7 @@ export default function AdminBellPanel({
   showPushStrip, pushEnabling, pushError, handleEnablePush,
   actionNote,
   loading, loadFailed, notifications, groups, hasMore, loadingMore, moreFailed,
-  loadNotifications, loadMore, helpers, handlers, doneProps, settingsHref,
+  loadNotifications, loadMore, helpers, handlers, doneProps, alertSettings,
 }) {
   const [readState, setReadState] = useState('idle');
   const handleMarkAllRead = async () => {
@@ -260,19 +306,9 @@ export default function AdminBellPanel({
       aria-label="Notifications"
       className={`admin-bell-panel ${isMobile ? 'admin-bell-panel--mobile' : 'admin-bell-panel--desktop'}`}
     >
-      <div className="admin-bell-header">
-        <h2 className="admin-bell-title">Notifications</h2>
-        <div className="admin-bell-header-actions">
-          {unreadCount > 0 && (
-            <button type="button" className="admin-bell-btn admin-bell-btn--link waves-focus-ring" onClick={handleMarkAllRead} disabled={readState === 'saving'}>
-              Mark all read
-            </button>
-          )}
-          <button type="button" className="admin-bell-close waves-focus-ring" onClick={onClose} aria-label={isMobile ? 'Close' : 'Close notifications'}>
-            <X size={20} aria-hidden="true" />
-          </button>
-        </div>
-      </div>
+      <AdminBellHeader isMobile={isMobile} unreadCount={unreadCount} reading={readState === 'saving'} onMarkAllRead={handleMarkAllRead}
+        alertSettings={alertSettings} onClose={onClose} />
+      {alertSettings?.open ? <AdminBellSettings /> : (<>
       {readState === 'failed' && (
         <div role="alert" className="admin-bell-error" style={{ marginTop: 0, padding: '8px 16px', borderBottom: '1px solid var(--bell-border)', background: 'var(--bell-bg)' }}>
           Couldn’t mark all read. Try again.
@@ -300,10 +336,10 @@ export default function AdminBellPanel({
           helpers={helpers}
           handlers={handlers}
           doneProps={doneProps}
-          settingsHref={settingsHref}
           onClose={onClose}
         />
       </div>
+      </>)}
     </div>
   );
 }

@@ -6,9 +6,11 @@
  *   DELETE /pass        turn commands off on this iPhone
  *   GET    /passes      the iPhones that have one
  *   DELETE /passes/:id  shut one of them out
+ *   GET    /last        the newest command of the glasses, to open it in Ask Waves: { last } or { last: null, running }
  * The owner's login only: the pass acts for that login.
  */
 const express = require('express');
+const db = require('../models/db');
 const { glassesCommandsLive } = require('../config/feature-gates');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { noStore } = require('../middleware/no-store');
@@ -38,6 +40,20 @@ router.delete('/pass', async (req, res, next) => {
 
 router.get('/passes', whenLive, async (req, res, next) => {
   try { return res.json({ phones: await GlassesPass.list(req.technicianId, req.staffToken) }); } catch (err) { return next(err); }
+});
+
+// A command runs in a session of its own (the pass), so the page gets that session with the task to open or finish it.
+router.get('/last', whenLive, async (req, res, next) => {
+  try {
+    // The newest one, whatever became of it: never an older command's card in its place.
+    const newest = await db('glasses_commands as c').join('glasses_passes as p', 'p.id', 'c.pass_id')
+      .leftJoin('ib_tasks as t', (on) => on.on('t.id', 'c.task_id').andOn('t.expires_at', '>', db.fn.now()))
+      .where({ 'p.technician_id': req.technicianId }).orderBy('c.seq', 'desc')
+      .first('t.id as taskId', 'c.pass_id as sessionId', 'c.outcome', 'c.card_id as cardId', db.raw("t.response->>'threadId' as \"threadId\""),
+        db.raw("c.outcome IS NULL AND c.created_at > now() - interval '10 minutes' AS running"));
+    const { running = false, ...last } = newest || {};
+    return res.json(last.taskId ? { last } : { last: null, running });
+  } catch (err) { return next(err); }
 });
 
 router.delete('/passes/:id', async (req, res, next) => {

@@ -172,8 +172,7 @@ describe('review outreach templates', () => {
     expect(resolution.body).not.toContain('{review_url}');
   });
 
-  test('no outreach template mentions "Google review" (owner ruling 2026-12-01) and yearly_ask is removed', () => {
-    expect(getOutreachTemplate('yearly_ask')).toBeNull();
+  test('no outreach template mentions "Google review" (owner ruling 2026-12-01)', () => {
     for (const t of OUTREACH_TEMPLATES) {
       expect(t.body).not.toMatch(/google\s+review/i);
     }

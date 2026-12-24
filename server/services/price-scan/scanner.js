@@ -127,7 +127,7 @@ async function scanProduct(product, vendors, deps = {}) {
       product,
     );
     if (!verdict.matched) {
-      skipped.push({ vendor: vendorLabel(vendor), reason: 'unverified', signals: verdict.signals });
+      skipped.push({ vendor: vendorLabel(vendor), reason: 'unverified', signals: verdict.signals, source_url: candidate.source_url });
       continue;
     }
     if (!hasProof(candidate)) {

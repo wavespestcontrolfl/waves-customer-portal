@@ -1,6 +1,6 @@
 /**
  * Housekeeping for sms_send_claims, the shared cross-process send gate
- * (tech-line, estimate-public, outbound-voicemail, admin-communications),
+ * (tech-line, estimate-public, admin-communications),
  * and the claim and release the once-a-day admin banners
  * share (morning-banner.js, estimate-call-today-push.js).
  *

@@ -294,7 +294,8 @@ function main() {
   const repo = process.env.REPO || '';
   let files = [];
   let mobileFiles = [];
-  if (eventName === 'pull_request') {
+  const pullRequest = ['pull_request', 'workflow_dispatch'].includes(eventName); // the second is a batch of PRs
+  if (pullRequest) {
     files = gitDiffFiles(repoRoot, `origin/${baseRef}...HEAD`);
     mobileFiles = files;
   } else if (eventName === 'push' && repo) {
@@ -304,7 +305,7 @@ function main() {
   }
   const runtimeDeps = collectRuntimeClientServerDeps(repoRoot);
   const { dbTestClientRefs, unitTestClientTestRefs, dbClientUnresolved } = collectServerClientRefs(repoRoot);
-  const result = classifyScope({ files, mobileFiles, runtimeDeps, dbTestClientRefs, unitTestClientTestRefs, dbClientUnresolved, pullRequest: eventName === 'pull_request' });
+  const result = classifyScope({ files, mobileFiles, runtimeDeps, dbTestClientRefs, unitTestClientTestRefs, dbClientUnresolved, pullRequest });
   if (process.env.GITHUB_OUTPUT) {
     fs.appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(result).map(([k, v]) => `${k}=${v}`).join('\n') + '\n');
   }

@@ -35,6 +35,11 @@ const PEST_CATEGORIES = new Set([
 ]);
 const HIDDEN_CATEGORIES = new Set(["supplies", "cleaner", "rodent trap", "termite monitoring"]);
 
+// Talus 70 DF's label: "Do not apply this product in residential areas". No picker offers it (owner 2026-12-24); its row and any
+// record of it stay.
+export const isNotForHomes = (product) => /^\s*71711-21(?:-|\s*$)/.test(String(product?.epa_reg_number ?? product?.epaRegNumber ?? ""))
+  || /^talus\b/i.test(String(product?.name || "").trim());
+
 function categoryKey(product) {
   return String(product?.category || "").trim().toLowerCase()
     .replace(/_/g, " ").replace(/\s*\/\s*/g, " / ").replace(/\s+/g, " ");
@@ -43,7 +48,7 @@ function categoryKey(product) {
 /** 'pest' | 'other' | 'hidden' — where the picker lists a catalog product. */
 export function productGroup(product) {
   const key = categoryKey(product);
-  if (HIDDEN_CATEGORIES.has(key)) return "hidden";
+  if (HIDDEN_CATEGORIES.has(key) || isNotForHomes(product)) return "hidden";
   return PEST_CATEGORIES.has(key) ? "pest" : "other";
 }
 
@@ -78,7 +83,7 @@ export function productServiceLines(product) {
  */
 export function lawnProductGroup(product) {
   const key = categoryKey(product);
-  if (HIDDEN_CATEGORIES.has(key)) return "hidden";
+  if (HIDDEN_CATEGORIES.has(key) || isNotForHomes(product)) return "hidden";
   const lines = productServiceLines(product);
   if (lines) return lines.includes("lawn") ? "pest" : "other";
   return LAWN_CATEGORIES.has(key) && key !== "insecticide" ? "pest" : "other";
@@ -370,6 +375,6 @@ export function rankProducts(products, q) {
 
 /** Filters and ranks products when query is non-empty; preserves list order when blank. */
 export function filterRankedProducts(products, q) {
-  const list = Array.isArray(products) ? products : [];
+  const list = (Array.isArray(products) ? products : []).filter((product) => !isNotForHomes(product));
   return cleanSearchInput(q) ? rankProducts(list, q) : list;
 }

@@ -64,7 +64,7 @@ function renderPage(initialEntries = ["/admin/seo"]) {
   );
 }
 
-describe("SEOPage workspace navigation", () => {
+describe("SEOPage navigation", () => {
   afterEach(() => cleanup());
 
   beforeEach(() => {
@@ -79,7 +79,11 @@ describe("SEOPage workspace navigation", () => {
     );
   });
 
-  it("renders the complete SEO shell with comfortable shared navigation", async () => {
+  const sectionNav = () => screen.getByRole("navigation", { name: "SEO section" });
+  const current = (nav, name) =>
+    expect(within(nav).getByRole("button", { name })).toHaveAttribute("aria-current", "page");
+
+  it("shows every view in one row, with no second row on the dashboard", async () => {
     const { container } = renderPage();
 
     expect(
@@ -89,129 +93,86 @@ describe("SEOPage workspace navigation", () => {
       container.querySelector('[data-ui-density="comfortable"]'),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("navigation", { name: "SEO section" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("navigation", { name: "Command SEO view" }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Command" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    expect(screen.getByRole("button", { name: "Dashboard" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
+      within(sectionNav()).getAllByRole("button").map((button) => button.textContent),
+    ).toEqual(["Dashboard", "Links", "Monitor", "Grid", "Health", "Analytics", "Sites", "Refresh", "Advisor"]);
+    current(sectionNav(), "Dashboard");
+    expect(screen.queryByRole("navigation", { name: "Links section" })).not.toBeInTheDocument();
     expect(
       await screen.findByText("SEO dashboard fixture"),
     ).toBeInTheDocument();
   });
 
-  it("preserves each workspace's selected view while switching workspaces", async () => {
+  it("shows the parts of Links in a second row, on Links only, and in the address", async () => {
     renderPage();
     await screen.findByText("SEO dashboard fixture");
 
-    let viewNav = screen.getByRole("navigation", { name: "Command SEO view" });
-    fireEvent.click(
-      within(viewNav).getByRole("button", { name: "Advisor" }),
-    );
+    fireEvent.click(within(sectionNav()).getByRole("button", { name: "Links" }));
+    const linksNav = screen.getByRole("navigation", { name: "Links section" });
     expect(
-      within(viewNav).getByRole("button", { name: "Advisor" }),
-    ).toHaveAttribute("aria-current", "page");
+      within(linksNav).getAllByRole("button").map((button) => button.textContent),
+    ).toEqual(["Overview", "Citations", "Gaps", "Mentions", "Outreach", "Agent"]);
+    current(linksNav, "Overview");
+    expect(screen.getByTestId("location")).toHaveTextContent("?view=backlinks");
 
-    const workspaceNav = screen.getByRole("navigation", {
-      name: "SEO section",
-    });
-    fireEvent.click(
-      within(workspaceNav).getByRole("button", {
-        name: "Rankings",
-        exact: true,
-      }),
-    );
-    expect(
-      within(workspaceNav).getByRole("button", {
-        name: "Rankings",
-        exact: true,
-      }),
-    ).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("button", { name: "Monitor" })).toBeInTheDocument();
+    fireEvent.click(within(linksNav).getByRole("button", { name: "Mentions" }));
+    current(screen.getByRole("navigation", { name: "Links section" }), "Mentions");
+    expect(screen.getByTestId("location")).toHaveTextContent("?view=backlinks&linksTab=llm");
 
-    fireEvent.click(
-      within(workspaceNav).getByRole("button", { name: "Command" }),
-    );
-    viewNav = screen.getByRole("navigation", { name: "Command SEO view" });
-    expect(
-      within(viewNav).getByRole("button", { name: "Advisor" }),
-    ).toHaveAttribute("aria-current", "page");
+    fireEvent.click(within(sectionNav()).getByRole("button", { name: "Monitor" }));
+    expect(screen.queryByRole("navigation", { name: "Links section" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("location")).toHaveTextContent("?view=rankings-monitor");
+    expect(screen.getByTestId("location")).not.toHaveTextContent("linksTab");
 
     await waitFor(() => expect(fetch).toHaveBeenCalled());
   });
 
-  it("deep-links both navigation levels and restores them with browser history", async () => {
+  it("opens a part of Links straight from its address", () => {
+    renderPage(["/admin/seo?view=backlinks&linksTab=citations"]);
+    current(sectionNav(), "Links");
+    current(screen.getByRole("navigation", { name: "Links section" }), "Citations");
+  });
+
+  it("keeps unrelated address parts and restores a view with browser history", async () => {
     renderPage([
       "/admin/seo?workspace=performance&view=rankings-monitor&source=audit#evidence",
     ]);
+    current(sectionNav(), "Monitor");
 
-    const workspaceNav = screen.getByRole("navigation", {
-      name: "SEO section",
-    });
-    expect(
-      within(workspaceNav).getByRole("button", { name: "Rankings" }),
-    ).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("button", { name: "Monitor" })).toHaveAttribute(
-      "aria-current",
-      "page",
+    fireEvent.click(within(sectionNav()).getByRole("button", { name: "Dashboard" }));
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "?view=dashboard&source=audit#evidence",
     );
 
-    fireEvent.click(
-      within(workspaceNav).getByRole("button", { name: "Command" }),
-    );
+    fireEvent.click(within(sectionNav()).getByRole("button", { name: "Advisor" }));
     expect(screen.getByTestId("location")).toHaveTextContent(
-      "?workspace=command&view=dashboard&source=audit#evidence",
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Advisor" }));
-    expect(screen.getByTestId("location")).toHaveTextContent(
-      "?workspace=command&view=advisor&source=audit#evidence",
-    );
-    fireEvent.click(
-      within(workspaceNav).getByRole("button", { name: "Rankings" }),
-    );
-    expect(screen.getByTestId("location")).toHaveTextContent(
-      "?workspace=performance&view=rankings-monitor&source=audit#evidence",
+      "?view=advisor&source=audit#evidence",
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
-    expect(await screen.findByRole("button", { name: "Advisor" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
+    await waitFor(() => current(sectionNav(), "Dashboard"));
   });
 
   it.each([
-    ["performance", "rankings", "Command", "Dashboard"],
-    ["authority", "ai-overview", "Command", "Dashboard"],
-    ["strategy", "actions", "Command", "Dashboard"],
-    ["strategy", "content-qa", "Command", "Dashboard"],
-    ["technical", "url-intel", "Command", "Dashboard"],
-    ["technical", "indexation", "Command", "Dashboard"],
-    ["performance", "funnel", "Rankings", "Monitor"],
-  ])("an old %s/%s link opens the view that replaced it", (workspace, view, group, leaf) => {
-    renderPage([`/admin/seo?workspace=${workspace}&view=${view}`]);
-    expect(within(screen.getByRole("navigation", { name: "SEO section" })).getByRole("button", { name: group })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("button", { name: leaf })).toHaveAttribute("aria-current", "page");
+    ["workspace=performance&view=rankings", "Dashboard"],
+    ["workspace=authority&view=ai-overview", "Dashboard"],
+    ["workspace=strategy&view=actions", "Dashboard"],
+    ["workspace=strategy&view=content-qa", "Dashboard"],
+    ["workspace=technical&view=url-intel", "Dashboard"],
+    ["workspace=technical&view=indexation", "Dashboard"],
+    ["workspace=performance&view=funnel", "Monitor"],
+    ["workspace=authority", "Links"],
+    ["workspace=technical", "Health"],
+    ["workspace=measurement", "Analytics"],
+    ["workspace=strategy", "Refresh"],
+    ["workspace=command&view=advisor", "Advisor"],
+  ])("the old link ?%s opens %s", (search, section) => {
+    renderPage([`/admin/seo?${search}`]);
+    current(sectionNav(), section);
   });
 
-  it.each(["unknown", "constructor", "__proto__", "toString"])("falls back to the command dashboard for invalid URL state %s", async (workspace) => {
-    renderPage([`/admin/seo?workspace=${workspace}&view=rankings`]);
-    expect(screen.getByRole("button", { name: "Command" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    expect(screen.getByRole("button", { name: "Dashboard" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
+  it.each(["unknown", "constructor", "__proto__", "toString"])("falls back to the dashboard for invalid URL state %s", async (workspace) => {
+    renderPage([`/admin/seo?workspace=${workspace}&view=${workspace}`]);
+    current(sectionNav(), "Dashboard");
     expect(await screen.findByText("SEO dashboard fixture")).toBeInTheDocument();
   });
 

@@ -106,13 +106,13 @@ describe('Settings audit polish (PR C)', () => {
     else process.env.GATE_VOICE_AI_AGENT = prevVoiceGateAtLoad;
   });
 
-  test('#12 test push uses /admin/today/more#notifications', async () => {
+  test('#12 test push opens the alert settings in the bell', async () => {
     await withServer('/api/admin/push', adminPushRouter, async (baseUrl) => {
       const res = await fetch(`${baseUrl}/test`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       expect(res.status).toBe(200);
       expect(PushService.sendToAdminUser).toHaveBeenCalledWith(
         'admin-1',
-        expect.objectContaining({ url: '/admin/today/more#notifications' }),
+        expect.objectContaining({ url: '/admin/dispatch?tab=schedule&bell=settings' }),
       );
     });
   });

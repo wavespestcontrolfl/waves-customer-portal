@@ -1,6 +1,6 @@
 /**
  * DEV HARNESS — the real TrackPage, with fictional first-visit data.
- * /preview-track.html?state=scheduled|en_route|on_property|complete
+ * /preview-track.html?state=scheduled|en_route|on_property|complete (&homes=1: a run of homes)
  * Fetch and Socket.IO stay in this browser. Coordinates are intentionally
  * absent: the ETA is a fixture and the real GPS-unavailable state renders;
  * no Google Maps key, tile request, or customer location is needed.
@@ -16,7 +16,8 @@ import TrackPage from '../pages/TrackPage';
 import { etDateString, etDatetimeLocalToISO } from '../lib/timezone';
 
 const TOKEN = 'b'.repeat(64);
-const requestedState = new URLSearchParams(window.location.search).get('state');
+const params = new URLSearchParams(window.location.search);
+const requestedState = params.get('state');
 const state = ['scheduled', 'on_property', 'complete'].includes(requestedState) ? requestedState : 'en_route';
 const now = new Date().toISOString();
 const payload = {
@@ -38,6 +39,14 @@ const payload = {
     invoiceToken: 'd'.repeat(64),
   },
   meta: { pollIntervalSeconds: 0 },
+  // ?homes=1: one customer's homes back to back (GATE_FIRST_STOP_RUN_TEXT).
+  ...(params.get('homes') ? {
+    runHomes: [
+      { address: '1200 Sample Lane', service: 'Quarterly Pest Control', windowStart: `${etDateString()}T08:00:00`, state },
+      { address: '48 Example Court, Unit 2', service: 'Quarterly Pest Control', windowStart: `${etDateString()}T09:00:00`, state: 'scheduled' },
+      { address: '315 Placeholder Avenue Northeast', service: 'Lawn Care', windowStart: `${etDateString()}T09:00:00`, state: 'scheduled' },
+    ],
+  } : {}),
 };
 
 // Socket.IO constructs its manager during the page effect. Disable transport

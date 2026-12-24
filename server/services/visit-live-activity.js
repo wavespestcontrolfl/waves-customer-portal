@@ -251,7 +251,7 @@ function cardDevicesForIds(queryDb, customerIds, { forUpdate = false } = {}) {
 // holder gets today's on-the-way notice: the "technician on the way" notice is on, and appointment notices
 // go to the holder too (`appointment_notify_primary`, read as customer-contact.js reads it: only an
 // explicit false is off). A visit at a saved address other than the primary one follows that address's
-// choices where those are enforced (property-notification-prefs.js). Read only: no decision row is written
+// choices where those are enforced (property-notification-prefs.js), the first stop of a run of homes included. Read only: no decision row is written
 // from here.
 async function holderGetsOnTheWayNotice(customerId, serviceId) {
   const prefs = await db('notification_prefs').where({ customer_id: customerId }).first();
@@ -260,7 +260,11 @@ async function holderGetsOnTheWayNotice(customerId, serviceId) {
   if (propertyPrefs.propertyTextsEnforced()) {
     const property = await propertyPrefs.visitProperty(customerId, serviceId);
     if (property) {
-      effective = propertyPrefs.overlayPropertyPrefs(property, await propertyPrefs.propertyPrefsRow(property.id), prefs);
+      const row = await propertyPrefs.propertyPrefsRow(property.id);
+      effective = await propertyPrefs.withRunText({
+        customerId, scheduledServiceId: serviceId, trackText: 'en_route', row, customerPrefs: prefs,
+        toggles: propertyPrefs.overlayPropertyPrefs(property, row, prefs),
+      });
     }
   }
   return Boolean(effective?.tech_en_route) && effective.appointment_notify_primary !== false;

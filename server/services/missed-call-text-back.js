@@ -215,8 +215,7 @@ function callbackClause(dialedNumber) {
 // OUR registered SMS-capable numbers, never the field-tech line (owner
 // ruling: automated texts never originate from a tech line) and never the
 // toll-free AI-assistant line (its replies enter the AI chat flow, not the
-// human comms inbox — same exclusion outbound-voicemail-sms.js's
-// replyFromNumber applies). Not one of ours (or unknown) → the lane skips
+// human comms inbox). Not one of ours (or unknown) → the lane skips
 // entirely rather than falling back to a different line the caller never
 // saw ring.
 function fromNumberForDialed(dialed) {
@@ -547,8 +546,7 @@ async function precheckRow(row, now) {
 
   const phone = normalizePhoneE164(row.from_phone);
   if (!phone) return { ok: false, outcome: 'skipped:bad_phone', reason: 'bad_phone' };
-  // A Waves line or a staff forward / CSR cell calling in is never a lead
-  // (same exclusion as outbound-voicemail-sms.js).
+  // A Waves line or a staff forward / CSR cell calling in is never a lead.
   // GATE_TECH_STAFF_GUARDS (census M12): an active technician's own cell is staff, never a lead.
   if (TWILIO_NUMBERS.isInternalNumber(phone) || await staffSenderPhones.isStaffTechSender(phone)) return { ok: false, outcome: 'skipped:internal_number', reason: 'internal_number' };
   // A caller who failed the press-1 screen is not texted (owner ruling 2026-10-24).
@@ -1045,7 +1043,7 @@ module.exports = {
   textBackIfMissed,
   sweepMissedCallTextBacks,
   whereCompletedCall,
-  // The one "failed press-1 screen" test, shared with the alert clear-up agent (owner ruling 2026-10-24: a robocall).
+  // The one "failed press-1 screen" test (owner ruling 2026-10-24: a robocall).
   failedPreconnectScreen,
   _private: {
     stampSpamShadow,

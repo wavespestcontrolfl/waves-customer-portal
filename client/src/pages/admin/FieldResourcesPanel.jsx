@@ -14,7 +14,6 @@ const LINKS = [
   ["/admin/today/truck-check", "Truck check"],
   ["/admin/today/protocols", "ID guide and scripts"],
   ["/admin/today/lawn-diagnostic", "Lawn Diagnostic"],
-  ["/admin/today/more#notifications", "Alert settings"],
 ];
 
 // Schedule > Resources: what the field Tools and More pages held, in one tab (owner 2026-12-21).
