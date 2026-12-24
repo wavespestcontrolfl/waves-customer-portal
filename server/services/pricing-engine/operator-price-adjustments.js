@@ -222,7 +222,7 @@ function assertNoOfficeOnlyProgram(payload) {
     data?.inputs?.tsTier,
   ];
   if (tiers.some(isOfficeOnlyTreeShrubTier)) {
-    throw policyError('The 4x tree & shrub program is quoted by the office. Pick 6x or 9x, or ask the office.', 403, 'TECH_OFFICE_ONLY_PROGRAM');
+    throw policyError('The 4x tree & shrub program is quoted by the office. Pick 6x, or ask the office.', 403, 'TECH_OFFICE_ONLY_PROGRAM');
   }
 }
 

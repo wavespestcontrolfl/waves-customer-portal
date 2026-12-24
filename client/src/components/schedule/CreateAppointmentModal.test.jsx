@@ -967,9 +967,15 @@ describe('lineIsRetiredSale (codex r35 on #4786)', () => {
     expect(lineIsRetiredSale({ officeFourVisit: true, serviceKey: 'tree_shrub_quarterly', name: 'Quarterly Tree & Shrub Care Service', cadence: 'quarterly' })).toBe(false);
   });
 
+  it('refuses a new 9-visit shrub line, by key, label or a 6-week interval (owner 2026-12-24)', () => {
+    expect(lineIsRetiredSale({ serviceKey: 'tree_shrub_6week', name: 'Tree & Shrub Care', cadence: 'custom', intervalDays: 42 })).toBe(true);
+    expect(lineIsRetiredSale({ serviceKey: null, name: 'Every 6 Weeks Tree & Shrub Care', cadence: 'one_time' })).toBe(true);
+    expect(lineIsRetiredSale({ serviceKey: null, name: 'Tree & Shrub Care', cadence: 'custom', intervalDays: 42 })).toBe(true);
+    expect(lineIsRetiredSale({ serviceKey: 'lawn_care_6week', name: 'Lawn Care (9x)', cadence: 'custom', intervalDays: 42 })).toBe(false);
+  });
+
   it('leaves current plans and other quarterly services alone', () => {
     expect(lineIsRetiredSale({ serviceKey: 'tree_shrub_program', name: 'Bi-Monthly Tree & Shrub Care', cadence: 'bimonthly' })).toBe(false);
-    expect(lineIsRetiredSale({ serviceKey: null, name: 'Tree & Shrub Care', cadence: 'custom', intervalDays: 42 })).toBe(false);
     // A fixed cadence ignores an interval field (quarterly lines infer 30 here).
     expect(lineIsRetiredSale({ serviceKey: null, name: 'Tree & Shrub Care', cadence: 'bimonthly', intervalDays: 90 })).toBe(false);
     expect(lineIsRetiredSale({ serviceKey: 'pest_quarterly', name: 'Quarterly Pest Control', cadence: 'quarterly' })).toBe(false);

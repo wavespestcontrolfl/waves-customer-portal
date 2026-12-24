@@ -8,7 +8,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 // The real accept-on-book predicates (estimate-manual-acceptance) run here. Only the 33k-line public estimate router is
 // replaced, for its retired tree-and-shrub cadence check.
 const mockRetired = jest.fn();
-jest.mock('../routes/estimate-public', () => ({ recurringTreeShrubRowAtRetiredCadence: (...a) => mockRetired(...a) }));
+jest.mock('../routes/estimate-public', () => ({ retiredTreeShrubPlanSold: (...a) => mockRetired(...a) }));
 
 const { estimateBookableByStaff, staffBookingRefusalForOpenEstimate } = require('../services/estimate-staff-booking-eligibility');
 

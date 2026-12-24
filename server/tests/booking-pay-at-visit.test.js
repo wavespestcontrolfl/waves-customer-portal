@@ -245,9 +245,9 @@ describe('wizardDraftSelfServeBookable — current-shape re-check for stored han
     // A Light draft priced before the retirement still carries a valid handoff token.
     expect(wizardDraftSelfServeBookable(draft({}, treeShrub({ tier: 'light', visitsPerYear: 4, frequency: 'quarterly' })))).toBe(false);
     expect(wizardDraftSelfServeBookable(draft({}, treeShrub({ visitsPerYear: 4 })))).toBe(false);
-    // The sold programs stay self-bookable.
+    // The sold program stays self-bookable; 9x does not (owner 2026-12-24).
     expect(wizardDraftSelfServeBookable(draft({}, treeShrub({ tier: 'standard', visitsPerYear: 6, frequency: 'bimonthly' })))).toBe(true);
-    expect(wizardDraftSelfServeBookable(draft({}, treeShrub({ tier: 'enhanced', visitsPerYear: 9, frequency: 'every_6_weeks' })))).toBe(true);
+    expect(wizardDraftSelfServeBookable(draft({}, treeShrub({ tier: 'enhanced', visitsPerYear: 9, frequency: 'every_6_weeks' })))).toBe(false);
   });
 
   test('mixed recurring + one-time → not eligible (summary first, top-level fallback)', () => {

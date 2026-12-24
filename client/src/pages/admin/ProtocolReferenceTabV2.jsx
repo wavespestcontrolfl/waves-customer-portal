@@ -72,9 +72,10 @@ function visitTabMeta(visit, idx = 0) {
 }
 
 function ProtocolTierLegend({ isLawnTrack, visits }) {
-  const hasTier9x = visits?.some((v) => v.tier_9x !== undefined);
+  // Only the tree & shrub program carries tier_9x.
+  const isShrubTrack = visits?.some((v) => v.tier_9x !== undefined);
   const hasSpotReserve = visits?.some((v) => parseFloat(v.conditional_cost) > 0);
-  if (!isLawnTrack && !hasTier9x && !hasSpotReserve) return null;
+  if (!isLawnTrack && !isShrubTrack && !hasSpotReserve) return null;
   return (
     <div className="flex gap-3 flex-wrap items-center px-3.5 py-2 bg-white border border-hairline border-zinc-200 rounded-md">
       {" "}
@@ -91,9 +92,9 @@ function ProtocolTierLegend({ isLawnTrack, visits }) {
         <span className="inline-block w-2 h-2 rounded-full border-hairline border-zinc-400 box-border" />
         not included
       </span>{" "}
-      {hasTier9x && (
+      {isShrubTrack && (
         <span className="text-11 text-ink-tertiary u-label">
-          6x / 9x visits per year
+          4x / 6x visits per year
         </span>
       )}{" "}
       {hasSpotReserve && (
@@ -226,21 +227,10 @@ function TierDotV2({ active, label }) {
   );
 }
 
-function TierDotsV2({ tiers, tier4x, tier6x, tier9x }) {
-  // Old Bronze/Silver/Enhanced/Premium dots are retired; keep only numeric frequency badges (6x / 9x).
+function TierDotsV2({ tiers, tier4x, tier6x }) {
+  // Old Bronze/Silver/Enhanced/Premium dots are retired; keep only numeric frequency badges.
   if (tiers) return null;
-  if (tier4x === undefined && tier6x === undefined && tier9x === undefined) return null;
-  // Tree & Shrub sells 6 and 9 visits a year; the 4x tier was retired
-  // 2026-09-24, so a program that carries tier_9x shows 6x and 9x.
-  if (tier9x !== undefined) {
-    return (
-      <div className="flex items-center gap-1">
-        {" "}
-        <TierDotV2 active={tier6x} label="6x" />{" "}
-        <TierDotV2 active={tier9x} label="9x" />{" "}
-      </div>
-    );
-  }
+  if (tier4x === undefined && tier6x === undefined) return null;
   return (
     <div className="flex items-center gap-1">
       {" "}
@@ -425,7 +415,6 @@ function CurrentVisitCardV2({ visit, isLawnTrack, pricingRestricted, description
           tiers={visit.tiers}
           tier4x={visit.tier_4x}
           tier6x={visit.tier_6x}
-          tier9x={visit.tier_9x}
         />{" "}
       </div>{" "}
       <div className="px-4 py-3">
@@ -1628,7 +1617,6 @@ export default function ProtocolReferenceTabV2() {
                               tiers={v.tiers}
                               tier4x={v.tier_4x}
                               tier6x={v.tier_6x}
-                              tier9x={v.tier_9x}
                             />{" "}
                           </td>
                           <td className="px-2.5 py-2 text-11 text-ink-tertiary whitespace-pre-wrap align-top">

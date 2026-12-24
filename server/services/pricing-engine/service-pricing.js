@@ -3049,11 +3049,11 @@ function resolveTreeShrubBedArea(property = {}, warnings = [], knobs = null) {
 // Internal: full recommendation result with reason codes. The recommended
 // tier is always the mandated 6-visit Standard; the reason codes are advisory
 // signals (admin UI, customer proposal) that the property warrants the full
-// program (Light 4x is retired for new sales — grandfathered replay only). `recommendTreeShrubTier` is the
+// program (Light 4x and 9x are retired for new sales — replay only). `recommendTreeShrubTier` is the
 // back-compat string-returning wrapper used by older callers and tests.
 function evaluateTreeShrubTierRecommendation(property = {}, knobs = null) {
   // 6-visit Standard is the MANDATED default program (protocol six_x). We
-  // always recommend it. The 4-visit Light tier (protocol four_x) was retired
+  // always recommend it. The 4-visit Light tier was retired
   // for new sales 2026-09-24 and is priced only to replay the grandfathered
   // quarterly plan. The reason codes below are retained for admin/customer
   // surfaces as "signals the property warrants the full 6x program"; they
@@ -3104,11 +3104,10 @@ function recommendTreeShrubTier(property = {}) {
 // warning so downstream consumers (admin UI, log aggregation, dashboards) can
 // match on a stable identifier. The legacy `premium` code is retained for
 // back-compat; premium (12x) maps to the 6-visit Standard, while enhanced
-// (9x) is live again — un-retired 2026-07-23 as the every-6-weeks upsell.
+// (9x, off new quotes since 2026-12-24) still prices as itself for saved data.
 const TS_PREMIUM_DEPRECATED_WARNING_CODE = 'tree_shrub_premium_deprecated_mapped_to_standard';
-// Kept for saved-payload consumers that filter on the historical code —
-// the enhanced tier was retired v4.5 and un-retired 2026-07-23 (owner
-// upsell directive), so new quotes never emit it.
+// Kept for saved-payload consumers that filter on the historical code;
+// nothing emits it now.
 const TS_ENHANCED_DEPRECATED_WARNING_CODE = 'tree_shrub_enhanced_deprecated_mapped_to_standard';
 
 function normalizeTreeShrubTier(requestedTier, warnings = [], warningCodes = []) {

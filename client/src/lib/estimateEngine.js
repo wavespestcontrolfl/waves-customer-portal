@@ -2621,7 +2621,7 @@ function buildBoraCareClientItem(opts) {
   return { name: 'Bora-Care Wood Treatment Service', price: fp, detail, atticIsEstimated: opts.atticIsEstimated, bcSqft: area.bcTotalSqft, gal: metrics.gal, lhr: metrics.lhr, isMultiDay, annualRenewalOffer, ...(metrics.v2Meta || {}) };
 }
 
-// Lines only the server prices. This engine's shrub ladder knows 6x and 9x, so
+// Lines only the server prices. This engine's shrub ladder knows 6x only, so
 // the office 4x program stops here instead of showing a 6x price.
 function assertPricedHere(inputs) {
   assertNoAreaAddOns(inputs);
@@ -3444,30 +3444,21 @@ export function calculateEstimate(inputs) {
     const osm = Math.max(25, 20 + Math.round(eb / 500) + Math.round(et * 1.5) + accessMin);
     const lpv = LABOR * ((osm + 10) / 60);
     // Tiers mirror the server engine (constants.js TREE_SHRUB): 6-visit
-    // Standard is the mandated default (protocol six_x); 4-visit Light
-    // (protocol four_x) is the downsell for clean / low-pest-history beds;
-    // 9-visit Enhanced is the every-6-weeks UPSELL (un-retired 2026-07-23,
-    // owner directive — never auto-recommended). 12x Premium stays retired.
+    // Standard is the only program this ladder prices. The office's 4x
+    // (four_x) is priced by the server; Light 4x, 9x and 12x are retired.
     // v4.6 material model is ANNUAL and protocol-derived:
-    //   (fixed $15 + $4/tree + $0.055/bed sqft) * tierFactor
-    //   (Light 0.75, Enhanced 1.25)
+    //   fixed $15 + $4/tree + $0.055/bed sqft
     // and price targets a 40% admin-INCLUSIVE margin (owner audit
     // 2026-10-21; 45% before):
     //   annual = (materials + labor + $51 admin) / (1 - 0.40)
-    // Floors are backstops only (Light $22/mo, Standard $35/mo, Enhanced
-    // $48/mo) and Light's floor must stay <= 2/3 of Standard's.
+    // The $35/mo floor is a backstop only.
     const TS_ADMIN_ANNUAL = 51;
     // Tier names are application counts (owner 2026-08-04: no Standard/
     // Enhanced/Premium naming) — mirrors server TREE_SHRUB.tiers labels.
-    // Light (4x/quarterly) is retired for new sales (owner directive
-    // 2026-09-24: "remove quarterly tree and shrub care from the estimates
-    // and services") — dropped from this ladder entirely, mirroring
-    // TREE_SHRUB.tiers.light.hidden server-side. The one existing quarterly
-    // customer's booked visits are untouched by this client-side estimator;
-    // this only stops a NEW estimate from offering/pricing it.
+    // Light (owner 2026-09-24) and 9x (owner 2026-12-24) left this ladder,
+    // mirroring TREE_SHRUB.tiers[...].hidden server-side.
     const tst = [
       { n: '6x applications/yr', v: 6, f: 35, mf: 1 },
-      { n: '9x applications/yr', v: 9, f: 48, mf: 1.25 },
     ];
     R.ts = [];
     R.tsMeta = { eb, et, bedAreaIsEstimated };
