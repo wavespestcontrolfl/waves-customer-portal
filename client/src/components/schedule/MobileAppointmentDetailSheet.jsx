@@ -1045,8 +1045,7 @@ export default function MobileAppointmentDetailSheet({
           ))}
 
           <VisitTotalRow
-            total={amountText(total)}
-            prepaidCovered={prepaidCovered} siblingCoverage={siblingCoverage} siblingNeedsReview={siblingNeedsReview}
+            total={amountText(total)} prepaidCovered={prepaidCovered} siblingCoverage={siblingCoverage} siblingNeedsReview={siblingNeedsReview}
           />
 
           {visitInvoice && (
