@@ -197,14 +197,14 @@ describe("Links, Overview", () => {
   it("keeps the link scan and the link totals off the other Links tabs", async () => {
     answer({ "/admin/seo/backlinks": { total: 7, citations: [], citationStats: { total: 0 } } });
     renderPage("?view=backlinks");
-    expect(await screen.findByRole("button", { name: "Scan Backlinks" })).toBeInTheDocument();
-    expect(screen.getByText("Total Links")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Scan" })).toBeInTheDocument();
+    expect(screen.getByText("Total links")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Citations" }));
-    expect(await screen.findByText("Directory Citations (0)")).toBeInTheDocument();
+    expect(await screen.findByText("Directory citations (0)")).toBeInTheDocument();
     expect(screen.queryByRole("searchbox", { name: "Search citations" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Scan Backlinks" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Total Links")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Scan" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Total links")).not.toBeInTheDocument();
   });
 });
 
@@ -270,6 +270,7 @@ describe("Health", () => {
   const audited = (n) => ({
     url: `https://example.com/audited-page-${two(n)}/`, technical_health_score: 40 + n,
     issue_count_critical: n === 54 ? 2 : 0, issue_count_warning: n > 50 ? 1 : 0, issues: [],
+    meta_title: "Example page", meta_title_length: 12,
   });
   const audit = {
     hasData: true, domain: "example.com",
@@ -285,7 +286,7 @@ describe("Health", () => {
 
   it("reaches every audited page: the first fifty listed, any other by its address", async () => {
     const box = await open();
-    expect(screen.getByText("Pages — 55")).toBeInTheDocument();
+    expect(screen.getByText("Pages (55)")).toBeInTheDocument();
     expect(pages()).toHaveLength(50);
     expect(screen.getByText("The first 50 of 55. Search finds the rest.")).toBeInTheDocument();
 
@@ -301,19 +302,21 @@ describe("Health", () => {
 
     type(box, "warning");
     expect(pages()).toEqual(["/audited-page-51/", "/audited-page-52/", "/audited-page-53/", "/audited-page-55/"]);
-    expect(screen.getByText("Pages — 4")).toBeInTheDocument();
+    expect(screen.getByText("Pages (4)")).toBeInTheDocument();
   });
 
   it("keeps the opened page open when a search moves it up the list", async () => {
     const box = await open();
     fireEvent.click(screen.getByText("/audited-page-03/"));
-    expect(screen.getByText("No issues found — page is healthy")).toBeInTheDocument();
+    expect(screen.getByText("Title (12 chars)")).toBeInTheDocument();
+    // The row's "healthy" pill says it: an opened page with no issues adds no line.
+    expect(screen.queryByText(/No issues found/)).not.toBeInTheDocument();
 
     type(box, "audited-page-0");
-    expect(screen.getByText("No issues found — page is healthy")).toBeInTheDocument();
+    expect(screen.getByText("Title (12 chars)")).toBeInTheDocument();
 
     type(box, "audited-page-04");
-    expect(screen.queryByText("No issues found — page is healthy")).not.toBeInTheDocument();
+    expect(screen.queryByText("Title (12 chars)")).not.toBeInTheDocument();
   });
 });
 
@@ -365,7 +368,7 @@ describe("Links, switch names", () => {
     });
     renderPage("?view=backlinks&linksTab=prospects");
     fireEvent.click(await screen.findByRole("button", { name: "Approval" }));
-    expect(await screen.findByText("Outreach lane: OFF — sends disabled")).toBeInTheDocument();
+    expect(await screen.findByText("Outreach is off: nothing sends")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/GATE_/);
   });
 });
