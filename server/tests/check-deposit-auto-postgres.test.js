@@ -292,6 +292,22 @@ jest.setTimeout(60000);
     expect(await reconcile()).toMatchObject({ matched: 0, ambiguousAlerts: 0 });
   });
 
+  test('a question dismissed while the hourly pass runs is not opened again', async () => {
+    await pay(await makeBill(117));
+    await pay(await makeBill(117, { first: 'Jordan', last: 'Sample' }));
+    await deposit(117);
+    await reconcile();
+    await pay(await makeBill(50, { first: 'Riley', last: 'Newer' }));
+    await deposit(50);
+    // The pass has read its plan and is matching the $50 check when a person dismisses the $117 question.
+    const passDb = Object.assign((...args) => knex(...args), {
+      raw: knex.raw.bind(knex), fn: knex.fn,
+      transaction: async (fn) => { await dismiss(); return knex.transaction(fn); },
+    });
+    expect(await reconcile({ database: passDb })).toMatchObject({ matched: 1, ambiguousAlerts: 0 });
+    expect((await orphans()).map((o) => o.status)).toEqual(['dismissed']);
+  });
+
   test('a deposit something else may own makes nothing certain: the clean one is asked', async () => {
     await pay(await makeBill(117));
     await pay(await makeBill(117, { first: 'Jordan', last: 'Sample' }));
@@ -410,6 +426,9 @@ jest.setTimeout(60000);
       expect(await reconcile({ selfPayFn: async () => true })).toMatchObject({ matched: 0, orphansCreated: 0, ambiguousAlerts: 0 });
       expect((await orphans()).map((o) => o.status)).toEqual(['resolved']);
       expect((await checks()).map((c) => [c.status, c.amount_cents])).toEqual([['received', 4000]]);
+      // Its money came in that deposit, so it never rings as missing.
+      await knex('check_deposits').update({ received_date: day(-9) });
+      expect((await reconcile({ selfPayFn: async () => true })).notDepositedAlerts).toBe(0);
     });
 
     test('an annual prepay or prepaid visit paid by check covers its deposit', async () => {

@@ -123,6 +123,8 @@ function planDeposits({ deposits, checks, unrecorded = [], notThese = new Map(),
       else if (claimable(answer.deposit)) plan[pairs ? 'matches' : 'questions'].push(answer);
     }
   }
+  // Waiting checks that a held or explained deposit may already contain: their money is probably in the bank.
+  plan.heldCheckIds = entries.filter((entry) => plan.explained.has(depositId(entry.deposit))).flatMap((entry) => entry.readings.flat().map((check) => String(check.id)));
   return plan;
 }
 
