@@ -805,9 +805,9 @@ function MonitorTable({ title, rows, count, accent }) {
                     className="text-right u-nums font-medium"
                   >
                     {p.movement === "lost"
-                      ? "GONE"
+                      ? "Gone"
                       : p.change == null
-                        ? "NEW"
+                        ? "New"
                         : p.change > 0
                           ? `+${p.change}`
                           : p.change}
@@ -1078,7 +1078,7 @@ export function BacklinkTrend({ snapshots }) {
   const tallest = Math.max(1, ...weeks.map((w) => w.total));
   return (
     <UiCard className="p-6">
-      <div className="mb-3 text-ui-body font-medium text-ink-primary">Backlink Trend</div>
+      <div className="mb-3 text-ui-body font-medium text-ink-primary">Backlink trend</div>
       <div className="flex items-end gap-1 sm:gap-2">
         {weeks.map((w, i) => (
           <div key={i} className="min-w-0 flex-1 text-center" title={`${w.day}: ${w.total.toLocaleString()} links`}>
@@ -5058,8 +5058,8 @@ function BacklinkAgentPanel() {
                     className="text-ui-body font-medium [padding:2px_8px] rounded-sm"
                   >
                     {p.queue_status === "verified"
-                      ? "VERIFIED"
-                      : "PENDING VERIFY"}
+                      ? "Verified"
+                      : "Unverified"}
                   </span>{" "}
                 </div>
               ))}
@@ -5343,7 +5343,7 @@ function BySiteTab() {
       }}
       className="text-ui-body [padding:1px_5px] rounded-xs text-zinc-900 [margin-left:6px]"
     >
-      HUB
+      Hub
     </span>
   );
   return (
@@ -5375,20 +5375,8 @@ function BySiteTab() {
             color: "var(--waves-ring-quality)",
           }}
         />
-        <KpiCard
-          label="Site calls"
-          value={num(t.siteCalls)}
-          sub={{
-            text: "attributed to a fleet domain",
-          }}
-        />
-        <KpiCard
-          label="Site leads"
-          value={num(t.siteLeads)}
-          sub={{
-            text: "attributed to a fleet domain",
-          }}
-        />
+        <KpiCard label="Calls from sites" value={num(t.siteCalls)} />
+        <KpiCard label="Leads from sites" value={num(t.siteLeads)} />
       </div>
       <UiCard className="p-6">
         <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
@@ -5447,7 +5435,7 @@ function BySiteTab() {
           {nonSite.length > 0 && (
             <UiCard className="p-6">
               <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-                Non-Site Lines
+                Other lines
               </div>
               <div className="overflow-x-auto">
                 <Table className="[width:100%] [border-collapse:collapse]">
@@ -5481,7 +5469,7 @@ function BySiteTab() {
           {(other.length > 0 || un.leads > 0) && (
             <UiCard className="p-6">
               <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-                Non-Site Lead Sources
+                Other lead sources
               </div>
               <div className="overflow-x-auto">
                 <Table className="[width:100%] [border-collapse:collapse]">

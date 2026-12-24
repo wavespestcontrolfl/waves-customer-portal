@@ -461,6 +461,17 @@ describe("Links agent", () => {
     expect(requested("/admin/backlink-agent/queue").length).toBe(reads + 1);
   });
 
+  it("writes a finished profile's state in sentence case", async () => {
+    route([["/admin/backlink-agent/profiles", () => respond({ profiles: [
+      { id: 1, domain: "profile-one.example.org", queue_status: "verified" },
+      { id: 2, domain: "profile-two.example.org", queue_status: "signup_complete" },
+    ] })]]);
+    renderPage("?view=backlinks&linksTab=agent");
+    const card = (await screen.findByText("Completed profiles (2)")).closest(".ui-card");
+    expect(within(card).getByText("Verified")).toBeInTheDocument();
+    expect(within(card).getByText("Unverified")).toBeInTheDocument();
+  });
+
   it("empties the box and reads the lists again when a target is added", async () => {
     route([[posts("/admin/backlink-agent/targets"), () => respond({ ok: true })]]);
     renderPage("?view=backlinks&linksTab=agent");

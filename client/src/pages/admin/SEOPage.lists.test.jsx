@@ -206,6 +206,29 @@ describe("Links, Mentions", () => {
   });
 });
 
+describe("Sites", () => {
+  const rollup = {
+    totals: { calls: 40, missedCalls: 3, leads: 12, won: 4, siteCalls: 25, siteLeads: 9 },
+    sites: [
+      { domain: "hub.example.com", kind: "hub", lane: "pest", calls: 20, missedCalls: 1, formLeads: 3, callLeads: 4, leads: 7, won: 2 },
+      { domain: "spoke.example.com", kind: "spoke", lane: "lawn", calls: 5, missedCalls: 0, formLeads: 1, callLeads: 1, leads: 2, won: 0 },
+    ],
+    nonSiteLines: [{ label: "Example office line", calls: 15, missedCalls: 2 }],
+    otherSources: [{ name: "Example referral", leads: 3, won: 1 }],
+  };
+
+  it("labels its cards in sentence case, with no caption under a number", async () => {
+    answer({ "/admin/seo/site-rollup": rollup });
+    renderPage("?view=by-site");
+    expect(await screen.findByText("Calls from sites")).toBeInTheDocument();
+    expect(screen.getByText("Leads from sites")).toBeInTheDocument();
+    expect(screen.getByText("Other lines")).toBeInTheDocument();
+    expect(screen.getByText("Other lead sources")).toBeInTheDocument();
+    expect(screen.getByText("Hub")).toBeInTheDocument();
+    expect(screen.queryByText(/fleet domain/)).not.toBeInTheDocument();
+  });
+});
+
 describe("Analytics", () => {
   const sources = numbered(25, (n) => ({ source: `source-${two(n)}`, medium: "referral", sessions: 100 - n }));
   const open = async () => {
@@ -290,6 +313,15 @@ describe("Monitor", () => {
     fireEvent.click(loadLosses);
     expect(shown("loss")).toBe(25);
     expect(screen.getAllByRole("button", { name: "Load" })).toHaveLength(1);
+  });
+
+  it("writes a page that left Google and a new page in sentence case", async () => {
+    const pages = [moved(1, "lost", { pos_now: null }), moved(2, "new", { pos_before: null, change: null })];
+    answer({ "/admin/seo/rankings-monitor": { ...window90, pages } });
+    renderPage("?view=rankings-monitor");
+    await screen.findByRole("searchbox", { name: "Search pages" });
+    expect(screen.getByText("Gone")).toBeInTheDocument();
+    expect(screen.getByText("New")).toBeInTheDocument();
   });
 
   it("finds a page past the first twenty by its address or by what shipped to it", async () => {
