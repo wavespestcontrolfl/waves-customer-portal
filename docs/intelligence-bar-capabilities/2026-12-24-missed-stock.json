@@ -1,0 +1,3 @@
+[
+  {"id":"cd862fb89a1b0f0d0eee4653","module":"InventoryMissedStock.jsx","ui":{"file":"client/src/pages/admin/InventoryMissedStock.jsx","line":50,"handler":"MissedStockTab"},"operation":{"method":"GET","endpoint":"/admin/inventory/missed-stock","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"o-X76kAslcYfSLrfTe1osCzMkluIqwMNTKKptiYFoM4","exception":{"review":"2026-12-24 Products that did not come off stock: missed-stock.db.test.js and InventoryMissedStock.test.jsx.","reason":"Owner-only, read-only list built from saved visit records. No write or Intelligence Bar action."}}
+]
