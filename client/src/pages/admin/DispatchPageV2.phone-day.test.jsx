@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DispatchPageV2, { ScheduleFollowUps } from './DispatchPageV2';
 import { adminFetch } from '../../utils/admin-fetch';
 import { etDateString } from '../../lib/timezone';
+import ScheduleSaveNotice, { clearScheduleSaveNotices } from '../../components/schedule/ScheduleSaveNotice';
 
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn(), isRateLimitError: () => false }));
 let mobileViewport = true;
@@ -155,6 +156,33 @@ describe('Today on a phone', () => {
     expect(await screen.findByTestId('detail-sheet')).toHaveTextContent('visit-3');
     expect(screen.queryByRole('dialog', { name: 'Brief for Pat Next' })).toBeNull();
     expect(statusWrites()).toEqual([]);
+  });
+
+  it('reads the whole visit before a brief opens from the week, so its warnings show', async () => {
+    render(<ScheduleSaveNotice />);
+    const day = '2030-01-09';
+    const full = { ...NEXT, scheduledDate: day };
+    const answer = adminFetch.getMockImplementation();
+    let failDay = true;
+    adminFetch.mockImplementation(async (url, init) => {
+      if (url !== `/admin/schedule?date=${day}`) return answer(url, init);
+      if (failDay) throw new Error('offline');
+      return { date: day, services: [full] };
+    });
+    fetch.mockImplementation(async (url) => ({ ok: true, json: async () => (String(url).includes('/schedule/week')
+      ? { startDate: String(url).split('start=')[1], days: [{ date: day, services: [{ ...full, propertyAlerts: undefined }] }] } : { alerts: [] }) }));
+    renderPage({ role: 'admin' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Week' }));
+    const button = await screen.findByRole('button', { name: 'Brief for Jordan Brooks' });
+    fireEvent.click(button);
+    expect(await screen.findByText(/Couldn't open that visit/)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Brief for Jordan Brooks' })).toBeNull();
+    failDay = false;
+    fireEvent.click(button);
+    const brief = within(await screen.findByRole('dialog', { name: 'Brief for Jordan Brooks' }));
+    expect(brief.getByText('No spray near the pond.')).toBeVisible();
+    expect(brief.getByText(/#4812/)).toBeVisible();
+    clearScheduleSaveNotices();
   });
 
   it('En route is one tap, and its button leaves the row', async () => {

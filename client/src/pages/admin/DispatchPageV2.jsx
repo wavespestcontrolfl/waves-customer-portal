@@ -331,12 +331,13 @@ function useListVisitDetails({ viewMode, isMobile, isAdminRole, onEdit, onOpen }
     if (isAdminRole && !isMobile) return onEdit(row);
     const request = ++seq.current;
     let visit = null;
+    let day = null;
     try {
-      const day = await adminFetch(`/admin/schedule?date=${row.scheduledDate}`);
+      day = await adminFetch(`/admin/schedule?date=${row.scheduledDate}`);
       visit = day?.services?.find((service) => service.id === row.id);
     } catch { /* the notice below covers it */ }
     if (request !== seq.current) return undefined;
-    return visit ? onOpen(visit) : showScheduleSaveNotice("Couldn't open that visit. Try again.");
+    return visit ? onOpen(visit, day.services) : showScheduleSaveNotice("Couldn't open that visit. Try again.");
   };
 }
 
@@ -964,7 +965,7 @@ export default function DispatchPageV2({
   const [detailService, setDetailService] = useState(null);
   // The phone stop menu (owner 2026-12-03): one at a time, held here so a list refresh cannot drop it mid-tap.
   const [stopMenuService, setStopMenuService] = useState(null);
-  const [briefService, setBriefService] = useState(null);
+  const [brief, setBrief] = useState(null);
   // A Quick link from the stop menu opens the message sheet with the link in the draft (useStopQuickLinks).
   const openLinkedMessage = useCallback((target) => {
     setStopMenuService(null);
@@ -990,6 +991,8 @@ export default function DispatchPageV2({
   const openListVisit = useListVisitDetails({
     viewMode, isMobile, isAdminRole, onEdit: setEditingService, onOpen: setDetailService,
   });
+  // A week row leaves out the warnings and gate codes, so its Brief reads the whole day first.
+  const openWeekBrief = useListVisitDetails({ viewMode, isMobile, isAdminRole, onOpen: (visit, dayServices) => setBrief({ visit, dayServices }) });
   const [checkoutService, setCheckoutService] = useState(null);
   const [paymentData, setPaymentData] = useState(null);
   useDispatchVisitStepReloadHold([
@@ -1915,7 +1918,7 @@ export default function DispatchPageV2({
           onReminderStatusChange={reminderCtx.viewProps.onReminderStatusChange} onEditReminder={reminderCtx.viewProps.onEditReminder} onReassignReminder={reminderCtx.viewProps.onReassignReminder} reminderBusyId={reminderCtx.viewProps.reminderBusyId}
           onRefresh={() => setScheduleRefreshKey((key) => key + 1)}
           onEdit={reviewMobileStop}
-          onEnRoute={handleEnRoute} onBrief={setBriefService}
+          onEnRoute={handleEnRoute} onBrief={openWeekBrief}
           onMessage={openCustomerMessages}
           onOpenStopMenu={setStopMenuService}
           // The week list's Protocol button opens the panel (its Plan tab holds the lawn plan).
@@ -2084,7 +2087,7 @@ export default function DispatchPageV2({
             services={services} technicians={technicians} owesCompletion={completionResumeMarked} {...reminderCtx.viewProps}
             onRefresh={() => fetchSchedule(date)}
             onEdit={reviewMobileStop}
-            onEnRoute={handleEnRoute} onBrief={setBriefService} onMessage={openCustomerMessages} onMessageLate={messageLate}
+            onEnRoute={handleEnRoute} onBrief={(visit) => setBrief({ visit })} onMessage={openCustomerMessages} onMessageLate={messageLate}
             onOpenStopMenu={setStopMenuService}
             onProtocol={(svc) => setProtocolService(svc)}
             onViewAudit={(svc) =>
@@ -2915,7 +2918,7 @@ export default function DispatchPageV2({
         isAdmin={isAdminRole}
         onClose={closeCustomerMessages}
       />
-      <StopBriefSheet visit={briefService} dayServices={services} onOpenDetails={setDetailService} onClose={() => setBriefService(null)} />
+      <StopBriefSheet visit={brief?.visit} dayServices={brief?.dayServices || services} onOpenDetails={setDetailService} onClose={() => setBrief(null)} />
       <StopMenu staffId={fastCompleteOperatorId}
         service={stopMenuService}
         dayActions={phoneStopActions({ compactDay, services, date, stopMenuService, technicians, office: isAdminRole,
