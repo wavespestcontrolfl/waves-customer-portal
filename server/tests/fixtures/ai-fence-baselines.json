@@ -12,7 +12,6 @@
   "internalsExports": {
     "server/routes/admin-automations.js": 1,
     "server/routes/admin-communications.js": 1,
-    "server/routes/admin-content-v2.js": 1,
     "server/routes/admin-dashboard.js": 1,
     "server/routes/admin-drafts.js": 1,
     "server/routes/admin-estimates.js": 1,
