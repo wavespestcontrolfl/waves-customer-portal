@@ -958,7 +958,7 @@ class ApplicationLimitChecker {
   // product is named, never counted as nothing.
   async evaluateActiveIngredientCap(limit, product, ctx, database = db) {
     const key = String(limit.match_value || '').trim();
-    const like = `${key.replace(/[\\%_]/g, '\\$&')}%`;
+    const like = `%${key.replace(/[\\%_]/g, '\\$&')}%`; // anywhere in the text: a mix may list it second
     const query = database('property_application_history as pah')
       .leftJoin('products_catalog as pc', 'pah.product_id', 'pc.id')
       .leftJoin('product_limits as pl', function joinCapRow() {

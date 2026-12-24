@@ -346,7 +346,7 @@ const checkRank = (check) => (check.violated ? 2 : (check.approaching ? 1 : 0));
 // (busiestLawnByProduct, placeOnTheLedgerProperty). Sorted, so the order is stable.
 async function lawnScopesFor(customerId, yearStart, ingredientKeys) {
   const current = await db('customer_properties').where({ customer_id: customerId }).pluck('id');
-  const like = ingredientKeys.map((key) => `${String(key).trim().replace(/[\\%_]/g, '\\$&')}%`);
+  const like = ingredientKeys.map((key) => `%${String(key).trim().replace(/[\\%_]/g, '\\$&')}%`); // as evaluateActiveIngredientCap matches
   const ledger = await db('property_application_history as pah')
     .leftJoin('products_catalog as pc', 'pah.product_id', 'pc.id')
     .leftJoin('service_records as sr_prop', 'pah.service_record_id', 'sr_prop.id')
