@@ -78,7 +78,7 @@ const SPECIALTY_VOICE_EXAMPLES = Object.freeze([
     visit: 'Rodent trapping, setup visit. Customer said they hear scratching in the attic at night. Species: roof rat. Findings observed: droppings and rub marks in the attic. Work recorded: six snap traps set in the attic.',
     expectations: [
       'Trapping removes the rodents already inside, so captures usually slow down from one check to the next.',
-      'Sealing the entry points works best after captures stop and fresh droppings stop turning up, so new rodents can\'t move into the space the trapped ones left.',
+      'Sealing the entry points helps keep new rodents from moving in while the traps catch the ones still inside.',
       'Scratching and other noise usually ease as captures slow; if the noise keeps up or gets worse, that\'s worth telling us.',
     ],
     report: [

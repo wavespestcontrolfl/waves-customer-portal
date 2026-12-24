@@ -3696,12 +3696,12 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     for (const [serviceType, serviceKey] of [['Rodent Trap Check - Additional', 'rodent_trap_check_additional'], ['Standard Retainer Service', 'trap_only_retainer_standard']]) {
       const out = await card({ serviceType, serviceKey });
       expect([serviceKey, out.visit.visit, out.lines, out.note]).toEqual([serviceKey, 4, [], 'Trap and exclusion work: steps only, no products on this card']);
-      expect(out.procedure.steps[0]).toBe("Rodent Trap Check (on the customer's report, or a retainer's scheduled check)");
+      expect(out.procedure.steps[0]).toBe("Rodent Trap Check (on the customer's report, the final check after sealing, or a retainer's scheduled check)");
       expect(out.procedure.safety.join(' ')).toMatch(/P100/);
     }
     const setup = await card({ serviceType: 'Rodent Trapping Service', serviceKey: 'rodent_trapping' });
     expect([setup.visit.visit, setup.lines]).toEqual([2, []]);
-    expect(setup.procedure.steps.join(' ')).toMatch(/up to 8 Victor M326/);
+    expect(setup.procedure.steps.join(' ')).toMatch(/as many Victor M326 .* as this attic needs, 8 at most/);
     // A trapping visit places no bait: the outdoor bait is the bait-station service's own card.
     expect([...setup.procedure.steps, ...setup.procedure.conditional].join(' ')).not.toMatch(/Tomcat|bromethalin|Contrac/i);
     // The combined service seals, then traps: steps only, no Victor product line.
@@ -3721,10 +3721,16 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     // Both are "if needed" lines, never selected base work: a commercial or a monitoring-only visit must not start with Tomcat.
     expect(baitFollow.lines.map((line) => [line.product.id, line.selected]).sort()).toEqual([['blox', false], ['tomcat', false]]);
     expect(baitFollow.procedure.conditional).toContain('Activity unclear outdoors: non-toxic monitoring blocks in a locked station first, no rodenticide');
-    // A follow-up booked from an exclusion visit (it keeps that name) re-inspects: the traps came out at exclusion.
+    // A follow-up booked from an exclusion visit (it keeps that name) re-inspects the seals and pulls the traps left in (owner 2026-12-24).
     const exclusionFollow = await card({ serviceType: 'Rodent Exclusion Service', serviceKey: 'rodent_exclusion_only', isFollowup: true });
     expect([exclusionFollow.visit.visit, exclusionFollow.procedure.steps[0]]).toEqual([7, 'Rodent Exclusion Re-inspection']);
-    expect((await card({ serviceType: 'Rodent Exclusion Service', serviceKey: 'rodent_exclusion_only' })).visit.visit).toBe(3);
+    expect(exclusionFollow.procedure.steps.join('\n')).toMatch(/Traps still in, every entry closed \(new ones too\), no catches and no fresh signs: count out and remove every trap/);
+    expect(exclusionFollow.procedure.steps.join('\n')).toMatch(/Otherwise leave the traps in: ask about peanut allergies/);
+    // Traps stay in on sealing day: pulling them then would lock a rat inside with no trap.
+    const exclusion = await card({ serviceType: 'Rodent Exclusion Service', serviceKey: 'rodent_exclusion_only' });
+    expect(exclusion.visit.visit).toBe(3);
+    expect(exclusion.procedure.steps.join('\n')).toMatch(/Traps already set: .*rebait[^\n]*\nLeave them in until the final check/);
+    expect(exclusion.procedure.steps.join('\n')).not.toMatch(/remove every trap/i);
     // The combined service places traps: its follow-up is a trap check.
     const combinedFollow = await card({ serviceType: 'Rodent Exclusion & Trapping Service', serviceKey: 'rodent_exclusion', isFollowup: true });
     expect([combinedFollow.visit.visit, combinedFollow.lines]).toEqual([4, []]);
