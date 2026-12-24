@@ -28,8 +28,8 @@
  * left off the page.
  */
 
-const { buildDiagnosis, safeConditionLabel } = require('./lawn-diagnostic-report');
-const { groupByReading } = require('./lawn-public-findings');
+const { buildDiagnosis } = require('./lawn-diagnostic-report');
+const { groupByReading, labeledFindings } = require('./lawn-public-findings');
 const { deriveOverallScore } = require('./lawn-diagnostic-analyze');
 const { PEST_LIBRARY } = require('./pest-identification');
 const { customerCopyViolations } = require('./service-report/technician-report-copy');
@@ -151,28 +151,27 @@ function planPestDraft(row, body) {
 }
 
 // The findings as the customer's page lists them. Stored findings that read the
-// same are one line there, so they are one box here, named by the ones not
-// already hidden: `names` is every stored name behind it, and hiding the line
-// hides them all. Hiding is by stored name, so two lines that share a name
-// (one finding read at two confidences) can only go together: one box.
+// same are one line there, so they are one box here: `names` is every stored
+// name behind it, and hiding the line hides them all. Hiding is by stored name,
+// so a name that sits on two lines (one finding read at two confidences) is a
+// box of its own. A box is named by its findings that are not already hidden.
 function editableFindings(row, hiddenNames) {
   const hidden = new Set(hiddenNames);
-  const labeled = storedFindings(parseObject(row.report_contract))
-    .map((finding) => ({ ...finding, label: safeConditionLabel(finding.name, finding.confidence) }))
-    .filter((finding) => finding.label);
-  return groupByReading(labeled).reduce((boxes, { lead, members }) => {
-    const names = [...new Set(members.map((member) => member.name))];
+  const labeled = labeledFindings(parseObject(row.report_contract).diagnosis);
+  const lines = groupByReading(labeled).map((line) => line.members);
+  const onTwoLines = [...new Set(labeled.map((finding) => finding.name))]
+    .filter((name) => lines.filter((members) => members.some((member) => member.name === name)).length > 1);
+  return [
+    ...lines.map((members) => members.filter((member) => !onTwoLines.includes(member.name))),
+    ...onTwoLines.map((name) => labeled.filter((finding) => finding.name === name)),
+  ].filter((members) => members.length).map((members) => {
     const shown = members.filter((member) => !hidden.has(member.name));
-    const box = { name: lead.name, label: shown.length ? groupByReading(shown)[0].lead.label : lead.label, names };
-    const twins = boxes.filter((other) => other.names.some((name) => names.includes(name)));
-    if (!twins.length) return [...boxes, box];
-    const joined = [...twins, box];
-    return [...boxes.filter((other) => !twins.includes(other)), {
-      name: joined[0].name,
-      label: joined.map((each) => each.label).join(', '),
-      names: [...new Set(joined.flatMap((each) => each.names))],
-    }];
-  }, []);
+    return {
+      name: groupByReading(members)[0].lead.name,
+      label: groupByReading(shown.length ? shown : members).map(({ lead }) => lead.label).join(', '),
+      names: [...new Set(members.map((member) => member.name))],
+    };
+  });
 }
 
 const EDITORS = {

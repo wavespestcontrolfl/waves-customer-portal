@@ -6150,7 +6150,11 @@ one entry in `findings` (and so in `watch_items` and the assessment teaser's
 `watering.customer_sequence` is `null` when the stored contract says no product
 was applied (`treatment_rationale` and `watering.product_label_constraints`
 empty) and no watering restriction is on file; with a product applied, or a
-restriction, it is unchanged),
+restriction, it is unchanged. Optional `new_sod` (string): present only when a
+staff-created assessment recorded sod that is still rooting; fixed text in
+`server/services/lawn-public-findings.js`, never the date or the area staff
+named. A finding whose stored confidence is missing or unrecognized never names
+a cause (its `confidence` is still `null`)),
 `/api/public/lawn-diagnostic/:token/quote-request` (write; same token gate
 + sent/unexpired requirement + generic 404, 10 req/min limit, strict body
 validation before coercion — name plus a valid email or phone — links one

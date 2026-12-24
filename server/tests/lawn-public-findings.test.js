@@ -93,6 +93,27 @@ describe('findings that read the same are listed once', () => {
     });
   });
 
+  test('a finding on two lines never ties up another one: the other can still be hidden, and so can it', () => {
+    const row = rowOf(contractOf([
+      { name: 'Chinch bugs', confidence: 'low', severity: 'mild' },
+      { name: 'Drought stress', confidence: 'low', severity: 'mild' },
+      { name: 'Chinch bugs', confidence: 'high', severity: 'severe' },
+    ]));
+    const { findings } = describeEdits('lawn', row);
+    expect(findings.map((f) => f.names)).toEqual([['Drought stress'], ['Chinch bugs']]);
+    const planned = planDraft({ type: 'lawn', row, body: { hidden_findings: ['Chinch bugs'] }, buildPreview: buildPublicLawnReport });
+    expect(planned.error).toBeUndefined();
+    expect(buildPublicLawnReport({ ...row, staff_edits: { released: planned.draft } }).findings.map((f) => f.name)).toEqual(['general lawn stress']);
+  });
+
+  test('a finding with no usable confidence never names a pest, on the page or in the edit box', () => {
+    const contract = contractOf(FOUR);
+    contract.diagnosis.findings = [{ name: 'Chinch bugs', severity: 'mild' }, { name: 'Grubs', confidence: 'certain', severity: 'mild' }];
+    const row = rowOf(contract);
+    expect(buildPublicLawnReport(row).findings).toMatchObject([{ name: 'general lawn stress', confidence: null }]);
+    expect(describeEdits('lawn', row).findings.map((f) => f.label)).toEqual(['general lawn stress']);
+  });
+
   test('a severe finding past the first twelve still speaks for its line', () => {
     const contract = contractOf(FOUR);
     const mild = Array.from({ length: 12 }, () => ({ name: 'Turf color stress', confidence: 'low', severity: 'mild' }));
@@ -138,5 +159,21 @@ describe('the watering line', () => {
     const contract = contractOf(FOUR, { products: [product], compliance });
     expect(contract.watering.customer_sequence).toMatch(/irrigation|hold|Water in/);
     expect(buildPublicLawnReport(rowOf(contract)).watering.customer_sequence).toBe(contract.watering.customer_sequence);
+  });
+});
+
+describe('the new-sod line', () => {
+  const page = (sod) => buildPublicLawnReport(rowOf({ ...contractOf(FOUR), new_sod: sod }));
+  const sod = (over) => ({ laid_on: '2026-12-01', days_since: 23, covers: null, area: null, still_rooting: true, ...over });
+
+  test('fixed text, never the area staff named, and a part-new lawn is never called new', () => {
+    expect(page(sod({ covers: 'part', area: 'front yard' })).new_sod).toBe('Part of this lawn is new sod. New sod can brown in spots while it roots.');
+    expect(page(sod({ covers: 'whole' })).new_sod).toBe('New sod can brown in spots while it roots.');
+    expect(page(sod()).new_sod).toBe('New sod can brown in spots while it roots.');
+  });
+
+  test('no key when none was recorded or it is no longer rooting', () => {
+    expect(page(undefined)).not.toHaveProperty('new_sod');
+    expect(page(sod({ still_rooting: false }))).not.toHaveProperty('new_sod');
   });
 });

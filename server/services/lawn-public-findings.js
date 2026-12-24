@@ -25,6 +25,20 @@ const SEVERITY_RANK = { mild: 1, moderate: 2, severe: 3 };
 const CONFIDENCE_RANK = { low: 1, moderate: 2, high: 3 };
 const rank = (ranks, value) => ranks[value] || 0;
 
+/**
+ * Each stored finding with the customer label it may carry. A confidence that
+ * is missing or not one of ours is null, and its label never names a cause.
+ */
+function labeledFindings(diagnosis) {
+  const stored = (diagnosis || {}).findings;
+  return (Array.isArray(stored) ? stored.filter(Boolean) : []).map((finding) => {
+    const given = String(finding.confidence || '').toLowerCase();
+    const confidence = CONFIDENCE_RANK[given] || given === 'unknown' ? given : null;
+    // Read at call time: lawn-diagnostic-report requires this module.
+    return { ...finding, confidence, label: require('./lawn-diagnostic-report').safeConditionLabel(finding.name, confidence || 'unknown') };
+  }).filter((finding) => finding.label);
+}
+
 // The order buildDiagnosis picks the main finding by: severity, then confidence.
 function stronger(a, b) {
   return (rank(SEVERITY_RANK, a.severity) - rank(SEVERITY_RANK, b.severity)
@@ -70,4 +84,17 @@ function wateringSequenceInForce(contract) {
   return !restriction && appliedNothing(contract) ? null : watering.customer_sequence;
 }
 
-module.exports = { groupByReading, wateringSequenceInForce };
+/**
+ * The customer's one line about new sod, from the fact a staff-created
+ * assessment stored (contract.new_sod): fixed text, no promise. Null when none
+ * was recorded or it is no longer rooting. Coverage nobody recorded, and the
+ * area staff named, are never stated.
+ */
+function newSodLine(contract) {
+  const sod = contract.new_sod;
+  if (!sod || sod.still_rooting !== true) return null;
+  const line = 'New sod can brown in spots while it roots.';
+  return sod.covers === 'part' ? `Part of this lawn is new sod. ${line}` : line;
+}
+
+module.exports = { groupByReading, labeledFindings, newSodLine, wateringSequenceInForce };

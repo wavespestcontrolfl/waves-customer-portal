@@ -25,7 +25,7 @@ const {
 const { etParts } = require('../utils/datetime-et');
 const { publicFindingEvidence, publicBasis } = require('../services/lawn-diagnostic-evidence');
 const { lawnReportInForce } = require('../services/assessment-staff-edits');
-const { groupByReading, wateringSequenceInForce } = require('../services/lawn-public-findings');
+const { groupByReading, labeledFindings, newSodLine, wateringSequenceInForce } = require('../services/lawn-public-findings');
 const featureGates = require('../config/feature-gates');
 
 function evidenceGateLive() {
@@ -117,14 +117,10 @@ function serverSeasonalNote(createdAt) {
 // no raw AI text, brand/active-ingredient name, or confirmed-pest claim escapes.
 // Findings that read the same to the customer are listed once (groupByReading).
 function publicFindings(diagnosis, evidenceLive) {
-  const stored = Array.isArray(diagnosis.findings) ? diagnosis.findings.filter(Boolean) : [];
-  const labeled = stored.map((finding) => ({
-    // Allowlisted, confidence-gated label — never the raw stored name, and never a
-    // named cause for a low/unknown finding.
-    label: safeConditionLabel(finding.name, finding.confidence),
-    confidence: clampEnum(finding.confidence, CONFIDENCE_VALUES),
-    severity: clampEnum(finding.severity, SEVERITY_VALUES),
-  })).filter((finding) => finding.label);
+  // Allowlisted, confidence-gated label — never the raw stored name, and never a
+  // named cause for a low/unknown finding.
+  const labeled = labeledFindings(diagnosis)
+    .map((finding) => ({ ...finding, severity: clampEnum(finding.severity, SEVERITY_VALUES) }));
   return groupByReading(labeled).slice(0, 12).map(({ lead: { label: name, confidence, severity } }) => {
     // Fixed copy selected by the label and confidence — never the stored
     // observed_evidence / inferred_context / confirmation_step free text.
@@ -189,6 +185,8 @@ function buildPublicLawnReport(diagnostic = {}, { photoCount = null } = {}) {
   const heroConfidence = lowerConfidence(diagnosis.confidence, primaryRow && primaryRow.confidence);
 
 
+  const newSod = newSodLine(contract);
+
   return {
     // Snapshots accept arbitrary strings at capture, so derive/allowlist at egress — a
     // malformed client could stash a street line, note, or gate code in first_name/city.
@@ -197,6 +195,8 @@ function buildPublicLawnReport(diagnostic = {}, { photoCount = null } = {}) {
     overall_status: overallStatusLabel(overallScore),
     // Confidence-gated (finding-level): a low/unknown report never names a cause here.
     summary: safeCustomerSummary(contract.customer_summary, heroConfidence),
+    // Fixed server line, only on an assessment that recorded sod still rooting.
+    ...(newSod ? { new_sod: newSod } : {}),
     // Allowlisted, confidence-gated label, never the raw stored primary_finding.
     primary_finding: diagnosis.primary_finding ? safeConditionLabel(diagnosis.primary_finding, heroConfidence) : null,
     // The conservative hero confidence, so the badge can't contradict a downgraded label.
