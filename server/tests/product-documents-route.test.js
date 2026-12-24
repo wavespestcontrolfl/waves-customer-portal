@@ -12,8 +12,11 @@ jest.mock('../models/db', () => jest.fn(() => ({
   where: ({ id }) => ({ first: async (column) => { if (id.startsWith('e')) throw Object.assign(new Error('down'), { code: 'ECONNREFUSED' }); const row = mockCatalog.get(id); return row && { [column]: row[column] }; } }),
 })));
 jest.mock('../services/estimate-product-docs', () => ({ readProductDocument: jest.fn() }));
+jest.mock('../services/photos', () => ({ getPhotoBuffer: jest.fn() }));
 
 const express = require('express');
+const PhotoService = require('../services/photos');
+const { copyKey } = require('../services/product-document-cache');
 const { readProductDocument } = require('../services/estimate-product-docs');
 
 const id = (n, first = 'a') => `${first}${String(n).padStart(7, '0')}-0000-4000-8000-000000000000`;
@@ -27,7 +30,7 @@ beforeAll(async () => {
   server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
 });
 afterAll(() => new Promise((resolve) => { server.close(resolve); }));
-beforeEach(() => { jest.clearAllMocks(); readProductDocument.mockResolvedValue(PDF); });
+beforeEach(() => { jest.clearAllMocks(); readProductDocument.mockResolvedValue(PDF); PhotoService.getPhotoBuffer.mockRejectedValue(new Error('NoSuchKey')); });
 
 test('a signed-in technician reads the catalog\'s document, and its maker is asked once', async () => {
   mockCatalog.set(id(1), { label_url: 'https://maker.example/1.pdf', sds_url: 'https://maker.example/1-sds.pdf' });
@@ -90,4 +93,18 @@ test('the SiteOne label its site will not hand a server comes from the copy the 
   const { labelSections } = require('../services/protocol-product-documents');
   expect(labelSections({ name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120', formulation: 'flowable', label_url: siteOne }))
     .toContainEqual({ title: 'Outside and perimeter', page: 18 });
+});
+
+test('a file its site will not hand a server comes from our stored copy, and the maker is not asked', async () => {
+  const url = 'https://www.siteone.com/medias/label.pdf';
+  const copy = Buffer.from('%PDF-1.7 our copy');
+  mockCatalog.set(id(21), { label_url: url });
+  PhotoService.getPhotoBuffer.mockResolvedValue({ buffer: copy });
+  const response = await get(`${id(21)}/documents/label`);
+  expect(response.status).toBe(200);
+  expect(Buffer.from(await response.arrayBuffer()).equals(copy)).toBe(true);
+  expect(PhotoService.getPhotoBuffer.mock.calls[0][0]).toBe(copyKey(url));
+  // The Mac script names its uploads the same way.
+  expect(copyKey(url)).toBe(`product-documents/${require('crypto').createHash('sha256').update(url).digest('hex')}.pdf`);
+  expect(readProductDocument).not.toHaveBeenCalled();
 });
