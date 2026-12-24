@@ -56,9 +56,9 @@ describe('termite station cost basis (plan §A1)', () => {
 
   test('2,000 sf Trelona install prices off $24.00/station and reports the cost model', () => {
     const li = priceTermiteBait({ footprint: 2000, features: { complexity: 'standard' } }, { system: 'trelona' });
-    expect(li.stations).toBe(15);
-    // 15 × ($24.00 + $5.25 + $0.75) × 1.45 = $652.50 → $653 (was $610 at $22.05)
-    expect(li.installation.price).toBe(653);
+    expect(li.stations).toBe(12);
+    // (224 ft + 12) / 20 = 12 stations × ($24.00 + $5.25 + $0.75) × 1.45 = $522
+    expect(li.installation.price).toBe(522);
     expect(li.materialCostSource).toEqual({ station: 'config', cartridge: 'config' });
     expect(li.costs).toMatchObject({
       stationCost: 24,
@@ -66,14 +66,14 @@ describe('termite station cost basis (plan §A1)', () => {
       cartridgesPerStation: 2,
       cartridgeReplacementRate: 0.33,
       followUpVisitReserve: 0.25,
-      serviceMinutesPerVisit: 48, // 15 × 2.4 + 12 reporting drive
+      serviceMinutesPerVisit: 40.8, // 12 × 2.4 + 12 reporting drive
       serviceVisitsPerYear: 4,
-      installMaterial: 450,
+      installMaterial: 360,
     });
-    // 30 cartridges × 33% × $6.83 = $67.62; 48 min at $35/hr = $28.00/visit
-    expect(li.costs.cartridgeReplacementAnnual).toBe(67.62);
-    expect(li.costs.serviceLaborPerVisit).toBe(28);
-    expect(li.costs.followUpReserveAnnual).toBe(7);
+    // 24 cartridges × 33% × $6.83 = $54.09; 40.8 min at $35/hr = $23.80/visit
+    expect(li.costs.cartridgeReplacementAnnual).toBe(54.09);
+    expect(li.costs.serviceLaborPerVisit).toBe(23.8);
+    expect(li.costs.followUpReserveAnnual).toBe(5.95);
     expect(li.costs.annualTotal).toBeCloseTo(li.costs.serviceLaborAnnual + li.costs.cartridgeReplacementAnnual + li.costs.followUpReserveAnnual, 1);
     // The cost model never touches the price: monitoring stays on the bracket.
     expect(li.monitoring.annual).toBe(288);
@@ -82,7 +82,7 @@ describe('termite station cost basis (plan §A1)', () => {
   test('costs block tolerates missing cartridge inputs (fresh-env / older config)', () => {
     delete constants.TERMITE.cartridges;
     const li = priceTermiteBait({ footprint: 2000, features: { complexity: 'standard' } }, { system: 'trelona' });
-    expect(li.installation.price).toBe(653);
+    expect(li.installation.price).toBe(522);
     expect(li.costs.cartridgeReplacementAnnual).toBe(0);
     expect(li.costs.followUpReserveAnnual).toBe(0);
     expect(li.costs.cartridgeModel).toBe('none');
@@ -105,7 +105,7 @@ describe('termite catalog link (db-bridge)', () => {
     expect(constants.TERMITE.cartridges.cartridgeCost).toBe(6.83);
     expect(constants.TERMITE.cartridges.cartridgeCostSource).toBe('catalog');
     const li = priceTermiteBait({ footprint: 2000, features: { complexity: 'standard' } }, { system: 'trelona' });
-    expect(li.installation.price).toBe(653);
+    expect(li.installation.price).toBe(522);
     expect(li.materialCostSource).toEqual({ station: 'catalog', cartridge: 'catalog' });
   });
 
@@ -160,7 +160,7 @@ describe('termite catalog link (db-bridge)', () => {
     await expect(syncConstantsFromDB(db)).resolves.toBe(true);
     expect(constants.TERMITE.cartridges).toMatchObject({ cartridgeCost: 10.7, cartridgesPerStation: 2, replacementRate: 0.5, followUpVisitReserve: 0, cartridgeCostSource: 'config' });
     const li = priceTermiteBait({ footprint: 2000, features: { complexity: 'standard' } }, { system: 'trelona' });
-    expect(li.costs.cartridgeReplacementAnnual).toBe(Math.round(15 * 2 * 0.5 * 10.7 * 100) / 100);
+    expect(li.costs.cartridgeReplacementAnnual).toBe(Math.round(12 * 2 * 0.5 * 10.7 * 100) / 100);
     expect(li.costs.followUpReserveAnnual).toBe(0);
   });
 });
@@ -204,12 +204,12 @@ describe('termite station cost replay (plan §A1 replay rule)', () => {
   test('a replayed snapshot beats a later cost move — the sent install survives, the rental uplift with it', () => {
     constants.TERMITE.systems.trelona.stationCost = 22.05; // the pre-A1 world
     const sent = priceTermiteBait(HOME, { system: 'trelona' });
-    expect(sent.installation.price).toBe(610);
+    expect(sent.installation.price).toBe(488);
     constants.TERMITE.systems.trelona.stationCost = 24; // A1 ships (or the catalog moves)
-    expect(priceTermiteBait(HOME, { system: 'trelona' }).installation.price).toBe(653);
+    expect(priceTermiteBait(HOME, { system: 'trelona' }).installation.price).toBe(522);
     const replayed = priceTermiteBait(HOME, { system: 'trelona', knobs: sent.pricingKnobs });
-    expect(replayed.installation.price).toBe(610);
-    expect(replayed.installation.retailValue).toBe(610);
+    expect(replayed.installation.price).toBe(488);
+    expect(replayed.installation.retailValue).toBe(488);
     expect(replayed.materialCostSource.station).toBe('replay');
     expect(replayed.pricingKnobs).toMatchObject({ system: 'trelona', stationCost: 22.05, stationCostSource: 'replay' });
     // A stamp for another system never lends its hardware cost.
@@ -223,11 +223,11 @@ describe('termite station cost replay (plan §A1 replay rule)', () => {
 
   test('the engine injects termitePricingKnobs server-side; a service-line knobs value is ignored', () => {
     const input = { homeSqFt: 2000, lotSqFt: 8000, propertyType: 'single_family', services: { termite: { system: 'trelona' } } };
-    expect(generateEstimate(input).lineItems.find((l) => l.service === 'termite_bait').installation.price).toBe(653);
+    expect(generateEstimate(input).lineItems.find((l) => l.service === 'termite_bait').installation.price).toBe(522);
     const replayed = generateEstimate({ ...input, termitePricingKnobs: { system: 'trelona', stationCost: 22.05 } });
     expect(replayed.lineItems.find((l) => l.service === 'termite_bait').installation.price).toBe(610);
     const forged = generateEstimate({ ...input, services: { termite: { system: 'trelona', knobs: { stationCost: 1 } } } });
-    expect(forged.lineItems.find((l) => l.service === 'termite_bait').installation.price).toBe(653);
+    expect(forged.lineItems.find((l) => l.service === 'termite_bait').installation.price).toBe(522);
   });
 
   test('the replay signal: stamped replays verbatim, unstamped termite replays the pre-stamp constant, no termite injects nothing', () => {
@@ -249,7 +249,7 @@ describe('termite station cost replay (plan §A1 replay rule)', () => {
     const mapped = mapV1ToLegacyShape(estimate);
     expect(mapped.results.tmBait.pricingKnobs).toMatchObject({ system: 'trelona', plan: 'quarterly', stationCost: 24, stationCostSource: 'config' });
     expect(mapped.results.tmBait.materialCostSource).toEqual({ station: 'config', cartridge: 'config' });
-    expect(replay.termiteKnobSignalForReplay({ result: mapped })).toEqual({ system: 'trelona', plan: 'quarterly', stationCost: 24, laborMaterial: 5.25, misc: 0.75, installMultiplier: 1.45, minStations: 8 });
+    expect(replay.termiteKnobSignalForReplay({ result: mapped })).toEqual({ system: 'trelona', plan: 'quarterly', stationCost: 24, laborMaterial: 5.25, misc: 0.75, installMultiplier: 1.45, minStations: 8, spacingFt: 20, lineAllowanceFt: 12 });
     // Mapped envelope with no stamp (saved before A1) → pre-stamp constant.
     expect(replay.termiteKnobSignalForReplay({ result: { results: { tmBait: { selectedSystem: 'trelona', ti: 610 } } } })).toEqual({ system: 'trelona', stationCost: 22.05, laborMaterial: 5.25, misc: 0.75, installMultiplier: 1.45, minStations: 8 });
     // Mapped stamp wins over an older raw line.
@@ -434,17 +434,17 @@ describe('termite install knobs — every price-driving knob replays (codex r5)'
 
   test('a later multiplier / buildup / floor edit does not move a sent install; the stamp carries them all', () => {
     const sent = priceTermiteBait(HOME, { system: 'trelona' });
-    expect(sent.pricingKnobs).toEqual({ system: 'trelona', plan: 'quarterly', stationCost: 24, stationCostSource: 'config', laborMaterial: 5.25, misc: 0.75, installMultiplier: 1.45, minStations: 8 });
-    expect(sent.installation.price).toBe(653);
+    expect(sent.pricingKnobs).toEqual({ system: 'trelona', plan: 'quarterly', stationCost: 24, stationCostSource: 'config', laborMaterial: 5.25, misc: 0.75, installMultiplier: 1.45, minStations: 8, spacingFt: 20, lineAllowanceFt: 12 });
+    expect(sent.installation.price).toBe(522);
     constants.TERMITE.installMultiplier = 1.5;
     constants.TERMITE.systems.trelona.laborMaterial = 6;
     constants.TERMITE.minStations = 20;
     const live = priceTermiteBait(HOME, { system: 'trelona' });
-    expect(live.installation.price).not.toBe(653);
+    expect(live.installation.price).not.toBe(522);
     expect(live.stations).toBe(20);
     const replayed = priceTermiteBait(HOME, { system: 'trelona', knobs: sent.pricingKnobs });
-    expect(replayed.stations).toBe(15);
-    expect(replayed.installation.price).toBe(653);
+    expect(replayed.stations).toBe(12);
+    expect(replayed.installation.price).toBe(522);
   });
 
   test('the engine input replays the full knob set and an unstamped row gets the pre-stamp knobs', () => {
@@ -535,9 +535,9 @@ describe('lightweight annual_monitoring plan (owner 2026-12-02)', () => {
   });
 
   test.each([
-    [900, 10, 300, 249],
-    [2000, 15, 450, 299],
-    [3500, 20, 600, 349],
+    [900, 9, 270, 249],
+    [2000, 12, 360, 299],
+    [3500, 16, 480, 349],
   ])('prices %s sf (%s stations) at $%s setup + $%s/yr with GATE_TERMITE_ANNUAL_PLAN off and ignores rental', (homeSqFt, stations, setup, annual) => {
     const est = generateEstimate({
       homeSqFt,
@@ -596,7 +596,7 @@ describe('lightweight annual_monitoring plan (owner 2026-12-02)', () => {
       services: { termite: { system: 'trelona', plan: 'annual_monitoring' } },
     });
     const tb = replayed.lineItems.find((l) => l.service === 'termite_bait');
-    expect(tb.installation.price).toBe(450);
+    expect(tb.installation.price).toBe(360);
     expect(tb.monitoring.annual).toBe(299);
 
     const omittedPlan = generateEstimate({
