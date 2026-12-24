@@ -33,11 +33,12 @@ function stubFetch(writes, returned = []) {
   }));
 }
 
-// The Open and Done buttons carry the counts; "" until the list has loaded.
-const counts = () => {
-  const filter = screen.queryByRole("group", { name: "Filter voicemail" });
-  return filter ? within(filter).getAllByRole("button").slice(0, 2).map((b) => b.textContent).join(" ") : "";
+const section = (title) => {
+  const heading = screen.queryByRole("heading", { name: title });
+  return heading ? within(heading.closest("section")) : null;
 };
+const openCount = () => section("Open").queryAllByRole("group").length;
+const doneNames = () => (section("Done")?.getAllByRole("button", { expanded: false }) || []).map((b) => b.getAttribute("aria-label"));
 
 describe("CallLogTabV2 voicemail view", () => {
   afterEach(() => {
@@ -50,38 +51,35 @@ describe("CallLogTabV2 voicemail view", () => {
     stubFetch(writes);
     render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
 
-    await waitFor(() => expect(counts()).toBe("Open1 Done1"));
-    expect(screen.getByText("Nora Open")).toBeInTheDocument();
-    expect(screen.queryByText("Inbound")).not.toBeInTheDocument();
-    expect(screen.getAllByText(/Nora Open/)).toHaveLength(1);
-    expect(screen.queryByText("Dana Done")).not.toBeInTheDocument();
+    await screen.findByRole("heading", { name: "Open" });
+    expect(section("Open").getByText("Nora Open")).toBeInTheDocument();
+    expect(section("Done").getByText("Dana Done")).toBeInTheDocument();
+    // The filter says Voicemail, so no row repeats it. Done rows have no buttons until opened.
+    expect(screen.getAllByText("Voicemail")).toHaveLength(1);
+    expect(section("Done").queryByRole("group")).not.toBeInTheDocument();
     expect(screen.queryByText("Hank Answered")).not.toBeInTheDocument();
-    expect(screen.queryByText("Call History")).not.toBeInTheDocument();
-    expect(screen.getAllByText("Call").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("searchbox", { name: "Search calls by name or phone" })).not.toBeInTheDocument();
 
-    fireEvent.click(within(screen.getByRole("group", { name: "Voicemail actions" })).getByRole("button", { name: "Done" }));
-    expect(await screen.findByText("Voicemail from Nora Open marked done.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(await screen.findByText("Nora Open is done.")).toBeInTheDocument();
     expect(writes).toEqual(["POST /api/admin/voicemail/11111111-1111-4111-8111-111111111111/done"]);
-    expect(await screen.findByText("No open voicemails.")).toBeInTheDocument();
+    expect(screen.getByText("No open voicemails.")).toBeInTheDocument();
+    expect(doneNames()).toEqual(["Nora Open", "Dana Done"]);
 
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-    await waitFor(() => expect(screen.getByText("Nora Open")).toBeInTheDocument());
+    await waitFor(() => expect(section("Open").getByText("Nora Open")).toBeInTheDocument());
     expect(writes[1]).toBe("DELETE /api/admin/voicemail/11111111-1111-4111-8111-111111111111/done");
 
-    fireEvent.click(within(screen.getByRole("group", { name: "Filter voicemail" })).getByRole("button", { name: /Done/ }));
-    expect(screen.getByText("Dana Done")).toBeInTheDocument();
+    fireEvent.click(section("Done").getByRole("button", { name: "Dana Done" }));
     expect(screen.getByRole("button", { name: "Reopen" })).toBeInTheDocument();
   });
 
   it("counts a voicemail a text back answered as done, and says so", async () => {
     stubFetch([], [{ id: CALLS[0].id, via: "text", at: now }]);
     render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
-    await waitFor(() => expect(counts()).toBe("Open0 Done2"));
+    await waitFor(() => expect(doneNames()).toEqual(["Nora Open, Texted back", "Dana Done"]));
     expect(fetch.mock.calls.map(([u]) => String(u)).find((u) => u.includes("/returned")))
       .toBe(`/api/admin/voicemail/returned?ids=${CALLS[0].id}`);
-    fireEvent.click(within(screen.getByRole("group", { name: "Filter voicemail" })).getByRole("button", { name: /Done/ }));
-    expect(screen.getByText("Texted back: counted as done")).toBeInTheDocument();
-    expect(screen.getAllByText(/: counted as done/)).toHaveLength(1);
   });
 
   it("reads its own 30-day voicemail list, apart from the Calls page and search", async () => {
@@ -107,10 +105,10 @@ describe("CallLogTabV2 voicemail view", () => {
     render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
     expect(await screen.findByText("Could not load voicemail.")).toBeInTheDocument();
     expect(screen.queryByText("No open voicemails.")).not.toBeInTheDocument();
-    expect(counts()).toBe("");
+    expect(screen.queryByRole("heading", { name: "Open" })).not.toBeInTheDocument();
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(counts()).toBe("Open1 Done1"));
+    expect(await screen.findByText("Nora Open")).toBeInTheDocument();
     expect(screen.queryByText("Could not load voicemail.")).not.toBeInTheDocument();
   });
 
@@ -130,16 +128,16 @@ describe("CallLogTabV2 voicemail view", () => {
       return ok(path.includes("/ai/admin/calls?") ? { calls: CALLS } : {});
     }));
     render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
-    fireEvent.click(within(await screen.findByRole("group", { name: "Filter voicemail" })).getByRole("button", { name: /Done/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Nora Open" }));
     fireEvent.click(await screen.findByRole("button", { name: "Reopen" }));
-    expect(await screen.findByText("Called back: counted as done")).toBeInTheDocument();
-    expect(counts()).toBe("Open0 Done1");
+    expect(await screen.findByText("Called back")).toBeInTheDocument();
+    expect(screen.getByText("No open voicemails.")).toBeInTheDocument();
   });
 
   it("keeps Call, Text and Done on one swipe row (phone-first contract)", async () => {
     stubFetch([]);
     render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
-    const row = await screen.findByRole("group", { name: "Voicemail actions" });
+    const row = await screen.findByRole("group", { name: "Actions for Nora Open" });
     expect(row).toHaveClass("u-mobile-slider");
     expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Call", "Done", "Text"]);
   });
@@ -153,7 +151,10 @@ describe("CallLogTabV2 voicemail view", () => {
       return ok(path.includes("/ai/admin/calls?") ? { calls: many } : {});
     }));
     render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
-    await waitFor(() => expect(counts()).toBe("Open200 Done1"));
+    expect(await screen.findByText("Texted back")).toBeInTheDocument();
+    expect(openCount()).toBe(25);
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    expect(openCount()).toBe(50);
     const reads = fetch.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/returned?ids="));
     expect([...new Set(reads.map((u) => u.split("ids=")[1].split(",").length))].sort((a, b) => a - b)).toEqual([1, 200]);
   });
@@ -167,11 +168,11 @@ describe("CallLogTabV2 voicemail view", () => {
     }));
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
-      render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
-      await waitFor(() => expect(counts()).toBe("Open1 Done1"));
+        render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
+      expect(await screen.findByText("Nora Open")).toBeInTheDocument();
       returned = [{ id: CALLS[0].id, via: "text", at: new Date(Date.now() + 1000).toISOString() }];
       await act(async () => { await vi.advanceTimersByTimeAsync(VOICEMAIL_POLL_MS); });
-      await waitFor(() => expect(counts()).toBe("Open0 Done2"));
+      expect(await screen.findByText("No open voicemails.")).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
@@ -190,37 +191,61 @@ describe("CallLogTabV2 voicemail view", () => {
     expect(await screen.findByText("Could not load all voicemail. Some shown as open may already be done.")).toBeInTheDocument();
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(counts()).toBe("Open0 Done2"));
+    expect(await screen.findByText("No open voicemails.")).toBeInTheDocument();
     expect(screen.queryByText(/Could not load all voicemail/)).not.toBeInTheDocument();
   });
 
   it("cancels a Call confirmation when the view changes to Calls (Back/Forward), so it cannot be approved there", async () => {
     stubFetch([]);
     const { rerender } = render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
-    const row = await screen.findByRole("group", { name: "Voicemail actions" });
+    const row = await screen.findByRole("group", { name: "Actions for Nora Open" });
     fireEvent.click(within(row).getByRole("button", { name: "Call" }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     rerender(<MemoryRouter><CallLogTabV2 active view="calls" /></MemoryRouter>);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
-  it("is a filter on Calls: Voicemail asks for its own list, and any other filter goes back to the calls", async () => {
+  it("is a filter on Calls: Voicemail asks for its own list, and All goes back to the calls", async () => {
     stubFetch([]);
     const onView = vi.fn();
     const filter = (name) => within(screen.getByRole("group", { name: "Filter calls" })).getByRole("button", { name });
     const { rerender } = render(<MemoryRouter><CallLogTabV2 active view="calls" onView={onView} /></MemoryRouter>);
-    expect(await screen.findByText("Call History")).toBeInTheDocument();
+    expect(await screen.findByRole("searchbox", { name: "Search calls by name or phone" })).toBeInTheDocument();
     expect(filter("All")).toHaveAttribute("aria-pressed", "true");
-    expect(counts()).toBe("");
     fireEvent.click(filter("Voicemail"));
     expect(onView).toHaveBeenLastCalledWith("voicemail");
     rerender(<MemoryRouter><CallLogTabV2 active view="voicemail" onView={onView} /></MemoryRouter>);
-    await waitFor(() => expect(counts()).toBe("Open1 Done1"));
+    expect(await screen.findByRole("heading", { name: "Open" })).toBeInTheDocument();
     expect(filter("Voicemail")).toHaveAttribute("aria-pressed", "true");
     expect(filter("All")).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(filter(/^Missed/));
+    fireEvent.click(filter("All"));
     expect(onView).toHaveBeenLastCalledWith("calls");
-    rerender(<MemoryRouter><CallLogTabV2 active view="calls" onView={onView} /></MemoryRouter>);
-    expect(filter(/^Missed/)).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("saves why a voicemail's routing was wrong", async () => {
+    const routed = { ...CALLS[0], routeDecision: { id: "rd1", revision: "7", finalAction: "ring" } };
+    const saved = [];
+    vi.stubGlobal("fetch", vi.fn(async (url, opts = {}) => {
+      if (String(url).includes("/route-feedback")) saved.push(JSON.parse(opts.body));
+      return ok(String(url).includes("/ai/admin/calls?") ? { calls: [routed] } : {});
+    }));
+    render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Nora Open" }));
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Call intelligence/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Wrong" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save feedback" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toMatchObject({ verdict: "deny", note: "routing" });
+  });
+
+  it("shows the whole voicemail once its row is opened", async () => {
+    stubFetch([]);
+    render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
+    const row = await screen.findByRole("button", { name: "Nora Open" });
+    fireEvent.click(row);
+    expect(row).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getAllByText("Please call me about ants")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Profile" })).toBeInTheDocument();
   });
 });
