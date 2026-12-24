@@ -79,7 +79,8 @@ postgres('stops added to a day', () => {
     await visit(sam, null, '09:00');
     await expect(add()).rejects.toThrow('A visit that day has no map location.');
     await expect(add({ stopKey: 'siteone:999' })).rejects.toThrow('Unknown store.');
-    await expect(add({ stopKey: 'siteone:9', date: '2031-03-08' })).rejects.toThrow('closed that day');
+    // Saturday hours are seasonal: closed at both for now.
+    for (const stopKey of ['siteone:9', 'siteone:238']) await expect(add({ stopKey, date: '2031-03-08' })).rejects.toThrow('closed that day');
     expect(await trx('calendar_reminders').where({ assigned_to_id: sam })).toHaveLength(0);
   });
 

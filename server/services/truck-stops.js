@@ -12,11 +12,12 @@ const { STOP_MINUTES, stopError, loadRouteDay, bestSlot } = require('./truck-sto
 const gasStations = require('./gas-stations');
 const { etDateString, addETDays, dateOnlyString } = require('../utils/datetime-et');
 
-// The two branches the company uses (owner 2026-12-24), with siteone.com's own address and hours that day. Minutes of the day, by weekday from Sunday.
-const WEEKDAYS = Array(5).fill([7 * 60, 16 * 60]);
+// The two branches the company uses (owner 2026-12-24), with siteone.com's own address. Both open Monday to Friday, 7 to 4; their
+// Saturday hours are seasonal and off now (owner 2026-12-24). Minutes of the day, by weekday from Sunday.
+const HOURS = [null, ...Array(5).fill([7 * 60, 16 * 60]), null];
 const SITEONE = {
-  238: { name: 'Lakewood Ranch', address: '5115 Lena Rd, Bradenton, FL 34211', hours: [null, ...WEEKDAYS, [7 * 60, 11 * 60]] },
-  9: { name: 'Sarasota', address: '6055 Clark Center Ave, Sarasota, FL 34238', hours: [null, ...WEEKDAYS, null] },
+  238: { name: 'Lakewood Ranch', address: '5115 Lena Rd, Bradenton, FL 34211' },
+  9: { name: 'Sarasota', address: '6055 Clark Center Ave, Sarasota, FL 34238' },
 };
 const usualBranch = () => process.env.SITEONE_APPROVED_STORE_ID || '238';
 
@@ -32,7 +33,7 @@ const clock = (minutes) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}
 async function siteOnePlace(stopKey, date) {
   const store = SITEONE[stopKey.slice('siteone:'.length)];
   if (!store) throw stopError('Unknown store.', 400);
-  const hours = store.hours[weekday(date)];
+  const hours = HOURS[weekday(date)];
   if (!hours) throw stopError(`SiteOne ${store.name} is closed that day.`);
   const pin = await geocodeAddress(store.address);
   if (!pin) throw stopError('The store was not found on the map. Try again.', 502);

@@ -17,8 +17,9 @@ const MONTH_LIMIT = 900;
 const SHOWN = 3;
 const TIMEOUT_MS = 6000;
 const MAX_LINE_STOPS = 10; // more is a dearer Google price
-// What a station costs the day: a usual fill, and a minute of a technician and a truck.
-const FILL_GALLONS = 15;
+// What a station costs the day: a fill (a Ford Transit holds about 25 gallons, and is at a quarter or less when asked), and a minute
+// of a technician and a truck.
+const FILL_GALLONS = 20;
 const DOLLARS_PER_MINUTE = 0.5;
 const OLD_PRICE_MS = 7 * 24 * 60 * 60 * 1000;
 
