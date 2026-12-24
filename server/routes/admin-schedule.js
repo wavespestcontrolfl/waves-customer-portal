@@ -140,8 +140,7 @@ const AREA_ADDON_LOOKUP_FAILED = Object.freeze({
 // companion sections are required at completion and the flow has none).
 function fastCompleteReportOffered(completionProfile) {
   return require('../config/feature-gates').fastCompleteReportLive()
-    && !(completionProfile?.companions || []).length && !completionProfile?.findingsType
-    && !isAreaAddOnCatalogKey(completionProfile?.serviceKey);
+    && !(completionProfile?.companions || []).length && !completionProfile?.findingsType;
 }
 const trackTransitions = require('../services/track-transitions');
 const {
@@ -24840,7 +24839,7 @@ router.put('/:id/status', async (req, res, next) => {
         }
 
         transition = await transitionJobStatus({
-          jobId: svc.id,
+          jobId: await lockApprovedVisit(trx, svc.id, req.ibApprovedVisit),
           fromStatus,
           toStatus,
           transitionedBy: req.technicianId,
@@ -24937,9 +24936,9 @@ router.put('/:id/status', async (req, res, next) => {
       try {
         const result = await trackTransitions.markEnRoute(svc.id, {
           actorType: 'admin',
-          actorId: req.technicianId,
+          actorId: req.technicianId, ...req.ibTrackerFence,
         });
-        enRouteResult = result;
+        enRouteResult = req.ibEnRouteResult = result; // the req copy is read only by markEnRouteFromBar
         await recordTrackTransitionResultFailure({
           jobId: svc.id,
           action: 'mark_en_route',
@@ -32020,6 +32019,32 @@ module.exports.loadProjectCompletionContextByServiceId = loadProjectCompletionCo
 module.exports.serializeCheckoutInvoiceForFeed = serializeCheckoutInvoiceForFeed;
 module.exports.mapAddonRow = mapAddonRow;
 
+// The visit an Intelligence Bar card showed, checked again under the row lock the status write holds: a reassignment or
+// move that lands after the card's last read is refused (as 'not in state') instead of messaging the customer about it.
+// Every other caller passes no approved visit and only gets its id back.
+async function lockApprovedVisit(trx, id, approved) {
+  if (!approved) return id;
+  const row = await trx('scheduled_services').where({ id }).forUpdate().first(...Object.keys(approved));
+  const now = { ...row, scheduled_date: dateOnly(row?.scheduled_date) };
+  const changed = Object.keys(approved).some((key) => String(now[key] || '') !== String(approved[key] || ''));
+  if (changed) throw new Error(`Visit ${id} is not in state the card showed`);
+  return id;
+}
+
+// The Intelligence Bar's mark_en_route: the Schedule page's own status handler, as registered above, for an office login.
+module.exports.markEnRouteFromBar = function markEnRouteFromBar({ visitId, actor, approved }) {
+  const { route } = router.stack.find((layer) => layer.route?.path === '/:id/status' && layer.route.methods.put);
+  const req = { params: { id: visitId }, body: { status: 'en_route' }, techRole: 'admin', technicianId: actor,
+    ibApprovedVisit: approved, ibTrackerFence: { expectTechnicianId: approved.technician_id } };
+  return new Promise((resolve, reject) => {
+    const res = {
+      statusCode: 200,
+      status(code) { this.statusCode = code; return this; },
+      json(json) { resolve({ status: this.statusCode, json, messageOutcome: req.ibEnRouteResult?.smsOutcome || null }); return this; },
+    };
+    Promise.resolve(route.stack.at(-1).handle(req, res, reject)).catch(reject);
+  });
+};
 // Same handler as POST / — see createScheduleBooking above.
 module.exports.createScheduleBooking = createScheduleBooking;
 // The create handler's own series-date plan, price builder and lawn-rounds pattern rewrite — consumed lazily by the IB

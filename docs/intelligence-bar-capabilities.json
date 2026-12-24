@@ -9415,15 +9415,30 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "9cP6w2x0SjAKYdB5w6pY9sEvtSn7mmSdyE5EmhhZtNQ",
-      "status": "reviewed_unmapped",
+      "status": "partially_verified",
       "reviewedFingerprint": "SMvaqLNoVnsTAkRvR4ecGf7I0kad5A31mqrjPMBEdwY",
+      "tools": [
+        "mark_en_route"
+      ],
+      "domainOperation": "routes/admin-schedule PUT /:id/status (the registered handler, run by markEnRouteFromBar) with status en_route",
+      "permission": "Administrator only, as the route for an office login; action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_EN_ROUTE, which needs GATE_IB_PLATFORM. The owner flips it: it messages a customer.",
+      "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct. The card says the customer is told, names the visit, the technician, the other visits at the stop and any visit still On site; all of it is pinned and read again at Confirm.",
+      "inputsAndEffects": "appointment_id. Marks one of today's visits en route through the page's own handler: status and history, live tracker, technician board, the customer's on-the-way message and bell, and the other visits at the same stop.",
+      "verifiedScopes": [
+        "administrator: one of today's open visits, marked En route through the page's handler"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "A visit scheduled on an earlier day",
+          "reason": "The page allows it; the bar marks today's visits only."
+        }
+      ],
       "evidence": [
+        "server/tests/intelligence-bar-en-route.test.js",
+        "server/tests/intelligence-bar-en-route-postgres.test.js",
         "client/src/pages/admin/DispatchPageV2.route-focus.test.jsx"
       ],
-      "exception": {
-        "review": "One-button stop card (owner 2026-12-22): the same En route PUT /admin/schedule/:id/status, now sent with keepalive so it finishes when Go leaves for Maps. Its open-stop and offline checks still run first.",
-        "reason": "A person's own tap marks the visit En route. Intelligence Bar parity remains unsupported and unverified."
-      }
+      "review": "Owner ruling 2026-12-24 (bar access to field work): the bar's mark_en_route runs this same handler behind a card. The page's own button, its open-stop and offline checks are unchanged."
     },
     {
       "id": "365706fe9c566e524dc13b81",

@@ -20,14 +20,14 @@
 // a save.
 
 import {
-  COUNTED_EPA_SOURCE, COUNTED_NAME_SOURCE, LOW_RATE_MAX_FL_OZ_PER_GAL, TAURUS_LOW_RATE_SINCE, flOzAmount, isFlOzPerGalUnit, isHouseTaurusFlOz, taurusConcentration,
+  COUNTED_EPA_SOURCE, COUNTED_NAME_SOURCE, LOW_RATE_MAX_FL_OZ_PER_GAL, TAURUS_LOW_RATE_SINCE, flOzAmount, flOzPerGal, isFlOzPerGalUnit, isHouseTaurusFlOz, taurusConcentration,
 } from '@taurus-concentration';
 const TAURUS_RE = /^taurus\s*sc\b/i;
 const TAURUS_EPA_RE = /(?:^|[^0-9])53883-279(?:[^0-9]|$)/;
 const COUNTED_RE = new RegExp(`${COUNTED_NAME_SOURCE}\\b`, 'i');
 const COUNTED_EPA_RE = new RegExp(COUNTED_EPA_SOURCE);
 const TERMITE_LIQUID_KEY_RE = /^(?:termite_(?:liquid|trench|pre|slab|sub_?slab|soil|barrier|spot|foam)|foam_(?:drill|recurring)$)/;
-const TERMITE_LIQUID_VISIT_RE = /\b(?:subterranean\s+termite|termite\s+(?:spot|foam|liquid|trench|trenching|pre[- ]?treat|pretreat|pre[- ]?slab|preslab|slab|soil|barrier)|termiticide|pre[- ]?slab|sub[- ]?slab|drill[- ]and[- ]foam\s+termite|recurring\s+foam\s+treatment)\b/i;
+const TERMITE_LIQUID_VISIT_RE = /\b(?:subterranean\s+termite|liquid\s+termite|termite\s+(?:spot|foam|liquid|trench|trenching|pre[- ]?treat(?:ment)?|pre[- ]?slab|preslab|slab|soil|barrier)|termiticide|pre[- ]?slab|slab\s+pre[- ]?treat(?:ment)?|sub[- ]?slab|drill[- ]and[- ]foam\s+termite|recurring\s+foam\s+treatment)\b/i;
 const NON_LIQUID_TERMITE_VISIT_RE = /\b(?:pest|bait|monitor|monitoring|inspection|wdo|renewal|bond)\b/i;
 
 export function productEpaRegNumber(product, catalog = null) {
@@ -40,14 +40,15 @@ export function productEpaRegNumber(product, catalog = null) {
 // Subterranean liquid / trenching / pre-slab / spot / foam termite treatments are governed by the separate termite label
 // section of EPA 53883-279, not the exterior perimeter pest yearly cap. Combined pest + termite bait monitoring
 // visits (e.g. pest_termite_bait_quarterly) and bait/inspection visits still follow the perimeter pest cap.
+const serviceKeyOf = (service) => String(service.completionProfile?.serviceKey || service.serviceKey || service.service_key_snapshot || '').toLowerCase();
 export function isTermiteTaurusExempt(service) {
   if (!service || typeof service !== 'object') return false;
-  const key = String(service.completionProfile?.serviceKey || service.serviceKey || service.service_key_snapshot || '').toLowerCase();
+  const key = serviceKeyOf(service);
   const label = String(service.serviceType || service.service_type || '');
   if (key && /(^pest_|bait|monitor|inspection|renewal|bond)/.test(key)) return false;
-  if (NON_LIQUID_TERMITE_VISIT_RE.test(label)) return false;
+  // A treatment's own key outranks its name: "Termite Liquid Treatment + 1-Year Bond" is still the treatment.
   if (TERMITE_LIQUID_KEY_RE.test(key)) return true;
-  return TERMITE_LIQUID_VISIT_RE.test(label);
+  return !NON_LIQUID_TERMITE_VISIT_RE.test(label) && TERMITE_LIQUID_VISIT_RE.test(label);
 }
 
 const matchesProduct = (product, nameRe, epaRe) => {
@@ -61,6 +62,25 @@ export const isTaurusProduct = (product) => matchesProduct(product, TAURUS_RE, T
 export const isNavigatorProduct = (product) => matchesProduct(product, /^navigator\s*sc\b/i, /(?:^|[^0-9])93182-23(?:[^0-9]|$)/);
 // Any product the yearly count covers: Taurus SC, Navigator SC or Termidor SC.
 export const isCountedFipronil = (product) => matchesProduct(product, COUNTED_RE, COUNTED_EPA_RE);
+
+// Termite work with Taurus, Navigator or Termidor SC starts at 0.8 fl oz per gallon (0.06%), the least their labels allow
+// (owner ruling 2026-12-24). Soil work may go to 1.6 (0.125%) for severe infestations, problem soils or difficult
+// construction; spot, void, wood and foam work stays at 0.06%. Never the pest perimeter mix or a station check.
+export const productForVisit = (product, service) => {
+  if (!isTermiteTaurusExempt(service) || !isCountedFipronil(product)) return product;
+  const spot = /spot|foam/i.test(`${serviceKeyOf(service)} ${service.serviceType || service.service_type || ''}`);
+  return { ...product, default_rate: spot ? '0.8' : '0.8-1.6', default_unit: 'fl_oz/gal', application_method: spot ? 'spot_treatment' : 'soil_drench' };
+};
+
+// The note for a termite row mixed stronger than the label allows for the way it went down. Warns only.
+export function termiteMixNote(service, products) {
+  if (!isTermiteTaurusExempt(service)) return null;
+  const notes = (Array.isArray(products) ? products : []).filter(isCountedFipronil).map((row) => {
+    const [most, percent, work] = row.applicationMethod === 'soil_drench' ? [1.6, '0.125%', 'termite soil work'] : [0.8, '0.06%', 'termite spot and foam work'];
+    return flOzPerGal(row.rate, row.rateUnit) > most + 1e-6 ? `${row.name} is over ${most} fl oz per gallon (${percent}), the most its label allows for ${work}.` : null;
+  });
+  return notes.filter(Boolean).join(' ') || null;
+}
 
 // The server's `taurusYearly` object when it answers whether another application fits; null when unknown.
 export function taurusYearlyOf(taurusYearly) {
