@@ -6,10 +6,11 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
+const { gateEnvValue } = require('../config/feature-gates');
 const { whereNotBlockedCall } = require('../middleware/spam-block');
 const { ownMissedCalls, namedCalls, FROM_RECORDER } = require('./tech-line-calls');
 const { UNKNOWN_CALLER_MIN_SECONDS } = require('./missed-call-bell');
-const { technicianForLine, holderOffToday } = require('./tech-line');
+const { GATE, technicianForLine, holderOffToday } = require('./tech-line');
 
 // An alert later than this is no longer news: the call stays on the list in Messages.
 const FRESH = '2 hours';
@@ -53,6 +54,8 @@ async function alertTechnician(tech, line) {
 }
 
 async function sweepTechLineCalls() {
+  // Switched off, a technician's number is an office line and Messages lists no calls for it (tech-line.js).
+  if (!gateEnvValue(GATE)) return 0;
   // An admin who holds a number already gets the office's own missed-call and voicemail alerts.
   const lines = await db('technicians').whereNotNull('twilio_number').whereNot({ role: 'admin' }).pluck('twilio_number');
   let sent = 0;
