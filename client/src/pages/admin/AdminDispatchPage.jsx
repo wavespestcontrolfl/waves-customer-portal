@@ -159,10 +159,16 @@ function useScheduleTabs(isAdmin, searchParams) {
   return { tabList, tab, hasScoreboard, checking: tab === TABS.SCOREBOARD && scoreboard.status === "loading" };
 }
 
-// Today's visits, for the time clock above the route. A failed read keeps what is known.
+// Today's visits, for the time clock above the route. A failed read keeps what is known, and so
+// does one that began (`readAt`) before the newest update: it would undo a stop just started or finished.
 function useTodaysVisits() {
   const [today, setToday] = useState(undefined);
-  const onToday = useCallback((services) => setToday((known) => services || known || []), []);
+  const newest = useRef(0);
+  const onToday = useCallback((services, readAt = Date.now()) => {
+    if (readAt < newest.current) return;
+    if (services) newest.current = Date.now();
+    setToday((known) => services || known || []);
+  }, []);
   return [today, onToday];
 }
 

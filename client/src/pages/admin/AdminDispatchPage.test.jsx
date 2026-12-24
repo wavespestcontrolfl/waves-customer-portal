@@ -38,7 +38,8 @@ vi.mock("../../components/tech/TechNavigationLock", () => ({ useTechNavigationLo
 vi.mock("./FieldNotices", () => ({ default: ({ hasScoreboard, today, onToday }) => (
   <div data-scoreboard={hasScoreboard}>Field notices
     <span data-testid="clock-stops">{today ? today.map(({ id }) => id).join(" ") || "none" : "not read"}</span>
-    <button onClick={() => onToday(null)}>Read failed</button></div>) }));
+    <button onClick={() => onToday(null)}>Read failed</button>
+    <button onClick={() => onToday([{ id: "old-copy" }], 0)}>Older read lands</button></div>) }));
 vi.mock("./ReportArchivePanel", () => ({ default: () => <div>Past service reports workspace</div> }));
 
 vi.mock("../../components/protocols/ProtocolGlancePanel", () => ({
@@ -133,6 +134,9 @@ describe("AdminDispatchPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Route read" }));
     expect(screen.getByTestId("clock-stops")).toHaveTextContent("visit-1");
     fireEvent.click(screen.getByRole("button", { name: "Read failed" }));
+    expect(screen.getByTestId("clock-stops")).toHaveTextContent("visit-1");
+    // A read that began before the route changed must not put the old copy back.
+    fireEvent.click(screen.getByRole("button", { name: "Older read lands" }));
     expect(screen.getByTestId("clock-stops")).toHaveTextContent("visit-1");
   });
 

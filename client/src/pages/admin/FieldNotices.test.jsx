@@ -112,12 +112,12 @@ it("hands today's visits up from its own read, and says so when that read fails"
   const onToday = vi.fn();
   answers["/admin/schedule?date="] = { services: [{ id: "visit-1" }], unfinishedPriorVisits: [] };
   const { unmount } = show({ onToday });
-  await waitFor(() => expect(onToday).toHaveBeenCalledWith([{ id: "visit-1" }]));
+  await waitFor(() => expect(onToday).toHaveBeenCalledWith([{ id: "visit-1" }], expect.any(Number)));
   unmount();
   onToday.mockClear();
   fetch.mockImplementation(async () => { throw new TypeError("offline"); });
   show({ onToday });
-  await waitFor(() => expect(onToday).toHaveBeenCalledWith(null));
+  await waitFor(() => expect(onToday).toHaveBeenCalledWith(null, expect.any(Number)));
 });
 
 // A storm warning is never folded away, so this one needs no tap to reach it.
