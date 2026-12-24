@@ -281,6 +281,43 @@ describe('report_copy on applications[].product (GATE_REPORT_PRODUCT_COPY)', () 
   });
 });
 
+// Owner 2026-12-24: Navigator SC on reports like Taurus SC. The same visit is built with each product, saved the way the visit
+// form saves it (name, registration and active ingredient on the visit row itself, approved or not).
+describe('Navigator SC against Taurus SC on the same report', () => {
+  const ORIGINAL = process.env.GATE_REPORT_PRODUCT_COPY;
+  beforeEach(() => { process.env.GATE_REPORT_PRODUCT_COPY = 'true'; });
+  afterEach(() => { process.env.GATE_REPORT_PRODUCT_COPY = ORIGINAL; });
+  const { buildPestExpectations } = require('../services/service-report/pest-report-expectations');
+  const report = async ([name, epa], approved) => {
+    const data = await buildReportV1Data(SERVICE, `token-${name}-${approved}`, makeKnex({
+      ...BASE_FIXTURES,
+      service_products: [{
+        id: 'sp-1', service_record_id: SERVICE.id, product_id: 'cat-1', product_name: name, epa_reg_number: epa, active_ingredient: 'Fipronil 9.1%',
+        application_method: 'perimeter_spray', application_area: 'Exterior perimeter', targets: ['ants'], created_at: '2026-07-16T00:00:00Z',
+      }],
+      products_catalog: [{ id: 'cat-1', name, category: 'insecticide', product_type: 'pesticide', epa_reg_number: epa, active_ingredient: 'Fipronil 9.1%', approved_for_service_report: approved }],
+    }));
+    return { copy: data.applications[0].product.report_copy, expectations: buildPestExpectations({ applications: data.applications }) };
+  };
+  const TAURUS = ['Taurus SC', '53883-279'];
+  const NAVIGATOR = ['Navigator SC', '93182-23'];
+
+  test('approved: the same report lines and the same what-to-expect line', async () => {
+    const [taurus, navigator] = [await report(TAURUS, true), await report(NAVIGATOR, true)];
+    expect(navigator.copy).toEqual(taurus.copy);
+    expect(navigator.copy.pets_kids).toBe('Keep people and pets off treated areas until the spray has dried.');
+    expect(navigator.copy.also_labeled_for).toBe('Labeled for 25+ Bradenton pests');
+    expect(navigator.expectations).toEqual(taurus.expectations);
+    expect(JSON.stringify(navigator.expectations)).toMatch(/fipronil-based non-repellent/);
+  });
+
+  test('not approved: nothing new shows, though the visit row carries its name and registration', async () => {
+    const navigator = await report(NAVIGATOR, false);
+    expect(navigator.copy).toBeUndefined();
+    expect(navigator.expectations).toBeNull();
+  });
+});
+
 // report_copy is LIVE-VIEW ONLY (codex P1 2026-09-28) — stripLiveOnlyReportProductCopy
 // removes it from the payload at the same boundary stripLiveOnlyScheduleFields
 // uses. buildReportV1Data itself always attaches it (mode-blind); the strip

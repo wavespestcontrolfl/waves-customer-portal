@@ -25,6 +25,7 @@ const IbThreads = require('../services/intelligence-bar/threads');
 const PriceReadBack = require('../services/intelligence-bar/price-read-back');
 const { HISTORY_TOOLS, executeHistoryTool } = require('../services/intelligence-bar/history-tools');
 const AuthorizationContract = require('../services/intelligence-bar/authorization-contract');
+const { plainCard } = require('../services/intelligence-bar/plain-card');
 const { gateEnvValue, ibCancelAppointmentLive, ibCancelWithEffectsLive, ibAcceptEstimateLive, ibSendEstimateLive, ibInvoiceEmailLive } = require('../config/feature-gates');
 const ModelFailure = require('../services/intelligence-bar/model-failure');
 const { dictatedAmountsNote } = require('../utils/spoken-money');
@@ -772,6 +773,18 @@ async function loadAppointmentPin(appointmentId) {
   };
 }
 
+// The city and technician a move card names. Words only: a failed read leaves them off the card.
+async function movePlace(toolName, params) {
+  if (toolName !== 'reschedule_appointment') return null;
+  try {
+    return await db('scheduled_services as ss')
+      .leftJoin('customers as c', 'c.id', 'ss.customer_id').leftJoin('technicians as t', 't.id', 'ss.technician_id')
+      .where('ss.id', params.appointment_id)
+      // The visit's own address first: a customer can have homes in two cities.
+      .first(db.raw('COALESCE(ss.service_address_city, c.city) as city'), 't.name as technician') || null;
+  } catch { return null; }
+}
+
 // Mirrors replyViaSms's own resolution order (customer_id → email link →
 // sender address → typed name) so the pin is the recipient the executor
 // would pick. A supplied email_id must exist before anything else resolves.
@@ -1012,6 +1025,10 @@ const PINNED_DISPLAY_BUILDERS = {
   schedule_sms: (params, preview) => (preview?.preview === true && preview.tool === 'schedule_sms'
     ? { customer: preview.customer_name || preview.customer_id, to: `…${preview.to_last4 || '????'}`, from: preview.from_number, text: preview.message, send_at: preview.send_time_et, goes_out: 'on the first 5-minute check on or after that time (within about 5 minutes after it)', sends_now: 'no' }
     : null),
+  // split_visit: the card names the customer, the service that comes off and what stays.
+  split_visit: (params, preview) => (preview?.preview === true && preview.tool === 'split_visit'
+    ? { customer: preview.customer_name, service: preview.service, stays: preview.stays_at_stop.join(', ') }
+    : null),
   // mark_en_route: the card names the customer, the visit and the technician; who is told rides the contract.
   mark_en_route: (params, preview) => (preview?.preview === true && preview.tool === 'mark_en_route'
     ? { customer: preview.customer_name, visit: preview.service, technician: preview.technician }
@@ -1177,6 +1194,8 @@ const VERIFIED_VERSION_PARAMS = {
   switch_visit_to_annual_prepay: '_verified_prepay_switch_version',
   // schedule_sms binds the customer, the number, the From number, the text digest and the send time the card showed.
   schedule_sms: '_verified_schedule_sms_version',
+  // split_visit binds the stop and every live service on it.
+  split_visit: '_verified_split_visit_version',
   // mark_en_route binds the visit, its technician, the customer's message setting and the other visits at the stop.
   mark_en_route: '_verified_en_route_version',
   // The invoice edit cards bind the invoice version (and, per card, the body, credit balance or visit) they showed.
@@ -2534,6 +2553,8 @@ async function storeProposalCard({ req, toolName, params, preview, context, task
     toolName, params, displayParams, preview, summary,
   });
   const contractHash = AuthorizationContract.contractHash(contract);
+  // The plain words ride beside the hashed contract: they say what it says and never change what Confirm binds.
+  const shownContract = { ...contract, plain: plainCard({ toolName, params, preview, contract, place: await movePlace(toolName, params) }) };
 
   const row = await PendingActions.createPendingAction({
     toolName,
@@ -2541,7 +2562,7 @@ async function storeProposalCard({ req, toolName, params, preview, context, task
     summary,
     requestedBy: getAdminActorId(req),
     context,
-    contract,
+    contract: shownContract,
     contractHash,
     // When this request started, on the platform-on and platform-off paths alike:
     // a request that finishes late must not out-rank one that started later.
@@ -2588,7 +2609,7 @@ async function storeProposalCard({ req, toolName, params, preview, context, task
       params: Object.fromEntries(Object.entries(displayParams || {}).filter(([k]) => !String(k).startsWith('_'))),
       // The authorization contract the card renders, and the hash the card
       // must echo on Confirm (exact-effect approval — owner ruling 8).
-      contract: row.contract || contract,
+      contract: row.contract || shownContract,
       contract_hash: row.contract_hash || contractHash,
       expiresAt: row.expires_at,
       // Server-computed remaining ms — the client countdown anchors on
@@ -3792,6 +3813,7 @@ RULES:
 - Invoice reminders and payment plans (when they are in your tools): pause_invoice_reminders, resume_invoice_reminders and stop_invoice_reminders change one invoice's automatic reminders and send nothing; send_invoice_reminder_now texts and emails the customer the next reminder, and schedule_invoice_send sends the invoice later at a set Eastern time (give send_at_et as YYYY-MM-DDTHH:MM); create_payment_plan records a plan of equal installments and emails the customer the plan confirmation but never charges a card; cancel_payment_plan cancels the active plan. Each shows a confirmation card first. Never promise a plan collects money on its own.
 - Scheduled texts: schedule_sms (when it is in your tools) queues ONE plain text to a customer for a later day and time behind a confirmation card, sent at that minute Eastern. Only 8:00 AM through 7:45 PM Eastern can be scheduled (owner ruling; texts go out on a five-minute check, within about 5 minutes after the time): a later or night time is refused. If the operator did not say AM or PM, ask which; never guess ("at 9" can be morning or evening). "Text them now" is send_sms, not this tool. To see or cancel a queued text use list_queued_messages and cancel_queued_message.
 - En route: mark_en_route (when it is in your tools) marks ONE of today's visits En route behind a confirmation card, and tells the customer their technician is on the way. Look the visit up first; with more than one match, ask which.
+- Splitting a stop: split_visit (when it is in your tools) separates ONE service from the others at its stop, behind a confirmation card. It can't be put back. If it isn't clear which service comes off, ask. Visits can't be grouped.
 - When showing customer lists, include: name, city, tier, relevant dates, and the specific data point the query is about
 - Look up stored customer, property, service and product facts before asking the operator to retype them. If consequential identity or write scope remains ambiguous, ask one concise clarification. Never guess a write target.
 - Lead with the actual outcome or pending approval and a record link. Normally use at most 80 words; expand only when the operator asks or the effects need explanation.
