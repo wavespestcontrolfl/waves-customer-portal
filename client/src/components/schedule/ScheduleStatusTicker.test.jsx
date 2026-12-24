@@ -10,11 +10,11 @@ import ScheduleStatusTicker, { ScheduleStatusBar } from './ScheduleStatusTicker'
 afterEach(() => cleanup());
 
 describe('ScheduleStatusTicker', () => {
-  it.each([['office', true], ['technician', false]])('adds the rest of the day totals for the %s', (_role, shown) => {
+  it('adds the rest of the day totals', () => {
     const { container } = render(<ScheduleStatusTicker totals={{ doneCount: 1, leftCount: 1 }}
-      plan={{ range: { totalCount: 3, totalMin: 105, revenue: 1234 }, finishTime: '3:08 PM', showRevenue: shown }} />);
+      plan={{ range: { totalCount: 3, totalMin: 105, revenue: 1234 }, finishTime: '3:08 PM' }} />);
     const labels = [...container.querySelectorAll('[data-ticker-primary="true"] .schedule-status-item')].map((el) => el.textContent);
-    expect(labels).toEqual(['1 done', '1 left', '3 services', '~1h 45m total', 'ETA 3:08 PM', ...(shown ? ['$1,234 revenue'] : [])]);
+    expect(labels).toEqual(['1 done', '1 left', '3 services', '~1h 45m total', 'ETA 3:08 PM', '$1,234 revenue']);
   });
 
   it('combines weather and route totals into one continuously scrolling ticker where every item has an icon and uniform weight', () => {

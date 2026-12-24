@@ -263,6 +263,9 @@ function StopPhotosButton({ stop, className }) {
 function PhoneStopActions({ stop, rawName, isAdmin, onGo, onReviewVisit, onMessage, onProtocol, onOpenStopMenu }) {
   const canMessage = Boolean(onMessage && customerMessageHref(stop, { requireCustomerId: !isAdmin }));
   const onSite = normStatus(stop) === 'on_site';
+  const showProtocol = Boolean(onSite && onProtocol);
+  // The menu leaves out what this card already has.
+  const openMenu = () => onOpenStopMenu({ ...stop, onCard: { message: canMessage, protocol: showProtocol } });
   const quiet = 'route-focus-quiet flex-1 min-w-fit min-h-12 px-2 whitespace-nowrap no-underline';
   const quietStyle = buttonStyles({ variant: 'ghost', density: 'touch', className: quiet });
   return (
@@ -271,9 +274,9 @@ function PhoneStopActions({ stop, rawName, isAdmin, onGo, onReviewVisit, onMessa
       <div className="route-focus-actions u-mobile-slider">
         {!onSite && stop.address && <a className={quietStyle} href={stopDirectionsHref(stop)} target="_blank" rel="noopener noreferrer">{canMarkEnRoute(stop) ? 'Map only' : 'Map'}</a>}
         {onSite && <StopPhotosButton key={stop.id} stop={stop} className={quietStyle} />}
-        {onSite && onProtocol && <button type="button" className={quietStyle} onClick={() => onProtocol(stop)}>Protocol</button>}
+        {showProtocol && <button type="button" className={quietStyle} onClick={() => onProtocol(stop)}>Protocol</button>}
         {canMessage && <button type="button" className={quietStyle} onClick={() => onMessage(stop)} aria-label={rawName ? `Message ${rawName}` : 'Message customer'}>Message</button>}
-        {onOpenStopMenu && <button type="button" className={quietStyle} onClick={() => onOpenStopMenu(stop)} aria-haspopup="dialog" aria-label={rawName ? `More actions for ${rawName}` : 'More actions'}>More</button>}
+        {onOpenStopMenu && <button type="button" className={quietStyle} onClick={openMenu} aria-haspopup="dialog" aria-label={rawName ? `More actions for ${rawName}` : 'More actions'}>More</button>}
       </div>
     </div>
   );

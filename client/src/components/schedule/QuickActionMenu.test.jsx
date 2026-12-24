@@ -102,6 +102,16 @@ describe('QuickActionMenu rows', () => {
     expect(tools.getAllByRole('button').map((b) => b.textContent.trim())).toEqual(['Protocol', 'En route']);
   });
 
+  it('leaves out what the stop card already has', () => {
+    const dayActions = { visit: { ...STOP, technicianName: 'Taylor Sample' }, technicians: [], onProtocol: vi.fn(), onRefresh: vi.fn() };
+    renderMenu({ office: false, dayActions, service: { ...STOP, onCard: { message: true, protocol: true } } });
+    expect(rowNames()).toEqual(['Close', 'Call', ...CODES]);
+    cleanup();
+    // Before arrival the card has no Protocol, so the menu keeps it.
+    renderMenu({ office: false, dayActions, service: { ...STOP, onCard: { message: true, protocol: false } } });
+    expect(rowNames()).toEqual(['Close', 'Call', 'Protocol', ...CODES]);
+  });
+
   it('technician login on a stop with no customer id: no Message row, as on the card', () => {
     renderMenu({ office: false, service: { ...STOP, customerId: '' } });
     expect(rowNames()).toEqual(['Close', 'Call']);
