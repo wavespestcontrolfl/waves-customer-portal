@@ -1,0 +1,141 @@
+/**
+ * The appointment page's list of a customer's day (GATE_DAY_REMINDER_FIRST_STOP) against a real migrated schema: who may
+ * see it, for which link, and what it says. Synthetic customers only. Runs when DATABASE_URL is set (CI's "DB-gated
+ * suites" step, or a private local clone named waves_qa_<32 hex>). It inserts its own rows and deletes exactly those.
+ */
+jest.mock('../models/db', () => new Proxy((...args) => mockPg(...args), {
+  get: (_, key) => (typeof mockPg[key] === 'function' ? mockPg[key].bind(mockPg) : mockPg[key]),
+}));
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+
+const knex = require('knex');
+const { randomUUID } = require('node:crypto');
+const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
+
+const SKIP = !process.env.DATABASE_URL;
+const connection = process.env.DATABASE_URL;
+if (connection) {
+  const url = new URL(connection);
+  const local = ['localhost', '127.0.0.1'].includes(url.hostname);
+  const own = /^\/waves_qa_[0-9a-f]{32}$/.test(url.pathname) || (process.env.CI === 'true' && url.pathname === '/waves_test');
+  if (!local || !own) throw new Error('Appointment-day Postgres tests require a private waves_qa_ clone or CI\'s waves_test.');
+}
+const postgres = SKIP ? describe.skip : describe;
+let mockPg;
+jest.setTimeout(60000);
+
+const ENV = { GATE_DAY_REMINDER_FIRST_STOP: 'true', GATE_APPOINTMENT_PAGE: 'true', JWT_SECRET: 'appointment-day-test-secret-0123456789abcdef' };
+const dayPlus = (n) => etDateString(addETDays(parseETDateTime(`${etDateString()}T12:00`), n));
+const TOMORROW = dayPlus(1);
+
+postgres('the appointment page lists a customer\'s day', () => {
+  let dayVisitsField;
+  let buildAppointmentLink;
+  const made = { customers: [], visits: [], payers: [] };
+  const savedEnv = {};
+
+  beforeAll(() => {
+    Object.keys(ENV).forEach((k) => { savedEnv[k] = process.env[k]; });
+    mockPg = knex({ client: 'pg', connection, pool: { min: 0, max: 4 } });
+    dayVisitsField = require('../routes/appointment-public')._test.dayVisitsField;
+    ({ buildAppointmentLink } = require('../services/appointment-link'));
+  });
+  beforeEach(() => Object.assign(process.env, ENV));
+  afterAll(async () => {
+    Object.keys(savedEnv).forEach((k) => { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; });
+    if (!mockPg) return;
+    await mockPg('short_codes').whereIn('customer_id', made.customers).del();
+    await mockPg('scheduled_services').whereIn('id', made.visits).del();
+    await mockPg('customer_properties').whereIn('customer_id', made.customers).del();
+    await mockPg('customers').whereIn('id', made.customers).del();
+    await mockPg('payers').whereIn('id', made.payers).del();
+    await mockPg.destroy();
+  });
+
+  async function makeCustomer(homes = 2) {
+    const id = randomUUID();
+    await mockPg('customers').insert({
+      id, first_name: 'Jordan', last_name: 'Synthetic', email: `${id}@example.invalid`, active: true, property_type: 'residential',
+      phone: `+1941555${String(Math.floor(1000 + Math.random() * 8999))}`, address_line1: '1 Example Court', city: 'Parrish', state: 'FL', zip: '34219',
+      pipeline_stage: 'active_customer', autopay_enabled: false, line_type: 'mobile',
+    });
+    made.customers.push(id);
+    const props = Array.from({ length: homes }, () => randomUUID());
+    await mockPg('customer_properties').insert(props.map((p, i) => ({
+      id: p, customer_id: id, is_primary: i === 0, active: true, address_line1: `${i + 1} Example Court`, city: 'Parrish', state: 'FL', zip: '34219', source: 'manual',
+    })));
+    return { id, props };
+  }
+  async function visit(c, home, start, more = {}) {
+    const [row] = await mockPg('scheduled_services').insert({
+      customer_id: c.id, property_id: c.props[home], service_type: 'Quarterly Pest Control', scheduled_date: TOMORROW, window_start: start,
+      window_end: `${String(Number(start.slice(0, 2)) + 1).padStart(2, '0')}:00`, status: 'confirmed', track_state: 'scheduled',
+      estimated_duration_minutes: 60, reschedule_token: randomUUID().replace(/-/g, '').repeat(2), ...more,
+    }).returning('*');
+    made.visits.push(row.id);
+    return row;
+  }
+  // The key a link really carries: read back from the short code the link was stored under.
+  async function keyOf(row, day = TOMORROW) {
+    const { url } = await buildAppointmentLink(row.id, day ? { day } : {});
+    const { target_url: target } = await mockPg('short_codes').where({ code: url.split('/l/')[1] }).first('target_url');
+    return new URL(target).searchParams.get('day') || undefined;
+  }
+  const list = async (row, key) => (await dayVisitsField(row, key)).dayVisits;
+
+  test('the day\'s own link lists every visit in order: street, service, window, state and nothing else', async () => {
+    const c = await makeCustomer(3);
+    await visit(c, 0, '09:00', { track_state: 'on_property' });
+    await visit(c, 2, '14:00', { status: 'en_route' });
+    const a = await visit(c, 1, '08:00', { status: 'completed', track_state: 'complete' });
+    await visit(c, 2, '15:00', { status: 'cancelled' });
+    expect(await list(a, await keyOf(a))).toEqual([
+      { address: '2 Example Court', service: 'Quarterly Pest Control', arrivalWindow: '8:00 AM - 10:00 AM', state: 'complete', thisVisit: true },
+      { address: '1 Example Court', service: 'Quarterly Pest Control', arrivalWindow: '9:00 AM - 11:00 AM', state: 'on_property', thisVisit: false },
+      { address: '3 Example Court', service: 'Quarterly Pest Control', arrivalWindow: '2:00 PM - 4:00 PM', state: 'en_route', thisVisit: false },
+    ]);
+  });
+
+  test('any other link lists nothing: the visit\'s ordinary link, a wrong key, another visit\'s key, another date\'s key', async () => {
+    const c = await makeCustomer();
+    const [a, b] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00')];
+    const key = await keyOf(a);
+    // The ordinary link minted after the day link must not be the day link's short code.
+    expect(await keyOf(a, null)).toBeUndefined();
+    expect(await list(a, undefined)).toBeUndefined();
+    expect(await list(a, '0'.repeat(40))).toBeUndefined();
+    expect(await list(a, [key])).toBeUndefined();
+    expect(await list(b, key)).toBeUndefined();
+    await mockPg('scheduled_services').whereIn('id', [a.id, b.id]).update({ scheduled_date: dayPlus(4) });
+    expect(await list({ ...a, scheduled_date: dayPlus(4) }, key)).toBeUndefined();
+    expect(await list({ ...a, scheduled_date: dayPlus(4) }, await keyOf(a, dayPlus(4)))).toHaveLength(2);
+  });
+
+  test('a service contact or a payer on the account, the gate off, or nobody else that day: nothing', async () => {
+    const c = await makeCustomer();
+    const [a, b] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00')];
+    const key = await keyOf(a);
+    expect(await list(a, key)).toHaveLength(2);
+    process.env.GATE_DAY_REMINDER_FIRST_STOP = 'false';
+    expect(await list(a, key)).toBeUndefined();
+    process.env.GATE_DAY_REMINDER_FIRST_STOP = 'true';
+    await mockPg('customers').where({ id: c.id }).update({ service_contact_name: 'Casey Tenant', service_contact_phone: '+19415550199' });
+    expect(await list(a, key)).toBeUndefined();
+    await mockPg('customers').where({ id: c.id }).update({ service_contact_name: null, service_contact_phone: null });
+    const [payer] = await mockPg('payers').insert({ display_name: 'Synthetic Payer' }).returning('id');
+    made.payers.push(payer.id);
+    await mockPg('scheduled_services').where({ id: b.id }).update({ payer_id: payer.id });
+    expect(await list(a, key)).toBeUndefined();
+    await mockPg('scheduled_services').where({ id: b.id }).update({ payer_id: null, status: 'cancelled' });
+    expect(await list(a, key)).toBeUndefined();
+  });
+
+  test('the first visit is cancelled: the page still lists the rest; a lawn visit later that day brings its prep card', async () => {
+    const c = await makeCustomer();
+    const [a] = [await visit(c, 1, '08:00'), await visit(c, 0, '09:00', { service_type: 'Lawn Care' })];
+    const key = await keyOf(a);
+    expect((await dayVisitsField(a, key)).lawnPrep).toMatchObject({ petsOnFile: false });
+    await mockPg('scheduled_services').where({ id: a.id }).update({ status: 'cancelled' });
+    expect((await list(a, key)).map((v) => [v.service, v.thisVisit])).toEqual([['Lawn Care', false]]);
+  });
+});

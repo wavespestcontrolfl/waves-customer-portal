@@ -63,8 +63,10 @@ const { visitTimeElapsed } = require('../services/reschedule-eligibility');
 const visitPrep = require('../services/visit-prep');
 const { unauthenticatedAuthLimitKey } = require('../middleware/rate-limit-key');
 const { recordPageView } = require('../services/customer-page-views');
-const { dayOnlyVisit, dayOnlyFields, shownSlotFor } = require('../services/time-display');
+const { dayOnlyVisit, dayOnlyIds, dayOnlyFields, shownSlotFor } = require('../services/time-display');
 const { lastVisitTechRelation } = require('../services/last-visit-tech');
+const { propertyStreetLine } = require('../utils/property-display');
+const { customerTrackState } = require('../services/track-transitions');
 
 // Token-keyed appointment data — never cacheable.
 router.use(noStore);
@@ -738,6 +740,51 @@ function appointmentTimeFields(svc, visitInfo, dayOnly) {
   };
 }
 
+// ── The customer's day (GATE_DAY_REMINDER_FIRST_STOP, owner 2026-12-24) ──
+// One reminder goes out for a customer's whole day, about its first stop, so the page it
+// links to lists that day's visits, in every state of this visit. This page opens with no sign-in: the list needs the
+// signed `?day=` key that only that text's link carries, and is absent on any account with a service contact or a payer
+// (listedDay). Street, service, arrival window and state only. Best-effort: a failure renders the page without it.
+const DAY_VISIT_STATUS_STATE = { en_route: 'en_route', on_site: 'on_property' };
+
+// The tracker's own state first (the tracker page's resolver); the visit's status where the tracker has not moved.
+function dayVisitState(v) {
+  const tracked = customerTrackState(v);
+  return tracked && tracked !== 'scheduled' ? tracked : DAY_VISIT_STATUS_STATE[v.status] || 'scheduled';
+}
+
+// "Before your lawn visit" for a lawn visit later in the day: its own reminder, which carries this, was not sent.
+// lawnPrepField compares the visit's stamped address with the customer's home, so it gets the home's address columns.
+async function dayLawnPrep(svc, { customer, visits }) {
+  for (const v of visits.filter((x) => x.id !== svc.id && dayVisitState(x) === 'scheduled')) {
+    const { address_line1, address_line2, city, state, zip } = customer;
+    const field = await lawnPrepField({ ...v, address_line1, address_line2, city, state, zip }, 'upcoming');
+    if (field.lawnPrep) return field;
+  }
+  return {};
+}
+
+async function dayVisitsField(svc, dayKey) {
+  try {
+    const listed = await require('../services/day-visits').listedDay(db, svc, apptDateStr(svc.scheduled_date), dayKey);
+    if (!listed) return {};
+    const dayOnly = await dayOnlyIds(db, listed.visits);
+    return {
+      dayVisits: await Promise.all(listed.visits.map(async (v) => ({
+        address: propertyStreetLine(v) || require('../services/same-day-reminder-digest').formatDigestAddress(v, listed.customer) || null,
+        service: await memberServiceLabel(v),
+        arrivalWindow: dayOnly.has(String(v.id)) ? null : arrivalWindowLabel(hhmm(v.window_start)),
+        state: dayVisitState(v),
+        thisVisit: String(v.id) === String(svc.id),
+      }))),
+      ...(await dayLawnPrep(svc, listed)),
+    };
+  } catch (err) {
+    logger.warn(`[appointment-public] day visits suppressed (code=${err?.code || 'none'})`);
+    return {};
+  }
+}
+
 router.get('/:token', async (req, res, next) => {
   if (!TOKEN_RE.test(req.params.token || '')) {
     return res.status(404).json({ error: 'Not found' });
@@ -794,6 +841,7 @@ router.get('/:token', async (req, res, next) => {
       // payload byte-identical to before this lane. Fails soft on any
       // lookup error — never turns a summary read into a 500'd page.
       ...(await prepPhotosField(svc, state, visitUnknown)),
+      ...(await dayVisitsField(svc, req.query.day)),
     };
     if (state !== 'upcoming') return res.json({ ...base, tech: null, plan: null, weather: null });
 
@@ -1595,6 +1643,7 @@ router.post(
 router._test = {
   pageState,
   prepPhotosField,
+  dayVisitsField,
   lawnPrepField,
   deriveVisitPrepEligibility,
   reloadEligibleVisitPrepRow,

@@ -297,6 +297,74 @@ function PlanNote({ plan, grouped }) {
   );
 }
 
+// The customer's whole day (GATE_DAY_REMINDER_FIRST_STOP): one reminder goes out about the first stop, so the page it
+// links to lists every visit that day, in order. The server decides when; an absent key renders nothing.
+const DAY_VISIT_STATE = { en_route: 'On the way', on_property: 'Here now', complete: 'Done' };
+
+// Without `when` this visit is not coming up (cancelled, say): the rest of the day is what the customer needs to know.
+function dayVisitsHeading(visits, when) {
+  if (when) return `Your visits ${when}`;
+  if (visits.some((v) => v.thisVisit)) return 'Your visits that day';
+  return visits.length > 1 ? 'Your other visits are still on' : 'Your other visit is still on';
+}
+
+function DayVisitsCard({ data, when }) {
+  const visits = data?.dayVisits;
+  if (!Array.isArray(visits) || !visits.length) return null;
+  const windowsLater = visits.every((v) => !DAY_VISIT_STATE[v.state] && !v.arrivalWindow);
+  return (
+    <Card data-testid="day-visits">
+      <h2 data-gt="h3x" style={{ margin: 0, fontSize: 22, fontWeight: 700, fontFamily: FONTS.heading, lineHeight: 1.3 }}>
+        {dayVisitsHeading(visits, when)}
+      </h2>
+      {windowsLater ? <div style={{ fontSize: 14, color: S.body, marginTop: 4, lineHeight: 1.5 }}>Arrival windows come the day before.</div> : null}
+      <ul style={{ listStyle: 'none', margin: '8px 0 0', padding: 0 }}>
+        {visits.map((v, i) => (
+          <li key={i} style={{ padding: '12px 0', borderTop: i ? `1px solid ${S.border}` : 'none' }}>
+            {v.address ? <div style={{ fontSize: 16, fontWeight: 600, color: S.text, lineHeight: 1.4 }}>{v.address}</div> : null}
+            {v.service ? <div style={{ fontSize: 14, color: S.body, marginTop: 4, lineHeight: 1.5 }}>{v.service}</div> : null}
+            {windowsLater ? null : (
+              <div style={{ fontSize: 14, color: S.body, marginTop: 4, lineHeight: 1.5 }}>
+                {DAY_VISIT_STATE[v.state] || v.arrivalWindow || 'Arrival window comes the day before'}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+// The signed key of a day reminder's own link: the server lists the day only for it.
+function dayQuery() {
+  const key = new URLSearchParams(window.location.search).get('day');
+  return key ? `?day=${encodeURIComponent(key)}` : '';
+}
+
+// The rest of the page is about the one visit this link is for, so a page that lists several says which one.
+const ownDayVisit = (visits) => (Array.isArray(visits) && visits.length > 1 ? visits.find((v) => v.thisVisit) : null);
+
+// Under the headline: which home it is about, and that there is more to read below.
+function DayVisitIntro({ visits, isTomorrow }) {
+  const own = ownDayVisit(visits);
+  if (!own) return null;
+  return (
+    <div style={{ marginTop: 8, fontSize: 16, lineHeight: 1.5, color: S.body }}>
+      {own.address ? <div style={{ fontWeight: 600, color: S.text }}>At {own.address}</div> : null}
+      This is 1 of your {visits.length} visits {isTomorrow ? 'tomorrow' : 'that day'}. They are all listed below.
+    </div>
+  );
+}
+
+const confirmedNote = (visits) => `${ownDayVisit(visits) ? 'This visit is confirmed' : 'Confirmed'}. We'll see you then.`;
+
+function moveNote(visits) {
+  const own = ownDayVisit(visits);
+  if (!own) return 'Open times near your route, one tap to move — no call needed.';
+  const name = [own.service, own.address].filter(Boolean).join(' at ');
+  return `This moves only your ${name}. To move another visit that day, text or call us.`;
+}
+
 export default function AppointmentPage() {
   const { token } = useParams();
   useGlassSurface(true);
@@ -325,7 +393,7 @@ function AppointmentPageInner({ token }) {
     setNotFound(false);
     setLoadError(false);
     try {
-      const res = await fetch(`${apptUrl(token)}`, { signal: controller.signal });
+      const res = await fetch(`${apptUrl(token)}${dayQuery()}`, { signal: controller.signal });
       if (res.status === 404) {
         setNotFound(true);
         return;
@@ -449,7 +517,12 @@ function AppointmentPageInner({ token }) {
     const action = data?.state === 'past' && !grouped
       ? { href: `/reschedule/${token}`, label: 'Pick a new time' }
       : null;
-    return <Page><MessageCard title={copy.title} body={copy.body} action={action} /></Page>;
+    return (
+      <Page>
+        <MessageCard title={copy.title} body={copy.body} action={action} />
+        <DayVisitsCard data={data} />
+      </Page>
+    );
   }
 
   const appt = data.appointment || {};
@@ -476,12 +549,13 @@ function AppointmentPageInner({ token }) {
               The text carrying the link already greets the right person. */}
           Your {serviceLabel} is {isTomorrow ? 'tomorrow' : 'booked'}.
         </h1>
+        <DayVisitIntro visits={data.dayVisits} isTomorrow={isTomorrow} />
         {/* Plain-text confirmation (no chip, owner 2026-09-04): mounts when
             the Confirm POST flips `confirmed`, so the tap has visible and
             announced feedback instead of a button that just disappears. */}
         {data.confirmed ? (
           <div role="status" data-testid="appointment-confirmed" style={{ marginTop: 8, fontSize: 14, lineHeight: 1.5, color: S.muted }}>
-            Confirmed. We&apos;ll see you then.
+            {confirmedNote(data.dayVisits)}
           </div>
         ) : null}
         {Array.isArray(data.service?.visit?.services) && data.service.visit.services.length > 1 && (
@@ -587,6 +661,8 @@ function AppointmentPageInner({ token }) {
         ) : null}
       </Card>
 
+      <DayVisitsCard data={data} when={isTomorrow ? 'tomorrow' : formatDateLabel(appt.date)} />
+
       {/* GATE_VISIT_PREP_PHOTOS: key absent (gate off) or eligible:false
           renders nothing — the page is byte-identical to before this lane. */}
       {data.prepPhotos?.eligible ? (
@@ -606,7 +682,7 @@ function AppointmentPageInner({ token }) {
             Need a different time?
           </div>
           <div style={{ fontSize: 16, color: S.body, lineHeight: 1.55 }}>
-            Open times near your route, one tap to move — no call needed.
+            {moveNote(data.dayVisits)}
           </div>
           <a href={`/reschedule/${data.rescheduleToken}`} data-glass-accent="" data-glass-size="primary" style={{ ...PRIMARY_CTA, marginTop: 16 }}>
             See open times
