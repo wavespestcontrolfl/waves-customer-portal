@@ -10,7 +10,7 @@
 const { AsyncLocalStorage } = require('async_hooks');
 
 const PAID_AHEAD_USD = 1;
-const ATTEMPTS = { anthropic: 3 }; // its SDK tries twice more by itself, unless the caller says otherwise, and each try can be billed
+const ATTEMPTS = { anthropic: 3 }; // its SDK tries twice more by itself, unless the call has its own time limit, and each try can be billed
 const PAY_FOR_THEMSELVES = new Set(['ib_admin', 'ib_tools']);
 
 const store = new AsyncLocalStorage();
@@ -26,12 +26,12 @@ const searchesWeb = (request) => Boolean(request.tools?.some((tool) => /^web_/.t
 /** Before any provider call (spend-write-guard.js), whose callers may give a lane's name and nothing else. `request` = everything that is sent. */
 function beforeCall(route, payload) {
   const wallet = current();
-  const { laneId, request, maxTokens, attempts } = payload || {};
+  const { laneId, request, maxTokens, timeoutMs } = payload || {};
   if (!wallet || PAY_FOR_THEMSELVES.has(laneId)) return;
   const { provider, model } = route || {};
   const sized = wallet.state === 'open' && request && maxTokens && !searchesWeb(request);
   const most = sized ? wallet.mostFor({ provider, model, request, maxTokens }) : null;
-  const cost = most == null ? Infinity : most * (attempts || ATTEMPTS[provider] || 1);
+  const cost = most == null ? Infinity : most * (timeoutMs ? 1 : ATTEMPTS[provider] || 1);
   if (!(cost <= wallet.left)) throw unpaid('This spoken command has no money for that call');
   wallet.left -= cost; // a wallet that ended before it opened has no `left`, and pays for nothing
 }
