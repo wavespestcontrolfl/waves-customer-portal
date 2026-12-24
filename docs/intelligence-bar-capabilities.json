@@ -32573,7 +32573,7 @@
       "module": "ReferralsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/ReferralsPageV2.jsx",
-        "line": 742,
+        "line": 492,
         "handler": "ReferralsPageV2"
       },
       "operation": {
@@ -32582,7 +32582,7 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "iCUf_3f7ZqUbV1Tx0EBS_0n6Ms7-YUK_5Oyc0YNESXM",
+      "reviewedFingerprint": "RLv3ErksZyQ4bJwiOL_6yq627Hl_msqE-625ebYXHA8",
       "evidence": [
         "server/tests/admin-referrals-promoters-paging.test.js",
         "client/src/pages/admin/ReferralsPageV2.loading.test.jsx"
