@@ -14,7 +14,8 @@ const CADENCES = [
   ['one time', 'once'], ['just once', 'once'], ['once', 'once'],
 ];
 // "No" always means off. "Remove" means off only for something already on the estimate: "remove the wasp nest" is a job.
-const OFF = ['take off', 'take out', 'leave off', 'leave out', 'no', 'without', 'skip', 'drop', 'cancel', 'not'];
+const NOT = ['no', 'not', 'without', 'never', 'dont', 'doesnt', 'didnt', 'wont', 'cant', 'isnt'];
+const OFF = ['take off', 'take out', 'leave off', 'leave out', 'skip', 'drop', 'cancel'];
 const MAYBE_OFF = ['remove', 'delete', 'get rid of'];
 const ON = ['add', 'want', 'need', 'plus', 'include'];
 const FILLER = new Set(('a an the and or of for to in on at by with is it its are be am was as so i we you he she they them him her his their our my me us '
@@ -29,21 +30,23 @@ function stem(word) {
   return word.endsWith('s') ? word.slice(0, -1) : word;
 }
 
-const words = (text) => String(text || '').toLowerCase().replace(/&/g, ' and ').replace(/['’]/g, '').replace(/[^a-z0-9%]+/g, ' ').trim().split(' ').filter(Boolean);
+const words = (text) => String(text || '').toLowerCase().replace(/&/g, ' and ').replace(/['’]/g, '').replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/\.(?!\d)|[^a-z0-9%.]+/g, ' ').trim().split(' ').filter(Boolean);
 const stems = (text) => words(text).map(stem);
 
 // Words, with a null where the speaker paused (comma, full stop, new line).
-const tokensOf = (text) => String(text || '').split(/[,;.\n!?]+/).flatMap((part) => [...words(part).map((raw) => ({ raw, stem: stem(raw) })), null]);
+// A comma inside a number is not a pause.
+const tokensOf = (text) => String(text || '').replace(/(\d),(?=\d{3}\b)/g, '$1').split(/[,;\n!?]+|\.(?!\d)/).flatMap((part) => [...words(part).map((raw) => ({ raw, stem: stem(raw) })), null]);
 
 const phrase = (text, hit) => ({ stems: stems(text), hit });
 
 const SERVICE_PHRASES = ESTIMATE_SERVICES.flatMap((service) => [service.label, ...service.say].map((text) => phrase(text, { type: 'service', key: service.key })));
 const FIXED_PHRASES = [
   ...CADENCES.map(([text, count]) => phrase(text, { type: 'cadence', count })),
+  ...NOT.map((text) => phrase(text, { type: 'not' })),
   ...OFF.map((text) => phrase(text, { type: 'off' })),
   ...MAYBE_OFF.map((text) => phrase(text, { type: 'maybeOff' })),
   ...ON.map((text) => phrase(text, { type: 'on' })),
-  ...['commercial', 'commercial property', 'commercial building'].map((text) => phrase(text, { type: 'commercial' })),
+  ...['commercial', 'residential'].flatMap((kind) => ['', ' property', ' building'].map((rest) => phrase(kind + rest, { type: 'property', commercial: kind === 'commercial' }))),
 ];
 
 function discountPhrases(discounts) {
@@ -178,23 +181,54 @@ function applyCounts(result, items) {
 
 const hasAmount = (key, item) => item.type === 'number' && serviceByKey(key).ask?.some((question) => question.number);
 
-// "Not commercial, pest control": that "not" is about the property, not about the pest control after it.
-const endsPropertyNegation = (items, at) => items[at].type === 'commercial' && items[at - 1]?.type === 'off' && items[at + 1]?.type !== 'service';
+// Is there a "not" before this, with nothing named and no pause in between? "Do not really need ...".
+function isNegated(items, at) {
+  let i = at - 1;
+  while (items[i]?.type === 'word') i -= 1;
+  return items[i]?.type === 'not';
+}
+
+// What the words so far mean for the next thing named: 'on', 'off', 'maybeOff', or 'keep' ("do not remove").
+function modeAfter(mode, items, at) {
+  const { type } = items[at];
+  if (type === 'not') return 'off';
+  if (type === 'on') return isNegated(items, at) ? 'off' : 'on';
+  if (type === 'off' || type === 'maybeOff') return isNegated(items, at) ? 'keep' : type;
+  // A "not" about the property says nothing about the services after it, and a "not" ends where the speaker pauses.
+  if (type === 'property' && items[at + 1]?.type !== 'service') return 'on';
+  if (type === 'pause' && items.slice(items.findLastIndex((item, i) => i < at && item.type === 'pause') + 1, at).some((item) => item.type === 'not')) return 'on';
+  return mode;
+}
+
+// "Commercial", "not commercial", "residential". The last one said counts; "no commercial pest control" is about the service.
+function readProperty(items, commercial) {
+  return items.reduce((now, item, at) => {
+    if (item.type !== 'property') return now;
+    if (!isNegated(items, at)) return item.commercial;
+    return items[at + 1]?.type === 'service' ? now : !item.commercial;
+  }, commercial);
+}
+
+function applyService(result, item, mode, onEstimate, mayAdd) {
+  const present = onEstimate.includes(item.key) || result.add.has(item.key);
+  if (mode === 'keep') return;
+  if (mode === 'off' || (mode === 'maybeOff' && present)) {
+    result.remove.add(item.key);
+    result.add.delete(item.key);
+  } else if (mayAdd.has(item.key)) {
+    result.add.set(item.key, result.add.get(item.key) || {});
+    result.remove.delete(item.key);
+  } else result.issues.push({ type: 'unknown', heard: item.heard });
+}
 
 // Every service and discount that was named: on, or off when the words before it say so.
 function applyNames(result, items, onEstimate, mayAdd) {
   let mode = 'on';
-  for (const [at, item] of items.entries()) {
-    if (['on', 'off', 'maybeOff'].includes(item.type)) mode = item.type;
-    if (endsPropertyNegation(items, at)) mode = 'on';
-    if (item.type === 'discount') result.discount = mode === 'on' ? item.key : null;
-    if (item.type !== 'service') continue;
-    const present = onEstimate.includes(item.key) || result.add.has(item.key);
-    const off = mode === 'off' || (mode === 'maybeOff' && present);
-    if (off) { result.remove.add(item.key); result.add.delete(item.key); }
-    else if (mayAdd.has(item.key)) { result.add.set(item.key, result.add.get(item.key) || {}); result.remove.delete(item.key); }
-    else result.issues.push({ type: 'unknown', heard: item.heard });
-  }
+  items.forEach((item, at) => {
+    mode = modeAfter(mode, items, at);
+    if (item.type === 'discount' && mode !== 'keep') result.discount = mode === 'on' ? item.key : null;
+    if (item.type === 'service') applyService(result, item, mode, onEstimate, mayAdd);
+  });
 }
 
 // What to ask about words nothing matched.
@@ -216,8 +250,7 @@ function leftoverIssue(heard, mayAdd) {
 export function readEstimateSpeech(text, { onEstimate = [], offered = ESTIMATE_SERVICES.map((s) => s.key), discounts = [], commercial = false } = {}) {
   const mayAdd = new Set(offered);
   const items = readTokens(tokensOf(text), [...SERVICE_PHRASES, ...discountPhrases(discounts), ...FIXED_PHRASES]);
-  const saidCommercial = items.some((item, at) => item.type === 'commercial' && items[at - 1]?.type !== 'off');
-  const result = { commercial: commercial || saidCommercial, add: new Map(), remove: new Set(), discount: undefined, issues: [] };
+  const result = { commercial: readProperty(items, commercial), add: new Map(), remove: new Set(), discount: undefined, issues: [] };
   applyNames(result, items, onEstimate, mayAdd);
   applyCounts(result, items);
   const questions = leftoverRuns(items).map((heard) => leftoverIssue(heard, mayAdd)).filter((issue) => !(issue.type === 'maybe' && result.add.has(issue.key)));

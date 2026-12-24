@@ -52,13 +52,18 @@ export function priceRows(estimate, services) {
   return { rows, extras };
 }
 
+// The WaveGuard level always shows and nobody edits it (owner 2026-12-24). The server sets it from the number of plans,
+// the ones the customer already has included. `serviceCount` is 0 for one-time jobs and commercial plans, which have none.
+function waveGuardLine({ waveGuardTier, tier, discount, savings }) {
+  const applied = savings > 0 ? `${Math.round(discount * 100)}% off for the year` : 'Does not apply to these services';
+  return { key: 'waveguard', name: `WaveGuard ${waveGuardTier || tier}`, facts: discount > 0 ? applied : 'No discount', amount: cents(savings || 0) };
+}
+
 // The discounts, shaped like the service rows. A discount that takes nothing off still shows, so it can be removed.
 export function discountLines(estimate) {
   const lines = [];
   const recurring = estimate?.recurring || {};
-  if (recurring.savings > 0) {
-    lines.push({ key: 'waveguard', name: `WaveGuard ${recurring.waveGuardTier || recurring.tier}`, facts: `${Math.round(recurring.discount * 100)}% off for the year`, amount: cents(recurring.savings) });
-  }
+  if (recurring.serviceCount > 0) lines.push(waveGuardLine(recurring));
   const given = estimate?.manualDiscount;
   if (given) {
     const size = given.type === 'PERCENT' ? `${given.value}% off` : '';
