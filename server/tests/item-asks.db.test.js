@@ -149,6 +149,10 @@ describeDb('asks for something not listed', () => {
   test('the first answer stands, closes the alert, and the asker sees it', async () => {
     const { body: { id } } = await ask('matt');
     expect((await answer('matt', id, 'bought')).status).toBe(403);
+    const { executeProcurementTool } = require('../services/intelligence-bar/procurement-tools');
+    const queue = (isAdmin) => executeProcurementTool('get_restock_queue', {}, { isAdmin });
+    expect((await queue(true)).asks_not_listed).toContainEqual(expect.objectContaining({ name: `Fixture wand ${tag}`, asked_by: 'Sam Fixture' }));
+    expect((await queue(false)).asks_not_listed).toEqual([]);
     expect((await answer('office', id, 'toString')).status).toBe(400);
     expect((await answer('office', id, 'decline')).status).toBe(200);
     expect((await answer('office', id, 'decline')).status).toBe(200);
