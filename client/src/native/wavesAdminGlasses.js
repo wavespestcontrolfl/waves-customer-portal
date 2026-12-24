@@ -182,6 +182,8 @@ export const setGlassesInCase = (inCase) => requestNative(GLASSES_EVENT, { type:
 export const setGlassesActiveStop = ({ stopId = null, stopLabel = null } = {}) => requestNative(GLASSES_EVENT, { type: 'glassesSetActiveStop', stopId, stopLabel }, 5000);
 // App 1.12: while the photo window is on screen the page takes a press itself; else the app does.
 export const setGlassesPhotoWindow = (open) => requestNative(GLASSES_EVENT, { type: 'glassesSetPhotoWindow', open: Boolean(open) }, 5000);
+// App 1.14: the question opens the Meta AI app. The answer comes later, as `noteMicrophone` in the status.
+export const allowGlassesNotes = () => requestNative(GLASSES_EVENT, { type: 'glassesAllowNotes' }, 5000);
 export const listGlassesQueue = () => requestNative(GLASSES_EVENT, { type: 'glassesQueueList' }, 8000);
 export const readGlassesQueueItem = (id) => requestNative(GLASSES_EVENT, { type: 'glassesQueueRead', id }, 20000);
 export const markGlassesQueueItem = (id, status, error = '') => requestNative(GLASSES_EVENT, { type: 'glassesQueueMarkStatus', id, status, error }, 8000);
