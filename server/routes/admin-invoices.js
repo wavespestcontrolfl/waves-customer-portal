@@ -3291,15 +3291,20 @@ router.get('/:id/credit-context', async (req, res, next) => {
 // session can't charge the card after the credit is consumed; if that PI has
 // money in flight the request is refused for manual review.
 
-// The Intelligence Bar's card approved one amount; the page passes none.
+// req.ibApprovedCredit is set only by applyCreditFromBar (never an HTTP field): the amount the card showed. The page passes none.
 function assertCardAmount(approved, lockedDue) {
   if (approved && Math.round(lockedDue * 100) !== approved.dueCents) {
     throw Object.assign(new Error('The amount due changed after the card was shown'), { statusCode: 409, isOperational: true });
   }
 }
 
+// A visit the card named closes only as the card showed it; one the card did not name stays open.
+function cardCloseoutPins(approved) {
+  return approved ? { approvedTarget: approved.closeout?.visitId || 'none', approvedVisit: approved.closeout } : {};
+}
+
 async function runApplyCreditPostCommitEffects({
-  id, covered, cover, balanceAfter, recordedBy, trimmedNote, technicianId, actorRole, approvedCloseout = null,
+  id, covered, cover, balanceAfter, recordedBy, trimmedNote, technicianId, actorRole, approvedCredit,
 }) {
   try {
     const FollowUps = require('../services/invoice-followups');
@@ -3335,8 +3340,7 @@ async function runApplyCreditPostCommitEffects({
       trigger: 'paid',
       actorTechnicianId: technicianId || null,
       actorRole: actorRole || null,
-      // The bar's card named this visit: close it only as the card showed it.
-      ...(approvedCloseout ? { approvedTarget: approvedCloseout.visitId, approvedVisit: approvedCloseout } : {}),
+      ...cardCloseoutPins(approvedCredit),
     });
   } catch (err) {
     logger.warn(`[admin-invoices:apply-credit] visit closeout failed: ${err.message}`);
@@ -3480,7 +3484,6 @@ router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
         if (lockedDue <= 0) {
           const err = new Error('Invoice is already fully covered by credit'); err.statusCode = 400; err.isOperational = true; throw err;
         }
-        // req.ibApprovedCredit is set only by applyCreditFromBar (never an HTTP field): the amount the card showed.
         assertCardAmount(req.ibApprovedCredit, lockedDue);
         // Visit fence under the same lock (mirrors recordManualPayment): a
         // cancelled / no-show / skipped visit's invoice takes no credit —
@@ -3552,9 +3555,7 @@ router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
       balanceAfter,
       recordedBy,
       trimmedNote,
-      technicianId: req.technicianId || null,
-      actorRole: req.techRole || null,
-      approvedCloseout: req.ibApprovedCredit?.closeout,
+      technicianId: req.technicianId, actorRole: req.techRole, approvedCredit: req.ibApprovedCredit,
     });
     res.json({
       ok: true,
