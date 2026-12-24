@@ -147,6 +147,7 @@ function applyCount(result, key, item) {
   if (!entry) return;
   const service = serviceAt(serviceByKey(key), result.commercial);
   if (item.count === 'once') {
+    if (service.plan) result.issues.push({ type: 'count', key, count: 'once' });
     if (!service.once) return;
     result.add.delete(key);
     result.add.set(service.once, {});
@@ -154,17 +155,38 @@ function applyCount(result, key, item) {
   }
   const amount = service.ask?.find((question) => question.number);
   if (item.type === 'number' && amount) { entry[amount.field] = String(item.count); return; }
-  if (!service.change?.options.some((option) => option.count)) return;
-  const option = service.change.options.find((o) => o.count === item.count);
+  const option = service.change?.options.find((o) => o.count === item.count);
   if (option) entry[service.change.field] = option.value;
-  else if (item.type === 'cadence') result.issues.push({ type: 'count', key, count: item.count });
+  else result.issues.push({ type: 'count', key, count: item.count });
 }
+
+// A bare number says how many only when no other word claims it: "one house", "20 percent", "2,000 sq ft".
+function isCount(items, at) {
+  const item = items[at];
+  if (item.type !== 'number') return item.type === 'cadence';
+  const next = items[at + 1];
+  return item.count > 1 && !(next?.type === 'word' && !isFiller(next));
+}
+
+function applyCounts(result, items) {
+  items.forEach((item, at) => {
+    const key = ownerOf(items, at);
+    if (key && (isCount(items, at) || hasAmount(key, item))) applyCount(result, key, item);
+    else if (!key && item.type === 'cadence') result.issues.push({ type: 'unknown', heard: item.heard || `${item.count} a year` });
+  });
+}
+
+const hasAmount = (key, item) => item.type === 'number' && serviceByKey(key).ask?.some((question) => question.number);
+
+// "Not commercial, pest control": that "not" is about the property, not about the pest control after it.
+const endsPropertyNegation = (items, at) => items[at].type === 'commercial' && items[at - 1]?.type === 'off' && items[at + 1]?.type !== 'service';
 
 // Every service and discount that was named: on, or off when the words before it say so.
 function applyNames(result, items, onEstimate, mayAdd) {
   let mode = 'on';
-  for (const item of items) {
+  for (const [at, item] of items.entries()) {
     if (['on', 'off', 'maybeOff'].includes(item.type)) mode = item.type;
+    if (endsPropertyNegation(items, at)) mode = 'on';
     if (item.type === 'discount') result.discount = mode === 'on' ? item.key : null;
     if (item.type !== 'service') continue;
     const present = onEstimate.includes(item.key) || result.add.has(item.key);
@@ -197,7 +219,7 @@ export function readEstimateSpeech(text, { onEstimate = [], offered = ESTIMATE_S
   const saidCommercial = items.some((item, at) => item.type === 'commercial' && items[at - 1]?.type !== 'off');
   const result = { commercial: commercial || saidCommercial, add: new Map(), remove: new Set(), discount: undefined, issues: [] };
   applyNames(result, items, onEstimate, mayAdd);
-  items.forEach((item, at) => { if (item.type === 'cadence' || item.type === 'number') applyCount(result, ownerOf(items, at), item); });
+  applyCounts(result, items);
   const questions = leftoverRuns(items).map((heard) => leftoverIssue(heard, mayAdd)).filter((issue) => !(issue.type === 'maybe' && result.add.has(issue.key)));
   return { commercial: result.commercial, add: [...result.add].map(([key, set]) => ({ key, set })), remove: [...result.remove], discount: result.discount, issues: [...result.issues, ...questions] };
 }

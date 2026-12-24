@@ -12,7 +12,7 @@ jest.mock('../services/review-request', () => ({
   trappingPremiseMatcher: jest.fn(async () => () => true),
 }));
 const { trappingPremiseMatcher } = require('../services/review-request');
-const { recentTrappingVisits, WINDOW_DAYS, INACTIVE_STATUSES } = require('../services/rodent-trap-visits');
+const { recentTrappingVisits, trapsLeftOut, WINDOW_DAYS, INACTIVE_STATUSES } = require('../services/rodent-trap-visits');
 
 // Per-table rows. Records every builder call (callbacks included) so a test
 // can read the query shape back; the filtering itself is the database's job.
@@ -145,5 +145,31 @@ describe('recent trapping visits notice', () => {
     expect(calls(db.seen.addon, 'whereNull')).toEqual([['sv.id']]);
     expect(calls(db.seen.primary, 'whereIn').map((c) => c[0])).toEqual(['sv.service_key', 'ss.service_key_snapshot']);
     expect(calls(db.seen.addon, 'whereIn').map((c) => c[0])).toEqual(['sv.service_key', 'a.service_key_snapshot']);
+  });
+});
+
+describe('traps left out by the last finished visit', () => {
+  const SVC = { id: 'today', customer_id: 'c', property_id: 'p', scheduled_date: '2026-10-09' };
+  const visitsDb = (values, visits = [{ id: 'before', scheduled_day: '2026-10-01', service_key: 'rodent_trapping' }]) => {
+    const db = fakeDb({ primaries: visits });
+    const read = (table) => (table === 'service_records'
+      ? { where: () => ({ orderBy: () => ({ first: async () => ({ service_data: JSON.stringify({ typedReportSnapshot: { values } }) }) }) }) }
+      : db(table));
+    return Object.assign(read, { raw: db.raw, seen: db.seen });
+  };
+
+  test.each([
+    ['a setup', { trap_visit_type: 'Initial setup', traps_checked: '8' }, true],
+    ['a check', { trap_visit_type: 'Follow-up check', traps_checked: '8', trap_actions: 'Traps reset' }, true],
+    ['a check that took them all out', { trap_visit_type: 'Follow-up check', traps_checked: '8', trap_actions: 'Traps moved, All traps removed (final check)' }, false],
+    ['an inspection only with no traps', { trap_visit_type: 'Follow-up check' }, false],
+  ])('%s', async (_name, values, left) => {
+    const db = visitsDb(values);
+    expect(await trapsLeftOut(db, SVC)).toBe(left);
+    expect(calls(db.seen.primary, 'where')).toContainEqual([{ 'ss.status': 'completed' }]);
+  });
+
+  test('no earlier visit leaves none', async () => {
+    expect(await trapsLeftOut(visitsDb({}, []), SVC)).toBe(false);
   });
 });

@@ -97,6 +97,15 @@ describe('EstimateTalkPanel', () => {
     expect(await screen.findByText('$100.00')).toBeInTheDocument();
   });
 
+  it('asks before it prices a plan at a visit count nobody can pick', async () => {
+    render(<Screen />);
+    say('termite bait stations monthly');
+    expect(screen.getByText('We don’t sell 12 a year')).toBeInTheDocument();
+    expect(calls.generate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+    await waitFor(() => expect(calls.generate).toHaveBeenCalledTimes(1));
+  });
+
   it('removes a discount the way it removes a service', async () => {
     render(<Screen form={{ svcPest: true, manualDiscountPreset: 'senior', manualDiscountType: 'PERCENT', manualDiscountLabel: 'Senior Discount' }} />);
     fireEvent.click(await screen.findByRole('button', { name: /^Senior Discount/ }));

@@ -151,8 +151,10 @@ function IssueCard({ issue, tool, quick, onAgain }) {
   }
   if (issue.type === 'count') {
     const service = quick.serviceFor(issue.key);
-    return <Ask title={service.label} question={`We don’t sell ${issue.count} a year. ${service.change.label}`}
-      answers={service.change.options.map((option) => ({ label: option.label, onPick: () => { quick.answer(issue.key, { [service.change.field]: option.value }); done(); } }))} />;
+    const sold = service.change?.options.filter((option) => option.count) || [];
+    if (!sold.length) return <Ask title={service.label} question={issue.count === 'once' ? 'This is a yearly plan' : `We don’t sell ${issue.count} a year`} answers={[{ label: 'Keep it', onPick: done }, { label: 'Leave off', exit: true, onPick: () => { quick.remove(issue.key); done(); } }]} />;
+    return <Ask title={service.label} question={`${issue.count === 'once' ? 'This is a yearly plan' : `We don’t sell ${issue.count} a year`}. ${service.change.label}`}
+      answers={sold.map((option) => ({ label: option.label, onPick: () => { quick.answer(issue.key, { [service.change.field]: option.value }); done(); } }))} />;
   }
   const again = { label: 'Say it again', onPick: () => { done(); onAgain(); } };
   if (issue.type === 'discount') {
