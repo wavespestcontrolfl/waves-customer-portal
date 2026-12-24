@@ -17,7 +17,11 @@ const LOADERS = {
     () => import('../pages/admin/DispatchPageV2'),
   ],
   messages: [() => import('../pages/admin/CommunicationsPageV2')],
-  quotes: [() => import('../pages/admin/EstimatesPageV2')],
+  quotes: [
+    () => import('../pages/admin/EstimatesPageV2'),
+    // Quotes opens on Leads, which reads that first list.
+    () => import('../pages/admin/LeadsTabs'),
+  ],
   customers: [() => import('../pages/admin/CustomersPageV2')],
   menu: [() => import('../pages/admin/MorePage')],
   dashboard: [() => import('../pages/admin/DashboardPageV2')],

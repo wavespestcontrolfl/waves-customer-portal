@@ -3855,9 +3855,6 @@ function QuoteTotals({ listRows, filter, setFilter, setDate, setPage }) {
   );
 }
 
-// Opening Quotes shows Leads, so the page's reader for its first list is the Leads one.
-export { warmTab } from "./LeadsTabs";
-
 const OPEN_ESTIMATES = "estimates:open";
 
 // The open estimates as last seen, held until the server first answers.
