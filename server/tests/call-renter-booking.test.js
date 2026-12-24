@@ -102,6 +102,9 @@ describe('what still holds', () => {
     'My landlord said, \'No.\'',
     'My landlord never gave me permission.',
     'My landlord told me I can\u2019t schedule service.',
+    'I need my landlord to approve it first.',
+    'I have to get my landlord to sign off on it.',
+    'I need my landlord\u2019s okay.',
     'My landlord said it\u2019s not approved.',
     'They told me I can\u2019t book anything.',
     'I asked the property manager and he said absolutely not.',
@@ -133,6 +136,7 @@ describe('what still holds', () => {
     'They tried four companies and they said no.',
     'The property manager said they tried four companies, but I don\u2019t believe them, so they said I could call.',
     'My landlord doesn\u2019t cover pest control.',
+    'I don\u2019t need my landlord to approve it.',
     'The landlord is not responsible for bugs.',
   ])('ordinary renter talk is not a refusal: %s', (words) => expect(landlordApprovalOpen(`Caller: ${words}`)).toBe(false));
 
@@ -162,6 +166,17 @@ describe('what still holds', () => {
     ])('held when what staff said is: %s', (quote) => {
       const evidence = [{ ...slot, quote }, accepted];
       expectHeld(route(renter({ evidence }), { transcript: TALK.replace('We will see you around five.', quote) }));
+    });
+
+    test('one staff quote that refuses the time holds it, whatever the others say; a staff question does not', () => {
+      const says = (line) => ({
+        evidence: [{ ...slot, field_path: '/scheduling/status' }, { ...slot, quote: line }, accepted],
+        transcript: TALK.replace('Agent: Are they paying for this?', `Agent: ${line}`),
+      });
+      const refused = says('We cannot see you at five.');
+      expectHeld(route(renter({ evidence: refused.evidence }), { transcript: refused.transcript }));
+      const asked = says('How does five sound?');
+      expect(route(renter({ evidence: asked.evidence }), { transcript: asked.transcript })).toMatchObject({ allowed: true, renterBooking: true });
     });
 
     test('books a time the renter asked for and staff agreed to', () => {

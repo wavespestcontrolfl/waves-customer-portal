@@ -22,8 +22,11 @@ const ASKING = re(
   `${NOT_NEGATED}\\b(?:needs? to|have to|has to|got to|gotta|should|must|let me|gonna|going to|want to|i'll|i will|we'll|we will|until i|before i|once i|after i)\\b`
   + `${GAP(30)}\\b(?:ask|check|talk|speak|call|text|email|confirm|clear|run (?:it|this|that) (?:by|past)|hear)\\b${GAP(30)}\\b${APPROVER}\\b(?!${GAP(30)}\\b(?:bill|invoice|receipt|reimburse)\\b)`,
 );
-// "my landlord has to approve it first", "once the property manager says yes".
+// "my landlord has to approve it first", "I need my landlord to sign off on it", "once the property
+// manager says yes".
 const MUST_APPROVE = re(
+  `${NOT_NEGATED}\\b(?:needs?|have to|has to|got to|gotta|want|get|getting|waiting)\\b${GAP(20)}\\b${APPROVER}\\b${GAP(20)}\\b${WILL_APPROVE}`,
+  `${NOT_NEGATED}\\b(?:needs?|have to|has to|got to|gotta|get|getting|waiting)\\b${GAP(20)}\\b${APPROVER}'s (?:ok|okay|go[- ]ahead|sign[- ]?off)\\b`,
   `\\b(?:${APPROVER}|they|he|she)\\b${GAP(20)}${NOT_NEGATED}\\b(?:has to|have to|needs? to|must|should|got to|wants to)\\b${GAP(20)}\\b${WILL_APPROVE}`,
   `\\b(?:until|once|if|when|after|unless)\\b${GAP(15)}\\b${APPROVER}\\b${GAP(15)}\\b${WILL_APPROVE}`,
 );

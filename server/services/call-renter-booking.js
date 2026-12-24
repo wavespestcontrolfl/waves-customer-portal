@@ -20,21 +20,27 @@ function staffOnCall(call) {
   return answeredBy === 'human';
 }
 
-const BOOKING_FIELDS = ['status', 'confirmed_start_at', 'agent_committed_booking'].map((k) => `/scheduling/${k}`);
+const COMMITMENT = '/scheduling/agent_committed_booking';
+const BOOKING_FIELDS = ['/scheduling/status', '/scheduling/confirmed_start_at', COMMITMENT];
 
 // The agreement is in the recording, not only in the reading of it. The booking agreement checker
 // decides (each side quoted from its own turn, plainly said: no "cannot", no hedge, no question).
 // It wants a staff commitment, which this ruling does not (the live miss had none), so staff's own
-// booking quotes stand in for it. Which time was agreed is the extraction's to judge, as for every
-// phone booking (#6437, groundAcceptedNewBooking): no word list here re-reads the hour.
+// booking quotes stand in for it, each on its own: one "we cannot see you at five" holds the call
+// whatever the others say. A staff question ("How does five sound?") neither agrees nor refuses.
+// Which time was agreed is the extraction's to judge, as for every phone booking (#6437,
+// groundAcceptedNewBooking): no word list here re-reads the hour.
 function agreementGrounded(extraction, { transcript, callStartedAt }) {
   // Lazy: that module requires call-triage-flags, which requires this file.
   const { groundNewBookingAgreement } = require('./call-reschedule-agreement');
   const evidence = (Array.isArray(extraction.evidence) ? extraction.evidence : []).filter((e) => e && typeof e.quote === 'string');
-  const booking = evidence.filter((e) => BOOKING_FIELDS.includes(e.field_path));
-  const standIns = booking.filter((e) => e.speaker === 'agent').map((e) => ({ ...e, field_path: '/scheduling/agent_committed_booking' }));
-  const v2 = { ...extraction, scheduling: { ...extraction.scheduling, agent_committed_booking: true }, evidence: [...evidence, ...standIns] };
-  return groundNewBookingAgreement({ v2, transcript, callStartedAt, acceptedSlot: true }).ok;
+  const others = evidence.filter((e) => e.field_path !== COMMITMENT);
+  const scheduling = { ...extraction.scheduling, agent_committed_booking: true };
+  const holdsUp = (e) => groundNewBookingAgreement({
+    v2: { ...extraction, scheduling, evidence: [...others, { ...e, field_path: COMMITMENT }] }, transcript, callStartedAt, acceptedSlot: true,
+  }).ok;
+  const staffSaid = evidence.filter((e) => e.speaker === 'agent' && BOOKING_FIELDS.includes(e.field_path) && !/\?\s*$/.test(e.quote));
+  return staffSaid.length > 0 && staffSaid.every(holdsUp);
 }
 
 // Staff agreeing to the time does not overrule a landlord who has not: a renter's hold stays put.
