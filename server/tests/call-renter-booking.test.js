@@ -4,8 +4,9 @@
 // caller_not_authorized and lost a same-day job. Anonymized shapes only.
 const fs = require('fs');
 const {
-  RENTER_VISIT_NOTE, staffOnCall, approvalWithheld, renterVisitNote, renterCardExtraction, addRenterNoteToVisit,
+  RENTER_VISIT_NOTE, staffOnCall, renterVisitNote, renterCardExtraction, addRenterNoteToVisit,
 } = require('../services/call-renter-booking');
+const { landlordApprovalOpen } = require('../services/call-renter-approval');
 const { canAutoRoute } = require('../services/call-triage-flags');
 const { V2_DECISION_VERSION, V2_DECISION_VERSIONS, buildRouteDecision } = require('../services/call-routing-gates');
 
@@ -29,6 +30,10 @@ function renter({ caller = {}, scheduling = {}, property = {}, ...over } = {}) {
     confidence: { overall: 0.9, service_address: 0.9 },
     consent: {},
     triage_flags: ['caller_not_authorized'],
+    evidence: [
+      { field_path: '/scheduling/confirmed_start_at', speaker: 'agent', quote: 'We will see you around five.' },
+      { field_path: '/scheduling/caller_accepted_slot', speaker: 'caller', quote: 'All right, thanks so much.' },
+    ],
     ...over,
   };
 }
@@ -90,8 +95,14 @@ describe('what still holds', () => {
     'I am waiting on my landlord.',
     'I don\u2019t have permission yet.',
     'I didn\u2019t get approval from them.',
+    'My landlord won\u2019t authorize it.',
+    'My landlord told me not to schedule this.',
+    'She said no.',
+    'They won\u2019t let us do that.',
+    'I still need to get the okay from my landlord.',
+    'I wasn\u2019t able to get approval.',
   ])('approval owed or refused: %s', (words) => {
-    expect(approvalWithheld(`Agent: Hi.\nCaller: ${words}`)).toBe(true);
+    expect(landlordApprovalOpen(`Agent: Hi.\nCaller: ${words}`)).toBe(true);
     expectHeld(route(renter(), { transcript: `${TALK}\nCaller: ${words}` }));
   });
 
@@ -107,10 +118,51 @@ describe('what still holds', () => {
     'My landlord doesn\u2019t have to approve it.',
     'After my landlord approved it I called you.',
     'The landlord said no problem, go ahead.',
-  ])('ordinary renter talk is not a refusal: %s', (words) => expect(approvalWithheld(`Caller: ${words}`)).toBe(false));
+    'I did get permission from my landlord.',
+    'I was able to get approval.',
+    'My landlord won\u2019t pay for it, so I am.',
+    'My landlord told me not to worry about it.',
+    'They tried four companies and they said no.',
+  ])('ordinary renter talk is not a refusal: %s', (words) => expect(landlordApprovalOpen(`Caller: ${words}`)).toBe(false));
+
+  test.each([
+    ['asked, then a yes', ['I need to ask my landlord.', 'I just called her and she said yes.'], false],
+    ['a no, then a yes', ['My landlord said no.', 'He called back and he approved it.'], false],
+    ['a yes, then a no', ['My landlord said yes.', 'Wait, she said no.'], true],
+    ['a yes that is only hoped for', ['I need to ask my landlord.', 'I hope she said yes.'], true],
+    ['a yes that is a condition', ['I need to ask my landlord.', 'If she said okay we can do it.'], true],
+    ['a yes on a line staff said', ['I need to ask my landlord.'], true, 'Agent: Great, they approved it.'],
+  ])('the last word on approval counts: %s', (_name, words, open, extra = '') => {
+    const transcript = `${TALK}\n${words.map((w) => `Caller: ${w}`).join('\n')}\n${extra}`;
+    expect(landlordApprovalOpen(transcript)).toBe(open);
+    if (open) expectHeld(route(renter(), { transcript }));
+    else expect(route(renter(), { transcript })).toMatchObject({ allowed: true, renterBooking: true });
+  });
+
+  describe('the agreement must be in the recording', () => {
+    const [slot, accepted] = renter().evidence;
+    test.each([
+      ['the words of another call', renter(), { transcript: 'Agent: Waves, this is Sam.\nCaller: I am just getting prices. No booking please.' }],
+      ['no evidence', renter({ evidence: [] }), {}],
+      ['no acceptance quote', renter({ evidence: [slot] }), {}],
+      ['no staff quote', renter({ evidence: [accepted] }), {}],
+      ['the acceptance is staff words', renter({ evidence: [slot, { ...accepted, quote: 'We will see you around five.' }] }), {}],
+      ['the quotes name another hour', renter({ scheduling: { confirmed_start_at: '2026-12-24T14:00:00-05:00' } }), {}],
+      ['a line nobody is named on', renter(), { transcript: `${TALK}\nthanks` }],
+    ])('held: %s', (_name, extraction, opts) => expectHeld(route(extraction, opts)));
+
+    test.each([
+      ['2026-12-24T12:00:00-05:00', 'See you at noon.'],
+      ['2026-12-24T14:00:00-05:00', 'We will be there at 2pm.'],
+      ['2026-12-24T09:00:00-05:00', 'I have you down for 9:00 a.m. tomorrow.'],
+    ])('books %s from "%s"', (start, quote) => {
+      const r = route(renter({ scheduling: { confirmed_start_at: start }, evidence: [{ ...slot, quote }, accepted] }), { transcript: `${TALK}\nAgent: ${quote}` });
+      expect(r).toMatchObject({ allowed: true, renterBooking: true });
+    });
+  });
 
   test('staff wording is not the renter wording', () => {
-    expect(approvalWithheld('Agent: Do you need to ask your landlord?\nCaller: No, they said I could call.')).toBe(false);
+    expect(landlordApprovalOpen('Agent: Do you need to ask your landlord?\nCaller: No, they said I could call.')).toBe(false);
   });
 
   test.each([
@@ -133,17 +185,23 @@ describe('what still holds', () => {
     const committed = (relationship = 'tenant') => renter({
       caller: { relationship_to_property: relationship },
       scheduling: { agent_committed_booking: true },
-      evidence: [{ field_path: '/scheduling/agent_committed_booking', speaker: 'agent', quote: COMMIT }],
+      evidence: [
+        { field_path: '/scheduling/agent_committed_booking', speaker: 'agent', quote: COMMIT },
+        { field_path: '/scheduling/caller_accepted_slot', speaker: 'caller', quote: 'Thank you.' },
+      ],
     });
     // Nothing but a sign-off may follow the commitment, so the renter's words come first.
     const talk = (words) => `Agent: Waves, this is Sam.\nCaller: ${words}\nAgent: ${COMMIT}\nCaller: Thank you.`;
     const commitRoute = (extraction, words) => route(extraction, {
       agentCommitFailOpen: true, transcriptLabelsTrusted: true, callStartedAt: '2026-12-22T15:00:00-05:00', transcript: talk(words),
     });
-    test('books a renter with nothing outstanding, with the note', () => {
+    test('books a renter with nothing outstanding, with the note, and turns an earlier blocking card advisory', () => {
+      expect(commitRoute(committed(), 'There is a dead animal smell.').gateDemotedFlags).toEqual(['caller_not_authorized']);
       expect(commitRoute(committed(), 'There is a dead animal smell.')).toMatchObject({ allowed: true, renterBooking: true });
     });
-    test('does not overrule a landlord who said no', () => expectHeld(commitRoute(committed(), 'My landlord said no.')));
+    test.each(['My landlord said no.', 'My landlord won\u2019t authorize it.', 'My landlord told me not to schedule this.'])(
+      'does not overrule a landlord: %s', (words) => expectHeld(commitRoute(committed(), words)),
+    );
     test('is unchanged for every other caller', () => {
       const r = commitRoute(committed('real_estate_agent'), 'My landlord said no.');
       expect(r.allowed).toBe(true);
@@ -238,9 +296,9 @@ describe('the job-card note', () => {
     expect(db.writes).toHaveLength(0);
   });
 
-  test('the office card says the call is not held', () => {
+  test('the office card says approval does not hold it, and claims no visit yet', () => {
     const ex = renter();
-    expect(renterCardExtraction('caller_not_authorized', { renterBooking: true }, ex).meta.call_summary).toMatch(/not held.*property manager.*Renter with a dead animal smell\./);
+    expect(renterCardExtraction('caller_not_authorized', { renterBooking: true }, ex).meta.call_summary).toMatch(/approval does not hold the booking\. Once the visit is on the schedule, .*property manager.*Renter with a dead animal smell\./);
     expect(renterCardExtraction('caller_not_authorized', {}, ex)).toBe(ex);
     expect(renterCardExtraction('commercial_requires_quote', { renterBooking: true }, ex)).toBe(ex);
   });

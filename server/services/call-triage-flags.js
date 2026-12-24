@@ -2786,16 +2786,14 @@ function isLiveHumanBookedAfterHours(extraction, startOnTheHour, opts) {
 
 // The renter ruling: takes caller_not_authorized out of the blocking flags and files it as an
 // advisory card (turning an earlier pass's blocking card advisory) through the lists every gated
-// demotion uses. A flag the agent-commitment path already demoted still marks the booking.
+// demotion uses. A flag the agent-commitment path already demoted gets the same.
 function clearRenterHold(extraction, opts, { appointmentBlockingFlags, failedOpenFlags, gateDemotedFlags }) {
   const held = appointmentBlockingFlags.includes('caller_not_authorized');
   const untouched = { blocking: appointmentBlockingFlags, verdict: {} };
   if (!held && !failedOpenFlags.includes('caller_not_authorized')) return untouched;
   if (!renterAgreedTimeWithStaff(extraction, opts) || isAiCallerRelayOpts(extraction, opts)) return untouched;
-  if (held) {
-    failedOpenFlags.push('caller_not_authorized');
-    gateDemotedFlags.push('caller_not_authorized');
-  }
+  if (held) failedOpenFlags.push('caller_not_authorized');
+  gateDemotedFlags.push('caller_not_authorized');
   return { blocking: appointmentBlockingFlags.filter((f) => f !== 'caller_not_authorized'), verdict: { renterBooking: true } };
 }
 
