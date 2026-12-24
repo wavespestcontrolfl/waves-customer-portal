@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
-import { useState, useEffect, useRef, Suspense } from "react";
+import { useState, useEffect, useRef, useCallback, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Megaphone } from "lucide-react";
@@ -98,10 +98,10 @@ function bridgeDisplayToneClass(match) {
   return bridgeStatusToneClass(match?.status);
 }
 function bridgeRecentHeading(data, targetNumber) {
-  return data?.targetNumbers?.length > 1 ? "Recent Bridge-Line Calls" : `Recent ${targetNumber} Calls`;
+  return data?.targetNumbers?.length > 1 || !targetNumber ? "Recent Bridge-Line Calls" : `Recent ${targetNumber} Calls`;
 }
 
-function PeriodToggle({ value, onChange, options }) {
+function PeriodToggle({ value, onChange, options, disabled = false }) {
   return (
     <div role="group" aria-label="Time window" className="grid w-full grid-cols-3 gap-2 md:w-auto">
       {options.map(([key, label]) => (
@@ -110,8 +110,9 @@ function PeriodToggle({ value, onChange, options }) {
           type="button"
           onClick={() => onChange(key)}
           aria-pressed={value === key}
+          disabled={disabled}
           className={cn(
-            "inline-flex h-11 cursor-pointer items-center justify-center whitespace-nowrap rounded-md border-hairline px-4 text-14 font-medium transition-colors u-focus-ring",
+            "inline-flex h-11 cursor-pointer items-center justify-center whitespace-nowrap rounded-md border-hairline px-4 text-14 font-medium transition-colors u-focus-ring disabled:cursor-not-allowed disabled:opacity-50",
             value === key
               ? "bg-[var(--waves-ice)] text-[var(--waves-ocean)] border-[var(--waves-ice-border)] font-semibold"
               : "bg-surface-card text-ink-secondary border-zinc-200 hover:bg-surface-hover",
@@ -155,19 +156,21 @@ function bridgeApplyLabel({ applying, readyCount, leadRetryCount }) {
   return "Record clean rescan";
 }
 
-function CallBridgeControls({ targetNumber, period, setPeriod, onLoad, onApply, canApply, applyLabel, onBack }) {
+// The period and Preview lock while a read or a write runs: an answer for the
+// older period must never land under the newer period's button.
+function CallBridgeControls({ targetNumber, period, setPeriod, onLoad, onApply, canApply, applyLabel, onBack, busy }) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="text-ui-body font-medium text-ink-primary">Call matching (Bridge)</div>
-          <div className="text-ui-body text-ink-secondary">Main call asset: {targetNumber}</div>
+          {targetNumber && <div className="text-ui-body text-ink-secondary">Main call asset: {targetNumber}</div>}
         </div>
         {onBack && <Button variant="ghost" onClick={onBack}>Back</Button>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <PeriodToggle value={period} onChange={setPeriod} options={BRIDGE_PERIODS} />
-        <Button variant="ghost" onClick={onLoad}>Preview</Button>
+        <PeriodToggle value={period} onChange={setPeriod} options={BRIDGE_PERIODS} disabled={busy} />
+        <Button variant="ghost" onClick={onLoad} disabled={busy}>Preview</Button>
         <Button onClick={onApply} disabled={!canApply}>{applyLabel}</Button>
       </div>
     </div>
@@ -265,36 +268,74 @@ function countLeadRetries(matches) {
   return matches.filter((m) => m.status === "already_bridged" && m.callLog?.googleAdsLeadMatched === false).length;
 }
 
-function deriveBridgeState(data, applying) {
+function deriveBridgeState(data, busy) {
   const summary = data?.summary || {};
   const matches = data?.matches || [];
   const leadRetryCount = countLeadRetries(matches);
   const configured = data?.configured !== false;
-  const targetNumber = data?.targetNumber?.formatted || "(941) 318-7612";
-  const canApply = Boolean(data && configured && data?.scanFailed !== true && !applying);
-  const applyLabel = bridgeApplyLabel({ applying, readyCount: Number(summary.ready || 0), leadRetryCount });
-  return { summary, matches, leadRetryCount, configured, targetNumber, canApply, applyLabel };
+  const scanFailed = data?.scanFailed === true;
+  const targetNumber = data?.targetNumber?.formatted || "";
+  const canApply = Boolean(data && configured && !scanFailed && !busy);
+  const applyLabel = bridgeApplyLabel({ applying: busy === "applying", readyCount: Number(summary.ready || 0), leadRetryCount });
+  return { summary, matches, leadRetryCount, configured, scanFailed, targetNumber, canApply, applyLabel };
+}
+
+// Writes the server tried and could not save. "already_bridged" is the normal skip.
+const FAILED_BRIDGE_WRITES = ["write_failed", "lead_retry_failed"];
+function bridgeApplyMessage(result) {
+  const count = Number(result?.appliedCount || 0);
+  const failed = (result?.skipped || []).filter((m) => FAILED_BRIDGE_WRITES.includes(m?.skipReason)).length;
+  const text = `${fmtInt(count)} bridge update${count === 1 ? "" : "s"} applied`;
+  if (failed > 0) return { toneClass: "text-alert-fg", text: `${text}. ${fmtInt(failed)} could not be saved.` };
+  return { toneClass: count > 0 ? "text-green-700" : "text-amber-700", text };
+}
+
+function CallBridgeBody({ data, st, onRetry }) {
+  return (
+    <>
+      {!st.configured && <UiCard className="p-4 text-ink-secondary text-ui-body font-medium">Google Ads API is not configured in this environment.</UiCard>}
+      {st.scanFailed ? (
+        // Zero tiles and "no call rows" here would read as a quiet period.
+        <LoadError message="Google's call report did not load, so no Google calls are listed." onRetry={onRetry} />
+      ) : (
+        <>
+          <CallBridgeKpis summary={st.summary} leadRetryCount={st.leadRetryCount} />
+          <CallBridgeQueueCard matches={st.matches} />
+        </>
+      )}
+      <CallBridgeRecentCallsCard data={data} targetNumber={st.targetNumber} />
+    </>
+  );
 }
 
 function CallBridgeTab({ onBack }) {
   const [data, setData] = useState(null);
   const [period, setPeriod] = useState("30d");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [applying, setApplying] = useState(false);
   const [message, setMessage] = useState(null);
-  const load = () => {
+  // Read synchronously, so a second tap that lands before the re-render starts nothing.
+  const applyingRef = useRef(false);
+  const requestRef = useRef(0);
+  const load = ({ keepMessage = false } = {}) => {
+    const id = ++requestRef.current;
     setLoading(true);
-    setMessage(null);
-    adminFetch(`/admin/ads/call-bridge?period=${period}`)
-      .then((d) => { setData(d); setLoading(false); })
+    setLoadError(null);
+    if (!keepMessage) setMessage(null);
+    return adminFetch(`/admin/ads/call-bridge?period=${period}`)
+      .then((d) => { if (requestRef.current === id) setData(d); })
       .catch((e) => {
+        if (requestRef.current !== id) return;
         setData(null);
-        setMessage({ toneClass: "text-alert-fg", text: `Bridge preview did not load: ${e.message}` });
-        setLoading(false);
-      });
+        setLoadError(`Bridge preview did not load: ${e.message}`);
+      })
+      .then(() => { if (requestRef.current === id) setLoading(false); });
   };
   useEffect(() => { load(); }, [period]);
   const applyBridge = async () => {
+    if (applyingRef.current) return;
+    applyingRef.current = true;
     setApplying(true);
     setMessage(null);
     try {
@@ -302,32 +343,35 @@ function CallBridgeTab({ onBack }) {
         period,
         limit: 200,
       });
-      setData(result);
-      const count = Number(result.appliedCount || 0);
-      setMessage({
-        toneClass: count > 0 ? "text-green-700" : "text-amber-700",
-        text: `${fmtInt(count)} bridge update${count === 1 ? "" : "s"} applied`,
-      });
+      setMessage(bridgeApplyMessage(result));
+      // The answer carries the preview taken before the writes: read the queue again.
+      await load({ keepMessage: true });
     } catch (e) {
       setMessage({ toneClass: "text-alert-fg", text: `Bridge apply did not run: ${e.message}` });
     } finally {
+      applyingRef.current = false;
       setApplying(false);
     }
   };
-  if (loading) return <div className="text-ink-secondary py-10 text-center text-ui-body">Loading call bridge...</div>;
-  const st = deriveBridgeState(data, applying);
+  // First read (or a retry with nothing on screen): nothing to act on yet.
+  if (loading && !data && !message) return <div className="text-ink-secondary py-10 text-center text-ui-body">Loading call bridge...</div>;
+  const busy = applying ? "applying" : loading ? "loading" : null;
+  const st = deriveBridgeState(data, busy);
 
   return (
     <div className="flex flex-col gap-5 pb-8">
       <CallBridgeControls
-        targetNumber={st.targetNumber} period={period} setPeriod={setPeriod}
-        onLoad={load} onApply={applyBridge} canApply={st.canApply} applyLabel={st.applyLabel} onBack={onBack}
+        targetNumber={st.targetNumber} period={period} setPeriod={setPeriod} busy={Boolean(busy)}
+        onLoad={() => load()} onApply={applyBridge} canApply={st.canApply} applyLabel={st.applyLabel} onBack={onBack}
       />
-      {!st.configured && <UiCard className="p-4 text-ink-secondary text-ui-body font-medium">Google Ads API is not configured in this environment.</UiCard>}
-      {message && <UiCard className="p-4"><div className={`text-ui-body font-medium ${message.toneClass}`}>{message.text}</div></UiCard>}
-      <CallBridgeKpis summary={st.summary} leadRetryCount={st.leadRetryCount} />
-      <CallBridgeQueueCard matches={st.matches} />
-      <CallBridgeRecentCallsCard data={data} targetNumber={st.targetNumber} />
+      {message && <UiCard className="p-4"><div role="status" className={`text-ui-body font-medium ${message.toneClass}`}>{message.text}</div></UiCard>}
+      {loading ? (
+        <div className="text-ink-secondary py-10 text-center text-ui-body">Loading call bridge...</div>
+      ) : loadError ? (
+        <LoadError message={loadError} onRetry={() => load()} />
+      ) : (
+        <CallBridgeBody data={data} st={st} onRetry={() => load()} />
+      )}
     </div>
   );
 }
@@ -351,6 +395,9 @@ function verdictBorderClass(roas) {
 
 function ServiceBucketCard({ bucket }) {
   const b = bucket;
+  // The server judges the recurring bucket on LTV:CAC. With no LTV:CAC it still
+  // answers "could improve", which is a verdict on a number that does not exist.
+  const verdict = b.bucket === "recurring" && b.ltvToCAC == null ? "" : b.verdict;
   return (
     <UiCard className="p-4 flex flex-col gap-3">
       <h2 className="m-0 text-18 font-medium text-ink-primary">{BUCKET_LABELS[b.bucket] || b.bucket.toUpperCase()}</h2>
@@ -380,9 +427,9 @@ function ServiceBucketCard({ bucket }) {
           ? ["LTV:CAC", `${b.ltvToCAC}x`, b.ltvToCAC >= 10 ? "text-green-700" : "text-amber-700"]
           : ["Proj LTV 12mo", fmt(b.projectedLTV12mo)],
       ]} />
-      {b.verdict && (
+      {verdict && (
         <div className={`waves-surface-tile p-3 text-ui-body text-ink-primary ${verdictBorderClass(b.roas)}`}>
-          {b.verdict}
+          {verdict}
         </div>
       )}
       {b.services?.length > 0 && (
@@ -520,7 +567,7 @@ function loadAdvisorReport(setReport, setLoadError) {
       setReport(r.report);
     })
     .catch(() => {
-      setLoadError("Couldn't load the advisor report -- reload to try again.");
+      setLoadError("The advisor report did not load.");
     });
 }
 function loadAdvisorHistory(setHistory, setHistoryError) {
@@ -532,7 +579,7 @@ function loadAdvisorHistory(setHistory, setHistoryError) {
       setHistory(h.reports);
     })
     .catch(() => {
-      setHistoryError("Couldn't load the previous reports -- reload to try again.");
+      setHistoryError("Previous reports did not load.");
     });
 }
 function useAdvisorLoad() {
@@ -541,13 +588,17 @@ function useAdvisorLoad() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [historyError, setHistoryError] = useState(null);
-  useEffect(() => {
-    Promise.all([
-      loadAdvisorReport(setReport, setLoadError),
-      loadAdvisorHistory(setHistory, setHistoryError),
-    ]).then(() => setLoading(false));
+  const reloadHistory = useCallback(() => {
+    setHistoryError(null);
+    return loadAdvisorHistory(setHistory, setHistoryError);
   }, []);
-  return { report, setReport, history, loading, loadError, setLoadError, historyError };
+  const reload = useCallback(() => {
+    setLoading(true);
+    setLoadError(null);
+    return Promise.all([loadAdvisorReport(setReport, setLoadError), reloadHistory()]).then(() => setLoading(false));
+  }, [reloadHistory]);
+  useEffect(() => { reload(); }, [reload]);
+  return { report, setReport, history, loading, loadError, setLoadError, historyError, reload, reloadHistory };
 }
 
 function applySummary(rec) {
@@ -580,12 +631,17 @@ async function requestAdvisorApply(rec) {
     return { status: "error", message: "Network error — not applied." };
   }
 }
-function useAdvisorActions(setReport, setLoadError, ask) {
+function useAdvisorActions({ setReport, setLoadError, reloadHistory }, ask) {
   const [generating, setGenerating] = useState(false);
   const [applied, setApplied] = useState({});
   const [generateError, setGenerateError] = useState(null);
   const reportGenRef = useRef(0);
+  // A run costs an AI call. Read synchronously, so a second tap that lands
+  // before the button re-renders as disabled starts no second run.
+  const generatingRef = useRef(false);
   const handleGenerate = async () => {
+    if (generatingRef.current) return;
+    generatingRef.current = true;
     setGenerating(true);
     reportGenRef.current += 1;
     setApplied({});
@@ -595,9 +651,12 @@ function useAdvisorActions(setReport, setLoadError, ask) {
       if (!r || !r.report) throw new Error(r?.error || "The advisor returned no report.");
       setReport({ report_data: r.report, date: etDateString(), grade: r.report?.grade });
       setLoadError(null);
+      // The list loaded before this run starts with the report it replaced.
+      reloadHistory();
     } catch (err) {
       setGenerateError(`Couldn't regenerate the report: ${err?.message || "request failed"}`);
     } finally {
+      generatingRef.current = false;
       setGenerating(false);
     }
   };
@@ -648,7 +707,8 @@ function AdvisorAlert({ message }) {
   );
 }
 
-function AdvisorNotices({ generating, errors }) {
+// A failed read gets Retry. A failed run does not: Regenerate is its retry.
+function AdvisorNotices({ generating, generateError, readError, onRetry }) {
   return (
     <>
       {generating && (
@@ -656,7 +716,8 @@ function AdvisorNotices({ generating, errors }) {
           The advisor is analyzing the account. This can take a few minutes -- keep this page open.
         </div>
       )}
-      {errors.filter(Boolean).map((message) => <AdvisorAlert key={message} message={message} />)}
+      {generateError && <AdvisorAlert message={generateError} />}
+      {readError && <LoadError message={readError} onRetry={generating ? undefined : onRetry} />}
     </>
   );
 }
@@ -919,17 +980,20 @@ function AdvisorHistory({ history }) {
 
 export function AdvisorTab() {
   const { ask, dialog } = useAdminDialogs();
-  const { report, setReport, history, loading, loadError, setLoadError, historyError } = useAdvisorLoad();
-  const { generating, generateError, applied, handleGenerate, handleApply } = useAdvisorActions(setReport, setLoadError, ask);
+  const advisor = useAdvisorLoad();
+  const { report, history, loading, loadError, historyError } = advisor;
+  const { generating, generateError, applied, handleGenerate, handleApply } = useAdvisorActions(advisor, ask);
   if (loading) return <div className="text-ink-secondary py-10 text-center text-ui-body">Loading advisor report...</div>;
   const data = report?.report_data || {};
+  const readError = [loadError, historyError].filter(Boolean).join(" ");
   return (
     <div className="flex flex-col gap-5 pb-8">
       {dialog}
       <AdvisorHeader report={report} generating={generating} onGenerate={handleGenerate} />
-      <AdvisorNotices generating={generating} errors={[generateError || loadError, historyError]} />
+      <AdvisorNotices generating={generating} generateError={generateError} readError={readError} onRetry={advisor.reload} />
       {!report ? (
-        <AdvisorNoReports />
+        // "No reports yet, press Regenerate" would invite a paid run when the read only failed.
+        !loadError && <AdvisorNoReports />
       ) : (
         <>
           <AdvisorGradeCard data={data} />

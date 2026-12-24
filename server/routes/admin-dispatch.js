@@ -9,7 +9,6 @@ const {
   REENTRY_EDIT_MAX_MINUTES,
   parseJsonObject,
   completionAllowsTechnicianPestRating,
-  pestPressureConfigAllowsTechnicianRating,
   completionOwnershipError,
   techTipsGateOn,
   backfillCompletionPlan,
@@ -103,9 +102,8 @@ const { resolveZoneRowsImageDrift } = require('../services/service-report/zone-d
 const { assignDispatchJob, emitDispatchJobUpdate, flushDispatchQualityDates } = require('../services/dispatch-assignment');
 const { detectServiceLine, getAdvisoryDefaults, SERVICE_LINE_IDS } = require('../services/service-report/service-line-configs');
 
-const { loadActiveConfig: loadPestPressureConfig } = require('../services/pest-pressure/store');
-const { customerHasPriorVisitOnLine } = require('../services/pest-pressure/first-visit');
-const { resolveLabel: resolvePestPressureLabel } = require('../services/pest-pressure/label');
+const { loadActivityRatingSettings, activityRatingAllowed, ACTIVITY_SCALE_LABELS } = require('../services/technician-activity-rating');
+const { customerHasPriorVisitOnLine } = require('../services/visit-history/performed-visits');
 
 const { TIPS, tipsForVisit, registryLineFor, lawnFindingsFromAssessment, lawnFindingsFromRun } = require('../services/service-report/tip-library');
 const { loadTechTipYard } = require('../services/service-report/tech-tip-yard');
@@ -257,7 +255,7 @@ function reentryEditPlan({ exteriorMinutes, interiorMinutes, service = {} } = {}
   return { exterior, interior };
 }
 
-function technicianPestRatingAllowedForService({ completionProfile = null, pestPressureConfig = null, serviceLine = null } = {}) {
+function technicianPestRatingAllowedForService({ completionProfile = null, settings = null, serviceLine = null } = {}) {
   const deliveryPosture = resolveCompletionDeliveryPosture({
     typedFindingsType: completionProfile?.findingsType || null,
     completionMode: completionProfile?.completionMode || null,
@@ -266,7 +264,7 @@ function technicianPestRatingAllowedForService({ completionProfile = null, pestP
   return completionAllowsTechnicianPestRating({
     typedFindingsType: completionProfile?.findingsType || null,
     isInternalOnlyCompletion: deliveryPosture.isInternalOnly,
-  }) && pestPressureConfigAllowsTechnicianRating({ pestPressureConfig, serviceLine });
+  }) && activityRatingAllowed({ settings, serviceLine });
 }
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -302,10 +300,10 @@ router.param('serviceId', async (req, res, next, serviceId) => {
 // shown for THIS specific scheduled service. Returns `{ allowed: bool }`.
 //
 // Single source of truth: the server applies the same gates the
-// completion handler would apply on write — (a) feature flag
-// `allowTechnicianClientRatingEntry`, (b) service_line resolved via the
+// completion handler would apply on write — (a) rating entry switched on
+// in the saved settings, (b) service_line resolved via the
 // SAME `detectServiceLine` classifier the completion path uses, against
-// the active `enabledServiceLines` allow-list. The client previously
+// the saved service-line allow-list. The client previously
 // gated locally with `detectServiceCategory`, but that classifier maps
 // rodent labels to `pest` while the backend records them as `rodent` —
 // resulting in a picker that shows up only to have its data silently
@@ -329,14 +327,14 @@ router.get('/:serviceId/tech-rating-allowed', async (req, res, next) => {
     if (!svc) {
       return res.status(404).json({ error: 'Service not found' });
     }
-    const [config, completionProfile] = await Promise.all([
-      loadPestPressureConfig(db),
+    const [settings, completionProfile] = await Promise.all([
+      loadActivityRatingSettings(db),
       resolveCompletionProfileForScheduledService(svc),
     ]);
     const serviceLine = detectServiceLine(svc.service_type);
     const allowed = technicianPestRatingAllowedForService({
       completionProfile,
-      pestPressureConfig: config,
+      settings,
       serviceLine,
     });
     const mayReadHistory = !completionOwnershipError({
@@ -347,12 +345,8 @@ router.get('/:serviceId/tech-rating-allowed', async (req, res, next) => {
     const firstVisit = allowed && mayReadHistory
       ? !(await customerHasPriorVisitOnLine(db, { customerId: svc.customer_id, serviceLine }))
       : false;
-    // The picker caption names what each tap means using the ACTIVE labels,
-    // so a label set edited in Settings never contradicts the report.
-    const scaleLabels = allowed
-      ? [0, 1, 2, 3, 4, 5].map((n) => resolvePestPressureLabel(n, config?.labels)?.name || null)
-      : null;
-    res.json({ allowed, firstVisit, scaleLabels });
+    // The picker caption names what each tap means.
+    res.json({ allowed, firstVisit, scaleLabels: allowed ? ACTIVITY_SCALE_LABELS : null });
   } catch (err) { next(err); }
 });
 

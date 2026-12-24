@@ -6,9 +6,8 @@
 //
 // This is a visual ENHANCEMENT layer that sits ABOVE the existing report. It does
 // NOT re-render sections the legacy report already owns and keeps (Products
-// Applied + "why selected", Re-entry / readiness, the pest-pressure chart, Ask
-// Waves, photos, Report Tools). The hero's supporting metric is the at-a-glance
-// version of the pressure reading; the full interactive pressure chart stays below.
+// Applied + "why selected", Re-entry / readiness, Ask Waves, photos,
+// Report Tools). The hero's supporting metric is a typed visit's activity reading.
 
 import {
   PestStatusHero,
@@ -19,7 +18,7 @@ import {
 import { FourteenDayTimeline } from '../livingVisuals/LivingVisuals';
 import { reportSectionsForText } from '../ReportSections';
 export default function PestReportV2Section({
-  data, print = false, token = null, mode = 'live', tracedMap = null, pressureTrendSlot = null, reportSections = null, nextVisitLabel = null,
+  data, print = false, mode = 'live', tracedMap = null, reportSections = null, nextVisitLabel = null,
 }) {
   if (!data) return null;
   // The four-section report carries its own "What to expect"; the card would
@@ -34,10 +33,8 @@ export default function PestReportV2Section({
         status={data.status}
         supportingMetric={data.supportingMetric}
         aiSummary={data.aiSummary}
-        token={token}
         mode={mode}
         tracedMap={tracedMap}
-        pressureTrendSlot={pressureTrendSlot}
         reportSections={reportSections}
         nextVisitLabel={nextVisitLabel}
         protectionStreak={data.protectionStreak}

@@ -371,7 +371,7 @@ suite('email division against real Postgres', () => {
     await makeTechRatedVisits(customerId, 15, { visit_number: 1, service_line: 'mosquito', client_pest_rating: 2, service_date: '2026-09-03' });
     // Non-performed/non-visible rows that carry a rating but must never
     // enter the pest #1 average or count — same predicate Pest Pressure's
-    // first-visit history uses (server/services/pest-pressure/first-visit.js
+    // first-visit history uses (server/services/visit-history/performed-visits.js
     // + history-filter.js): 'incomplete' status, a completed-but-declined
     // visitOutcome, and a report-suppressed (not auto_send) closeout.
     await makeTechRatedVisits(customerId, 5, { visit_number: 1, service_line: 'pest', client_pest_rating: 1, service_date: '2026-09-04', status: 'incomplete' });

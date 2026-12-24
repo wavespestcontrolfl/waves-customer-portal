@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { countText, readTrappingNote, trapVisitFor, trappingFindings, workFor } from './rodent-trapping-short-form';
+import { countText, readTrappingNote, trapVisitFor, trappingFindings, trapsUsedText, workFor } from './rodent-trapping-short-form';
 
 const read = (note) => { const { evidence, work } = readTrappingNote(note); return [...evidence, ...work]; };
 
@@ -90,7 +90,13 @@ describe('the trapping record', () => {
     [{ trapsOut: true }, 'check'],
     [{ serviceKey: 'rodent_trapping_followup' }, 'check'],
     [{ inspectionOnly: true }, 'check'],
+    [{ trapsUsed: -3 }, 'check'],
+    [{ trapsUsed: 8 }, 'set'],
   ])('the visit with %o is "%s"', (visit, kind) => { expect(trapVisitFor({ serviceKey: 'rodent_trapping', priorTraps: null, ...visit })).toBe(kind); });
+
+  test('the traps box keeps a minus and two digits', () => {
+    expect(['-3', '−3', '8 traps', '1234', '-', ''].map(trapsUsedText)).toEqual(['-3', '-3', '8', '12', '-', '']);
+  });
 
   test('a count keeps its digits', () => { expect([countText('8 traps'), countText('123456'), countText('')]).toEqual(['8', '1234', '']); });
 });

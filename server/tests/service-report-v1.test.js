@@ -1,6 +1,3 @@
-// Legacy pressureFromFindings + computePressureIndex have been replaced by
-// the pest-pressure engine. See server/tests/pest-pressure-*.test.js for
-// the equivalent coverage against the new 5-component weighted formula.
 // The customer map URL is HMAC-signed with the server secret (signed-map-image.js).
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-for-signed-map-images';
 const { renderTreatmentMap } = require('../services/service-report/treatment-map');
@@ -39,7 +36,6 @@ const {
   shouldSendServiceReportV1Delivery,
 } = require('../services/service-report/delivery');
 const { buildServiceReportV1Email } = require('../services/service-report/email-delivery');
-const { buildPressureTrendContextFromRows } = require('../services/service-report/pressure-trend');
 const { buildSinceLastVisitContext, readableActivityLine } = require('../services/service-report/since-last-visit');
 const {
   buildPremiumExperienceContextFromRows,
@@ -65,79 +61,6 @@ describe('service report v1', () => {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
   }
-
-  test('dynamic pressure trend keeps persisted zero values at 0.0 (owner ruling 2026-09-24: no display floor)', () => {
-    const context = buildPressureTrendContextFromRows({
-      record: { id: 'service-current', service_date: '2026-05-16', pressure_index: 0 },
-      priorRows: [{ id: 'service-1', service_date: '2026-04-16', pressure_index: 0 }],
-      findings: [],
-    });
-
-    expect(context.points.map((point) => point.pressureIndex)).toEqual([0, 0]);
-    expect(context.baseline.pressureIndex).toBe(0);
-    expect(context.current.pressureIndex).toBe(0);
-    expect(context.customerSummary).toBe('Pest pressure remains low at 0.0.');
-  });
-
-  test('since-last-visit pressure copy shows a zero pressure as 0.0 (owner ruling 2026-09-24)', async () => {
-    const fixtures = {
-      service_records: [
-        {
-          id: 'service-prior',
-          customer_id: 'customer-1',
-          status: 'completed',
-          service_line: 'pest',
-          service_type: 'Quarterly Pest Control Service',
-          service_date: '2026-04-16',
-          pressure_index: 0,
-        },
-      ],
-      service_findings: [],
-    };
-    const knex = (table) => {
-      let rows = [...(fixtures[table] || [])];
-      const query = {
-        where(criteria) {
-          if (typeof criteria === 'function') return query;
-          if (criteria && typeof criteria === 'object') {
-            rows = rows.filter((row) => Object.entries(criteria)
-              .every(([key, value]) => row[key] === value));
-          }
-          return query;
-        },
-        whereNot(criteria) {
-          if (criteria && typeof criteria === 'object') {
-            rows = rows.filter((row) => Object.entries(criteria)
-              .every(([key, value]) => row[key] !== value));
-          }
-          return query;
-        },
-        whereIn(column, values) {
-          rows = rows.filter((row) => values.includes(row[column]));
-          return query;
-        },
-        orderBy: () => query,
-        select: () => query,
-        first: () => Promise.resolve(rows[0] || null),
-        catch: () => Promise.resolve(rows),
-      };
-      return query;
-    };
-
-    const context = await buildSinceLastVisitContext({
-      record: {
-        id: 'service-current',
-        customer_id: 'customer-1',
-        service_line: 'pest',
-        service_type: 'Quarterly Pest Control Service',
-        service_date: '2026-05-01',
-        pressure_index: 0,
-      },
-      knex,
-    });
-
-    expect(context.pressureLine).toBe('Pressure: 0.0 -> 0.0');
-  });
 
   test('since-last-visit activity line reports the real finding, never a fabricated ant-trail claim', () => {
     const line = readableActivityLine([
@@ -224,7 +147,6 @@ describe('service report v1', () => {
           service_line: 'pest',
           service_type: 'Quarterly Pest Control Service',
           service_date: '2026-02-10',
-          pressure_index: 2.0,
         },
         {
           // A newer visit completed AFTER the report being rendered. It must
@@ -235,7 +157,6 @@ describe('service report v1', () => {
           service_line: 'pest',
           service_type: 'Quarterly Pest Control Service',
           service_date: '2026-06-01',
-          pressure_index: 4.0,
         },
       ],
       service_findings: [],
@@ -248,13 +169,11 @@ describe('service report v1', () => {
         service_line: 'pest',
         service_type: 'Quarterly Pest Control Service',
         service_date: '2026-03-15',
-        pressure_index: 1.0,
       },
       knex,
     });
 
     expect(context.priorServiceRecordId).toBe('prior-real');
-    expect(context.pressureLine).toBe('Pressure: 2.0 -> 1.0');
   });
 
   test('since-last-visit breaks same-day ties on started_at so a later same-day visit is not the baseline', async () => {
@@ -268,7 +187,6 @@ describe('service report v1', () => {
           service_type: 'Quarterly Pest Control Service',
           service_date: '2026-02-10',
           started_at: '2026-02-10T14:00:00Z',
-          pressure_index: 2.0,
         },
         {
           // Same calendar day as the report, but started LATER. It must not be
@@ -280,7 +198,6 @@ describe('service report v1', () => {
           service_type: 'Quarterly Pest Control Service',
           service_date: '2026-03-15',
           started_at: '2026-03-15T16:00:00Z',
-          pressure_index: 4.0,
         },
       ],
       service_findings: [],
@@ -294,61 +211,11 @@ describe('service report v1', () => {
         service_type: 'Quarterly Pest Control Service',
         service_date: '2026-03-15',
         started_at: '2026-03-15T09:00:00Z',
-        pressure_index: 1.0,
       },
       knex,
     });
 
     expect(context.priorServiceRecordId).toBe('prior-earlier-day');
-    expect(context.pressureLine).toBe('Pressure: 2.0 -> 1.0');
-  });
-
-  test('dynamic pressure trend includes current override and customer ROI copy', () => {
-    const context = buildPressureTrendContextFromRows({
-      record: {
-        id: 'service-current',
-        service_date: '2026-05-16',
-        pressure_index: null,
-      },
-      currentPressureIndexOverride: 1.6,
-      priorRows: [
-        { id: 'service-1', service_date: '2026-01-12', pressure_index: 3.2 },
-        { id: 'service-2', service_date: '2026-03-04', pressure_index: 2.4 },
-      ],
-      findings: [
-        { service_record_id: 'service-current', severity: 'low', title: 'Light ant activity' },
-        { service_record_id: 'service-current', severity: 'high', title: 'Active trail at entry' },
-      ],
-    });
-
-    expect(context.points.map((point) => point.serviceRecordId)).toEqual(['service-1', 'service-2', 'service-current']);
-    expect(context.current.pressureIndex).toBe(1.6);
-    expect(context.direction).toBe('down');
-    expect(context.percentChange).toBe(50);
-    expect(context.current.mainDriver).toBe('Active trail at entry');
-    expect(context.customerSummary).toContain('down 50%');
-    // The baseline is the oldest of the recent window, not the true first
-    // visit — the copy must not overclaim "first WaveGuard service".
-    expect(context.customerSummary).toContain('over your recent visits');
-    expect(context.customerSummary).not.toMatch(/first WaveGuard service/i);
-  });
-
-  test('dynamic pressure trend avoids odd percentages from low baseline and handles first visit', () => {
-    const lowBaseline = buildPressureTrendContextFromRows({
-      record: { id: 'service-current', service_date: '2026-05-16', pressure_index: 0.4 },
-      priorRows: [{ id: 'service-1', service_date: '2026-01-12', pressure_index: 0.8 }],
-      findings: [],
-    });
-    const firstVisit = buildPressureTrendContextFromRows({
-      record: { id: 'service-current', service_date: '2026-05-16', pressure_index: 1.4 },
-      priorRows: [],
-      findings: [],
-    });
-
-    expect(lowBaseline.percentChange).toBeUndefined();
-    expect(lowBaseline.customerSummary).toBe('Pest pressure remains low at 0.4.');
-    expect(firstVisit.direction).toBe('first_visit');
-    expect(firstVisit.customerSummary).toContain('first pressure marker: 1.4');
   });
 
   test('dynamic re-entry context uses latest application and absolute ready times', () => {
@@ -799,66 +666,10 @@ describe('service report v1', () => {
     });
   });
 
-  test('property-defense Pressure row uses the report\'s six-band labels (owner ruling 2026-09-24)', () => {
-    const findPressureRow = (node) => {
-      if (!node || typeof node !== 'object') return null;
-      if (node.key === 'pressure' && node.label === 'Pressure') return node;
-      for (const value of Object.values(node)) {
-        const hit = findPressureRow(value);
-        if (hit) return hit;
-      }
-      return null;
-    };
-    const cases = [[1, 'Very Low'], [2, 'Low'], [3, 'Moderate'], [4, 'Elevated'], [5, 'High']];
-    for (const [score, name] of cases) {
-      const context = buildPremiumExperienceContextFromRows({
-        record: { id: 'service-current', pressure_index: score },
-        dynamicContext: { pressureTrend: { current: { pressureIndex: score } } },
-      });
-      expect(findPressureRow(context)?.detail).toBe(`${name} · ${score.toFixed(1)} / 5`);
-    }
-  });
-
-  test('property-defense Pressure row prefers the report\'s persisted label for its own score', () => {
-    const findPressureRow = (node) => {
-      if (!node || typeof node !== 'object') return null;
-      if (node.key === 'pressure' && node.label === 'Pressure') return node;
-      for (const value of Object.values(node)) {
-        const hit = findPressureRow(value);
-        if (hit) return hit;
-      }
-      return null;
-    };
-    const build = (pressureScoreRow) => buildPremiumExperienceContextFromRows({
-      record: { id: 'service-current', pressure_index: 5 },
-      pressureScoreRow,
-      dynamicContext: { pressureTrend: { current: { pressureIndex: 5 } } },
-    });
-    expect(findPressureRow(build({ displayed_score: '5.0', label_name: 'Severe' }))?.detail).toBe('Severe · 5.0 / 5');
-    // A stale row for a different number never labels this one.
-    expect(findPressureRow(build({ displayed_score: '2.0', label_name: 'Low' }))?.detail).toBe('High · 5.0 / 5');
-    // An override keeps the calculated label_name; never show it for the
-    // overridden number (codex r6 P2).
-    expect(findPressureRow(build({ displayed_score: '5.0', label_name: 'Low', is_overridden: true }))?.detail).toBe('High · 5.0 / 5');
-    // …and resolves it against the scale the score was calculated with.
-    const customScale = [
-      { key: 'calm', name: 'Calm', min: 0, max: 2.4 },
-      { key: 'busy', name: 'Busy', min: 2.5, max: 4.4 },
-      { key: 'severe', name: 'Severe', min: 4.5, max: 5 },
-    ];
-    expect(findPressureRow(build({
-      displayed_score: '5.0', label_name: 'Calm', is_overridden: true, config_snapshot: { labels: customScale },
-    }))?.detail).toBe('Severe · 5.0 / 5');
-    expect(findPressureRow(build({
-      displayed_score: '5.0', label_name: 'Calm', is_overridden: true, config_snapshot: JSON.stringify({ labels: customScale }),
-    }))?.detail).toBe('Severe · 5.0 / 5');
-  });
-
   test('premium experience builds customer-facing modules from service facts', () => {
     const context = buildPremiumExperienceContextFromRows({
       record: {
         id: 'service-current',
-        pressure_index: 1.6,
         conditions: JSON.stringify({
           temp_f: 82,
           humidity_pct: 64,
@@ -868,16 +679,6 @@ describe('service report v1', () => {
         }),
       },
       dynamicContext: {
-        pressureTrend: {
-          direction: 'down',
-          percentChange: 53,
-          customerSummary: 'Pest pressure is down 53% over your recent visits.',
-          current: { pressureIndex: 1.6 },
-          points: [
-            { serviceRecordId: 'service-1', pressureIndex: 3.4 },
-            { serviceRecordId: 'service-current', pressureIndex: 1.6 },
-          ],
-        },
       },
       findings: [
         {
@@ -910,7 +711,7 @@ describe('service report v1', () => {
       visitRows: [{ id: 'service-1' }, { id: 'service-current' }],
     });
 
-    expect(context.aiSummaryPersonality.variants.straight.headline).toContain('down 53%');
+    expect(context.aiSummaryPersonality.variants.straight.headline).toBe('Service is complete.');
     expect(context.aiSummaryPersonality.variants.unfiltered.body).toContain('mulch');
     expect(context.primaryMove.title).toContain('mulch pulled back');
     expect(context.propertyDefenseStatus.items.find((item) => item.key === 'perimeter_shield')).toMatchObject({ status: 'active' });
@@ -920,7 +721,7 @@ describe('service report v1', () => {
       headline: 'Good treatment window.',
       factsLine: '82°F · 64% humidity · 8 mph wind · 0.04 in rain',
     });
-    expect(context.pressureReceipt.stats.some((stat) => stat.label === 'Pressure down' && stat.value === '53%')).toBe(true);
+    expect(context).not.toHaveProperty('pressureReceipt');
     expect(validateCustomerCopy(context.aiSummaryPersonality.variants.unfiltered.body)).toBe(true);
   });
 
@@ -1292,7 +1093,7 @@ describe('service report v1', () => {
     expect(buildNoActivityFinding('palm').detail).toMatch(/palms/i);
   });
 
-  test('v1 data auto-inserts a positive clean finding and keeps a clean visit at 0.0 pressure (owner ruling 2026-09-24)', async () => {
+  test('v1 data auto-inserts a positive clean finding', async () => {
     const fixtures = {
       service_products: [],
       property_geometries: [],
@@ -1323,11 +1124,8 @@ describe('service report v1', () => {
       areas_serviced: JSON.stringify(['Perimeter']),
       structured_notes: '{}',
       service_data: '{}',
-      pressure_index: 0,
     }, 'token-clean', knex);
 
-    expect(data.pressureIndex).toBe(0);
-    expect(data.metrics.find((metric) => metric.key === 'pressure_index')).toMatchObject({ value: 0 });
     expect(data.findings).toHaveLength(1);
     expect(data.findings[0]).toMatchObject({
       category: 'no_activity',
@@ -3146,7 +2944,6 @@ describe('service report v1', () => {
         cityState: 'Lakewood Ranch, FL',
         applications: [{ id: 'app-1' }],
         findings: [{ title: 'Ghost ant trail at front entry threshold' }],
-        metrics: [{ label: 'Pressure index', value: 1.7 }],
         advisory: {
           exterior_reentry_min: 30,
           interior_reentry_min: 120,
@@ -3202,7 +2999,8 @@ describe('service report v1', () => {
         reportUrl: 'https://portal.wavespestcontrol.com/report/token-1',
         data: {
           ...baseData,
-          dynamicContext: { reentry, pressureTrend: { direction: 'down', customerSummary: 'Pest pressure is down over your recent visits.' } },
+          findings: [{ category: 'conducive_condition', severity: 'high', title: 'Open garage door seal', recommendation: 'Replace the garage door seal.' }],
+          dynamicContext: { reentry },
         },
       });
       expect(count(email.html, 'Exterior ready at 2:27 PM')).toBe(1);
@@ -3279,7 +3077,6 @@ describe('service report v1', () => {
           severity: 'info',
           title: 'No activity observed this visit',
         }],
-        metrics: [{ label: 'Pressure index', value: 0.3 }],
         advisory: {},
       },
     });

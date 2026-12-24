@@ -13167,9 +13167,8 @@ export function CompletionPanel({
     }
     stationAutoCountsRef.current = counts;
   }, [stationFeatureOn, stationProgram, stationPreloads, stationNew, stationMoves, stationStatuses, stationRetired, generating, visitOutcome]);
-  // Tech-side Pest Pressure rating (0-5). Companion to the customer-side
-  // capture on the public service report — both flows write to
-  // service_records.client_pest_rating with their respective source.
+  // Technician's on-site pest activity rating (0-5), written to
+  // service_records.client_pest_rating.
   // Null = not entered; 0-5 = explicit rating; backend ignores when the
   // config flag `allowTechnicianClientRatingEntry` is off.
   const [clientPestRating, setClientPestRating] = useState(null);
@@ -13355,7 +13354,7 @@ export function CompletionPanel({
     // detectServiceCategory ↔ detectServiceLine drift (e.g. rodent
     // labels classify as `pest` client-side but `rodent` server-side).
     if (!service || !service.id) return undefined;
-    // Typed jobs never show the Pest Pressure picker — activity capture
+    // Typed jobs never show the activity rating picker — activity capture
     // happens through the findings activity gauge instead. Skip the fetch.
     if (isTypedFindings) {
       setTechRatingAllowed(false);
@@ -21738,10 +21737,7 @@ export function CompletionPanel({
               </Field>
               </>
             )}
-            {/* Tech-side Pest Pressure rating — companion to the
-                customer-side capture; either source feeds the engine's
-                client-rating component. Optional — leave null to defer
-                to the customer's input.
+            {/* Technician's pest activity rating. Optional.
 
                 Gated entirely on `techRatingAllowed`, which is computed
                 server-side per-service against the SAME classifiers and
@@ -24128,7 +24124,7 @@ export function CompletionPanel({
             </div>
             </>
           )}
-          {/* Tech-side Pest Pressure rating — desktop variant. Mirrors the
+          {/* Technician's pest activity rating — desktop variant. Mirrors the
               mobile picker at line ~7392. Same `techRatingAllowed`
               server-computed gate, same payload field, same null-clear
               behavior. The duplication is the cost of the existing

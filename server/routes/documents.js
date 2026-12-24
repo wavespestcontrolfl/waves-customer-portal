@@ -30,7 +30,7 @@ const { carriesReportNote, customerCopyViolations, heldAccessCode, noteRecordCop
 const logger = require('../services/logger');
 const { formatAddress } = require('../utils/address-normalizer');
 const { applyReportIdentitySnapshotToLegacyPdf, readReportIdentitySnapshot } = require('../services/service-report/report-identity-snapshot');
-const { applyCustomerVisibleServiceRecordFilter } = require('../services/pest-pressure/history-filter');
+const { applyCustomerVisibleServiceRecordFilter } = require('../services/visit-history/history-filter');
 const {
   WAVES_PRODUCTS_SAFETY_URL,
 } = require('../constants/business');

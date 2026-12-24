@@ -8,23 +8,15 @@ const { answerServiceReportQuestion, answerAppliedToday, routeServiceReportQuest
 const { reconcileLawnReport } = require('../services/service-report/report-consistency');
 const { buildLawnReportV2 } = require('../services/service-report/lawn-report-v2');
 
-describe('assistant never invents a pressure reading', () => {
-  test('trend question on a report with no pressure data says so instead of "0.3"', () => {
+describe('assistant never invents an activity score', () => {
+  test('a trend question on a pest report gets no score', () => {
     const answer = answerServiceReportQuestion({
       question: 'How is my pest trend?',
-      data: { pressureIndex: null, dynamicContext: {} },
+      data: { dynamicContext: {} },
     });
-    expect(answer).toContain('was not recorded');
-    expect(answer).not.toContain('0.3');
+    expect(answer).not.toMatch(/\d/);
   });
 
-  test('a real reading still answers with the visible index', () => {
-    const answer = answerServiceReportQuestion({
-      question: 'How is my pest trend?',
-      data: { pressureIndex: 1.8, dynamicContext: {} },
-    });
-    expect(answer).toContain('1.8 on a 0-5 scale');
-  });
 });
 
 describe('assistant re-entry fallback never states minutes', () => {

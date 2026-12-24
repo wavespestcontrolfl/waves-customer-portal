@@ -141,15 +141,12 @@ describe('provenFindingRows', () => {
 });
 
 describe('customer readers of a visit\'s findings', () => {
-  test('the dynamic context the report sends, pressure on, never prints a bare title of this visit or the prior one', async () => {
-    const context = await buildServiceReportDynamicContext({ recordId: RECORD_ID, omitPestPressureContext: false, knex: fakeKnex(TABLES) });
+  test('the dynamic context the report sends never prints a bare title of this visit or the prior one', async () => {
+    const context = await buildServiceReportDynamicContext({ recordId: RECORD_ID, knex: fakeKnex(TABLES) });
     // Every reader ran on the rows a customer may see.
     expect(JSON.stringify(context.aiSummary)).toContain('Ant trail at the slab');
     expect(JSON.stringify(context.aiSummary)).toContain('Yellowjacket');
     expect(JSON.stringify(context.premiumExperience)).toContain('Ant trail at the slab');
-    const priorPoint = context.pressureTrend.points.find((point) => point.serviceRecordId === PRIOR_ID);
-    expect(priorPoint).toMatchObject({ mainDriver: 'Fire ant mounds', findingsCount: 2 });
-    expect(context.sinceLastVisit.activityLine).toContain('Ant trail at the slab');
     expect(JSON.stringify(context)).not.toMatch(BARE_TEXT);
   });
 
@@ -164,9 +161,8 @@ describe('customer readers of a visit\'s findings', () => {
       service_records: [{ ...TABLES.service_records[0], structured_notes: notes }, TABLES.service_records[1]],
       service_findings: [...TABLES.service_findings, stockRow],
     };
-    const context = await buildServiceReportDynamicContext({ recordId: RECORD_ID, omitPestPressureContext: false, knex: fakeKnex(tables) });
+    const context = await buildServiceReportDynamicContext({ recordId: RECORD_ID, knex: fakeKnex(tables) });
     expect(JSON.stringify(context.aiSummary)).toContain('Yellowjacket');
-    expect(context.sinceLastVisit.activityLine).toContain('Ant trail at the slab');
     expect(JSON.stringify(context)).not.toMatch(BARE_TEXT);
   });
 

@@ -311,7 +311,7 @@ export function PressureHistoryChart({ history, cadence }) {
   );
 }
 
-export function MeterSvg({ score, label, noun = 'Pest Pressure' }) {
+export function MeterSvg({ score, label, noun = 'Activity' }) {
   // Treat '' and non-numeric the same as null: Number('') === 0 would render
   // a real 0 score, and NaN would emit invalid SVG attributes + an "NaN out
   // of 5" aria-label (audit 2026-07-16) — matching the V2 toScore() rule.

@@ -111,6 +111,18 @@ it("Services renders stacked buckets, stacked per-service list, and collapsed Fu
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
 });
 
+it("Services: a recurring bucket with no LTV:CAC shows no verdict about LTV:CAC", async () => {
+  const bucket = { ...SERVICE_LINES.byBucket[0], ltvToCAC: null, verdict: "Monitor — LTV:CAC could improve" };
+  const oneTime = { ...SERVICE_LINES.byBucket[0], bucket: "one_time_entry", ltvToCAC: null, verdict: "Profitable entry point" };
+  fetch.mockImplementation(async () => ({ ok: true, json: async () => ({ ...SERVICE_LINES, byBucket: [bucket, oneTime] }) }));
+  await open("service-lines");
+
+  expect(await screen.findByText("Recurring programs")).toBeInTheDocument();
+  expect(screen.queryByText(/LTV:CAC could improve/)).not.toBeInTheDocument();
+  // Other buckets are judged on return, so their verdict stays.
+  expect(screen.getByText("Profitable entry point")).toBeInTheDocument();
+});
+
 it("Call Bridge sub-view stays reachable via ?tab=call-bridge and renders stacked lists with zero tables", async () => {
   await open("call-bridge");
   expect(await screen.findByText("Bridge Queue")).toBeInTheDocument();

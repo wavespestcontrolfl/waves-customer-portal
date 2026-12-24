@@ -183,6 +183,8 @@
 .tech-visit-tile-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; }
 /* Compact choice rows so the Fast Complete choices fit a typical phone
    screen: three- or four-across tiles, tighter section rhythm. */
+.tech-visit-stepper { display: grid; grid-template-columns: 64px minmax(0, 1fr) 64px; gap: 8px; margin-bottom: 8px; }
+.tech-visit-stepper .ui-control.tech-visit-control { text-align: center; }
 .tech-visit-tile-grid--1 { grid-template-columns: minmax(0, 1fr); }
 .tech-visit-tile-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .tech-visit-tile-grid--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }

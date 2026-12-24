@@ -46,7 +46,7 @@
 }
 .customer-report-template .report-action-label-full { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; white-space: normal; }
 .customer-report-template .report-action-label-short { display: none; }
-.customer-report-template :is(.service-status-grid, .readiness-facts, .supporting-detail-grid, .executive-status-grid, .sr-grid-3, .sr-advisory, .sr-band, .sr-row, .receipt-grid, .one-thing-detail, .lawn-program-facts, .lawn-assessment-layout, .lawn-photo-strip, .pressure-trend-layout, .reentry-target-grid, .readiness-target-grid, .referral-share-row, .review-request-card, .defense-status-grid, .reservice-rows, .treatment-overlay-key, .where-row, .service-coverage-summary) {
+.customer-report-template :is(.service-status-grid, .readiness-facts, .supporting-detail-grid, .executive-status-grid, .sr-grid-3, .sr-advisory, .sr-band, .sr-row, .receipt-grid, .one-thing-detail, .lawn-program-facts, .lawn-assessment-layout, .lawn-photo-strip, .reentry-target-grid, .readiness-target-grid, .referral-share-row, .review-request-card, .defense-status-grid, .reservice-rows, .treatment-overlay-key, .where-row, .service-coverage-summary) {
   grid-template-columns: minmax(0, 1fr);
 }
 .customer-report-template .service-coverage-card-grid.has-map { grid-template-columns: minmax(0, 1fr); grid-template-areas: "map" "list"; }

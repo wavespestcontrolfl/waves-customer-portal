@@ -79,7 +79,7 @@ describe('PressureHistoryChart', () => {
 describe('MeterSvg', () => {
   it('announces numeric and missing scores clearly', () => {
     render(<MeterSvg score={1.5} label={{ name: 'Low' }} />);
-    expect(screen.getByRole('img', { name: 'Pest Pressure 1.5 out of 5, labelled Low.' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Activity 1.5 out of 5, labelled Low.' })).toBeInTheDocument();
     cleanup();
     render(<MeterSvg score={null} label={{ name: 'None' }} noun="Activity" />);
     expect(screen.getByRole('img', { name: 'Activity score not yet available.' })).toBeInTheDocument();

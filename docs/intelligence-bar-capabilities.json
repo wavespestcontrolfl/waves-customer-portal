@@ -39395,12 +39395,29 @@
       },
       "baselineFingerprint": "TeujYYiQEWbE3Jg45R0o2JmP8_2pR8eRhhRFwmkJhk0",
       "baselineSource": "481ad658f88d4cf53d1c9d6c16b0a0f44bb99989",
-      "status": "reviewed_exception",
+      "status": "partially_verified",
       "reviewedFingerprint": "OpGvUGFhERvt0uqLr01E1wbx5rUt18pLYLv4qk5HtI4",
-      "exception": {
-        "review": "PR #5614 (home line 2/4) 2026-10-02: request traced against POST /admin/communications/call (admin-communications.js), which validates customerId against the customer known-caller numbers and picks the caller ID server-side; route tests in admin-communications-call.test.js.",
-        "reason": "Staff click-to-call through the existing /admin/communications/call bridge; the only change is that the request now carries a soft customerIdHint so the call links to that customer, when the number is theirs, and presents their home line under GATE_HOME_LINE. Existing reviewed staff workflow; not a new calling capability."
-      }
+      "tools": [
+        "place_call"
+      ],
+      "domainOperation": "routes/admin-communications.js callHandler, the function behind POST /admin/communications/call, through placeCallFromAlert",
+      "permission": "Administrator only for the bar; action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_PLACE_CALL, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct. The person, the number, the staff phone that rings and any live call are pinned and derived again at Confirm.",
+      "inputsAndEffects": "customer_id or lead_id, and phone for another number saved on the customer. Rings the staff phone; the customer is dialed on press 1. If voicemail answers, the existing voicemail text can go out.",
+      "review": "Owner 2026-12-24. Replaces the PR #5614 exception for this button: the request still carries the soft customerIdHint and the handler picks the caller ID.",
+      "verifiedScopes": [
+        "administrator: call one customer or lead at a number saved on their record"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "numbers not saved on a record, and calling back a voicemail or a promised callback",
+          "reason": "Refused, or not offered; those are called from the Calls page, which closes the callback."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-place-call.test.js",
+        "server/tests/admin-communications-call.test.js"
+      ]
     },
     {
       "id": "ea9a76e2b3f400a959de2800",

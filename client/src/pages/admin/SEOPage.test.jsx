@@ -191,6 +191,10 @@ describe("SEOPage workspace navigation", () => {
   it.each([
     ["performance", "rankings", "Command", "Dashboard"],
     ["authority", "ai-overview", "Command", "Dashboard"],
+    ["strategy", "actions", "Command", "Dashboard"],
+    ["strategy", "content-qa", "Command", "Dashboard"],
+    ["technical", "url-intel", "Command", "Dashboard"],
+    ["technical", "indexation", "Command", "Dashboard"],
     ["performance", "funnel", "Rankings", "Monitor"],
   ])("an old %s/%s link opens the view that replaced it", (workspace, view, group, leaf) => {
     renderPage([`/admin/seo?workspace=${workspace}&view=${view}`]);
