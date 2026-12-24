@@ -6155,7 +6155,17 @@ restriction, it is unchanged. Optional `new_sod` (string): present only when a
 staff-created assessment recorded sod that is still rooting; fixed text in
 `server/services/lawn-public-findings.js`, never the date or the area staff
 named. A finding whose stored confidence is missing or unrecognized never names
-a cause (its `confidence` is still `null`)),
+a cause (its `confidence` is still `null`). Optional `cards` (owner 2026-12-24
+"ok go"): present only on a staff-created report whose stored contract holds
+photo cards (nothing writes them yet; a stored card
+report keeps rendering with the gate off). `{ headline, intro, dated, findings:
+[{ id, title, see, could_be, visit, photos }], healthy,
+sod, tips, photo_urls }` (`healthy` is true only when the assessment had no finding): `visit`,
+`sod` and `tips` are fixed copy in `server/services/lawn-cards/` picked by stored
+ids; the written lines are screened again at egress and one that fails is left
+off; `photo_urls` are signed links to this diagnostic's own customer-visible
+photos only. On those reports `seasonal_context` is `null`. Every other report is unchanged, key for
+key),
 `/api/public/lawn-diagnostic/:token/quote-request` (write; same token gate
 + sent/unexpired requirement + generic 404, 10 req/min limit, strict body
 validation before coercion — name plus a valid email or phone — links one
@@ -11785,7 +11795,7 @@ Email signature preview (owner 2026-12-22, live with no gate, `$0/mo`, no migrat
 - `GET /api/admin/email/signature` (admin only, `requireAdmin`): read-only, answers `{ signature }`, the saved Gmail signature HTML every email send appends, or `""` when none is saved, which is also when a send is refused. `?fresh=1` skips the 60-minute cache. A Gmail failure answers `502` with a fixed message and no provider detail. The Email page shows the HTML only inside a sandboxed frame.
 - `GET /api/admin/email/oauth/status` (admin only) adds `address`, the mailbox every email is sent from, so Reply all can leave it out. `POST /api/admin/email/send` and `/schedule` (admin only) take optional `cc` and `bcc` text; an entry that is not an address answers `400` and sends nothing.
 - `POST /api/admin/email/files` (admin only, migration `20261222182000_email_files.js`): stores one attachment (multipart `file`, 18 MB at most) in private storage and answers `201 { file: { id, name, size } }`. `/send` and `/schedule` take optional `fileIds`; a file that is gone or a total over 18 MB answers `400` and sends nothing. Scheduled emails add `files`. No link to a stored file is ever made. With `GATE_EMAIL_FILE_CLEANUP` on, a stored copy is deleted 30 days after upload unless a scheduled email still needs it.
-- `GET /api/admin/schedule/:visitId/same-day-jobs` (staff; a technician only for a visit assigned to them) and `POST` with `{ jobId, linked, stamp }` (admin only; `stamp` = the `box.stamp` the list came with, 409 when it changed since or the jobs were already sent), dark behind `GATE_LINKED_JOBS_ONE_INVOICE`: `{ box }` lists the customer's live jobs that day (a technician's own only, with `total: null` when another technician's job is linked) and which ones share one invoice, or `box: null` with the gate off, one job that day, or a past day. No public route reads the gate or changes; nothing is sent or charged.
+- `GET /api/admin/schedule/:visitId/same-day-jobs` (staff; a technician only for a visit assigned to them) and `POST` with `{ jobId, linked, stamp }` (admin only; `stamp` = the `box.stamp` the list came with, 409 when it changed since or the jobs were already sent), dark behind `GATE_LINKED_JOBS_ONE_INVOICE`: `{ box }` lists the customer's live jobs that day (a technician's own only, with `total: null` when another technician's job is linked) and which ones share one invoice, or `box: null` with the gate off, one job that day, or a past day with nothing waiting. For an admin `box.send` (or null) is what Send would do now: `{ jobs, left, invoices, total, to, autopay }`. `POST /api/admin/schedule/:visitId/same-day-jobs/send` with `{ stamp }` (admin only, same 409s) sends the finished jobs now: it records the request, and within seconds `linked-day-release.js` makes the invoice, charges Auto Pay when the customer has it, and sends the text and the email. The other two send and charge nothing.
 - `POST /api/admin/email/message/:id/ai-draft` (admin only, migration `20261223150000_emails_draft_message_id.js`): takes an optional `useReady: true`, which answers with the reply draft the email agent already saved in Gmail for that email when one waits, and otherwise writes a new one. The answer adds `files_in_gmail`, the names of files added to that draft in Gmail (the reply does not carry them). `GET /api/admin/email/inbox` rows and `GET /api/admin/email/message/:id` add `draft_ready` (boolean). With `GATE_EMAIL_DRAFT_CLEANUP` on, the nightly run deletes answered or 30-day-old agent drafts nobody edited from Gmail. No public route changes.
 - `POST /api/admin/email/files/video` (admin only): `{ parts, name, room }`, where `parts` are the ids of up to 20 files stored by the route above that together make one MP4 or MOV video. Joins them, makes the video fit `room` bytes (18 MB at most), deletes the parts, and answers `200` with `{ file: { id, name, size } }` or `{ error }`; the answer is kept open with spaces while it works. Ids or a room that are not valid answer `400`.
 

@@ -16,6 +16,7 @@ const NAME = /^([a-z0-9_]{1,40})\/(-?\d{2}\.\d{5}),(-?\d{2}\.\d{5})$/;
 const EARTH_AROUND_M = 2 * Math.PI * 6378137;
 
 const isPhotoName = (value) => typeof value === 'string' && NAME.test(value);
+const shapeOf = (row) => { try { return typeof row.geometry_image === 'string' ? JSON.parse(row.geometry_image) : row.geometry_image; } catch { return null; } };
 /** The part of a pin's `ref` that names its photo, for a saved shape: { photo }, or {} on any other picture. */
 const photoRef = (ref) => (isPhotoName(ref.photo) ? { photo: ref.photo } : {});
 const photoName = (source, { lat, lng }) => `${source.source}/${lat.toFixed(5)},${lng.toFixed(5)}`;
@@ -59,12 +60,14 @@ function photoHere(photo, map) {
   return metres <= SAME_HOME_M ? photo : null;
 }
 
+/** The rows a map can show: a pin placed on a photo is shown on that photo or not at all, never moved to another picture. */
+const rowsShownOn = (photo, rows) => (photo ? rows : rows.filter((row) => !isPhotoName(shapeOf(row)?.ref?.photo)));
+
 /** The same for a customer's station rows, one per program: { termite, rodent }. A photo that can't be signed is left out. */
 async function photosByProgram(rows) {
-  const shapeOf = (row) => { try { return typeof row.geometry_image === 'string' ? JSON.parse(row.geometry_image) : row.geometry_image; } catch { return null; } };
   const programs = [...new Set(rows.map((row) => row.program || 'termite'))];
   const photos = await Promise.all(programs.map((program) => photoBehind(rows.filter((row) => (row.program || 'termite') === program).map(shapeOf)).catch(() => null)));
   return Object.fromEntries(programs.map((program, i) => [program, photos[i]]));
 }
 
-module.exports = { photoRef, photoBehind, photoHere, photosByProgram, FRAME, NAME, isPhotoName, photoName, keyOf, countyFrameUrl, saveStationPhoto };
+module.exports = { photoRef, photoBehind, photoHere, rowsShownOn, photosByProgram, FRAME, NAME, isPhotoName, photoName, keyOf, countyFrameUrl, saveStationPhoto };

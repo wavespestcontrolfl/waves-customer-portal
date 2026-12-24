@@ -348,6 +348,15 @@ function visitSummaryDeliveryFact(effects) {
 
 const runProbes = (limit, thunks) => (limit ? runBoundedPool(limit, thunks) : Promise.all(thunks.map((fn) => fn())));
 
+// The completion attempt, and whether its bill and messages wait for the customer's other linked jobs of that day.
+async function attemptOf(serviceId, knex) {
+  const attempt = await completionStatusForService({ serviceId }, knex);
+  if (attempt?.state !== 'resumable') return attempt;
+  return { ...attempt, waitsForLinkedJobs: await require('./linked-day-jobs').isWaiting(serviceId, knex) };
+}
+
+const sideEffectsReason = ({ state, waitsForLinkedJobs }) => (waitsForLinkedJobs ? 'waiting_linked_jobs' : `completion_side_effects_${state}`);
+
 async function loadCloseoutInputs(serviceId, { knex = db, now = new Date(), probeConcurrency, _restarts = 0 } = {}) {
   const unavailable = [];
   const inputs = { serviceId, now, unavailable };
@@ -371,7 +380,7 @@ async function loadCloseoutInputs(serviceId, { knex = db, now = new Date(), prob
       .where({ scheduled_service_id: serviceId })
       .orderBy('created_at', 'desc')
       .select()),
-    () => probe('service_completion_attempts', unavailable, () => completionStatusForService({ serviceId }, knex)),
+    () => probe('service_completion_attempts', unavailable, () => attemptOf(serviceId, knex)),
     () => probe('job_form_submissions', unavailable, () => knex('job_form_submissions')
       .where({ scheduled_service_id: serviceId })
       .whereNotNull('completed_at')
@@ -834,7 +843,7 @@ function deriveCloseoutFacts(inputs) {
   } else if (record && (attemptState === 'running' || attemptState === 'resumable')) {
     // Post-commit attempt: the record exists but side effects are still
     // pending/retryable (completion-attempts.js) — not closed out.
-    completion = fact('pending', `completion_side_effects_${attemptState}`, { recordId: record.id, attemptState, visitStatus: visit?.status || null });
+    completion = fact('pending', sideEffectsReason(inputs.attempt), { recordId: record.id, attemptState, visitStatus: visit?.status || null });
   } else if (record && !visitCompleted) {
     contradictions.push({
       code: 'record_without_completed_visit',

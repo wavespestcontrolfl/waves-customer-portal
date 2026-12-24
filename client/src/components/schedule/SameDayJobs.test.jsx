@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import SameDayJobs from './SameDayJobs';
 
@@ -51,4 +51,52 @@ it('one job that day shows no box; a refused change says so and shows the list a
   fireEvent.click(await screen.findByRole('button', { name: 'Unlink 48 Shell St' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('These jobs changed. Check the list and try again.');
   expect(await screen.findByText('One invoice, 3 jobs')).toBeInTheDocument();
+});
+
+it('Send says what goes out, to whom, the amount and what is left, and sends only after the second tap', async () => {
+  const send = { jobs: ['12 Palm Ave', '48 Shell St'], left: ['305 Gulf Rd'], invoices: 1, total: 208.8, to: 'Pat Sample', autopay: true, drafts: 0 };
+  serve(reply({ box: { ...three, stamp: 's2', send } }), reply({ box: { ...two, send: null } }));
+  render(<SameDayJobs visitId="a" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Send' }));
+  const question = await screen.findByRole('dialog');
+  expect(question).toHaveTextContent('Send 2 finished jobs?');
+  expect(question).toHaveTextContent(/Pat Sample gets the reports and one invoice \(\$208\.80\) now for:\s*12 Palm Ave\s*48 Shell St/);
+  expect(question).toHaveTextContent('Auto Pay may charge the card on file.');
+  expect(question).toHaveTextContent(/Not finished, billed later:\s*305 Gulf Rd/);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(fetch).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Send' })).toBeNull());
+  expect(fetch.mock.calls[1][0]).toContain('/admin/schedule/a/same-day-jobs/send');
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ stamp: 's2' });
+});
+
+it('Send promises no invoice when nothing is owed', async () => {
+  serve(reply({ box: { ...three, stamp: 's2', send: { jobs: ['12 Palm Ave', '48 Shell St'], left: ['305 Gulf Rd'], invoices: 0, total: 0, to: 'Pat Sample', autopay: false, drafts: 0 } } }));
+  render(<SameDayJobs visitId="a" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Send' }));
+  const question = await screen.findByRole('dialog');
+  expect(question).toHaveTextContent(/Pat Sample gets the reports now for:\s*12 Palm Ave/);
+  expect(question).not.toHaveTextContent(/one invoice|\$|Auto Pay/);
+});
+
+it('Send says the invoice stays a draft when no text can carry it', async () => {
+  serve(reply({ box: { ...three, stamp: 's2', send: { jobs: ['12 Palm Ave', '48 Shell St'], left: ['305 Gulf Rd'], invoices: 1, total: 208.8, to: 'Pat Sample', autopay: false, drafts: 1 } } }));
+  render(<SameDayJobs visitId="a" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Send' }));
+  const question = await screen.findByRole('dialog');
+  expect(question).toHaveTextContent('Pat Sample gets the reports now for:');
+  expect(question).toHaveTextContent('No text goes out, so the invoice ($208.80) stays a draft for you to send.');
+});
+
+it('Send says which part of several invoices no text will carry', async () => {
+  serve(reply({ box: { ...three, stamp: 's2', send: { jobs: ['12 Palm Ave', '48 Shell St'], left: ['305 Gulf Rd'], invoices: 2, total: 208.8, to: 'Pat Sample', autopay: false, drafts: 1 } } }));
+  render(<SameDayJobs visitId="a" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Send' }));
+  const question = await screen.findByRole('dialog');
+  expect(question).toHaveTextContent('Pat Sample gets the reports and one invoice now for:');
+  expect(question).toHaveTextContent('1 more invoice stays a draft for you to send: no text was asked for. All 2 invoices: $208.80.');
 });

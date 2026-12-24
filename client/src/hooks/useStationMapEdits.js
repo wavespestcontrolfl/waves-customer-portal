@@ -80,8 +80,8 @@ export default function useStationMapEdits({ serviceId, request, program, regist
   };
 
   const stations = editedStations(registry.stations, edits, registry.nextNumber + (planned ? registry.stations.length : 0))
-    // Not on record: the map offers "remove", never "retire".
-    .map((station) => (planned ? { ...station, id: null } : station));
+    // Not on record: the map offers "remove", never "retire", and the numbers are the ones the visit will save.
+    .map((station, i) => (planned ? { ...station, id: null, number: i + 1 } : station));
   const count = edits.added.length + Object.keys(edits.moves).length + edits.retired.length;
   const save = async () => {
     if (!count || saving) return;
