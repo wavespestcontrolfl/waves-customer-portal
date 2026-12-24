@@ -36,7 +36,7 @@ const REASONS = {
 const percent = bps => `${Number(bps) / 100}%`;
 const Options = ({ from }) => Object.entries(from).map(([value, label]) => <option key={value} value={value}>{label}</option>);
 
-async function request(path, options) {
+export async function request(path, options) {
   const response = await adminFetch(path, options);
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || 'Could not load the sales.');

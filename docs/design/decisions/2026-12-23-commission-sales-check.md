@@ -11,6 +11,6 @@
 - Checking a newer sale first locks the older one out. The card warns before that happens.
 - Visit dates on record are filled in as a suggestion. The first-year value is not, because it sets the pay: the estimate's yearly total is shown beside it.
 - Refunds are not entered here. Payroll reads them from the payments.
-- Only the owner account can check a sale. Saving the ladder's start date and written notice stays outside this card.
+- Only the owner account can check a sale. The ladder's start date has [its own card](2026-12-24-sales-ladder-start.md).
 
 **Revisit if:** sales arrive faster than one person can check them by hand.
