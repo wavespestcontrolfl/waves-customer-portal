@@ -88,6 +88,28 @@ describe('My Plan tree & shrub card does not invent the retired quarterly cadenc
   });
 });
 
+describe('My Plan termite card is true for a yearly and a quarterly plan', () => {
+  const day = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10);
+  const visit = { id: 'station-check', date: day, serviceType: 'Termite Bait Station Service', status: 'pending', isRecurring: true, isCallback: false };
+
+  it('names no cadence and shows only the real visit', async () => {
+    api.getSchedule.mockResolvedValue({ upcoming: [visit] });
+    api.getNextService.mockResolvedValue({ next: visit });
+    const { container } = render(<MyPlanTab customer={customer} />);
+    await screen.findByText('Included Services');
+    expect(await screen.findByText('Station checks on your plan’s schedule')).toBeInTheDocument();
+    expect(screen.getByText('0/1 applications')).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/Basic \(annual|Premier|quarterly monitoring/i);
+  });
+
+  it.each([1, 2])('coming visit number %i is a station check, and names no brand we do not install', async (visitNumber) => {
+    api.getSchedule.mockResolvedValue({ upcoming: [{ ...visit, visitNumber }] });
+    const { container } = render(<ScheduleTab customer={customer} properties={[]} onRequestVisit={() => {}} />);
+    expect((await screen.findAllByText(/Termite station check, bait replaced when needed/)).length).toBeGreaterThan(0);
+    expect(container.textContent).not.toMatch(/Sentricon/);
+  });
+});
+
 describe('My Plan pest card names the plan\'s own cadence', () => {
   // Dates run from the real clock: the card only needs upcoming recurring pest visits in date order.
   const dayFromNow = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);

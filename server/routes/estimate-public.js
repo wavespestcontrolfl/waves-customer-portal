@@ -2895,7 +2895,7 @@ const SERVICE_COPY = {
     askChips: [
       "What's monitored?",
       'How often are stations checked?',
-      'Basic vs Premier?',
+      'Who looks after the stations?',
       'What about active termites?',
     ],
     priceWording: {
