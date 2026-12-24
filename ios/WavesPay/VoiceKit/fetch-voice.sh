@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 # Gets voice A (Kokoro-82M, voice af_heart) for the app: free, pinned, every file checked. Nothing here goes into git.
-#   fetch-voice.sh <folder>     makes <folder>/FluidAudio (package, with our patch) and <folder>/WavesVoice (model files)
+# Makes ../Voice/FluidAudio (the package, with our patch) and ../Voice/WavesVoice (model files). It writes nowhere else.
 # Safe to run again: files that match are kept. The phone itself never downloads anything.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OUT="${1:?folder}"; mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
+OUT="$(dirname "$HERE")/Voice"
+if [[ -L "$OUT" ]] || { [[ -n "$(ls -A "$OUT" 2>/dev/null)" ]] && [[ ! -d "$OUT/.sources" ]]; }; then echo "✗ $OUT was not made by this script: move it away first" >&2; exit 1; fi
+mkdir -p "$OUT/.sources"
 TAG=v0.18.8; COMMIT=7e73ea3099706a21cf06e478c4440d1e9cdd0830
 REPO=https://huggingface.co/FluidInference/kokoro-82m-coreml/resolve
 STAMP="$(cat "$HERE/voice-files.lock" "$HERE/fluidaudio-native-tail.patch" "$HERE/base-index-v3.json" "${BASH_SOURCE[0]}" | shasum -a 256 | cut -d' ' -f1)"
-# The stamp says which list they were made from; .made has the checksum of every file, so a missing or damaged one is remade.
-if [[ "$(cat "$OUT/.stamp" 2>/dev/null || true)" == "$STAMP" ]] && (cd "$OUT" && shasum -a 256 -c --status .made 2>/dev/null); then echo "✓ Voice files are already here"; exit 0; fi
+# .stamp says which list they were made from, .made has the checksum of every file: one that is missing, damaged or extra
+# makes everything again.
+made() { (cd "$OUT" && find FluidAudio WavesVoice -type f -print0 | sort -z | xargs -0 shasum -a 256); }
+if [[ "$(cat "$OUT/.stamp" 2>/dev/null || true)" == "$STAMP" ]] && [[ -s "$OUT/.made" ]] && made 2>/dev/null | cmp -s - "$OUT/.made"; then echo "✓ Voice files are already here"; exit 0; fi
 rm -f "$OUT/.stamp"
 
 echo "▸ FluidAudio $TAG"
@@ -20,7 +24,7 @@ git -C "$OUT/FluidAudio.new" apply "$HERE/fluidaudio-native-tail.patch"
 rm -rf "$OUT/FluidAudio.new/.git" "$OUT/FluidAudio"; mv "$OUT/FluidAudio.new" "$OUT/FluidAudio"
 
 echo "▸ Voice files (about 110 MB)"
-SRC="$OUT/.sources"; mkdir -p "$SRC"
+SRC="$OUT/.sources"
 get() { # sha256 bytes revision remote local
   local f="$SRC/$5"
   if [[ -f "$f" ]] && [[ "$(shasum -a 256 "$f" | cut -d' ' -f1)" == "$1" ]]; then return 0; fi
@@ -47,6 +51,6 @@ cp "$HERE/base-index-v3.json" "$(dirname "$(find "$NEW" -name manifest.json -pat
   echo "(changed: its last stage runs natively). All Apache License 2.0:"; echo; cat "$OUT/FluidAudio/LICENSE"; } > "$NEW/license.txt"
 echo "$STAMP" > "$NEW/version.txt"
 rm -rf "$OUT/WavesVoice"; mv "$NEW" "$OUT/WavesVoice"
-(cd "$OUT" && find FluidAudio WavesVoice -type f -print0 | sort -z | xargs -0 shasum -a 256 > .made)
+made > "$OUT/.made"
 echo "$STAMP" > "$OUT/.stamp"
 echo "✓ Voice files ready: $(du -sh "$OUT/WavesVoice" | cut -f1)"

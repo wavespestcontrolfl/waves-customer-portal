@@ -19,7 +19,7 @@ ios/WavesPay/
 ├── README.md                 — this file
 ├── project.yml               — XcodeGen spec (single source of truth)
 ├── bootstrap.sh              — one-command Xcode setup
-├── VoiceKit/                 — pinned list, checksums and patch for the Waves voice; `VoiceKit/fetch-voice.sh Voice` fills Voice/ (not in git)
+├── VoiceKit/                 — pinned list, checksums and patch for the Waves voice; `VoiceKit/fetch-voice.sh` fills Voice/ (not in git)
 ├── Sources/                  — Swift source files
 │   ├── WavesPayApp.swift     — app entry + URL scheme handler
 │   ├── AppState.swift        — payment flow state, deep-link parser, JWT reader
