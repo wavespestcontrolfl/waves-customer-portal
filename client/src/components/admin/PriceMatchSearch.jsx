@@ -31,16 +31,16 @@ function caution({ generic, approvedOn, action, seller }) {
   return seller ? `Sold by ${seller}, not by the store itself. Check it first.` : null;
 }
 
-// The list below is the truth: an item taken off it there can be added again.
-function AskMark({ ask, list }) {
-  const [savedId, setSavedId] = useState(ask.listId);
-  const { offerId, listId, ...choice } = ask;
-  if (list.rows.some((row) => row.id === savedId)) return <Quiet>On your list for Mark</Quiet>;
-  const add = async () => {
-    const saved = await list.decide({ ...choice, status: "open" });
-    if (saved) setSavedId(saved.id);
-  };
-  return <Button variant="primary" className="mt-2" disabled={list.busy} onClick={add}>Add to my list for Mark</Button>;
+// Whether a row of the list is about this item. The same rule as sameItem in services/price-scan/my-list.js: SiteOne's number
+// when both have one, else the product and size.
+const container = (size) => size?.slice(size.indexOf("|") + 1);
+const isListed = (ask) => (row) => (row.itemNumber && ask.itemNumber
+  ? row.itemNumber === ask.itemNumber && (!row.size || container(row.size) === container(ask.size))
+  : row.key === ask.key && (row.size ?? null) === (ask.size ?? null));
+
+function AskMark({ ask: { offerId, ...ask }, list }) {
+  if (list.rows.some(isListed(ask))) return <Quiet>On your list for Mark</Quiet>;
+  return <Button variant="primary" className="mt-2" disabled={list.busy} onClick={() => list.decide({ ...ask, status: "open" })}>Add to my list for Mark</Button>;
 }
 
 function Offer({ offer, best, ask, list }) {

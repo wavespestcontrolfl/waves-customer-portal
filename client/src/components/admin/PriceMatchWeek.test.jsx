@@ -88,14 +88,15 @@ it("shows his list, and keeps it on screen when a save fails", async () => {
 });
 
 it("puts a search result on the list as the server names it, says so, and offers it again once it is off", async () => {
-  const ask = { offerId: "o1", listId: null, key: "p1", size: "null|78", itemNumber: "ZX-1", name: "Zorvex SC, 78 oz", seenPrice: 99, wantedPrice: 86, wantedFrom: "Other Store" };
+  const ask = { offerId: "o1", key: "p1", size: "null|78", itemNumber: "ZX-1", name: "Zorvex SC, 78 oz", seenPrice: 99, wantedPrice: 86, wantedFrom: "Other Store" };
   const offer = { id: "o1", name: "Zorvex SC", generic: false, action: "buy", store: "Other Store", price: 86, delivered: 86, deliveryKnown: true, shipping: null, rate: 1.1, per: "oz", pack: "78 oz", checkedOn: "2026-12-20", lessThanPaid: 13 };
   let myList = [];
+  const row = { id: "row1", key: "item:ZX-1", itemNumber: "ZX-1", size: null, name: ask.name, status: "open", wantedPrice: 86 }; // as a price sheet names it
   adminFetch.mockImplementation(async (path, options) => {
     if (path.includes("/search")) return { matches: [], result: { product: { id: "p1", name: "Zorvex SC", genericOf: [] }, offers: [offer], best: "o1", paid: [], ask } };
     if (path.endsWith("/week")) return week({ myList });
-    myList = JSON.parse(options.body).status === "open" ? [{ id: "row1", name: ask.name, status: "open", wantedPrice: 86, key: "p1" }] : [];
-    return { item: { id: "row1" } };
+    myList = JSON.parse(options.body).status === "open" ? [row] : [];
+    return { item: row };
   });
   render(<PriceMatchWeek />);
   await screen.findByRole("heading", { name: "My list for Mark" });
@@ -108,4 +109,24 @@ it("puts a search result on the list as the server names it, says so, and offers
   expect(screen.getByText("You want $86.00")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Remove" }));
   expect(await screen.findByRole("button", { name: "Add to my list for Mark" })).toBeInTheDocument();
+});
+
+it("knows a search result that was put on the list from the week", async () => {
+  const ask = { offerId: "o1", key: "p1", size: "null|32", itemNumber: null, name: "Zorvex SC, 32 oz", seenPrice: 100, wantedPrice: 88, wantedFrom: "Other Store" };
+  const offer = { id: "o1", name: "Zorvex SC", generic: false, action: "buy", store: "Other Store", price: 88, delivered: 88, deliveryKnown: true, shipping: null, rate: 2.75, per: "oz", pack: "32 oz", checkedOn: "2026-12-20", lessThanPaid: 12 };
+  let current = week({ week: [finding({ itemNumber: null })], myList: [{ id: "r0", key: "p1", size: "null|16", itemNumber: null, name: "Zorvex SC, 16 oz", status: "open" }] });
+  adminFetch.mockImplementation(async (path, options) => {
+    if (path.includes("/search")) return { matches: [], result: { product: { id: "p1", name: "Zorvex SC", genericOf: [] }, offers: [offer], best: "o1", paid: [], ask } };
+    if (options) current = week({ myList: [{ ...JSON.parse(options.body), id: "r1" }] });
+    return current;
+  });
+  render(<PriceMatchWeek />);
+  await screen.findByRole("heading", { name: "My list for Mark" });
+  fireEvent.change(screen.getByRole("searchbox", { name: "Find a better price" }), { target: { value: "zorvex" } });
+  fireEvent.click(screen.getByRole("button", { name: "Find" }));
+  await screen.findByText("Best price");
+  const [, fromWeek] = screen.getAllByRole("button", { name: "Add to my list for Mark" }); // another size on the list is another item
+  fireEvent.click(fromWeek);
+  expect(await screen.findByText("On your list for Mark")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Add to my list for Mark" })).toBeNull();
 });

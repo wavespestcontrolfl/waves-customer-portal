@@ -108,12 +108,10 @@ async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRo
   };
 }
 
-/** One bought item as the list knows it: SiteOne's number, the higher of its price now and the last one paid, and its live row. */
+/** One bought item as the list names it, with SiteOne's number and the higher of its price now and the last one paid. */
 async function listEntry(item, items, { conn = dbModule, now = new Date() } = {}) {
-  const [{ lines }, rows] = await Promise.all([runPriceWatch({ conn, now, items }), conn(TABLE).orderBy('decided_at', 'desc').select('*')]);
-  const line = listingOf(lines, item);
-  const entry = { key: item.key, size: item.size, itemNumber: line?.itemNumber ?? null, seenPrice: Math.max(item.latest.price, priceToday(line) ?? 0) };
-  return { ...entry, listId: findItem(rows.map(toRow).filter((row) => LIVE.includes(row.status)), entry)?.id ?? null };
+  const line = listingOf((await runPriceWatch({ conn, now, items })).lines, item);
+  return { key: item.key, size: item.size, itemNumber: line?.itemNumber ?? null, seenPrice: Math.max(item.latest.price, priceToday(line) ?? 0) };
 }
 
 const text = (value, max) => (value ? String(value).slice(0, max) : null);

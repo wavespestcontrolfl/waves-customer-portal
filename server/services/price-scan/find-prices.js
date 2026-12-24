@@ -163,15 +163,18 @@ function lessThanPaid(offer, paid) {
 
 // A price Mark can be asked to match: the store's own, delivery known and not guessed, of the brand or a generic approved now,
 // less than we last paid SiteOne, and not SiteOne's own new price for the very thing we bought.
-function canAsk(offer, paid) {
+function canAsk(offer, paid, namesOf) {
   const known = offer.rate != null && offer.deliveryKnown && !offer.shipping?.estimated && !offer.seller;
   const named = offer.generic ? Boolean(offer.approvedOn) : offer.action === 'buy';
-  return known && named && offer.lessThanPaid >= MIN_LESS && !(offer.store.toLowerCase() === 'siteone' && offer.name === lastPaid(offer, paid).name);
+  return known && named && offer.lessThanPaid >= MIN_LESS && !(offer.store.toLowerCase() === 'siteone' && namesOf(lastPaid(offer, paid).item).includes(offer.name));
 }
 
 // What the owner's list for Mark would say of this product, from the cheapest price Mark can be asked for.
-async function askFor(offers, { paid, items, conn, now }) {
-  const offer = offers.find((one) => canAsk(one, paid));
+async function askFor(offers, { paid, items, generics, byId, conn, now }) {
+  // What a bought item goes by as an offer: its title or its product's name does not say that a brand's row was a generic.
+  const namesOf = ({ generic, productId }) => (generic ? [generic]
+    : [byId.get(productId).name, ...generics.filter((g) => g.active && isGenericProduct(byId.get(productId), g)).map((g) => g.generic_name)]);
+  const offer = offers.find((one) => canAsk(one, paid, namesOf));
   if (!offer) return null;
   const { item, name, title } = lastPaid(offer, paid);
   const entry = await listEntry(item, items, { conn, now });
@@ -213,7 +216,7 @@ async function pricesFor(product, catalog, { conn, now, scoreVendorRows }) {
   const offers = ranked.map((offer) => ({ ...offer, lessThanPaid: lessThanPaid(offer, paid) }));
   return {
     product: { id: product.id, name: product.name, genericOf: brands.map((brand) => brand.name) },
-    offers, best: offers.find(canWin)?.id || null, paid: paid.map(({ item, ...line }) => line), ask: await askFor(offers, { paid, items, conn, now }),
+    offers, best: offers.find(canWin)?.id || null, paid: paid.map(({ item, ...line }) => line), ask: await askFor(offers, { paid, items, generics, byId, conn, now }),
   };
 }
 

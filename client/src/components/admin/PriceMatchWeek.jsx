@@ -216,12 +216,10 @@ export default function PriceMatchWeek() {
   const decide = useCallback(async (choice) => {
     setBusy(true);
     try {
-      const { item } = await adminFetch("/admin/price-match/list", { method: "POST", body: JSON.stringify(choice) });
+      await adminFetch("/admin/price-match/list", { method: "POST", body: JSON.stringify(choice) });
       await load();
-      return item;
     } catch (err) {
       setError(err.message || "Could not save that. Try again.");
-      return null;
     } finally {
       setBusy(false);
     }
