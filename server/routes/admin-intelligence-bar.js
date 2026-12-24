@@ -25,6 +25,7 @@ const IbThreads = require('../services/intelligence-bar/threads');
 const PriceReadBack = require('../services/intelligence-bar/price-read-back');
 const { HISTORY_TOOLS, executeHistoryTool } = require('../services/intelligence-bar/history-tools');
 const AuthorizationContract = require('../services/intelligence-bar/authorization-contract');
+const { plainCard } = require('../services/intelligence-bar/plain-card');
 const { gateEnvValue, ibCancelAppointmentLive, ibCancelWithEffectsLive, ibAcceptEstimateLive, ibSendEstimateLive, ibInvoiceEmailLive } = require('../config/feature-gates');
 const ModelFailure = require('../services/intelligence-bar/model-failure');
 const { dictatedAmountsNote } = require('../utils/spoken-money');
@@ -770,6 +771,18 @@ async function loadAppointmentPin(appointmentId) {
     ...normalizeAppointmentPin(a),
     customer_name: `${a.first_name || ''} ${a.last_name || ''}`.trim() || null,
   };
+}
+
+// The city and technician a move card names. Words only: a failed read leaves them off the card.
+async function movePlace(toolName, params) {
+  if (toolName !== 'reschedule_appointment') return null;
+  try {
+    return await db('scheduled_services as ss')
+      .leftJoin('customers as c', 'c.id', 'ss.customer_id').leftJoin('technicians as t', 't.id', 'ss.technician_id')
+      .where('ss.id', params.appointment_id)
+      // The visit's own address first: a customer can have homes in two cities.
+      .first(db.raw('COALESCE(ss.service_address_city, c.city) as city'), 't.name as technician') || null;
+  } catch { return null; }
 }
 
 // Mirrors replyViaSms's own resolution order (customer_id → email link →
@@ -2540,6 +2553,8 @@ async function storeProposalCard({ req, toolName, params, preview, context, task
     toolName, params, displayParams, preview, summary,
   });
   const contractHash = AuthorizationContract.contractHash(contract);
+  // The plain words ride beside the hashed contract: they say what it says and never change what Confirm binds.
+  const shownContract = { ...contract, plain: plainCard({ toolName, params, preview, contract, place: await movePlace(toolName, params) }) };
 
   const row = await PendingActions.createPendingAction({
     toolName,
@@ -2547,7 +2562,7 @@ async function storeProposalCard({ req, toolName, params, preview, context, task
     summary,
     requestedBy: getAdminActorId(req),
     context,
-    contract,
+    contract: shownContract,
     contractHash,
     // When this request started, on the platform-on and platform-off paths alike:
     // a request that finishes late must not out-rank one that started later.
@@ -2594,7 +2609,7 @@ async function storeProposalCard({ req, toolName, params, preview, context, task
       params: Object.fromEntries(Object.entries(displayParams || {}).filter(([k]) => !String(k).startsWith('_'))),
       // The authorization contract the card renders, and the hash the card
       // must echo on Confirm (exact-effect approval — owner ruling 8).
-      contract: row.contract || contract,
+      contract: row.contract || shownContract,
       contract_hash: row.contract_hash || contractHash,
       expiresAt: row.expires_at,
       // Server-computed remaining ms — the client countdown anchors on
