@@ -1,5 +1,5 @@
 // GET /api/admin/agents/activity asks the Activity feed for owner-only rows (an idea sent to Claude) only for the owner login
-// (Codex security review round 4). The feed's own filter is in admin-claude-ideas-db.test.js.
+// (Codex security review round 4). The feed's own filter is in admin-alert-sent-rows-db.test.js.
 jest.mock('../models/db', () => { const db = jest.fn(); db.schema = { hasTable: jest.fn() }; db.fn = { now: jest.fn() }; return db; });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(), gateEnvValue: jest.fn(() => false) }));

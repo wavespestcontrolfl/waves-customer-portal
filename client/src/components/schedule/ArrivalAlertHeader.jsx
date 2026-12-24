@@ -75,14 +75,14 @@ function PrimaryAlertButtons({ onQuickMove, onMessage, callAction, disabled }) {
   );
 }
 
-export default function ArrivalAlertHeader({ arrivalAlert, wrapAction = null, savingNote = false }) {
+export default function ArrivalAlertHeader({ arrivalAlert, wrapAction = null, savingNote = false, canMoveHere = false, onMoveHere = null }) {
   if (!arrivalAlert) return null;
   const { title, stage, serviceType, when, callAction, onQuickMove, onMessage, onEnRoute, onOpenFullStop, onDismissAlert } = arrivalAlert;
   const run = (fn) => (fn ? () => (wrapAction ? wrapAction(fn) : fn()) : null);
   return (
     <section data-testid="arrival-alert-sheet-header" className="mb-4 pb-4 border-b border-hairline border-solid border-zinc-200">
       <AlertBanner title={title} stage={stage} serviceType={serviceType} when={when} disabled={savingNote} onDismiss={run(onDismissAlert)} />
-      <PrimaryAlertButtons onQuickMove={run(onQuickMove)} onMessage={run(onMessage)} callAction={callAction} disabled={savingNote} />
+      <PrimaryAlertButtons onQuickMove={run(onQuickMove || (canMoveHere ? onMoveHere : null))} onMessage={run(onMessage)} callAction={callAction} disabled={savingNote} />
       {(onEnRoute || onOpenFullStop) && (
         <div className="flex gap-2 mt-2">
           {onEnRoute && <button type="button" disabled={savingNote} onClick={run(onEnRoute)} className={`${BTN_SECONDARY} font-medium`} style={ALERT_BTN_STYLE}>En route</button>}
