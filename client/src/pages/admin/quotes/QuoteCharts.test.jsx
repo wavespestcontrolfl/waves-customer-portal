@@ -89,6 +89,12 @@ describe("leadSlides", () => {
     expect(slides.Website.rows.map((r) => r.value)).toEqual(["25% of 80", "40% of 50", "3 of 4"]);
   });
 
+  it("says requests too new to judge are new, not that there were none", () => {
+    const website = (stillOpen) => byName(leadSlides({ paths: { value: { ...paths, rows: [{ path: "form", label: "Quote request", people: 0, booked: 0, stillOpen }] } } })).Website;
+    expect(website(1)).toMatchObject({ say: "Too soon to tell", note: "1 newer request not counted yet" });
+    expect(website(0).say).toBe("No website requests yet");
+  });
+
   it("blanks only the slide whose feed failed", () => {
     const part = byName(leadSlides({ speed: { value: speed }, lost: { error: new Error("down") }, paths: { value: paths } }));
     expect(part.Lost).toMatchObject({ state: "unavailable" });
@@ -155,6 +161,20 @@ describe("the cards in Quotes", () => {
     answer(ESTIMATE_FEEDS);
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("12 accepted, 12 lost this month")).toBeInTheDocument();
+  });
+
+  it("reads the reports again when a listed estimate is won or lost, not when more rows come into view", async () => {
+    answer(ESTIMATE_FEEDS);
+    const row = (id, status) => ({ id, status });
+    const view = render(<EstimateCharts estimates={[row(1, "sent")]} />);
+    await screen.findByText("12 accepted, 12 lost this month");
+    view.rerender(<EstimateCharts estimates={[row(1, "sent"), row(2, "declined")]} />);
+    expect(adminFetch).toHaveBeenCalledTimes(3);
+    answer({ ...ESTIMATE_FEEDS, "/admin/estimates/results": {}, "/admin/consultations/stats": { ...consultations, won: 5 } });
+    view.rerender(<EstimateCharts estimates={[row(1, "accepted"), row(2, "declined")]} />);
+    expect(await screen.findByText("63% of assessment visits win")).toBeInTheDocument();
+    expect(adminFetch).toHaveBeenCalledTimes(6);
+    expect(screen.getByText("12 accepted, 12 lost this month")).toBeInTheDocument(); // the read that failed keeps its last answer
   });
 
   it("opens the list a row counts", async () => {
