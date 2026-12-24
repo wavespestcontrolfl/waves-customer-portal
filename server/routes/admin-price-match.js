@@ -11,6 +11,7 @@ const draftSvc = require('../services/price-scan/price-match-draft');
 const { runWeeklyScan, throwIfScanFailed } = require('../services/price-scan/weekly-scan');
 const { runInvoiceCheck } = require('../services/price-scan/invoice-check');
 const { runExclusive } = require('../utils/cron-lock');
+const { formatETDate } = require('../utils/datetime-et');
 
 router.use(adminAuthenticate, requireAdmin);
 
@@ -58,6 +59,7 @@ const SEND_FAIL_COPY = {
 const sendFailMessage = (result) => {
   const reason = result.reason || 'unknown';
   if (reason === 'rejected' && result.status) return `SendGrid rejected the email (HTTP ${result.status}) — check the sender and recipient, then retry.`;
+  if (reason === 'too_soon') return `Mark was emailed on ${formatETDate(result.lastSentAt)}. He is asked once a month, unless one item saves $100 a year or more. You can forward your own copy to him.`;
   return SEND_FAIL_COPY[reason]
     || (reason.startsWith('already_') ? 'This draft already changed state — showing the latest.' : `Send failed (${reason}).`);
 };
