@@ -22,18 +22,24 @@ const CALLER_IS_RENTER_RE = new RegExp(`\\b(?:i\\s*'?m|i\\s+am|we\\s*'?re|we\\s+
 const CALLER_LABEL_RE = /^(?:caller|customer)\s*:\s*(.*)$/i;
 const ANY_SPEAKER_LABEL_RE = /^[a-z][a-z0-9 _-]{0,20}\s*:/i;
 
-// The transcript as { caller, others }: each speaker's turns, continuation lines included. A line before any label
-// belongs to nobody we can name, so it counts with the others.
+// The transcript as { caller, others }: each speaker's turns, continuation lines included, with a full stop where
+// the speaker changes so no phrase is read across two people. A line before any label belongs to nobody we can name, so it counts
+// with the others.
 function splitTurns(rawText) {
   const caller = [];
   const others = [];
   let inCallerTurn = false;
+  let speaker = null;
   for (const rawLine of String(rawText || '').split(/\r?\n/)) {
     const line = rawLine.trim().replace(/[‘’]/g, "'");
     if (!line) continue;
     const said = line.match(CALLER_LABEL_RE);
-    inCallerTurn = Boolean(said) || (inCallerTurn && !ANY_SPEAKER_LABEL_RE.test(line));
-    (inCallerTurn ? caller : others).push(said ? said[1] : line);
+    const label = line.match(ANY_SPEAKER_LABEL_RE)?.[0].toLowerCase();
+    const newTurn = Boolean(label);
+    const changed = newTurn && label !== speaker;
+    if (newTurn) speaker = label;
+    inCallerTurn = Boolean(said) || (inCallerTurn && !newTurn);
+    (inCallerTurn ? caller : others).push(...(changed ? ['.'] : []), said ? said[1] : line);
   }
   return { caller: caller.join('\n'), others: others.join('\n') };
 }
@@ -44,9 +50,10 @@ const withoutRenterMoveIns = (text) => text.replace(new RegExp(RENTER_MOVES_IN, 
 function renterIsTheOneMovingIn(transcript, callerRole) {
   if (callerRole === 'tenant') return false;
   const { caller, others } = splitTurns(transcript);
-  if (CALLER_IS_RENTER_RE.test(caller)) return false;
+  const rejoined = (text) => text.replace(/\n\.\n/g, '\n'); // a sentence of theirs that a word of ours split
+  if (CALLER_IS_RENTER_RE.test(rejoined(caller))) return false;
   const callerLeft = withoutRenterMoveIns(caller);
-  return callerLeft !== caller && !MOVE_IN_RE.test(callerLeft) && !MOVE_IN_RE.test(withoutRenterMoveIns(others));
+  return callerLeft !== caller && !MOVE_IN_RE.test(rejoined(callerLeft)) && !MOVE_IN_RE.test(withoutRenterMoveIns(others));
 }
 
 function buyerOrMoveInVeto({ transcript = '', callSummary = '', callerRole = '' } = {}) {

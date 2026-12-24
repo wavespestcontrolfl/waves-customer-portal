@@ -3303,22 +3303,6 @@
       "status": "unmapped"
     },
     {
-      "id": "12cd97a5ae788002c6a0bfd7",
-      "module": "BlogPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/BlogPage.jsx",
-        "line": 492,
-        "handler": "handleOptimize"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/content/blog/:param/optimize",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "KZzOn_7yfPbBSqbP5z1Bpe0ewtth0IkSwvKnt-FuOYE",
-      "status": "unmapped"
-    },
-    {
       "id": "12d3bc7ae7e0b9c47c326881",
       "module": "BankingPage.jsx",
       "ui": {
@@ -6006,22 +5990,6 @@
         "resolution": "local_export"
       },
       "baselineFingerprint": "ZoZ2J2SCdobCuNPn6Hoi9O__uMnxvlr9RU1Fe394Nsg",
-      "status": "unmapped"
-    },
-    {
-      "id": "22a69c1dbbec4492ab3d9bf3",
-      "module": "BlogPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/BlogPage.jsx",
-        "line": 2983,
-        "handler": "BlogPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/content/blog/analytics",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "RaLW1hLxBkP7gwFhQKkjND1vwCQLzuD0T8kB3eyTdL0",
       "status": "unmapped"
     },
     {
@@ -13100,7 +13068,28 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "sgREI5KmLT1S-O8zicil5CZ2YRpFMfegs6lStxd6dUU",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "sgREI5KmLT1S-O8zicil5CZ2YRpFMfegs6lStxd6dUU",
+      "tools": [
+        "hold_newsletter"
+      ],
+      "domainOperation": "routes/admin-newsletter.js cancelScheduledSend",
+      "permission": "Owner login only (ibFullAccess); other admin logins and technicians never see or run the tool. Dark behind GATE_IB_NEWSLETTER_HOLD, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The issue, its subject, its time and what follows are pinned and derived again at Confirm.",
+      "inputsAndEffects": "The scheduled issue. The same return to draft, skipped week and held planned issue as the button.",
+      "review": "Owner 2026-12-24. Request traced against the Newsletter page handler.",
+      "verifiedScopes": [
+        "owner: stop a scheduled issue"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "sending, scheduling and resuming",
+          "reason": "Owner ruling: the bar never sends a newsletter."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-newsletter-hold-postgres.test.js"
+      ]
     },
     {
       "id": "4eab49b22a43cf7194b2d283",
@@ -27044,10 +27033,10 @@
       },
       "baselineFingerprint": "rmoQCxRwTCjuyQbaSCWw1nBxVtOlRwa6esujkJcsCQ4",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "VHbeW9v3FfRLSIhL8llurgh3HMYguAnfwf-S5bi6BwU",
+      "reviewedFingerprint": "vQwmFOFbTLqjwkOXMs62mWVX-86K_NBxDOfZZoiLlDQ",
       "exception": {
-        "review": "2026-09-12 subscriber dialog presentation migration; endpoint, method, and subscriber-id path semantics retained.",
-        "reason": "The existing unsubscribe mutation remains unsupported by Intelligence Bar; this change only replaces its native confirmation with a reviewed dialog."
+        "review": "2026-09-12 subscriber dialog presentation migration; endpoint, method, and subscriber-id path semantics retained. 2026-12-24: the same request now also sends the address the row showed, so the server refuses a row that changed since (409 SUBSCRIBER_CHANGED); endpoint and method unchanged.",
+        "reason": "The existing unsubscribe mutation remains unsupported by Intelligence Bar; the 2026-09-12 change only replaced its native confirmation with a reviewed dialog, and the 2026-12-24 change only adds the address check."
       }
     },
     {
@@ -38876,26 +38865,6 @@
       ]
     },
     {
-      "id": "e723e0294af461dd349f937b",
-      "module": "SchedulePage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/SchedulePage.jsx",
-        "line": 14694,
-        "handler": "CompletionPanel"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/dispatch/:param/promises:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "6QcjhJ9e5GjD2w4SwB8wndaPXe0F_zkyfI_8QiVnrRc",
-      "exception": {
-        "review": "The completion form loads the open promises Waves made the visit's customer (technician follow-ups from calls, texts and emails) so the tech can mark each Done, Partly or Not yet (owner-approved promise check, 2026-10-01). An optional include query names older open promises a restored draft had marked, listed after the newest ten. The read gives up after 15 seconds so a stalled one never holds the form. Read-only; answers {available:false} with no database read while GATE_REPORT_WRITER_RULES is off, and only on visits the report writer covers. Tests: server/tests/admin-dispatch-promises.test.js, client SchedulePage.promise-check.test.jsx.",
-        "reason": "A read-only feed for one completion-form card: the marks it collects are the technician's own judgement at the visit and ride the existing completion request, so there is no Intelligence Bar action to map."
-      }
-    },
-    {
       "id": "e72ffb3ed23ab824aab982aa",
       "module": "EstimateToolViewV2.jsx",
       "ui": {
@@ -42880,27 +42849,6 @@
       "status": "unmapped",
       "relocatedFrom": "f17ded439c97e6796f6ec196",
       "relocationReview": "PR #4714 admin auto-refresh reliability, 2026-09-24: source review plus focused owed-queue pagination stability, polling, stale-response, and mutation-error regressions. The unchanged first-page commitments GET moved into readCommitmentWalk so initial, Retry, post-action, and visible-page refreshes share request ownership."
-    },
-    {
-      "id": "fd37774211eff4c4ac3564ef",
-      "module": "BlogPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/BlogPage.jsx",
-        "line": 562,
-        "handler": "handleRegenerateImage"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/content/blog/:param/regenerate-image",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "xiNQLBK_ErFeNaQNIba99RhI9xFglqYhZW58xOCIifI",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "AwHz_q209F8bSAlbxj4TL3uwK2ghUKhQJJ0xNoG55i0",
-      "exception": {
-        "review": "Blog picture variety (#7997, 2026-11-19): the editor's Regenerate image call now sends the selected post_type in its body.",
-        "reason": "Existing editor POST to /admin/content/blog/:id/regenerate-image. Endpoint and method are unchanged; the new optional body field post_type lets the route refuse, before the paid image call, an unsaved selection that would make the post an identification post. The route also refuses before the image call while featured_image_url cannot hold a generated picture (varchar(255) in production). No Intelligence Bar tool maps this paid image action."
-      }
     },
     {
       "id": "fd50f45b8062a03901cf62cd",

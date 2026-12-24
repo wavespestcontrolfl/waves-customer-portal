@@ -2506,6 +2506,14 @@
     "approval": "ui_confirm",
     "scope": "none"
   },
+  "hold_newsletter": {
+    "module": "newsletter-hold-tools.js",
+    "domain": "comms",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
   "open_blog_preview": {
     "module": "blog-publish-tools.js",
     "domain": "content",

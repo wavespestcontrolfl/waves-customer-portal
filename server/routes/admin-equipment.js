@@ -182,7 +182,7 @@ router.get('/equipment', async (req, res, next) => {
         hours_until_service: hoursUntilService,
         maintenance_due: hoursUntilService !== null && hoursUntilService <= 10,
         maintenance_overdue: hoursUntilService !== null && hoursUntilService <= 0,
-        photoUrl: await equipmentPhotos.photoFor({ name: eq.name, photo_s3_key: photoKey }),
+        photoUrl: await equipmentPhotos.equipmentPhotoFor({ name: eq.name, photo_s3_key: photoKey }),
       };
     }));
 

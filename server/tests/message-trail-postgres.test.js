@@ -25,6 +25,7 @@ jest.setTimeout(60000);
     for (const { id, email } of made) {
       await db('email_suppressions').where({ email }).del();
       await db('email_messages').where({ recipient_id: id }).del();
+      await db('receipt_delivery_jobs').whereIn('invoice_id', db('invoices').select('id').where({ customer_id: id })).del();
       for (const table of ['service_report_deliveries', 'estimates', 'service_records', 'sms_log', 'messaging_audit_log', 'invoices', 'appointment_reminders', 'scheduled_services', 'property_notification_prefs', 'customer_properties', 'notification_prefs', 'property_preferences']) await db(table).where({ customer_id: id }).del();
       await db('customers').where({ id }).del();
     }
@@ -196,6 +197,171 @@ jest.setTimeout(60000);
     await db('notifications').insert({ recipient_type: 'customer', recipient_id: c.id, category: 'service', title: 'Service completed', body: 'x', read_at: new Date(), metadata: JSON.stringify({ pushState: 'accepted' }) });
     expect((await trace(c, 'report')).tries).toEqual([expect.objectContaining({ by: 'app notice', what: 'Service completed', result: 'sent to their phone', opened: true })]);
     await db('notifications').where({ recipient_id: c.id }).del();
+  });
+
+  const audit = (customer, over) => db('messaging_audit_log').insert({ customer_id: customer.id, to_hash: 'x', to_last4: '0000', audience: 'customer', purpose: 'appointment', channel: 'sms', body_hash: 'x', provider: 'twilio', provider_message_id: `SM${randomUUID()}`, sent_at: new Date(), ...over });
+  const type = (name, more) => ({ metadata: JSON.stringify({ original_message_type: name, ...more }) });
+  async function paidInvoice(customer, over) {
+    const id = randomUUID();
+    await db('invoices').insert({ id, customer_id: customer.id, invoice_number: `T-${id.slice(0, 8)}`, token: randomUUID(), status: 'paid', paid_at: new Date(), total: 10, subtotal: 10, ...over });
+    return { id, name: `T-${id.slice(0, 8)}` };
+  }
+  async function visitIn(customer, days, reminder) {
+    const { etDateString, addETDays } = require('../utils/datetime-et');
+    const [visit] = await db('scheduled_services').insert({ customer_id: customer.id, scheduled_date: etDateString(addETDays(new Date(), days)), window_start: '09:00', window_end: '10:00', service_type: 'Pest Control', status: 'confirmed' }).returning('id');
+    await db('appointment_reminders').where({ scheduled_service_id: visit.id }).del();
+    await db('appointment_reminders').insert({ customer_id: customer.id, source: 'admin', scheduled_service_id: visit.id, service_type: 'Pest Control', appointment_time: addETDays(new Date(), days), created_at: addETDays(new Date(), -30), ...reminder });
+    return visit.id;
+  }
+
+  test('only a confirmation counts as one: a move or a welcome text does not, and an app confirmation does', async () => {
+    const c = await person();
+    for (const name of ['appointment_rescheduled', 'reschedule_series_confirmation', 'auto_new_recurring', 'rain_out_moved_v3']) await audit(c, type(name));
+    await audit(c, { purpose: 'appointment_confirmation', ...type('appointment_rescheduled') });
+    expect((await trace(c, 'confirmation')).tries).toEqual([]);
+    await audit(c, { purpose: 'appointment_confirmation', ...type('confirmation') });
+    await audit(c, type('appointment_recurring_placement_confirmed'));
+    await audit(c, { purpose: 'appointment_confirmation', channel: 'push', provider: 'push', provider_message_id: 'push:1', ...type('appointment_confirmation') });
+    expect((await trace(c, 'confirmation')).tries.map((t) => t.by).sort()).toEqual(['app notice', 'text', 'text']);
+  });
+
+  test('a visit summary that carried the receipt or the bill counts for it', async () => {
+    const c = await person();
+    await audit(c, { purpose: 'service_completion', ...type('visit_summary', { visit_summary_billing_link: 'receipt' }) });
+    await audit(c, { purpose: 'service_completion', ...type('visit_summary', { visit_summary_billing_link: 'pay_link' }) });
+    await audit(c, { purpose: 'service_completion', ...type('visit_summary') });
+    for (const [kind, n] of [['receipt', 1], ['bill', 1], ['report', 3]]) expect((await trace(c, kind)).tries).toHaveLength(n);
+  });
+
+  test('each try names the one record it was for, and says when that was not saved', async () => {
+    const c = await person();
+    const [first, second] = [await paidInvoice(c), await paidInvoice(c)];
+    await audit(c, { purpose: 'payment_receipt', invoice_id: first.id, provider_error: 'Twilio 30003', sent_at: null });
+    await email(c, 'invoice.receipt', { status: 'delivered', trigger_event_id: `invoice_receipt:${second.id}` });
+    await audit(c, { purpose: 'payment_receipt' });
+    const { tries } = await trace(c, 'receipt');
+    expect(tries.find((t) => t.result === 'not delivered').about).toContain(first.name);
+    expect(tries.find((t) => t.by === 'email').about).toContain(second.name);
+    expect(tries.find((t) => t.result.startsWith('sent')).about).toMatch(/not saved/);
+  });
+
+  test('an email with no clear answer is not called failed, and one that will be tried again says when', async () => {
+    const c = await person();
+    await email(c, 'invoice.receipt', { status: 'failed', error_message: 'socket hang up', provider_handoff_phase: 'started', provider_handoff_attempt_token: randomUUID() });
+    expect((await trace(c, 'receipt')).tries[0]).toMatchObject({ result: 'cannot tell', note: expect.stringMatching(/may or may not/) });
+    await db('email_messages').where({ recipient_id: c.id }).update({ provider_retry_next_at: new Date(Date.now() + 3600000), provider_retry_count: 1 });
+    expect((await trace(c, 'receipt')).tries[0]).toMatchObject({ result: 'waiting to go', note: expect.stringMatching(/tries again/) });
+    await db('email_messages').where({ recipient_id: c.id }).update({ provider_retry_next_at: null, provider_retry_count: 0, provider_handoff_phase: null, provider_handoff_attempt_token: null });
+    expect((await trace(c, 'receipt')).tries[0].result).toBe('not delivered');
+  });
+
+  test('a reminder that is weeks away is not due yet, and a visit with no arrival time is not blamed on another visit', async () => {
+    const c = await person();
+    await visitIn(c, 20);
+    const far = await trace(c, 'reminder');
+    expect(far.records[0]).toMatchObject({ due: 'not yet', because: expect.stringMatching(/3 days before/), three_day_reminder: expect.stringMatching(/^not due yet/), day_before_reminder: expect.stringMatching(/^not due yet/) });
+    const near = await person();
+    await visitIn(near, 2);
+    expect((await trace(near, 'reminder')).records[0]).toMatchObject({ due: 'yes', three_day_reminder: 'due now, not sent yet', day_before_reminder: expect.stringMatching(/^not due yet/) });
+    const past = await person();
+    await visitIn(past, -1);
+    expect((await trace(past, 'reminder')).records[0].day_before_reminder).toMatch(/never sent/);
+    const open = await person();
+    await visitIn(open, 5, { windows_preclosed: true, suppressed_by_sibling: true, confirmation_sent: true, reminder_72h_sent: true, reminder_24h_sent: true });
+    expect((await trace(open, 'reminder')).records[0]).toMatchObject({ due: 'no', because: expect.stringMatching(/no arrival time/) });
+  });
+
+  test("on the visit's own day no day-before reminder is due, and a same-day booking owed none", async () => {
+    const { etDateString } = require('../utils/datetime-et');
+    const c = await person();
+    await visitIn(c, 0);
+    // The last minute of today, so the visit is still ahead whatever the hour.
+    const tonight = require('../utils/datetime-et').parseETDateTime(`${etDateString()}T23:59`);
+    await db('appointment_reminders').where({ customer_id: c.id }).update({ appointment_time: tonight, created_at: new Date() });
+    expect((await trace(c, 'reminder')).records[0]).toMatchObject({ due: 'no', because: expect.stringMatching(/same day/), day_before_reminder: 'not due: booked for the same day' });
+    await db('appointment_reminders').where({ customer_id: c.id }).update({ created_at: new Date(Date.now() - 26 * 3600000) });
+    expect((await trace(c, 'reminder')).records[0]).toMatchObject({ due: 'yes', day_before_reminder: 'never sent, and its time has passed' });
+  });
+
+  test('an app notice that did not go is never called a text', async () => {
+    const c = await person();
+    const push = (over) => audit(c, { purpose: 'appointment_confirmation', channel: 'push', provider: 'push', provider_message_id: null, sent_at: null, ...type('appointment_confirmation'), ...over });
+    await push({ blocked_code: 'PROVIDER_FAILURE', provider_error: 'push_unavailable' });
+    await push({ blocked_code: 'PUSH_IN_FLIGHT', provider_error: 'push_in_flight' });
+    const { tries } = await trace(c, 'confirmation');
+    expect(tries.map((t) => t.by)).toEqual(['app notice', 'app notice']);
+    expect(tries.map((t) => t.result).sort()).toEqual(['cannot tell', 'not delivered']);
+    expect(JSON.stringify(tries)).not.toMatch(/text service|number_ending/);
+  });
+
+  test("a receipt's record says what its own send queue recorded", async () => {
+    const c = await person();
+    const { id } = await paidInvoice(c);
+    const job = (row) => db('receipt_delivery_jobs').insert({ invoice_id: id, source: 'test', ...row }).onConflict('invoice_id').merge();
+    await job({ status: 'completed', sms_result: JSON.stringify({ sent: false, reason: 'receipt_texts_opted_out' }), email_result: JSON.stringify({ ok: false, error: 'No receipt recipient email' }) });
+    let [record] = (await trace(c, 'receipt')).records;
+    expect(record.because).toMatch(/switched off receipt texts.*no email address/i);
+    // A text's reason is never read as an email's: "blocked" is not their email provider refusing us.
+    await job({ status: 'completed', sms_result: JSON.stringify({ sent: false, reason: 'SMS blocked', code: 'SUPPRESSED_NON_MOBILE' }), email_result: JSON.stringify({ ok: true }) });
+    [record] = (await trace(c, 'receipt')).records;
+    expect(record.text_leg).toBe('The number is a landline or cannot receive texts.');
+    expect(record).not.toHaveProperty('email_leg');
+    await job({ status: 'completed', sms_result: JSON.stringify({ sent: false, reason: 'SMS blocked' }), email_result: JSON.stringify({ ok: true }) });
+    [record] = (await trace(c, 'receipt')).records;
+    expect(record.text_leg).toMatch(/^The text did not go/);
+    await job({ status: 'completed', sms_result: JSON.stringify({ sent: true }), email_result: JSON.stringify({ ok: false, error: 'No receipt recipient email' }) });
+    [record] = (await trace(c, 'receipt')).records;
+    expect(record.because).toBeUndefined();
+    expect(record.email_leg).toMatch(/no email address/i);
+    await job({ status: 'queued', next_attempt_at: new Date(Date.now() + 3600000), sms_result: null, email_result: null });
+    [record] = (await trace(c, 'receipt')).records;
+    expect(record.waiting_to_send).toMatch(/ET$/);
+  });
+
+  test('email today is judged at the address and by the settings the sender uses', async () => {
+    const c = await person({ email: null });
+    const today = async (kind) => (await trace(c, kind)).would_it_go_today.email;
+    const prefs = (over) => db('notification_prefs').where({ customer_id: c.id }).update(over);
+    expect(await today('receipt')).toMatchObject({ allowed: false, reason: expect.stringMatching(/No email address/) });
+    await prefs({ billing_email: `billing-${c.id}@example.invalid` });
+    for (const kind of ['receipt', 'bill']) expect(await today(kind)).toMatchObject({ allowed: true, goes_to: expect.stringMatching(/billing email/) });
+    await prefs({ payment_receipt: false });
+    expect(await today('receipt')).toMatchObject({ allowed: false, reason: expect.stringMatching(/switched off/) });
+    expect(await today('bill')).toMatchObject({ allowed: true });
+    const d = await person();
+    await db('notification_prefs').where({ customer_id: d.id }).update({ service_completed: false });
+    expect((await trace(d, 'report')).would_it_go_today.email).toMatchObject({ allowed: false, reason: expect.stringMatching(/switched off/) });
+    await db('estimates').insert({ customer_id: c.id, status: 'draft', token: randomUUID(), customer_email: `other-${c.id}@example.invalid`, monthly_total: 50, annual_total: 600 });
+    expect(await today('estimate')).toMatchObject({ allowed: true, goes_to: expect.stringMatching(/estimate's own/) });
+  });
+
+  test('a report nobody could be emailed says why, not that our mail service failed', async () => {
+    const c = await person();
+    const { etDateString } = require('../utils/datetime-et');
+    const id = randomUUID();
+    await db('service_records').insert({ id, customer_id: c.id, service_date: etDateString(), service_type: 'Pest Control', report_generated_at: new Date(), report_view_token: randomUUID(), report_template_version: 'service_report_v1' });
+    await db('service_report_deliveries').insert({ service_record_id: id, customer_id: c.id, channel: 'email', status: 'skipped', last_error: 'Suppressed: customer opted out of service report email' });
+    expect((await trace(c, 'report')).records[0].because).toMatch(/switched off report emails/);
+    await db('service_report_deliveries').where({ service_record_id: id }).update({ last_error: 'No service report recipient email' });
+    expect((await trace(c, 'report')).records[0].because).toMatch(/no email address/i);
+  });
+
+  test('an estimate the bar refuses to send is never offered, and a draft bill that once went out is not called unsent', async () => {
+    const c = await person();
+    const estimate = (over) => db('estimates').insert({ customer_id: c.id, status: 'draft', token: randomUUID(), monthly_total: 50, annual_total: 600, ...over });
+    await estimate({ status: 'scheduled', scheduled_at: new Date(Date.now() + 86400000) });
+    await estimate({ status: 'send_failed' });
+    let { records } = await trace(c, 'estimate');
+    expect(records.map((r) => r.send_again)).toEqual([undefined, undefined]);
+    expect(records.map((r) => r.note).sort()).toEqual([expect.stringMatching(/earlier send .* failed/), expect.stringMatching(/already scheduled/)]);
+    await db('estimates').where({ customer_id: c.id }).del();
+    await estimate({});
+    ({ records } = await trace(c, 'estimate'));
+    expect(records[0].send_again).toMatchObject({ first: 'send_estimate' });
+    await paidInvoice(c, { status: 'draft', paid_at: null, email_sent_at: new Date(), sent_at: new Date() });
+    const [bill] = (await trace(c, 'bill')).records;
+    expect(bill.because).toBeUndefined();
+    expect(bill.note).toMatch(/went out before/);
   });
 
   test('nothing sent and nothing stopping it: no reason is on file', async () => {

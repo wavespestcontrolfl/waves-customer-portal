@@ -192,6 +192,8 @@ function resolveTreatedAreas(bcData, data, boraCareApps = []) {
     : [];
   const fromApps = cleanList(appAreas, 4);
   if (fromApps.length) return fromApps;
+  // The visit's own areas, unless another product was used on it: they can be that product's.
+  if ((data?.applications?.length || 0) > boraCareApps.length) return [];
   return cleanList(data?.areasServiced || data?.serviceAreas, 8);
 }
 
@@ -205,12 +207,9 @@ function classifyVisitTreatmentState(data, bcData, boraCareApps) {
   return hasAnyApp ? 'unknown' : 'inspection';
 }
 
-function resolveConfirmedAtticSqFt(bcData, service, data) {
-  const rawAttic = positiveNum(
-    bcData?.atticFloorSqFt
-      ?? service?.area_serviced_sqft
-      ?? data?.serviceRecord?.area_serviced_sqft,
-  );
+// Only the attic the technician measured: the visit's general "area serviced" can be bare wood anywhere.
+function resolveConfirmedAtticSqFt(bcData) {
+  const rawAttic = positiveNum(bcData?.atticFloorSqFt);
   return rawAttic != null ? Math.round(rawAttic) : null;
 }
 
@@ -289,7 +288,7 @@ function buildBoraCareSummary({ data = {}, service = null } = {}) {
     ...copy,
     inspectionOnly: state === 'inspection',
     treatmentState: state,
-    confirmedAtticSqFt: resolveConfirmedAtticSqFt(bcData, service, data),
+    confirmedAtticSqFt: resolveConfirmedAtticSqFt(bcData),
     ...resolveTreatmentDetails(bcData, boraCareApps, state),
     targetOrganism: resolveTargetOrganism(bcData, boraCareApps[0] || null),
     treatedAreas: state === 'unknown' ? [] : resolveTreatedAreas(bcData, data, boraCareApps),
@@ -322,14 +321,14 @@ async function serviceRecordHasBoraCareProduct(serviceId, knex) {
 }
 
 async function boraCareSummaryPdfSignature(service, knex = null) {
-  if (isBoraCareReportVisit({ service })) return '-bc1';
+  if (isBoraCareReportVisit({ service })) return '-bc2';
   if (!service?.id || !knex) return '';
   const serviceData = readServiceData({}, service);
   const identifiers = readVisitIdentifiers({}, service, serviceData);
   if (isExcludedBoraCareVisit(identifiers, serviceData, {})) return '';
   const effectiveLine = identifiers.serviceLine || detectServiceLine(identifiers.serviceType);
   if (effectiveLine !== 'termite') return '';
-  return (await serviceRecordHasBoraCareProduct(service.id, knex)) ? '-bc1' : '';
+  return (await serviceRecordHasBoraCareProduct(service.id, knex)) ? '-bc2' : '';
 }
 
 module.exports = {

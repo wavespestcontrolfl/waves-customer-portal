@@ -34,8 +34,7 @@ import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { SearchInput } from "../../components/ui/SearchInput";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { createPortal } from "react-dom";
-import { ActionFeedback, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Badge, Button, Card, Switch, Table, TBody, TD, TH, THead, TR, UiSurface, cn } from "../../components/ui";
+import { ActionFeedback, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Badge, Button, Card, Field, Select, Switch, UiSurface, cn } from "../../components/ui";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -69,6 +68,35 @@ function testSendAnswer(results = [], toEmail) {
   if (failed) parts.push(`${count(failed, "step", "steps")} could not be sent.`);
   if (empty) parts.push(`${count(empty, "step has", "steps have")} no content yet.`);
   return { text: parts.join(" "), error: failed > 0 || sent === 0 };
+}
+
+// What a row says under its name: only what needs a look, or who is in it.
+function rowNote(t) {
+  if (t.step_count === 0) return { text: "No steps", alert: true };
+  if (!t.has_local_content) return { text: "Nothing to send yet", alert: true };
+  const waiting = t.enrollment_counts?.active || 0;
+  return waiting > 0 ? { text: `${waiting} ${waiting === 1 ? "person" : "people"} partway through` } : null;
+}
+
+// One sequence: its name, Send and Edit, then the switch. On a phone the switch sits beside the
+// name and the two buttons share the line under it. Every part has its own place in the grid, so
+// the switch and Edit line up down the list whether or not a row has Send.
+// Send is offered only when the sequence is on and has something to send.
+function AutomationRow({ template: t, onToggle, onSend, onEdit }) {
+  const note = rowNote(t);
+  return (
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-hairline border-zinc-200 px-4 py-3 last:border-b-0 md:grid-cols-[minmax(0,1fr)_auto_auto]">
+      <div className="col-start-1 row-start-1 min-w-0">
+        <div className="text-14 font-medium text-zinc-900">{t.name}</div>
+        {note && <div className={cn("text-14", note.alert ? "text-alert-fg" : "text-ink-secondary")}>{note.text}</div>}
+      </div>
+      <div className="col-span-full row-start-2 flex gap-2 [&>*]:flex-1 md:col-start-2 md:col-end-3 md:row-start-1 md:[&>*]:flex-none">
+        {t.enabled && t.has_local_content && <Button onClick={() => onSend(t)}>Send</Button>}
+        <Button onClick={() => onEdit(t.key)}>Edit</Button>
+      </div>
+      <Switch aria-label={t.name} checked={!!t.enabled} onChange={() => onToggle(t)} className="col-start-2 row-start-1 md:col-start-3" />
+    </li>
+  );
 }
 
 export default function EmailAutomationsPanelV2() {
@@ -116,22 +144,6 @@ export default function EmailAutomationsPanelV2() {
   // badges and switches) to this panel and to the dialogs it portals.
   return (
     <UiSurface density="comfortable" className="space-y-4">
-      {" "}
-      <div className="flex items-center justify-between">
-        {" "}
-        <div>
-          {" "}
-          <h2 className="text-18 font-medium text-zinc-900">
-            Automations
-          </h2>{" "}
-          <p className="text-14 text-ink-secondary mt-0.5">
-            Transactional email sequences sent via SendGrid. Each template has
-            one or more steps; the runner ticks every minute and fires steps per
-            their delay. Unsubscribe / bounce / spam events cancel active
-            enrollments automatically.
-          </p>{" "}
-        </div>
-      </div>
       {dialog}
       {toast && <ActionFeedback error>{toast}</ActionFeedback>}
       {loadError && <ActionFeedback error onRetry={load}>Could not load automations.</ActionFeedback>}
@@ -142,84 +154,11 @@ export default function EmailAutomationsPanelV2() {
       )}
       {templates.length > 0 && (
         <Card className="p-0 overflow-hidden">
-          <Table layout="records">
-            <THead>
-              <TR>
-                <TH>Name</TH>
-                <TH>Group</TH>
-                <TH>Steps</TH>
-                <TH>Active</TH>
-                <TH>Enabled</TH>
-                <TH></TH>
-              </TR>
-            </THead>
-            <TBody>
-              {templates.map((t) => {
-                const activeCount = t.enrollment_counts?.active || 0;
-                return (
-                  <TR key={t.key}>
-                    <TD data-label="Name"><div className="min-w-0">
-                      {" "}
-                      <div className="text-14 font-medium text-zinc-900">
-                        {t.name}
-                      </div>{" "}
-                      <div className="text-14 text-ink-tertiary">
-                        {t.description}
-                      </div>{" "}</div>
-                    </TD>
-                    <TD data-label="Group"><div className="min-w-0">
-                      {" "}
-                      <Badge tone="neutral">
-                        {t.asm_group}
-                      </Badge>{" "}</div>
-                    </TD>
-                    <TD data-label="Steps"><div className="min-w-0">
-                      {" "}
-                      <span className="u-nums text-zinc-900 mr-2">
-                        {t.step_count}
-                      </span>
-                      {t.step_count === 0 && (
-                        <Badge tone="alert">No steps — won't send</Badge>
-                      )}</div>
-                    </TD>
-                    <TD data-label="Active" className="u-nums text-ink-secondary">
-                      {activeCount}
-                    </TD>
-                    <TD data-label="Enabled"><div className="min-w-0">
-                      {" "}
-                      <Switch
-                        aria-label={t.name}
-                        checked={!!t.enabled}
-                        onChange={() => toggleEnabled(t)}
-                      />{" "}</div>
-                    </TD>
-                    <TD className="text-right whitespace-nowrap">
-                      {" "}
-                      <Button
-                        className="mr-2"
-                        disabled={!t.enabled || !t.has_local_content}
-                        title={
-                          !t.enabled
-                            ? "Enable this automation first"
-                            : !t.has_local_content
-                              ? "No enabled step has content yet — there is nothing to send"
-                              : undefined
-                        }
-                        onClick={() => setSendTemplate(t)}
-                      >
-                        Send
-                      </Button>{" "}
-                      <Button
-                        onClick={() => setSelectedKey(t.key)}
-                      >
-                        Edit steps
-                      </Button>{" "}
-                    </TD>
-                  </TR>
-                );
-              })}
-            </TBody>
-          </Table>
+          <ul className="m-0 list-none p-0">
+            {templates.map((t) => (
+              <AutomationRow key={t.key} template={t} onToggle={toggleEnabled} onSend={setSendTemplate} onEdit={setSelectedKey} />
+            ))}
+          </ul>
         </Card>
       )}
       {selectedKey && (
@@ -413,92 +352,38 @@ function SendAutomationModal({ template, onClose, onSent }) {
     }
   };
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[120] flex items-start justify-center bg-black/40 overflow-y-auto p-0 sm:p-4"
-      onClick={onClose}
-    >
-      {" "}
-      <div
-        className="bg-white border-hairline border-zinc-300 rounded-none sm:rounded-sm shadow-xl w-full min-h-full sm:min-h-0 max-w-none sm:max-w-lg my-0 sm:my-8 box-border pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {" "}
-        <div className="p-5 border-b border-hairline border-zinc-200 flex items-start justify-between gap-3">
-          {" "}
-          <div>
-            {" "}
-            <h3 className="text-16 font-medium text-zinc-900">
-              Send "{template.name}"
-            </h3>{" "}
-            <p className="text-14 text-ink-secondary mt-0.5">
-              Enrolls the customer in this sequence — step 1 sends on its
-              configured delay. Customers need an email on file.
-            </p>{" "}
-          </div>{" "}
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-ink-tertiary hover:text-zinc-900 text-14"
-          >
-            ×
-          </button>{" "}
-        </div>{" "}
-        <div className="p-5 space-y-3">
-          <div className="flex gap-2">
+  return (
+    <Dialog open onClose={onClose}>
+      <DialogHeader>
+        <DialogTitle>Send "{template.name}"</DialogTitle>
+      </DialogHeader>
+      <DialogBody className="space-y-3">
+          <div className="flex gap-2 [&>*]:flex-1">
             {[
               { key: "single", label: "One customer" },
               { key: "segment", label: "Segment" },
-            ].map((m) => {
-              const active = mode === m.key;
-              return (
-                <button
-                  key={m.key}
-                  type="button"
-                  onClick={() => setMode(m.key)}
-                  aria-current={active ? "page" : undefined}
-                  className={
-                    "ui-btn-secondary h-8 px-3 rounded-sm border-hairline text-14 font-medium uppercase tracking-label u-focus-ring " +
-                    (active
-                      ? "bg-zinc-900 text-white border-zinc-900"
-                      : "bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50")
-                  }
-                >
-                  {m.label}
-                </button>
-              );
-            })}
+            ].map((m) => (
+              <Button key={m.key} type="button" aria-pressed={mode === m.key} onClick={() => setMode(m.key)}>
+                {m.label}
+              </Button>
+            ))}
           </div>
           {mode === "segment" && (
             <>
-              <div>
-                <label className="block text-14 uppercase tracking-label text-ink-secondary mb-1">
-                  Who
-                </label>
-                <select
-                  value={scope}
-                  onChange={(e) => setScope(e.target.value)}
-                  className="w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-14 text-zinc-900"
-                >
+              <Field label="Who">
+                <Select value={scope} onChange={(e) => setScope(e.target.value)}>
                   {SEGMENT_SCOPE_OPTIONS.map((o) => (
                     <option key={o.value} value={o.value}>{o.label}</option>
                   ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-14 uppercase tracking-label text-ink-secondary mb-1">
-                  Location
-                </label>
-                <select
-                  value={locationId}
-                  onChange={(e) => setLocationId(e.target.value)}
-                  className="w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-14 text-zinc-900"
-                >
+                </Select>
+              </Field>
+              <Field label="Location">
+                <Select value={locationId} onChange={(e) => setLocationId(e.target.value)}>
                   {SEGMENT_LOCATION_OPTIONS.map((o) => (
                     <option key={o.value} value={o.value}>{o.label}</option>
                   ))}
-                </select>
-              </div>
+                </Select>
+              </Field>
               {preview && !preview.overCap && preview.count > 0 && (
                 <div className="text-14 text-zinc-900 border-hairline border-zinc-200 rounded-sm px-3 py-2.5">
                   <span className="u-nums font-medium">{preview.count}</span>{" "}
@@ -519,12 +404,12 @@ function SendAutomationModal({ template, onClose, onSent }) {
             </>
           )}
           {mode === "single" && (selected ? (
-            <div className="flex items-center justify-between border-hairline border-zinc-200 rounded-sm px-3 py-2.5">
+            <div className="flex items-center justify-between gap-3 border-hairline border-zinc-200 rounded-sm px-3 py-2.5">
               <div className="min-w-0">
                 <div className="text-14 font-medium text-zinc-900 truncate">
                   {customerName(selected)}
                 </div>
-                <div className="text-14 text-ink-secondary truncate">
+                <div className={cn("text-14 truncate", selected.email ? "text-ink-secondary" : "text-alert-fg")}>
                   {selected.email || "No email on file"}
                 </div>
               </div>
@@ -574,17 +459,9 @@ function SendAutomationModal({ template, onClose, onSent }) {
               )}
             </>
           ))}
-          {result && (
-            <div
-              className={cn(
-                "text-14",
-                result.ok ? "text-zinc-900" : "text-alert-fg",
-              )}
-            >
-              {result.text}
-            </div>
-          )}
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-hairline border-zinc-200">
+          {result && <ActionFeedback error={!result.ok}>{result.text}</ActionFeedback>}
+      </DialogBody>
+      <DialogFooter>
             <Button variant="ghost" onClick={onClose}>
               Close
             </Button>
@@ -592,11 +469,6 @@ function SendAutomationModal({ template, onClose, onSent }) {
               <Button
                 onClick={send}
                 disabled={!selected || !selected.email || sending}
-                title={
-                  selected && !selected.email
-                    ? "This customer has no email on file"
-                    : undefined
-                }
               >
                 {sending ? "Sending…" : "Send"}
               </Button>
@@ -608,14 +480,11 @@ function SendAutomationModal({ template, onClose, onSent }) {
               </Button>
             ) : (
               <Button onClick={runPreview} disabled={previewing}>
-                {previewing ? "Counting…" : "Preview count"}
+                {previewing ? "Counting…" : "Count"}
               </Button>
             )}
-          </div>
-        </div>{" "}
-      </div>{" "}
-    </div>,
-    document.body,
+      </DialogFooter>
+    </Dialog>
   );
 }
 

@@ -65,6 +65,17 @@ describe('StripeService.charge settlement moment', () => {
     expect(inserted).toMatchObject({ status: 'processing' });
     expect(JSON.parse(inserted.metadata)).not.toHaveProperty('settled_event_at');
   });
+
+  test('a refused card is saved on the second try when the first one hits a database error', async () => {
+    const StripeService = load({ intent: null });
+    stripeClient.paymentIntents.create.mockRejectedValue(Object.assign(new Error('Your card has been declined.'), {
+      type: 'StripeCardError', code: 'card_declined', decline_code: 'stolen_card', payment_intent: { id: 'pi_3', status: 'requires_payment_method' },
+    }));
+    require('../models/db').transaction.mockRejectedValueOnce(new Error('connection lost'));
+    const err = await StripeService.charge('cust-1', 89, 'WaveGuard Monthly', {}, 'autopay_retry_pay-1_1').catch((e) => e);
+    expect(err.paymentRecord).toMatchObject({ status: 'failed', payment_method_id: 'pm-1' });
+    expect(JSON.parse(err.paymentRecord.metadata).stripe_decline).toMatchObject({ decline_code: 'stolen_card' });
+  });
 });
 
 // The saved-card invoice charge takes no PaymentIntent advisory lock, so the

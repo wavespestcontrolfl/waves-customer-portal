@@ -149,8 +149,10 @@ async function raiseAdminAlertWithReopen(category, title, body, opts = {}) {
 // The metadata of every open (not auto-cleared) admin row under a dedupe-key
 // prefix, for a caller that must know what a standing alert is about before
 // closing it.
-async function openAdminAlertMetadata(conn, prefix) {
+// undone: only bells nobody (staff or a check) has closed.
+async function openAdminAlertMetadata(conn, prefix, { undone = false } = {}) {
   const rows = await openAdminAlertQuery(conn, prefix)
+    .modify((query) => { if (undone) query.whereNull('done_at'); })
     .select('metadata');
   return rows.map((r) => (typeof r.metadata === 'string' ? JSON.parse(r.metadata) : r.metadata) || {});
 }

@@ -1,7 +1,7 @@
 /**
  * Starter pictures for the products and the equipment we use (owner 2026-12-22: "add the photos for all"), for staff screens only.
- * Shop photos of the containers, from solutionsstores.com or the maker (us.envu.com), kept small in assets/product-thumbs. A photo the office takes
- * (product-photos.js) always wins. Customer pages use the in-house renders (assets/product-images), never these.
+ * Shop photos of the containers, from solutionsstores.com or the maker (us.envu.com), kept small in assets/product-thumbs. They are the only
+ * pictures a product shows; a photo the office takes of a machine (product-photos.js) wins over its picture here. Customer pages use the in-house renders (assets/product-images), never these.
  *
  * A file is named for the product: `headway-g.webp` is Headway G. A catalog name gets it only when what follows is a
  * plain word or a size, so another formulation (Headway G, Acelepryn G) never borrows the wrong picture.
@@ -11,6 +11,8 @@ const fs = require('fs');
 const path = require('path');
 
 const DIR = path.join(__dirname, '..', 'assets', 'product-thumbs');
+// The same pictures, large enough to read the label. Not every picture has one yet.
+const LARGE_DIR = path.join(__dirname, '..', 'assets', 'product-pictures-large');
 const PLAIN_WORDS = new Set(['omri', 'insecticide', 'herbicide', 'fungicide', 'termiticide', 'turf', 'brand', 'plant', 'soluble', 'post',
   'halosulfuron', 'dithiopyr', 'crabgrass', 'granular', 'bait', 'sprayable', 'liquid', 'tablets', 'station', 'atbs', 'concentrate', 'igr', 'intrinsic']);
 // Catalog names that start another way than the file's own name.
@@ -18,6 +20,7 @@ const ALSO = {
   'mosquito-dunks': ['summit mosquito dunk', 'mosquito dunks', 'mosquito dunk'],
   in2care: ['in2care mosquito station'],
   'strobe-pro-sc': ['quali pro strobe pro sc'],
+  'advance-termite-inspection-cartridge': ['advance termite inspection cartridge tic'],
   'advance-station': ['advance termite bait station'],
   'gentrol-complete': ['gentrol complete ec3'],
   'bifen-it': ['bifen i t'],
@@ -91,10 +94,12 @@ const wordsOf = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]+/g
 
 let pictures;
 function load() {
+  if (pictures) return pictures;
+  const large = new Set(fs.readdirSync(LARGE_DIR));
   // Longest first, so Ima-Jet 10 is never answered by Ima-Jet.
-  pictures ??= fs.readdirSync(DIR).filter((file) => file.endsWith('.webp')).sort((a, b) => b.length - a.length).map((file) => {
+  pictures = fs.readdirSync(DIR).filter((file) => file.endsWith('.webp')).sort((a, b) => b.length - a.length).map((file) => {
     const id = file.slice(0, -5);
-    return { names: [wordsOf(id), ...(ALSO[id] || [])], file: path.join(DIR, file), url: null };
+    return { names: [wordsOf(id), ...(ALSO[id] || [])], file: path.join(DIR, file), id, hasLarge: large.has(file), url: null };
   });
   return pictures;
 }
@@ -106,13 +111,22 @@ function fits(name, start) {
   return PLAIN_WORDS.has(next) || /^\d/.test(next);
 }
 
+const dataLink = (file) => `data:image/webp;base64,${fs.readFileSync(file).toString('base64')}`;
+
 // The picture as a data link (about 3 KB), so it needs no address a customer could open. null: no picture.
+// `#name` at its end says a large one exists; a screen asks for that one by name when someone enlarges the picture.
 function productThumb(name) {
   const words = wordsOf(name);
   const picture = load().find((entry) => entry.names.some((start) => fits(words, start)));
   if (!picture) return null;
-  picture.url ??= `data:image/webp;base64,${fs.readFileSync(picture.file).toString('base64')}`;
+  picture.url ??= `${dataLink(picture.file)}${picture.hasLarge ? `#${picture.id}` : ''}`;
   return picture.url;
 }
 
-module.exports = { productThumb };
+// The large picture by that name, or null. Only a name on our own list reaches the disk.
+function largeProductPicture(id) {
+  const picture = load().find((entry) => entry.id === id && entry.hasLarge);
+  return picture ? dataLink(path.join(LARGE_DIR, `${picture.id}.webp`)) : null;
+}
+
+module.exports = { largeProductPicture, productThumb };

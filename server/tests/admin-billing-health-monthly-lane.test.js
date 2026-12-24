@@ -232,6 +232,20 @@ describe('billing-health population queries select the monthly LANE', () => {
     for (const rec of rateScoped) expect(hasLaneSql(rec) || hasMembershipSql(rec)).toBe(true);
   });
 
+  test('the escalated count and list hold every payment whose retries are over, also one ended early', async () => {
+    const payments = [];
+    db.mockImplementation((table) => {
+      const rec = makeRecorder();
+      if (table === 'payments') payments.push(rec);
+      return rec;
+    });
+    await withServer(async (baseUrl) => {
+      for (const path of ['', '/at-risk']) expect((await fetch(`${baseUrl}/admin/billing-health${path}`)).status).toBe(200);
+    });
+    const over = payments.filter((rec) => rec.calls.some(([method, sql]) => method === 'whereRaw' && /retry_count >= 3 OR .*Final retry failed%/.test(sql)));
+    expect(over).toHaveLength(2);
+  });
+
   test('GET /billing-health/at-risk: the no-payment-method list is lane-scoped', async () => {
     await withServer(async (baseUrl) => {
       const res = await fetch(`${baseUrl}/admin/billing-health/at-risk`);

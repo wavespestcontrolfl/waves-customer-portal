@@ -1936,7 +1936,7 @@ describe('update_customer billing type proposals', () => {
 
   test('gate on: a refused billing edit makes no card', async () => {
     process.env.GATE_IB_BILLING_MODE_EDIT = 'true';
-    mockBillingEditProposal.mockResolvedValueOnce({ error: 'Set a per-application fee first.', code: 'billing_mode_rule' });
+    mockBillingEditProposal.mockResolvedValueOnce({ error: 'Set a per-application fee first.', code: 'billing_mode_rule', blocking_visits: [{ id: 'visit-blocking-1' }] });
     scriptModelTurns([
       [{ type: 'tool_use', id: 'tu_1', name: 'update_customer', input: billingCall }],
       [{ type: 'text', text: 'Refused.' }],
@@ -1945,6 +1945,7 @@ describe('update_customer billing type proposals', () => {
       await postQuery(baseUrl, { prompt: 'switch to per application', context: 'customers' });
       expect(mockBillingEditProposal).toHaveBeenCalledWith('c1', billingCall.updates);
       expect(mockCreatePendingAction).not.toHaveBeenCalled();
+      expect(JSON.stringify(mockMessagesCreate.mock.calls[1][0].messages)).toContain('visit-blocking-1');
     });
   });
 

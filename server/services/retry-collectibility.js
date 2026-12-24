@@ -211,6 +211,10 @@ const ATTEMPT_RECOVERY = Object.freeze({ ARMED: 'armed', ENDED: 'ended', NONE: '
 // The note processPaymentRetries appends when it disarms a row without superseding it
 // (lane not monthly, autopay disabled).
 const LADDER_STOPPED_NOTE = 'retry ladder stopped';
+// Retries are over and the payment is still owed: all of them were used, or the sweep ended them early (a card refused for
+// good, or AutoPay switched off).
+const retriesOverSql = (table) => `(${table}.retry_count >= ${MAX_RETRY_RUNGS} OR ${table}.failure_reason LIKE 'Final retry failed%'
+  OR ${table}.failure_reason LIKE '%${LADDER_STOPPED_NOTE}: autopay disabled%')`;
 const metaFlag = (value) => value === true || value === 'true';
 
 function monthlyAttemptRecovery(row) {
@@ -608,6 +612,7 @@ module.exports = {
   hasUnresolvedSiblingStripeOutcome,
   findCollectedMonthlyPayment,
   ATTEMPT_RECOVERY,
+  retriesOverSql,
   monthlyAttemptRecovery,
   monthlyAttemptHasRecovery,
   deriveMonthlyChargeIdempotencyKey,

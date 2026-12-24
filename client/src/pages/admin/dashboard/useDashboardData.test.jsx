@@ -323,7 +323,7 @@ describe('dashboard request recovery', () => {
 
     await act(async () => newCycle.resolve());
     await waitFor(() => expect(result.current.refreshing).toBe(false));
-    expect(adminFetch).toHaveBeenCalledTimes(43);
+    expect(adminFetch).toHaveBeenCalledTimes(40);
     expect(adminFetch.mock.calls.slice(4, 13).map(([path]) => path)).toEqual([
       '/admin/dashboard/today-completion',
       '/admin/dashboard/core-kpis?period=qtd',

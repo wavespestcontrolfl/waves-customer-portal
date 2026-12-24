@@ -61,6 +61,7 @@ import { customerMessageHref } from './customerMessageHref';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { ScheduleAccessSection } from './ScheduleAccess';
 import EmailBouncedNote from './EmailBouncedNote';
+import { VisitAddressAsk } from './AddressAskBox';
 import { useUiDensity } from '../ui';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -363,7 +364,7 @@ export default function MobileAppointmentDetailSheet({
   onCustomerLinked,
   // After Wrong code or Add gate code, refetch the
   // day and resolve to this visit's fresh row (or null) for the Access section.
-  onAccessChanged,
+  onAccessChanged, onAddressChanged,
   // GATE_VISIT_HOLD (the day feed's visitHold): "Customer will call - put on hold" and, for the office, Release hold.
   // onHoldChanged refetches the route after either one.
   visitHold = false,
@@ -1165,7 +1166,7 @@ export default function MobileAppointmentDetailSheet({
           )}
         </section>
 
-        {/* Location */}
+        <VisitAddressAsk visitId={service.id} customerId={service.customerId} status={service.status} onChanged={onAddressChanged} />{/* Location */}
         {service.address && (
           <section className="mt-4 rounded-[14px] border border-[var(--border-default,#d7e4ef)] bg-[var(--surface-primary,white)] p-4">
             <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>

@@ -1,0 +1,3 @@
+[
+  {"id":"c637d5765d5d6f9936c20cbb","module":"shared admin","ui":{"file":"client/src/lib/productPhotos.js","line":35,"handler":"useLargePhoto"},"operation":{"method":"GET","endpoint":"/admin/inventory/photos","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"6Z7SVMxnazHvzeIXcYQ5_KKjOSGmqo9TrLmb-7mnLeQ","tools":[],"evidence":["server/tests/product-photo-route.test.js","server/tests/product-thumbs.test.js","client/src/components/ProductPhoto.test.jsx"],"exception":{"review":"Large stock pictures (owner 2026-12-24): server route tests and client Vitest tests.","reason":"Read-only: the large version of one stock picture, when someone enlarges it. No product fact, price or stock. Changes nothing."}}
+]

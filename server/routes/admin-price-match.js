@@ -10,6 +10,7 @@ const logger = require('../services/logger');
 const draftSvc = require('../services/price-scan/price-match-draft');
 const { runWeeklyScan, throwIfScanFailed } = require('../services/price-scan/weekly-scan');
 const { loadWeek, decide } = require('../services/price-scan/my-list');
+const { findPrices } = require('../services/price-scan/find-prices');
 const { runExclusive } = require('../utils/cron-lock');
 const { formatETDate } = require('../utils/datetime-et');
 
@@ -42,6 +43,18 @@ router.get('/week', async (req, res, next) => {
   try {
     const days = Math.min(365, Math.max(1, Math.floor(Number(req.query.days)) || 30));
     return res.json(await loadWeek({ days }));
+  } catch (err) { return next(err); }
+});
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// GET /api/admin/price-match/search?q=taurus (or ?id=<product>): the prices we hold for a product and its approved generics. Read-only.
+router.get('/search', async (req, res, next) => {
+  try {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const id = UUID_RE.test(String(req.query.id)) ? String(req.query.id).toLowerCase() : null;
+    if (!id && (q.length < 2 || q.length > 100)) return res.status(400).json({ error: 'Type at least two letters of the name, or its EPA or SiteOne number.' });
+    return res.json(await findPrices({ q, id }));
   } catch (err) { return next(err); }
 });
 

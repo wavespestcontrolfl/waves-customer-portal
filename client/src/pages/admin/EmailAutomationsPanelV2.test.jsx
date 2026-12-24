@@ -60,7 +60,7 @@ function stubFetch(detailResponses) {
 }
 
 async function openEditor() {
-  const button = await screen.findByRole('button', { name: 'Edit steps' });
+  const button = await screen.findByRole('button', { name: 'Edit' });
   button.focus();
   fireEvent.click(button);
   return button;
@@ -96,7 +96,7 @@ describe('Automations panel editor', () => {
     expect(screen.getByRole('dialog', { name: 'Welcome sequence' })).toBeInTheDocument();
   });
 
-  it('issues a fresh request when Edit steps is clicked again after a failed load', async () => {
+  it('issues a fresh request when Edit is clicked again after a failed load', async () => {
     const fetchMock = stubFetch([response({ error: 'boom' }, false, 500)]);
     render(<EmailAutomationsPanelV2 />);
     await openEditor();
@@ -258,6 +258,111 @@ describe('Automations panel actions', () => {
     cleanup();
     vi.unstubAllGlobals();
     localStorage.clear();
+  });
+
+  // The list is the sequences and nothing else (owner 2026-12-19 audit): no
+  // heading or paragraph over it, and each row is a name, at most one fact,
+  // the switch and its actions.
+  it('lists each sequence by name with the one fact that needs a look, and offers Send only where it can send', async () => {
+    const row = (name, overrides) => ({ ...TEMPLATE, key: name, name, enrollment_counts: { active: 0 }, ...overrides });
+    stubPanel({ templates: [
+      row('Running', { enrollment_counts: { active: 2 } }),
+      row('One waiting', { enrollment_counts: { active: 1 } }),
+      row('Quiet'),
+      row('Switched off', { enabled: false, enrollment_counts: { active: 4 } }),
+      row('Empty', { step_count: 0, has_local_content: false }),
+      row('Unwritten', { step_count: 2, has_local_content: false }),
+    ] });
+    render(<EmailAutomationsPanelV2 />);
+
+    const rows = (await screen.findAllByRole('listitem')).map((item) => ({
+      text: item.textContent,
+      buttons: within(item).getAllByRole('button').map((b) => b.textContent),
+      on: within(item).getByRole('switch').getAttribute('aria-checked'),
+    }));
+    expect(rows).toEqual([
+      { text: 'Running2 people partway throughSendEdit', buttons: ['Send', 'Edit'], on: 'true' },
+      { text: 'One waiting1 person partway throughSendEdit', buttons: ['Send', 'Edit'], on: 'true' },
+      { text: 'QuietSendEdit', buttons: ['Send', 'Edit'], on: 'true' },
+      { text: 'Switched off4 people partway throughEdit', buttons: ['Edit'], on: 'false' },
+      { text: 'EmptyNo stepsEdit', buttons: ['Edit'], on: 'true' },
+      { text: 'UnwrittenNothing to send yetEdit', buttons: ['Edit'], on: 'true' },
+    ]);
+    // Nothing above the list, and no stored words in it.
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/SendGrid|Onboarding|Sent after sign-up/);
+  });
+
+  it('opens the Send box for the row whose Send was pressed', async () => {
+    stubPanel({ templates: [{ ...TEMPLATE, key: 'other', name: 'Other sequence' }, TEMPLATE] });
+    render(<EmailAutomationsPanelV2 />);
+    const item = (await screen.findByText('Welcome sequence')).closest('li');
+    fireEvent.click(within(item).getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText('Send "Welcome sequence"')).toBeInTheDocument();
+  });
+
+  // The Send box (look PR, 2026-12-24): the shared dialog around the same
+  // safeguards. A segment is sent only as it was counted.
+  const CUSTOMER = { id: 'cust-1', firstName: 'Blake', lastName: 'Sample', email: 'blake@example.invalid' };
+  const openSendBox = async (extra = {}) => {
+    const stub = stubPanel({ writes: {
+      'GET /admin/customers?search=blake&limit=8&suggest=1': response({ customers: [CUSTOMER, { ...CUSTOMER, id: 'cust-2', lastName: 'Noaddress', email: null }] }),
+      ...extra,
+    } });
+    render(<EmailAutomationsPanelV2 />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Send' }));
+    return { ...stub, box: await screen.findByRole('dialog', { name: 'Send "Welcome sequence"' }) };
+  };
+
+  it('opens the Send box as a named dialog that Escape closes, with no paragraph under its title', async () => {
+    const { box } = await openSendBox();
+    expect(box).not.toHaveTextContent(/Enrolls the customer|configured delay|email on file/);
+    expect(within(box).getByRole('button', { name: 'One customer' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('sends one customer the sequence and shows the answer; a customer with no address cannot be sent to', async () => {
+    const { box, fetchMock } = await openSendBox({
+      'POST /admin/automations/templates/welcome/trigger': response({ success: true, enrolled: true, message: 'Welcome sequence — enrolled. Step 1 sends on its configured delay.' }),
+    });
+    const send = () => within(box).getByRole('button', { name: 'Send' });
+    expect(send()).toBeDisabled();
+    fireEvent.change(within(box).getByRole('searchbox', { name: 'Search customer by name' }), { target: { value: 'blake' } });
+    fireEvent.click(await within(box).findByText('Blake Noaddress'));
+    expect(within(box).getByText('No email on file')).toBeInTheDocument();
+    expect(send()).toBeDisabled();
+
+    fireEvent.click(within(box).getByRole('button', { name: 'Change' }));
+    fireEvent.click(await within(box).findByText('Blake Sample'));
+    fireEvent.click(send());
+    expect(await within(box).findByRole('status')).toHaveTextContent('Welcome sequence — enrolled. Step 1 sends on its configured delay.');
+    expect(sent(fetchMock, 'POST', '/admin/automations/templates/welcome/trigger')).toEqual([{ customerId: 'cust-1' }]);
+  });
+
+  it('sends a segment only as it was counted: a changed segment needs a new count', async () => {
+    const { box, fetchMock } = await openSendBox({
+      'POST /admin/automations/templates/welcome/segment-preview': response({ count: 5, cap: 500, overCap: false }),
+      'POST /admin/automations/templates/welcome/segment-send': response({ success: true, message: 'Enrolled 5 customers.' }),
+    });
+    const sends = () => sent(fetchMock, 'POST', '/admin/automations/templates/welcome/segment-send');
+    fireEvent.click(within(box).getByRole('button', { name: 'Segment' }));
+    fireEvent.click(within(box).getByRole('button', { name: 'Count' }));
+    expect(await within(box).findByRole('button', { name: 'Send to 5 customers' })).toBeInTheDocument();
+
+    // Another location: the count is void, so there is nothing to send until it is counted again.
+    fireEvent.change(within(box).getByLabelText('Location'), { target: { value: 'venice' } });
+    await waitFor(() => expect(within(box).queryByRole('button', { name: 'Send to 5 customers' })).not.toBeInTheDocument());
+    expect(sends()).toEqual([]);
+
+    fireEvent.click(within(box).getByRole('button', { name: 'Count' }));
+    fireEvent.click(await within(box).findByRole('button', { name: 'Send to 5 customers' }));
+    expect(await within(box).findByRole('status')).toHaveTextContent('Enrolled 5 customers.');
+    expect(sends()).toEqual([{ segment: { scope: 'customers', locationId: 'venice' }, expectedCount: 5 }]);
+    expect(sent(fetchMock, 'POST', '/admin/automations/templates/welcome/segment-preview')).toEqual([
+      { segment: { scope: 'customers' } },
+      { segment: { scope: 'customers', locationId: 'venice' } },
+    ]);
   });
 
   it('says the list could not load instead of showing an empty one, and Retry loads it', async () => {

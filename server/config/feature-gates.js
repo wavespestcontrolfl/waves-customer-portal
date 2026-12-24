@@ -176,6 +176,7 @@
  *   GATE_IB_PAYOUTS=true (the Intelligence Bar's send_payout and cancel_payout write tools, owner ruling 2026-12-24: the owner login can send Stripe money to the linked bank by running the Banking page's payout handlers (POST /admin/banking/payouts/standard and /instant) in process, or cancel a payout still pending, each on a confirm card (never owner-direct). Needs GATE_IB_PLATFORM. Read at call time via ibPayoutsLive(), strict 'true', dark by default; off = the tools are not offered and a forced call refuses, moving nothing.)
  *   GATE_IB_STAFF_LOGINS=true (the Intelligence Bar's staff_login write tool, owner ruling 2026-12-24: the owner login can add a technician, change the email a staff member signs in with, or turn a login off or back on, by running the Staff page's own handlers (POST, PUT and DELETE /admin/timetracking/technicians) in process, on a confirm card (never owner-direct). An email address must be typed in the message that asks for it, never spoken. Never the owner's own login, office access, pay or a PIN. Needs GATE_IB_PLATFORM. Read at call time — ibStaffLoginsLive())
  *   GATE_IB_STORE_ORDERS=true (the Intelligence Bar's price_store_order and buy_store_order write tools, owner ruling 2026-12-24: the owner login can run the two taps of the office's cart on Schedule (procurement/tech-cart.js orderOfficeCart and buyQuote), each on its own confirm card (never owner-direct). The first asks the store for its own total and buys nothing; the second approves exactly that total. SPENDS MONEY, so the owner flips it. Also needs GATE_OFFICE_CART_ORDERS and everything that one needs, and GATE_IB_PLATFORM. Read at call time — ibStoreOrdersLive())
+ *   GATE_IB_NEWSLETTER_HOLD=true (the Intelligence Bar's hold_newsletter write tool, owner ruling 2026-12-24: the owner login can stop a scheduled newsletter through Cancel schedule on the Newsletter page (routes/admin-newsletter.js cancelScheduledSend), always on a confirm card (never owner-direct). It never sends, schedules or resumes one. Needs GATE_IB_PLATFORM. Read at call time — ibNewsletterHoldLive())
  *   GATE_IB_BLOG_PUBLISH=true (the Intelligence Bar's open_blog_preview and publish_blog_post write tools, owner ruling 2026-12-24: the owner login can run the two steps of the Blog page's Publishing panel (routes/admin-content-v2.js openBlogPreview, astro-publisher.js mergeAstro), each on its own confirm card (never owner-direct). The first opens a preview and nothing goes live; the second puts it on the public website. Needs GATE_IB_PLATFORM. Read at call time — ibBlogPublishLive())
  *   GATE_IB_SOCIAL_POST=true (the Intelligence Bar's post_to_social write tool, owner ruling 2026-12-24: the owner login can post a text and an optional link on the company's Facebook, LinkedIn, Google and X pages through the Social page's own function (social-media.js publishToAll), always on a confirm card (never owner-direct). POSTS PUBLICLY. The SOCIAL_* switches and the pause apply. Needs GATE_IB_PLATFORM. Read at call time — ibSocialPostLive())
  *   GATE_IB_EN_ROUTE=true (the Intelligence Bar's mark_en_route write tool, owner ruling 2026-12-24: an admin can mark ONE of today's visits En route by running the Schedule page's status handler (PUT /admin/schedule/:id/status) in process, on a confirm card (never owner-direct). It MESSAGES THE CUSTOMER that their technician is on the way. Needs GATE_IB_PLATFORM. Read at call time via ibEnRouteLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, sending nothing.)
@@ -296,6 +297,7 @@
  *   GATE_WDO_AUTO_LOOKUP=true (owner 2026-12-24: the WDO form opened from a visit looks up the property and its past treatments by itself when it opens, fills the construction when blank and turns previous treatment to Yes when a record shows one; the WDO Intelligence panel is not shown there. Has a gate because each opening of a new form can make paid AI web searches (up to 8); a saved report and a recent address reuse the earlier answer; read at call time via wdoAutoLookupLive(), dark by default; off = the panel with its buttons, as before)
  *   GATE_FINISH_PEST_AND_BAIT=true (owner 2026-12-24: a rodent bait station visit finished on the same sheet as the pest visit of the same stop joins the pest report as a section, and the pest visit's completion text and report email are the only ones the customer gets; each visit keeps its own completion, price and invoice, and a bait station bill that needs its pay link still sends its own text. Has a gate because it changes which texts and emails a customer gets; services/finished-together.js; read at call time via finishPestAndBaitLive(), dark by default; reports already joined stay joined when it goes off)
  *   GATE_ONE_TEXT_PER_CUSTOMER_DAY=true (owner 2026-10-12/13: one on-the-way text and one arrived text per customer, service address, technician and ET day, however many services or visits that day has; appointment reminders are NOT changed (the existing same-slot merge owns them); the rule never reads visit_id, service_visits or visit_effects; read at call time via oneTextPerCustomerDayLive(), dark by default; off = every tracker text is byte-identical to before)
+ *   GATE_DAY_REMINDER_FIRST_STOP=true (owner 2026-12-24 "yes, build it": a customer with 2+ visits on one ET day, at several homes or at one, gets ONE standard 72-hour and ONE standard 24-hour reminder, about the first stop, rental or not, when at least one visit that day has that reminder on; the appointment page it links to lists the day. Needs GATE_APPOINTMENT_PAGE. services/day-visits.js; dayReminderFirstStopLive(); $0; kill: unset)
  *   GATE_FIRST_STOP_RUN_TEXT=true (owner 2026-12-24 "yes, build it": one customer's homes back to back with one technician on one ET day get ONE on-the-way text and ONE arrived text, from the first stop tapped, rental or not (the standard texts, no new wording), and the tracker page that text links to lists the day's homes; only on an account whose links reach the holder alone; only when at least one home of the run has that text on; never across customers; reminders, confirmations and reports unchanged. Has a gate because it changes which customer texts go out; services/first-stop-run.js; read at call time via firstStopRunTextLive(), strict 'true', dark by default, needs GATE_ONE_TEXT_PER_CUSTOMER_DAY; off = each home judged alone, as before; kill: unset)
  *   GATE_SERIES_MOVE_TEXT_COALESCE=true (when staff move a recurring series from the board or the edit modal, the customer text waits 3 minutes and only the newest move's date is sent; an older move's text is dropped when a newer staff move covers the same visit; reminders and other move effects stay immediate; read at call time via seriesMoveTextCoalesceLive(), dark by default; customer-facing)
  *   GATE_MULTI_TECH_TEXT_TIMES=true (the lead reply agent's next-available check, the text drafter's open-times fallback and the estimate converter's first service day read the website booking engine (per technician, route-aware) instead of the old by-city engine; a lead with only a city is placed at that city's centre; read at call time via multiTechTextTimesLive(), dark by default; customer-facing; off = the old by-city engine, byte-identical)
@@ -5213,6 +5215,12 @@ function ibStoreOrdersLive() {
   return process.env.GATE_IB_STORE_ORDERS === 'true' && gateEnvValue('GATE_IB_PLATFORM');
 }
 
+// GATE_IB_NEWSLETTER_HOLD read at CALL time: strict `=== 'true'`, dark, and it needs GATE_IB_PLATFORM. The Intelligence Bar's
+// hold_newsletter tool (services/intelligence-bar/newsletter-hold-tools.js). It never sends. Kill: unset.
+function ibNewsletterHoldLive() {
+  return process.env.GATE_IB_NEWSLETTER_HOLD === 'true' && gateEnvValue('GATE_IB_PLATFORM');
+}
+
 // GATE_IB_BLOG_PUBLISH read at CALL time: strict `=== 'true'`, dark, and it needs GATE_IB_PLATFORM. The Intelligence Bar's
 // open_blog_preview and publish_blog_post tools (services/intelligence-bar/blog-publish-tools.js). PUBLIC WEBSITE. Kill: unset.
 function ibBlogPublishLive() {
@@ -8171,6 +8179,7 @@ module.exports.ibInvoiceAmountsLive = ibInvoiceAmountsLive;
 module.exports.ibPayoutsLive = ibPayoutsLive;
 module.exports.ibStaffLoginsLive = ibStaffLoginsLive;
 module.exports.ibStoreOrdersLive = ibStoreOrdersLive;
+module.exports.ibNewsletterHoldLive = ibNewsletterHoldLive;
 module.exports.ibBlogPublishLive = ibBlogPublishLive;
 module.exports.ibSocialPostLive = ibSocialPostLive;
 module.exports.ibEnRouteLive = ibEnRouteLive;
@@ -8301,6 +8310,13 @@ function firstStopRunTextLive() {
 }
 // GATE_FIRST_STOP_RUN_TEXT reader, on its own line so gate PRs never conflict.
 module.exports.firstStopRunTextLive = firstStopRunTextLive;
+
+// GATE_DAY_REMINDER_FIRST_STOP read at CALL time, strict `=== 'true'`, dark in every environment. Its text links to the appointment page, so it needs that page on.
+function dayReminderFirstStopLive() {
+  return process.env.GATE_DAY_REMINDER_FIRST_STOP === 'true' && process.env.GATE_APPOINTMENT_PAGE === 'true';
+}
+// GATE_DAY_REMINDER_FIRST_STOP reader, on its own line so gate PRs never conflict.
+module.exports.dayReminderFirstStopLive = dayReminderFirstStopLive;
 
 // GATE_YARD_WRAPPED read at CALL time, strict `=== 'true'`, dark in every environment.
 function yardWrappedLive() {

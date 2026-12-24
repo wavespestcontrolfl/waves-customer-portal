@@ -6,13 +6,12 @@
     "server/services/bouncie-mileage-crons.js": 3,
     "server/services/equipment-crons.js": 2,
     "server/services/lawn-visit-delivery.js": 1,
-    "server/services/scheduler.js": 373,
+    "server/services/scheduler.js": 372,
     "server/services/time-tracking-crons.js": 5
   },
   "internalsExports": {
     "server/routes/admin-automations.js": 1,
     "server/routes/admin-communications.js": 1,
-    "server/routes/admin-content-v2.js": 1,
     "server/routes/admin-dashboard.js": 1,
     "server/routes/admin-drafts.js": 1,
     "server/routes/admin-estimates.js": 1,

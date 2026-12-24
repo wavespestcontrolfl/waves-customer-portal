@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import ActionSlider from "../../components/admin/ActionSlider";
 import { BrandName } from "../../components/admin/BrandLogo";
+import PriceMatchSearch from "../../components/admin/PriceMatchSearch";
 import PriceMatchWeek from "../../components/admin/PriceMatchWeek";
 import {
   UiSurface,
@@ -123,8 +124,7 @@ export default function PriceMatchPage() {
   const foregroundRead = useRef(0);
   const loadDrafts = useCallback(async ({ background = false } = {}) => {
     const seq = ++loadSeqRef.current;
-    if (!background) foregroundRead.current = seq;
-    if (!background) { setLoading(true); setReadError(null); }
+    if (!background) { foregroundRead.current = seq; setLoading(true); setReadError(null); }
     try {
       const data = await adminFetch(`/admin/price-match/drafts?status=${filter}`);
       if (seq !== loadSeqRef.current) return; // superseded by a newer load
@@ -282,6 +282,7 @@ export default function PriceMatchPage() {
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
+      <PriceMatchSearch />
       <PriceMatchWeek />
       <ActionSlider
         label="Scan actions"

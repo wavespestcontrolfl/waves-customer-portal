@@ -17,12 +17,15 @@ jest.mock('../services/logger', () => ({
   error: jest.fn(),
 }));
 
+const mockCap = jest.fn();
+jest.mock('../middleware/public-llm-shared-cap', () => ({ consumeSharedDailyCap: (...args) => mockCap(...args) }));
+
 const WrapupAi = require('../services/review-wrapup-ai');
 const PostVisitFollowUp = require('../services/post-visit-followup');
 
 describe('Wrap-up 5-option AI review rewrite (GATE_VISIT_FOLLOWUP_AI_REWRITE)', () => {
   beforeEach(() => {
-    WrapupAi.resetDailyCallsForTest();
+    mockCap.mockReset().mockResolvedValue({ allowed: true });
   });
 
   test('returns 5 verified 1-segment options from a single LLM call for mud daubers cue', async () => {
@@ -50,7 +53,7 @@ describe('Wrap-up 5-option AI review rewrite (GATE_VISIT_FOLLOWUP_AI_REWRITE)', 
     expect(invokeModel).toHaveBeenCalledTimes(1);
     expect(res.skipReason).toBeNull();
     expect(res.options).toHaveLength(5);
-    expect(res.dailyRemaining).toBe(WrapupAi.MAX_DAILY_CALLS - 1);
+    expect(mockCap).toHaveBeenCalledTimes(1);
   });
 
   test('deterministic bad-cue guard returns skipReason without spending an LLM call', async () => {
@@ -92,14 +95,13 @@ describe('Wrap-up 5-option AI review rewrite (GATE_VISIT_FOLLOWUP_AI_REWRITE)', 
     const invokeModel = jest.fn(async () => ({
       parsed: { skip_reason: null, options: ['Glad we handled those mud daubers for you.'] },
     }));
-    const now = new Date('2026-12-18T15:00:00Z');
-    for (let i = 0; i < WrapupAi.MAX_DAILY_CALLS; i += 1) {
-      await WrapupAi.generateReviewMiddleOptions({ cue: 'mud daubers', firstName: 'Ronni', techName: 'Adam', now, invokeModel });
-    }
+    mockCap.mockResolvedValue({ allowed: false });
     await expect(
-      WrapupAi.generateReviewMiddleOptions({ cue: 'mud daubers', firstName: 'Ronni', techName: 'Adam', now, invokeModel }),
+      WrapupAi.generateReviewMiddleOptions({ cue: 'mud daubers', firstName: 'Ronni', techName: 'Adam', invokeModel }),
     ).rejects.toMatchObject({ statusCode: 429, code: 'daily_cap_reached' });
-    expect(invokeModel).toHaveBeenCalledTimes(WrapupAi.MAX_DAILY_CALLS);
+    expect(invokeModel).not.toHaveBeenCalled();
+    // The count lives in the database, so a restart does not hand out 50 more; unreadable = no paid call.
+    expect(mockCap).toHaveBeenCalledWith({ bucket: 'review-wrapup-ai', defaultMax: 50, failClosed: true });
   });
 });
 
@@ -160,9 +162,10 @@ describe('Wrap-up review channel and 0-2 total follow-up count overrides', () =>
     expect(() => PostVisitFollowUp.validateVisitComposerPayload({ ...base, body: { reviewFollowupCount: 3 } })).toThrow(/0 to 1/i);
   });
 
-  test('is a strict no-op when GATE_VISIT_FOLLOWUP_AI_REWRITE is off', () => {
+  test('GATE_VISIT_FOLLOWUP_AI_REWRITE off: a stored "no reminders" still holds, and nothing else changes the plan', () => {
     process.env.GATE_VISIT_FOLLOWUP_AI_REWRITE = 'false';
-    const base = [{ day: 0, channel: 'sms', templateKey: 'day0_ask' }];
-    expect(PostVisitFollowUp.applyComposerPlanOverrides(base, { reviewChannel: 'email', reviewFollowupCount: 2 })).toBe(base);
+    const base = [{ day: 0, channel: 'sms', templateKey: 'day0_ask' }, { day: 4, channel: 'sms', templateKey: 'soft_reminder' }];
+    expect(PostVisitFollowUp.applyComposerPlanOverrides(base, {})).toBe(base);
+    expect(PostVisitFollowUp.reapplyStoredComposerOverrides(base, { reviewFollowupCount: 0 })).toEqual([base[0]]);
   });
 });
