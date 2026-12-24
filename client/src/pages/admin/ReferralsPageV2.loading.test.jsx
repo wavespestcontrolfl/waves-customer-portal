@@ -56,7 +56,7 @@ describe("Referrals page: one Overview", () => {
       }[key] || {});
     }));
     const { container } = renderPage("/admin/referrals?tab=analytics");
-    expect(await screen.findByText("30 unique")).toBeInTheDocument();
+    expect(await screen.findByText("41 · 30 unique")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Overview" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("button", { name: "Analytics" })).toBeNull();
     expect(screen.getAllByText(/rewards/i)).toHaveLength(1);

@@ -2,6 +2,7 @@
 import { useCallback, useRef, useState } from "react";
 import { ActionFeedback, Button, Card } from "../ui";
 import { SourceLabel } from "./brandMarks";
+import { BarList } from "../dashboard/chartPrimitives";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -79,17 +80,17 @@ function SourcesSection({ revenueData }) {
           Total {fmtMoney(revenueData.totalRevenue)}
         </span>
       </div>
-      <ul className="list-none m-0 p-0">
-        {sources.map((s) => (
-          <li key={s.source} className="flex flex-wrap items-baseline justify-between gap-2 border-t border-zinc-200 py-2 first:border-t-0 text-ui-body u-nums">
-            <SourceLabel kind={logoKey(s.sourceKey)} className="text-ink-primary">{s.source}</SourceLabel>
-            <span className="flex items-baseline gap-3">
-              <span data-metric="revenue" className="font-medium text-ink-primary">{fmtMoney(s.revenue)}</span>
-              {s.roas != null && <span data-metric="roas" className="text-ink-secondary">{s.roas}x ROAS</span>}
-            </span>
-          </li>
-        ))}
-      </ul>
+      <BarList rows={sources.map((s) => ({
+        key: s.source,
+        label: <SourceLabel kind={logoKey(s.sourceKey)}>{s.source}</SourceLabel>,
+        amount: s.revenue,
+        value: (
+          <>
+            <span data-metric="revenue" className="font-medium text-ink-primary">{fmtMoney(s.revenue)}</span>
+            {s.roas != null && <> · <span data-metric="roas">{s.roas}x ROAS</span></>}
+          </>
+        ),
+      }))} />
     </div>
   );
 }

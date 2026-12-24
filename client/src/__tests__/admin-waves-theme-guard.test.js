@@ -121,6 +121,8 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/blog/PostPending.jsx',
   'pages/admin/blog/PostPublish.jsx',
   'pages/admin/blog/PostSuggestions.jsx',
+  'pages/admin/social/PostHistory.jsx',
+  'pages/admin/social/SocialStatus.jsx',
   'pages/admin/AgentModelsTab.jsx',
   'pages/admin/AgentShadowDraftsPage.jsx',
   'pages/admin/AgentsHubPage.jsx',

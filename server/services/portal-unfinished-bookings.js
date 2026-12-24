@@ -29,7 +29,7 @@
  * - A new bell also pages the admin phones once (portal-ask-push.js), like the app's other asks.
  * - Sends nothing to a customer: no text, email, call or app notice. Admin bell rows and admin phone pages only.
  *
- * Runs inside the alert-relevance sweep (every 10 minutes). Read-only apart from the
+ * Runs inside the alert-relevance sweep (every 2 minutes). Read-only apart from the
  * bell writes. Never throws into the sweep.
  */
 

@@ -2,10 +2,7 @@ import { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import AdminLink from "../../components/admin/AdminLink";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import {
-  History,
-  Share2,
-} from "lucide-react";
+import { Share2 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import YouTubeShortsCard from "../../components/social/YouTubeShortsCard";
 import { SourceLabel } from "../../components/admin/brandMarks";
@@ -29,23 +26,11 @@ import {
   UiSurface,
   cn,
 } from "../../components/ui";
+import { platformLabel, safeHttpHref } from "./social/labels";
+import PostHistory from "./social/PostHistory";
+import { AutomationStatus, FailureAlert } from "./social/SocialStatus";
 const ContentCalendar = lazyPanel(() => import("./ContentCalendar"));
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
-// Defense-in-depth: the server already rejects non-http(s) competitor URLs at
-// the storage boundary, but never render a stored URL as an href without
-// re-checking the scheme — guards any legacy/edited row against javascript:/
-// data: links.
-function safeHttpHref(url) {
-  if (typeof url !== "string") return null;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "http:" || parsed.protocol === "https:"
-      ? url
-      : null;
-  } catch {
-    return null;
-  }
-}
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
     headers: {
@@ -76,26 +61,6 @@ function statusTone(value) {
   return ["failed", "error", "expired", "compliance_rejected"].includes(value) ? "alert" : "neutral";
 }
 
-// Raw platform keys came off the API lowercase and were displayed through
-// textTransform: "capitalize". The shared type stack drops that, so the label
-// has to be built rather than styled.
-const PLATFORM_LABELS = { gbp: "GBP", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", gemini: "Gemini", x: "X", tiktok: "TikTok", youtube: "YouTube" };
-function platformLabel(key, overrides = {}) {
-  if (overrides[key]) return overrides[key];
-  if (PLATFORM_LABELS[key]) return PLATFORM_LABELS[key];
-  return typeof key === "string" && key ? key.charAt(0).toUpperCase() + key.slice(1) : key;
-}
-
-// A history row is only an alert when the publish actually failed. draft,
-// scheduled and dry_run are routine workflow states (social-content-studio.js
-// creates drafts, content-scheduler.js creates scheduled rows).
-// compliance_rejected is persisted by content-scheduler.js:746 when the
-// compliance judge parks a scheduled post — a genuine publishing failure, not a
-// routine workflow state.
-const FAILED_POST_STATUSES = ["failed", "error", "expired", "rejected", "compliance_rejected"];
-function postStatusTone(value) {
-  return FAILED_POST_STATUSES.includes(value) ? "alert" : "neutral";
-}
 const SOCIAL_TABS = [
   {
     key: "campaigns",
@@ -188,15 +153,6 @@ function useIsMobile() {
   }, []);
   return isMobile;
 }
-// Extracted so the page component itself stays under the configured complexity
-// maximum: the automation banner alone carried four status branches and the
-// pause control two more.
-function AUTOMATION_LABEL(automation) {
-  if (automation.paused) return "Paused";
-  if (automation.dryRun) return "Dry Run";
-  return automation.enabled ? "Active" : "Disabled";
-}
-
 // Table-driven so adding a tab does not add a branch to the page component.
 const TAB_BODIES = {
   campaigns: ({ showToast, loadData }) => <CampaignBuilderTab showToast={showToast} onSaved={loadData} />,
@@ -208,79 +164,12 @@ const TAB_BODIES = {
   calendar: () => <CalendarTab />,
   analytics: () => <AnalyticsTab />,
   templates: ({ showToast }) => <TemplatesTab showToast={showToast} />,
-  history: ({ history }) => <HistoryTab history={history} />,
+  history: ({ history, stats, failed }) => <PostHistory posts={history} stats={stats} failed={failed} />,
 };
 
 function TabBody(props) {
   const render = TAB_BODIES[props.tab];
   return render ? render(props) : null;
-}
-
-function FailureAlertBanner({ alert, onDismiss }) {
-  if (!alert) return null;
-  return (
-      <Card className="mb-3 flex items-center justify-between gap-3 border-alert-fg bg-alert-bg border-l-4">
-        <div>
-          <div className="text-ui-body font-medium text-alert-fg">
-            {alert.message}
-          </div>
-          <div className="text-ui-body text-ink-secondary">
-            Since{" "}
-            {new Date(alert.raised_at).toLocaleString("en-US", {
-              timeZone: "America/New_York",
-            })}
-          </div>
-        </div>
-        <Button onClick={onDismiss} variant="ghost">
-          Dismiss
-        </Button>
-      </Card>
-  );
-}
-
-function AutomationStatusBanner({ automation, pauseLoading, onTogglePause }) {
-  if (!automation) return null;
-  return (
-      <Card
-        className={cn(
-          "mb-4 flex items-center justify-between border-l-4 flex-wrap gap-3",
-          automation.paused
-            ? "border-l-alert-fg"
-            : automation.enabled
-              ? "border-l-zinc-900"
-              : "border-l-zinc-400",
-        )}
-      >
-        <div className="flex items-center gap-3">
-          <div
-            className={cn(
-              "w-2.5 h-2.5 rounded-full",
-              automation.paused ? "bg-alert-fg" : "bg-[var(--waves-ring-quality)]",
-            )}
-          />
-          <div>
-            <div className="text-ui-body font-medium text-zinc-900">
-              Automation: {AUTOMATION_LABEL(automation)}
-            </div>
-            <div className="text-ui-body text-ink-secondary">
-              RSS: {automation.rssAutopublish ? "On" : "Off"} ·{" "}
-              Scheduled: {automation.scheduledPosts ? "On" : "Off"} ·{" "}
-              Newsletter:{" "}
-              {automation.newsletterAutoshare ? "On" : "Off"}
-            </div>
-          </div>
-        </div>
-        {automation.enabled && (
-          <Button onClick={onTogglePause} disabled={pauseLoading}>
-            {pauseLoading
-              ? "..."
-              : automation.paused
-                ? "Resume"
-                : "Pause All"}
-          </Button>
-        )}
-      </Card>
-  );
 }
 
 export default function SocialMediaPage() {
@@ -307,7 +196,7 @@ export default function SocialMediaPage() {
   const [status, setStatus] = useState(null);
   const [stats, setStats] = useState(null);
   const [rssItems, setRssItems] = useState([]);
-  const [history, setHistory] = useState([]);
+  const [history, setHistory] = useState(null);
   const [toast, setToast] = useState("");
   const [pauseLoading, setPauseLoading] = useState(false);
   const [alert, setAlert] = useState(null);
@@ -351,7 +240,6 @@ export default function SocialMediaPage() {
   };
   return (
     <UiSurface density="comfortable" className="max-w-[1300px] mx-auto text-ui-body text-ink-primary">
-      {" "}
       <AdminCommandHeader
         title="Social media"
         icon={Share2}
@@ -372,12 +260,9 @@ export default function SocialMediaPage() {
         variant="workspace"
       />
       {readError && (
-        <Card className="mb-3 flex items-center justify-between gap-3 border-alert-fg bg-alert-bg border-l-4 text-alert-fg">
-          <span>{readError}</span>
-          <Button onClick={loadData}>Retry</Button>
-        </Card>
+        <ActionFeedback error onRetry={loadData} className="mb-4">{readError}</ActionFeedback>
       )}
-      <FailureAlertBanner
+      <FailureAlert
         alert={alert}
         onDismiss={async () => {
           loadGen.current += 1;
@@ -393,10 +278,10 @@ export default function SocialMediaPage() {
           showToast("Alert dismissed");
         }}
       />
-      <AutomationStatusBanner
+      <AutomationStatus
         automation={status?.automation}
-        pauseLoading={pauseLoading}
-        onTogglePause={async () => {
+        busy={pauseLoading}
+        onToggle={async () => {
           setPauseLoading(true);
           try {
             await adminFetch("/admin/social-media/pause", {
@@ -414,55 +299,18 @@ export default function SocialMediaPage() {
           }
         }}
       />
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-zinc-200 px-3.5 py-2.5 text-ui-body text-ink-secondary">
-        <span>Social platform connections and health live in Settings &gt; Integrations.</span>
-        <AdminLink
-          href="/admin/settings?tab=integrations&category=social"
-          className="font-medium text-[var(--waves-ocean)] underline"
-        >
-          Open Integrations
-        </AdminLink>
-      </div>
-      {/* Stats — kept; sit below the platform connection row. */}
-      {stats && (
-        <div className="flex gap-2.5 mb-5 flex-wrap">
-          {[
-            { label: "Total Posts", value: stats.total },
-            { label: "Published", value: stats.published },
-            { label: "Failed", value: stats.failed, alert: stats.failed > 0 },
-            { label: "Last 7d", value: stats.last7d },
-          ].map((s) => (
-            <Card
-              key={s.label}
-              className="flex-[1_1_120px] min-w-[120px] mb-0 text-center"
-            >
-              {" "}
-              <div
-                className={cn(
-                  "text-22 font-medium u-nums",
-                  s.alert && "text-alert-fg",
-                )}
-              >
-                {s.value}
-              </div>{" "}
-              <div className="text-ui-body text-ink-secondary mt-0.5">
-                {s.label}
-              </div>{" "}
-            </Card>
-          ))}
-        </div>
-      )}
-      <TabBody tab={tab} showToast={showToast} loadData={loadData} history={history} />
-      <div
-        style={{
-          transform: toast ? "translateY(0)" : "translateY(-80px)",
-          opacity: toast ? 1 : 0,
-        }}
-        className="fixed top-[calc(20px+env(safe-area-inset-top,0px))] right-5 bg-white border-hairline border-zinc-300 rounded-md px-4 py-2.5 flex items-center gap-2 z-[300] text-ui-body transition-all pointer-events-none"
+      <AdminLink
+        href="/admin/settings?tab=integrations&category=social"
+        className="mb-4 flex min-h-11 w-fit items-center text-14 font-medium text-[var(--waves-ocean)] u-focus-ring"
       >
-        {" "}
-        <span className="text-zinc-900">{toast}</span>{" "}
-      </div>{" "}
+        Open Integrations
+      </AdminLink>
+      <TabBody tab={tab} showToast={showToast} loadData={loadData} history={history} stats={stats} failed={Boolean(readError)} />
+      {toast && (
+        <UiCard role="status" className="pointer-events-none fixed right-4 top-[calc(20px+env(safe-area-inset-top))] z-[300] max-w-[calc(100vw-32px)] px-4 py-3 text-14">
+          {toast}
+        </UiCard>
+      )}
     </UiSurface>
   );
 }
@@ -2338,100 +2186,6 @@ function RSSTab({ showToast, onPublished }) {
           </Card>
         )}
       </div>{" "}
-    </div>
-  );
-}
-
-// ── History Tab ──
-function HistoryTab({ history }) {
-  return (
-    <div>
-      {" "}
-      <div className="flex justify-between items-center mb-4">
-        {" "}
-        <div className="text-ui-body font-medium text-zinc-900">
-          Post History
-        </div>{" "}
-      </div>
-      {history.length === 0 ? (
-        <Card className="text-center p-10 text-ink-secondary">
-          No posts yet
-        </Card>
-      ) : (
-        history.map((post) => {
-          let platforms = [];
-          try {
-            platforms =
-              typeof post.platforms_posted === "string"
-                ? JSON.parse(post.platforms_posted)
-                : post.platforms_posted || [];
-            if (!Array.isArray(platforms)) platforms = [];
-          } catch {
-            platforms = [];
-          }
-          return (
-            <Card key={post.id} className="mb-2">
-              {" "}
-              <div className="flex flex-wrap justify-between items-start gap-x-3 gap-y-1 mb-2">
-                {" "}
-                <div className="min-w-0 max-w-full">
-                  {" "}
-                  <div className="text-ui-body font-medium text-zinc-900 break-words">
-                    {post.title}
-                  </div>
-                  {post.source_url && (
-                    <a
-                      href={post.source_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-ui-body text-zinc-900 no-underline overflow-hidden text-ellipsis whitespace-nowrap block max-w-full md:max-w-[400px]"
-                    >
-                      {post.source_url}
-                    </a>
-                  )}
-                </div>{" "}
-                <div className="flex flex-wrap gap-1 items-center">
-                  {" "}
-                  <Badge tone={postStatusTone(post.status)}>
-                    {post.status}
-                  </Badge>{" "}
-                  <span className="text-ui-body text-ink-secondary">
-                    {new Date(post.created_at).toLocaleString()}
-                  </span>{" "}
-                </div>{" "}
-              </div>{" "}
-              <div className="flex gap-1.5 flex-wrap">
-                {platforms.map((p, i) =>
-                  typeof p === "string" ? (
-                    // A saved draft stores plain channel names: a target that
-                    // has not been attempted, not a failed publication.
-                    <Badge key={i} tone="neutral">
-                      {p}
-                    </Badge>
-                  ) : (
-                    <Badge
-                      key={i}
-                      tone={!p.success && !p.skipped ? "alert" : "neutral"}
-                    >
-                      {p.platform}
-                      {p.location ? ` (${p.location})` : ""}:{" "}
-                      {p.success
-                        ? ""
-                        : p.skipped
-                          ? "skipped"
-                          : p.error
-                            ? p.error.length > 30
-                              ? p.error.substring(0, 30) + "..."
-                              : p.error
-                            : "failed"}
-                    </Badge>
-                  ),
-                )}
-              </div>{" "}
-            </Card>
-          );
-        })
-      )}
     </div>
   );
 }

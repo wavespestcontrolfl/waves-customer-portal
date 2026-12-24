@@ -4,6 +4,8 @@
  *
  * GET  /                                        { technicians: [{ id, name, active? }] }
  * GET  /waiting-on-you                          { waitingOnYou: { totalCount, truckPhotoChecks, topPrizeChoices, missingHireDates } }
+ * GET  /sales-check                             { asOf, dueCount, items } technician sales to check or with a step left
+ * POST /sales-check/:estimateId { kind, apply } preview (rolled back) or save one sale check or later step (owner-only)
  * POST /truck-photo-checks/:checkId/resolve     resolve a flagged payday truck photo check (owner-only)
  * GET  /:technicianId?month=YYYY-MM             { scoreboard } (Scoreboard v2, same service & numbers as tech view)
  * PUT  /:technicianId/season-prize-choice       set Cash ($500) vs 2 paid days off for busy-season top prize (owner-only)
@@ -23,6 +25,7 @@ const { setSeasonPrizeChoice } = require('../services/tech-rewards-pay-lines');
 const { PayrollError } = require('../services/payroll-w4');
 const truckPhotoCheck = require('../services/tech-truck-photo-check');
 const { sendPerk } = require('../services/tech-scoreboard-game');
+const { listSales, checkSale } = require('../services/commission-sales-check');
 const { getYearStatement } = require('../services/tech-rewards-year-statement');
 
 const router = express.Router();
@@ -55,6 +58,19 @@ router.get('/waiting-on-you', async (req, res) => {
   try {
     res.json({ waitingOnYou: await scoreboardV2.getWaitingOnYou() });
   } catch (err) { fail(res, err, 'load waiting-on-you items'); }
+});
+
+router.get('/sales-check', async (req, res) => {
+  try {
+    res.json(await listSales());
+  } catch (err) { fail(res, err, 'load the sales'); }
+});
+
+router.post('/sales-check/:estimateId', requireFullAccess, async (req, res) => {
+  try {
+    const body = req.body || {};
+    res.json(await checkSale(req.params.estimateId, body, { actorId: req.technicianId, apply: body.apply === true }));
+  } catch (err) { fail(res, err, 'save the sale check'); }
 });
 
 router.post('/truck-photo-checks/:checkId/resolve', requireFullAccess, async (req, res) => {

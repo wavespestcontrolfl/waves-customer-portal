@@ -8164,7 +8164,7 @@ async function handleDisputeCreated(dispute) {
           'dispute',
           `Dispute created: $${amount}`,
           `Dispute ${dispute.id} on charge ${chargeId} (${reason}) — a ${feeOutcome === 'pre_settlement' ? 'no-show fee was disputed before settlement' : 'settled no-show fee was disputed'}. Respond with evidence in the Stripe dashboard.`,
-          { icon: '⚠️', link: '/admin/invoices' },
+          { icon: '⚠️', link: '/admin/invoices', bannerKind: 'dispute_opened' },
         );
       } catch { /* non-critical */ }
       return;
@@ -8223,7 +8223,7 @@ async function handleDisputeCreated(dispute) {
           'dispute',
           `Statement dispute opened: $${amount}`,
           `Statement S-${disputedStmt.id} chargeback (${reason}). PI ${dispute.payment_intent}. Charge ${chargeId}.`,
-          { icon: '⚠️', link: '/admin/payers' },
+          { icon: '⚠️', link: '/admin/payers', bannerKind: 'dispute_opened' },
         );
       } catch (err) { logger.error(`[stripe-webhook] Statement dispute notification failed: ${err.message}`); }
       return;
@@ -8295,7 +8295,7 @@ async function handleDisputeCreated(dispute) {
             'dispute',
             `PARTIAL dispute on combined payment: $${amount}`,
             `Dispute ${dispute.id} withdrew $${amount} of a $${(combinedFullCents / 100).toFixed(2)} combined charge ${chargeId} (${reason}). Shares can't be auto-attributed — reconcile manually AND respond with evidence in the Stripe dashboard.`,
-            { icon: '⚠️', link: '/admin/revenue' },
+            { icon: '⚠️', link: '/admin/revenue', bannerKind: 'dispute_opened' },
           );
         } catch (err) { logger.error(`[stripe-webhook] Combined partial-dispute notification failed: ${err.message}`); }
         return;
@@ -8405,7 +8405,7 @@ async function handleDisputeCreated(dispute) {
           'dispute',
           `Combined payment dispute: $${amount}`,
           `Dispute ${dispute.id} on a combined balance charge (${reason}) — ${combinedRows.length} invoices reopened. Respond with evidence in the Stripe dashboard.`,
-          { icon: '⚠️', link: '/admin/invoices' },
+          { icon: '⚠️', link: '/admin/invoices', bannerKind: 'dispute_opened' },
         );
       } catch (err) { logger.error(`[stripe-webhook] Combined dispute notification failed: ${err.message}`); }
       return;
@@ -8466,7 +8466,7 @@ async function handleDisputeCreated(dispute) {
               'dispute',
               `PARTIAL dispute on unsettled combined payment: $${amount}`,
               `Dispute ${dispute.id} withdrew $${amount} of unsettled combined PI ${dispute.payment_intent} (${reason}). Reconcile manually AND respond with evidence in the Stripe dashboard.`,
-              { icon: '⚠️', link: '/admin/revenue' },
+              { icon: '⚠️', link: '/admin/revenue', bannerKind: 'dispute_opened' },
             );
           } catch (err) { logger.error(`[stripe-webhook] pre-settlement partial-dispute notification failed: ${err.message}`); }
           return;
@@ -8508,7 +8508,7 @@ async function handleDisputeCreated(dispute) {
             'dispute',
             `Combined payment disputed pre-settlement: $${amount}`,
             `Dispute ${dispute.id} on combined PI ${dispute.payment_intent} arrived before settlement (${reason}) — settlement is fenced. Respond with evidence in the Stripe dashboard.`,
-            { icon: '⚠️', link: '/admin/invoices' },
+            { icon: '⚠️', link: '/admin/invoices', bannerKind: 'dispute_opened' },
           );
         } catch (err) { logger.error(`[stripe-webhook] Combined pre-settlement dispute notification failed: ${err.message}`); }
         return;
@@ -8637,7 +8637,7 @@ async function handleDisputeCreated(dispute) {
       `Dispute opened: $${amount}`,
       `Reason: ${reason}. Respond by ${dispute.evidence_details?.due_by ? new Date(dispute.evidence_details.due_by * 1000).toLocaleDateString('en-US', { timeZone: 'America/New_York' }) : 'soon'}. Charge: ${chargeId}`,
       {
-        icon: '\u26A0\uFE0F',
+        icon: '\u26A0\uFE0F', bannerKind: 'dispute_opened',
         link: disputedInvoiceId
           ? `/admin/invoices?invoice=${disputedInvoiceId}`
           : payment?.customer_id ? `/admin/invoices?customer=${payment.customer_id}` : '/admin/invoices',
@@ -8647,6 +8647,11 @@ async function handleDisputeCreated(dispute) {
     logger.error(`[stripe-webhook] Dispute notification failed: ${err.message}`);
   }
 }
+
+// How a dispute ended, with nothing left to do: kept in the Feed, never rings (owner 2026-12-24).
+const DISPUTE_OUTCOME_META = Object.freeze({ feed: 'activity', quiet: true });
+// A partial dispute whose money came back is settled too; a lost one still needs a person, so it rings.
+const PARTIAL_DISPUTE_META = Object.freeze({ won: DISPUTE_OUTCOME_META, warning_closed: DISPUTE_OUTCOME_META });
 
 /**
  * charge.dispute.closed — Dispute resolved (won, lost, or warning closed).
@@ -8786,7 +8791,7 @@ async function handleDisputeClosed(dispute) {
             'dispute',
             `PARTIAL combined dispute ${status}: $${amount}`,
             `Partial dispute ${dispute.id} on combined charge ${chargeId} closed as ${status}. ${status === 'lost' ? 'Shares were never auto-attributed — reconcile manually in /admin/revenue.' : 'The disputed amount was restored; its reconciliation case was auto-resolved.'}`,
-            { icon: status === 'won' ? '✅' : '❌', link: '/admin/revenue' },
+            { icon: status === 'won' ? '✅' : '❌', link: '/admin/revenue', metadata: PARTIAL_DISPUTE_META[status] },
           );
         } catch { /* non-critical */ }
         return;
@@ -9200,7 +9205,7 @@ async function handleDisputeClosed(dispute) {
           'dispute',
           `Combined-payment dispute ${status}: $${amount}`,
           `Dispute on combined balance charge ${chargeId} closed as ${status} — ${combinedClosedRows.length} rows finalized${status === 'won' || status === 'warning_closed' ? `, ${restoredCount} invoices restored to paid` : ''}.`,
-          { icon: status === 'won' ? '✅' : '❌', link: '/admin/invoices' },
+          { icon: status === 'won' ? '✅' : '❌', link: '/admin/invoices', metadata: DISPUTE_OUTCOME_META },
         );
       } catch { /* non-critical */ }
       return;
@@ -9262,7 +9267,7 @@ async function handleDisputeClosed(dispute) {
               'dispute',
               `PARTIAL combined dispute ${status} (pre-settlement): $${amount}`,
               `Partial dispute ${dispute.id} on unsettled combined PI ${dispute.payment_intent} closed as ${status}. ${status === 'lost' ? 'Reconcile manually in /admin/revenue.' : 'The disputed amount was restored; its reconciliation case was auto-resolved.'}`,
-              { icon: status === 'won' ? '✅' : '❌', link: '/admin/revenue' },
+              { icon: status === 'won' ? '✅' : '❌', link: '/admin/revenue', metadata: PARTIAL_DISPUTE_META[status] },
             );
           } catch { /* non-critical */ }
           return;
@@ -9305,7 +9310,7 @@ async function handleDisputeClosed(dispute) {
             'dispute',
             `Combined dispute ${status} pre-settlement: $${amount}`,
             `Dispute ${dispute.id} on combined PI ${dispute.payment_intent} closed as ${status} before settlement — final outcome recorded${lostOutcome ? '; settlement is fenced' : '; the eventual settle proceeds normally'}.`,
-            { icon: status === 'won' ? '✅' : '❌', link: '/admin/invoices' },
+            { icon: status === 'won' ? '✅' : '❌', link: '/admin/invoices', metadata: DISPUTE_OUTCOME_META },
           );
         } catch { /* non-critical */ }
         logger.warn(`[stripe-webhook] combined dispute ${dispute.id} closed (${status}) before created/settlement — durable outcome marker written for PI ${dispute.payment_intent}`);
@@ -9406,7 +9411,7 @@ async function handleDisputeClosed(dispute) {
           'dispute',
           `Dispute ${status}: $${amount}`,
           `Dispute on charge ${chargeId} closed as ${status}.`,
-          { icon: status === 'won' ? '✅' : '❌', link: '/admin/invoices' },
+          { icon: status === 'won' ? '✅' : '❌', link: '/admin/invoices', metadata: DISPUTE_OUTCOME_META },
         );
       } catch { /* non-critical */ }
       return;
@@ -9707,7 +9712,7 @@ async function handleDisputeClosed(dispute) {
       'dispute',
       `Dispute ${status}: $${amount}`,
       `Dispute on charge ${chargeId} closed as ${status}.`,
-      { icon: status === 'won' ? '\u2705' : '\u274C', link: '/admin/invoices' },
+      { icon: status === 'won' ? '\u2705' : '\u274C', link: '/admin/invoices', metadata: DISPUTE_OUTCOME_META },
     );
   } catch { /* non-critical */ }
 }

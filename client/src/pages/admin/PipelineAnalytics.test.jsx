@@ -705,7 +705,7 @@ describe("PipelineAnalytics", () => {
 
     const tile = screen.getByRole("button", { name: /Sent/i });
     expect(tile).toHaveTextContent(expected.sub);
-    expect(tile.querySelector(".u-nums").textContent).toBe(expected.sent);
+    expect(tile.querySelector(".font-medium").textContent).toBe(expected.sent);
   });
 
   it("clears the active filter when its own tile is clicked again", () => {

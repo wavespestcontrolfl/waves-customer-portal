@@ -2642,16 +2642,13 @@ function initScheduledJobs() {
   // notification from the 04:40 re-plan's close-gaps numbers: the open hours in the next 7 days a new job could
   // fill, the biggest block, and what re-timing booked jobs would free under the rules being measured. Admin bell
   // only; it sends nothing to a customer and changes no visit. runExclusive records the job health.
-  cron.schedule('5 7 * * *', async () => {
-    try {
-      await runExclusive('open-blocks-alert', async () => {
-        const result = await require('./day-replan/open-blocks-alert').runOpenBlocksAlert();
-        logger.info(`[open-blocks] ${result.status}${result.openMin != null ? ` openMin=${result.openMin}` : ''}`);
-      });
-    } catch (err) {
-      logger.error(`[open-blocks] tick failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  const runOpenBlocksAlertTick = () => runExclusive('open-blocks-alert', async () => {
+    const result = await require('./day-replan/open-blocks-alert').runOpenBlocksAlert();
+    logger.info(`[open-blocks] ${result.status}${result.openMin != null ? ` openMin=${result.openMin}` : ''}`);
+  }).catch((err) => logger.error(`[open-blocks] tick failed: ${err.message}`));
+  cron.schedule('5 7 * * *', runOpenBlocksAlertTick, { timezone: 'America/New_York' });
+  // A second run the same morning lands on the same notification (dedupe key open-blocks:<date>).
+  registerDeployKillRetry('open-blocks-alert', runOpenBlocksAlertTick);
 
   // DAILY 8:15 AM ET — Internal termite/WDO quote rescue alerts ($0 spend, zero customer comms).
   cron.schedule('15 8 * * *', async () => {
@@ -5577,7 +5574,8 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // EVERY 10 MIN — Admin alert relevance sweep (owner ruling 2026-09-28,
+  // EVERY 2 MIN (owner 2026-12-24, was 10: "if actions are taken, admin
+  // notifications are cleared") — Admin alert relevance sweep (owner ruling 2026-09-28,
   // "we don't want garbage"). Marks read, with a metadata.retired audit
   // stamp, every unread admin bell whose customer / visit / invoice /
   // estimate / lead has since moved on (admin-alert-relevance.js class
@@ -5586,7 +5584,7 @@ function initScheduledJobs() {
   // sweep). Read-only apart from notification rows. runExclusive: a deploy
   // overlap must not run two sweeps over the same page of rows.
   // =========================================================================
-  cron.schedule('*/10 * * * *', async () => {
+  cron.schedule('*/2 * * * *', async () => {
     try {
       await runExclusive('admin-alert-relevance-sweep', () => require('./admin-alert-relevance').runAdminAlertRelevanceSweep());
     } catch (err) {

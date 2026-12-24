@@ -64,16 +64,13 @@ describe("Communications tabs by role", () => {
     const office = { canUseOfficeMessages: true };
     const asked = () => fetch.mock.calls.map(([url]) => String(url));
 
-    it("opens on Needs you, with Calls and Voicemail, and Done on a thread that waits", async () => {
+    it("opens on Texts, with Calls, and Done on a thread that waits", async () => {
       const waiting = [{ ...MESSAGES[0], createdAt: new Date(Date.now() - 3600000).toISOString(), responseNeedsResponse: true }];
       const base = fetch;
       vi.stubGlobal("fetch", vi.fn((url, init) => (String(url).includes("/communications/log") ? Promise.resolve(Response.json({ messages: waiting })) : base(url, init))));
       mount("technician", undefined, office);
-      expect(await screen.findByRole("group", { name: /^Actions for/ })).toBeInTheDocument();
-      expect(sections()).toEqual(["Needs you", "Texts", "Calls", "Promises"]);
-      cleanup();
-      mount("technician", TEXTS, office);
       await screen.findByText("Synthetic customer text");
+      expect(sections()).toEqual(["Texts", "Calls", "Promises"]);
       expect(screen.getByRole("button", { name: /^Mark .* done$/ })).toBeInTheDocument();
       cleanup();
       mount("technician");
@@ -101,10 +98,10 @@ describe("Communications tabs by role", () => {
       expect(screen.getByRole("button", { name: "Lead" })).toBeInTheDocument();
     });
 
-    it("sends a closed tab's link, and the old Queue's, to Needs you", async () => {
-      for (const tab of ["email", "templates", "call_routing", "triage", "queue"]) {
+    it("sends a closed tab's link, and the old Queue's and Needs you's, to Texts", async () => {
+      for (const tab of ["email", "templates", "call_routing", "triage", "queue", "need"]) {
         mount("technician", `/admin/communications#tab=${tab}`, office);
-        expect(await screen.findByRole("button", { name: "Needs you", current: "page" })).toBeInTheDocument();
+        expect(await screen.findByRole("button", { name: "Texts", current: "page" })).toBeInTheDocument();
         cleanup();
       }
       expect(asked().some((url) => /\/admin\/(email|sms-templates|triage)/.test(url))).toBe(false);
@@ -158,8 +155,8 @@ describe("Communications tabs by role", () => {
 
   it("gives the office every section as one direct tab, with no More menu and no Triage", async () => {
     mount("admin");
-    expect(await screen.findByRole("button", { name: "Needs you", current: "page" })).toBeInTheDocument();
-    expect(sections()).toEqual(["Needs you", "Texts", "Calls", "Promises", "Email", "Templates", "Routing"]);
+    expect(await screen.findByRole("button", { name: "Texts", current: "page" })).toBeInTheDocument();
+    expect(sections()).toEqual(["Texts", "Calls", "Promises", "Email", "Templates", "Routing"]);
     expect(screen.queryByRole("button", { name: /^More/ })).not.toBeInTheDocument();
   });
 });

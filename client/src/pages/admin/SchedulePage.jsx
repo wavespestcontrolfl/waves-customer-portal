@@ -11830,10 +11830,10 @@ export function StationMarkingStep({
         {addMode
           ? "Tap open ground to add pins, or drag any pin to fine-tune its spot."
           : armedMoveKey
-            ? `Tap the photo to place station ${stations.find((s) => s.key === armedMoveKey)?.number ?? ""}.`
+            ? `Tap the photo to place ${programUi.noun} ${stations.find((s) => s.key === armedMoveKey)?.number ?? ""}.`
             : showStatuses
               ? `${programUi.hint} Drag any pin to move it.`
-              : "Drag any pin to move it, tap a pin to nudge or retire, or add stations."}
+              : "Drag any pin to move it, tap a pin to nudge or retire, or add more."}
       </div>
       {moveHint && (
         <div role="status" style={{ fontSize: 12, color: dark ? "#fca5a5" : "#b91c1c", margin: "0 0 6px" }}>
@@ -11843,7 +11843,7 @@ export function StationMarkingStep({
       {stale.length > 0 && !addMode && !armedMoveKey && (
         <div style={{ fontSize: 11, color: "#f59e0b", fontWeight: 500, margin: "0 0 8px", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
           <span>
-            The satellite image changed — re-pin station{stale.length === 1 ? "" : "s"}{" "}
+            The satellite image changed — re-pin {programUi.noun}{stale.length === 1 ? "" : "s"}{" "}
             {stale.map((station) => station.number).join(", ")}:
           </span>
           {stale.map((station) => (
@@ -11908,10 +11908,10 @@ export function StationMarkingStep({
           }}
           style={chipStyle(addMode, accent)}
         >
-          {addMode ? "Done adding" : stations.length >= maxStations ? `Station cap (${maxStations})` : "Add stations"}
+          {addMode ? "Done adding" : stations.length >= maxStations ? `Station cap (${maxStations})` : `Add ${programUi.noun}s`}
         </button>
         {selected && !addMode && (
-          <StationSelectedControls
+          <StationSelectedControls noun={programUi.noun}
             selected={selected}
             showStatuses={showStatuses}
             statusEntries={Object.entries(STATION_STATUS_UI).filter(([status]) => (

@@ -264,11 +264,11 @@ describe('codex r1 — required emissions keep ringing', () => {
     expect(site).toMatch(/bell:\s*true/);
   });
 
-  test('gate on: estimate_deposit_reconcile_needed no longer rings by default (owner ruling 2026-08-28)', async () => {
+  test('gate on: estimate_deposit_reconcile_needed rings (owner 2026-12-24, replacing the 2026-08-28 ruling)', async () => {
     mockTables({ notification_preferences: chainMock([]) });
     await expect(bellPolicy.bellAllowed({
       category: 'system', triggerKey: 'estimate_deposit_reconcile_needed',
-    })).resolves.toBe(false);
+    })).resolves.toBe(true);
   });
 
   test('gate on: extension-request path rings (bell:true) so the 24h claim logic is unaffected', async () => {
@@ -538,10 +538,10 @@ describe('bellAllowed decision order', () => {
   test('customer communication + owner-approved lanes ring; everything else stays silent by default', async () => {
     mockTables({ notification_preferences: chainMock([]) });
     bellPolicy.clearOverrideCache();
-    for (const [category, triggerKey] of [['inbound_email', 'customer_email_received'], ['missed_call', 'customer_missed_call'], ['inbound_sms', 'sms_reply'], ['new_lead', 'new_lead'], ['voicemail_callback', 'customer_voicemail_callback'], ['schedule', 'appointment_reschedule_intent'], ['schedule', 'reservice_self_booked'], ['payment', 'payment_failed'], ['system', 'twilio_failure'], ['schedule_conflict', null], ['new_lead', 'relay_hot_lead'], ['service', 'relay_reservice_filed']]) {
+    for (const [category, triggerKey] of [['inbound_email', 'customer_email_received'], ['missed_call', 'customer_missed_call'], ['inbound_sms', 'sms_reply'], ['new_lead', 'new_lead'], ['voicemail_callback', 'customer_voicemail_callback'], ['schedule', 'appointment_reschedule_intent'], ['schedule', 'reservice_self_booked'], ['payment', 'payment_failed'], ['system', 'twilio_failure'], ['schedule_conflict', null], ['new_lead', 'relay_hot_lead'], ['service', 'relay_reservice_filed'], ['dispute', null]]) {
       await expect(bellPolicy.bellAllowed({ category, triggerKey })).resolves.toBe(true);
     }
-    for (const [category, triggerKey] of [['billing', null], ['dispute', null], ['job_application', 'new_job_application'], ['estimate_converted', null], ['estimate_measurement_review', null], ['system', null]]) {
+    for (const [category, triggerKey] of [['billing', null], ['job_application', 'new_job_application'], ['estimate_converted', null], ['estimate_measurement_review', null], ['system', null]]) {
       await expect(bellPolicy.bellAllowed({ category, triggerKey })).resolves.toBe(false);
     }
   });

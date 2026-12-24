@@ -1,33 +1,42 @@
 // client/src/components/tech/FastCompleteStationInspection.jsx
 //
-// "Inspection only" on a bait station visit's Complete service sheet (owner
-// 2026-12-23): the visit was an inspection, so it is not billed, and only the
-// stations the tech tapped (or the note named) count as checked. The outcome is the
-// full form's own (`inspection_only`). Also the sheet's small Full form link, for the
-// rare outcomes the sheet does not have ("Customer declined").
+// How a bait station or rodent trapping visit ended, on its Complete service sheet
+// (owner 2026-12-23, 2026-12-24): Completed, Inspection only or Customer declined, the
+// full form's own outcomes. On an inspection only, just the stations or traps the tech
+// tapped (or the note named) count as checked.
 import React, { useId } from 'react';
 import { Button } from '../ui';
 import InspectionNotBilledNote from '../schedule/InspectionNotBilledNote';
 import { Chip } from './FastCompleteParts';
-import { checkedStatuses, stationStatusLabel } from '../../lib/station-checks';
+import { checkedStatuses, pinNoun, stationStatusLabel } from '../../lib/station-checks';
+import { VISIT_OUTCOME_CHOICES } from '../../lib/visit-outcome-choice';
 
-export function VisitOutcomeChoice({ service, inspectionOnly, onChange, locked = false }) {
+// `notBilled`: this outcome mints no invoice (a bait station inspection only).
+export function VisitOutcomeChoice({ service, value, onChange, notBilled = false, locked = false }) {
   const titleId = useId();
   return (
     <section className="tech-visit-choice-section" aria-labelledby={titleId}>
       <h3 id={titleId} className="tech-visit-section-title">Visit</h3>
       <div className="tech-visit-tile-grid" role="group" aria-labelledby={titleId}>
-        <Chip label="Completed" pressed={!inspectionOnly} disabled={locked} onClick={() => onChange(false)} />
-        <Chip label="Inspection only" pressed={inspectionOnly} disabled={locked} onClick={() => onChange(true)} />
+        {VISIT_OUTCOME_CHOICES.map((choice) => (
+          <Chip key={choice.value} label={choice.label} pressed={value === choice.value} disabled={locked} onClick={() => onChange(choice.value)} />
+        ))}
       </div>
-      {inspectionOnly && <InspectionNotBilledNote service={service} className="tech-visit-muted" />}
+      {notBilled && <InspectionNotBilledNote service={service} className="tech-visit-muted" />}
     </section>
   );
 }
 
-export const inspectionSummary = ({ checkedCount, pinned }) => (
-  `${checkedCount} of ${pinned.length} station${pinned.length === 1 ? '' : 's'} checked`
-);
+export const inspectionSummary = ({ checkedCount, declined, program, pinned }) => (declined
+  ? `No ${pinNoun(program)}s checked`
+  : `${checkedCount} of ${pinned.length} ${pinNoun(program)}${pinned.length === 1 ? '' : 's'} checked`);
+
+/** A pin's chip: "Station 4", or "Trap 4: Capture" once it has a status. */
+export const pinLabel = (program, number, status) => {
+  const noun = pinNoun(program);
+  const name = `${noun[0].toUpperCase()}${noun.slice(1)} ${number}`;
+  return status ? `${name}: ${stationStatusLabel(status, program)}` : name;
+};
 
 // Every station, tapped as it was checked.
 export function InspectedStations({ checks, locked }) {
@@ -38,13 +47,13 @@ export function InspectedStations({ checks, locked }) {
   return (
     <>
       <p className="tech-visit-muted">
-        {`Tap each station you checked. Tap again for ${stationStatusLabel('activity', program)}, Serviced or No access.`}
+        {`Tap each ${pinNoun(program)} you checked. Tap again for ${stationStatusLabel('activity', program)}, Serviced or No access.`}
       </p>
-      <div className="tech-visit-tile-grid" role="group" aria-label="Stations checked">
+      <div className="tech-visit-tile-grid" role="group" aria-label={`${pinNoun(program)}s checked`}>
         {pinned.map(({ id, number }) => (
           <Chip
             key={id}
-            label={statuses[id] ? `Station ${number}: ${stationStatusLabel(statuses[id], program)}` : `Station ${number}`}
+            label={pinLabel(program, number, statuses[id])}
             pressed={!!statuses[id]}
             disabled={locked}
             onClick={() => checks.tap(id)}
@@ -54,15 +63,9 @@ export function InspectedStations({ checks, locked }) {
       {quoted.map(({ id, number }) => <p key={id} className="tech-visit-muted">{`Station ${number}: “${marks.quotes[id]}”`}</p>)}
       {checks.checkedCount < pinned.length && (
         <div className="tech-station-actions">
-          <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={checks.checkAll}>All stations checked</Button>
+          <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={checks.checkAll}>{`All ${pinNoun(program)}s checked`}</Button>
         </div>
       )}
     </>
   );
-}
-
-// `needed`: the header is offering the Full form already.
-export function FullFormLink({ onFullForm, disabled = false, needed = false }) {
-  if (needed) return null;
-  return <Button type="button" variant="ghost" className="tech-visit-action tech-full-form-link" disabled={disabled} onClick={onFullForm}>Full form</Button>;
 }

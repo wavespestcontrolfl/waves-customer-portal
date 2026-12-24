@@ -304,11 +304,6 @@ const ALLOWLIST = [
     reason: 'message_type restricted to \'reactivation\', disjoint from every reservation message_type (review / manual / ai_autosent) — a reservation can never match this filter.',
   },
   {
-    file: 'routes/estimate-public.js',
-    snippet: 'let q = db(\'sms_log\')',
-    reason: 'message_type restricted to \'estimate_service_details\', disjoint from every reservation message_type (review / manual / ai_autosent) — a reservation can never match this filter.',
-  },
-  {
     file: 'routes/stripe-webhook.js',
     snippet: 'const probeQueued = db(\'sms_log\')',
     reason: 'metadata key (stripe_payment_intent_id (+ stripe_event_id)) is exclusive to this ACH-failure-replay notice probe — a review-ask/reply reservation never sets it, regardless of any status/direction overlap.',
