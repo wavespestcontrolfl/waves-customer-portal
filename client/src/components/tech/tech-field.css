@@ -622,7 +622,7 @@ html[data-keyboard-open] .tf-office-float { opacity: 0; pointer-events: none; }
 .tf-clock-open { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 48px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .tf-clock-open > svg { flex-shrink: 0; width: 20px; height: 20px; color: var(--tf-muted); }
 .tf-clock-open > svg:last-child { margin-left: auto; }
-.tf-clock-open > .tf-clock-hours { color: var(--tf-muted); font-weight: 500; }
+.tf-clock-open > .tf-clock-worked { color: var(--tf-muted); font-weight: 500; }
 .tf-clock-line > .tf-button { min-height: 44px; margin-left: auto; width: auto; padding: 0 16px; }
 .tf-clock-open[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
 .tf-clock-hours { margin-top: 8px; padding: 14px; }
