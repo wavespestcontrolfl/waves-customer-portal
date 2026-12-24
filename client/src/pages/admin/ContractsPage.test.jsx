@@ -33,7 +33,7 @@ describe("ContractsPage", () => {
   it("renders a slim Templates/Requests switcher with no category filter bar", async () => {
     await renderHub();
 
-    expect(screen.getByRole("heading", { level: 1, name: "Contracts" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Documents" })).toBeInTheDocument();
     const templatesTab = screen.getByRole("button", { name: "Templates" });
     const requestsTab = screen.getByRole("button", { name: "Requests" });
     expect(templatesTab).toHaveAttribute("aria-current", "page");
@@ -51,6 +51,6 @@ describe("ContractsPage", () => {
     await screen.findByText("Requests workspace");
     expect(screen.getByRole("button", { name: "Requests" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("button", { name: "Templates" })).not.toHaveAttribute("aria-current");
-    expect(screen.getByRole("heading", { level: 1, name: "Contracts" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Documents" })).toBeInTheDocument();
   });
 });

@@ -114,7 +114,7 @@ async function main() {
       && await nav.getByRole('button', { name: 'Sales', exact: true }).count() === 0);
 
     const fieldBtn = manage.getByRole('button', { name: 'Field', exact: true });
-    const formsLink = manage.getByRole('link', { name: 'Forms', exact: true });
+    const formsLink = manage.getByRole('link', { name: 'Documents', exact: true });
     const inventory = manage.getByRole('link', { name: 'Inventory', exact: true });
     await fieldBtn.click();
     await formsLink.waitFor();
@@ -283,10 +283,10 @@ async function main() {
       && (await hrefs(system.getByRole('link'))).join(',') === '/admin/agents,/admin/settings'
       && await mobileMain.getByRole('link', { name: /^(Schedule|Messages|Quotes|Customers)$/ }).count() === 0);
     await workspaces.getByRole('button', { name: 'Field', exact: true }).click();
-    await workspaces.getByRole('link', { name: 'Forms', exact: true }).waitFor();
+    await workspaces.getByRole('link', { name: 'Documents', exact: true }).waitFor();
     check('Phone Menu Field section lists Forms, and not the technician time clock',
       await workspaces.getByRole('link', { name: 'Time clock and truck check', exact: true }).count() === 0
-      && await workspaces.getByRole('link', { name: 'Forms', exact: true }).getAttribute('href') === '/admin/projects');
+      && await workspaces.getByRole('link', { name: 'Documents', exact: true }).getAttribute('href') === '/admin/projects');
     await shot(mobile, 'mobile-directory-390');
     check('Phone has no menu button, no side menu, and no horizontal overflow',
       await mobile.getByRole('button', { name: 'Open menu' }).count() === 0
