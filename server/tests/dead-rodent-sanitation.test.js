@@ -13,7 +13,7 @@ const { translateV2CallToV1Input } = require('../routes/property-lookup-v2');
 const estimatePublic = require('../routes/estimate-public');
 const availability = require('../services/estimate-slot-availability');
 const { evaluateBookingSlotPolicy } = require('../services/scheduling/service-booking-policy');
-const { estimateVisitDurationSummary } = require('../services/pricing-engine/service-duration');
+const { estimateVisitDurationSummary, evaluateMultiHourOfficeSchedule } = require('../services/pricing-engine/service-duration');
 const { oneTimeCopyKeyFor, resolveOneTimeServiceCopy } = require('../services/estimate-one-time-copy');
 const { classifyCatalogRow } = require('../config/completion-lane-registry');
 const { matchServiceProtocol } = require('../services/protocol-matcher');
@@ -98,6 +98,13 @@ describe('price', () => {
     expect(estimate({ tier: 'attic' }, { services }).lineItems.map((l) => l.service)).toEqual(expect.arrayContaining(['rodent_dead_animal_removal', 'rodent_sanitation']));
   });
 
+  test.each([['v2', { pricingVersion: 'v2', standardWireMeshPoints: 2 }], ['by point', { simple: 2 }]])('exclusion beside it (%s) costs what it does beside a separate sanitation: no inspection fee', (_name, exclusion) => {
+    const total = (services) => mapV1ToLegacyShape(generateEstimate({ ...HOME, services: { exclusion, ...services } })).oneTime.total;
+    const together = total({ deadAnimalRemoval: { tier: 'attic', sanitation: 'light' } });
+    expect(together).toBe(total({ deadAnimalRemoval: { tier: 'attic' }, sanitation: { tier: 'light', affectedSqFt: 300 } }));
+    expect(total({ deadAnimalRemoval: { tier: 'attic' } })).toBe(together - 395 + RODENT.inspection.fee);
+  });
+
   test('the gate covers it', () => {
     process.env.GATE_DEAD_ANIMAL_REMOVAL = 'false';
     expect(() => estimate({ tier: 'attic', sanitation: 'light' })).toThrow(expect.objectContaining({ code: 'DEAD_ANIMAL_REMOVAL_GATED' }));
@@ -120,6 +127,11 @@ describe('the sold line stays this service', () => {
     const [shown] = estimatePublic.sanitizePublicOneTimeBreakdown({ items }).items;
     expect(shown).toMatchObject({ amount: 694 });
     expect(shown).not.toHaveProperty('onSiteMinutes');
+  });
+
+  test('the office books it even when shorter minutes would fit online; the plain removal still books online', () => {
+    const held = (service, onSiteMinutes) => evaluateMultiHourOfficeSchedule({ estimate_data: { result: { oneTime: { total: 594, items: [{ service, price: 594, onSiteMinutes }] } } } }, null, { serviceMode: 'one_time' }).multiHourOfficeSchedule;
+    expect([held(KEY, 100), held(KEY, 165), held('rodent_dead_animal_removal', 45)]).toEqual([true, true, false]);
   });
 
   test('a line with only its name is timed as this job, not as plain sanitation or removal', () => {
@@ -207,6 +219,7 @@ describe('catalog', () => {
     for (const serviceKey of [KEY, null]) {
       const visit = matchServiceProtocol(protocols, NAME, { serviceKey }).matchedVisit;
       expect(visit.visit_type).toBe(NAME);
+      expect(visit.secondary).toMatch(/not found after the search: apply the Biokleen Bac-Out odor treatment where the smell is strongest/);
       expect(visit.primary).toMatch(/pinpoint the odor source[\s\S]*Remove carcass, wetted droppings and nesting[\s\S]*Photograph accessible cleaned zones/);
     }
     expect(matchServiceProtocol(protocols, 'Dead Rodent Removal', { serviceKey: 'rodent_dead_animal_removal' }).matchedVisit.visit_type).toBe('Dead Rodent Removal');

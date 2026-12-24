@@ -1772,6 +1772,11 @@ function addCommercialRecurringResult({
   }
 }
 
+// Trapping or a sanitation on the estimate waives the exclusion inspection fee, however the sanitation is sold.
+const waivesExclusionInspectFee = ({ rodentTrapping, sanitation, deadAnimalRemoval }) => Boolean(
+  rodentTrapping || sanitation || deadAnimalRemoval?.sanitation,
+);
+
 function generateEstimate(rawInput, opts) {
   const { input, services, operatorAdjustmentsAllowed } = prepareEngineInputForAdjustments(rawInput, opts);
   // Lawn cost-floor ENFORCEMENT arm state (owner ruling 2026-07-17: floors
@@ -3333,9 +3338,7 @@ function generateEstimate(rawInput, opts) {
         'customBirdBoxes', 'meshSoftLF', 'meshConcreteLF']
         .some((k) => Number(services.exclusion[k]) > 0),
   })) {
-    const hasRodentServiceOptIn = !!(
-      services.rodentTrapping || services.sanitation
-    );
+    const hasRodentServiceOptIn = waivesExclusionInspectFee(services);
     if (services.exclusion.pricingVersion === 'v2') {
       const result = priceRodentExclusionV2({
         standardWireMeshPoints: services.exclusion.standardWireMeshPoints || 0,

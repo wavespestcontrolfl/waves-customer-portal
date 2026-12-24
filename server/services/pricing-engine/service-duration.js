@@ -1026,9 +1026,12 @@ function resolveDurationForMappedLine(mappedRow = {}, estData = {}, { isInstall 
   return candidates.length > 0 ? Math.max(...candidates) : null;
 }
 
+// Staff-sold only, so the office books it whatever its minutes come to (its catalog row is not bookable online).
+const OFFICE_BOOKED_SERVICE_KEYS = new Set(['rodent_dead_animal_sanitation']);
+
 function buildMultiHourOfficeVerdict(summary) {
   const baitInstallOfficeHold = summary.hasTermiteBaitInstall === true;
-  const exceeds = summary.exceedsSelfBookCutoff === true;
+  const exceeds = summary.exceedsSelfBookCutoff === true || summary.lines.some((line) => OFFICE_BOOKED_SERVICE_KEYS.has(line.service));
   const officeScheduleReason = baitInstallOfficeHold ? TERMITE_BAIT_INSTALL_OFFICE_REASON : null;
   return {
     multiHourOfficeSchedule: exceeds || baitInstallOfficeHold,
