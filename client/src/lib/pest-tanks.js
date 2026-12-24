@@ -56,7 +56,7 @@ function guessedFeet({ feetUnknown, firstFloorSource }, firstFloor, homeSqft) {
   return (firstFloor && AROUND[firstFloorSource] || AROUND.outline) * Math.sqrt(homeSqft);
 }
 
-/** The feet around the home: measured when on file, else a guess from its first floor (owner 2026-12-23), else from all its square feet. */
+/** The feet around the home (`withCage`: around its pool cage too, from the county drawing): measured when on file, else a guess from its first floor (owner 2026-12-23), else from all its square feet. */
 export function pestHomeSize(hints) {
   const onFile = hints || {};
   const firstFloor = positive(onFile.firstFloorSqft);
@@ -70,7 +70,8 @@ export function pestHomeSize(hints) {
     `${measured ? '' : 'about '}${feet.toLocaleString('en-US')} ft around`,
     !measured && !firstFloor && 'check the size if two-story',
   ].filter(Boolean).join(' · ');
-  return { known: true, feet, size };
+  const withCage = toFive(positive(onFile.linearFtWithCage) || 0);
+  return { known: true, feet, size, ...(measured && withCage > feet ? { withCage } : {}) };
 }
 
 /** This home's feet with the four nearest other sizes to pick from: five fit one row on a phone. */

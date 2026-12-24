@@ -46,14 +46,14 @@ function sortProducts(card, plan) {
 
 const saveHomeFeet = (visitId, feet) => adminFetch(`/admin/dispatch/${visitId}/home-feet`, { method: "POST", body: JSON.stringify({ feet }) });
 
-/** The feet picked for this stop. A size that corrects the one on file is kept for the home. */
+/** The feet picked for this stop. A size that corrects the one on file is kept for the home; the way around its pool cage never is. */
 export function usePickedHomeFeet(service, save = saveHomeFeet) {
   const [, redraw] = useState();
-  const { kept, keep } = useHomeFeetSave(service?.id, (feet) => save(service.id, feet));
+  const { kept, keep, hasSaved } = useHomeFeetSave(service?.id, (feet) => save(service.id, feet));
   const picked = pickedFeetByStop.get(service?.id) ?? null;
-  const onPick = (feet, { onFile = false } = {}) => {
-    // The size already on file is saved only when it puts back one tapped before.
-    if (!onFile || picked != null) keep(feet);
+  const onPick = (feet, { onFile = false, thisVisitOnly = false } = {}) => {
+    // The size already on file is saved only when it puts back one saved before.
+    if (!thisVisitOnly && (!onFile || hasSaved())) keep(feet);
     redraw(pickedFeetByStop.set(service?.id, feet) && {});
   };
   return { picked, onPick, kept };
@@ -80,10 +80,12 @@ export default function PestMixSheet({ card, colors, picked = null, onPick, kept
   useEffect(() => { if (plan) shownFeetByStop.set(card.serviceId, plan.feet); });
   if (!plan) return children;
   const { sold, added, ifSeen } = sortProducts(card, plan);
+  const sizeNote = plan.feet === plan.cageFeet ? "Used for this visit only." : kept;
   const sizes = (
     <>
-      <TankPicker label="Feet around the home" unit="ft" tanks={pickerFeet(plan.homeFeet)} gallons={plan.feet} onPick={(feet) => onPick(feet, { onFile: plan.homeKnown && feet === plan.homeFeet })} />
-      {kept && <div role="status" style={{ ...MUTED, marginBottom: 8 }}>{kept}</div>}
+      <TankPicker label="Feet around the home" unit="ft" tanks={pickerFeet(plan.homeFeet).filter((feet) => feet !== plan.cageFeet)} gallons={plan.feet} onPick={(feet) => onPick(feet, { onFile: plan.homeKnown && feet === plan.homeFeet })} />
+      {plan.cageFeet && <TankPicker label="Pool cage" unit="ft with the pool cage" tanks={[plan.cageFeet]} gallons={plan.feet} onPick={(feet) => onPick(feet, { thisVisitOnly: true })} />}
+      {sizeNote && <div role="status" style={{ ...MUTED, marginBottom: 8 }}>{sizeNote}</div>}
     </>
   );
   const mixes = ifSeen.some((product) => visitProductRates(card.protocol, product).some((rate) => rate.tank));
