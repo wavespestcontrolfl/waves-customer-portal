@@ -172,6 +172,13 @@ jest.setTimeout(60000);
     expect((await preview({ said: 'zorvex is zero' }, { said: 'fernbrook zero bags' })).lines).toEqual([expect.objectContaining({ product: 'Fernbrook 91-0-13 PolyMix', after: 0 })]);
     expect(tools.groundedInWords({ preview: { lines: [], quotes: [''] }, prompt: 'we bought zorvex' })).toMatchObject({ failed: true });
   });
+  test('a minus is asked about, a half dozen is worked out whole, and metric amounts beside a name number stay', () => {
+    expect(readAmount('zorvex -2 jugs', ['Zorvex'])).toEqual({ ask: 'words', words: 'minus' });
+    expect(aroundCounts('zorvex -2 jugs', ['zorvex 2 jugs'])).toEqual({ missing: 'zorvex 2 jugs' });
+    for (const [words, amount] of [['one and a half dozen jugs', 18], ['1 1/2 dozen jugs', 18], ['half a dozen jugs', 6], ['a dozen jugs', 12], ['1.5 hundred pounds', 150], ['a hundred and ten pounds', 110]]) expect(readAmount(words, ['Zorvex']).amount).toBe(amount);
+    expect(readAmount('a dozen and a half jugs', ['Zorvex'])).toEqual({ ask: 'several' });
+    expect(readAmount('Mefenoxam 2 liters', ['Quali-Pro Mefenoxam 2 AQ'])).toMatchObject({ amount: 2, unit: 'l' });
+  });
   test("a formulation in the name is never grams", () => {
     const dyl = ['Dylox 6.2 G Granular Insecticide'];
     expect(readAmount('dylox 6.2G', dyl)).toEqual({ ask: 'none' });

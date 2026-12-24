@@ -23,7 +23,7 @@ const SMALL_WORDS = new Set(('the of and a an we i have has is are were there th
   + 'left only just still total shelf shelves truck van shop garage storage walk count counts counted counting stock inventory save record log enter update set please hey hi thanks thank um uh today done '
   + 'about around roughly approximately exactly full remaining').split(' '));
 const lower = (text) => String(text || '').toLowerCase();
-const clean = (text) => lower(text).replace(/['’]/g, '').replace(/\b(?:ive|weve|have|has) got\b/g, 'have');
+const clean = (text) => lower(text).replace(/['’]/g, '').replace(/(?<![\w.])[-−](?=\.?\d)/g, ' minus ').replace(/\b(?:ive|weve|have|has) got\b/g, 'have');
 
 /** The strengths ("7.9", "20") and formulation codes ("wdg") in a name or in speech. A fertilizer's analysis is not one. */
 function strengthsIn(text) {
@@ -41,10 +41,10 @@ const STEPS = [
   [/(\d),(?=\d{3}\b)/g, '$1'], [/(?<!\d)\.(?=\d)/g, '0.'], [/½/g, ' 1/2'], [/¼/g, ' 1/4'], [/¾/g, ' 3/4'],
   [NUMBER_WORDS_RE, (all, ten, one, small) => String(VALUES.get(ten || small) + (one ? VALUES.get(one) : 0))],
   [/\b(\d+)[\s-]+(\d+)\/(\d+)\b/g, (all, whole, a, b) => String(Number(whole) + a / b)], [/\b(\d+)\/(\d+)\b/g, (all, a, b) => String(a / b)],
-  [/\b(\d+|a) hundred(?: and)?(?: (\d{1,2})\b)?/g, (all, n, rest) => String((n === 'a' ? 1 : Number(n)) * 100 + Number(rest || 0))],
-  [/\b(?:a )?couple(?: of)?\b/g, '2'], [/\b(\d+|a) dozen\b/g, (all, n) => String((n === 'a' ? 1 : Number(n)) * 12)],
+  [/(?<![\d.])(\d+(?:\.\d+)?|a) hundred(?: and)?(?: (\d{1,2})\b)?/g, (all, n, rest) => String((n === 'a' ? 1 : Number(n)) * 100 + Number(rest || 0))],
+  [/\b(?:a )?couple(?: of)?\b/g, '2'],
   [/\b(\d+) quarters\b(?: of)?(?: an?\b)?/g, parts], [/\b(?:an? |1 )?half\b(?: of)?(?: an?\b)?/g, '0.5'], [/\b(?:a |1 )?quarter\b(?: of)?(?: a\b)?/g, '0.25'],
-  [new RegExp(`\\b(${N}) and (0\\.\\d+)`, 'g'), sum],
+  [new RegExp(`\\b(${N}) and (0\\.\\d+)`, 'g'), sum], [new RegExp(`(?<![\\d.])(${N}|a) dozen\\b`, 'g'), (all, n) => String((n === 'a' ? 1 : Number(n)) * 12)],
   [/\bfl(?:uid|\.)?\s*(?:oz|ounces?)\b/g, 'fl_oz'], [/\bounces?\b/g, 'oz'], [/\bgal(?:lon)?s?\b/g, 'gal'], [/\b(?:quarts?|qts)\b/g, 'qt'], [/\b(?:pints?|pts)\b/g, 'pt'],
   [/\b(?:pounds?|lbs)\b/g, 'lb'], [/\b(?:grams?|gms?)\b/g, 'g'], [/\blit(?:er|re)s?\b/g, 'l'], [/\bpieces?\b/g, 'each'],
   [/\b(?:full )?(?:bags?|jugs?|bottles?|tubes?|cans?|pails?|buckets?|containers?)\b/g, 'container'],
@@ -58,7 +58,7 @@ const NONE_RE = /\b(?:none|empty|out|no)\b/;
 const isNone = (words, names) => NONE_RE.test(words) && !/\b(?:about|around|roughly|approximately)\b/.test(words)
   && !strangeWords(words.replace(/\b(?:none|empty|out|no|more|any|container)\b/g, ' '), names).length;
 
-const UNIT_WORDS = '(?:fl|oz|ounce|gal|gallon|quart|qt|pint|pt|pound|lb|gram|bag|jug|bottle|tube|can|pail|bucket|container)s?\\b';
+const UNIT_WORDS = '(?:fl|oz|ounce|gal|gallon|quart|qt|pint|pt|pound|lb|gram|gm|g|kg|ml|liter|litre|l|each|piece|bag|jug|bottle|tube|can|pail|bucket|container)s?\\b';
 const MORE_NUMBER_RE = new RegExp(`^\\s+(?:[\\d.½¼¾]|and\\b|half|quarter|hundred|dozen|${[...ONES, ...TENS].join('|')})`);
 
 /** The words without the numbers of the product's own name ("7.9 F", "90/10", "91-0-13", "XLR8"): those are never the amount. */
