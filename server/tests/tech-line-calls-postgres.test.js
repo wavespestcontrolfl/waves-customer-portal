@@ -103,15 +103,27 @@ describeDb('missed calls on a technician\'s own number', () => {
   describe('the alert on the technician\'s phone', () => {
     const push = jest.fn(async () => ({ sent: 1 }));
     let off;
+    const gate = process.env.GATE_TECH_LINES;
     const sweep = () => require('../services/tech-line-call-alerts').sweepTechLineCalls();
     const old = { updated_at: new Date(Date.now() - 6 * 60e3) };
     const pushed = () => push.mock.calls.map(([to, { title, techAlert }]) => [to, title, techAlert]);
     beforeEach(() => {
+      process.env.GATE_TECH_LINES = 'true';
       push.mockClear();
       off = false;
       jest.doMock('../services/push-notifications', () => ({ sendToAdminUser: push }));
       jest.doMock('../services/tech-line', () => ({ ...jest.requireActual('../services/tech-line'),
         technicianForLine: async () => trx('technicians').where({ id: tech }).first(), holderOffToday: async () => off }));
+    });
+
+    afterEach(() => { if (gate === undefined) delete process.env.GATE_TECH_LINES; else process.env.GATE_TECH_LINES = gate; });
+
+    test('nothing while technician numbers are switched off', async () => {
+      const id = await call(voicemail);
+      delete process.env.GATE_TECH_LINES;
+      await sweep();
+      expect(push).not.toHaveBeenCalled();
+      expect((await trx('call_log').where({ id }).first()).metadata.tech_line_alerted_at).toBeUndefined();
     });
 
     test('one push per missed call or voicemail, however often the sweep runs', async () => {
