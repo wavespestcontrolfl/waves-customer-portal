@@ -390,6 +390,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/tech/notifications` | tech-notifications |
 | POST | `/api/tech/notifications/:id/dismiss` | tech-notifications |
 | POST | `/api/tech/notifications/:id/read` | tech-notifications |
+| POST | `/api/tech/notifications/:id/restore` | tech-notifications |
 | POST | `/api/tech/notifications/dismiss-batch` | tech-notifications |
 | GET | `/api/tech/notifications/schedule-changes` | tech-notifications |
 | GET | `/api/tech/office-chat` | tech-office-chat |

@@ -615,7 +615,7 @@ html[data-keyboard-open] .tf-office-float { opacity: 0; pointer-events: none; }
 .tf-ask-words { margin: 6px 0; color: var(--tf-ink); font-size: 18px; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* The score, and the alerts, each as one line that opens them. */
-.tf-notice-line { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 0 14px; border: 1px solid var(--tf-line); border-radius: 14px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 16px; font-weight: 600; text-align: left; text-decoration: none; cursor: pointer; }
+.tf-notice-line { box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 0 14px; border: 1px solid var(--tf-line); border-radius: 14px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 16px; font-weight: 600; text-align: left; text-decoration: none; cursor: pointer; }
 .tf-notice-line > svg { flex-shrink: 0; width: 20px; height: 20px; color: var(--tf-muted); }
 .tf-notice-line > svg:last-child { margin-left: auto; }
 .tf-notice-line > .tf-score-reviews { color: var(--tf-muted); font-weight: 500; }
@@ -661,6 +661,9 @@ html[data-keyboard-open] .tf-office-float { opacity: 0; pointer-events: none; }
 .tf-notice-photos img { display: block; width: 104px; height: 104px; border-radius: 10px; object-fit: cover; }
 .tf-notice-form { display: grid; gap: 4px; }
 .tf-notice-form .tf-input { min-height: 48px; font-size: 16px; }
+.tf-notice-undo { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 0 4px 0 14px; border: 1px solid var(--tf-line); border-radius: 14px; background: var(--tf-surface); color: var(--tf-body); font-size: 15px; }
+.tf-notice-undo > span { min-width: 0; overflow-wrap: anywhere; }
+.tf-notice-undo > button { flex-shrink: 0; min-width: 64px; min-height: 44px; border: 0; background: transparent; color: var(--tf-ocean); font: inherit; font-weight: 700; cursor: pointer; }
 .tf-notice-more { margin: 0; padding: 0 4px; color: var(--tf-muted); font-size: 14px; }
 .tf-notice[data-tone="win"] { border-color: transparent; background: var(--waves-gold-ink, #04395e); color: #ffffff; }
 .tf-notice[data-tone="win"] .tf-notice-top, .tf-notice[data-tone="win"] .tf-notice-top > :is(.tf-notice-time, button) { color: #ffffff; }

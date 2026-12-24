@@ -76,6 +76,7 @@ const makeQuery = () => {
         return q;
       }
       if (/FROM notification_preferences choice/.test(sql)) return q; // nobody turned anything off here
+      if (/laterUntil/.test(sql)) return q; // nobody put anything off here (bell-inbox-postgres.test.js)
       if (!/metadata->>'feed'/.test(sql)) throw new Error(`unexpected whereRaw: ${sql}`);
       rows = rows.filter(r => r.metadata?.feed !== 'activity');
       return q;

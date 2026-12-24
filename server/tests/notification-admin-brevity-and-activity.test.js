@@ -41,6 +41,9 @@ jest.mock('../models/db', () => {
           conds.push((r) => metaOf(r).feed !== 'activity');
         } else if (/ownerOnly/.test(sql)) {
           conds.push((r) => String(metaOf(r).ownerOnly ?? '') !== 'true');
+        } else if (/laterUntil/.test(sql)) {
+          // Nobody put anything off here (bell-inbox-postgres.test.js): unread is read_at IS NULL, and nothing is hidden.
+          if (/^\(read_at IS NULL OR/.test(sql)) conds.push((r) => r.read_at == null);
         } else {
           throw new Error(`unmocked whereRaw: ${sql}`);
         }
@@ -73,7 +76,7 @@ jest.mock('../models/db', () => {
   };
   const fn = jest.fn((table) => builder(table));
   fn.raw = jest.fn((sql) => sql);
-  fn.transaction = async (cb) => { const trx = jest.fn((table) => builder(table)); trx.raw = jest.fn((sql, bindings) => (String(sql).includes('jsonb_exists') ? bindings[0] : undefined)); return cb(trx); };
+  fn.transaction = async (cb) => { const trx = jest.fn((table) => builder(table)); trx.raw = jest.fn((sql, bindings) => (String(sql).includes('jsonb_each') ? bindings[0] : undefined)); return cb(trx); };
   return fn;
 });
 

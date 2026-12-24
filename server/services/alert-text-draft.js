@@ -37,11 +37,14 @@ const KINDS = {
   'visit-overdue': { words: ({ work }) => `We still need to finish your ${work || 'service'} visit. What day works for you?` },
   'may-cancel': { words: () => 'We want to make sure you are happy with your service. Is there anything we can do better?' },
 };
+// A customer's text (owner 2026-12-24, reply in place): an empty box to the number that texted.
+const REPLY = 'sms_reply';
 const SETTLED = 'This is already taken care of, so there is nothing to text.';
 const SEND_ESTIMATE = 'estimate-unsent';
 
 function kindOf(row) {
   const meta = parseMeta(row?.metadata);
+  if (meta.triggerKey === REPLY) return meta.payload?.threadId && meta.payload.fromPhone ? REPLY : null;
   return [String(meta.dedupeKey || '').split(':')[0], meta.triggerKey]
     .find((name) => name === SEND_ESTIMATE || (name && Object.hasOwn(KINDS, name))) || null;
 }
@@ -108,10 +111,29 @@ async function bodyFor(kindName, { customer, lead, estimate, visit }, built) {
   return `Hi${first ? ` ${first}` : ''}, this is Waves. ${KINDS[kindName].words(facts)}`;
 }
 
+// The office lines stand in for each other, and the send picks one. A text to any other line (a technician's, a tracking
+// number) is answered from that line, as in Messages.
+async function replyLine(messageSid) {
+  const numbers = require('../config/twilio-numbers');
+  const text = messageSid ? await read('sms_log', { twilio_sid: messageSid, direction: 'inbound' }, ['to_phone']) : null;
+  const line = normalizePhone(text?.to_phone);
+  const office = [numbers.mainLine, ...Object.values(numbers.locations)].map((entry) => entry.number);
+  return line && !office.includes(line) && numbers.findByNumber(line) ? line : null;
+}
+
+async function replyDraft({ payload }) {
+  const to = normalizePhone(payload.fromPhone);
+  const customer = await read('customers', { id: payload.threadId, deleted_at: null }, ['id', 'phone']);
+  if (!to || !customer) return { error: 'Open the conversation to answer this one.' };
+  const fromNumber = await replyLine(payload.twilioSid);
+  return { to, customerId: normalizePhone(customer.phone) === to ? customer.id : null, body: '', ...(fromNumber && { fromNumber }) };
+}
+
 /** { to, customerId, body } for one open row, or { error } in words the bell can show. */
 async function textDraftFor(notificationId) {
   const row = await db('notifications').where({ id: notificationId, recipient_type: 'admin' }).whereNull('done_at').first();
   const kindName = kindOf(row);
+  if (kindName === REPLY) return replyDraft(parseMeta(row.metadata));
   const kind = KINDS[kindName];
   if (!kind) return { error: 'This one has no text to send.' };
   if (await alreadyDone(row, kindName)) return { error: SETTLED };

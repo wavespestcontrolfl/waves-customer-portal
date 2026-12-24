@@ -27,6 +27,9 @@ const PERSON_OR_OTHER_TABLE = {
   'routes/twilio-webhook.js': [
     { includes: 'is_read: true', reason: 'writes the messages table (an inbound text marked read), not notifications' },
   ],
+  'services/bell-inbox.js': [
+    { includes: 'async function putLater(', reason: 'a person putting one admin bell off until later; it stays open work and comes back unread' },
+  ],
   'services/conversations.js': [
     { includes: 'isRead', reason: 'writes the messages table read_at, not notifications' },
   ],

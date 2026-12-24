@@ -213,6 +213,7 @@ describe('answer', () => {
       next_stop: 'Next stop',
       access_notes: 'Access notes',
       last_treatment: 'Last treatment',
+      mix_sheet: 'Mix sheet',
       departure_check: 'Departure check',
       callback_anchor: 'Callback photo check',
       promises: 'Customer promises',

@@ -47,7 +47,7 @@ describe('Text on a notification', () => {
 
   it('opens in the row already written, sends what the person left in the box, and closes the row', async () => {
     await open(row(), { [draftPath]: draft, [smsPath]: accepted });
-    expect(buttons()).toEqual(['Call', 'Text', 'View', 'Done']);
+    expect(buttons()).toEqual(['Call', 'Text', 'View', 'Later', 'Done']);
     fireEvent.click(screen.getByRole('button', { name: 'Text' }));
     const box = await screen.findByDisplayValue('Hi Dana, any questions?');
     expect(sends(smsPath)).toEqual([]);
@@ -56,6 +56,20 @@ describe('Text on a notification', () => {
     await waitFor(() => expect(puts).toContainEqual([expect.stringContaining(`${ID}/done`), { version: 'v1', resolution: 'Text sent' }]));
     expect(sends(smsPath)).toEqual([{ to: '+15555550100', customerId: 'cust-1', body: 'Hi Dana, want me to book it?' }]);
     await waitFor(() => expect(screen.queryByText(/viewed the estimate/)).not.toBeInTheDocument());
+  });
+
+  it('answers a customer\'s text in the row: an empty box, sent from the line they texted (owner 2026-12-24)', async () => {
+    const theirs = row({ category: 'inbound_sms', title: 'Lee Example texted', link: '/admin/communications?thread=cust-2', metadata: { triggerKey: 'sms_reply' } });
+    await open(theirs, { [draftPath]: () => answer({ to: '+15555550101', customerId: 'cust-2', body: '', fromNumber: '+15555550199' }), [smsPath]: accepted });
+    expect(buttons()).toEqual(['Call', 'Text', 'Later', 'Done']);
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
+    const box = await screen.findByRole('textbox');
+    expect(box).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    fireEvent.change(box, { target: { value: 'Yes, 2 PM works.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sends(smsPath)).toEqual([{ to: '+15555550101', customerId: 'cust-2', fromNumber: '+15555550199', body: 'Yes, 2 PM works.' }]));
+    await waitFor(() => expect(puts).toContainEqual([expect.stringContaining(`${ID}/done`), { version: 'v1', resolution: 'Text sent' }]));
   });
 
   it('says the text went even when the row could not be closed', async () => {
@@ -157,7 +171,7 @@ describe('Send on an estimate that never went out', () => {
 
   it("sends through the estimate's own send, with an edit only when there is one", async () => {
     await open(unsent, { [previewPath]: () => answer(preview), [sendPath]: () => answer({ success: true }) });
-    expect(buttons()).toEqual(['Send', 'View', 'Done']);
+    expect(buttons()).toEqual(['Send', 'View', 'Later', 'Done']);
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     // The estimate's send takes words only: no photo or link button that would drop what was added.
     fireEvent.focus(await screen.findByDisplayValue(preview.messages.sms));
@@ -191,7 +205,7 @@ describe('Send on an estimate that never went out', () => {
 
 it.each([['stock-low:p1', 'Order'], ['stock-unit:p1', 'Fix'], ['visit-overdue:v1', 'View']])('names the way in on %s: %s', async (dedupeKey, label) => {
   await open(row({ text: undefined, actions: [], metadata: { dedupeKey } }), {});
-  expect(buttons()).toEqual([label, 'Done']);
+  expect(buttons()).toEqual([label, 'Later', 'Done']);
 });
 
 describe('the open list', () => {

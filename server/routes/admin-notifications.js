@@ -17,6 +17,7 @@ const { withAlertButtons, runAlertButton } = require('../services/admin-alert-bu
 const { textDraftFor, withTextKinds } = require('../services/alert-text-draft');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { customersForAlerts } = require('../services/admin-alert-customer');
+const bellInbox = require('../services/bell-inbox');
 
 router.use(adminAuthenticate);
 
@@ -124,7 +125,7 @@ router.get('/', async (req, res, next) => {
     const offset = before || restart ? 0 : (page - 1) * limit;
     // fullAccess: an owner-only row (a Claude plan or copy) is listed for the owner login alone.
     const fullAccess = ibFullAccess(req);
-    const persisted = await NotificationService.getAdminNotifications(limit + 1, offset, { role: req.techRole, technicianId: req.technicianId, before, fullAccess });
+    const persisted = await NotificationService.getAdminNotifications(limit + 1, offset, { role: req.techRole, technicianId: req.technicianId, before, fullAccess, group: req.query.group });
     // Bell policy on: computed dashboard aggregates stay on the dashboard
     // banner (/admin/dashboard/alerts) but no longer merge into the bell.
     // Live overlay is ADMIN-ONLY regardless of policy: dashboard alerts
@@ -155,6 +156,18 @@ router.get('/', async (req, res, next) => {
       // The cursor sent belonged to the other order: this is page 1 of the current one and replaces the panel's list.
       ...(restart ? { restart: true } : {}),
     });
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/notifications/inbox — how many alerts each filter holds, and the alert that cleared last, with its Undo
+// token (services/bell-inbox.js).
+router.get('/inbox', requireAdmin, async (req, res, next) => {
+  try {
+    const who = { role: req.techRole, technicianId: req.technicianId, fullAccess: ibFullAccess(req) };
+    const [counts, cleared] = await Promise.all([
+      bellInbox.groupCounts(NotificationService._private.openBellRows(who)), bellInbox.lastCleared(who),
+    ]);
+    res.json({ counts, cleared });
   } catch (err) { next(err); }
 });
 
@@ -599,6 +612,27 @@ router.put('/:id/done', doneAccess, async (req, res, next) => {
     }
     res.json({ success: true, updated: updated > 0 });
   } catch (err) { next(err); }
+});
+
+// PUT /api/admin/notifications/:id/later — hide a row until this afternoon or tomorrow (services/bell-inbox.js). Admin
+// only: the bell is shared. `version` as for Done. DELETE is its Undo.
+router.put('/:id/later', requireAdmin, async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const version = String(req.body?.version || '').toLowerCase();
+    if (!UUID_RE.test(id) || !NOTIFICATION_VERSION_RE.test(version)) return res.status(400).json({ error: 'version is required' });
+    if (await hiddenFromLogin(req, id)) return res.status(404).json({ error: 'not_found' });
+    const until = await bellInbox.putLater(id, { version });
+    return until ? res.json({ until: until.toISOString() }) : res.status(409).json({ error: 'changed' });
+  } catch (err) { return next(err); }
+});
+router.delete('/:id/later', requireAdmin, async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!UUID_RE.test(id)) return res.status(400).json({ error: 'Invalid notification id' });
+    if (await hiddenFromLogin(req, id)) return res.status(404).json({ error: 'not_found' });
+    return res.json({ success: true, updated: await bellInbox.bringBack(id) });
+  } catch (err) { return next(err); }
 });
 
 // POST /api/admin/notifications/:id/actions/:actionId — press one of the row's own buttons
