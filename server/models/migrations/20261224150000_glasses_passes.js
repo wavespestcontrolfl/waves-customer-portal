@@ -11,6 +11,7 @@ exports.up = async function up(knex) {
     t.uuid('id').primary().defaultTo(knex.raw('gen_random_uuid()'));
     t.uuid('technician_id').notNullable().references('id').inTable('technicians').onDelete('CASCADE');
     t.string('session_sid', 64).notNullable(); // the sign-in it belongs to
+    t.integer('token_version').notNullable(); // a password change ends it
     t.timestamp('expires_at', { useTz: true }).notNullable();
     t.timestamp('last_used_at', { useTz: true });
     t.timestamp('ended_at', { useTz: true });

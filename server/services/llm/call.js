@@ -439,9 +439,10 @@ async function callOpenAI({ model, system, text, images = [], documents = [], js
   const base = { provider: 'openai', requestedModel: model, laneId, promptVersion, policyLabel };
   const t0 = nowMs();
   try {
-    const body = JSON.stringify(openAIRequest({ model, system, text, images, documents, jsonMode, jsonSchema, maxTokens, reasoningEffort }));
+    const wire = openAIRequest({ model, system, text, images, documents, jsonMode, jsonSchema, maxTokens, reasoningEffort });
+    const body = JSON.stringify(wire);
     const fetchOpts = { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.OPENAI_API_KEY}` }, body, ...abortAfter(timeoutMs, signal) };
-    spendWriteGuard.observeLlmDispatch({ provider: 'openai', model, policy: policyLabel }, { laneId });
+    spendWriteGuard.observeLlmDispatch({ provider: 'openai', model, policy: policyLabel }, { laneId, request: body, maxTokens: wire.max_output_tokens });
     const resp = await fetch(OPENAI_RESPONSES_API, fetchOpts);
     if (!resp.ok) {
       logger.warn(`[llm] OpenAI ${resp.status}`);
@@ -706,7 +707,7 @@ async function callGemini({ model, system, text, images = [], audio = [], jsonMo
   try {
     const body = JSON.stringify(geminiRequest({ system, text, images, audio, jsonMode, jsonSchema, maxTokens, temperature, thinkingLevel }));
     const fetchOpts = { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body, ...abortAfter(timeoutMs, signal) };
-    spendWriteGuard.observeLlmDispatch({ provider: 'gemini', model, policy: policyLabel }, { laneId });
+    spendWriteGuard.observeLlmDispatch({ provider: 'gemini', model, policy: policyLabel }, { laneId, request: body, maxTokens });
     const resp = await fetch(geminiUrl(model), fetchOpts);
     if (!resp.ok) {
       logger.warn(`[llm] Gemini ${resp.status}`);
@@ -837,7 +838,7 @@ async function callAnthropic({ model, system, text, images = [], documents = [],
     const req = anthropicRequest({
       model, system, text, images, documents, tools, jsonMode, jsonSchema, maxTokens, effort, cacheTtl,
     });
-    spendWriteGuard.observeLlmDispatch({ provider: 'anthropic', model, policy: policyLabel }, { laneId });
+    spendWriteGuard.observeLlmDispatch({ provider: 'anthropic', model, policy: policyLabel }, { laneId, request: req, maxTokens: req.max_tokens });
     // maxRetries:0 whenever a budget is supplied — the SDK's per-request
     // timeout applies to EACH attempt, so its default retry policy (2 retries)
     // could hold a caller for ~3x its ceiling. Callers with a timeoutMs budget

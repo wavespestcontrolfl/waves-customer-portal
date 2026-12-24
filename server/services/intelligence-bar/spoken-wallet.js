@@ -1,31 +1,36 @@
 'use strict';
 
 /**
- * The money of one long answer from the glasses while it runs (opened, settled and closed by voice-spend.js). Every paid
- * call that starts inside that run is seen here: the bar's own rounds pay one by one (voice-spend.js payForRound), a call
- * that one of its tools makes takes one of a few prepaid places. Outside such a run nothing here does anything.
+ * The money of one long answer from the glasses while it runs (opened, paid and closed by voice-spend.js). The bar's
+ * rounds and the calls of its own tools each reserve their full cost first (payForCall). A call from deeper down (a
+ * service that a tool uses) is checked here, before it goes out, against a dollar paid ahead. A call that does not state
+ * its size, or costs more than what is left of it, is not made. The same for work that is still running when the answer
+ * has ended. Outside such an answer nothing here does anything.
  */
 const { AsyncLocalStorage } = require('async_hooks');
 
-const TOOL_CALLS = 4;
-const TOOL_CALL_USD = 0.25;
-const BAR_LANE = 'ib_admin';
+const PAID_AHEAD_USD = 1;
+const ATTEMPTS = { anthropic: 3 }; // its SDK tries twice more by itself, and each try can be billed
+const PAY_FOR_THEMSELVES = new Set(['ib_admin', 'ib_tools']);
 
 const store = new AsyncLocalStorage();
 const within = (wallet, work) => store.run(wallet, work);
-const current = () => { const wallet = store.getStore(); return wallet?.open ? wallet : null; };
+// Its state is 'open', then 'closed'. Before that the short path runs, which reserves for itself.
+const current = () => { const wallet = store.getStore(); return wallet?.state ? wallet : null; };
+const unpaid = (why) => Object.assign(new Error(why), { code: 'SPOKEN_CALL_UNPAID' });
 
-/** Before any provider call (spend-write-guard.js). Throws when a tool asks for more calls than were paid ahead. */
-function beforeCall(laneId) {
+/** What a web search reads is billed too, and nobody knows it before: such a call is for the phone. */
+const searchesWeb = (request) => Boolean(request.tools?.some((tool) => /^web_/.test(tool.type || '')));
+
+/** Before any provider call (spend-write-guard.js). `request` = everything that is sent. */
+function beforeCall({ provider, model }, { laneId, request, maxTokens } = {}) {
   const wallet = current();
-  if (!wallet || laneId === BAR_LANE) return;
-  if (wallet.started >= TOOL_CALLS) throw Object.assign(new Error('No paid calls left for this spoken command'), { code: 'SPOKEN_TOOL_CALLS_USED' });
-  wallet.started += 1;
+  if (!wallet || PAY_FOR_THEMSELVES.has(laneId)) return;
+  const sized = wallet.state === 'open' && request && maxTokens && !searchesWeb(request);
+  const most = sized ? wallet.mostFor({ provider, model, request, maxTokens }) : null;
+  const cost = most == null ? Infinity : most * (ATTEMPTS[provider] || 1);
+  if (cost > wallet.left) throw unpaid('This spoken command has no money for that call');
+  wallet.left -= cost;
 }
 
-/** After it (llm-dispatch-metrics.js), with the usage the provider reported. */
-function afterCall({ laneId, provider, requestedModel, servedModel, usage }) {
-  if (laneId !== BAR_LANE) current()?.toolCalls.push({ provider, model: servedModel || requestedModel, usage });
-}
-
-module.exports = { TOOL_CALLS, TOOL_CALL_USD, within, current, beforeCall, afterCall };
+module.exports = { PAID_AHEAD_USD, within, current, beforeCall, searchesWeb, unpaid };

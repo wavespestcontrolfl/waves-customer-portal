@@ -22,6 +22,7 @@ const {
 } = require('../messaging/send-manual-customer-sms');
 const { excludeRecruitingSmsLog, isRecruitingMessageType } = require('../../utils/recruiting-thread-scope');
 const { ledgerCall, ledgerCallRejected } = require('../llm-dispatch-metrics');
+const { createIbMessage } = require('./fast-mode');
 // cancel_queued_message is SMS-only (owner ruling, dunning-unification-style
 // "simple only" sweep, 2026-09-28): an email_messages 'queued' row is never
 // a scheduled email — sendTemplate dispatches it to SendGrid within seconds
@@ -1872,7 +1873,7 @@ async function draftSmsReply(input) {
 
   const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
-  const msg = await ledgerCall('anthropic', MODELS.FLAGSHIP, () => client.messages.create({
+  const msg = await ledgerCall('anthropic', MODELS.FLAGSHIP, () => createIbMessage(client, {
     model: MODELS.FLAGSHIP,
     ...anthropicEffortConfig(MODELS.FLAGSHIP),
     max_tokens: anthropicMaxTokens(MODELS.FLAGSHIP, 200),

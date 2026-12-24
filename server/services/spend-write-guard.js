@@ -233,7 +233,7 @@ function resolveLlmLane(route, payload) {
 }
 
 function observeLlmDispatch(route, payload, opts = {}) {
-  SpokenWallet.beforeCall(payload?.laneId); // the one place here that can stop a call: a long answer from the glasses
+  SpokenWallet.beforeCall(route, payload); // the one place here that can stop a call: a long answer from the glasses
   const rawLane = resolveLlmLane(route, payload);
   if (DELEGATED_LLM_LANES.has(rawLane) && delegatedLaneStore.getStore()?.has(rawLane)) return;
   const budgetKey = `llm:${sanitizeLaneKey(rawLane)}`;

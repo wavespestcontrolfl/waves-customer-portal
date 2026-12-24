@@ -38,10 +38,10 @@ async function issue(tech, staffToken, { turnOn = false } = {}) {
   const sid = sidOf(staffToken);
   if (!sid) return null;
   const until = db.raw(`now() + interval '${PASS_DAYS} days'`);
-  const renew = async () => (await db('glasses_passes').where({ session_sid: sid, technician_id: tech.id }).whereNull('ended_at').update({ expires_at: until }).returning('*'))[0];
+  const renew = async () => (await db('glasses_passes').where({ session_sid: sid, technician_id: tech.id }).whereNull('ended_at').update({ expires_at: until, token_version: tech.auth_token_version }).returning('*'))[0];
   let row = await renew();
   if (!row && turnOn) {
-    [row] = await db('glasses_passes').insert({ technician_id: tech.id, session_sid: sid, expires_at: until })
+    [row] = await db('glasses_passes').insert({ technician_id: tech.id, session_sid: sid, token_version: tech.auth_token_version, expires_at: until })
       .onConflict(db.raw('(session_sid) WHERE ended_at IS NULL')).ignore().returning('*');
     row = row || await renew(); // two taps at once: the other one made it
   }
@@ -54,9 +54,10 @@ async function end(technicianId, { staffToken, passId }) {
     .whereNull('ended_at').update({ ended_at: db.fn.now() });
 }
 
-/** The iPhones whose pass works now. A sign-out ends the pass without touching the row. */
+/** The iPhones whose pass works now. A sign-out or a password change ends a pass without touching its row. */
 async function list(technicianId, staffToken) {
-  const rows = await db('glasses_passes as p').where({ 'p.technician_id': technicianId }).whereNull('p.ended_at').where('p.expires_at', '>', db.fn.now())
+  const rows = await db('glasses_passes as p').join('technicians as t', 't.id', 'p.technician_id').where({ 'p.technician_id': technicianId })
+    .whereRaw('p.token_version = t.auth_token_version').whereNull('p.ended_at').where('p.expires_at', '>', db.fn.now())
     .whereNotExists(db('staff_revoked_tokens as r').whereRaw('r.jti = p.session_sid').select(db.raw('1')))
     .orderBy('p.created_at').select('p.id', 'p.session_sid', 'p.created_at', 'p.last_used_at');
   return rows.map((row) => ({ id: row.id, thisPhone: row.session_sid === sidOf(staffToken), since: row.created_at, lastUsedAt: row.last_used_at }));

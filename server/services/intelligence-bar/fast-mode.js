@@ -4,7 +4,7 @@
  * INTELLIGENCE_BAR_EFFORT (low|medium|high|xhigh|max): the effort for this
  * call only. Unset or invalid = the global MODEL_ANTHROPIC_EFFORT pin applies.
  */
-const { payForRound } = require('./voice-spend');
+const { payForCall } = require('./voice-spend');
 
 const EFFORT_LEVELS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
@@ -14,10 +14,10 @@ function ibRequestedEffort(env = process.env) {
   return EFFORT_LEVELS.has(level) ? level : undefined;
 }
 
-// `anthropic.messages.create(params, options)` for the Intelligence Bar.
+// `anthropic.messages.create(params, options)` for the Intelligence Bar and for its own tools.
 async function createIbMessage(anthropic, params, options) {
   // A command from the glasses pays inside its own monthly limit (voice-spend.js); any other request goes straight on.
-  return payForRound(params, () => anthropic.messages.create(params, options));
+  return payForCall(params, (paid) => anthropic.messages.create(params, paid ? { ...options, ...paid } : options));
 }
 
 module.exports = { createIbMessage, ibRequestedEffort, EFFORT_LEVELS };

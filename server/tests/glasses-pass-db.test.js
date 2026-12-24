@@ -117,6 +117,9 @@ suite('the glasses pass and the money of a long answer', () => {
     const { phones } = (await send('GET', '/api/admin/glasses/passes', staff)).body;
     expect(phones.find((phone) => phone.id === otherId)).toMatchObject({ thisPhone: false });
     expect(phones.find((phone) => phone.thisPhone).id).toBe(jwt.decode(pass).passId);
+    await db('technicians').where({ id: owner }).update({ auth_token_version: 2 }); // a password change: the list shows none of them
+    expect(await Pass.list(owner, { sid })).toEqual([]);
+    await db('technicians').where({ id: owner }).update({ auth_token_version: 1 });
     expect((await send('DELETE', `/api/admin/glasses/passes/${otherId}`, staff)).status).toBe(200);
     expect(await Pass.holderOf(taps[0].body.pass)).toBeNull();
     expect(await Pass.holderOf(pass)).toMatchObject({ sid: first });
@@ -143,46 +146,55 @@ suite('the glasses pass and the money of a long answer', () => {
   });
 
   describe('the money of a long answer', () => {
-    let Spend, Wallet, ledgerCall, wallet;
+    let Spend, Wallet, wallet;
     const COST = 0.05 + 0.0025; // 10,000 tokens in, 100 out
     const message = (usage = { input_tokens: 10000, output_tokens: 100 }) => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'Fine.' }], usage });
     const params = { model: MODEL, max_tokens: 4096, system: 'x'.repeat(30000), tools: [], messages: [] };
     const log = () => db('voice_command_log').where({ lane: 'glasses_full_bar' }).orderBy('created_at');
     const spent = (usd) => db('voice_command_log').insert({ lane: 'another_glasses_lane', model: 'x', month: require('../utils/datetime-et').etDateString(new Date()).slice(0, 7), reserved_usd: usd, spent_usd: usd });
     const inWallet = (work) => Wallet.within(wallet, async () => { expect(await Spend.openWallet(wallet, null)).toBe(true); return work(); });
+    const unpaid = { code: 'SPOKEN_CALL_UNPAID' };
     beforeEach(() => {
       Spend = require('../services/intelligence-bar/voice-spend');
       Wallet = require('../services/intelligence-bar/spoken-wallet');
-      ({ ledgerCall } = require('../services/llm-dispatch-metrics'));
       wallet = { lane: 'glasses_full_bar', keepUsd: 2 };
     });
 
-    test('a round reserves the most it can cost, at the cache-write price, before it starts, and is settled after', async () => {
+    test('a call reserves the most it can cost before it starts: every byte a token, at the cache-write price; settled after', async () => {
       let during;
-      await inWallet(() => Spend.payForRound(params, async () => { during = (await log())[1]; return message(); }));
+      const wide = { ...params, system: '日'.repeat(10000) }; // three bytes each: a token can never be more than one of them
+      await inWallet(() => Spend.payForCall(wide, async () => { during = (await log())[1]; return message(); }));
       expect(during.spent_usd).toBeNull();
-      expect(Number(during.reserved_usd)).toBeCloseTo((11004 * 10 + 4096 * 25) / 1e6, 3);
+      expect(Number(during.reserved_usd)).toBeCloseTo((Buffer.byteLength(JSON.stringify(wide)) * 10 + 4096 * 25) / 1e6, 5);
       expect(Number((await log())[1].spent_usd)).toBeCloseTo(COST, 5);
     });
 
-    test('an unknown cost keeps the reserve; a call the provider refused costs nothing', async () => {
-      await inWallet(async () => {
-        await Spend.payForRound(params, async () => message(null));
-        await expect(Spend.payForRound(params, async () => { throw new Error('timeout'); })).rejects.toThrow('timeout');
-        await expect(Spend.payForRound(params, async () => { throw Object.assign(new Error('busy'), { status: 529 }); })).rejects.toThrow('busy');
-      });
-      const [, silent, lost, refused] = await log();
-      expect(silent.spent_usd).toBe(silent.reserved_usd);
-      expect(lost.spent_usd).toBeNull(); // the sum counts what was reserved
-      expect(Number(refused.spent_usd)).toBe(0);
+    test('without a price for writing the cache the call is not made', async () => {
+      await db('llm_model_prices').where({ model_key: MODEL }).update({ cache_write_per_mtok: null });
+      const call = jest.fn(async () => message());
+      await inWallet(() => expect(Spend.payForCall(params, call)).rejects.toMatchObject({ code: 'SPOKEN_LIMIT' }));
+      expect(call).not.toHaveBeenCalled();
+      expect(wallet.refused).toBe('unpriced');
+      await db('llm_model_prices').where({ model_key: MODEL }).update({ cache_write_per_mtok: 10 });
     });
 
-    test('the last $2 stay free: no new answer starts, and a running one stops before the round it cannot pay', async () => {
+    test.each([['no usage came back', async () => message(null)], ['a timeout', async () => { throw new Error('timeout'); }], ['a busy provider, after tries that may have been billed', async () => { throw Object.assign(new Error('busy'), { status: 529 }); }]])('%s: the reserve stays', async (_label, call) => {
+      await inWallet(() => Spend.payForCall(params, call).catch(() => {}));
+      const [, row] = await log();
+      expect(Number(row.spent_usd ?? row.reserved_usd)).toBe(Number(row.reserved_usd));
+    });
+
+    test('a call the provider refused outright costs nothing', async () => {
+      await inWallet(() => expect(Spend.payForCall(params, async () => { throw Object.assign(new Error('bad'), { status: 400 }); })).rejects.toThrow('bad'));
+      expect(Number((await log())[1].spent_usd)).toBe(0);
+    });
+
+    test('the last $2 stay free: no new answer starts, and a running one stops before the call it cannot pay', async () => {
       const call = jest.fn(async () => message());
       await inWallet(async () => {
-        await Spend.payForRound(params, call);
+        await Spend.payForCall(params, call);
         await spent(21.8);
-        await expect(Spend.payForRound(params, call)).rejects.toMatchObject({ code: 'SPOKEN_LIMIT' });
+        await expect(Spend.payForCall(params, call)).rejects.toMatchObject({ code: 'SPOKEN_LIMIT' });
       });
       expect(call).toHaveBeenCalledTimes(1);
       expect(wallet.refused).toBe('limit');
@@ -193,33 +205,89 @@ suite('the glasses pass and the money of a long answer', () => {
       expect(isModelCallError(tagModelCallError(Object.assign(new Error('x'), { code: 'SPOKEN_LIMIT' })))).toBe(false); // no "AI is down" bell
     });
 
-    test('calls that its tools make are counted, a fifth is not made, and the rounds of the bar are not counted twice', async () => {
-      const provider = jest.fn(async () => message());
-      const call = (options) => ledgerCall('anthropic', MODEL, provider, options);
-      await inWallet(async () => {
-        await call({ laneId: 'ib_admin' });
-        await call();
-        provider.mockResolvedValueOnce(message(null));
-        await call();
-        provider.mockRejectedValueOnce(new Error('lost'));
-        await expect(call()).rejects.toThrow('lost');
-        await call();
-        await expect(call()).rejects.toMatchObject({ code: 'SPOKEN_TOOL_CALLS_USED' });
-        await call({ laneId: 'ib_admin' });
-      });
-      await Spend.closeWallet(wallet);
-      expect(provider).toHaveBeenCalledTimes(6);
-      const [tools, ...others] = await log();
-      expect(others).toEqual([]);
-      expect(Number(tools.spent_usd)).toBeCloseTo(2 * COST + 2 * 0.25, 5);
+    test('a web search is not made: what it reads is billed and has no known price before', async () => {
+      const call = jest.fn();
+      await inWallet(() => expect(Spend.payForCall({ ...params, tools: [{ type: 'web_search_20250305', name: 'web_search' }] }, call)).rejects.toMatchObject(unpaid));
+      expect(call).not.toHaveBeenCalled();
     });
 
-    test('outside a spoken command nothing is reserved, counted or stopped', async () => {
+    test('a call from deeper down is made only while the dollar paid ahead covers the most it can cost', async () => {
+      const create = jest.fn(async () => message());
+      const { callAnthropic } = require('../services/llm/call');
+      const deeper = (over = {}) => callAnthropic({ model: MODEL, system: 'x', text: 'y'.repeat(10000), jsonMode: false, maxTokens: 2000, laneId: 'someone_elses', anthropicClient: { messages: { create } }, ...over });
+      await inWallet(async () => {
+        await deeper(); // 10,000 bytes at 10 and 2,000 tokens at 25, for each of three tries: 45 cents and a little
+        await deeper();
+        expect(create).toHaveBeenCalledTimes(2);
+        expect((await deeper()).ok).toBe(false);
+        expect((await deeper({ text: 'y', tools: [{ type: 'web_search_20250305', name: 'web_search' }] })).ok).toBe(false);
+        expect(create).toHaveBeenCalledTimes(2);
+        expect(() => Wallet.beforeCall({ provider: 'typesafe', model: 'x' }, { laneId: 'y' })).toThrow('no money'); // states no size
+        expect(() => Wallet.beforeCall({ provider: 'anthropic', model: MODEL }, { laneId: 'ib_tools' })).not.toThrow(); // reserves for itself
+      });
+      await Spend.closeWallet(wallet);
+      const [ahead, ...others] = await log();
+      expect(others).toEqual([]);
+      expect(Number(ahead.spent_usd)).toBeGreaterThan(0.9);
+      expect(Number(ahead.spent_usd)).toBeLessThanOrEqual(1);
+    });
+
+    test("every model call of the bar and its own tools goes through the one function that reserves for it", () => {
+      const fs = require('fs'); const path = require('path');
+      const dir = path.join(__dirname, '../services/intelligence-bar');
+      const files = [...fs.readdirSync(dir).filter((file) => file.endsWith('.js')).map((file) => path.join(dir, file)), path.join(__dirname, '../routes/admin-intelligence-bar.js')];
+      expect(files.filter((file) => /^(?!\s*(\/\/|\*)).*messages\.(create|stream)\(/m.test(fs.readFileSync(file, 'utf8'))).map((file) => path.basename(file))).toEqual(['fast-mode.js']);
+    });
+
+    test('one try for each reserve: the SDK does not try again by itself; outside a command it does as before', async () => {
+      const { createIbMessage } = require('../services/intelligence-bar/fast-mode');
+      const create = jest.fn(async () => message());
+      await inWallet(() => createIbMessage({ messages: { create } }, params, { timeout: 5 }));
+      await createIbMessage({ messages: { create } }, params, { timeout: 5 });
+      expect(create.mock.calls.map(([, options]) => options)).toEqual([{ timeout: 5, maxRetries: 0 }, { timeout: 5 }]);
+    });
+
+    test('an OpenAI call from deeper down is priced with the room it really asks for, not the smaller number of its caller', async () => {
+      const { callOpenAI } = require('../services/llm/call');
+      const seen = [];
+      const [realFetch, realKey] = [global.fetch, process.env.OPENAI_API_KEY];
+      process.env.OPENAI_API_KEY = 'made-up';
+      global.fetch = jest.fn(async () => ({ ok: false, status: 500 }));
+      try {
+        await inWallet(async () => {
+          wallet.mostFor = (call) => { seen.push(call.maxTokens); return 0.01; };
+          await callOpenAI({ model: 'gpt-6-made-up', text: 'x', jsonMode: true, maxTokens: 60, laneId: 'someone_elses' });
+        });
+        expect(seen).toEqual([JSON.parse(global.fetch.mock.calls[0][1].body).max_output_tokens]);
+        expect(seen[0]).toBeGreaterThan(60);
+      } finally { global.fetch = realFetch; if (realKey === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = realKey; }
+    });
+
+    test('work still running when the answer has ended makes no call, and neither does an answer that got no money', async () => {
+      const call = jest.fn(async () => message());
+      let late;
+      const later = new Promise((resolve) => { late = resolve; });
+      const running = inWallet(() => ({ work: later.then(() => Spend.payForCall(params, call)), deeper: later.then(() => Wallet.beforeCall({ provider: 'openai', model: 'x' }, { request: 'x', maxTokens: 1 })) }));
+      const { work, deeper } = await running;
+      await Spend.closeWallet(wallet);
+      late();
+      await expect(work).rejects.toMatchObject(unpaid);
+      await expect(deeper).rejects.toMatchObject(unpaid);
+      await spent(24);
+      await Wallet.within({ lane: 'glasses_full_bar', keepUsd: 2 }, async () => {
+        await Spend.payForCall(params, call); // the short path, before the long one opens: it reserves for itself
+        expect(await Spend.openWallet(wallet, null)).toBe(false);
+      });
+      expect(call).toHaveBeenCalledTimes(1);
+      await Wallet.within(wallet, () => expect(Spend.payForCall(params, call)).rejects.toMatchObject(unpaid));
+    });
+
+    test('outside a spoken command nothing is reserved or stopped', async () => {
       await spent(25);
-      const provider = jest.fn(async () => message());
-      await Spend.payForRound(params, provider);
-      for (let i = 0; i < 6; i += 1) await ledgerCall('anthropic', MODEL, provider);
-      expect(provider).toHaveBeenCalledTimes(7);
+      const call = jest.fn(async () => message());
+      await Spend.payForCall({ ...params, tools: [{ type: 'web_search_20250305' }] }, call);
+      Wallet.beforeCall({ provider: 'typesafe', model: 'x' });
+      expect(call).toHaveBeenCalledTimes(1);
       expect(await log()).toEqual([]);
     });
   });

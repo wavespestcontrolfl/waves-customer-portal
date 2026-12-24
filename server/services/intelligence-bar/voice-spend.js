@@ -14,7 +14,16 @@ const MONTHLY_LIMIT_USD = 25;
 const round6 = (n) => Math.ceil(n * 1e6) / 1e6;
 // A long prompt bills at the model's higher rates.
 const usd = (usage, price) => llmCost.costUsd('anthropic', usage, llmCost.ratesForCall(price, llmCost.promptTokens('anthropic', usage)));
+// No token is shorter than one byte, so the bytes of a request are the most tokens it can hold.
+const mostTokens = (request) => Buffer.byteLength(typeof request === 'string' ? request : JSON.stringify(request));
 const hasCounts = (usage) => usage?.input_tokens != null && usage?.output_tokens != null;
+
+/** The most a call can cost, or null without a price for it. */
+function mostFor(price, { provider = 'anthropic', maxInputTokens, maxOutputTokens, cached = false }) {
+  const kinds = cached ? ['input_tokens', 'cache_write_tokens'] : ['input_tokens'];
+  const costs = kinds.map((kind) => llmCost.costUsd(provider, { [kind]: maxInputTokens, output_tokens: maxOutputTokens }, price && llmCost.ratesForCall(price, maxInputTokens)));
+  return costs.includes(null) ? null : Math.max(...costs);
+}
 
 /**
  * Reserve the most this call can cost. { id, price, reserved } or { refused: 'unpriced' | 'limit' }.
@@ -23,8 +32,7 @@ const hasCounts = (usage) => usage?.input_tokens != null && usage?.output_tokens
  */
 async function reserve({ lane, model, maxInputTokens, maxOutputTokens, cached = false, keepUsd = 0, taskId = null, now = new Date() }) {
   const price = llmCost.priceFor((await llmCost.loadPrices(db)).map, model);
-  const asInput = price && usd({ input_tokens: maxInputTokens, output_tokens: maxOutputTokens }, price);
-  const worst = cached && price ? Math.max(asInput, usd({ cache_write_tokens: maxInputTokens, output_tokens: maxOutputTokens }, price)) : asInput;
+  const worst = mostFor(price, { maxInputTokens, maxOutputTokens, cached });
   if (!(worst > 0)) return { refused: 'unpriced' };
   const claim = await reserveUsd({ lane, model, usd: worst, keepUsd, taskId, now });
   return claim.refused ? { refused: claim.refused } : { id: claim.id, price, reserved: claim.reserved };
@@ -53,28 +61,32 @@ async function settle(claim, usage) {
 
 const refuse = (wallet, claim) => { wallet.refused = claim.refused; };
 
-/** Pay ahead for the calls its tools may make; each round of the bar then pays for itself. False = no money for it. */
+/** Pay one dollar ahead for calls from deeper down; every other call then pays for itself. False = no money for it. */
 async function openWallet(wallet, taskId) {
-  Object.assign(wallet, { taskId, started: 0, toolCalls: [] });
-  const claim = await reserveUsd({ lane: wallet.lane, model: 'tools', usd: Wallet.TOOL_CALLS * Wallet.TOOL_CALL_USD, keepUsd: wallet.keepUsd, taskId });
-  if (claim.refused) refuse(wallet, claim); else Object.assign(wallet, { open: true, tools: claim });
+  Object.assign(wallet, { taskId, left: Wallet.PAID_AHEAD_USD });
+  const { map } = await llmCost.loadPrices(db);
+  wallet.mostFor = ({ provider, model, request, maxTokens }) => mostFor(llmCost.priceFor(map, model), { provider, maxInputTokens: mostTokens(request), maxOutputTokens: maxTokens, cached: provider === 'anthropic' });
+  const claim = await reserveUsd({ lane: wallet.lane, model: 'paid ahead', usd: wallet.left, keepUsd: wallet.keepUsd, taskId });
+  if (claim.refused) refuse(wallet, claim);
+  Object.assign(wallet, claim.refused ? { state: 'closed' } : { state: 'open', ahead: claim });
   return !claim.refused;
 }
 
-/** One round of the bar. Inside a wallet the most it can cost is reserved first; without the money it does not start. */
-async function payForRound(params, call) {
+/** One model call of the bar or of its own tools. Inside a wallet the most it can cost is reserved first; without the money it is not made. */
+async function payForCall(params, call) {
   const wallet = Wallet.current();
   if (!wallet) return call();
-  // Three characters a token reads high for English; at worst the whole prompt is written to the cache.
-  const maxInputTokens = Math.ceil(JSON.stringify([params.system, params.tools, params.messages]).length / 3) + 1000;
-  const claim = await reserve({ lane: wallet.lane, model: params.model, maxInputTokens, maxOutputTokens: params.max_tokens, cached: true, keepUsd: wallet.keepUsd, taskId: wallet.taskId });
+  if (wallet.state !== 'open') throw Wallet.unpaid('This spoken command has ended');
+  if (Wallet.searchesWeb(params)) throw Wallet.unpaid('A web search has no known price before it runs');
+  const claim = await reserve({ lane: wallet.lane, model: params.model, maxInputTokens: mostTokens(params), maxOutputTokens: params.max_tokens, cached: true, keepUsd: wallet.keepUsd, taskId: wallet.taskId });
   if (claim.refused) {
     refuse(wallet, claim);
     throw Object.assign(new Error('The monthly limit for spoken commands is reached'), { code: 'SPOKEN_LIMIT' });
   }
-  const message = await call().catch(async (err) => {
-    // The provider refused it: nothing is billed. A timeout or a lost line may have been: the reserve stays.
-    if (Number.isInteger(err?.status)) await settle(claim, { input_tokens: 0, output_tokens: 0 }).catch(() => {});
+  // One try only: the reserve covers one, and each try can be billed.
+  const message = await call({ maxRetries: 0 }).catch(async (err) => {
+    // Refused outright = nothing was billed. Anything else may follow an attempt that was: the reserve stays.
+    if (llmCost.REFUSED_STATUSES.includes(String(err?.status))) await settle(claim, { input_tokens: 0, output_tokens: 0 }).catch(() => {});
     throw err;
   });
   // Not settled = the reserve keeps counting; the answer is paid for and goes on.
@@ -82,17 +94,11 @@ async function payForRound(params, call) {
   return message;
 }
 
-/** The real cost of the calls its tools made. One without a count or a price counts as its whole place. */
+/** What was taken from the dollar paid ahead, at its highest price; the rest is free again. */
 async function closeWallet(wallet) {
-  if (!wallet.open) return;
-  wallet.open = false;
-  const { map } = await llmCost.loadPrices(db);
-  const known = wallet.toolCalls.map(({ provider, model, usage }) => {
-    const price = hasCounts(usage) && llmCost.priceFor(map, model);
-    return (price && llmCost.costUsd(provider, usage, llmCost.ratesForCall(price, llmCost.promptTokens(provider, usage)))) ?? Wallet.TOOL_CALL_USD;
-  });
-  const silent = Math.max(0, wallet.started - known.length) * Wallet.TOOL_CALL_USD;
-  await db(TABLE).where({ id: wallet.tools.id }).update({ spent_usd: round6(known.reduce((sum, cost) => sum + (cost || Wallet.TOOL_CALL_USD), silent)) });
+  if (wallet.state !== 'open') return;
+  wallet.state = 'closed';
+  await db(TABLE).where({ id: wallet.ahead.id }).update({ spent_usd: round6(Wallet.PAID_AHEAD_USD - wallet.left) });
 }
 
 /** How the command ended: { action, outcome, reason, total_ms }. */
@@ -100,4 +106,4 @@ async function finish(id, { action = null, outcome, reason = null, total_ms }) {
   await db(TABLE).where({ id }).update({ action, outcome, reason: reason && String(reason).slice(0, 60), total_ms });
 }
 
-module.exports = { reserve, settle, openWallet, payForRound, closeWallet, finish, MONTHLY_LIMIT_USD, TABLE };
+module.exports = { reserve, settle, openWallet, payForCall, closeWallet, finish, MONTHLY_LIMIT_USD, TABLE };
