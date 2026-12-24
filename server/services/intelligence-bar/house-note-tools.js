@@ -37,7 +37,7 @@ const withoutKeys = (words) => fold(words).replace(/(?<=\d)\s*(?:[#*.-]|\b(?:pou
 const LAST_KEY = /\d\s?(?:[#*]|(?:pound|star|hash)\b)/i; // "12#"
 const holdsCode = (words) => SECRET_SAID.test(words)
   || (CODE_WORD.test(words) && (MIXED.test(words) || LAST_KEY.test(fold(words)) || digitRuns(withoutKeys(words)).some((run) => run.length >= 3)))
-  || require('../context-aggregator').redactAccessCodes(words) !== words; // what is masked before a model reads a text is a code here too
+  || require('../technician-visit-scope').redactFreeTextAccessCodes(words) !== words; // what a visit screen masks is a code here too
 
 const refusal = (error, code, extra = {}) => ({ error, code, ...extra });
 const REFUSED = {
@@ -52,17 +52,20 @@ async function plan(input) {
   if (!words) return refusal('There are no words to add.', 'no_words');
   if (holdsCode(words)) return refusal('That sounds like a code. Codes have their own fields on the customer (gate, garage, lockbox), not the house note.', 'a_code');
   const { note } = await HomeNote.readHomeNote({ customer_id: customer.id });
-  if (note?.body.split('\n').includes(words)) return refusal('Those words are in the note already.', 'already_there');
   const body = HomeNote.underNote(note?.body, words);
   if (body.length > HomeNote.MAX_LENGTH) return refusal(REFUSED.too_long, 'too_long');
   return { customer, words, note, body };
 }
 
 async function save({ customer, words, note, body }, { technicianId }) {
+  const done = { success: true, customer_id: customer.id, customer_name: nameOf(customer), added: words };
+  // The same words are there already: not a second time. Only here, after his tap, and it is not said: the preview goes to
+  // a model, and would tell it what the note holds.
+  if (note?.body.split('\n').includes(words)) return done;
   const saved = await HomeNote.saveHomeNote({ customer_id: customer.id }, { body, expectedNoteId: note?.id || null, expectedRevision: note?.revision || null,
     expectedCustomerId: customer.id, actor: { type: 'admin', id: technicianId || null } });
   if (saved.status !== 200) return refusal(REFUSED[saved.code] || 'The note was not saved.', saved.code || 'not_saved', { failed: true });
-  return { success: true, customer_id: customer.id, customer_name: nameOf(customer), added: words };
+  return done;
 }
 
 const nameOf = (customer) => [customer.first_name, customer.last_name].filter(Boolean).join(' ');

@@ -57,11 +57,17 @@ jest.setTimeout(30000);
 
   test('the stored note never leaves: not in a preview, a result, a refusal or the log', async () => {
     await already(STORED);
-    const answers = [await run('Dog is friendly'), await run(STORED), await run('x'.repeat(HomeNote.MAX_LENGTH)), await run('Dog is friendly', true)];
-    const [, twice, full] = answers;
-    expect([twice.code, full.code]).toEqual(['already_there', 'too_long']);
-    expect(JSON.stringify([answers.filter((a) => a !== twice), cardLines(answers[0]), mockLogged])).not.toContain('third pot');
-    expect(JSON.stringify(twice)).not.toContain('third pot');
+    const answers = [await run('Dog is friendly'), await run('Dog is friendly'), await run('x'.repeat(HomeNote.MAX_LENGTH)), await run('Dog is friendly', true)];
+    expect(answers[2].code).toBe('too_long');
+    expect(JSON.stringify([answers, cardLines(answers[0]), mockLogged])).not.toContain('third pot');
+  });
+
+  test('words that are there already: the preview does not say so, and the tap does not add them twice', async () => {
+    await already('Dog is friendly');
+    const strip = ({ adds, ...rest }) => rest;
+    expect(strip(await run('Dog is friendly'))).toEqual(strip(await run('Ring the bell')));
+    expect(await run('Dog is friendly', true)).toMatchObject({ success: true });
+    expect(await stored()).toBe('Dog is friendly');
   });
 
   test('a note changed between the card and the tap is kept', async () => {
@@ -71,7 +77,7 @@ jest.setTimeout(30000);
     expect(await stored()).toBe('Written on a visit meanwhile.\nDog is friendly');
   });
 
-  test.each(['The gate code is 4512', 'gate is four five one two', 'Lockbox 0099 by the door', 'garage 7 7 1 2', 'the password is bluebird', 'Use 1234 to get in', 'gate is A1234', 'The gate is 12#34', 'gate is one two pound three four', 'garage 12*', 'side door 12B4', 'Press 0 4 1 9 at the front door'])('a code has its own field: %s', async (words) => {
+  test.each(['The gate code is 4512', 'gate is four five one two', 'Lockbox 0099 by the door', 'garage 7 7 1 2', 'the password is bluebird', 'Use 1234 to get in', 'gate is A1234', 'The gate is 12#34', 'gate is one two pound three four', 'garage 12*', '*4821', '4821#', '4821', 'side door 12B4', 'Press 0 4 1 9 at the front door'])('a code has its own field: %s', async (words) => {
     expect([(await run(words)).code, (await run(words, true)).code]).toEqual(['a_code', 'a_code']);
     expect(await stored()).toBeUndefined();
   });
