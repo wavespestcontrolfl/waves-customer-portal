@@ -64,7 +64,7 @@ function renderPestReport(overrides = {}) {
 }
 
 describe('ReportViewPage General Pest V2 story order (owner 2026-12-18)', () => {
-  it('places Protected + visit summary first, Rate second, Products third, Note + Blog fourth, Upcoming fifth, and dedupes primaryMove when techNote is present', async () => {
+  it('places Protected + visit summary first, Rate second, Products third, Note + Blog fourth, Upcoming fifth, with no next step card', async () => {
     renderPestReport();
     const visitSummary = await screen.findByText(/How did Adam do today, Adam\?/);
     const summaryEl = document.getElementById('visit-summary');
@@ -87,11 +87,10 @@ describe('ReportViewPage General Pest V2 story order (owner 2026-12-18)', () => 
     expect(follows(techNoteEl, blogEl)).toBe(true);
     expect(follows(blogEl, upcomingEl)).toBe(true);
 
-    // primaryMove ("Your Next Step") is suppressed when A note from Adam already delivers the tip
     expect(screen.queryByText(/Your Next Step/i)).toBeNull();
   });
 
-  it('keeps primaryMove visible when techNote covers an unrelated topic, and preserves nextAppointment fallback when plan/upcoming cards are absent', async () => {
+  it('prints no generated next step (owner 2026-12-24), and preserves nextAppointment fallback when plan/upcoming cards are absent', async () => {
     renderPestReport({
       planSummary: null,
       upcomingVisitsCard: null,
@@ -110,7 +109,8 @@ describe('ReportViewPage General Pest V2 story order (owner 2026-12-18)', () => 
         },
       },
     });
-    expect(await screen.findByText('Trim shrubs off the siding')).toBeTruthy();
+    await screen.findByText('What we found and did');
+    expect(screen.queryByText('Trim shrubs off the siding')).toBeNull();
     expect(document.getElementById('tech-note')).toBeTruthy();
     expect(document.getElementById('service-status').textContent).toContain('Next service:');
   });
