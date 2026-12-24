@@ -2,6 +2,7 @@
 // The photos and notes the customer sent for this visit, on the current stop's brief (owner 2026-12-24).
 import { useEffect } from 'react';
 import { adminFetch } from '../../utils/admin-fetch';
+import { VISIT_PREP_LOCATION_LABELS } from '../../lib/visitPrepLabels';
 import { useVisitPrepPhotoUrls } from '../../hooks/useVisitPrepPhotoUrls';
 
 function VisitPhotos({ serviceId, entries }) {
@@ -12,18 +13,19 @@ function VisitPhotos({ serviceId, entries }) {
   useEffect(() => {
     adminFetch(`/admin/schedule/${encodeURIComponent(serviceId)}/visit-brief`).catch(() => {});
   }, [serviceId, signature]);
-  const notes = [...new Set(entries.map((entry) => entry.note).filter(Boolean))];
-  return (
-    <>
-      {notes.map((note) => <p key={note} className="m-0 mb-2">{note}</p>)}
-      {ids.length > 0 && <div className="stop-brief-photos">
-        {ids.map((id) => (urls[id]
+  // Each time the customer sent something: what they said, where, and those photos.
+  return entries.map(({ id: sent, note, locationOnProperty: spot, photoIds }) => (
+    <div key={sent} className="stop-brief-sent">
+      {note && <p className="m-0">{note}</p>}
+      {spot && spot !== 'other' && <span className="stop-brief-source">{VISIT_PREP_LOCATION_LABELS[spot]}</span>}
+      {photoIds?.length > 0 && <div className="stop-brief-photos">
+        {photoIds.map((id) => (urls[id]
           ? <button key={id} type="button" className="stop-brief-photo u-focus-ring" aria-label="Open customer photo"
             onClick={() => window.open(urls[id], '_blank', 'noopener,noreferrer')}><img src={urls[id]} alt="" /></button>
           : <span key={id} className="stop-brief-photo" aria-hidden="true" />))}
       </div>}
-    </>
-  );
+    </div>
+  ));
 }
 
 // Services booked as one visit all answer with the same photos: each set shows once.

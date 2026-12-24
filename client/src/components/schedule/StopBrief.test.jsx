@@ -239,3 +239,39 @@ it("shows the customer's photos once, marks them seen only after Show more, and 
   fireEvent.click(screen.getByRole('button', { name: 'Details' }));
   expect(onOpenDetails).toHaveBeenCalledWith(VISIT);
 });
+
+it('keeps each note with its own spot and photos when the customer sent more than once', async () => {
+  const flagged = [
+    { id: 'p1', photoIds: ['a', 'b'], note: 'Nest by the door', locationOnProperty: 'garage_lanai' },
+    { id: 'p2', photoIds: ['c'], note: 'Brown patch', locationOnProperty: 'other' },
+    { id: 'p3', photoIds: [], locationOnProperty: 'back_yard' },
+  ];
+  adminFetch.mockImplementation(async (path) => (path.endsWith('/visit-prep-photos')
+    ? { photos: ['a', 'b', 'c'].map((id) => ({ id, url: `https://example.test/${id}.jpg` })) } : { facts: { customerFlagged: flagged } }));
+  render(show(VISIT));
+  await act(async () => {});
+  showMore();
+  await act(async () => {});
+  const sent = [...document.querySelectorAll('.stop-brief-sent')].map((el) => [el.textContent, ...[...el.querySelectorAll('img')].map((img) => img.getAttribute('src'))]);
+  expect(sent).toEqual([
+    ['Nest by the doorGarage / lanai', 'https://example.test/a.jpg', 'https://example.test/b.jpg'],
+    ['Brown patch', 'https://example.test/c.jpg'],
+    ['Back yard'],
+  ]);
+});
+
+it.each([
+  ['a pest that stings', { status: 'done', commonName: 'Paper wasp', hazards: { stinging: true, structural_threat: true } }, ['Photo may show Paper wasp: stinging']],
+  ['a pest it could not name', { status: 'done', commonName: null, hazards: { stinging: true, venomous: true } }, ['Photo may show something: stinging, venomous']],
+  ['a plant', { status: 'done', kind: 'plant', safetyLines: ['The sap burns skin.'], hazards: { toxic: true } }, ['The sap burns skin.']],
+  ['both', { status: 'done', kind: 'combo', pest: { groupLabel: 'Wasps', hazards: { stinging: true } }, plant: { safetyLines: ['The sap burns skin.'] } }, ['Photo may show Wasps: stinging', 'The sap burns skin.']],
+  ['nothing that hurts', { status: 'done', commonName: 'Ghost ant', hazards: { disease_vector: true } }, []],
+  ['a read still running', { status: 'pending' }, []],
+])("warns in red about what is in the customer's photo: %s", async (_, read, warnings) => {
+  adminFetch.mockResolvedValue({ facts: { customerFlagged: [{ id: 'p1', photoIds: [], note: 'Look', read }] } });
+  render(show(VISIT));
+  await act(async () => {});
+  showMore();
+  await act(async () => {});
+  expect([...document.querySelectorAll('.stop-brief-row--warn dd')].map((el) => el.textContent)).toEqual(warnings);
+});

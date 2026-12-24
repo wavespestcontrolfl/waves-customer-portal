@@ -1,4 +1,4 @@
-// The warnings the visit's brief carries beyond the profile's own notes: what the hourly AI read found in the customer's words,
+// The warnings the visit's brief carries beyond the profile's own notes: what the AI found in the customer's words and photos,
 // the product label's lines for the animals and grass on file, and the lawn checks before spraying. One row each; red when it
 // is a hazard.
 const SAFE_LINES = (list) => (Array.isArray(list) ? list : []).filter((line) => typeof line === 'string' && line.trim());
@@ -25,11 +25,24 @@ function sprayRows(brief) {
   return [...alerts.map((a) => row('Spray', a.text, a.severity === 'warn')), ...(summary ? [row('Spray', summary, false)] : [])];
 }
 
+// What the AI saw in the customer's photos, only when it can hurt someone. It is a guess, so "may".
+const PHOTO_HAZARDS = { stinging: 'stinging', venomous: 'venomous' };
+function photoRows(entries) {
+  return (Array.isArray(entries) ? entries : []).filter((entry) => entry?.read?.status === 'done').flatMap(({ read }) => {
+    const pest = read.kind === 'combo' ? read.pest : read;
+    const plant = read.kind === 'combo' ? read.plant : read;
+    const hazards = Object.keys(PHOTO_HAZARDS).filter((kind) => pest?.hazards?.[kind]).map((kind) => PHOTO_HAZARDS[kind]);
+    const name = pest?.commonName || pest?.groupLabel || 'something';
+    return [...(hazards.length ? [row('Careful', `Photo may show ${name}: ${hazards.join(', ')}`, true)] : []),
+      ...SAFE_LINES(plant?.safetyLines).map((line) => row('Careful', line, true))];
+  });
+}
+
 // Every service of the stop, the same words once, hazards first.
 export function carefulRows(memberBits) {
   const rows = new Map();
   for (const { facts, accessFlags } of memberBits) {
-    for (const found of [...flagRows(accessFlags), ...labelRows(facts), ...sprayRows(facts?.lawnPreSprayBrief)]) rows.set(found.key, found);
+    for (const found of [...flagRows(accessFlags), ...photoRows(facts?.customerFlagged), ...labelRows(facts), ...sprayRows(facts?.lawnPreSprayBrief)]) rows.set(found.key, found);
   }
   const all = [...rows.values()];
   return [...all.filter((r) => r.warn), ...all.filter((r) => !r.warn)];
