@@ -383,15 +383,3 @@ export function buildMigrationSet({ data, catalog, fromId, toId }) {
   }
   return groups;
 }
-
-// Models in use, most-used first: [id, laneCount] over EVERY leg — primary,
-// backup, retry, parallel arms — counted once per lane, so a model that only
-// ever runs as a backup (the Gemini retry model) can still be moved.
-export function modelsInUse(data) {
-  if (!data) return [];
-  const counts = new Map();
-  for (const l of data.lanes) {
-    for (const id of new Set(legsOf(l).map((g) => g.model).filter(Boolean))) counts.set(id, (counts.get(id) || 0) + 1);
-  }
-  return [...counts.entries()].sort((a, b) => b[1] - a[1]);
-}

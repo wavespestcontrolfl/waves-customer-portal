@@ -1,72 +1,123 @@
 // admin-ui-standard: v1
-import React from "react";
-import { useNavigate } from "react-router-dom";
-import { Badge, Button, Sheet, SheetBody, SheetFooter, SheetHeader } from "../../../components/ui";
-import { CONTINUITY } from "./LaneModelCard";
-import { STATUS, metricCells } from "./LaneCard";
-import LaneSparkline from "./LaneSparkline";
-import { Metric, MetricDash, shortWhen } from "./Metric";
+import React, { useEffect, useState } from "react";
+import { Button, Sheet, SheetBody, SheetHeader } from "../../../components/ui";
+import { adminFetch } from "../../../utils/admin-fetch";
+import { LaneFigures, ModelName } from "./AgentFigures";
+import { shortWhen } from "./Metric";
+import { UNPIN } from "./modelDraft";
 
-// Everything about one lane that does not fit on its card: what it does, why
-// it needs a look, the window's numbers (a metric with nothing behind it is a
-// dash with the reason), the model it runs on, and the way to change it. No
-// Runs button: the Runs tab cannot show one lane's runs.
+// Everything about one lane: what it does, why it needs a look, its charts, the models it runs on with a way to
+// change each, and its latest runs.
 
-function Row({ label, children }) {
+// Why a lane has no numbers (agent-control lane policy).
+const UNRECORDABLE = {
+  audio: "Audio calls are not counted.",
+  embedding: "Embedding calls are not counted.",
+  image: "Image calls are not counted.",
+  video: "Video calls are not counted.",
+  search: "Search calls are not counted.",
+  direct_sdk: "This lane's calls are not counted yet.",
+  no_call_site: "Nothing calls this lane.",
+};
+
+const ROW = "flex items-center justify-between gap-3 border-t border-hairline border-zinc-200 py-3 text-14 first:border-t-0";
+
+// On a `skipsEqualLeg` lane a leg on the same model as the one before it is never called. Read from the drafted
+// models, so the sheet shows the chain that will run.
+function legRows(lane, effectiveLeg) {
+  const same = (a, b) => !!(lane.skipsEqualLeg && a && b && effectiveLeg(a) === effectiveLeg(b));
+  const unused = same(lane.primary, lane.fallback);
+  const name = lane.fanout ? "Alongside" : "Backup";
+  return [
+    { label: "Runs on", which: "primary", leg: lane.primary },
+    { label: unused ? `${name}, not used: same model` : name, which: "backup", leg: lane.fallback },
+    { label: !unused && same(lane.fallback, lane.retry) ? "Second backup, not used: same model" : unused ? name : "Second backup", which: "retry", leg: lane.retry },
+    ...(lane.also || []).map((leg) => ({ label: "Also runs", which: "parallel arm", leg })),
+  ].filter((row) => row.leg);
+}
+
+function LegRow({ row, lane, changes, onPick }) {
+  const { catalog, draft, effectiveLeg, envForLeg, discardEnv } = changes;
+  const { leg, label } = row;
+  const env = envForLeg(leg);
+  const now = effectiveLeg(leg);
+  const drafted = env && draft[env];
   return (
-    <div className="flex items-baseline justify-between gap-4 border-t border-hairline border-zinc-200 py-3 text-14">
-      <dt className="shrink-0 text-ink-secondary">{label}</dt>
-      <dd className="m-0 min-w-0 break-words text-right font-medium text-zinc-900">{children}</dd>
-    </div>
+    <li className={ROW}>
+      <span className="min-w-0">
+        <span className="block text-ink-secondary">{label}</span>
+        <ModelName catalog={catalog} id={now} />
+        {(now !== leg.model || drafted === UNPIN) && <span className="block text-ink-secondary">Was {catalog[leg.model]?.label || leg.model}</span>}
+      </span>
+      {env && !lane.lock && (drafted
+        ? <Button variant="ghost" onClick={() => discardEnv(env)}>Undo</Button>
+        : <Button aria-label={`Change ${label}`} onClick={() => onPick(lane, leg, row.which)}>Change</Button>)}
+    </li>
   );
 }
 
-export default function LaneDetailSheet({ lane, basis, onClose }) {
-  const navigate = useNavigate();
-  if (!lane) return null;
-  const status = STATUS[lane.status] || STATUS.idle;
-  const cont = CONTINUITY[lane.continuity] || CONTINUITY.unchecked;
-  const reasons = lane.status === "attention" ? lane.attentionReasons || [] : [];
+const RESULT = { succeeded: "Done", failed: "Failed", cancelled: "Stopped" };
+const runState = (run) => (run.lifecycle === "terminal" ? RESULT[run.result] || "Ended" : run.lifecycle === "waiting_human" ? "Waiting" : "Running");
 
+function LaneRuns({ laneId }) {
+  const [runs, setRuns] = useState([]);
+  useEffect(() => {
+    let disposed = false;
+    adminFetch(`/admin/agents/control/runs?lane=${encodeURIComponent(laneId)}&limit=4`)
+      .then((d) => { if (!disposed) setRuns(d?.runs || []); })
+      .catch(() => {}); // the Runs tab reports its own errors; here the section is left out
+    return () => { disposed = true; };
+  }, [laneId]);
+  if (runs.length === 0) return null;
+  return (
+    <section>
+      <h3 className="m-0 text-16 font-semibold text-zinc-900">Runs</h3>
+      <ul className="m-0 list-none p-0">
+        {runs.map((run) => (
+          <li key={run.key} className={ROW}>
+            <span className="text-ink-secondary">{shortWhen(run.startedAt || run.createdAt)}</span>
+            <span className={runState(run) === "Failed" ? "text-alert-fg" : "text-zinc-900"}>{runState(run)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export default function LaneDetailSheet({ lane, usage, costed, areaOf, changes, onClose }) {
+  const setup = changes.data?.lanes.find((l) => l.id === lane.id);
+  // The picker opens in this sheet's place, not on top of it.
+  const pick = (...args) => {
+    onClose();
+    changes.openPicker(...args);
+  };
   return (
     <Sheet swipeToClose open onClose={onClose} width="sm" ariaLabel={`${lane.name} details`}>
       <SheetHeader className="gap-3">
         <h2 className="m-0 min-w-0 break-words text-18 font-semibold text-zinc-900">{lane.name}</h2>
-        <Button variant="ghost" onClick={onClose}>
-          Close
-        </Button>
+        <Button variant="ghost" onClick={onClose}>Close</Button>
       </SheetHeader>
-      <SheetBody className="flex flex-col gap-4">
-        <div>
-          <Badge tone={status.tone} dot>
-            {status.label}
-          </Badge>
-        </div>
-        {lane.describe ? <p className="m-0 text-14 text-ink-secondary">{lane.describe}</p> : null}
-        {reasons.length > 0 ? (
+      <SheetBody className="flex flex-col gap-5">
+        {lane.describe && <p className="m-0 text-14 text-ink-secondary">{lane.describe}</p>}
+        {lane.status === "attention" && lane.attentionReasons?.length > 0 && (
           <ul className="m-0 list-none p-0 text-14 text-alert-fg" aria-label="Attention reasons">
-            {reasons.map((r, i) => (
-              <li key={`${r.kind}-${i}`}>{r.detail}</li>
-            ))}
+            {lane.attentionReasons.map((r, i) => <li key={`${r.kind}-${i}`}>{r.detail}</li>)}
           </ul>
-        ) : null}
-        <div className="grid grid-cols-2 gap-4">
-          {metricCells(lane, basis).map((c) => (c.reason ? <MetricDash key={c.label} label={c.label} reason={c.reason} /> : <Metric key={c.label} label={c.label} value={c.value} sub={c.sub} />))}
-        </div>
-        <div className="flex items-end justify-between gap-3">
-          <LaneSparkline spark={lane.spark} />
-          <span className="text-14 text-ink-secondary">{lane.lastActiveAt ? `Last active ${shortWhen(lane.lastActiveAt)}` : "No activity in this window"}</span>
-        </div>
-        <dl className="m-0">
-          <Row label="Runs on">{lane.modelNow || "—"}</Row>
-          <Row label="Backup">{lane.backup || "None"}</Row>
-          <Row label="After a switch">{cont.label}</Row>
-        </dl>
-        <p className="m-0 text-14 text-ink-secondary">{cont.help}</p>
+        )}
+        {lane.ledger === "unrecordable"
+          ? <p className="m-0 text-14 text-ink-secondary">{UNRECORDABLE[lane.unrecordableReason] || "This lane's calls are not counted."}</p>
+          : usage && <LaneFigures usage={usage} lane={lane} areaOf={areaOf} costed={costed} />}
+        {setup && (
+          <section>
+            <h3 className="m-0 text-16 font-semibold text-zinc-900">Model</h3>
+            <ul className="m-0 list-none p-0">
+              {legRows(setup, changes.effectiveLeg).map((row) => <LegRow key={`${row.which}:${row.leg.pinEnv || row.leg.model}`} row={row} lane={setup} changes={changes} onPick={pick} />)}
+            </ul>
+            {setup.lock && <p className="m-0 text-14 text-ink-secondary">Locked: {setup.lock.detail || "not switchable here"}</p>}
+          </section>
+        )}
+        <LaneRuns laneId={lane.id} />
       </SheetBody>
-      <SheetFooter>
-        <Button onClick={() => navigate(`/admin/agents?tab=models&lane=${encodeURIComponent(lane.id)}`)}>Change model</Button>
-      </SheetFooter>
     </Sheet>
   );
 }
