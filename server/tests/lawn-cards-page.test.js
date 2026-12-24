@@ -1,0 +1,76 @@
+// The customer's page of a card report: what it prints, and the reports without cards.
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+jest.mock('../models/db', () => jest.fn());
+const mockSign = jest.fn(async (key, ttl) => `https://signed.example/${key}?ttl=${ttl}`);
+jest.mock('../services/photos', () => ({ CUSTOMER_DWELL_TTL_SECONDS: 86400, getViewUrl: (...args) => mockSign(...args) }));
+
+const { buildPublicLawnReport } = require('../routes/public-lawn-diagnostic')._test;
+const { visitLine, withCardPhotos } = require('../services/lawn-cards/page');
+
+const SOD = { laid_on: '2026-11-11', days_since: 43, covers: 'whole', area: null, still_rooting: true, recorded: 'staff' };
+const FINDINGS = [
+  { id: 'f1', title: 'Tan patches in the sunny part', see: 'Tan patches show in the open middle.', could_be: 'New sod can brown in spots while it roots.', action_ids: ['check_roots', 'check_moisture', 'check_insects'], photos: [2, 0] },
+  { id: 'f2', title: 'Small dark spots on one blade', see: 'One yellowing blade has small dark spots.', could_be: 'It could be a leaf fungus.', action_ids: ['check_blades', 'treat_disease'], photos: [1] },
+];
+const row = ({ cards = {}, sod = SOD, edits = null } = {}) => ({
+  id: 'diag-1',
+  created_at: '2026-12-24T18:00:00Z',
+  overall_score: null,
+  contact_snapshot: { first_name: 'Dana' },
+  staff_edits: edits,
+  report_contract: {
+    customer_summary: 'Your sod is mostly green.',
+    ...(sod ? { new_sod: sod } : {}),
+    cards: { version: 1, assessed_on: '2026-12-24', grass: 'st_augustine', headline: 'your new sod is mostly green', intro: 'A few tan spots are worth a closer look.', findings: FINDINGS, tip_ids: ['sod_date', 'skip_weed_killer', 'made_up'], ...cards },
+  },
+});
+const pageOf = (input) => buildPublicLawnReport(row(input)).cards;
+
+test('first-visit lines are the code’s own words, and an unknown id prints nothing', () => {
+  expect(visitLine(['check_roots', 'check_moisture', 'check_insects'])).toBe('We check whether the sod has rooted, how damp the soil is, and whether insects are at the soil line.');
+  expect(visitLine(['check_blades', 'treat_disease'])).toBe('We check fresh blades up close. We treat for disease only if we find it.');
+  expect(visitLine(['free_resod', 'toString'])).toBeNull();
+});
+
+test('the sod timeline follows the program holds', () => {
+  const { sod, tips } = pageOf();
+  expect(sod.based_on).toBe('Based on sod laid about November 11. These dates move if that one is off.');
+  expect(sod.steps.map(({ when, what }) => [when, what])).toEqual([
+    ['Now', 'First visit'], ['Once it has rooted', 'Weed control can start'], ['October 2027', 'Weed prevention can start'],
+  ]);
+  expect(tips).toEqual(['Tell us the day the sod went down, if November 11 is not right.', 'Skip store-bought weed killer and weed-and-feed for now.']);
+  const fresh = pageOf({ sod: { ...SOD, laid_on: '2026-12-14' } }).sod;
+  expect(fresh.steps[0].note).toContain('No fertilizer on the new sod before January 13, 2027.');
+  expect(fresh.steps[1].note).toContain('No sooner than January 13, 2027.');
+  expect(pageOf({ sod: { ...SOD, rooted_on: '2026-12-20' } }).sod.steps[1].when).toBe('Now');
+  expect(pageOf({ sod: null }).sod).toBeNull();
+});
+
+test('the page checks stored lines again: a finding that fails is left off', () => {
+  const page = pageOf({ cards: { headline: 'your lawn for $55 a visit', findings: [{ ...FINDINGS[0], see: 'We guarantee it.' }, FINDINGS[1]] } });
+  expect(page.headline).toBeNull();
+  expect(page.findings.map(({ id }) => id)).toEqual(['f2']);
+});
+
+test('the season line goes, and nothing internal is on the page', () => {
+  const report = buildPublicLawnReport(row());
+  expect(report.seasonal_context).toBeNull();
+  expect(JSON.stringify(report.cards)).not.toMatch(/action_ids|st_augustine|check_|version/);
+});
+
+test('a report without cards is what it was', () => {
+  const plain = row();
+  delete plain.report_contract.cards;
+  const report = buildPublicLawnReport(plain);
+  expect(report).not.toHaveProperty('cards');
+  expect(report.seasonal_context).toMatch(/^Winter in Southwest Florida/);
+});
+
+test('only this assessment’s shown photos are signed', async () => {
+  const wheres = [];
+  const query = { where: (w) => { wheres.push(w); return query; }, whereNotNull: () => query, select: async () => [0, 1, 2, 3].map((i) => ({ photo_index: i, s3_key: `k${i}` })) };
+  const report = await withCardPhotos({ cards: { findings: [{ photos: [2, 0] }] } }, { diagnosticId: 'diag-1', knex: () => query });
+  expect(wheres).toEqual([{ diagnostic_id: 'diag-1', customer_visible: true }]);
+  expect(Object.keys(report.cards.photo_urls)).toEqual(['0', '2']);
+  expect(await withCardPhotos({ findings: [] }, {})).toEqual({ findings: [] });
+});

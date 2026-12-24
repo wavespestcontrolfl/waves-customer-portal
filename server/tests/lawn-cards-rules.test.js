@@ -1,0 +1,77 @@
+// Lawn assessment cards: what code alone decides, and the words no customer line may carry.
+const { allowedFor } = require('../services/lawn-cards/facts');
+const { lineViolations } = require('../services/lawn-cards/checks');
+
+const RULES_ON_FILE = [{
+  restricted_nitrogen: true, restricted_start_month: 6, restricted_start_day: 1, restricted_end_month: 9, restricted_end_day: 30,
+}];
+const NEW_SOD = { laid_on: '2026-11-11', days_since: 43, covers: 'whole', area: null, still_rooting: true, recorded: 'staff' };
+
+const ENV = { ...process.env };
+beforeEach(() => { process.env.GATE_LAWN_V13 = 'true'; });
+afterEach(() => { process.env = { ...ENV }; });
+
+describe('what we may promise', () => {
+  test('new sod holds weed and insect treatment that the program has this month', () => {
+    const established = allowedFor({ grass: 'st_augustine', ordinances: RULES_ON_FILE, today: '2026-12-24' });
+    expect(established.actionIds).toContain('treat_weeds');
+    const sodded = allowedFor({ grass: 'st_augustine', sod: NEW_SOD, ordinances: RULES_ON_FILE, today: '2026-12-24' });
+    expect(sodded.actionIds).not.toContain('treat_weeds');
+    expect(sodded.actionIds).toContain('check_roots');
+    expect(sodded.requiredTipIds).toEqual(['sod_date', 'skip_weed_killer']);
+    const fresh = allowedFor({ grass: 'st_augustine', sod: { ...NEW_SOD, laid_on: '2026-12-14' }, ordinances: RULES_ON_FILE, today: '2026-12-24' });
+    expect(fresh.actionIds.filter((id) => /treat_(weeds|insects|dry_spots)|feed/.test(id))).toEqual([]);
+  });
+
+  test('a grass we do not know holds weed treatment, and bahia has no treatment at all', () => {
+    const treatments = (grass) => allowedFor({ grass, ordinances: RULES_ON_FILE, today: '2026-12-24' }).actionIds.filter((id) => /^treat_|^feed$/.test(id));
+    expect(treatments('st_augustine')).toContain('treat_weeds');
+    expect(treatments(null)).not.toContain('treat_weeds');
+    expect(treatments('mixed')).not.toContain('treat_weeds');
+    expect(treatments('bahia')).toEqual([]);
+  });
+
+  test('feeding with nitrogen is held in the county window and when no rule is on file', () => {
+    const feeds = (today, ordinances) => allowedFor({ grass: 'st_augustine', ordinances, today }).actionIds.includes('feed');
+    expect(feeds('2026-04-10', RULES_ON_FILE)).toBe(true);
+    expect(feeds('2026-04-10', [])).toBe(false);
+    expect(feeds('2026-04-10', [{ ...RULES_ON_FILE[0], restricted_start_month: 4 }])).toBe(false);
+  });
+
+  test('the program being off holds every treatment', () => {
+    delete process.env.GATE_LAWN_V13;
+    expect(allowedFor({ grass: 'st_augustine', ordinances: RULES_ON_FILE, today: '2026-12-24' }).actionIds.filter((id) => /^treat_|^feed$/.test(id))).toEqual([]);
+  });
+});
+
+describe('the fixed checks', () => {
+  const ctx = { grass: 'st_augustine', hasSod: true };
+  test.each([
+    ['see', 'Your lawn scored 62/100.'],
+    ['see', 'We will spray the weeds.'],
+    ['see', 'Chinch bugs are in the front yard.'],
+    ['title', 'Bermudagrass in the lawn'],
+    ['could_be', 'This is large patch.'],
+    ['could_be', 'It could be dry soil, so water it every day.'],
+    ['could_be', 'It could be weeds that Celsius clears up.'],
+    ['could_be', 'It could be pests, and our products are safe.'],
+    ['intro', 'We guarantee a green lawn.'],
+    ['intro', 'It costs $660 a year.'],
+  ])('refuses %s: %s', (field, line) => {
+    expect(lineViolations(field, line, ctx)).not.toEqual([]);
+  });
+
+  test.each([
+    ['headline', 'your new sod is mostly green'],
+    ['title', 'A finer grass growing through your sod'],
+    ['see', 'One yellowing blade has small dark spots. A few blade tips are torn.'],
+    ['could_be', 'New sod can brown in spots while it roots. Dry soil, missed sprinkler coverage or insects can look the same.'],
+    ['could_be', 'It could be bermudagrass. A close look can tell.'],
+  ])('passes %s: %s', (field, line) => {
+    expect(lineViolations(field, line, ctx)).toEqual([]);
+  });
+
+  test('sod is named only when it is on file', () => {
+    expect(lineViolations('title', 'Tan spots in your sod', { grass: 'st_augustine', hasSod: false })).toEqual(['sod_not_on_file']);
+  });
+});
