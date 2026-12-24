@@ -11,9 +11,12 @@ const MORE_MAX_CHARS = 600;
 const MESSAGE_MAX_WORDS = 50;
 // Apple takes 4 KB for a whole push. The rest of it needs well under 1 KB.
 const SENTENCES_MAX_BYTES = 3000;
+// More from one person than this is a sentence of its own.
+const GROUP_MAX_ITEMS = 10;
 
 const ABOUT = {
   way_in: 'about getting in', bill: 'about a bill or a price', pet: 'about a pet', work: 'about the work', time: 'about the time',
+  about_photo: 'about a photo',
 };
 const COUNTED = {
   text: ['text', 'texts'], call: ['missed call', 'missed calls'], house: ['house note', 'house notes'], report: ['open report', 'open reports'],
@@ -56,7 +59,8 @@ function groupItems(items) {
   const groups = new Map();
   for (const item of items) {
     const kind = kindOf(item);
-    const key = kind === 'text' || kind === 'call' ? `${kind}:${item.customer}:${item.who}` : item.id;
+    let key = kind === 'text' || kind === 'call' ? `${kind}:${item.customer}:${item.who}` : item.id;
+    while (groups.get(key)?.length === GROUP_MAX_ITEMS) key += '+';
     groups.set(key, [...(groups.get(key) || []), item]);
   }
   return [...groups.values()];
@@ -67,13 +71,16 @@ function composeMessage(items) {
   const sentences = [];
   const kept = [];
   let words = 0;
+  let bytes = 2;
   for (const group of groupItems(items)) {
     const { say, more } = SENTENCE[kindOf(group[0])](group);
     const spoken = clip(say, SAY_MAX_CHARS);
+    const ids = group.map((item) => item.id);
     words += spoken.split(' ').length;
-    if (sentences.length && words > MESSAGE_MAX_WORDS) break;
+    bytes += Buffer.byteLength(JSON.stringify({ ids, say: spoken })) + 1;
+    if (sentences.length && (words > MESSAGE_MAX_WORDS || bytes > SENTENCES_MAX_BYTES)) break;
     kept.push(...group);
-    sentences.push({ ids: group.map((item) => item.id), say: spoken, ...(more ? { more: clip(more, MORE_MAX_CHARS) } : {}) });
+    sentences.push({ ids, say: spoken, ...(more ? { more: clip(more, MORE_MAX_CHARS) } : {}) });
   }
   return { sentences, items: kept, dropped: items.length - kept.length };
 }

@@ -606,7 +606,7 @@ customers, at most 3 notes about the house, and an earlier report still open. `s
 - Only to an iPhone that signed up with `speaks: true`, only while that person's switch is on (Today > More > Alert settings,
   `notification_preferences` key `spoken_alert`, off without a row, read at every send).
 - `speak`: `{ v: 1, id, sentAt (ms), exp (s), atStop, offAt? (s), items: [{ ids, say, more? }] }`. `id` is the `spoken_alerts` row,
-  `exp` is 90 s after the trip-end's own time (or after the text came in), `atStop` is true only at a stop he has just reached.
+  `exp` is 90 s after the trip-end's own time (or after the text came in), `atStop` is true only when the truck was seen within 250 m of the house he has just reached.
 - An item is sent again at the next engine off until a receipt says it was heard. The open Waves Admin page carries the receipts
   (`client/src/native/wavesAdminPush.js`). Rows, logs and receipts hold ids and codes, never a word of what was said.
 

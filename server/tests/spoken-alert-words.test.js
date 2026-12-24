@@ -10,6 +10,7 @@ test.each([
   [[text(1, 'way_in', 'We are locked out')], 'Jane texted about getting in.'],
   [[text(1, 'bill')], 'Jane texted about a bill or a price.'],
   [[text(1, 'photo')], 'Jane sent a photo.'],
+  [[text(1, 'about_photo', 'Can you send a photo?')], 'Jane texted about a photo.'],
   [[text(1, 'none')], 'Jane texted. Press twice to hear it.'],
   [[text(1, 'pet'), text(2, 'time')], 'Jane sent 2 texts. The last is about the time.'],
   [[text(1, 'pet'), text(2, 'photo')], 'Jane sent 2 texts. The last is a photo.'],
@@ -41,6 +42,16 @@ test('whatever customers send, the push stays under the 4 KB Apple takes', () =>
   }
   const payload = buildApnsPayload({ title: 'Waves', body: countLine(kept), silent: true, speak: { v: 1, items: fitPush(sentences) } });
   expect(Buffer.byteLength(JSON.stringify(payload))).toBeLessThan(4096);
+});
+
+test('a hundred texts from one person: the push stays small, and what did not fit stays unheard', () => {
+  const items = Array.from({ length: 100 }, (_, n) => text(`${n}`.padStart(32, 'a'), 'pet', 'Hi'));
+  const { sentences, items: kept, dropped } = composeMessage(items);
+  expect(kept.length + dropped).toBe(100);
+  expect(dropped).toBeGreaterThan(0);
+  expect(sentences.flatMap((sentence) => sentence.ids)).toEqual(kept.map((item) => item.id));
+  expect(Math.max(...sentences.map((sentence) => sentence.ids.length))).toBe(10);
+  expect(Buffer.byteLength(JSON.stringify(fitPush(sentences)))).toBeLessThanOrEqual(3000);
 });
 
 test('the push: a quiet alert that wakes the app, with counts only where the screen shows them', () => {

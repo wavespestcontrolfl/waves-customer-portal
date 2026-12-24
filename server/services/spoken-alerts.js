@@ -32,6 +32,9 @@ const ENGINE_STATE_MAX_MS = 12 * 60 * 60 * 1000;
 const VALID_MS = 90 * 1000;
 // The arrival mark lands a median 12 seconds before the engine goes off. An older arrival is an earlier stop.
 const ARRIVED_THIS_TRIP_MS = 10 * 60 * 1000;
+// Parked at the stop: at 653 of 670 engine offs within 10 minutes of an arrival (60 days) the truck was this close to the
+// house. At the other 17 it had gone on to somewhere else.
+const AT_STOP_M = 250;
 const HOUSE_FACTS_MAX = 3;
 const OFF_ROUTE_STATUSES = ['cancelled', 'canceled', 'rescheduled', 'skipped', 'no_show'];
 // The inbound texts that ring an alert. A picker answer ("1") or an applicant's reply is consumed under another type.
@@ -50,7 +53,9 @@ const TOPICS = [
 function topicOf(body, hasPhoto = false) {
   const text = String(body || '');
   for (const [code, words] of TOPICS) {
-    if (words.test(text) || (code === 'photo' && hasPhoto)) return code;
+    if (code === 'photo' && !hasPhoto) {
+      if (words.test(text)) return 'about_photo';
+    } else if (words.test(text) || code === 'photo') return code;
   }
   return 'none';
 }
@@ -89,7 +94,12 @@ async function engineState(imei, now) {
 
 const routeOn = (now) => db('scheduled_services as s').leftJoin('customers as c', 'c.id', 's.customer_id')
   .where('s.scheduled_date', etDateString(now)).whereNotIn('s.status', OFF_ROUTE_STATUSES)
-  .select('s.id', 's.visit_id', 's.customer_id', 's.technician_id', 's.status', 's.arrived_at', 'c.first_name', 'c.last_name', 'c.company_name');
+  // A held slot, or a visit nobody has a customer for yet, would match every text from a number we do not know.
+  .whereNotNull('s.customer_id').whereNull('s.reservation_expires_at')
+  .select('s.id', 's.visit_id', 's.customer_id', 's.technician_id', 's.status', 's.arrived_at', 'c.first_name', 'c.last_name', 'c.company_name',
+    's.lat as service_lat', 's.lng as service_lng', 's.service_address_line1', 's.service_address_city', 's.service_address_zip',
+    'c.address_line1 as customer_address_line1', 'c.city as customer_city', 'c.zip as customer_zip',
+    'c.latitude as customer_latitude', 'c.longitude as customer_longitude');
 
 // The name to say for each customer on the route: the first name, or the full name when two of them share it.
 function namesOn(route) {
@@ -214,7 +224,7 @@ async function writeUnheard({ speech, ...row }, now) {
     const [written] = await writeRow(trx, { ...row, items, dropped, ...sending });
     return written && { id: written.id, sentences, items };
   });
-  if (message && phones.length) await sendSpoken(phones, { ...message, ...speech, sentAt: now });
+  if (message && phones.length) await sendSpoken(row.technician_id, { ...message, ...speech, sentAt: now });
 }
 
 // A text or a missed call that has just come in: said now when the engine is off, else kept for the next trip-end.
@@ -261,18 +271,28 @@ async function parkedItems(mine, current, names, now) {
   ];
 }
 
-async function decideParked(tech, endedMs, now) {
+// How far the truck stopped from the house; null when either place is unknown.
+function metersFrom(visit, point) {
+  const { distanceMeters, extractDestination } = require('./gps-arrival-detector');
+  const stop = extractDestination(visit);
+  return stop && point?.lat != null ? distanceMeters(point.lat, point.lng, stop.lat, stop.lng) : null;
+}
+
+async function decideParked(tech, { endedMs, point }, now) {
   if (!Number.isFinite(endedMs)) return { outcome: 'no_engine_state' };
   const route = await routeOn(now);
   const mine = route.filter((visit) => visit.technician_id === tech.id);
   if (!mine.length) return { outcome: route.length ? 'other_tech' : 'nothing_to_say' };
   const sinceArrival = (visit) => (visit.arrived_at ? Math.abs(endedMs - new Date(visit.arrived_at).getTime()) : Infinity);
-  const [current] = mine.filter((visit) => visit.status !== 'completed' && sinceArrival(visit) <= ARRIVED_THIS_TRIP_MS)
+  // The house he has just reached. Never one the truck has already left.
+  const [current] = mine.filter((visit) => visit.status !== 'completed' && sinceArrival(visit) <= ARRIVED_THIS_TRIP_MS
+    && !(metersFrom(visit, point) > AT_STOP_M))
     .sort((a, b) => sinceArrival(a) - sinceArrival(b));
 
   const items = await parkedItems(mine, current, namesOn(route), now);
-  // At a stop on his route the phone may trust the truck for the first seconds. Anywhere else it asks its own sensor.
-  const speech = { validUntilMs: endedMs + VALID_MS, atStop: Boolean(current), offAtMs: endedMs };
+  // Seen at that house, the phone may trust the truck for the first seconds. Anywhere else it asks its own sensor.
+  const atStop = Boolean(current) && metersFrom(current, point) !== null;
+  const speech = { validUntilMs: endedMs + VALID_MS, atStop, offAtMs: endedMs };
   const row = { scheduled_service_id: current?.id || null, items, speech };
   if (!items.length) return { ...row, outcome: 'nothing_to_say' };
   // Too late, or he already drove off: these items stay unheard for the next engine off.
@@ -304,7 +324,7 @@ async function noteMissedCall({ callLogId, now = new Date() }) {
   await record({ kind: 'call', trigger_ref: callLogId }, now, () => decideCall(callLogId, now));
 }
 
-async function noteEngineOff({ tech, payload, now = new Date() }) {
+async function noteEngineOff({ tech, payload, point = null, now = new Date() }) {
   const endedMs = Date.parse(String(tripEndTime(payload)));
   const endedAt = Number.isFinite(endedMs) ? new Date(endedMs) : null;
   const trip = tripIdentity(payload) || (endedAt && `${tech.id}:${endedAt.toISOString()}`);
@@ -312,7 +332,7 @@ async function noteEngineOff({ tech, payload, now = new Date() }) {
   await record(
     { kind: 'parked', trigger_ref: trip, technician_id: tech.id, engine_event_at: endedAt },
     now,
-    () => decideParked(tech, endedMs, now),
+    () => decideParked(tech, { endedMs, point }, now),
   );
 }
 

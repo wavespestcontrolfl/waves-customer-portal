@@ -17,9 +17,11 @@ const RECEIPT_OUTCOMES = new Set(['spoken', 'repeat', 'expired', 'driving', 'no_
 const RECEIPTS_MAX = 50;
 const SPEECH_DELAY_MAX_S = 600;
 
-// The iPhones that said at sign-up that they can speak.
+// The iPhones that said at sign-up that they can speak, under a sign-in that nobody has ended (tech-win-alerts.js).
 async function phonesThatSpeak(technicianId) {
-  const rows = await require('./tech-visit-notifications').namedDeviceRows(technicianId, db);
+  const rows = await require('./tech-visit-notifications').namedDeviceRows(technicianId, db)
+    .whereRaw("ps.subscription_data::jsonb->>'session_jti' IS NOT NULL")
+    .whereRaw("NOT EXISTS (SELECT 1 FROM staff_revoked_tokens WHERE jti IN (ps.subscription_data::jsonb->>'session_jti', ps.subscription_data::jsonb->>'session_sid'))");
   const data = (row) => (typeof row.subscription_data === 'string' ? JSON.parse(row.subscription_data) : row.subscription_data);
   return rows.filter((row) => data(row)?.speaks === true).map((row) => ({ ...row, platform: 'ios' }));
 }
@@ -33,7 +35,8 @@ async function isOn(technicianId) {
 // Read at every send.
 const speakingPhones = async (technicianId) => (await isOn(technicianId) ? phonesThatSpeak(technicianId) : []);
 
-async function sendSpoken(phones, { id, sentences, items, sentAt, validUntilMs, atStop, offAtMs }) {
+// The switch and the phones are read again here, right before the send: he may have signed out since the decision.
+async function sendSpoken(technicianId, { id, sentences, items, sentAt, validUntilMs, atStop, offAtMs }) {
   const push = require('./push-notifications');
   const notification = {
     title: 'Waves', body: countLine(items), url: '/admin/today', tag: 'waves-spoken', silent: true,
@@ -43,6 +46,7 @@ async function sendSpoken(phones, { id, sentences, items, sentAt, validUntilMs, 
       ...(offAtMs ? { offAt: Math.floor(offAtMs / 1000) } : {}), items: fitPush(sentences),
     },
   };
+  const phones = await speakingPhones(technicianId);
   const results = await Promise.all(phones.map((phone) => push.sendToPhone(phone, notification)));
   // A receipt that came first stands.
   await db('spoken_alerts').where({ id, outcome: 'sending' }).update({ outcome: results.some((result) => result.sent) ? 'sent' : 'not_sent' });

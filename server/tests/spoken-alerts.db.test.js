@@ -94,7 +94,7 @@ describeDb('spoken alerts dry run', () => {
     return payload;
   }
   const rows = () => trx('spoken_alerts').orderBy('created_at');
-  const engineOff = (payload, now = NOW) => spokenAlerts.noteEngineOff({ tech, payload, now });
+  const engineOff = (payload, now = NOW, point = null) => spokenAlerts.noteEngineOff({ tech, payload, point, now });
   const missed = (callLogId, now = NOW) => spokenAlerts.noteMissedCall({ callLogId, now });
   // A call nobody answered and its open bell, five minutes later.
   async function addMissedCall(customerId, { seconds = -400, phone = '+12025550101', bell = {} } = {}) {
@@ -439,12 +439,14 @@ describeDb('spoken alerts dry run', () => {
   });
 
   describe('speech on', () => {
+    const HOUSE = { lat: 27.4, lng: -82.4 };
+    const NEAR = { lat: 27.4005, lng: -82.4 };
     async function addPhone({ data = {}, signedInFor = 3600 } = {}) {
       await trx('technicians').where({ id: tech.id }).update({ role: 'technician', active: true });
       const { auth_token_version: version } = await trx('technicians').where({ id: tech.id }).first('auth_token_version');
       await trx('push_subscriptions').insert({
         admin_user_id: tech.id, role: 'technician', platform: 'ios', device_token: randomUUID().replace(/-/g, '').repeat(2), active: true, staff_token_version: version,
-        subscription_data: JSON.stringify({ topic: apns.STAFF_APP_BUNDLE_ID, environment: 'production', speaks: true, session_exp: Math.floor(Date.now() / 1000) + signedInFor, ...data }),
+        subscription_data: JSON.stringify({ topic: apns.STAFF_APP_BUNDLE_ID, environment: 'production', speaks: true, session_jti: randomUUID(), session_exp: Math.floor(Date.now() / 1000) + signedInFor, ...data }),
       });
     }
     const pushes = () => apns.send.mock.calls.map(([, notification]) => notification);
@@ -470,11 +472,11 @@ describeDb('spoken alerts dry run', () => {
     test('its own quiet push: the sentences in speak, only counts on the screen, no word in the row or the log', async () => {
       const customer = await addCustomer('+12025550101');
       await addPrefs(customer, { pet_count: 2 });
-      const visit = await addVisit(customer, { arrived_at: at(-20) });
+      const visit = await addVisit(customer, { arrived_at: at(-20), ...HOUSE });
       await addPhone();
       await spokenPush.setOn(tech.id, true);
       const sids = [await addText(customer, 'Hello, are you close?', { seconds: -300 }), await addText(customer, 'The gate code is 4821', { seconds: -200 })];
-      await engineOff(await logTrip('trip-end', -5));
+      await engineOff(await logTrip('trip-end', -5), NOW, NEAR);
 
       const [row] = await rows();
       expect(row).toMatchObject({ outcome: 'sent', sent_at: NOW, scheduled_service_id: visit });
@@ -502,6 +504,69 @@ describeDb('spoken alerts dry run', () => {
       const [{ speak }] = pushes();
       expect(speak).toMatchObject({ atStop: false, exp: at(90).getTime() / 1000, items: [{ say: `Someone at ${SECRET}'s home texted about getting in.` }] });
       expect(speak).not.toHaveProperty('offAt');
+    });
+
+    test('gone on from an open visit within ten minutes: no stop signal and nothing about the house he left', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addPrefs(customer, { pet_count: 2 });
+      await addVisit(customer, { arrived_at: at(-300), ...HOUSE });
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      await addText(customer, 'The gate is open');
+      await engineOff(await logTrip('trip-end', -5), NOW, { lat: 27.41, lng: -82.4 });
+      expect(pushes()).toMatchObject([{ body: '1 text', speak: { atStop: false } }]);
+      expect(await rows()).toMatchObject([{ scheduled_service_id: null }]);
+    });
+
+    test('no position for the truck: the house notes are said, but the phone asks its own sensor', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addPrefs(customer, { pet_count: 2 });
+      await addVisit(customer, { arrived_at: at(-20), ...HOUSE });
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      await engineOff(await logTrip('trip-end', -5));
+      expect(pushes()).toMatchObject([{ body: '1 house note', speak: { atStop: false } }]);
+    });
+
+    test('a visit with no customer, or a held slot, never matches a text from a number we do not know', async () => {
+      await addVisit(await addCustomer('+12025550101'));
+      await addVisit(null);
+      await addVisit(null, { reservation_expires_at: at(600) });
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      const stranger = await addText(null, 'My gate code is 4821', { from: '+12025550177' });
+      await engineOff(await logTrip('trip-end', -5));
+      await text(stranger);
+      expect(await rows()).toMatchObject([{ outcome: 'nothing_to_say', items: [] }]);
+      expect(apns.send).not.toHaveBeenCalled();
+    });
+
+    test('a sign-in that was ended gets nothing, by its own id or its session, nor does one without an id', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await logTrip('trip-end', -600);
+      const [jti, sid] = [randomUUID(), randomUUID()];
+      await addPhone({ data: { session_jti: jti } });
+      await addPhone({ data: { session_sid: sid } });
+      await addPhone({ data: { session_jti: undefined } });
+      await trx('staff_revoked_tokens').insert([jti, sid].map((id) => ({ jti: id, technician_id: tech.id, expires_at: new Date(Date.now() + 3600e3) })));
+      await spokenPush.setOn(tech.id, true);
+      await text(await addText(customer, 'The gate is open'));
+      expect(await rows()).toMatchObject([{ outcome: 'dry_run' }]);
+      expect(apns.send).not.toHaveBeenCalled();
+    });
+
+    test('signed out between the decision and the send: nothing goes out, and the text stays unheard', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      await trx('spoken_alerts').insert({ kind: 'text', trigger_ref: 'x', dedupe_key: 'x', technician_id: tech.id, outcome: 'sending', items: '[]', sent_at: NOW });
+      const [{ id }] = await rows();
+      await trx('push_subscriptions').where({ admin_user_id: tech.id }).update({ active: false });
+      await spokenPush.sendSpoken(tech.id, { id, sentences: [], items: [], sentAt: NOW, validUntilMs: NOW.getTime(), atStop: false });
+      expect(await rows()).toMatchObject([{ outcome: 'not_sent' }]);
+      expect(apns.send).not.toHaveBeenCalled();
     });
 
     test('an engine off away from any arrival is not a stop', async () => {
@@ -594,7 +659,7 @@ describeDb('spoken alerts dry run', () => {
     await trx('push_subscriptions').insert({
       admin_user_id: tech.id, role: 'technician', platform: 'ios', device_token: 'a1'.repeat(32), active: true,
       staff_token_version: (await trx('technicians').where({ id: tech.id }).first('auth_token_version')).auth_token_version,
-      subscription_data: JSON.stringify({ topic: apns.STAFF_APP_BUNDLE_ID, environment: 'production', speaks: true, session_exp: Math.floor(Date.now() / 1000) + 3600 }),
+      subscription_data: JSON.stringify({ topic: apns.STAFF_APP_BUNDLE_ID, environment: 'production', speaks: true, session_jti: randomUUID(), session_exp: Math.floor(Date.now() / 1000) + 3600 }),
     });
     await spokenPush.setOn(tech.id, true);
     await addMissedCall(two, { phone: '+12025550102' });
@@ -647,7 +712,7 @@ test.each([
   ['Did you get my payment? The dog is out', 'bill'],
   ['My cat is hiding from the ants', 'pet'],
   ['I am seeing ants here again today', 'work'],
-  ['Sending a picture today', 'photo'],
+  ['Sending a picture today', 'about_photo'],
   ['Will you be here at 3 pm', 'time'],
   ['I am confused', 'none'],
 ])('topic of "%s" is %s', (body, code) => {
