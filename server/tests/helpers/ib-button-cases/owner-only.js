@@ -17,6 +17,19 @@ module.exports = {
     ask: () => 'Stop the pending payout', gates: ['GATE_IB_PAYOUTS'], input: () => ({}), seed: async (cast) => { await noPayout(cast); await cast.db('stripe_payouts').insert({ stripe_payout_id: 'po_test_new', amount: 250, currency: 'usd', status: 'pending', method: 'standard' }); return {}; },
     stripe: () => ['payouts.cancel po_test_new'], read: payouts, expect: () => ({ payouts: [{ status: 'canceled', amount: 250, method: 'standard' }] }),
   },
+  staff_login: {
+    gates: ['GATE_IB_STAFF_LOGINS'],
+    seed: async (cast) => {
+      const id = uuid();
+      const s = { staff: { id, name: `Fixture Staff ${id.slice(0, 8)}`, email: `${id}@staff.example.test`, role: 'technician', employment_status: 'active', active: true, auth_token_version: 1 }, next: `new.${id}@staff.example.test` };
+      await cast.db('technicians').insert(s.staff);
+      cast.onRetire((db) => db('technicians').where({ id }).del());
+      return s;
+    },
+    ask: (s) => `Change the sign-in email for ${s.staff.name} to ${s.next}`, input: (s) => ({ action: 'change_email', staff_id: s.staff.id, email: s.next }),
+    read: (h, s) => h.db('technicians').where({ id: s.staff.id }).first('email', 'active', 'role', 'auth_token_version'),
+    expect: (s) => ({ email: s.next, active: true, role: 'technician', auth_token_version: 2 }),
+  },
   cancel_pending_payout: {
     seed: async (cast) => { await noPayout(cast); await cast.db('stripe_payouts').insert({ stripe_payout_id: 'po_test_new', amount: 250, currency: 'usd', status: 'pending', method: 'standard' }); return {}; },
     params: () => ({ payout_id: 'po_test_new' }), stripe: () => ['payouts.cancel po_test_new'], read: payouts, expect: () => ({ payouts: [{ status: 'canceled', amount: 250, method: 'standard' }] }),

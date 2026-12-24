@@ -27044,12 +27044,30 @@
         "endpoint": "/admin/timetracking/technicians/:param",
         "resolution": "literal_or_template"
       },
-      "status": "reviewed_unmapped",
+      "baselineFingerprint": "zwCjyYzUYooKzpRmhkvIAp11AsQWBr8on52c_6r2PeY",
+      "status": "partially_verified",
       "reviewedFingerprint": "zwCjyYzUYooKzpRmhkvIAp11AsQWBr8on52c_6r2PeY",
-      "exception": {
-        "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (480c9452f15b9c4dfe47c7cb) to client/src/pages/admin/staff/TeamTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
-        "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
-      }
+      "tools": [
+        "staff_login"
+      ],
+      "domainOperation": "routes/admin-timetracking.js deactivateTechnician",
+      "permission": "Owner login only (ibFullAccess); other admin logins and technicians never see or run the tool. Dark behind GATE_IB_STAFF_LOGINS, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The person, their login as it was and the change are pinned and derived again at Confirm.",
+      "inputsAndEffects": "The person and the change. The handler's own sign-outs, employment dates and refusals apply.",
+      "review": "Owner 2026-12-24. Request traced against the Staff page handler.",
+      "verifiedScopes": [
+        "owner: turn one staff login off or back on"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "the owner's own login and people not hired yet",
+          "reason": "Refused; those are handled on the Staff page."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-staff-login-postgres.test.js",
+        "server/tests/intelligence-bar-staff-login.test.js"
+      ]
     },
     {
       "id": "a1d3c80b71a25406b3da1982",
@@ -30113,12 +30131,30 @@
         "endpoint": "/admin/timetracking/technicians/:param",
         "resolution": "literal_or_template"
       },
-      "status": "reviewed_unmapped",
+      "baselineFingerprint": "FEhcpC7se_wPIRIxbafJkz2UlrLWITVN_-bG6yL6Wcc",
+      "status": "partially_verified",
       "reviewedFingerprint": "FEhcpC7se_wPIRIxbafJkz2UlrLWITVN_-bG6yL6Wcc",
-      "exception": {
-        "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (98c408dc0749f1fa0279f9a8) to client/src/pages/admin/staff/TeamTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
-        "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
-      }
+      "tools": [
+        "staff_login"
+      ],
+      "domainOperation": "routes/admin-timetracking.js updateTechnician { active: true }",
+      "permission": "Owner login only (ibFullAccess); other admin logins and technicians never see or run the tool. Dark behind GATE_IB_STAFF_LOGINS, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The person, their login as it was and the change are pinned and derived again at Confirm.",
+      "inputsAndEffects": "The person and the change. The handler's own sign-outs, employment dates and refusals apply.",
+      "review": "Owner 2026-12-24. Request traced against the Staff page handler.",
+      "verifiedScopes": [
+        "owner: turn one staff login off or back on"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "the owner's own login and people not hired yet",
+          "reason": "Refused; those are handled on the Staff page."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-staff-login-postgres.test.js",
+        "server/tests/intelligence-bar-staff-login.test.js"
+      ]
     },
     {
       "id": "b4441be0fe2d73cff64029a4",
@@ -32090,7 +32126,7 @@
       "baselineFingerprint": "HYaRS64ollTHjB5BCWBVTkgOVmh0A2Ln55hUDXIaBiQ",
       "status": "unmapped"
     },
-    {"id":"37a2b6cb62a13b1f88289ed6","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamForm.jsx","line":203,"handler":"sendTechnician"},"operation":{"method":"POST","endpoint":"/admin/timetracking/technicians","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"iS_8m6tIzm5O7GhyEvZ9oyteDF8IBxHxnnam2YKV6aw","exception":{"review":"Moved from client/src/pages/admin/staff/TeamTab.jsx (beb28e0bf3872067f1d60f16) to client/src/pages/admin/staff/TeamForm.jsx when the Add/Edit technician form became a dialog in the new admin look (2026-12-21); the method, endpoint and request body do not change. Earlier review: PR #6435 technician start points (owner 2026-10-22), re-reviewed for GATE_TECH_WORK_DAYS (owner 2026-10-25) and GATE_TECH_SHIFT_HOURS (owner 2026-11-19): route validation tests and Team-tab work-days and shift-hours vitest, admin-only fields, no logging. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition.","reason":"Existing admin Team-tab Add now strips the start-point and shift-hours form fields before the same POST, adds workDays (null = every day) only while GATE_TECH_WORK_DAYS is on and adds shiftHours ({ start, end } HH:MM, null = no set hours) only while GATE_TECH_SHIFT_HOURS is on; otherwise the request body is unchanged in content. Staff-only HR record creation; the Intelligence Bar does not create technicians."}},
+    {"id":"37a2b6cb62a13b1f88289ed6","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamForm.jsx","line":203,"handler":"sendTechnician"},"operation":{"method":"POST","endpoint":"/admin/timetracking/technicians","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"iS_8m6tIzm5O7GhyEvZ9oyteDF8IBxHxnnam2YKV6aw","exception":{"review":"Moved from client/src/pages/admin/staff/TeamTab.jsx (beb28e0bf3872067f1d60f16) to client/src/pages/admin/staff/TeamForm.jsx when the Add/Edit technician form became a dialog in the new admin look (2026-12-21); the method, endpoint and request body do not change. Earlier review: PR #6435 technician start points (owner 2026-10-22), re-reviewed for GATE_TECH_WORK_DAYS (owner 2026-10-25) and GATE_TECH_SHIFT_HOURS (owner 2026-11-19): route validation tests and Team-tab work-days and shift-hours vitest, admin-only fields, no logging. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition.","reason":"Existing admin Team-tab Add now strips the start-point and shift-hours form fields before the same POST, adds workDays (null = every day) only while GATE_TECH_WORK_DAYS is on and adds shiftHours ({ start, end } HH:MM, null = no set hours) only while GATE_TECH_SHIFT_HOURS is on; otherwise the request body is unchanged in content. Staff-only HR record creation; since 2026-12-24 staff_login (owner login, GATE_IB_STAFF_LOGINS) adds a technician with a name and email through the same handler, and none of these other fields."}},
     {
       "id": "becd52cfa36878f285f8bef2",
       "module": "TaxPage.jsx",
@@ -34103,7 +34139,7 @@
         "reason": "The initial authenticated source-list GET moved from the inline Sources view into KnowledgeSources with the same response projection. Loading, error, and retry UI add no server effect; Intelligence Bar parity remains unsupported and unverified."
       }
     },
-    {"id":"25fb0752039fed2aff52ab58","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamForm.jsx","line":211,"handler":"sendTechnician"},"operation":{"method":"PUT","endpoint":"/admin/timetracking/technicians/:param","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"IPx-Xu58Jq7VMwdGRt353AzbcIgwkeYAsX6WLSySSPY","exception":{"review":"Re-reviewed 2026-12-22 for billing by a technician (#10403, GATE_TECH_BILLING, owner 2026-12-22): the PUT also carries canManageBilling, only when the admin changed the switch; covered by TimeTrackingTeam.create-estimates.test.jsx. Earlier review: Moved from client/src/pages/admin/staff/TeamTab.jsx (cac61e37bf883998ad33e433) to client/src/pages/admin/staff/TeamForm.jsx when the Add/Edit technician form became a dialog in the new admin look (2026-12-21); the method, endpoint and request body do not change. Earlier review: PR #6435 technician start points (owner 2026-10-22), re-reviewed for GATE_TECH_WORK_DAYS (owner 2026-10-25) GATE_TECH_SHIFT_HOURS (owner 2026-11-19) and the supply store (owner 2026-11-27; sent only when the admin changes it): route validation tests (admin-timetracking-supply-store.test.js) and Team-tab work-days and shift-hours vitest, admin-only fields, no logging. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition. 2026-12-22 technician office messages: Vitest and fixture browser checks.","reason":"Existing admin Team-tab Update now also sends workDays (the weekdays the tech works, null = every day, only while GATE_TECH_WORK_DAYS is on), shiftHours (the hours of each work day as { start, end } HH:MM, null = no set hours; only while GATE_TECH_SHIFT_HOURS is on and only when the admin changed the times) startPoint (where the tech starts the day: null = office, or address + lat + lng) and supplyStore (the supplier branch the tech buys from, free text, null = none; sent on Edit only) and canManageBilling (whether the technician may handle billing, sent only when the switch changed). Staff-only HR record edit on the same PUT; the Intelligence Bar does not edit technician records, and the start address is staff PII kept admin-only."}},
+    {"id":"25fb0752039fed2aff52ab58","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamForm.jsx","line":211,"handler":"sendTechnician"},"operation":{"method":"PUT","endpoint":"/admin/timetracking/technicians/:param","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"IPx-Xu58Jq7VMwdGRt353AzbcIgwkeYAsX6WLSySSPY","exception":{"review":"Re-reviewed 2026-12-22 for billing by a technician (#10403, GATE_TECH_BILLING, owner 2026-12-22): the PUT also carries canManageBilling, only when the admin changed the switch; covered by TimeTrackingTeam.create-estimates.test.jsx. Earlier review: Moved from client/src/pages/admin/staff/TeamTab.jsx (cac61e37bf883998ad33e433) to client/src/pages/admin/staff/TeamForm.jsx when the Add/Edit technician form became a dialog in the new admin look (2026-12-21); the method, endpoint and request body do not change. Earlier review: PR #6435 technician start points (owner 2026-10-22), re-reviewed for GATE_TECH_WORK_DAYS (owner 2026-10-25) GATE_TECH_SHIFT_HOURS (owner 2026-11-19) and the supply store (owner 2026-11-27; sent only when the admin changes it): route validation tests (admin-timetracking-supply-store.test.js) and Team-tab work-days and shift-hours vitest, admin-only fields, no logging. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition. 2026-12-22 technician office messages: Vitest and fixture browser checks.","reason":"Existing admin Team-tab Update now also sends workDays (the weekdays the tech works, null = every day, only while GATE_TECH_WORK_DAYS is on), shiftHours (the hours of each work day as { start, end } HH:MM, null = no set hours; only while GATE_TECH_SHIFT_HOURS is on and only when the admin changed the times) startPoint (where the tech starts the day: null = office, or address + lat + lng) and supplyStore (the supplier branch the tech buys from, free text, null = none; sent on Edit only) and canManageBilling (whether the technician may handle billing, sent only when the switch changed). Staff-only HR record edit on the same PUT; since 2026-12-24 staff_login (owner login, GATE_IB_STAFF_LOGINS) changes the sign-in email through the same handler and none of these other fields, and the start address is staff PII kept admin-only."}},
     {
       "id": "cada7ff47949e760e729cf98",
       "module": "SEOPage.jsx",

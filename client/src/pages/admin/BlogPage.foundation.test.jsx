@@ -58,8 +58,6 @@ function LocationSearch() {
 
 function fixture(url, options = {}) {
   const parsed = new URL(String(url), "http://localhost");
-  if (parsed.pathname === "/api/admin/content/blog/analytics")
-    return { byStatus: { published: 1, draft: 1, queued: 2, idea: 3 } };
   if (parsed.pathname === "/api/admin/content/blog")
     return { posts: [post], counts: {} };
   if (parsed.pathname === "/api/admin/content/blog/audit")
@@ -136,7 +134,7 @@ describe("Blog workspace foundation", () => {
       ),
     ).toBe(true);
 
-    fireEvent.click(screen.getByRole("button", { name: "Published (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Published" }));
     await waitFor(() =>
       expect(
         fetch.mock.calls.some(([url]) =>
@@ -151,6 +149,22 @@ describe("Blog workspace foundation", () => {
     expect(screen.getByTestId("location-search")).toHaveTextContent(
       "status=published",
     );
+  });
+
+  it("coming back from a post keeps the search that found it", async () => {
+    render(
+      <MemoryRouter initialEntries={["/admin/blog?status=draft"]}>
+        <BlogPage />
+      </MemoryRouter>,
+    );
+    fireEvent.change(await screen.findByRole("searchbox", { name: "Search posts" }), { target: { value: "termite" } });
+    fireEvent.click(await screen.findByText("Synthetic termite guide"));
+    await screen.findByDisplayValue("Synthetic termite guide");
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+
+    expect(await screen.findByRole("searchbox", { name: "Search posts" })).toHaveValue("termite");
+    const lists = fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("/admin/content/blog?"));
+    expect(lists.at(-1)).toContain("search=termite");
   });
 
   it("opens Drafts for links to the retired Queued and Ideas lists", async () => {
@@ -418,7 +432,7 @@ describe("Blog workspace foundation", () => {
       expect(last).toContain("tag=Termites");
       expect(last).toContain("city=Sarasota");
       expect(last).toContain("search=termite");
-      expect(last).toContain("sort=seo_score&order=asc");
+      expect(last).toContain("sort=publish_date&order=desc");
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
@@ -430,7 +444,7 @@ describe("Blog workspace foundation", () => {
       const last = urls.at(-1);
       expect(last).toContain("status=published");
       expect(last).toContain("search=termite");
-      expect(last).toContain("sort=seo_score&order=asc");
+      expect(last).toContain("sort=publish_date&order=desc");
       expect(last).not.toContain("tag=");
       expect(last).not.toContain("city=");
     });

@@ -632,11 +632,6 @@ const ALLOWLIST = [
     reason: 'message_type restricted to \'payment_expiry\', disjoint from every reservation message_type (review / manual / ai_autosent) — a reservation can never match this filter.',
   },
   {
-    file: 'services/workflows/renewal-reminder.js',
-    snippet: 'const recent = await db(\'sms_log\')',
-    reason: 'message_type restricted to \'renewal\', disjoint from every reservation message_type (review / manual / ai_autosent) — a reservation can never match this filter.',
-  },
-  {
     file: 'services/reschedule-link-promises.js',
     snippet: 'const messages = await conn(\'sms_log\').where({ customer_id: context.customer.id, direction: \'outbound\' })',
     reason: 'requires .whereNotNull(\'twilio_sid\') in the same statement — a send reservation never has one until it is promoted to a real send, at which point it is legitimate delivery evidence, not a placeholder (status overlaps \'sending\', but the twilio_sid requirement is the true disqualifier).',
