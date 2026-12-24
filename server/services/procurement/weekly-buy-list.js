@@ -23,8 +23,11 @@
  *     noKitReason, fed by the visit's completion profile: an internal-only
  *     consultation leaves none, the WDO inspection project still leaves its notice).
  * Estimate-slot holds (customer_id NULL with a reservation stamp) are not bookings.
- * Visits of any other kind (roach, flea, bed bug, mosquito, rodent, tree and
- * shrub ...) are not planned; each technician's list says how many.
+ *   - every other service (roach, flea, bed bug, mosquito, rodent, termite, tree and
+ *     shrub ...) and every add-on: the products and amounts of its own job card
+ *     (job-card.js plannedVisitUse; owner 2026-12-24, "we should be doing all
+ *     services"). A product with no set amount is never guessed: each technician's
+ *     list says how many visits have one.
  *
  * Supply is products_catalog.inventory_on_hand plus what is already ordered and not
  * received (a request marked ordered, or an automatic order placing or placed and not
@@ -177,8 +180,8 @@ function deriveDemand({ visits, forecast, mix, kit }) {
   return groups;
 }
 
-// What a booked visit needs from the planned lines: the lawn forecast's own rows, the pest house mix, or
-// nothing planned (counted, so the list never reads complete). A visit that applies nothing (an inspection, an
+// What a booked visit needs: the lawn forecast's own rows, the pest house mix, and what its job card plans for any other
+// service and for its add-ons (`use`). One with something unplanned is counted, so the list never reads complete. A visit that applies nothing (an inspection, an
 // internal-only consultation) is not a gap.
 function addPlannedDemand(g, v, { line, mix, planned }) {
   const idle = isIdleVisit(v);
@@ -195,9 +198,15 @@ function addPlannedDemand(g, v, { line, mix, planned }) {
     }
     // A mix product missing from the catalog is a warning on every list whose visits need it, never a silent skip.
     for (const entry of mix.missing) g.mixMissing.add(entry.key.replace(/_/g, ' '));
-  } else if (!idle) {
+  } else if (!idle && !v.use) {
     g.unplanned += 1;
   }
+  if (!idle && v.use) addCardUse(g, v.use);
+}
+
+function addCardUse(g, { items, open }) {
+  for (const { productId, need, unit } of items) addDemand(g, productId, need, unit, 'visit_protocol');
+  if (open) g.unplanned += 1;
 }
 
 // ---- planning --------------------------------------------------------------
@@ -379,7 +388,7 @@ const WARNING_TEXT = [
   [(g) => g.lawnPartial, (n) => `${n} lawn ${plural(n, 'visit has', 'visits have')} a product with no amount, so that product is missing from its need`],
   [(g) => g.lawnMismatch.size, (n) => `${n} ${plural(n, 'visit', 'visits')} the lawn forecast planned ${plural(n, 'is', 'are')} not read as lawn here, so ${plural(n, 'its', 'their')} lawn products are left out`],
   [(g) => g.lawnNoUsable, (n) => `${n} lawn ${plural(n, 'visit has', 'visits have')} no usable plan, so its need is unknown`],
-  [(g) => g.unplanned, (n) => `${n} ${plural(n, 'visit', 'visits')} of types this list does not plan yet`],
+  [(g) => g.unplanned, (n) => `${n} ${plural(n, 'visit needs', 'visits need')} products with no set amount, so check those by hand`],
   [(g) => g.unitProblems.size, (n) => `${n} ${plural(n, 'product has', 'products have')} units that do not convert, so its need is left out`],
   [(g) => [...g.mixMissing].sort().join(', '), (names) => `The pest house mix is missing from the catalog (${names}), so it is left out`],
 ];
@@ -608,7 +617,8 @@ function weekVisits(knex, { fromDate, weekEnd }) {
     // An estimate-slot hold (customer_id NULL with a reservation stamp, live or awaiting cleanup) is not a booking;
     // a pending booking has a customer or no stamp. Same rule as scheduling/occupancy.js (includeHolds: false).
     .where((q) => q.whereNotNull('ss.customer_id').orWhereNull('ss.reservation_expires_at'))
-    .select('ss.id', 'ss.technician_id', 'ss.service_type', 'ss.scheduled_date', 'ss.is_callback', 'ss.service_key_snapshot', 'ss.service_id', 'ss.is_recurring', 'ss.customer_id', 'ss.property_id', 'ss.window_start');
+    .select('ss.id', 'ss.technician_id', 'ss.service_type', 'ss.scheduled_date', 'ss.is_callback', 'ss.service_key_snapshot', 'ss.service_id', 'ss.is_recurring', 'ss.customer_id', 'ss.property_id', 'ss.window_start',
+      'ss.followup_source_service_id', 'ss.recurring_parent_id', 'ss.recurring_ongoing', 'ss.service_category_snapshot');
 }
 
 // What each visit's close-out will be, read the way the close-out reads it (its completion profile): an
@@ -629,6 +639,39 @@ async function withCompletionKind(visits, knex) {
       });
     }
     out.push({ ...v, ...kinds.get(key) });
+  }
+  return out;
+}
+
+async function addonsByVisit(ids, conn) {
+  const rows = await conn('scheduled_service_addons as a').leftJoin('services as s', 'a.service_id', 's.id').whereIn('a.scheduled_service_id', ids).orderBy(['a.created_at', 'a.id'])
+    .select('a.scheduled_service_id', 'a.service_name as name', conn.raw('COALESCE(a.service_category_snapshot, s.category) as category'), conn.raw('COALESCE(a.service_key_snapshot, s.service_key) as "serviceKey"'));
+  const found = new Map();
+  for (const row of rows) found.set(row.scheduled_service_id, [...(found.get(row.scheduled_service_id) || []), row]);
+  return found;
+}
+
+const identityOf = (v, service) => ({ serviceKey: v.service_key_snapshot || service?.service_key || null, serviceCategory: v.service_category_snapshot || service?.category || null });
+
+// What each visit's own job card takes, beside what the lawn forecast and the pest house mix already plan (those visits are read
+// for their add-ons alone). The identity is the card's: the booking's snapshot, else the live service row.
+async function withCardUse(visits, conn) {
+  if (!visits.length) return visits;
+  const { plannedVisitUse, loadCatalog } = require('../job-card');
+  const { isLaterPackageVisit } = require('../protocol-package-stage');
+  const services = new Map((await conn('services').whereIn('id', [...new Set(visits.map((v) => v.service_id).filter(Boolean))]).select('id', 'service_key', 'category')).map((s) => [s.id, s]));
+  const addons = await addonsByVisit(visits.map((v) => v.id), conn);
+  const catalog = await loadCatalog(conn);
+  const out = [];
+  for (const v of visits) {
+    const hostPlanned = detectServiceLine(v.service_type) === 'lawn' || isPestHouseMixVisit(v);
+    const own = addons.get(v.id) || [];
+    if (hostPlanned && !own.length) { out.push(v); continue; }
+    out.push({ ...v, use: plannedVisitUse({
+      serviceType: v.service_type, scheduledDate: dateOnlyString(v.scheduled_date), addons: own,
+      ...identityOf(v, services.get(v.service_id)),
+      isFollowup: v.followup_source_service_id != null || await isLaterPackageVisit(conn, v),
+    }, { catalog, hostPlanned }) });
   }
   return out;
 }
@@ -769,7 +812,7 @@ async function buildWeeklyBuyList({ knex = db, now = new Date() } = {}) {
 // lawn forecast, the catalog (house mix, kit, stock), prices, what is on order, and Taurus's yearly ledger. Returns what
 // the pure planning needs.
 async function readWeek(conn, { now, fromDate, weekEnd }) {
-  const visits = await withCompletionKind(await weekVisits(conn, { fromDate, weekEnd }), conn);
+  const visits = await withCardUse(await withCompletionKind(await weekVisits(conn, { fromDate, weekEnd }), conn), conn);
   const techIds = [...new Set(visits.map((v) => v.technician_id).filter(Boolean))];
   const techRows = techIds.length ? await conn('technicians').whereIn('id', techIds).select('id', 'name', 'supply_store') : [];
   const techs = new Map(techRows.map((t) => [String(t.id), { name: t.name, supplyStore: t.supply_store }]));

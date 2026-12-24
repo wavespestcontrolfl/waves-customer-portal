@@ -1,0 +1,3 @@
+[
+  {"id":"4add6dc6fac6cd2943b67f4a","module":"DispatchPageV2.jsx","ui":{"file":"client/src/pages/admin/DispatchPageV2.jsx","line":721,"handler":"warmDay"},"operation":{"method":"GET","endpoint":"/admin/schedule","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"nHG0NO5jz_W1GXP5Bul2jRse9wXdKGu7NyZfB2Xfd48","exception":{"review":"client/src/components/schedule/DaySwipe.test.jsx; client/src/pages/admin/DispatchPageV2.navigation.test.jsx; docs/design/decisions/2026-12-24-swipe-between-days.md","reason":"Read-only: loads today's visits before the Schedule tab is tapped, and the days beside the open one, with the same request the page makes. Changes nothing."}}
+]

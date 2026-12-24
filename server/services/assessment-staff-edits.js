@@ -28,7 +28,8 @@
  * left off the page.
  */
 
-const { buildDiagnosis, safeConditionLabel } = require('./lawn-diagnostic-report');
+const { buildDiagnosis } = require('./lawn-diagnostic-report');
+const { groupByReading, labeledFindings, publicConfidence } = require('./lawn-public-findings');
 const { deriveOverallScore } = require('./lawn-diagnostic-analyze');
 const { PEST_LIBRARY } = require('./pest-identification');
 const { customerCopyViolations } = require('./service-report/technician-report-copy');
@@ -94,8 +95,15 @@ function lawnContractWith(contract, edits) {
   return {
     ...contract,
     // Hiding the main finding promotes the next one, by the ranking that
-    // picked the main finding in the first place.
-    diagnosis: mainHidden ? buildDiagnosis(kept) : { ...diagnosis, findings: kept },
+    // picked the main finding in the first place. A confidence the page would
+    // not accept stays unknown: rebuilding must not turn it into a usable one.
+    // The findings themselves stay as stored, so the lines left do not change.
+    diagnosis: {
+      ...(mainHidden
+        ? buildDiagnosis(kept.map((finding) => ({ ...finding, confidence: publicConfidence(finding.confidence) || 'unknown' })))
+        : diagnosis),
+      findings: kept,
+    },
     // The model wrote its summary around the main finding, so that summary
     // goes when the finding is hidden. Staff's own wording always wins.
     customer_summary: staffSummary || (mainHidden ? null : contract.customer_summary),
@@ -120,7 +128,8 @@ function lawnReportInForce(diagnostic = {}) {
   // The stored score was derived from every finding the model reported. With
   // one hidden, the findings left are scored by the same rule, and hiding a
   // finding never makes the status line worse than the one stored.
-  const rescored = deriveOverallScore(contract, null);
+  // Scored in the builder's terms: a severity stored in older words still counts.
+  const rescored = deriveOverallScore({ ...contract, diagnosis: buildDiagnosis(storedFindings(contract)) }, null);
   return { contract, overallScore: rescored == null || storedScore == null ? rescored : Math.max(Number(storedScore), rescored) };
 }
 
@@ -149,14 +158,28 @@ function planPestDraft(row, body) {
   return { draft: { species_slug: slug } };
 }
 
-// Each stored finding once, under the label the customer's page gives it.
-function editableFindings(row) {
-  const byName = new Map();
-  for (const finding of storedFindings(parseObject(row.report_contract))) {
-    const label = safeConditionLabel(finding.name, finding.confidence);
-    if (label && !byName.has(finding.name)) byName.set(finding.name, { name: finding.name, label });
-  }
-  return [...byName.values()];
+// The findings as the customer's page lists them. Stored findings that read the
+// same are one line there, so they are one box here: `names` is every stored
+// name behind it, and hiding the line hides them all. Hiding is by stored name,
+// so a name that sits on two lines (one finding read at two confidences) is a
+// box of its own. A box is named by its findings that are not already hidden.
+function editableFindings(row, hiddenNames) {
+  const hidden = new Set(hiddenNames);
+  const labeled = labeledFindings(parseObject(row.report_contract).diagnosis);
+  const lines = groupByReading(labeled).map((line) => line.members);
+  const onTwoLines = [...new Set(labeled.map((finding) => finding.name))]
+    .filter((name) => lines.filter((members) => members.some((member) => member.name === name)).length > 1);
+  return [
+    ...lines.map((members) => members.filter((member) => !onTwoLines.includes(member.name))),
+    ...onTwoLines.map((name) => labeled.filter((finding) => finding.name === name)),
+  ].filter((members) => members.length).map((members) => {
+    const shown = members.filter((member) => !hidden.has(member.name));
+    return {
+      name: groupByReading(members)[0].lead.name,
+      label: groupByReading(shown.length ? shown : members).map(({ lead }) => lead.label).join(', '),
+      names: [...new Set(members.map((member) => member.name))],
+    };
+  });
 }
 
 const EDITORS = {
@@ -168,7 +191,7 @@ const EDITORS = {
       hidden_findings: draft.hidden_findings || [],
       summary: draft.summary || '',
       summary_max: SUMMARY_MAX,
-      findings: editableFindings(row),
+      findings: editableFindings(row, draft.hidden_findings),
     }),
   },
   pest: {

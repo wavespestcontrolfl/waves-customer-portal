@@ -346,6 +346,27 @@ function dayStopSelect(conn) {
     ...guardedCoordSelects(conn)];
 }
 
+// A pair the office put in one hour is no double booking while the technician's day fits, even over the distance cap
+// (owner 2026-12-24). A pair whose history cannot be read stays listed, and so does one an unassigned visit runs into.
+async function dropFittingOfficePairs(conn, date, stops, byTech) {
+  if (!sharedArrivalWindowsLive()) return;
+  const { farPairVerdict } = require('../auto-dispatch/current-conflict');
+  const timed = occupiedRows(stops.filter((s) => parseHHMM(s.window_start) != null));
+  const byId = new Map(timed.map((s) => [String(s.id), s]));
+  const unassigned = timed.filter((s) => !s.technician_id);
+  const meetsUnassigned = (pair) => unassigned.some((s) => pair.some((m) => s.startMin < m.endMin && s.endMin > m.startMin));
+  for (const tech of byTech) {
+    const kept = [];
+    for (const pair of tech.doubleBookedVisits) {
+      const members = pair.ids.map((id) => byId.get(String(id)));
+      const sameStart = new Set(members.map((s) => s.startMin)).size === 1;
+      const verdict = sameStart && !meetsUnassigned(members) ? await farPairVerdict(conn, members[0], date).catch(() => null) : null;
+      if (!verdict?.fits) kept.push(pair);
+    }
+    tech.doubleBookedVisits = kept;
+  }
+}
+
 async function getScheduleQualityMeasurements(input = {}, conn = require('../../models/db'), now = new Date()) {
   const { etDateString, parseETDateTime, addETDays, validCalendarDate } = require('../../utils/datetime-et');
   const { etDateDiffDays } = require('../recurring-appointment-seeder');
@@ -421,6 +442,7 @@ async function getScheduleQualityMeasurements(input = {}, conn = require('../../
           coVisitOnSiteMinutes: coVisitOnSiteMinutes(techStops),
           allocationModelMismatch: allocationModelMismatch(techStops) } : {}) };
     });
+    await dropFittingOfficePairs(conn, date, stops, byTech);
     days.push({ date, closed, ...unallocatedSummary(unallocated, input.includeStopExtras), byTech });
   }
   const result = { range: { from, to }, units: 'minutes', days,

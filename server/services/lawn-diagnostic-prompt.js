@@ -33,6 +33,7 @@ const { anthropicText, geminiText, dispatch, rejectCall, openAIVerdict } = requi
 const { safeConditionLabel, scrubCustomerText, NO_VISIBLE_STRESS_FINDING } = require('./lawn-diagnostic-report');
 const { ledgerCall, ledgerCallRejected } = require('./llm-dispatch-metrics');
 const { ISSUE_ROWS } = require('../config/lawn-expectations');
+const { backgroundPrompt } = require('./lawn-assessment-background');
 
 let Anthropic;
 try { Anthropic = require('@anthropic-ai/sdk'); } catch { Anthropic = null; }
@@ -538,12 +539,12 @@ function perceptionObservations(parsed) {
 }
 
 // The Gemini read: the primary. Same request as before the backup existed. Never throws.
-async function perceiveWithGemini(photos, season) {
+async function perceiveWithGemini(photos, season, background) {
   if (!GEMINI_KEY) return { ok: false, reason: 'no_gemini_key' };
   try {
     const parts = [
       ...photos.map((photo) => ({ inline_data: { mime_type: photo.mimeType || 'image/jpeg', data: photo.data } })),
-      { text: `${PERCEPTION_PROMPT}\n\nReport observations for the ${photos.length} photo(s) above. Season: ${season || 'unknown'}.` },
+      { text: `${PERCEPTION_PROMPT}\n\nReport observations for the ${photos.length} photo(s) above. Season: ${season || 'unknown'}.${backgroundPrompt(background, 'perception')}` },
     ];
     const resp = await fetch(geminiUrl(LAWN_VISION_MODEL), {
       method: 'POST',
@@ -576,13 +577,13 @@ async function perceiveWithGemini(photos, season) {
 // The backup read (OpenAI, through the adapter, which records the call and enforces the
 // deadline). A reply with no observations flips its recorded row. Never throws, even if
 // dispatch() does.
-async function perceiveWithOpenAI(photos, season) {
+async function perceiveWithOpenAI(photos, season, background) {
   const route = MODELS.ROUTES && MODELS.ROUTES.lawnDiagnosisPerceptionBackup;
   if (!route) return { ok: false, reason: 'no_route' };
   let result;
   try {
     result = await dispatch(route, {
-      text: `${PERCEPTION_PROMPT}\n\nReport observations for the ${photos.length} attached photo(s). Season: ${season || 'unknown'}.`,
+      text: `${PERCEPTION_PROMPT}\n\nReport observations for the ${photos.length} attached photo(s). Season: ${season || 'unknown'}.${backgroundPrompt(background, 'perception')}`,
       images: photos.map((photo) => ({ data: photo.data, mimeType: photo.mimeType || 'image/jpeg' })),
       jsonMode: true,
       maxTokens: PERCEPTION_BACKUP_MAX_TOKENS,
@@ -619,9 +620,9 @@ async function perceiveWithOpenAI(photos, season) {
 async function runPerception(context = {}) {
   const photos = (context.photos || []).filter((photo) => photo && photo.data).slice(0, MAX_PROMPT_IMAGES);
   if (!photos.length) return { ok: false, reason: 'no_photos' };
-  const primary = await perceiveWithGemini(photos, context.season);
+  const primary = await perceiveWithGemini(photos, context.season, context.background);
   if (primary.ok) return primary;
-  const backup = await perceiveWithOpenAI(photos, context.season);
+  const backup = await perceiveWithOpenAI(photos, context.season, context.background);
   if (backup.ok) {
     logger.warn(`[lawn-diagnostic-prompt] runPerception: Gemini missed (${primary.reason}); the OpenAI backup read the photos`);
     return { ...backup, primaryReason: primary.reason };
@@ -733,7 +734,7 @@ async function runChallenge(perception = {}, context = {}) {
       system: [{ type: 'text', text: CHALLENGE_SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
       messages: [{
         role: 'user',
-        content: `Photo observations + context (JSON):\n${payload}\n\nChallenge each implied cause, then return the findings JSON now.`,
+        content: `Photo observations + context (JSON):\n${payload}${backgroundPrompt(context.background, 'challenge')}\n\nChallenge each implied cause, then return the findings JSON now.`,
       }],
     }), { laneId: 'lawn_challenge' });
     let parsed;
@@ -809,7 +810,7 @@ async function runNarrative(contract = {}, context = {}) {
       system: [{ type: 'text', text: NARRATIVE_SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
       messages: [{
         role: 'user',
-        content: `Reconciled diagnostic contract (JSON):\n${buildNarrativeContext(contract)}\n\nWrite the customer_summary now.`,
+        content: `Reconciled diagnostic contract (JSON):\n${buildNarrativeContext(contract)}${backgroundPrompt(context.background, 'writer')}\n\nWrite the customer_summary now.`,
       }],
     }), { laneId: 'lawn_diag_writer' });
     let parsed;
@@ -834,10 +835,10 @@ async function runNarrative(contract = {}, context = {}) {
  * customer_summary, from the already-sanitized/allowlisted narrative context only.
  * Returns { ok, customer_summary, model, reason }. Never throws.
  */
-async function runWriter(contract = {}, _context = {}) {
+async function runWriter(contract = {}, context = {}) {
   if (!process.env.OPENAI_API_KEY) return { ok: false, reason: 'no_openai_key' };
   try {
-    const prompt = `${NARRATIVE_SYSTEM_PROMPT}\n\nReconciled diagnostic contract (JSON):\n${buildNarrativeContext(contract)}\n\nWrite the customer_summary now. Return ONLY {"customer_summary":"..."}.`;
+    const prompt = `${NARRATIVE_SYSTEM_PROMPT}\n\nReconciled diagnostic contract (JSON):\n${buildNarrativeContext(contract)}${backgroundPrompt(context.background, 'writer')}\n\nWrite the customer_summary now. Return ONLY {"customer_summary":"..."}.`;
     const data = await ledgerCall('openai', LAWN_WRITER_MODEL, async () => {
       const resp = await fetch(OPENAI_RESPONSES_API, {
         method: 'POST',

@@ -23,15 +23,12 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const acorn = require('acorn');
-const acornWalk = require('acorn-walk');
 const yaml = require('js-yaml');
+const { DB_VAR, skipGates, gateRuns } = require('./helpers/db-skip-gates');
 
 const SERVER_ROOT = path.join(__dirname, '..');
 const WORKFLOW_PATH = path.join(SERVER_ROOT, '..', '.github', 'workflows', 'tests.yml');
 const BASELINE_PATH = path.join(__dirname, 'fixtures', 'ci-db-suites-not-run.json');
-// A variable that points a suite at a database or switches a database suite on.
-const DB_VAR = /(?:DATABASE_URL|_DATABASE|_DB_URL|_TEST_DB|_POSTGRES)$/;
 const SUITE_PATH = /tests\/[\w./-]+\.test\.js/g;
 // What a node-spawned step's generated `waves_qa_<32 hex>` database name stands for.
 const SPAWNED_QA_NAME = `waves_qa_${'0'.repeat(32)}`;
@@ -110,52 +107,6 @@ function names(command, rel, source) {
   if (command.files.has(rel)) return true;
   return Boolean(command.grep) && /^tests\/[^/]+$/.test(rel) && source.includes(command.grep)
     && !command.exclude.some((name) => rel.includes(name));
-}
-
-const SUITE_FNS = new Set(['describe', 'test', 'it']);
-const isSkipFn = (node) => node.type === 'MemberExpression' && !node.computed && node.property.name === 'skip'
-  && node.object.type === 'Identifier' && SUITE_FNS.has(node.object.name);
-const isRunFn = (node) => node.type === 'Identifier' && SUITE_FNS.has(node.name);
-
-// Each `cond ? describe : describe.skip` (either order) in the file, as code that
-// evaluates the condition after the top-level declarations it reads.
-function skipGates(source) {
-  const ast = acorn.parse(source, { ecmaVersion: 'latest', sourceType: 'script', allowReturnOutsideFunction: true, allowHashBang: true });
-  const declarations = new Map();
-  for (const statement of ast.body) {
-    if (statement.type === 'VariableDeclaration') {
-      for (const d of statement.declarations) if (d.id.type === 'Identifier') declarations.set(d.id.name, statement);
-    } else if (statement.type === 'FunctionDeclaration' && statement.id) {
-      declarations.set(statement.id.name, statement);
-    }
-  }
-  const gates = [];
-  acornWalk.full(ast, (node) => {
-    if (node.type !== 'ConditionalExpression') return;
-    const skipWhenTrue = isSkipFn(node.consequent) && isRunFn(node.alternate);
-    if (!skipWhenTrue && !(isRunFn(node.consequent) && isSkipFn(node.alternate))) return;
-    const needed = new Set();
-    const collect = (root) => acornWalk.full(root, (n) => {
-      const statement = n.type === 'Identifier' && declarations.get(n.name);
-      if (statement && !needed.has(statement)) { needed.add(statement); collect(statement); }
-    });
-    collect(node.test);
-    const prelude = [...needed].sort((a, b) => a.start - b.start).map((s) => source.slice(s.start, s.end)).join('\n');
-    const code = `${prelude}\n;(${source.slice(node.test.start, node.test.end)})`;
-    const dbVars = [...new Set([...code.matchAll(/process\.env\.([A-Z][A-Z0-9_]*)/g)].map((m) => m[1]))].filter((n) => DB_VAR.test(n));
-    gates.push({ code, skipWhenTrue, dbVars });
-  });
-  return gates;
-}
-
-function gateRuns(gate, env) {
-  try {
-    if (gate.code === null) throw new Error('no condition to evaluate');
-    const value = vm.runInNewContext(gate.code, { process: { env: { ...env } }, URL, decodeURIComponent }, { timeout: 100 });
-    return gate.skipWhenTrue ? !value : Boolean(value);
-  } catch {
-    return gate.dbVars.some((name) => env[name] !== undefined);
-  }
 }
 
 function suitesNotRun() {

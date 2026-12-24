@@ -58,15 +58,16 @@ function readCodex(pr, git) {
   return { problem: say('failure', 'STALE', `Codex has not passed the final commit: ${carried.why}. Comment "@codex review".`) };
 }
 
-function decide({ pr, runs, git }) {
+function decide({ pr, runs, git, carried = false }) {
   const tests = readTests(runs);
   const excused = pr.labels.nodes.some((l) => l.name === config.exceptionLabel);
   const codex = excused ? { status: 'OWNER_EXCEPTION' } : readCodex(pr, git);
   const problem = codex.problem || tests;
   if (problem) return problem;
+  const where = carried ? 'before an automatic merge of main' : 'on this commit';
   return say('success', codex.status, excused
-    ? 'Full tests passed. Review skipped by the owner-exception label.'
-    : 'Codex and the full tests passed on this commit.');
+    ? `Full tests passed ${where}. Review skipped by the owner-exception label.`
+    : `Codex passed, and the full tests passed ${where}.`);
 }
 
 module.exports = { decide };

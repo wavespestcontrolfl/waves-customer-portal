@@ -13,7 +13,7 @@
  * (GATE_ASSESSMENT_ESTIMATE_PAGE, the Complete assessment sheet).
  *
  * createAdminAssessment({ type, source, photos, message_photos, visit_photos,
- * lead_id, customer_id, contact, address, note }) resolves the photos (base64
+ * lead_id, customer_id, contact, address, note, sod_laid_on }) resolves the photos (base64
  * uploads and/or stored inbound MMS media, or one visit's stored photos),
  * resolves the lead/customer associations, runs the SAME analysis ladder the
  * public funnel runs, inserts the prospect-mode row, and stores its photos.
@@ -53,6 +53,7 @@ const {
   calculateOverall,
   buildTreeShrubTechFindings,
 } = require('./tree-shrub-assessment');
+const { staffBackground, resolveAssessmentSod } = require('./lawn-assessment-background');
 const { buildTreeShrubVisualCategories } = require('./service-report/tree-shrub-visual-categories');
 const { buildPublicLawnReport } = require('../routes/public-lawn-diagnostic');
 const { overallStatusLabel } = require('../utils/public-report-egress');
@@ -315,7 +316,7 @@ const TYPES = {
     listFields: (row) => ({ headline: overallStatusLabel(row.overall_score) }),
     techView: (row, contract) => ({ contract }),
     customerPreview: (row, opts) => buildPublicLawnReport(row, opts),
-    analyze: (photos, prospectNote, source) => runLawnAnalysis(photos, prospectNote, source),
+    analyze: (photos, prospectNote, source, sod) => runLawnAnalysis(photos, prospectNote, source, sod),
   },
   pest: {
     table: 'pest_identifications',
@@ -489,14 +490,17 @@ function normalizePhotos(rawPhotos) {
 
 // Same pipeline the public funnel runs (shared ladder → contract → writer →
 // release repair) — one analysis implementation, three front doors (tech,
-// public funnel, admin-created).
-async function runLawnAnalysis(photos, prospectNote, source) {
+// public funnel, admin-created). A staff-created one also gives the analysis what
+// staff know: their note and the new-sod date (lawn-assessment-background.js).
+async function runLawnAnalysis(photos, prospectNote, source, sod) {
+  const background = staffBackground({ source, note: prospectNote, sod });
   const season = lawnAssessment.getSeason(etParts(new Date()).month);
   const { findings, findingsSource, fallbackReason, provenance } = await runFindingsLadder({
     photos,
     season,
     products: [],
     compliance: {},
+    background,
   });
   const reportContract = buildDiagnosticReportContract({
     photos: photos.map((photo) => ({ photo_id: photo.photo_id, quality: photo.quality, limitations: photo.limitations })),
@@ -506,8 +510,8 @@ async function runLawnAnalysis(photos, prospectNote, source) {
     seasonal_context: '',
   });
   const releaseMode = classifyReleaseMode(reportContract);
-  await applyWriterSummary(reportContract, { season, findingsSource, releaseMode, provenance });
-  const sanitizedContract = applyAutoReleaseRepair(reportContract, releaseMode);
+  await applyWriterSummary(reportContract, { season, findingsSource, releaseMode, provenance, background });
+  const sanitizedContract = { ...applyAutoReleaseRepair(reportContract, releaseMode), ...(sod ? { new_sod: sod } : {}) };
   return {
     insert: {
       ai_analysis: JSON.stringify({
@@ -591,7 +595,7 @@ async function runPestAnalysis(photos, prospectNote, source) {
 // rather than calling previewTreeShrubAssessment because this lane needs what
 // the preview discards: each photo's own reading. The prospect note is
 // stored for the admin view only and never passed to the model (same rule as
-// lawn/pest).
+// pest; a lawn assessment does read a staff note).
 
 // Admin next step keyed by the worst flagged signal. This lane is standalone
 // (a prospect, or a customer with no visit booked), so unlike the closeout
@@ -851,13 +855,19 @@ async function createAdminAssessment({ type, source, ...body }) {
     source === 'visit' ? { ...body, address: requestPhotos.address } : body, customerContact,
   );
 
+  // Lawn only, and only when staff create it: when the new sod went down.
+  const { sod, ...sodRefusal } = type === 'lawn' && source !== 'auto_triage'
+    ? await resolveAssessmentSod({ customerId, visitId: requestPhotos.visitId, requested: body.sod_laid_on })
+    : { sod: null };
+  if (sodRefusal.error) return sodRefusal;
+
   // Everything above is free (validation, S3 fetch, lookups); from here on
   // the paid vision analysis has started. Callers that budget vision runs
   // (the photo-text triage) read analysisStarted on a refusal or a thrown
   // error to tell a free failure from a spent one.
   try {
     return await analyzeAndStore({
-      type, source, config, photos, prospectNote, leadId, customerId, contactSnapshot, addressSnapshot, visitId: requestPhotos.visitId,
+      type, source, config, photos, prospectNote, leadId, customerId, contactSnapshot, addressSnapshot, visitId: requestPhotos.visitId, sod,
     });
   } catch (err) {
     err.analysisStarted = true;
@@ -866,9 +876,9 @@ async function createAdminAssessment({ type, source, ...body }) {
 }
 
 async function analyzeAndStore({
-  type, source, config, photos, prospectNote, leadId, customerId, contactSnapshot, addressSnapshot, visitId,
+  type, source, config, photos, prospectNote, leadId, customerId, contactSnapshot, addressSnapshot, visitId, sod,
 }) {
-  const analysis = await config.analyze(photos, prospectNote, source);
+  const analysis = await config.analyze(photos, prospectNote, source, sod);
   if (analysis.error) return { error: analysis.error, status: 503, analysisStarted: true };
 
   const [row] = await db(config.table).insert({

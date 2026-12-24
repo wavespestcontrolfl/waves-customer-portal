@@ -2445,6 +2445,7 @@ function settingsPayload(form) {
     perCompletionServiceLines: form.perCompletionServiceLines,
     serviceLines: form.serviceLines,
     bidList: form.bidList,
+    noRestock: form.noRestock,
   };
 }
 function productSettings(product) {
@@ -2457,6 +2458,7 @@ function productSettings(product) {
     perCompletionServiceLines: linesOf(product.perCompletionServiceLines),
     serviceLines: linesOf(product.serviceLines),
     bidList: product.bidList === true,
+    noRestock: product.noRestock === true,
   };
 }
 function changedSettings(form, saved) {
@@ -2465,7 +2467,7 @@ function changedSettings(form, saved) {
     .filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key])));
 }
 
-// Reordering, per-visit supplies, the tech lists and the bid kit list share one
+// Reordering, restocking, per-visit supplies, the tech lists and the bid kit list share one
 // Save, which sends only what was changed here.
 function ProductSettingsEditor({ product, vendors, showToast, onInventoryChanged }) {
   const [form, setForm] = useState(() => productSettings(product));
@@ -2491,6 +2493,10 @@ function ProductSettingsEditor({ product, vendors, showToast, onInventoryChanged
   return (
     <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
       <AutoReorderFields product={product} vendors={vendors} unit={unit} form={form} change={change} />
+      {/* products_catalog.no_restock: left out of Running low and the weekly low-stock alert, unless a booked visit needs it. */}
+      <DetailSection title="Restock">
+        <Checkbox label="Don't restock. List it only when a booked visit needs it" checked={form.noRestock} onChange={(e) => change({ noRestock: e.target.checked })} />
+      </DetailSection>
       <DetailSection title="Left at every visit">
         <Field label={`Used per visit${unit}`}>
           <Input type="number" inputMode="decimal" step="0.0001" min="0" value={form.perCompletionUsage} onChange={(e) => change({ perCompletionUsage: e.target.value })} />
