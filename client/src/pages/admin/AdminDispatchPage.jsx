@@ -4,6 +4,7 @@
  * Dispatch workspaces, rendered as one centered pill:
  *   - "Board"        — phase 2 dispatch board (map + roster)
  *   - "Schedule"     — DispatchPageV2's schedule grid
+ *   - "Truck"        — what each truck needs today
  *   - "Protocols"    — Service SOP library
  *   - "Gate codes"   — neighborhood gate code directory (owner-only)
  * Auto-Dispatch runs in the background; old diagnostic links still redirect.
@@ -45,6 +46,7 @@ const Scoreboard = lazyPanel(() => import("../../components/techRewards/Scoreboa
 const FieldResourcesPanel = lazyPanel(() => import("./FieldResourcesPanel"));
 const FieldNotices = lazyPanel(() => import("./FieldNotices"));
 const DispatchPageV2 = lazyPanel(() => import("./DispatchPageV2"));
+const TruckPage = lazyPanel(() => import("./TruckPage"));
 const NeighborhoodGateCodesPage = lazyPanel(() => import("./NeighborhoodGateCodesPage"));
 
 const ScheduleFollowUps = lazyPanel(() => import("./DispatchPageV2").then((m) => ({ default: m.ScheduleFollowUps })));
@@ -53,6 +55,7 @@ const TAB_KEY = "tab";
 const TABS = {
   BOARD: "board",
   SCHEDULE: "schedule",
+  TRUCK: "truck",
   PROTOCOLS: "protocols",
   GATE_CODES: "gate-codes",
   REPORTS: "reports",
@@ -64,6 +67,8 @@ const TAB_LIST = [
   // tab too (codex #5683 r1).
   { key: TABS.BOARD, label: "Board", adminOnly: true },
   { key: TABS.SCHEDULE, label: "Schedule" },
+  // What each truck needs today: a technician sees their own, the office every one (owner 2026-12-24).
+  { key: TABS.TRUCK, label: "Truck" },
   { key: TABS.PROTOCOLS, label: "Protocols" },
   // The gate code directory (GET /admin/neighborhood-access) is requireAdmin.
   { key: TABS.GATE_CODES, label: "Gates", adminOnly: true },
@@ -79,6 +84,7 @@ const TAB_LIST = [
 const SHELL_HEIGHT_CLASS = {
   [TABS.BOARD]: "h-full min-h-0",
   [TABS.SCHEDULE]: "min-h-full",
+  [TABS.TRUCK]: "min-h-full",
   [TABS.PROTOCOLS]: "min-h-full",
   [TABS.GATE_CODES]: "min-h-full",
   [TABS.REPORTS]: "min-h-full",
@@ -95,6 +101,8 @@ const PLAIN_PANELS = {
 function DispatchTabContent({ calendarRef, tab, checking, searchParams, handleOpenCloseout, setOpenCreateHandler, renderHeader, isAdmin }) {
   // Gate codes draws the Schedule header itself, with its own views as the second row.
   if (tab === TABS.GATE_CODES) return <NeighborhoodGateCodesPage renderHubHeader={renderHeader} />;
+  // So does Truck, with Ready and Stops as its second row on a phone.
+  if (tab === TABS.TRUCK) return <TruckPage renderHubHeader={renderHeader} />;
   if (tab === TABS.BOARD) return <DispatchBoardPage onOpenCloseout={handleOpenCloseout} />;
   if (tab === TABS.PROTOCOLS) {
     return (
@@ -162,9 +170,9 @@ export default function AdminDispatchPage() {
     // A reply being sent from FieldNotices holds the section, as the shell holds its own links.
     if (nextTab === tab || fieldBusy) return;
     const next = new URLSearchParams(searchParams);
-    // Only the original Schedule link can launch a visit or booking action.
+    // Only the original Schedule link can launch a visit or booking action. `view` and `tech` belong to one tab.
     for (const key of ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId",
-      "appointment", "moveVisit", "completeService", "completeSheet", "onSiteMinutes", "neighborhood"]) next.delete(key);
+      "appointment", "moveVisit", "completeService", "completeSheet", "onSiteMinutes", "neighborhood", "tech", "view"]) next.delete(key);
     next.set(TAB_KEY, nextTab);
     setSearchParams(next, { replace: true });
   };
@@ -206,7 +214,7 @@ export default function AdminDispatchPage() {
         sections={tabList}
         activeKey={tab} onSectionChange={setTab}
         ariaLabel="Schedule section"
-        navGridClassName={isAdmin ? "grid-cols-7" : "grid-cols-5"}
+        navGridClassName={isAdmin ? "grid-cols-8" : "grid-cols-6"}
         {...gateCodes}
         // Creating an appointment is office-only on the server; a technician adds a reminder here instead.
         actions={gateCodes.actions || (tab === TABS.SCHEDULE
@@ -215,7 +223,7 @@ export default function AdminDispatchPage() {
       />{" "}
     </div>
   );
-  const ownsHeader = tab !== TABS.GATE_CODES;
+  const ownsHeader = ![TABS.GATE_CODES, TABS.TRUCK].includes(tab);
 
   return (
     <div
