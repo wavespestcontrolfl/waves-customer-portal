@@ -362,7 +362,7 @@ router.get('/:type/:id', async (req, res, next) => {
       // Exactly what the customer sees at the tokenized report URL (null
       // for a type with no customer report page). The photo count feeds the
       // lawn report's "Based on N photos" line, as the public reader does.
-      customer_preview: await require('./public-lawn-diagnostic').cardReport(row, config.customerPreview(row, { photoCount: photos.length })),
+      customer_preview: await require('./public-lawn-diagnostic').cardReport(row, config.customerPreview(row, { photoCount: photos.length }), { preview: true }),
     }));
   } catch (err) {
     next(err);
@@ -506,15 +506,15 @@ router.post('/:type/:id/edits', async (req, res, next) => {
 // status='sent' is the RELEASED state the tokenized readers require — it
 // must flip here so copy-link works even without (or before) an email; the
 // stage/metric driver (last_sent_at) is stamped only after a real delivery.
-async function mintReportToken(config, rowId) {
+async function mintReportToken(config, row) {
   const candidateToken = crypto.randomBytes(16).toString('hex');
   const expiresAt = new Date(Date.now() + REPORT_TTL_DAYS * 24 * 60 * 60 * 1000);
-  const [updated] = await db(config.table).where({ id: rowId }).update({
+  const [updated] = await db(config.table).where({ id: row.id }).update({
     report_token: db.raw('COALESCE(report_token, ?)', [candidateToken]),
     report_expires_at: expiresAt,
     status: 'sent',
     // Staff's working edits go out with the link (NULL stays NULL: no edits).
-    staff_edits: db.raw(staffEdits.RELEASE_DRAFT_SQL),
+    staff_edits: db.raw(staffEdits.releaseSqlFor(row)),
     updated_at: db.fn.now(),
   }).returning(['report_token']);
   return { reportToken: updated?.report_token || candidateToken, expiresAt };
@@ -534,7 +534,7 @@ router.post('/:type/:id/generate-link', async (req, res, next) => {
     if (!row) return res.status(404).json({ error: 'Assessment not found' });
     const refusal = releaseRefusal(config, row, 'generate a report link');
     if (refusal) return res.status(409).json({ error: refusal });
-    const { reportToken, expiresAt } = await mintReportToken(config, row.id);
+    const { reportToken, expiresAt } = await mintReportToken(config, row);
     return res.json({ success: true, reportUrl: portalUrl(config.reportPath(reportToken)), expiresAt });
   } catch (err) {
     return next(err);
@@ -695,7 +695,7 @@ router.post('/:type/:id/send-report', async (req, res, next) => {
     const { recipients, error } = await reportRecipientsFor(req, row, body, legs);
     if (error) return res.status(400).json({ error });
 
-    const { reportToken, expiresAt } = await mintReportToken(config, row.id);
+    const { reportToken, expiresAt } = await mintReportToken(config, row);
     const reportUrl = portalUrl(config.reportPath(reportToken));
     const channels = {};
     for (const leg of legs) {

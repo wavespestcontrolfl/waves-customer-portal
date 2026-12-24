@@ -5,7 +5,7 @@ const mockSign = jest.fn(async (key, ttl) => `https://signed.example/${key}?ttl=
 jest.mock('../services/photos', () => ({ CUSTOMER_DWELL_TTL_SECONDS: 86400, getViewUrl: (...args) => mockSign(...args) }));
 
 const { buildPublicLawnReport } = require('../routes/public-lawn-diagnostic')._test;
-const { visitLine, withCardPhotos } = require('../services/lawn-cards/page');
+const { visitLine, withCardPhotos, recheckCards } = require('../services/lawn-cards/page');
 const { asIfReleased, describeEdits, planDraft } = require('../services/assessment-staff-edits');
 
 const SOD = { laid_on: '2026-11-11', days_since: 43, covers: 'whole', area: null, still_rooting: true, recorded: 'staff' };
@@ -124,6 +124,13 @@ test('only this assessment’s shown photos are signed', async () => {
   expect(wheres).toEqual([{ diagnostic_id: 'diag-1', customer_visible: true }]);
   expect(Object.keys(report.cards.photo_urls)).toEqual(['0', '2']);
   expect(await withCardPhotos({ findings: [] }, {})).toEqual({ findings: [] });
+});
+
+test('an estimate’s frozen cards are checked again by today’s rules', () => {
+  const report = buildPublicLawnReport(row());
+  expect(recheckCards(report, row().report_contract)).toEqual(report);
+  const stale = { ...report, cards: { ...report.cards, intro: 'We will treat it.', findings: [{ ...report.cards.findings[0], see: 'We guarantee it.' }, report.cards.findings[1]] } };
+  expect(recheckCards(stale, row().report_contract).cards).toMatchObject({ intro: null, findings: [report.cards.findings[1]] });
 });
 
 describe('staff edits', () => {

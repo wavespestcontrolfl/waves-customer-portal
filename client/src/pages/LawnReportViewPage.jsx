@@ -178,7 +178,7 @@ function CardReport({ report, token, placeLabel, preview }) {
     <Page template>
       <LawnAssessmentHeader cards={report.cards} firstName={report.first_name} />
       <LawnPhotoCards cards={report.cards} />
-      {report.quote ? <LawnQuoteCard quote={report.quote} /> : <AskForQuote report={report} token={token} placeLabel={placeLabel} preview={preview} />}
+      {report.quote ? <LawnQuoteCard quote={report.quote} preview={preview} /> : <AskForQuote report={report} token={token} placeLabel={placeLabel} preview={preview} />}
       <GuaranteeStrip />
       <QuestionsEscapeHatch context="lawn_report" />
     </Page>

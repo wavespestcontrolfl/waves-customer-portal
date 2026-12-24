@@ -43,7 +43,7 @@ const featureGates = require('../config/feature-gates');
 const { isUuid, parseJson, sameHome, copyIsCurrent } = require('./estimate-walkthrough-snapshot');
 const { etDateString, formatETDateWithYear } = require('../utils/datetime-et');
 const { asIfReleased, RELEASE_DRAFT_SQL } = require('./assessment-staff-edits');
-const { withCardPhotos } = require('./lawn-cards/page');
+const { withCardPhotos, recheckCards } = require('./lawn-cards/page');
 
 const TABLE = 'estimate_photo_assessment_links';
 // The estimate page has its own greeting, its own price and its own next step.
@@ -291,14 +291,19 @@ function copyServable(link, estimate) {
   return String(link.address || '') === String(estimate.address || '') || sameHome(link.address, estimate.address);
 }
 
+// A copy with photo cards, for this page view: its lines pass today's checks, and its photos are signed now.
+async function cardsServedNow(report, diagnosticId, knex) {
+  const row = await knex('lawn_diagnostics').where({ id: diagnosticId }).first('report_contract');
+  return withCardPhotos(recheckCards(report, parseJson(row?.report_contract)), { diagnosticId, knex });
+}
+
 async function photoAssessmentDocBlock(estimate, { staffPreview = false, isPdfRenderPass = false, regulatedSurface, knex = db } = {}) {
   if (!enabled() || isPdfRenderPass || regulatedSurface === true || !estimate?.id) return {};
   try {
     const link = await knex(TABLE).where({ estimate_id: estimate.id }).first();
     if (!link) return {};
     const type = link.assessment_type;
-    // The copy names its card photos; their links are signed now, for this page view.
-    const served = (report) => withCardPhotos(report, { diagnosticId: link.assessment_id, knex });
+    const served = (report) => (report?.cards ? cardsServedNow(report, link.assessment_id, knex) : report);
     if (copyServable(link, estimate)) return { photoAssessment: { type, report: await served(parseJson(link.snapshot)) } };
     if (!staffPreview) return {};
     const report = await nextSendReport(link, estimate, knex, { saved: true });

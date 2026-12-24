@@ -271,9 +271,9 @@ function setPrivacyHeaders(res) {
 }
 
 // A card report with its photos signed, and the customer's own live lawn quote when there is one. Any other as it is.
-async function cardReport(row, built) {
+async function cardReport(row, built, { preview = false } = {}) {
   if (!built?.cards) return built;
-  const [report, quote] = await Promise.all([withCardPhotos(built, { diagnosticId: row.id, knex: db }), liveLawnQuote(row)]);
+  const [report, quote] = await Promise.all([withCardPhotos(built, { diagnosticId: row.id, knex: db }), liveLawnQuote(row, { preview })]);
   return quote ? { ...report, quote } : report;
 }
 

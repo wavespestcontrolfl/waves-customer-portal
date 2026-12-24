@@ -107,6 +107,14 @@ function publicCards(contract) {
   };
 }
 
+/** Cards an estimate's frozen copy holds, checked again by today's rules: a line that no longer passes is left off. */
+function recheckCards(report, contract) {
+  const ctx = { grass: contract?.cards?.grass, hasSod: Boolean(contract?.new_sod) };
+  const lineOr = (field) => (report.cards[field] && !lineViolations(field, report.cards[field], ctx).length ? report.cards[field] : null);
+  const findings = report.cards.findings.filter((finding) => !Object.keys(findingViolations(finding, ctx)).length);
+  return { ...report, cards: { ...report.cards, headline: lineOr('headline'), intro: lineOr('intro'), findings } };
+}
+
 /** What a card report adds to the public payload; {} for any other, and for any assessment staff did not create. */
 function cardFields(source, contract) {
   const { isStaffSource } = require('../lawn-assessment-background');
@@ -133,4 +141,4 @@ async function withCardPhotos(report, { diagnosticId, knex }) {
   return { ...report, cards: { ...report.cards, photo_urls: urls } };
 }
 
-module.exports = { cardFields, withCardPhotos, visitLine, visitLines, sodTimeline };
+module.exports = { cardFields, recheckCards, withCardPhotos, visitLine, visitLines, sodTimeline };

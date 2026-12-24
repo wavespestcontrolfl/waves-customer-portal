@@ -44,6 +44,19 @@ const NOTHING_LEFT = 'Hiding every finding leaves nothing to report. Send the es
 // Run by a send staff control: Get link and Send report, and the send of an estimate that carries the assessment.
 const RELEASE_DRAFT_SQL = "jsonb_set(staff_edits, '{released}', COALESCE(staff_edits->'draft', 'null'::jsonb))";
 
+// The same release for a report of photo cards, which may carry its customer's live quote (lawn-cards/quote.js). The link
+// never changes, so whoever got it first keeps it: the customer of the FIRST release is kept for good, null when there was none.
+const RELEASE_CARDS_SQL = `jsonb_set(COALESCE(${RELEASE_DRAFT_SQL}, '{}'::jsonb), '{first_released_to}', COALESCE(staff_edits->'first_released_to', to_jsonb(customer_id::text), 'null'::jsonb))`;
+
+const releaseSqlFor = (row) => (parseObject(row.report_contract).cards ? RELEASE_CARDS_SQL : RELEASE_DRAFT_SQL);
+
+/** May this card report carry its customer's quote? Only the customer its link was first released to; `preview` may also ask before that. */
+function quoteCustomerId(row, { preview = false } = {}) {
+  const { first_released_to: first } = staffEdits(row);
+  if (first === undefined) return (preview && !row.report_token && row.customer_id) || null;
+  return first && first === row.customer_id ? first : null;
+}
+
 // pg returns jsonb parsed; a fixture or an older caller may hand over text.
 function parseObject(value) {
   if (value && typeof value === 'object') return value;
@@ -242,6 +255,8 @@ function describeEdits(type, row) {
 
 module.exports = {
   RELEASE_DRAFT_SQL,
+  releaseSqlFor,
+  quoteCustomerId,
   asIfReleased,
   describeEdits,
   lawnReportInForce,

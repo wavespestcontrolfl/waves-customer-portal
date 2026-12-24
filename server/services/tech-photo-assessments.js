@@ -59,8 +59,10 @@ const maySendAssessment = async (req, row) => Boolean(row) && (!isTechnicianRequ
 
 async function assessmentDetailFor(req, row, detail) {
   if (!isTechnicianRequest(req)) return detail;
+  // A quote link opens the customer's estimate, so a technician's preview carries none.
+  const { quote, ...preview } = detail.customer_preview || {};
   const canRelease = detail.assessment.can_release && await maySendAssessment(req, row);
-  return { ...detail, assessment: { ...detail.assessment, can_release: canRelease, report_url: null }, lead: null, edits: null };
+  return { ...detail, customer_preview: detail.customer_preview && preview, assessment: { ...detail.assessment, can_release: canRelease, report_url: null }, lead: null, edits: null };
 }
 
 module.exports = { technicianAssessmentRoutes, assessmentRequestFor, mayReadAssessment, maySendAssessment, assessmentDetailFor };

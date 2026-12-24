@@ -125,16 +125,17 @@ export default function LawnPhotoCards({ cards, withHeadline = false, hidePhotos
 }
 
 // The customer's own live quote: its price, as the quote page shows it, and the way back to it.
-export function LawnQuoteCard({ quote }) {
+// `preview` (staff): the link opens the estimate's own staff preview, which records no customer view.
+export function LawnQuoteCard({ quote, preview = false }) {
   const price = Number(quote.per_visit).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return (
     <SectionCard>
       <SectionTitle>Your lawn plan</SectionTitle>
       <div style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 32, lineHeight: 1.1, color: TEXT }}>
-        ${price}<span style={{ fontSize: 16, fontWeight: 600, color: BODY }}> / visit</span>
+        ${price}<span style={{ fontSize: 16, fontWeight: 600, color: BODY }}> / application</span>
       </div>
-      <p style={{ ...LINE, margin: '6px 0 14px' }}>{quote.visits} visits a year</p>
-      <a href={quote.url} data-glass-accent="" data-glass-size="primary" className="waves-focus-ring" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 48, padding: '0 16px', borderRadius: 10, background: COLORS.yellow, color: TEXT, fontFamily: FONTS.heading, fontSize: 16, fontWeight: 700, textDecoration: 'none' }}>
+      <p style={{ ...LINE, margin: '6px 0 14px' }}>{quote.visits} applications a year</p>
+      <a href={`${quote.url}${preview ? '?adminPreview=1' : ''}`} data-glass-accent="" data-glass-size="primary" className="waves-focus-ring" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 48, padding: '0 16px', borderRadius: 10, background: COLORS.yellow, color: TEXT, fontFamily: FONTS.heading, fontSize: 16, fontWeight: 700, textDecoration: 'none' }}>
         See my quote and pick a time
       </a>
     </SectionCard>
