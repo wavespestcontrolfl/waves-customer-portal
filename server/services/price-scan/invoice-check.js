@@ -121,14 +121,16 @@ const READ_AT_SQL = `COALESCE(CASE WHEN price_snapshots.price = vendor_pricing.p
 const amountOf = (row) => Number(row.price_amount ?? row.price);
 const itemOf = (row) => `${row.vendor_id}|${row.vendor_sku}`;
 
-// The newest approved row of each seller's item number. One number can be saved under two products (Certainty's row
+// The newest approved price and stock of each seller's item number. One number can be saved under two products (Certainty's row
 // holds Sertay's number), also on a row that is switched off: an older, different price for it is out of date, and so is older stock.
 async function loadNewestByItem(conn) {
   const rows = await conn('vendor_pricing').leftJoin('price_snapshots', 'price_snapshots.id', 'vendor_pricing.latest_snapshot_id')
     .whereNotNull('vendor_pricing.vendor_sku').whereIn('vendor_pricing.approval_status', ['approved', 'auto_approved'])
     .select('vendor_pricing.*')
     .orderByRaw(`${READ_AT_SQL} ASC NULLS FIRST`);
-  return new Map(rows.map((row) => [itemOf(row), row]));
+  const byStock = [...rows].sort((a, b) => new Date(a.last_checked_at || 0) - new Date(b.last_checked_at || 0)); // a stock check reads no price
+  const stock = new Map(byStock.map((row) => [itemOf(row), row]));
+  return new Map(rows.map((row) => [itemOf(row), { price: amountOf(row), stock: stock.get(itemOf(row)) }]));
 }
 
 // Something we can order now. The seller's own words count too: a "by request" or removed listing is not stock.
@@ -136,7 +138,11 @@ const canOrder = (row) => !isUnavailable(row) && (row.available_quantity == null
   && !isUnavailable({ availability: mapAvailability(row.availability) })
   && !/by[\s_-]*request|not[\s_-]*stocked|removed/i.test(row.availability || '');
 
-const isCurrent = (row, newest) => !row.vendor_sku || (amountOf(newest.get(itemOf(row))) === amountOf(row) && canOrder(newest.get(itemOf(row))));
+function isCurrent(row, newest) {
+  if (!row.vendor_sku) return true;
+  const { price, stock } = newest.get(itemOf(row));
+  return price === amountOf(row) && canOrder(stock);
+}
 
 // Prices we could buy at today.
 async function loadPrices(conn, now) {
@@ -222,11 +228,12 @@ function bestFor(product, rows, generics, scoreVendorRows) {
 }
 
 // Ounces in the one size an item's name states ("1 Gallon (128 fl oz)" is one), or null when it states none or two.
+// A bare "2L" or "0.5 G" is a formulation code, not a size.
 function ouncesIn(title) {
   const sizes = [];
   for (const [, number, first, second] of sizeClaimMatches(title)) {
     const unit = sizeUnit(`${first} ${second || ''}`.trim()) || sizeUnit(first);
-    if (!unit) continue;
+    if (!unit || first.length === 1) continue;
     const ounces = ['oz', 'fl_oz'].map((to) => convertInventoryQuantity(parseSizeNumber(number), unit, to)).find((oz) => oz != null);
     if (!(ounces > 0)) return null;
     if (!sizes.some((size) => sizesAgree(ounces, size))) sizes.push(cents(ounces));
@@ -283,10 +290,12 @@ function actionOn(gap, best) {
 }
 
 // One product's (or one unmatched listing's) lines in date order -> what we pay now against the best and the past.
-function summarizeItem(key, lines, { best, product, fromDay }) {
+// `history` also holds the lines from before the year: the first price we paid stays the first.
+function summarizeItem(key, lines, { best, product, fromDay, history }) {
   const latest = lines[lines.length - 1];
   const recent = lines.filter((l) => l.paidOn >= fromDay);
-  const alike = lines.filter((l) => l.generic === latest.generic && sameUnit(l, latest) && closePrice(l, latest));
+  const isAlike = (l) => l.generic === latest.generic && sameUnit(l, latest) && closePrice(l, latest);
+  const alike = lines.filter(isAlike);
   const before = alike.filter((l) => l.paidOn < latest.paidOn);
   const lowest = before.reduce((low, l) => (!low || l.unitPrice <= low.unitPrice ? l : low), null);
   const overpaid = gapOf(latest, best).perUnit;
@@ -296,7 +305,7 @@ function summarizeItem(key, lines, { best, product, fromDay }) {
   return {
     key, productId: product ? product.id : null, name: product ? product.name : latest.title, title: latest.title,
     titles: [...new Set(alike.map((l) => l.title))], uom: latest.uom || null,
-    latest: paid(latest), previous: paid(before[before.length - 1]), lowest: paid(lowest), first: paid(before[0] || latest),
+    latest: paid(latest), previous: paid(before[before.length - 1]), lowest: paid(lowest), first: paid(history.find(isAlike)),
     boughtInYear: sumOf(alike, (l) => l.quantity),
     boughtInWindow: sumOf(recent, (l) => l.quantity),
     yearlySpend: cents(sumOf(lines, (l) => l.amount)),
@@ -356,9 +365,11 @@ async function loadItems({ conn = dbModule, now = new Date(), days = DEFAULT_WIN
   const saved = totalSaved(allLines, lookup, generics);
   const yearStart = etDateString(yearBefore(now));
   const lines = allLines.filter((l) => l.paidOn >= yearStart);
-  const items = [...groupLines(lines, lookup)].map(([key, group]) => {
+  const items = [...groupLines(allLines, lookup)].flatMap(([key, group]) => {
+    const bought = group.lines.filter((l) => l.paidOn >= yearStart);
+    if (!bought.length) return [];
     const best = group.product ? bestFor(group.product, pricesOf(group.product, prices, generics, catalog), generics, score) : null;
-    return summarizeItem(key, group.lines, { best, product: group.product, fromDay });
+    return [summarizeItem(key, bought, { best, product: group.product, fromDay, history: group.lines })];
   });
   return { items, lines, skipped, saved, fromDay };
 }
@@ -402,4 +413,4 @@ async function invoiceSpendByProduct(conn = dbModule, { now = new Date() } = {})
   }
 }
 
-module.exports = { runInvoiceCheck, loadItems, itemKey, invoiceSpendByProduct, loadSiteOneLines, listingKey };
+module.exports = { runInvoiceCheck, loadItems, itemKey, ouncesIn, invoiceSpendByProduct, loadSiteOneLines, listingKey };

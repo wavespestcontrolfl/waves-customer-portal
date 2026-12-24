@@ -34,5 +34,6 @@ test('reads every line with its name, note, unit price and the day the prices en
 
 test('a sheet whose lines do not add up, or a file that is not a sheet, is refused', () => {
   expect(() => bid(`${HEAD}${PAGE_1}${TAIL}`)).toThrow('add up to 1263.25, not its subtotal 1,280.00');
+  expect(() => bid(`${HEAD}${PAGE_1.replace('31.619', '30.000')}\n\f${PAGE_2}${TAIL}`)).toThrow('line 2 does not multiply out');
   expect(() => bid('Invoice 1234567')).toThrow('not a SiteOne bid');
 });

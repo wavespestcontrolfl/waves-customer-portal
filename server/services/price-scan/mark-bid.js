@@ -62,6 +62,8 @@ function parseBidText(text) {
   if (!head || !subtotal) throw new Error('not a SiteOne bid: no quote number, dates or subtotal');
   const lines = [];
   for (const rows of tableRows(text)) lines.push(...pageLines(rows, lines.length + 1));
+  const wrong = lines.find((line) => line.unitPrice && Math.abs(line.quantity * line.unitPrice - line.extended) > 0.01 + line.quantity * 0.005);
+  if (wrong) throw new Error(`bid ${head[2]}: line ${wrong.lineNo} does not multiply out to its total`);
   const sum = lines.reduce((total, line) => total + line.extended, 0);
   if (Math.abs(sum - amount(subtotal[1])) > 0.02) throw new Error(`bid ${head[2]}: its lines add up to ${sum.toFixed(2)}, not its subtotal ${subtotal[1]}`);
   return { number: head[2], createdOn: isoDay(head[1]), expiresOn: isoDay(head[3]), lines };

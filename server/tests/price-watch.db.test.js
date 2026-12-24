@@ -80,6 +80,19 @@ describeDb('SiteOne price watch through PostgreSQL', () => {
     });
   });
 
+  test('another size of the same product under our item number is not compared', async () => {
+    await read({ 'ZX-1': { ...found('Zorvex Pro Insect Growth Regulator', 60), sizeText: '20 oz. Bottle' } });
+    expect(await watch()).toMatchObject({ read: 1, wentUp: [], notRead: ['Zorvex Pro', QUILL] });
+  });
+
+  test('the first price paid stays the first, also after a year', async () => {
+    await read({ 'ZX-1': found(ZORVEX, 60) });
+    const later = await runPriceWatch({ conn: knex, now: new Date('2027-07-20T15:00:00Z') });
+    expect(later.read).toBe(0); // the reading is too old by then
+    await read({ 'ZX-1': found(ZORVEX, 60) }, new Date('2027-07-20T15:00:00Z'));
+    expect((await runPriceWatch({ conn: knex, now: new Date('2027-07-20T15:00:00Z') })).wentUp[0]).toMatchObject({ first: { price: 50, on: '2026-06-10' }, boughtInYear: 1 });
+  });
+
   test('a price read for another item under our item number is not this product', async () => {
     await read({ 'ZX-1': found('Atticus Other Growth Regulator 1 pt. Bottle', 66) });
     expect(await watch()).toMatchObject({ read: 1, wentUp: [], notRead: ['Zorvex Pro', QUILL] });
@@ -92,7 +105,7 @@ describeDb('SiteOne price watch through PostgreSQL', () => {
 
   test('a case price, a price that did not move and an old reading are not a rise', async () => {
     await read({ 'ZX-1': found(ZORVEX, 70, 'Case'), 'QM-9': found(QUILL, 20.1) });
-    expect((await watch()).wentUp).toEqual([]);
+    expect(await watch()).toMatchObject({ wentUp: [], notRead: ['Zorvex Pro'] });
     await knex('siteone_price_readings').del();
     await read({ 'ZX-1': found(ZORVEX, 70) }, new Date('2026-11-01T15:00:00Z'));
     expect(await watch()).toMatchObject({ read: 0, wentUp: [], readOn: null });
@@ -101,7 +114,9 @@ describeDb('SiteOne price watch through PostgreSQL', () => {
   test('a sheet price that ends within two weeks is a reminder, for items we buy only', async () => {
     await saveBid({ number: '9000002', createdOn: '2026-12-08', expiresOn: '2027-01-08', lines: [line(1, 'ZX-1', ZORVEX, 60), line(2, 'NEW-1', 'Never Bought Granules 50 lb. Bag', 30)] }, { conn: knex });
     await read({ 'ZX-1': found(ZORVEX, 60), 'NEW-1': found('Never Bought Granules 50 lb. Bag', 30) });
-    expect((await watch()).endingSoon.map((l) => l.itemNumber)).toEqual(['ZX-1']);
+    expect((await watch()).endingSoon).toMatchObject([{ itemNumber: 'ZX-1', price: 60 }]);
+    await knex('siteone_price_readings').where({ source: 'account' }).del(); // also with no price read this month
+    expect((await watch()).endingSoon).toMatchObject([{ itemNumber: 'ZX-1', price: null, quote: { price: 60, expiresOn: '2027-01-08' } }]);
   });
 
   test('the newest reading and the newest sheet win, and saving the same day twice adds nothing', async () => {

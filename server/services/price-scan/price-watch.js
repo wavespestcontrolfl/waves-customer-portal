@@ -5,7 +5,7 @@
 // a rep's price sheet is saved with saveBid. Readings only: nothing here changes a catalog price, a cost or a
 // customer price, buys anything or writes to a vendor.
 const dbModule = require('../../models/db');
-const { loadItems, itemKey } = require('./invoice-check');
+const { loadItems, itemKey, ouncesIn } = require('./invoice-check');
 const { addETDays, etDateString } = require('../../utils/datetime-et');
 
 const TABLE = 'siteone_price_readings';
@@ -26,10 +26,16 @@ function readingStatus(reading) {
   return reading.status === 'found' && reading.price > 0 ? 'priced' : 'no_price';
 }
 
-/** Saves one signed-in read. `readings`: item number -> { status, title, price, uom } (siteone-prices-monthly/reader.js). */
+// A listing with several sizes names its size apart from its title.
+function titleOf({ title, sizeText }) {
+  const named = title && (ouncesIn(title) != null || ouncesIn(sizeText) == null) ? title : [title, sizeText].filter(Boolean).join(' ');
+  return text(named, 300);
+}
+
+/** Saves one signed-in read. `readings`: item number -> { status, title, sizeText, price, uom } (siteone-prices-monthly/reader.js). */
 async function saveReadings(readings, { conn = dbModule, now = new Date() } = {}) {
   const rows = [...readings].map(([itemNumber, reading]) => ({
-    source: 'account', item_number: itemNumber, title: text(reading.title, 300), price: reading.price > 0 ? reading.price : null,
+    source: 'account', item_number: itemNumber, title: titleOf(reading), price: reading.price > 0 ? reading.price : null,
     uom: unitOf(reading.uom), status: readingStatus(reading), read_on: etDateString(now),
   }));
   if (rows.length) await conn(TABLE).insert(rows).onConflict().ignore();
@@ -71,15 +77,16 @@ async function siteOneItemNumbers(conn) {
 const nameKey = (title) => itemKey(String(title || '').replace(/\((?:QGCY|Agency)\)/gi, ''));
 
 // Finds what we bought under a listing: by its name on our invoices, else by the item number saved on our own SiteOne row.
-// That number can be another item's (Certainty's row holds Sertay's), so the names must at least begin alike.
+// That number can be another item's (Certainty's row holds Sertay's), so the names must at least begin alike and state no other size.
 const SAME_START = 12;
+const otherSize = (a, b) => ouncesIn(a) != null && ouncesIn(b) != null && ouncesIn(a) !== ouncesIn(b);
 function boughtFinder(items, numbers) {
   const byName = new Map(items.flatMap((item) => item.titles.map((title) => [nameKey(title), item])));
   const byNumber = new Map(items.flatMap((item) => (numbers.get(item.productId) || []).map((number) => [number, item])));
   return (reading) => {
     const name = nameKey(reading.title);
     const item = byName.get(name) || byNumber.get(reading.item_number);
-    return item?.titles.some((title) => nameKey(title).slice(0, SAME_START) === name.slice(0, SAME_START)) ? item : null;
+    return item?.titles.some((title) => nameKey(title).slice(0, SAME_START) === name.slice(0, SAME_START) && !otherSize(title, reading.title)) ? item : null;
   };
 }
 
@@ -103,7 +110,7 @@ const sameUnit = (a, b) => !a || !b || a === b;
 
 // How far today's price is above an earlier one: null when it is not, or when the two cannot be the same thing.
 function above(price, earlier) {
-  if (!earlier || price <= earlier * (1 + MIN_MOVE_PCT) || earlier < price * (1 - WRONG_ITEM_PCT)) return null;
+  if (!price || !earlier || price <= earlier * (1 + MIN_MOVE_PCT) || earlier < price * (1 - WRONG_ITEM_PCT)) return null;
   return cents(price - earlier);
 }
 
@@ -119,7 +126,7 @@ function endsBetween(sheet, today, soon) {
 }
 
 function watchLine(reading, { item, quote, today, soon }) {
-  const price = cents(reading.price);
+  const price = reading.price > 0 ? cents(reading.price) : null;
   const paid = item && sameUnit(item.uom, reading.uom) ? item : NOT_BOUGHT;
   const sheet = quote && sameUnit(quote.uom, reading.uom) ? quote : null;
   const up = { quote: above(price, sheet?.price), first: above(price, paid.first?.price), last: above(price, paid.latest?.price) };
@@ -130,6 +137,14 @@ function watchLine(reading, { item, quote, today, soon }) {
     yearlyCost: cents(Math.max(...Object.values(up)) * boughtInYear),
     quoteEndsSoon: boughtInYear > 0 && endsBetween(sheet, today, soon),
   };
+}
+
+// Quoted prices of what we buy that end soon, with our price today when it was read. A reminder needs no price of today.
+function endingSoon(quotes, lines, { bought, today, soon }) {
+  const lineOf = new Map(lines.filter((line) => line.quoteEndsSoon).map((line) => [line.itemNumber, line]));
+  return [...quotes.values()].map((row) => lineOf.get(row.item_number)
+    || watchLine({ ...row, price: null, read_on: null }, { item: bought(row), quote: quoteOf(row, today), today, soon }))
+    .filter((line) => line.quoteEndsSoon);
 }
 
 /** What went up, and which quoted prices end soon. Items we buy come first, by what the rise costs in a year. */
@@ -144,12 +159,12 @@ async function runPriceWatch({ conn = dbModule, now = new Date() } = {}) {
   const priced = [...account.values()].filter((reading) => reading.price > 0 && reading.read_on >= oldest)
     .map((reading) => ({ reading, item: bought(reading) }));
   const lines = priced.map(({ reading, item }) => watchLine(reading, { item, quote: quoteOf(quotes.get(reading.item_number), today), today, soon }));
-  const seen = new Set(priced.map(({ item }) => item));
+  const seen = new Set(priced.filter(({ reading, item }) => item && sameUnit(item.uom, reading.uom)).map(({ item }) => item));
   const wentUp = lines.filter((line) => line.up.quote || line.up.first || line.up.last)
     .sort((a, b) => b.yearlyCost - a.yearlyCost || a.name.localeCompare(b.name));
   return {
     readOn: lines.reduce((newest, line) => (line.readOn > newest ? line.readOn : newest), '') || null,
-    read: lines.length, wentUp, endingSoon: lines.filter((line) => line.quoteEndsSoon),
+    read: lines.length, wentUp, endingSoon: endingSoon(quotes, lines, { bought, today, soon }),
     notRead: items.filter((item) => !seen.has(item)).map((item) => item.name), // bought, but with no price of SiteOne's to compare
   };
 }
