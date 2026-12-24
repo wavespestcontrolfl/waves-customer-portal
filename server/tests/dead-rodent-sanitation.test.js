@@ -105,6 +105,15 @@ describe('price', () => {
     expect(total({ deadAnimalRemoval: { tier: 'attic' } })).toBe(together - 395 + RODENT.inspection.fee);
   });
 
+  test('only the light cleanup waives the inspection fee, also on a business property where the removal is a custom quote', () => {
+    const saved = process.env.GATE_COMMERCIAL_ONETIME_SCOPED; process.env.GATE_COMMERCIAL_ONETIME_SCOPED = 'true';
+    try {
+      const fee = (sanitation) => JSON.stringify(generateEstimate({ ...HOME, propertyType: 'commercial', isCommercial: true, services: { exclusion: { pricingVersion: 'v2', standardWireMeshPoints: 2 }, deadAnimalRemoval: { tier: 'attic', ...(sanitation ? { sanitation } : {}) } } }).lineItems.filter((l) => /exclusion/.test(l.service)));
+      expect(fee('heavy')).toBe(fee());
+      expect(fee('light')).not.toBe(fee());
+    } finally { if (saved === undefined) delete process.env.GATE_COMMERCIAL_ONETIME_SCOPED; else process.env.GATE_COMMERCIAL_ONETIME_SCOPED = saved; }
+  });
+
   test('the gate covers it', () => {
     process.env.GATE_DEAD_ANIMAL_REMOVAL = 'false';
     expect(() => estimate({ tier: 'attic', sanitation: 'light' })).toThrow(expect.objectContaining({ code: 'DEAD_ANIMAL_REMOVAL_GATED' }));
@@ -173,6 +182,8 @@ describe('the sold line stays this service', () => {
     const copy = JSON.stringify(resolveOneTimeServiceCopy({ service: KEY, name: NAME }));
     expect(copy).toMatch(/up to 300 square feet/);
     expect(copy).not.toMatch(/\$\d/);
+    // The job card uses diluted bleach, so the estimate names no registered product.
+    expect(copy).not.toMatch(/\bEPA\b|registered|antimicrobial|professional-grade/i);
     const { copyAllowedInScope } = require('../../shared/estimate-copy-claims.cjs');
     const pack = require('../services/estimate-one-time-copy.json')[KEY];
     for (const line of [pack.outcome, ...pack.includes, pack.assurance, pack.hero.sub]) expect([line, copyAllowedInScope(line, 'satisfaction')]).toEqual([line, true]);

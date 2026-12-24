@@ -1774,7 +1774,7 @@ function addCommercialRecurringResult({
 
 // Trapping or a sanitation on the estimate waives the exclusion inspection fee, however the sanitation is sold.
 const waivesExclusionInspectFee = ({ rodentTrapping, sanitation, deadAnimalRemoval }) => Boolean(
-  rodentTrapping || sanitation || deadAnimalRemoval?.sanitation,
+  rodentTrapping || sanitation || deadAnimalRemoval?.sanitation === 'light',
 );
 
 function generateEstimate(rawInput, opts) {
