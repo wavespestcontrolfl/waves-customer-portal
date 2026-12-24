@@ -60,9 +60,6 @@ const development = {
     directory: './models/migrations',
     tableName: 'knex_migrations',
   },
-  seeds: {
-    directory: '../scripts/seeds',
-  },
 };
 
 module.exports = {

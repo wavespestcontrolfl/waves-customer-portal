@@ -23,7 +23,7 @@ it('keeps the promises when the calls and the lead cannot be read, says the home
   mockCodes.mockResolvedValue(null);
   mockOpen.mockResolvedValue({ weOwe: [{ description: 'Check the lanai', since: '2026-12-20', source: 'call' }], customerWaiting: [] });
   expect(await visitContextFacts(SVC, down)).toEqual({
-    why: null, we_owe: [{ text: 'Check the lanai', since: '2026-12-20', source: 'call' }], waiting: [], account_wide: true,
+    why: null, we_owe: [{ text: 'Check the lanai', since: '2026-12-20', source: 'call' }], waiting: [], emails: [], account_wide: true,
   });
   expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('customer words');
 });

@@ -177,6 +177,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/intelligence-bar/threads/latest` | admin-intelligence-bar |
 | GET | `/api/admin/intelligence-bar/waiting` | admin-intelligence-bar |
 | GET | `/api/admin/inventory` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
+| POST | `/api/admin/inventory/item-asks` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/order-catalog` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/photos` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/restock-requests` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
@@ -360,6 +361,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/tech/estimates/setup` | tech-estimates |
 | POST | `/api/tech/field-lead` | tech-field-lead |
 | GET | `/api/tech/knowledge/lookup` | tech-knowledge |
+| GET | `/api/tech/knowledge/products/:id/documents/:type` | tech-knowledge |
 | POST | `/api/tech/knowledge/query` | tech-knowledge |
 | GET | `/api/tech/knowledge/reference` | tech-knowledge |
 | GET | `/api/tech/knowledge/species-photos/:id` | tech-knowledge |

@@ -338,4 +338,214 @@ postgres('text-thread lead reader', () => {
     await sweep();
     expect(dispatchWithFallback.mock.calls[0][1].text).toContain('Need a quote for mosquito control');
   });
+
+  // A texter who is probably an existing customer (owner 2026-12-23): the office gets a bell, no lead is made.
+  describe('a texter who may be an existing customer', () => {
+    // An earlier test resets the bell mock outright.
+    beforeEach(() => NotificationService.notifyAdmin.mockResolvedValue({ id: 'n1' }));
+    const customer = async (extra = {}) => {
+      const id = randomUUID();
+      await trx('customers').insert({
+        id, first_name: 'Robin', last_name: 'Sampleton', phone: `+1239555${String(Math.floor(Math.random() * 9000) + 1000)}`,
+        email: `${id}@example.invalid`, address_line1: '7100 Placeholder Loop', city: 'Example City', zip: '34000',
+        active: true, pipeline_stage: 'active_customer', ...extra,
+      });
+      return id;
+    };
+    const call = async ({ customerId = null, caller = {}, metadata = {}, from = TEXTER } = {}) => {
+      const id = randomUUID();
+      await trx('call_log').insert({
+        id, customer_id: customerId, direction: 'inbound', from_phone: from, to_phone: OUR_NUMBER, status: 'completed',
+        twilio_call_sid: `CA${id.replace(/-/g, '')}`, created_at: ago(120), metadata: JSON.stringify(metadata),
+        ai_extraction_enriched: JSON.stringify({ caller: { first_name: 'Robin', last_name: 'Sampleton', ...caller } }),
+      });
+      return id;
+    };
+    const card = (callId, ids, { basis = 'caller_full_name', status = 'open' } = {}) => trx('triage_items').insert({
+      call_log_id: callId, category: 'customer', severity: 'advisory', reason_code: 'family_account_candidates', status,
+      summary: 'Synthetic card', payload: JSON.stringify({ match_basis: basis, customer_ids: ids }),
+    });
+    const asks = async (extra = {}) => {
+      await text('Can you also treat my other place?', { minutesAgo: 10 });
+      modelSays(answer({ requested_service: 'pest control', ...extra }));
+      return (await sweep()).counts;
+    };
+    const SECOND_ADDRESS = { address_line: '22 Specimen Way', city: 'Sample Beach', zip: '34001' };
+    const HOME = { address_line: '7100 Placeholder Loop', city: 'Example City', zip: '34000' };
+    const FULL = { first_name: 'Robin', last_name: 'Sampleton' };
+    const expectLeadAsBefore = async (counts) => {
+      expect(counts).toEqual({ lead_created: 1 });
+      expect(await leads()).toHaveLength(1);
+      expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
+      expect(NotificationService.notifyAdmin.mock.calls[0][3].dedupeKey).toMatch(/^sms-lead:/);
+    };
+
+    test('an earlier call named one account: the office is told who it may be, and nothing else is written', async () => {
+      const id = await customer();
+      await card(await call(), [id]);
+      const before = await trx('customers').where({ id }).first();
+
+      expect(await asks({ first_name: 'Robin', ...SECOND_ADDRESS })).toEqual({ account_match: 1 });
+
+      expect(await leads()).toHaveLength(0);
+      const [category, headline, why, opts] = NotificationService.notifyAdmin.mock.calls[0];
+      expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
+      expect(category).toBe('lead');
+      expect(headline).toBe('Leads — may be Robin Sampleton, link this number');
+      expect(why).toBe('Asked by text for pest control; the number is not on the account and no lead was made.');
+      expect(opts).toMatchObject({ link: `/admin/communications?phone=${encodeURIComponent(TEXTER)}`, dedupeOpenOnly: true, refreshOnDedupe: true });
+      expect(opts.metadata).toMatchObject({ customerId: id, contact: true, doneWhen: 'number_linked' });
+      expect(opts.detail).toContain('Hears scratching in the attic at night.');
+      expect(opts.detail).toContain('22 Specimen Way, Sample Beach, 34001');
+      expect(await trx('customers').where({ id }).first()).toEqual(before);
+      expect(await trx('call_log').where({ from_phone: TEXTER }).whereNotNull('customer_id')).toHaveLength(0);
+      const [run] = await runs();
+      expect(run).toMatchObject({ status: 'account_match', lead_id: null });
+      expect(run.extracted).toMatchObject({ address_line1: '22 Specimen Way' });
+    });
+
+    test('an earlier call staff linked to one account counts the same, and a later text keeps the one bell', async () => {
+      const id = await customer();
+      await call({ customerId: id });
+      expect(await asks()).toEqual({ account_match: 1 });
+      await text('Any day next week works', { minutesAgo: 6 });
+      modelSays(answer({ first_name: 'Robin' }));
+      expect((await sweep()).counts).toEqual({ account_match: 1 });
+      const keys = NotificationService.notifyAdmin.mock.calls.map((c) => c[3].dedupeKey);
+      expect(keys).toHaveLength(2);
+      expect(keys[0]).toBe(keys[1]);
+      expect(await leads()).toHaveLength(0);
+    });
+
+    test('the full name and an address on file name the account with no earlier call', async () => {
+      await customer();
+      expect(await asks({ ...FULL, ...HOME })).toEqual({ account_match: 1 });
+      expect(await leads()).toHaveLength(0);
+    });
+
+    test('the full name alone, or the address alone, is not enough', async () => {
+      await customer();
+      await expectLeadAsBefore(await asks({ ...FULL, ...SECOND_ADDRESS }));
+      const { findTexterAccount } = require('../services/sms-account-match');
+      const typed = (extra) => ({ phone: '+12395550144', extracted: { address_line1: HOME.address_line, city: HOME.city, zip: HOME.zip, ...extra } });
+      expect(await findTexterAccount(trx, typed({}))).toBeNull();
+      expect(await findTexterAccount(trx, typed({ first_name: 'Robin' }))).toBeNull();
+      expect(await findTexterAccount(trx, typed({ first_name: 'Robin', last_name: 'Otherly' }))).toBeNull();
+      expect(await findTexterAccount(trx, typed(FULL))).toMatchObject({ basis: 'name_and_address' });
+    });
+
+    test('two accounts with one name: the address decides, and two at one address decide nothing', async () => {
+      const here = await customer();
+      await customer({ address_line1: '9 Mockup Ave', city: 'Sample Beach', zip: '34001' });
+      const { findTexterAccount } = require('../services/sms-account-match');
+      const typed = { phone: TEXTER, extracted: { ...FULL, address_line1: HOME.address_line, city: HOME.city, zip: HOME.zip } };
+      expect(await findTexterAccount(trx, typed)).toMatchObject({ id: here });
+      await customer();
+      await expectLeadAsBefore(await asks({ ...FULL, ...HOME }));
+    });
+
+    test('a card that lists two accounts names nobody', async () => {
+      await card(await call(), [await customer(), await customer()]);
+      await expectLeadAsBefore(await asks({ first_name: 'Robin' }));
+    });
+
+    test('a shared household phone: two accounts called from it, or a texter with another name, make a lead', async () => {
+      const { findTexterAccount } = require('../services/sms-account-match');
+      const robin = await customer();
+      await card(await call(), [robin]);
+      const from = (extracted) => findTexterAccount(trx, { phone: TEXTER, extracted });
+      expect(await from({ first_name: 'Robin' })).toMatchObject({ id: robin });
+      expect(await from({ first_name: 'Casey' })).toBeNull();
+      expect(await from({ first_name: 'Robin', last_name: 'Otherly' })).toBeNull();
+      await call({ customerId: await customer({ first_name: 'Casey' }), caller: { first_name: 'Casey' } });
+      expect(await from({ first_name: 'Robin' })).toBeNull();
+      await expectLeadAsBefore(await asks());
+    });
+
+    test('a family member who called about the account is known by their own name', async () => {
+      const id = await customer();
+      await card(await call({ caller: { first_name: 'Jamie', last_name: 'Kinfolk', relationship_to_property: 'family_member' } }), [id], { basis: undefined });
+      expect(await asks({ first_name: 'Jamie' })).toEqual({ account_match: 1 });
+    });
+
+    test('an agent, or a caller who gave the account\'s number for someone else, is not the customer', async () => {
+      const { findTexterAccount } = require('../services/sms-account-match');
+      const id = await customer();
+      await call({ customerId: id, caller: { relationship_to_property: 'real_estate_agent' } });
+      expect(await findTexterAccount(trx, { phone: TEXTER, extracted: {} })).toBeNull();
+      await card(await call(), [id], { basis: 'contact_phone_on_account' });
+      await expectLeadAsBefore(await asks());
+    });
+
+    test('a number the caller said is not theirs, or that staff took off an account, suggests nobody', async () => {
+      const { findTexterAccount } = require('../services/sms-account-match');
+      const id = await customer();
+      await card(await call(), [id]);
+      const unlinked = '+12395550155';
+      await call({ from: unlinked, customerId: id });
+      const nobody = { extracted: { ...FULL, address_line1: HOME.address_line, city: HOME.city, zip: HOME.zip } };
+      expect(await findTexterAccount(trx, { phone: unlinked, ...nobody })).toMatchObject({ id });
+      await call({ from: unlinked, metadata: { customer_link_override: { customer_id: null } } });
+      expect(await findTexterAccount(trx, { phone: unlinked, ...nobody })).toBeNull();
+
+      await call({ caller: { caller_id_disclaimed: true } });
+      await expectLeadAsBefore(await asks({ ...FULL, ...HOME }));
+    });
+
+    test('a card the office closed, and an account that is gone, suggest nobody', async () => {
+      const { findTexterAccount } = require('../services/sms-account-match');
+      const id = await customer();
+      const callId = await call();
+      await card(callId, [id], { status: 'dismissed' });
+      expect(await findTexterAccount(trx, { phone: TEXTER, extracted: {} })).toBeNull();
+      await card(callId, [id]);
+      expect(await findTexterAccount(trx, { phone: TEXTER, extracted: {} })).toMatchObject({ id, basis: 'earlier_call' });
+      await trx('customers').where({ id }).update({ deleted_at: new Date() });
+      await expectLeadAsBefore(await asks());
+    });
+
+    test('an earlier call and the typed name and address that point at different accounts suggest nobody', async () => {
+      await card(await call(), [await customer({ address_line1: '9 Mockup Ave' })]);
+      await customer();
+      await expectLeadAsBefore(await asks({ ...FULL, ...HOME }));
+    });
+
+    test('calls that point at several accounts still count against a typed name and address on another one', async () => {
+      const { findTexterAccount } = require('../services/sms-account-match');
+      const casey = await customer({ first_name: 'Casey', address_line1: '9 Mockup Ave' });
+      await call({ customerId: casey, caller: { first_name: 'Casey' } });
+      await call({ customerId: await customer({ first_name: 'Jamie', address_line1: '11 Mockup Ave' }), caller: { first_name: 'Jamie' } });
+      const typed = (extra) => ({ phone: TEXTER, extracted: { ...FULL, address_line1: '9 Mockup Ave', city: HOME.city, zip: HOME.zip, ...extra } });
+      // One of the accounts that called from it is still named by the full name and its own address.
+      expect(await findTexterAccount(trx, typed({ first_name: 'Casey' }))).toMatchObject({ id: casey });
+      await customer();
+      await expectLeadAsBefore(await asks({ ...FULL, ...HOME }));
+    });
+
+    test('a last name in the text must be on the account or the earlier caller: a caller who gave none proves nothing', async () => {
+      const { findTexterAccount } = require('../services/sms-account-match');
+      const id = await customer();
+      await call({ customerId: id, caller: { first_name: 'Robin', last_name: null } });
+      expect(await findTexterAccount(trx, { phone: TEXTER, extracted: { first_name: 'Robin', last_name: 'Sampleton' } })).toMatchObject({ id });
+      await expectLeadAsBefore(await asks({ first_name: 'Robin', last_name: 'Otherly' }));
+    });
+
+    test('a bell that cannot be saved makes the lead instead: the request is never lost', async () => {
+      await card(await call(), [await customer()]);
+      NotificationService.notifyAdmin.mockResolvedValueOnce(null);
+      expect(await asks({ first_name: 'Robin' })).toEqual({ lead_created: 1 });
+      expect(await leads()).toHaveLength(1);
+    });
+
+    test('a lead this reader already made is still filled, not replaced by a suggestion', async () => {
+      await text('Quote for ants please', { minutesAgo: 30 });
+      modelSays(answer());
+      await sweep();
+      await card(await call(), [await customer()]);
+      await text('This is Robin', { minutesAgo: 6 });
+      modelSays(answer({ first_name: 'Robin' }));
+      expect((await sweep()).counts).toEqual({ lead_updated: 1 });
+      expect(await leads()).toHaveLength(1);
+    });
+  });
 });

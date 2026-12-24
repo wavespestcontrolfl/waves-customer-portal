@@ -1,0 +1,22 @@
+[
+  {
+    "id": "6aeca794c6dfe440a9ee97a7",
+    "module": "social",
+    "ui": {
+      "file": "client/src/pages/admin/social/SocialAnalytics.jsx",
+      "line": 171,
+      "handler": "SocialAnalytics"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/social-media/analytics",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "vYl5pLb5kpx7hHucGq5Y0p7n684BVNjTgRNqFGfAics",
+    "exception": {
+      "review": "client/src/pages/admin/SocialMediaPage.rss-analytics.test.jsx",
+      "reason": "Read-only: social post analytics (platform results, posts each week, top posts). Moved here from SocialMediaPage.jsx. Changes nothing."
+    }
+  }
+]

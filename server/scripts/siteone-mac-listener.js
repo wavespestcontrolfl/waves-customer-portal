@@ -1,14 +1,14 @@
 /**
- * siteone-mac-listener.js — buys a cart order minutes after the tap, from the owner's Mac.
+ * siteone-mac-listener.js — prices and buys a cart order minutes after the tap, from the owner's Mac.
  *
- * Runs all day beside the morning job. When someone taps Order (tech-cart.js notifies ORDER_CHANNEL in the tap's own
+ * Runs all day beside the morning job. When someone taps Order or Buy (tech-cart.js notifies ORDER_CHANNEL in the tap's own
  * transaction), it starts the Mac's order command, the same one the morning job runs, as a NEW process: that process reads
  * the live gates and caps itself, so nothing here can hold an old setting. This script never orders, claims or changes a
  * request, and it never opens Chrome.
  *
  * A missed notification is not lost: every minute it looks for cart lines still waiting. A line that is still waiting after
  * a run (Chrome closed, signed out, another order in the way) is tried again after 1, 5, 15, then 60 minutes. A test run or
- * a stopped order has a ledger row, so it is not waiting and never starts another run.
+ * a stopped order is back in the cart, so it is not waiting and never starts another run.
  *
  * Each minute it also stamps job_health (`siteone-mac-listener`), which the office's cart reads to say the Mac is not
  * running. Any database trouble ends the process, and the Mac's LaunchAgent (KeepAlive) starts it again.
@@ -82,8 +82,10 @@ async function main(argv = process.argv.slice(2)) {
   const db = require('../models/db');
   const { recordLeaseFreeJobEnd } = require('../utils/cron-lock');
   const { ORDER_CHANNEL, LISTENER_JOB, waitingCartOrders } = require('../services/procurement/tech-cart');
+  const { waitingQuotes } = require('../services/procurement/cart-quote');
+  const waiting = async () => [...await waitingCartOrders(db), ...(await waitingQuotes(db)).map(({ quote }) => quote.id)];
   const stop = (err) => { console.error(`siteone-mac-listener stopped: ${err.message}`); process.exit(1); };
-  const listener = createListener({ waiting: () => waitingCartOrders(db), runOnce: () => runCommand(command) });
+  const listener = createListener({ waiting, runOnce: () => runCommand(command) });
   const check = () => listener.check().catch(stop);
   const conn = await db.client.acquireRawConnection();
   conn.on('error', stop);

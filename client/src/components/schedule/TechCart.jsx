@@ -1,12 +1,12 @@
 // admin-ui-standard: v1
-// The technician's cart (owner 2026-12-23): their own products by store. Order goes to the store; the button says Ask when
-// the office has to look first. The server decides which. No price is sent or shown: costs stay with the office.
+// The technician's cart (owner 2026-12-23): their own products by store. Ask sends them to the office, which sees the store's
+// total and buys. No price is sent or shown: costs stay with the office.
 import { useState } from 'react';
 import { ActionFeedback, Button, Dialog, DialogBody, DialogHeader, DialogTitle, UiSurface } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import { BranchPick, CartBar, CartLine, branchFor, ReadFailed, StoreHead, byStore, useCart } from './CartParts';
 
-const STATE_WORD = { asked: 'Asked', approved: 'Ordering', ordered: 'Ordered' };
+const STATE_WORD = { asked: 'Asked', check: 'Check with the store', approved: 'Ordering', ordered: 'Ordered' };
 
 function StoreLines({ lines, right, cart, stockOrders, locked, children }) {
   return (
@@ -18,7 +18,7 @@ function StoreLines({ lines, right, cart, stockOrders, locked, children }) {
   );
 }
 
-// Why the button says Ask. A store bought by hand, or a missing price, is the office's to sort out.
+// Worth knowing before the tap. A store bought by hand, or a missing price, is the office's to sort out.
 const WHY_ASK = { over_limit: 'Over the limit', on_order: 'Already asked for' };
 
 function TechCartDialog({ cart, stockOrders, onClose }) {
@@ -27,7 +27,7 @@ function TechCartDialog({ cart, stockOrders, onClose }) {
   const [branch, setBranch] = useState(null);
   const { lines, pickup } = cart.data;
   const open = lines.filter((line) => !line.state);
-  // Order waits for an amount still being saved, and the amounts hold still while an order is sent: what goes is what is shown.
+  // Ask waits for an amount still being saved, and the amounts hold still while an order is sent: what goes is what is shown.
   const saving = (group) => group.lines.some((line) => stockOrders.stateOf({ ...line, ordersReadAt: cart.data.readAt }).busy);
   const send = async (group) => {
     if (sending != null || saving(group)) return;
@@ -54,11 +54,10 @@ function TechCartDialog({ cart, stockOrders, onClose }) {
         {cart.error && <ReadFailed error={cart.error} onRetry={cart.reload} />}
         {byStore(open).map((group) => {
           const { why } = group.lines[0];
-          const word = why ? 'Ask' : 'Order';
           return (
             <StoreLines key={group.key} lines={group.lines} right={WHY_ASK[why] || ''} cart={cart} stockOrders={stockOrders} locked={sending != null}>
               <BranchPick pickup={pickup} branchId={branchFor(pickup, group.store, branch)} disabled={sending != null} onPick={setBranch} />
-              <Button variant="primary" className="w-full" loading={sending === group.key} disabled={sending != null || saving(group)} aria-label={`${word} from ${group.store?.name || 'no store'}`} onClick={() => send(group)}>{word}</Button>
+              <Button variant="primary" className="w-full" loading={sending === group.key} disabled={sending != null || saving(group)} aria-label={`Ask from ${group.store?.name || 'no store'}`} onClick={() => send(group)}>Ask</Button>
             </StoreLines>
           );
         })}

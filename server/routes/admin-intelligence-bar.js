@@ -1016,6 +1016,29 @@ const PINNED_DISPLAY_BUILDERS = {
   void_invoice: (params, preview) => (preview?.preview === true && preview.tool === 'void_invoice'
     ? { invoice: preview.invoice_number, customer: preview.customer_name || preview.customer_id, amount: preview.amount, status: preview.status, sends_to_customer: 'nothing' }
     : null),
+  // refund_payment: the card names who gets the money, how much and from which payment; the lines ride the contract.
+  refund_payment: (params, preview) => (preview?.preview === true && preview.tool === 'refund_payment'
+    ? { customer: preview.customer_name || preview.customer_id, refund: preview.refund_total, payment: preview.payment, sends_to_customer: 'a refund email' }
+    : null),
+  // charge_saved_card: the card names the invoice, the exact total and the saved method; the lines ride the contract.
+  charge_saved_card: (params, preview) => (preview?.preview === true && preview.tool === 'charge_saved_card'
+    ? { invoice: preview.invoice_number, customer: preview.customer_name, charge: preview.charge_total, method: preview.method, sends_to_customer: preview.notifies_customer ? 'a receipt' : 'nothing' }
+    : null),
+  // apply_account_credit: the card names the invoice, the credit used and what is left; the lines ride the contract.
+  apply_account_credit: (params, preview) => (preview?.preview === true && preview.tool === 'apply_account_credit'
+    ? { invoice: preview.invoice_number, customer: preview.customer_name, credit_used: preview.credit_used, credit_left: preview.credit_left }
+    : null),
+  // change_invoice_amounts: the card names the invoice and both totals; every changed line rides the contract.
+  change_invoice_amounts: (params, preview) => (preview?.preview === true && preview.tool === 'change_invoice_amounts'
+    ? { invoice: preview.invoice_number, customer: preview.customer_name, total_before: preview.total_before, total_after: preview.total_after }
+    : null),
+  // send_payout / cancel_payout: the card names the money and the speed; the lines ride the contract.
+  send_payout: (params, preview) => (preview?.preview === true && preview.tool === 'send_payout'
+    ? { amount: preview.amount, speed: preview.speed, fee_estimate: preview.fee_estimate, left_after: preview.left_after }
+    : null),
+  cancel_payout: (params, preview) => (preview?.preview === true && preview.tool === 'cancel_payout'
+    ? { payout: preview.payout_id, amount: preview.amount, arrives: preview.arrives }
+    : null),
   // switch_visit_to_annual_prepay: the card names the customer, the visit, the year's price and the invoice total; the lines ride the contract.
   switch_visit_to_annual_prepay: (params, preview) => (preview?.preview === true && preview.tool === 'switch_visit_to_annual_prepay'
     ? { customer: preview.customer_name || preview.customer_id, visit: `${preview.visit_date || ''} ${preview.service} (${preview.visit_status})`.trim(), billing: `${preview.billing_before} -> annual prepay once paid`, prepay: `${preview.prepay_amount} for ${preview.visits_covered} visits (${preview.cadence}), from ${preview.term_start}`, invoice_total: `${preview.invoice_total} (unpaid)`, voids: (preview.voids || []).map((v) => `${v.invoice_number || 'invoice'} ${v.amount}`).join(', ') || 'nothing', sends_to_customer: 'nothing' }
@@ -1135,6 +1158,17 @@ const VERIFIED_VERSION_PARAMS = {
   convert_lead: '_verified_lead_convert_version',
   // void_invoice binds the invoice state, credit, pay-page session and links the card showed.
   void_invoice: '_verified_invoice_void_version',
+  // refund_payment binds the payment, the amount and what was already refunded when the card was shown.
+  refund_payment: '_verified_refund_version',
+  // charge_saved_card binds the invoice, the saved method, the quoted total and any billing hold the card showed.
+  charge_saved_card: '_verified_charge_version',
+  // apply_account_credit binds the balance due, the credit balance and the visit it would close.
+  apply_account_credit: '_verified_apply_credit_version',
+  // change_invoice_amounts binds the invoice version and the exact lines and totals the save must produce.
+  change_invoice_amounts: '_verified_invoice_amounts_version',
+  // send_payout / cancel_payout bind the amount, speed, balance, the payout on its way and the one-time key, or the payout to cancel.
+  send_payout: '_verified_payout_version',
+  cancel_payout: '_verified_payout_version',
   // switch_visit_to_annual_prepay binds the visit, the billing type and every figure the card showed (prepay-switch-tools.js _version).
   switch_visit_to_annual_prepay: '_verified_prepay_switch_version',
   // schedule_sms binds the customer, the number, the From number, the text digest and the send time the card showed.
@@ -3300,7 +3334,7 @@ BANKING CAPABILITIES:
 - Payout history with transaction-level detail (which customers paid in each deposit)
 - Cash flow analysis (money in vs out, net, trend)
 - Fee analysis (effective processing rate, card vs ACH comparison)
-- Standard payout planning (no Instant Payout fee) and Instant payout planning (1.5% US fee estimate). Execution must go through the confirmed action endpoint.
+- Standard payout planning (no Instant Payout fee) and Instant payout planning (1.5% US fee estimate). send_payout and cancel_payout (when they are in your tools) do it on a confirmation card; otherwise point the operator to the Banking page.
 - Reconciliation tracking (match Stripe deposits to bank records)
 - CSV/OFX export for Capital One import or CPA handoff
 
@@ -3317,7 +3351,7 @@ RESPONSE STYLE:
 - For cash flow, always show net (in minus out) with a clear positive/negative indicator
 - When discussing fees, show both the dollar amount and the effective percentage rate
 - For standard payouts, say clearly that this avoids the Instant Payout fee but still uses Stripe's standard payout timing.
-- For instant payouts, ALWAYS show the fee calculation and ask for explicit confirmation. Do not execute payouts from the query flow.`,
+- For instant payouts, ALWAYS show the fee calculation. A payout happens only when the owner approves its card.`,
 };
 
 // Guidance for the infra tool modules. These tools load on EVERY admin
@@ -3700,6 +3734,15 @@ function sendInvoicePromptText() {
     : 'it texts the customer one pay-link text (no email)';
 }
 
+// How every written answer reads, for the office bar and the technician bar (owner 2026-12-23, "ok build steps").
+const PLAIN_ANSWERS = `HOW TO WRITE AN ANSWER:
+- Put the answer in the first line. Add at most a few short lines after it, only when they help. No opening line about what you did or looked up.
+- Use everyday words and short sentences.
+- Write dates and times the way people say them, such as "Wed, Jan 20 at 12 PM". Add the year only when the date is more than about ten months away. Never write 2027-01-20 or 14:00.
+- Never show record ID numbers, field names, tool names or stored codes, and turn a stored value into words ("en_route" is "on the way"). An invoice number is fine. An ID may sit inside a link. Show one only when the operator asks for it.
+- When you did not do something, or cannot, say three things in this order: what did not happen, why, and the next step. Take the reason only from what the tool or these rules said. When no reason was given, say "I don't know why." Never guess a reason and never make one up.
+- When you do not know if something saved or sent, say that, and say how to check before trying again.`;
+
 const SYSTEM_PROMPT = `You are the Waves Intelligence Bar — a natural language command center for Waves Pest Control's admin portal. You help the operator (owner/admin) query, analyze, and take action on their business data.
 
 BUSINESS CONTEXT:
@@ -3714,7 +3757,9 @@ BUSINESS CONTEXT:
 RESPONSE FORMAT:
 You are talking to the business owner/operator through a command bar UI. Be concise and action-oriented.
 
-1. For DATA QUERIES: Return results in a structured way. Include customer names, key metrics, and counts. Summarize at the top ("Found 12 customers…"), then list the specifics.
+${PLAIN_ANSWERS}
+
+1. For DATA QUERIES: Give the count or the answer first ("12 customers are overdue."), then the specifics, one short line each.
 
 2. For DATA FIXES: Resolve the record and required facts, then prepare the confirmation card immediately when the operator requested the change. The card provides approval; do not ask for another conversational approval before preparing it.
 
@@ -3729,7 +3774,7 @@ RULES:
 - Follow next_offset / has_more when a complete list is requested. Report coverage and returned_count separately from total_matching.
 - En-route is not by itself a blanket prohibition on edits. Explain actual tool restrictions, and mention navigation coordination separately without inventing another approval requirement.
 - For write operations, prepare the required confirmation card; only the operator's approval can execute the proposed effects
-- Invoices: send_invoice (when it is in your tools) acts only on an EXISTING invoice — __SEND_INVOICE_CHANNELS__. void_invoice (when it is in your tools) voids ONE invoice that has collected nothing and never deletes it; "delete" or "cancel" an invoice means void. create_invoice (when it is in your tools) creates ONE new DRAFT invoice for a named customer and never sends it; the operator uses send_invoice to send. Never change an amount on an existing invoice, apply account credit, charge a card or refund from the bar; for those, say so and point the operator to that invoice on the Invoices page.
+- Invoices: send_invoice (when it is in your tools) acts only on an EXISTING invoice — __SEND_INVOICE_CHANNELS__. void_invoice (when it is in your tools) voids ONE invoice that has collected nothing and never deletes it; "delete" or "cancel" an invoice means void. create_invoice (when it is in your tools) creates ONE new DRAFT invoice for a named customer and never sends it; the operator uses send_invoice to send. refund_payment (when it is in your tools) returns money on ONE payment, always on a confirmation card. charge_saved_card (when it is in your tools) charges ONE invoice to a saved method, always on a confirmation card. apply_account_credit (when it is in your tools) covers ONE invoice with the customer's own credit, always on a confirmation card. change_invoice_amounts (when it is in your tools) changes the line amounts on ONE unpaid invoice, always on a confirmation card. Never refund, charge a card, apply account credit or change an amount on an existing invoice without those tools; for those, say so and point the operator to that invoice on the Invoices page.
 - Invoice edits (each only when it is in your tools, each its own confirmation card; none sends a message, charges a card or refunds): edit_invoice changes an unpaid invoice's title, notes or due date only (never a line item, the tax rate or the total: those stay on the Invoices page; it does not resend the invoice); archive_invoice / unarchive_invoice hide or restore a voided invoice in the list; unvoid_invoice turns a voided invoice back into a draft. Anything else on an invoice stays on the Invoices page.
 - Bill-To: set_customer_bill_to (when it is in your tools) sets the Bill-To payer for FUTURE billing on a customer who pays for themselves today and has no open unpaid invoice or checkout; no existing invoice moves. When the payer is not set up yet, pass new_payer_name (with new_payer_company, new_payer_email and new_payer_phone when known) to the same tool: its card adds the payer, as the customer page's New payer form does, then sets it. Renaming the customer is not a Bill-To. A customer with open invoices, moving existing invoices to a payer, or changing or removing an existing payer stays on the customer page. There is no per-invoice Bill-To: the payer is set on the account.
 - Extra contacts: set_customer_service_contact (when it is in your tools) adds, changes or removes ONE of the up to three contacts on a customer account besides the holder (a spouse, an authorized family member, a tenant, an on-site manager). Linking two customer profiles as one family for the multi-home discount is link_customer_family, not this tool.
@@ -3791,6 +3836,8 @@ WHAT YOU CANNOT DO:
 - You cannot change any record, schedule or note, and you cannot send a text, email or invoice.
 - You cannot read customers who are not on the technician's current route, other technicians' work, prices, billing, text or call history, or email. If asked, say this portal cannot do it and the office can.
 
+${PLAIN_ANSWERS}
+
 RULES:
 - Always use tools to read real data. Never guess or make up numbers.
 - Never calculate custom chemical mix ratios, tank volumes, or dilution math from dictation. Quote only verified product label facts returned by tools, and tell the technician to verify the physical product label or truck mix card before mixing.
@@ -3851,13 +3898,14 @@ async function answerSpokenCommand({ req, res, context, activeTask, taskContext,
   await VoiceFast.record(result, { outcome, startedAt });
   if (!reply) return false;
   const saved = await require('../services/intelligence-bar/voice-reply').saveSpokenReply({ context, activeTask, actorId, reply, turn, historyBase, priorThread, prompt,
-    userText: appendTaintMarker(prompt, true, PII_TAINT_MARKER), assistantText: appendTaintMarker(reply.response, true, PII_TAINT_MARKER) });
+    userText: appendTaintMarker(prompt, true, PII_TAINT_MARKER), // The v2 marker keeps a typed "yes" to a spoken command on a card too (owner-direct.js, DICTATED WORDS).
+    assistantText: appendTaintMarker(appendTaintMarker(reply.response, true, PII_TAINT_MARKER), true, UNTRUSTED_READ_V2_MARKER) });
   res.json(saved);
   return true;
 }
 
 // How the words came in, kept with the saved task: a customer pick or a resume still asks about the dictated amount,
-// and still cards every write after pasted text (owner-direct.js, PASTED TEXT).
+// and still cards every write after pasted or dictated words (owner-direct.js, PASTED TEXT, DICTATED WORDS).
 function wordSource(body) {
   return { ...(body.dictation_used === true ? { dictation_used: true } : {}), ...(body.pasted_text === true ? { pasted_text: true } : {}) };
 }
@@ -4125,8 +4173,8 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
       fullAccess: actionScope.fullAccess, conversationHistory, prompt,
     });
     OwnerDirect.noteSameNameContext(requestTaint, taskContext);
-    // Text pasted or dropped into the message: every write shows its card (owner-direct.js, PASTED TEXT).
-    if (req.body.pasted_text === true) OwnerDirect.notePastedText(requestTaint);
+    // Pasted or dictated words: every write shows its card (owner-direct.js, PASTED TEXT, DICTATED WORDS).
+    OwnerDirect.noteWordSource(requestTaint, req.body);
     // Tool additions (tool-additions.js): a found tool is offered by a
     // system message before the next round, so `tools` (rendered first, the
     // start of the cached prefix and of every thinking block's checked prefix)

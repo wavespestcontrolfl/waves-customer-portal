@@ -13,7 +13,7 @@
  * and every new alert class would need its own hook. This module judges the
  * LIVE record instead. It does not replace those hooks (their classes are
  * untouched); it only adds the classes below, judged by ONE periodic sweep,
- * runAdminAlertRelevanceSweep (scheduler.js, every 10 minutes):
+ * runAdminAlertRelevanceSweep (scheduler.js, every 2 minutes):
  *   - It retires unread rows whose subject has moved on. Unread rows never
  *     age out of it (a refreshed bell keeps its first created_at). Each
  *     retirement is judged on a fresh read right before it is written, lands
@@ -362,7 +362,7 @@ function smsContactRefs(refs, payload, params, cls) {
 
 function leadContactRefs(refs, data, cls) {
   const lead = refs.leadId ? data.leads.get(refs.leadId) : null;
-  if (lead) return { customerId: uuidOrNull(lead.customer_id), phone: lead.phone };
+  if (lead) return { customerId: uuidOrNull(lead.customer_id), phone: lead.phone, email: lead.email };
   const customerId = relayCustomerSubjectId(refs.meta, cls);
   return customerId ? { customerId, phone: null } : null;
 }
@@ -1042,7 +1042,7 @@ async function loadSubjects(rows, conn = db) {
       .select('ss.id', 'ss.customer_id', 'ss.status', 'ss.window_start', conn.raw("to_char(ss.scheduled_date, 'YYYY-MM-DD') as service_date")));
   }
   if (leadIds.length) {
-    data.leads = byId(await conn('leads').whereIn('id', leadIds).select('id', 'deleted_at', 'customer_id', 'estimate_id', 'status', 'converted_at', 'phone'));
+    data.leads = byId(await conn('leads').whereIn('id', leadIds).select('id', 'deleted_at', 'customer_id', 'estimate_id', 'status', 'converted_at', 'phone', 'email'));
   }
   await loadLeadRelevanceData(conn, data, clarifyDraftIds);
   await loadContact(rows, data, conn);
@@ -1421,11 +1421,12 @@ const contactAfter = (c, at) => !!at && new Date(at).getTime() > c.anchor.getTim
 // reader judges by phone alone and cannot say whom a reply reached, so its verdict
 // is not used. The bell closes only on this customer's own evidence by customer id
 // (a person's reply to them, a person's call with them), loaded as textAt / backAt /
-// inAt, or a staff action; nothing else, and never "no reply needed".
+// inAt, an email or estimate sent to them, or a staff action; nothing else, and never "no reply needed".
 function textAnswered(s) {
   const c = s.contact;
   if (!c) return null;
-  const action = staffActionAnswer(c);
+  // An email or an estimate names its own customer, so either answers a shared phone's text too (owner 2026-12-24).
+  const action = staffActionAnswer(c) || (contactAfter(c, c.replyAt) ? 'Answered by email' : (c.quote ? 'Estimate was sent' : null));
   if (c.shared) {
     if (contactAfter(c, c.textAt)) return 'Answered by text';
     if (contactAfter(c, c.backAt) || contactAfter(c, c.inAt)) return 'Answered by a call';
@@ -1450,13 +1451,14 @@ function staffActionAnswer(c) {
 
 // A voicemail callback request: a person called back and
 // spoke with them, the customer called in and a person answered, a person's
-// text reached them, a visit was booked, or a quote was handed off.
+// text or email reached them, a visit was booked, or a quote was handed off.
 function callerReached(s) {
   const c = s.contact;
   if (!c) return null;
   if (contactAfter(c, c.backAt)) return 'A person called back';
   if (contactAfter(c, c.inAt)) return 'A person answered their call';
   if (contactAfter(c, c.textAt)) return 'Answered by text';
+  if (contactAfter(c, c.replyAt)) return 'Answered by email';
   if (contactAfter(c, c.visitAt)) return 'A visit was booked';
   return c.quote ? 'Estimate was sent' : null;
 }
@@ -1504,13 +1506,11 @@ function emailThreadReplied(s) {
   return contactAfter(c, c.replyAt) ? 'Answered by email' : null;
 }
 
-// A new lead that a person's text reached or called back, after the bell: the
+// A new lead a person reached after the bell, by any channel (personContactReason): the
 // part of the new-lead class the contact witnesses answer (its other reasons are
 // newLeadMovedOn's).
 function leadContacted(s) {
-  const c = s.contact;
-  if (!c || !s.lead) return null;
-  return contactAfter(c, c.textAt) || contactAfter(c, c.backAt) ? 'Lead was contacted' : null;
+  return s.contact && s.lead && personContactReason(s.contact) ? 'Lead was contacted' : null;
 }
 
 // The first fact, in order, that a person reached the customer after the bell's anchor: a call back, an
@@ -1625,14 +1625,14 @@ function resolveChatOf(bell, note) {
 
 // A lead_contacted Leads bell: the emitters promise "done when
 // the lead is contacted" and nothing closed it. Judged only by what came AFTER the bell
-// (its latest event, bellEventAt: created_at or the last ringing refresh's rungAt): a person's text or call back reached the lead (the
+// (its latest event, bellEventAt: created_at or the last ringing refresh's rungAt): a person reached the lead (the
 // lead contact kind's witnesses), a live top-level visit was booked for the lead's customer,
 // or an estimate was handed off (loadLeadHandoffs). A lead row that is gone is unknown.
 const LEAD_CONTACTED = 'lead_contacted';
 function leadContactedMovedOn(s) {
   if (!s.lead || !s.eventAt) return null;
-  const c = s.contact;
-  if (c && (contactAfter(c, c.textAt) || contactAfter(c, c.backAt))) return 'Lead was contacted';
+  const contacted = leadContacted(s);
+  if (contacted) return contacted;
   if (s.leadBookedAt && new Date(s.leadBookedAt).getTime() > s.eventAt.getTime()) return 'A visit was booked';
   return s.quoteHandedOff ? 'Estimate was sent' : null;
 }
@@ -1754,7 +1754,7 @@ const CLASSES = [
     // submission filed as a duplicate, an email follow-up's new draft) is
     // fresh work about a lead already on file, never judged.
     key: 'new_lead', categories: ['new_lead'], match: (meta, row) => meta.triggerKey === 'new_lead' && !!refsFromRow(row).leadId, rule: newLeadMovedOn,
-    // Also "Lead was contacted" (a person's text or call back after the bell).
+    // Also "Lead was contacted" (a person reached them after the bell).
     contact: 'lead', contactRule: leadContacted,
   },
   { // public-quote.js quote_wizard — one intake bell per newly created calculator
@@ -1936,6 +1936,11 @@ const CLASSES = [
     // caller's number from the bell's time. Its payload names no call: the held call was answered by a person, and the
     // witnesses count it only until its hold went to voicemail (admin-alert-contact-witnesses.js).
     key: 'hold_voicemail', categories: ['voicemail_callback'], prefix: 'call-hold-voicemail:', contact: 'voice', contactRule: voicemailAnswered,
+  },
+  { // twilio.js _visitPrefsFor: a visit text was blocked because the property's settings could not be read, so the office
+    // contacts the customer (one bell per visit and text). Closes once a person did, like a complaint call.
+    key: 'visit_text_blocked', categories: ['appointment'], prefix: 'property-prefs-unreadable:', doneWhen: 'customer_contacted',
+    contact: 'customer', contactRule: customerQuoteFormAnswered,
   },
   { // call-recording-processor.js keepComplaintCallAlert: a known customer's call got the final label complaint_escalated
     // (dedupeKey call-complaint:<call id>, one bell per call, never refreshed, so created_at is its boundary). Closes once a
@@ -2176,7 +2181,7 @@ async function putBack(row, cls) {
   const back = await sameVersion(db('notifications').where({ id: row.id, recipient_type: 'admin' }), row)
     .where({ done_at: ourDone })
     // A re-arm is news: it also stamps the quiet fall-off's hold (admin-alert-retention.js), so a row older than
-    // 72 hours is not closed again 10 minutes after the put-back. The retire's own after-write put-back (above) is
+    // 72 hours is not closed again right after the put-back. The retire's own after-write put-back (above) is
     // not: that restores the bell exactly as it was.
     .update({ ...undone(ourDone), metadata: db.raw("(metadata - 'retired') || ?::jsonb", [JSON.stringify({ [doneState().QUIET_HOLD_KEY]: new Date().toISOString() })]) });
   if (back && cls.onPutBack) await cls.onPutBack(row);
@@ -2397,7 +2402,7 @@ async function scopedNewLeadCandidateQuery(leadId) {
 // Scoped immediate relevance pass for one lead's open `new_lead` admin alerts
 // (e.g., right after a follow-up call books a visit within a 48h episode).
 // Uses the exact same live judgement, fresh recheck, metadata.retired stamp,
-// post-write check, kill switch, and automatic re-arming as the 10-minute sweep.
+// post-write check, kill switch, and automatic re-arming as the sweep.
 async function reconcileLeadAlertsNow({ leadId, now = new Date() } = {}) {
   if (!adminAlertRelevanceLive()) return { skipped: true, reason: 'switch_off', retired: 0 };
   const rows = await scopedNewLeadCandidateQuery(leadId);

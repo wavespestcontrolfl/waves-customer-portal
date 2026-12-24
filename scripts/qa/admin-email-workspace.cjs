@@ -106,15 +106,8 @@ async function main() {
       else if (api === '/admin/email-templates/suppressions') body = { suppressions: state.empty ? [] : [
         { id: 'entry-1', email: a.from_address, group_key: 'service', group_name: 'Service', suppression_type: 'manual', status: 'active', suppressed_at: stamp(15), customer: { id: 'fixture-customer', first_name: 'Jo', last_name: 'Li', phone: '+19415550100' } },
       ], stats: [] };
-      else if (api === '/admin/communications/log') body = { messages: !state.empty && url.searchParams.get('needsResponse') === 'true' ? [
-        { id: 'message-1', twilioSid: 'SM111', from: '+19415550111', to: '+19415550100', customerName: 'Avery Sample', body: a.snippet, responseNeedsResponse: true, createdAt: stamp(6) },
-      ] : [], page: 1, hasMore: false };
-      else if (api === '/admin/leads/followup-queue') body = { hotClicks: state.empty ? [] : [
-        { bucket: 'hot_click', leadId: 'lead-1', name: 'Dana Click', serviceLabel: 'Pest control', city: 'Sarasota', clickedAt: stamp(2), sortAt: stamp(2) },
-      ], staleDrafts: [], quietCallers: [] };
-      else if (api === '/ai/admin/calls') body = { calls: state.empty ? [] : [
-        { id: 'call-1', direction: 'inbound', answered_by: 'missed', duration_seconds: 0, first_name: 'Gail', last_name: 'Caller', from_phone: '+19415550100', created_at: stamp(20) },
-      ] };
+      else if (api === '/admin/communications/log') body = { messages: [], page: 1, hasMore: false };
+      else if (api === '/ai/admin/calls') body = { calls: [] };
       else if (api === '/admin/communications/blocked-numbers') body = { blocked: [] };
       else if (api === '/admin/communications/agent-draft') body = { draft: null };
       // The Communications page reads the Portal and Voicemail tab counts.
@@ -246,24 +239,6 @@ async function main() {
     await page.getByText('No suppressions match the current filters.').waitFor();
     await shot(page, `suppressions-empty-${label}`);
 
-    await channel(page, 'Needs you').click();
-    await page.getByText('Nothing is waiting.', { exact: true }).waitFor();
-    await shot(page, `needs-you-empty-${label}`);
-    state.empty = false;
-    state.fail.add('/admin/leads/followup-queue');
-    await page.reload();
-    const leadsFailed = page.getByText('Could not load leads.', { exact: true });
-    await leadsFailed.waitFor();
-    const actions = (name) => page.getByRole('group', { name: `Actions for ${name}`, exact: true });
-    for (const name of ['Avery Sample', 'Gail Caller']) await actions(name).waitFor();
-    await shot(page, `needs-you-error-${label}`);
-    state.fail.clear();
-    await retry.click();
-    for (const name of ['Avery Sample', 'Dana Click', 'Gail Caller']) {
-      targets.push(await checkTarget(actions(name).getByRole('button', { name: 'Done', exact: true }), `needs-you-${label}`));
-    }
-    assert.equal(await leadsFailed.count(), 0);
-    await shot(page, `needs-you-${label}`);
     assert.deepEqual(targets.filter(({ height, width, fontSize }) => height < 43.5 || width < 43.5 || fontSize < 14), [], label);
     await page.close();
   }
@@ -274,7 +249,7 @@ async function main() {
     if (!baseline) {
       for (const width of [820, 390, 1440]) {
         for (const theme of ['light', 'dark']) {
-          await scenario(`Email templates and Needs you at ${width} in ${theme}`, () => checkMessages(width, theme));
+          await scenario(`Email templates at ${width} in ${theme}`, () => checkMessages(width, theme));
         }
       }
     }
@@ -773,7 +748,7 @@ async function main() {
             const { page } = await openPage(390, { role });
             await page.goto(`${server.baseUrl}/admin/communications?id=${a.id}#tab=${tab}`);
             await channel(page, 'Texts').waitFor();
-            for (const name of ['Email', 'Templates', 'Needs you']) assert.equal(await channel(page, name).count(), 0);
+            for (const name of ['Email', 'Templates']) assert.equal(await channel(page, name).count(), 0);
             await page.close();
           }
           const requests = report.requests.filter((r) => r.stage === stage);

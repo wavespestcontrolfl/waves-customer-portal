@@ -62,11 +62,13 @@ describe('treatment evidence', () => {
   });
 
   test('live-finds-only products cannot substitute a preventive reason', () => {
-    const blocks = validatePestTreatmentEvidence(
-      { pestCheck: { liveInsectsFound: false, preventiveReason: 'Routine calendar spray.' } },
-      { hasInsectProduct: true, productNames: ['Distance IGR'] },
-    );
-    expect(blocks[0].code).toBe('tree_shrub_live_find_required');
+    for (const name of ['Distance IGR', 'Floramite Miticide 1 qt', 'Bifenamite 2SC']) {
+      const blocks = validatePestTreatmentEvidence(
+        { pestCheck: { liveInsectsFound: false, preventiveReason: 'Routine calendar spray.' } },
+        { hasInsectProduct: true, productNames: [name] },
+      );
+      expect(blocks[0].code).toBe('tree_shrub_live_find_required');
+    }
   });
 
   test('the full typed form supplies the same target/stage or preventive evidence fallback', () => {

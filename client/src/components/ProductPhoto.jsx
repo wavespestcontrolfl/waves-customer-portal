@@ -16,3 +16,14 @@ export default function ProductPhoto({ url, size }) {
 export function ProductPhotoById({ productId, size }) {
   return <ProductPhoto url={useProductPhoto(productId)} size={size} />;
 }
+
+// The picture before a product's words. The space stays without a picture, so the names in a list line up.
+// `top`: beside a paragraph the picture stays at the name.
+export function BesideProductPhoto({ productId, as: Tag = 'div', top = false, children }) {
+  return (
+    <Tag className={`flex w-full min-w-0 gap-3 ${top ? 'items-start' : 'items-center'}`}>
+      <span className="block w-11 shrink-0"><ProductPhotoById productId={productId} size={44} /></span>
+      <Tag className="min-w-0 flex-1">{children}</Tag>
+    </Tag>
+  );
+}

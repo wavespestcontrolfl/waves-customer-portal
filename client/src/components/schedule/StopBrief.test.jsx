@@ -103,7 +103,8 @@ it('leads with why we are here and what we promised, each with where and when it
   adminFetch.mockResolvedValue({ facts: { past_visits: [], visit_context: {
     why: { source: 'call', at: '2026-12-20T15:00:00Z', text: 'Fire ants by the front door.' },
     we_owe: [{ text: 'Check the lanai', since: '2026-12-21', source: 'sms' }],
-    waiting: [{ text: 'Wants the lawn report', since: '2026-12-22', source: 'email' }], account_wide: false,
+    waiting: [{ text: 'Wants the lawn report', since: '2026-12-22', source: 'email' }],
+    emails: [{ text: 'Asks if the spray is safe for dogs.', since: '2026-12-19' }], account_wide: false,
   } } });
   render(show({ ...VISIT, propertyAlerts: [
     { type: 'chemical', text: 'Asthma in the home' }, { type: 'pet', text: '[call 2026-12-20] Dog: uses front door' },
@@ -118,6 +119,7 @@ it('leads with why we are here and what we promised, each with where and when it
     ['Why', 'Fire ants by the front door.call, Dec 20'],
     ['We owe', 'Check the lanaitext, Dec 21'],
     ['Waiting', 'Wants the lawn reportemail, Dec 22'],
+    ['Emailed', 'Asks if the spray is safe for dogs.Dec 19'],
     ['Dog', 'uses front doorcall, Dec 20'],
     ['Community/HOA', 'Twin Riverscall, Dec 20'],
     ['Last visit', 'None yet, new customer'],

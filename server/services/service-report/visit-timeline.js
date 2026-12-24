@@ -1,5 +1,6 @@
 const { parseETDateTime, etDateString } = require('../../utils/datetime-et');
 const { minutesFromElapsed } = require('../../utils/duration-minutes');
+const { CUSTOMER_DECLINED, DECLINED_VISIT_COPY } = require('../visit-outcomes');
 
 const VISIT_TIMELINE_CONFIG_KEY = 'service_reports.visit_timeline';
 const VISIT_TIMELINE_TIME_ZONE = 'America/New_York';
@@ -32,6 +33,21 @@ const SERVICE_COMPLETED_DESCRIPTIONS = Object.freeze({
   rodent: 'Your technician completed the rodent service and finalized the report.',
   default: 'Your technician completed the service and finalized the report.',
 });
+
+// The label and sentence of the event that closes the visit.
+function completedEventCopy({ visitOutcome, completedAt, serviceLabel, normalizedLine }) {
+  if (visitOutcome === CUSTOMER_DECLINED) {
+    return { label: DECLINED_VISIT_COPY.timelineLabel, customerDescription: DECLINED_VISIT_COPY.timelineDescription };
+  }
+  const label = 'Service completed';
+  if (!completedAt) return { label, customerDescription: 'The service was marked complete.' };
+  return {
+    label,
+    customerDescription: serviceLabel
+      ? `Your technician completed your ${serviceLabel} and finalized the report.`
+      : (SERVICE_COMPLETED_DESCRIPTIONS[normalizedLine] || SERVICE_COMPLETED_DESCRIPTIONS.default),
+  };
+}
 
 function parseJsonObject(value) {
   if (!value) return {};
@@ -334,6 +350,7 @@ function buildVisitTimeline({
   // Typed specialty reports pass the linked service name so the completed
   // event says "your Bed Bug Treatment" instead of the per-line generic.
   serviceLabel = null,
+  visitOutcome = null,
 } = {}) {
   const resolvedConfig = mergeVisitTimelineConfig(config);
   const normalizedLine = normalizeTimelineServiceLine(serviceLine || service.service_line, serviceType || service.service_type);
@@ -436,12 +453,7 @@ function buildVisitTimeline({
     events.push(buildTimelineEvent({
       id: 'service_completed',
       type: 'service_completed',
-      label: 'Service completed',
-      customerDescription: completedAt
-        ? (serviceLabel
-          ? `Your technician completed your ${serviceLabel} and finalized the report.`
-          : (SERVICE_COMPLETED_DESCRIPTIONS[normalizedLine] || SERVICE_COMPLETED_DESCRIPTIONS.default))
-        : 'The service was marked complete.',
+      ...completedEventCopy({ visitOutcome, completedAt, serviceLabel, normalizedLine }),
       occurredAt: backfillDayOnlyCompletion ? null : completedAt,
       source: 'service_report',
       sortOrder: 3,

@@ -2,6 +2,7 @@
 
 const { recordAuditEvent } = require('./audit-log');
 const ladder = require('./dynamic-sales-ladder');
+const { lockLadderStartShared } = require('./payroll-lock');
 const { previousYearMonth } = require('./tech-scorecard-v2-calc');
 const { readMonthlyScorecard } = require('./tech-scorecard-v2-monthly');
 const { etDateString, validCalendarDate } = require('../utils/datetime-et');
@@ -222,6 +223,7 @@ function originEvidence(existing, input, sale) {
 // Trusted office import, one transaction per verification. Replays cannot change a lock.
 async function verifyCommissionPlan(trx, input) {
   const { estimateId, actorId, evidenceRef } = input;
+  await lockLadderStartShared(trx);
   const admin = await trx('technicians').where({ id: actorId, role: 'admin', active: true }).first('id');
   if (!admin || !/^[a-z0-9_.-]{3,96}$/i.test(typeof evidenceRef === 'string' ? evidenceRef : '')) {
     throw new Error('Active administrator and evidence reference required');

@@ -544,4 +544,18 @@ router.put('/cash-forecast/marks/:key', requireFullAccess,
 router.delete('/cash-forecast/marks/:key', requireFullAccess,
   cashForecastWrite((req) => CashForecastInputs.clearMark(db, req.params.key)));
 
+// The Intelligence Bar's send_payout: the page's own payout handler, as registered above. The bar offers it to the owner login only.
+function requestPayoutFromBar({ method, amount, idempotencyKey, actor }) {
+  const { route } = router.stack.find((layer) => layer.route?.path === `/payouts/${method}`);
+  return new Promise((resolve, reject) => {
+    const res = {
+      statusCode: 200,
+      status(code) { this.statusCode = code; return this; },
+      json(json) { resolve({ status: this.statusCode, json }); return this; },
+    };
+    Promise.resolve(route.stack.at(-1).handle({ body: { amount, idempotency_key: idempotencyKey }, technicianId: actor }, res, reject)).catch(reject);
+  });
+}
+
 module.exports = router;
+module.exports.requestPayoutFromBar = requestPayoutFromBar;

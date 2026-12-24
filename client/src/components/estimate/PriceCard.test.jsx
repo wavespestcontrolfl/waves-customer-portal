@@ -891,14 +891,14 @@ describe('PriceCard — Tree & Shrub palm-care inclusion bullet (owner 2026-09-2
   it('shows a pluralized bullet for a palm count of 4', () => {
     render(<PriceCard frequency={tsFrequency(4)} />);
     expect(screen.getByText(
-      'Includes care for your 4 palms — seasonal palm nutrition and root-zone treatment when needed',
+      'Includes care for your 4 palms — slow-release palm fertilizer, plus insect treatment when needed',
     )).toBeInTheDocument();
   });
 
   it('singularizes "palm" for a palm count of exactly 1', () => {
     render(<PriceCard frequency={tsFrequency(1)} />);
     expect(screen.getByText(
-      'Includes care for your 1 palm — seasonal palm nutrition and root-zone treatment when needed',
+      'Includes care for your 1 palm — slow-release palm fertilizer, plus insect treatment when needed',
     )).toBeInTheDocument();
   });
 
@@ -937,14 +937,14 @@ describe('PriceCard — ROWLESS split T&S card renders frequency.palmCount (Code
   it('shows the palm bullet for a positive palmCount with no perServiceTreatments on the card', () => {
     render(<PriceCard frequency={rowlessTsFrequency(4)} />);
     expect(screen.getByTestId('rowless-palm-bullet')).toHaveTextContent(
-      'Includes care for your 4 palms — seasonal palm nutrition and root-zone treatment when needed',
+      'Includes care for your 4 palms — slow-release palm fertilizer, plus insect treatment when needed',
     );
   });
 
   it('singularizes "palm" for a palmCount of exactly 1', () => {
     render(<PriceCard frequency={rowlessTsFrequency(1)} />);
     expect(screen.getByTestId('rowless-palm-bullet')).toHaveTextContent(
-      'Includes care for your 1 palm — seasonal palm nutrition and root-zone treatment when needed',
+      'Includes care for your 1 palm — slow-release palm fertilizer, plus insect treatment when needed',
     );
   });
 

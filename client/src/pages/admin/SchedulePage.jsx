@@ -9,15 +9,18 @@ import {
   STATION_FRAME_W,
   STATION_FULL_VIEW,
   STATION_MAX_ZOOM,
-  STATION_TAP_RADIUS_PX,
   clampStationView,
   createStationPointerGesture,
   draggedPinPoint,
   findNearestPin,
+  framedView,
+  layoutPins,
+  tapHitsStation,
   nudgeStationPoint,
   overlapsOtherPin,
   svgPointFromClient,
 } from "../../components/stationPinGeometry";
+import { LegendMark } from "../../components/StationPin";
 import {
   STATION_ARROW_DELTAS,
   StationPinGlyph,
@@ -101,8 +104,10 @@ import VisitPhotoReview from "../../components/tech/VisitPhotoReview";
 import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
 import StopLookFor from "../../components/admin/StopLookFor";
+import StopDocuments from "../../components/admin/StopDocument";
 import { visitProductRates, visitProtocolForAsk } from "../../lib/visit-product-rates";
 import { shownTanks } from "../../lib/pest-tanks";
+import { pestBandNote } from "../../lib/spray-gallons";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
@@ -7412,7 +7417,6 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, s
       {pending && <span style={{ fontSize: 14, color: D.muted }}>Checking the amounts…</span>}
     </>
   );
-  const docLink = { ...D.action, flex: 1, boxSizing: "border-box", display: "inline-flex", alignItems: "center", justifyContent: "center", textDecoration: "none" };
   return (
     <Frame title={<span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}><ProductPhotoById productId={p.id} size={40} />{jobCardProductTitle(p)}</span>} right={right} aside={use && <JobCardUse name={p.name} use={use} D={D} />} summary={<JobCardRates rates={rates} pending={pending} D={D} />} defaultOpen={Boolean(p.governed)} D={D} domId={`job-card-product-${jobCardRowId(p)}`}>
       <div style={{ fontSize: 16, color: D.text, marginTop: 10, display: "grid", gap: 8 }}>
@@ -7432,12 +7436,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, s
         )}
         {p.stockNote && <div style={{ color: D.muted }}>{p.stockNote}</div>}
         {p.rotation && <div style={{ color: D.muted }}>{p.rotation}</div>}
-        {(p.labelUrl || p.sdsUrl) && (
-          <div style={{ display: "flex", gap: 8 }}>
-            {p.labelUrl && <a href={p.labelUrl} target="_blank" rel="noreferrer" style={docLink}>Label</a>}
-            {p.sdsUrl && <a href={p.sdsUrl} target="_blank" rel="noreferrer" style={docLink}>Safety sheet</a>}
-          </div>
-        )}
+        <StopDocuments product={p} D={D} />
         {/* While a tick is re-read the order is sized for the old selection, so there is no order button; it comes
             back idle (any open confirmation gone) with the new quantity. */}
         {!pending && <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={serviceId} D={D} />}
@@ -11608,11 +11607,12 @@ export function StationMarkingStep({
   const gestureRef = useRef(null);
 
   useEffect(() => {
-    setView(STATION_FULL_VIEW);
+    // Opens framed on the pins as they stand; a pin moved later never moves the view.
+    setView(framedView(stations, program));
     setDragPreview(null);
     setLastMove(null);
     setMoveHint("");
-  }, [map?.image?.url]);
+  }, [map?.image?.url, program]);
 
   if (!map?.available || !map.image?.url) return null;
 
@@ -11622,14 +11622,14 @@ export function StationMarkingStep({
   const hairline = dark ? "#334155" : "#e4e4e4";
   const accent = "#0ea5e9";
 
-  const pinned = stations.filter((station) => station.shape);
+  const viewScale = view.w / STATION_FRAME_W;
+  const pinned = layoutPins(stations, program, viewScale);
   const stale = stations.filter((station) => !station.shape);
   const selected = stations.find((station) => station.key === selectedKey) || null;
   const statusOf = (key) => statuses[key] || "ok";
   const activityCount = pinned.filter((station) => statusOf(station.key) === "activity").length;
 
-  const viewScale = view.w / STATION_FRAME_W;
-  const zoomLevel = Math.round(1 / viewScale);
+  const zoomLevel = 1 / viewScale;
   const canPan = view.w < STATION_FRAME_W;
 
   const svgPointFromEvent = (evt) => svgPointFromClient({
@@ -11639,11 +11639,7 @@ export function StationMarkingStep({
     view,
   });
 
-  const nearestPin = (pt) => findNearestPin(pinned, pt, {
-    radiusPx: STATION_TAP_RADIUS_PX,
-    rect: svgRef.current?.getBoundingClientRect(),
-    view,
-  });
+  const nearestPin = (pt) => findNearestPin(pinned, pt, { byPicture: true, rect: svgRef.current?.getBoundingClientRect(), view });
 
   const commitMove = (stationKey, origin, nextPt, { selectAfter = true } = {}) => {
     if (origin) setLastMove({ key: stationKey, prev: origin });
@@ -11720,8 +11716,7 @@ export function StationMarkingStep({
 
   const applyCanvasTap = (pt) => {
     if (armedMoveKey) {
-      const occupied = nearestPin(pt);
-      if (occupied && occupied.key !== armedMoveKey) return;
+      if (tapHitsStation(pinned, pt, { ownKey: armedMoveKey, rect: svgRef.current?.getBoundingClientRect(), view })) return;
       const target = stations.find((s) => s.key === armedMoveKey);
       const origin = target?.shape ? { cx: target.shape.cx, cy: target.shape.cy } : null;
       commitMove(armedMoveKey, origin, pt, { selectAfter: true });
@@ -11729,7 +11724,7 @@ export function StationMarkingStep({
       return;
     }
     if (addMode) {
-      if (nearestPin(pt) || stations.length >= maxStations) return;
+      if (tapHitsStation(pinned, pt, { rect: svgRef.current?.getBoundingClientRect(), view }) || stations.length >= maxStations) return;
       setMoveHint("");
       onAddStation({ cx: pt.x, cy: pt.y });
       return;
@@ -11807,7 +11802,9 @@ export function StationMarkingStep({
   const renderPin = (station) => (
     <StationPinGlyph
       key={station.key}
+      program={program}
       station={station}
+      status={showStatuses ? statusOf(station.key) : null}
       fill={showStatuses ? (STATION_STATUS_UI[statusOf(station.key)] || STATION_STATUS_UI.ok).color : "#64748b"}
       viewScale={viewScale}
       isSelected={station.key === selectedKey}
@@ -11834,10 +11831,10 @@ export function StationMarkingStep({
         {addMode
           ? "Tap open ground to add pins, or drag any pin to fine-tune its spot."
           : armedMoveKey
-            ? `Tap the photo to place station ${stations.find((s) => s.key === armedMoveKey)?.number ?? ""}.`
+            ? `Tap the photo to place ${programUi.noun} ${stations.find((s) => s.key === armedMoveKey)?.number ?? ""}.`
             : showStatuses
               ? `${programUi.hint} Drag any pin to move it.`
-              : "Drag any pin to move it, tap a pin to nudge or retire, or add stations."}
+              : "Drag any pin to move it, tap a pin to nudge or retire, or add more."}
       </div>
       {moveHint && (
         <div role="status" style={{ fontSize: 12, color: dark ? "#fca5a5" : "#b91c1c", margin: "0 0 6px" }}>
@@ -11847,7 +11844,7 @@ export function StationMarkingStep({
       {stale.length > 0 && !addMode && !armedMoveKey && (
         <div style={{ fontSize: 11, color: "#f59e0b", fontWeight: 500, margin: "0 0 8px", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
           <span>
-            The satellite image changed — re-pin station{stale.length === 1 ? "" : "s"}{" "}
+            The satellite image changed — re-pin {programUi.noun}{stale.length === 1 ? "" : "s"}{" "}
             {stale.map((station) => station.number).join(", ")}:
           </span>
           {stale.map((station) => (
@@ -11890,7 +11887,7 @@ export function StationMarkingStep({
         <StationZoomStack zoomLevel={zoomLevel} canPan={canPan} disabled={disabled} onZoom={changeZoom} onReset={resetZoom} />
         {canPan ? (
           <div style={{ position: "absolute", bottom: 4, left: 6, padding: "3px 8px", borderRadius: 999, background: "rgba(15,25,35,0.72)", color: "#fff", fontSize: 11, fontWeight: 500, pointerEvents: "none" }}>
-            {zoomLevel}× · drag to pan
+            {Math.round(10 / viewScale) / 10}× · drag to pan
           </div>
         ) : null}
         {map.image.attributionText ? (
@@ -11912,10 +11909,10 @@ export function StationMarkingStep({
           }}
           style={chipStyle(addMode, accent)}
         >
-          {addMode ? "Done adding" : stations.length >= maxStations ? `Station cap (${maxStations})` : "Add stations"}
+          {addMode ? "Done adding" : stations.length >= maxStations ? `Station cap (${maxStations})` : `Add ${programUi.noun}s`}
         </button>
         {selected && !addMode && (
-          <StationSelectedControls
+          <StationSelectedControls noun={programUi.noun}
             selected={selected}
             showStatuses={showStatuses}
             statusEntries={Object.entries(STATION_STATUS_UI).filter(([status]) => (
@@ -11949,6 +11946,7 @@ export function StationMarkingStep({
             .map(([status, meta]) => (
               <span key={status} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: mutedInk }}>
                 <span style={{ width: 8, height: 8, borderRadius: "50%", background: meta.color }} />
+                <LegendMark program={program} status={status} />
                 {stationStatusLabel(status, program)}
               </span>
             ))}
@@ -14057,7 +14055,7 @@ export function CompletionPanel({
       return;
     }
     pestDefaultMixSeededRef.current = true;
-    const rows = applyTaurusYearlyLimit(pestDefaultMixSelections(products, shownTanks(service.id)), taurusYearly)
+    const rows = applyTaurusYearlyLimit(pestDefaultMixSelections(products, shownTanks(service.id, protocolCompletionDefaults?.pestBand)), taurusYearly)
       .filter(({ product }) => !protocolCompletionDefaultsRemovedIds.includes(String(product.id)))
       .map(({ product, totalAmount }) => ({
       // A regular pest visit's seeded rows start on their area (owner
@@ -14077,7 +14075,7 @@ export function CompletionPanel({
     if (!rows.length) return;
     pestDefaultMixSnapshotRef.current = JSON.stringify(rows);
     setSelectedProducts(rows);
-  }, [products, service, selectedProducts, isTypedFindings, isBedBugVisit, isRegularPestVisit, visitOutcome, protocolCompletionDefaultsRemovedIds, protocolCompletionDefaultsSettled, taurusYearly, protocolActionsLoaded, protocolActionError, noCardConfirmed]);
+  }, [products, service, selectedProducts, isTypedFindings, isBedBugVisit, isRegularPestVisit, visitOutcome, protocolCompletionDefaultsRemovedIds, protocolCompletionDefaultsSettled, protocolCompletionDefaults, taurusYearly, protocolActionsLoaded, protocolActionError, noCardConfirmed]);
   // Server-curated protocol/default-products prefill (owner ruling
   // 2026-09-26) for every non-lawn, non-pest program the server has a
   // curated product list for — cockroach today (Alpine WSG + Gentrol IGR +
@@ -19856,11 +19854,11 @@ export function CompletionPanel({
   );
   // Taurus SC's yearly label limit at this home, shown in both layouts. Warns only, never blocks the save.
   // Subterranean termite visits are governed by the separate termite label section, not the exterior perimeter pest cap.
-  const taurusNoteText = taurusYearlyNote(taurusYearly, selectedProducts, {
+  const mixNotes = [taurusYearlyNote(taurusYearly, selectedProducts, {
     mixVisit: isRegularPestVisit && protocolCompletionDefaultsSettled,
     countChecked: protocolCompletionDefaultsSettled,
     service,
-  });
+  }), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults })].filter(Boolean);
   if (isMobile) {
     const M = CP_M;
     const font = "'Roboto', Arial, sans-serif";
@@ -21308,7 +21306,7 @@ export function CompletionPanel({
             {/* Products applied */}
             <Field label="Products applied">
               {protocolCompletionDefaults?.holds?.map(hold => <p key={hold.name} style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{hold.name}: {hold.reason}</p>)}
-              {taurusNoteText ? <p role="status" className="tech-brief-warning">{taurusNoteText}</p> : null}
+              {mixNotes.map((text) => <p key={text} role="status" className="tech-brief-warning">{text}</p>)}
               {quickComplete ? (
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                   {(products || []).slice(0, 8).map((p) => {
@@ -23715,7 +23713,7 @@ export function CompletionPanel({
           {/* Products Applied */}
           <label style={labelStyle}>Products Applied</label>
           {protocolCompletionDefaults?.holds?.map(hold => <p key={hold.name} style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{hold.name}: {hold.reason}</p>)}
-          {taurusNoteText ? <p role="status" className="tech-brief-warning">{taurusNoteText}</p> : null}
+          {mixNotes.map((text) => <p key={text} role="status" className="tech-brief-warning">{text}</p>)}
           {quickComplete ? (
             <div
               style={{

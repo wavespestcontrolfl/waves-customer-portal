@@ -16,6 +16,8 @@
  *                                 in the same trx so the unique-active partial
  *                                 index can't catch a race
  *   PUT  /calibrations/:id    — amend notes / deactivate a stale calibration
+ *   POST /:id/method-tests    — a water test for the pest band (its own table: services/pest-band-sprayer.js)
+ *   POST /method-tests/:id/retire — take one out of use
  *
  * No mix calculator here — PR 1.2 only makes calibrated equipment data
  * available. The treatment-plan engine reads it later.
@@ -27,6 +29,7 @@ const db = require('../models/db');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
 const techProjection = require('../services/equipment-tech-projection');
+const sprayerTests = require('../services/pest-band-sprayer');
 const {
   SYSTEM_ASSET_FIELDS,
   COMPONENT_ASSET_FIELDS,
@@ -686,6 +689,7 @@ router.get('/:id', async (req, res, next) => {
     res.json({
       system: forCaller(system),
       calibration: forCaller(calibration) || null,
+      method_tests: (await sprayerTests.listTests(req.params.id)).map(forCaller),
       link_labels: SYSTEM_ASSET_LABELS,
       ...linkedAssets,
     });
@@ -805,6 +809,30 @@ router.post('/:id/calibrations', requireAdmin, async (req, res, next) => {
 
     logger.info?.(`[equipment] calibration saved system=${systemId} carrier=${saved.carrier_gal_per_1000} by tech=${req.technicianId}`);
     res.json({ calibration: saved });
+  } catch (err) { next(err); }
+});
+
+// =========================================================================
+// POST /method-tests/:id/retire, POST /:id/method-tests — water tests for one way of spraying
+// =========================================================================
+router.post('/method-tests/:id/retire', requireAdmin, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id) || !(await sprayerTests.retireTest(req.params.id))) return res.status(404).json({ error: 'Sprayer test not found' });
+    logger.info?.(`[equipment] sprayer test retired id=${req.params.id} by=${req.technicianId}`);
+    res.json({ ok: true });
+  } catch (err) { next(err); }
+});
+
+router.post('/:id/method-tests', requireAdmin, async (req, res, next) => {
+  try {
+    const systemId = req.params.id;
+    const system = UUID_RE.test(systemId) && await db('equipment_systems').where({ id: systemId }).first('id');
+    if (!system) return res.status(404).json({ error: 'Equipment system not found' });
+    const { errors, ...test } = sprayerTests.readTest(req.body);
+    if (errors.length) return res.status(400).json({ error: 'Sprayer test not saved', details: errors });
+    const saved = await sprayerTests.recordTest({ systemId, test, recordedBy: req.technicianId });
+    logger.info?.(`[equipment] sprayer test saved system=${systemId} gal_per_1000=${saved.gal_per_1000} by=${req.technicianId}`);
+    res.json({ method_tests: await sprayerTests.listTests(systemId) });
   } catch (err) { next(err); }
 });
 

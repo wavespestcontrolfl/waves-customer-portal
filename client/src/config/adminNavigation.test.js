@@ -23,7 +23,10 @@ describe("grouped workspaces (5 flat groups)", () => {
       ['Payers', 'payers'],
       ['Taxes', 'taxes'],
       ['dispatch', 'schedule'],
+      ['Documents', 'jobs'],
       ['Forms', 'jobs'],
+      ['Assessments', 'jobs'],
+      ['Contracts', 'jobs'],
       ['WDO', 'jobs'],
       ['Reports', 'jobs'],
       ['pipeline', 'pipeline'],
@@ -33,8 +36,10 @@ describe("grouped workspaces (5 flat groups)", () => {
       expect(searchAdminWorkspacePages(admin, query).map((item) => item.id), query).toContain(id);
     }
     expect(searchAdminWorkspacePages(admin, 'accounting').map((item) => item.id)).toEqual(['banking', 'taxes']);
-    // Only a technician's menu lists the field workspace (owner 2026-12-23).
-    expect(searchAdminWorkspacePages(admin, 'time clock').map((item) => item.id)).not.toContain('today');
+    // No menu lists the field workspace: the time clock is on Schedule (owner 2026-12-24).
+    for (const role of ['admin', 'technician']) {
+      expect(searchAdminWorkspacePages(getAdminWorkspaceGroups(role, {}), 'today').map((item) => item.id)).not.toContain('today');
+    }
     // Hidden from every menu (owner 2026-12-23); its address still opens.
     expect(searchAdminWorkspacePages(admin, 'Ledger')).toEqual([]);
     const tech = getAdminWorkspaceGroups('technician', { agent_estimate: true });
@@ -50,7 +55,7 @@ describe("grouped workspaces (5 flat groups)", () => {
     expect(groups).toHaveLength(5);
     expect(ids).toHaveLength(new Set(ids).size);
     const expectedVisible = Object.values(ADMIN_NAV_ITEMS)
-      .filter(({ id, hiddenFromMenu, technicianMenu }) => id !== 'more' && !hiddenFromMenu && !technicianMenu)
+      .filter(({ id, hiddenFromMenu }) => id !== 'more' && !hiddenFromMenu)
       .map(({ id }) => id);
     expect(new Set(ids)).toEqual(new Set(expectedVisible));
     expect(ids).not.toContain('agentEstimate');
@@ -60,7 +65,7 @@ describe("grouped workspaces (5 flat groups)", () => {
   it("applies leaf roles and gates even beneath accessible parents", () => {
     expect(getAdminWorkspaceGroups(null)).toEqual([]);
     const techIds = getAdminWorkspaceGroups('technician', { agent_estimate: true }).flatMap(({ items }) => items.map(({ id }) => id));
-    expect(new Set(techIds)).toEqual(new Set(Object.values(ADMIN_NAV_ITEMS).filter((item) => !item.adminOnly && item.id !== 'more').map(({ id }) => id)));
+    expect(new Set(techIds)).toEqual(new Set(Object.values(ADMIN_NAV_ITEMS).filter((item) => !item.adminOnly && !item.hiddenFromMenu && item.id !== 'more').map(({ id }) => id)));
     const adminIds = getAdminWorkspaceGroups('admin').flatMap(({ items }) => items.map(({ id }) => id));
     expect(adminIds).toContain('bids');
     expect(techIds).not.toContain('bids');
@@ -113,7 +118,7 @@ describe("getAdminMobileMenu", () => {
       "invoices", "alerts", "dashboard", "recovery", "payers", "banking", "taxes",
     ]);
     expect(menu.businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id)).not.toContain("today");
-    expect(menu.businessGroups.find(({ id }) => id === "team").items.map(({ id }) => id)).toEqual(["staff", "contracts"]);
+    expect(menu.businessGroups.find(({ id }) => id === "team").items.map(({ id }) => id)).toEqual(["staff"]);
     expect(menu.systemLinks.map(({ id }) => id)).toEqual(["agents", "settings"]);
   });
 
@@ -132,7 +137,7 @@ describe("getAdminMobileMenu", () => {
     expect(menu.quickAccess).toBeUndefined();
     expect(menu.businessGroups.map(({ id }) => id)).toEqual(["fieldOps", "team"]);
     expect(menu.businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id)).toEqual([
-      "scheduleProtocols", "scheduleReports", "scheduleResources", "truck", "today", "jobs", "assessments", "equipment", "knowledge",
+      "scheduleTruck", "scheduleProtocols", "scheduleReports", "scheduleResources", "jobs", "equipment", "knowledge",
     ]);
     expect(menu.businessGroups.find(({ id }) => id === "team").items.map(({ id }) => id)).toEqual(["staff"]);
     expect(menu.systemLinks.map(({ id }) => id)).toEqual(["settings"]);
@@ -140,13 +145,12 @@ describe("getAdminMobileMenu", () => {
 
   it("lists the Schedule sections for a technician, with Scoreboard only while it is on", () => {
     const field = (role, options) => getAdminMobileMenu(role, options).businessGroups.find(({ id }) => id === "fieldOps").items;
-    expect(field("technician", { scoreboard: true }).slice(0, 6).map(({ label, path }) => [label, path])).toEqual([
+    expect(field("technician", { scoreboard: true }).slice(0, 5).map(({ label, path }) => [label, path])).toEqual([
+      ["Truck", "/admin/dispatch?tab=truck"],
       ["Scoreboard", "/admin/dispatch?tab=scoreboard"],
       ["Protocols", "/admin/dispatch?tab=protocols"],
       ["Reports", "/admin/dispatch?tab=reports"],
       ["Resources", "/admin/dispatch?tab=resources"],
-      ["Truck", "/admin/truck"],
-      ["Time clock and truck check", "/admin/today"],
     ]);
     expect(field("admin", { scoreboard: true }).some(({ id }) => id.startsWith("schedule"))).toBe(false);
   });
@@ -193,22 +197,21 @@ describe("admin navigation registry", () => {
   it("uses the 5-group consolidated admin taxonomy", () => {
     const owner = getAdminWorkspaceGroups("admin", { agent_estimate: true });
     expect(owner.map(({ id, items }) => ({ id, itemIds: items.map((item) => item.id) }))).toEqual([
-      { id: "daily", itemIds: ["alerts", "schedule", "truck", "communications", "pipeline", "customers", "dashboard"] },
+      { id: "daily", itemIds: ["alerts", "schedule", "communications", "pipeline", "customers", "dashboard"] },
       { id: "money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes"] },
-      { id: "fieldOps", itemIds: ["jobs", "assessments", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"] },
+      { id: "fieldOps", itemIds: ["jobs", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"] },
       { id: "growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"] },
-      { id: "teamSystem", itemIds: ["staff", "contracts", "agents", "settings"] },
+      { id: "teamSystem", itemIds: ["staff", "agents", "settings"] },
     ]);
   });
 
   it("gives a technician login only technician pages inside the 5-group menu", () => {
     const tech = getAdminWorkspaceGroups("technician", { agent_estimate: true });
     expect(tech.map(({ id, items }) => ({ id, itemIds: items.map((item) => item.id) }))).toEqual([
-      { id: "daily", itemIds: ["schedule", "truck", "communications", "customers", "today"] },
-      { id: "fieldOps", itemIds: ["jobs", "assessments", "equipment", "inventory", "knowledge"] },
+      { id: "daily", itemIds: ["schedule", "communications", "customers"] },
+      { id: "fieldOps", itemIds: ["jobs", "equipment", "inventory", "knowledge"] },
       { id: "teamSystem", itemIds: ["staff", "settings"] },
     ]);
-    expect(tech[0].items.at(-1)).toMatchObject({ label: "Time clock", path: "/admin/today" });
   });
 
   it("keeps the five task-focused mobile tabs per role", () => {
@@ -249,6 +252,10 @@ describe("admin navigation registry", () => {
 });
 
 describe("isAdminNavItemActive", () => {
+  it.each(["/admin/projects", "/admin/lawn-assessments", "/admin/contracts"])("selects Documents under Field on %s", (pathname) => {
+    expect(getAdminWorkspaceSelection({ pathname })).toEqual({ groupId: "fieldOps", itemId: "jobs" });
+  });
+
   it("matches canonical, nested, and compatibility destinations", () => {
     expect(isAdminNavItemActive(ADMIN_NAV_ITEMS.dashboard, "/admin")).toBe(true);
     expect(isAdminNavItemActive(ADMIN_NAV_ITEMS.customers, "/admin/customers/duplicates")).toBe(true);
@@ -355,8 +362,8 @@ describe("isPathAdminOnly casing (Codex #5573 r11)", () => {
 });
 
 describe("shared Field item list", () => {
-  it("shares the same eight Field ids across desktop, more sections, and phone menu, which puts Truck first", () => {
-    const expected = ["jobs", "assessments", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"];
+  it("shares the same seven Field ids across desktop, more sections, and phone menu", () => {
+    const expected = ["jobs", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"];
     const desktopFieldOps = getAdminWorkspaceGroups("admin").find(({ id }) => id === "fieldOps").items.map(({ id }) => id);
     const moreFieldOps = ADMIN_MOBILE_MORE_SECTIONS.find(({ section }) => section === "Field").items.map(({ id }) => id);
     const phoneDefaultFieldOps = getAdminMobileMenu("admin").businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id);
@@ -364,9 +371,9 @@ describe("shared Field item list", () => {
 
     expect(desktopFieldOps).toEqual(expected);
     expect(moreFieldOps).toEqual(expected);
-    expect(phoneDefaultFieldOps).toEqual(["truck", ...expected]);
+    expect(phoneDefaultFieldOps).toEqual(expected);
     expect(techPhoneFieldOps).toEqual([
-      "scheduleProtocols", "scheduleReports", "scheduleResources", "truck", "today", "jobs", "assessments", "equipment", "knowledge",
+      "scheduleTruck", "scheduleProtocols", "scheduleReports", "scheduleResources", "jobs", "equipment", "knowledge",
     ]);
   });
 });

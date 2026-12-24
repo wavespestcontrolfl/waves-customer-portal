@@ -1729,9 +1729,10 @@ export function appointmentDiscountSpansLine(group, svc) {
 // A service line in this modal is a retired-for-sale plan (quarterly T&S)
 // by its search-result flag, its catalog key, or its name plus the cadence it
 // is set to run at — the server write gate's own reading. Quote-derived lines
-// carry no flag (codex r35 on #4786), so the flag alone is not enough.
+// carry no flag (codex r35 on #4786), so the flag alone is not enough. The
+// office 4x shrub program (owner 2026-12-22) uses that row and is not retired.
 export function lineIsRetiredSale(line) {
-  if (!line) return false;
+  if (!line || line.officeFourVisit) return false;
   if (line.retiredForSale) return true;
   if (retiredSaleServiceKeys().has(line.serviceKey || line.service_key)) return true;
   const name = String(line.name || '');
@@ -2010,6 +2011,21 @@ function slotCustomerContext(selectedCustomer, selectedBookingProperty) {
     customerId: selectedCustomer?.id || undefined,
     propertyId: selectedBookingProperty?.id || undefined,
   };
+}
+
+// One submit group's identity: its cadence plus that cadence's own settings.
+function groupKey(group) {
+  if (group.cadence === 'custom') return `custom:${group.intervalDays}`;
+  if (group.cadence === 'monthly_nth_weekday') return `nth:${group.nth}:${group.weekday}`;
+  // Seasonal groups are split ONE PER LINE, so the cadence alone would
+  // collide: after the first POST the second seasonal group's identical key
+  // read as already-created and it silently skipped (codex r24 P2). Key on
+  // the primary line's identity as well.
+  if (group.cadence === 'seasonal_feb_oct') {
+    const primary = group.lines?.[0] || {};
+    return `seasonal_feb_oct:${primary.lineId || primary.id || primary.serviceKey || primary.name || ''}`;
+  }
+  return group.cadence;
 }
 
 export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
@@ -2943,7 +2959,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         duration: line.duration ?? 30,
         default_duration_minutes: line.duration ?? 30,
         estimatedOnSiteMinutes: line.estimatedOnSiteMinutes || null,
-        multiDay: line.multiDay === true,
+        multiDay: line.multiDay === true, officeFourVisit: line.officeFourVisit, priceRequired: line.priceRequired, oneFirstBill: line.oneFirstBill,
         priceMin: line.price,
         priceMax: line.price,
         base_price: line.price,
@@ -3740,19 +3756,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // Group key + label include the cadence-specific config so different
   // configurations (e.g. "3rd Wed" vs "1st Mon") become separate parent
   // appointments instead of collapsing into one group.
-  const groupKey = (group) => {
-    if (group.cadence === 'custom') return `custom:${group.intervalDays}`;
-    if (group.cadence === 'monthly_nth_weekday') return `nth:${group.nth}:${group.weekday}`;
-    // Seasonal groups are split ONE PER LINE, so the cadence alone would
-    // collide: after the first POST the second seasonal group's identical key
-    // read as already-created and it silently skipped (codex r24 P2). Key on
-    // the primary line's identity as well.
-    if (group.cadence === 'seasonal_feb_oct') {
-      const primary = group.lines?.[0] || {};
-      return `seasonal_feb_oct:${primary.lineId || primary.id || primary.serviceKey || primary.name || ''}`;
-    }
-    return group.cadence;
-  };
   const groupLabel = (group) => {
     if (group.cadence === 'custom') return `Every ${group.intervalDays} days`;
     if (group.cadence === 'monthly_nth_weekday') {
@@ -3829,8 +3832,12 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // whichever group carries the first visit as add-ons — the server's
     // lineDueOnRecurringDate already excludes one_time add-ons from
     // follow-ups — so a seasonal + one-time save stays ONE dispatch job.
+    // An office 4x quote books one series per cadence: riding a faster service, a line
+    // keeps only the visits whose dates happen to match (none beside 9 lawn visits).
+    // Its lines carry priceRequired, so this holds when staff remove the shrubs.
+    const oneSeriesPerCadence = rows.some((s) => s.priceRequired);
     const seasonalRows = rows.filter((s) => s.cadence === 'seasonal_feb_oct');
-    if (!seasonalRows.length) {
+    if (!seasonalRows.length && !oneSeriesPerCadence) {
       const solo = buildGroup(rows);
       return solo ? [solo] : [];
     }
@@ -3839,9 +3846,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       (s) => s.cadence !== 'seasonal_feb_oct' && (s.cadence || 'one_time') !== 'one_time',
     );
     const groups = [];
-    if (yearRoundRecurring.length) {
-      groups.push(buildGroup([...yearRoundRecurring, ...oneTimeRows]));
-    }
+    const seriesOf = (s) => (oneSeriesPerCadence ? groupKey(buildGroup([s])) : 'all');
+    [...new Set(yearRoundRecurring.map(seriesOf))].forEach((series, i) => {
+      groups.push(buildGroup([...yearRoundRecurring.filter((s) => seriesOf(s) === series), ...(i === 0 ? oneTimeRows : [])]));
+    });
+    if (!seasonalRows.length) return groups.length ? groups : [buildGroup(oneTimeRows)];
     const [firstSeasonal, ...restSeasonal] = seasonalRows;
     // seasonalIndex = this group's position among the SAME-FAMILY seasonal
     // series this save creates — the duplicate-guard recovery needs it to
@@ -5397,6 +5406,9 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     if (createSaveBlocked({ tierCatalogBlocksSave, sendSms, timeChosen, newCallerBookMode, timePromisePicked })) return;
     if (!canSubmitAppointments({ ...bookingFields, alreadySubmitting: submitLockRef.current })) return;
     if (dialog || discountEntry.open) return;
+    // An office 4x quote leaves a price blank when it is not certain; the mark stays on its other lines if shrubs are removed.
+    if (services.some((s) => s.priceRequired && !lineHasEnteredPrice(s))) return void setToast('Enter a price for every service on this quote');
+    if (appointmentSubmitGroups.length > 1 && services.some((s) => s.oneFirstBill)) return void setToast('This quote has a first-visit discount. Have the customer accept it online so the whole discount comes off one bill.');
     clearError();
     submitLockRef.current = true;
     // Codex review round 1 (PR #4656): the freshness re-check used to live

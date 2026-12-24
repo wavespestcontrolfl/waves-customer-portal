@@ -75,7 +75,7 @@ function serviceRows(memberBits, rowsOf) {
     types.length === memberBits.length ? row : { ...row, source: [types.filter(Boolean).join(' + '), row.source].filter(Boolean).join(', ') }));
 }
 
-// Why we are here, what we promised and what the customer still waits for, each with where and when it was said. Each
+// Why we are here, what we promised, what the customer still waits for and what they emailed lately, each with where and when it was said. Each
 // service has its own reason (the call that booked it); promises and requests are the customer's, so each shows once.
 function contextRows(memberBits) {
   const from = (context, source, day) => [SOURCE_WORDS[source], day && shortDay(day), context.account_wide && 'may be about another home'].filter(Boolean).join(', ');
@@ -86,7 +86,7 @@ function contextRows(memberBits) {
     return [{ key: `Why: ${text}`, label: 'Why', text, source: from(context, source, etDateString(new Date(at))) }];
   });
   const open = new Map();
-  for (const [label, list] of [['We owe', 'we_owe'], ['Waiting', 'waiting']]) {
+  for (const [label, list] of [['We owe', 'we_owe'], ['Waiting', 'waiting'], ['Emailed', 'emails']]) {
     for (const context of memberBits.map((m) => m.facts?.visit_context).filter(Boolean)) {
       for (const { text, source, since } of context[list] || []) {
         open.set(`${label}: ${text}`, { key: `${label}: ${text}`, label, text, source: from(context, source, since) });

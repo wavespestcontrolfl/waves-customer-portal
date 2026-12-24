@@ -291,12 +291,16 @@ customer's message by this rule.
    is about, and only by the repo's shared witnesses: the Messages "needs a reply" reader
    for a text, a person's text, a person's call back, a call a human answered, a booked
    visit, a quote handed off, a person's Gmail reply. Never because someone opened or read
-   the bell (`read_at` is not evidence). Two more rules close by themselves: a voicemail
+   the bell (`read_at` is not evidence). Emailing someone back counts for every kind (owner 2026-12-24): a
+   person's email to that customer (or to a lead's own address), in any thread, closes their text, voicemail,
+   missed call and new lead, and so does an estimate handed off to them. A reply the lead agent sent by itself
+   never counts (`personEmailsAfter`, `admin-alert-contact-witnesses.js`). The sweep runs every 2 minutes. A text
+   on a technician's own line leaves their Today by the same facts (`TEXT_ANSWERED_SQL`, `tech-notice-scope.js`). Two more rules close by themselves: a voicemail
    closes once the customer's own visit completed after it the same Eastern day, or once the Communications
    Voicemail list (a filter inside Calls) counts it done: Done on its call (`call_log.voicemail_done_at`; Reopen there re-arms the bell, and from then on only contact after the reopen counts)
    or the caller's later call the AI answered (owner 2026-12-21); the unreturned-voicemail reminder reads the same
    two. A Leads bell
-   with `doneWhen: 'lead_contacted'` and a lead id closes once the lead was texted or called back,
+   with `doneWhen: 'lead_contacted'` and a lead id closes once a person reached the lead (text, call or email),
    booked or quoted after the bell. A portal chat hand-off bell (`doneWhen: 'customer_answered'`)
    closes once a person called back, answered the customer's call, texted or emailed that
    customer after the bell (never the email-change bell).
@@ -424,8 +428,8 @@ customer's message by this rule.
    settled): the `billing`, `payment`, `dispute`, `refund`, `tax`, `payout`, `payroll` and `llm_cost` categories
    (`KEEP_UNTIL_SETTLED_CATEGORIES`, one line each; `payment_failed` and `bill_payment_error` both write `payment`).
    A person marks them done; a dispute alert stays until then, which covers "until the dispute closes". Unanswered
-   customer texts and emails (`KEEP_OPEN_CONTACT_CATEGORIES`: `inbound_sms`, `inbound_email`; owner ruling
-   2026-12-04 `"fast path"`) are also excluded from `quiet-72h` so they stay open until answered, closed by a
+   customer texts and emails (`KEEP_OPEN_CONTACT_CATEGORIES`: `inbound_sms`, `inbound_email`, `new_lead`; owner ruling
+   2026-12-04 `"fast path"`; `voicemail_callback`, owner 2026-12-24) are also excluded from `quiet-72h` so they stay open until answered, closed by a
    person, or hit the 30-day `age30` safety ceiling; any left unanswered >72 hours also appear in the Monday review
    bell (`monday-review-fell-off.js` `loadStaleOpenContacts`, linking to `/admin/communications?needsResponse=true`). A customer's call
    request on an estimate (category `estimate_change_request` with a `call_back` button; owner 2026-12-22) stays the
@@ -628,6 +632,24 @@ call-commitment backlog summary) or a row routed to Claude's queue, and only aft
 nothing; a write inside a nested transaction waits for the outermost commit). It goes out through `triggerNotification` with
 `pushOnly`, to admin-role phones, with the row's own title, body and link and a tag per row. A new kind of this sort is one
 line in `BELL_BANNER_KINDS`, one registry entry whose `build` takes `alertTitle` / `alertBody` / `alertLink`, and a sound line.
+
+Quiet and off alerts (owner 2026-12-24): `server/services/admin-alert-levels.js` names them, and
+`NotificationService.notifyAdmin` applies it to every admin alert. **Off** writes nothing: forgotten money, quiet overdue
+invoices, unsent drafts, untouched leads, the email digest, the Monday review, the weekly bad-call count, and a time request
+that closed because the customer booked. **List** writes the row already read, so it waits in the bell with no dot, count,
+sound or banner: visits left open or not closed out, truck kit, restock asks, job applications, a report or completion text
+that failed, and any alert with nothing left to do (`doneWhen: 'already_done'`), such as an accepted estimate that is booked
+and paid. An accepted estimate with a next step still rings.
+
+Two alerts that close themselves (owner 2026-12-24): a parked Auto Pay charge (`autopay-sca-parked:`) closes once its month
+is paid, only if the stuck charge was cancelled at Stripe; a blocked visit text (`property-prefs-unreadable:`) closes once a
+person contacts that customer.
+
+Chargebacks (owner 2026-12-24): the `dispute` category rings by default (Settings can still turn it off). A chargeback that
+opens also sends one phone banner (kind `dispute_opened`, the payment sound, none from 9:00 PM to 7:00 AM Eastern). How a
+dispute ended, with nothing left to do, goes to the Feed without ringing; a won dispute that needs reconciling rings.
+Also ringing since then: a phone booking that overlaps the schedule, an appointment notice that reached nobody, a paid deposit
+not credited, and a customer who opts out of, or asks for a call back from, a billing call.
 
 New-lead email banner (owner 2026-11-04, "ring new"): a lead created from an email, and a follow-up email that completed a quote request, put ONE phone
 banner on the owner's phone at any hour (kind `new_lead_email`, the New lead sound). The writer (`email-actions.js`) keys the

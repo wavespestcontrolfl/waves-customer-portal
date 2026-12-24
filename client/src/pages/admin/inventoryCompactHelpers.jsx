@@ -28,6 +28,16 @@ export function adminFetch(path, options = {}) {
   });
 }
 
+// A saved link, or null when it is not a web address.
+export function safeExternalHref(value) {
+  try {
+    const url = new URL(String(value || ""));
+    return ["http:", "https:"].includes(url.protocol) ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 // A read that failed: the error and Retry, never "Loading..." forever.
 export function LoadRetry({ what, error, onRetry }) {
   return (
@@ -101,8 +111,19 @@ export function DetailSection({ title, children }) {
 const formatStatCount = (value) => (value == null ? "—" : String(value));
 // Units are stored the way the server spells them (fl_oz). People read "fl oz".
 export const unitText = (unit) => String(unit || "").replace(/_/g, " ");
-const formatStockText = (p) =>
-  p.inventoryOnHand == null ? "—" : `${p.inventoryOnHand} ${unitText(p.inventoryUnit)}`.trim();
+// The unit a package size is written in: "2.5 gal" is gal, "400 mL (13.52 fl oz)" is ml, "100 count" is each.
+function sizeUnit(size) {
+  const text = String(size || "").toLowerCase();
+  const measure = text.match(/\d\s*(fl oz|gal|qt|pt|ml|lb|oz|kg|g|l)s?\b/);
+  if (measure) return measure[1];
+  return /\d/.test(text) ? "each" : "";
+}
+// A product nobody has counted reads 0 (owner 2026-12-24). Only a zero may borrow its package's unit:
+// an amount saved without a unit could be in any.
+export const formatStockText = (p) => {
+  const amount = p.inventoryOnHand ?? 0;
+  return `${amount} ${unitText(p.inventoryUnit || (amount === 0 && sizeUnit(p.containerSize)))}`.trim();
+};
 
 export function ProductNameButton({ product, expanded, canAuthor }) {
   const label = product.displayName || product.name;
@@ -181,15 +202,19 @@ function focusStripKey(event, container) {
   buttons[nextIdx].scrollIntoView?.({ inline: "nearest", block: "nearest" });
 }
 
-export function InventorySectionHeader({ visibleTabs, tab, leafLabel, onSelectTab, isAdminRole, onAddProduct }) {
-  const stripRef = useRef(null);
+export function InventorySectionHeader({ visibleTabs, vendorTabs, tab, leafLabel, onSelectTab, isAdminRole, onAddProduct }) {
+  const headerRef = useRef(null);
+  // A count that loads later widens its label and can push the open section off a phone, so it is revealed again.
+  const labels = visibleTabs.map(leafLabel).join();
   useLayoutEffect(() => {
-    const activeEl = stripRef.current?.querySelector('[aria-current="page"]');
-    activeEl?.scrollIntoView?.({ inline: "center", block: "nearest" });
-  }, [tab]);
+    headerRef.current?.querySelectorAll('[aria-current="page"]')
+      .forEach((el) => el.scrollIntoView?.({ inline: "center", block: "nearest" }));
+  }, [tab, labels]);
+  const inVendors = vendorTabs.includes(tab);
+  const sections = visibleTabs.filter((key) => key === "vendors" || !vendorTabs.includes(key));
 
   return (
-    <header className="inv-header">
+    <header ref={headerRef} className="inv-header">
       <div className="inv-header-top">
         <h1 className="inv-header-title sr-only md:not-sr-only">Inventory</h1>
         {tab === "products" && isAdminRole && (
@@ -206,13 +231,12 @@ export function InventorySectionHeader({ visibleTabs, tab, leafLabel, onSelectTa
         )}
       </div>
       <nav
-        ref={stripRef}
         aria-label="Inventory section"
         className="inv-section-strip u-scroll-strip"
         onKeyDown={(event) => focusStripKey(event, event.currentTarget)}
       >
-        {visibleTabs.map((key) => {
-          const active = tab === key;
+        {sections.map((key) => {
+          const active = tab === key || (key === "vendors" && inVendors);
           return (
             <button
               key={key}
@@ -226,6 +250,16 @@ export function InventorySectionHeader({ visibleTabs, tab, leafLabel, onSelectTa
           );
         })}
       </nav>
+      {inVendors && (
+        <nav aria-label="Vendors section" className="inv-tabs-row u-scroll-strip" onKeyDown={(event) => focusStripKey(event, event.currentTarget)}>
+          {vendorTabs.map((key) => (
+            <button key={key} type="button" aria-current={tab === key ? "page" : undefined} onClick={() => onSelectTab(key)}
+              className={cn("inv-tab-btn u-focus-ring", tab === key && "inv-tab-active")}>
+              {key === "vendors" ? "All vendors" : leafLabel(key)}
+            </button>
+          ))}
+        </nav>
+      )}
     </header>
   );
 }

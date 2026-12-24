@@ -8,7 +8,8 @@ const PALM_ZERO_N_LEGACY = /^LESCO\s+0[-–]0[-–]16$/i;
 const ORNAMENTAL_13_0_13 = /\b13[-–]0[-–]13\b/;
 const ORNAMENTAL_MAX_PER_YEAR = 2;
 const ORNAMENTAL_MIN_MONTHS_APART = 5;
-const SNAPSHOT = /\bsnapshot\b/i;
+// Quali-Pro T/I is Snapshot's generic: one bed's doses of either count together.
+const SNAPSHOT = /\b(?:snapshot|quali-?pro\s*t\/i)\b/i;
 const MAX_SNAPSHOT_LB_PER_1000 = 600 / 43.56;
 
 // Calendar dates are compared at UTC noon, independent of server TZ/DST.

@@ -39,6 +39,7 @@ const DRY_4H = 'Avoid making applications when rainfall is expected before the p
 
 const LABEL_RAIN_RULES = Object.freeze({
   '53883-279': { product: 'Taurus SC', label: '053883-00279-20200617.pdf', duringRain: { page: 16, quote: 'Do not make treatments during times of precipitation.' } },
+  '93182-23': { product: 'Navigator SC', label: '093182-00023-20240708.pdf', duringRain: { page: 19, quote: 'DO NOT make treatments during times of precipitation.' } },
   '91234-145': { product: 'Atticus Talak 7.9 F', label: '083520-00003-20130321.pdf', olderLabel: true, duringRain: { page: 3, quote: 'Do not make applications during rain.' } },
   // Read 2026-11-18 from the label PDF the catalog row's label_url names (SiteOne item D00001542; PDF pages). Owner 2026-11-18:
   // LESCO Crosscheck Plus is the house bifenthrin now; the Talak rule above stays for old records and leftover stock.
@@ -126,6 +127,32 @@ const LABEL_RAIN_RULES = Object.freeze({
     dryBeforeRain: { hours: 4, page: 6, quote: 'Avoid applications when rainfall is forecasted to occur within 4 hours.' },
     wind: { mph: 10, page: 5, quote: 'DO NOT apply when wind speeds exceed 10 miles per hour at the application site.' },
   },
+  '53883-283': {
+    product: 'D-Fense Dust',
+    label: '053883-00283-20260609.pdf',
+    duringRain: { page: 8, quote: 'Do not make applications during rain.' },
+    dryBeforeRain: { hours: 4, page: 8, quote: 'Avoid making applications when rainfall is expected before the product has sufficient time to dry (minimum 4 hours).' },
+  },
+  // The line sits in the label's aquatic section, so the words name water.
+  '42750-255': {
+    product: 'Fludioxonil SC Fungicide',
+    label: '042750-00255-20251204.pdf',
+    wind: { mph: 10, page: 6, quote: 'Do not apply when gusts or sustained winds exceed 10 mph', text: 'no spraying near water above 10 mph' },
+  },
+  '89442-34': {
+    product: 'Halo 75WDG Select',
+    label: '089442-00034-20191211.pdf',
+    heat: {
+      aboveF: 92,
+      dayHigh: true,
+      page: 34,
+      quote: 'Do not apply tank mixtures if the turf is under severe stress due to drought, water-saturated soils, poor fertility (especially low nitrogen levels), hail, frost, insects or when the maximum daytime temperature is above 92°F.',
+      text: 'no tank mix above 92°F',
+      action: 'Leave other products out of the tank (the surfactant is fine), or come back on a cooler day.',
+    },
+    dryBeforeRain: { hours: 4, page: 25, quote: 'This product is effective if no rainfall occurs within 3 hours, but best results are obtained with no rainfall or irrigation for at least 4 hours.' },
+    wind: { mph: 10, page: 6, quote: 'Do not apply when wind speeds exceed 10 miles per hour at the application site.' },
+  },
   // Read from the current Envu label (the catalog's label_url) on 2026-10-30; the PPLS copy is a 2010 FMC label
   // with no wind line.
   '101563-327': {
@@ -172,6 +199,7 @@ const LABEL_RAIN_RULES = Object.freeze({
   // Turf sub-label (label pages 57 to 79); the crop sub-label's ground-boom line says 10 mph.
   '91234-74': { product: 'Artavia 2 SC', label: '091234-00074-20260701.pdf', wind: { mph: 15, page: 62, quote: 'Do not apply when wind speeds exceed 15 miles per hour at the application site.' } },
   '100-1093': { product: 'Heritage WDG', label: '000100-01093-20250728.pdf', wind: { mph: 15, page: 11, quote: 'Do not apply when wind speeds exceed 15 mph at the application site.' } },
+  '89442-35': { product: 'Azoxy 50WDG Select', label: '089442-00035-20201125.pdf', wind: { mph: 15, page: 6, quote: 'Do not apply when wind speeds exceed 15 miles per hour at the application site.' } },
   '228-631-10404': { product: 'LESCO T-Storm 2G', label: '000228-00631-20230831.pdf', waterIn: { page: 6, quote: 'For best results, activate the application within 24 hours with irrigation or natural rainfall.' } },
   '10404-114': { product: 'LESCO Stonewall 0.37%', label: '010404-00114-20200501.pdf', waterIn: { page: 3, quote: 'Most effective weed control will be obtained when this product is activated by at least 0.5 inches of rainfall, irrigation, or shallow (1-2 inches) incorporation…' } },
   '10404-87': {

@@ -10,7 +10,7 @@ export const customerDisplayName = (c) =>
   [c.firstName, c.lastName].filter(Boolean).join(" ");
 
 // null = the search failed.
-function CustomerResults({ customers, onPick, disabled }) {
+export function CustomerResults({ customers, onPick, disabled }) {
   if (!customers) return <ActionFeedback error className="mt-2">Customers could not be searched. Change the text to try again.</ActionFeedback>;
   if (!customers.length) return null;
   return <div className="mt-2 max-h-60 overflow-y-auto rounded-md border-hairline border-zinc-200">

@@ -564,11 +564,11 @@ describe('commercial glass release', () => {
     const base = ['Ornamental inspection during service visits', 'Seasonal plant-health treatment support'];
     expect(withTreeShrubPalmBullet(base, 4)).toEqual([
       ...base,
-      'Includes care for your 4 palms — seasonal palm nutrition and root-zone treatment when needed',
+      'Includes care for your 4 palms — slow-release palm fertilizer, plus insect treatment when needed',
     ]);
     expect(withTreeShrubPalmBullet(base, 1)).toEqual([
       ...base,
-      'Includes care for your 1 palm — seasonal palm nutrition and root-zone treatment when needed',
+      'Includes care for your 1 palm — slow-release palm fertilizer, plus insect treatment when needed',
     ]);
     // Zero/absent/invalid — list comes back unchanged (same reference contents).
     expect(withTreeShrubPalmBullet(base, 0)).toEqual(base);
@@ -580,10 +580,10 @@ describe('commercial glass release', () => {
 
   it('treeShrubPalmBulletText — pure text builder used by both the row-list appender and the rowless T&S card (Codex #3)', () => {
     expect(treeShrubPalmBulletText(4)).toBe(
-      'Includes care for your 4 palms — seasonal palm nutrition and root-zone treatment when needed',
+      'Includes care for your 4 palms — slow-release palm fertilizer, plus insect treatment when needed',
     );
     expect(treeShrubPalmBulletText(1)).toBe(
-      'Includes care for your 1 palm — seasonal palm nutrition and root-zone treatment when needed',
+      'Includes care for your 1 palm — slow-release palm fertilizer, plus insect treatment when needed',
     );
     expect(treeShrubPalmBulletText(0)).toBeNull();
     expect(treeShrubPalmBulletText(undefined)).toBeNull();
