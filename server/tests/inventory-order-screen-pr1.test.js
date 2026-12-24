@@ -187,7 +187,7 @@ describe('the size a product is bought in', () => {
 });
 
 describe('GET /restock-requests & GET /order-catalog role isolation', () => {
-  const row = (rest) => ({ id: PROD_TAURUS_ID, name: 'Taurus SC', inventory_on_hand: 54.8, low_stock_threshold: 82, inventory_unit: 'fl_oz',
+  const row = (rest) => ({ id: PROD_TAURUS_ID, name: 'Taurus SC', inventory_on_hand: 54.8, low_stock_threshold: 82, inventory_unit: 'fl_oz', rate_unit: 'fl_oz',
     container_size: '78 fl oz bottle', best_price: 99.99, best_vendor: 'Secret Vendor', ...rest });
 
   test('a technician reads only their own requests, and the usual products carry no price, vendor or other person', async () => {
@@ -207,8 +207,8 @@ describe('GET /restock-requests & GET /order-catalog role isolation', () => {
     expect(usualQuery.sql).toContain('(recent.buys >= 2 or (recent.uses > 0 and pc.inventory_on_hand <= pc.low_stock_threshold))');
     expect(usualQuery.sql).toMatch(/order by "recent"\."buys" desc, "recent"\."uses" desc/);
     expect(res.body.usual).toEqual([
-      { id: PROD_TAURUS_ID, name: 'Taurus SC', inventoryOnHand: 54.8, inventoryUnit: 'fl_oz', low: true, orderSize: expect.objectContaining({ key: 'pack:78:fl_oz' }), onList: null },
-      { id: PROD_CYPER_ID, name: 'Cyper TC', inventoryOnHand: 90, inventoryUnit: 'fl_oz', low: false, orderSize: expect.objectContaining({ key: 'pack:78:fl_oz' }), onList: 'On the list' },
+      { id: PROD_TAURUS_ID, name: 'Taurus SC', inventoryOnHand: 54.8, inventoryUnit: 'fl_oz', rateUnit: 'fl_oz', low: true, orderSize: expect.objectContaining({ key: 'pack:78:fl_oz' }), onList: null },
+      { id: PROD_CYPER_ID, name: 'Cyper TC', inventoryOnHand: 90, inventoryUnit: 'fl_oz', rateUnit: 'fl_oz', low: false, orderSize: expect.objectContaining({ key: 'pack:78:fl_oz' }), onList: 'On the list' },
     ]);
     expect(JSON.stringify(res.body)).not.toMatch(/99\.99|Secret Vendor|Adam/);
 
@@ -236,7 +236,7 @@ describe('GET /restock-requests & GET /order-catalog role isolation', () => {
     expect(query.sql.includes('"pc"."tech_selectable" = ?')).toBe(role === 'technician');
     expect(query.bindings.filter((b) => b === '%taurus%')).toHaveLength(5);
     expect(query.bindings.filter((b) => b === '%sc%')).toHaveLength(5);
-    expect(Object.keys(res.body.products[0]).sort()).toEqual(['id', 'inventoryOnHand', 'inventoryUnit', 'low', 'name', 'onList', 'orderSize']);
+    expect(Object.keys(res.body.products[0]).sort()).toEqual(['id', 'inventoryOnHand', 'inventoryUnit', 'low', 'name', 'onList', 'orderSize', 'rateUnit']);
     expect(res.body.products[0].onList).toBe(onList);
   });
 
