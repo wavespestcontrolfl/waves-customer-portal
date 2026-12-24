@@ -8,6 +8,17 @@ import { handGlassesPass, takesGlassesCommands } from './wavesAdminGlasses';
 const RENEW_EVERY_MS = 60 * 60 * 1000;
 const signIn = () => localStorage.getItem('waves_admin_token');
 
+// One change at a time, so that the answer to an older renewal never replaces what the switch just did. `same()` stops a
+// change when another login took over since it was asked.
+let last = Promise.resolve();
+function inTurn(change) {
+  const auth = signIn();
+  const same = () => { if (auth !== signIn()) throw new Error('another sign-in meanwhile'); };
+  const run = last.then(() => { same(); return change(same); });
+  last = run.catch(() => {});
+  return run;
+}
+
 async function send(method, body) {
   const response = await adminFetch('/admin/glasses/pass', { method, ...(body ? { body } : {}) });
   if (response.status >= 500 || response.status === 429) throw new Error(`HTTP ${response.status}`);
@@ -15,18 +26,18 @@ async function send(method, body) {
 }
 
 /** Is this iPhone on? True, false, or null when this login cannot have it. The app gets what the server said. */
-export async function renewGlassesPass({ on = false } = {}) {
-  const auth = signIn();
+export const renewGlassesPass = ({ on = false } = {}) => inTurn(async (same) => {
   const answer = await send('POST', { on });
-  if (auth !== signIn()) throw new Error('another sign-in meanwhile'); // this answer is not for it
-  await handGlassesPass(answer?.pass || null);
+  same();
+  const told = await handGlassesPass(answer?.pass || null);
+  if (answer?.pass && told.status !== 'ok') throw Object.assign(new Error('the app did not take it'), { notTaken: true });
   return answer && answer.on;
-}
+});
 
-export async function endGlassesPass() {
+export const endGlassesPass = () => inTurn(async () => {
   if (!await send('DELETE')) throw new Error('not ended');
-  await handGlassesPass(null);
-}
+  await handGlassesPass(null); // a pass the app still holds opens nothing now
+});
 
 /** While the signed-in page is open: now, and when he comes back to it, at most once an hour. Returns a cleanup. */
 export function keepGlassesPass() {

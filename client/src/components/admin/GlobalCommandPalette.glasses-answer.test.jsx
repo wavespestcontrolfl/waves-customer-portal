@@ -18,6 +18,7 @@ const task = () => ({ taskId: TASK, response: 'Shakedown Test moves to Tuesday, 
   pendingActions: [{ id: CARD, tool: 'move_stops_to_day', summary: 'Move Shakedown Test to Tuesday', contract: { hash: 'h' }, expiresInMs: 600000 }] });
 
 let last;
+let slow;
 let go;
 function Address() {
   const location = useLocation();
@@ -30,10 +31,11 @@ const asked = (part) => fetch.mock.calls.map(([url]) => String(url)).filter((url
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
+  slow = null;
   last = { taskId: TASK, sessionId: SPOKEN, cardId: CARD, threadId: 'thread-1', outcome: 'card' };
   vi.stubGlobal('fetch', vi.fn(async (url) => {
     const path = String(url);
-    if (path.endsWith('/admin/glasses/last')) return ok({ last });
+    if (path.endsWith('/admin/glasses/last')) { await slow; return ok({ last }); }
     if (path.includes(`/tasks/${TASK}`)) return path.includes(SPOKEN) ? ok(task()) : { ok: false, status: 404, json: async () => ({ error: 'Task not found' }) };
     if (path.includes('/threads/latest')) return ok({ thread: null });
     return ok({ actions: [], tasks: [], threads: [], waiting: [] });
@@ -58,6 +60,17 @@ it('works again for the next notification while the same page is open', async ()
   act(() => go('/admin/schedule?ask=latest'));
   await waitFor(() => expect(asked('/admin/glasses/last')).toHaveLength(2));
   expect(await screen.findByRole('button', { name: /confirm/i })).toBeInTheDocument();
+});
+
+it('an answer that comes late does not replace what he asked meanwhile', async () => {
+  let answer;
+  slow = new Promise((resolve) => { answer = resolve; });
+  open('/admin/schedule?ask=latest');
+  await waitFor(() => expect(asked('/admin/glasses/last')).toHaveLength(1));
+  act(() => go('/admin/customers')); // the box starts clean for another page: a newer conversation, as a question is
+  await waitFor(() => expect(screen.getByTestId('address')).toHaveTextContent('/admin/customers'));
+  await act(async () => { answer(); await new Promise((resolve) => { setTimeout(resolve, 30); }); });
+  expect(asked(`/tasks/${TASK}`)).toHaveLength(0);
 });
 
 it('nothing to show any more: says so', async () => {

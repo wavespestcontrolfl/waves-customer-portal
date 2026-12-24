@@ -17,7 +17,7 @@ function openApp(capabilities) {
   window.webkit = { messageHandlers: { wavesAdmin: { postMessage: (message) => {
     app.push(message);
     const event = message.type === 'capabilities' ? 'wavesadmin:capabilities' : 'wavesadmin:glasses';
-    setTimeout(() => window.dispatchEvent(new CustomEvent(event, { detail: { requestId: message.requestId, status: 'ok', capabilities } })));
+    setTimeout(() => window.dispatchEvent(new CustomEvent(event, { detail: { requestId: message.requestId, status: message.pass && server.appFails ? 'failed' : 'ok', capabilities } })));
   } } } };
 }
 const handed = () => app.filter((message) => message.type === 'glassesSetPass').map((message) => message.pass);
@@ -40,8 +40,12 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url, { method = 'GET', body } = {}) => {
     if (server.down) throw new Error('offline');
     const path = String(url).split('/api/admin/glasses')[1];
-    if (path === '/passes') return passes.GET();
-    if (path === '/pass') return pass[method](body ? JSON.parse(body) : {});
+    if (path === '/passes') { if (server.noList) throw new Error('offline'); return passes.GET(); }
+    if (path === '/pass') {
+      const answer = pass[method](body ? JSON.parse(body) : {});
+      if (server.slow) { const wait = server.slow; server.slow = null; await wait; }
+      return answer;
+    }
     if (path === '/passes/p2') { server.phones = server.phones.filter((phone) => phone.id !== 'p2'); return reply(200, { ok: true }); }
     return reply(404);
   }));
@@ -70,6 +74,39 @@ it('a change that is not saved says so and leaves the switch where the server ha
   expect(await screen.findByRole('alert')).toHaveTextContent('That was not saved. Try again.');
   expect(toggle).toHaveAttribute('aria-checked', 'false');
   expect(handed()).toEqual([]);
+});
+
+it('a change that was saved stays shown when the list can not be read after it', async () => {
+  openApp(['glasses', 'glassesCommands']);
+  render(<GlassesCommandsCard />);
+  const toggle = await theSwitch();
+  server.noList = true;
+  for (const checked of ['true', 'false']) {
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', checked));
+    await waitFor(() => expect(toggle).not.toBeDisabled());
+  }
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('an app that did not take the pass is no success', async () => {
+  openApp(['glasses', 'glassesCommands']);
+  render(<GlassesCommandsCard />);
+  server.appFails = true;
+  fireEvent.click(await theSwitch());
+  expect(await screen.findByRole('alert')).toHaveTextContent('This iPhone did not take it. Turn it off and on again.');
+  await expect(renewGlassesPass()).rejects.toThrow('did not take it');
+});
+
+it('an older renewal that answers late does not take away the pass the switch just gave', async () => {
+  openApp(['glasses', 'glassesCommands']);
+  let answer;
+  server.slow = new Promise((resolve) => { answer = resolve; });
+  const renewing = renewGlassesPass();
+  const turning = renewGlassesPass({ on: true });
+  setTimeout(answer, 30);
+  await Promise.all([renewing, turning]);
+  expect(handed().pop()).toBe('the-pass');
 });
 
 it('a sign-in too old to carry a pass gets the way out, not a dead switch', async () => {
@@ -134,6 +171,21 @@ it('an answer that comes after another sign-in is not handed to the app', async 
   const renewing = renewGlassesPass();
   localStorage.setItem('waves_admin_token', 'staff-2');
   await expect(renewing).rejects.toThrow('another sign-in');
+  expect(handed()).toEqual([]);
+});
+
+it('a change still waiting when another login takes over is never sent for that login', async () => {
+  openApp(['glasses', 'glassesCommands']);
+  let answer;
+  server.slow = new Promise((resolve) => { answer = resolve; });
+  const first = renewGlassesPass();
+  const second = renewGlassesPass({ on: true });
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  localStorage.setItem('waves_admin_token', 'staff-2');
+  answer();
+  await expect(first).rejects.toThrow('another sign-in');
+  await expect(second).rejects.toThrow('another sign-in');
+  expect(fetch).toHaveBeenCalledTimes(1);
   expect(handed()).toEqual([]);
 });
 

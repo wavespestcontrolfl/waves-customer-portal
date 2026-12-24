@@ -25,28 +25,28 @@ export default function GlassesCommandsCard() {
   // Not for this login, switched off or not reachable: the card stays away.
   useEffect(() => { load().catch(() => {}); }, [load]);
 
-  // The switch shows what the server has, never what was only tapped.
-  const save = async (change) => {
+  // The switch shows what the server has, never what was only tapped: `after` = the iPhones once the server said yes.
+  const save = async (change, after) => {
     setBusy(true);
     setError("");
     try {
       const problem = await change();
-      await load();
       if (problem) setError(problem);
-    } catch {
-      setError("That was not saved. Try again.");
-    } finally {
-      setBusy(false);
+      else setState((now) => ({ ...now, phones: after(now.phones) }));
+    } catch (err) {
+      setError(err.notTaken ? "This iPhone did not take it. Turn it off and on again." : "That was not saved. Try again.");
     }
+    await load().catch(() => {});
+    setBusy(false);
   };
   const turn = (on) => save(async () => {
     if (!on) return endGlassesPass();
     return await renewGlassesPass({ on: true }) ? "" : "Sign out and in again, then turn this on.";
-  });
+  }, (phones) => [...phones.filter((phone) => !phone.thisPhone), ...(on ? [{ id: "this", thisPhone: true }] : [])]);
   const shutOut = (id) => save(async () => {
     const response = await adminFetch(`/admin/glasses/passes/${id}`, { method: "DELETE" });
     if (!response.ok && response.status !== 404) throw new Error(`HTTP ${response.status}`);
-  });
+  }, (phones) => phones.filter((phone) => phone.id !== id));
 
   const others = state?.phones.filter((phone) => !phone.thisPhone) || [];
   if (!state?.inApp && !others.length) return null;
