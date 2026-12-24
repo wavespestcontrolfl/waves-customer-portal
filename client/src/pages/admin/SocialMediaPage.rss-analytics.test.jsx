@@ -194,18 +194,20 @@ describe("Analytics tab", () => {
     routeFetch({
       "GET /admin/social-media/analytics": async () => response({
         byPlatform: { gbp: { total: 9, success: 5, failed: 2, skipped: 0, draft: 1, scheduled: 1 } },
-        summary: { totalPosts: 9, successRate: 56, postsPerWeek: 0.8, mostActivePlatform: "gbp", engagementRanked: true },
+        summary: { totalPosts: 9, published: 5, engagementSyncedPosts: 1, successRate: 56, postsPerWeek: 0.8, mostActivePlatform: "gbp", engagementRanked: true },
         topPosts: [
-          { id: 1, title: "Ant post", publishedAt: "2026-11-02T15:00:00Z", engagement: { likes: 1, comments: 2, shares: null, score: 5 } },
+          { id: 1, title: "Ant post", publishedAt: "2026-11-02T15:00:00Z", engagement: { likes: 1, comments: 2, shares: null, score: 7 } },
           { id: 2, title: "New post", publishedAt: "2026-11-03T15:00:00Z", engagement: null },
         ],
       }),
     });
     renderTab("analytics");
-    expect(await screen.findByText("9 posts, 56% published, 0.8 a week, most on Google Business")).toBeInTheDocument();
+    expect(await screen.findByText("9 posts, 5 published (56%), 0.8 a week, most on Google Business")).toBeInTheDocument();
     const platform = screen.getByText("Posted").closest("ul");
     expect(within(platform).getAllByRole("listitem").map((part) => part.textContent)).toEqual(["Posted 5", "Failed 2", "Scheduled 1", "Draft 1"]);
-    expect(screen.getByText("1 like, 2 comments")).toBeInTheDocument();
+    expect(screen.getByText("11/2/2026, 1 like, 2 comments")).toBeInTheDocument();
+    expect(screen.getByText("Score 7")).toBeInTheDocument();
+    expect(screen.getByText("1 post with data. A like scores 1, a comment 3, a share 5.")).toBeInTheDocument();
     expect(screen.getByText("New post").closest("li")).not.toHaveTextContent(/like/);
   });
 

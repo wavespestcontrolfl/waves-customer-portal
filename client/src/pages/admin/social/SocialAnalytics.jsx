@@ -14,9 +14,9 @@ const LIST = "m-0 grid list-none grid-cols-1 gap-4 p-0";
 const counted = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const weekLabel = (week) => formatETDateOnly(week, { month: "short", day: "numeric" });
 
-function totals({ totalPosts = 0, successRate = 0, postsPerWeek = 0, mostActivePlatform }) {
+function totals({ totalPosts = 0, published = 0, successRate = 0, postsPerWeek = 0, mostActivePlatform }) {
   const busiest = mostActivePlatform ? `, most on ${platformLabel(mostActivePlatform)}` : "";
-  return `${counted(totalPosts, "post")}, ${successRate}% published, ${postsPerWeek} a week${busiest}`;
+  return `${counted(totalPosts, "post")}, ${published} published (${successRate}%), ${postsPerWeek} a week${busiest}`;
 }
 
 // Every platform's posts are split by how they ended, so each bar is one whole.
@@ -123,10 +123,12 @@ function reactions({ likes, comments, shares }) {
   ].filter(Boolean).join(", ");
 }
 
-function PostRanking({ posts, ranked }) {
+// The weights are the server's (social-engagement.js, scoreCounts).
+function PostRanking({ posts, measured }) {
+  const ranked = measured > 0;
   const best = Math.max(1, ...posts.map(({ engagement }) => engagement?.score || 0));
   return (
-    <ChartCard animate title={ranked ? "Top posts" : "Recent posts"} sub={ranked ? "Ranked by likes, comments and shares" : "No likes or comments collected yet"}>
+    <ChartCard animate title={ranked ? "Top posts" : "Recent posts"} sub={ranked ? `${counted(measured, "post")} with data. A like scores 1, a comment 3, a share 5.` : "No likes or comments collected yet"}>
       <ul className={LIST}>
         {posts.map(({ id, title, publishedAt, engagement }) => {
           const label = title || "Untitled";
@@ -140,8 +142,8 @@ function PostRanking({ posts, ranked }) {
             );
           }
           return (
-            <BarRow as="li" key={id} label={label} value={date} share={(engagement.score / best) * 100}>
-              <div className="mt-1 text-14 text-ink-secondary">{reactions(engagement)}</div>
+            <BarRow as="li" key={id} label={label} value={`Score ${engagement.score}`} share={(engagement.score / best) * 100}>
+              <div className="mt-1 text-14 text-ink-secondary">{[date, reactions(engagement)].filter(Boolean).join(", ")}</div>
             </BarRow>
           );
         })}
@@ -156,7 +158,7 @@ function Charts({ data }) {
     <>
       {Object.keys(byPlatform).length > 0 && <PlatformResults byPlatform={byPlatform} summary={summary} />}
       {weeklyPosts.length > 0 && <WeeklyPosts weeks={weeklyPosts} />}
-      {topPosts.length > 0 && <PostRanking posts={topPosts} ranked={summary.engagementRanked} />}
+      {topPosts.length > 0 && <PostRanking posts={topPosts} measured={summary.engagementSyncedPosts || 0} />}
       <YouTubeShortsCard />
     </>
   );

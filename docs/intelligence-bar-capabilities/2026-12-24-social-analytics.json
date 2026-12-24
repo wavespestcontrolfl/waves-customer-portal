@@ -4,7 +4,7 @@
     "module": "social",
     "ui": {
       "file": "client/src/pages/admin/social/SocialAnalytics.jsx",
-      "line": 169,
+      "line": 171,
       "handler": "SocialAnalytics"
     },
     "operation": {
