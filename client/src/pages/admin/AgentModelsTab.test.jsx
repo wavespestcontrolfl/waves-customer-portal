@@ -285,6 +285,22 @@ describe("useModelChanges, from the Overview", () => {
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 
+  it("Move is off on a model that a lane only reaches by a change not applied yet, until it is discarded", async () => {
+    renderTab("/admin/agents?tab=models&model=m1", "models");
+    fireEvent.click(await screen.findByRole("button", { name: "Move" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getAllByRole("button", { name: "Use" })[0]);
+    fireEvent.click(await screen.findByRole("button", { name: "Draft eligible" }));
+    await screen.findByText("PIN_REPORT=m2");
+    closeDialog();
+    expect(screen.getByRole("button", { name: "Move" })).toBeEnabled(); // m1 still has its live lanes
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Claude Opus 5/ }));
+    expect(screen.getByText("Apply or discard your changes before moving this model.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.queryByText("Apply or discard your changes before moving this model.")).toBeNull();
+  });
+
   it("Move to a target found by live search still classifies the set (not 'unknown model')", async () => {
     serve({ search: (path) => (path.includes("q=next") ? { results: [{ id: "m9", label: "Claude Next", provider: "anthropic" }], unavailable: [] } : { newest: [], results: [], unavailable: [] }) });
     renderTab("/admin/agents?tab=models&model=m1", "models");

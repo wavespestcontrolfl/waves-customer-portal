@@ -9,6 +9,7 @@ import LaneDetailSheet from "./LaneDetailSheet";
 import { useHubParams } from "./hubParams";
 import { wordsMatcher } from "./laneSearch";
 import { readSearch } from "./agentSearch";
+import { legsOf } from "./modelDraft";
 import { MONTH, TODAY, WEEK, count, groupBy, total, usageIn } from "./usage";
 
 // Agents → Overview. Areas: what needs a look, then usage by product area. Models: usage by the model that did the
@@ -161,13 +162,16 @@ function ModelPage({ ctx, id }) {
   const { usage, costed, lanes, changes, go } = ctx;
   const on = lanes.filter((l) => l.does.includes(id));
   const behind = lanes.filter((l) => l.behind.includes(id));
+  // Move works on what is live, so it cannot carry a lane that is only here by a change not applied yet.
+  const arriving = [...on, ...behind].some((l) => l.setup && !legsOf(l.setup).some((leg) => leg.model === id));
   return (
     <>
       <Back onBack={() => go({ model: null })} />
       <div className="flex items-center justify-between gap-3">
         <h2 className="m-0 text-18 font-semibold"><ModelName catalog={changes.catalog} id={id} /></h2>
-        {on.length + behind.length > 0 && <Button disabled={!changes.data} onClick={() => changes.startMove(id)}>Move</Button>}
+        {on.length + behind.length > 0 && <Button disabled={!changes.data || arriving} onClick={() => changes.startMove(id)}>Move</Button>}
       </div>
+      {arriving && <p className="m-0 text-14 text-ink-secondary">Apply or discard your changes before moving this model.</p>}
       {usage.rows.some((r) => r.model === id) && <MeasureFigures usage={usage} costed={costed} pick={(r) => r.model === id} />}
       {on.length > 0 && <Lanes ctx={ctx} title="Lanes" lanes={on} byArea />}
       {behind.length > 0 && <Lanes ctx={ctx} title="Backup for" lanes={behind} byArea />}
