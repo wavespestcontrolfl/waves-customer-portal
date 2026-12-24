@@ -80,6 +80,9 @@ function asReminder(place, startMin) {
   };
 }
 
+// A reminder may be reached ten minutes past its time. A store still has to be open when the stop ends.
+const doneBy = (sim, closes) => (sim.locatedBlockArrivals || []).every((block) => block.id !== ERRAND || block.departureMin <= closes);
+
 /** The best time for `place` ({ lat, lng, hours: [open, close] or null }): { startMin, addedMin }, or null when none fits. */
 function bestSlot(day, place) {
   const before = simulate(day, day.stops);
@@ -94,9 +97,10 @@ function bestSlot(day, place) {
     const arrival = tried?.arrivals.find((stop) => stop.id === ERRAND);
     if (!arrival || arrival.lateMinutes > 0) continue;
     const startMin = Math.ceil(arrival.arrivalMin / 5) * 5;
-    if (startMin + STOP_MINUTES > (place.hours?.[1] ?? 20 * 60)) continue;
+    const closes = place.hours?.[1] ?? 20 * 60;
+    if (startMin + STOP_MINUTES > closes) continue;
     const after = simulate(day, day.stops, [...day.blocks, asReminder(place, startMin)]);
-    if (after && nothingLater(before, after)) slots.push({ startMin, addedMin: Math.max(0, Math.round(after.travelMin - before.travelMin)) });
+    if (after && nothingLater(before, after) && doneBy(after, closes)) slots.push({ startMin, addedMin: Math.max(0, Math.round(after.travelMin - before.travelMin)) });
   }
   return slots.sort((a, b) => a.addedMin - b.addedMin || a.startMin - b.startMin)[0] || null;
 }

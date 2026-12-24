@@ -9,7 +9,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/calendar-reminders-geo', () => ({ ...jest.requireActual('../services/calendar-reminders-geo'), resolveReminderPin: jest.fn() }));
 const { resolveReminderPin } = require('../services/calendar-reminders-geo');
 const { addStop, addedStops, stopAhead, gasFor, siteOneStop } = require('../services/truck-stops');
-const { loadRouteDay } = require('../services/truck-stop-plan');
+const { loadRouteDay, bestSlot } = require('../services/truck-stop-plan');
 const { MONTH_LIMIT } = require('../services/gas-stations');
 const { loadDayBlocks } = require('../services/scheduling/day-blocks');
 
@@ -73,6 +73,15 @@ postgres('stops added to a day', () => {
   test('it never makes a visit late: a full day until closing time has no room', async () => {
     for (let hour = 8; hour < 17; hour += 1) await visit(sam, hour % 2 ? EAST : WEST, `${String(hour).padStart(2, '0')}:00`, { estimated_duration_minutes: 120 });
     await expect(add()).rejects.toThrow('It does not fit without making a visit late.');
+  });
+
+  test('the store is still open when the stop ends, in the route as it will be saved', () => {
+    const home = { lat: 27.4402, lng: -82.361 };
+    const day = { stops: [{ id: 'v', ...home, window_start: '15:00:00', window_end: null, estimated_duration_minutes: 10 }], origin: home, home, startMin: 15 * 60 + 5, blocks: [] };
+    // Past the visit first, the van would reach it eight minutes after its time: inside a reminder's ten minutes, and leave at 4:03.
+    const store = (close) => ({ lat: home.lat - 11.5 / 69, lng: home.lng, hours: [7 * 60, close] });
+    expect(bestSlot(day, store(16 * 60))).toBeNull();
+    expect(bestSlot(day, store(16 * 60 + 3))).toMatchObject({ startMin: 15 * 60 + 40 });
   });
 
   test('closed days, an unknown branch, a visit with no pin and an empty day all say so and add nothing', async () => {
