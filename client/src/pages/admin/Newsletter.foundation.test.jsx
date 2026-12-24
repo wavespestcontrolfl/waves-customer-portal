@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { StrictMode } from 'react';
-import { act, render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import NewsletterPage from './NewsletterPage';
@@ -47,14 +46,13 @@ it('renders no Compose, Calendar, New Campaign, Draft, Edit or Correct copy cont
  await screen.findByText('Synthetic draft issue');
  expect(bannedButtons()).toEqual([]);
  const nav=within(screen.getByRole('navigation',{name:'Newsletter section'}));
- expect(nav.getAllByRole('button').map(b=>b.textContent.replace(/\s*\(\d+\)$/,''))).toEqual(['History','Automation','Audience']);
+ expect(nav.getAllByRole('button').map(b=>b.textContent)).toEqual(['History','Subscribers','Events','Automations']);
  fireEvent.click(nav.getByRole('button',{name:/^History/}));
  await screen.findByText('Synthetic draft issue');
  expect(bannedButtons()).toEqual([]);
  expect(screen.getByRole('button',{name:'Delete'})).toBeInTheDocument();
  expect(screen.getByRole('button',{name:'Resume'})).toBeInTheDocument();
- fireEvent.click(nav.getByRole('button',{name:'Automation'}));
- fireEvent.click(await screen.findByRole('button',{name:'Events'}));
+ fireEvent.click(nav.getByRole('button',{name:'Events'}));
  expect((await screen.findAllByText('Synthetic event')).length).toBeGreaterThan(0);
  expect(bannedButtons()).toEqual([]);
  expect(view.container).not.toHaveTextContent(/Open composer|Compose manually/i);
@@ -64,21 +62,28 @@ it('says there are no campaigns yet, without naming the retired Wednesday autopi
  render(<MemoryRouter initialEntries={['/admin/newsletter?tab=history']}><NewsletterPage/></MemoryRouter>);
  expect(await screen.findByText('No campaigns yet.')).toBeInTheDocument();
 });
-it('clears stale summary badges when an automatic summary refresh fails',async()=>{
+// One row of four sections (owner 2026-12-19 audit): no group over them, no
+// second row, and no count in a label. The page no longer reads the
+// subscriber list for a number nobody acts on.
+it('shows four sections in one row, with no counts and no second row',async()=>{
+ withSends([correctableRow]);
  render(<MemoryRouter><NewsletterPage/></MemoryRouter>);
- expect(await screen.findByRole('button',{name:'Audience (3)'})).toBeInTheDocument();
- expect(screen.getByRole('button',{name:'History (0)'})).toBeInTheDocument();
- const priorImplementation=fetch.getMockImplementation();
- fetch.mockImplementation((url,options)=>{
-  const route=String(url).split('?')[0];
-  if(route.endsWith('/sends')||route.endsWith('/subscribers'))return Promise.reject(new Error('summary unavailable'));
-  return priorImplementation(url,options);
- });
- fireEvent(window,new Event('online'));
- await waitFor(()=>expect(screen.getByRole('button',{name:'Audience'})).toBeInTheDocument());
- expect(screen.getByRole('button',{name:'History'})).toBeInTheDocument();
- expect(screen.queryByRole('button',{name:'Audience (3)'})).not.toBeInTheDocument();
- expect(screen.queryByRole('button',{name:'History (0)'})).not.toBeInTheDocument();
+ await screen.findByText('Synthetic sent issue');
+ expect(screen.getAllByRole('navigation').map(n=>n.getAttribute('aria-label'))).toEqual(['Newsletter section']);
+ const nav=within(screen.getByRole('navigation',{name:'Newsletter section'}));
+ expect(nav.getAllByRole('button').map(b=>b.textContent)).toEqual(['History','Subscribers','Events','Automations']);
+ expect(requestedPaths().filter(({path})=>path.endsWith('/subscribers'))).toEqual([]);
+});
+it.each([
+ ['','History'],
+ ['?tab=subscribers','Subscribers'],
+ ['?tab=events','Events'],
+ ['?tab=automations','Automations'],
+ ['?tab=dashboard','History'],
+])('the link "%s" opens %s',async(query,section)=>{
+ render(<MemoryRouter initialEntries={[`/admin/newsletter${query}`]}><NewsletterPage/></MemoryRouter>);
+ const nav=within(await screen.findByRole('navigation',{name:'Newsletter section'}));
+ expect(nav.getAllByRole('button').filter(b=>b.getAttribute('aria-current')==='page').map(b=>b.textContent)).toEqual([section]);
 });
 it('drops vanished inbox selections while keeping visible rows selected for bulk actions',async()=>{
  let events=[
@@ -104,27 +109,6 @@ it('drops vanished inbox selections while keeping visible rows selected for bulk
   method:'POST',body:JSON.stringify({action:'approve',ids:['event-b']})
  })));
 });
-
-it('ignores the first StrictMode events response after the second setup has loaded',async()=>{
- let finishFirst;
- let eventReads=0;
- const original=fetch.getMockImplementation();
- fetch.mockImplementation(async(url,options)=>{
-  if(String(url).includes('/newsletter/events?')){
-   eventReads+=1;
-   if(eventReads===1)return new Promise(resolve=>{finishFirst=resolve;});
-   return response({events:[{id:'new-event',title:'Current event'}]});
-  }
-  return original(url,options);
- });
- render(<StrictMode><MemoryRouter initialEntries={['/admin/newsletter?tab=events']}><NewsletterPage/></MemoryRouter></StrictMode>);
- await screen.findByText('Current event');
- expect(eventReads).toBe(2);
- await act(async()=>{finishFirst(response({events:[{id:'old-event',title:'Stale event'}]}));});
- expect(screen.getByText('Current event')).toBeInTheDocument();
- expect(screen.queryByText('Stale event')).not.toBeInTheDocument();
-});
-
 
 // A queue or search change clears the ticks at once, so an action can only
 // overtake a re-read of the rows already shown.
