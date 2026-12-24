@@ -33,7 +33,7 @@ describe("speedSlides", () => {
 
   it("shows how often each speed books, and says a speed with no leads has none", () => {
     const { Booked } = byName(speedSlides(speed));
-    expect(Booked).toMatchObject({ say: "42% book when contacted in 15 minutes" });
+    expect(Booked).toMatchObject({ say: "42% book when contacted fast" });
     expect(Booked.whole).toBe(100);
     expect(Booked.rows.map((r) => r.value)).toEqual(["42% of 50", "30% of 10", "13% of 8", "No leads"]);
   });

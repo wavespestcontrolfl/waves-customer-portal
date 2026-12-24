@@ -20,7 +20,7 @@ function QuoteChart({ title, path, buildSlides }) {
   if (state.error) {
     return <ActionFeedback error onRetry={() => { setState({}); setAttempt((n) => n + 1); }} className="mb-3">{title} could not be loaded.</ActionFeedback>;
   }
-  return <div className="mb-3"><SliderCard title={title} slides={buildSlides(state.feed)} /></div>;
+  return <div className="mb-3 min-w-0"><SliderCard title={title} slides={buildSlides(state.feed)} /></div>;
 }
 
 export const LeadSpeedChart = () => <QuoteChart title="Speed to lead" path="/admin/leads/analytics/speed" buildSlides={speedSlides} />;

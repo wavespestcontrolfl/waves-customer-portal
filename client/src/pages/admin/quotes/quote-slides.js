@@ -43,7 +43,7 @@ function bookedBySpeed(groups) {
   const all = sum(groups, (g) => g.leads);
   if (!all) return { name: "Booked", say: "No first contact yet", sub: "Last 12 months" };
   const [fast] = groups;
-  const say = fast.leads ? `${pct(fast.won, fast.leads)}% book when contacted in 15 minutes` : `${pct(sum(groups, (g) => g.won), all)}% of contacted leads book`;
+  const say = fast.leads ? `${pct(fast.won, fast.leads)}% book when contacted fast` : `${pct(sum(groups, (g) => g.won), all)}% of contacted leads book`;
   return {
     name: "Booked", say, sub: "Share of leads booked by time to first contact, last 12 months", whole: 100,
     rows: groups.map((g, i) => ({
