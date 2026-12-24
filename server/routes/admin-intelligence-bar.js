@@ -3918,7 +3918,7 @@ function takesVoiceFastPath(req, images) {
 // A spoken command on the short path (services/intelligence-bar/voice-fast.js). The card is made by proposePendingWrite,
 // like every other, and always as a card: the owner's no-card edits stay with typed words. True = answered; false when
 // today's path must take the command (nothing was proposed then).
-async function answerSpokenCommand({ req, res, context, activeTask, taskContext, requestStartedAt, images, historyBase, priorThread }) {
+async function answerOnShortPath({ req, res, context, activeTask, taskContext, requestStartedAt, images, historyBase, priorThread }) {
   if (!takesVoiceFastPath(req, images)) return false;
   const VoiceFast = require('../services/intelligence-bar/voice-fast');
   const startedAt = Date.now();
@@ -3951,6 +3951,23 @@ async function answerSpokenCommand({ req, res, context, activeTask, taskContext,
   res.json(saved);
   return true;
 }
+
+// A command from the glasses (services/glasses-commands.js) asks its monthly limit before the long path starts. Past the
+// limit it ends here, with nothing proposed. True = answered.
+async function endAtSpokenLimit({ req, res, activeTask, historyBase }) {
+  if (!req.spokenBudget || await req.spokenBudget(activeTask.id)) return false;
+  const payload = { response: 'This one needs your phone: long answers from the glasses reached their limit for this month. Ask it here.', spokenLimit: true,
+    toolActivity: [], pendingActions: [], conversationHistory: historyBase, taskId: activeTask.id, taskState: 'responded' };
+  await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, state: 'responded', response: payload });
+  res.json(payload);
+  return true;
+}
+
+const answerSpokenCommand = async (command) => await answerOnShortPath(command) || endAtSpokenLimit(command);
+
+// What the model is told about spoken words. The first line is for the ear only when the glasses asked.
+const FOR_THE_EAR = '\n\nSPOKEN THROUGH GLASSES:\nThe operator is outside and hears only the first line of your answer. Make it one short plain sentence that answers the request or asks the one thing you need: no list, no table, no colon, no code, no balance. Details go below it, for the phone.';
+const spokenNotes = (req, prompt) => (req.body.dictation_used === true ? `${dictatedAmountsNote(prompt)}${req.spokenBudget ? FOR_THE_EAR : ''}` : '');
 
 // How the words came in, kept with the saved task: a customer pick or a resume still asks about the dictated amount,
 // and still cards every write after pasted or dictated words (owner-direct.js, PASTED TEXT, DICTATED WORDS).
@@ -4170,7 +4187,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     if (ownerDirectCommits) systemPrompt += OwnerDirect.OWNER_DIRECT_TARGET_RULES_PROMPT;
     // A dictated message's amounts are read back (clear) or asked ($61.33 or $6,133).
     // Kept out of the cached system block so per-request amounts never bust the 1h prefix.
-    const dictatedNote = req.body.dictation_used === true ? dictatedAmountsNote(prompt) : '';
+    const dictatedNote = spokenNotes(req, prompt);
     // Live page data (current date, schedule stats, etc.) is injected on the
     // current user turn by buildUserMessageContent, NOT here — appending it to
     // the system prompt made the prefix unique per request and defeated
@@ -6084,6 +6101,9 @@ module.exports.CONFIRMED_ACTION_TOOL_NAMES = CONFIRMED_ACTION_TOOL_NAMES;
 module.exports.liveTeamPrompt = liveTeamPrompt;
 // Exposed for the idle-thread rollover identity test.
 module.exports.taskRequestsFor = taskRequestsFor;
+// The glasses' door runs the same two functions as /query and /confirm-action (services/glasses-commands.js).
+module.exports.queryHandler = runQueryWithConcurrency;
+module.exports.commitPendingAction = commitPendingAction;
 module.exports.startFreshWhenThreadIdle = startFreshWhenThreadIdle;
 module.exports.AGENT_ESTIMATE_TOOL_NAMES = new Set(AGENT_ESTIMATE_TOOLS.map((tool) => tool.name));
 // Exposed for the full-access tool-offering test (owner ruling 2026-09-28) —

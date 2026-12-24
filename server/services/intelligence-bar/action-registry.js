@@ -129,6 +129,8 @@ for (const [moduleName, exportName, executeName] of MODULES) {
       // A tool without a reviewed data scope is unreachable: not discoverable,
       // not executable, and refused by the task-context guards (scope-policy.js).
       || !validScope(p)
+      // say_aloud: the glasses may read such an answer aloud. Never a tool that returns a balance, code, rate or customer.
+      || !(p.say_aloud === undefined || (p.say_aloud === true && p.kind === 'read'))
       || typeof mod[executeName] !== 'function' || actions.has(tool.name)) {
       policyErrors.push(tool.name);
       continue;
