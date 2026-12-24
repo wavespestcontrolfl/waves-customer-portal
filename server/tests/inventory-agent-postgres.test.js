@@ -1156,6 +1156,8 @@ jest.setTimeout(30000);
       'purchase_receipt_lines.product_id', 'purchase_receipt_lines.agent_created_product_id',
       // tank mix safety rules: a verdict and a reason for a product pair, no rate, unit or stock
       'product_mix_rules.product_a_id', 'product_mix_rules.product_b_id',
+      // approved brand/generic pairs: names only, no rate, unit or stock; a removed product only empties the link
+      'approved_product_generics.product_id', 'approved_product_generics.generic_product_id',
       // shadow-mode auto-inventory estimator: derived weekly telemetry with its own pack specs, recomputed from stock movements
       'auto_inventory_shadow_runs.product_id', 'auto_inventory_truck_sku_state.product_id',
     ];
