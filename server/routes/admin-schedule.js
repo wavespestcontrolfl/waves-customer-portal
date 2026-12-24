@@ -28748,7 +28748,7 @@ function buildDeterministicReportCopy({
   } : {
     work: 'Recorded completed work:', finding: 'The technician recorded',
     advice: 'The visit record includes this recommended next step:',
-    emptyFinding: 'No separate technician finding was supplied with the structured details used for this fallback.',
+    emptyFinding: 'The technician recorded no other findings at this visit.',
   };
   const did = cleanActions.length ? [`${wording.work} ${cleanActions.join('; ')}.`] : [];
   if (legacyDocument) {

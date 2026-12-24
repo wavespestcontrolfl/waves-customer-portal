@@ -1,6 +1,6 @@
 // Live General Pest V2 report story order (owner 2026-12-18 "do your picks"):
 // 1. Greeting header
-// 2. Protected + What we found & did (PestReportV2Section)
+// 2. What we found and did (PestReportV2Section)
 // 3. Rate today's visit (second, right after the visit summary)
 // 4. Products Applied + Re-entry + Visit Timeline + Field Photos + Context
 // 5. A note from your technician + From the Waves blog
@@ -9,16 +9,6 @@
 // Keeps PDF/static renders and non-pest service lines untouched.
 import React from 'react';
 import CustomerReportHeader from '../CustomerReportHeader';
-
-const MOVE_STOP = new Set(['with', 'from', 'your', 'that', 'this', 'near', 'around', 'keep', 'next', 'before', 'after', 'into', 'over', 'some', 'more', 'very']);
-
-export function techNoteCoversPrimaryMove(data, mode) {
-  const tips = mode === 'live' && Array.isArray(data?.techNote?.tips) ? data.techNote.tips.filter((t) => t?.copy) : [];
-  const words = [...new Set(String(data?.pestReportV2?.primaryMove?.title || '').toLowerCase().replace(/[^a-z0-9\s]+/g, ' ').split(/\s+/).filter((w) => w.length >= 4 && !MOVE_STOP.has(w)))];
-  if (!tips.length || !words.length) return false;
-  const hay = tips.map((t) => `${t.label || ''} ${t.copy || ''}`).join(' ').toLowerCase();
-  return words.filter((w) => hay.includes(w)).length >= Math.ceil(words.length / 2);
-}
 
 export function PestLeadHeaderCard({ data, firstName, serviceLabel, rawHeading, serviceDateTime, technician, nextAppointmentLabel = null }) {
   const headlineLabel = String(serviceLabel || '').replace(/\s+service$/i, '').trim();

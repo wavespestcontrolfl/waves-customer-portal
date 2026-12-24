@@ -314,7 +314,17 @@ key are byte-identical to before.
 `server/services/service-report/reservice-asks-report.js` is the pure builder.
 Shape: `{ version: 1, title: 'Your re-service', lane, summary, told: [{ label,
 words, quoted }], did: [{ chip, subject, line }], products: [{ name, where, how
-}], expectation, stillSeeing }`.
+}], expectation, stillSeeing }`, plus, on a pest re-service only (owner
+2026-12-24), `headline`, `items: [{ label, words, line, why: { title, text } |
+null }]` and `expectationSteps: [{ when, text }]`
+(`reservice-lead-items.js`). `items` holds the same shown items with the same
+screened words; when present, the live page and the PDF draw it in place of the
+four cards. `line` names a pest, and `why` cites the EPA label, only when the
+reviewed label facts (`config/report-product-copy.js`) cover the pest the
+customer named; `why` is reviewed text (`config/reservice-why-copy.js`), and is
+`null` while `GATE_REPORT_PRODUCT_COPY` is off or no reviewed text fits.
+`expectationSteps` is dated from the service date and is empty when no shown
+item was treated.
 - Which items: an item shows only with a technician answer that is not
   `hidden`, and only when `officeOnlyReason`
   (`server/services/reservice-office-only.js`: a health complaint after a
@@ -359,7 +369,7 @@ words, quoted }], did: [{ chip, subject, line }], products: [{ name, where, how
 - `expectation`: the copy block's expectation line, or `null`. `stillSeeing`:
   the card's topic rule and the same `/?tab=schedule` button rule (live view
   only, `reserviceEligible === true`; no token or new route).
-The PDF prints the four cards (no button). Its cache key part `-ras1` (`-ras1p`
+The PDF prints the four cards (no button). Its cache key part `-ras2` (`-ras2p`
 with `GATE_REPORT_PRODUCT_COPY` on) takes the card's `-rcd1` place, and stands
 alone when the copy block is `null`; the render fence
 (`reserviceCardRenderFence`) appends `|asks:0` / `|asks:1` only while the gate
