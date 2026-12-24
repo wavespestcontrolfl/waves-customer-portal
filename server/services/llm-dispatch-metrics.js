@@ -93,7 +93,8 @@ const EPISODIC_LANE_RE = /:(?:sealed|backfill|replay)$/;
 // window.
 //   visitBrief        pre-visit brief rewrite, removed 2026-10-03 (#5835)
 //   jobCardParagraph  job card paragraph rewrite, removed 2026-10-03 (#5752)
-const RETIRED_POLICIES = new Set(['visitBrief', 'jobCardParagraph']);
+//   callResearch      nightly call-research miner, removed 2026-12-24 (#10961)
+const RETIRED_POLICIES = new Set(['visitBrief', 'jobCardParagraph', 'callResearch']);
 
 // Backup-only routes run only when another provider path fails, so a silent
 // day is their healthy state, never "may have stopped running". They are

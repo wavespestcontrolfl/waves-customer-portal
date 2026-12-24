@@ -511,13 +511,14 @@ describe('llm-dispatch-metrics', () => {
 
     it('never flags a retired policy as gone silent — its provider call was removed on purpose', () => {
       const { detectExceptions, RETIRED_POLICIES, DAILY_CADENCE_MIN_DAYS } = load();
-      expect([...RETIRED_POLICIES]).toEqual(expect.arrayContaining(['visitBrief', 'jobCardParagraph']));
+      expect([...RETIRED_POLICIES]).toEqual(expect.arrayContaining(['visitBrief', 'jobCardParagraph', 'callResearch']));
       const live = [{ policy: 'report', total: 30, fallbacks: 0, failed: 0 }];
       // Near-daily cadence (one zero day alarms) and bursty cadence (silent
       // for the whole recent window) are both excluded.
       const priorWeek = [
         { policy: 'visitBrief', total: 700, activeDays: DAILY_CADENCE_MIN_DAYS },
         { policy: 'jobCardParagraph', total: 13, activeDays: 2 },
+        { policy: 'callResearch', total: 37, activeDays: DAILY_CADENCE_MIN_DAYS + 1 },
         { policy: 'report', total: 200, activeDays: 7 },
       ];
       expect(detectExceptions(live, priorWeek, null, true, new Set(['report']))).toEqual([]);
