@@ -3954,13 +3954,22 @@ async function answerOnShortPath({ req, res, context, activeTask, taskContext, r
 
 // A command from the glasses (services/glasses-commands.js) asks its monthly limit before the long path starts. Past the
 // limit it ends here, with nothing proposed. True = answered.
+const spokenLimitReply = (activeTask, historyBase = []) => ({ response: 'This one needs your phone: long answers from the glasses reached their limit for this month. Ask it here.', spokenLimit: true,
+  toolActivity: [], pendingActions: [], conversationHistory: historyBase, taskId: activeTask.id, taskState: 'responded' });
 async function endAtSpokenLimit({ req, res, activeTask, historyBase }) {
   if (!req.spokenBudget || await req.spokenBudget(activeTask.id)) return false;
-  const payload = { response: 'This one needs your phone: long answers from the glasses reached their limit for this month. Ask it here.', spokenLimit: true,
-    toolActivity: [], pendingActions: [], conversationHistory: historyBase, taskId: activeTask.id, taskState: 'responded' };
+  const payload = spokenLimitReply(activeTask, historyBase);
   await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, state: 'responded', response: payload });
   res.json(payload);
   return true;
+}
+
+// How a run that stopped on an error is saved. A round that had no money left (spoken-wallet.js) was never sent, so
+// nothing is unknown: the phone says why, and the cards made before it still wait.
+function stoppedTask(err, activeTask, proposals, failureTurn) {
+  if (!err?.notSent) return { state: 'outcome_unknown' };
+  const state = proposals.length ? 'awaiting_approval' : 'responded';
+  return { state, response: { ...spokenLimitReply(activeTask, failureTurn?.historyBase), taskState: state } };
 }
 
 const answerSpokenCommand = async (command) => await answerOnShortPath(command) || endAtSpokenLimit(command);
@@ -4878,7 +4887,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     if (ModelFailure.isModelCallError(err) && !res.headersSent
         && await answerModelFailure(req, res, { err, activeTask, pendingProposals: requestPendingProposals, failureTurn })) return;
     if (activeTask) {
-      try { await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, state: 'outcome_unknown' }); }
+      try { await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, ...stoppedTask(err, activeTask, requestPendingProposals, failureTurn) }); }
       catch { /* Existing action receipts remain authoritative. */ }
     }
     logger.error(`[intelligence-bar] Query failed (code=${err.code || 'unknown'})`);

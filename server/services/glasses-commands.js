@@ -44,12 +44,17 @@ const endsFor = () => 'phone';
 // ── What is said aloud ──────────────────────────────────────────────
 
 const orList = (items) => (items.length > 1 ? `${items.slice(0, -1).join('; ')}; or ${items[items.length - 1]}` : items[0]);
-/** Whether a line of the full bar may be said: every tool behind it is marked for that (action-policy.json, say_aloud).
- * With no tool behind it nothing was looked up, so only a question is said, never a claim. */
+/** One question and nothing before it: "I moved the visit. Anything else?" is a claim. */
+const ONLY_ASKS = /^(?:which|what|who|whose|when|where|how|do|does|did|is|are|was|should|shall|can|could|would|will)\b[^.!?]*\?$/i;
+
+/** Whether a line of the full bar may be said: every tool behind it worked and is marked for that (action-policy.json,
+ * say_aloud). Looking for a tool or offering choices looks nothing up: then only a question is said, never a claim. */
 function mayBeSaid(payload, line) {
-  const ActionRegistry = require('./intelligence-bar/action-registry');
-  const tools = payload.toolActivity.map((step) => step.tool).filter((name) => name !== ActionRegistry.DISCOVERY_TOOL.name);
-  return tools.length ? tools.every((name) => ActionRegistry.actions.get(name)?.say_aloud === true) : line.endsWith('?');
+  const { actions, DISCOVERY_TOOL } = require('./intelligence-bar/action-registry');
+  const { OFFER_CHOICES_TOOL_NAME } = require('./intelligence-bar/choice-tools');
+  const steps = payload.toolActivity.filter((step) => step.tool !== DISCOVERY_TOOL.name);
+  if (!steps.every((step) => step.status === 'done' && actions.get(step.tool)?.say_aloud === true)) return false;
+  return steps.some((step) => step.tool !== OFFER_CHOICES_TOOL_NAME) || ONLY_ASKS.test(line);
 }
 
 /** The first line of a full answer when it is one sentence for the ear, else null. Never a cut sentence. */
@@ -106,7 +111,14 @@ async function conversation(passId, seq) {
     .first('task_id', 'asked_aloud', db.raw(`created_at > now() - interval '${ANSWERS_WITHIN}' AS recent`));
   if (!last?.asked_aloud || !last.recent) return {};
   const saved = (await db('ib_tasks').where({ id: last.task_id }).first('response'))?.response;
-  return saved ? { conversationHistory: saved.conversationHistory || [], thread_id: saved.threadId, thread_seq: saved.threadSeq } : {};
+  return saved ? { conversationHistory: asHeard(saved), thread_id: saved.threadId, thread_seq: saved.threadSeq } : {};
+}
+
+/** The saved turns, with the choices he heard after the question, in that order: "the second one" means one of them. */
+function asHeard({ conversationHistory: turns = [], ...saved }) {
+  const last = turns[turns.length - 1];
+  if (!saved.voiceFast || !last) return turns;
+  return [...turns.slice(0, -1), { ...last, content: last.content.replace(saved.response, () => shortQuestion(saved).say) }];
 }
 
 /** The part of a request the bar reads. `spokenBudget` is asked before the long, dearer path may start. */

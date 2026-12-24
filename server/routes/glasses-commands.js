@@ -40,7 +40,8 @@ const glassesLimiter = rateLimit({ windowMs: 60 * 1000, max: 20, standardHeaders
 
 const after = (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref(); });
 
-const isId = (value) => Commands.UUID_RE.test(String(value || ''));
+const isText = (value, pattern) => typeof value === 'string' && pattern.test(value);
+const isId = (value) => isText(value, Commands.UUID_RE);
 
 /** The command in a request body, or why it is refused: { refused: [status, answer] }. */
 function readCommand({ id, words, at, visitId } = {}) {
@@ -70,7 +71,7 @@ async function command(req, res, next) {
 async function press(req, res, next) {
   try {
     const { cardId, cardHash } = req.body || {};
-    if (!isId(cardId) || !/^[0-9a-f]{64}$/.test(String(cardHash || ''))) return res.status(400).json({ error: 'cardId and cardHash are required' });
+    if (!isId(cardId) || !isText(cardHash, /^[0-9a-f]{64}$/)) return res.status(400).json({ error: 'cardId and cardHash are required' });
     return res.json(await Commands.press(req.glassesPass, { cardId: cardId.toLowerCase(), cardHash }));
   } catch (err) { return next(err); }
 }

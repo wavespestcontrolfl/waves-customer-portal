@@ -7,7 +7,7 @@ const path = require('path');
 const policy = require('../services/intelligence-bar/action-policy.json');
 const { spokenAnswer, SAY } = require('../services/glasses-commands');
 
-const full = (response, tools = ['query_stock'], more = {}) => ({ response, toolActivity: tools.map((tool) => ({ tool })), pendingActions: [], taskState: 'responded', ...more });
+const full = (response, tools = ['query_stock'], more = {}) => ({ response, toolActivity: tools.map((tool) => ({ tool, status: 'done' })), pendingActions: [], taskState: 'responded', ...more });
 const card = (over = {}) => ({ id: 'c1', tool: 'reschedule_appointment', contract_hash: 'h1', contract: { action_label: 'Move a visit' }, ...over });
 
 describe('an answer of the full bar', () => {
@@ -20,12 +20,17 @@ describe('an answer of the full bar', () => {
     ['a tool nobody knows', full('It is fine.', ['made_up'])],
     ['a claim with no tool behind it', full('I moved the visit.', [])],
     ['a claim after only looking for a tool', full('I moved the visit.', ['discover_capabilities'])],
+    ['a claim with a question after it', full('I moved the visit. Anything else?', [])],
+    ['a claim that ends as a question', full('I moved the visit, anything else?', [])],
+    ['a claim after only offering choices', full('I moved the visit.', ['offer_choices'])],
+    ['a claim after a lookup that failed', full('You have 3 gallons of Fixol.', [], { toolActivity: [{ tool: 'query_stock', status: 'error' }] })],
     ['no tool steps at all', { response: 'That is running already.' }],
   ])('%s is not said', (_label, payload) => {
     expect(spokenAnswer(payload)).toMatchObject({ outcome: 'on_phone', say: SAY.onPhone });
   });
   test('a question with no tool behind it is said, and the next command may answer it', () => {
     expect(spokenAnswer(full('Which product do you mean?', []))).toMatchObject({ say: 'Which product do you mean?', asksAloud: true });
+    expect(spokenAnswer(full('Which product do you mean?', ['offer_choices']))).toMatchObject({ say: 'Which product do you mean?', asksAloud: true });
   });
   test.each([
     ['a list', '- Fixol: 3 gallons'], ['a numbered list', '1. Fixol has 3 gallons.'], ['a table', 'Fixol | 3 gallons.'], ['a line that only opens a list', 'Here is the stock:'],

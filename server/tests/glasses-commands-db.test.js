@@ -192,7 +192,7 @@ suite('commands from the glasses', () => {
       expect(await rows().where({ request_id: id })).toHaveLength(1);
     }, 30000);
 
-    test.each([['words two minutes old', { at: Date.now() - 200000 }, 409], ['no time', { at: undefined }, 409], ['no words', { words: ' ' }, 400], ['an id that is no UUID', { id: '1' }, 400], ['a visit that is no UUID', { visitId: 'x' }, 400]])('%s never reach the bar', async (_label, over, status) => {
+    test.each([['words two minutes old', { at: Date.now() - 200000 }, 409], ['no time', { at: undefined }, 409], ['no words', { words: ' ' }, 400], ['an id that is no UUID', { id: '1' }, 400], ['a visit that is no UUID', { visitId: 'x' }, 400], ['an id in a list', { id: [uuid()] }, 400], ['a visit in a list', { visitId: [uuid()] }, 400]])('%s never reach the bar', async (_label, over, status) => {
       expect((await say('hello', over)).status).toBe(status);
       expect(mockModel).not.toHaveBeenCalled();
     });
@@ -223,6 +223,18 @@ suite('commands from the glasses', () => {
       mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(words('It is fine.'));
       await say('something else');
       expect(JSON.stringify(longCalls().at(-1).messages)).not.toContain('Which product do you mean?');
+    }, 30000);
+
+    test('the choices he heard are in the conversation his answer goes with, in the same order', async () => {
+      await visitFor('Ida');
+      await visitFor('Ida');
+      mockModel.mockResolvedValueOnce(moveOf('Ida'));
+      const { body } = await say(`Move Ida ${name} to tomorrow at three`);
+      expect(body.say).toMatch(/\?.*; or .*\?$/);
+      mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(words('It is fine.'));
+      await say('and what about the second one');
+      const turn = longCalls().at(-1).messages.map((m) => JSON.stringify(m.content)).find((content) => content.includes('; or '));
+      expect(turn).toContain(JSON.stringify(body.say).slice(1, -1));
     }, 30000);
 
     test('when the phone is gone, the work still ends and that iPhone gets one quiet notification with no name in it', async () => {
@@ -266,6 +278,11 @@ suite('commands from the glasses', () => {
       const task = await send('GET', `/api/admin/intelligence-bar/tasks/${body.last.taskId}?session_id=${body.last.sessionId}`, staff);
       expect([task.status, JSON.stringify(task.body).includes(cardId)]).toEqual([200, true]);
       expect((await send('GET', '/api/admin/glasses/last', pass)).status).toBe(401);
+      // A newer command without a task of its own (it runs still, or it failed at once) never shows the older card.
+      const [newer] = await db('glasses_commands').insert({ pass_id: row.pass_id, request_id: uuid() }).returning('seq');
+      expect((await send('GET', '/api/admin/glasses/last', staff)).body).toEqual({ last: null, running: true });
+      await db('glasses_commands').where({ seq: newer.seq }).update({ outcome: 'failed' });
+      expect((await send('GET', '/api/admin/glasses/last', staff)).body).toEqual({ last: null, running: false });
     }, 30000);
   });
 
@@ -293,6 +310,19 @@ suite('commands from the glasses', () => {
       expect((await say('what is low on stock')).body).toEqual({ say: 'That one needs your phone.', ends: 'phone' });
       expect(longCalls()).toHaveLength(1);
       expect(await db('notifications').whereRaw("metadata->>'dedupeKey' = 'ib:model-failure'")).toHaveLength(0);
+      const task = await db('ib_tasks').where({ id: (await rows())[0].task_id }).first('state', 'response');
+      expect(task).toMatchObject({ state: 'responded', response: { spokenLimit: true, response: expect.stringMatching(/reached their limit/) } });
+    }, 30000);
+
+    test('a card made before the money ran out still waits on the phone', async () => {
+      const { id } = await visitFor('Jo');
+      mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(uses('discover_capabilities', { query: 'update customer fields' }))
+        .mockImplementationOnce(async () => { await spent(22.9); return uses('update_customer', { customer_id: id, updates: { notes: 'Spoken note' } }); });
+      expect((await say(`update Jo ${name} notes`)).body).toEqual({ say: 'That one needs your phone.', ends: 'phone' });
+      const { task_id: taskId, pass_id: session } = (await rows())[0];
+      const { body } = await send('GET', `/api/admin/intelligence-bar/tasks/${taskId}?session_id=${session}`, staff);
+      expect(body).toMatchObject({ taskState: 'awaiting_approval', response: expect.stringMatching(/reached their limit/) });
+      expect(body.pendingActions).toHaveLength(1);
     }, 30000);
 
     test('the last $2 are for short commands: past the limit no long call is made, he is told once, a short command still works', async () => {
