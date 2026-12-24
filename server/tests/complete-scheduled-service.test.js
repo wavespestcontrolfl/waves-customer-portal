@@ -159,6 +159,15 @@ describe('customer-safe routine completion observations', () => {
     }).has(completionObservationCatalog.recurring_pest[0][1])).toBe(false);
   });
 
+  test.each(['dethatching', 'plugging', 'top_dressing', 'lawn_soil_test'])('a %s visit on the lawn line may send its own findings', (key) => {
+    const { observationsForSpecialtyService } = require('../../shared/specialty-service-closeouts');
+    const allowed = completionStructuredObservationAllowlist({ reportServiceLine: 'lawn', resolvedSpecialtyServiceKey: key });
+    const own = observationsForSpecialtyService(key);
+    expect(own.length).toBeGreaterThan(0);
+    own.forEach((value) => expect(allowed.has(value)).toBe(true));
+    expect(completionStructuredObservationAllowlist({ reportServiceLine: 'lawn' }).has(own[0])).toBe(false);
+  });
+
   test('the pest re-service callback retains routine observations despite one-time billing', () => {
     const allowed = completionStructuredObservationAllowlist({
       reportServiceLine: 'pest',
