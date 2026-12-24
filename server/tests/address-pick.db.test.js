@@ -244,6 +244,21 @@ postgres('address box buttons (real routes and queries)', () => {
       expect(await ask()).toBeNull();
     });
 
+    test('a stop already under way is named before and after the save, and keeps the address the technician was sent to', async () => {
+      const upcoming = await visit();
+      const onSite = await visit({ status: 'on_site' });
+      const driving = await visit({ status: 'en_route' });
+      await call({ address_unverified: heard('412 Oak St') });
+      const notice = await ask({ service_id: onSite });
+      const card = await preview(notice);
+      expect(card.visits.map((v) => v.id)).toEqual([upcoming]);
+      expect(card.under_way.map((v) => v.id).sort()).toEqual([onSite, driving].sort());
+      const saved = await pick(notice, 'change', { service_id: onSite, address: to, from: card.from });
+      expect(saved.moved.map((v) => v.id)).toEqual([upcoming]);
+      expect(saved.left.map((v) => v.id).sort()).toEqual([onSite, driving].sort());
+      expect(await Promise.all([upcoming, onSite, driving].map(streetOf))).toEqual(['412 Oak St', '418 Oak St', '418 Oak St']);
+    });
+
     test('a recurring plan follows: its live visits and the address future visits copy', async () => {
       const root = await visit({ is_recurring: true, recurring_ongoing: true, status: 'completed', scheduled_date: new Date(Date.now() - 60 * DAY).toISOString().slice(0, 10) });
       const next = await visit({ recurring_parent_id: root, is_recurring: true });

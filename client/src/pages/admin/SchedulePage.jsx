@@ -269,6 +269,7 @@ import { InlineSearchInput } from "../../components/InlineSearchInput";
 import ProjectFindingFieldInput from "../../components/tech/ProjectFindingFieldInput";
 import TechTreatmentZoneModal from "../../components/tech/TechTreatmentZoneModal";
 import EstimateProvenanceCard from "../../components/schedule/EstimateProvenanceCard";
+import { VisitAddressAsk } from "../../components/schedule/AddressAskBox";
 import { seriesScopeSaveNotice, showScheduleSaveNotice } from "../../components/schedule/ScheduleSaveNotice";
 import SlotConflictNotice from "../../components/schedule/SlotConflictNotice";
 import { useSlotConflicts } from "../../components/schedule/useSlotConflicts";
@@ -2034,7 +2035,7 @@ function EditModalCompleteButton({ service, onComplete, busy, confirmLeave, clas
 
 import { CardSetupButton, useDiscountEntry, useJobCostRetry, useLeaveEditor } from "../../components/schedule/AppointmentDialogs";
 
-export function EditServiceModal({ service, technicians, onClose, onSaved, onMarkPrepaid, onComplete }) {
+export function EditServiceModal({ service, technicians, onClose, onSaved, onMarkPrepaid, onComplete, onAddressChanged }) {
   // Reactive (rotation-safe) — the module-level snapshot never recomputes.
   const isMobile = useIsMobile(640);
   const D = {
@@ -2619,7 +2620,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       })
       .catch(() => { if (!cancelled) setAddressState("error"); });
     return () => { cancelled = true; };
-  }, [service.customerId, service.customer_id, service.id]);
+  }, [service.customerId, service.customer_id, service.id, service.homesReadAt]);
   const [customerData, setCustomerData] = useState(null);
   const [customerLoading, setCustomerLoading] = useState(false);
   const [payers, setPayers] = useState([]);
@@ -5487,7 +5488,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             {" "}
             <section style={{ ...sectionStyle, order: 2 }}>
               {" "}
-              <h2 data-editor-section="location" tabIndex={-1} style={sectionTitleStyle}>Location</h2>{" "}
+              <h2 data-editor-section="location" tabIndex={-1} style={sectionTitleStyle}>Location</h2><VisitAddressAsk className="mb-3" visitId={service.id} customerId={service.customerId} status={service.status} onChanged={onAddressChanged} homes={addressOptions} onUseHome={setSelectedPropertyId} disabled={saving} />{" "}
               <label style={labelStyle}>Appointment location</label>{" "}
               <div
                 style={{
