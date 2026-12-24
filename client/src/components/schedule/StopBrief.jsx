@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 // The visit's brief on the phone's current stop: what to be careful of, why we are here, what we promised, how to get in, the
-// home's notes, what to collect, the customer's photos and requests, and past visits. It starts closed behind Show more; only
-// the safety warnings always show (owner 2026-12-23). It is the whole brief: one button, Details (owner 2026-12-24).
+// home's notes, what to collect, the customer's photos and requests, and past visits. Closed, it is Show more
+// and nothing else, warnings included (owner 2026-12-24). It is the whole brief: one button, Details (owner 2026-12-24).
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { Button } from '../ui';
@@ -215,8 +215,7 @@ export default function StopBrief({ services, onOpenDetails }) {
   const [open, setOpen] = useState(false);
   const { byService, failed } = useStopBriefs(services);
   const memberBits = services.map((service) => ({ service, facts: byService[service.id]?.brief?.facts, accessFlags: byService[service.id]?.brief?.accessFlags }));
-  // Closed, only a sensitivity, a service instruction or "Do not spray" shows.
-  const rows = open ? briefRows(services, memberBits, byService) : visitNoteRows(services[0]).filter((row) => row.warn);
+  const rows = open ? briefRows(services, memberBits, byService) : [];
   return (
     <div className="stop-brief" data-testid="stop-brief">
       {rows.length > 0 && <dl>

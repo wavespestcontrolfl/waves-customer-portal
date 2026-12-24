@@ -5,6 +5,7 @@
 **Context:** The owner is retiring the Today page. Two drawings that moved Today's full brief over, as a page and then inside Show more with every tool, were turned down as too much: "It needs to be more consolidated, concise" and "keep the same UI as what we currently have".
 
 **Reasoning:**
+- Closed, the panel is Show more and nothing else. The sensitivity, service instruction and "Do not spray" lines move inside it, at the top. The owner, on seeing it: "no sensitivity as well. It should show nothing. It should be show more. They should know what that is." This replaces the always-visible warnings in 2026-12-23-stop-brief-starts-closed.md.
 - Warnings are red words on the plain card, hazards first. The yellow background is gone: yellow is for buttons.
 - The AI's warnings show without Right and Wrong. The question was about how well the AI reads, not about the visit. A warning already marked wrong stays hidden.
 - "call, Dec 22" and the like are left out. "May be about another home" stays, because it changes what to trust.

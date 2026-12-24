@@ -17,7 +17,7 @@ const showMore = () => fireEvent.click(screen.getByRole('button', { name: 'Show 
 
 afterEach(() => { cleanup(); adminFetch.mockReset(); });
 
-it('starts closed with only the safety warnings showing, and one tap opens and closes the rest', async () => {
+it('closed, it is only Show more, warnings included, and one tap opens and closes the rest', async () => {
   adminFetch.mockResolvedValue(brief({ text: 'Skip the back yard', accountWide: true }));
   render(show({
     ...VISIT, lastLineServiceDate: '2026-10-28', lastLineServiceNotes: 'Treated lanai', billingLane: { openBalance: 45 },
@@ -30,8 +30,7 @@ it('starts closed with only the safety warnings showing, and one tap opens and c
   const rest = ['Side gate sticks', 'Dog in backyard', 'Skip the back yard', /Treated lanai/, /#4812/, /\$45/];
   const warnings = ['Asthma in the home', 'Exterior only', 'herb bed'];
   const expectClosed = () => {
-    warnings.forEach((text) => expect(screen.getByText(text)).toBeVisible());
-    rest.forEach((text) => expect(screen.queryByText(text)).toBeNull());
+    expect(screen.getByTestId('stop-brief')).toHaveTextContent(/^Show more$/);
   };
   expectClosed();
   showMore();
