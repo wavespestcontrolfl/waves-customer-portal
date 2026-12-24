@@ -450,6 +450,7 @@ const TERMITICIDE_METADATA_FIELDS = [
   'requestedApplicationRate',
   'concentrationLabel',
   'trenchDepthFt',
+  'trenchDepthPriceMultiplier',
   'concreteVolumePadPct',
   // The trench line's finished gallons and the concrete volume pad's share of them, an allowance beyond the applied volume
   // (pre-push audit at the sixteenth push).

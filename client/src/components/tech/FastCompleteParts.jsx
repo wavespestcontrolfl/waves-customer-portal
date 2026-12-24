@@ -293,8 +293,12 @@ export function detailsHandler(ctx, onViewDetails, done) {
   return done || ctx?.loading || ctx?.loadError || ctx?.blockedReason ? undefined : onViewDetails;
 }
 
-// `fullFormOffered` (the pest sheet, owner 2026-10-08): false hides the Full
-// form button until the sheet itself says the visit needs the full form.
+// Whether a sheet's header offers the Full form: it could not open this visit, the visit is not one it
+// takes, or (`always`) the sheet leaves work to that form.
+export const offersFullForm = (ctx, always) => !!(always || ctx.loadError || ctx.blockedReason);
+
+// `fullFormOffered` (the pest sheet, owner 2026-10-08; every sheet but rodent trapping, owner
+// 2026-12-23): false hides the Full form button until the sheet itself says the visit needs the full form.
 // The title is centred between Close and Full form; Details sits in the contact
 // row (VisitDetailsContext, owner 2026-12-22).
 // The customer's phone as (941) 555-0100; any other shape shows as stored.

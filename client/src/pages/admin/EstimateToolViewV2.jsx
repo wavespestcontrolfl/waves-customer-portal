@@ -184,7 +184,7 @@ const productToken = (value) => String(value).trim().toLowerCase().replace(/[\s/
 // Each termiticide product field and the label check made for the product it selects.
 const LABEL_CHECKS = [
   { productField: "preslabProductKey", checkField: "preslabLabelConfirmed", serviceField: "svcPreslab", name: "pre-slab", resolve: normalizePreSlabProductKey, keepAsSaved: PRE_SLAB_INGREDIENT_NAMES },
-  // The trenching box confirms the label rate and trench depth too ("Label rate and trench depth confirmed").
+  // The trenching box confirms the label rate and treatment depth too ("Label rate and treatment depth confirmed").
   { productField: "trenchingProductKey", checkField: "trenchingLabelConfirmed", serviceField: "svcTrenching", name: "trenching", resolve: normalizeTrenchingProductKey, alsoConfirms: ["trenchingApplicationRate", "trenchingDepthFt"] },
 ];
 const LABEL_CHECK_FOR_FIELD = Object.fromEntries(LABEL_CHECKS.flatMap(({ productField, checkField, alsoConfirms = [] }) =>
@@ -2157,6 +2157,15 @@ function hydratedTermitePlanFields(d) {
   return { termitePlan: d.result?.results?.tmBait?.plan || "quarterly" };
 }
 
+// A quote saved without a treatment depth reopens at the depth its trench line priced, not a new quote's 1 ft. A line with no depth
+// multiplier predates the depth price: 6 in, as the server replays it (trenchingRenewalSignalForReplay).
+function hydratedTrenchDepth({ inputs, result }) {
+  if (!inputs?.svcTrenching || inputs.trenchingDepthFt) return {};
+  const { items, specItems } = result?.oneTime || {};
+  const line = [items, specItems].flat().find((item) => item?.service === "trenching");
+  return { trenchingDepthFt: line?.trenchDepthPriceMultiplier ? String(Number(line.trenchDepthFt)) : "0.5" };
+}
+
 function savedRecurringAddonCount(opts, mqAddOns, inputs, field, flatMetaKey, nestedMetaKey) {
   const fromOpts = opts[field];
   if (fromOpts !== undefined && fromOpts !== null) return parsePositiveCount(fromOpts);
@@ -2728,7 +2737,7 @@ function EstimateToolViewV2({
     trenchingEstimateFromFootprint: false,
     trenchingProductKey: "taurus_sc",
     trenchingApplicationRate: "standard",
-    trenchingDepthFt: "0.5",
+    trenchingDepthFt: "1",
     trenchingWarrantyTier: "one_year_retreat",
     trenchingLabelConfirmed: false,
     // The bottle the two label checks above are made for when the key is bifenthrin (clearPriorBottleLabelChecks).
@@ -3110,7 +3119,7 @@ function EstimateToolViewV2({
           ...hydratedDraftServicePrefillFields(d),
           ...(d.inputs || {}),
           // Preserve legacy quarterly cadence on saved drafts that predate termitePlan.
-          ...hydratedTermitePlanFields(d),
+          ...hydratedTermitePlanFields(d), ...hydratedTrenchDepth(d),
           // Preserve legacy recurring mosquito add-on counts when reopening an older quote.
           ...hydratedRecurringMosquitoAddonFields(d),
           palmLabTestMode: hydratedPalmLabTestMode(d),
@@ -5499,7 +5508,7 @@ function EstimateToolViewV2({
         trenchingEstimateFromFootprint: !!form.trenchingEstimateFromFootprint && !isUnitScopedForm(form),
         trenchingProductKey: form.trenchingProductKey || "taurus_sc",
         trenchingApplicationRate: form.trenchingApplicationRate || "standard",
-        trenchingDepthFt: form.trenchingDepthFt || "0.5",
+        trenchingDepthFt: form.trenchingDepthFt || "1",
         trenchingWarrantyTier: form.trenchingWarrantyTier || "one_year_retreat",
         trenchingLabelConfirmed: !!form.trenchingLabelConfirmed,
         boracareSqft: boracareSqftRaw,
@@ -8458,13 +8467,13 @@ function EstimateToolViewV2({
                             ]}
                           />
                         </Field>
-                        <Field label="Trench Depth" id="estimate-trenchingDepthFt" className="mb-4">
+                        <Field label="Treatment depth" id="estimate-trenchingDepthFt" className="mb-4">
                           <SelectV2
                             k="trenchingDepthFt"
                             options={[
-                              { value: "0.5", label: "0.5 ft / 6 in (standard)" },
-                              { value: "1", label: "1.0 ft / 12 in (+15%)" },
-                              { value: "1.5", label: "1.5 ft / 18 in (+30%)" },
+                              { value: "0.5", label: "6 in (13% less)" },
+                              { value: "1", label: "1 ft (standard)" },
+                              { value: "1.5", label: "1.5 ft (13% more)" },
                             ]}
                           />
                         </Field>
@@ -8522,12 +8531,12 @@ function EstimateToolViewV2({
                           label="Estimate trenching perimeter from footprint"
                         />
                       )}
-                      {/* The box confirms the label rate and trench depth, never a volume: the server alone knows whether its
+                      {/* The box confirms the label rate and treatment depth, never a volume: the server alone knows whether its
                           configured dilution reduces the volume, so its line names the label's conditions and stays in review
                           (pre-push audit at the second push). */}
                       <CheckboxV2
                         k="trenchingLabelConfirmed"
-                        label="Label rate and trench depth confirmed"
+                        label="Label rate and treatment depth confirmed"
                       />
                       <div className="text-14 text-zinc-600 leading-snug mb-1">
                         {(TRENCHING_PRODUCT_META[form.trenchingProductKey] || TRENCHING_PRODUCT_META.taurus_sc).warning}

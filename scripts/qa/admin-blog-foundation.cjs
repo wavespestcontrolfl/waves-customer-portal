@@ -100,7 +100,7 @@ function bodyFor(url, method) {
           counts: { Sarasota: 6, Bradenton: 4 },
           overrepresented: [{ city: "Sarasota" }],
         },
-        duplicates: [],
+        duplicates: [{ post1: { title: "Synthetic first guide", status: "published" }, post2: { title: "Synthetic second guide", status: "draft" }, matchType: "keyword" }],
         topPerformers: [{ score: 91, title: "Synthetic top performer" }],
       },
     };
@@ -137,8 +137,8 @@ function tokenViolations() {
   const variables = getComputedStyle(scope);
   const probe = document.createElement("span");
   scope.append(probe);
-  // Desktop section navigation uses #eaf2f8 in admin-waves.css.
-  const palette = new Set(["rgba(0, 0, 0, 0)", "rgb(234, 242, 248)"]);
+  // Desktop section navigation uses #eaf2f8 in admin-waves.css; the shared warn tag uses #854d0e.
+  const palette = new Set(["rgba(0, 0, 0, 0)", "rgb(234, 242, 248)", "rgb(133, 77, 14)"]);
   for (const name of Array.from(variables)) {
     if (!/^--(waves-|surface-|text-|border-)/.test(name)) continue;
     const value = variables.getPropertyValue(name).trim();
