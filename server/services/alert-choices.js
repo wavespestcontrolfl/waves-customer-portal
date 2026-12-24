@@ -6,6 +6,7 @@
  *
  * A choice is one person's. The bell rows are shared, so Off and List are applied when that person's bell is read
  * (hideOff, uncounted), never by dropping the row: another admin still sees it, and turning it back on brings it back.
+ * One switch turns every phone and browser alert off for a person and keeps the picks (ALL_OFF); the bell still fills.
  * An alert the bell policy keeps silent is written once somebody picks Ring or List for it (notification-triggers.js).
  */
 const db = require('../models/db');
@@ -60,6 +61,7 @@ function groupLevel(group, rows) {
 const alertOptions = (row) => (row.ringOnly ? ['ring', 'off'] : ['ring', 'list', 'off']);
 // Every category here already shows everything: "Main" would say the same thing twice.
 const groupOptions = (group) => (group.categories.every((c) => bellPolicy.DEFAULT_ON_CATEGORIES.has(c)) ? ['all', 'off'] : ['all', 'main', 'off']);
+const ALL_OFF = 'all'; // the row that says so; push-notifications.js turnedDown reads it
 const soundName = (key) => String(ALERT_SOUNDS[key] || TECH_ALERT_SOUNDS[key] || '').replace(/^waves-|\.caf$/g, '') || null;
 
 // Which alerts this login may set. `viewer` = { role, fullAccess }.
@@ -77,7 +79,7 @@ async function sectionFor(section, rows, viewer) {
     return { id: row.key, name: row.name, sound: soundName(row.key), options, level: options.includes(level) ? level : 'off' };
   }));
   const groups = viewer.role === 'admin' ? (section.groups || []).map((g) => ({
-    id: `group:${g.id}`, name: g.name, about: g.about, options: groupOptions(g), level: groupLevel(g, rows),
+    id: `group:${g.id}`, name: g.name, options: groupOptions(g), level: groupLevel(g, rows),
   })) : [];
   return { name: section.name, alerts, groups };
 }
@@ -95,10 +97,11 @@ async function readAlertSettings(adminUserId, viewer) {
   const rows = new Map(stored.map((r) => [r.trigger_key, r]));
   const build = (sections) => Promise.all(sections.map((section) => sectionFor(section, rows, viewer)));
   const tech = { name: 'Tech', sections: await build(TECH) };
-  if (viewer.role === 'admin') return { lanes: [{ name: 'Office', sections: await build(OFFICE) }, tech] };
+  const on = !rows.has(ALL_OFF);
+  if (viewer.role === 'admin') return { on, lanes: [{ name: 'Office', sections: await build(OFFICE) }, tech] };
   const shared = (await build(OFFICE)).flatMap((section) => section.alerts);
   if (shared.length) tech.sections.push({ name: 'Office', alerts: shared, groups: [] });
-  return { lanes: [tech] };
+  return { on, lanes: [tech] };
 }
 
 async function saveRow(conn, adminUserId, key, values) {
@@ -109,6 +112,12 @@ async function saveRow(conn, adminUserId, key, values) {
 
 /** Saves one pick. Returns false for an alert, or a level, this login cannot set. */
 async function saveAlertChoice(adminUserId, viewer, { id, level }) {
+  if (id === ALL_OFF) {
+    if (!['ring', 'off'].includes(level)) return false;
+    await withPrefs(adminUserId, 'pg_advisory_xact_lock', (trx) => (level === 'off' ? saveRow(trx, adminUserId, ALL_OFF, { ...FLAGS.off, level })
+      : trx('notification_preferences').where({ admin_user_id: adminUserId, trigger_key: ALL_OFF }).del()));
+    return true;
+  }
   const group = GROUPS.find((g) => `group:${g.id}` === id);
   if (group) {
     if (viewer.role !== 'admin' || !groupOptions(group).includes(level)) return false;

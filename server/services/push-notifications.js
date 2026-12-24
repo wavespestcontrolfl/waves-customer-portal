@@ -169,11 +169,12 @@ async function sendSubscription(sub, notification, options) {
   }
 }
 
-// A technician's own choice for one kind (alert-choices.js). A read that fails rings: a missed visit change is worse.
-async function technicianTurnedDown(adminUserId, techAlert) {
+// This person turned everything off, or a technician turned this one kind down (alert-choices.js). A read that fails rings: a
+// missed visit change is worse.
+async function turnedDown(adminUserId, techAlert) {
   try {
-    const row = await db('notification_preferences').where({ admin_user_id: adminUserId, trigger_key: techAlert }).first('level');
-    return row?.level === 'list' || row?.level === 'off';
+    const levels = await db('notification_preferences').where({ admin_user_id: adminUserId }).whereIn('trigger_key', ['all', techAlert].filter(Boolean)).pluck('level');
+    return levels.includes('list') || levels.includes('off');
   } catch (err) {
     logger.warn(`[push] alert choice read failed (${err.code || err.name || 'error'}); ringing`);
     return false;
@@ -184,8 +185,8 @@ async function technicianTurnedDown(adminUserId, techAlert) {
 // down gets the record's key instead (shown-alerts.js).
 // `techAlert` (the kind, alert-sounds.js TECH_ALERT_SOUNDS) stays here too: it picks the sound.
 async function sendStaffAlert(sub, { alertRef, techAlert, ...content }, options) {
-  // Moved to the list or turned off by this technician: nothing goes out, and the sender has nothing left to retry.
-  if (techAlert && await technicianTurnedDown(sub.admin_user_id, techAlert)) return { sent: true, muted: true };
+  // Turned down by this person: nothing goes out, and the sender has nothing left to retry.
+  if (await turnedDown(sub.admin_user_id, techAlert)) return { sent: true, muted: true };
   const sound = content.silent ? null : require('./alert-sounds').soundForTechAlert(techAlert);
   const shown = sound ? { ...content, sound } : content;
   const alertKey = alertRef ? await require('./shown-alerts').recordShownAlert(sub, alertRef) : null;
@@ -461,7 +462,7 @@ class PushNotificationService {
       .select('ps.*');
     const results = [];
     for (const sub of subs) {
-      results.push(await sendSubscription(sub, notification));
+      results.push(await sendStaffAlert(sub, notification));
     }
     return summarize(results, subs.length);
   }

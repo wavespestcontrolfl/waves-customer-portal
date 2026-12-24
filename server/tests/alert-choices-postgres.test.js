@@ -65,6 +65,25 @@ describeDb('alert choices', () => {
     await db.destroy();
   });
 
+  test('one switch turns off every phone alert for one person, keeps the picks and the bell, and turns them back on', async () => {
+    const send = () => PushService.sendToAdminUsers([ann, bea], { title: 'QA' });
+    await saveAlertChoice(ann, OFFICE, { id: 'sms_reply', level: 'list' });
+    expect(await saveAlertChoice(ann, OFFICE, { id: 'all', level: 'off' })).toBe(true);
+    await send();
+    await PushService.sendToAdmins({ title: 'QA' });
+    expect(rang()).not.toContain(`tok-${ann}`);
+    expect(rang().filter((token) => token === `tok-${bea}`)).toHaveLength(2);
+    const id = await raise('service', { triggerKey: 'relay_reservice_filed' });
+    expect((await bell(ann)).some((row) => row.id === id)).toBe(true);
+    expect((await readAlertSettings(ann, OFFICE)).on).toBe(false);
+    await saveAlertChoice(ann, OFFICE, { id: 'all', level: 'ring' });
+    await send();
+    expect(rang()).toContain(`tok-${ann}`);
+    expect((await readAlertSettings(ann, OFFICE)).on).toBe(true);
+    expect(await levelIn(ann, OFFICE, 'sms_reply')).toBe('list');
+    expect(await saveAlertChoice(ann, OFFICE, { id: 'all', level: 'list' })).toBe(false);
+  });
+
   test('Off hides an alert from the person who picked it, and only from them', async () => {
     const id = await raise('service', { triggerKey: 'relay_reservice_filed' });
     expect(await saveAlertChoice(ann, OFFICE, { id: 'relay_reservice_filed', level: 'off' })).toBe(true);

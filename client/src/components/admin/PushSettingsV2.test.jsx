@@ -4,20 +4,17 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import PushSettingsV2 from './PushSettingsV2';
-import { sendTestPush } from '../../lib/push-subscribe.js';
+import { ensurePushSubscription } from '../../lib/push-subscribe.js';
 
 vi.mock('../../lib/push-subscribe.js', () => ({
-  isPushEnabled: vi.fn(async () => true),
-  ensurePushSubscription: vi.fn(),
-  disablePush: vi.fn(),
-  sendTestPush: vi.fn(async () => ({ sent: 1 })),
+  ensurePushSubscription: vi.fn(async () => ({})),
 }));
 
 const row = (id, name, level, sound) => ({ id, name, level, sound, options: ['ring', 'list', 'off'] });
-const settings = () => ({ lanes: [
+const settings = () => ({ on: true, lanes: [
   { name: 'Office', sections: [
     { name: 'People', alerts: [row('sms_reply', 'Customer text', 'ring', 'text'), row('new_job_application', 'New applicant', 'list', 'lead')],
-      groups: [{ id: 'group:leads', name: 'Leads', about: 'Lead updates', level: 'main', options: ['all', 'main', 'off'] }] },
+      groups: [{ id: 'group:leads', name: 'Leads', level: 'main', options: ['all', 'main', 'off'] }] },
     { name: 'Money', alerts: [row('payment_failed', 'Payment failed', 'ring', 'payment-problem')], groups: [] },
   ] },
   { name: 'Tech', sections: [{ name: 'Route', alerts: [row('tech_leave_now', 'Leave now', 'ring', 'route')], groups: [] }] },
@@ -79,14 +76,14 @@ it('switches lanes and sections; a login with one lane sees no lane row', async 
   fireEvent.click(screen.getByRole('button', { name: 'Tech' }));
   expect(screen.getByText('Leave now')).toBeInTheDocument();
   unmount();
-  global.fetch = vi.fn(async () => answer({ lanes: [settings().lanes[1]] }));
+  global.fetch = vi.fn(async () => answer({ on: true, lanes: [settings().lanes[1]] }));
   render(<PushSettingsV2 />);
   await screen.findByText('Leave now');
   expect(screen.queryByRole('navigation', { name: 'Alerts for' })).toBeNull();
 });
 
 it('plays the sound of an alert that rings, one at a time; a quiet alert has none to play', async () => {
-  global.fetch = vi.fn(async () => answer({ lanes: [{ name: 'Office', sections: [{ name: 'People', groups: [],
+  global.fetch = vi.fn(async () => answer({ on: true, lanes: [{ name: 'Office', sections: [{ name: 'People', groups: [],
     alerts: [row('a', 'First', 'ring', 'text'), row('b', 'Second', 'ring', 'win'), row('c', 'Third', 'list', 'lead')] }] }] }));
   render(<PushSettingsV2 />);
   await screen.findByText('First');
@@ -99,13 +96,27 @@ it('plays the sound of an alert that rings, one at a time; a quiet alert has non
   expect(screen.getByRole('button', { name: 'Play the sound for Second' })).toHaveAttribute('aria-pressed', 'true');
 });
 
-it('inside Waves Admin, points to iPhone Settings instead of the browser switch, and still sends a test', async () => {
-  window.webkit = { messageHandlers: { wavesAdmin: { postMessage: vi.fn() } } };
-  global.fetch = vi.fn(async () => answer(settings()));
+it('one switch turns everything off and back on, and nothing on the page explains itself', async () => {
+  global.fetch = vi.fn(async (_url, options) => answer(options.method === 'PUT' ? { ok: true } : settings()));
   render(<PushSettingsV2 />);
-  expect(await screen.findByText(/iPhone Settings, Waves Admin, Notifications/)).toBeInTheDocument();
-  expect(screen.queryByRole('switch')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Test' }));
-  expect(await screen.findByText('Sent')).toBeInTheDocument();
-  expect(sendTestPush).toHaveBeenCalledTimes(1);
+  const all = await screen.findByRole('switch', { name: 'All notifications' });
+  expect(all).toBeChecked();
+  expect(document.querySelector('#notifications p')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Test' })).toBeNull();
+  fireEvent.click(all);
+  await waitFor(() => expect(global.fetch).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ body: JSON.stringify({ id: 'all', level: 'off' }) })));
+  expect(screen.queryByText('Customer text')).toBeNull();
+  await waitFor(() => expect(all).toBeEnabled());
+  fireEvent.click(all);
+  expect(await screen.findByText('Customer text')).toBeInTheDocument();
+  await waitFor(() => expect(ensurePushSubscription).toHaveBeenCalledTimes(1));
+});
+
+it('inside Waves Admin, turning on signs up no browser', async () => {
+  window.webkit = { messageHandlers: { wavesAdmin: { postMessage: vi.fn() } } };
+  global.fetch = vi.fn(async (_url, options) => answer(options.method === 'PUT' ? { ok: true } : { ...settings(), on: false }));
+  render(<PushSettingsV2 />);
+  fireEvent.click(await screen.findByRole('switch', { name: 'All notifications' }));
+  expect(await screen.findByText('Saved')).toBeInTheDocument();
+  expect(ensurePushSubscription).not.toHaveBeenCalled();
 });
