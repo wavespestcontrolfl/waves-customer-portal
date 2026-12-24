@@ -79,15 +79,23 @@ async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRo
   const since = addETDays(now, -SKIP_DAYS);
   // The listing of a finding at SiteOne: the one whose last purchase is the finding's.
   const listingOf = ({ key, size, latest }) => only(watch.lines.filter((line) => line.key === key && line.size === size && line.last?.on === latest.on && line.last.price === latest.price));
-  const findings = [...top, ...rest].map((finding) => ({ ...finding, itemNumber: listingOf(finding)?.itemNumber ?? null, priceNow: priceToday(listingOf(finding)) }))
-    .filter((finding) => !isSettled(finding.latest, findItem(decisions, finding), since));
+  const withListing = (finding) => {
+    const line = listingOf(finding);
+    const priceNow = priceToday(line);
+    return { ...finding, itemNumber: line?.itemNumber ?? null, priceNow, readOn: priceNow == null ? null : line.readOn, overQuote: priceNow != null && line.up.quote > 0 ? line.quote : null };
+  };
+  // Settled at what we last paid, and at what SiteOne asks since.
+  const isDone = (finding) => [finding.latest, ...(finding.priceNow == null ? [] : [{ price: finding.priceNow, on: finding.readOn }])]
+    .every((seen) => isSettled(seen, findItem(decisions, finding), since));
+  const findings = [...top, ...rest].map(withListing).filter((finding) => !isDone(finding));
   const week = findings.filter((finding) => finding.yearlySaving >= TOP_MIN_YEARLY).slice(0, TOP_LINES);
   // SiteOne's price of today for a decision: never one of another size, sold another way, or only on request.
   const lineOf = (row) => only(watch.lines.filter((line) => !line.byRequest && sameItem(row, line)));
   const myList = decisions.filter((row) => LIVE.includes(row.status))
     .map((row) => ({ ...row, priceNow: priceToday(lineOf(row)), readOn: lineOf(row)?.readOn ?? null }));
-  // What went up and is not said already: neither one of this week's items nor one he decided about.
-  const said = (line) => week.some((finding) => sameItem(finding, line));
+  // What went up and is not said already: neither one of this week's items (which say a rise over Mark's price when they know
+  // the listing) nor one he decided about.
+  const said = (line) => week.some((finding) => sameItem(finding, line) && (finding.overQuote || !(line.up.quote > 0)));
   const isNews = (line) => !said(line) && !isSettled({ price: line.price, on: line.readOn }, findItem(decisions, line), since);
   return {
     ...totals, savedFromList: savedByList(decisions, { savedByItem, familyOf }), week, rest: findings.filter((finding) => !week.includes(finding)), checkItems, myList,
@@ -112,14 +120,15 @@ async function decide({ key, name, itemNumber, size, status, seenPrice, wantedPr
   };
   const before = findSame((await conn(TABLE).orderBy('decided_at', 'desc').select('*')).map(toRow), toRow(row));
   const [saved] = before ? await replace(conn, before, row)
-    : await conn(TABLE).insert(row).onConflict(conn.raw(LISTING)).merge().returning('*'); // two taps at once are one row
+    : await conn(TABLE).insert(row).onConflict(conn.raw(LISTING)) // two taps at once are one row, with the first time he acted
+      .merge({ ...row, acted_at: conn.raw('COALESCE(??, ?)', [`${TABLE}.acted_at`, row.acted_at]) }).returning('*');
   return toRow(saved);
 }
 
 // The new decision takes the old one's place, and keeps what it knew of the listing and the first time he acted.
 function replace(conn, before, row) {
   return conn(TABLE).where({ id: before.id }).update({
-    ...row, item_number: row.item_number ?? before.itemNumber, acted_at: before.actedAt ?? row.acted_at,
+    ...row, item_number: row.item_number ?? before.itemNumber, acted_at: conn.raw('COALESCE(acted_at, ?)', [row.acted_at]),
   }).returning('*');
 }
 
@@ -141,7 +150,7 @@ function findingText(finding) {
   const { best, latest, lowest, risePerUnit, overpaidPerUnit, yearlySaving } = finding;
   const parts = [`paid ${money(latest.price)}`];
   if (risePerUnit > 0) parts.push(`up from ${money(lowest.price)}`);
-  if (finding.priceNow > latest.price) parts.push(`SiteOne asks ${money(finding.priceNow)} now`);
+  if (finding.priceNow > latest.price || finding.overQuote) parts.push(`SiteOne asks ${money(finding.priceNow)} now${finding.overQuote ? `, over Mark's ${money(finding.overQuote.price)}` : ''}`);
   if (best && overpaidPerUnit > 0) {
     parts.push(`${best.generic || 'the same'} is ${money(best.price)} at ${best.vendor}${/estimate/i.test(best.shipping?.basis || '') ? ' (shipping is an estimate)' : ''}`);
   }

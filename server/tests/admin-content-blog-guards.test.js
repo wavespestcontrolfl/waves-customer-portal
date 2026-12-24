@@ -18,7 +18,6 @@ jest.mock('../services/content/blog-writer', () => ({}));
 jest.mock('../config/models', () => ({}));
 jest.mock('../services/content-astro/spoke-sites', () => ({ invalidSpokeSites: () => [] }));
 jest.mock('../services/content/autonomous-review-queue', () => ({}));
-jest.mock('../services/content/internal-link-review-queue', () => ({}));
 jest.mock('../config/feature-gates', () => ({ isEnabled: () => true }));
 jest.mock('../services/content-astro/astro-publisher', () => ({ publishAstro: jest.fn(), generatePlannedImage: jest.fn(), mergeAstro: jest.fn(), unpublishAstro: jest.fn() }));
 
@@ -235,6 +234,13 @@ test.each(['analytics', 'audit'])('GET /blog/%s is gone: a plain 404, no databas
   expect(res.nextErr?.statusCode).toBe(404);
   expect(db).not.toHaveBeenCalled();
   expect(router.stack.some((layer) => layer.route?.path === `/blog/${name}`)).toBe(false);
+});
+
+// The Links review queue is retired with its screen (#11057): the content router
+// mounts nothing under /internal-links, so those paths answer the API's 404.
+test('the Links review queue is gone: no /internal-links route is mounted', () => {
+  const paths = router.stack.map((layer) => String(layer.route?.path || ''));
+  expect(paths.filter((path) => path.includes('internal-links'))).toEqual([]);
 });
 
 // codex r4 (P0): the manual publish lane must own the row while publishAstro

@@ -40,6 +40,7 @@ import { useTechBasePath } from './techBasePath';
 import { adminFetch } from '../../utils/admin-fetch';
 import TechNotice from './TechNoticeCards';
 import useNoticeActions from './useNoticeActions';
+import useNoticeUndo from './useNoticeUndo';
 
 const API = import.meta.env.VITE_API_URL || '';
 const POLL_MS = 10_000;
@@ -101,6 +102,7 @@ const timedNoticeKey = (n) => {
 // The truck or the 11 PM close changed the shift, so an open time clock must read it again.
 const clockMoved = (n) => n.type === 'tech_auto_clock_out' || (n.type === 'tech_clock_notice' && n.payload?.kind === 'truck_start');
 const WIN_TYPES = new Set(['tech_win', 'scoreboard_win']);
+const NOW_TYPES = new Set([...TEXT_TYPES, 'onsite_assessment_visit1', 'truck_left_stop']);
 const KEPT_TYPES = new Set([...WIN_TYPES, ...VISIT_TYPES, ...TEXT_TYPES, ...TRACKING_TYPES, ...NUDGE_TYPES, ...PHOTO_TYPES, ...WATERING_NOTE_TYPES]);
 async function apiPost(path, body) {
   const token = getAdminAuthToken();
@@ -140,14 +142,18 @@ function reconcileFeedCards(prev, notifications, fresh, seenIds, seenAt, replySt
 // Storm and heat warnings are not among them, so they stay on screen. Neither is a visit with no departure or arrival
 // marked ("Leave now"): it is never folded, capped or counted as folded (owner 2026-12-24).
 function pickVisitCards(ranked, replyStates, collapsed) {
-  // Only one milestone at a time, even when every pending notice is a win.
-  const limit = WIN_TYPES.has(ranked[0]?.type) ? 1 : MAX_VISIT_CARDS;
-  const shownVisits = collapsed ? [] : ranked.slice(0, limit);
+  // Now: a customer's text, a yes to treat today, a stop still open. Always shown; the rest wait behind the line.
+  const urgent = ranked.filter((n) => NOW_TYPES.has(n.type));
+  const rest = ranked.filter((n) => !NOW_TYPES.has(n.type));
+  // Milestones wait until nothing else does, and then show one at a time.
+  const work = rest.filter((n) => !WIN_TYPES.has(n.type));
+  const shownRest = work.length ? work.slice(0, MAX_VISIT_CARDS) : rest.slice(0, 1);
+  const shownVisits = [...urgent, ...(collapsed ? [] : shownRest)];
   // A text card with an open Reply stays on screen beside the capped cards:
   // newer cards must not unmount its compose box and lose the draft or a
   // send in flight (pre-push audit P1).
-  const replying = ranked.slice(shownVisits.length).filter((n) => replyStates.has(n.id));
-  return { shownVisits, replying, hiddenVisitCount: collapsed ? 0 : ranked.length - shownVisits.length - replying.length };
+  const replying = rest.filter((n) => !shownVisits.includes(n) && replyStates.has(n.id));
+  return { shownVisits, replying, laterCount: rest.length, hiddenVisitCount: collapsed ? 0 : ranked.length - shownVisits.length - replying.length };
 }
 
 // A reply or report being written on one card holds the buttons of the others. One that is only `kept` (sent) holds none.
@@ -207,7 +213,7 @@ function useNotificationPoll({ seenIds, seenAt, replyStatesRef, setActive }) {
   return { feedLoaded, feedError, poll };
 }
 
-export default function TechNoticeFeed({ inlineScheduleChanges = false, placement = 'page', navigationBusy = false, techLine = null, request = adminFetch, onReplySending = null, onVisitMoved, onQuickMove, onEnRoute, onTrackingNoticesChange, collapsed, onCount }) {
+export default function TechNoticeFeed({ inlineScheduleChanges = false, placement = 'page', navigationBusy = false, techLine = null, request = adminFetch, onReplySending = null, onVisitMoved, onQuickMove, onEnRoute, onTrackingNoticesChange, collapsed, onCount, laterLine = null }) {
   const elsewhere = placement === 'elsewhere';
   const [active, setActive] = useState([]);
   const seenIds = useRef(new Set());
@@ -288,7 +294,7 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
     const shownStorms = stormAlerts.slice(0, MAX_STORM_CARDS);
     const winLast = (n) => (WIN_TYPES.has(n.type) ? 1 : 0);
     const visitsRanked = visitCards.sort((a, b) => winLast(a) - winLast(b) || newestFirst(a, b));
-    const { shownVisits, replying, hiddenVisitCount } = pickVisitCards(visitsRanked, replyStates, collapsed);
+    const { shownVisits, replying, hiddenVisitCount, laterCount } = pickVisitCards(visitsRanked, replyStates, collapsed);
     // Order: storm warnings (on a timer that marks them read), then the
     // persistent visit cards — nothing that can expire unseen ever sits below
     // something that waits for a tap.
@@ -296,7 +302,7 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
       cards: [...otherCards, ...trackingCards, ...shownStorms, ...shownVisits, ...replying],
       hiddenStormCount: stormAlerts.length - shownStorms.length,
       hiddenVisitCount,
-      waitingCount: 0, keptCount: visitsRanked.length,
+      waitingCount: 0, keptCount: laterCount,
     };
   }, [active, inlineScheduleChanges, elsewhere, replyStates, collapsed]);
 
@@ -352,37 +358,41 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
     }
   }
 
-  // The X on a kept card: optimistic, but a dismiss the network lost
-  // must not hide the card for the rest of the session — the server still
-  // lists it, so forgetting the id lets the next poll bring it back.
-  const dismissVisitCard = useCallback((id) => {
-    setActive((prev) => prev.filter((n) => n.id !== id));
-    apiPost(`/api/tech/notifications/${id}/dismiss`).catch(() => { seenIds.current.delete(id); });
-  }, []);
+  // The X on a kept card, and Undo.
+  const { dismiss: dismissVisitCard, undoBar } = useNoticeUndo({ active, setActive, seenIds, post: apiPost, refresh: poll });
 
   useTrackingNoticesSync({ active, dismiss: dismissVisitCard, loaded: feedLoaded, error: feedError, refresh: poll, onChange: onTrackingNoticesChange });
   useNoticeCount(keptCount, onCount);
 
   // Only types with a card render (and wait to be seen); the rest ride the timer above.
   const shownCards = cards.filter((n) => TIMED_RENDERED_TYPES.has(n.type) || KEPT_TYPES.has(n.type));
-  const showStack = shownCards.length > 0 || hiddenVisitCount > 0 || hiddenStormCount > 0;
-  if (!showStack && waitingCount === 0) return dialogs;
-
+  const drawCard = (n) => (
+    <SeenOnScreen key={n.id} id={n.id} onSeen={markSeen}>
+      <TechNotice n={n} tools={tools} busy={navigationBusy || heldByReply(replyStates, n.id)}
+        onDismiss={() => (KEPT_TYPES.has(n.type) ? dismissVisitCard(n.id) : removeCard(n.id))} onDone={() => removeCard(n.id, { silent: true })} />
+    </SeenOnScreen>
+  );
   return (
     <>
-    {dialogs}
-    {elsewhere && waitingCount > 0 && <NoticesOnToday count={waitingCount} busy={navigationBusy} />}
-    {showStack && <div data-testid="notice-stack" data-placement="page" className="tf-notice-stack">
-      {shownCards.map((n) => (
-        <SeenOnScreen key={n.id} id={n.id} onSeen={markSeen}>
-          <TechNotice n={n} tools={tools} busy={navigationBusy || heldByReply(replyStates, n.id)}
-            onDismiss={() => (KEPT_TYPES.has(n.type) ? dismissVisitCard(n.id) : removeCard(n.id))} onDone={() => removeCard(n.id, { silent: true })} />
-        </SeenOnScreen>
-      ))}
+      {dialogs}{undoBar}
+      {elsewhere && waitingCount > 0 && <NoticesOnToday count={waitingCount} busy={navigationBusy} />}
+      <NoticeStack cards={shownCards} drawCard={drawCard} laterLine={laterLine} hiddenVisitCount={hiddenVisitCount} hiddenStormCount={hiddenStormCount} />
+    </>
+  );
+}
+
+// What needs the technician now, then `laterLine` (the page's own line that folds the rest), then the rest.
+const canWait = (n) => KEPT_TYPES.has(n.type) && !NOW_TYPES.has(n.type) && n.type !== 'follow_through_tracking';
+function NoticeStack({ cards, drawCard, laterLine, hiddenVisitCount, hiddenStormCount }) {
+  if (!cards.length && !hiddenVisitCount && !hiddenStormCount) return laterLine;
+  return (
+    <div data-testid="notice-stack" data-placement="page" className="tf-notice-stack">
+      {cards.filter((n) => !canWait(n)).map(drawCard)}
+      {laterLine}
+      {cards.filter(canWait).map(drawCard)}
       {hiddenVisitCount > 0 && <p className="tf-notice-more" data-testid="visit-notice-more">{hiddenVisitCount} more {hiddenVisitCount === 1 ? 'notice' : 'notices'}. They show as you clear these.</p>}
       {hiddenStormCount > 0 && <p className="tf-notice-more">{hiddenStormCount} more storm watch{hiddenStormCount === 1 ? '' : 'es'}. They show as you clear these.</p>}
-    </div>}
-    </>
+    </div>
   );
 }
 

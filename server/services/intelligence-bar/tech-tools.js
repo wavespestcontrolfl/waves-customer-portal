@@ -9,6 +9,7 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
+const { dateOnlyString } = require('../../utils/date-only');
 const { effectiveServiceAddress, stampedDivergesSql } = require('../stamped-address');
 const { TERMINAL_APPOINTMENT_STATUSES } = require('./proposal-pins');
 const { formatAddress } = require('../../utils/address-normalizer');
@@ -63,8 +64,8 @@ Use for: "what products did we use on the Henderson property last time?", "servi
   },
   {
     name: 'get_product_info',
-    description: `Look up product information: active ingredient, MOA group, label rate, mixing instructions, target pests, safety notes.
-Use for: "what's the label rate for Demand CS?", "mixing ratio for Bifen IT", "what MOA group is Celsius?"
+    description: `Look up product information: active ingredient, MOA group, label rate, mixing instructions, target pests, safety notes, and how much is on hand.
+Use for: "how much Talak do we have left?", "what's the label rate for Demand CS?", "mixing ratio for Bifen IT", "what MOA group is Celsius?"
 If it returns candidates, ask which product is meant. If it returns rate_note, give no rate.`,
     input_schema: {
       type: 'object',
@@ -85,6 +86,21 @@ Use for: "what's the protocol for quarterly pest?", "lawn care protocol for St. 
         lawn_track: { type: 'string', description: 'For lawn: st_augustine, bermuda, zoysia, or bahia while the v13 lawn program is off (legacy A/B, C1, C2, D are accepted). Under v13 bahia has no program; the result says so.' },
       },
       required: ['service_type'],
+    },
+  },
+  {
+    name: 'get_mix_sheet',
+    description: `The saved mix sheet of one stop, as its Job tab has it: each product, its stored amount or rate, its limits and its warnings. With no input it reads the stop the technician is at, else the next one.
+Read every amount, limit and warning word for word. Never add up, convert, round or fill in a number. Tank amounts for the home are on the Job tab.
+If it returns choices, ask which visit.
+Use for: "what do I mix here?", "read me the mix sheet", "what goes down at the next stop?"`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        customer_name: { type: 'string', description: 'Customer name (partial match OK)' },
+        customer_id: { type: 'string', format: 'uuid' },
+        service_id: { type: 'string', format: 'uuid', description: 'Scheduled service ID' },
+      },
     },
   },
   {
@@ -246,6 +262,7 @@ const TECH_TOOL_HANDLERS = {
   get_service_history: (input, { techId, technician, forTech }) => getServiceHistory(input, techId, technician, forTech),
   get_product_info: (input, { forTech }) => getProductInfo(input.product_name, { forTech }),
   get_protocol: (input, { technician }) => getProtocol(input, { technician }),
+  get_mix_sheet: (input, { techId, technician }) => getMixSheet(input, { techId, technician }),
   check_customer_status: (input, { techId, technician }) => checkCustomerStatus(input, techId, { technician }),
   search_knowledge_base: (input, { forTech, technician }) => searchKnowledgeBase(input.query, { forTech, technician }),
   get_weather_conditions: (_input, { techId }) => getWeatherConditions(techId),
@@ -562,6 +579,42 @@ function pickProduct(rows, productName, aliasProducts = []) {
 
 const isPresent = (value) => value != null && value !== '';
 
+// The visit the mix sheet is for: the one asked for when it is this technician's, else the stop they are at or go to next.
+async function mixSheetStop(input, { techId, technician }) {
+  const columns = ['scheduled_services.id', 'scheduled_services.service_type', 'scheduled_services.scheduled_date', 'scheduled_services.window_start'];
+  const mine = () => technicianCurrentVisitFilter({ techRole: technician ? 'technician' : 'admin', technicianId: techId }, db('scheduled_services'));
+  if (input.service_id) return { stop: await mine().where('scheduled_services.id', input.service_id).first(columns) };
+  if (!input.customer_id && !input.customer_name) return { stop: await require('../tech-instant-answers').pickStop(db, techId) };
+  const customer = await resolveAuthorizedCustomer(input, techId);
+  if (!customer) return { stop: null };
+  const open = await mine().where('scheduled_services.customer_id', customer.id)
+    .where('scheduled_services.scheduled_date', '>=', etDateString())
+    .whereNotIn('scheduled_services.status', TERMINAL_APPOINTMENT_STATUSES)
+    .orderBy(['scheduled_services.scheduled_date', 'scheduled_services.window_start']).limit(10).select(columns);
+  const sameDay = open.filter((visit) => dateOnlyString(visit.scheduled_date) === dateOnlyString(open[0].scheduled_date));
+  return sameDay.length > 1 ? { choices: sameDay } : { stop: open[0] };
+}
+
+const mixSheetVisit = (visit) => ({ service_id: visit.id, service: visit.service_type, date: dateOnlyString(visit.scheduled_date) });
+
+async function getMixSheet(input, scope) {
+  const { stop, choices } = await mixSheetStop(input, scope);
+  if (choices) return { choices: choices.map(mixSheetVisit), message: 'More than one visit that day. Ask which one.' };
+  if (!stop) return { error: 'No open stop on your route matches that.' };
+  const sheet = await require('../stop-mix-sheet').stopMixSheet(stop.id);
+  return sheet ? { stop: mixSheetVisit(stop), ...sheet } : { error: 'The mix sheet could not be read. Open the stop\'s Job tab.' };
+}
+
+// What the office counted, as the stock record has it, for a technician. Never a price.
+function onHandText(product, forTech) {
+  if (!forTech) return undefined;
+  const amount = product.inventory_on_hand;
+  if (!isPresent(amount) || !product.inventory_unit) return 'Not counted yet. Ask the office.';
+  if (Number(amount) < 0) return 'The count is wrong on file. Ask the office.';
+  if (isMlUnit(product.inventory_unit)) return 'The count is kept in another unit. Ask the office.';
+  return `${Number(amount)} ${String(product.inventory_unit).replace(/_/g, ' ')}`;
+}
+
 async function getProductInfo(productName, { forTech = false } = {}) {
   // Every match is read: an exact name or a second active match beyond a
   // row cap would otherwise be missed. Only the candidate list is capped.
@@ -626,6 +679,7 @@ async function getProductInfo(productName, { forTech = false } = {}) {
       ? 'No rate available here. Check the current label before mixing.'
       : undefined,
     sku: product.sku,
+    on_hand: onHandText(product, forTech),
     safety,
   };
 }
