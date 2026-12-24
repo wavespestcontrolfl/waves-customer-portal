@@ -10,6 +10,7 @@ import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { isRodentBait, splitBothBodies, stationObservations } from '../../lib/finish-with-pest';
 import { isReserviceVisit } from '../../lib/pest-fast-complete';
 import { wrapUpBilling } from '../../lib/fast-complete-wrap-up';
+import { finishedVisitNeeds } from '../../lib/finished-visit-needs';
 import { rodentBaitNoPesticideExtra } from '../../lib/typed-findings-rules';
 import { ActionFeedback, Button } from '../ui';
 import { CollectPayment, SentSummary } from './FastCompleteReport';
@@ -237,6 +238,13 @@ function BaitVisitProblem({ name, submission }) {
         : <p className="tech-visit-muted">Open it from the schedule to finish it.</p>}
     </>
   );
+}
+
+/** The finished screen waits for the bait station visit: still sending, not finished, or with something left to do. */
+export function baitVisitWaits(bait) {
+  if (!bait?.sent) return false;
+  const { visit, submission } = bait;
+  return !submission.done || !!finishedVisitNeeds(submission.done.response, { visitId: visit.id });
 }
 
 /** How the bait station visit's own send went, under the pest visit's. */

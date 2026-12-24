@@ -144,6 +144,35 @@ describe('pest and bait stations on one sheet', () => {
     expect(bait.body.idempotencyKey).not.toBe(pest.body.idempotencyKey);
   });
 
+  test('the sheet closes by itself only once the bait station visit is finished too', async () => {
+    let finishBait;
+    const plain = makeRequest();
+    const request = (path, options) => (path.endsWith('svc-bait/complete')
+      ? new Promise((resolve) => { finishBait = () => resolve({ success: true }); }) : plain(path, options));
+    const onCompleted = vi.fn();
+    await toReport(request, { onCompleted });
+    await generate();
+    setBaitAmount();
+    await press('Send and finish both');
+    await waitFor(() => expect(finishBait).toBeTruthy(), { timeout: 5000 });
+    expect(await screen.findByText('Finishing Rodent Bait Stations…')).toBeTruthy();
+    expect(onCompleted).not.toHaveBeenCalled();
+    finishBait();
+    await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1), { timeout: 5000 });
+  });
+
+  test('money still due on the bait station visit keeps the finished screen open', async () => {
+    const request = makeRequest({ baitComplete: [{ success: true, invoiceId: 'inv-2', invoiceTotal: 65, invoiceStatus: 'sent' }] });
+    const onCompleted = vi.fn();
+    await toReport(request, { onCompleted });
+    await generate();
+    setBaitAmount();
+    await press('Send and finish both');
+    await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
+    expect(await screen.findByRole('button', { name: /Take payment now/ })).toBeTruthy();
+    expect(onCompleted).not.toHaveBeenCalled();
+  });
+
   test('the bait station visit fails: the pest visit stays finished, and Retry sends the same request once more', async () => {
     const request = makeRequest({ baitComplete: [Object.assign(new Error('Network down'), { status: 503 }), { success: true }] });
     await toReport(request);
