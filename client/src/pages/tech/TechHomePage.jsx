@@ -40,7 +40,7 @@
 //   the day's route re-fetch / re-render correctly? Stale rows are
 //   common here.
 import { Suspense, useCallback, useEffect, useLayoutEffect, useState, useRef } from 'react';
-import { Bell, ChevronRight, FileText } from 'lucide-react';
+import { ChevronRight, FileText } from 'lucide-react';
 import { lazyPanel } from '../../components/LazyPanel';
 import { useFieldPortalClass } from '../../components/tech/fieldPortal';
 import { createPortal } from 'react-dom';
@@ -1828,40 +1828,27 @@ function ProjectServicePicker({ services, recoveryServiceIds, onClose, onSelect 
 function MoreResources({ documentsAvailable, base, visitSearch }) {
   return (
     <>
-      <section className="tf-tools-group" aria-label="Resources">
-        <h2 className="tf-tools-group-title">Resources</h2>
-        <div className="tf-card tf-tool-group-card">
-          {documentsAvailable && (
+      {documentsAvailable && (
+        <section className="tf-tools-group" aria-label="Resources">
+          <div className="tf-card tf-tool-group-card">
             <Link className="tf-tool" to={`${base}/documents${visitSearch}`}>
               <span className="tf-tool-icon" aria-hidden="true"><FileText size={20} /></span>
               <span><strong>Staff documents</strong></span>
               <ChevronRight size={20} aria-hidden="true" />
             </Link>
-          )}
-          <AlertSettings />
-        </div>
-      </section>
+          </div>
+        </section>
+      )}
+      <div id="alert-settings" className="tf-card" style={{ padding: "8px 14px 14px", marginTop: 16 }}>
+        <Suspense fallback={<p role="status">Loading alert settings…</p>}><PushSettingsV2 /></Suspense>
+      </div>
     </>
   );
 }
 
-// Alert settings on More (owner 2026-11-04): which for a technician login lists
-// only the alerts a technician can receive. The bell's "Notification settings" link lands here
-// (#notifications). Lazy and closed until opened, so nothing is read before.
+// Alert settings show on More without a tap (owner 2026-12-24). A technician login gets only the alerts a technician
+// can receive. The bell's settings link lands here (#notifications).
 const PushSettingsV2 = lazyPanel(() => import('../../components/admin/PushSettingsV2'));
-function AlertSettings() {
-  const [open, setOpen] = useState(() => typeof window !== 'undefined' && window.location.hash === '#notifications');
-  return (
-    <div id="alert-settings">
-      <button type="button" className="tf-tool" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        <span className="tf-tool-icon" aria-hidden="true"><Bell size={20} /></span>
-        <span><strong>{open ? 'Hide alert settings' : 'Alert settings'}</strong></span>
-        <ChevronRight size={20} aria-hidden="true" />
-      </button>
-      {open && <div className="tf-existing tf-resource-panel"><Suspense fallback={<p role="status">Loading alert settings…</p>}><PushSettingsV2 /></Suspense></div>}
-    </div>
-  );
-}
 
 // Quick Move sheet. Storm rolls in mid-route (or the day runs long) →
 // the tech picks where this visit (or the rest of today's route) goes.
