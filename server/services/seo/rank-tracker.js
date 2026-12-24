@@ -314,8 +314,11 @@ function rankMovement(latest, baseline) {
   if (!baseline) return curr ? 'single' : 'unranked';
   const prev = baseline.organic_position;
   if (curr && prev) return curr < prev ? 'improving' : (curr > prev ? 'declining' : 'stable');
-  if (curr) return 'new';
-  return prev ? 'lost' : 'unranked';
+  // Entering or leaving the page needs the one stored position to be on it: a
+  // Search Console stand-in past the tenth place is neither.
+  const placed = curr ? latest : baseline;
+  if (!isOnPageOne({ currentPosition: placed.organic_position, serpFeatures: placed.serp_features })) return 'unranked';
+  return curr ? 'new' : 'lost';
 }
 
 // What a keyword with no check in the window reports: no date, no positions.

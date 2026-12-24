@@ -69,6 +69,8 @@ function parseStored(value, fallback) {
 // What a keyword's latest real check says. The weekly check sees that an AI
 // Overview is there but seldom reads its sources, so "not cited" is only
 // known when sourcesRead is true.
+// With no such check (`checked` false) nothing is known about the keyword,
+// so it does not count as a page without an AI Overview either.
 function aiOverviewRow(kw, latest) {
   const stored = parseStored(latest?.ai_overview_sources, []);
   const sources = Array.isArray(stored) ? stored : [];
@@ -76,6 +78,7 @@ function aiOverviewRow(kw, latest) {
   return {
     keyword: kw.keyword,
     city: kw.primary_city,
+    checked: Boolean(latest),
     aioPresent: sourcesRead || parseStored(latest?.serp_features, {}).ai_overview === true,
     sourcesRead,
     wavesCited: latest?.ai_overview_cited || false,
@@ -142,7 +145,7 @@ class AIOverviewTracker {
 
   async getDashboard() {
     const hasTable = await db.schema.hasTable('seo_target_keywords');
-    if (!hasTable) return { total: 0, withAIO: 0, withSources: 0, wavesCited: 0, geoScore: 0, results: [], citationCounts: {}, quickWins: [] };
+    if (!hasTable) return { total: 0, checked: 0, withAIO: 0, withSources: 0, wavesCited: 0, geoScore: 0, results: [], citationCounts: {}, quickWins: [] };
 
     const keywords = await db('seo_target_keywords').where('priority', 1);
     const results = [];
@@ -158,6 +161,7 @@ class AIOverviewTracker {
     }
 
     const total = results.length;
+    const checked = results.filter(r => r.checked).length;
     const withAIO = results.filter(r => r.aioPresent).length;
     const withSources = results.filter(r => r.sourcesRead).length;
     const wavesCited = results.filter(r => r.wavesCited).length;
@@ -176,7 +180,7 @@ class AIOverviewTracker {
     // Only a page whose sources were read can show that Waves is missing from them.
     const quickWins = results.filter(r => r.sourcesRead && !r.wavesCited);
 
-    return { total, withAIO, withSources, wavesCited, geoScore: total > 0 ? Math.round(wavesCited / total * 100) : 0, results, citationCounts, quickWins };
+    return { total, checked, withAIO, withSources, wavesCited, geoScore: total > 0 ? Math.round(wavesCited / total * 100) : 0, results, citationCounts, quickWins };
   }
 }
 
