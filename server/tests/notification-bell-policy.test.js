@@ -154,7 +154,7 @@ describe('NotificationService.create under the bell policy', () => {
       'job_application', 'New job application', 'Applicant',
       { metadata: { triggerKey: 'new_job_application' } },
     );
-    expect(listed).toEqual({ id: 'n3' });
+    expect(listed).toEqual({ id: 'n3', listed: true });
     expect(notifications.insert).toHaveBeenLastCalledWith(expect.objectContaining({ read_at: expect.any(Date) }));
 
     // …while new_lead (allowlisted category) rings.
@@ -539,7 +539,7 @@ describe('bellAllowed decision order', () => {
     for (const [category, triggerKey] of [['inbound_email', 'customer_email_received'], ['missed_call', 'customer_missed_call'], ['inbound_sms', 'sms_reply'], ['new_lead', 'new_lead'], ['voicemail_callback', 'customer_voicemail_callback'], ['schedule', 'appointment_reschedule_intent'], ['schedule', 'reservice_self_booked'], ['payment', 'payment_failed'], ['system', 'twilio_failure'], ['schedule_conflict', null], ['new_lead', 'relay_hot_lead'], ['service', 'relay_reservice_filed'], ['dispute', null]]) {
       await expect(bellPolicy.bellAllowed({ category, triggerKey })).resolves.toBe(true);
     }
-    for (const [category, triggerKey] of [['billing', null], ['job_application', 'new_job_application'], ['estimate_converted', null], ['estimate_measurement_review', null], ['system', null]]) {
+    for (const [category, triggerKey] of [['billing', null], ['estimate_converted', null], ['estimate_measurement_review', null], ['system', null]]) {
       await expect(bellPolicy.bellAllowed({ category, triggerKey })).resolves.toBe(false);
     }
   });

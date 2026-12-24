@@ -14,6 +14,7 @@ const { alertLevel } = require('../services/admin-alert-levels');
 
 describeDb('quiet and off admin alerts', () => {
   const ids = [];
+  const admin = randomUUID();
   const raise = async (opts, title = 'QA') => {
     const row = await NotificationService.notifyAdmin('service', title, 'QA', { bell: true, ...opts });
     if (row?.id) ids.push(row.id);
@@ -22,6 +23,7 @@ describeDb('quiet and off admin alerts', () => {
   const stored = (id) => db('notifications').where({ id }).first();
   afterAll(async () => {
     await db('notifications').whereIn('id', ids).del();
+    await db('technicians').where({ id: admin }).del();
     await db.destroy();
   });
 
@@ -50,6 +52,7 @@ describeDb('quiet and off admin alerts', () => {
     const { triggerNotification } = require('../services/notification-triggers');
     const { sendToAdminUsers } = require('../services/push-notifications');
     const applicationId = randomUUID();
+    await db('technicians').insert({ id: admin, name: 'QA Admin', role: 'admin', active: true });
     const result = await triggerNotification('new_job_application', { applicationId, name: 'QA' });
     const [row] = await db('notifications').where({ link: `/admin/recruiting?application=${applicationId}` });
     ids.push(row.id);
