@@ -67,6 +67,28 @@ describe('what the estimate box understands', () => {
     expect(added('pest control but no lawn care')).toEqual(['svcPest']);
   });
 
+  it.each([
+    ['do not add mosquito', [], []],
+    ['they don’t want mosquito', [], []],
+    ['they do not really need lawn care, add pest control', [], ['svcPest']],
+    ['no mosquito, lawn care', [], ['svcLawn']],
+    ['do not include lawn care', ['svcLawn'], [], ['svcLawn']],
+    ['no need for lawn care', ['svcLawn'], [], ['svcLawn']],
+    ['do not remove pest control', ['svcPest'], []],
+    ['don’t skip pest control', ['svcPest'], []],
+  ])('keeps the "not" with its verb: "%s"', (text, onEstimate, add, remove = null) => {
+    const heard = read(text, { onEstimate });
+    expect(heard.add.map((row) => row.key)).toEqual(add);
+    if (remove) expect(heard.remove).toEqual(remove);
+    else expect(heard.remove.filter((key) => onEstimate.includes(key))).toEqual([]);
+  });
+
+  it('reads 1,500 as one number, and asks about 7.5', () => {
+    expect(read('lawn plugging 1,500').add).toEqual([{ key: 'svcPlugging', set: { plugArea: '1500' } }]);
+    expect(read('slab pre-treat 2,000, pest control')).toMatchObject({ add: [{ key: 'svcPreslab', set: { preslabSqft: '2000' } }, { key: 'svcPest', set: {} }], issues: [] });
+    expect(read('termite foam 7.5')).toMatchObject({ add: [{ key: 'svcFoam', set: {} }], issues: [{ type: 'unknown', heard: '7.5' }] });
+  });
+
   it('never drops what it did not understand', () => {
     expect(read('pest control and gutter cleaning').issues).toEqual([{ type: 'unknown', heard: 'gutter cleaning' }]);
     expect(read('pest control and mosqito').issues).toEqual([{ type: 'maybe', key: 'svcMosquito', heard: 'mosqito' }]);
@@ -100,6 +122,9 @@ describe('a commercial property', () => {
     expect(read('commercial property, monthly pest control')).toMatchObject({ commercial: true, add: [{ key: 'svcPest', set: { commercialPestCadence: 'monthly' } }], issues: [] });
     expect(read('monthly pest control')).toMatchObject({ commercial: false, add: [{ key: 'svcPest', set: { pestFreq: '12' } }] });
     expect(read('not commercial, pest control', { onEstimate: ['svcPest'] })).toMatchObject({ commercial: false, add: [{ key: 'svcPest' }], remove: [], issues: [] });
+    expect(read('not commercial, monthly pest control', { commercial: true })).toMatchObject({ commercial: false, add: [{ key: 'svcPest', set: { pestFreq: '12' } }] });
+    expect(read('it is a residential property', { commercial: true })).toMatchObject({ commercial: false, issues: [] });
+    expect(read('no commercial pest control', { commercial: true, onEstimate: ['svcPest'] })).toMatchObject({ commercial: true, remove: ['svcPest'] });
     expect(read('not commercial and pest control')).toMatchObject({ commercial: false, add: [{ key: 'svcPest' }], remove: [] });
     expect(read('no commercial pest control', { onEstimate: ['svcPest'] })).toMatchObject({ commercial: false, add: [], remove: ['svcPest'] });
   });

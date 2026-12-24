@@ -6,7 +6,7 @@ import { ESTIMATE_SERVICES, serviceAt, serviceByKey } from './estimateServiceCat
 
 const estimate = {
   recurring: {
-    tier: 'Silver', waveGuardTier: 'Silver', discount: 0.1, savings: 104, palmInjectionAnn: 220,
+    tier: 'Silver', waveGuardTier: 'Silver', discount: 0.1, savings: 104, serviceCount: 2, palmInjectionAnn: 220,
     services: [
       { service: 'lawn_care', name: 'Lawn Care', perTreatment: 65.33, visitsPerYear: 9, annualAfterDiscount: 529.2 },
       { service: 'termite_bait', name: 'Termite Bait', visitsPerYear: 4, annualAfterDiscount: 288 },
@@ -37,6 +37,13 @@ describe('the price rows', () => {
   });
   it('says so when a picked service has no price', () => {
     expect(priceRows(estimate, pick('svcPest')).rows[0]).toMatchObject({ price: null, missing: true });
+  });
+  it('shows every WaveGuard level, and none for one-time or commercial work', () => {
+    const level = (recurring) => discountLines({ recurring })[0];
+    expect(level({ tier: 'Bronze', discount: 0, savings: 0, serviceCount: 1 })).toMatchObject({ name: 'WaveGuard Bronze', facts: 'No discount', amount: 0 });
+    expect(level({ tier: 'Gold', discount: 0.15, savings: 61.8, serviceCount: 3 })).toMatchObject({ name: 'WaveGuard Gold', facts: '15% off for the year', amount: 61.8 });
+    expect(level({ tier: 'Silver', discount: 0.1, savings: 0, serviceCount: 2 })).toMatchObject({ facts: 'Does not apply to these services' });
+    expect(level({ tier: 'Bronze', discount: 0, savings: 0, serviceCount: 0 })).toBeUndefined();
   });
   it('keeps a discount that takes nothing off, so it can be removed', () => {
     expect(discountLines({ manualDiscount: { type: 'PERCENT', value: 5, label: 'Senior Discount', amount: 0 } })).toEqual([
