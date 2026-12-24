@@ -1308,16 +1308,14 @@ export default function CreateProjectModal({
     clearWdoFindingsFromCustomer();
   }
 
-  // What the property looks like it is built with, when nothing is chosen yet. True when it filled that in.
-  // Both fills clear a signature: it covers the answers that were on the form when it was given.
+  // Fills a blank construction and says if it did. Both fills clear a signature: it covers the answers it was given for.
   function fillFromProperty({ propertyProfile, suggestedFindings }) {
     if (propertyProfile) setWdoPropertyProfile(propertyProfile);
     const found = !hasMeaningfulValue(findings.structure_type) && suggestedFindings?.structure_type;
-    if (found) {
-      signaturePadRef.current?.clear();
-      applyWdoSuggestions({ structure_type: found });
-    }
-    return Boolean(found);
+    if (!found) return false;
+    signaturePadRef.current?.clear();
+    applyWdoSuggestions({ structure_type: found });
+    return true;
   }
 
   // A past treatment on record turns "previous treatment" to Yes, unless the licensee already answered it.
@@ -2140,8 +2138,7 @@ export default function CreateProjectModal({
           {!visitCustomer && (
             <CustomerPicker
               {...{ customerId, customerLabel, customerQuery, setCustomerQuery, customerResults, customerSearchFailed }}
-              typeLabel={typeCfg?.label} onPick={pickCustomer}
-              onChange={saving || createdProject ? null : changeCustomer}
+              typeLabel={typeCfg?.label} onPick={pickCustomer} onChange={saving || createdProject ? null : changeCustomer}
             />
           )}
 
