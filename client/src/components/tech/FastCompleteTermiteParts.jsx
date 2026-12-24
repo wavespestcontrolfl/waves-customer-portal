@@ -29,11 +29,13 @@ import {
   fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
-import { reviewFieldsFor } from '../../lib/visit-outcome-choice';
 import { Button, ActionFeedback } from '../ui';
 import '../../styles/tech-workflow.css';
 
-const ADD_PHOTOS = 'Add the 2 required photos';
+const addPhotosText = (slots) => {
+  const count = slots.filter((slot) => slot.required).length;
+  return count === 1 ? 'Add the required photo' : `Add the ${count} required photos`;
+};
 const CUSTOMER_TEXT_FLAGS = { sendCompletionSms: true, requestReview: true, includePayLink: true, reviewTiming: 'auto' };
 
 // Why the live context can't be completed here, or '' when it can.
@@ -209,10 +211,10 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
   const [skipPhotos, setSkipPhotos] = useState(false);
   const previewGuard = usePreviewGuardCheck(ctx, locked);
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
-  const needsPhotos = !skipPhotos && visitOutcome !== 'customer_declined' && !hasRequiredPhotos(slots, photos.list);
+  const needsPhotos = !skipPhotos && !hasRequiredPhotos(slots, photos.list);
   // The first thing Complete still waits for, or ''.
   const hold = [
-    dictationPending && 'Finish dictating before you complete.', photos.busy && 'Wait for the photo to finish loading.', missing, needsPhotos && ADD_PHOTOS,
+    dictationPending && 'Finish dictating before you complete.', photos.busy && 'Wait for the photo to finish loading.', missing, needsPhotos && addPhotosText(slots),
   ].find(Boolean) || '';
   const missingReason = addonCheck.holdReason(previewGuard.missingReason(hold));
   const wrapUp = useWrapUp({
@@ -233,7 +235,6 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
         customerInteraction: form.customerHome,
         techTips: techTipsOf(form, !!tips),
         ...wrapUp.fields(CUSTOMER_TEXT_FLAGS),
-        ...reviewFieldsFor(visitOutcome),
         ...addonCheck.notDoneField(),
       }),
       summary,
@@ -285,7 +286,7 @@ export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, 
       <CompleteFooter
         submission={wrapUp.lock(submission)}
         missingReason={missingReason}
-        reasonInButton={missingReason === ADD_PHOTOS}
+        reasonInButton={missingReason === addPhotosText(slots)}
         // Only once the visit is otherwise ready: a reminder, never a hold.
         warnings={[!missingReason && !submission.retryPending && reminder].filter(Boolean)}
         statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={missingReason} />}
