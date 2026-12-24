@@ -487,7 +487,8 @@ describe("Links agent", () => {
   it("keeps its three actions on one row that swipes, each label on one line", async () => {
     renderPage("?view=backlinks&linksTab=agent");
     const row = (await screen.findByRole("button", { name: "Verify emails" })).parentElement;
-    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Process queue (0)", "Poll X targets", "Verify emails"]);
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Process queue (0)", "Check X targets", "Verify emails"]);
+    expect(screen.getByText("Investigate first")).toBeInTheDocument();
     expect(row).toHaveClass("u-scroll-strip", "[&>*]:whitespace-nowrap");
   });
 
@@ -530,6 +531,8 @@ describe("Refresh", () => {
     failing = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("button", { name: "Queue" })).toBeInTheDocument();
+    expect(screen.getByText("Falling traffic")).toBeInTheDocument();
+    expect(screen.getByText("Not scored")).toBeInTheDocument();
   });
 
   it("writes why a page was not queued under its button", async () => {

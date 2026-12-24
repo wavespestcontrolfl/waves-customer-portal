@@ -3836,7 +3836,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
             {data
               ? data.gateOn
                 ? "Automatic link work is on"
-                : "Automatic link work is off — nothing parks until it is on"
+                : "Automatic link work is off"
               : "…"}
           </div>
         </div>
@@ -4286,7 +4286,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
 }
 const POLICY_GROUPS = [
   {
-    title: "Floors (any action, auto or owner-routed)",
+    title: "Minimums for every link",
     fields: ["min_score", "min_path_confidence", "max_spam_score"],
   },
   {
@@ -4478,7 +4478,7 @@ function LinkPolicyPanel() {
     <UiCard className="p-6 [margin-bottom:20px]">
       <div className="flex items-center justify-between flex-wrap [gap:8px] [margin-bottom:6px]">
         <div className="text-ui-body font-medium text-zinc-900">
-          Acquisition authority policy
+          Link approval rules
         </div>
         <div className="text-ui-body text-ink-secondary">
           {data
@@ -4761,7 +4761,7 @@ function BacklinkAgentPanel() {
             : `Process queue (${stats?.pending || 0})`}
         </Button>{" "}
         <Button onClick={handlePoll}>
-          Poll X targets
+          Check X targets
         </Button>{" "}
         <Button onClick={handleVerifyEmails}>
           Verify emails
@@ -4852,7 +4852,7 @@ function BacklinkAgentPanel() {
                 checked={intakeSeed}
                 onChange={(e) => setIntakeSeed(e.target.checked)}
               />
-              Owner seed (investigate first)
+              Investigate first
             </label>{" "}
             <div className="flex [gap:8px]">
               {" "}
@@ -5190,12 +5190,12 @@ function RefreshAuditTab() {
           color={s.stale ? "var(--waves-ring-gold)" : "var(--waves-ring-quality)"}
         />
         <KpiCard
-          label="Traffic decay"
+          label="Falling traffic"
           value={fmt(s.withDecay)}
           color={s.withDecay ? "var(--waves-ring-alert)" : "var(--waves-ring-quality)"}
         />
         <KpiCard
-          label="Not QA-scored"
+          label="Not scored"
           value={fmt(s.unscored)}
           color={s.unscored ? "var(--waves-ring-gold)" : "var(--waves-ring-quality)"}
         />
@@ -5387,7 +5387,7 @@ function BySiteTab() {
             <THead>
               <TR>
                 <TH>Site</TH>
-                <TH>Lane</TH>
+                <TH>Service</TH>
                 <TH className="text-right u-nums">Calls</TH>
                 <TH className="text-right u-nums">Missed</TH>
                 <TH className="text-right u-nums">Form leads</TH>
@@ -5403,7 +5403,7 @@ function BySiteTab() {
                     {s.domain}
                     {s.kind === "hub" && hubChip}
                   </TD>
-                  <TD data-label="Lane" className="text-ink-secondary">{s.lane}</TD>
+                  <TD data-label="Service" className="text-ink-secondary">{s.lane}</TD>
                   <TD data-label="Calls" className="text-right u-nums">{cell(s.calls)}</TD>
                   <TD data-label="Missed"
                     style={{
@@ -5669,7 +5669,7 @@ function AnalyticsTab() {
   const dmStatus = (config) => {
     if (config?.configured)
       return dm.liveUploadsAllowed ? "Live-ready" : "Validate-only";
-    if (config?.missing?.length) return "Needs config";
+    if (config?.missing?.length) return "Needs setup";
     return "Checking";
   };
   const dmTone = (config) => (config?.configured ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)");

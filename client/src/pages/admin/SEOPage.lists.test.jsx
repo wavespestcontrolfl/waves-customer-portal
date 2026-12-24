@@ -225,6 +225,7 @@ describe("Sites", () => {
     expect(screen.getByText("Other lines")).toBeInTheDocument();
     expect(screen.getByText("Other lead sources")).toBeInTheDocument();
     expect(screen.getByText("Hub")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Service" })).toBeInTheDocument();
     expect(screen.queryByText(/fleet domain/)).not.toBeInTheDocument();
   });
 });
@@ -239,6 +240,17 @@ describe("Analytics", () => {
     renderPage("?view=analytics");
     await screen.findByText("Traffic sources");
   };
+
+  it("says a conversion upload needs setup in plain words", async () => {
+    const unset = { configured: false, missing: ["EXAMPLE_SETTING"], candidates: {} };
+    answer({
+      "/admin/analytics/local-performance": { profiles: [{ id: "office-one", name: "Example Office", gbp: {}, ga4: {}, crm: {} }], warnings: [], blended: {} },
+      "/admin/analytics/data-manager/readiness": { liveUploadsAllowed: false, warnings: [], conversions: { qualified_lead: unset, completed_job_revenue: unset } },
+    });
+    renderPage("?view=analytics");
+    expect((await screen.findAllByText(/Needs setup/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Needs config/)).not.toBeInTheDocument();
+  });
 
   it("opens the traffic sources on twenty rows and loads the rest", async () => {
     await open();
@@ -436,7 +448,8 @@ describe("Links, switch names", () => {
       "/admin/backlink-agent/policy": { gateOn: false, policy: {}, rows: [] },
     });
     renderPage("?view=backlinks&linksTab=agent");
-    expect(await screen.findByText("Automatic link work is off — nothing parks until it is on")).toBeInTheDocument();
+    expect(await screen.findByText("Automatic link work is off")).toBeInTheDocument();
+    expect(screen.getByText("Link approval rules")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/GATE_/);
   });
 
