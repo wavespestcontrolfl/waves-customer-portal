@@ -378,6 +378,19 @@ suite('the glasses pass and the money of a long answer', () => {
       expect(call).not.toHaveBeenCalled();
     });
 
+    test('a tool that ran out of this money is not broken: the breaker for everybody stays closed', async () => {
+      const { recordToolOutcome } = require('../services/intelligence-bar/outcomes');
+      const breaker = { recordFailure: jest.fn(), recordSuccess: jest.fn() };
+      const drafted = () => Spend.payForCall(params, async () => message()).catch((err) => ({ error: err.message })); // as the email and text drafts do
+      await inWallet(async () => {
+        await spent(24);
+        expect(recordToolOutcome(breaker, await drafted())).toBe('refusal');
+      });
+      expect(breaker.recordFailure).not.toHaveBeenCalled();
+      Wallet.within({ state: 'open' }, () => expect(recordToolOutcome(breaker, { error: 'really broken' })).toBe('failure'));
+      expect(recordToolOutcome(breaker, { failed: true })).toBe('failure'); // as the route does for a tool that threw
+    });
+
     test('a call with its own time limit is tried once, so it counts once', async () => {
       const create = jest.fn(async () => message());
       const { callAnthropic } = require('../services/llm/call');

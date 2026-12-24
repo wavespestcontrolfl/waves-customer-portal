@@ -4545,7 +4545,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
             }
           } catch (err) {
             logger.error(`[intelligence-bar] Tool ${toolUse.name} threw:`, err);
-            adminToolBreaker.recordFailure();
+            recordToolOutcome(adminToolBreaker, { failed: true });
             result = { error: err.message || 'Tool execution failed' };
             failed = true;
             errorMessage = err.message;
