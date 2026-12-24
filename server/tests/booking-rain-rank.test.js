@@ -93,6 +93,9 @@ describe('catalog identity beats the words in a name', () => {
     ['waves_assessment', null, 'ok'],
     ['bed_bug_treatment', 'bed_bug', 'ok'],
     ['german_roach', null, 'ok'],
+    // Owner 2026-12-24: flea is inside work, like cockroach; tick keeps its own outdoor key.
+    ['flea_tick', 'flea', 'ok'],
+    ['tick_control', null, 'outdoor'],
     ['vehicle_german_roach', 'cockroach', 'ok'],
     ['vehicle_roach_addon', null, 'skip'],
     ['rodent_bait_quarterly', 'rodent_bait_station', 'ok'],
@@ -118,6 +121,11 @@ describe('catalog identity beats the words in a name', () => {
     ['waveguard_membership', null, 'skip'],
   ])('key %s / type %s → %s', (key, type, cls) => {
     expect(rainClassOf(svc(key, type))).toBe(cls);
+  });
+
+  test('flea by name alone is inside work, unless the name says yard, lawn, exterior or tick', () => {
+    expect(rainClassOf('Flea Control Service')).toBe('ok');
+    for (const name of ['Flea & Tick Yard Treatment', 'Flea & Tick Control', 'Exterior Flea Spray', 'Lawn Flea Treatment']) expect(rainClassOf(name)).toBe('outdoor');
   });
 
   test('the identity decides even when the label says otherwise', () => {

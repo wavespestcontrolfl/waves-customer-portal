@@ -845,15 +845,9 @@ function paragraphForVisit(facts) {
 // ── Spray check ─────────────────────────────────────────────────────────────
 
 // Work the wind and rain cautions do not apply to (owner 2026-12-24: "wind caution doesn't apply to inside work"): the
-// services rain-fit.js classes rain-OK (cockroach, bed bug, rodent, inspections ...), and flea, which is inside work too
-// ("goes along with the cockroach"). Flea is named here, not on RAIN_OK_KEYS, so booking and rain-outs are unchanged.
-// Any other service, one with no known work included, keeps its cautions.
-function weatherExempt(service) {
-  const name = String(service?.name ?? service ?? '');
-  const serviceKey = service?.serviceKey || null;
-  if (serviceKey ? serviceKey === 'flea_tick' : /\bfleas?\b/i.test(name) && !/yard|exterior|outdoor|lawn/i.test(name)) return true;
-  return require('./scheduling/rain-fit').rainClassOf(service) === 'ok';
-}
+// services rain-fit.js classes rain-OK (cockroach, flea, bed bug, rodent, inspections ...). Any other service, one with
+// no known work included, keeps its cautions.
+const weatherExempt = (service) => require('./scheduling/rain-fit').rainClassOf(service) === 'ok';
 
 // The Waves rain rule of a product (owner 2026-10-26, D2 = A), for a tank spray whose label
 // has no rain rule: the weather rebooker's own classifier and table (reschedule-rules.js serviceSensitivity), the

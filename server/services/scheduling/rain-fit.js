@@ -46,8 +46,9 @@ const OUTDOOR = /exterior|exclu|mesh|seal|remediat|accepted|treat|liquid|spot|ap
 // Interior-only lanes whose catalog names say "treatment" without saying
 // "interior" (trace-eligibility.js: bed_bug, german_roach_knockdown,
 // Codex #6102 r9). Checked before the treatment words; "exterior" still wins.
-// "Cockroach Treatment Service" is inside work too (owner 2026-10-09).
-const INDOOR_TREATMENT = /bed ?bugs?|german (cock)?roach|cockroach treatment/i;
+// "Cockroach Treatment Service" is inside work too (owner 2026-10-09), and so is flea (owner 2026-12-24), unless the
+// name also says yard, lawn, outdoor or tick.
+const INDOOR_TREATMENT = /bed ?bugs?|german (cock)?roach|cockroach treatment|^(?!.*(yard|lawn|outdoor|tick)).*\bfleas?\b/i;
 
 function rainOkService(name) {
   if (/exterior/i.test(name)) return false;
@@ -78,6 +79,9 @@ const RAIN_OK_KEYS = new Set([
   // down outside under this key; the native roach knockdown, a perimeter
   // spray with its own key, stays outdoor.
   'cockroach_control',
+  // Flea Control Service, both treatments (owner 2026-12-24: "count flea as inside"; it "goes along with the
+  // cockroach"). The key also covers a visit with the optional outdoor flea spray. Tick has its own key and stays outdoor.
+  'flea_tick',
   // rodent checks and attic work (not trap setup, exclusion or station install)
   'rodent_bait_quarterly', 'rodent_monitoring',
   'rodent_trapping_followup', 'rodent_trapping_followup_3pack', 'rodent_trap_check_additional',
