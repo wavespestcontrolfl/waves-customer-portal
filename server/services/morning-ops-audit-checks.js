@@ -10,7 +10,7 @@ const { etDateString, addETDays, etParts, formatETDayDate } = require('../utils/
 const { toDateStr } = require('./auto-dispatch/dates');
 const { resolveGeo } = require('./auto-dispatch/geo');
 const { ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX, CONSULTATION_SERVICE_TYPE_SQL_REGEX } = require('./no-cost-visit-types');
-const { MONTHLY_LANE_SQL } = require('./billing-lane');
+const { MONTHLY_LANE_SQL, hasAuthoritativeZeroPrice } = require('./billing-lane');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { loadOwnerExceptionBrief, TRIAGE_REASON_LABELS, PROMISE_KIND_LABELS, safeSpokenCallerName } = require('./owner-exception-brief');
 const { realName } = require('./admin-alert-names');
@@ -118,7 +118,7 @@ async function checkUpcomingPrices(conn, nowDate, brief) {
     });
   }
   const zeroRes = await conn.raw(`
-    SELECT ss.id, ss.scheduled_date, ss.service_type, c.first_name, c.last_name
+    SELECT ss.id, ss.scheduled_date, ss.service_type, ss.estimated_price, ss.primary_line_price, c.first_name, c.last_name
     FROM scheduled_services ss
     JOIN customers c ON c.id = ss.customer_id
     WHERE ss.scheduled_date BETWEEN ? AND ?
@@ -133,9 +133,11 @@ async function checkUpcomingPrices(conn, nowDate, brief) {
       AND NOT (COALESCE(ss.service_type, '') ~* ?)
       AND NOT EXISTS (SELECT 1 FROM visit_billing_dispositions vbd WHERE vbd.scheduled_service_id = ss.id)
       AND c.active = true AND c.deleted_at IS NULL AND c.churned_at IS NULL
-    ORDER BY ss.scheduled_date ASC LIMIT 10
+    ORDER BY ss.scheduled_date ASC
   `, [today, d7, ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX, CONSULTATION_SERVICE_TYPE_SQL_REGEX]);
-  for (const r of zeroRes?.rows || []) {
+  // A visit made free on purpose is not a missing price.
+  const unpriced = (zeroRes?.rows || []).filter((r) => !hasAuthoritativeZeroPrice(r.estimated_price, r.primary_line_price)).slice(0, 10);
+  for (const r of unpriced) {
     const dt = ymd(r.scheduled_date);
     items.push({
       key: `zero-visit:${r.id}`,
@@ -292,6 +294,7 @@ async function checkChurnAndPins(conn, nowDate) {
 }
 
 // Bills listed in the failed-card line or the AutoPay line are left out, so one bill is listed once.
+// A bill made out to a payer is collected from the payer. One whose payer was set later stays, so that somebody chases it.
 async function lateBillItems(conn, today, nowDate) {
   const neverTried = (await loadNeverTriedBills(conn, nowDate)).map((bill) => bill.id);
   const overdueRes = await conn.raw(`
@@ -301,6 +304,7 @@ async function lateBillItems(conn, today, nowDate) {
     WHERE archived_at IS NULL
       AND status IN ('sent', 'viewed', 'overdue')
       AND GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0) > 0
+      AND payer_id IS NULL AND payer_statement_id IS NULL
       AND due_date < ?::date - INTERVAL '7 days' AND NOT ${declinedCardSql('invoices')}
       AND NOT (id = ANY(?::uuid[]))
   `, [today, neverTried]);
@@ -308,6 +312,7 @@ async function lateBillItems(conn, today, nowDate) {
   if (num(ov?.cnt) === 0) return [];
   return [{
     key: `overdue-invoices:${idHash(ov.ids)}`,
+    ids: String(ov.ids).split(','),
     bucket: 'office',
     title: `${ov.cnt} invoice${num(ov.cnt) === 1 ? '' : 's'} >7d past due (${fmtUsd(ov.open_total)})`,
     detail: 'Open Invoices to follow up on collections',
@@ -366,6 +371,7 @@ async function checkYesterdayCloseout(conn, nowDate) {
   if (num(uninv?.cnt) > 0) {
     items.push({
       key: `unbilled-completed:${idHash(uninv.ids)}`,
+      ids: String(uninv.ids).split(','),
       bucket: 'office',
       title: `${uninv.cnt} completed stop${num(uninv.cnt) === 1 ? '' : 's'} not invoiced (${fmtUsd(uninv.total)})`,
       detail: 'Billable completed visits in last 60 days missing invoice',
@@ -387,6 +393,7 @@ async function checkPaymentsAndQuotes(conn, nowDate, loadDrafts = loadActionable
     const total = drafts.reduce((sum, d) => sum + num(d.oneTimeTotal || d.annualTotal || d.monthlyTotal), 0);
     items.push({
       key: `unsent-drafts:${idHash(ids)}`,
+      ids: ids.split(','),
       bucket: 'adam',
       title: `${drafts.length} unsent quote draft${drafts.length === 1 ? '' : 's'} >24h (${fmtUsd(total)})`,
       detail: 'Review and send or archive in Estimates',
@@ -924,6 +931,7 @@ module.exports = {
   runMorningOpsChecks,
   _private: {
     runCheck,
+    checkUpcomingPrices,
     checkRouteFillSetting,
     checkYesterdayCloseout,
     checkUnmarkedPlanRoots,

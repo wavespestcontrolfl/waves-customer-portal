@@ -33,6 +33,8 @@ const usd = (n) => `$${Math.round(num(n)).toLocaleString('en-US')}`;
 const usdCents = (n) => `$${num(n).toFixed(2)}`;
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const hashIds = (ids) => crypto.createHash('sha1').update(ids.map(String).sort().join(',')).digest('hex').slice(0, 10);
+// One line for several records: its ids say which of them the email has shown before.
+const groupOf = (name, ids) => ({ key: `${name}:${hashIds(ids)}`, ids: ids.map(String) });
 const didNotReport = () => Object.assign(new Error('did not report'), { code: 'did not report' });
 const etMidnight = (day) => parseETDateTime(`${day}T00:00`);
 const shortDay = (day) => formatETDayDate(parseETDateTime(`${day}T12:00`)).replace(/^[A-Za-z]+,\s*/, '');
@@ -67,7 +69,8 @@ async function checkDeclinedCards(conn) {
   const total = rows.reduce((sum, r) => sum + num(r.open_total), 0);
   return {
     items: [{
-      key: `declined-cards:${hashIds(rows.map((r) => r.id))}`,
+      ...groupOf('declined-cards', rows.map((r) => r.id)),
+      ids: rows.map((r) => r.id),
       bucket: 'office',
       title: `${plural(rows.length, 'bill')} still open after the saved card or bank account failed (${usd(total)})`,
       detail: 'Payment refused. Get a new card or another way to pay',
@@ -124,7 +127,7 @@ async function checkReviewWaits(conn, nowDate) {
   const lowest = Math.min(...rows.map((r) => num(r.star_rating)));
   return {
     items: [{
-      key: `review-waits:${hashIds(rows.map((r) => r.id))}`,
+      ...groupOf('review-waits', rows.map((r) => r.id)),
       bucket: 'adam',
       title: `${plural(rows.length, 'Google review')} with no reply for over ${REVIEW_WAIT_DAYS} days`,
       detail: `Lowest: ${plural(lowest, 'star')}`,
@@ -143,7 +146,7 @@ async function checkPaidLeadWaits(conn, nowDate, loadCallbacks = paidCallbacks) 
   if (!rows.length) return { items: [] };
   return {
     items: [{
-      key: `paid-lead-waits:${hashIds(rows.map((r) => r.callId))}`,
+      ...groupOf('paid-lead-waits', rows.map((r) => r.callId)),
       bucket: 'office',
       title: `${plural(rows.length, 'paid ad lead waits', 'paid ad leads wait')} over ${PAID_LEAD_WAIT_HOURS} hours for a call back`,
       detail: `Oldest: ${rows[0].campaign}, due ${shortDay(etDateString(new Date(rows[0].dueAt)))}`,
@@ -177,7 +180,7 @@ module.exports = {
   num,
   usd,
   plural,
-  hashIds,
+  groupOf,
   didNotReport,
   declinedCardSql,
   checkDeclinedCards,
