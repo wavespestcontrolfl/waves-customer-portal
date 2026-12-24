@@ -36,8 +36,8 @@ const MODELS = require('../config/models');
 const CANARY_ROUTES = [
   { key: 'smsDraftDefault', route: MODELS.ROUTES.smsDraftDefault, laneId: 'sms_canary_default' },
   { key: 'smsDraftSaveSale', route: MODELS.ROUTES.smsDraftSaveSale, laneId: 'sms_canary_save_sale' },
-  // smsToneRewrite is intentionally not probed: same provider+model as
-  // smsDraftSaveSale, so its canary would be a duplicate request.
+  // smsToneRewrite is not probed: staff tap it and see the result, and it
+  // falls back to OpenAI on its own.
 ];
 
 const CANARY_PROMPT = 'Health check. Reply with exactly: ok';

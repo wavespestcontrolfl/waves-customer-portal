@@ -112,6 +112,7 @@ export async function checkGlassesCapability() {
     if (passiveState.handler === handler) {
       passiveState.glassesCap = supported;
       passiveState.stopPhotos = supported && res.capabilities.includes('glassesStopPhotos');
+      passiveState.commands = supported && res.capabilities.includes('glassesCommands');
       passiveState.capPromise = null;
       if (supported && !passiveState.unsubEvents) passiveState.unsubEvents = bindPassiveListeners(handler);
     }
@@ -123,6 +124,10 @@ export async function checkGlassesCapability() {
 
 /** App 1.12 and newer: a press of the glasses' button saves a photo to the visit on site. Known once checkGlassesCapability() has answered. */
 export const pressSavesPhotoSync = () => Boolean(syncPassiveHandler() && passiveState.stopPhotos);
+
+/** App 1.15 and newer: a hold of the glasses' button can be a command (wavesAdminGlassesPass.js). */
+export const takesGlassesCommands = async () => Boolean(await checkGlassesCapability() && passiveState.commands);
+export const handGlassesPass = (pass) => requestNative(GLASSES_EVENT, { type: 'glassesSetPass', pass }, 5000);
 
 export const getGlassesStatus = () => {
   const handler = syncPassiveHandler();

@@ -3,6 +3,8 @@ import { UiSurface } from "../ui";
 import { visitProductRates } from "../../lib/visit-product-rates";
 import { fillAmounts, pestTankPlan } from "../../lib/pest-tank-plan";
 import { gallonsText, pickedFeetByStop, pickerFeet, shownFeetByStop, tankFills } from "../../lib/pest-tanks";
+import useHomeFeetSave from "../../hooks/useHomeFeetSave";
+import { adminFetch } from "../../utils/admin-fetch";
 import ProductName from "./ProductName";
 import { IfSeenRow, Line, MUTED, RED, Row, Section, SoldRow, TankPicker, colorsFrom } from "./TreeShrubMixSheet";
 // A general pest stop as orders, like the tree & shrub one. A product's name opens its sheet; `children` are the cards of a stop with no tank plan.
@@ -42,9 +44,19 @@ function sortProducts(card, plan) {
   return { sold: card.products.filter((product) => product.governed), added: rest.filter(isAdded), ifSeen: rest.filter((product) => !isAdded(product)) };
 }
 
-export function usePickedHomeFeet(service) {
+const saveHomeFeet = (visitId, feet) => adminFetch(`/admin/dispatch/${visitId}/home-feet`, { method: "POST", body: JSON.stringify({ feet }) });
+
+/** The feet picked for this stop. A size that corrects the one on file is kept for the home. */
+export function usePickedHomeFeet(service, save = saveHomeFeet) {
   const [, redraw] = useState();
-  return { picked: pickedFeetByStop.get(service?.id) ?? null, onPick: (feet) => redraw(pickedFeetByStop.set(service?.id, feet) && {}) };
+  const { kept, keep } = useHomeFeetSave(service?.id, (feet) => save(service.id, feet));
+  const picked = pickedFeetByStop.get(service?.id) ?? null;
+  const onPick = (feet, { onFile = false } = {}) => {
+    // The size already on file is saved only when it puts back one tapped before.
+    if (!onFile || picked != null) keep(feet);
+    redraw(pickedFeetByStop.set(service?.id, feet) && {});
+  };
+  return { picked, onPick, kept };
 }
 
 function TankStep({ title, tank, card, aside, above }) {
@@ -62,12 +74,18 @@ function TankStep({ title, tank, card, aside, above }) {
   );
 }
 
-export default function PestMixSheet({ card, colors, picked = null, onPick, children }) {
+export default function PestMixSheet({ card, colors, picked = null, onPick, kept = null, children }) {
   const [spot, setSpot] = useState(SPOT_TANKS[0]);
   const plan = pestTankPlan(card, picked);
   useEffect(() => { if (plan) shownFeetByStop.set(card.serviceId, plan.feet); });
   if (!plan) return children;
   const { sold, added, ifSeen } = sortProducts(card, plan);
+  const sizes = (
+    <>
+      <TankPicker label="Feet around the home" unit="ft" tanks={pickerFeet(plan.homeFeet)} gallons={plan.feet} onPick={(feet) => onPick(feet, { onFile: plan.homeKnown && feet === plan.homeFeet })} />
+      {kept && <div role="status" style={{ ...MUTED, marginBottom: 8 }}>{kept}</div>}
+    </>
+  );
   const mixes = ifSeen.some((product) => visitProductRates(card.protocol, product).some((rate) => rate.tank));
   return (
     <UiSurface density="touch" style={{ ...colorsFrom(colors), fontSize: 16, color: "var(--mix-text)", marginTop: 14 }}>
@@ -77,7 +95,7 @@ export default function PestMixSheet({ card, colors, picked = null, onPick, chil
           title={plan.tanks.length > 1 ? `${index + 1}. ${tank.name}` : tank.name}
           tank={tank}
           card={card}
-          {...(index === 0 && { aside: plan.size, above: <TankPicker label="Feet around the home" unit="ft" tanks={pickerFeet(plan.homeFeet)} gallons={plan.feet} onPick={onPick} /> })}
+          {...(index === 0 && { aside: plan.size, above: sizes })}
         />
       ))}
       {plan.skip.length > 0 && (

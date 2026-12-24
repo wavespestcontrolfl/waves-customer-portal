@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import './AutonomousContentReviewPage';
 import BlogPage from './BlogPage';
@@ -22,17 +22,6 @@ function item(id = 'blog-1') {
     review_actions: id === 'other-1'
       ? { can_approve_named_competitor: true, can_requeue: true, can_dismiss: true }
       : { can_approve_named_competitor: false, can_requeue: false, can_dismiss: false },
-  };
-}
-function linkItem(id = 'link-1', detailRevision = 1) {
-  return {
-    id,
-    anchor_text: id,
-    status: 'failed',
-    target_url: `/target/${id}`,
-    source_url: `/source/${id}`,
-    reviewer_notes: `Link detail revision ${detailRevision}`,
-    review_actions: { can_requeue: true, can_verify_now: true, can_dismiss: true },
   };
 }
 beforeEach(() => {
@@ -158,27 +147,19 @@ describe('Autopilot views', () => {
 });
 
 describe('empty values', () => {
-  it('leaves out what a run or link does not have instead of showing a dash', async () => {
+  it('leaves out what a run does not have instead of showing a dash', async () => {
     const original = fetch.getMockImplementation();
     const bare = { id: 'bare', action_type: 'refresh_existing_blog', status: 'pending', run: null, draft: {}, review_actions: {} };
-    const link = { id: 'link-1', anchor_text: 'ant help', status: 'pr_open', target_http_status: 200, target_indexable: false, failure_reason: 'Could not read ant_help.md', review_actions: {} };
     fetch.mockImplementation(async (url, opts) => {
       let data;
       if (url.includes('/review?')) data = { items: [bare], total: 1 };
       else if (url.includes('/review/')) data = { item: bare };
-      else if (url.includes('/internal-links?')) data = { items: [link] };
-      else if (url.includes('/internal-links/')) data = { item: link };
       return data ? { ok: true, json: async () => data } : original(url, opts);
     });
     const { container } = render(<Autopilot />);
     await screen.findByText('Untitled run');
     expect(screen.getByText('not scored')).toBeTruthy();
     expect(container.textContent).not.toMatch(/—|Keyword|Score \d/);
-    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    expect(await screen.findByText('HTTP 200 · indexable no')).toBeTruthy();
-    expect(screen.getByText('Could not read ant_help.md')).toBeTruthy();
-    expect(screen.getAllByText('pr open')).toHaveLength(2);
-    expect(container.textContent).not.toMatch(/—|canonical|Verified\s*$/);
   });
 });
 
@@ -200,20 +181,6 @@ describe('review regressions', () => {
     expect(screen.getByLabelText('Reviewer note (optional)').value).toBe('First record note');
     fireEvent.click(screen.getByText('Seasonal ants other-2'));
     await waitFor(() => expect(screen.queryByDisplayValue('First record note')).toBeNull());
-  });
-
-  it('clears link notes when switching tasks', async () => {
-    const original = fetch.getMockImplementation();
-    const links = ['link-1', 'link-2'].map(id => ({ id, anchor_text: id, status: 'failed', review_actions: { can_requeue: true } }));
-    fetch.mockImplementation(async (url, opts) => url.includes('/internal-links')
-      ? { ok: true, json: async () => url.includes('?') ? { items: links } : { item: links.find(it => url.endsWith(it.id)) } }
-      : original(url, opts));
-    render(<Autopilot />);
-    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    const note = await screen.findByLabelText('Reviewer note (optional)');
-    fireEvent.change(note, { target: { value: 'Link one note' } });
-    fireEvent.click(screen.getByText('link-2'));
-    await waitFor(() => expect(screen.getByLabelText('Reviewer note (optional)').value).toBe(''));
   });
 
   it.each([
@@ -250,7 +217,7 @@ describe('review regressions', () => {
 });
 
 describe('activity observability', () => {
-  it.each([['Links', '/internal-links'], ['Impact', '/autonomous/impact']])('preserves %s errors during background blog polling', async (tab, endpoint) => {
+  it.each([['Impact', '/autonomous/impact']])('preserves %s errors during background blog polling', async (tab, endpoint) => {
     const original = fetch.getMockImplementation();
     fetch.mockImplementation((url, opts) => url.includes(endpoint)
       ? Promise.reject(new Error(`${tab} unavailable`)) : original(url, opts));
@@ -370,7 +337,7 @@ describe('slow and failed detail refresh', () => {
     expect(screen.getByLabelText('Reviewer note (optional)').value).toBe('Keep this note');
   });
 
-  it('shows a failed query alongside an earlier decision failure', async () => {
+  it('a failed query clears the run, and with it the refusal shown beside its buttons', async () => {
     render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
@@ -383,8 +350,9 @@ describe('slow and failed detail refresh', () => {
     fetch.mockImplementation((url, opts) => url.includes('/review?')
       ? Promise.reject(new Error('Query failed')) : original(url, opts));
     fireEvent.change(screen.getByRole('combobox', { name: 'Activity status' }), { target: { value: 'expired' } });
-    await screen.findByText('Decision failed · Query failed');
+    await screen.findByText('Query failed');
     expect(screen.queryByText('Full draft revision 1')).toBeNull();
+    expect(screen.queryByText('Decision failed')).toBeNull();
   });
 });
 
@@ -501,289 +469,62 @@ describe('3916 follow-ups', () => {
   });
 });
 
-describe('internal-link refresh ownership', () => {
-  it('keeps failed link actions visible while read errors independently recover', async () => {
-    const original = fetch.getMockImplementation();
-    let listFailure = '';
-    let actionCalls = 0;
-    let finishNextAction;
-    fetch.mockImplementation((url, opts) => {
-      if (url.includes('/internal-links/link-1/decision')) {
-        actionCalls += 1;
-        if (actionCalls === 1) return Promise.reject(new Error('Link action failed'));
-        return new Promise((resolve) => { finishNextAction = resolve; });
-      }
-      if (url.includes('/internal-links?')) {
-        if (listFailure) return Promise.reject(new Error(listFailure));
-        return Promise.resolve({ ok: true, json: async () => ({ items: [linkItem('link-1')] }) });
-      }
-      if (url.endsWith('/internal-links/link-1')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-1') }) });
-      }
-      return original(url, opts);
-    });
+describe('answers beside the decision buttons', () => {
+  const hold = (id) => ({ ...item(id), skip_reason: 'named_competitor_publish_interrupted',
+    review_actions: { can_requeue: false, can_dismiss: true, can_approve_named_competitor: false } });
+  const holdFetch = (ids) => async (url, opts) => {
+    if (opts?.method === 'POST') return { ok: false, status: 409, statusText: 'Conflict', clone() { return this; }, json: async () => ({ error: 'This run changed. Reload and decide again.' }) };
+    let data = { items: [], counts: {}, totals: {} };
+    if (url.includes('/autonomous/review?')) data = { items: ids.map(hold), total: ids.length };
+    else if (url.includes('/autonomous/review/')) data = { item: hold(url.split('/').at(-1)) };
+    return { ok: true, json: async () => data };
+  };
 
+  it('a refused Dismiss on Content says why, inside the same group as the button', async () => {
+    fetch.mockImplementation(holdFetch(['blog-1']));
     render(<Autopilot />);
-    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    await screen.findByText('Link detail revision 1');
-    fireEvent.click(screen.getByRole('button', { name: 'Requeue' }));
-    await screen.findByText('Link action failed');
-
-    await resumeRefresh();
-    expect(screen.getByText('Link action failed')).toBeTruthy();
-
-    listFailure = 'Link read failed';
-    await resumeRefresh();
-    expect(screen.getByText('Link action failed · Link read failed')).toBeTruthy();
-
-    listFailure = '';
-    await resumeRefresh();
-    expect(screen.getByText('Link action failed')).toBeTruthy();
-    expect(screen.queryByText('Link read failed')).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
-    await waitFor(() => expect(finishNextAction).toBeTypeOf('function'));
-    expect(screen.queryByText('Link action failed')).toBeNull();
-    await act(async () => finishNextAction({
-      ok: true,
-      json: async () => ({ item: linkItem('link-1', 2) }),
-    }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    const refusal = await screen.findByRole('alert');
+    expect(refusal.textContent).toBe('This run changed. Reload and decide again.');
+    expect(refusal.parentElement.contains(screen.getByRole('button', { name: 'Dismiss' }))).toBe(true);
+    // It is not a failed read: no Retry is offered for it.
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 
-  it('keeps a blurred dirty link note and selection when a background poll no longer contains it', async () => {
-    const original = fetch.getMockImplementation();
-    let links = [linkItem('link-1')];
-    fetch.mockImplementation((url, opts) => {
-      if (url.includes('/internal-links?')) {
-        return Promise.resolve({ ok: true, json: async () => ({ items: links }) });
-      }
-      if (url.endsWith('/internal-links/link-1')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-1') }) });
-      }
-      if (url.endsWith('/internal-links/link-2')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-2', 2) }) });
-      }
-      return original(url, opts);
-    });
-
+  it('a refusal stays with its own run: another run does not show it, reopening the run does', async () => {
+    fetch.mockImplementation(holdFetch(['blog-1', 'blog-2']));
     render(<Autopilot />);
-    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    await screen.findByText('Link detail revision 1');
-    const note = screen.getByLabelText('Reviewer note (optional)');
-    fireEvent.change(note, { target: { value: 'Keep this link note' } });
-    note.blur();
-
-    links = [linkItem('link-2', 2)];
-    await resumeRefresh();
-    expect(screen.getByText('Link detail revision 1')).toBeTruthy();
-    expect(screen.getByDisplayValue('Keep this link note')).toBeTruthy();
-    expect(screen.queryByText('Link detail revision 2')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: /Seasonal ants blog-2 / }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: /Seasonal ants blog-1 / }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
   });
 
-  it('keeps a link note typed after its background poll has started', async () => {
-    const original = fetch.getMockImplementation();
-    let listReads = 0;
-    let finishPoll;
-    fetch.mockImplementation((url, opts) => {
-      if (url.includes('/internal-links?')) {
-        listReads += 1;
-        if (listReads === 2) return new Promise((resolve) => { finishPoll = resolve; });
-        return Promise.resolve({ ok: true, json: async () => ({ items: [linkItem('link-1')] }) });
-      }
-      if (url.endsWith('/internal-links/link-1')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-1') }) });
-      }
-      return original(url, opts);
-    });
-
+  it('a refusal that arrives after another run was opened is not shown on that run', async () => {
+    const reads = holdFetch(['blog-1', 'blog-2']);
+    let refuse;
+    fetch.mockImplementation((url, opts) => opts?.method === 'POST'
+      ? new Promise((_, reject) => { refuse = () => reject(new Error('Too late')); }) : reads(url, opts));
     render(<Autopilot />);
-    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    await screen.findByText('Link detail revision 1');
-    act(() => { window.dispatchEvent(new Event('online')); });
-    await waitFor(() => expect(finishPoll).toBeTypeOf('function'));
-
-    const note = screen.getByLabelText('Reviewer note (optional)');
-    fireEvent.change(note, { target: { value: 'Typed during the poll' } });
-    note.blur();
-    await act(async () => finishPoll({
-      ok: true,
-      json: async () => ({ items: [linkItem('link-2', 2)] }),
-    }));
-
-    expect(screen.getByText('Link detail revision 1')).toBeTruthy();
-    expect(screen.getByDisplayValue('Typed during the poll')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(refuse).toBeTypeOf('function'));
+    fireEvent.click(screen.getByRole('button', { name: /Seasonal ants blog-2 / }));
+    await act(async () => refuse());
+    expect(screen.getByRole('button', { name: /Seasonal ants blog-2 / }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Seasonal ants blog-1 / }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Too late');
   });
+});
 
-  it('allows a later poll to change selection after the dirty link note is cleared', async () => {
-    const original = fetch.getMockImplementation();
-    let links = [linkItem('link-1')];
-    fetch.mockImplementation((url, opts) => {
-      if (url.includes('/internal-links?')) {
-        return Promise.resolve({ ok: true, json: async () => ({ items: links }) });
-      }
-      if (url.endsWith('/internal-links/link-1')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-1') }) });
-      }
-      if (url.endsWith('/internal-links/link-2')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-2', 2) }) });
-      }
-      return original(url, opts);
-    });
-
+describe('retired Links view', () => {
+  it('is not offered and its endpoint is not read', async () => {
     render(<Autopilot />);
-    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    await screen.findByText('Link detail revision 1');
-    const note = screen.getByLabelText('Reviewer note (optional)');
-    fireEvent.change(note, { target: { value: 'Temporary note' } });
-    links = [linkItem('link-2', 2)];
+    await screen.findByText('Full draft revision 1');
+    expect(within(screen.getByRole('navigation', { name: 'Autopilot view' })).getAllByRole('button').map((node) => node.textContent)).toEqual(['Content', 'Review', 'Impact']);
     await resumeRefresh();
-    expect(screen.getByText('Link detail revision 1')).toBeTruthy();
-
-    fireEvent.change(note, { target: { value: '' } });
-    await resumeRefresh();
-    expect(await screen.findByText('Link detail revision 2')).toBeTruthy();
-    expect(screen.queryByText('Link detail revision 1')).toBeNull();
-  });
-
-  it('refetches retained link detail after a background list poll', async () => {
-    const original = fetch.getMockImplementation();
-    let linkRevision = 1;
-    fetch.mockImplementation((url, opts) => {
-      if (url.includes('/internal-links?')) {
-        return Promise.resolve({ ok: true, json: async () => ({ items: [linkItem('link-1', linkRevision)] }) });
-      }
-      if (url.endsWith('/internal-links/link-1')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-1', linkRevision) }) });
-      }
-      return original(url, opts);
-    });
-
-    render(<Autopilot />);
-    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    await screen.findByText('Link detail revision 1');
-
-    linkRevision = 2;
-    await resumeRefresh();
-    expect(await screen.findByText('Link detail revision 2')).toBeTruthy();
-    expect(screen.queryByText('Link detail revision 1')).toBeNull();
-    expect(fetch.mock.calls.filter(([url]) => url.endsWith('/internal-links/link-1'))).toHaveLength(2);
-  });
-
-  it('does not let a stale polled detail overwrite a changed link selection', async () => {
-    const original = fetch.getMockImplementation();
-    let linkOneReads = 0;
-    let finishStaleDetail;
-    fetch.mockImplementation((url, opts) => {
-      if (url.includes('/internal-links?')) {
-        return Promise.resolve({ ok: true, json: async () => ({ items: [linkItem('link-1'), linkItem('link-2')] }) });
-      }
-      if (url.endsWith('/internal-links/link-1')) {
-        linkOneReads += 1;
-        if (linkOneReads === 2) {
-          return new Promise((resolve) => { finishStaleDetail = resolve; });
-        }
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-1') }) });
-      }
-      if (url.endsWith('/internal-links/link-2')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-2', 2) }) });
-      }
-      return original(url, opts);
-    });
-
-    render(<Autopilot />);
-    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    await screen.findByText('Link detail revision 1');
-    await resumeRefresh();
-    await waitFor(() => expect(finishStaleDetail).toBeTypeOf('function'));
-
-    fireEvent.click(screen.getByText('link-2'));
-    expect(await screen.findByText('Link detail revision 2')).toBeTruthy();
-    await act(async () => finishStaleDetail({
-      ok: true,
-      json: async () => ({ item: { ...linkItem('link-1', 9), reviewer_notes: 'Stale link detail' } }),
-    }));
-    expect(screen.getByText('Link detail revision 2')).toBeTruthy();
-    expect(screen.queryByText('Stale link detail')).toBeNull();
-  });
-
-  it('does not apply a completed link action to a newer selection', async () => {
-    const original = fetch.getMockImplementation();
-    let finishAction;
-    fetch.mockImplementation((url, opts) => {
-      if (url.includes('/internal-links/link-1/decision')) {
-        return new Promise((resolve) => { finishAction = resolve; });
-      }
-      if (url.includes('/internal-links?')) {
-        return Promise.resolve({ ok: true, json: async () => ({ items: [linkItem('link-1'), linkItem('link-2', 2)] }) });
-      }
-      if (url.endsWith('/internal-links/link-1')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-1') }) });
-      }
-      if (url.endsWith('/internal-links/link-2')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem('link-2', 2) }) });
-      }
-      return original(url, opts);
-    });
-
-    render(<Autopilot />);
-    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    await screen.findByText('Link detail revision 1');
-    fireEvent.click(screen.getByRole('button', { name: 'Requeue' }));
-    await waitFor(() => expect(finishAction).toBeTypeOf('function'));
-
-    fireEvent.click(screen.getByText('link-2'));
-    await screen.findByText('Link detail revision 2');
-    fireEvent.change(screen.getByLabelText('Reviewer note (optional)'), {
-      target: { value: 'Note for link two' },
-    });
-
-    await act(async () => finishAction({
-      ok: true,
-      json: async () => ({ item: { ...linkItem('link-1', 9), reviewer_notes: 'Actioned link one' } }),
-    }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Requeue' }).disabled).toBe(false));
-    expect(screen.getByText('Link detail revision 2')).toBeTruthy();
-    expect(screen.queryByText('Actioned link one')).toBeNull();
-    expect(screen.getByDisplayValue('Note for link two')).toBeTruthy();
-  });
-
-  it('releases an invalidated foreground link retry when its mutation fails', async () => {
-    const original = fetch.getMockImplementation();
-    let listMode = 'normal';
-    let finishRetry;
-    fetch.mockImplementation((url, opts) => {
-      if (url.includes('/internal-links/link-1/decision')) {
-        return Promise.reject(new Error('Link decision failed'));
-      }
-      if (url.includes('/internal-links?')) {
-        if (listMode === 'fail') return Promise.reject(new Error('Links poll failed'));
-        if (listMode === 'pending') return new Promise((resolve) => { finishRetry = resolve; });
-        return Promise.resolve({ ok: true, json: async () => ({ items: [linkItem()] }) });
-      }
-      if (url.endsWith('/internal-links/link-1')) {
-        return Promise.resolve({ ok: true, json: async () => ({ item: linkItem() }) });
-      }
-      return original(url, opts);
-    });
-
-    render(<Autopilot />);
-    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    await screen.findByText('Link detail revision 1');
-
-    listMode = 'fail';
-    await resumeRefresh();
-    await screen.findByText('Links poll failed');
-    listMode = 'pending';
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(finishRetry).toBeTypeOf('function'));
-    expect(screen.getByText('Loading…')).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Requeue' }));
-    await screen.findByText('Link decision failed');
-    expect(screen.queryByText('Loading…')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Retry' }).disabled).toBe(false);
-
-    await act(async () => finishRetry({ ok: true, json: async () => ({ items: [linkItem()] }) }));
-    expect(screen.getByText('Link decision failed')).toBeTruthy();
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('internal-links'))).toBe(false);
   });
 });

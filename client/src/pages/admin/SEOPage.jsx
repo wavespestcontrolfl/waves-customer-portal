@@ -17,6 +17,7 @@ import { SourceLabel, sourceMark } from "../../components/admin/brandMarks";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { LINKS_SECTIONS, SEO_SECTIONS, resolveSeoView, seoSearch, seoUsageTab } from "./seo/seoSections";
+import { SeoLoad, SeoPaged, SeoSearchBox, useSeoPages, useSeoSearch } from "./seo/SeoLongList";
 import {
   ActionFeedback,
   Button,
@@ -687,25 +688,12 @@ const CHIP_COLORS = {
   LINKS: "var(--waves-ring-quality)",
   SCHEMA: "var(--text-secondary)",
 };
-const CHIP_MONTHS = [
-  "JAN",
-  "FEB",
-  "MAR",
-  "APR",
-  "MAY",
-  "JUN",
-  "JUL",
-  "AUG",
-  "SEP",
-  "OCT",
-  "NOV",
-  "DEC",
-];
-function chipDateLabel(date) {
-  const [, m, d] = String(date || "").split("-");
-  if (!m || !d) return date || "";
-  return `${parseInt(d, 10)} ${CHIP_MONTHS[parseInt(m, 10) - 1] || ""}`;
-}
+// A chip says what shipped in staff words, so the view needs no legend.
+const CHIP_WORDS = { META: "Title", CONTENT: "Content", LINKS: "Links", SCHEMA: "Schema" };
+const chipWord = (ann) => CHIP_WORDS[ann.type] || ann.type;
+const CHIP_DAY = { month: "short", day: "numeric" };
+// What the Monitor search reads: the page's site and address, and what shipped to it.
+const monitorText = (p) => `${p.page_url} ${(p.annotations || []).map(chipWord).join(" ")}`;
 function pagePath(url) {
   return String(url || "").replace(/^https?:\/\/[^/]+/i, "") || "/";
 }
@@ -727,7 +715,7 @@ function AnnotationChip({ ann }) {
       }}
       className="inline-block [padding:1px_7px] rounded-sm text-ui-body font-medium whitespace-nowrap"
     >
-      {ann.type} · {chipDateLabel(ann.date)}
+      {chipWord(ann)} · {formatETDateOnly(ann.date, CHIP_DAY)}
       {ann.count > 1 ? ` ×${ann.count}` : ""}
       {verdict}
     </span>
@@ -752,7 +740,7 @@ function beforeAfter(before, now, suffix = "") {
     </span>
   );
 }
-function MonitorTable({ title, rows, accent }) {
+function MonitorTable({ title, rows, count, accent }) {
   if (!rows.length) return null;
   return (
     <UiCard className="[padding:0px]">
@@ -762,7 +750,7 @@ function MonitorTable({ title, rows, accent }) {
         }}
         className="[padding:14px_16px] text-ui-body font-medium border-b border-hairline border-zinc-200"
       >
-        {title} ({rows.length})
+        {title} ({count})
       </div>
       <div className="overflow-x-auto">
         <Table layout="records" className="[width:100%] [border-collapse:collapse]">
@@ -786,7 +774,7 @@ function MonitorTable({ title, rows, accent }) {
                   <TD className="[max-width:420px]">
                     <div
                       title={p.page_url}
-                      className="text-zinc-900 overflow-hidden text-ellipsis whitespace-nowrap"
+                      className="text-zinc-900 overflow-hidden text-ellipsis whitespace-nowrap max-sm:whitespace-normal max-sm:[overflow-wrap:anywhere]"
                     >
                       {!isHub && (
                         <span className="text-ink-secondary text-ui-body">
@@ -853,6 +841,32 @@ function MonitorTable({ title, rows, accent }) {
     </UiCard>
   );
 }
+// The pages that moved: one search over the three tables, each table on its first twenty rows.
+function MonitorPages({ pages }) {
+  const search = useSeoSearch(pages, monitorText);
+  const wins = search.found.filter((p) => p.movement === "win");
+  // Pages that vanished from GSC entirely are the hardest losses — they
+  // share the Losses table, marked GONE.
+  const losses = search.found.filter(
+    (p) => p.movement === "loss" || p.movement === "lost",
+  );
+  const fresh = search.found.filter((p) => p.movement === "new");
+  return (
+    <>
+      <SeoSearchBox search={search} label="Search pages" none="No matching pages." />
+      <SeoPaged rows={wins}>{(shown) => <MonitorTable title="Position wins" rows={shown} count={wins.length} accent={"var(--waves-ring-quality)"} />}</SeoPaged>
+      <SeoPaged rows={losses}>{(shown) => <MonitorTable title="Position losses" rows={shown} count={losses.length} accent={"var(--waves-ring-alert)"} />}</SeoPaged>
+      <SeoPaged rows={fresh}>{(shown) => <MonitorTable title="New pages" rows={shown} count={fresh.length} />}</SeoPaged>
+      {!search.total && (
+        <UiCard className="[padding:40px] text-center">
+          <div className="text-ink-secondary">
+            No position movement past ±0.5 in this window.
+          </div>
+        </UiCard>
+      )}
+    </>
+  );
+}
 function RankingsMonitorTab() {
   const [period, setPeriod] = useState(90);
   const read = useSeoRead(() => adminFetch(`/admin/seo/rankings-monitor?period=${period}`), period);
@@ -894,13 +908,6 @@ function RankingsMonitorTab() {
     );
   const s = data.summary || {};
   const { current, prior } = data.window || {};
-  const wins = data.pages.filter((p) => p.movement === "win");
-  // Pages that vanished from GSC entirely are the hardest losses — they
-  // share the Losses table, marked GONE.
-  const losses = data.pages.filter(
-    (p) => p.movement === "loss" || p.movement === "lost",
-  );
-  const fresh = data.pages.filter((p) => p.movement === "new");
   const deltaSub = (delta, invert = false) => {
     if (delta == null || delta === 0) return null;
     const good = invert ? delta < 0 : delta > 0;
@@ -916,12 +923,6 @@ function RankingsMonitorTab() {
           {current?.from} → {current?.to} vs {prior?.from} → {prior?.to}
         </div>,
       )}
-      <div className="text-ui-body text-ink-secondary">
-        Google Search Console publishes data with a ~3 day lag — the most recent
-        days shown will be 2–3 days behind today. Chips mark shipped page
-        changes: META = title/description rewrite, CONTENT = refresh/new page,
-        LINKS = inbound internal links, SCHEMA = structured data.
-      </div>
       <div className="seo-kpi-grid-4 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(4,_1fr)] [gap:12px]">
         <KpiCard
           label="Clicks"
@@ -944,16 +945,7 @@ function RankingsMonitorTab() {
           sub={deltaSub(s.pages_tracked_delta)}
         />
       </div>
-      <MonitorTable title="Position wins" rows={wins} accent={"var(--waves-ring-quality)"} />
-      <MonitorTable title="Position losses" rows={losses} accent={"var(--waves-ring-alert)"} />
-      <MonitorTable title="New pages" rows={fresh} />
-      {wins.length + losses.length + fresh.length === 0 && (
-        <UiCard className="[padding:40px] text-center">
-          <div className="text-ink-secondary">
-            No position movement past ±0.5 in this window.
-          </div>
-        </UiCard>
-      )}
+      <MonitorPages pages={data.pages} />
     </div>
   );
 }
@@ -1299,7 +1291,7 @@ function BacklinkGapsPanel({ data }) {
   );
 }
 
-function LlmHeaderCard({ llmDash, llmError, llmScanning, handleLlmScan, canRunSeoActions, onRetry }) {
+function LlmHeaderCard({ llmDash, llmError, llmScanning, scanError, handleLlmScan, canRunSeoActions, onRetry }) {
   return (
     <UiCard className="p-6">
       <div className="flex justify-between [gap:16px] flex-wrap">
@@ -1331,6 +1323,7 @@ function LlmHeaderCard({ llmDash, llmError, llmScanning, handleLlmScan, canRunSe
         are excluded from rates. These API observations are directional;
         validate a sample in each consumer app.
       </p>
+      {scanError && <ActionFeedback error>{scanError}</ActionFeedback>}
       {llmError && (
         <Button
           onClick={onRetry}
@@ -1417,24 +1410,22 @@ function LlmBenchmarkCard({ llmDash }) {
 }
 
 function LlmCitedPagesCard({ llmDash }) {
+  const pages = useSeoPages(llmDash?.citedPageRanking?.pages);
   if (!(llmDash?.citedPageRanking)) return null;
   return (
     <UiCard className="p-6">
       <h3 className="text-ui-body text-zinc-900 font-medium [margin-top:0px]">
         Cited pages to win
       </h3>
-      <p className="text-ui-body text-ink-secondary [line-height:1.6] [margin-bottom:8px]">
-        Directory and article pages answer engines cite, ranked page by
-        page. First: pages cited in a current &ldquo;who should I
-        hire&rdquo; answer that does not name Waves. Since{" "}
-        {llmDash.citedPageRanking.since}.
+      <p className="text-ui-body text-ink-secondary [margin-bottom:8px]">
+        Since {llmDash.citedPageRanking.since}
       </p>
       {llmDash.citedPageRanking.pages.length === 0 ? (
         <p className="text-ui-body text-ink-secondary [margin-bottom:0px]">
           No directory or article pages cited in this window.
         </p>
       ) : (
-        llmDash.citedPageRanking.pages.map((p) => (
+        pages.shown.map((p) => (
           <div
             key={p.key}
             className="[padding:8px_0] border-b border-hairline border-zinc-200 text-ui-body"
@@ -1443,7 +1434,7 @@ function LlmCitedPagesCard({ llmDash }) {
               href={p.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-zinc-900 break-words"
+              className="text-zinc-900 [overflow-wrap:anywhere]"
             >
               {p.rank}. {p.url}
             </a>
@@ -1467,6 +1458,7 @@ function LlmCitedPagesCard({ llmDash }) {
           </div>
         ))
       )}
+      <SeoLoad pages={pages} className="[margin-top:12px]" />
       {llmDash.citedPageRanking.placements?.length > 0 && (
         <>
           <h4 className="text-ui-body text-zinc-900 font-medium [margin:16px_0_4px]">
@@ -1538,7 +1530,7 @@ function LlmCitedUrlHealthCard({ llmDash }) {
               href={b.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-zinc-900 break-words"
+              className="text-zinc-900 [overflow-wrap:anywhere]"
             >
               {b.url}
             </a>
@@ -1625,6 +1617,7 @@ function LlmEntityCard({ llmDash }) {
 }
 
 function LlmPlatformRow({ llmDash, data }) {
+  const rivals = useSeoPages(llmDash?.competitors);
   return (
     <div className="flex [gap:12px] flex-wrap">
       <UiCard className="p-6 [flex:1] [min-width:240px]">
@@ -1645,7 +1638,7 @@ function LlmPlatformRow({ llmDash, data }) {
               href={c.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-zinc-900 break-words [min-width:0px]"
+              className="text-zinc-900 [overflow-wrap:anywhere] [min-width:0px]"
             >
               {c.url}
             </a>
@@ -1662,7 +1655,7 @@ function LlmPlatformRow({ llmDash, data }) {
             None detected in measured answers.
           </p>
         )}
-        {(llmDash?.competitors || []).map((c) => (
+        {rivals.shown.map((c) => (
           <div
             key={c.name}
             className="flex [gap:12px] justify-between [padding:6px_0] text-ui-body text-zinc-900"
@@ -1671,12 +1664,14 @@ function LlmPlatformRow({ llmDash, data }) {
             <span>{c.count}</span>
           </div>
         ))}
+        <SeoLoad pages={rivals} className="[margin-top:8px]" />
       </UiCard>
     </div>
   );
 }
 
 function LlmRecentAnswersCard({ llmDash, data }) {
+  const answers = useSeoPages(llmDash?.grid);
   return (
     <UiCard className="p-6">
       <h3 className="text-ui-body font-medium text-zinc-900 [margin-top:0px]">
@@ -1687,7 +1682,7 @@ function LlmRecentAnswersCard({ llmDash, data }) {
           No observations for active queries yet.
         </p>
       )}
-      {(llmDash?.grid || []).map((m) => (
+      {answers.shown.map((m) => (
         <details
           key={`${m.query}::${m.llm_platform}::${m.model_version}`}
           className="[padding:12px_0] text-ui-body text-zinc-900 border-b border-hairline border-zinc-200"
@@ -1711,7 +1706,7 @@ function LlmRecentAnswersCard({ llmDash, data }) {
                 href={url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-zinc-900 break-words"
+                className="text-zinc-900 [overflow-wrap:anywhere]"
               >
                 {url}
               </a>
@@ -1724,14 +1719,15 @@ function LlmRecentAnswersCard({ llmDash, data }) {
           )}
         </details>
       ))}
+      <SeoLoad pages={answers} className="[margin-top:12px]" />
     </UiCard>
   );
 }
 
-function LlmMentionsPanel({ data, llmDash, llmError, llmScanning, handleLlmScan, canRunSeoActions, onRetry }) {
+function LlmMentionsPanel({ data, llmDash, ...header }) {
   return (
     <div className="flex flex-col [gap:12px] [min-width:0px]">
-      <LlmHeaderCard llmDash={llmDash} llmError={llmError} llmScanning={llmScanning} handleLlmScan={handleLlmScan} canRunSeoActions={canRunSeoActions} onRetry={onRetry} />
+      <LlmHeaderCard llmDash={llmDash} {...header} />
       <LlmBenchmarkCard llmDash={llmDash} />
       <LlmCitedUrlHealthCard llmDash={llmDash} />
       <LlmCitedPagesCard llmDash={llmDash} />
@@ -1750,7 +1746,7 @@ function LlmMentionsPanel({ data, llmDash, llmError, llmScanning, handleLlmScan,
         />
       </div>
       <details className="text-ui-body text-zinc-900">
-        <summary className="cursor-pointer [padding:10px_0]">
+        <summary className="cursor-pointer [padding:12px_0]">
           All managed queries and benchmark history
         </summary>
         <AeoRateTable
@@ -1850,12 +1846,12 @@ function CitationRow({ c, canEdit, editing, onToggle }) {
   const color = CITATION_STATUS_COLOR[c.status] || "var(--text-secondary)";
   const detail = citationDetail(c);
   return (
-    <div className="flex items-center [gap:10px] [padding:8px_0]">
+    <div className="flex flex-wrap justify-end items-center [gap:10px] [padding:8px_0]">
       <div
         style={{ background: color }}
         className="[width:8px] [height:8px] rounded-sm shrink-0"
       />
-      <div className="[flex:1] text-ui-body text-zinc-900">
+      <div className="[flex:1] max-sm:[flex-basis:calc(100%-18px)] min-w-0 [overflow-wrap:anywhere] text-ui-body text-zinc-900">
         {c.directory_name}
         {detail && (
           <div className="text-ui-body text-ink-secondary">{detail}</div>
@@ -1898,7 +1894,7 @@ function useCitationEditor(reload) {
     try {
       await adminFetch(`/admin/seo/citations/${id}`, { method: "PUT", body });
       await reload();
-      setEdit(null);
+      setEdit((open) => (open?.id === id ? null : open));
     } catch (e) {
       setError(e.message || "Save failed");
     } finally {
@@ -1916,9 +1912,12 @@ function useCitationEditor(reload) {
   return { edit, setEdit, saving, error, save, toggle };
 }
 
+// What the citation search reads: the directory, its audit state in words, and the listing address.
+const citationText = (c) => `${c.directory_name} ${CITATION_STATUS_LABEL[c.status] || c.status} ${c.listing_url || ""}`;
 function CitationsPanel({ data, canRunSeoActions, editor }) {
   const { edit, setEdit, saving, error, save, toggle } = editor;
   const stats = data.citationStats || {};
+  const search = useSeoSearch(data.citations, citationText);
   return (
     <UiCard className="p-6">
       <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
@@ -1935,7 +1934,8 @@ function CitationsPanel({ data, canRunSeoActions, editor }) {
           </span>
         ))}
       </div>
-      {(data.citations || []).map((c, i) => (
+      <SeoSearchBox search={search} label="Search citations" none="No matching citations." className="[margin-bottom:8px]" />
+      {search.pages.shown.map((c, i) => (
         <div key={c.id || i} className="border-b border-hairline border-zinc-200">
           <CitationRow
             c={c}
@@ -1956,17 +1956,23 @@ function CitationsPanel({ data, canRunSeoActions, editor }) {
           )}
         </div>
       ))}
+      <SeoLoad pages={search.pages} className="[margin-top:12px]" />
     </UiCard>
   );
 }
 
+// The link scan answers these statuses on purpose (admin-seo-v2.js, POST /backlinks/scan).
+const SCAN_WORDS = {
+  409: "A link scan is already running.",
+  502: "The scan came back incomplete, so lost links were not checked.",
+};
 function BacklinksTab({ subTab }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [scanning, setScanning] = useState(false);
+  const scan = useSeoAction(SCAN_WORDS);
   const [llmDash, setLlmDash] = useState(null);
   const [llmError, setLlmError] = useState(false);
-  const [llmScanning, setLlmScanning] = useState(false);
+  const llmScan = useSeoAction();
   const citationEditor = useCitationEditor(() => adminFetch("/admin/seo/backlinks").then(setData));
   const canRunSeoActions = isAdminUser();
   const [loadError, setLoadError] = useState(null);
@@ -1988,32 +1994,18 @@ function BacklinksTab({ subTab }) {
       .then(setLlmDash)
       .catch(() => setLlmError(true));
   }, [subTab, llmDash, llmError]);
-  const handleLlmScan = async () => {
-    if (!canRunSeoActions) return;
-    setLlmScanning(true);
-    try {
-      await adminPost("/admin/seo/llm-mentions/scan", {});
-      const [dash, backlinks] = await Promise.all([
-        adminFetch("/admin/seo/llm-mentions").catch(() => null),
-        adminFetch("/admin/seo/backlinks").catch(() => null),
-      ]);
-      if (dash) setLlmDash(dash);
-      if (backlinks) setData(backlinks);
-    } finally {
-      setLlmScanning(false);
-    }
-  };
-  const handleScan = async () => {
-    if (!canRunSeoActions) return;
-    setScanning(true);
-    try {
+  const handleLlmScan = () =>
+    llmScan.run(async () => {
+      const answer = await adminPost("/admin/seo/llm-mentions/scan", {});
+      if (answer?.result?.skipped) throw new Error("Nothing was scanned: AI scans are switched off.");
+      setLlmDash(await adminFetch("/admin/seo/llm-mentions"));
+      setData(await adminFetch("/admin/seo/backlinks"));
+    });
+  const handleScan = () =>
+    scan.run(async () => {
       await adminPost("/admin/seo/backlinks/scan", {});
-      const d = await adminFetch("/admin/seo/backlinks");
-      setData(d);
-    } finally {
-      setScanning(false);
-    }
-  };
+      setData(await adminFetch("/admin/seo/backlinks"));
+    });
   if (loading)
     return (
       <div className="text-ink-secondary [padding:40px] text-center">
@@ -2044,12 +2036,13 @@ function BacklinksTab({ subTab }) {
   };
   return (
     <div className="flex flex-col [gap:16px]">
-      {canRunSeoActions && (
-        <Button onClick={handleScan} disabled={scanning} className="self-end">
-          {scanning ? "Scanning..." : "Scan Backlinks"}
+      {subTab === "overview" && canRunSeoActions && (
+        <Button onClick={handleScan} disabled={scan.busy} className="self-end">
+          {scan.busy ? "Scanning..." : "Scan Backlinks"}
         </Button>
       )}
-      <BacklinkStatsRow data={data} />
+      {scan.error && <ActionFeedback error>{scan.error}</ActionFeedback>}
+      {subTab === "overview" && <BacklinkStatsRow data={data} />}
       {subTab === "overview" && (
         <BacklinkOverviewPanel data={data} sevColor={sevColor} />
       )}
@@ -2066,7 +2059,8 @@ function BacklinksTab({ subTab }) {
           data={data}
           llmDash={llmDash}
           llmError={llmError}
-          llmScanning={llmScanning}
+          llmScanning={llmScan.busy}
+          scanError={llmScan.error}
           handleLlmScan={handleLlmScan}
           canRunSeoActions={canRunSeoActions}
           onRetry={() => setLlmError(false)}
@@ -2274,97 +2268,46 @@ const PROSPECT_STATUS_COLOR = {
   awaiting_owner: "var(--waves-ring-gold)",
   watching: "var(--text-secondary)",
 };
+// What the prospect search reads: the site, our page, the anchor, the link type and the stage.
+const prospectText = (p) =>
+  `${p.target_domain} ${p.target_page || ""} ${p.anchor_text || p.anchor_planned || ""} ${p.link_type || ""} ${p.status}`;
+const NEW_PROSPECT = { target_url: "", live_url: "", target_page: "", anchor_planned: "", link_type: "editorial", priority: "medium" };
 function LinkBuildingBoard({ canRun }) {
-  const [items, setItems] = useState(null);
-  const [stats, setStats] = useState(null);
   const [view, setView] = useState("all");
-  const [busy, setBusy] = useState(false);
+  // Rows and counts for the view on screen. A view over several stages reads each stage and
+  // drops repeats; the approvals view reads its own drafts (OutreachApprovals).
+  const load = async () => {
+    const statuses = PROSPECT_VIEWS.find((v) => v.key === view)?.statuses || [""];
+    const stages = view === "approvals" ? [] : statuses.map((status) => status && `?status=${status}`);
+    const [stats, ...answers] = await Promise.all([
+      adminFetch("/admin/backlink-agent/prospects/stats").catch(() => null),
+      ...stages.map((qs) => adminFetch(`/admin/backlink-agent/prospects${qs}`)),
+    ]);
+    const seen = new Set();
+    return { stats, items: answers.flatMap((d) => d.items || []).filter((row) => row?.id && !seen.has(row.id) && seen.add(row.id)) };
+  };
+  const board = useSeoRead(load, view);
+  // No answer yet, or a view that failed to load: the view buttons stay on screen so it can be left.
+  const { stats, items: all } = board.data || {};
+  const search = useSeoSearch(all, prospectText);
+  const act = useSeoAction();
+  const busy = act.busy;
   const [adding, setAdding] = useState(false);
   const [drafting, setDrafting] = useState(null); // prospect being drafted for outreach (M3b)
-  const [form, setForm] = useState({
-    target_url: "",
-    live_url: "",
-    target_page: "",
-    anchor_planned: "",
-    link_type: "editorial",
-    priority: "medium",
-  });
-  const load = () => {
-    adminFetch("/admin/backlink-agent/prospects/stats")
-      .then(setStats)
-      .catch(() => {});
-    // The approvals view is self-fetching (OutreachApprovals) — skip the board query.
-    if (view === "approvals") {
-      setItems([]);
-      return;
-    }
-    const cur = PROSPECT_VIEWS.find((v) => v.key === view);
-    const qs = cur?.statuses?.length === 1 ? `?status=${cur.statuses[0]}` : "";
-    const request =
-      cur?.statuses?.length > 1
-        ? Promise.all(
-            cur.statuses.map((status) =>
-              adminFetch(`/admin/backlink-agent/prospects?status=${status}`),
-            ),
-          ).then((results) => {
-            const seen = new Set();
-            return results
-              .flatMap((d) => d.items || [])
-              .filter((row) => {
-                if (!row?.id || seen.has(row.id)) return false;
-                seen.add(row.id);
-                return true;
-              });
-          })
-        : adminFetch(`/admin/backlink-agent/prospects${qs}`).then(
-            (d) => d.items || [],
-          );
-    request.then((rows) => setItems(rows)).catch(() => setItems([]));
-  };
-  useEffect(load, [view]);
-  const runVerify = async () => {
-    if (!canRun) return;
-    setBusy(true);
-    try {
-      await adminPost("/admin/backlink-agent/prospects/verify", {});
-    } finally {
-      setBusy(false);
-    }
-  };
-  const recheck = async (id) => {
-    setBusy(true);
-    try {
-      await adminPost(`/admin/backlink-agent/prospects/${id}/recheck`, {});
-      load();
-    } finally {
-      setBusy(false);
-    }
-  };
-  const addProspect = async () => {
+  const [form, setForm] = useState(NEW_PROSPECT);
+  const runVerify = () => act.run(() => adminPost("/admin/backlink-agent/prospects/verify", {}));
+  const recheck = (id) => act.run(() => adminPost(`/admin/backlink-agent/prospects/${id}/recheck`, {}).then(board.reload));
+  const addProspect = () => {
     if (!form.target_page || (!form.target_url && !form.live_url)) return;
-    setBusy(true);
-    try {
+    act.run(async () => {
       await adminPost("/admin/backlink-agent/prospects", form);
-      setForm({
-        target_url: "",
-        live_url: "",
-        target_page: "",
-        anchor_planned: "",
-        link_type: "editorial",
-        priority: "medium",
-      });
+      setForm(NEW_PROSPECT);
       setAdding(false);
-      load();
-    } finally {
-      setBusy(false);
-    }
+      board.reload();
+    });
   };
-  if (items === null)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading link prospects...
-      </div>
-    );
+  const items = search.pages.shown;
+  const inStage = (status) => stats.byStatus?.[status] || 0;
   return (
     <div className="flex flex-col [gap:14px]">
       {/* KPIs */}
@@ -2372,10 +2315,10 @@ function LinkBuildingBoard({ canRun }) {
         <div className="flex [gap:10px] flex-wrap">
           {[
             ["Prospects", stats.total],
-            ["Placed", stats.byStatus?.placed || 0],
-            ["Live", stats.byStatus?.live || 0],
-            ["Indexed", stats.byStatus?.indexed || 0],
-            ["Lost", stats.byStatus?.lost || 0],
+            ["Placed", inStage("placed")],
+            ["Live", inStage("live")],
+            ["Indexed", inStage("indexed")],
+            ["Lost", inStage("lost")],
             ["Indexing rate", `${stats.indexingRate || 0}%`],
           ].map(([label, val]) => (
             <UiCard
@@ -2411,10 +2354,12 @@ function LinkBuildingBoard({ canRun }) {
           </div>
         )}
       </div>
+      {act.error && <ActionFeedback error>{act.error}</ActionFeedback>}
+      <SeoRefreshFailed read={board} what="Link prospects" />
 
       {/* Outreach approvals (M3b) — its own self-fetching panel */}
       {view === "approvals" && (
-        <OutreachApprovals canRun={canRun} onChange={load} />
+        <OutreachApprovals canRun={canRun} onChange={board.reload} />
       )}
 
       {/* Add form */}
@@ -2512,11 +2457,15 @@ function LinkBuildingBoard({ canRun }) {
 
       {/* Table */}
       {view !== "approvals" &&
-        (items.length === 0 ? (
+        (!all ? (
+          <SeoReadState read={board} what="Link prospects" />
+        ) : all.length === 0 ? (
           <UiCard className="[padding:30px] text-center">
             <div className="text-ink-secondary">No prospects in this view.</div>
           </UiCard>
         ) : (
+          <>
+          <SeoSearchBox search={search} label="Search prospects" none="No matching prospects." />
           <div className="overflow-x-auto">
             <Table layout="records" className="[width:100%] [border-collapse:collapse] text-ui-body">
               <THead>
@@ -2638,6 +2587,8 @@ function LinkBuildingBoard({ canRun }) {
               </TBody>
             </Table>
           </div>
+          <SeoLoad pages={search.pages} />
+          </>
         ))}
 
       {drafting && (
@@ -2646,7 +2597,7 @@ function LinkBuildingBoard({ canRun }) {
           onClose={() => setDrafting(null)}
           onSaved={() => {
             setDrafting(null);
-            load();
+            board.reload();
           }}
         />
       )}
@@ -2666,7 +2617,7 @@ const REVIEW_RESET_CODES = new Set([
   "draft_changed",
 ]);
 const OUTREACH_CODE_MSG = {
-  gate_off: "Outreach lane is OFF — set GATE_LINK_OUTREACH to enable sending.",
+  gate_off: "Outreach is switched off.",
   gmail_not_connected: "Gmail isn't connected — authorize it first.",
   rate_limited: "Daily send cap reached — try again later.",
   already_sent: "Already sent or in flight.",
@@ -2799,27 +2750,16 @@ async function outreachPost(path, body) {
   };
 }
 function OutreachApprovals({ canRun, onChange }) {
-  const [data, setData] = useState(null);
+  const load = () => adminFetch("/admin/backlink-agent/prospects/outreach/pending");
+  const pending = useSeoRead(load);
+  const data = pending.data;
   const [busyId, setBusyId] = useState(null);
   const [msg, setMsg] = useState(null);
   const [editing, setEditing] = useState(null);
   const [acks, setAcks] = useState({}); // prospect id → the owner acknowledged the recipient match
 
-  const load = () => {
-    adminFetch("/admin/backlink-agent/prospects/outreach/pending")
-      .then(setData)
-      .catch(() =>
-        setData({
-          items: [],
-          needsReconcile: [],
-          gateOn: false,
-          rateLimit: {},
-        }),
-      );
-  };
-  useEffect(load, []);
   const refresh = () => {
-    load();
+    pending.reload();
     if (onChange) onChange();
   };
   const send = async (p) => {
@@ -2873,12 +2813,7 @@ function OutreachApprovals({ canRun, onChange }) {
     setBusyId(null);
     refresh();
   };
-  if (!data)
-    return (
-      <div className="text-ink-secondary [padding:30px] text-center">
-        Loading approvals…
-      </div>
-    );
+  if (!data) return <SeoReadState read={pending} what="Approvals" />;
   const drafts = data.items || [];
   const reconciles = data.needsReconcile || [];
   const cap = data.rateLimit?.cap;
@@ -2897,7 +2832,7 @@ function OutreachApprovals({ canRun, onChange }) {
         >
           {data.gateOn
             ? "Outreach lane: ON"
-            : "Outreach lane: OFF — sends disabled (GATE_LINK_OUTREACH)"}
+            : "Outreach lane: OFF — sends disabled"}
         </span>
         {cap != null && (
           <span className="text-ui-body text-ink-secondary">
@@ -2906,6 +2841,7 @@ function OutreachApprovals({ canRun, onChange }) {
         )}
       </div>
 
+      <SeoRefreshFailed read={pending} what="Approvals" />
       {msg && (
         <div
           style={{
@@ -3291,7 +3227,7 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
       const r = await adminPost(`/admin/backlink-agent/registry/${id}/acquire-anyway`, {});
       setRunResult({
         acquireAnyway: true,
-        text: `${r.domain}: waived ${(r.floors || []).map((f) => `${f.floor} ${f.value} vs ${f.threshold}`).join(", ")} — ${r.bridge?.gated ? "recorded; GATE_LINK_AUTHORITY is off, so the bridge decides it when the gate is on" : r.bridge?.skipped ? "recorded; the nightly bridge decides it" : r.summary_unavailable ? "recorded; the Owner queue below shows what now awaits your decision" : `${r.awaiting} step${r.awaiting === 1 ? "" : "s"} now await your decision in the Owner queue`}`,
+        text: `${r.domain}: waived ${(r.floors || []).map((f) => `${f.floor} ${f.value} vs ${f.threshold}`).join(", ")} — ${r.bridge?.gated ? "recorded; automatic link work is off, so the bridge decides it once that is on" : r.bridge?.skipped ? "recorded; the nightly bridge decides it" : r.summary_unavailable ? "recorded; the Owner queue below shows what now awaits your decision" : `${r.awaiting} step${r.awaiting === 1 ? "" : "s"} now await your decision in the Owner queue`}`,
       });
       if (onMutated) onMutated();
       else
@@ -3372,7 +3308,7 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
             : runResult.acquireAnyway
               ? runResult.text
               : runResult.gated
-                ? `Held by GATE_LINK_INVESTIGATOR (${runResult.selected} selected, nothing fetched)`
+                ? `The investigator is switched off (${runResult.selected} selected, nothing fetched)`
                 : runResult.dryRun
                   ? `Preview: ${runResult.selected} selected, up to ${runResult.wouldFetch ?? 0} fetches and ${runResult.wouldCall ?? 0} model calls`
                   : runResult.skipped === "lease_held"
@@ -3833,7 +3769,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
   const bridgeNote = (b) => {
     if (!b) return "";
     if (b.gated)
-      return "recorded; GATE_LINK_AUTHORITY is off, so it takes effect when the gate is on";
+      return "recorded; automatic link work is off, so it takes effect once that is on";
     if (b.skipped)
       return `recorded; the nightly bridge applies it (${b.skipped === "lease_held" ? "a bridge run is in progress" : b.skipped})`;
     return `released ${b.released}, parked ${b.parked}, domain updates ${b.aggregateChanges}`;
@@ -3992,8 +3928,8 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
           <div className="text-ui-body text-ink-secondary">
             {data
               ? data.gateOn
-                ? "GATE_LINK_AUTHORITY on"
-                : "GATE_LINK_AUTHORITY off — nothing parks until it is on"
+                ? "Automatic link work is on"
+                : "Automatic link work is off — nothing parks until it is on"
               : "…"}
           </div>
         </div>
@@ -4645,8 +4581,8 @@ function LinkPolicyPanel() {
         <div className="text-ui-body text-ink-secondary">
           {data
             ? data.gateOn
-              ? "GATE_LINK_AUTHORITY on"
-              : "GATE_LINK_AUTHORITY off — every row routes to you"
+              ? "Automatic link work is on"
+              : "Automatic link work is off — every row routes to you"
             : "…"}
         </div>
       </div>
@@ -4795,18 +4731,27 @@ function BacklinkAgentPanel() {
     },
     { intervalMs: 120_000 },
   );
-  const handleAddUrls = async () => {
+  // A press that fails says why on the line the load uses, and the lists are read again either way.
+  const change = async (work) => {
+    invalidateLoad();
+    const failed = await work().then(
+      () => null,
+      (e) => e?.message || "That did not work.",
+    );
+    await loadData();
+    if (failed) setLoadError(failed);
+  };
+  const handleAddUrls = () => {
     const urls = urlInput
       .split("\n")
       .map((u) => u.trim())
       .filter(Boolean)
       .map((u) => (u.startsWith("http") ? u : `https://${u}`));
     if (urls.length === 0) return;
-    invalidateLoad();
-    const result = await adminPost("/admin/backlink-agent/queue", { urls });
-    setAddResult(result);
-    setUrlInput("");
-    loadData();
+    change(async () => {
+      setAddResult(await adminPost("/admin/backlink-agent/queue", { urls }));
+      setUrlInput("");
+    });
   };
   const runIntake = async (dryRun) => {
     if (!intakeText.trim()) return;
@@ -4837,46 +4782,30 @@ function BacklinkAgentPanel() {
         setProcessing(false);
         loadData();
       }, 3000);
-    } catch {
+    } catch (e) {
       setProcessing(false);
+      loadData().then(() => setLoadError(e?.message || "That did not work."));
     }
   };
-  const handleRetry = async (id) => {
-    invalidateLoad();
-    await adminPost(`/admin/backlink-agent/queue/${id}/retry`, {});
-    loadData();
-  };
-  const handleSkip = async (id) => {
-    invalidateLoad();
-    await adminPost(`/admin/backlink-agent/queue/${id}/skip`, {});
-    loadData();
-  };
-  const handleAddTarget = async () => {
+  const handleRetry = (id) => change(() => adminPost(`/admin/backlink-agent/queue/${id}/retry`, {}));
+  const handleSkip = (id) => change(() => adminPost(`/admin/backlink-agent/queue/${id}/skip`, {}));
+  const handleAddTarget = () => {
     if (!newTarget.trim()) return;
-    invalidateLoad();
-    await adminPost("/admin/backlink-agent/targets", {
-      username: newTarget.trim(),
+    change(async () => {
+      await adminPost("/admin/backlink-agent/targets", {
+        username: newTarget.trim(),
+      });
+      setNewTarget("");
     });
-    setNewTarget("");
-    loadData();
   };
-  const handleDeleteTarget = async (id) => {
-    invalidateLoad();
-    await adminFetch(`/admin/backlink-agent/targets/${id}`, {
-      method: "DELETE",
-    });
-    loadData();
-  };
-  const handlePoll = async () => {
-    invalidateLoad();
-    await adminPost("/admin/backlink-agent/poll", {});
-    loadData();
-  };
-  const handleVerifyEmails = async () => {
-    invalidateLoad();
-    await adminPost("/admin/backlink-agent/verify-emails", {});
-    loadData();
-  };
+  const handleDeleteTarget = (id) =>
+    change(() =>
+      adminFetch(`/admin/backlink-agent/targets/${id}`, {
+        method: "DELETE",
+      }),
+    );
+  const handlePoll = () => change(() => adminPost("/admin/backlink-agent/poll", {}));
+  const handleVerifyEmails = () => change(() => adminPost("/admin/backlink-agent/verify-emails", {}));
   const statusColor = {
     pending: "var(--text-secondary)",
     processing: "var(--text-primary)",
@@ -5258,38 +5187,26 @@ function priorityColor(p) {
   if (p >= 20) return "var(--text-primary)";
   return "var(--text-secondary)";
 }
+const QUEUE_LABEL = { queued: "Queued ✓", queuing: "Queuing…", no_gsc: "No GSC data", blocked: "Can't queue", error: "Retry" };
+// A page that was not queued says why under its button: a phone has no hover for a tooltip.
+const QUEUE_REFUSED = ["no_gsc", "blocked", "error"];
+// What the Refresh search reads: the page's title and address, and why it is on the list.
+const refreshText = (c) => `${c.title || ""} ${c.url || c.slug || ""} ${(c.reasons || []).join(" ")}`;
 function RefreshAuditTab() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [batching, setBatching] = useState(false);
+  const load = () => adminFetch("/admin/seo/refresh-audit?limit=200");
+  const read = useSeoRead(load);
+  const data = read.data;
+  const search = useSeoSearch(data?.candidates, refreshText);
+  const qa = useSeoAction();
   const [enq, setEnq] = useState({}); // blogPostId -> 'queuing'|'queued'|'error'|'no_gsc'
-  const [enqErr, setEnqErr] = useState({}); // blogPostId -> error message (button title)
+  const [enqErr, setEnqErr] = useState({}); // blogPostId -> why the page was not queued (shown under its button)
   // Queue refresh + Run QA batch POST to requireAdmin routes — non-admins (tech/
   // CSR) can VIEW the ranking but would only get a 403, so hide the actions.
   const isAdmin = isAdminUser();
-  const load = () => {
-    setLoading(true);
-    adminFetch("/admin/seo/refresh-audit?limit=200")
-      .then((d) => {
-        setData(d);
-        setLoading(false);
-      })
-      .catch(() => setLoading(false));
-  };
-  useEffect(load, []);
-  const runQaBatch = async () => {
-    setBatching(true);
-    try {
-      // publishedOnly: the audit only ranks published pages — don't spend the
-      // batch on unscored drafts that never appear here.
-      await adminFetch("/admin/seo/qa/batch", { method: "POST", body: { limit: 100, publishedOnly: true } });
-      load(); // re-rank with fresh QA scores
-    } catch {
-      /* non-critical */
-    } finally {
-      setBatching(false);
-    }
-  };
+  // publishedOnly: the audit only ranks published pages — don't spend the
+  // batch on unscored drafts that never appear here. A finished batch re-ranks the list.
+  const runQaBatch = () =>
+    qa.run(() => adminFetch("/admin/seo/qa/batch", { method: "POST", body: { limit: 100, publishedOnly: true } }).then(read.reload));
   const queueRefresh = async (c) => {
     setEnq((s) => ({
       ...s,
@@ -5341,18 +5258,7 @@ function RefreshAuditTab() {
       }));
     }
   };
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading refresh audit…
-      </div>
-    );
-  if (!data || !data.summary)
-    return (
-      <UiCard className="[padding:40px] text-center">
-        <div className="text-ink-secondary">Refresh audit unavailable.</div>
-      </UiCard>
-    );
+  if (!data?.summary) return <SeoReadState read={read} what="Refresh audit" />;
   const s = data.summary;
   const candidates = data.candidates || [];
   const gradeColor = {
@@ -5364,23 +5270,20 @@ function RefreshAuditTab() {
   };
   return (
     <div className="flex flex-col [gap:16px]">
-      <div className="flex justify-between items-center flex-wrap [gap:10px]">
-        <div className="text-ui-body text-ink-secondary">
-          Ranks published pages by refresh priority — age since update, QA
-          helpfulness gap, and traffic decay. “Queue refresh” hands a page to
-          the autonomous engine (safe: shadow mode unless activated).
-        </div>
+      <div className="flex justify-end empty:hidden">
         {isAdmin && (
           <Button
             onClick={runQaBatch}
-            disabled={batching}
+            disabled={qa.busy}
             title="Score up to 100 unscored pages with the Content QA gate, then re-rank"
-            className="whitespace-nowrap"
+            className="whitespace-nowrap max-sm:w-full"
           >
-            {batching ? "Scoring…" : "Run QA batch"}
+            {qa.busy ? "Scoring…" : "Run QA batch"}
           </Button>
         )}
       </div>
+      {qa.error && <ActionFeedback error>{qa.error}</ActionFeedback>}
+      <SeoRefreshFailed read={read} what="Refresh audit" />
 
       <div className="seo-kpi-grid-5 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(5,_1fr)] [gap:12px]">
         <KpiCard label="Published" value={fmt(s.totalPublished)} />
@@ -5410,6 +5313,7 @@ function RefreshAuditTab() {
         <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
           Refresh candidates
         </div>
+        <SeoSearchBox search={search} label="Search pages" none="No matching pages." className="[margin-bottom:12px]" />
         {candidates.length === 0 ? (
           <div className="text-ink-secondary [padding:20px] text-center">
             No published pages found.
@@ -5429,7 +5333,7 @@ function RefreshAuditTab() {
                 </TR>
               </THead>
               <TBody>
-                {candidates.map((c) => {
+                {search.pages.shown.map((c) => {
                   const st = enq[c.blogPostId];
                   return (
                     <TR key={c.blogPostId}>
@@ -5479,23 +5383,13 @@ function RefreshAuditTab() {
                               "blocked",
                               "already",
                             ].includes(st)}
-                            title={enqErr[c.blogPostId] || ""}
                             className="whitespace-nowrap"
                           >
-                            {st === "queued"
-                              ? "Queued ✓"
-                              : st === "queuing"
-                                ? "Queuing…"
-                                : st === "already"
-                                  ? enqErr[c.blogPostId] || "Already queued"
-                                  : st === "no_gsc"
-                                    ? "No GSC data"
-                                    : st === "blocked"
-                                      ? "Can't queue"
-                                      : st === "error"
-                                        ? "Retry"
-                                        : "Queue refresh"}
+                            {st === "already" ? enqErr[c.blogPostId] : QUEUE_LABEL[st] || "Queue refresh"}
                           </Button>
+                          {QUEUE_REFUSED.includes(st) && (
+                            <div className="text-ui-body text-ink-secondary [white-space:normal]">{enqErr[c.blogPostId]}</div>
+                          )}
                         </TD>
                       )}
                     </TR>
@@ -5505,6 +5399,7 @@ function RefreshAuditTab() {
             </Table>
           </div>
         )}
+        <SeoLoad pages={search.pages} className="[margin-top:12px]" />
       </UiCard>
     </div>
   );
@@ -5843,7 +5738,7 @@ function AnalyticsTab() {
           {
             title: "Google Analytics access",
             message:
-              "Set GOOGLE_SERVICE_ACCOUNT_JSON and GA4_PROPERTY_ID, then grant the service account Viewer access in GA4.",
+              "Google Analytics is not connected.",
           },
         ]
       : []),
@@ -5975,14 +5870,8 @@ function AnalyticsTab() {
           </div>
           <UiCard className="p-6">
             <div className="flex justify-between [gap:16px] items-start [margin-bottom:12px]">
-              <div>
-                <div className="text-ui-body font-medium text-zinc-900">
-                  Local Performance By Profile
-                </div>
-                <div className="text-ui-body text-ink-secondary [margin-top:4px]">
-                  Native GBP totals stay blended in GA4; profile rows use Waves
-                  GBP sync, UTMs, and CRM attribution.
-                </div>
+              <div className="text-ui-body font-medium text-zinc-900">
+                Local Performance By Profile
               </div>
               <div className="text-ui-body text-ink-secondary">
                 {fmt(readiness.eligible)}/{fmt(readiness.leads)} upload-ready
@@ -6013,7 +5902,7 @@ function AnalyticsTab() {
                           href={profile.trackingUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="block [margin-top:4px] text-ui-body text-ink-secondary [text-decoration:none] [max-width:320px] overflow-hidden text-ellipsis whitespace-nowrap"
+                          className="block [margin-top:4px] text-ui-body text-ink-secondary [text-decoration:none] [max-width:min(320px,100%)] overflow-hidden text-ellipsis whitespace-nowrap"
                         >
                           {profile.trackingUrl}
                         </a>
@@ -6046,7 +5935,7 @@ function AnalyticsTab() {
             <div className="text-ui-body font-medium text-zinc-900">
               GA4 And Google Ads Setup
             </div>
-            <div className="grid [grid-template-columns:repeat(3,_1fr)] [gap:12px] [margin-top:12px]">
+            <div className="grid max-sm:!grid-cols-1 [grid-template-columns:repeat(3,_1fr)] [gap:12px] [margin-top:12px]">
               <div className="text-ui-body text-zinc-900 [line-height:1.5]">
                 <strong>GA4 GBP link</strong>
                 <br />
@@ -6096,7 +5985,7 @@ function AnalyticsTab() {
                 </div>
               </div>
             </div>
-            <div className="grid [grid-template-columns:repeat(2,_1fr)] [gap:12px] [margin-top:14px] [padding-top:12px] border-t border-hairline border-zinc-200">
+            <div className="grid max-sm:!grid-cols-1 [grid-template-columns:repeat(2,_1fr)] [gap:12px] [margin-top:14px] [padding-top:12px] border-t border-hairline border-zinc-200">
               {[
                 ["Qualified Lead", dmQualified],
                 ["Completed Revenue", dmCompleted],
@@ -6121,11 +6010,6 @@ function AnalyticsTab() {
                     {dmMetric(config, "alreadySent")} sent ·{" "}
                     {dmMetric(config, "missingMatchKeys")} missing match keys
                   </div>
-                  {config?.missing?.length > 0 && (
-                    <div className="text-zinc-700 [margin-top:4px]">
-                      Missing {config.missing.join(", ")}
-                    </div>
-                  )}
                 </div>
               ))}
             </div>
@@ -6291,13 +6175,17 @@ function AnalyticsTab() {
     </div>
   );
 }
+// A page's state is its worst issue: the three counts over the list use the same rule.
+const auditPageState = (p) => (p.issue_count_critical > 0 ? "critical" : p.issue_count_warning > 0 ? "warning" : "healthy");
+// What the page search reads: the address and that state, so "critical" lists the pages the Critical count counts.
+const auditPageText = (p) => `${p.url} ${auditPageState(p)}`;
 function SiteAuditTab() {
   const read = useSeoRead(() => adminFetch("/admin/seo/audit"));
   const data = read.data;
+  const search = useSeoSearch(data?.pages, auditPageText);
   const audit = useSeoAction();
   const running = audit.busy;
-  const [filter, setFilter] = useState("all"); // all, critical, warning, healthy
-  const [expandedPage, setExpandedPage] = useState(null);
+  const [expandedPage, setExpandedPage] = useState(null); // the open page's address
   const canRunSeoActions = isAdminUser();
   // A failed run keeps the last audit on screen and says why it failed.
   const runAudit = () => audit.run(() => adminPost("/admin/seo/audit/run", {}).then(read.reload));
@@ -6317,7 +6205,8 @@ function SiteAuditTab() {
         <SeoRefreshFailed read={read} what="Site audit" />
       </UiCard>
     );
-  const { latestRun: run, pages, issues, history } = data;
+  const { latestRun: run, issues, history } = data;
+  const filteredPages = search.found;
   const scoreColor = (s) =>
     s >= 80 ? "var(--waves-ring-quality)" : s >= 50 ? "var(--waves-ring-gold)" : "var(--waves-ring-alert)";
   const severityColor = {
@@ -6325,11 +6214,6 @@ function SiteAuditTab() {
     warning: "var(--waves-ring-gold)",
     info: "var(--text-secondary)",
     healthy: "var(--waves-ring-quality)",
-  };
-  const getPageStatus = (p) => {
-    if (p.issue_count_critical > 0) return "critical";
-    if (p.issue_count_warning > 0) return "warning";
-    return "healthy";
   };
   const parseAuditIssues = (value) => {
     if (Array.isArray(value)) return value;
@@ -6341,10 +6225,6 @@ function SiteAuditTab() {
       return [];
     }
   };
-  const filteredPages = pages.filter((p) => {
-    if (filter === "all") return true;
-    return getPageStatus(p) === filter;
-  });
   const shortUrl = (url) => {
     try {
       return new URL(url).pathname || "/";
@@ -6394,15 +6274,7 @@ function SiteAuditTab() {
             color: "var(--waves-ring-alert)",
           },
         ].map((s) => (
-          <UiCard
-            key={s.key}
-            onClick={() => setFilter(filter === s.key ? "all" : s.key)}
-            style={{
-              border:
-                filter === s.key ? `2px solid ${s.color}` : "1px solid var(--border-default)",
-            }}
-            className="[padding:16px] text-center cursor-pointer"
-          >
+          <UiCard key={s.key} className="[padding:16px] text-center">
             {" "}
             <div className="text-ui-body text-ink-secondary">
               {s.label}
@@ -6423,7 +6295,7 @@ function SiteAuditTab() {
         {" "}
         <div className="text-ui-body text-ink-secondary">
           Last audit:{" "}
-          {run.run_date ? formatETDateTime(run.run_date) : "N/A"}
+          {run.run_date ? formatETDateTime(run.run_date, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "N/A"}
         </div>{" "}
         {canRunSeoActions && (
           <Button onClick={runAudit} disabled={running}>
@@ -6481,31 +6353,20 @@ function SiteAuditTab() {
       {/* Page-by-Page Breakdown */}
       <UiCard className="p-6">
         {" "}
-        <div className="flex justify-between items-center [margin-bottom:12px]">
-          {" "}
-          <div className="text-ui-body font-medium text-zinc-900">
-            Pages {filter !== "all" ? `(${filter})` : ""} —{" "}
-            {filteredPages.length}
-          </div>
-          {filter !== "all" && (
-            <Button
-              onClick={() => setFilter("all")}
-              className="[background:none]"
-            >
-              Show all
-            </Button>
-          )}
-        </div>{" "}
+        <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
+          Pages — {filteredPages.length}
+        </div>
+        <SeoSearchBox search={search} label="Search pages" none="No matching pages." className="[margin-bottom:12px]" />
         <div className="flex flex-col [gap:6px]">
-          {filteredPages.slice(0, 50).map((p, i) => {
-            const status = getPageStatus(p);
+          {filteredPages.slice(0, 50).map((p) => {
+            const status = auditPageState(p);
             const pageIssues = parseAuditIssues(p.issues);
-            const isExpanded = expandedPage === i;
+            const isExpanded = expandedPage === p.url;
             return (
-              <div key={i}>
+              <div key={p.url}>
                 {" "}
                 <div
-                  onClick={() => setExpandedPage(isExpanded ? null : i)}
+                  onClick={() => setExpandedPage(isExpanded ? null : p.url)}
                   className="flex items-center max-sm:flex-wrap [gap:10px] [padding:10px_12px] bg-zinc-100 rounded-md cursor-pointer border-hairline border-zinc-200"
                 >
                   {/* Score circle */}
@@ -6569,7 +6430,7 @@ function SiteAuditTab() {
                         }}
                         className="text-ui-body font-medium text-zinc-900 [padding:2px_6px] rounded-sm"
                       >
-                        OK
+                        healthy
                       </span>
                     )}
                   </div>{" "}
@@ -6730,6 +6591,11 @@ function SiteAuditTab() {
             );
           })}
         </div>{" "}
+        {filteredPages.length > 50 && (
+          <p className="m-0 [margin-top:12px] text-ui-body text-ink-secondary">
+            The first 50 of {filteredPages.length}. Search finds the rest.
+          </p>
+        )}
       </UiCard>
       {/* Audit History */}
       {history.length > 1 && (

@@ -403,3 +403,51 @@ describe.each([['Record', AnnualPrepayModal], ['Invoice', AnnualPrepayInvoiceMod
     expect(amountInput).toHaveValue(123.45);
   });
 });
+
+describe('Annual prepay invoice: first visit filled from the schedule', () => {
+  const VISIT = { service_type: 'Quarterly Pest Control Service', scheduled_date: '2027-01-08T00:00:00.000Z', window_start: '09:00:00' };
+  const PLANS = [{ serviceType: 'Quarterly Pest Control', seriesTotal: 520 }];
+  const open = (upcomingScheduled) => {
+    render(<AnnualPrepayInvoiceModal customer={BASE_CUSTOMER} activeTerm={null} prepaidPlans={PLANS} annualPrepayTerms={[]} upcomingScheduled={upcomingScheduled} onClose={() => {}} onSaved={() => {}} />);
+    return { date: screen.getByLabelText(/^First visit \(optional\)/), time: screen.getByLabelText(/^First visit time/) };
+  };
+  beforeEach(() => { vi.useFakeTimers({ now: new Date('2026-12-24T16:00:00Z'), toFake: ['Date'] }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('fills the booked date and time and sends them with the invoice', async () => {
+    const { date, time } = open([VISIT]);
+    expect(date).toHaveValue('2027-01-08');
+    expect(time).toHaveValue('09:00');
+    fireEvent.click(screen.getByRole('button', { name: 'Create & send invoice' }));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(true));
+    const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'POST');
+    expect(JSON.parse(post[1].body)).toMatchObject({ firstVisitDate: '2027-01-08', firstVisitWindowStart: '09:00' });
+  });
+
+  it('keeps what staff set, blank included', () => {
+    const { date, time } = open([VISIT]);
+    fireEvent.change(date, { target: { value: '2027-01-11' } });
+    expect(time).toHaveValue('09:00');
+    fireEvent.change(date, { target: { value: '' } });
+    expect(date).toHaveValue('');
+    expect(time).toHaveValue('');
+  });
+
+  it.each([
+    ['another service', { service_type: 'Lawn Care' }],
+    ['a free re-service', { service_type: 'Pest Control Re-Service' }],
+    ['a callback', { is_callback: true }],
+    ['a visit another term paid for', { annual_prepay_term_id: 'term-1' }],
+    ['a visit too late to fit all four applications', { scheduled_date: '2027-05-01' }],
+  ])('leaves it blank for %s', (_name, change) => {
+    const { date, time } = open([{ ...VISIT, ...change }]);
+    expect(date).toHaveValue('');
+    expect(time).toHaveValue('');
+  });
+
+  it('leaves only the time blank when the visit is booked off the hour', () => {
+    const { date, time } = open([{ ...VISIT, window_start: '09:30:00' }]);
+    expect(date).toHaveValue('2027-01-08');
+    expect(time).toHaveValue('');
+  });
+});

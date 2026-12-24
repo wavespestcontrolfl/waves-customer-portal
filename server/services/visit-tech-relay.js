@@ -44,6 +44,7 @@ const { NOT_A_STOP_STATUSES } = require('./stops-ahead');
 const { KNOWN_CALLER_PHONE_COLS, customerPhoneLookupKey } = require('../utils/known-caller-phone');
 const { applyAssignable } = require('./technician-eligibility');
 const { excludeHeld } = require('./visit-hold');
+const { writeTextCard } = require('./tech-text-card');
 
 const ACTIVE_STATUSES = ['en_route', 'on_site'];
 const ACTIVE_TRACK_STATES = ['en_route', 'on_property'];
@@ -144,7 +145,7 @@ async function relayCustomerTextToVisitTech({ from, body, mediaCount = 0, messag
   if (!customer?.id) return 0;
   const techs = await visitTechniciansFor(customer.id, { conn });
   if (!techs.length) return 0;
-  const { TEXT_CARD_TYPE, phoneOnFileTexted } = require('./tech-line');
+  const { phoneOnFileTexted } = require('./tech-line');
   // A Reply texts the phone on file (tech-line.js replyVisitFor), so a text
   // from a service-contact or second phone gets no Reply.
   const repliesToSender = phoneOnFileTexted(customer, from);
@@ -157,12 +158,12 @@ async function relayCustomerTextToVisitTech({ from, body, mediaCount = 0, messag
   for (const tech of techs) {
     const cardId = require('node:crypto').randomUUID();
     try {
-      await conn('tech_notifications').insert({
+      await writeTextCard(conn, {
         id: cardId,
-        technician_id: tech.id,
-        type: TEXT_CARD_TYPE,
+        technicianId: tech.id,
+        maxBody: CARD_BODY_CHARS,
         message: `Text from ${senderName}: ${snippet.slice(0, PUSH_SNIPPET_CHARS)}`,
-        payload: JSON.stringify({
+        payload: {
           headline: 'Text from your customer',
           from,
           customer_id: customer.id,
@@ -170,7 +171,7 @@ async function relayCustomerTextToVisitTech({ from, body, mediaCount = 0, messag
           body: text.slice(0, CARD_BODY_CHARS),
           media_count: mediaCount,
           reply_visit_id: repliesToSender ? tech.visitId : null,
-        }),
+        },
       });
     } catch (err) {
       logger.error(`[visit-tech-relay] text card failed for technician ${tech.id} (${errorTag(err)})`);

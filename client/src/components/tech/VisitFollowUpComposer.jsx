@@ -9,7 +9,7 @@ import {
   parseDelayDaysInput,
   previewSendDayET,
 } from '../../lib/visit-followup-composer';
-import { formatETDate } from '../../lib/timezone';
+import { formatETDate, startCustomTime } from '../../lib/timezone';
 import { Button, Input } from '../ui';
 import ReviewAiRewriteBar from './ReviewAiRewriteBar';
 import TapBar from './TapBar';
@@ -406,7 +406,7 @@ export function CompletionReviewTimingSlot({
     <>
       {showLegacy && (
         <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 8, margin }}>
-          <select value={reviewTiming} onChange={(e) => setReviewTiming(e.target.value)} style={inputStyle}>
+          <select value={reviewTiming} onChange={(e) => { setReviewTiming(e.target.value); startCustomTime(e.target.value, reviewCustomAt, setReviewCustomAt); }} style={inputStyle}>
             {reviewTimingOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
           {reviewTiming === 'custom' ? (

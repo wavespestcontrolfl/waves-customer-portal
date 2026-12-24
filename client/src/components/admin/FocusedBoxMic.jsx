@@ -13,7 +13,6 @@ import { DictationRetryBar, PendingInsertBar } from "./SmsDictationAssist";
 import { useIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
 import { DICTATED_EVENT, boxFits, canAcceptDictatedText, detectDictationChannel, insertDictatedText, isBoxOpen, isEligibleBox, isSearchBar, isSingleLineInput, readSelection, restoreBoxValue } from "../../lib/dictationInsert";
 import { hostFor, useHoldActions } from "../../hooks/useHoldActions";
-import VoicePickers from "./VoicePickers";
 import { boxArea, fitsUncut, insideArea, isCovered, onScrollRest } from "../../lib/rideWithBox";
 
 // One Waves mic for every staff multi-line text box that has none of its own
@@ -683,5 +682,5 @@ function FocusedBoxMicInner() {
 
 export default function FocusedBoxMic() {
   const available = useServerDictation();
-  return available ? <><FocusedBoxMicInner /><VoicePickers /></> : null;
+  return available ? <FocusedBoxMicInner /> : null;
 }

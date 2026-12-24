@@ -519,7 +519,7 @@ const FAQ_DATA = [
     questions: [
       { q: 'How do I know if I have termites?', a: 'Look for: mud tubes on your foundation, hollow-sounding wood, discarded wings near windows, or tiny pellets (drywood frass). If you see any of these, call us immediately — early detection saves thousands.' },
       { q: 'What are those flying bugs near my windows in spring?', a: 'Probably termite swarmers. They come out February through May in SWFL, usually after rain. They\'re attracted to light. Wings fall off quickly. If you see them, we need to inspect your property.' },
-      { q: 'How often should bait stations be checked?', a: 'We check monitoring stations quarterly. Active bait stations get checked monthly until the colony is eliminated. The Sentricon system we use is the #1 termite baiting system in the country.' },
+      { q: 'How often should bait stations be checked?', a: 'On our yearly plan we check every station we can reach once a year. If your plan is quarterly, we check every three months. While termites are feeding, we come back in 60 to 90 days. We use Trelona stations.' },
       { q: 'Do I need a WDO inspection to sell my house?', a: 'In Florida, the buyer\'s lender almost always requires a WDO (Wood Destroying Organism) inspection. We can do this — it\'s a separate service from ongoing monitoring. Reports are good for one year.' },
     ],
   },

@@ -31,6 +31,7 @@ import DictationButton from "../tech/DictationButton";
 import useSendWhenSpoken from "../../hooks/useSendWhenSpoken";
 import useDictationPending from "../../hooks/dictationPending";
 import useBoxInUse from "../../hooks/useBoxInUse";
+import useGlassesAnswer from "../../hooks/useGlassesAnswer";
 const PendingActionsCardLazy = lazyPanel(() => import("./PendingActionsCard"));
 const IntelligenceTaskCardLazy = lazyPanel(() => import("./IntelligenceTaskCard"));
 const VoiceWaitingLazy = lazyPanel(() => import("./VoiceWaiting"));
@@ -383,12 +384,8 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const taskSyncRef = useRef({ inFlight: false, pending: null });
   const [savedTasks, setSavedTasks] = useState([]);
   const [tasksAvailable, setTasksAvailable] = useState(false);
-  const tasksAvailableRef = useRef(false);
-  tasksAvailableRef.current = tasksAvailable;
-  const sessionIdRef = useRef(null);
-  if (!sessionIdRef.current) sessionIdRef.current = ibSessionId();
-  const identityRef = useRef(null);
-  if (!identityRef.current) identityRef.current = createRequestIdentity(sessionIdRef.current);
+  const [sessionId] = useState(ibSessionId);
+  const [requestIdentity] = useState(() => createRequestIdentity(sessionId));
   const submittingRef = useRef(false);
   // A mic still recording or transcribing (server dictation): its words are on
   // the way, so Ask waits for them instead of sending what was typed so far.
@@ -430,6 +427,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   // Bumped by submit/"New chat" so a still-inflight resume or query response
   // can't clobber newer state (it only applies if the epoch is unchanged).
   const threadEpochRef = useRef(0);
+  const pageResetsRef = useRef(0); // those of them that a page made, not he
   // True once /threads/latest answered 200 — the server gate is on. While
   // false the palette keeps the exact pre-thread ephemeral behavior
   // (conversation cleared on route/context change). The ref drives effects;
@@ -495,6 +493,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   // clear everything. Attachments stay per-message either way.
   useEffect(() => {
     threadEpochRef.current += 1;
+    pageResetsRef.current += 1;
     submittingRef.current = false;
     setLoading(false);
     setActiveTask(null);
@@ -534,6 +533,8 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     }
     resetAttachments();
   }, [location.pathname, location.search, context, ibPageData?.customer_id, ibPageData?.property_id, ibPageData?.estimate_id, ibPageData?.appointment_id, ibPageData?.product_id, ibPageData?.invoice_id, ibPageData?.lead_id, ibPageData?.viewed_date, resetAttachments, renewMics]);
+  const sessionOf = useGlassesAnswer(sessionId, threadEpochRef, pageResetsRef,
+    (taskId, words) => { resumeAttemptedRef.current = true; setPanelOpen(true); if (taskId) void refreshTask(taskId); else setResponse(words); });
 
   // Load a server thread into the palette (resume-on-open and the picker
   // share this). The automatic resume keeps the reply folded; the box offers
@@ -591,7 +592,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       .then((data) => { if (current()) setThreads(Array.isArray(data?.threads) ? data.threads : []); })
       .catch(failed("threads", () => setThreads([])))
       .finally(() => { if (current()) setThreadsLoading(false); });
-    adminFetch(`/admin/intelligence-bar/tasks?session_id=${encodeURIComponent(sessionIdRef.current)}`)
+    adminFetch(`/admin/intelligence-bar/tasks?session_id=${encodeURIComponent(sessionId)}`)
       .then(data => { if (current()) setSavedTasks(data.tasks || []); })
       .catch(failed("tasks", () => setSavedTasks([])));
   }, [isTechnician]);
@@ -766,13 +767,13 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       // The request key outlives a dropped response: the same request
       // resubmitted replays the saved task instead of running it again.
       let answered = false;
-      const identity = identityRef.current.begin(JSON.stringify(request));
+      const identity = requestIdentity.begin(JSON.stringify(request));
       try {
         const data = await adminFetch("/admin/intelligence-bar/query", {
           method: "POST",
           body: JSON.stringify({ ...request, ...identity }),
         });
-        identityRef.current.settle(identity);
+        requestIdentity.settle(identity);
         answered = true;
         // "New chat" (or a context reset) while the query was inflight —
         // drop the stale response instead of restoring the cleared thread.
@@ -795,7 +796,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
         // Only a definitive 4xx answer settles the identity; a server failure
         // keeps the key so the retry replays the saved task (see ibSession).
         if (definitiveFailure(err)) {
-          identityRef.current.settle(identity);
+          requestIdentity.settle(identity);
           answered = true;
         }
         if (threadEpochRef.current === epoch) {
@@ -839,8 +840,8 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     const held = { threadId: threadIdRef.current, activeTask: activeTaskRef.current, reopened: threadReopenedRef.current };
     try {
       const data = await adminFetch(operation ? `/admin/intelligence-bar/tasks/${encodeURIComponent(id)}/${operation}`
-        : `/admin/intelligence-bar/tasks/${encodeURIComponent(id)}?session_id=${encodeURIComponent(sessionIdRef.current)}`,
-      operation ? { method: 'POST', body: JSON.stringify({ session_id: sessionIdRef.current,
+        : `/admin/intelligence-bar/tasks/${encodeURIComponent(id)}?session_id=${encodeURIComponent(sessionOf(id))}`,
+      operation ? { method: 'POST', body: JSON.stringify({ session_id: sessionOf(id),
         ...(candidate ? { customer_id: candidate.customer_id } : {}) }) } : {});
       if (isStale()) return;
       if (silent) setChoices(null);
@@ -922,7 +923,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
 
   useEffect(() => {
     if (!open || isTechnician) return;
-    adminFetch(`/admin/intelligence-bar/tasks?session_id=${encodeURIComponent(sessionIdRef.current)}`)
+    adminFetch(`/admin/intelligence-bar/tasks?session_id=${encodeURIComponent(sessionId)}`)
       .then(data => { setTasksAvailable(true); setSavedTasks(data.tasks || []); })
       .catch(() => setTasksAvailable(false));
   }, [open, isTechnician]);

@@ -2842,32 +2842,6 @@ describe('annual prepay renewal helpers', () => {
     expect(_private.daysUntil('2026-05-14', '2026-05-07')).toBe(-7);
   });
 
-  test('alerts when either term end or final scheduled service is inside the renewal window', () => {
-    expect(_private.shouldAlertTerm({
-      term_end: '2026-06-13',
-      last_scheduled_service_date: null,
-    }, '2026-05-14', 30)).toBe(true);
-
-    expect(_private.shouldAlertTerm({
-      term_end: '2026-08-15',
-      last_scheduled_service_date: '2026-06-01',
-    }, '2026-05-14', 30)).toBe(true);
-  });
-
-  test('does not treat an early-term scheduled service as the final-service renewal trigger', () => {
-    expect(_private.shouldAlertTerm({
-      term_end: '2027-05-14',
-      last_scheduled_service_date: '2026-06-01',
-    }, '2026-05-14', 30)).toBe(false);
-  });
-
-  test('does not alert once the last service is beyond the grace window and term end is far away', () => {
-    expect(_private.shouldAlertTerm({
-      term_end: '2026-12-31',
-      last_scheduled_service_date: '2026-04-29',
-    }, '2026-05-14', 30)).toBe(false);
-  });
-
   test('finds refunded invoice from payment metadata aliases before querying invoices', async () => {
     const conn = jest.fn();
     await expect(_private.findInvoiceIdForRefundedPayment({

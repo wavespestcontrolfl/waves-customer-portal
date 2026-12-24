@@ -232,6 +232,19 @@ async function namesByPhone(conn, phones) {
   return names;
 }
 
+/** The people the alert agent named, each with the phone and email on file: its row carries ids, not contact details. */
+async function contactsOf(conn, people) {
+  const byId = async (table, ids, columns) => new Map((ids.length ? await conn(table).whereIn('id', ids).select(columns) : []).map((x) => [String(x.id), x]));
+  const leads = await byId('leads', uniq(people.map((p) => p.leadId)), ['id', 'customer_id', 'phone', 'email']);
+  const customerOf = (p) => idOf(p.customerId || leads.get(String(p.leadId))?.customer_id);
+  const customers = await byId('customers', uniq(people.map(customerOf)), ['id', 'phone', 'email']);
+  return people.map((p) => {
+    const customerId = customerOf(p);
+    const [lead, customer] = [leads.get(String(p.leadId)), customers.get(customerId)];
+    return { customerId, phone: phoneIdentityKey(p.phone || customer?.phone || lead?.phone) || null, emails: emailsOf(p.email, customer?.email, lead?.email) };
+  });
+}
+
 /** Gives every ask its customer's own phone, email and name, so an email can answer a text and a text an email. */
 async function addCustomerDetails(conn, asks) {
   const ids = uniq(asks.map((a) => a.customerId));
@@ -284,7 +297,7 @@ function scoreReplies(people, day) {
   };
 }
 
-/** Everything the reply lines read. `from` = start of the 7 days. */
+/** Everything the reply lines and the alert agent's grade read. `from` = start of the 7 days. */
 async function loadReplies(conn, { from, now }) {
   const [found, answers, closes] = await Promise.all([
     Promise.all([loadTextAsks(conn, from, now), loadAlertedAsks(conn, from, now), loadCallBackAsks(conn, from, now, now), loadLeadAndRequestAsks(conn, from, now, now)]),
@@ -295,4 +308,4 @@ async function loadReplies(conn, { from, now }) {
   return { people: groupPeople(asks, answers), answers };
 }
 
-module.exports = { loadReplies, scoreReplies, groupPeople, _private: { ask, isSignOff, isPlainYes, settledBy, loadTextAsks, loadAlertedAsks, addCustomerDetails } };
+module.exports = { loadReplies, scoreReplies, groupPeople, samePerson, contactsOf, _private: { ask, isSignOff, isPlainYes, settledBy, loadTextAsks, loadAlertedAsks, addCustomerDetails } };

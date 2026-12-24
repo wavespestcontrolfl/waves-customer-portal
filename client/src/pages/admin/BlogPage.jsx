@@ -1,9 +1,11 @@
 // admin-ui-standard: v1
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
-import React, { useState, useEffect, Suspense } from "react";
+import React, { useState, useEffect, useRef, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
+import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
 import {
   Newspaper,
 } from "lucide-react";
@@ -104,23 +106,35 @@ const toArray = (v) => {
   return [];
 };
 
-function PostEditor({ post, onUpdate }) {
-  const { ask, dialog, inform } = useAdminDialogs();
+// What Save sends. Leaving asks only while one of these differs from the last
+// saved copy; a status refresh changes none of them.
+const SAVED_FIELDS = [
+  "title", "content", "meta_description", "keyword", "tag", "author_slug", "reviewer_slug",
+  "technically_reviewed_at", "fact_checked_at", "category", "post_type", "hero_image_alt",
+  "service_areas_tag", "related_services",
+];
+const LIST_FIELDS = new Set(["service_areas_tag", "related_services"]);
+const fieldText = (row, key) =>
+  LIST_FIELDS.has(key) ? JSON.stringify(toArray(row[key])) : String(row[key] ?? "");
+
+function PostEditor({ post, onClose }) {
+  const { ask, dialog } = useAdminDialogs();
   const [editing, setEditing] = useState(post);
+  const [saved, setSaved] = useState(post);
+  const [saving, setSaving] = useState(false);
+  const savingNow = useRef(false);
+  const [closeOnSave, setCloseOnSave] = useState(false);
+  // A refused Save or the answer to Share, shown beside those buttons.
+  const [saveNote, setSaveNote] = useState(null);
+  const [panelError, setPanelError] = useState("");
   const [astroPublishing, setAstroPublishing] = useState(false);
   const [astroMerging, setAstroMerging] = useState(false);
   const [astroRefreshing, setAstroRefreshing] = useState(false);
   const [astroUnpublishing, setAstroUnpublishing] = useState(false);
-  const [refreshError, setRefreshError] = useState(null);
   const [authors, setAuthors] = useState([]);
   const [serviceAreas, setServiceAreas] = useState([]);
-  const [optimization] = useState(
-    post.optimization_suggestions
-      ? typeof post.optimization_suggestions === "string"
-        ? JSON.parse(post.optimization_suggestions)
-        : post.optimization_suggestions
-      : null,
-  );
+  // The server hands these over already parsed, or null when the stored text is unreadable.
+  const optimization = post.optimization_suggestions;
 
   useEffect(() => {
     adminFetch("/admin/content/authors")
@@ -135,8 +149,28 @@ function PostEditor({ post, onUpdate }) {
   const serviceAreaTags = toArray(editing.service_areas_tag);
   const relatedServices = toArray(editing.related_services);
   const patch = (fields) => setEditing((prev) => ({ ...prev, ...fields }));
+  const unsaved = SAVED_FIELDS.some((key) => fieldText(editing, key) !== fieldText(saved, key));
+  useUnsavedLeaveGuard(unsaved, undefined, {
+    samePageKeepsWork: (url) => url.searchParams.get("post") === String(post.id),
+  });
 
-  const handleSave = async ({ notify = true } = {}) => {
+  // Save goes back to the list, as it always has. This runs after the leave
+  // guard has let go of the saved edits. Typing done while the save was on its
+  // way is still unsaved, so the post stays open instead.
+  useEffect(() => {
+    if (!closeOnSave) return;
+    setCloseOnSave(false);
+    if (!unsaved) onClose();
+  }, [closeOnSave, unsaved, onClose]);
+
+  // Answers whether the row was saved, so a publish can go on or stop. One save
+  // at a time: the buttons are off meanwhile, and so is this handler.
+  const handleSave = async ({ thenClose = false } = {}) => {
+    if (savingNow.current) return false;
+    savingNow.current = true;
+    const sent = editing;
+    setSaving(true);
+    setSaveNote(null);
     try {
       const updated = await adminPut(`/admin/content/blog/${post.id}`, {
         title: editing.title,
@@ -158,56 +192,47 @@ function PostEditor({ post, onUpdate }) {
       });
       if (!updated.post)
         throw new Error("Save response did not include a post");
-      if (notify && onUpdate) onUpdate(updated.post);
-      setEditing((prev) => ({ ...prev, ...updated.post }));
-      return updated;
+      setSaved({ ...sent, ...updated.post });
+      // Only a field left alone since the tap takes the server's copy.
+      setEditing((prev) => {
+        const next = { ...prev, ...updated.post };
+        for (const key of SAVED_FIELDS) if (prev[key] !== sent[key]) next[key] = prev[key];
+        return next;
+      });
+      setCloseOnSave(thenClose);
+      return true;
     } catch (err) {
-      inform(`Save failed: ${err.message}`);
-      if (notify) return null;
-      throw err;
+      setSaveNote({ error: true, text: `Couldn't save: ${err.message}` });
+      return false;
+    } finally {
+      savingNow.current = false;
+      setSaving(false);
     }
   };
-
-  const applyOptimization = () => {
-    if (!optimization) return;
-    setEditing((prev) => ({
-      ...prev,
-      meta_description:
-        optimization.suggested_meta ||
-        optimization.suggestedMeta ||
-        prev.meta_description,
-      keyword:
-        optimization.suggested_keyword ||
-        optimization.suggestedKeyword ||
-        prev.keyword,
-    }));
-    inform(
-      "Applied suggested meta + keyword. Review the SEO improvements and apply them to the content manually.",
-    );
-  };
+  const applyOptimization = () =>
+    patch({
+      meta_description: optimization.suggested_meta || editing.meta_description,
+      keyword: optimization.suggested_keyword || editing.keyword,
+    });
 
   const handlePublishAstro = async () => {
     setAstroPublishing(true);
+    setPanelError("");
     try {
-      try {
-        await handleSave({ notify: false });
-      } catch {
-        return;
-      }
+      if (!(await handleSave())) return;
       const result = await adminPost(
         `/admin/content/blog/${post.id}/publish-astro`,
         {},
       );
-      setEditing((prev) => ({
-        ...prev,
+      patch({
         astro_status: "pr_open",
         astro_pr_number: result.pr_number,
         astro_branch_name: result.branch,
         astro_preview_url: result.preview_url,
         astro_publish_error: null,
-      }));
+      });
     } catch (err) {
-      inform("Astro publish failed: " + err.message);
+      setPanelError(`Couldn't publish: ${err.message}`);
     } finally {
       setAstroPublishing(false);
     }
@@ -222,13 +247,15 @@ function PostEditor({ post, onUpdate }) {
       { confirmLabel: removing ? "Remove post" : "Publish post" },
     ))) return;
     setAstroMerging(true);
+    setPanelError("");
+    const refused = removing ? "Couldn't remove" : "Couldn't publish";
     try {
       const result = await adminPost(
         `/admin/content/blog/${post.id}/merge-astro`,
         {},
       );
       if (result.error) {
-        inform(`Merge failed: ${result.error}`);
+        setPanelError(`${refused}: ${result.error}`);
       } else {
         // The server returns the row after the merge: a removal is back to
         // draft with its PR and live links cleared, a publish is merged.
@@ -247,29 +274,25 @@ function PostEditor({ post, onUpdate }) {
               astro_status: "merged",
               astro_live_url: result.live_url || editing.astro_live_url,
             };
-        setEditing((prev) => ({
-          ...prev,
-          ...(result.post ? serverOwnedFields(result.post) : fallback),
-        }));
+        patch(result.post ? serverOwnedFields(result.post) : fallback);
       }
     } catch (err) {
-      inform("Merge failed: " + err.message);
+      setPanelError(`${refused}: ${err.message}`);
     }
     setAstroMerging(false);
   };
 
   const handleRefreshAstro = async () => {
     setAstroRefreshing(true);
-    setRefreshError(null);
+    setPanelError("");
     try {
       const result = await adminPost(
         `/admin/content/blog/${post.id}/refresh-astro`,
         {},
       );
-      if (result.post)
-        setEditing((prev) => ({ ...prev, ...serverOwnedFields(result.post) }));
+      if (result.post) patch(serverOwnedFields(result.post));
     } catch (err) {
-      setRefreshError(err.message || "Request failed");
+      setPanelError(`Couldn't refresh the publish status: ${err.message || "Request failed"}`);
     }
     setAstroRefreshing(false);
   };
@@ -280,24 +303,24 @@ function PostEditor({ post, onUpdate }) {
       { confirmLabel: "Open removal PR" },
     ))) return;
     setAstroUnpublishing(true);
+    setPanelError("");
     try {
       const result = await adminPost(
         `/admin/content/blog/${post.id}/unpublish-astro`,
         {},
       );
       if (result.error) {
-        inform(`Unpublish failed: ${result.error}`);
+        setPanelError(`Couldn't unpublish: ${result.error}`);
       } else {
-        setEditing((prev) => ({
-          ...prev,
+        patch({
           astro_status: "unpublish_pending",
           astro_pr_number: result.pr_number,
           astro_branch_name: result.branch,
           astro_preview_url: null,
-        }));
+        });
       }
     } catch (err) {
-      inform("Unpublish failed: " + err.message);
+      setPanelError(`Couldn't unpublish: ${err.message}`);
     }
     setAstroUnpublishing(false);
   };
@@ -305,23 +328,19 @@ function PostEditor({ post, onUpdate }) {
   const [sharing, setSharing] = useState(false);
   const handleShareSocial = async (force = false) => {
     setSharing(true);
+    setSaveNote(null);
     try {
       const result = await adminPost(
         `/admin/content/blog/${post.id}/share-social`,
         force ? { force: true } : {},
       );
       const platforms = result.platforms || [];
-      const successes = platforms
-        .filter((p) => p.success)
-        .map((p) => p.platform)
-        .join(", ");
-      const failures = platforms
-        .filter((p) => p.error)
-        .map((p) => `${p.platform}: ${p.error}`)
-        .join("\n");
-      inform(
-        `Shared to: ${successes || "none"}${failures ? "\n\nFailed:\n" + failures : ""}`,
-      );
+      const successes = platforms.filter((p) => p.success).map((p) => p.platform).join(", ");
+      const failures = platforms.filter((p) => p.error).map((p) => `${p.platform}: ${p.error}`).join("; ");
+      setSaveNote({
+        error: Boolean(failures),
+        text: `Shared to: ${successes || "none"}${failures ? `. Failed: ${failures}` : ""}`,
+      });
     } catch (err) {
       // Posts auto-share when they go live now — a plain click on an
       // already-shared post 409s; confirm before deliberately re-posting.
@@ -332,7 +351,7 @@ function PostEditor({ post, onUpdate }) {
         }
         return;
       }
-      inform("Social share failed: " + err.message);
+      setSaveNote({ error: true, text: `Couldn't share: ${err.message}` });
     }
     setSharing(false);
   };
@@ -350,11 +369,11 @@ function PostEditor({ post, onUpdate }) {
       />
       <PostContent post={editing} onChange={patch} />
       <PostSuggestions suggestions={optimization} onApply={applyOptimization} />
-      {/* Astro publish state + actions */}
       {editing.content && (
         <PublishPanel
           post={editing}
-          refreshError={refreshError}
+          actionError={panelError}
+          saving={saving}
           onPublish={handlePublishAstro}
           onMerge={handleMergeAstro}
           onRefresh={handleRefreshAstro}
@@ -368,7 +387,9 @@ function PostEditor({ post, onUpdate }) {
       <EditorActions
         status={editing.astro_status}
         sharing={sharing}
-        onSave={() => handleSave()}
+        saving={saving}
+        note={saveNote}
+        onSave={() => handleSave({ thenClose: true })}
         onShare={() => handleShareSocial()}
       />
     </div>
@@ -388,7 +409,6 @@ const VISIBLE_TABS = TABS.filter((t) => !t.hiddenFromNav);
 const AUTOPILOT_VIEWS = [
   { key: "content", label: "Content" },
   { key: "review", label: "Review" },
-  { key: "links", label: "Links" },
   { key: "impact", label: "Impact" },
 ];
 const AUTOPILOT_LOADING = (
@@ -397,8 +417,7 @@ const AUTOPILOT_LOADING = (
 
 // Post lifecycle statuses are a sub-filter inside the Posts tab (was four
 // separate top-level tabs: Published/Drafts/Queued/Ideas). Keys are the
-// actual blog_posts.status values; counts come from
-// /admin/content/blog/analytics (byStatus). Queued and Ideas only held
+// actual blog_posts.status values. Queued and Ideas only held
 // manual-create rows, retired 2026-10-30 (new posts come from Autopilot).
 const POST_STATUSES = [
   { key: "published", label: "Published" },
@@ -416,12 +435,6 @@ const LEGACY_POST_TAB = {
   queued: "draft",
   ideas: "draft",
 };
-
-const statusSections = (counts) =>
-  POST_STATUSES.map(({ key, label }) => ({
-    key,
-    label: counts[key] == null ? label : `${label} (${counts[key]})`,
-  }));
 
 // The calendar is the same one Social › Posts shows, so an old ?tab=calendar link opens it there.
 export default function BlogRoute() {
@@ -485,6 +498,9 @@ function BlogPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const [selectedPost, setSelectedPost] = useState(null);
+  // The list's search and page, by status. They live here because opening a post
+  // takes the list off the screen, and coming back must not lose the place.
+  const [listPlace, setListPlace] = useState({});
   const [postError, setPostError] = useState("");
   const [postRetry, setPostRetry] = useState(0);
   const openPost = (post) => {
@@ -507,6 +523,8 @@ function BlogPage() {
       navigate(-1);
       return;
     }
+    // Replacing the URL is no history step, so the unsaved-edits guard is asked here.
+    if (!confirmLeaveIfGuarded()) return;
     params.delete("post");
     navigate(
       {
@@ -536,7 +554,6 @@ function BlogPage() {
       active = false;
     };
   }, [postId, postRetry]);
-  const [counts, setCounts] = useState({});
   const setPostStatus = (status) =>
     setSearchParams(
       (current) => {
@@ -548,12 +565,6 @@ function BlogPage() {
       { replace: true },
     );
 
-  useEffect(() => {
-    adminFetch("/admin/content/blog/analytics")
-      .then((d) => setCounts(d.byStatus || {}))
-      .catch(() => {});
-  }, [tab]);
-
   if (postId) {
     const ready = selectedPost && String(selectedPost.id).toLowerCase() === postId.toLowerCase();
     return (
@@ -564,11 +575,7 @@ function BlogPage() {
           action={{ label: "Back", variant: "ghost", onClick: () => openPost(null) }}
         />
         {ready && !postError ? (
-          <PostEditor
-            key={postId}
-            post={selectedPost}
-            onUpdate={() => openPost(null)}
-          />
+          <PostEditor key={postId} post={selectedPost} onClose={() => openPost(null)} />
         ) : (
           <PostPending
             error={postError}
@@ -581,7 +588,7 @@ function BlogPage() {
 
   const subsections = {
     posts: {
-      secondarySections: statusSections(counts),
+      secondarySections: POST_STATUSES,
       secondaryActiveKey: postStatus,
       onSecondaryChange: setPostStatus,
       secondaryAriaLabel: "Post status",
@@ -613,7 +620,13 @@ function BlogPage() {
           <AutonomousContentReviewPage view={autopilotView} />
         </Suspense>
       ) : (
-        <PostList key={postStatus} status={postStatus} onSelectPost={openPost} />
+        <PostList
+          key={postStatus}
+          status={postStatus}
+          onSelectPost={openPost}
+          place={listPlace[postStatus]}
+          onPlace={(next) => setListPlace((all) => ({ ...all, [postStatus]: next }))}
+        />
       )}
     </>
   );

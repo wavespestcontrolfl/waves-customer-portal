@@ -2,7 +2,7 @@
  * SMS reply-drafting model split (owner directive 2026-07-05):
  *   default auto-reply draft              → ROUTES.smsDraftDefault (Claude Sonnet; owner ruling 07-30)
  *   save-the-sale (cancel/complaint/issue) → ROUTES.smsDraftSaveSale (Claude Sonnet 5)
- *   tone rewrite (/rewrite-sms)            → ROUTES.smsToneRewrite (Claude Sonnet 5)
+ *   tone rewrite (/rewrite-sms)            → ROUTES.smsToneRewrite (Claude Opus 5.6)
  * Every routed lane falls back to the opposite provider on a miss.
  */
 
@@ -49,7 +49,7 @@ describe('route selection', () => {
     // (v9 exam ranking), GPT is the cross-provider fallback.
     expect(MODELS.ROUTES.smsDraftDefault).toEqual({ provider: 'anthropic', model: MODELS.SMS_SONNET });
     expect(MODELS.ROUTES.smsDraftSaveSale).toEqual({ provider: 'anthropic', model: MODELS.SMS_SONNET });
-    expect(MODELS.ROUTES.smsToneRewrite).toEqual({ provider: 'anthropic', model: MODELS.SMS_SONNET });
+    expect(MODELS.ROUTES.smsToneRewrite).toEqual({ provider: 'anthropic', model: MODELS.SMS_TONE_REWRITE, effort: 'low' });
   });
 
   test('save-the-sale intents route to Sonnet; everything else to the mini default', () => {

@@ -34,11 +34,10 @@ import {
 } from "../../components/ui";
 import ReviewVelocityEngine from "./ReviewVelocityEngine";
 import ReviewDraftsPanel from "./ReviewDraftsPanel";
-import GBPManagementPanel from "./GBPManagement";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
-// The five sections and each one's second-row views. ?tab= names the open view (a section's first
+// The four sections and each one's second-row views. ?tab= names the open view (a section's first
 // view answers to its key). The reply queues keep the names a review bell sends as ?responded=.
 const REVIEWS_SECTIONS = [
   {
@@ -63,19 +62,6 @@ const REVIEWS_SECTIONS = [
   },
   { key: "incentives", label: "Incentives", views: [] },
   { key: "texts", label: "Texts", views: [] },
-  {
-    key: "gbp",
-    label: "GBP",
-    views: [
-      { key: "gbp", label: "Overview", view: "overview" },
-      { key: "info", label: "Info", view: "info" },
-      { key: "hours", label: "Hours", view: "hours" },
-      { key: "services", label: "Services", view: "services" },
-      { key: "photos", label: "Photos", view: "photos" },
-      { key: "queue", label: "Queue", view: "updates" },
-      { key: "history", label: "History", view: "history" },
-    ],
-  },
 ];
 const REVIEWS_NAV = new Map(
   REVIEWS_SECTIONS.flatMap((section) =>
@@ -743,7 +729,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
       )}
 
       {/* Reply section */}
-      <div className="border-t border-hairline border-zinc-200 pt-[12px] mt-[8px]">
+      <div className="border-t border-hairline border-zinc-200 pt-[12px] mt-[8px] empty:hidden">
         {cardError && (
           <div
             role="alert"
@@ -1947,9 +1933,9 @@ function matchesReviewFilters(
   if (filterRating !== "all" && r.starRating !== Number(filterRating))
     return false;
   if (filterResponded === "responded" && !r.reply) return false;
-  // Needs Reply keeps stamped (removed-from-Google) rows visible even when
-  // replied — mirrors the server-side inclusion; the removal alert links here.
-  if (filterResponded === "needs-reply" && r.reply && !r.missingSince)
+  // Open lists what can still be answered: a review Google removed is under
+  // Removed, as on the server.
+  if (filterResponded === "needs-reply" && (r.reply || r.missingSince))
     return false;
   if (filterResponded === "removed" && !r.missingSince) return false;
   if (trimmedSearch) {
@@ -2453,7 +2439,6 @@ export default function ReviewsPage() {
         </div>
       )}
       {/* ====================== TAB: REVIEW OUTREACH ====================== */}
-      {activeTab === "gbp" && <GBPManagementPanel view={nav.view} />}
       {activeTab === "requests" && (
         <ReviewVelocityEngine view={nav.view} onOpenPipeline={() => openTab("pipeline")} onOwnerList={setOwnerList} />
       )}

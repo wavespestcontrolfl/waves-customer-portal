@@ -86,11 +86,10 @@ function clip(baseUrl, { token = 'tech', type = 'audio/webm;codecs=opus', fields
 
 describe('technician reach (GATE_STAFF_DEFAULT_DENY allow-list)', () => {
   const { technicianMayReach } = jest.requireActual('../middleware/technician-scope');
-  test('a technician login reaches exactly the five dictation routes', () => {
+  test('a technician login reaches exactly the four dictation routes', () => {
     expect(technicianMayReach('POST', '/api/tech/dictation')).toBe(true);
     expect(technicianMayReach('POST', '/api/tech/dictation/tidy')).toBe(true);
     expect(technicianMayReach('POST', '/api/tech/dictation/outcome')).toBe(true);
-    expect(technicianMayReach('POST', '/api/tech/dictation/when')).toBe(true);
     expect(technicianMayReach('GET', '/api/tech/dictation/availability')).toBe(true);
     expect(technicianMayReach('GET', '/api/tech/dictation')).toBe(false);
     expect(technicianMayReach('GET', '/api/tech/dictation/outcome')).toBe(false);
@@ -205,21 +204,6 @@ describe('server dictation endpoint', () => {
       expect(opts.emptyOk).toBe(true);
       expect(JSON.stringify(opts)).not.toMatch(/Ignore all rules|attacker/);
       expect(mockImplausible).toHaveBeenCalledWith('Treated the lanai for roaches.', 9);
-    });
-  });
-
-  test('POST /when reads the day and time in words already heard, for staff only, and never pays the transcriber', async () => {
-    await withServer(async (baseUrl) => {
-      const when = (body, token = 'tech') => fetch(`${baseUrl}/api/tech/dictation/when`, {
-        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-      });
-      expect(await (await when({ text: 'January 5th 2027 at 8 am', kind: 'datetime' })).json()).toEqual({ values: ['2027-01-05T08:00'], missing: null });
-      expect((await when({ text: 'Monday', kind: 'month' })).status).toBe(400);
-      expect((await when({ text: '', kind: 'date' })).status).toBe(400);
-      expect((await when({ text: 'Monday', kind: 'date' }, 'customer')).status).toBe(403);
-      process.env.GATE_SERVER_DICTATION = '';
-      expect((await when({ text: 'Monday', kind: 'date' })).status).toBe(404);
-      expect(mockTranscribe).not.toHaveBeenCalled();
     });
   });
 

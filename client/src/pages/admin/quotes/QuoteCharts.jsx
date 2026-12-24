@@ -6,7 +6,8 @@ import { ActionFeedback } from "../../../components/ui";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { resultSlides, speedSlides } from "./quote-slides";
 
-function QuoteChart({ title, path, buildSlides }) {
+// `hidden` steps the card aside for a search, so what it found shows under the box, and keeps what it read.
+function QuoteChart({ hidden, title, path, buildSlides }) {
   const [state, setState] = useState({});
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -17,11 +18,12 @@ function QuoteChart({ title, path, buildSlides }) {
     }).catch((error) => alive && setState({ error }));
     return () => { alive = false; };
   }, [path, attempt]);
+  let body = <SliderCard title={title} slides={buildSlides(state.feed)} />;
   if (state.error) {
-    return <ActionFeedback error onRetry={() => { setState({}); setAttempt((n) => n + 1); }} className="mb-3">{title} could not be loaded.</ActionFeedback>;
+    body = <ActionFeedback error onRetry={() => { setState({}); setAttempt((n) => n + 1); }}>{title} could not be loaded.</ActionFeedback>;
   }
-  return <div className="mb-3 min-w-0"><SliderCard title={title} slides={buildSlides(state.feed)} /></div>;
+  return <div hidden={hidden} className="mb-3 min-w-0">{body}</div>;
 }
 
-export const LeadSpeedChart = () => <QuoteChart title="Speed to lead" path="/admin/leads/analytics/speed" buildSlides={speedSlides} />;
-export const EstimateResultsChart = () => <QuoteChart title="Results" path="/admin/estimates/results" buildSlides={resultSlides} />;
+export const LeadSpeedChart = ({ hidden }) => <QuoteChart hidden={hidden} title="Speed to lead" path="/admin/leads/analytics/speed" buildSlides={speedSlides} />;
+export const EstimateResultsChart = ({ hidden }) => <QuoteChart hidden={hidden} title="Results" path="/admin/estimates/results" buildSlides={resultSlides} />;

@@ -1,0 +1,22 @@
+[
+  {
+    "id": "2e79d3e983c9cbfac983e0b0",
+    "module": "PestMixSheet.jsx",
+    "ui": {
+      "file": "client/src/components/admin/PestMixSheet.jsx",
+      "line": 47,
+      "handler": "saveHomeFeet"
+    },
+    "operation": {
+      "method": "POST",
+      "endpoint": "/admin/dispatch/:param/home-feet",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "14hME9lgnkS2_L1u4GF73yf83qAj5D4mAJHGNM4fDNY",
+    "exception": {
+      "review": "A technician taps this home's feet around on the Job tab, and the size is saved for the visit's own property with an audit row (POST /api/admin/dispatch/:serviceId/home-feet). Covered by client/src/components/admin/PestMixSheet.test.jsx, client/src/pages/admin/SchedulePage.job-card-home-note.test.jsx and server/tests/pest-home-feet.db.test.js.",
+      "reason": "A person at the house corrects the size they see, on the visit they are doing. The Intelligence Bar has no tool for it."
+    }
+  }
+]

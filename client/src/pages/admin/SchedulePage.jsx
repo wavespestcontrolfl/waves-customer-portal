@@ -9168,8 +9168,6 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [showManual, setShowManual] = useState(false);
-  const [manualDate, setManualDate] = useState("");
-  const [manualTime, setManualTime] = useState("08:00");
 
   // A failed load must read as a failure, not as "no suggestions": the
   // dialog shows Retry and points at the custom date picker.
@@ -9245,12 +9243,11 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     };
   };
 
-  const currentDateOnly = service.scheduledDate
-    ? String(service.scheduledDate).split("T")[0]
-    : "";
-  const currentStart = service.windowStart
-    ? String(service.windowStart).slice(0, 5)
-    : "";
+  const currentDateOnly = String(service.scheduledDate || "").split("T")[0];
+  const currentStart = String(service.windowStart || "").slice(0, 5);
+  // The custom picker starts at the visit's own slot (today for a past day, 8 AM for an hour the list lacks).
+  const [manualDate, setManualDate] = useState(() => (currentDateOnly && currentDateOnly < etDateString() ? etDateString() : currentDateOnly));
+  const [manualTime, setManualTime] = useState(() => (/^(0[6-9]|1\d):00$/.test(currentStart) && parseInt(currentStart, 10) * 60 + durationMinutes <= 20 * 60 ? currentStart : "08:00"));
 
   // Advisory overlap hint for the custom picker — same block derivation the
   // submit uses (windowFor), warn-only (the Reschedule button never keys off

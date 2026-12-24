@@ -1410,7 +1410,6 @@ export function SmsTab({
   const [chatPages, setChatPages] = useState(null);
   const [loading, setLoading] = useState(!customer);
   const [smsLoadError, setSmsLoadError] = useState("");
-  const [smsRefreshing, setSmsRefreshing] = useState(false);
 
   // Compose
   const [toNumber, setToNumber] = useState(() =>
@@ -1693,7 +1692,6 @@ export function SmsTab({
     smsRequestRef.current = controller;
     setOpening(options.open || null);
     setReadyToOpen(null);
-    setSmsRefreshing(true);
     const requestSeq = ++smsLoadSeqRef.current;
     const readSeqAtStart = readCommitSeqRef.current;
     const params = new URLSearchParams({
@@ -1803,7 +1801,6 @@ export function SmsTab({
       if (smsRequestRef.current !== controller) return;
       smsRequestRef.current = null;
       setOpening(null);
-      setSmsRefreshing(false);
     });
   }, [customer?.id]);
 
@@ -3357,7 +3354,6 @@ export function SmsTab({
     if (smsRequestRef.current !== controller) return undefined;
     smsRequestRef.current = null;
     setOpening(null);
-    setSmsRefreshing(false);
     return controller.signal.aborted ? undefined : data;
   };
   const loadOlderInChat = async (pages) => {
@@ -3512,7 +3508,7 @@ export function SmsTab({
   const chatOpen = !customer && smsView === "conversation" && !!activeThread;
   const listControls = (
     <SmsListControls view={smsView} filter={statusFilter} onPile={choosePile} loadError={smsLoadError}
-      messageTechnician={<MessageTechnicianButton chat={staffChat} />} refreshing={smsRefreshing} onRefresh={() => loadData(smsSearchRef.current, { refresh: true })}
+      messageTechnician={<MessageTechnicianButton chat={staffChat} />} onRetry={() => loadData(smsSearchRef.current, { refresh: true })}
       markAllRead={{ offered: canMarkAllRead, busy: bulkReadBusy, run: markAllReadFromList }}
       search={{ value: smsSearch, onChange: (e) => {
         smsSearchRef.current = e.target.value.trim();

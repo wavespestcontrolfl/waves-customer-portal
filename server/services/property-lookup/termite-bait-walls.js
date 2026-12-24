@@ -184,4 +184,34 @@ async function withTermiteBaitWalls(address, result, options = {}, deadline = nu
   }
 }
 
-module.exports = { withTermiteBaitWalls };
+// Parcels this process already asked about for a visit: a card opened again does not ask twice for a drawing the county does not have.
+const askedForVisits = new Set();
+
+/**
+ * The county drawing for a pest visit's outside sprays (owner 2026-12-24), or null. Reads the home's cached lookup row and starts no
+ * lookup. A home with no kept drawing has it asked for once, in the background: the card never waits, and the next one has it.
+ * No gate: the feet go on a technician's form, and a termite quote reads a kept drawing only through withTermiteBaitWalls above.
+ */
+function countyWallsForVisit(address, row) {
+  try {
+    const record = row?.property_record;
+    const coordinate = (value) => (value == null ? null : Number(value));
+    const home = record && eligibleHome(address, {
+      propertyRecord: record, enriched: row.enriched_snapshot, aiAnalysis: row.ai_analysis, satellite: { lat: coordinate(row.lat), lng: coordinate(row.lng) },
+    });
+    if (!home) return null;
+    const kept = record._countyWalls;
+    if (kept?.parcelId === home.parcelId) return kept.ok ? kept : null;
+    if (!askedForVisits.has(home.parcelId)) {
+      askedForVisits.add(home.parcelId);
+      const rowVersion = { attemptId: row.payload_attempt_id, dataSavedAt: row.data_saved_at };
+      measureAndKeep(address, home, null, { mayKeep: true, rowVersion }, {})
+        .catch((err) => logger.warn(`[termite-bait-walls] no county drawing for a visit: ${err.message}`));
+    }
+  } catch (err) {
+    logger.warn(`[termite-bait-walls] county drawing not read for a visit: ${err.message}`);
+  }
+  return null;
+}
+
+module.exports = { withTermiteBaitWalls, countyWallsForVisit };
