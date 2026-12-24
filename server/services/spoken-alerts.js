@@ -131,18 +131,18 @@ const dayIsDone = (visits) => visits.every((visit) => visit.status === 'complete
 const dayStart = (now) => parseETDateTime(`${etDateString(now)}T00:00`);
 
 // Words that never go into a push: what a technician's screen holds back too (card, account and sign-in details, a longer
-// number, a link, a stored access code), and any other code for a gate or a door, whichever home it is for. `codes` is
-// readStoredCodes' answer; when that read failed, everything is private.
-function isPrivate(words, codes) {
-  return codes === false || require('./tech-visit-texts').screenBodyForTechnician(words, { codes }) === 'held'
+// number, a link), any code for a gate or a door, and every code on file for this customer, whichever home it is for.
+// `redact` hides those; when they could not be read, everything is private.
+const codesOf = (customerId) => require('./customer-code-redactor').customerCodeRedactor(db, customerId).catch(() => null);
+function isPrivate(words, redact) {
+  return !redact || redact(words) !== words || require('./tech-visit-texts').screenBodyForTechnician(words) === 'held'
     || require('./context-aggregator').redactAccessCodes(words) !== words;
 }
 
 async function privateTexts(rows) {
-  const { numberPieces, readStoredCodes } = require('./tech-visit-texts');
-  const pieces = await numberPieces(db, rows.map(({ row }) => ({ from: row.from_phone, body: row.message_body, at: row.created_at, sid: row.twilio_sid })));
+  const pieces = await require('./tech-visit-texts').numberPieces(db, rows.map(({ row }) => ({ from: row.from_phone, body: row.message_body, at: row.created_at, sid: row.twilio_sid })));
   const customers = [...new Set(rows.map(({ customerId }) => customerId))];
-  const codes = new Map(await Promise.all(customers.map(async (id) => [id, await readStoredCodes(db, id)])));
+  const codes = new Map(await Promise.all(customers.map(async (id) => [id, await codesOf(id)])));
   return rows.map(({ row, customerId }, i) => pieces[i] || isPrivate(row.message_body || '', codes.get(customerId)));
 }
 
@@ -185,7 +185,7 @@ const named = ({ item, customerId, contact }, names) => ({ ...item, customer: cu
 
 // Keyed by the home, so two visits at one stop do not say it twice, and a customer's second home has its own say.
 async function houseItems(current) {
-  const codes = await require('./tech-visit-texts').readStoredCodes(db, current.customer_id);
+  const codes = await codesOf(current.customer_id);
   const facts = (await require('./tech-instant-answers').houseFacts(db, current.id)).filter(({ say }) => !isPrivate(say, codes));
   return facts.slice(0, HOUSE_FACTS_MAX).map(({ code, say }) => (
     { id: `house:${code}:${current.property_id || current.customer_id}`, code, customer: current.customer_id, say }));
@@ -206,10 +206,13 @@ async function settledVisits(visits) {
   return new Set(visits.filter((visit) => sending.includes(visit.id) || wasAsked(visit)).map((visit) => visit.id));
 }
 
+// A customer's other home is another house, when both visits name their home.
+const sameHouse = (a, b) => a.customer_id === b.customer_id && (!a.property_id || !b.property_id || a.property_id === b.property_id);
+
 // A visit he reached before this one and did not complete. Never a visit at the house where he stands.
 async function openReports(mine, current, names) {
   const open = mine
-    .filter((visit) => visit.status !== 'completed' && visit.customer_id !== current.customer_id
+    .filter((visit) => visit.status !== 'completed' && !sameHouse(visit, current)
       && visit.arrived_at && new Date(visit.arrived_at) < new Date(current.arrived_at))
     .sort((a, b) => new Date(a.arrived_at) - new Date(b.arrived_at));
   const settled = await settledVisits(open);
@@ -245,8 +248,9 @@ const writeRow = (conn, row) => conn('spoken_alerts')
 async function stillTrue({ technician_id: technicianId, scheduled_service_id: here }, items, { imei, atStop, offAtMs }, now) {
   const truck = await db('technicians').where({ id: technicianId }).first('bouncie_imei');
   const engine = await engineState(imei, now);
-  // An engine off is its own proof of the stop; a text or a call needs a known state.
-  if (truck?.bouncie_imei !== imei || (engine ? engine.on && !(engine.atMs < offAtMs) : !offAtMs)) return false;
+  // An engine off is its own proof of the stop, until the truck reports anything newer. A text or a call needs a proven state.
+  const parked = offAtMs ? !engine || engine.atMs < offAtMs || (engine.atMs === offAtMs && !engine.on) : engine?.verified && !engine.on;
+  if (truck?.bouncie_imei !== imei || !parked) return false;
   const mine = (await routeOn(now)).filter((visit) => visit.technician_id === technicianId);
   const isOpen = (id, customer) => mine.some((visit) => visit.id === id && visit.customer_id === customer && visit.status !== 'completed');
   const arrived = mine.find((visit) => visit.id === here && visit.arrived_at && visit.status !== 'completed');

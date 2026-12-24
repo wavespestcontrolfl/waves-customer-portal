@@ -358,17 +358,29 @@ describeDb('spoken alerts dry run', () => {
     expect(await byTrip('trip-2')).toMatchObject({ outcome: 'nothing_to_say', items: [] });
   });
 
-  test('a customer with two homes: the second home has its own say', async () => {
+  test('a customer with two homes: at the second home only what is saved for that home, and the first home\'s open report', async () => {
     const customer = await addCustomer('+12025550101');
-    await addPrefs(customer, { pet_count: 2 });
-    const homes = (await trx('customer_properties').insert([{ customer_id: customer }, { customer_id: customer }]).returning('id')).map((row) => row.id);
-    const first = await addVisit(customer, { property_id: homes[0], arrived_at: at(-900) });
+    await addPrefs(customer, { pet_count: 2, access_notes: 'Side gate on the left', parking_notes: 'Park on the street' });
+    const [main, other, bare] = (await trx('customer_properties').insert([
+      { customer_id: customer, is_primary: true, address_line1: '1 Example St', city: 'Bradenton', zip: '34202' },
+      { customer_id: customer, address_line1: '9 Sample Ave', city: 'Venice', zip: '34285' },
+      { customer_id: customer, address_line1: '7 Sample Ct', city: 'Venice', zip: '34285' },
+    ]).returning('id')).map((row) => row.id);
+    await trx('property_preference_overrides').insert({ customer_id: customer, property_id: other, overrides: JSON.stringify({ pet_count: 1 }) });
+    const first = await addVisit(customer, { property_id: main, arrived_at: at(-900) });
     await engineOff(await logTrip('trip-end', -890, 'trip-1'), at(-885));
-    await trx('scheduled_services').where({ id: first }).update({ status: 'completed' });
-    await addVisit(customer, { property_id: homes[1], arrived_at: at(-20) });
+    expect(ids(await byTrip('trip-1'))).toEqual(['pet', 'way_in', 'parking'].map((code) => `house:${code}:${main}`));
+    const second = await addVisit(customer, { property_id: other, arrived_at: at(-20) });
     await engineOff(await logTrip('trip-end', -5, 'trip-2'));
-    expect(ids(await byTrip('trip-1'))).toEqual([`house:pet:${homes[0]}`]);
-    expect(ids(await byTrip('trip-2'))).toEqual([`house:pet:${homes[1]}`]);
+    expect(ids(await byTrip('trip-2'))).toEqual([`house:pet:${other}`, `report:${first}`]);
+    // Nothing is saved for the third home, and a visit that names no home could be at any of them.
+    await trx('scheduled_services').whereIn('id', [first, second]).update({ status: 'completed' });
+    for (const [trip, home] of [['trip-3', bare], ['trip-4', null]]) {
+      const visit = await addVisit(customer, { property_id: home, arrived_at: at(-20) });
+      await engineOff(await logTrip('trip-end', -5, trip));
+      expect(await byTrip(trip)).toMatchObject({ outcome: 'nothing_to_say', items: [] });
+      await trx('scheduled_services').where({ id: visit }).update({ status: 'completed' });
+    }
   });
 
   test('house facts: on arrival only, at most 3, once per visit, and no word or code in the row or the log', async () => {
@@ -595,6 +607,7 @@ describeDb('spoken alerts dry run', () => {
       ['left behind, the truck drives again', () => logTrip('trip-start', -2, 'trip-9')],
       ['cancelled', (visit) => trx('scheduled_services').where({ id: visit }).update({ status: 'cancelled' })],
       ['the last of the day, and it was completed', (visit) => trx('scheduled_services').where({ id: visit }).update({ status: 'completed' })],
+      ['left for another stop', () => logTrip('trip-end', -3, 'trip-newer')],
       ['given another truck', () => trx('technicians').where({ id: tech.id }).update({ bouncie_imei: 'IMEI-new' })],
       ['waiting too long', () => jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 90000)],
     ])('the visit was %s between the decision and the send: nothing goes out, and the row says so', async (_, change) => {
@@ -652,14 +665,46 @@ describeDb('spoken alerts dry run', () => {
       expect(apns.send).not.toHaveBeenCalled();
     });
 
-    test('a stored code in a house note: the note is left out', async () => {
-      const customer = await addCustomer('+12025550101');
-      await addPrefs(customer, { pet_count: 2, property_gate_code: 'Blue7', parking_notes: 'Use Blue7 at the side' });
+    test.each([
+      ['on the profile', () => ({}), { property_gate_code: 'Blue7' }],
+      ['on the customer', () => ({ gate_code: 'Blue7' }), {}],
+      ['for another home of theirs', () => ({}), {}, { property_gate_code: 'Blue7' }],
+    ])('a code on file %s, inside a house note and a text: neither is sent', async (_, extra, prefs, overrides = null) => {
+      const customer = await addCustomer('+12025550101', extra());
+      await addPrefs(customer, { pet_count: 2, parking_notes: 'Use Blue7 at the side', ...prefs });
+      if (overrides) {
+        const [, home] = await trx('customer_properties').insert([{ customer_id: customer, is_primary: true }, { customer_id: customer }]).returning('id');
+        await trx('property_preference_overrides').insert({ customer_id: customer, property_id: home.id, overrides: JSON.stringify(overrides) });
+        await trx('customer_properties').where({ id: home.id }).update({ active: false });
+      }
+      const sid = await addText(customer, 'Blue7 is for the side');
       await addVisit(customer, { arrived_at: at(-20), ...HOUSE });
       await addPhone();
       await spokenPush.setOn(tech.id, true);
       await engineOff(await logTrip('trip-end', -5));
-      expect(pushes()[0].speak.items.map((item) => item.say)).toEqual(['Pets: 2 pets.']);
+      const { items } = pushes()[0].speak;
+      expect(items.map((item) => item.ids[0].split(':')[0])).toEqual(['text', 'house']);
+      expect(items[0].ids).toEqual([`text:${sid}`]);
+      expect(items[1].say).toBe('Pets: 2 pets.');
+      expect(JSON.stringify(apns.send.mock.calls)).not.toContain('Blue7');
+    });
+
+    test('a text at a proven stop, then a newer word nobody proved: nothing goes out', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await logTrip('trip-end', -600);
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      const real = spokenPush.sendSpoken;
+      const send = jest.spyOn(spokenPush, 'sendSpoken');
+      send.mockImplementation(async (...args) => {
+        await logTrip('trip-end', -2, 'trip-unproven');
+        await trx('bouncie_webhook_log').whereRaw("payload->>'transactionId' = 'trip-unproven'").update({ webhook_verified: false });
+        return real(...args);
+      });
+      try { await text(await addText(customer, 'The gate is open', { seconds: -5 })); } finally { send.mockRestore(); }
+      expect(send).toHaveBeenCalled();
+      expect(apns.send).not.toHaveBeenCalled();
     });
 
     test('a text that reached us late runs out 90 seconds after it came in; too old, it waits for the next engine off', async () => {
