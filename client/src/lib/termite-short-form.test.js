@@ -11,7 +11,7 @@ const TERMIDOR = { id: 'sc', name: 'Termidor SC', epa_reg_number: '7969-210', ac
 const FOAM = { id: 'foam', name: 'Termidor Foam', epa_reg_number: '499-563', active_ingredient: 'Fipronil 0.005%' };
 const BORA = { id: 'bora', name: 'Bora-Care', epa_reg_number: '64405-1' };
 const row = (product, extra = {}) => ({ product, productId: product.id, name: product.name, info: termiteProductKind(product), totalAmount: '', amountUnit: 'fl_oz', gallons: '', strength: '', epa: '', ...extra });
-const NOTHING = { termite: '', evidence: [], areas: [] };
+const NOTHING = { termite: '', evidence: [], areas: [], work: '' };
 const optionsOf = (key) => PROJECT_TYPES.termite_treatment.findingsFields.find((field) => field.key === key).options;
 
 describe('the record', () => {
@@ -84,7 +84,7 @@ describe('the note', () => {
 
   test('reads the type, evidence and treated areas a tech plainly states', () => {
     expect(read('Trenched around the whole house for subterranean termites, foamed the wall void. Active mud tubes by the garage, wood damage in the attic.')).toEqual({
-      termite: 'Subterranean termites', evidence: ['Active shelter tubes', 'Wood damage observed'], areas: ['Foundation perimeter', 'Wall void'],
+      termite: 'Subterranean termites', evidence: ['Active shelter tubes', 'Wood damage observed'], areas: ['Foundation perimeter', 'Wall void'], work: '',
     });
     expect(read('Formosan subterranean. Rodded the foundation')).toMatchObject({ termite: 'Formosan subterranean termites', areas: ['Foundation perimeter'] });
   });
@@ -101,6 +101,17 @@ describe('the note', () => {
     ['No activity, preventive treatment.', 'Unknown / preventive'],
     ['Preventive treatment, no activity.', 'Unknown / preventive'],
   ])('termite type from %j', (note, termite) => { expect(read(note).termite).toBe(termite); });
+
+  test.each([
+    ['Rodded the foundation.', 'rod'],
+    ['Foamed the wall void.', 'foam'],
+    ['Trenched the house and foamed the wall void.', ''],
+    ['Didn’t trench the back wall.', ''],
+    ['Recommend trenching around the foundation.', ''],
+    ['Treated the garage.', ''],
+  ])('how it went in is what the note plainly says, one way only: %s', (note, work) => {
+    expect(read(note).work).toBe(work);
+  });
 
   test('denied, unclear and only-seen mentions stay blank', () => {
     expect(read('No live termites. Mud tubes by the garage. No wood damage.')).toMatchObject({ evidence: [], areas: [] });
