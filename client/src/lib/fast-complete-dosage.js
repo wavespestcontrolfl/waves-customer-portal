@@ -236,7 +236,8 @@ function formatMixAmountForUnit(flOz, amountUnit) {
 const houseMixRow = (rows, spec) => (Array.isArray(rows) ? rows : []).find((row) => row && spec.match.test(String(row.name || '').trim()));
 
 // Each product's amount for a home this many feet around. Taurus and Crosscheck also stamp their per-gallon rate WITH its unit
-// (perimeter_spray would fall back to a bare 'oz', and Crosscheck to the catalog's lawn rate), and every row writes amountUnit
+// (perimeter_spray would fall back to a bare 'oz', and Crosscheck to the catalog's lawn rate) and as mixRate, the strength new
+// gallons are worked out from (spray-gallons.js), and every row writes amountUnit
 // beside the total, so a 'gal' unit picked earlier can never record a 128x overdose (EPA 53883-279 and 10404-120).
 export function pestTankPatches(rows, feet, band = null) {
   const tanks = pestTanks(feet, band);
@@ -251,7 +252,7 @@ export function pestTankPatches(rows, feet, band = null) {
       amountUnit,
       sprayedGallons: spec.isTaurus ? tanks.taurusGal : tanks.crosscheckGal,
       gallonsOther: false,
-      ...((spec.isTaurus || spec.isCrosscheck) && { rateInput: String(perGallon[spec.key]), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true }),
+      ...((spec.isTaurus || spec.isCrosscheck) && { mixRate: String(perGallon[spec.key]), rateInput: String(perGallon[spec.key]), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true }),
     };
   }
   return patches;
@@ -274,9 +275,12 @@ export function applyPropertySizedPestRows(rows, { shownFeet = null, propertySiz
   const feet = shownFeet || (propertySizedAutofill && pestHomeSize(dosageHints).feet) || (isTested(band) && DEFAULT_HOME_FEET);
   if (!Array.isArray(rows)) return rows;
   if (!feet) {
-    // The mix opens on a typical home's amounts (pest-default-mix.js): these are the gallons they go in.
+    // The mix opens on a typical home's amounts (pest-default-mix.js): these are the gallons they go in, and their strength.
     const typical = pestTankPatches(rows, DEFAULT_HOME_FEET);
-    return rows.map((row) => (typical[row.productId] ? { ...row, sprayedGallons: typical[row.productId].sprayedGallons } : row));
+    return rows.map((row) => {
+      const { sprayedGallons, mixRate = row.mixRate } = typical[row.productId] || {};
+      return sprayedGallons ? { ...row, sprayedGallons, mixRate } : row;
+    });
   }
   const patches = pestTankPatches(rows, feet, band);
   return rows.map((row) => (patches[row.productId] ? { ...row, ...patches[row.productId] } : row));

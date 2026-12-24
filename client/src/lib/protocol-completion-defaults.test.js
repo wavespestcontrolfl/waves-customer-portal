@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { cardRateRow, labelUseItemFor, protocolCompletionDefaultSelections, shouldApplyProtocolCompletionDefaults, withLabelUseRates } from './protocol-completion-defaults';
 import { resolveRatePrefill } from './product-rate-prefill';
-import { mixRateFor } from './spray-gallons';
+import { applyPropertySizedPestRows } from './fast-complete-dosage';
+import { gallonsPatch, mixRateFor, perGallonOf } from './spray-gallons';
 
 // The home cockroach card mixes Tekko Pro at its label's cockroach rate, 2 fl oz per gallon, while the catalog row keeps the
 // label's flea rate, 1 (server/utils/protocol-label-rate.js). The server marks the card's rate with labelUseRate; the seeded row
@@ -141,6 +142,18 @@ describe("Crosscheck at a tested sprayer's output", () => {
     expect(mixRateFor({ id: 't', name: 'Taurus SC' }, { cardDefaults: tested })).toBe(0.4);
     // The defaults read failed: the close-out's own hints carry the same band.
     expect(mixRateFor(crosscheck, { houseMix: true, dosageHints: { pestBand: tested.pestBand } })).toBe(0.5);
+  });
+
+  it('stays at the lowered strength when the gallons change on Fast Complete', () => {
+    const product = { ...crosscheck, default_rate: '0.33-1', default_unit: 'fl_oz/gal' };
+    const row = { productId: 'x', name: product.name, product, active: true, dimension: 'liquid' };
+    const fourGallons = (pestBand) => {
+      const [seeded] = applyPropertySizedPestRows([row], { dosageHints: { pestBand } });
+      return gallonsPatch(seeded, perGallonOf(seeded, 'perimeter_spray'), { sprayedGallons: 4 }).totalAmount;
+    };
+    expect(fourGallons({ status: 'tested', galPer1000: 4, crosscheckPerGal: 0.25 })).toBe('1');
+    // Not tested: the house mix, 2.5 fl oz in 4 gal.
+    expect(fourGallons({ status: 'target', galPer1000: 1.5, crosscheckPerGal: 0.625 })).toBe('2.5');
   });
 
   it('untested, or a card that does not spray the band: as before', () => {
