@@ -35,11 +35,12 @@ const MIXED = /\b(?!\d+(?:st|nd|rd|th|am|pm|ft|in|min|hrs?|lbs?|k)\b)(?=[a-z]*\d
 // "four eight two one pound", "star 4821", "12#34": the keys are part of the code. "A 100 pound dog" is not one.
 const KEY_SAID = /(?<=\d)\s*\b(?:pound|star|hash|asterisk)\b(?=\s*(?:\d|[,.;]|$))|\b(?:pound|star|hash|asterisk)\s*(?=\d)/gi;
 const ONLY_DIGITS = /^(?:[\s,.#*-]*\d){3,}[\s,.#*-]*$/; // "4 8 2 1" and nothing else
+const SAID_TWICE = /\b(?:double|triple|treble|quadruple)[\s-]+(?:\d|o\b|oh\b|zero\b)|\d\s*(?:twice|(?:two|three|four|2|3|4) times)\b/i; // "double five double two"
 function holdsCode(words) {
   const said = fold(words).replace(KEY_SAID, '#');
   if (SECRET_SAID.test(said) || ONLY_DIGITS.test(said)) return true;
   const runs = digitRuns(said.replace(/(?<=\d)\s*[#*.-]\s*(?=\d)/g, ' '));
-  if (CODE_WORD.test(said) && (MIXED.test(said) || /\d\s?[#*]/.test(said) || runs.some((run) => run.length >= 3))) return true;
+  if (CODE_WORD.test(said) && (MIXED.test(said) || SAID_TWICE.test(said) || /\d\s?[#*]/.test(said) || runs.some((run) => run.length >= 3))) return true;
   const { redactFreeTextAccessCodes } = require('../technician-visit-scope'); // what a visit screen masks is a code here too
   return [words, said].some((text) => redactFreeTextAccessCodes(text) !== text);
 }
@@ -64,9 +65,9 @@ async function plan(input) {
 
 async function save({ customer, words, note, body }, { technicianId }) {
   const done = { success: true, customer_id: customer.id, customer_name: nameOf(customer), added: words };
-  // The same words are there already: not a second time. Only here, after his tap, and it is not said: the preview goes to
-  // a model, and would tell it what the note holds.
-  if (note?.body.split('\n').includes(words)) return done;
+  // The note ends with these words already: not a second time. An older line is said again ("use the side door" after "use the
+  // front door"). Only here, after his tap, and it is not said: the preview goes to a model, and would tell it what the note holds.
+  if (note?.body.split('\n').pop() === words) return done;
   const saved = await HomeNote.saveHomeNote({ customer_id: customer.id }, { body, expectedNoteId: note?.id || null, expectedRevision: note?.revision || null,
     expectedCustomerId: customer.id, actor: { type: 'admin', id: technicianId || null } });
   if (saved.status !== 200) return refusal(REFUSED[saved.code] || 'The note was not saved.', saved.code || 'not_saved', { failed: true });
