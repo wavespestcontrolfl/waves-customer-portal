@@ -1947,9 +1947,9 @@ function matchesReviewFilters(
   if (filterRating !== "all" && r.starRating !== Number(filterRating))
     return false;
   if (filterResponded === "responded" && !r.reply) return false;
-  // Needs Reply keeps stamped (removed-from-Google) rows visible even when
-  // replied — mirrors the server-side inclusion; the removal alert links here.
-  if (filterResponded === "needs-reply" && r.reply && !r.missingSince)
+  // Open lists what can still be answered: a review Google removed is under
+  // Removed, as on the server.
+  if (filterResponded === "needs-reply" && (r.reply || r.missingSince))
     return false;
   if (filterResponded === "removed" && !r.missingSince) return false;
   if (trimmedSearch) {

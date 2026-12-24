@@ -1766,7 +1766,8 @@ describe('Google Business review sync', () => {
     expect(alert).toBeTruthy();
     expect(alert.title).toContain('1 Google review removed at Lakewood Ranch');
     expect(alert.detail || alert.body).toContain('Vanished Vera');
-    expect(alert.link).toBe('/admin/reviews');
+    // The alert opens the Removed list: the Open list holds only reviews that can still be answered.
+    expect(alert.link).toBe('/admin/reviews?tab=removed');
   });
 
   test('releases the missing_since claim when the removal alert fails to persist (retries next sync)', async () => {

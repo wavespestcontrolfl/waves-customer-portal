@@ -820,6 +820,7 @@ describe("Reviews workspace foundation", () => {
       locations: [],
       stats: { totalReviews: 1, avgRating: 5, unresponded: 0, responded: 0 },
     })));
+    window.history.pushState({}, "", "/admin/reviews?tab=removed");
     render(<ReviewsPage />);
     const card = (await screen.findByText("Quinn Removed")).closest('[id="review-rev-gone"]');
     expect(within(card).getByText("Removed from Google")).toBeInTheDocument();
@@ -828,6 +829,25 @@ describe("Reviews workspace foundation", () => {
     const replyBlock = card.querySelector(".border-t");
     expect(replyBlock).toBeEmptyDOMElement();
     expect(replyBlock).toHaveClass("empty:hidden");
+  });
+
+  it("Open leaves out a review Google removed: it is under Removed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => response({
+      reviews: [
+        { id: "rev-open", reviewerName: "Avery Waiting", reviewText: "Sample", starRating: 5, locationId: "sarasota" },
+        { id: "rev-gone", reviewerName: "Quinn Removed", reviewText: "Sample", starRating: 5, locationId: "sarasota",
+          missingSince: "2026-12-01T15:00:00.000Z" },
+      ],
+      locations: [],
+      stats: { totalReviews: 1, avgRating: 5, unresponded: 1, responded: 0 },
+    })));
+    render(<ReviewsPage />);
+    expect(await screen.findByText("Avery Waiting")).toBeInTheDocument();
+    expect(screen.queryByText("Quinn Removed")).toBeNull();
+    expect(screen.getByText("1 review")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Removed" }));
+    expect(await screen.findByText("Quinn Removed")).toBeInTheDocument();
+    expect(screen.queryByText("Avery Waiting")).toBeNull();
   });
 
   it("a dismissed review leaves the count of reviews still waiting on a reply", async () => {

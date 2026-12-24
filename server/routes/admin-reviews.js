@@ -299,15 +299,9 @@ router.get('/', async (req, res, next) => {
       // profile wipe stays fully inspectable).
       if (missing === 'true') q = q.whereNotNull('google_reviews.missing_since');
       if (responded === 'true') q = q.modify(whereHasRealReply);
-      if (responded === 'false') {
-        // The default "Needs Reply" view must still surface reviews Google has
-        // removed (missing_since stamped) even when they were already replied
-        // to — the removal notification links here, and a replied-to removed
-        // review would otherwise be invisible in the default list.
-        q = q.where(function () {
-          this.modify(whereNeedsRealReply).orWhereNotNull('google_reviews.missing_since');
-        });
-      }
+      // Open lists what can still be answered. A review Google removed cannot be, so it is left to the Removed
+      // list (missing=true), which is where the removal alert opens.
+      if (responded === 'false') q = q.modify(whereNeedsRealReply).whereNull('google_reviews.missing_since');
       if (search) {
         q = applyListSearch(q, search, {
           nameGroups: [
