@@ -17,6 +17,7 @@
 const db = require('../models/db');
 const { phoneIdentityKey } = require('../utils/phone');
 const logger = require('./logger');
+const { unreadSql } = require('./bell-inbox');
 const NotificationService = require('./notification-service');
 const { excludeRecruitingSmsLog, hideRecruitingThreadsFromNonAdmin } = require('../utils/recruiting-thread-scope');
 const {
@@ -65,7 +66,7 @@ async function retargetOrClearUnknownSenderBell(phone, cutoff, role) {
       const liveBell = () => isUnlinkedBellLink(NotificationService.scopeAdminFeedToRole(trx('notifications'), role)
         .where({ recipient_type: 'admin' })
         .whereIn('category', SMS_BELL_CATEGORIES))
-        .whereNull('read_at')
+        .whereRaw(unreadSql())
         .where('created_at', '<', bellCutoff)
         .whereRaw(
           `metadata->'payload'->>'twilioSid' IN (
@@ -122,7 +123,7 @@ async function phonesWithLiveUnlinkedBell(candidateRows) {
       isUnlinkedBellLink(this.select(1).from('notifications as n')
         .where({ 'n.recipient_type': 'admin' })
         .whereIn('n.category', SMS_BELL_CATEGORIES), 'n.link')
-        .whereNull('n.read_at')
+        .whereRaw(unreadSql('n.'))
         .whereRaw("n.metadata->'payload'->>'twilioSid' = m.twilio_sid");
     })
     .distinct(db.raw('COALESCE(l.from_phone, c.contact_phone) as contact_phone'));
@@ -375,7 +376,7 @@ async function markAllInboundSmsRead({ readBefore, adminUserId = null, role, exc
             .where({ 'n.recipient_type': 'admin' })
             .whereIn('n.category', SMS_BELL_CATEGORIES)
             .where((b) => b.where('n.category', 'inbound_sms').orWhere('n.link', 'like', `${UNLINKED_BELL_LINK}%`))
-            .whereNull('n.read_at');
+            .whereRaw(unreadSql('n.'));
         });
     })
     .whereRaw(`${receipt.effectiveCreatedAtSql} < ?`, [cutoff])

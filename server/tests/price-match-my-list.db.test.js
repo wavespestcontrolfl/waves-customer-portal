@@ -88,7 +88,7 @@ describeDb('the Price Match week through PostgreSQL', () => {
   });
 
   test('a rise is said once: not again when it is one of the week or he decided about it', async () => {
-    setFindings([finding('p1', { size: '32' })], { lines: [watched('ZX-1', { key: 'p1', size: '32' }), watched('Q-2'), watched('Q-3')] });
+    setFindings([finding('p1', { size: '32' })], { lines: [watched('ZX-1', { key: 'p1', size: '32', up: { quote: 0, first: 14, last: 4 } }), watched('Q-2'), watched('Q-3')] });
     await decide({ key: 'item:Q-2', name: 'Q-2', itemNumber: 'Q-2', status: 'skipped', seenPrice: 64 }, { conn: knex, now });
     expect((await week()).watch.wentUp.map((line) => line.itemNumber)).toEqual(['Q-3']);
   });
@@ -221,7 +221,7 @@ describeDb('the Price Match week through PostgreSQL', () => {
   });
 
   test('an item we do not track is off the news once he decided about it', async () => {
-    setFindings([finding('title:quill')], { lines: [watched('Q-1', { key: 'title:quill' })] });
+    setFindings([finding('title:quill')], { lines: [watched('Q-1', { key: 'title:quill', up: { quote: 0, first: 14, last: 4 } })] });
     expect((await week()).watch.wentUp).toEqual([]); // it is one of the week
     await decide({ key: 'title:quill', name: 'Quill', status: 'skipped', seenPrice: 100 }, { conn: knex, now });
     expect(await week()).toMatchObject({ week: [], watch: { wentUp: [] } });
@@ -254,6 +254,41 @@ describeDb('the Price Match week through PostgreSQL', () => {
     expect(await knex('price_match_list').pluck('status')).toEqual(['cleared']);
     setFindings([]);
     expect(await mondayNote({ conn: knex, now })).toEqual([]);
+  });
+
+  test('a cleared item is back when SiteOne asks more than the wanted price, before we buy again', async () => {
+    await decide({ key: 'p1', name: 'p1', size: '32', status: 'cleared', seenPrice: 100, wantedPrice: 80 }, { conn: knex, now: new Date(now.getTime() - 3 * DAY) });
+    const at = (price) => setFindings([finding('p1', { size: '32' })], { lines: [watched('ZX-1', { key: 'p1', size: '32', price, last: { price: 100, on: '2026-12-20' }, up: { quote: 0, first: 0, last: 0 } })] });
+    at(80);
+    expect((await week()).week).toEqual([]);
+    at(90);
+    expect(names((await week()).week)).toEqual(['p1']);
+  });
+
+  test('a skipped item stays away at the price it was skipped at, and is back above it', async () => {
+    const at = (price) => setFindings([finding('p1', { size: '32' })], { lines: [watched('ZX-1', { key: 'p1', size: '32', price, last: { price: 100, on: '2026-12-20' }, up: { quote: 0, first: 0, last: 10 } })] });
+    await decide({ key: 'p1', name: 'p1', size: '32', status: 'skipped', seenPrice: 110 }, { conn: knex, now: new Date(now.getTime() - 3 * DAY) });
+    at(110);
+    expect((await week()).week).toEqual([]);
+    at(112);
+    expect(names((await week()).week)).toEqual(['p1']);
+  });
+
+  test("a price over Mark's is said with the week's item, or stays in the news when the item does not know its listing", async () => {
+    const over = { key: 'p1', size: '32', price: 90, quote: { price: 80, expiresOn: '2026-12-02', ended: true }, up: { quote: 10, first: 0, last: 0 } };
+    setFindings([finding('p1', { size: '32' })], { lines: [watched('ZX-1', { ...over, last: { price: 100, on: '2026-12-20' } })] });
+    expect((await week()).watch.wentUp).toEqual([]);
+    expect(await mondayNote({ conn: knex, now })).toContain("p1: paid $100.00, SiteOne asks $90.00 now, over Mark's $80.00, the same is $80.00 at Seller. About $200 a year");
+    setFindings([finding('p1', { size: '32' })], { lines: [watched('ZX-1', { ...over, last: { price: 95, on: '2026-11-20' } })] });
+    expect((await week()).watch.wentUp.map((line) => line.itemNumber)).toEqual(['ZX-1']);
+  });
+
+  test('two different decisions at the same moment keep the time he acted', async () => {
+    for (let i = 0; i < 12; i += 1) {
+      const tap = (status) => decide({ key: `race-${i}`, name: 'Quart', status }, { conn: knex, now });
+      await Promise.all([tap('asked'), tap('skipped')]);
+    }
+    expect(await knex('price_match_list').whereNull('acted_at')).toEqual([]);
   });
 
   test('the note says what to do, and never says buy for a generic we may only ask to match', async () => {

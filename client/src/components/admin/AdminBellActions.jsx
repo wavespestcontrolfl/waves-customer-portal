@@ -210,6 +210,17 @@ function CloseRowButton({ n, closeAction, allowDone, doneBusy, busy, busyId, onT
   );
 }
 
+// Hides the row until this afternoon or tomorrow. A customer's next text brings it back sooner.
+function LaterButton({ n, busy, onLater }) {
+  const [saving, setSaving] = useState(false);
+  const tap = async () => {
+    setSaving(true);
+    await onLater(n);
+    setSaving(false);
+  };
+  return <button type="button" className="admin-bell-btn admin-bell-btn--done waves-focus-ring" disabled={busy || saving} onClick={tap}>Later</button>;
+}
+
 // Sits in the row header, outside the action bar, so it stops its own events from reaching the row's open.
 export function MoreToggleButton({ moreOpen, setMoreOpen }) {
   return (
@@ -270,7 +281,7 @@ export default function AdminBellActions(props) {
   const {
     n, actions = [], replyHref, draftQuoteUrl, openHref, openLabel, fullText, reportLink, allowDone,
     moreOpen, setMoreOpen, detailOpen, setDetailOpen,
-    onReply, onRunAction, onDone, onOpenReport, onOpen, onAsked, keepOpen, doneBusy,
+    onReply, onRunAction, onDone, onLater, onOpenReport, onOpen, onAsked, keepOpen, doneBusy,
   } = props;
   const runner = useRowActionRunner(onRunAction);
   const [texting, setTexting] = useState(false);
@@ -310,6 +321,7 @@ export default function AdminBellActions(props) {
           mainActions={mainActions} keepOpen={keepOpen} busy={runner.busy} busyId={runner.busyId}
           onReply={onReply} onText={n.text && !replyHref ? () => setTexting(true) : null} onOpenReport={onOpenReport} onOpen={onOpen} onTapAction={runner.tapAction}
         />
+        {onLater && allowDone && <LaterButton n={n} busy={runner.busy} onLater={onLater} />}
         <CloseRowButton
           n={n} closeAction={closeAction} allowDone={allowDone} doneBusy={doneBusy}
           busy={runner.busy} busyId={runner.busyId} onTapAction={runner.tapAction} onDone={onDone}

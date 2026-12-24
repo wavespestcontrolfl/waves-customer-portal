@@ -1960,18 +1960,20 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
     // an already-staged closeout never strands. No-op when table is empty/absent.
     if (config.nodeEnv !== 'test') {
       let stagedSweepRunning = false;
-      const stagedSweepTimer = setInterval(async () => {
+      setInterval(async () => {
         if (stagedSweepRunning) return;
         stagedSweepRunning = true;
         try {
           await require('./services/staged-service-completion').sweepDueStagedCompletions();
+          // Then the linked jobs of a day whose last one just closed (GATE_LINKED_JOBS_ONE_INVOICE). It runs with the
+          // gate off too, so a held job never strands; no rows, no work.
+          await require('./services/linked-day-release').releaseDueGroups();
         } catch (err) {
           logger.error(`[staged-complete] sweep failed: ${err.message}`);
         } finally {
           stagedSweepRunning = false;
         }
-      }, 5000);
-      if (typeof stagedSweepTimer.unref === 'function') stagedSweepTimer.unref();
+      }, 5000).unref();
     }
 
     // Weekly: recompute all assessment analytics (product efficacy, protocol

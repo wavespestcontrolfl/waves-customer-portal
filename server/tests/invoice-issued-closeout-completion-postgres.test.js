@@ -246,7 +246,7 @@ describe('source contracts', () => {
     // r12: a settled issued invoice releases a live card hold instead of parking it; the referral credit posts (the closeout stays quiet; the referrer's thank-you email goes at the next 9:00 AM ET, owner 2026-10-29); the card mint runs on the silent backfill path.
     expect(completion).toMatch(/\} else if \(isBackfillCompletion\) \{[\s\S]{0,1600}?if \(liveHold && issuedInvoiceCloseout && \['paid', 'prepaid'\]\.includes\(String\(invoice\.status\)\)\) \{\s*const release = await CardHolds\.releaseCardHold\(\{ scheduledServiceId: svc\.id, reason: 'issued_invoice_settled' \}\);/);
     expect(completion).toMatch(/const referralVisitPerformed = closedDealVisitPerformed && \(!isBackfillCompletion \|\| !!issuedInvoiceCloseout\);[\s\S]{0,400}?creditReferralOnFirstService\(\{ customerId: svc\.customer_id, serviceId: svc\.id \}\)/);
-    expect(completion).toMatch(/if \(!packetEffects && \(!isInternalOnlyCompletion \|\| issuedInvoiceCloseout\) && cardMintOutcomePerformed\) \{/);
+    expect(completion).toMatch(/if \(!run\.quiet && \(!isInternalOnlyCompletion \|\| issuedInvoiceCloseout\) && cardMintOutcomePerformed\) \{/);
     const referral = fs.readFileSync(path.join(__dirname, '../services/referral-engine.js'), 'utf8');
     // The credit sends nothing itself; sendDueReferralRewardEmails emails the referrer at the next 9:00 AM ET.
     expect(referral).toMatch(/async function creditReferralOnFirstService\(\{ customerId, serviceId \}\)/);

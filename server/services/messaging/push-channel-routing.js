@@ -211,7 +211,7 @@ async function receiptDeepLink(customerId, invoiceId) {
 async function resolvePushDestination(presentation, messageType, { customerId, appointmentId = null, invoiceId = null } = {}) {
   try {
     let link = null;
-    if (isReportPush(messageType)) link = await reportDeepLink(customerId, appointmentId);
+    if (isReportPush(messageType)) link = await require('../linked-day-messages').listPath(customerId, appointmentId) || await reportDeepLink(customerId, appointmentId);
     else if (presentation === PRESENTATION.receipt) link = await receiptDeepLink(customerId, invoiceId);
     return link ? { ...presentation, link } : presentation;
   } catch (err) {

@@ -70,6 +70,39 @@ postgres('visit tech relay (real Postgres)', () => {
     await db.destroy();
   });
 
+  test('Undo puts back the technician\'s own card: closed with the X, or answered (only a later answer closes it again)', async () => {
+    const router = require('../routes/tech-notifications');
+    const { scopeRouteNotices } = require('../services/tech-notice-scope');
+    const call = async (tech, id) => {
+      const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json: jest.fn() };
+      const handler = router.stack.find((layer) => layer.route?.path === '/:id/restore').route.stack[0].handle;
+      await handler({ params: { id }, technicianId: tech.id }, res, (err) => { throw err; });
+      return res.statusCode;
+    };
+    const tech = await makeTech('Synthetic Undo');
+    const someoneElse = await makeTech('Synthetic Other');
+    const customer = await makeCustomer('Undo');
+    const from = '+12025550146';
+    const ago = (minutes) => new Date(Date.now() - minutes * 60000);
+    const [{ id }] = await db('tech_notifications').insert({ technician_id: tech.id, type: 'tech_line_sms', message: 'Fixture', created_at: ago(60),
+      payload: JSON.stringify({ from, customer_id: customer.id, body: 'Fixture' }) }).returning('id');
+    const listed = async () => (await scopeRouteNotices(db('tech_notifications').where({ technician_id: tech.id }).whereNull('dismissed_at'), db, today)).map((card) => card.id);
+    const answer = (at) => db('sms_log').insert({ direction: 'outbound', from_phone: '+12025550100', to_phone: from, customer_id: customer.id, message_body: 'Fixture', message_type: 'manual',
+      status: 'delivered', twilio_sid: `SM${randomUUID()}`, metadata: JSON.stringify({ human_authored: true }), created_at: at });
+    expect(await listed()).toEqual([id]);
+    await answer(ago(30));
+    expect(await listed()).toEqual([]);
+    expect(await call(someoneElse, id)).toBe(404);
+    expect(await call(tech, id)).toBe(200);
+    expect(await listed()).toEqual([id]);
+    await db('tech_notifications').where({ id }).update({ read: true, dismissed_at: new Date() });
+    expect(await call(tech, id)).toBe(200);
+    expect(await listed()).toEqual([id]);
+    await answer(new Date(Date.now() + 1000));
+    expect(await listed()).toEqual([]);
+    expect(await call(tech, 'nope')).toBe(404);
+  });
+
   test('one card per customer: unanswered texts join; an answered one, another customer and another sender do not', async () => {
     const { writeTextCard } = require('../services/tech-text-card');
     const tech = await makeTech('Synthetic Reader');

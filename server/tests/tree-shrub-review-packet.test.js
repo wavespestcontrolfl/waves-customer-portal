@@ -126,7 +126,7 @@ describe('tree/shrub review packet snapshot trust boundary', () => {
       /verifiedTreeShrubPhotosHash:\s*payload\.treeShrubPhotoVerificationVersion === 1\s*\?\s*savedForm\.verifiedTreeShrubPhotosHash\s*\|\|\s*null\s*:\s*null/,
     );
     expect(completionSource).toMatch(
-      /const reviewPhotosHash = durableReplay\s*\?\s*packetContext\.verifiedTreeShrubPhotosHash\s*:\s*treeShrubPhotosHash/,
+      /const reviewPhotosHash = durableReplay\s*\?\s*run\.photosHash\(packetContext\)\s*:\s*treeShrubPhotosHash/,
     );
     expect(completionSource).toMatch(
       /storeTreeShrubAssessmentFromReview\(\{[\s\S]{0,500}decisions:\s*Array\.isArray\(review\.decisions\)\s*\?\s*review\.decisions/,

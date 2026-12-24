@@ -55,7 +55,7 @@ export async function loadBellText(n) {
     customerId: draft.customerId || null,
     path: '/admin/communications/sms',
     accepted: isAcceptedSms,
-    request: (text, extras) => ({ ...extras, to: draft.to, body: text, ...(draft.customerId ? { customerId: draft.customerId } : {}) }),
+    request: (text, extras) => ({ ...extras, to: draft.to, body: text, ...(draft.customerId ? { customerId: draft.customerId } : {}), ...(draft.fromNumber ? { fromNumber: draft.fromNumber } : {}) }),
   };
 }
 
