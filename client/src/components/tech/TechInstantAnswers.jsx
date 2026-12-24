@@ -43,7 +43,7 @@ function InstantAnswerCard({ card, canReadAloud, speaking, onToggleReadAloud, on
     <Card className="p-3" aria-live="polite">
       <div role={card.error ? 'alert' : undefined} className="text-16 text-ink-primary">
         <div className="mb-1 font-medium">{card.title}</div>
-        {card.lines.map((line, i) => <div key={i} className="break-words">{line}</div>)}
+        <div className="space-y-2">{card.lines.map((line, i) => <div key={i} className="break-words">{line}</div>)}</div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {canReadAloud && (
             <Button variant="primary" density="touch" onClick={onToggleReadAloud}>
