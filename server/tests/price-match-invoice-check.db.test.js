@@ -7,8 +7,9 @@ const { randomUUID } = require('crypto');
 const knexFactory = require('knex');
 const { runInvoiceCheck, invoiceSpendByProduct } = require('../services/price-scan/invoice-check');
 const migration = require('../models/migrations/20261224070000_approved_product_generics');
+const buyOk = require('../models/migrations/20261224090000_approved_generics_buy_ok');
 
-const TABLES = ['emails', 'email_attachments', 'products_catalog', 'product_aliases', 'vendors', 'vendor_pricing'];
+const TABLES = ['emails', 'email_attachments', 'products_catalog', 'product_aliases', 'vendors', 'vendor_pricing', 'price_snapshots'];
 const TAURUS_LINE = 'CSI-Pest Taurus SC Broad Spectrum Liquid Concentrate Termiticide/Insecticide 78 fl oz. Bottle (QGCY)';
 const NAVIGATOR_LINE = 'Navigator SC Termiticide/Insecticide 78 oz. (QGCY)';
 const TEKKO_LINE = 'CSI-Pest Tekko Pro Insect Liquid Concentrate Growth Regulator 1 pt. Bottle';
@@ -56,6 +57,7 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
       { id: ids.gentrol, name: 'Gentrol IGR', category: 'insecticide', container_size: '16 fl oz', unit_size_oz: 16, active: true },
     ]);
     await migration.up(knex); // creates its table in this schema and links this schema's products
+    await buyOk.up(knex);
     await price(ids.taurus, ids.siteone, 88, '78 fl oz', siteOneUrl('13752-navigator-sc-termiticideinsecticide-78-oz-qgcy'));
     await price(ids.taurus, ids.amazon, 70, '78 fl oz', 'https://www.amazon.com/dp/X', { approval_status: 'pending' });
     await price(ids.tekko, ids.siteone, 61, '16 fl oz', siteOneUrl('82100005-csi-pest-tekko-pro-insect-liquid-concentrate-growth-regulator-1-pt-bottle'));
@@ -84,13 +86,19 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
     expect(rows.filter((r) => r.product_id)).toEqual([
       { product_name: 'Taurus SC', product_id: ids.taurus, generic_name: 'Navigator SC', former_name: false },
     ]);
+    const buyable = await knex('approved_product_generics').where({ buy_ok: true }).orderBy('generic_name').pluck('generic_name');
+    expect(buyable).toEqual(['Atticus Sertay', 'Surf-AC 910']);
     expect(rows.filter((r) => r.former_name).map((r) => r.generic_name)).toEqual(['Alpine WSG']);
   });
 
   test('one invoice in two emails counts once; the better price is named as the approved generic', async () => {
     const result = await runInvoiceCheck({ conn: knex, now });
     const taurus = item(result, 'Taurus SC');
-    expect(taurus.best).toMatchObject({ price: 88, vendor: 'SiteOne', generic: 'Navigator SC' });
+    expect(taurus.best).toMatchObject({ price: 88, vendor: 'SiteOne', generic: 'Navigator SC', action: 'ask_match' });
+    // Only once Navigator is a product of its own and counts toward the yearly Taurus limit may it say "buy".
+    await knex('approved_product_generics').where({ generic_name: 'Navigator SC' }).update({ buy_ok: true });
+    expect(item(await runInvoiceCheck({ conn: knex, now }), 'Taurus SC').best.action).toBe('buy');
+    await knex('approved_product_generics').where({ generic_name: 'Navigator SC' }).update({ buy_ok: false });
     expect(taurus.boughtInWindow).toBe(3); // 2 + 1, not 5
     expect(taurus.overpaidInWindow).toBe(36); // 3 x (100 - 88); the pending $70 is not a price
     expect(taurus.previous).toEqual({ price: 100, on: '2026-12-03' });
@@ -212,6 +220,56 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
       await invoice(next(), '2026-02-10', [[`${name} 16 oz.`, 1, 100]]);
       await invoice(next(), '2026-12-26', [[`${name} 16 oz.`, 1, 80]]);
       expect(Math.round(((await savedAt('2027-12-28T15:00:00Z')) - before) * 100) / 100).toBe(20);
+    });
+
+    // What a purchase after the start adds to the savings, with these purchases before it.
+    async function savedAfter(name, before, after) {
+      const start = await savedAt(now);
+      for (const [day, line] of [...before, after]) await invoice(next(), day, [[`${name} ${line[0]}`, ...line.slice(1)]]);
+      return Math.round(((await savedAt(now)) - start) * 100) / 100;
+    }
+
+    test('a two-pack before a single bottle is not a saving, in either wording', async () => {
+      expect(await savedAfter(await product('Zorvex Lima', 88), [['2026-12-10', ['16 oz. 2-Pack', 1, 120]]], ['2026-12-26', ['16 oz.', 1, 88]])).toBe(0);
+      expect(await savedAfter(await product('Zorvex Mike', 88), [['2026-12-10', ['16 oz. Bottles', 1, 120]]], ['2026-12-26', ['16 oz.', 1, 88]])).toBe(0);
+    });
+
+    test('savings use the last price paid, never an older higher one', async () => {
+      const before = [['2026-11-10', ['16 oz.', 1, 100]], ['2026-12-10', ['16 oz.', 1, 45]]];
+      expect(await savedAfter(await product('Zorvex November', 88), before, ['2026-12-26', ['16 oz.', 1, 88]])).toBe(0);
+    });
+
+    test('a seller that is out of stock is not a best price', async () => {
+      const name = await product('Zorvex Oscar', 80, { availability_status: 'out_of_stock' });
+      await invoice(next(), '2026-12-10', [[`${name} 16 oz.`, 1, 100]]);
+      expect(await check(name)).toBeUndefined();
+    });
+
+    test('a credit printed with a negative price takes the purchase back', async () => {
+      const name = await product('Zorvex Papa', 80);
+      await invoice(next(), '2026-12-10', [[`${name} 16 oz.`, 2, 100]]);
+      await invoice(next(), '2026-12-12', [[`${name} 16 oz. (Credit Reason: Unopened)`, 1, -100]], { tax: -7 });
+      expect(await check(name)).toMatchObject({ boughtInWindow: 1, overpaidInWindow: 20 });
+    });
+
+    test('the age of a price is when the price was read, not when the stock was', async () => {
+      const name = await product('Zorvex Quebec', 80);
+      await invoice(next(), '2026-12-10', [[`${name} 16 oz.`, 1, 100]]);
+      const row = await knex('vendor_pricing').join('products_catalog', 'products_catalog.id', 'vendor_pricing.product_id')
+        .where('products_catalog.name', name).first('vendor_pricing.id', 'vendor_pricing.product_id', 'vendor_pricing.vendor_id');
+      const [snap] = await knex('price_snapshots').insert({
+        product_id: row.product_id, vendor_id: row.vendor_id, price: 80, captured_at: new Date('2026-06-01T12:00:00Z'),
+      }).returning('id');
+      await knex('vendor_pricing').where({ id: row.id }).update({ latest_snapshot_id: snap.id });
+      expect(await check(name)).toBeUndefined();
+    });
+
+    test('the year counts today and the 364 days before it, by the day it was bought', async () => {
+      const name = await product('Zorvex Romeo', 100);
+      await invoice(next(), '2025-12-28', [[`${name} 16 oz.`, 1, 100]]);
+      await invoice(next(), '2025-12-29', [[`${name} 16 oz.`, 1, 100]]);
+      const [{ id }] = await knex('products_catalog').where({ name }).select('id');
+      expect((await invoiceSpendByProduct(knex, { now })).get(id)).toBe(100);
     });
   });
 });

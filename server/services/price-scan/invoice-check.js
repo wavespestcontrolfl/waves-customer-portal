@@ -16,11 +16,12 @@ const { eligibleVendorPricing } = require('../vendor-pricing-eligibility');
 const { loadMatchCatalog, matchTitleInCatalog } = require('../purchase-receipts/product-matcher');
 const siteOne = require('../purchase-receipts/siteone-invoices');
 const { countsContainers } = require('../purchase-receipts/sweep');
-const { parseMultipack, PACK_CLAIM_RE } = require('../purchase-receipts/receipt-processor');
+const { parseMultipack, PACK_CLAIM_RE, PLURAL_CONTAINER_RE } = require('../purchase-receipts/receipt-processor');
 const { extractSizeToken, quantityToOz } = require('./extract');
+const { isUnavailable } = require('./compare');
 const { addETDays, etDateString, startOfETDay } = require('../../utils/datetime-et');
 
-const HISTORY_DAYS = 365;
+const HISTORY_DAYS = 365; // counting today, like the booked job cost (weekly-scan.js)
 const DEFAULT_WINDOW_DAYS = 30;
 const PRICE_MAX_AGE_DAYS = 90; // an older saved price is not proof of what the item costs now
 const MIN_GAP_PCT = 0.02;
@@ -48,7 +49,9 @@ function listingKey(url) {
 function invoiceLines(invoice, email) {
   const paidOn = invoice.purchasedOn || etDateString(new Date(email.received_at));
   return invoice.lines
-    .filter((line) => line.quantity !== 0 && line.unitPrice > 0)
+    .filter((line) => line.quantity !== 0 && line.unitPrice)
+    // A credit printed as "1 at -$249" is the return of one at $249.
+    .map((line) => (line.unitPrice < 0 ? { ...line, quantity: -line.quantity, unitPrice: -line.unitPrice } : line))
     .map((line) => ({ ...line, invoice: invoice.number, paidOn }));
 }
 
@@ -88,7 +91,7 @@ async function readInvoices(conn, now, since) {
   return [...byNumber.values()];
 }
 
-const yearBefore = (day) => startOfETDay(addETDays(day, -HISTORY_DAYS));
+const yearBefore = (day) => startOfETDay(addETDays(day, 1 - HISTORY_DAYS));
 
 /** Every purchased line since `since`, oldest first, plus the invoices that could not be compared and why. */
 async function loadSiteOneLines(conn, { now = new Date(), since = yearBefore(now) } = {}) {
@@ -99,17 +102,23 @@ async function loadSiteOneLines(conn, { now = new Date(), since = yearBefore(now
     if (reason) skipped.push({ invoice: invoice.number, reason, receivedOn: etDateString(new Date(email.received_at)) });
     else lines.push(...invoiceLines(invoice, email));
   }
+  const fromDay = etDateString(since); // an invoice can be emailed after the day it was bought
   lines.sort((a, b) => a.paidOn.localeCompare(b.paidOn) || a.invoice.localeCompare(b.invoice) || a.lineNo - b.lineNo);
-  return { lines: withoutReturns(lines), skipped };
+  return { lines: withoutReturns(lines).filter((l) => l.paidOn >= fromDay), skipped };
 }
 
 // ---- products and prices ----------------------------------------------------
 
+// Prices we could buy at today. The price's own read time decides its age: last_checked_at also moves on a stock check,
+// and stays put when only the price was changed.
 async function loadPrices(conn, now) {
-  const rows = await eligibleVendorPricing(conn('vendor_pricing'), now)
+  const rows = (await eligibleVendorPricing(conn('vendor_pricing'), now)
     .join('vendors', 'vendor_pricing.vendor_id', 'vendors.id')
-    .where('vendor_pricing.last_checked_at', '>=', addETDays(now, -PRICE_MAX_AGE_DAYS))
-    .select('vendor_pricing.*', 'vendors.name as vendor_name');
+    .leftJoin('price_snapshots', 'price_snapshots.id', 'vendor_pricing.latest_snapshot_id')
+    .whereRaw('COALESCE(price_snapshots.captured_at, vendor_pricing.last_checked_at) >= ?', [addETDays(now, -PRICE_MAX_AGE_DAYS)])
+    .select('vendor_pricing.*', 'vendors.name as vendor_name')
+    .select(conn.raw('COALESCE(price_snapshots.captured_at, vendor_pricing.last_checked_at) as price_read_at')))
+    .filter((row) => !isUnavailable(row));
   const byProduct = new Map();
   for (const row of rows) byProduct.set(row.product_id, [...(byProduct.get(row.product_id) || []), row]);
   return byProduct;
@@ -148,13 +157,15 @@ function bestFor(product, rows, generics, scoreVendorRows) {
     && listingKey(top.row.vendor_product_url).startsWith(compact(g.generic_name)));
   return {
     rate: top.rank, byOunce: mode === 'oz', vendor: top.row.vendor_name, generic: generic ? generic.generic_name : null,
-    url: top.row.vendor_product_url || null, checkedOn: etDateString(new Date(top.row.last_checked_at)),
+    // A generic is only something to buy when its jobs would be recorded and counted right (approved_product_generics.buy_ok).
+    action: generic && !generic.buy_ok ? 'ask_match' : 'buy',
+    url: top.row.vendor_product_url || null, checkedOn: etDateString(new Date(top.row.price_read_at)),
   };
 }
 
 // One container a unit: not a case, and no pack or count wording ("2-Pack") that could mean several.
 const isOneContainer = (line) => (line.uom == null || countsContainers(line.uom, line.title))
-  && !parseMultipack(line.title) && !PACK_CLAIM_RE.test(line.title);
+  && !parseMultipack(line.title) && !PACK_CLAIM_RE.test(line.title) && !PLURAL_CONTAINER_RE.test(line.title);
 
 // What one unit of this line would cost at the best price, unrounded. Null when the line is not one container, or its
 // size cannot be put on the best price's basis.
@@ -174,12 +185,11 @@ function gapOf(line, best) {
   return { perUnit: cents(gap), dollars: cents(line.amount - cents(price * line.quantity)), checkItem: false };
 }
 
-// Two lines sold the same way: the same size and unit (older invoices were read without a unit). A price more than
-// WRONG_ITEM_PCT apart is a case against a piece, not a price change.
-function sameUnit(a, b) {
-  return a.ounces === b.ounces && (a.uom === b.uom || a.uom == null || b.uom == null)
-    && Math.min(a.unitPrice, b.unitPrice) >= Math.max(a.unitPrice, b.unitPrice) * (1 - WRONG_ITEM_PCT);
-}
+// Two lines sold the same way: one container each, of the same size and unit (older invoices were read without a unit).
+const sameUnit = (a, b) => a === b || (isOneContainer(a) && isOneContainer(b)
+  && a.ounces === b.ounces && (a.uom === b.uom || a.uom == null || b.uom == null));
+// Prices more than WRONG_ITEM_PCT apart are two different things under one name, not a price change.
+const closePrice = (a, b) => Math.min(a.unitPrice, b.unitPrice) >= Math.max(a.unitPrice, b.unitPrice) * (1 - WRONG_ITEM_PCT);
 
 const sumOf = (lines, value) => lines.reduce((sum, line) => sum + value(line), 0);
 
@@ -188,7 +198,7 @@ function savedOn(lines) {
   const before = lines.filter((l) => l.paidOn < SAVED_FROM);
   return sumOf(lines.filter((l) => l.paidOn >= SAVED_FROM), (l) => {
     const old = before.filter((b) => sameUnit(b, l)).pop();
-    return old ? Math.max(0, cents(cents(old.unitPrice * l.quantity) - l.amount)) : 0;
+    return old && closePrice(old, l) ? Math.max(0, cents(cents(old.unitPrice * l.quantity) - l.amount)) : 0;
   });
 }
 
@@ -196,7 +206,7 @@ function savedOn(lines) {
 function summarizeItem(key, lines, { best, product, fromDay }) {
   const latest = lines[lines.length - 1];
   const recent = lines.filter((l) => l.paidOn >= fromDay);
-  const alike = lines.filter((l) => sameUnit(l, latest));
+  const alike = lines.filter((l) => sameUnit(l, latest) && closePrice(l, latest));
   const before = alike.filter((l) => l.paidOn < latest.paidOn);
   const lowest = before.reduce((low, l) => (!low || l.unitPrice <= low.unitPrice ? l : low), null);
   const overpaid = gapOf(latest, best).perUnit;
@@ -208,7 +218,7 @@ function summarizeItem(key, lines, { best, product, fromDay }) {
     latest: paid(latest), previous: paid(before[before.length - 1]), lowest: paid(lowest),
     boughtInWindow: sumOf(recent, (l) => l.quantity),
     yearlySpend: cents(sumOf(lines, (l) => l.amount)),
-    best: bestPrice == null ? null : { price: cents(bestPrice), vendor: best.vendor, generic: best.generic, url: best.url, checkedOn: best.checkedOn },
+    best: bestPrice == null ? null : { price: cents(bestPrice), vendor: best.vendor, generic: best.generic, action: best.action, url: best.url, checkedOn: best.checkedOn },
     checkItem: recent.some((l) => gapOf(l, best).checkItem),
     overpaidPerUnit: overpaid, risePerUnit: rise,
     yearlySaving: cents(Math.max(overpaid, rise) * sumOf(alike, (l) => l.quantity)),
@@ -229,7 +239,7 @@ function groupLines(lines, lookup) {
 
 async function loadGenerics(conn) {
   return conn('approved_product_generics').where({ active: true })
-    .select('product_name', 'product_id', 'generic_name', 'former_name').orderBy('product_name');
+    .select('product_name', 'product_id', 'generic_name', 'former_name', 'buy_ok').orderBy('product_name');
 }
 
 /**
