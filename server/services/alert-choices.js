@@ -71,13 +71,11 @@ function mayChoose(key, { role, fullAccess }) {
 }
 
 async function sectionFor(section, rows, viewer) {
-  const alerts = [];
-  for (const row of section.alerts) {
-    if (!mayChoose(row.key, viewer)) continue;
+  const alerts = await Promise.all(section.alerts.filter((row) => mayChoose(row.key, viewer)).map(async (row) => {
     const level = await levelOf(row.key, rows.get(row.key));
     const options = alertOptions(row);
-    alerts.push({ id: row.key, name: row.name, sound: soundName(row.key), options, level: options.includes(level) ? level : 'off' });
-  }
+    return { id: row.key, name: row.name, sound: soundName(row.key), options, level: options.includes(level) ? level : 'off' };
+  }));
   const groups = viewer.role === 'admin' ? (section.groups || []).map((g) => ({
     id: `group:${g.id}`, name: g.name, about: g.about, options: groupOptions(g), level: groupLevel(g, rows),
   })) : [];
@@ -104,10 +102,9 @@ async function readAlertSettings(adminUserId, viewer) {
 }
 
 async function saveRow(conn, adminUserId, key, values) {
-  const now = new Date();
   await conn('notification_preferences')
-    .insert({ admin_user_id: adminUserId, trigger_key: key, ...values, created_at: now, updated_at: now })
-    .onConflict(['admin_user_id', 'trigger_key']).merge({ ...values, updated_at: now });
+    .insert({ admin_user_id: adminUserId, trigger_key: key, ...values })
+    .onConflict(['admin_user_id', 'trigger_key']).merge({ ...values, updated_at: new Date() });
 }
 
 /** Saves one pick. Returns false for an alert, or a level, this login cannot set. */
