@@ -372,7 +372,8 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     let voice = WavesVoice()
     var isSpeaking: Bool { voice.isSpeaking }
     // Nothing starts to talk by itself while a customer holds the phone or the glasses record.
-    var isBusyForAlerts: Bool { HandoffLock.shared.isActive || isRecordingVoice || isPreparingVoice || isRecordingClip || isTakingNote }
+    var isBusyForAlerts: Bool { HandoffLock.shared.isActive || isRecordingVoice || isPreparingVoice || isRecordingClip || isTakingNote || commands.isBusy }
+    var mayAnswer: Bool { isSessionAuthorized && !HandoffLock.shared.isActive }
     private static let glassesOutputKey = "waves.glasses.soundOutput"
     var glassesHaveSound: () -> Bool = {
         GlassesAudioRouteGuard.isGlassesOutput(
@@ -398,6 +399,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     // From the hold until the words were said back. No alert starts in between.
     private(set) var isTakingNote = false
     lazy var houseNotes = HouseNotes { [unowned self] in MetaHearing { try await self.ensureStartedSession() } }
+    lazy var commands = GlassesCommands(bridge: self)
     private(set) var pendingPresses = 0
     static let maxPendingPresses = 5
     var isAppInFront: () -> Bool = { UIApplication.shared.applicationState == .active }
@@ -494,16 +496,17 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         if press == "hold", isSessionAuthorized {
             event["handledByApp"] = true
             onHardwareEvent?(event)
-            return takeHouseNote()
+            return commands.isOn ? takeWords() : takeHouseNote()
         }
         // Only a short press takes a photo, and at once: it never waits for a second press.
         guard press == "shortPress", isSessionAuthorized, !(photoWindowOpen && isAppInFront()) else {
             onHardwareEvent?(event)
-            if press == "doublePress", isSessionAuthorized { onDoublePress?() }
+            if press == "doublePress", isSessionAuthorized, !commands.takeYes() { onDoublePress?() }
             return
         }
         event["handledByApp"] = true
         onHardwareEvent?(event)
+        commands.photoPressed()
         takeStopPhoto()
     }
 
@@ -562,18 +565,57 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         switch heard {
         case nil: if isHis() { reportNote(stopId: stopId, failure: HouseNotes.Failure.droveOff.rawValue) }
         case .failure(let failure): reportNote(stopId: stopId, failure: failure.rawValue)
+        case .success(let said): await keepNote(said, stopId: stopId, home: home, owner: owner, stillCounts)
+        }
+    }
+
+    private func keepNote(
+        _ said: String, stopId: String, home: String?, owner: (staffId: String?, customerId: String?), _ stillCounts: @escaping @MainActor () -> Bool
+    ) async {
+        let words = HouseNotes.noteText(said)
+        guard !words.isEmpty else { return reportNote(stopId: stopId, failure: HouseNotes.Failure.nothingHeard.rawValue) }
+        do {
+            _ = try offlineQueue.enqueue(
+                data: Data(words.utf8), kind: HouseNotes.kind, contentType: "text/plain", stopId: stopId, note: home,
+                takenBy: owner.staffId, customerId: owner.customerId
+            )
+        } catch { return reportNote(stopId: stopId, failure: HouseNotes.Failure.notSaved.rawValue) }
+        notifyQueueChanged()
+        reportNote(stopId: stopId, failure: nil)
+        _ = await sayForNote("\(WavesLine.noteKept) \(words)", stillCounts)
+    }
+
+    // With commands on (GlassesCommands): "Note, ..." is a note for the open visit, anything else is a command and needs no
+    // visit. A hold while Waves works or talks starts over.
+    private func takeWords() {
+        guard !isTakingNote, !isRecordingVoice, !isPreparingVoice, !isRecordingClip, commands.mayTalk else { return }
+        commands.end()
+        stopSpeaking()
+        let stopId = activeStopId, home = activeStopLabel, owner = activeStopOwner
+        var away: String?
+        if let stopId {
+            do { try checkStillAtStop(stopId) } catch { away = "You are away from the open visit. Start this visit, then hold the button again." }
+        } else { away = "No visit is started. Start the visit, then hold the button again." }
+        isTakingNote = true
+        inPressOrder { bridge, gen in
+            await bridge.takeWords(stopId: stopId, home: home, owner: owner, away: away, gen: gen)
+            bridge.isTakingNote = false
+        }
+    }
+
+    private func takeWords(
+        stopId: String?, home: String?, owner: (staffId: String?, customerId: String?), away: String?, gen: Int
+    ) async {
+        let stillCounts: @MainActor () -> Bool = { [unowned self] in gen == generation && commands.mayTalk }
+        guard stillCounts() else { return }
+        switch await houseNotes.listen(say: { [unowned self] in await sayForNote($0, stillCounts) }, stillCounts: stillCounts) {
+        case nil: return
+        case .failure(let failure): sayFailure(HouseNotes.nothingRan(failure), title: "Waves did not hear you")
         case .success(let said):
-            let words = HouseNotes.noteText(said)
-            guard !words.isEmpty else { return reportNote(stopId: stopId, failure: HouseNotes.Failure.nothingHeard.rawValue) }
-            do {
-                _ = try offlineQueue.enqueue(
-                    data: Data(words.utf8), kind: HouseNotes.kind, contentType: "text/plain", stopId: stopId, note: home,
-                    takenBy: owner.staffId, customerId: owner.customerId
-                )
-            } catch { return reportNote(stopId: stopId, failure: HouseNotes.Failure.notSaved.rawValue) }
-            notifyQueueChanged()
-            reportNote(stopId: stopId, failure: nil)
-            _ = await sayForNote("\(WavesLine.noteKept) \(words)", stillCounts)
+            guard HouseNotes.isForTheOpenVisit(said) else { return commands.ask(said, visitId: away == nil ? stopId : nil) }
+            guard let stopId, away == nil else { return reportNote(stopId: stopId, failure: away) }
+            guard owner.staffId != nil else { return reportNote(stopId: stopId, failure: HouseNotes.Failure.notSignedIn.rawValue) }
+            await keepNote(said, stopId: stopId, home: home, owner: owner, stillCounts)
         }
     }
 
@@ -956,6 +998,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
 
     func pauseForHandoff() {
         generation += 1
+        commands.end()
         voice.stop()
         voiceTimer?.invalidate(); voiceTimer = nil
         clipTimer?.invalidate(); clipTimer = nil
@@ -1365,6 +1408,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     func signOut() {
         isSessionAuthorized = false
         photoWindowOpen = false
+        commands.setPass(nil)
         setActiveStop(id: nil, label: nil, isLastOfDay: false)
         pauseForHandoff()
         cancelDeviceStateTokens()
