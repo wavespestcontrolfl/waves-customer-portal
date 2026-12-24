@@ -26,14 +26,14 @@ const client = new Proxy({}, {
   get: (_t, resource) => new Proxy({}, {
     get: (_r, verb) => async (...args) => {
       const name = `${String(resource)}.${String(verb)}`;
-      calls.push({ name, params: args.find((a) => a && typeof a === 'object') || {} });
+      calls.push({ name, id: typeof args[0] === 'string' ? args[0] : undefined, params: args.find((a) => a && typeof a === 'object') || {} });
       if (!ANSWERS[name]) throw new Error(`No stand-in for Stripe ${name}`);
       return ANSWERS[name](...args);
     },
   }),
 });
-/** The writes asked of Stripe, as `resource.verb amount-in-cents`, then the payout speed when there is one. */
-const writes = () => calls.filter((c) => !/\.(retrieve|list)$/.test(c.name))
-  .map((c) => [c.name, c.params.amount, c.name === 'payouts.create' ? c.params.method : undefined].filter((part) => part !== undefined).join(' '));
+/** The writes asked of Stripe: `resource.verb`, the amount in cents, then who or what it was aimed at. */
+const writes = () => calls.filter((c) => !/\.(retrieve|list)$/.test(c.name)).map(({ name, id, params: p }) => (
+  [name, p.amount, id, p.customer, p.payment_method, p.payment_intent, p.charge, name === 'payouts.create' && p.method].filter(Boolean).join(' ')));
 
 module.exports = { client, calls, writes };

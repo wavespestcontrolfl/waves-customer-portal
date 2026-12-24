@@ -219,7 +219,7 @@ const JOB_EFFECTS = {
   ],
   run_tax_advisor: [
     ['operational', 'Saves a fresh tax report built from portal records (no AI or search charge, no message)'],
-    ['operational', 'Adds or updates alerts for upcoming filings, the next 10 at most, and clears duplicate alerts. A filing already past due is not included'],
+    ['operational', 'Adds or updates alerts for upcoming filings, the next 10 at most, and clears duplicate alerts. A filing already past due is included only while an extended date on file is still ahead'],
   ],
 };
 

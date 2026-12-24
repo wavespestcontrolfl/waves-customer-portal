@@ -399,7 +399,7 @@ test('dynamic legacy jobs disclose launch, spend and variable writes explicitly'
   expect(price.effects.map((e) => e.label)).toContainEqual(expect.stringMatching(/price_approvals/));
   const tax = buildContract({ toolName: 'run_tax_advisor', params: {}, displayParams: {} });
   expect(tax.effects.map((e) => [e.kind, e.label])).toEqual([
-    ['operational', expect.stringMatching(/updates alerts for upcoming filings.*clears duplicate alerts.*past due is not included/)],
+    ['operational', expect.stringMatching(/updates alerts for upcoming filings.*clears duplicate alerts.*past due is included only while an extended date/)],
     ['operational', expect.stringMatching(/no AI or search charge, no message/)],
   ]);
 });

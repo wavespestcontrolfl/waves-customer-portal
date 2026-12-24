@@ -105,7 +105,7 @@ Use for: "P&L this month", "compare this quarter's profit to last quarter", "net
   },
   {
     name: 'run_tax_advisor',
-    description: `Build and save a fresh tax report from portal records: revenue, sales tax, expenses and upcoming filings. It adds or updates alerts for upcoming filings (the next 10 at most; a filing already past due is not included) and clears duplicate alerts. It does not search for law changes or savings ideas; the Tax page's own Run button does that.
+    description: `Build and save a fresh tax report from portal records: revenue, sales tax, expenses and upcoming filings. It adds or updates alerts for upcoming filings (the next 10 at most; one already past due is included only while an extended date on file is still ahead) and clears duplicate alerts. It does not search for law changes or savings ideas; the Tax page's own Run button does that.
 Use for: "run the tax advisor", "run a fresh tax report"`,
     input_schema: {
       type: 'object',

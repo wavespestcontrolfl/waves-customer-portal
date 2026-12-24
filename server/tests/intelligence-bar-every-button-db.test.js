@@ -105,7 +105,7 @@ suite('every write button works from card to saved row (scripted model)', () => 
       if (ownerOnly) {
         await pressOwnerOnly(tool, c, s, before);
         expect(await c.read(h, s)).toMatchObject(c.expect(s));
-        expect([await h.settle(), emails(), mockStripe.writes()]).toEqual([0, 0, c.stripe || []]);
+        expect([await h.settle(), emails(), mockStripe.writes()]).toEqual([0, 0, c.stripe ? c.stripe(s) : []]);
         return;
       }
       const turn = await h.turn(actor, { prompt: c.ask(s), page: c.page ? c.page(s) : {}, context: c.context, rounds: [{ tools: [[tool, c.input(s)]] }] }, ctx);
@@ -134,7 +134,7 @@ suite('every write button works from card to saved row (scripted model)', () => 
       expect((await h.confirm(actor, turn.card)).status).toBe(409);
       expect(await h.settle({ expect: c.sends || 0 })).toBe(c.sends || 0);
       expect(emails()).toBe(c.emails || 0);
-      expect(mockStripe.writes()).toEqual(c.stripe || []);
+      expect(mockStripe.writes()).toEqual(c.stripe ? c.stripe(s) : []);
     } finally {
       for (const [name, value] of held) if (value === undefined) delete process.env[name]; else process.env[name] = value;
       expect(await cast.retire()).toEqual([]);
