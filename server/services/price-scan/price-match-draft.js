@@ -7,7 +7,7 @@ const { randomUUID } = require('crypto');
 const sendgrid = require('../sendgrid-mail');
 const logger = require('../logger');
 const { composeMarkEmail, lineFor, esc } = require('./mark-email');
-const { parseMatches } = require('./asks');
+const { parseMatches, MARK_ANYTIME_YEARLY } = require('./asks');
 const { addETDaysAtWallClock } = require('../../utils/datetime-et');
 
 // Mark Roczkowski, SiteOne rep. Overridable via env; defaults to the known
@@ -203,14 +203,16 @@ async function getDraft(db, id) {
 // Mark is asked at most once in MARK_WAIT_DAYS, unless one item is worth MARK_ANYTIME_YEARLY a year (owner plan
 // 2026-12-23). The owner can always forward their own copy. Returns the last send when it is too soon, else null.
 const MARK_WAIT_DAYS = 30;
-const MARK_ANYTIME_YEARLY = 100;
 async function tooSoonToAskMark(db, id, now = new Date()) {
   const draft = await getDraft(db, id);
   if (!draft || draft.status !== 'pending') return null; // the claim below answers these
   if (parseMatches(draft.matches).some((m) => m.yearlySaving >= MARK_ANYTIME_YEARLY)) return null;
   const last = await db('price_match_drafts').where({ status: 'sent' }).where('sent_at', '>', addETDaysAtWallClock(now, -MARK_WAIT_DAYS))
     .orderBy('sent_at', 'desc').first();
-  return last ? last.sent_at : null;
+  if (last) return last.sent_at;
+  // A send that never finished may have reached Mark.
+  const unfinished = await db('price_match_drafts').where({ status: 'sending' }).first();
+  return unfinished ? unfinished.claimed_at : null;
 }
 
 // Pre-flight: don't CLAIM a draft we definitely can't send. sendgrid.sendOne
@@ -224,6 +226,22 @@ async function cannotSend(db, id, mailer) {
   return lastSentAt ? { ok: false, reason: 'too_soon', lastSentAt } : null;
 }
 
+// Takes a pending draft for sending. One claim at a time, so two drafts cannot both pass the month's limit.
+async function claimDraft(db, id, { mailer, token }) {
+  return db.transaction(async (trx) => {
+    await trx.raw("SELECT pg_advisory_xact_lock(hashtext('price_match_send'))");
+    const refusal = await cannotSend(trx, id, mailer);
+    if (refusal) return { refusal };
+    const [draft] = await trx('price_match_drafts')
+      .where({ id, status: 'pending' })
+      .update({ status: 'sending', claimed_at: db.fn.now(), claim_token: token })
+      .returning('*');
+    if (draft) return { draft };
+    const existing = await getDraft(trx, id);
+    return { refusal: { ok: false, reason: existing ? `already_${existing.status}` : 'not_found' } };
+  });
+}
+
 // Send a PENDING draft to its recipient (Mark). Concurrency-safe: atomically
 // CLAIMS the draft (pending -> sending) before sending, so two concurrent approve
 // clicks can't both call sendOne; the loser matches zero rows and gets a conflict.
@@ -231,21 +249,12 @@ async function cannotSend(db, id, mailer) {
 // Returns { ok, draft?, messageId?, reason? }. sendgrid is injectable for tests.
 async function sendDraft(db, id, { actor } = {}, deps = {}) {
   const mailer = deps.sendgrid || sendgrid;
-  const refusal = await cannotSend(db, id, mailer);
-  if (refusal) return refusal;
   // Unique per-claim token: the finalize update matches it, so a STALE send that
   // returns after the draft was reset + re-claimed can't finalize the newer claim.
   const token = deps.token || randomUUID();
 
-  const claimed = await db('price_match_drafts')
-    .where({ id, status: 'pending' })
-    .update({ status: 'sending', claimed_at: db.fn.now(), claim_token: token })
-    .returning('*');
-  if (!claimed.length) {
-    const existing = await getDraft(db, id);
-    return existing ? { ok: false, reason: `already_${existing.status}` } : { ok: false, reason: 'not_found' };
-  }
-  const draft = claimed[0];
+  const { draft, refusal } = await claimDraft(db, id, { mailer, token });
+  if (refusal) return refusal;
 
   // Durably record that a send is being ATTEMPTED against this claim BEFORE calling
   // SendGrid. Once this stamp is set the email may have gone out, so resetStuckDraft

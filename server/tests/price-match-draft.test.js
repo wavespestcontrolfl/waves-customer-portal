@@ -61,6 +61,7 @@ function makeFakeDb() {
     return builder;
   };
   db.fn = { now: () => '__now__' };
+  db.raw = async () => ({ rows: [] });
   db.transaction = (work) => work(db);
   db._rows = rows;
   return db;
@@ -260,7 +261,7 @@ describe('price-match-draft service', () => {
         : orig(data));
       return b;
     };
-    db.fn = base.fn; db._rows = base._rows;
+    Object.assign(db, { fn: base.fn, raw: base.raw, _rows: base._rows, transaction: (work) => work(db) });
     const draft = await createDraft(db, [proofMatch]);
     const sendOne = jest.fn(async () => ({ messageId: 'sent_then_blip' }));
     const result = await sendDraft(db, draft.id, { actor: 'Waves' }, { sendgrid: { sendOne } });
@@ -304,7 +305,7 @@ describe('price-match-draft service', () => {
       };
       return b;
     };
-    db.fn = base.fn; db._rows = base._rows;
+    Object.assign(db, { fn: base.fn, raw: base.raw, _rows: base._rows, transaction: (work) => work(db) });
     const draft = await createDraft(db, [proofMatch]);
     const sendOne = jest.fn(async () => ({ messageId: 'should-not-happen' }));
     const result = await sendDraft(db, draft.id, {}, { sendgrid: { sendOne }, token: 'A' });
@@ -347,7 +348,7 @@ describe('price-match-draft service', () => {
         : orig(data));
       return b;
     };
-    db.fn = base.fn; db._rows = base._rows;
+    Object.assign(db, { fn: base.fn, raw: base.raw, _rows: base._rows, transaction: (work) => work(db) });
     const draft = await createDraft(db, [proofMatch]);
     const r = await sendDraft(db, draft.id, {}, { sendgrid: { sendOne: jest.fn(async () => ({ messageId: 'x' })) } });
     expect(r.reconcile).toBe(true);

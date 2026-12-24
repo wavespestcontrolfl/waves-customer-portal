@@ -11,6 +11,7 @@ const MATERIAL_GAIN = 0.03; // of the price: 3 cents more off each dollar
 const ROUNDING = 1e-9;
 const TOP_LINES = 5;
 const TOP_MIN_YEARLY = 50;
+const MARK_ANYTIME_YEARLY = 100; // worth asking Mark about without the month's wait (price-match-draft.js)
 
 const cents = (n) => Math.round(Number(n) * 100) / 100;
 const productKey = (match) => String(match?.product || '').trim().toLowerCase();
@@ -42,6 +43,13 @@ async function loadPastAsks(db, { now = new Date() } = {}) {
 
 const isWorthAsking = (m) => m.yearlySaving == null || m.yearlySaving >= TOP_MIN_YEARLY; // a list from before the sums has none
 
+// Whether an open ask still says what this run found: same seller, about the same saving, the same side of both limits.
+function stillTrue(ask, matches) {
+  const now = matches.find((m) => answerKey(m.product, m.competitor?.vendor) === answerKey(ask.product, ask.competitor?.vendor));
+  if (!now || savingsOf(now) <= savingsOf(ask) - MATERIAL_GAIN + ROUNDING) return false;
+  return ask.yearlySaving == null || [TOP_MIN_YEARLY, MARK_ANYTIME_YEARLY].every((limit) => (now.yearlySaving >= limit) === (ask.yearlySaving >= limit));
+}
+
 /**
  * This run's list. `matches` carry yearlySaving; `answered` holds the answerKey of every seller that really answered,
  * so an open ask leaves the list only when its own seller was read again and is no longer cheaper.
@@ -62,9 +70,8 @@ function planAsks(matches, { open, settled }, answered) {
   const ranked = [...byProduct.values()].sort((a, b) => (b.yearlySaving || 0) - (a.yearlySaving || 0));
   const top = ranked.filter(isWorthAsking).slice(0, TOP_LINES);
   const duplicates = matches.filter((m) => !isNew(m)).length;
-  // An open ask whose seller now charges more: the list must not be sent as it stands.
-  const outdated = waiting.some((w) => wasAnswered(w) && !matches.some((m) => productKey(m) === productKey(w)
-    && savingsOf(m) > savingsOf(w) - MATERIAL_GAIN + ROUNDING));
+  // An open ask that was sent or turned down on another list, or is no longer true: the list must not be sent as it stands.
+  const outdated = waiting.some((w) => covers(settled)(w) || (wasAnswered(w) && !stillTrue(w, matches)));
   // Several open lists (drafts 19 to 21, from before there was one) become one, even with nothing new on it.
   if (!top.some(isNew) && open.length < 2 && !outdated) return { duplicates, top: [], rest: [], retire: false };
   return { duplicates, top, rest: ranked.filter((m) => !top.includes(m)), retire: outdated && !top.length };
@@ -73,4 +80,4 @@ function planAsks(matches, { open, settled }, answered) {
 /** What a match is worth a year: its saving on what we spend on the product in 12 months. */
 const withYearlySaving = (match, spend) => ({ ...match, yearlySaving: cents(savingsOf(match) * (Number(spend) || 0)) });
 
-module.exports = { loadPastAsks, planAsks, withYearlySaving, answerKey, parseMatches };
+module.exports = { MARK_ANYTIME_YEARLY, loadPastAsks, planAsks, withYearlySaving, answerKey, parseMatches };

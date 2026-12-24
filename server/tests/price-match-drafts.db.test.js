@@ -56,4 +56,13 @@ describeDb('price-match drafts through PostgreSQL', () => {
     await knex('price_match_drafts').where({ id: first.id }).update({ sent_at: new Date(Date.now() - 91 * DAY) });
     expect((await loadPastAsks(knex)).settled).toEqual([]);
   });
+
+  test('two drafts sent at the same moment: Mark gets one email', async () => {
+    await knex('price_match_drafts').del();
+    const sendgrid = { isConfigured: () => true, sendOne: jest.fn(async () => ({ messageId: 'm' })) };
+    const [a, b] = [await createDraft(knex, [match('A', 93)]), await createDraft(knex, [match('B', 93)])];
+    const results = await Promise.all([a, b].map((d) => sendDraft(knex, d.id, {}, { sendgrid })));
+    expect(results.map((r) => r.reason || 'sent').sort()).toEqual(['sent', 'too_soon']);
+    expect(sendgrid.sendOne).toHaveBeenCalledTimes(1);
+  });
 });

@@ -59,7 +59,7 @@ const SEND_FAIL_COPY = {
 const sendFailMessage = (result) => {
   const reason = result.reason || 'unknown';
   if (reason === 'rejected' && result.status) return `SendGrid rejected the email (HTTP ${result.status}) — check the sender and recipient, then retry.`;
-  if (reason === 'too_soon') return `Mark was emailed on ${formatETDate(result.lastSentAt)}. He is asked once a month, unless one item saves $100 a year or more. You can forward your own copy to him.`;
+  if (reason === 'too_soon') return `Mark was emailed on ${formatETDate(result.lastSentAt)}. Mark is asked once a month, unless one item saves $100 a year or more. You can still forward your own copy.`;
   return SEND_FAIL_COPY[reason]
     || (reason.startsWith('already_') ? 'This draft already changed state — showing the latest.' : `Send failed (${reason}).`);
 };

@@ -75,4 +75,19 @@ describe('planAsks', () => {
     expect(yearlySaving).toBe(200);
     expect(names(plan([match('New', 70)], { open: [{ id: 1, matches: [old] }] }).top)).toEqual(['New', 'Old']);
   });
+
+  test('an open ask is refreshed when its own seller is no longer cheaper, or its yearly worth crosses $50 or $100', () => {
+    const open = [{ id: 1, matches: [match('A', 90)] }]; // $100 a year
+    const answered = new Set([answerKey('A', 'DoMyOwn'), answerKey('A', 'Solutions')]);
+    expect(plan([match('A', 90, { vendor: 'Solutions' })], { open }, answered).top[0].competitor.vendor).toBe('Solutions');
+    expect(plan([match('A', 90, { spend: 900 })], { open }, answered).top[0].yearlySaving).toBe(90);
+    expect(plan([match('A', 90, { spend: 400 })], { open }, answered)).toMatchObject({ top: [], retire: true });
+    expect(plan([match('A', 90, { spend: 1100 })], { open }, answered)).toMatchObject({ top: [], retire: false });
+  });
+
+  test('an open ask that was sent or turned down on another list comes off', () => {
+    const settled = [match('Sent', 80)];
+    expect(plan([], { open: [{ id: 1, matches: [match('Sent', 80)] }], settled })).toMatchObject({ top: [], retire: true });
+    expect(names(plan([], { open: [{ id: 1, matches: [match('Sent', 80), match('Other', 80)] }], settled }).top)).toEqual(['Other']);
+  });
 });
