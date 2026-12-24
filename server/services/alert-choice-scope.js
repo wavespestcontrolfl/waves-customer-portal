@@ -68,21 +68,10 @@ const cardKeySql = (card) => `CASE
   WHEN ${card}.type IN ('tech_win', 'scoreboard_win') THEN 'tech_wins'
   WHEN ${card}.type IN ('scoreboard_thu_recap', 'scoreboard_fri_recap') THEN 'tech_recap' END`;
 
-// A technician's own choice for one kind (alert-choices.js). A read that fails rings: a missed visit change is worse.
-async function technicianTurnedDown(adminUserId, techAlert) {
-  try {
-    const row = await require('../models/db')('notification_preferences').where({ admin_user_id: adminUserId, trigger_key: techAlert }).first('level');
-    return row?.level === 'list' || row?.level === 'off';
-  } catch (err) {
-    require('./logger').warn(`[push] alert choice read failed (${err.code || err.name || 'error'}); ringing`);
-    return false;
-  }
-}
-
 /** Leaves out the cards of alerts this technician turned off. `card` is the table name or alias in the query. */
 function hideTurnedOffCards(query, technicianId, card = 'tech_notifications') {
   return query.whereRaw(`NOT EXISTS (SELECT 1 FROM notification_preferences choice WHERE choice.admin_user_id = ?
     AND choice.level = 'off' AND choice.trigger_key = ${cardKeySql(card)})`, [technicianId]);
 }
 
-module.exports = { technicianTurnedDown, forWhoOpenedTheGroup, turnedUp, hideTurnedDown, listedColumn, hideTurnedOffCards };
+module.exports = { forWhoOpenedTheGroup, turnedUp, hideTurnedDown, listedColumn, hideTurnedOffCards };

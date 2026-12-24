@@ -1058,18 +1058,6 @@ function bundleTitle(kinds) {
   return `${n} visits on your route changed`;
 }
 
-// The kind a held card's banner follows on the notification settings (alert-sounds.js TECH_ALERT_SOUNDS).
-const heldAlert = (row) => `tech_visit_${row.payload.push_bundle?.kind}`;
-
-// The kinds in this bundle whose banner the technician turned down: their cards stay in the feed, and no push names them.
-async function quietKinds(technicianId, rows) {
-  const quiet = new Set();
-  for (const alert of new Set(rows.map(heldAlert))) {
-    if (await require('./alert-choice-scope').technicianTurnedDown(technicianId, alert)) quiet.add(alert);
-  }
-  return quiet;
-}
-
 // A held card as the notice its own push would have carried.
 function bundledNotice(technicianId, row) {
   const held = row.payload.push_bundle || {};
@@ -1080,7 +1068,6 @@ function bundledNotice(technicianId, row) {
     snapshot: held.snapshot || null,
     previousStatus: held.previous_status || null,
     cardId: row.id,
-    alert: heldAlert(row),
     pushTitle: PUSH_TITLE_BY_KIND[held.kind],
     parts: partsFromCard(row.payload, held.kind),
   };
@@ -1102,7 +1089,7 @@ const ON_ROUTE_KINDS = new Set(['assigned', 'rescheduled']);
 // (pushStillCurrent). Otherwise the notice to announce. It never depends on
 // the order of the bundle's own cards: a tie on created_at cannot pick the
 // wrong one (Codex #6459 r1).
-async function visitNotice(technicianId, visitId, cards, conn, quiet) {
+async function visitNotice(technicianId, visitId, cards, conn) {
   const ids = cards.map((card) => card.id);
   const later = await conn('tech_notifications as n')
     .where('n.technician_id', technicianId)
@@ -1115,7 +1102,7 @@ async function visitNotice(technicianId, visitId, cards, conn, quiet) {
   const open = new Set((await conn('tech_notifications').whereIn('id', ids).whereNull('dismissed_at').select('id')).map((row) => String(row.id)));
   const standing = [];
   for (const card of cards) {
-    if (!open.has(String(card.id)) || quiet.has(heldAlert(card))) continue;
+    if (!open.has(String(card.id))) continue;
     const notice = bundledNotice(technicianId, card);
     const row = await standingRow(notice, conn);
     if (!row) continue;
@@ -1136,7 +1123,6 @@ async function visitNotice(technicianId, visitId, cards, conn, quiet) {
 // visit whose recheck ERRORS stays in (owner steer: a missed alert is worse
 // than a rare stale one), unverified: the push then names no visit.
 async function bundlePlan(technicianId, rows, conn) {
-  const quiet = await quietKinds(technicianId, rows);
   const byVisit = new Map();
   for (const row of rows) {
     const key = String(row.payload.visit_id);
@@ -1145,12 +1131,11 @@ async function bundlePlan(technicianId, rows, conn) {
   const plan = [];
   for (const [visitId, cards] of byVisit) {
     try {
-      const notice = await visitNotice(technicianId, visitId, cards, conn, quiet);
+      const notice = await visitNotice(technicianId, visitId, cards, conn);
       if (notice) plan.push(notice);
     } catch (err) {
       logger.warn(`[tech-visit-notifications] bundle recheck failed for visit ${visitId} (${errorTag(err)}); keeping it, unnamed`);
-      const last = cards.filter((card) => !quiet.has(heldAlert(card))).pop();
-      if (last) plan.push({ ...bundledNotice(technicianId, last), unverified: true });
+      plan.push({ ...bundledNotice(technicianId, cards[cards.length - 1]), unverified: true });
     }
   }
   return plan;
@@ -1265,7 +1250,7 @@ async function sendBundle(technicianId, rows, token, { pastLongestWait }) {
   if (!plan.length) return false;
   const ids = rows.map((row) => row.id);
   // A mixed bundle is a change to the route: the kind of its soonest-written card stands for it.
-  const push = { ...bundlePush(plan), techAlert: plan[0].alert, alertRef: require('./shown-alerts').alertRef('card', ids) };
+  const push = { ...bundlePush(plan), techAlert: `tech_visit_${plan[0].kind}`, alertRef: require('./shown-alerts').alertRef('card', ids) };
   const copy = pushCopy(plan);
   let delivered = 0;
   let changed = false;

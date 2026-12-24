@@ -70,10 +70,6 @@ jest.mock('../services/push-notifications', () => ({
   },
 }));
 
-// The kinds this technician turned down on the notification settings.
-const mockTurnedDown = new Set();
-jest.mock('../services/alert-choice-scope', () => ({ technicianTurnedDown: async (_, alert) => mockTurnedDown.has(alert) }));
-
 const db = require('../models/db');
 // The card transaction (lock + check + insert) runs against the same mock.
 const transactions = [];
@@ -887,36 +883,6 @@ describe('bundled pushes for any other mover (owner 2026-10-22)', () => {
     mockSendToAdminUser.mockClear();
     expect(await notices.flushBundledPushes({ now: quiet() })).toEqual({ pushed: 0 });
     expect(mockSendToAdminUser).not.toHaveBeenCalled();
-  });
-
-  describe('kinds the technician turned down', () => {
-    afterEach(() => mockTurnedDown.clear());
-
-    test('a bundle names only the changes whose banner is on, whichever came first', async () => {
-      mockTurnedDown.add('tech_visit_assigned');
-      await officeMove('v-1', { kind: 'assigned' });
-      await officeMove('v-2');
-      expect(await notices.flushBundledPushes({ now: quiet() })).toEqual({ pushed: 1 });
-      expect(mockSendToAdminUser).toHaveBeenCalledTimes(1);
-      expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', expect.objectContaining({ title: 'A visit on your route moved', tag: 'visit-v-2', techAlert: 'tech_visit_rescheduled' }));
-      for (const r of cardRows) expect(r.payload).not.toHaveProperty('push_bundle');
-    });
-
-    test('a bundle of nothing else sends no push and is done', async () => {
-      mockTurnedDown.add('tech_visit_rescheduled');
-      await officeMove('v-1');
-      expect(await notices.flushBundledPushes({ now: quiet() })).toEqual({ pushed: 0 });
-      expect(mockSendToAdminUser).not.toHaveBeenCalled();
-      expect(cardRows[0].payload).not.toHaveProperty('push_bundle');
-    });
-
-    test('a visit that was added and then moved still says it was added', async () => {
-      mockTurnedDown.add('tech_visit_rescheduled');
-      await officeMove('v-1', { kind: 'assigned' });
-      await officeMove('v-1');
-      await notices.flushBundledPushes({ now: quiet() });
-      expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', expect.objectContaining({ techAlert: 'tech_visit_assigned' }));
-    });
   });
 
   test('a bundle of ONE visit sends exactly the push it would have sent, with the same stale checks', async () => {
