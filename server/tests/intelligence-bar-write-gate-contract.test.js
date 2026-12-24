@@ -149,7 +149,7 @@ afterAll(() => {
 // Helpers in services/intelligence-bar/ that are not tool modules. A new
 // non-tool helper added to the directory must be listed here explicitly —
 // otherwise the suite fails, which is the safe default.
-const NON_TOOL_FILES = new Set(['circuit-breaker.js', 'model-failure.js', 'estimate-detail.js', 'tool-events.js', 'write-gates.js', 'pending-actions.js', 'threads.js', 'authorization-contract.js', 'proposal-pins.js', 'action-registry.js', 'agent-estimate-policy.js', 'outcomes.js', 'task-context.js', 'tasks.js', 'tool-definition.js', 'scope-policy.js', 'pii-tools.js', 'ib-access.js', 'outside-write-pins.js', 'invoice-action-effects.js', 'owner-direct.js', 'price-read-back.js', 'rate-change.js', 'billing-mode-change.js', 'tier-upgrade-email.js', 'name-match.js', 'booking-service-match.js', 'tool-search.js', 'tool-additions.js', 'multi-card.js', 'ib-openai-backup.js', 'openai-tool-adapter.js', 'admin-write-snapshots.js', 'record-payment-fences.js', 'model-context.js', 'series-move.js', 'fast-mode.js', 'service-record-facts.js', 'safety-guards.js', 'lawn-field-tools.js', 'mix-coach-tools.js', 'voice-waiting.js', 'voice-fields.js', 'voice-spend.js', 'voice-words.js', 'voice-fast.js', 'voice-reply.js']);
+const NON_TOOL_FILES = new Set(['circuit-breaker.js', 'plain-card.js', 'model-failure.js', 'estimate-detail.js', 'tool-events.js', 'write-gates.js', 'pending-actions.js', 'threads.js', 'authorization-contract.js', 'proposal-pins.js', 'action-registry.js', 'agent-estimate-policy.js', 'outcomes.js', 'task-context.js', 'tasks.js', 'tool-definition.js', 'scope-policy.js', 'pii-tools.js', 'ib-access.js', 'outside-write-pins.js', 'invoice-action-effects.js', 'owner-direct.js', 'price-read-back.js', 'rate-change.js', 'billing-mode-change.js', 'tier-upgrade-email.js', 'name-match.js', 'booking-service-match.js', 'tool-search.js', 'tool-additions.js', 'multi-card.js', 'ib-openai-backup.js', 'openai-tool-adapter.js', 'admin-write-snapshots.js', 'record-payment-fences.js', 'model-context.js', 'series-move.js', 'fast-mode.js', 'service-record-facts.js', 'safety-guards.js', 'lawn-field-tools.js', 'mix-coach-tools.js', 'voice-waiting.js', 'voice-fields.js', 'voice-spend.js', 'voice-words.js', 'voice-fast.js', 'voice-reply.js']);
 
 function isToolShaped(entry) {
   return entry && typeof entry === 'object'
@@ -419,7 +419,7 @@ const READ_ONLY = [
   'get_meta_ads_delivery_status', 'get_meta_ads_issues',
   'get_truck_status', 'get_truck_trips', 'get_customer_visit_gps_proof',
   'get_apify_status', 'get_social_channel_status', 'get_managed_agent_runs',
-  'get_scheduled_job_health',
+  'get_scheduled_job_health', 'explain_switch',
   'search_call_research',
   // closeout-tools.js (#3647 follow-up): read-only surface over closeout-status.
   'get_closeout_status', 'get_closeout_bill_preview', 'list_open_closeouts',

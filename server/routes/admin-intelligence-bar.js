@@ -25,6 +25,7 @@ const IbThreads = require('../services/intelligence-bar/threads');
 const PriceReadBack = require('../services/intelligence-bar/price-read-back');
 const { HISTORY_TOOLS, executeHistoryTool } = require('../services/intelligence-bar/history-tools');
 const AuthorizationContract = require('../services/intelligence-bar/authorization-contract');
+const { plainCard } = require('../services/intelligence-bar/plain-card');
 const { gateEnvValue, ibCancelAppointmentLive, ibCancelWithEffectsLive, ibAcceptEstimateLive, ibSendEstimateLive, ibInvoiceEmailLive } = require('../config/feature-gates');
 const ModelFailure = require('../services/intelligence-bar/model-failure');
 const { dictatedAmountsNote } = require('../utils/spoken-money');
@@ -63,6 +64,7 @@ const { APIFY_OPS_TOOLS, executeApifyOpsTool } = require('../services/intelligen
 const { SOCIAL_OPS_TOOLS, executeSocialOpsTool } = require('../services/intelligence-bar/social-ops-tools');
 const { MANAGED_AGENTS_OPS_TOOLS, executeManagedAgentsOpsTool } = require('../services/intelligence-bar/managed-agents-ops-tools');
 const { JOB_HEALTH_TOOLS, executeJobHealthTool } = require('../services/intelligence-bar/job-health-tools');
+const { SWITCH_TOOLS, executeSwitchTool } = require('../services/intelligence-bar/switch-tools');
 const { NEEDS_ME_TOOLS, executeNeedsMeTool } = require('../services/intelligence-bar/needs-me-tools');
 const { CHOICE_TOOLS, executeChoiceTool, OFFER_CHOICES_TOOL_NAME } = require('../services/intelligence-bar/choice-tools');
 const { ADDRESS_TOOLS, executeAddressTool, CHECK_ADDRESS_TOOL_NAME } = require('../services/intelligence-bar/address-tools');
@@ -97,7 +99,7 @@ const ModelContext = require('../services/intelligence-bar/model-context');
 const MultiCard = require('../services/intelligence-bar/multi-card');
 const { getBreaker } = require('../services/intelligence-bar/circuit-breaker');
 const { recordToolEvent } = require('../services/intelligence-bar/tool-events');
-const { gapReportPromptLine, createGapCollector, firstOpenGapId } = require('../services/agent-gap-reports');
+const { gapReportPromptLine, createGapCollector } = require('../services/agent-gap-reports');
 const ToolAdditions = require('../services/intelligence-bar/tool-additions');
 const { isUserFeatureEnabled } = require('../services/feature-flags');
 const { approvedAgentEstimateMemoryPrompt } = require('../services/agent-estimate-memory');
@@ -203,8 +205,12 @@ const BOUNCIE_OPS_TOOL_NAMES = new Set(BOUNCIE_OPS_TOOLS.map(t => t.name));
 const APIFY_OPS_TOOL_NAMES = new Set(APIFY_OPS_TOOLS.map(t => t.name));
 const SOCIAL_OPS_TOOL_NAMES = new Set(SOCIAL_OPS_TOOLS.map(t => t.name));
 const MANAGED_AGENTS_OPS_TOOL_NAMES = new Set(MANAGED_AGENTS_OPS_TOOLS.map(t => t.name));
-const JOB_HEALTH_TOOL_NAMES = new Set(JOB_HEALTH_TOOLS.map(t => t.name));
-const NEEDS_ME_TOOL_NAMES = new Set(NEEDS_ME_TOOLS.map(t => t.name));
+// Read-only tools about the portal itself, by name: a new one is a row here, not another branch below.
+const PORTAL_READERS = new Map([
+  ...JOB_HEALTH_TOOLS.map(t => [t.name, executeJobHealthTool]),
+  ...SWITCH_TOOLS.map(t => [t.name, executeSwitchTool]),
+  ...NEEDS_ME_TOOLS.map(t => [t.name, executeNeedsMeTool]),
+]);
 const BILLING_READER_TOOL_NAMES = new Set(BILLING_READER_TOOLS.map(t => t.name));
 const RECEIPT_RESEND_TOOL_NAMES = new Set(RECEIPT_RESEND_TOOLS.map(t => t.name));
 const CUSTOMER_LINK_TOOL_NAMES = new Set(CUSTOMER_LINK_TOOLS.map(t => t.name));
@@ -223,7 +229,7 @@ const INFRA_TOOLS = [
   ...GOOGLE_ADS_OPS_TOOLS, ...TOKEN_HEALTH_TOOLS, ...SENDGRID_OPS_TOOLS,
   ...DATAFORSEO_OPS_TOOLS, ...GBP_OPS_TOOLS, ...GA4_OPS_TOOLS,
   ...META_ADS_OPS_TOOLS, ...BOUNCIE_OPS_TOOLS, ...APIFY_OPS_TOOLS,
-  ...SOCIAL_OPS_TOOLS, ...MANAGED_AGENTS_OPS_TOOLS, ...JOB_HEALTH_TOOLS,
+  ...SOCIAL_OPS_TOOLS, ...MANAGED_AGENTS_OPS_TOOLS, ...JOB_HEALTH_TOOLS, ...SWITCH_TOOLS,
   // needs_me: read-only list of open admin alerts + standing conditions. Alert text
   // names customers, so it rides the admin-only infra set, not the base tools.
   ...NEEDS_ME_TOOLS,
@@ -770,6 +776,18 @@ async function loadAppointmentPin(appointmentId) {
     ...normalizeAppointmentPin(a),
     customer_name: `${a.first_name || ''} ${a.last_name || ''}`.trim() || null,
   };
+}
+
+// The city and technician a move card names. Words only: a failed read leaves them off the card.
+async function movePlace(toolName, params) {
+  if (toolName !== 'reschedule_appointment') return null;
+  try {
+    return await db('scheduled_services as ss')
+      .leftJoin('customers as c', 'c.id', 'ss.customer_id').leftJoin('technicians as t', 't.id', 'ss.technician_id')
+      .where('ss.id', params.appointment_id)
+      // The visit's own address first: a customer can have homes in two cities.
+      .first(db.raw('COALESCE(ss.service_address_city, c.city) as city'), 't.name as technician') || null;
+  } catch { return null; }
 }
 
 // Mirrors replyViaSms's own resolution order (customer_id → email link →
@@ -2540,6 +2558,8 @@ async function storeProposalCard({ req, toolName, params, preview, context, task
     toolName, params, displayParams, preview, summary,
   });
   const contractHash = AuthorizationContract.contractHash(contract);
+  // The plain words ride beside the hashed contract: they say what it says and never change what Confirm binds.
+  const shownContract = { ...contract, plain: plainCard({ toolName, params, preview, contract, place: await movePlace(toolName, params) }) };
 
   const row = await PendingActions.createPendingAction({
     toolName,
@@ -2547,7 +2567,7 @@ async function storeProposalCard({ req, toolName, params, preview, context, task
     summary,
     requestedBy: getAdminActorId(req),
     context,
-    contract,
+    contract: shownContract,
     contractHash,
     // When this request started, on the platform-on and platform-off paths alike:
     // a request that finishes late must not out-rank one that started later.
@@ -2594,7 +2614,7 @@ async function storeProposalCard({ req, toolName, params, preview, context, task
       params: Object.fromEntries(Object.entries(displayParams || {}).filter(([k]) => !String(k).startsWith('_'))),
       // The authorization contract the card renders, and the hash the card
       // must echo on Confirm (exact-effect approval — owner ruling 8).
-      contract: row.contract || contract,
+      contract: row.contract || shownContract,
       contract_hash: row.contract_hash || contractHash,
       expiresAt: row.expires_at,
       // Server-computed remaining ms — the client countdown anchors on
@@ -3390,6 +3410,7 @@ A handful of write actions exist now (owner ruling 2026-09-28) — resolve/ignor
 - Managed agents: get_managed_agent_runs (recent autonomous agent sessions — BI briefing, blog engine, backlink, lead response — with status and token usage). The "did last night's runs succeed?" check.
 - Open work: needs_me (everything open: unresolved admin alerts + the dashboard's standing counts, each with area, link, done-when and who may act; older unlabeled alerts come back separately as "unsorted" and are not counted as work). Read-only; never resolve a "person" item.
 - Internal crons: get_scheduled_job_health (the portal's OWN scheduled jobs — pricing sweeps, syncs, reminder crons — last run/success, failure streaks, stuck-mid-run). The internal counterpart to the external checks above.
+- Switches: explain_switch (is a portal feature on or off, the switches its note names, and the owner's dated decision). Use it for every "why is this off?" or "why isn't it running?". Give a reason only when it returned one.
 - SendGrid: get_email_suppressions (recent bounces/blocks/spam reports), check_email_suppression (is ONE address suppressed). A suppressed address silently swallows every send.
 - Google Business Profiles: get_gbp_status (connection + verification/suspension + latest posts per location). Reviews use the review tools.
 - GA4: get_ga4_snapshot (live traffic + conversion events, lags ~1 day). Deeper trends live on the dashboard.
@@ -3658,11 +3679,8 @@ function executeToolByName(toolName, input, techContext, actionContext = {}) {
   if (MANAGED_AGENTS_OPS_TOOL_NAMES.has(toolName)) {
     return executeManagedAgentsOpsTool(toolName, input);
   }
-  if (JOB_HEALTH_TOOL_NAMES.has(toolName)) {
-    return executeJobHealthTool(toolName, input);
-  }
-  if (NEEDS_ME_TOOL_NAMES.has(toolName)) {
-    return executeNeedsMeTool(toolName, input, actionContext);
+  if (PORTAL_READERS.has(toolName)) {
+    return PORTAL_READERS.get(toolName)(toolName, input, actionContext);
   }
   if (toolName === OFFER_CHOICES_TOOL_NAME) {
     return executeChoiceTool(toolName, input);
@@ -4612,7 +4630,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     // discover_capabilities loop there to gather signals from); the admin
     // platform collector already searches first, so passing it there too is
     // inert on every request that already gathered a signal.
-    const savedGaps = await gapCollector?.flush({ reply: finalResponse, ask: context === 'tech' ? prompt : undefined, stepLimitReached, noReply });
+    await gapCollector?.flush({ reply: finalResponse, ask: context === 'tech' ? prompt : undefined, stepLimitReached, noReply });
 
     // Phantom-card guard (2026-09-25 production case): the model can write
     // "awaiting your Confirm on the card below" in plain prose with no tool
@@ -4764,11 +4782,6 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
       // none, and dropped when this turn made a card or committed a direct
       // edit: a button must never sit beside a Confirm control or a receipt.
       ...(offeredChoices && !pendingProposals.length && !directActionIds.length ? { choices: offeredChoices } : {}),
-      // The bar searched its tools and changed nothing. Owner login on the admin platform
-      // only; the palette shows "Claude has this as gap #N." or a Send to Claude button. Absent otherwise.
-      ...(platformEnabled && ibFullAccess(req) && gapCollector?.searched()
-        && !pendingProposals.length && !directActionIds.length
-        ? { answerClaude: { stuck: true, gapId: firstOpenGapId(savedGaps) } } : {}),
       // Return the structured data from the last tool call for UI rendering
       structuredData: toolResults.length > 0 ? toolResults[toolResults.length - 1].result : null,
       // Pending write proposals for the client confirmation card. This is the
