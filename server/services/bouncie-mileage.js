@@ -364,6 +364,66 @@ async function classifyTrip(startLat, startLng, endLat, endLng) {
 
 // ─── Webhook Trip Processing ─────────────────────────────────────
 
+// The truck a Bouncie tracker rides in: the row carrying the tracker's number, else the truck of
+// the technician the tracker is set up for.
+async function vehicleForTracker(imei) {
+  const technician = imei
+    ? await db('technicians').where({ bouncie_imei: String(imei) }).first('id', 'name', 'vehicle_name')
+    : null;
+  const equipment = await db('equipment')
+    .where('vin', imei)
+    .orWhere('serial_number', imei)
+    .first();
+  const assignedVehicle = equipment || (technician
+    ? await db('equipment')
+      .where({ assigned_to: technician.id, category: 'vehicle' })
+      .whereNotIn('status', ['retired', 'sold', 'lost'])
+      .first()
+    : null);
+  return { technician, assignedVehicle };
+}
+
+// The truck whose odometer a tracker reads: the row with the tracker's VIN, else vehicleForTracker's
+// answer. A row carrying some other VIN is a different truck, so it is no match.
+async function truckForOdometer({ imei, vin }) {
+  const trackerVin = String(vin || '').toUpperCase();
+  const byVin = trackerVin
+    ? await db('equipment').where({ category: 'vehicle' }).whereRaw('upper(vin) = ?', [trackerVin]).first('id')
+    : null;
+  if (byVin) return byVin;
+  const { assignedVehicle } = await vehicleForTracker(imei);
+  const rowVin = String(assignedVehicle?.vin || '').toUpperCase();
+  const otherTruck = trackerVin && rowVin && ![trackerVin, String(imei).toUpperCase()].includes(rowVin);
+  return otherTruck ? null : assignedVehicle;
+}
+
+/**
+ * Save each tracker's odometer as its truck's miles. The tracker wins over a typed number.
+ * Two trackers that lead to one truck save nothing: either could be the wrong one.
+ * updated_at stays put: it is the version an open Edit form is checked against.
+ *
+ * @param {Array} vehicles - from bouncie.getVehicles()
+ */
+async function saveTruckMiles(vehicles) {
+  try {
+    const readings = [];
+    for (const vehicle of vehicles) {
+      const miles = Math.floor(Number(vehicle.odometer));
+      if (!vehicle.imei || !(miles > 0)) continue;
+      readings.push({ miles, truckId: (await truckForOdometer(vehicle))?.id });
+    }
+    for (const { miles, truckId } of readings) {
+      if (truckId && readings.filter((r) => r.truckId === truckId).length === 1) {
+        await db('equipment').where({ id: truckId }).update({ current_miles: miles });
+      } else {
+        logger.warn('[bouncie-mileage] a tracker does not lead to one truck on the Equipment page; its miles were not saved');
+      }
+    }
+  } catch (err) {
+    logger.error(`[bouncie-mileage] saveTruckMiles failed: ${err.message}`);
+  }
+}
+
 /**
  * Process a Bouncie tripCompleted webhook event.
  * Classifies the trip, matches to a job, and inserts into mileage_log.
@@ -397,20 +457,7 @@ async function processTripWebhook(event) {
       return existing;
     }
 
-    const technician = imei
-      ? await db('technicians').where({ bouncie_imei: String(imei) }).first('id', 'name', 'vehicle_name')
-      : null;
-
-    const equipment = await db('equipment')
-      .where('vin', imei)
-      .orWhere('serial_number', imei)
-      .first();
-    const assignedVehicle = equipment || (technician
-      ? await db('equipment')
-        .where({ assigned_to: technician.id, category: 'vehicle' })
-        .whereNot('status', 'retired')
-        .first()
-      : null);
+    const { technician, assignedVehicle } = await vehicleForTracker(imei);
 
     // Classify trip
     const classification = await classifyTrip(startLat, startLng, endLat, endLng);
@@ -1203,6 +1250,7 @@ module.exports = {
   resolveWebhookJobClassification,
   classifyTrip,
   processTripWebhook,
+  saveTruckMiles,
   autoMatchUnclassifiedTrips,
   loadWorkedNonTestJob,
   loadActivePersonalFences,

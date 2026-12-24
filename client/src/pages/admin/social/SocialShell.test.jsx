@@ -63,7 +63,7 @@ describe("Post history", () => {
     renderPage();
     expect(await screen.findByText("8 posts: 6 published, 1 failed, 3 in the last 7 days")).toBeInTheDocument();
     expect(screen.getByText("Facebook: posted")).toBeInTheDocument();
-    expect(screen.getByText("GBP (Venice): The access token for this location has expired").closest("li")).toHaveClass("text-alert-fg");
+    expect(screen.getByText("Google Business (Venice): The access token for this location has expired").closest("li")).toHaveClass("text-alert-fg");
     expect(screen.getByText("Instagram: skipped, Automation is paused").closest("li")).not.toHaveClass("text-alert-fg");
     expect(screen.getByText("Compliance rejected")).toBeInTheDocument();
     expect(screen.queryByText("Published")).toBeNull();

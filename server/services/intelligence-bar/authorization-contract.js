@@ -141,6 +141,8 @@ const CUSTOMER_CONTACT_TOOL_NAMES = new Set([
   'send_sms',
   // The queued text goes to the customer at the scheduled minute.
   'schedule_sms',
+  // The customer is told their technician is on the way.
+  'mark_en_route',
   'reply_via_sms',
   'trigger_review_request',
   // The confirmed run emails and/or texts the customer their paid receipt.
@@ -189,6 +191,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('cancel_payout');
 CURATED_PREVIEW_TOOL_NAMES.add('switch_visit_to_annual_prepay');
 // schedule_sms: its card lines come from its own preview (schedule-sms-tools.js cardLines): the exact text, who and when.
 CURATED_PREVIEW_TOOL_NAMES.add('schedule_sms');
+// mark_en_route: its card lines come from its own preview (en-route-tools.js cardLines). It messages the customer.
+CURATED_PREVIEW_TOOL_NAMES.add('mark_en_route');
 // The invoice edit cards: card lines come from their own previews (invoice-edit-tools.js cardLines). None sends anything.
 for (const name of ['edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice']) CURATED_PREVIEW_TOOL_NAMES.add(name);
 // The invoice reminder and payment-plan cards: their card lines come from their own previews (invoice-reminder-tools.js and
@@ -301,6 +305,7 @@ const ACTION_LABELS = {
   cancel_payout: 'Cancel a pending payout',
   switch_visit_to_annual_prepay: 'Switch a customer to annual prepay (unpaid prepay invoice; sends nothing)',
   schedule_sms: 'Schedule a text to a customer',
+  mark_en_route: 'Mark a visit En route (messages the customer)',
   edit_invoice: 'Edit an invoice’s title, notes or due date (sends nothing)',
   archive_invoice: 'Archive a voided invoice (sends nothing)',
   unarchive_invoice: 'Unarchive an invoice (sends nothing)',
@@ -389,6 +394,8 @@ const OWN_CARD_LINES = {
   // The amount, speed, fee, what stays, and any payout already on its way.
   send_payout: (p) => require('./payout-tools').cardLines(p),
   cancel_payout: (p) => require('./payout-tools').cardLines(p),
+  // Who is told, the visit, the technician, and the other visits that move with it.
+  mark_en_route: (p) => require('./en-route-tools').cardLines(p),
 };
 
 // Tools that contact the customer only when their preview says so (notifies_customer), and how the card says it.

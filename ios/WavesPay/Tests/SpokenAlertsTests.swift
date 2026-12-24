@@ -271,4 +271,16 @@ final class SpokenAlertsTests: XCTestCase {
         await rig.alerts.readLast()
         XCTAssertEqual(rig.voice.said, [], "Never while driving.")
     }
+    func testReadingItOutAddsNoTimeToTheTrust() async {
+        let rig = rig()
+        rig.alerts.pressTrust = 2
+        await rig.alerts.received(push(), appStarted: false)
+        rig.motion.answer = .driving
+        rig.voice.said = []
+        await rig.alerts.readLast()
+        XCTAssertEqual(rig.voice.said, ["Jane wrote: The gate is open."])
+        try? await Task.sleep(nanoseconds: 2_100_000_000)
+        await rig.alerts.readLast()
+        XCTAssertEqual(rig.voice.said.count, 1, "The sensor says he drives, and the alert is too long ago.")
+    }
 }

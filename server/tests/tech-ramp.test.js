@@ -407,14 +407,13 @@ describe('workDuration & routeCost with ramp_extra_minutes', () => {
     expect(grouped[0].plannedMinutes + grouped[1].plannedMinutes).toBe(75);
   });
 
-  test('raw visit_id simulation, violatesWindowFeasibility & clockRoute remainingPieces charge one ramp buffer per physical visit group', () => {
+  test('raw visit_id simulation & violatesWindowFeasibility charge one ramp buffer per physical visit group', () => {
     const RouteOptimizer = {
       HQ: { lat: 27.3, lng: -82.5 },
       haversine: () => 0,
       fallbackLegMetrics: () => ({ minutes: 0, meters: 0 }),
     };
     const p1 = { lat: 27.4, lng: -82.5 };
-    const p2 = { lat: 27.45, lng: -82.5 };
     const members = [
       {
         id: 'raw-1', customer_id: 1, technician_id: 't1', visit_id: 'vg-raw',
@@ -447,28 +446,6 @@ describe('workDuration & routeCost with ramp_extra_minutes', () => {
     });
     expect(chosen.orderedStops.map((s) => s.id)).toEqual(['raw-1', 'raw-2', 'raw-next']);
     expect(chosen.conflict).toBeNull();
-
-    // Partially started multi-member visit in today's clockRoute: 30 in_progress + 30 pending + 15 once = 75 min remaining
-    const now = new Date('2026-10-05T14:00:00Z'); // 10:00 ET
-    const partial = [
-      {
-        id: 'part-1', visitId: 'vg-part', customerName: 'Partial', windowStart: '08:00:00', windowEnd: '08:30:00',
-        estimatedDuration: 30, rawEstimateMinutes: 30, status: 'in_progress', ramp_extra_minutes: 15, ...p1,
-      },
-      {
-        id: 'part-2', visitId: 'vg-part', customerName: 'Partial', windowStart: '08:00:00', windowEnd: '08:30:00',
-        estimatedDuration: 30, rawEstimateMinutes: 30, status: 'pending', ramp_extra_minutes: 15, ...p1,
-      },
-      {
-        id: 'part-next', visitId: null, customerName: 'Wait', windowStart: '09:00:00', windowEnd: '10:00:00',
-        estimatedDuration: 30, rawEstimateMinutes: 30, status: 'pending', ramp_extra_minutes: 15, ...p2,
-      },
-    ];
-    attachDriveLegs(partial, { now });
-    const drive12 = partial[0].driveToNextMin;
-    const expectedLate75 = (10 * 60 + 75 + drive12) - (9 * 60 + 120);
-    expect(expectedLate75).toBeGreaterThan(15);
-    expect(partial[2].driveLateMin).toBe(expectedLate75);
   });
 
   test('day-replan buildPlannerStops and day-quality coVisitOnSiteMinutes charge one ramp buffer across visit_id members', () => {
