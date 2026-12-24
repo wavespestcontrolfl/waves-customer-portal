@@ -22,6 +22,7 @@ const logger = require('./logger');
 const { NOT_EXPLICITLY_UNLINKED_SQL, parseMetaObj } = require('../utils/call-link-override');
 const { normalizeNamePart, sameFirstName } = require('../utils/name-match');
 const { phoneMatchDigits } = require('../utils/phone');
+const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 
 const CARD_REASON = 'family_account_candidates';
 // The caller gave another person's number: the account is that person's, not the caller's.
@@ -38,6 +39,7 @@ function nameFits(stated, person) {
 async function earlierCalls(conn, phone) {
   const rows = await conn('call_log')
     .whereRaw("regexp_replace(COALESCE(from_phone, ''), '[^0-9]', '', 'g') = ANY(?::text[])", [phoneMatchDigits(phone)])
+    .modify((qb) => whereNotSandboxCall(qb))
     .select('id', 'customer_id', 'ai_extraction', 'ai_extraction_enriched', conn.raw(`${NOT_EXPLICITLY_UNLINKED_SQL} AS linkable`));
   return rows.map((row) => {
     const flat = parseMetaObj(row.ai_extraction);
