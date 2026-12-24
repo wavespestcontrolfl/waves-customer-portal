@@ -36,7 +36,7 @@ it('after the first home is done the page still lists every home, in order, with
   expect(within(list).getAllByRole('listitem').map((li) => [...li.children].map((d) => d.textContent))).toEqual([
     ['1 Example Court', 'Quarterly Pest Control', 'Done'],
     ['2 Example Court', 'Quarterly Pest Control', 'On the way'],
-    ['3 Example Court', 'Lawn Care', '9:00 AM–11:00 AM'],
+    ['3 Example Court', 'Lawn Care', 'Arriving 9:00 AM–11:00 AM'],
     ['Lawn Care', 'Later today'],
   ]);
 });

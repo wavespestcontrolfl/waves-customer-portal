@@ -108,9 +108,10 @@ function formatWindow(startIso) {
   }
 }
 
-// The same start + 2 hours without the day: "9:00 AM–11:00 AM".
+// The same start + 2 hours without the day: "Arriving 9:00 AM–11:00 AM".
 function formatArrivalHours(startIso) {
-  return formatWindow(startIso).split(', ').pop();
+  const hours = formatWindow(startIso).split(', ').pop();
+  return hours ? `Arriving ${hours}` : 'Later today';
 }
 
 function formatCompleteDate(iso) {
@@ -926,7 +927,7 @@ function RunHomesCard({ homes, afterButtons }) {
             {home.address ? <div style={{ fontSize: 16, fontWeight: 600, color: TRACK_SURFACE.text }}>{home.address}</div> : null}
             {home.service ? <div style={{ fontSize: 14, color: TRACK_SURFACE.body, marginTop: 4 }}>{home.service}</div> : null}
             <div style={{ fontSize: 14, color: TRACK_SURFACE.body, marginTop: 4 }}>
-              {RUN_HOME_STATE[home.state] || formatArrivalHours(home.windowStart) || 'Later today'}
+              {RUN_HOME_STATE[home.state] || formatArrivalHours(home.windowStart)}
             </div>
           </li>
         ))}
