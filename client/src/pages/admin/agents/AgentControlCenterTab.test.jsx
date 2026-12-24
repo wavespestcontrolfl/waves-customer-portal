@@ -54,7 +54,9 @@ async function renderTab(entry = "/admin/agents?tab=overview", view = "areas") {
   return screen.findByRole("searchbox", { name: "Search lanes, models and usage" });
 }
 const ask = (text) => fireEvent.change(screen.getByRole("searchbox"), { target: { value: text } });
-const fig = async (name) => (await screen.findByRole("heading", { name, exact: true })).closest(".waves-fig");
+// A chart is found by its gray line: a ranking names itself, and a run of days says how much of what.
+const GRAY = { Tokens: /^\S+ tokens( by \w+)?, /, Cost: /^\$\S+( by \w+)?, /, Calls: /^\S+ calls?( by \w+)?, / };
+const fig = async (name) => (await screen.findAllByText(GRAY[name] || new RegExp(`^${name}, `)))[0].closest(".waves-fig");
 const urls = () => adminFetch.mock.calls.map(([p]) => p);
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -68,9 +70,9 @@ describe("Areas", () => {
     expect(within(attention).getByText("3 of 6 calls failed in the last hour")).toHaveClass("text-alert-fg");
     const cost = await fig("Cost by area");
     expect(cost).toHaveTextContent("$10.50");
-    expect(cost).toHaveTextContent("spent in 7 days, $8.00 on Intelligence Bar");
+    expect(within(cost).getByRole("heading", { name: "76% of the cost goes to Intelligence Bar" })).toBeInTheDocument();
     expect(within(cost).getAllByRole("button").map((b) => b.textContent)).toEqual(["Intelligence Bar$8.00", "SMS & messaging$2.50"]);
-    expect(await fig("Failed calls")).toHaveTextContent("7.5%");
+    expect(await fig("Failed calls by area")).toHaveTextContent("7.5%");
     expect(urls()).not.toContain("/admin/agents/control/usage?window=today");
   });
 
@@ -90,7 +92,7 @@ describe("Areas", () => {
     await renderTab();
     expect(await screen.findByText("New calls are not being counted.")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Lanes" })).getAllByRole("button")).toHaveLength(5);
-    expect(screen.queryByText("Cost by area")).toBeNull();
+    expect(screen.queryByText(/^Cost by area/)).toBeNull();
   });
 });
 
@@ -100,8 +102,7 @@ describe("Models", () => {
     expect(await fig("Tokens")).toHaveTextContent("5.5K");
     expect(await fig("Cost")).toHaveTextContent("$10.50");
     const byModel = await fig("Tokens by model");
-    expect(byModel).toHaveTextContent("91%");
-    expect(byModel).toHaveTextContent("of the tokens is Claude Opus 4.8");
+    expect(within(byModel).getByRole("heading", { name: "91% of the tokens go to Claude Opus 4.8" })).toBeInTheDocument();
     expect(within(byModel).getAllByRole("button").map((b) => b.textContent)).toEqual(["Claude Opus 4.85K", "GPT-5.6 Luna500"]);
   });
 
@@ -145,9 +146,9 @@ describe("Search", () => {
     ask("tokens 30 days");
     fireEvent.click(within(await fig("Tokens by model")).getByRole("button", { name: /^Claude Opus 4.8/ }));
     expect(screen.getByRole("searchbox")).toHaveValue("");
-    expect(await fig("Tokens")).toHaveTextContent("14Ktokens in 30 days");
+    expect(await fig("Tokens")).toHaveTextContent("14K tokens by day, last 30 days");
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(await fig("Tokens")).toHaveTextContent("5.5Ktokens in 7 days");
+    expect(await fig("Tokens")).toHaveTextContent("5.5K tokens by day, last 7 days");
   });
 
   it("answers a measure over a period, and reads today's hours only when asked", async () => {
@@ -174,9 +175,9 @@ describe("Search", () => {
     expect(luna).toHaveTextContent("Backup");
     expect(screen.queryByText("250")).toBeNull(); // Intelligence Bar's tokens, on the model Luna backs up
     ask("sms intent luna tokens");
-    expect(await fig("Tokens")).toHaveTextContent("500tokens in 7 days");
+    expect(await fig("Tokens")).toHaveTextContent("500 tokens by day, last 7 days");
     ask("sms intent tokens");
-    expect(await fig("Tokens")).toHaveTextContent("1.5Ktokens in 7 days");
+    expect(await fig("Tokens")).toHaveTextContent("1.5K tokens by day, last 7 days");
   });
 
   it("inside an area counts that area alone, through to the model it opens", async () => {
@@ -195,9 +196,9 @@ describe("Search", () => {
     const rows = DAYS.flatMap((_, i) => [row("sms_draft", "m1", i), row("ib_admin", "m1", i, { calls: jump(i) }), row("gone_lane", "m1", i, { calls: jump(i) * 9 })]);
     serve({ month: { ...MONTH, rows } });
     await renderTab("/admin/agents?tab=models&area=sms", "models");
-    expect(await fig("Calls")).toHaveTextContent(/70calls in 7 days1/);
+    expect(await fig("Calls")).toHaveTextContent("Calls held steady70 calls by day");
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(await fig("Calls")).toHaveTextContent("calls in 7 days, up 4450% on the 7 days before");
+    expect(await fig("Calls")).toHaveTextContent("Calls are up 4450%");
   });
 
   it("idle means no calls in the period asked for, and never a lane whose calls cannot be counted", async () => {
@@ -259,8 +260,8 @@ describe("Lane sheet", () => {
     await renderTab();
     fireEvent.click(await screen.findByRole("button", { name: /^SMS intent/ }));
     const sheet = await screen.findByRole("dialog", { name: "SMS intent details" });
-    const calls = within(sheet).getByRole("heading", { name: "Calls" }).closest(".waves-fig");
-    expect(calls).toHaveTextContent("3of 20 calls failed in 7 days");
+    const calls = within(sheet).getByRole("heading", { name: "3 of 20 calls failed" }).closest(".waves-fig");
+    expect(calls).toHaveTextContent("Calls by day, last 7 days, failed ones in red");
     expect(within(calls).getByRole("listitem", { name: /10, 3 failed/ })).toBeInTheDocument();
     expect(await within(sheet).findByText("Failed")).toBeInTheDocument();
     expect(await within(sheet).findByRole("button", { name: "Change Backup" })).toBeInTheDocument();
@@ -278,8 +279,8 @@ describe("Lane sheet", () => {
     await renderTab("/admin/agents?tab=overview&area=sms");
     fireEvent.click(await screen.findByRole("button", { name: /^SMS draft/ }));
     const sheet = await screen.findByRole("dialog");
-    expect(within(sheet).getByRole("heading", { name: "Tokens" })).toBeInTheDocument();
-    expect(within(sheet).queryByRole("heading", { name: "Cost" })).toBeNull();
+    expect(within(sheet).getByRole("heading", { name: "1K tokens used" })).toBeInTheDocument();
+    expect(within(sheet).queryByText(GRAY.Cost)).toBeNull();
   });
 });
 
@@ -319,7 +320,7 @@ describe("Chart motion", () => {
     expect(tokens).toHaveAttribute("data-grow", "go");
     showing(tokens, 0.1);
     expect(tokens).toHaveAttribute("data-grow", "wait");
-    // The figure never waits for the bars.
+    // The words never wait for the bars.
     expect(tokens).toHaveTextContent("5.5K");
   });
 });

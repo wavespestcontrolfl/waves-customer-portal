@@ -3,10 +3,10 @@ import React, { useLayoutEffect, useRef, useState } from "react";
 import { Button, Card, CardBody, cn } from "../../../components/ui";
 import { MEASURES, bucketLabel } from "./usage";
 
-// The Agents charts: a card with one figure, one line saying what it is, and the marks under it. Colors and motion
+// The Agents charts: a card that opens with what the chart shows (`say`), one gray line on what it is (`sub`), then the marks. Colors and motion
 // are the .waves-fig rules in admin-waves.css.
 
-// Marks grow in when the card comes on screen, and again each time it is swiped back to. The figure and the labels
+// Marks grow in when the card comes on screen, and again each time it is swiped back to. The words and the labels
 // never wait for it. Reduced motion, print and old browsers get the finished chart.
 function useGrow() {
   const ref = useRef(null);
@@ -25,14 +25,15 @@ function useGrow() {
   return [ref, grow];
 }
 
-export function Fig({ name, value, note, bad = false, children }) {
+// `name` goes over the headline only where the card needs a name of its own, such as a model.
+export function Fig({ name, say, sub, bad = false, children }) {
   const [ref, grow] = useGrow();
   return (
     <div ref={ref} data-grow={grow} className="waves-fig flex w-full min-w-0">
       <Card className="w-full min-w-0"><CardBody>
-        <h3 className="m-0 text-16 font-semibold text-ink-secondary">{name}</h3>
-        <div className={cn("text-28 font-semibold leading-tight u-nums", bad ? "text-alert-fg" : "text-zinc-900")}>{value}</div>
-        <p className="m-0 mb-4 text-16 text-ink-secondary">{note}</p>
+        {name && <div className="mb-2 text-16 font-medium">{name}</div>}
+        <h3 className={cn("m-0 text-22 font-semibold leading-tight u-nums", bad ? "text-alert-fg" : "text-[var(--waves-navy)]")}>{say}</h3>
+        <p className="m-0 mb-4 mt-1 text-14 text-ink-secondary">{sub}</p>
         {children}
       </CardBody></Card>
     </div>

@@ -2,7 +2,8 @@
 import React, { useState } from "react";
 import { SourceLabel } from "../../../components/admin/brandMarks";
 import { Bars, Columns, Fig, Swipe } from "./charts";
-import { MEASURES, changeText, count, groupBy, percent, perCall, periodText, points, total } from "./usage";
+import { failureWords, laneCallWords, measureWords, modelWords, noCalls, perCallWords, rankWords } from "./agentHeadlines";
+import { MEASURES, groupBy, percent, perCall, points, total } from "./usage";
 
 // The Agents chart rows. Each takes a period's usage (usage.js usageIn) and draws from its rows, so two charts of one
 // thing always show the same number. Cost is left out while there is none to show.
@@ -17,15 +18,11 @@ const measuresOf = (costed, rows) => {
   const t = costed && total(rows);
   return !t || (t.unpricedCalls > 0 && t.usd === 0) ? ["tokens", "calls"] : ["tokens", "usd", "calls"];
 };
-const unpriced = (measure, t) => (measure === "usd" && t.unpricedCalls > 0 ? `, ${count(t.unpricedCalls)} ${t.unpricedCalls === 1 ? "call" : "calls"} not priced` : "");
 
-function measureFig({ measure, usage, rows, pick, name, children }) {
-  const t = total(rows);
-  const { label, format, phrase } = MEASURES[measure];
+function measureFig({ measure, usage, rows, pick }) {
   return (
-    <Fig key={measure} name={name || label} value={format(t[measure])} note={`${phrase} ${periodText(usage.period)}${changeText(usage, measure, pick)}${unpriced(measure, t)}`}>
+    <Fig key={measure} {...measureWords(usage, measure, rows, pick)}>
       <Columns points={points(usage, rows)} unit={usage.unit} measure={measure} />
-      {children}
     </Fig>
   );
 }
@@ -45,24 +42,17 @@ const ranked = (groups, measure) => [...groups]
   .map(([key, rows]) => ({ key, rows, amount: total(rows)[measure] }))
   .sort((a, b) => b.amount - a.amount);
 
-const shareText = (part, whole) => {
-  const share = percent(part, whole);
-  return share > 0 && share < 1 ? "under 1%" : `${Math.round(share)}%`;
-};
-
 // Every area by cost, tokens, calls and failures; a row opens the area.
 export function AreaFigures({ usage, areas, areaOf, costed, onOpen }) {
-  if (usage.rows.length === 0) return <p className="m-0 text-14 text-ink-secondary">No calls {periodText(usage.period)}.</p>;
+  if (usage.rows.length === 0) return <p className="m-0 text-14 text-ink-secondary">{noCalls(usage.period)}</p>;
   const groups = groupBy(usage.rows, (r) => areaOf.get(r.lane));
   const label = new Map(areas.map((a) => [a.key, a.label]));
   const t = total(usage.rows);
-  const when = periodText(usage.period);
   const by = (measure) => {
-    const { label: name, format, phrase } = MEASURES[measure];
     const list = ranked(groups, measure);
     return (
-      <Fig key={measure} name={`${name} by area`} value={format(t[measure])} note={`${phrase} ${when}, ${format(list[0].amount)} on ${label.get(list[0].key)}${unpriced(measure, t)}`}>
-        <Bars rows={list.map((a) => ({ key: a.key, label: label.get(a.key), amount: a.amount, text: format(a.amount), onOpen: () => onOpen(a.key) }))} />
+      <Fig key={measure} {...rankWords({ usage, measure, t, kind: "area", top: { name: label.get(list[0].key), amount: list[0].amount } })}>
+        <Bars rows={list.map((a) => ({ key: a.key, label: label.get(a.key), amount: a.amount, text: MEASURES[measure].format(a.amount), onOpen: () => onOpen(a.key) }))} />
       </Fig>
     );
   };
@@ -72,7 +62,7 @@ export function AreaFigures({ usage, areas, areaOf, costed, onOpen }) {
     <Swipe label="Usage by area">
       {["usd", "tokens", "calls"].filter((m) => measuresOf(costed, usage.rows).includes(m)).map(by)}
       {t.errors > 0 && rates.length > 1 && (
-        <Fig key="errors" name="Failed calls" value={`${percent(t.errors, t.calls).toFixed(1)}%`} note={`of calls failed ${when}, most often in ${label.get(rates[0].key)}`}>
+        <Fig key="errors" {...failureWords({ usage, t, rates: rates.map((a) => ({ name: label.get(a.key), rate: a.rate })) })}>
           <Bars rows={rates.map((a) => ({ key: a.key, label: label.get(a.key), amount: a.rate, text: `${a.rate.toFixed(1)}%`, onOpen: () => onOpen(a.key) }))} />
         </Fig>
       )}
@@ -85,28 +75,30 @@ export function AreaFigures({ usage, areas, areaOf, costed, onOpen }) {
 export function ModelFigures({ usage, pick, costed, start, catalog, models, laneName, onModel, onLane }) {
   const rows = usage.rows.filter(pick);
   const [measure, setMeasure] = useState(measuresOf(costed, rows).includes(start) ? start : "tokens");
-  const { label, format, phrase } = MEASURES[measure];
-  const t = total(rows)[measure];
+  const { label, format } = MEASURES[measure];
+  const t = total(rows);
   const list = ranked(groupBy(rows, (r) => r.model), measure);
   const used = new Set(list.map((m) => m.key));
   const quiet = models.filter((m) => !used.has(m.id));
-  const [top] = list;
+  const top = list[0] && { name: catalog[list[0].key]?.label || list[0].key, amount: list[0].amount };
+  const lanesOf = (m) => ranked(groupBy(m.rows, (r) => r.lane), measure).filter((l) => l.amount > 0);
+  const wordsOf = (m) => modelWords({ usage, measure, rows: m.rows, whole: t[measure], lanes: lanesOf(m).map((l) => ({ name: laneName(l.key), amount: l.amount })) });
   return (
     <>
       <MeasureFigures usage={usage} pick={pick} costed={costed} start={measure} onMeasure={setMeasure} />
       {list.length + quiet.length > 0 && (
         <Swipe label={`${label} by model`}>
-          <Fig key="all" name={`${label} by model`} value={top ? shareText(top.amount, t) : format(0)} note={!top ? `${phrase} ${periodText(usage.period)}` : `of the ${label.toLowerCase()} ${measure === "calls" ? "go" : "is"} ${measure === "calls" ? "to " : ""}${catalog[top.key]?.label || top.key}`}>
+          <Fig key="all" {...rankWords({ usage, measure, t, top, kind: "model" })}>
             <Bars rows={[
               ...list.map((m) => ({ key: m.key, label: <ModelName catalog={catalog} id={m.key} />, amount: m.amount, text: format(m.amount), onOpen: () => onModel(m.key) })),
               ...quiet.map((m) => ({ key: m.id, label: <ModelName catalog={catalog} id={m.id} />, amount: 0, text: m.backupOnly ? "Backup" : "Not used", onOpen: () => onModel(m.id) })),
             ]} />
           </Fig>
           {list.filter((m) => m.amount > 0).slice(0, 8).map((m) => (
-            <Fig key={m.key} name={<ModelName catalog={catalog} id={m.key} />} value={format(m.amount)} note={`${phrase} ${periodText(usage.period)}, ${shareText(m.amount, t)} of the total`}>
+            <Fig key={m.key} name={<ModelName catalog={catalog} id={m.key} />} {...wordsOf(m)}>
               <Columns points={points(usage, m.rows)} unit={usage.unit} measure={measure} />
               <p className="m-0 mt-3 text-14 font-semibold text-ink-secondary">Biggest lanes</p>
-              <Bars rows={ranked(groupBy(m.rows, (r) => r.lane), measure).filter((l) => l.amount > 0).slice(0, 4)
+              <Bars rows={lanesOf(m).slice(0, 4)
                 .map((l) => ({ key: l.key, label: laneName(l.key), amount: l.amount, text: format(l.amount), onOpen: () => onLane(l.key) }))} />
             </Fig>
           ))}
@@ -121,19 +113,18 @@ export function LaneFigures({ usage, lane, areaOf, costed }) {
   const pick = (r) => r.lane === lane.id;
   const rows = usage.rows.filter(pick);
   const t = total(rows);
-  const when = periodText(usage.period);
-  if (!t.calls) return <p className="m-0 text-14 text-ink-secondary">No calls {when}.</p>;
+  if (!t.calls) return <p className="m-0 text-14 text-ink-secondary">{noCalls(usage.period)}</p>;
   const each = (list) => { const s = total(list); return s.calls ? s.usd / s.calls : 0; };
-  const failed = t.errors > 0;
-  const compare = [["This lane", rows], ["Its area", usage.rows.filter((r) => areaOf.get(r.lane) === lane.area)], ["All lanes", usage.rows]];
+  const area = usage.rows.filter((r) => areaOf.get(r.lane) === lane.area);
+  const compare = [["This lane", rows], ["Its area", area], ["All lanes", usage.rows]];
   return (
     <Swipe label="Calls, tokens and cost">
-      <Fig key="calls" name="Calls" bad={failed && lane.status === "attention"} value={count(failed ? t.errors : t.calls)} note={failed ? `of ${count(t.calls)} calls failed ${when}` : `${t.calls === 1 ? "call" : "calls"} ${when}, none failed`}>
+      <Fig key="calls" bad={t.errors > 0 && lane.status === "attention"} {...laneCallWords(usage, t)}>
         <Columns points={points(usage, rows)} unit={usage.unit} measure="calls" />
       </Fig>
       {measuresOf(costed, rows).filter((m) => m !== "calls").map((measure) => measureFig({ measure, usage, rows, pick }))}
       {costed && t.usd > 0 && (
-        <Fig key="each" name="Cost per call" value={perCall(each(rows))} note={`a call ${when}`}>
+        <Fig key="each" {...perCallWords(usage, t, total(area), total(usage.rows))}>
           <Bars rows={compare.map(([label, list], i) => ({ key: label, label, amount: each(list), text: perCall(each(list)), quiet: i > 0 }))} />
         </Fig>
       )}
