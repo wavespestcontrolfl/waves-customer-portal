@@ -26,6 +26,7 @@ const VENDORS = [
   { id: 'sol', name: 'Solutions Pest & Lawn', website: 'https://www.solutionsstores.com' },
 ];
 
+jest.mock('../services/price-scan/my-list', () => ({ mondayNote: jest.fn(async () => []) }));
 describe('toScanSpec', () => {
   test('builds the scan product + EVERY competitor vendor, quantity prefers SiteOne pack', () => {
     const urls = new Map([['dmo', 'https://www.domyown.com/p-1817.html']]);
@@ -245,7 +246,7 @@ describe('runWeeklyScan (injected deps)', () => {
     expect(createDraft).toHaveBeenCalledTimes(1);
     const staged = createDraft.mock.calls[0][1];
     expect(staged.map((m) => m.product)).toEqual(['B', 'A']); // biggest yearly saving first
-    expect(createDraft.mock.calls[0][2]).toEqual({ rest: [], replaces: [4] });
+    expect(createDraft.mock.calls[0][2]).toEqual({ rest: [], note: [], replaces: [4] });
     expect(r).toMatchObject({ ok: true, opportunities: 2, duplicates: 1, draftId: 11 });
   });
 
@@ -325,6 +326,41 @@ describe('fetch-failure classification', () => {
     // 4 evaluated, 2 results back (both failed): 2 of 4 failed = degraded; 1 of 4 is not.
     expect(classifyFetchFailures([{ product: prod('a'), error: new Error('x') }, okScan()], 4).degraded).toBe(false);
     expect(classifyFetchFailures([{ product: prod('a'), error: new Error('x') }, { product: prod('b'), error: new Error('x') }], 4).degraded).toBe(true);
+  });
+});
+
+describe('the Monday note', () => {
+  const product = { id: '1', name: 'A' };
+  const specs = [{ product, vendors: VENDORS, spend: 5000 }];
+  const cheaper = { verified: [{ vendor: 'DoMyOwn' }], skipped: [], opportunity: { isOpportunity: true, baseline: { vendor: 'SiteOne', price: 95, quantity: '78 oz' }, best: { vendor: 'DoMyOwn', price: 60, quantity: '78 oz', source_url: 'https://d/a' } } };
+  const nothing = { verified: [{ vendor: 'DoMyOwn' }], skipped: [], opportunity: { isOpportunity: false, best: { price: 200 }, baseline: {} } };
+  const failed = { verified: [], skipped: [{ vendor: 'DoMyOwn', reason: 'fetch_error' }, { vendor: 'Solutions Pest & Lawn', reason: 'fetch_error' }] };
+  async function scan(result, { mondayNote = async () => ['A line'] } = {}) {
+    const emailNote = jest.fn(async () => {});
+    const createDraft = jest.fn(async (_db, matches) => ({ id: 7, included_count: matches.length }));
+    const r = await runWeeklyScan({
+      vendorByName: async () => ({ id: 's1', name: 'SiteOne' }), vendors: VENDORS, specs, pastAsks: { open: [], settled: [] },
+      scanMany: async () => [{ product, scan: result }], createDraft, emailNote, mondayNote, db: {},
+    });
+    return { r, emailNote, createDraft };
+  }
+
+  test('rides on a new list, and goes alone when there is none: one email a week', async () => {
+    const withList = await scan(cheaper);
+    expect(withList.createDraft.mock.calls[0][2].note).toEqual(['A line']);
+    expect(withList.emailNote).not.toHaveBeenCalled();
+    const alone = await scan(nothing);
+    expect(alone.createDraft).not.toHaveBeenCalled();
+    expect(alone.emailNote).toHaveBeenCalledWith(['A line']);
+  });
+
+  test('a failed run, which is run again, carries no note; a note that cannot be made does not fail the scan', async () => {
+    const down = await scan(failed);
+    expect(down.r.ok).toBe(false);
+    expect(down.emailNote).toHaveBeenCalledWith([]);
+    const broken = await scan(nothing, { mondayNote: async () => { throw new Error('no table'); } });
+    expect(broken.r.ok).toBe(true);
+    expect(broken.emailNote).toHaveBeenCalledWith([]);
   });
 });
 

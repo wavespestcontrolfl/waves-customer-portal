@@ -1,0 +1,120 @@
+// The Price Match week and the owner's decisions, through PostgreSQL. Every price here is made up.
+const { randomUUID } = require('crypto');
+const knexFactory = require('knex');
+const list = require('../models/migrations/20261224103000_price_match_list');
+const { loadWeek, decide, mondayNote } = require('../services/price-scan/my-list');
+const { runInvoiceCheck } = require('../services/price-scan/invoice-check');
+const { runPriceWatch } = require('../services/price-scan/price-watch');
+
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/price-scan/invoice-check', () => ({ runInvoiceCheck: jest.fn() }));
+jest.mock('../services/price-scan/price-watch', () => ({ runPriceWatch: jest.fn() }));
+jest.mock('../services/procurement/siteone-programs-check', () => ({ loadProgramHistory: jest.fn(async () => [{ takenAt: '2026-12-01T14:00:00Z', points: { available: 2000 } }]) }));
+
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
+const DAY = 86400000;
+
+const finding = (key, extra = {}) => ({
+  key, name: key, latest: { price: 100, on: '2026-12-20' }, lowest: { price: 90, on: '2026-06-01' }, risePerUnit: 0, overpaidPerUnit: 20, yearlySaving: 200,
+  best: { price: 80, vendor: 'Seller', generic: null, action: 'buy', shipping: null }, ...extra,
+});
+const watched = (itemNumber, extra = {}) => ({
+  itemNumber, name: itemNumber, price: 64, readOn: '2026-12-27', boughtInYear: 1, first: { price: 50, on: '2026-06-01' }, last: { price: 60, on: '2026-12-10' },
+  quote: { price: 60, expiresOn: '2026-12-02', ended: true }, up: { quote: 4, first: 14, last: 4 }, ...extra,
+});
+
+describeDb('the Price Match week through PostgreSQL', () => {
+  const schema = `price_list_${randomUUID().replace(/-/g, '')}`;
+  const now = new Date('2026-12-28T11:00:00Z');
+  let knex;
+  const week = (at = now) => loadWeek({ conn: knex, now: at });
+  const names = (rows) => rows.map((row) => row.name);
+
+  function setFindings(findings, { lines = [], endingSoon = [], saved = [] } = {}) {
+    runInvoiceCheck.mockResolvedValue({
+      from: '2026-11-29', to: '2026-12-28', spent: 1000, overpaid: 30, overpaidPct: 0.03, saved: 50, savedFrom: '2026-12-24', savedByItem: new Map(saved),
+      top: findings.slice(0, 5), rest: findings.slice(5), checkItems: [], skipped: [],
+    });
+    runPriceWatch.mockResolvedValue({ readOn: '2026-12-27', read: lines.length, lines, wentUp: lines, endingSoon, notRead: [] });
+  }
+
+  beforeAll(async () => {
+    knex = knexFactory({ client: 'pg', connection: process.env.DATABASE_URL, searchPath: [schema, 'public'], pool: { min: 0, max: 2 } });
+    await knex.raw('CREATE SCHEMA ??', [schema]);
+    await list.up(knex);
+  }, 30000);
+  beforeEach(() => knex('price_match_list').del());
+  afterAll(async () => {
+    if (!knex) return;
+    await knex.raw('DROP SCHEMA IF EXISTS ?? CASCADE', [schema]);
+    await knex.destroy();
+  });
+
+  test('a decision keeps its item off the week and the next one takes its place', async () => {
+    setFindings([...'ABCDEF'].map((key) => finding(key)).concat(finding('small', { yearlySaving: 12 })));
+    expect(names((await week()).week)).toEqual(['A', 'B', 'C', 'D', 'E']);
+    await decide({ key: 'A', name: 'A', status: 'asked', seenPrice: 100, wantedPrice: 80 }, { conn: knex, now, by: 'Owner' });
+    const after = await week();
+    expect(names(after.week)).toEqual(['B', 'C', 'D', 'E', 'F']);
+    expect(names(after.rest)).toEqual(['small']);
+    expect(after.myList).toMatchObject([{ key: 'A', status: 'asked', seenPrice: 100, wantedPrice: 80, priceNow: null }]);
+  });
+
+  test('a skipped item stays away for 90 days, unless we pay more than then', async () => {
+    setFindings([finding('A')]);
+    await decide({ key: 'A', name: 'A', status: 'skipped', seenPrice: 100 }, { conn: knex, now });
+    expect((await week()).week).toEqual([]);
+    expect((await week()).myList).toEqual([]);
+    expect(names((await week(new Date(now.getTime() + 91 * DAY))).week)).toEqual(['A']);
+    setFindings([finding('A', { latest: { price: 101, on: '2026-12-27' } })]);
+    expect(names((await week()).week)).toEqual(['A']);
+  });
+
+  test('a second decision replaces the first; a request without an item or a known status saves nothing', async () => {
+    await decide({ key: 'A', name: 'A', status: 'open' }, { conn: knex, now });
+    await decide({ key: 'A', name: 'A', status: 'bought', seenPrice: 'x' }, { conn: knex, now });
+    expect(await decide({ key: 'A', name: 'A', status: 'paid' }, { conn: knex, now })).toBeNull();
+    expect(await decide({ status: 'open', name: 'A' }, { conn: knex, now })).toBeNull();
+    expect(await knex('price_match_list').select('status', 'seen_price')).toEqual([{ status: 'bought', seen_price: null }]);
+  });
+
+  test('a rise is said once: not again when it is one of the week or he decided about it', async () => {
+    setFindings([finding('p1')], { lines: [watched('ZX-1', { productId: 'p1' }), watched('Q-2'), watched('Q-3')] });
+    await decide({ key: 'item:Q-2', name: 'Q-2', itemNumber: 'Q-2', status: 'skipped', seenPrice: 64 }, { conn: knex, now });
+    expect((await week()).watch.wentUp.map((line) => line.itemNumber)).toEqual(['Q-3']);
+  });
+
+  test('only what he acted on counts as saved by the list', async () => {
+    setFindings([], { saved: [['A', 30], ['B', 20]] });
+    await decide({ key: 'A', name: 'A', status: 'bought' }, { conn: knex, now });
+    await decide({ key: 'B', name: 'B', status: 'skipped' }, { conn: knex, now });
+    expect(await week()).toMatchObject({ saved: 50, savedFromList: 30, points: { available: 2000, readOn: '2026-12-01' } });
+  });
+
+  test('an item on the list is cleared once SiteOne shows the wanted price, and the note says so once', async () => {
+    await decide({ key: 'zx', name: 'Zorvex', itemNumber: 'ZX-1', status: 'asked', wantedPrice: 60 }, { conn: knex, now: new Date(now.getTime() - 7 * DAY) });
+    setFindings([], { lines: [watched('ZX-1')] });
+    expect(await mondayNote({ conn: knex, now })).toEqual(expect.arrayContaining(['On your list:', 'Zorvex: asking Mark, wanted $60.00, SiteOne shows $64.00']));
+    setFindings([], { lines: [watched('ZX-1', { price: 60, up: { quote: null, first: 10, last: null } })] });
+    expect((await mondayNote({ conn: knex, now })).slice(-2)).toEqual(['Back to the price you wanted:', 'Zorvex']);
+    expect(await knex('price_match_list').pluck('status')).toEqual(['cleared']);
+    setFindings([]);
+    expect(await mondayNote({ conn: knex, now })).toEqual([]);
+  });
+
+  test('the note says what to do, and never says buy for a generic we may only ask to match', async () => {
+    setFindings([
+      finding('Zorvex SC', { best: { price: 88, vendor: 'SiteOne', generic: 'Quillmark SC', action: 'ask_match', shipping: null }, risePerUnit: 10 }),
+      finding('Bait', { best: { price: 80, vendor: 'Seller', generic: null, action: 'buy', shipping: { amount: 9, basis: 'estimate' } } }),
+    ], { lines: [watched('ZX-1'), watched('Q-2', { boughtInYear: 0 })] });
+    expect(await mondayNote({ conn: knex, now })).toEqual([
+      'SiteOne invoices since 2026-11-29: $1000.00 before tax, $30.00 (3.0%) over the best price we know.',
+      '', 'This week:',
+      'Zorvex SC: paid $100.00, up from $90.00, Quillmark SC is $88.00 at SiteOne. Ask Mark to match it. About $200 a year',
+      'Bait: paid $100.00, the same is $80.00 at Seller (shipping is an estimate). About $200 a year',
+      '', 'Went up at SiteOne:',
+      "ZX-1: $64.00 now, last paid $60.00, first paid $50.00, Mark's sheet $60.00, ended 2026-12-02",
+    ]);
+  });
+});

@@ -177,7 +177,7 @@ async function runPriceWatch({ conn = dbModule, now = new Date() } = {}) {
     .sort((a, b) => b.yearlyCost - a.yearlyCost || a.name.localeCompare(b.name));
   return {
     readOn: lines.reduce((newest, line) => (line.readOn > newest ? line.readOn : newest), '') || null,
-    read: lines.length, wentUp, endingSoon: endingSoon(quotes, lines, { bought, today, soon }),
+    read: lines.length, lines, wentUp, endingSoon: endingSoon(quotes, lines, { bought, today, soon }),
     notRead: items.filter((item) => !seen.has(item)).map((item) => item.name), // bought, but with no price of SiteOne's to compare
   };
 }

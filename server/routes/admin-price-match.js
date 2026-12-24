@@ -9,8 +9,7 @@ const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
 const draftSvc = require('../services/price-scan/price-match-draft');
 const { runWeeklyScan, throwIfScanFailed } = require('../services/price-scan/weekly-scan');
-const { runInvoiceCheck } = require('../services/price-scan/invoice-check');
-const { runPriceWatch } = require('../services/price-scan/price-watch');
+const { loadWeek, decide } = require('../services/price-scan/my-list');
 const { runExclusive } = require('../utils/cron-lock');
 const { formatETDate } = require('../utils/datetime-et');
 
@@ -38,18 +37,20 @@ router.get('/drafts/:id', async (req, res, next) => {
   } catch (err) { return next(err); }
 });
 
-// GET /api/admin/price-match/invoice-check?days=30: what we paid SiteOne against the best price we know. Read-only.
-router.get('/invoice-check', async (req, res, next) => {
+// GET /api/admin/price-match/week?days=30: what we overpay SiteOne, what went up, and the owner's list. Read-only.
+router.get('/week', async (req, res, next) => {
   try {
     const days = Math.min(365, Math.max(1, Math.floor(Number(req.query.days)) || 30));
-    return res.json(await runInvoiceCheck({ days }));
+    return res.json(await loadWeek({ days }));
   } catch (err) { return next(err); }
 });
 
-// GET /api/admin/price-match/price-watch: SiteOne prices that went up since we first bought, last bought or were quoted. Read-only.
-router.get('/price-watch', async (req, res, next) => {
+// POST /api/admin/price-match/list { key, name, status, ... }: what the owner decided about one item. Sends nothing.
+router.post('/list', async (req, res, next) => {
   try {
-    return res.json(await runPriceWatch());
+    const item = await decide(req.body || {}, { by: actorOf(req) });
+    if (!item) return res.status(400).json({ error: 'Name the item and what to do with it.' });
+    return res.json({ item });
   } catch (err) { return next(err); }
 });
 

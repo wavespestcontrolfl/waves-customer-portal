@@ -12,7 +12,7 @@
 const dbModule = require('../../models/db');
 const logger = require('../logger');
 const { runScanMany } = require('./scanner');
-const { createDraft, retireDrafts, DRAFTS_CHANGED } = require('./price-match-draft');
+const { createDraft, emailOwnerNote, retireDrafts, DRAFTS_CHANGED } = require('./price-match-draft');
 const { loadPastAsks, planAsks, withYearlySaving, answerKey } = require('./asks');
 const { selectAdapterKey, getAdapter } = require('./adapters/registry');
 const { quantityToOz } = require('./extract');
@@ -466,7 +466,7 @@ function answeredSellers(results) {
 
 // Stage this run's list as THE open draft, replacing the one still waiting. Nothing new worth asking and nothing
 // outdated on it: nothing changes.
-async function stageAsks({ db, create, matches, results, pastAsks }) {
+async function stageAsks({ db, create, matches, results, pastAsks, note }) {
   const past = pastAsks || await loadPastAsks(db);
   const { duplicates, top, rest, retire } = planAsks(matches, past, answeredSellers(results));
   const openIds = past.open.map((draft) => draft.id);
@@ -475,7 +475,7 @@ async function stageAsks({ db, create, matches, results, pastAsks }) {
     logger.info('[price-scan] weekly scan: no new ask worth staging (already asked, or under $50 a year)');
     return { duplicates, draftId: null, includedCount: 0 };
   }
-  const row = await create(db, top, { rest, replaces: openIds });
+  const row = await create(db, top, { rest, note, replaces: openIds });
   return { duplicates, draftId: row ? row.id : null, includedCount: row ? row.included_count : 0 };
 }
 
@@ -487,6 +487,25 @@ async function stageAsksOnce(args) {
     if (err.code !== DRAFTS_CHANGED) throw err;
     return stageAsks({ ...args, pastAsks: null });
   }
+}
+
+// What we overpaid, what went up and the owner's list (my-list.js). A scan never fails because the note could not be made.
+async function loadNote(db, opts) {
+  try {
+    return await (opts.mondayNote || require('./my-list').mondayNote)({ conn: db });
+  } catch (err) {
+    logger.error(`[price-scan] the Monday note could not be made: ${err.message}`);
+    return [];
+  }
+}
+
+// One Monday email: the note rides on the new list, or goes alone when there is none. A failed run is run again, so it
+// carries no note.
+async function stageWithNote({ db, create, matches, results, opts, failure }) {
+  const note = failure ? [] : await loadNote(db, opts);
+  const staged = await stageAsksOnce({ db, create, matches, results, pastAsks: opts.pastAsks, note });
+  if (!staged.draftId) await (opts.emailNote || emailOwnerNote)(note);
+  return staged;
 }
 
 async function scanAndStage({ db, scanMany, create, specs, vendors, opts, interrupt }) {
@@ -535,7 +554,7 @@ async function scanAndStage({ db, scanMany, create, specs, vendors, opts, interr
   summary.fetchFailed = failedProducts.length;
   const failure = interrupt.signal ? 'interrupted' : (degraded ? 'degraded' : null);
 
-  const { duplicates, draftId, includedCount } = await stageAsksOnce({ db, create, matches, results, pastAsks: opts.pastAsks });
+  const { duplicates, draftId, includedCount } = await stageWithNote({ db, create, matches, results, opts, failure });
   summary.duplicates = duplicates;
   logger.info(`[price-scan] weekly scan: ${summary.evaluated} eval, ${summary.scanned} scanned, ${summary.productsMatched} matched, ${summary.opportunities} opps, ${summary.duplicates} dup, ${summary.errors} err, ${summary.fetchFailed} fetch-failed -> draft ${draftId || 'none'} (${includedCount} items)${failure ? ` [${failure}${interrupt.signal ? ` by ${interrupt.signal}` : ''}]` : ''}; per-vendor=${JSON.stringify(summary.vendorBreakdown)}`);
   if (failure) {
