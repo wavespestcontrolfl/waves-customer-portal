@@ -567,6 +567,38 @@ describe('second-tech-handover — he takes all visits, the owner takes the over
     expect(one.days[0].stops).toBe(12);
   });
 
+  test('two units at one street address are two stops; one address spelled two ways is one; with no street the property decides', () => {
+    const eleven = fullDay(11, MON);
+    const s = parent();
+    const pair = (a, b) => plan([...eleven.map((x) => x.s), s], [...eleven.map((x) => x.v), ...[a, b].map((o) => visit(s, MON, { window_start: '19:00:00', ...o }))]);
+    const at = { service_address_line1: '100 Main St', service_address_zip: '34205' };
+    const units = pair({ ...at, service_address_line2: 'Unit 1' }, { ...at, service_address_line2: 'Unit 2' });
+    expect(units.skipped.over_day_target).toEqual({ series: 1, visits: 2 });
+    expect(units.days[0].stops).toBe(11);
+    expect(pair(at, { ...at, service_address_zip: '34285' }).skipped.over_day_target).toEqual({ series: 1, visits: 2 });
+    expect(pair({ property_id: 'P-1' }, { property_id: 'P-2' }).skipped.over_day_target).toEqual({ series: 1, visits: 2 });
+    const same = pair({ ...at, service_address_line2: 'Apt 1' }, { service_address_line1: '100 Main Street #1', service_address_zip: '34205-1234' });
+    expect(same.skipped.over_day_target).toBeUndefined();
+    expect(same.days[0].stops).toBe(12);
+  });
+
+  test('one-time bait work marks its customer: a run that leaves termite out keeps them whole', () => {
+    const pest = parent({ customer_id: 'C-1x' });
+    const pestVisit = visit(pest, MON);
+    const combined = oneTime(TUE, { customer_id: 'C-1x', service_key_snapshot: 'pest_termite_bait_quarterly' });
+    const kept = plan([pest], [pestVisit], { oneTime: [combined], lines: NO_TERMITE });
+    expect(kept.ids.visits).toEqual([]);
+    expect(kept.one_time.stay).toEqual({ termite_bait_customer: 1 });
+    expect(kept.capability_lines).not.toContain('termite');
+    // The same mark from a bait add-on on a one-time pest visit.
+    const withAddon = oneTime(TUE, { customer_id: 'C-1x' });
+    expect(plan([pest], [pestVisit], { oneTime: [withAddon], baitAddonSeriesIds: [withAddon.series_id], lines: NO_TERMITE }).ids.visits).toEqual([]);
+    // A plain run moves them, and needs termite.
+    const moved = plan([pest], [pestVisit], { oneTime: [combined] });
+    expect(new Set(moved.ids.visits)).toEqual(new Set([pestVisit.id, combined.id]));
+    expect(moved.capability_lines).toEqual(['general', 'termite']);
+  });
+
   test('the stops the hire already holds count first', () => {
     const { s, v } = fullDay(1, MON)[0];
     const toStops = Array.from({ length: 12 }, () => single(MON, { technician_id: HIRE }));

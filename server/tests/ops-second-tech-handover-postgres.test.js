@@ -384,6 +384,23 @@ describeDb('second-tech-handover readers on PostgreSQL', () => {
     expect(allowed.ids.visits).toContain(spotVisit.id);
   });
 
+  test('both visit readers load the whole address: two units of one building are two stops', async () => {
+    const [ownerU, hireU] = [randomUUID(), randomUUID()];
+    await knex('technicians').insert([tech(ownerU), tech(hireU, { work_days: [1, 2, 3, 4] })]);
+    extraTechIds.push(ownerU, hireU);
+    const unit = (n, o) => ({ service_address_line1: '100 Main St', service_address_line2: `Unit ${n}`, service_address_zip: '34205', ...o });
+    // Monday: two units already on the hire. Tuesday: two units of one series that moves. Wednesday: two one-time visits.
+    const held = await customer();
+    await knex('scheduled_services').insert([1, 2].map((n) => row(held, '2099-07-06', unit(n, { technician_id: hireU }))));
+    const pest = await series(await customer(), { technician_id: ownerU });
+    for (const n of [1, 2]) await child(pest, '2099-07-07', unit(n, { technician_id: ownerU }));
+    const single = await customer();
+    await knex('scheduled_services').insert([1, 2].map((n) => row(single, '2099-07-08', unit(n, { technician_id: ownerU }))));
+    const plan = await handover.planHandover(knex, { from: ownerU, to: hireU, start: START, today: TODAY });
+    expect(plan.would_change.visits).toBe(4);
+    expect(plan.days.map((d) => [d.date, d.stops])).toEqual([['2099-07-06', 2], ['2099-07-07', 2], ['2099-07-08', 2]]);
+  });
+
   test('without --to the plan says the target is not set and assumes Mon-Thu', async () => {
     const plan = await handover.planHandover(knex, { from: ownerId, start: START, today: TODAY });
     expect(plan.target).toBe('not set');

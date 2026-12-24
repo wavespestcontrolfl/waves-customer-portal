@@ -112,7 +112,7 @@
 //            recurring): it moves by the same visit rules, technician only. One on a target day off,
 //            or of a weekend customer, stays; it does not make its customer a weekend customer.
 //   DAY TARGET  12 stops (DAY_STOP_TARGET, owner 2026-11-22). A stop is one customer at one service
-//            address. Each day starts from the stops --to already holds, customers join earliest
+//            address (unit and ZIP included). Each day starts from the stops --to already holds, customers join earliest
 //            window first, and a customer who does not fit keeps ALL their visits of THAT DAY with
 //            --from (over_day_target). Their series still moves, so their other visits go to --to.
 //   VISITS   the parent row (when still ahead) plus its children
@@ -174,6 +174,7 @@ const { isEnabled } = require(path.join(root, 'config', 'feature-gates'));
 const { whereVisitRowLive } = require(path.join(root, 'services', 'customer-lifecycle-guard'));
 const { normalizeZip } = require(path.join(root, 'services', 'territory'));
 const { stateOf } = require(path.join(root, 'services', 'technician-capabilities'));
+const { addressKey } = require(path.join(root, 'services', 'customer-property-address-keys'));
 const weekendMoves = require('./second-tech-handover-weekend');
 
 // The lines the day-60 run (--weekend-move) can re-date. Its date logic has no lawn round anchor, so it takes these four only.
@@ -465,8 +466,6 @@ function recordPlanned(plan, planned, { over, skip, movedVisitLines, weekend, da
     if (moved && p.oneTime) {
       plan.one_time.move += moved;
       movedOneTime.push(p);
-      // The combined pest + bait service reads general: it is termite work too.
-      if (isBaitSeries(visits[0].v)) movedVisitLines.add('termite');
     } else if (moved) {
       plan.series.with_visits_to_move += 1;
       plan.would_change.series += 1;
@@ -485,8 +484,13 @@ function recordWeekendDecisions(plan, weekend) {
     .sort((a, b) => (a.customer_id < b.customer_id ? -1 : 1));
 }
 
-/** One stop = one customer at one service address (two services at one door are one stop; two homes are two). */
-const stopKey = (customerId, v) => `${customerId}|${String(v.service_address_line1 || '').trim().toLowerCase()}`;
+/**
+ * One stop = one customer at one service address, by the app's own address key (street, unit, ZIP): two services at one door
+ * are one stop; two homes, or two units of one building, are two. A visit with no street goes by its property link.
+ */
+const stopKey = (customerId, v) => `${customerId}|${String(v.service_address_line1 || '').trim()
+  ? addressKey({ address_line1: v.service_address_line1, address_line2: v.service_address_line2, city: v.service_address_city, zip: v.service_address_zip })
+  : v.property_id || ''}`;
 
 /** One day's customers that would move, earliest window first (no window last), then by id. */
 const byWindow = ([idA, a], [idB, b]) => (a.start < b.start ? -1 : a.start > b.start ? 1 : (idA < idB ? -1 : 1));
@@ -560,7 +564,7 @@ const trainingCounts = (rows) => Object.fromEntries(Object.keys(TRAINING_LINES)
  *   visits    [{ id, series_id, scheduled_date, status, track_state, technician_id, visit_id, group_status }]
  *             series_id = the parent's id (a parent row is its own series_id)
  *   oneTime   the same row shape plus customer_id: open visits of --from in no recurring series (ONE-TIME)
- *   toStops   [{ customer_id, service_address_line1, scheduled_date }]: open visits --to already holds
+ *   toStops   [{ customer_id, scheduled_date, and what stopKey reads }]: open visits --to already holds
  *   held      [{ id, scheduled_date }]: every open visit --from holds from --start on (accountFor); omitted = not reported
  */
 // --zips: the plan's ZIP fields, and the series rule (a series outside the list stays whole).
@@ -612,7 +616,9 @@ function buildPlan({
   // is bait work (a pest series visit changed to the combined pest + bait service). A run that leaves termite out keeps
   // every series of theirs with the owner.
   const carriesBait = baitSeriesTest(baitAddonSeriesIds, visits);
-  const baitCustomers = new Set(active.filter(carriesBait).map((p) => p.customer_id));
+  // A one-time visit that is bait work, or has a bait add-on, marks its customer too (it is its own series_id).
+  const baitCustomers = new Set([...active.filter(carriesBait), ...(oneTime || []).filter((v) => isBaitSeries(v) || carriesBait({ id: v.series_id }))]
+    .map((p) => p.customer_id));
   const termiteOut = !lines.includes('termite');
   const onFrom = active.filter((series) => seriesTechnicianId(series) === from);
 
@@ -801,6 +807,9 @@ async function loadParents(db) {
   return rows.map((p) => overlayRecurringTemplateOverrides(p, cols));
 }
 
+// What stopKey reads.
+const STOP_COLUMNS = ['service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip', 'property_id'].map((c) => `ss.${c}`);
+
 async function loadVisits(db, parentIds, today) {
   const out = [];
   for (const ids of chunks(parentIds, 1000)) {
@@ -810,7 +819,7 @@ async function loadVisits(db, parentIds, today) {
       .where(function aheadOrWaiting() { this.where('ss.scheduled_date', '>=', today).orWhere('ss.status', 'rescheduled'); })
       .select('ss.id', 'ss.recurring_parent_id', db.raw('ss.scheduled_date::text as scheduled_date'), 'ss.status',
         'ss.track_state', 'ss.technician_id', 'ss.visit_id', 'sv.status as group_status',
-        'ss.customer_id', 'ss.service_address_line1',
+        'ss.customer_id', ...STOP_COLUMNS,
         // The visit's OWN service: one appointment of a series can be another service (LINE).
         'ss.service_id', 'ss.service_key_snapshot', 'ss.service_type',
         // --weekend-move: what the day-60 run needs to move a date (second-tech-handover-weekend.js).
@@ -834,7 +843,7 @@ async function loadOpenHeld(db, technicianId, start) {
     .where(function notStopped() { this.whereNull('ss.track_state').orWhereNotIn('ss.track_state', STOPPED_TRACK_STATES); })
     .select('ss.id', 'ss.recurring_parent_id', 'ss.customer_id', db.raw('ss.scheduled_date::text as scheduled_date'), 'ss.status', 'ss.track_state',
       'ss.technician_id', 'ss.visit_id', 'sv.status as group_status', 'ss.service_id', 'ss.service_key_snapshot', 'ss.service_type',
-      'ss.window_start', 'ss.service_address_line1', 'ss.service_address_zip');
+      'ss.window_start', ...STOP_COLUMNS);
   return rows.map((r) => ({ ...r, series_id: r.recurring_parent_id || r.id }));
 }
 
