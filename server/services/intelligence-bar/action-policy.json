@@ -2343,6 +2343,14 @@
     "approval": "ui_confirm",
     "scope": "record"
   },
+  "split_visit": {
+    "module": "split-visit-tools.js",
+    "domain": "schedule",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
   "switch_visit_to_annual_prepay": {
     "module": "prepay-switch-tools.js",
     "domain": "schedule",

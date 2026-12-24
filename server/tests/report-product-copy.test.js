@@ -34,6 +34,7 @@ describe('reportProductCopyGateOn', () => {
 // page.
 const APPROVED_CATALOG_PRODUCTS = [
   { name: 'Taurus SC', epaReg: '53883-279' },
+  { name: 'Navigator SC', epaReg: '93182-23' }, // Taurus's wording (owner 2026-12-24)
   { name: 'Atticus Talak', epaReg: '91234-145' }, // catalog's canonical name — NOT "... 7.9 F"
   { name: 'LESCO Crosscheck Plus', epaReg: '10404-120' }, // the house bifenthrin since 2026-11-18; own registration, never Talak's
   { name: 'Alpine WSG', epaReg: '499-561' },
@@ -52,8 +53,8 @@ const APPROVED_CATALOG_PRODUCTS = [
 ];
 
 describe('REPORT_PRODUCT_COPY config', () => {
-  it('carries exactly the 14 owner-approved products (original 12 + Crosscheck + Bora-Care), no more, no fewer', () => {
-    expect(REPORT_PRODUCT_COPY).toHaveLength(14);
+  it('carries exactly the 15 owner-approved products (original 12 + Crosscheck + Bora-Care + Navigator), no more, no fewer', () => {
+    expect(REPORT_PRODUCT_COPY).toHaveLength(15);
   });
 
   it('every entry\'s wording clears the shared banned-copy guard (premium-experience.js validateCustomerCopy)', () => {
@@ -216,6 +217,15 @@ describe('reportProductCopyFor — public shape', () => {
     // The customer sentences are unchanged: they hold for the non-repellent dinotefuran under either name.
     expect(entry.howItWorks).toBe('A non-repellent. Pests don’t avoid it, so we use it on ant trails, entry points and the cracks where roaches hide.');
     expect(entry.petsKids).toBe('Keep people and pets off treated areas until the spray has dried.');
+  });
+
+  it('Navigator SC reads word for word like Taurus SC, with its own pest count', () => {
+    const [taurus, navigator] = ['53883-279', '93182-23'].map((epaReg) => findReportProductCopyEntry({ epaReg }));
+    expect(navigator).not.toBe(taurus);
+    for (const key of ['howItWorks', 'petsKids', 'mainPests']) expect(navigator[key]).toEqual(taurus[key]);
+    expect(navigator.alsoLabeledForPestCount).toBe(29);
+    // Named only on Advion's label, never on this one.
+    for (const pest of ['Ghost ants', 'White-footed ants', 'Fire ants']) expect(navigator.labelPests).not.toContain(pest);
   });
 
   it('Gentrol IGR and Gentrol Complete EC3 share one entry, by either registration or either name', () => {
