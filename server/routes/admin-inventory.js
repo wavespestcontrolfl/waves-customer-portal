@@ -4098,13 +4098,14 @@ async function auditMowHoldDaysChange(req, product, mowHoldPatch, trx = null) {
 
 // A finished visit copies the ingredient into service_products.active_ingredient, which holds this many characters.
 const INGREDIENT_MAX = 100;
-const ingredientFits = (req, res, next) => (String(req.body?.activeIngredient || '').length > INGREDIENT_MAX
-  ? res.status(400).json({ error: `The active ingredient can be up to ${INGREDIENT_MAX} characters, so it fits on a visit record.` })
-  : next());
-router.use(ingredientFits);
+const TOO_LONG = `The active ingredient can be up to ${INGREDIENT_MAX} characters, so it fits on a visit record.`;
+const tooLong = (body) => String(body?.activeIngredient || '').length > INGREDIENT_MAX;
+const ingredientFits = (req, res, next) => (tooLong(req.body) ? res.status(400).json({ error: TOO_LONG }) : next());
+router.put('/:id', ingredientFits);
 
 // POST / — create a new product
 router.post('/', async (req, res, next) => {
+  if (tooLong(req.body)) return res.status(400).json({ error: TOO_LONG });
   try {
     const {
       name,
