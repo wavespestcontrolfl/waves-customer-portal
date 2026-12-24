@@ -67,6 +67,12 @@ maybeDescribe('a receipt sent to two inboxes (live Postgres)', () => {
     expect(await book({ text: receipt(id), html: '<p>b</p>' })).not.toBe(first);
   });
 
+  test('one expense without a number never takes in two copies with different numbers', async () => {
+    const first = await book({ text: receipt('8800-1122-3344'), html: '<p>a</p>' });
+    expect(await book({ text: receipt('8800-1122-3344'), html: '<p>b</p>', number: 'INV-1001' })).toBe(first);
+    expect(await book({ text: receipt('8800-1122-3344'), html: '<p>c</p>', number: 'INV-1002' })).not.toBe(first);
+  });
+
   test('two copies whose own invoice numbers were read and differ stay two expenses', async () => {
     const first = await book({ text: receipt('8800-1122-3344'), html: '<p>a</p>', number: 'INV-1001' });
     expect(await book({ text: receipt('8800-1122-3344'), html: '<p>b</p>', number: 'INV-1002' })).not.toBe(first);

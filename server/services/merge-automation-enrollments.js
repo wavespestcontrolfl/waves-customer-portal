@@ -1,51 +1,64 @@
 'use strict';
 
-// Merging two customer records that are both in the same email automation (automation_enrollments allows one row per
-// template and customer). One enrollment stays on the kept customer exactly as it is: nothing restarts, and no step
-// that either record already got is sent again. The other is taken off the customer, stopped, and kept for its send
-// history (deleting it would delete its automation_step_sends too).
+// Merging two customer records that are both in one email automation (automation_enrollments allows one row per template
+// and customer). While either copy is still running the merge refuses: stopping it could swallow a notice, and letting
+// it run could send a step twice. When both are finished, the copy that sent last stays, so the "already got this
+// lately" windows still hold, and the other copy's sends move onto it, so the customer's history shows them all.
 
+const CODE = 'running_automation_conflict';
+const COLUMNS = ['id', 'customer_id', 'template_key', 'status', 'last_sent_at'];
 const sentAt = (row) => (row.last_sent_at ? new Date(row.last_sent_at).getTime() : 0);
-// A stopped sequence stays stopped: the person already got it, or it was cancelled. One that failed before anything
-// went out stops nothing.
-const stopsTheOther = (row) => row.status !== 'active' && (row.status !== 'failed' || sentAt(row) > 0);
 
-// The enrollment to keep. Equal on every count = the kept customer's own.
-function enrollmentToKeep(winnerRow, loserRow) {
-  const rank = (row) => [stopsTheOther(row) ? 1 : 0, row.status === 'active' ? 1 : 0,
-    row.status === 'active' ? Number(row.current_step) || 0 : 0, sentAt(row)];
-  const [w, l] = [rank(winnerRow), rank(loserRow)];
-  const i = w.findIndex((value, n) => value !== l[n]);
-  return i === -1 || w[i] > l[i] ? winnerRow : loserRow;
+// Both records' rows -> one { templateKey, winner, loser } for each automation both are in.
+function sharedEnrollments(rows, winnerId, loserId) {
+  const own = new Map(rows.filter((r) => String(r.customer_id) === String(winnerId)).map((r) => [r.template_key, r]));
+  return rows.filter((r) => String(r.customer_id) === String(loserId) && own.has(r.template_key))
+    .map((loser) => ({ templateKey: loser.template_key, winner: own.get(loser.template_key), loser }));
+}
+const isRunning = ({ winner, loser }) => winner.status === 'active' || loser.status === 'active';
+// Equal = the kept customer's own.
+const split = ({ winner, loser }) => (sentAt(loser) > sentAt(winner) ? { keep: loser, drop: winner } : { keep: winner, drop: loser });
+
+function runningConflict(rows, winnerId, loserId) {
+  const running = sharedEnrollments(rows, winnerId, loserId).find(isRunning);
+  return running ? {
+    code: CODE,
+    message: `both records are in the "${running.templateKey}" email automation and one is still running. Merge them after it finishes`,
+  } : null;
 }
 
-async function detach(trx, row, keptId) {
-  const stop = row.status === 'active' ? { status: 'cancelled', next_send_at: null, completed_at: trx.fn.now() } : {};
-  await trx('automation_enrollments').where({ id: row.id }).update({
-    ...stop,
-    customer_id: null,
-    metadata: trx.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb",
-      [JSON.stringify({ merged_into_enrollment: keptId, ...(stop.status ? { cancel_reason: 'customer_merged' } : {}) })]),
-    updated_at: trx.fn.now(),
-  });
+// For dbLevelMergeConflict: the preview and the executor refuse alike.
+async function automationMergeConflict(database, winnerId, loserId) {
+  const rows = await database('automation_enrollments').whereIn('customer_id', [winnerId, loserId]).select(COLUMNS);
+  return runningConflict(Array.isArray(rows) ? rows : [], winnerId, loserId);
+}
+
+// For the merge preview: which enrollment stays and which is taken off, by the executor's own choice.
+async function predictAutomationFolds(read, winnerId, loserId, details) {
+  const rows = await read('automation_enrollments', COLUMNS);
+  const folds = sharedEnrollments(Array.isArray(rows) ? rows : [], winnerId, loserId).map(split)
+    .map(({ keep, drop }) => ({ automation: keep.template_key, kept_enrollment_id: String(keep.id), detached_enrollment_id: String(drop.id) }))
+    .sort((a, b) => a.automation.localeCompare(b.automation));
+  if (folds.length) details.automation_enrollments = { summary: 'both records finished the same email automation: one enrollment is kept with the sends of both', enrollments: folds };
 }
 
 // UNIQUE_COLLISION_HANDLERS entry (customer-dedupe.js): moves every enrollment of the retired record.
 async function repointAutomationEnrollments(trx, _table, _column, winnerId, loserId) {
-  const rows = await trx('automation_enrollments').whereIn('customer_id', [winnerId, loserId]).orderBy('id').forUpdate();
-  const own = new Map(rows.filter((r) => r.customer_id === winnerId).map((r) => [r.template_key, r]));
-  const moving = rows.filter((r) => r.customer_id === loserId);
-  let detached = 0;
-  for (const row of moving) {
-    const winnerRow = own.get(row.template_key);
-    const keep = winnerRow ? enrollmentToKeep(winnerRow, row) : row;
-    if (winnerRow) {
-      await detach(trx, keep === row ? winnerRow : row, keep.id);
-      detached += 1;
-    }
-    if (keep === row) await trx('automation_enrollments').where({ id: row.id }).update({ customer_id: winnerId });
+  const rows = await trx('automation_enrollments').whereIn('customer_id', [winnerId, loserId]).orderBy('id').forUpdate().select(COLUMNS);
+  // Read again under the row locks: one may have started since the merge checked.
+  const conflict = runningConflict(rows, winnerId, loserId);
+  if (conflict) throw Object.assign(new Error(conflict.message), { mergeConflictCode: conflict.code });
+  const folds = sharedEnrollments(rows, winnerId, loserId).map(split);
+  for (const { keep, drop } of folds) {
+    await trx('automation_step_sends').where({ enrollment_id: drop.id }).update({ enrollment_id: keep.id });
+    await trx('automation_enrollments').where({ id: drop.id }).update({
+      customer_id: null,
+      metadata: trx.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ merged_into_enrollment: keep.id })]),
+      updated_at: trx.fn.now(),
+    });
   }
-  return `handled ${moving.length}, stopped or detached ${detached} second enrollment(s) in the same automation`;
+  const moved = await trx('automation_enrollments').where({ customer_id: loserId }).update({ customer_id: winnerId });
+  return `moved ${moved}, joined ${folds.length} finished enrollment(s) in the same automation`;
 }
 
-module.exports = { repointAutomationEnrollments };
+module.exports = { repointAutomationEnrollments, automationMergeConflict, predictAutomationFolds, RUNNING_AUTOMATION_CONFLICT: CODE };

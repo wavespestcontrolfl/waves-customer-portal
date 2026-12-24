@@ -1,6 +1,7 @@
 /**
  * Merging two records that are both in one email automation (live Postgres, real executeMerge). It used to roll the whole
- * merge back. One enrollment stays, nothing restarts, no step is sent twice, and the send history is kept.
+ * merge back. Finished ones
+ * fold into one with the sends of both; a running one refuses the merge.
  */
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
@@ -53,36 +54,43 @@ maybeDescribe('merging two records in the same email automation (live Postgres)'
   const row = (id) => db('automation_enrollments').where({ id }).first();
 
   test.each([
-    ['both still running, the duplicate further along', active(1, 9), active(3, 2), 'loser'],
-    ['both still running, the kept customer further along', active(3, 2), active(1, 9), 'winner'],
-    ['both just started', active(0), active(0), 'winner'],
-    ['the kept customer already got it all', stopped('completed', 40), active(1, 2), 'winner'],
-    ['the duplicate already got it all', active(1, 2), stopped('completed', 40), 'loser'],
-    ['the duplicate was cancelled before anything went out', active(1, 2), stopped('cancelled'), 'loser'],
-    ['the duplicate failed before anything went out', active(1, 2), stopped('failed'), 'winner'],
-    ['the kept customer failed before anything went out', stopped('failed'), active(1, 2), 'loser'],
-    ['both finished, the duplicate last', stopped('completed', 40), stopped('completed', 3), 'loser'],
-  ])('%s', async (_name, winnerPatch, loserPatch, keeps) => {
+    ['the duplicate got it last', stopped('completed', 40), stopped('completed', 3), 'loser'],
+    ['the kept customer got it last', stopped('completed', 3), stopped('completed', 40), 'winner'],
+    ['the duplicate failed before anything went out', stopped('completed', 3), stopped('failed'), 'winner'],
+    ['neither ever got it', stopped('cancelled'), stopped('failed'), 'winner'],
+  ])('both finished, %s: one enrollment stays unchanged, with the sends of both', async (_name, winnerPatch, loserPatch, keeps) => {
     const ids = await pair();
     const enrolled = { winner: await enroll(ids.winnerId, winnerPatch), loser: await enroll(ids.loserId, loserPatch) };
     const kept = enrolled[keeps];
     const other = enrolled[keeps === 'winner' ? 'loser' : 'winner'];
     const before = await row(kept);
+    const preview = await dedupe.predictCollisionFolds(db, { id: ids.winnerId }, { id: ids.loserId });
+    expect(JSON.stringify(preview)).toContain(`"kept_enrollment_id":"${kept}","detached_enrollment_id":"${other}"`);
     await merge(ids);
 
     const { updated_at: _a, customer_id: _b, ...unchanged } = before;
     expect(await row(kept)).toMatchObject({ ...unchanged, customer_id: ids.winnerId });
-    const gone = await row(other);
-    expect(gone).toMatchObject({ customer_id: null, next_send_at: null });
-    expect(gone.status).not.toBe('active');
-    expect(gone.metadata.merged_into_enrollment).toBe(kept);
-    expect(await db('automation_step_sends').whereIn('enrollment_id', [kept, other])).toHaveLength(2);
+    expect(await row(other)).toMatchObject({ customer_id: null, metadata: { merged_into_enrollment: kept } });
+    expect(await db('automation_step_sends').where({ enrollment_id: kept })).toHaveLength(2);
+  });
+
+  test.each([
+    ['the kept customer', active(1, 2), stopped('completed', 40)],
+    ['the duplicate', stopped('completed', 40), active(0)],
+    ['both', active(1, 9), active(3, 2)],
+  ])('while it is still running for %s the merge refuses and changes nothing', async (_name, winnerPatch, loserPatch) => {
+    const ids = await pair();
+    const enrolled = [await enroll(ids.winnerId, winnerPatch), await enroll(ids.loserId, loserPatch)];
+    const before = await Promise.all(enrolled.map(row));
+    await expect(merge(ids)).rejects.toMatchObject({ mergeConflictCode: 'running_automation_conflict' });
+    expect(await Promise.all(enrolled.map(row))).toEqual(before);
+    expect(await db('customers').where({ id: ids.loserId }).first()).toMatchObject({ deleted_at: null });
   });
 
   test('an automation only the duplicate is in moves over and carries on', async () => {
     const ids = await pair();
-    await enroll(ids.winnerId, active(1, 2));
-    await enroll(ids.loserId, active(1, 2));
+    await enroll(ids.winnerId, stopped('completed', 9));
+    await enroll(ids.loserId, stopped('completed', 4));
     const only = await enroll(ids.loserId, active(2, 1), `${KEY}_2`);
     await merge(ids);
     expect(await row(only)).toMatchObject({ customer_id: ids.winnerId, status: 'active', current_step: 2 });

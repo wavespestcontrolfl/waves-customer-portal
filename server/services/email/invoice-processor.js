@@ -419,7 +419,8 @@ const PAID = 'paid';
 // in each HTML copy, the copies can land a second apart, and the classifier can read the number in one and miss it in
 // the other. Two real payments print two numbers, so their texts differ and both are booked. The number must look like
 // one ("CLOUD K7Q2ZD", "ch_...", or six digits): "unknown" or "0000" proves nothing. Two copies whose own invoice
-// numbers were both read and differ are never one expense.
+// numbers were both read and differ are never one expense: a copy with a number joins an expense without one only while
+// that expense has a single email.
 const PAYMENT_NUMBER = '\\m(payment|transaction|receipt) (id|number|no|no[.]|#) *[:#] *'
   + '(cloud [a-z0-9]{6}\\M|ch_[a-z0-9]{10,}|(?=(\\S*[0-9]){6})\\S*[1-9])';
 const NO_NUMBER_DESCRIPTION = '%Invoice — via email';
@@ -437,7 +438,7 @@ async function findSameNoticeExpense(conn, emailId, amount, description, invoice
     .whereRaw("md5(coalesce(e.body_text, '')) = (select md5(coalesce(body_text, '')) from emails where id = ?)", [emailId])
     // Same second, not the same instant: Gmail keeps milliseconds.
     .whereRaw(`((e.body_text ~* ? AND e.received_at BETWEEN ?::timestamptz - interval '10 minutes' AND ?::timestamptz + interval '10 minutes'
-        AND (?::boolean OR x.description = ? OR x.description LIKE ?))
+        AND (?::boolean OR x.description = ? OR (x.description LIKE ? AND (SELECT count(*) FROM emails o WHERE o.expense_id = x.id) = 1)))
       OR (date_trunc('second', e.received_at) = date_trunc('second', ?::timestamptz) AND x.description = ?
         AND md5(coalesce(e.body_html, '')) = (select md5(coalesce(body_html, '')) from emails where id = ?)))`,
     [PAYMENT_NUMBER, me.received_at, me.received_at, !invoiceNumber, description, NO_NUMBER_DESCRIPTION, me.received_at, description, emailId])

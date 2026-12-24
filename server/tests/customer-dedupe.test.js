@@ -4293,6 +4293,7 @@ describe('dbLevelMergeConflict (the executor\'s DB-dependent refusals, shared wi
     installDb((table, q) => {
       if (table === 'customers') return sibling;
       if (table === 'customer_properties') return primary;
+      if (table === 'automation_enrollments') return [];
       return artifacts[q.args('where')[0].customer_id] ? { id: 'row-1' } : null;
     });
   }

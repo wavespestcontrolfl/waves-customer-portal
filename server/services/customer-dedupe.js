@@ -42,6 +42,7 @@
  */
 const db = require('../models/db');
 const { savepointRead: ledgerReferenceRead } = require('../utils/savepoint-read');
+const AutomationMerge = require('./merge-automation-enrollments');
 const logger = require('./logger');
 const { HOLD_FLAG, isDisputeHoldReason, embedPriorHoldReason, withoutPriorHoldReason, priorHoldReasonOf } = require('./collections/collection-hold');
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
@@ -2844,8 +2845,8 @@ const UNIQUE_COLLISION_HANDLERS = {
   // Partial unique one open/submitted move per customer: close the loser's
   // colliding live move instead of aborting the merge with 23505.
   customer_moves: repointCustomerMoves,
-  // UNIQUE(template_key, customer_id): both in one email automation: one enrollment stays, nothing is sent again.
-  automation_enrollments: require('./merge-automation-enrollments').repointAutomationEnrollments,
+  // UNIQUE(template_key, customer_id): both finished one email automation: one enrollment stays with the sends of both.
+  automation_enrollments: AutomationMerge.repointAutomationEnrollments,
   // Partial unique redeemed promo code per (discount_id, customer): preserve
   // audit rows by detaching the duplicate nullable customer link on 23505.
   estimate_promo_codes: repointPromoCodesNullCollisions,
@@ -3349,6 +3350,8 @@ async function dbLevelMergeConflict(database, winner, loser) {
     }
     throw err;
   }
+  const runningAutomation = await AutomationMerge.automationMergeConflict(database, winner.id, loser.id);
+  if (runningAutomation) return runningAutomation;
   // An incompatible winner address must be anchored before the property sweep.
   // ensurePrimaryProperty deliberately preserves an existing inactive primary,
   // so this state can never satisfy the executor's active-primary invariant.
@@ -8434,6 +8437,7 @@ async function predictFamilyCollisionFold(database, winnerId, loserId, details) 
 }
 
 async function predictExtraTableCollisionFolds(database, read, winnerId, loserId, details) {
+  await AutomationMerge.predictAutomationFolds(read, winnerId, loserId, details);
   const rawMoveRows = await read('customer_moves', ['customer_id', 'status']);
   const moveRows = (Array.isArray(rawMoveRows) ? rawMoveRows : [])
     .filter((r) => r.status === 'open' || r.status === 'submitted');
