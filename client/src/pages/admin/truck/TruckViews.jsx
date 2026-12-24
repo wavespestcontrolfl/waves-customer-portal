@@ -1,13 +1,14 @@
 // admin-ui-standard: v1
 // The two views of one truck, the same for its technician and for the office. Stock is never red.
 import ProductPhoto, { ProductPhotoById } from '../../../components/ProductPhoto';
-import { Check, Fuel } from 'lucide-react';
+import { BatteryCharging, Check, Flashlight, Fuel, Hand, SprayCan, Wrench } from 'lucide-react';
+import { BrandLogo } from '../../../components/admin/BrandLogo';
 import { Badge, Button, Card, CardBody, buttonStyles, cn, useUiDensity } from '../../../components/ui';
 import { ProductRow } from '../../../components/schedule/CartParts';
 import SegmentBar, { SEGMENTS } from '../../../components/schedule/SegmentBar';
 import { OrderControl, segmentsLeft } from '../../../components/schedule/StockOrderRow';
 import { useStockOrders } from '../../../components/schedule/StockOrders';
-import { amountText } from './truckDay';
+import { CHARGED, amountText } from './truckDay';
 import '../../../components/schedule/phoneSchedule.css';
 
 const things = (n) => `${n} ${n === 1 ? 'thing' : 'things'}`;
@@ -92,32 +93,40 @@ function GateRow({ stop, isAdmin }) {
 
 const noStops = (dayName) => (dayName ? `No stops ${dayName}.` : 'No stops left today.');
 
-const stopsText = (stops) => `${stops.length === 1 ? 'Stop' : 'Stops'} ${stops.join(', ')}`;
+// "Rodent Trapping Service, 12:00 PM", or for several "4 stops, first 9:00 AM".
+const firstNeed = (stops) => (stops.length > 1 ? routeText({ stops }) : [stops[0].services[0], clock(stops[0].windowStart)].filter(Boolean).join(', '));
 
-// A reminder, nothing to tap (owner 2026-12-24): each tool once, with the stops it is for. Pictures first, then what has none yet.
-function BringCard({ items }) {
-  const pictured = items.filter((item) => item.photo);
-  const plain = items.filter((item) => !item.photo);
+// What stands in for a picture we do not have yet.
+const GEAR_ICONS = { flashlight: Flashlight, headlamp: Flashlight, gloves: Hand, milwaukee_batteries: BatteryCharging, backpack_sprayer: SprayCan, mist_blower: SprayCan, bg_sprayer: SprayCan, lawn_spray_gun: SprayCan };
+
+const IconTile = ({ icon: Icon }) => <span className="flex h-14 w-14 items-center justify-center rounded-sm bg-[var(--waves-ice)] text-[var(--waves-ocean)]"><Icon size={26} aria-hidden="true" /></span>;
+
+// A picture, what it is, and when: the row of the reminder card the owner picked (2026-12-24). Nothing to tap.
+function PictureRow({ picture, name, note }) {
   return (
-    <Card>
-      <CardBody>
-        <h3 className="order-cart-title">Bring</h3>
-        {pictured.length > 0 && (
-          <ul className="m-0 mt-3 grid list-none grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-4 p-0">
-            {pictured.map((item) => (
-              <li key={item.key} className="text-center">
-                <span className="flex justify-center"><ProductPhoto url={item.photo} size={96} /></span>
-                <span className="mt-2 block break-words font-semibold text-zinc-900">{item.name}</span>
-                <span className="block text-ink-secondary u-nums">{stopsText(item.stops)}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-        {plain.length > 0 && <ul className="m-0 mt-3 list-none p-0">{plain.map((item) => <StopLine key={item.key} name={item.name} value={stopsText(item.stops)} />)}</ul>}
-      </CardBody>
-    </Card>
+    <li className="flex items-center gap-3 border-t border-hairline border-zinc-200 py-3 first:border-t-0 last:pb-0">
+      <span className="flex h-14 w-14 shrink-0 items-center justify-center">{picture}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block break-words text-16 font-semibold text-zinc-900">{name}</span>
+        <span className="block text-ink-secondary u-nums">{note}</span>
+      </span>
+    </li>
   );
 }
+
+const beforeStop = (stop) => `before ${clock(stop.windowStart) || `stop ${stop.number}`}`;
+
+function ErrandRow({ errand }) {
+  if (errand.gas) return <PictureRow picture={<IconTile icon={Fuel} />} name="Get gas" note={`${errand.gas}% left, ${beforeStop(errand.before)}`} />;
+  return <PictureRow picture={<BrandLogo name={errand.store.name} website={errand.store.website} size="lg" />} name={`Stop at ${errand.store.name}`} note={`${errand.products.join(', ')}, ${beforeStop(errand.before)}`} />;
+}
+
+const gearPicture = ({ key, photo }) => {
+  const url = photo || (key === 'flowzone_battery' ? '/brands/flowzone.jpg' : null);
+  return url ? <ProductPhoto url={url} size={56} /> : <IconTile icon={GEAR_ICONS[key] || Wrench} />;
+};
+// The evening before, a battery is something to charge.
+const gearName = ({ key, name }, dayName) => (dayName && CHARGED.has(key) ? `Charge the ${name}` : name);
 
 export function ReadyView({ row, isAdmin, dayName }) {
   const stockOrders = useStockOrders();
@@ -130,13 +139,14 @@ export function ReadyView({ row, isAdmin, dayName }) {
   return (
     <div className="space-y-4">
       {!row.stops.length && <div className="text-ink-secondary">{noStops(dayName)}</div>}
+      {row.errands.length > 0 && <Section title="On the way">{row.errands.map((errand) => <ErrandRow key={errand.key} errand={errand} />)}</Section>}
       {missing && (
         <Section title="Missing">
           {row.tools.map(({ tool, stops }) => <PlainRow key={tool} title={tool} note={`Not on the truck, ${forStops(stops)}`} />)}
           {row.gates.map((stop) => <GateRow key={stop.key} stop={stop} isAdmin={isAdmin} />)}
         </Section>
       )}
-      {row.bring.length > 0 && <BringCard items={row.bring} />}
+      {row.bring.length > 0 && <Section title="Bring">{row.bring.map((item) => <PictureRow key={item.key} picture={gearPicture(item)} name={gearName(item, dayName)} note={firstNeed(item.stops)} />)}</Section>}
       {listed && (
         <Section title="Load">
           {products.map((product) => <LoadRow key={product.productId} product={product} item={items.get(product.productId)} stockOrders={stockOrders} />)}

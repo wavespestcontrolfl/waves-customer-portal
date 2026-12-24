@@ -103,8 +103,25 @@ describe('job-card routes', () => {
     expect(read).toHaveBeenCalledWith(['taurus'], expect.objectContaining({ isAdmin: false }));
     expect(visit).toMatchObject({ ordersReadAt: expect.any(String), stock: [{ ...stock[0], order }] });
     read.mockRejectedValueOnce(new Error('down'));
-    expect((await run('/job-card/readiness', { serviceIds: SERVICE_ID })).body.visits[0].stock).toEqual([{ ...stock[0], order: null }]);
+    expect((await run('/job-card/readiness', { serviceIds: SERVICE_ID })).body.visits[0].stock).toEqual([{ ...stock[0], order: null, store: null }]);
     read.mockRestore();
+  });
+
+  test('readiness names the store for a product today is short of, never for one only low, and a failed read names none', async () => {
+    process.env.GATE_JOB_CARD = 'true';
+    const cart = require('../services/procurement/order-cart');
+    const queue = require('../services/inventory-restock-queue');
+    const orders = jest.spyOn(queue, 'orderStateFor').mockResolvedValue(new Map());
+    const stores = jest.spyOn(cart, 'counterStoresFor').mockResolvedValueOnce(new Map([['a', { name: 'SiteOne', website: null }]]));
+    jobCard.buildJobCard.mockResolvedValue({ serviceId: SERVICE_ID, issues: [], stock: [{ productId: 'a', status: 'hold' }, { productId: 'b', status: 'low' }] });
+    db.ownedRow = { id: SERVICE_ID };
+    const read = async () => (await run('/job-card/readiness', { serviceIds: SERVICE_ID })).body.visits[0].stock.map((item) => item.store);
+    expect(await read()).toEqual([{ name: 'SiteOne', website: null }, null]);
+    expect(stores).toHaveBeenCalledWith(['a']);
+    stores.mockRejectedValueOnce(new Error('down'));
+    expect(await read()).toEqual([null, null]);
+    orders.mockRestore();
+    stores.mockRestore();
   });
 
   test('readiness withholds another technician’s visit and a visit reassigned while building', async () => {

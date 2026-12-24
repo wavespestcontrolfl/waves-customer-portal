@@ -74,6 +74,23 @@ function rowState(stops, short) {
   return stops.length > 0 && stops.every((stop) => stop.state === 'ready') ? 'ready' : 'open';
 }
 
+export const CHARGED = new Set(['flowzone_battery', 'milwaukee_batteries']);
+
+// At a quarter tank or less, gas comes first.
+const LOW_GAS_PERCENT = 25;
+
+// Where to stop on the way: gas when it is low, then each store that sells what a stop is short of. `before` is the first stop that needs it.
+function errandsOf({ stops, stock, gas }) {
+  const firstWith = (ids) => stops.find((stop) => stop.stock.some((item) => item.status === 'hold' && ids.has(item.productId)));
+  const byStore = new Map();
+  for (const item of stock.filter((one) => one.status === 'hold' && one.store)) byStore.set(item.store.name, [...(byStore.get(item.store.name) || []), item]);
+  const stores = [...byStore.values()].map((items) => ({
+    key: items[0].store.name, store: items[0].store, products: items.map((item) => item.name), before: firstWith(new Set(items.map((item) => item.productId))),
+  }));
+  const lowGas = stops.length > 0 && gas?.percent <= LOW_GAS_PERCENT;
+  return [...(lowGas ? [{ key: 'gas', gas: gas.percent, before: stops[0] }] : []), ...stores];
+}
+
 // One technician's truck: their stops still to do, numbered as the day started, and what those need.
 function buildRow({ technicianId, name, services, truck, gas }, { gearPhotos, ...day }) {
   const stops = groupServicesIntoStops(services).map((stop, index) => (stop.liveCount ? buildStop(stop, index + 1, { ...day, truck }) : null)).filter(Boolean);
@@ -85,8 +102,10 @@ function buildRow({ technicianId, name, services, truck, gas }, { gearPhotos, ..
   const short = stock.filter((item) => item.status === 'hold').length + tools.length + gates.length;
   const products = mergeProducts(checks).map((product) => ({ ...product, stops: forStops((stop) => stop.products.some((p) => p.productId === product.productId)) }));
   const bring = [...new Map(stops.flatMap((stop) => stop.gear).map((item) => [item.key, item])).values()]
-    .map(({ key, name: gearName }) => ({ key, name: gearName, photo: gearPhotos?.[key] || null, stops: forStops((stop) => stop.gear.some((item) => item.key === key)) }));
-  return { technicianId, name, truck, gas, stops, stock, tools, gates, products, bring, short, state: rowState(stops, short) };
+    .map(({ key, name: gearName }) => ({ key, name: gearName, photo: gearPhotos?.[key] || null, stops: stops.filter((stop) => stop.gear.some((item) => item.key === key)) }));
+  // Batteries first: they have to be charged before anything is loaded.
+  bring.sort((a, b) => CHARGED.has(b.key) - CHARGED.has(a.key));
+  return { technicianId, name, truck, gas, stops, stock, tools, gates, products, bring, errands: errandsOf({ stops, stock, gas }), short, state: rowState(stops, short) };
 }
 
 /** One row per technician with a visit today or a truck. `visits`: readiness by visit id. `truckDay`: GET /tech/truck-day. */

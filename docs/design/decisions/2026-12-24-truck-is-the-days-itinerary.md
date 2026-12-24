@@ -9,3 +9,15 @@
 The buy list uses the Job Card's own amounts: one full backpack where a mix row allows that sprayer. A product with no set amount (gel bait, a trunk injection) is never guessed. The weekly alert says how many visits have one.
 
 **Revisit if:** the owner sets amounts for baits and other products that have none, or wants tools checked off.
+
+## Same day: picture rows, gas and stores
+
+The owner preferred the "For tomorrow / Before you leave" reminder card drawn in the low-stock lane, so Bring uses its rows:
+a 56px picture, the name, then the service and time (or "4 stops, first 9:00 AM"). Gear with no picture gets an icon on a
+light-blue tile. This replaces the picture grid. Batteries come first, and read "Charge the ..." when the page shows a later day.
+
+"On the way" is the first block. It says Get gas at 25% or less, and names each walk-in store that sells a product today's
+visits are short of, with the first stop that needs it. A store that only ships is never a stop. No gas reading says nothing.
+
+Trapping gear is snap traps, peanut butter, Provoke as the option, a headlamp or Milwaukee light, and gloves. Fasteners, the
+marker and tag go with exclusion; bleach and bags with sanitation.

@@ -14,10 +14,10 @@ const keys = (name, { required = [], products = [], ...over } = {}) => gearFor({
 describe('visit gear', () => {
   test('granules bring the spreader; a lawn visit with only liquids leaves it and brings the spray gun', () => {
     const lawn = { required: [tool('push_spreader'), tool('soil_probe')], isLawn: true };
-    expect(keys('Lawn Care Treatment', { ...lawn, products: [granule] })).toEqual(['push_spreader', 'soil_probe']);
-    expect(keys('Lawn Care Treatment', { ...lawn, products: [liquid] })).toEqual(['soil_probe', 'lawn_spray_gun']);
+    expect(keys('Lawn Care Treatment', { ...lawn, products: [granule] })).toEqual(['push_spreader', 'soil_probe', 'milwaukee_batteries']);
+    expect(keys('Lawn Care Treatment', { ...lawn, products: [liquid] })).toEqual(['soil_probe', 'lawn_spray_gun', 'milwaukee_batteries']);
     // No products known: the checklist stands.
-    expect(keys('Lawn Care Treatment', lawn)).toEqual(['push_spreader', 'soil_probe']);
+    expect(keys('Lawn Care Treatment', lawn)).toEqual(['push_spreader', 'soil_probe', 'milwaukee_batteries']);
     // One only "if needed" keeps the checklist's spreader and adds none.
     expect(keys('Quarterly Pest Control', { products: [{ ...granule, selected: false }] })).toEqual([]);
   });
@@ -30,16 +30,19 @@ describe('visit gear', () => {
   test('a sprayer the mix names is added only when none brought fits it', () => {
     const spray = (sprayers) => ({ products: [use({ name: 'Sample' }, { sprayers })] });
     expect(keys('Bed Bug Treatment', spray(['bg_1_gal', 'flowzone_4_gal']))).toEqual(['vacuum', 'flashlight', 'bg_sprayer']);
-    expect(keys('Quarterly Pest Control', { ...spray(['bg_1_gal', 'flowzone_4_gal']), required: [tool('backpack_sprayer')] })).toEqual(['backpack_sprayer']);
+    expect(keys('Quarterly Pest Control', { ...spray(['bg_1_gal', 'flowzone_4_gal']), required: [tool('backpack_sprayer')] })).toEqual(['backpack_sprayer', 'flowzone_battery']);
   });
 
   test('trapping has its gear, an add-on brings its own, a consultation brings nothing', () => {
-    expect(keys('Rodent Trapping Service')).toEqual(expect.arrayContaining(['rat_traps', 'rat_attractant', 'headlamp', 'gloves']));
+    expect(keys('Rodent Trapping Service')).toEqual(['rat_traps', 'peanut_butter', 'rat_attractant', 'headlamp', 'gloves']);
+    // What fastens, marks and cleans belongs to exclusion and sanitation.
+    expect(VISIT_GEAR['rodent/3'].keys).toEqual(expect.arrayContaining(['driver', 'marker']));
+    expect(VISIT_GEAR['rodent/8'].keys).toContain('bleach');
     const both = gearFor({ services: [{ name: 'Quarterly Pest Control' }, { name: 'Rodent Bait Station Service' }], required: [[tool('flashlight')], []], products: [] });
     expect(both).toEqual([
       { key: 'flashlight', name: 'Flashlight', checklist: 'flashlight label' },
       { key: 'station_key', name: 'EVO station key and stakes', checklist: null },
-      { key: 'gloves', name: 'Gloves and safety glasses', checklist: null },
+      { key: 'gloves', name: 'Gloves', checklist: null },
     ]);
     expect(keys('Waves Assessment')).toEqual([]);
   });

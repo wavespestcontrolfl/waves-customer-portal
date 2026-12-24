@@ -9,7 +9,7 @@ jest.mock('../models/db', () => new Proxy(function db() {}, {
   apply: (_target, _this, args) => mockTrx(...args),
   get: (_target, key) => mockTrx[key],
 }));
-const { buildOrderCart, currentCartSuggestions } = require('../services/procurement/order-cart');
+const { buildOrderCart, currentCartSuggestions, counterStoresFor } = require('../services/procurement/order-cart');
 
 const { etDateString } = require('../utils/datetime-et');
 
@@ -60,6 +60,13 @@ const SKIP = !process.env.DATABASE_URL;
     });
     // An odd amount cannot be stepped, and no price row means no store and no guess.
     expect(lines.Unpriced).toMatchObject({ costCents: null, store: null, url: null, amountText: '7 oz', order: { request: null } });
+  });
+
+  test('names a store to stop at only when it has a counter, never one that ships', async () => {
+    expect((await counterStoresFor([ids.Priced, ids.Unpriced])).size).toBe(0);
+    await mockTrx('vendors').where({ id: store }).update({ name: 'SiteOne Synthetic' });
+    expect([...await counterStoresFor([ids.Priced, ids.Unpriced])]).toEqual([[ids.Priced, { name: 'SiteOne Synthetic', website: expect.any(String) }]]);
+    await mockTrx('vendors').where({ id: store }).update({ name: 'Synthetic Store' });
   });
 
   test('what else is low, empty first, with enough containers, and what is on the list already says so', async () => {

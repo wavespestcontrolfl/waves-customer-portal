@@ -18,14 +18,16 @@ const { photoFor } = require('./product-photos');
 const GEAR = {
   bg_sprayer: { name: 'B&G sprayer', machine: 'B&G 1 gal sprayer N124-S' },
   backpack_sprayer: { name: 'FlowZone backpack', machine: 'FlowZone Typhoon 2.5 #1' },
+  flowzone_battery: { name: 'FlowZone battery' },
+  milwaukee_batteries: { name: 'Milwaukee batteries', machine: 'Milwaukee M18 battery' },
   lawn_spray_gun: { name: 'Lawn spray gun', machine: 'LESCO Lawn Spray Gun' },
   push_spreader: { name: 'LESCO spreader', machine: 'LESCO 50 lb broadcast spreader' },
   hand_spreader: { name: 'Hand spreader', machine: 'LESCO 5 lb handheld spreader' },
-  mist_blower: { name: 'Mist blower' },
+  mist_blower: { name: 'Invatech sprayer' },
   eye_ear_protection: { name: 'Eye and ear protection' },
   soil_probe: { name: 'Soil probe' },
   soil_thermometer: { name: 'Soil thermometer' },
-  bait_gun: { name: 'Bait gun' },
+  bait_gun: { name: 'Gel bait gun' },
   cobweb_duster: { name: 'Webster duster' },
   flashlight: { name: 'Flashlight' },
   probe: { name: 'Probe or screwdriver' },
@@ -36,12 +38,14 @@ const GEAR = {
   vacuum: { name: 'Vacuum' },
   glue_boards: { name: 'Glue boards' },
   rat_traps: { name: 'Rat snap traps', machine: 'Victor Expanded Trigger Rat Snap Trap' },
-  rat_attractant: { name: 'Provoke attractant', machine: 'Provoke Pro Professional Rat Attractant' },
+  peanut_butter: { name: 'Peanut butter' },
+  rat_attractant: { name: 'Provoke, optional', machine: 'Provoke Pro Professional Rat Attractant' },
   driver: { name: 'Driver, screws and zip ties' },
   marker: { name: 'Marker and hatch tag' },
   exclusion: { name: 'Hardware cloth, copper mesh, sealant and snips' },
-  headlamp: { name: 'Headlamp' },
-  gloves: { name: 'Gloves and safety glasses' },
+  headlamp: { name: 'Headlamp or Milwaukee light' },
+  gloves: { name: 'Gloves' },
+  safety_glasses: { name: 'Safety glasses' },
   bleach: { name: 'Bleach spray and contractor bags' },
   respirator: { name: 'P100 respirator' },
   station_key: { name: 'EVO station key and stakes' },
@@ -57,9 +61,10 @@ const GEAR = {
 
 const INSPECT = ['flashlight', 'probe', 'moisture_meter'];
 const CRAWL = ['headlamp', 'gloves'];
-const TRAPS = ['rat_traps', 'rat_attractant', 'driver', 'marker', 'bleach', ...CRAWL];
-const EXCLUDE = ['exclusion', 'driver', ...CRAWL];
-const CLEAN = ['bleach', 'respirator', ...CRAWL];
+// Owner 2026-12-24: trapping is snap traps with peanut butter, Provoke as the option. What fastens, marks and cleans goes with exclusion and sanitation.
+const TRAPS = ['rat_traps', 'peanut_butter', 'rat_attractant', ...CRAWL];
+const EXCLUDE = ['exclusion', 'driver', 'marker', 'safety_glasses', ...CRAWL];
+const CLEAN = ['bleach', 'respirator', 'safety_glasses', ...CRAWL];
 const INDOOR_ROACH = ['bg_sprayer', 'bait_gun', 'vacuum', 'glue_boards', 'flashlight'];
 
 // Program and protocol visit number -> gear. `only`: the job is all indoors with the B&G, so the rest of the pest checklist (the
@@ -74,14 +79,19 @@ const VISIT_GEAR = {
   'palm_injection/2': { keys: ['drill', 'injector'] }, 'palm_injection/4': { keys: ['drill', 'injector'] },
   'rodent/1': { keys: CRAWL }, 'rodent/2': { keys: TRAPS }, 'rodent/3': { keys: EXCLUDE }, 'rodent/4': { keys: TRAPS },
   'rodent/5': { keys: ['station_key', 'gloves'] }, 'rodent/6': { keys: [...TRAPS, ...EXCLUDE] }, 'rodent/7': { keys: CRAWL },
-  'rodent/8': { keys: CLEAN }, 'rodent/9': { keys: CLEAN }, 'rodent/10': { keys: ['ladder', 'driver', 'gloves'] },
+  'rodent/8': { keys: CLEAN }, 'rodent/9': { keys: CLEAN }, 'rodent/10': { keys: ['ladder', 'driver', 'gloves', 'safety_glasses'] },
   'rodent/11': { keys: [...TRAPS, ...EXCLUDE, ...CLEAN] },
-  'termite/1': { keys: INSPECT }, 'termite/3': { keys: ['gloves', 'spill_kit'] }, 'termite/6': { keys: INSPECT }, 'termite/8': { keys: INSPECT },
-  'field_nonchemical/1': { keys: ['scraper', 'gloves'] },
+  'termite/1': { keys: INSPECT }, 'termite/3': { keys: ['gloves', 'safety_glasses', 'spill_kit'] }, 'termite/6': { keys: INSPECT }, 'termite/8': { keys: INSPECT },
+  'field_nonchemical/1': { keys: ['scraper', 'gloves', 'safety_glasses'] },
 };
 const MACHINE_JOBS = [[/dethatch/i, 'dethatcher'], [/top[\s_-]*dress/i, 'top_dresser']];
 
 const SPRAYER_GEAR = { bg_1_gal: 'bg_sprayer', flowzone_4_gal: 'backpack_sprayer', mist_blower_3_gal: 'mist_blower' };
+// Charged the night before: the backpack's own, and the ones the lawn blower runs on.
+function batteriesFor(keys, isLawn) {
+  return [keys.has('backpack_sprayer') && 'flowzone_battery', isLawn && keys.size > 0 && 'milwaukee_batteries'].filter(Boolean);
+}
+
 const SPREADERS = ['push_spreader', 'hand_spreader'];
 const NOT_SPREAD = /gel|glue|station|trunk|inject|block/i;
 const isGranular = (product) => {
@@ -126,6 +136,7 @@ function gearFor({ services, required, products, isLawn = false }) {
   });
   if (products.length && !products.some(({ product }) => isGranular(product))) SPREADERS.forEach((key) => keys.delete(key));
   gearOfProducts(products.filter((use) => use.selected), keys, isLawn).forEach((key) => keys.add(key));
+  batteriesFor(keys, isLawn).forEach((key) => keys.add(key));
   return [...keys].map((key) => ({ key, name: GEAR[key]?.name || labels.get(key), checklist: labels.get(key) || null }));
 }
 

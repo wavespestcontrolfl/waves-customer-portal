@@ -22,9 +22,24 @@ describe('truck day', () => {
     const light = { key: 'flashlight', name: 'Flashlight', checklist: 'Flashlight' };
     const sam = row([visit('a'), visit('b')], { a: check({ gear: [sprayer, light] }), b: check({ gear: [sprayer] }) },
       { trucks: [truck({ missingTools: [{ serviceId: 'a', tools: ['Flashlight'] }] })], gearPhotos: { bg_sprayer: 'photo' } });
-    expect(sam.bring).toEqual([{ key: 'bg_sprayer', name: 'B&G sprayer', photo: 'photo', stops: [1, 2] }]);
+    expect(sam.bring).toEqual([{ key: 'bg_sprayer', name: 'B&G sprayer', photo: 'photo', stops: [expect.objectContaining({ number: 1 }), expect.objectContaining({ number: 2 })] }]);
     expect(sam.tools).toEqual([{ tool: 'Flashlight', stops: [1] }]);
     expect(row([visit('a')], { a: check({ gear: null }) }).bring).toEqual([]);
+  });
+
+  it('stops on the way for low gas and for what a store sells that a visit is short of, before the first stop that needs it', () => {
+    const store = { name: 'SiteOne', website: null };
+    const hold = (productId, name, over) => ({ productId, name, status: 'hold', store, ...over });
+    const visits = { a: check(), b: check({ stock: [hold('p1', 'Product A'), hold('p2', 'Product B'), hold('p3', 'Shipped', { store: null }), hold('p4', 'Low', { status: 'low' })] }) };
+    const errands = (percent) => row([visit('a'), visit('b')], visits, { trucks: [truck()], gas: { t1: { percent } } }).errands;
+    expect(errands(25)).toEqual([
+      { key: 'gas', gas: 25, before: expect.objectContaining({ number: 1 }) },
+      { key: 'SiteOne', store, products: ['Product A', 'Product B'], before: expect.objectContaining({ number: 2 }) },
+    ]);
+    expect(errands(26).map((errand) => errand.key)).toEqual(['SiteOne']);
+    // No reading, or no stops left: nothing is guessed.
+    expect(row([visit('a')], { a: check() }).errands).toEqual([]);
+    expect(row([], {}, { trucks: [truck()], gas: { t1: { percent: 5 } } }).errands).toEqual([]);
   });
 
   it('low stock is not short', () => {

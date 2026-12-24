@@ -2581,13 +2581,12 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   const cardLines = [...reconcileMixRowLines(lines, procedureEntries), ...requiredMixRateLines(procedureEntries, catalog)]
     .map((line) => ({ ...line, tankNeed: backpackNeed(line, procedureEntries), outlook: stockOutlook?.get(String(line.product.id)) || null }));
   if (isToday && products.length) {
-    const shadow = sprayCheck;
     const names = new Map(products.map((p) => [p.id, p.name]));
     Promise.resolve()
       .then(() => (deps.recordSprayRainShadow || require('./spray-rain-rule-shadow').recordSprayRainShadow)({
         dbh, facts, products, hourly, serviceInstant,
         live: { hold: sprayCheck.hold, issue: weatherIssue(sprayCheck, isToday, names) },
-        shadow: { verdicts: shadow.verdicts, issue: weatherIssue(shadow, isToday, names) },
+        shadow: { verdicts: sprayCheck.verdicts, issue: weatherIssue(sprayCheck, isToday, names) },
       }))
       .catch((err) => logger.warn(`[job-card] rain rule shadow not recorded: ${err.message}`));
   }
