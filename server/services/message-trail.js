@@ -110,6 +110,14 @@ function textResult(row) {
   return { result: row.status || 'unknown' };
 }
 
+const NO_PHONE_TOOK_IT = 'No phone took the pop-up: the app may not be installed, or notices may be off.';
+function pushResult(row) {
+  if (row.sent_at) return { result: 'sent to their phone' };
+  if (['PUSH_IN_FLIGHT', 'APP_PROVIDER_RETRY', 'APP_DELIVERY_HOLD'].includes(row.blocked_code)) return { result: 'cannot tell', note: 'The notice service gave no clear answer. Our system tries again by itself.' };
+  if (row.blocked_code && row.blocked_code !== 'PROVIDER_FAILURE') return textResult(row);
+  return { result: 'not delivered', because: NO_PHONE_TOOK_IT };
+}
+
 const joined = "sms_log.twilio_sid = messaging_audit_log.provider_message_id AND messaging_audit_log.channel = 'sms'";
 
 const TYPE_SAVED = "messaging_audit_log.metadata->>'original_message_type'";
@@ -127,7 +135,7 @@ async function texts(customerId, since, kind, missing) {
     const q = db('messaging_audit_log').leftJoin('sms_log', 'sms_log.twilio_sid', 'messaging_audit_log.provider_message_id')
       .where({ 'messaging_audit_log.customer_id': customerId }).whereIn('messaging_audit_log.channel', ['sms', 'push']).where('messaging_audit_log.created_at', '>=', since);
     if (kind) ofKind(q, kind);
-    return q.orderBy('messaging_audit_log.created_at', 'desc').limit(MAX_TRIES).select('messaging_audit_log.created_at', 'messaging_audit_log.purpose', 'messaging_audit_log.provider', db.raw(`COALESCE(${TYPE_SAVED}, sms_log.message_type) as message_type`), 'messaging_audit_log.to_last4',
+    return q.orderBy('messaging_audit_log.created_at', 'desc').limit(MAX_TRIES).select('messaging_audit_log.created_at', 'messaging_audit_log.channel', 'messaging_audit_log.purpose', 'messaging_audit_log.provider', db.raw(`COALESCE(${TYPE_SAVED}, sms_log.message_type) as message_type`), 'messaging_audit_log.to_last4',
       'messaging_audit_log.blocked_code', 'messaging_audit_log.blocked_reason', 'messaging_audit_log.provider_error', 'messaging_audit_log.sent_at', 'sms_log.status', db.raw("sms_log.metadata->>'twilio_error_code' as carrier_code"),
       db.raw("concat_ws(' ', messaging_audit_log.invoice_id, messaging_audit_log.estimate_id, messaging_audit_log.appointment_id) as refs"));
   });
@@ -138,8 +146,8 @@ async function texts(customerId, since, kind, missing) {
     .whereNotExists(db('messaging_audit_log').select(db.raw('1')).whereRaw(joined))
     .orderBy('sms_log.created_at', 'desc').limit(60).select('sms_log.created_at', 'sms_log.message_type as purpose', 'sms_log.to_phone', 'sms_log.status', db.raw("sms_log.metadata->>'twilio_error_code' as carrier_code"), db.raw('sms_log.metadata::text as refs')));
   return [...audited, ...unaudited.filter((row) => !kind || KINDS[kind].texts.test(row.purpose || ''))]
-    .map((row) => (row.provider === 'push' && row.sent_at
-      ? { at: row.created_at, refs: row.refs, by: 'app notice', what: purposeWords(row.purpose), result: 'sent to their phone' }
+    .map((row) => (row.provider === 'push' || row.channel === 'push'
+      ? { at: row.created_at, refs: row.refs, by: 'app notice', what: purposeWords(row.purpose), ...pushResult(row) }
       : { at: row.created_at, refs: row.refs, by: 'text', what: purposeWords(row.message_type || row.purpose), to_number_ending: row.to_last4 || last4(row.to_phone), ...textResult(row) }));
 }
 
@@ -176,7 +184,7 @@ async function emails(customer, since, kind, missing) {
   }));
 }
 
-const APP_RESULT = { accepted: { result: 'sent to their phone' }, failed: { result: 'in the app only', because: 'No phone took the pop-up: the app may not be installed, or notices may be off.' } };
+const APP_RESULT = { accepted: { result: 'sent to their phone' }, failed: { result: 'in the app only', because: NO_PHONE_TOOK_IT } };
 
 async function appNotices(customerId, since, kind, missing) {
   if (!kind) return [];
@@ -201,9 +209,10 @@ function reminderTier({ opens, closes, words }, hours, sent, sentAt) {
 }
 
 /** Was a reminder owed by now, and if not, why? */
-function reminderDue(r, kind, hours, late) {
+function reminderDue(r, kind, hours, { late, sameDay }) {
   if (r.cancelled) return { due: 'closed' };
   if (kind !== 'reminder') return { due: 'yes' };
+  if (sameDay) return { due: 'no', because: 'It was booked for the same day, so no reminder goes.' };
   const yet = hours != null && hours > (late ? TIERS.day_before : TIERS.three_day).opens;
   if (late) return { due: yet ? 'not yet' : 'yes', because: 'The 3-day reminder was skipped: the visit was booked less than 3 days ahead.' };
   return yet ? { due: 'not yet', because: 'No reminder is due yet: the first one goes 3 days before the visit.' } : { due: 'yes' };
@@ -249,10 +258,14 @@ const RECORDS = {
       if (r.suppressed_by_sibling) return { ...base, due: 'no', because: 'Another visit at the same stop carries the reminder.' };
       const late = r.appointment_time && new Date(r.appointment_time) - new Date(r.set_up_at) < 72 * 3600000;
       const hours = r.appointment_time ? (new Date(r.appointment_time) - Date.now()) / 3600000 : null;
+      const day = r.appointment_time && etDateString(new Date(r.appointment_time));
+      const sameDay = Boolean(day) && etDateString(new Date(r.set_up_at)) === day;
+      // The sender's own rule: the day-before reminder goes only while the visit is tomorrow, never on its day.
+      const dayBefore = day && day <= etDateString() ? 0 : hours;
       return {
-        ...base, ...reminderDue(r, kind, hours, late), confirmation: closedReminder(r.confirmation_sent, r.confirmation_sent_at),
+        ...base, ...reminderDue(r, kind, hours, { late, sameDay }), confirmation: closedReminder(r.confirmation_sent, r.confirmation_sent_at),
         three_day_reminder: late ? 'not due: booked less than 3 days ahead' : reminderTier(TIERS.three_day, hours, r.reminder_72h_sent, r.reminder_72h_sent_at),
-        day_before_reminder: reminderTier(TIERS.day_before, hours, r.reminder_24h_sent, r.reminder_24h_sent_at), ...link(r.id),
+        day_before_reminder: sameDay ? 'not due: booked for the same day' : reminderTier(TIERS.day_before, dayBefore, r.reminder_24h_sent, r.reminder_24h_sent_at), ...link(r.id),
       };
     });
   },

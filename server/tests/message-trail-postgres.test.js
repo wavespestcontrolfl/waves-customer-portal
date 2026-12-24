@@ -271,6 +271,29 @@ jest.setTimeout(60000);
     expect((await trace(open, 'reminder')).records[0]).toMatchObject({ due: 'no', because: expect.stringMatching(/no arrival time/) });
   });
 
+  test("on the visit's own day no day-before reminder is due, and a same-day booking owed none", async () => {
+    const { etDateString } = require('../utils/datetime-et');
+    const c = await person();
+    await visitIn(c, 0);
+    // The last minute of today, so the visit is still ahead whatever the hour.
+    const tonight = require('../utils/datetime-et').parseETDateTime(`${etDateString()}T23:59`);
+    await db('appointment_reminders').where({ customer_id: c.id }).update({ appointment_time: tonight, created_at: new Date() });
+    expect((await trace(c, 'reminder')).records[0]).toMatchObject({ due: 'no', because: expect.stringMatching(/same day/), day_before_reminder: 'not due: booked for the same day' });
+    await db('appointment_reminders').where({ customer_id: c.id }).update({ created_at: new Date(Date.now() - 26 * 3600000) });
+    expect((await trace(c, 'reminder')).records[0]).toMatchObject({ due: 'yes', day_before_reminder: 'never sent, and its time has passed' });
+  });
+
+  test('an app notice that did not go is never called a text', async () => {
+    const c = await person();
+    const push = (over) => audit(c, { purpose: 'appointment_confirmation', channel: 'push', provider: 'push', provider_message_id: null, sent_at: null, ...type('appointment_confirmation'), ...over });
+    await push({ blocked_code: 'PROVIDER_FAILURE', provider_error: 'push_unavailable' });
+    await push({ blocked_code: 'PUSH_IN_FLIGHT', provider_error: 'push_in_flight' });
+    const { tries } = await trace(c, 'confirmation');
+    expect(tries.map((t) => t.by)).toEqual(['app notice', 'app notice']);
+    expect(tries.map((t) => t.result).sort()).toEqual(['cannot tell', 'not delivered']);
+    expect(JSON.stringify(tries)).not.toMatch(/text service|number_ending/);
+  });
+
   test("a receipt's record says what its own send queue recorded", async () => {
     const c = await person();
     const { id } = await paidInvoice(c);
