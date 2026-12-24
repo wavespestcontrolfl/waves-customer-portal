@@ -9,7 +9,7 @@ jest.mock('../models/db', () => { const m = jest.fn(); m.fn = { now: () => 'now(
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const svc = require('../services/public-pest-pressure-index');
-const { DEFAULT_CONFIG } = require('../services/pest-pressure/config');
+const { ACTIVITY_SCALE_LABELS } = require('../services/technician-activity-rating');
 const { INTERNAL_TEST_CUSTOMERS, INTERNAL_TEST_CUSTOMER_IDS } = require('../services/internal-test-customers');
 
 const {
@@ -104,15 +104,6 @@ describe('what counts', () => {
   test('numeric strings from pg count (numeric columns arrive as strings)', () => {
     const rows = visits(MIN_VISITS, { tap_rating: '3.0' });
     expect(find(computePublicPestPressureIndex(rows, { now: NOW }), 'Manatee', 'pest').average).toBe(3);
-  });
-
-  test('an admin override does not change the count: only the tap value is read', () => {
-    // applyOverride rewrites service_records.pressure_index and displayed_score but keeps the
-    // technicianActivityRating component, so a row's overridden score must never be averaged.
-    const rows = visits(MIN_VISITS, { tap_rating: 1, pressure_index: 5, displayed_score: 5 });
-    const group = find(computePublicPestPressureIndex(rows, { now: NOW }), 'Manatee', 'pest');
-    expect(group.average).toBe(1);
-    expect(group.median).toBe(1);
   });
 
   test('a ZIP that does not map to one county drops the visit (unknown, malformed, empty, out of state)', () => {
@@ -252,7 +243,7 @@ describe('shape and order', () => {
     expect(wire).not.toMatch(/Zzyzx|Quuxington|34205|00000000-0000/);
   });
 
-  test('scale: 0-5 with the six technician labels, which still match the settings defaults', () => {
+  test('scale: 0-5 with the six technician labels, which still match the picker in the tech app', () => {
     const { scale } = computePublicPestPressureIndex([], { now: NOW });
     expect(scale).toEqual({
       min: 0,
@@ -260,11 +251,7 @@ describe('shape and order', () => {
       labels: { 0: 'None', 1: 'Very Low', 2: 'Low', 3: 'Moderate', 4: 'Elevated', 5: 'High' },
       meaning: "Technician's on-site pest activity rating at a completed Waves service visit.",
     });
-    // Each integer tap resolves to the same name in the default label bands.
-    const { resolveLabel } = require('../services/pest-pressure/label');
-    for (const n of [0, 1, 2, 3, 4, 5]) {
-      expect(resolveLabel(n, DEFAULT_CONFIG.labels).name).toBe(SCALE_LABELS[n]);
-    }
+    expect(Object.values(SCALE_LABELS)).toEqual([...ACTIVITY_SCALE_LABELS]);
   });
 });
 
@@ -296,15 +283,14 @@ describe('CSV', () => {
 });
 
 describe('query', () => {
-  test('tap-only with jsonb_exists (never the ? operator), window and internal exclusions bound, no PII selected beyond the grouping inputs', () => {
+  test('technician taps only, read from the service record, window and internal exclusions bound, no PII selected beyond the grouping inputs', () => {
     const { sql, bindings } = buildQuery({ start: '2026-09-24', end: '2026-11-01' });
-    expect(sql).toContain("jsonb_exists(pps.component_scores, 'technicianActivityRating')");
     expect(sql).toContain("service_records.status = 'completed'");
-    expect(sql).toContain("(pps.component_scores->'technicianActivityRating'->>'value') IS NOT NULL");
-    expect(sql).toContain("pps.component_scores->'technicianActivityRating'->>'value' AS tap_rating");
-    expect(sql).not.toContain('service_records.pressure_index');
-    expect(sql).toContain('JOIN pest_pressure_scores pps ON pps.service_record_id = service_records.id');
-    expect(sql).not.toMatch(/component_scores\s*\?/);
+    expect(sql).toContain("service_records.client_pest_rating_source = 'technician'");
+    expect(sql).toContain('service_records.client_pest_rating IS NOT NULL');
+    expect(sql).toContain('service_records.client_pest_rating AS tap_rating');
+    expect(sql).toMatch(/typedReportDelivery/); // held-back reports never counted
+    expect(sql).not.toMatch(/pest_pressure_scores|pressure_index/);
     // Every ? is a binding: two dates, then the names, then the ids.
     expect((sql.match(/\?/g) || []).length).toBe(bindings.length);
     expect(bindings).toEqual(['2026-09-24', '2026-11-01', ...INTERNAL_TEST_CUSTOMERS, ...INTERNAL_TEST_CUSTOMER_IDS]);
@@ -334,6 +320,29 @@ describe('getPublicPestPressureIndex', () => {
     const later = await getPublicPestPressureIndex({ now: new Date(NOW.getTime() + 61 * 60 * 1000), knex });
     expect(later.body).not.toBe(first.body);
     expect(knex.raw).toHaveBeenCalledTimes(2);
+  });
+
+  test('one-time treatments are left out: by label, else by the catalog billing type, asked once per service', async () => {
+    jest.resetModules();
+    const lookups = [];
+    jest.doMock('../services/service-completion-profiles', () => ({
+      resolveCompletionProfileForScheduledService: async (row) => {
+        lookups.push(row.service_id);
+        return { billingType: row.service_id === 'svc-tick' ? 'one_time' : 'recurring', serviceKey: 'k' };
+      },
+    }));
+    const fresh = require('../services/public-pest-pressure-index');
+    const booked = (id, extra = {}) => ({ scheduled_service_id: `ss-${id}`, catalog_service_id: id, ...extra });
+    const knex = fakeKnex([
+      ...visits(MIN_VISITS, booked('svc-quarterly')),
+      ...visits(30, { record_service_type: 'One-Time Pest Treatment', tap_rating: 5 }),
+      ...visits(30, booked('svc-tick', { tap_rating: 5 })),
+      ...visits(1, booked('svc-tick', { is_callback: true })), // a re-service of a plan still counts
+    ]);
+    const { body } = await fresh.getPublicPestPressureIndex({ now: NOW, knex });
+    jest.dontMock('../services/service-completion-profiles');
+    expect(body.groups).toEqual([{ county: 'Manatee', service_line: 'pest', visits: 21, average: 2, median: 2 }]);
+    expect(lookups.sort()).toEqual(['svc-quarterly', 'svc-tick']);
   });
 
   test('concurrent misses share one query', async () => {

@@ -989,7 +989,6 @@ async function getCampaignContext({ topic, city, service }) {
     services: [],
     content: [],
     recentSocials: [],
-    pestPressure: null,
     reviews: [],
     competitorPatterns: DEFAULT_COMPETITOR_PATTERNS,
     fastestRisers: FASTEST_RISER_PROFILES.slice(0, 8),
@@ -1072,7 +1071,7 @@ async function getCampaignContext({ topic, city, service }) {
       // rows never reach content at all: with no relevant row they would
       // become content[0] and quote an unrelated service into the caption
       // (the copy-side twin of the 08-27 Venice/termite link). No relevant
-      // row → no content fact; the caption leans on service/pest-pressure.
+      // row → no content fact; the caption leans on the service.
       context.content = captionContentRows(ranked, context.linkPage);
     } catch {
       context.content = [];
@@ -1090,25 +1089,6 @@ async function getCampaignContext({ topic, city, service }) {
       context.recentSocials = await query;
     } catch {
       context.recentSocials = [];
-    }
-  }
-
-  if (await hasTable('pest_pressure_configs')) {
-    try {
-      const row = await db('pest_pressure_configs')
-        .where({ scope: 'global' })
-        .select('enabled', 'labels', 'customer_explanation_text', 'calculation_version')
-        .first();
-      if (row) {
-        context.pestPressure = {
-          enabled: row.enabled,
-          labels: toJson(row.labels, []),
-          explanation: row.customer_explanation_text,
-          calculationVersion: row.calculation_version,
-        };
-      }
-    } catch {
-      context.pestPressure = null;
     }
   }
 
@@ -1285,7 +1265,7 @@ async function alertLegacyCardFallback(plan = {}, { link, creative }) {
 
 function sourceDetailForCard(preview) {
   const preferred = (preview?.sources || []).find((source) =>
-    ['service', 'content', 'pest_pressure'].includes(source.type) && source.detail
+    ['service', 'content'].includes(source.type) && source.detail
   );
   if (preferred?.detail) return preferred.detail;
   const gbp = cleanText(preview?.drafts?.gbp, 320);
@@ -2289,9 +2269,8 @@ function sourceFacts(context, input = {}) {
   const targetCity = context?.location?.city || input.city;
   const serviceFact = firstSentence(relevantServices(context, input)[0]?.description);
   const contentFact = firstSentence(context.content[0]?.meta_description || context.content[0]?.title);
-  const pestPressureFact = firstSentence(context.pestPressure?.explanation);
   const reviewFact = firstSentence(context.reviews[0]?.review_text, 160);
-  return [serviceFact, contentFact, pestPressureFact, reviewFact]
+  return [serviceFact, contentFact, reviewFact]
     .filter(Boolean)
     // Review text and brand-wide sources can name any city regardless of the
     // row-level filters — drop cross-city facts rather than publish them.
@@ -2351,13 +2330,6 @@ function buildSourcePanel(context, input = {}) {
       detail: [post.source_type, post.status].filter(Boolean).join(' | '),
     });
   }
-  if (context.pestPressure?.explanation) {
-    rows.push({
-      type: 'pest_pressure',
-      label: 'Pest pressure definition',
-      detail: firstSentence(context.pestPressure.explanation, 220),
-    });
-  }
   for (const pattern of context.competitorPatterns.slice(0, 3)) {
     rows.push({
       type: 'competitor_pattern',
@@ -2377,10 +2349,9 @@ function campaignFactPack(context, input) {
   const svc = relevantServices(context, input)[0];
   if (svc?.description) lines.push(svc.description);
   for (const f of (sourceFacts(context, input) || [])) lines.push(f);
-  if (context?.pestPressure?.explanation) lines.push(context.pestPressure.explanation);
   return Array.from(new Set(lines.map((l) => cleanText(l, 400)).filter(Boolean)))
-    // sourceFacts is already scrubbed; this catches the two lines pushed
-    // directly (full service description, pest-pressure explanation).
+    // sourceFacts is already scrubbed; this catches the full service
+    // description pushed directly.
     .filter((l) => !mentionsOtherCity(l, targetCity))
     .slice(0, 6)
     .map((l) => `- ${l}`)

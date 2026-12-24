@@ -5,7 +5,6 @@ let mockScheduledServiceType = 'General Pest Control';
 let mockProviderResult = { ok: true, text: 'WHAT WE DID\n\nRemoved webs from the recorded exterior areas.\n\nWHAT WE FOUND\n\nThe technician recorded web activity near the entry.' };
 const mockProvider = jest.fn(async () => mockProviderResult);
 jest.mock('../services/llm/call', () => ({ callOpenAI: (...args) => mockProvider(...args), callAnthropic: (...args) => mockProvider(...args) }));
-jest.mock('../services/pest-pressure/store', () => ({ loadActiveConfig: async () => null }));
 jest.mock('../services/service-completion-profiles', () => ({
   ...jest.requireActual('../services/service-completion-profiles'),
   resolveCompletionProfileForScheduledService: async () => {

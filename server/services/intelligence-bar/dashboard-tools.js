@@ -23,11 +23,11 @@ const { INTERNAL_TEST_CUSTOMERS, whereNotInternalTestCustomer } = require('../in
 const { exitDateOf, planRateOf } = require('../recurring-plans-bridge');
 const { whereNotUndeliveredSelfServe, sentAtSql, countableViewAtSql } = require('../self-serve-estimates');
 const { bookedWinSql } = require('../estimate-disposition');
-const { NON_PERFORMED_VISIT_OUTCOMES } = require('../pest-pressure/first-visit');
+const { NON_PERFORMED_VISIT_OUTCOMES } = require('../visit-history/performed-visits');
 const { INVOICE_UNCOLLECTIBLE_STATUSES } = require('../invoice-helpers');
 const { daysOverdueOn } = require('../collections/account-anchor');
 const { AGING_KEYS, agingBucketFor } = require('../../utils/aging-buckets');
-const { customerVisibleServiceRecordPredicate } = require('../pest-pressure/history-filter');
+const { customerVisibleServiceRecordPredicate } = require('../visit-history/history-filter');
 const { CANONICAL_SIBLING } = require('../completion-record-invariants');
 const { REPORT_QUESTION_TOPICS } = require('../service-report/report-assistant');
 
@@ -1028,8 +1028,8 @@ const REPORT_ACTION_EVENTS = [
 //
 // Visits (the denominator) are PERFORMED, customer-visible visits only — a
 // completed canonical record, outcome not incomplete / declined /
-// inspection-only (the Pest Pressure prior-visit rule,
-// pest-pressure/first-visit.js). A re-service counts whatever its outcome or
+// inspection-only (the shared prior-visit rule,
+// visit-history/performed-visits.js). A re-service counts whatever its outcome or
 // record status (an incomplete callback is still a callback), and credits
 // only ONE visit: the nearest performed visit before it on that line.
 //

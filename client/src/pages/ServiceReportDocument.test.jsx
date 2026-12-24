@@ -720,20 +720,6 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
     expect(container.textContent).not.toMatch(/1 completed/);
   });
 
-  it('honours the Pest Pressure visibility flags the PDF cache key is hashed on', () => {
-    const pressure = { enabled: true, showOnCustomerReport: true, label: 'Very Low', displayScore: '0.9', maxScore: 5 };
-    render(<ServiceReportDocument data={{ ...BASE_DATA, pestPressure: pressure }} token="t" />);
-    expect(screen.getByText(/Very Low/)).toBeInTheDocument();
-    cleanup();
-
-    const hidden = render(<ServiceReportDocument data={{ ...BASE_DATA, pestPressure: { ...pressure, showOnCustomerReport: false } }} token="t" />);
-    expect(hidden.container.textContent).not.toMatch(/Pest Pressure/);
-    cleanup();
-
-    const off = render(<ServiceReportDocument data={{ ...BASE_DATA, pestPressure: { ...pressure, enabled: false } }} token="t" />);
-    expect(off.container.textContent).not.toMatch(/Pest Pressure/);
-  });
-
   it('carries the WaveGuard benefit but never a next-appointment line', () => {
     // stripLiveOnlyScheduleFields removes nextAppointment from every non-live
     // render so a reschedule can't fossilize in a cached PDF — the document
