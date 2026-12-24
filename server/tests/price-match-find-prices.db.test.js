@@ -155,7 +155,9 @@ describeDb('finding a better price', () => {
     expect(await brand()).toEqual([[105, '2026-12-24']]);
     await read('Brindle Dust 78 oz.', 12, { at: new Date('2026-12-26T15:00:00Z') }); // the number is another product's
     expect(await brand()).toEqual([[99, '2026-12-20']]);
-    await read('Zorvex SC 78 oz.', null, { status: 'by_request' });
+    await read('Zorvex SC 78 oz.', null, { status: 'by_request', at: new Date('2026-12-27T15:00:00Z') });
+    expect(await brand()).toEqual([]);
+    await read('Zorvex SC 78 oz.', null); // the page showed no price: that answers nothing
     expect(await brand()).toEqual([]);
   });
 
@@ -209,7 +211,7 @@ describeDb('finding a better price', () => {
     const best = async () => (await find({ q: 'Quillmark SC' })).result.offers.find((o) => o.price === 86);
     await knex('approved_product_generics').where({ generic_name: 'Quillmark SC' }).update({ active: false });
     await knex('approved_product_generics').insert({ product_name: 'Zorvex SC Plus', product_id: ids.plus, generic_name: 'Quillmark SC', buy_ok: true, approved_on: '2026-12-02' });
-    expect(await best()).toMatchObject({ action: 'buy', approvedOn: '2026-12-02' });
+    expect(await best()).toMatchObject({ action: 'buy', approvedOn: '2026-12-02', brand: 'Zorvex SC Plus' });
     await knex('approved_product_generics').where({ product_id: ids.brand }).update({ active: true, buy_ok: false });
     expect(await best()).toMatchObject({ action: 'ask_match' });
   });
@@ -240,6 +242,10 @@ describeDb('finding a better price', () => {
     await knex('vendors').where({ id: ids.market }).update({ name: 'Walmart Business' });
     await keep(ids.brand, ids.market, 40, { seller_name: 'Walmart.com', source_url: 'https://www.walmart.com/ip/1', shipping: { amount: 0, basis: 'estimated' } });
     expect(offer(await find({ q: 'Zorvex SC' }), 40)).toMatchObject({ delivered: 40, seller: null, shipping: { amount: 0, estimated: true } });
+    await keep(ids.brand, ids.market, 39, { source_url: 'https://www.walmart.com/ip/2' }); // the page names no seller
+    const unnamed = await find({ q: 'Zorvex SC' });
+    expect(offer(unnamed, 39).seller).toBe('a seller the page does not name');
+    expect(bestOf(unnamed).price).toBe(86);
   });
 
   test('a pack of unknown size still shows its stated delivery, and says when the delivery cost is not known', async () => {

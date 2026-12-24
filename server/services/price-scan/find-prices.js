@@ -79,14 +79,13 @@ function withReading(row, reading, lookup) {
   if (reading.status === 'not_sold') return soldOut; // taken down: read without a name
   if (!isSameItem(row, reading, lookup)) return row;
   if (reading.status === 'by_request') return soldOut;
-  if (reading.status !== 'priced') return row;
   const sticker = { price: Number(reading.price), price_amount: Number(reading.price), price_read_at: readAt };
   return { ...row, ...sticker, normalized_unit_price: null, price_per_oz: null, landed_unit_price: null, landed_cost: null, tax_rate: null };
 }
 
 async function loadAllPrices(catalog, { conn, now }) {
   const [saved, kept, readings, listingKeys] = await Promise.all([
-    loadPrices(conn, now, { maxAgeDays: LISTED_FOR_DAYS, withSoldOut: true }), loadKept(conn, now), newestByItem(conn, 'account', etDateString(now)), loadListingKeys(conn, now),
+    loadPrices(conn, now, { maxAgeDays: LISTED_FOR_DAYS, withSoldOut: true }), loadKept(conn, now), newestByItem(conn, 'account', etDateString(now), { answered: true }), loadListingKeys(conn, now),
   ]);
   const lookup = { catalog, listingKeys, byId: new Map(catalog.products.map((product) => [product.id, product])) };
   const readingOf = (row) => (String(row.vendor_name).toLowerCase() === 'siteone' ? readings.get(String(row.vendor_sku || '').trim()) : null);
@@ -108,9 +107,11 @@ function deliveryOf({ row, shipping, rank, perOz, perUnit, price }) {
   return { shipping: { amount, basis: row.kept.shipping }, rate: sticker == null ? null : sticker * ((price + amount) / price) };
 }
 
-// "Walmart.com" at Walmart Business is the store itself.
+// Who sells it when that is not the store itself ("Walmart.com" at Walmart Business is). A marketplace price the check
+// found with no seller named may be anybody's.
+const MARKETPLACE_RE = /^(?:amazon|walmart)\b/i;
 function otherSeller({ kept, vendor_name: store }) {
-  if (!kept?.seller) return null;
+  if (!kept?.seller) return kept && MARKETPLACE_RE.test(store) ? 'a seller the page does not name' : null;
   return `${plain(store)} `.startsWith(`${plain(kept.seller).replace(/ com$/, '')} `) ? null : kept.seller;
 }
 
@@ -125,9 +126,9 @@ const isDeliveryKnown = ({ row }, { shipping, rate }) => Boolean(shipping) || ra
 function offerOf(scored, { mode, advice, byId }) {
   const { row, price } = scored;
   const { shipping, rate } = deliveryOf(scored);
-  const { generic, approvedOn, action } = advice.get(row.id);
+  const { generic, approvedOn, brand, action } = advice.get(row.id);
   return {
-    id: row.id, name: generic || byId.get(row.product_id)?.name, generic: Boolean(generic), approvedOn: approvedOn ? etDay(approvedOn) : null, action, store: row.vendor_name,
+    id: row.id, name: generic || byId.get(row.product_id)?.name, generic: Boolean(generic), approvedOn: approvedOn ? etDay(approvedOn) : null, brand, action, store: row.vendor_name,
     branch: row.branch_name || null, seller: otherSeller(row), price: cents(price), delivered: deliveredTotal(scored, { shipping, rate }), deliveryKnown: isDeliveryKnown(scored, { shipping, rate }), pack: row.quantity || null,
     shipping: shipping ? { amount: cents(shipping.amount), estimated: shipping.basis === 'estimated' } : null,
     rate, per: mode === 'oz' ? 'oz' : 'each', url: row.vendor_product_url || null, checkedOn: etDateString(new Date(row.price_read_at)), readAt: new Date(row.price_read_at).getTime(), found: Boolean(row.kept),
@@ -169,7 +170,7 @@ async function pricesFor(product, catalog, { conn, now, scoreVendorRows }) {
   const roots = [...brands, product]; // a generic is judged as the generic of its brands, before as a product of its own
   const advice = new Map();
   const rows = roots.flatMap((root) => pricesOf(root, prices, generics, { products }).filter((row) => {
-    const [told, says] = [advice.get(row.id), whatToDo(row, root, generics)];
+    const [told, says] = [advice.get(row.id), { ...whatToDo(row, root, generics), brand: root.name }];
     if (!told) advice.set(row.id, says);
     else if (root !== product && says.action !== 'buy') told.action = says.action; // all right for one brand only: ask first
     return !told;

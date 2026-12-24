@@ -28,10 +28,10 @@ function caution({ generic, approvedOn, action, seller }) {
   if (generic && !approvedOn) return "Not an approved generic now. Do not buy it.";
   if (generic && action !== "buy") return "Not ready to buy yet. Ask Mark to match it.";
   if (action !== "buy") return "The listing does not say if it is the brand or a generic. Check it first.";
-  return seller ? `Sold by ${seller}, not by the store. Check it first.` : null;
+  return seller ? `Sold by ${seller}, not by the store itself. Check it first.` : null;
 }
 
-function Offer({ offer, best, brand }) {
+function Offer({ offer, best }) {
   const href = safeExternalHref(offer.url);
   const note = caution(offer);
   const each = offer.rate ? `, ${money(offer.rate)} ${offer.per === "oz" ? "an oz" : "each"}` : "";
@@ -45,7 +45,7 @@ function Offer({ offer, best, brand }) {
       <p className="text-ui-body font-medium u-nums">{money(offer.delivered)}{offer.deliveryKnown ? " delivered" : " before delivery"}{offer.pack ? ` for ${offer.pack}` : ""}{each}</p>
       {compared && <p className="text-ui-body text-ink-primary u-nums">{compared}</p>}
       <Quiet>{offer.store}{offer.branch ? `, ${offer.branch}` : ""} · {delivery(offer)} · checked {day(offer.checkedOn)}{offer.found ? " by the weekly check" : ""}</Quiet>
-      {offer.generic && offer.approvedOn && <Quiet>Generic, same ingredient{brand ? ` as ${brand}` : ""}. You approved it {day(offer.approvedOn)}.</Quiet>}
+      {offer.generic && offer.approvedOn && <Quiet>Generic, same ingredient as {offer.brand}. You approved it {day(offer.approvedOn)}.</Quiet>}
       {note && <Quiet>{note}</Quiet>}
       {href && <a className="inline-flex min-h-11 items-center text-ui-body text-zinc-900 underline underline-offset-2" href={href} target="_blank" rel="noopener noreferrer">Open at {offer.store}</a>}
     </li>
@@ -53,7 +53,6 @@ function Offer({ offer, best, brand }) {
 }
 
 function Result({ result: { product, offers, best, paid } }) {
-  const brand = product.genericOf[0] || product.name;
   const onlyGenerics = offers.length > 0 && offers.every((offer) => offer.generic) && !product.genericOf.length;
   return (
     <Card className="min-w-0 overflow-hidden">
@@ -66,7 +65,7 @@ function Result({ result: { product, offers, best, paid } }) {
         {onlyGenerics && <Quiet>No other current price on file for {product.name} itself</Quiet>}
         {offers.length > 0 && !best && <Quiet>No clear best price yet. See the note on each one.</Quiet>}
       </CardBody>
-      {offers.length > 0 && <ul className="m-0 list-none p-0" aria-label="Prices">{offers.map((offer) => <Offer key={offer.id} offer={offer} best={offer.id === best} brand={brand} />)}</ul>}
+      {offers.length > 0 && <ul className="m-0 list-none p-0" aria-label="Prices">{offers.map((offer) => <Offer key={offer.id} offer={offer} best={offer.id === best} />)}</ul>}
     </Card>
   );
 }
@@ -116,10 +115,7 @@ export default function PriceMatchSearch() {
 
   return (
     <section className="mb-6 grid min-w-0 gap-4" aria-label="Find a better price">
-      <div>
-        <h2 className="text-ui-body font-medium">Find a better price</h2>
-        <Quiet>Looks through the prices we have on file. Type a name, EPA number or SiteOne number.</Quiet>
-      </div>
+      <h2 className="text-ui-body font-medium">Find a better price</h2>
       <form className="flex items-center gap-2" role="search" onSubmit={submit}>
         <SearchInput className="flex-1" aria-label="Find a better price" value={typed} maxLength={100} onChange={(event) => setTyped(event.target.value)} />
         <Button type="submit" variant="primary" disabled={busy || typed.trim().length < 2}>{busy ? "Looking…" : "Find"}</Button>

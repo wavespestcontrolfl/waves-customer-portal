@@ -26,7 +26,7 @@ afterEach(cleanup);
 
 it("shows what we pay, each price per ounce, and marks only the best one", async () => {
   adminFetch.mockResolvedValue({ matches: [], result: result({
-    offers: [offer({ id: "o2", name: "Quillmark SC", generic: true, approvedOn: "2026-12-02", price: 86, delivered: 86, lessThanPaid: 13, rate: 86 / 78 }), offer({ branch: "Sarasota" })], best: "o2",
+    offers: [offer({ id: "o2", name: "Quillmark SC", generic: true, brand: "Zorvex SC", approvedOn: "2026-12-02", price: 86, delivered: 86, lessThanPaid: 13, rate: 86 / 78 }), offer({ branch: "Sarasota" })], best: "o2",
     paid: [{ name: "Zorvex SC", title: "Zorvex", price: 99, on: "2026-12-23", perOz: 99 / 78 }],
   }) });
   await ask(" zorvex sc ");
@@ -43,7 +43,7 @@ it("shows what we pay, each price per ounce, and marks only the best one", async
 
 it("says why a cheap price is not the best: a guessed delivery, another seller, a generic we may not buy yet", async () => {
   adminFetch.mockResolvedValue({ matches: [], result: result({ best: null, offers: [
-    offer({ shipping: { amount: 15, estimated: true }, delivered: 114, rate: 114 / 78, lessThanPaid: -15, found: true }), offer({ id: "o3", seller: "Somebody LLC", shipping: { amount: 0, estimated: true } }), offer({ id: "o4", generic: true, action: "ask_match", approvedOn: "2026-12-02", url: "javascript:alert(1)" }),
+    offer({ shipping: { amount: 15, estimated: true }, delivered: 114, rate: 114 / 78, lessThanPaid: -15, found: true }), offer({ id: "o3", seller: "Somebody LLC", shipping: { amount: 0, estimated: true } }), offer({ id: "o4", generic: true, action: "ask_match", brand: "Zorvex SC", approvedOn: "2026-12-02", url: "javascript:alert(1)" }),
     offer({ id: "o5", generic: true, action: "ask_match", approvedOn: null }), offer({ id: "o6", action: "ask_match", deliveryKnown: false, shipping: null, rate: null, pack: null }),
   ] }) });
   await ask("zorvex");
