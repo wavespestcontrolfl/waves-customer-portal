@@ -71,11 +71,11 @@ jest.setTimeout(30000);
     expect(await stored()).toBe('Written on a visit meanwhile.\nDog is friendly');
   });
 
-  test.each(['The gate code is 4512', 'gate is four five one two', 'Lockbox 0099 by the door', 'garage 7 7 1 2', 'the password is bluebird', 'Use 1234 to get in', 'gate is A1234', 'side door 12B4', 'Press 0 4 1 9 at the front door'])('a code has its own field: %s', async (words) => {
+  test.each(['The gate code is 4512', 'gate is four five one two', 'Lockbox 0099 by the door', 'garage 7 7 1 2', 'the password is bluebird', 'Use 1234 to get in', 'gate is A1234', 'The gate is 12#34', 'gate is one two pound three four', 'garage 12*', 'side door 12B4', 'Press 0 4 1 9 at the front door'])('a code has its own field: %s', async (words) => {
     expect([(await run(words)).code, (await run(words, true)).code]).toEqual(['a_code', 'a_code']);
     expect(await stored()).toBeUndefined();
   });
-  test.each(['The lockbox is on the left side', 'No code needed, the gate is open', 'Two dogs, one bites', 'Knock at the side door after 10', 'Use the 2nd door after 10am', 'The gate sticks on the 12th post'])('no code: %s', async (words) => {
+  test.each(['The lockbox is on the left side', 'No code needed, the gate is open', 'Two dogs, one bites', 'Knock at the side door after 10', 'Use the 2nd door after 10am', 'Gate #4 is ours', 'The gate is 3.5 feet wide', 'The gate sticks on the 12th post'])('no code: %s', async (words) => {
     expect((await run(words)).preview).toBe(true);
   });
 

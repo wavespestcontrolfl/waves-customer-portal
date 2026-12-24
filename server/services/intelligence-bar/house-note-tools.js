@@ -32,8 +32,11 @@ const CODE_WORD = /\b(?:codes?|pin|passwords?|passcode|combo|combination|keypad|
 const SECRET_SAID = /\b(?:codes?|pin|passwords?|passcode|combo|combination)(?: is\b|:)/i;
 // "A1234", "12B4": letters and digits in one. Not "10am", "2nd", "50ft".
 const MIXED = /\b(?!\d+(?:st|nd|rd|th|am|pm|ft|in|min|hrs?|lbs?|k)\b)(?=[a-z]*\d)(?=\d*[a-z])[a-z\d]{3,}\b/i;
+// "12#34", "one two pound three four": the keys between the digits are part of the code.
+const withoutKeys = (words) => fold(words).replace(/(?<=\d)\s*(?:[#*.-]|\b(?:pound|star|hash|asterisk)\b)\s*(?=\d)/gi, ' ');
+const LAST_KEY = /\d\s?(?:[#*]|(?:pound|star|hash)\b)/i; // "12#"
 const holdsCode = (words) => SECRET_SAID.test(words)
-  || (CODE_WORD.test(words) && (MIXED.test(words) || digitRuns(fold(words)).some((run) => run.length >= 3)))
+  || (CODE_WORD.test(words) && (MIXED.test(words) || LAST_KEY.test(fold(words)) || digitRuns(withoutKeys(words)).some((run) => run.length >= 3)))
   || require('../context-aggregator').redactAccessCodes(words) !== words; // what is masked before a model reads a text is a code here too
 
 const refusal = (error, code, extra = {}) => ({ error, code, ...extra });
