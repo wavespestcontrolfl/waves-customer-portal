@@ -118,6 +118,24 @@ function isPinnedForeignTagRead(file, src, literal, matchIndex) {
     && matchIndex === src.indexOf(declaration) + declaration.indexOf("'");
 }
 
+// Two PRs merged fifteen minutes apart on 2026-12-24 with the same stamp, and both files ran in production before
+// this test did, so neither can be renamed or edited. They share no record: each only writes audit_log actions of
+// its own under the tag, and neither down() reads them. Pinned to these two files and their exact content.
+const PINNED_SHARED_AUDIT_TAG = Object.freeze({
+  literal: 'migration:20261224120000',
+  owners: Object.freeze({
+    '20261224120000_in2mix_refill_sachet.js': 'a1ffb4b00dfdc998054622d239aa0a11385eed0169bfbac0fc86db75c7438317',
+    '20261224120000_pest_usage_two_tanks.js': '564aee9c9e159a211f80496e048207a7e47465330e2df779e411411d4197ebf3',
+  }),
+});
+
+function isPinnedSharedAuditTag(literal, files, readSource = migrationSource) {
+  const { owners } = PINNED_SHARED_AUDIT_TAG;
+  return literal === PINNED_SHARED_AUDIT_TAG.literal
+    && files.length === Object.keys(owners).length
+    && files.every((file) => owners[file] === sha256(readSource(file)));
+}
+
 function derivedKeys(file, src) {
   return [...src.matchAll(DERIVED_KEY)]
     .filter((match) => !isReadOnlySeedAuditReference(file, src, match[1], match.index)
@@ -199,6 +217,16 @@ describe('migration-derived state keys and audit tags', () => {
     });
   });
 
+  test('the shared 20261224120000 audit tag is exempt only for its two files, unchanged', () => {
+    const { literal, owners } = PINNED_SHARED_AUDIT_TAG;
+    const files = Object.keys(owners);
+    expect(isPinnedSharedAuditTag(literal, files)).toBe(true);
+    expect(isPinnedSharedAuditTag(literal, [...files, files[0]])).toBe(false);
+    expect(isPinnedSharedAuditTag(literal, [files[0], '20261224120000_owner_decisions.js'])).toBe(false);
+    expect(isPinnedSharedAuditTag('migration:20261224120001', files)).toBe(false);
+    expect(isPinnedSharedAuditTag(literal, files, (file) => `${migrationSource(file)}\n// changed`)).toBe(false);
+  });
+
   test('no two migration files derive the same key', () => {
     const owners = new Map();
     for (const [file, keys] of byFile) {
@@ -208,7 +236,8 @@ describe('migration-derived state keys and audit tags', () => {
       }
     }
     const shared = [...owners]
-      .filter(([literal, files]) => files.length > 1 && !isContainedHistoricalCollision(literal, files))
+      .filter(([literal, files]) => files.length > 1
+        && !isContainedHistoricalCollision(literal, files) && !isPinnedSharedAuditTag(literal, files))
       .map(([literal, files]) => `${literal}: ${files.join(', ')}`);
     expect(shared).toEqual([]);
   });

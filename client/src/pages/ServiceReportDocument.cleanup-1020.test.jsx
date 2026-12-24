@@ -144,7 +144,7 @@ describe('photo cards and the trouble-spot line (items 10 and 4)', () => {
   });
 });
 
-describe('one pest summary sentence, once under What we found', () => {
+describe('one pest summary sentence, never the stock status line', () => {
   const SENTENCE = 'We treated your property today and are watching activity levels between visits \u2014 the breakdown below shows what we\u2019re tracking.';
   const pest = (over = {}) => data({
     serviceLine: 'pest',
@@ -161,8 +161,9 @@ describe('one pest summary sentence, once under What we found', () => {
   });
   const count = (d, token) => text(d, token).split('watching activity levels between visits').length - 1;
 
-  it('prints the sentence once', () => {
-    expect(count(pest(), 'tok-k')).toBe(1);
+  it('prints neither the status word nor its stock sentence (owner 2026-12-24)', () => {
+    expect(count(pest(), 'tok-k')).toBe(0);
+    expect(text(pest(), 'tok-l')).not.toContain('Protection status');
   });
 
   it('keeps the defense summary when it says something the status line does not', () => {

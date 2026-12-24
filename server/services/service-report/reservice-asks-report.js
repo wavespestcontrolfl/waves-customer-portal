@@ -36,6 +36,7 @@ const { pestsOf } = require('../reservice-fixed-recap');
 const {
   productRows, lawnWhereOf, stillSeeingTopic, KEY_LOCATION_RE, SAFETY_CLAIM_RE, readsAsAddressedToCustomer,
 } = require('./reservice-report-card');
+const { buildReserviceLead, isLocalPest } = require('./reservice-lead-items');
 
 // The freeze this report reads: version 2, the first to mark account-wide items (reservice-answers.js). A version-1
 // freeze has no property scope, so it never renders here: that report keeps today's card (Codex security review, #7502).
@@ -113,7 +114,7 @@ function reserviceAsksReportApplies(service, block = null) {
 // "How it helps" lines print, so it moves the key too.
 function reserviceAsksPdfPart(service, block = null) {
   if (!reserviceAsksReportApplies(service, block)) return '';
-  return productCopyGateOn() ? '-ras1p' : '-ras1';
+  return productCopyGateOn() ? '-ras2p' : '-ras2';
 }
 
 // Same, from the payload the render ACTUALLY used (store side).
@@ -121,7 +122,7 @@ function reserviceAsksRenderedPdfPart(data) {
   if (!asksGateOn()) return '';
   const block = data?.reserviceAsksReport;
   if (!block || typeof block !== 'object') return '';
-  return productCopyGateOn() ? '-ras1p' : '-ras1';
+  return productCopyGateOn() ? '-ras2p' : '-ras2';
 }
 
 // Render fence part: what outside the record can change what the block prints.
@@ -307,9 +308,14 @@ function buildReserviceAsksReport(service = {}, { block = null, products = [], c
   const lane = frozen.lane === 'lawn' ? 'lawn' : 'pest';
   const rows = usableRows(products);
   const told = entries.map(({ item }) => ({ label: labelOf(item), words: wordsOf(item) || null, quoted: item.quoted === true }));
-  const did = entries.map(({ item, answer }) => didRow(item, answer, rows, lane)).filter(Boolean);
-  const named = block?.outcome === 'treated' ? pestsOf(productRows(rows)) : [];
-  const toldPests = [...new Set(entries.flatMap(({ item }) => (Array.isArray(item.pests) ? item.pests : [])))];
+  const named = block?.outcome === 'treated' ? pestsOf(productRows(rows)).filter(isLocalPest) : [];
+  const toldPests = [...new Set(entries.flatMap(({ item }) => (Array.isArray(item.pests) ? item.pests : [])))].filter(isLocalPest);
+  const didRows = entries.map(({ item, answer }) => didRow(item, answer, rows, lane));
+  // The pest report's lead (owner 2026-12-24); a lawn re-service keeps the cards alone.
+  const lead = buildReserviceLead(
+    entries.map(({ item, answer }, index) => ({ item, answer, words: wordsOf(item), line: didRows[index]?.line || null })),
+    { rows, serviceDate: service.service_date, copyOn: productCopyGateOn(), dayOf: monthDay, lane },
+  );
   const expectation = typeof block?.expectation === 'string' && block.expectation.trim() ? block.expectation.trim() : null;
   return {
     version: VERSION,
@@ -317,10 +323,11 @@ function buildReserviceAsksReport(service = {}, { block = null, products = [], c
     lane,
     summary: summaryLine(entries),
     told,
-    did,
+    did: didRows.filter(Boolean),
     products: productCards(rows, lane, city),
     expectation,
     stillSeeing: stillSeeingTopic(lane, named.length ? { pests: named } : null, { pests: toldPests }),
+    ...lead,
   };
 }
 
