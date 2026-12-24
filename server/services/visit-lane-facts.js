@@ -44,6 +44,12 @@ const VOICE_LANES = {
   plugging: 'lawn plugging',
   top_dressing: 'lawn top dressing',
   lawn_soil_test: 'lawn soil test',
+  area_addon_bed_pre_emergent: 'landscape bed pre-emergent weed control',
+  area_addon_fire_ant_yard: 'whole-yard fire ant treatment',
+  area_addon_hardscape_weed: 'hard-surface weed control',
+  area_addon_lawn_insect_preventive: 'yearly preventive lawn insect treatment',
+  area_addon_lawn_insect_spot: 'lawn insect spot treatment',
+  area_addon_web_sweep: 'web sweep',
 };
 
 // The sheet shows no record for these two, so work read for them would go out unseen.
