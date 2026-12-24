@@ -71,6 +71,7 @@ describe('Codex half', () => {
     ['an older note nobody resolved, then a pass', { ...passed, threads: [note(OLD, 2, 1)] }, 'success CLEAN'],
     ['the summary records a pass', { comments: [summary(HEAD, 10, { status: 'completed', has_any_findings: false })] }, 'success CLEAN'],
     ['the summary records findings', { comments: [request(1), summary(HEAD, 10, { status: 'completed', has_any_findings: true })] }, 'pending PENDING'],
+    ['the summary records a pass on no commit', { comments: [request(1), summary('', 10, { status: 'completed', has_any_findings: false })] }, 'pending PENDING'],
     ['the summary says still running', { comments: [request(1), summary(HEAD, 10, { status: 'running', has_any_findings: false })] }, 'pending PENDING'],
     ['a pass that names no commit', { comments: [request(1), { ...clean(HEAD, 5), body: "Codex Review: Didn't find any major issues." }] }, 'pending PENDING'],
     ['a person posing as Codex', { comments: [request(1), clean(HEAD, 5, { __typename: 'User', login: codex.login })] }, 'pending PENDING'],
@@ -112,6 +113,14 @@ describe('a new commit after the pass', () => {
     mainMoves('server/c.js');
     git('merge', '-q', '--no-edit', 'main');
     expect(after(reviewed, git('rev-parse', 'HEAD').trim())).toBe('success CLEAN_EQUIV');
+  });
+
+  test('an automatic merge does not revive a pass that a later review took back', () => {
+    const reviewed = commit('server/b.js', lines(900));
+    mainMoves('server/c.js');
+    git('merge', '-q', '--no-edit', 'main');
+    const later = { reviews: [review(reviewed, 9, 1)], threads: [note(reviewed, 9, 1, { isResolved: true })] };
+    expect(after(reviewed, git('rev-parse', 'HEAD').trim(), later)).toBe('failure STALE');
   });
 
   test('a merge edited by hand does not', () => {
@@ -241,6 +250,12 @@ describe('workflow', () => {
     expect(workflow.match(/^on:\n([\s\S]+?)\n\n/m)[1].match(/^ {2}\w+/gm)).toEqual(['  issue_comment', '  workflow_run']);
     expect(workflow).toContain('ref: ${{ github.event.repository.default_branch }}');
     expect(workflow).not.toContain('pull_request.head');
+  });
+
+  test('a comment it ignores cannot push a waiting check out of the line', () => {
+    expect(workflow).not.toMatch(/^concurrency:/m);
+    expect(workflow).toMatch(/^ {4}concurrency:\n {6}group: merge-ready-/m);
+    expect(workflow).toContain('cancel-in-progress: false');
   });
 
   test('it follows the tests workflow by its real name', () => {

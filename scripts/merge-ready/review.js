@@ -33,7 +33,8 @@ function cleanVerdict(comment) {
   if (named) return [{ at: comment.createdAt, sha: named }];
   const record = comment.body.match(/<!-- codex-review-state:v1 (\{.*\}) -->/)?.[1];
   const review = record && JSON.parse(record).code_review;
-  if (review?.status !== 'completed' || review.has_any_findings !== false) return [];
+  const passed = review?.status === 'completed' && review.has_any_findings === false && /^[0-9a-f]{40}$/.test(review.commit_sha);
+  if (!passed) return [];
   return [{ at: comment.lastEditedAt || comment.createdAt, sha: review.commit_sha }];
 }
 
@@ -53,19 +54,18 @@ function readReview(pr) {
   const threads = pr.reviewThreads.nodes.filter((t) => byCodex(t.comments.nodes[0])).map((t) => threadInfo(t, head));
   const tagAt = latest(pr.comments.nodes.filter((c) => !byCodex(c) && /@codex/.test(c.body)).map((c) => c.createdAt));
   const passes = comments.flatMap(cleanVerdict).sort((a, b) => a.at.localeCompare(b.at));
-  const clean = passes.at(-1);
   const lastReview = reviews.at(-1);
-  const reviewOnHead = lastReview?.commit?.oid === head;
+  // A review with notes after the pass takes the pass back, resolved or not, until Codex passes it again.
+  const clean = passes.at(-1)?.at >= (lastReview?.submittedAt || '') ? passes.at(-1) : null;
   const facts = {
     open: threads.filter((t) => !t.resolved && !t.outdated && t.createdAt > (clean?.at || '')),
-    // A review with notes after the pass takes the pass back.
-    cleanOnHead: Boolean(clean && head.startsWith(clean.sha) && !(reviewOnHead && lastReview.submittedAt > clean.at)),
-    reviewOnHead,
+    cleanOnHead: Boolean(clean && head.startsWith(clean.sha)),
+    reviewOnHead: lastReview?.commit?.oid === head,
     landed: threads.filter((t) => lastReview && t.createdAt >= lastReview.submittedAt).length,
     expected: lastReview?.comments.totalCount || 0,
     tagAt,
     limitAt: latest(comments.filter((c) => NO_REVIEW_REPLY.test(c.body)).map((c) => c.createdAt)),
-    verdictAt: latest([lastReview?.submittedAt, clean?.at]),
+    verdictAt: latest([lastReview?.submittedAt, passes.at(-1)?.at]),
   };
   return { status: pickStatus(facts), open: facts.open, threads, reviews, passes, clean };
 }

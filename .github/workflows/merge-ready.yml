@@ -19,11 +19,6 @@ permissions:
   pull-requests: read
   statuses: write
 
-# One check at a time per PR; the newest waiting one always runs, so the last word is never an older answer.
-concurrency:
-  group: merge-ready-${{ github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.run_id }}
-  cancel-in-progress: false
-
 jobs:
   stamp:
     if: >-
@@ -31,6 +26,11 @@ jobs:
         && github.event.workflow_run.conclusion != 'skipped')
       || (github.event.issue.pull_request && github.event.issue.state == 'open'
         && (startsWith(github.event.comment.user.login, 'chatgpt-codex-connector') || startsWith(github.event.comment.body, '/ready')))
+    # One check at a time per PR; the newest waiting one runs last, so the last word is never an older answer. Set on
+    # the job, after `if`: on the workflow, any comment on the PR would push a waiting check out of the line.
+    concurrency:
+      group: merge-ready-${{ github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.run_id }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
