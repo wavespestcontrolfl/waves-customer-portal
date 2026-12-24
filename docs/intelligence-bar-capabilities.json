@@ -24205,7 +24205,7 @@
       },
       "baselineFingerprint": "_BmD2SkFWZAlZQsl8So_OFFIvyDsEPg2jrIRPgES97Y",
       "status": "partially_verified",
-      "reviewedFingerprint": "NTqXd0GydhW-5Rc0psz0Xr22iKGriZy7vnsL4RVkPdU",
+      "reviewedFingerprint": "B1uF9l7KTRFGDcwik3CAEHBJRjoqVM06nuckHO9Ncj0",
       "tools": [
         "adjust_stock"
       ],
@@ -24217,6 +24217,7 @@
         "admin"
       ],
       "remainingScopes": [
+        { "scope": "rodent bait in blocks", "reason": "The screen takes blocks and sends pounds (2026-12-24). adjust_stock does not take blocks yet: it refuses the unit and writes nothing." },
         {
           "scope": "technician",
           "reason": "Existing IB technician isolation is read-only; extend per-capability policy and verify before claiming role parity."
@@ -27095,7 +27096,7 @@
       },
       "baselineFingerprint": "EyE45FTRQnJecK2otC-jC_ZFKUts0jdVLb_0Mdscc5g",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "VyO-MeOSeC2PYLujW4cSPwnqPi4DXrwr7b0o-HhFUFA",
+      "reviewedFingerprint": "SSnu_EUXbZWrG8e0xT327atN15v4tVPJzud-k515zFg",
       "exception": {
         "review": "Daily-work audit 11-05 (stale stock overwrite): the Products table inline edit now sends only the fields the operator changed, plus inventoryOnHandBefore when the stock box changed, instead of the whole row form. Endpoint and method are unchanged.",
         "reason": "Existing Products table inline edit PUT to /admin/inventory/:id (catalog fields, stock count, unit, low-stock threshold). The server refuses a stock change whose start count no longer matches the live count (409). Intelligence Bar parity remains unsupported and unverified."

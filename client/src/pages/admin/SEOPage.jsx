@@ -15,6 +15,8 @@ import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from ".
 import NamedSearchesTable from "../../components/admin/NamedSearchesTable";
 import { SourceLabel, sourceMark } from "../../components/admin/brandMarks";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
+import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
+import { LINKS_SECTIONS, SEO_SECTIONS, resolveSeoView, seoSearch, seoUsageTab } from "./seo/seoSections";
 import {
   ActionFeedback,
   Button,
@@ -136,105 +138,6 @@ function KpiCard({ label, value, sub, color }) {
     </UiCard>
   );
 }
-const WORKSPACES = [
-  {
-    key: "command",
-    label: "Command",
-    sections: [
-      {
-        key: "dashboard",
-        label: "Dashboard",
-      },
-      {
-        key: "advisor",
-        label: "Advisor",
-      },
-    ],
-  },
-  {
-    key: "strategy",
-    label: "Strategy",
-    sections: [
-      {
-        key: "refresh-audit",
-        label: "Refresh",
-      },
-    ],
-  },
-  {
-    key: "performance",
-    label: "Rankings",
-    sections: [
-      {
-        key: "rankings-monitor",
-        label: "Monitor",
-      },
-      {
-        key: "geo-grid",
-        label: "Grid",
-      },
-    ],
-  },
-  {
-    key: "authority",
-    label: "Authority",
-    sections: [
-      {
-        key: "backlinks",
-        label: "Links",
-      },
-    ],
-  },
-  {
-    key: "technical",
-    label: "Technical",
-    sections: [
-      {
-        key: "site-audit",
-        label: "Health",
-      },
-    ],
-  },
-  {
-    key: "measurement",
-    label: "Measurement",
-    sections: [
-      {
-        key: "analytics",
-        label: "Analytics",
-      },
-      {
-        key: "by-site",
-        label: "Sites",
-      },
-    ],
-  },
-];
-const SEO_WORKSPACES = WORKSPACES.map((workspace) => ({
-  ...workspace,
-  className: "!h-11 !min-h-11 !text-14 !normal-case !tracking-normal",
-  sections: workspace.sections.map((section) => ({
-    ...section,
-    className: "!h-11 !min-h-11 !text-14 !normal-case !tracking-normal",
-  })),
-}));
-const WORKSPACE_BY_KEY = Object.fromEntries(
-  SEO_WORKSPACES.map((workspace) => [workspace.key, workspace]),
-);
-function defaultViewForWorkspace(key) {
-  return WORKSPACE_BY_KEY[key]?.sections?.[0]?.key || "dashboard";
-}
-// Retired views: an old link opens the dashboard. Actions, Quality, URLs and
-// Indexation left the screen on 2026-12-24 (unused; their server routes stay).
-const DASHBOARD_VIEWS = new Set([
-  "rankings",
-  "ai-overview",
-  "actions",
-  "content-qa",
-  "url-intel",
-  "indexation",
-]);
-
 // ── Stub tabs that fetch from existing endpoints ──
 function SyncHealthCard() {
   return (
@@ -2057,11 +1960,10 @@ function CitationsPanel({ data, canRunSeoActions, editor }) {
   );
 }
 
-function BacklinksTab() {
+function BacklinksTab({ subTab }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
-  const [subTab, setSubTab] = useState("overview");
   const [llmDash, setLlmDash] = useState(null);
   const [llmError, setLlmError] = useState(false);
   const [llmScanning, setLlmScanning] = useState(false);
@@ -2142,51 +2044,11 @@ function BacklinksTab() {
   };
   return (
     <div className="flex flex-col [gap:16px]">
-      {/* Sub-tabs */}
-      <div className="flex flex-col items-stretch [gap:8px]">
-        {" "}
-        <div className="seo-sub-tabs flex w-full [justify-content:safe_center] [&>button]:shrink-0 [gap:4px] overflow-x-auto">
-          {[
-            {
-              key: "overview",
-              label: "Overview",
-            },
-            {
-              key: "citations",
-              label: "Citations",
-            },
-            {
-              key: "gaps",
-              label: "Gaps",
-            },
-            {
-              key: "llm",
-              label: "Mentions",
-            },
-            {
-              key: "prospects",
-              label: "Outreach",
-            },
-            {
-              key: "agent",
-              label: "Agent",
-            },
-          ].map((t) => (
-            <Button
-              key={t.key}
-              onClick={() => setSubTab(t.key)}
-              className="whitespace-nowrap shrink-0" aria-pressed={subTab === t.key}
-            >
-              {t.label}
-            </Button>
-          ))}
-        </div>{" "}
-        {canRunSeoActions && (
-          <Button onClick={handleScan} disabled={scanning} className="self-end">
-            {scanning ? "Scanning..." : "Scan Backlinks"}
-          </Button>
-        )}{" "}
-      </div>
+      {canRunSeoActions && (
+        <Button onClick={handleScan} disabled={scanning} className="self-end">
+          {scanning ? "Scanning..." : "Scan Backlinks"}
+        </Button>
+      )}
       <BacklinkStatsRow data={data} />
       {subTab === "overview" && (
         <BacklinkOverviewPanel data={data} sevColor={sevColor} />
@@ -6921,69 +6783,32 @@ function SiteAuditTab() {
 
 // ── Main Page ──
 
+// Views with nothing of their own to pass in. Dashboard and Links render below.
+const VIEW_PANELS = {
+  advisor: AdvisorTab,
+  "rankings-monitor": RankingsMonitorTab,
+  "refresh-audit": RefreshAuditTab,
+  "geo-grid": GeoGridTab,
+  analytics: AnalyticsTab,
+  "by-site": BySiteTab,
+  "site-audit": SiteAuditTab,
+};
+
 export default function SEOPage() {
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
-  const requestedWorkspace = searchParams.get("workspace");
-  const requestedView = searchParams.get("view");
-  const workspace = Object.hasOwn(WORKSPACE_BY_KEY, requestedWorkspace) && !DASHBOARD_VIEWS.has(requestedView)
-    ? requestedWorkspace
-    : "command";
-  const [activeViews, setActiveViews] = useState(() =>
-    Object.fromEntries(
-      SEO_WORKSPACES.map((item) => [
-        item.key,
-        defaultViewForWorkspace(item.key),
-      ]),
-    ),
-  );
-  const activeWorkspace = WORKSPACE_BY_KEY[workspace] || SEO_WORKSPACES[0];
-  const activeView = activeWorkspace.sections.some(
-    (section) => section.key === requestedView,
-  )
-    ? requestedView
-    : defaultViewForWorkspace(workspace);
-
-  useEffect(() => {
-    setActiveViews((prev) =>
-      prev[workspace] === activeView
-        ? prev
-        : { ...prev, [workspace]: activeView },
-    );
-  }, [activeView, workspace]);
-
-  function handleWorkspaceChange(key) {
-    if (!Object.hasOwn(WORKSPACE_BY_KEY, key) || key === workspace) return;
-    const nextView = activeViews[key] || defaultViewForWorkspace(key);
-    const next = new URLSearchParams(searchParams);
-    next.set("workspace", key);
-    next.set("view", nextView);
+  const { view, linksTab } = resolveSeoView(searchParams);
+  // An old or mistyped link opens a view its address does not name: record
+  // the view on screen, not the address.
+  useRenderedTabBeacon("/admin/seo", seoUsageTab({ view, linksTab }), [searchParams]);
+  const open = (nextView, nextLinksTab) =>
     navigate({
       pathname: location.pathname,
-      search: `?${next.toString()}`,
+      search: seoSearch(searchParams, nextView, nextLinksTab),
       hash: location.hash,
     });
-  }
-  function handleViewChange(key) {
-    if (
-      key === activeView ||
-      !activeWorkspace.sections.some((section) => section.key === key)
-    )
-      return;
-    setActiveViews((prev) => ({
-      ...prev,
-      [workspace]: key,
-    }));
-    const next = new URLSearchParams(searchParams);
-    next.set("workspace", workspace);
-    next.set("view", key);
-    navigate({
-      pathname: location.pathname,
-      search: `?${next.toString()}`,
-      hash: location.hash,
-    });
-  }
+  const Panel = VIEW_PANELS[view];
   return (
     <UiSurface
       density="comfortable"
@@ -6993,18 +6818,16 @@ export default function SEOPage() {
       <AdminCommandHeader
         title="SEO"
         icon={Search}
-        sections={SEO_WORKSPACES}
-        activeKey={workspace}
-        onSectionChange={handleWorkspaceChange}
+        sections={SEO_SECTIONS}
+        activeKey={view}
+        onSectionChange={(key) => key !== view && open(key)}
         ariaLabel="SEO section"
-        navGridClassName="grid-cols-2 md:grid-cols-3 xl:grid-cols-6"
-        secondarySections={activeWorkspace.sections.length > 1 ? activeWorkspace.sections : []}
-        secondaryActiveKey={activeView}
-        onSecondaryChange={handleViewChange}
-        secondaryAriaLabel={`${activeWorkspace.label} SEO view`}
-        secondaryNavGridClassName="grid-cols-2 md:grid-cols-3 xl:grid-cols-5"
+        secondarySections={view === "backlinks" ? LINKS_SECTIONS : []}
+        secondaryActiveKey={linksTab}
+        onSecondaryChange={(key) => key !== linksTab && open("backlinks", key)}
+        secondaryAriaLabel="Links section"
       />
-      {activeView === "dashboard" && (
+      {view === "dashboard" && (
         <Suspense
           fallback={
             <div className="text-ink-secondary [padding:40px] text-center">
@@ -7015,14 +6838,8 @@ export default function SEOPage() {
           <SEODashboardPage />
         </Suspense>
       )}
-      {activeView === "advisor" && <AdvisorTab />}
-      {activeView === "rankings-monitor" && <RankingsMonitorTab />}
-      {activeView === "backlinks" && <BacklinksTab />}
-      {activeView === "refresh-audit" && <RefreshAuditTab />}
-      {activeView === "geo-grid" && <GeoGridTab />}
-      {activeView === "analytics" && <AnalyticsTab />}
-      {activeView === "by-site" && <BySiteTab />}
-      {activeView === "site-audit" && <SiteAuditTab />}
+      {view === "backlinks" && <BacklinksTab subTab={linksTab} />}
+      {Panel && <Panel />}
     </MobileActionScope></UiSurface>
   );
 }

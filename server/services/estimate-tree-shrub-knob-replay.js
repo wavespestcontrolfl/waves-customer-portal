@@ -645,8 +645,11 @@ function termiteKnobSignalForReplay(estData = {}) {
     const knob = (key) => (Number.isFinite(Number(stamp[key])) ? Number(stamp[key]) : PRE_STAMP_TERMITE_INSTALL_KNOBS[key]);
     const planKnobs = (stored.plan === 'annual_protection' || stored.plan === 'annual_monitoring')
       ? {
-        plan: stored.plan, setupPerStation: knob('setupPerStation'), annualBase: knob('annualBase'),
-        annualStep: knob('annualStep'), bracketStations: knob('bracketStations'), bracketFloor: knob('bracketFloor'),
+        // Verbatim: the engine checks each one and gives a missing key the code default (setup: flat).
+        plan: stored.plan, setupPerStation: stamp.setupPerStation,
+        setupFirstStations: stamp.setupFirstStations, setupPerStationAfter: stamp.setupPerStationAfter,
+        annualBase: stamp.annualBase, annualStep: stamp.annualStep,
+        bracketStations: stamp.bracketStations, bracketFloor: stamp.bracketFloor,
         ...(stored.plan === 'annual_protection' ? {
           coverageMonths: stored.planTerms?.coverageMonths, visitsPerYear: stored.planTerms?.visitsPerYear,
           label: stored.planLabel,

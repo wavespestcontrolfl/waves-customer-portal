@@ -2,8 +2,8 @@
 // The slides of the two cards in Quotes, from /admin/leads/analytics/speed and /admin/estimates/results
 // (server/services/quote-charts.js). Pure: no React, no fetches. A slide's shape is in SliderCard.jsx.
 import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT } from "../../../components/dashboard/chartPrimitives";
-import { money } from "../dashboard/key-numbers";
-import { blank, compact, monthColumn, sum } from "../dashboard/money-cards";
+import { blankSlide, money } from "../dashboard/key-numbers";
+import { compact, monthColumn, sum } from "../dashboard/money-cards";
 
 const SHOWN = 6;
 const pct = (part, whole) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
@@ -19,9 +19,8 @@ const shortTime = (minutes) => duration(minutes).replace(/ (m|h|d).*/, "$1");
 
 function speedByMonth(months) {
   const now = months[months.length - 1];
-  const answer = now.minutes == null ? { value: "—", sub: "no first contact recorded this month" } : { value: duration(now.minutes), sub: "typical time to first contact this month" };
   return {
-    name: "Speed", ...answer, chart: "Typical time to first contact by month",
+    name: "Speed", say: now.minutes == null ? "No first contact yet this month" : `${duration(now.minutes)} to first contact`, sub: "Typical time to first contact by month",
     columns: months.map((m) => ({
       ...monthColumn(m.month, m === now), value: m.minutes == null ? "—" : duration(m.minutes), sub: m.leads ? `typical, from ${count(m.leads, "lead")}` : "no first contact recorded",
       text: m.minutes == null ? "—" : shortTime(m.minutes), bars: [{ from: 0, to: m.minutes ?? 0, color: m === now ? CHART_BAR : CHART_BAR_SOFT }],
@@ -30,11 +29,11 @@ function speedByMonth(months) {
 }
 
 function reached({ cohort, reachedWithin, reachedLater, neverReached, notJudged, withinMinutes }, days) {
-  if (!cohort) return { name: "Reached", value: "—", sub: `no leads in the last ${days} days` };
+  if (!cohort) return { name: "Reached", say: "No leads yet", sub: `Last ${days} days` };
   const row = (key, label, amount, color) => ({ key, label, amount, color, value: `${amount}` });
   return {
-    name: "Reached", value: `${pct(reachedWithin, cohort)}%`, sub: `of ${count(cohort, "lead")} heard from a person within ${withinMinutes} minutes, last ${days} days`,
-    chart: "Leads by whether a person reached them", whole: cohort, note: notJudged > 0 && `${count(notJudged, "lead")} left out: the time is unclear`,
+    name: "Reached", say: `${pct(reachedWithin, cohort)}% reached within ${withinMinutes} minutes`, sub: `${count(cohort, "lead")} by how soon a person reached them, last ${days} days`,
+    whole: cohort, note: notJudged > 0 && `${count(notJudged, "lead")} left out: the time is unclear`,
     rows: [row("within", `Within ${withinMinutes} minutes`, reachedWithin, CHART_BAR), row("later", "Later", reachedLater, CHART_BAR_SOFT), row("never", "Not reached", neverReached, CHART_ALERT)],
   };
 }
@@ -42,12 +41,11 @@ function reached({ cohort, reachedWithin, reachedLater, neverReached, notJudged,
 const SPEED_LABELS = { min15: "Within 15 minutes", hour: "15 minutes to 1 hour", day: "1 hour to 1 day", later: "Over a day" };
 function bookedBySpeed(groups) {
   const all = sum(groups, (g) => g.leads);
-  if (!all) return { name: "Booked", value: "—", sub: "no first contact recorded in the last 12 months" };
+  if (!all) return { name: "Booked", say: "No first contact yet", sub: "Last 12 months" };
   const [fast] = groups;
-  const lead = fast.leads ? { value: `${pct(fast.won, fast.leads)}%`, sub: "of leads contacted within 15 minutes booked, last 12 months" }
-    : { value: `${pct(sum(groups, (g) => g.won), all)}%`, sub: "of contacted leads booked, last 12 months" };
+  const say = fast.leads ? `${pct(fast.won, fast.leads)}% book when contacted fast` : `${pct(sum(groups, (g) => g.won), all)}% of contacted leads book`;
   return {
-    name: "Booked", ...lead, chart: "Share of leads booked by time to first contact", whole: 100,
+    name: "Booked", say, sub: "Share of leads booked by time to first contact, last 12 months", whole: 100,
     rows: groups.map((g, i) => ({
       key: g.key, label: SPEED_LABELS[g.key], amount: pct(g.won, g.leads), color: i === 0 ? CHART_BAR : CHART_BAR_SOFT, value: g.leads ? `${pct(g.won, g.leads)}% of ${g.leads}` : "No leads",
     })),
@@ -55,7 +53,7 @@ function bookedBySpeed(groups) {
 }
 
 export function speedSlides(feed, error) {
-  if (!feed) return [blank("Speed", feed, error)];
+  if (!feed) return [blankSlide("Speed", feed, error)];
   return [speedByMonth(feed.months.slice(-SHOWN)), reached(feed.reach, feed.recentDays), bookedBySpeed(feed.booked)];
 }
 
@@ -73,22 +71,22 @@ function sideBySide(months, pick, format, text) {
 const OUTCOMES = [["Accepted", CHART_BAR], ["Expired", CHART_BAR_SOFT], ["Declined", CHART_ALERT]];
 
 function steps({ sent, viewed, accepted }, days) {
-  if (!sent) return { name: "Steps", value: "—", sub: `no estimates sent in the last ${days} days` };
+  if (!sent) return { name: "Steps", say: "No estimates sent yet", sub: `Last ${days} days` };
   const row = (label, amount, color) => ({ key: label, label, amount, color, value: label === "Sent" ? `${amount}` : `${amount} (${pct(amount, sent)}%)` });
   return {
-    name: "Steps", value: `${pct(accepted, sent)}%`, sub: `of the ${count(sent, "estimate")} sent in the last ${days} days ${accepted === 1 ? "is" : "are"} accepted so far`, chart: "Estimates sent, opened and accepted",
+    name: "Steps", say: `${pct(accepted, sent)}% accepted so far`, sub: `${count(sent, "estimate")} sent in the last ${days} days`,
     rows: [row("Sent", sent, CHART_BAR_SOFT), row("Opened", viewed, CHART_BAR_SOFT), row("Accepted", accepted, CHART_BAR)],
   };
 }
 
 export function resultSlides(feed, error) {
-  if (!feed) return [blank("Results", feed, error)];
+  if (!feed) return [blankSlide("Count", feed, error)];
   const months = feed.months.slice(-SHOWN);
   const now = months[months.length - 1];
   return [
-    { name: "Count", value: `${now.accepted.count}`, sub: `accepted this month, ${now.expired.count} expired, ${now.declined.count} declined`, chart: "Estimates accepted, expired and declined by month",
+    { name: "Count", say: `${now.accepted.count} accepted, ${now.expired.count + now.declined.count} lost this month`, sub: "Estimates accepted, expired and declined by month",
       columns: sideBySide(months, (o) => o.count, String, (won, lost) => `${won} / ${lost}`), legend: OUTCOMES },
-    { name: "Value", value: money(now.accepted.value), sub: `accepted this month, counting a year of each plan. ${money(now.expired.value + now.declined.value)} expired or declined`, chart: "Value of estimates accepted, expired and declined by month",
+    { name: "Value", say: `${money(now.accepted.value)} accepted this month`, sub: "Estimate value by month, counting a year of each plan",
       columns: sideBySide(months, (o) => o.value, money, (won) => compact(won)), legend: OUTCOMES },
     steps(feed.steps, feed.recentDays),
   ];

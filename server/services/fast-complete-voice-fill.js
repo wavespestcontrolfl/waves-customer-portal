@@ -98,6 +98,7 @@ const UNITS_BY_MEASURE = Object.freeze({
   liquid: Object.freeze(['tsp', 'fl_oz', 'gal']),
   weight: Object.freeze(['g', 'oz', 'lb']),
   count: Object.freeze(['each']),
+  block: Object.freeze(['each']), // a bait block (client/src/lib/bait-blocks.js)
 });
 const ALL_UNITS = Object.freeze([...UNITS_BY_MEASURE.liquid, ...UNITS_BY_MEASURE.weight, ...UNITS_BY_MEASURE.count]);
 
@@ -133,6 +134,7 @@ const DRY_NAME_RE = /\b(granul\w*|dust|baits?|blox|pellets?|wsg|wdg|wg|wp|df|sg)
 const regexRule = (re, measure) => (text) => (re.test(text) ? measure : null);
 const MEASURE_RULES = [
   [['name', 'category', 'formulation'], regexRule(GEL_RE, 'weight')],
+  [['unit_weight_oz', 'inventory_unit'], regexRule(/^(?=.*[1-9])[\d.]+ (lb|pound|oz|ounce)s?$/i, 'block')],
   [['inventory_unit'], unitMeasure],
   [['usual_unit'], unitMeasure],
   [['default_unit'], unitMeasure],
@@ -1243,6 +1245,12 @@ function unitVerdict(spoken, unit, product) {
 function productAmount(raw, product, heard, unclear, world) {
   const none = { amount: null, unit: '' };
   const parsed = amountValue(raw.amount);
+  // Bait goes out so many blocks to a station, and a note can hold either number. A bait count is
+  // never read out of a note: the tech enters it, or answers "eight blocks" when asked.
+  if (product.measure === 'block') {
+    if (parsed.value !== undefined) pushUnclear(unclear, heard, 'amount_said_not_filled');
+    return none;
+  }
   if (parsed.reason) pushUnclear(unclear, heard, parsed.reason);
   if (parsed.value === undefined) {
     // a dose the tech said for this product that the model left blank is a Check
@@ -1382,8 +1390,8 @@ function governingWords(mention, world) {
 }
 
 function productSameAsLast(raw, amount, heard, transcript, unclear, product, world) {
-  // a spoken number wins over the flag
-  if (raw.sameAsLast !== true || amount !== null) return false;
+  // a spoken number wins over the flag; a bait count is left to the tech (productAmount), last visit's too
+  if (raw.sameAsLast !== true || amount !== null || product.measure === 'block') return false;
   // Read from the sentence where THIS product is named, never from the quote: a
   // stitched quote ("Taurus, same as last time" / "same as last time, Taurus") could
   // borrow the phrase from another product's sentence.

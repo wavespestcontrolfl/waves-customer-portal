@@ -99,7 +99,7 @@ const EVAL_FAMILY = Object.freeze([
  * `timeout_budget_exhausted`, `openai_incomplete`, `empty_json`, `empty_text`,
  * `error`, validator rejection messages such as `banned:...`) plus the
  * per-lane validator codes: `extraction_schema_invalid` (call extraction),
- * `research_schema_invalid` (call research), `missing_is_service_claim`
+ * `missing_is_service_claim`
  * (footprint claim), `unmappable_screen` (job screen), `invalid_sms_draft`
  * (admin SMS draft), `no_json` / `findings_not_array` / `finding_not_object`
  * (compliance gate), `empty_response`. A reply that hit the token budget

@@ -5836,33 +5836,45 @@ function termiteProgramAnnualCostForStations(stations, system = TERMITE.defaultS
 // forged or corrupted stamp, never a saved config; it is ignored and the live
 // value (or default) prices instead. The engine is the dollar authority: a
 // replay stamp may pin WHICH saved constants price a quote, never invent
-// amounts the config could not hold.
+// amounts the config could not hold. A stamped yearly quote missing a key takes
+// the code default, never the live setting: a settings edit cannot move it.
+// setupPerStationAfter has no default of its own: unless all three setup values are usable, every station is at setupPerStation.
 const TERMITE_ANNUAL_PLAN_KNOBS = Object.freeze([
-  ['setupPerStation', 30], ['annualBase', 249], ['annualStep', 50], ['bracketStations', 5], ['bracketFloor', 10],
+  ['setupPerStation', 30], ['setupFirstStations', 8], ['setupPerStationAfter', null],
+  ['annualBase', 249], ['annualStep', 50], ['bracketStations', 5], ['bracketFloor', 10],
 ]);
 const TERMITE_ANNUAL_PLAN_MODES = new Set(['annual_protection', 'annual_monitoring']);
 function resolveTermiteAnnualPlanBasis(knobs) {
-  const live = TERMITE.annualPlan || {};
-  const bounds = TERMITE.annualPlanBounds || {};
-  const snap = TERMITE_ANNUAL_PLAN_MODES.has(knobs?.plan) ? knobs : null;
+  const { annualPlan: live, annualPlanBounds: bounds } = TERMITE;
+  // An empty snapshot is a saved quote that kept only its inputs: older than any settings change, like its 15 ft count.
+  const snap = TERMITE_ANNUAL_PLAN_MODES.has(knobs?.plan) || (knobs && Object.keys(knobs).length === 0) ? knobs : null;
+  const stampedCount = (key, max, fallback) => {
+    const n = Number(snap?.[key]);
+    if (Number.isInteger(n) && n >= 1 && n <= max) return n;
+    return Number(live[key]) > 0 ? Number(live[key]) : fallback;
+  };
   const basis = {
-    visitsPerYear: Number.isInteger(Number(snap?.visitsPerYear)) && Number(snap.visitsPerYear) >= 1 && Number(snap.visitsPerYear) <= 24
-      ? Number(snap.visitsPerYear) : (Number(live.visitsPerYear) > 0 ? Number(live.visitsPerYear) : 1),
-    coverageMonths: Number.isInteger(Number(snap?.coverageMonths)) && Number(snap.coverageMonths) >= 1 && Number(snap.coverageMonths) <= 120
-      ? Number(snap.coverageMonths) : (Number(live.coverageMonths) > 0 ? Number(live.coverageMonths) : 12),
+    visitsPerYear: stampedCount('visitsPerYear', 24, 1),
+    coverageMonths: stampedCount('coverageMonths', 120, 12),
     label: typeof snap?.label === 'string' && snap.label.trim() && snap.label.length <= 120
       ? snap.label : (live.label || 'Subterranean Termite Protection'),
   };
+  const source = snap || live;
   for (const [key, fallback] of TERMITE_ANNUAL_PLAN_KNOBS) {
     const { min = 0, max = Infinity, integer = false } = bounds[key] || {};
-    const accept = (v) => {
-      const n = Number(v);
-      return Number.isFinite(n) && n >= min && n <= max && (!integer || Number.isInteger(n));
-    };
-    const stamped = snap && accept(snap[key]) ? Number(snap[key]) : null;
-    basis[key] = stamped ?? (accept(live[key]) ? Number(live[key]) : fallback);
+    // Numbers only: Number(null), Number('') and Number(true) would read as 0 and 1.
+    const accept = (v) => Number.isFinite(v) && v >= min && v <= max && (!integer || Number.isInteger(v));
+    basis[key] = accept(source[key]) ? source[key] : fallback;
   }
+  const slides = ['setupPerStation', 'setupFirstStations'].every((key) => basis[key] === source[key]);
+  basis.setupPerStationAfter = (slides && basis.setupPerStationAfter) || basis.setupPerStation;
   return basis;
+}
+
+// Station setup (owner 2026-12-24 "ok good"): one rate for the first stations, another for each one after them.
+function termiteSetupFeeForStations(stations, plan) {
+  const first = Math.min(stations, plan.setupFirstStations);
+  return Math.round(first * plan.setupPerStation + (stations - first) * plan.setupPerStationAfter);
 }
 
 // annual = base + step × max(0, ceil((stations − floor) / bracket)) — whole dollars.
@@ -5884,7 +5896,7 @@ function termiteAnnualPlanFeeForStations(stations, plan = resolveTermiteAnnualPl
 const billedMargin = (billed, cost) => (billed > 0 ? (billed - cost) / billed : 0);
 function resolveAnnualTermiteProgram({ mode, annualPlan, stations, installCost }) {
   const isProtection = mode === 'annual_protection';
-  const setupFee = Math.round(stations * annualPlan.setupPerStation);
+  const setupFee = termiteSetupFeeForStations(stations, annualPlan);
   const annualFee = termiteAnnualPlanFeeForStations(stations, annualPlan);
   return {
     plan: mode,
@@ -5904,10 +5916,13 @@ function resolveAnnualTermiteProgram({ mode, annualPlan, stations, installCost }
         planLabel: annualPlan.label,
         planTerms: { coverageMonths: annualPlan.coverageMonths, visitsPerYear: annualPlan.visitsPerYear, retreatOnly: true, subterraneanOnly: true, renewal: 'annual' },
       } : {}),
-      setup: { price: setupFee, perStation: annualPlan.setupPerStation, stations, tierDiscountable: false },
+      setup: {
+        price: setupFee, perStation: annualPlan.setupPerStation, stations, tierDiscountable: false,
+        firstStations: annualPlan.setupFirstStations, perStationAfter: annualPlan.setupPerStationAfter,
+      },
       annualFee,
     },
-    planKnobs: { plan: mode, setupPerStation: annualPlan.setupPerStation, annualBase: annualPlan.annualBase, annualStep: annualPlan.annualStep, bracketStations: annualPlan.bracketStations, bracketFloor: annualPlan.bracketFloor },
+    planKnobs: { plan: mode, ...Object.fromEntries(TERMITE_ANNUAL_PLAN_KNOBS.map(([key]) => [key, annualPlan[key]])) },
   };
 }
 
