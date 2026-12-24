@@ -405,7 +405,7 @@ export const MESSAGE_BOX_MAX_HEIGHT = 240;
 
 // A dialog opened from the box (Quick Links, Analyze photos) belongs to it. A
 // dialog the box itself sits in, such as a customer record, does not.
-function inOwnDialog(box, target) {
+export function inOwnDialog(box, target) {
   const dialog = target.closest?.('[role="dialog"]');
   return Boolean(dialog && !dialog.contains(box));
 }

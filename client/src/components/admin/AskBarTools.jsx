@@ -10,7 +10,7 @@ import { ArrowUp, Plus } from 'lucide-react';
 // home" note uses them too: its arrow saves, and a home whose photos cannot be
 // reached gets no plus (no `addAttachments`). The Messages box puts its own
 // buttons before the plus (`extra`).
-export default function AskBarTools({ shown, hasText, busy, attaching, addAttachments, onSend, sendLabel = 'Ask', extra, children }) {
+export default function AskBarTools({ shown, hasText, busy, attaching, addAttachments, onSend, sendLabel = 'Ask', extra, children, accept = 'image/*', addLabel = 'Add a photo' }) {
   const fileInputRef = useRef(null);
   const canSend = Boolean(onSend && hasText);
   const onFiles = (e) => {
@@ -25,11 +25,11 @@ export default function AskBarTools({ shown, hasText, busy, attaching, addAttach
       {extra}
       {addAttachments && (
         <button type="button" className="ui-mic u-focus-ring" style={{ '--mic-size': '38px' }} disabled={attaching}
-          title="Add a photo" aria-label="Add a photo" onClick={() => fileInputRef.current?.click()}>
+          title={addLabel} aria-label={addLabel} onClick={() => fileInputRef.current?.click()}>
           <Plus size={22} aria-hidden />
         </button>
       )}
-      <input ref={fileInputRef} type="file" accept="image/*" multiple hidden onChange={onFiles} />
+      <input ref={fileInputRef} type="file" accept={accept} multiple hidden onChange={onFiles} />
       <span className="ask-bar__mic" hidden={canSend}>{children}</span>
       {canSend && (
         <button type="button" className="ui-mic u-focus-ring" style={{ '--mic-size': '38px' }} disabled={busy}

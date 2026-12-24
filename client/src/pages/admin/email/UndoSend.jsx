@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import { useEffect, useState } from "react";
-import { Button } from "../../../components/ui/Button";
+import "../../../components/tech/tech-field.css";
 
 function SecondsLeft({ until }) {
   const [now, setNow] = useState(Date.now);
@@ -9,17 +9,19 @@ function SecondsLeft({ until }) {
     return () => clearInterval(tick);
   }, []);
   // Hidden from screen readers, which would read out every second.
-  return <span aria-hidden className="u-nums"> in {Math.max(1, Math.ceil((until - now) / 1000))}s</span>;
+  return <span aria-hidden className="u-nums">in {Math.max(1, Math.ceil((until - now) / 1000))}s</span>;
 }
 
-// Over the page, so Undo is in reach wherever it is scrolled. On a phone it sits above the
-// Reply button and the strip at the bottom of the screen that takes no taps. It stays inside
-// its screen, not on the body, so Tab reaches it from an open visit sheet too.
-export default function UndoSend({ editor }) {
+// The green strip Schedule shows for a finished stop. It stays under the top bar wherever the page
+// is scrolled, and inside its screen, not on the body, so Tab reaches it from an open visit sheet too.
+export default function UndoSend({ editor, nameFor }) {
   const { held, sendingNow, undoSend } = editor;
   if (!held && !sendingNow) return null;
-  return <div className="fixed inset-x-4 bottom-[200px] z-[1001] mx-auto flex min-h-11 max-w-sm items-center justify-between gap-3 rounded-md border-hairline border-zinc-300 bg-white p-3 text-ui-body text-ink-primary md:bottom-6">
-    <span role="status">{held ? <>Sending<SecondsLeft key={held.until} until={held.until} /></> : "Sending…"}</span>
-    {held && <Button onClick={undoSend}>Undo</Button>}
+  return <div className="tech-field fixed inset-x-4 z-[1001] mx-auto max-w-xl" style={{ top: "calc(env(safe-area-inset-top, 0px) + 56px)" }}>
+    <div className="tf-open-row tf-hold-pill tf-hold-pill--finished">
+      <strong role="status" className="min-w-0 truncate">{held ? `Sending to ${nameFor?.(held.slot) || held.to}` : "Sending…"}</strong>
+      {held && <span className="flex shrink-0 items-center"><SecondsLeft key={held.until} until={held.until} />
+        <button type="button" className="tf-hold-pill-undo" onClick={undoSend}>Undo</button></span>}
+    </div>
   </div>;
 }
