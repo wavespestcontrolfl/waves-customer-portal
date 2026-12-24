@@ -71,7 +71,7 @@ postgres('first visit check (real queries and route)', () => {
     expect(await tap(id, true)).toMatchObject({ status: 200, wrongHouse: true });
     const [bell, ...more] = await bells(id);
     expect(more).toEqual([]);
-    expect(bell).toMatchObject({ link: `/admin/schedule?appointment=${id}`, done_at: null });
+    expect(bell).toMatchObject({ link: `/admin/schedule?appointment=${id}&date=${etDateString()}`, done_at: null });
     expect(await rows(id)).toEqual(['tech_wrong_house']);
     expect(await marks(id)).toEqual([{ first: true, wrong: true }]);
     expect(await db('scheduled_services').where({ id }).first()).toEqual(before);
@@ -95,6 +95,26 @@ postgres('first visit check (real queries and route)', () => {
     expect(await tap(id, false)).toMatchObject({ status: 200, wrongHouse: false });
     expect((await bells(id)).filter((b) => !b.done_at)).toEqual([]);
     expect(await rows(id)).toEqual(['tech_wrong_house', 'tech_wrong_house_undone']);
+  });
+
+  test('a report that could not be saved leaves no office alert behind', async () => {
+    const id = await visit();
+    const save = jest.spyOn(require('../services/audit-log'), 'recordAuditEvent').mockRejectedValueOnce(new Error('fixture: not saved'));
+    expect(await tap(id, true)).toMatchObject({ status: 503, error: 'The office alert did not go through. Call the office.' });
+    save.mockRestore();
+    expect((await bells(id)).filter((b) => !b.done_at)).toEqual([]);
+    expect(await marks(id)).toEqual([{ first: true, wrong: false }]);
+    expect(await tap(id, true)).toMatchObject({ status: 200, wrongHouse: true });
+    expect((await bells(id)).filter((b) => !b.done_at)).toHaveLength(1);
+  });
+
+  test('Undo closes a bell that is on even when no report was saved', async () => {
+    const id = await visit();
+    await tap(id, true);
+    await db('audit_log').where({ resource_id: id }).del();
+    expect(await tap(id, false)).toMatchObject({ status: 200, wrongHouse: false });
+    expect((await bells(id)).filter((b) => !b.done_at)).toEqual([]);
+    expect(await rows(id)).toEqual([]);
   });
 
   test("another technician's stop is refused", async () => {

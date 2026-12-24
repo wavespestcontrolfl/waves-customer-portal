@@ -208,7 +208,7 @@ router.post('/wrong-house', async (req, res, next) => {
     if (!UUID_RE.test(serviceId) || typeof wrong !== 'boolean') return res.status(400).json({ error: 'Choose a visit first.' });
     const { technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
     const visit = await technicianCurrentVisitFilter(req, db('scheduled_services').where({ 'scheduled_services.id': serviceId }))
-      .first('scheduled_services.id', 'scheduled_services.customer_id');
+      .first('scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.scheduled_date');
     if (!visit) return res.status(404).json({ error: 'This stop is not on your route.' });
     const saved = await require('../services/first-visit-check').setWrongHouse({ visit, wrong, actorId: req.technicianId });
     if (!saved.ok) return res.status(503).json({ error: wrong ? 'The office alert did not go through. Call the office.' : 'The office alert is still on. Tap Undo again.' });

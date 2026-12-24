@@ -9,10 +9,11 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
-const { recordAuditEvent } = require('./audit-log');
+const audit = require('./audit-log');
 const { recordOwnerAlert } = require('./owner-alerts');
 const { effectiveServiceAddress } = require('./stamped-address');
 const { sameDoor } = require('./address-ask-notice');
+const { dateOnly } = require('./visit-groups');
 
 const REPORTED = 'tech_wrong_house';
 const UNDONE = 'tech_wrong_house_undone';
@@ -53,28 +54,36 @@ async function markFirstVisits(rows, { dbh = db } = {}) {
   return rows;
 }
 
-/** The button and its Undo. Tapping twice changes nothing. */
+const closeBell = (id) => require('./ops-digest').resolveOpsDigest({
+  key: `owner-alert:${ALERT}`, dedupeKey: alertKey(id), resolvedBy: 'technician-undo', throwOnError: true,
+});
+
+/** The button and its Undo. Tapping twice changes nothing. ok: false = the bell and the record do not agree yet; tap again. */
 async function setWrongHouse({ visit, wrong, actorId }) {
   const id = String(visit.id);
-  if ((await reportedVisits(db, [id])).has(id) === wrong) return { ok: true, wrongHouse: wrong };
-  const record = () => recordAuditEvent({
+  const reported = (await reportedVisits(db, [id])).has(id);
+  if (wrong && reported) return { ok: true, wrongHouse: true };
+  const record = () => audit.recordAuditEvent({
     action: wrong ? REPORTED : UNDONE, actor_type: 'technician', actor_id: actorId, resource_type: 'scheduled_service', resource_id: id, critical: true,
   });
   if (!wrong) {
-    // The bell closes first: until it does, the report stands and Undo can be tapped again.
-    try {
-      await require('./ops-digest').resolveOpsDigest({ key: `owner-alert:${ALERT}`, dedupeKey: alertKey(id), resolvedBy: 'technician-undo', throwOnError: true });
-    } catch { return { ok: false }; }
-    await record();
+    // The bell closes first, report or not: until it does, the report stands and Undo can be tapped again.
+    try { await closeBell(id); } catch { return { ok: false }; }
+    if (reported) await record();
     return { ok: true, wrongHouse: false };
   }
   const rang = await recordOwnerAlert(ALERT, {
     action: 'a technician is at the wrong house', why: 'First visit: call the technician, then fix the address on the visit.',
-    link: `/admin/schedule?appointment=${encodeURIComponent(id)}`, subject: { type: 'visit', id },
+    link: `/admin/schedule?appointment=${encodeURIComponent(id)}&date=${dateOnly(visit.scheduled_date)}`, subject: { type: 'visit', id },
     dedupeKey: alertKey(id), itemKeys: [id], metadata: { customerId: visit.customer_id },
   });
   if (!rang?.ok) return { ok: false };
-  await record();
+  try { await record(); } catch (err) {
+    // No record, no Undo: take the bell back, so the technician calls or taps again.
+    logger.warn(`[first-visit-check] report not saved: ${err.code || err.name}`);
+    await closeBell(id).catch(() => {});
+    return { ok: false };
+  }
   return { ok: true, wrongHouse: true };
 }
 
