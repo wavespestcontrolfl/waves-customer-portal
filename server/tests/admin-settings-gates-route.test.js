@@ -279,7 +279,7 @@ describe('GET /api/admin/settings/gates', () => {
     expect(res.headers.get('cache-control')).toBe('no-store');
     const body = await res.json();
     expect(body.gates.length).toBe(listGates().length);
-    expect(Object.keys(body.gates[0]).sort()).toEqual(['description', 'flippable', 'inverted', 'name', 'notFlippableReason', 'readByCode', 'readsOn', 'set', 'summary', 'value']);
+    expect(Object.keys(body.gates[0]).sort()).toEqual(['description', 'flippable', 'inverted', 'name', 'notFlippableReason', 'readByCode', 'readsOn', 'set', 'summary', 'takesMode', 'value']);
     expect(body.flipAvailable).toBe(false);
   });
 });
