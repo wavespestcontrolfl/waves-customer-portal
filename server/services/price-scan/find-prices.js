@@ -156,15 +156,16 @@ function lessThanPaid(offer, paid) {
 }
 
 // What we pay SiteOne now, with its price per ounce when the invoice line is one container of a size it states.
-function paidFor({ name, title, uom, latest }) {
+// A generic bought under the brand's own product goes by its own name.
+function paidFor({ name, title, uom, generic, latest }) {
   const ounces = ouncesIn(title);
-  return { name, title, ...latest, perOz: ounces > 0 && isOneContainer({ title, uom, ounces }) ? latest.price / ounces : null };
+  return { name: name === title ? name : generic || name, title, ...latest, perOz: ounces > 0 && isOneContainer({ title, uom, ounces }) ? latest.price / ounces : null };
 }
 
 async function pricesFor(product, catalog, { conn, now, scoreVendorRows }) {
   const { products } = catalog;
   const score = scoreVendorRows || require('../../routes/admin-inventory').scoreVendorRows;
-  const [prices, generics, { items }] = await Promise.all([loadAllPrices(catalog, { conn, now }), loadGenerics(conn), loadItems({ conn, now, scoreVendorRows })]);
+  const [prices, generics, { items }] = await Promise.all([loadAllPrices(catalog, { conn, now }), loadGenerics(conn), loadItems({ conn, now, scoreVendorRows, eachSize: true })]);
   const byId = new Map(products.map((p) => [p.id, p]));
   const brands = brandsOf(product, generics, byId);
   const roots = [...brands, product]; // a generic is judged as the generic of its brands, before as a product of its own

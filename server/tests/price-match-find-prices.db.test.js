@@ -27,6 +27,18 @@ describeDb('finding a better price', () => {
   const keep = (productId, vendorId, amount, extra = {}) => keepPrices([{ product: { product_id: productId }, scan: { verified: [{
     vendor_id: vendorId, name: 'x', price: amount, quantity: '78 oz', availability: 'in_stock', source_url: `https://store.example/${amount}`, shipping: { amount: 0, basis: 'free' }, ...extra,
   }] } }], { conn: knex, now });
+  // One SiteOne invoice email with its read lines: [title, unit price].
+  const buy = async (number, day, lines) => {
+    const subtotal = lines.reduce((sum, [, dollars]) => sum + dollars, 0);
+    const [{ id }] = await knex('emails').insert({
+      gmail_id: randomUUID(), gmail_thread_id: randomUUID(), from_address: 'orders@siteone.com', received_at: new Date(`${day}T18:00:00Z`), subject: `SiteOne Confirmation : Invoice #${number}`, body_text: '',
+      authentication_results: 'mx.google.com; dkim=pass header.d=siteone.com; dmarc=pass header.from=siteone.com',
+    }).returning('id');
+    await knex('email_attachments').insert({ email_id: id, filename: 'invoice.pdf', is_invoice: true, extracted_data: JSON.stringify({
+      invoice_number: number, invoice_date: day, subtotal, tax: 7, total: subtotal + 7,
+      line_items: lines.map(([description, dollars]) => ({ description, quantity: 1, unit_price: dollars, total: dollars, uom: 'EA' })),
+    }) });
+  };
   const find = (ask) => findPrices(ask, { conn: knex, now });
   const offer = (found, dollars) => found.result.offers.find((o) => o.price === dollars);
   const bestOf = ({ result }) => result.offers.find((o) => o.id === result.best);
@@ -117,17 +129,6 @@ describeDb('finding a better price', () => {
   });
 
   test('says how much less each one is than the last price paid for the same size', async () => {
-    const buy = async (number, day, lines) => {
-      const subtotal = lines.reduce((sum, [, dollars]) => sum + dollars, 0);
-      const [{ id }] = await knex('emails').insert({
-        gmail_id: randomUUID(), gmail_thread_id: randomUUID(), from_address: 'orders@siteone.com', received_at: new Date(`${day}T18:00:00Z`), subject: `SiteOne Confirmation : Invoice #${number}`, body_text: '',
-        authentication_results: 'mx.google.com; dkim=pass header.d=siteone.com; dmarc=pass header.from=siteone.com',
-      }).returning('id');
-      await knex('email_attachments').insert({ email_id: id, filename: 'invoice.pdf', is_invoice: true, extracted_data: JSON.stringify({
-        invoice_number: number, invoice_date: day, subtotal, tax: 7, total: subtotal + 7,
-        line_items: lines.map(([description, dollars]) => ({ description, quantity: 1, unit_price: dollars, total: dollars, uom: 'EA' })),
-      }) });
-    };
     await buy('100000001-001', '2026-11-10', [['Zorvex SC 78 oz.', 95]]);
     await buy('100000002-001', '2026-12-10', [['Zorvex SC 78 oz.', 100]]);
     await price(ids.brand, ids.store, 30, { quantity: '20 oz' });
@@ -140,6 +141,15 @@ describeDb('finding a better price', () => {
     const later = await find({ q: 'Zorvex SC' });
     expect(later.result.paid.map((line) => line.price).sort()).toEqual([100, 90]);
     expect(offer(later, 99).lessThanPaid).toBe(-9);
+  });
+
+  test('a generic bought under the product of its brand goes by its own name', async () => {
+    await knex('vendor_pricing').where({ product_id: ids.brand }).update({ vendor_product_url: 'https://www.siteone.com/en/70001-quillmark-sc-termiticide-78-oz/p/1' });
+    await buy('100000001-001', '2026-12-16', [['Quillmark SC Termiticide 78 oz.', 88]]);
+    expect((await find({ q: 'Zorvex SC' })).result.paid).toMatchObject([{ name: 'Quillmark SC', price: 88 }]);
+    await buy('100000002-001', '2026-12-10', [['Zorvex SC 78 oz.', 100]]);
+    const paid = (await find({ q: 'Zorvex SC' })).result.paid.map((line) => [line.name, line.price]);
+    expect(paid.sort()).toEqual([['Quillmark SC Termiticide 78 oz.', 88], ['Zorvex SC 78 oz.', 100]]);
   });
 
   test('what SiteOne asked us later stands in for the saved price; another size, a case or an older read does not', async () => {

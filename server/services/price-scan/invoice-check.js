@@ -313,7 +313,7 @@ function summarizeItem(key, lines, { best, product, fromDay, history }) {
   const paid = (l) => (l ? { price: cents(l.unitPrice), on: l.paidOn } : null);
   const bestPrice = bestUnitPrice(latest, best);
   return {
-    key, productId: product ? product.id : null, name: product ? product.name : latest.title, title: latest.title,
+    key, productId: product ? product.id : null, name: product ? product.name : latest.title, title: latest.title, generic: latest.generic,
     titles: [...new Set(alike.map((l) => l.title))], uom: latest.uom || null, size: sizeKey(latest),
     latest: paid(latest), previous: paid(before[before.length - 1]), lowest: paid(lowest), first: paid(history.find(isAlike)),
     boughtInYear: sumOf(alike, (l) => l.quantity),
