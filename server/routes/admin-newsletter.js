@@ -622,51 +622,66 @@ router.post('/sends/:id/resume', async (req, res) => {
   }
 });
 
+// What Cancel schedule leaves the linked calendar week as. With
+// GATE_NEWSLETTER_AUTO_SEND on, or for an issue the switch queued (approved with
+// no approving email) even if it is off now, it skips the week instead of
+// returning it to 'drafted': a 'drafted' week gets a fresh proof from the 4:30 AM
+// catch-up, and that proof would queue the issue again (owner 2026-10-30, option A).
+const weekAfterCancel = (send) => (
+  (Boolean(send.proof_approved_at) && !send.proof_approval_email_id) || newsletterAutoSendLive() ? 'skipped' : 'drafted'
+);
+
+// The same answer for the Intelligence Bar's card: null when no week or planned
+// issue is linked, 'skipped' too for a planned issue, which is held.
+async function afterCancelSchedule(send) {
+  const week = await db('newsletter_calendar').where({ send_id: send.id }).first('id');
+  if (week) return weekAfterCancel(send);
+  const issue = send.newsletter_type === PEST_INSIDER_TYPE && await db('pest_insider_issues').where({ send_id: send.id }).first('id');
+  return issue ? 'skipped' : null;
+}
+
+// Return a scheduled row to draft. Also called in process by the Intelligence
+// Bar (services/intelligence-bar/newsletter-hold-tools.js). Answers { status, body }.
+async function cancelScheduledSend(sendId) {
+  const send = await db('newsletter_sends').where({ id: sendId }).first();
+  if (!send) return { status: 404, body: { error: 'not found' } };
+  if (send.status !== 'scheduled') return { status: 400, body: { error: 'not scheduled' } };
+  // One transaction: the send's return to draft, its calendar week and its planned issue's hold
+  // commit together (the send row first, the order the queueing locks them in). A failed write
+  // never leaves an issue queued under a draft that a retry would call "not scheduled".
+  const cancelled = await db.transaction(async (trx) => {
+    const reverted = await trx('newsletter_sends').where({ id: send.id, status: 'scheduled' }).update({
+      status: 'draft',
+      scheduled_for: null,
+      // Cancelling an approved schedule invalidates the approval (same as
+      // the PATCH and scheduler reverts): the draft must be re-proofed —
+      // stale fields would both block a fresh proof (the claim requires
+      // NULL proof_sent_at) and let a re-schedule ride the old approval.
+      proof_token: null,
+      proof_sent_at: null,
+      proof_approved_at: null,
+      proof_refused_at: null,
+      updated_at: new Date(),
+    });
+    if (!reverted) return false;
+    // Roll the linked calendar row back to match the send.
+    await trx('newsletter_calendar').where({ send_id: send.id }).update({ status: weekAfterCancel(send), updated_at: new Date() });
+    // A planned Waves Pest Insider issue is held, like a skipped week: the
+    // planner never proofs or queues it again.
+    if (send.newsletter_type === PEST_INSIDER_TYPE) {
+      await moveIssueForSend(send.id, ['drafted', 'scheduled'], 'held', { reason: 'Cancel schedule in History', database: trx });
+    }
+    return true;
+  });
+  if (!cancelled) return { status: 409, body: { error: 'scheduled send was already claimed; it was not cancelled' } };
+  return { status: 200, body: { success: true, send: await db('newsletter_sends').where({ id: send.id }).first() } };
+}
+
 // POST /api/admin/newsletter/sends/:id/cancel-schedule — return a scheduled row to draft
 router.post('/sends/:id/cancel-schedule', async (req, res, next) => {
   try {
-    const send = await db('newsletter_sends').where({ id: req.params.id }).first();
-    if (!send) return res.status(404).json({ error: 'not found' });
-    if (send.status !== 'scheduled') return res.status(400).json({ error: 'not scheduled' });
-    // One transaction: the send's return to draft, its calendar week and its planned issue's hold
-    // commit together (the send row first, the order the queueing locks them in). A failed write
-    // never leaves an issue queued under a draft that a retry would call "not scheduled".
-    const cancelled = await db.transaction(async (trx) => {
-      const reverted = await trx('newsletter_sends').where({ id: send.id, status: 'scheduled' }).update({
-        status: 'draft',
-        scheduled_for: null,
-        // Cancelling an approved schedule invalidates the approval (same as
-        // the PATCH and scheduler reverts): the draft must be re-proofed —
-        // stale fields would both block a fresh proof (the claim requires
-        // NULL proof_sent_at) and let a re-schedule ride the old approval.
-        proof_token: null,
-        proof_sent_at: null,
-        proof_approved_at: null,
-        proof_refused_at: null,
-        updated_at: new Date(),
-      });
-      if (!reverted) return false;
-      // Roll the linked calendar row back to 'drafted' to match the send. With
-      // GATE_NEWSLETTER_AUTO_SEND on, or for an issue the switch queued
-      // (approved with no approving email) even if it is off now, Cancel
-      // schedule skips the week instead: a 'drafted' week gets a fresh proof
-      // from the 4:30 AM catch-up, and that proof would queue the issue again
-      // (owner 2026-10-30, option A).
-      const autoQueued = Boolean(send.proof_approved_at) && !send.proof_approval_email_id;
-      await trx('newsletter_calendar').where({ send_id: send.id }).update({
-        status: (autoQueued || newsletterAutoSendLive()) ? 'skipped' : 'drafted',
-        updated_at: new Date(),
-      });
-      // A planned Waves Pest Insider issue is held, like a skipped week: the
-      // planner never proofs or queues it again.
-      if (send.newsletter_type === PEST_INSIDER_TYPE) {
-        await moveIssueForSend(send.id, ['drafted', 'scheduled'], 'held', { reason: 'Cancel schedule in History', database: trx });
-      }
-      return true;
-    });
-    if (!cancelled) return res.status(409).json({ error: 'scheduled send was already claimed; it was not cancelled' });
-    const updated = await db('newsletter_sends').where({ id: send.id }).first();
-    res.json({ success: true, send: updated });
+    const { status, body } = await cancelScheduledSend(req.params.id);
+    res.status(status).json(body);
   } catch (err) { next(err); }
 });
 
@@ -1376,3 +1391,5 @@ router.post('/subscribers/import-customers', reconcileCustomersHandler);
 router.post('/subscribers/reconcile-customers', reconcileCustomersHandler);
 
 module.exports = router;
+module.exports.cancelScheduledSend = cancelScheduledSend;
+module.exports.afterCancelSchedule = afterCancelSchedule;

@@ -13100,7 +13100,28 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "sgREI5KmLT1S-O8zicil5CZ2YRpFMfegs6lStxd6dUU",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "sgREI5KmLT1S-O8zicil5CZ2YRpFMfegs6lStxd6dUU",
+      "tools": [
+        "hold_newsletter"
+      ],
+      "domainOperation": "routes/admin-newsletter.js cancelScheduledSend",
+      "permission": "Owner login only (ibFullAccess); other admin logins and technicians never see or run the tool. Dark behind GATE_IB_NEWSLETTER_HOLD, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The issue, its subject, its time and what follows are pinned and derived again at Confirm.",
+      "inputsAndEffects": "The scheduled issue. The same return to draft, skipped week and held planned issue as the button.",
+      "review": "Owner 2026-12-24. Request traced against the Newsletter page handler.",
+      "verifiedScopes": [
+        "owner: stop a scheduled issue"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "sending, scheduling and resuming",
+          "reason": "Owner ruling: the bar never sends a newsletter."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-newsletter-hold-postgres.test.js"
+      ]
     },
     {
       "id": "4eab49b22a43cf7194b2d283",

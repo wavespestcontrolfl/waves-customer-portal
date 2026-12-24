@@ -176,6 +176,7 @@
  *   GATE_IB_PAYOUTS=true (the Intelligence Bar's send_payout and cancel_payout write tools, owner ruling 2026-12-24: the owner login can send Stripe money to the linked bank by running the Banking page's payout handlers (POST /admin/banking/payouts/standard and /instant) in process, or cancel a payout still pending, each on a confirm card (never owner-direct). Needs GATE_IB_PLATFORM. Read at call time via ibPayoutsLive(), strict 'true', dark by default; off = the tools are not offered and a forced call refuses, moving nothing.)
  *   GATE_IB_STAFF_LOGINS=true (the Intelligence Bar's staff_login write tool, owner ruling 2026-12-24: the owner login can add a technician, change the email a staff member signs in with, or turn a login off or back on, by running the Staff page's own handlers (POST, PUT and DELETE /admin/timetracking/technicians) in process, on a confirm card (never owner-direct). An email address must be typed in the message that asks for it, never spoken. Never the owner's own login, office access, pay or a PIN. Needs GATE_IB_PLATFORM. Read at call time — ibStaffLoginsLive())
  *   GATE_IB_STORE_ORDERS=true (the Intelligence Bar's price_store_order and buy_store_order write tools, owner ruling 2026-12-24: the owner login can run the two taps of the office's cart on Schedule (procurement/tech-cart.js orderOfficeCart and buyQuote), each on its own confirm card (never owner-direct). The first asks the store for its own total and buys nothing; the second approves exactly that total. SPENDS MONEY, so the owner flips it. Also needs GATE_OFFICE_CART_ORDERS and everything that one needs, and GATE_IB_PLATFORM. Read at call time — ibStoreOrdersLive())
+ *   GATE_IB_NEWSLETTER_HOLD=true (the Intelligence Bar's hold_newsletter write tool, owner ruling 2026-12-24: the owner login can stop a scheduled newsletter through Cancel schedule on the Newsletter page (routes/admin-newsletter.js cancelScheduledSend), always on a confirm card (never owner-direct). It never sends, schedules or resumes one. Needs GATE_IB_PLATFORM. Read at call time — ibNewsletterHoldLive())
  *   GATE_IB_BLOG_PUBLISH=true (the Intelligence Bar's open_blog_preview and publish_blog_post write tools, owner ruling 2026-12-24: the owner login can run the two steps of the Blog page's Publishing panel (routes/admin-content-v2.js openBlogPreview, astro-publisher.js mergeAstro), each on its own confirm card (never owner-direct). The first opens a preview and nothing goes live; the second puts it on the public website. Needs GATE_IB_PLATFORM. Read at call time — ibBlogPublishLive())
  *   GATE_IB_SOCIAL_POST=true (the Intelligence Bar's post_to_social write tool, owner ruling 2026-12-24: the owner login can post a text and an optional link on the company's Facebook, LinkedIn, Google and X pages through the Social page's own function (social-media.js publishToAll), always on a confirm card (never owner-direct). POSTS PUBLICLY. The SOCIAL_* switches and the pause apply. Needs GATE_IB_PLATFORM. Read at call time — ibSocialPostLive())
  *   GATE_IB_EN_ROUTE=true (the Intelligence Bar's mark_en_route write tool, owner ruling 2026-12-24: an admin can mark ONE of today's visits En route by running the Schedule page's status handler (PUT /admin/schedule/:id/status) in process, on a confirm card (never owner-direct). It MESSAGES THE CUSTOMER that their technician is on the way. Needs GATE_IB_PLATFORM. Read at call time via ibEnRouteLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, sending nothing.)
@@ -5215,6 +5216,12 @@ function ibStoreOrdersLive() {
   return process.env.GATE_IB_STORE_ORDERS === 'true' && gateEnvValue('GATE_IB_PLATFORM');
 }
 
+// GATE_IB_NEWSLETTER_HOLD read at CALL time: strict `=== 'true'`, dark, and it needs GATE_IB_PLATFORM. The Intelligence Bar's
+// hold_newsletter tool (services/intelligence-bar/newsletter-hold-tools.js). It never sends. Kill: unset.
+function ibNewsletterHoldLive() {
+  return process.env.GATE_IB_NEWSLETTER_HOLD === 'true' && gateEnvValue('GATE_IB_PLATFORM');
+}
+
 // GATE_IB_BLOG_PUBLISH read at CALL time: strict `=== 'true'`, dark, and it needs GATE_IB_PLATFORM. The Intelligence Bar's
 // open_blog_preview and publish_blog_post tools (services/intelligence-bar/blog-publish-tools.js). PUBLIC WEBSITE. Kill: unset.
 function ibBlogPublishLive() {
@@ -8173,6 +8180,7 @@ module.exports.ibInvoiceAmountsLive = ibInvoiceAmountsLive;
 module.exports.ibPayoutsLive = ibPayoutsLive;
 module.exports.ibStaffLoginsLive = ibStaffLoginsLive;
 module.exports.ibStoreOrdersLive = ibStoreOrdersLive;
+module.exports.ibNewsletterHoldLive = ibNewsletterHoldLive;
 module.exports.ibBlogPublishLive = ibBlogPublishLive;
 module.exports.ibSocialPostLive = ibSocialPostLive;
 module.exports.ibEnRouteLive = ibEnRouteLive;

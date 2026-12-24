@@ -70,6 +70,18 @@ module.exports = {
   },
   price_store_order: { ...storeOrder({ expected: { source: 'admin_order_screen', quote: 'asked', maxCents: null } }), ask: () => 'Ask SiteOne what the cart costs', input: () => ({ store: 'SiteOne' }) },
   buy_store_order: { ...storeOrder({ priced: 21400, expected: { source: 'cart_order', quote: null, maxCents: 21400 } }), ask: () => 'Buy the SiteOne order', input: () => ({ store: 'SiteOne' }) },
+  hold_newsletter: {
+    gates: ['GATE_IB_NEWSLETTER_HOLD'], ask: () => 'Hold the newsletter', input: (s) => ({ subject: s.send.subject }),
+    seed: async (cast) => {
+      const id = uuid();
+      const s = { send: { id, subject: `Fixture issue ${id.slice(0, 8)}`, status: 'scheduled', scheduled_for: new Date(Date.now() + 7 * 86400000), proof_approved_at: new Date() } };
+      await cast.db('newsletter_sends').insert(s.send);
+      cast.onRetire((db) => db('newsletter_sends').where({ id }).del());
+      return s;
+    },
+    read: (h, s) => h.db('newsletter_sends').where({ id: s.send.id }).first('status', 'scheduled_for', 'proof_approved_at', 'sent_at'),
+    expect: () => ({ status: 'draft', scheduled_for: null, proof_approved_at: null, sent_at: null }),
+  },
   open_blog_preview: {
     ...blogPost({}, (db) => [jest.spyOn(require('../../../services/content-astro/astro-publisher'), 'publishAstro').mockImplementation(async (id) => {
       await db('blog_posts').where({ id }).update({ astro_status: 'pr_open', astro_pr_number: 71 });
