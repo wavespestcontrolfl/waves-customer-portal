@@ -66,6 +66,14 @@ async function recordSoFar(conn) {
   return row.made ? `Of ${count(row.made, 'tie')} so far, people changed ${row.wrong || 'none'}.` : null;
 }
 
+// What staff found out at the gates, one line per neighborhood and answer. Never the code itself.
+async function gateCodesSince(conn, since) {
+  const rows = await conn('gate_code_results as r').join('neighborhood_access as e', 'e.id', 'r.neighborhood_access_id').join('neighborhoods as n', 'n.id', 'e.neighborhood_id')
+    .where('r.tried_at', '>', since).groupBy('n.id', 'n.name', 'r.worked').orderBy(['r.worked', 'n.name'])
+    .select('n.id', 'n.name', 'r.worked', conn.raw('count(DISTINCT e.id)::int AS codes'));
+  return rows.map((row) => ({ title: `${row.name}: ${count(row.codes, 'code')} ${row.worked ? 'worked' : 'did not work'}`, link: `/admin/dispatch?tab=gate-codes&neighborhood=${row.id}` }));
+}
+
 // Each alert this kind has rung, by pair: when it first rang, and whether a person marked it done.
 async function rungAlerts(conn, prefix) {
   const { rows } = await conn.raw(`SELECT substr(metadata->>'dedupeKey', ?::int) AS id, min(created_at) AS first_at,
@@ -117,12 +125,13 @@ async function loadEmail(conn, now, since) {
   const settled = await part(broken, 'What it settled', () => settledSince(conn, since));
   const mistakes = await part(broken, 'Its mistakes', () => mistakesSince(conn, since));
   const soFar = await part(broken, 'Its record so far', () => recordSoFar(conn));
+  const codes = await part(broken, 'Gate codes tried', () => gateCodesSince(conn, since));
   const kinds = [];
   for (const kind of DUPLICATE_KINDS) {
     const read = await part(broken, KIND_WORDS[kind.prefix], () => readKind(conn, kind, { since, now }));
     if (read) kinds.push(read);
   }
-  return { now, since, run, settled: settled || [], mistakes: mistakes || [], soFar, kinds, broken };
+  return { now, since, run, settled: settled || [], mistakes: mistakes || [], codes: codes || [], soFar, kinds, broken };
 }
 
 function agentLine(run) {
@@ -138,7 +147,7 @@ function verdictOf({ run, broken, taps, settled }) {
   return [...wrong, ...news].filter(Boolean).join(', ') || 'all fine';
 }
 
-function composeDuplicatesEmail({ now, run, settled, mistakes, soFar, kinds, broken }) {
+function composeDuplicatesEmail({ now, run, settled, mistakes, codes, soFar, kinds, broken }) {
   const taps = kinds.flatMap((kind) => kind.taps).sort((a, b) => a.at - b.at);
   const waiting = kinds.reduce((sum, kind) => sum + kind.waiting, 0);
   const verdict = verdictOf({ run, broken, taps, settled });
@@ -148,6 +157,7 @@ function composeDuplicatesEmail({ now, run, settled, mistakes, soFar, kinds, bro
     { heading: `Needs your tap${taps.length > MAX_TAPS ? ` (${MAX_TAPS} of ${taps.length}, oldest first)` : ''}`, items: taps.slice(0, MAX_TAPS),
       note: waiting ? `${count(waiting, 'older one')} ${waiting === 1 ? 'waits' : 'wait'} on the Duplicates page.` : null },
     { heading: 'What the agent got wrong', items: mistakes, note: soFar },
+    { heading: 'Gate codes tried by staff', items: codes, note: null },
     { heading: 'New since the last email', items: fresh.map((kind) => ({ title: `${kind.words}: ${kind.fresh}` })), note: fresh.length || broken.length ? null : 'Nothing new was entered twice.' },
     { heading: 'Did not run', items: broken.map((title) => ({ title })), note: null },
   ].filter(({ items, note }) => items.length || note);
@@ -158,7 +168,7 @@ function composeDuplicatesEmail({ now, run, settled, mistakes, soFar, kinds, bro
     html: [`<div style="max-width:600px;${FONT}"><p style="font-size:18px;margin:0 0 8px;"><strong>${esc(top)}</strong></p><p style="margin:0;color:#475569;">${esc(agentLine(run))}</p>`,
       ...sections.map(({ heading, items, note }) => `<h3 style="margin:20px 0 8px;font-size:16px;">${esc(heading)}</h3>${items.map(itemHtml).join('')}${note ? `<p style="margin:0;color:#475569;">${esc(note)}</p>` : ''}`),
       `<p style="margin:20px 0 0;"><a href="${esc(portal('/admin/customers/duplicates'))}" style="color:#065A8C;">Open the list</a></p></div>`].join('\n'),
-    worthSending: !run || [broken, settled, mistakes, fresh].some((list) => list.length),
+    worthSending: !run || [broken, settled, mistakes, codes, fresh].some((list) => list.length),
   };
 }
 

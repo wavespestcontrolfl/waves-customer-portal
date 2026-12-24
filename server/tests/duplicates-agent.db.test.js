@@ -134,6 +134,21 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     expect(post.sendOne).toHaveBeenCalledWith(expect.objectContaining({ to: 'contact@wavespestcontrol.com', subject }));
   });
 
+  test('names the neighborhoods where staff found a code right or wrong, never the code', async () => {
+    const { homeId } = await pair();
+    const [{ id: neighborhoodId }] = await db('neighborhoods').insert({ name: 'Fixture Bay', county: 'Manatee', match_key: `manatee|fixture ${homeId}`, source: 'office', active: true, subdivision_names: '[]' }).returning('id');
+    const [visit] = await db('scheduled_services').insert({ customer_id: homeId, scheduled_date: '2026-12-24', service_type: 'Quarterly Pest Control', status: 'completed' }).returning('id');
+    for (const [code, worked] of [['737373', true], ['848484', false]]) {
+      const [entry] = await db('neighborhood_access').insert({ neighborhood_id: neighborhoodId, gate_label: 'Main gate', access_type: 'keypad', code, status: 'active', source: 'office' }).returning('id');
+      await db('gate_code_results').insert({ neighborhood_access_id: entry.id, scheduled_service_id: visit.id, code, worked });
+    }
+    await leaveRun(run([]));
+    const { text } = await Email.runDuplicatesEmail({ mailer: mailer() });
+    await db('neighborhoods').where({ id: neighborhoodId }).del();
+    expect(text).toMatch(/Gate codes tried by staff\n- Fixture Bay: 1 code did not work\n.*\n- Fixture Bay: 1 code worked/);
+    expect(text).not.toMatch(/737373|848484/);
+  });
+
   test('a second run the same day sends nothing', async () => {
     const post = mailer();
     expect((await Email.runDuplicatesEmail({ mailer: post })).sent).toBe(true);
