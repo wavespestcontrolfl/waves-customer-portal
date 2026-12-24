@@ -345,9 +345,7 @@ export function SmsTemplatesTabV2({ onUnsaved }) {
         method: "PUT",
         body: JSON.stringify({ is_active: !t.is_active }),
       });
-      setTemplates((prev) =>
-        prev.map((x) => (x.id === t.id ? { ...x, is_active: !t.is_active } : x)),
-      );
+      setTemplates((prev) => prev.map((x) => (x.id === t.id ? { ...x, is_active: !t.is_active } : x)));
       setIssuesAttempt((n) => n + 1);
     } catch (err) {
       setToggleError(`Could not update ${t.name}: ${err.message || "Request failed"}`);
