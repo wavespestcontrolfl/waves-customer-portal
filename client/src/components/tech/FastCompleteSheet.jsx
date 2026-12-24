@@ -121,7 +121,7 @@ import useTipBlogPairing from './useTipBlogPairing';
 import {
   CollectPayment, ConfirmPrompt, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, PhotoStripSection,
   BlogPostSection, EMPTY_LANE_RECORD, EMPTY_TYPED_RECORD, InspectionCreditToggle, LaneRecordCard, PromisesSection, ReportCard, SentSummary, StepFooter, SweepChip,
-  TechNoteBoxPhotos, TraceSection, TypedRecordCard, changeTypedRecord, laneRecordNeedsAction, mergeTypedRecord, scoreTypedRecord, typedCardFields,
+  TechNoteBoxPhotos, TraceSection, TypedRecordCard, changeTypedRecord, laneWorkHold, mergeTypedRecord, scoreTypedRecord, typedCardFields,
   typedScoreIsTechs,
   WritingView, changeLaneRecord, customerHomeWriterLabel, mergeLaneRecord, perimeterFeetOf, photoCaptionsOf, useBlogPostOffer,
   useVisitPhotos, useVisitPromises, useVisitTrace,
@@ -1263,7 +1263,11 @@ function writerSignature(form, rows, promiseMarks, photos, recordPart = null) {
 function recordInputs(mode, record, facts, typedSchema = null) {
   if (mode === 'lane' && record) {
     const observations = Object.values(record.values);
-    return { heard: { areas: record.areas }, writerExtras: { observations }, completionExtras: { structuredObservations: observations } };
+    return {
+      heard: { areas: record.areas },
+      writerExtras: { observations, ...(record.actions.length ? { actionsCompleted: record.actions } : {}) },
+      completionExtras: { structuredObservations: observations, ...(record.actions.length ? { protocolActionsCompleted: record.actions } : {}) },
+    };
   }
   if (mode === 'typed' && record) {
     const structuredFindings = { type: typedSchema.type, values: record.values };
@@ -1390,10 +1394,9 @@ function reportCompletionBody({
 }
 
 // What an empty product list says, per record mode. A lane visit's work
-// without a product (heat, steam, nest removal, an inspection) is recorded by
-// its protocol action, which carries its re-entry wait or inspection-only
-// standing on the report; the sheet records none, so that work goes on the
-// full form. A typed form records its work in its own fields (treatments,
+// without a product (heat, steam, nest removal, dethatching) is recorded by
+// its Work done picks, which the send holds check (laneWorkHold), so the list
+// itself holds nothing. A typed form records its work in its own fields (treatments,
 // inspections), so it needs no product (null: no hold).
 // The send holds per record mode: a lane visit's, a typed visit's, else the
 // pest visit's.
@@ -1412,7 +1415,7 @@ function reportFlowNeedsFullForm({ generateMissing, completeMissing, report, vis
 const sendHoldsFor = (mode) => ({ lane: laneSendHolds, typed: typedSendHolds })[mode] || sendHolds;
 
 const NO_PRODUCT_HOLDS = {
-  lane: 'Add the product you applied. Work done without one (heat, steam, nest removal, an inspection) goes on the Full form.',
+  lane: null,
   typed: null,
 };
 
@@ -1420,7 +1423,9 @@ const NO_PRODUCT_HOLDS = {
 // screen order, the product whose stock holds it, and the fix the hold
 // offers on the sheet ('remove_trace').
 // What an empty product list says for this record mode (null: no hold).
-export const noProductHold = (mode, noCard = false) => {
+export const noProductHold = (mode, noCard = false, lane = null) => {
+  // A lane whose record the sheet does not show can only be finished with its product.
+  if (EXTERIOR_ONLY_LANES.has(lane)) return 'Add the product you applied. Work done without one goes on the Full form.';
   if (mode in NO_PRODUCT_HOLDS) return NO_PRODUCT_HOLDS[mode];
   return noCard ? NO_CARD_HOLD : 'Select at least one product.';
 };
@@ -1433,11 +1438,11 @@ export const noProductHold = (mode, noCard = false) => {
 // lists every such product for the sheet to name.
 // `oneTap` (GATE_ONE_TAP_REPORT, owner 2026-10-17): the photo read holds nothing (photos are optional, shown when
 // saved; the body then omits photoCaptionsSeen until the read answers). A photo change still being saved still holds.
-function reportFlowMissing({ active, dictationPending, photoHold, traceHold, photosLoaded, photosFailed, promisesLoaded, stage, mode, voiceHolds, productsFromNote, stationHold, stockAdvisory, oneTap, noCard = false, ...sendInputs }) {
+function reportFlowMissing({ active, dictationPending, photoHold, traceHold, photosLoaded, photosFailed, promisesLoaded, stage, mode, voiceHolds, productsFromNote, stationHold, stockAdvisory, oneTap, noCard = false, lane, ...sendInputs }) {
   const outOfStock = active.find(isOutOfStockRow);
   const unread = stage === 'generate' && productsFromNote;
   const missingAmount = unread ? null : active.find((row) => !hasAmount(row));
-  const noProduct = unread ? null : noProductHold(mode, noCard);
+  const noProduct = unread ? null : noProductHold(mode, noCard, lane);
   const [, reason = '', stockRow = null, fix = null] = [
     [dictationPending, 'Finish dictating first.'],
     [photoHold, photoHold],
@@ -1452,7 +1457,7 @@ function reportFlowMissing({ active, dictationPending, photoHold, traceHold, pho
     [!active.length && noProduct, noProduct],
     [!stockAdvisory && outOfStock, outOfStock && `${outOfStock.name} shows 0 in stock. Update inventory or remove it.`, outOfStock],
     [missingAmount, missingAmount && `Enter the amount for ${missingAmount.name}.`],
-    ...(stage === 'complete' ? sendHoldsFor(mode)({ active, oneTap, ...sendInputs }) : []),
+    ...(stage === 'complete' ? sendHoldsFor(mode)({ active, oneTap, lane, ...sendInputs }) : []),
     // Voice fill: a product row it set waits on the tech's ✓, and what it could
     // not settle is still open (the list sits under the report).
     ...(stage === 'complete' && voiceHolds ? [
@@ -1532,6 +1537,16 @@ function reportReadyHolds({ draft, writing, traceRead }) {
 const AREA_CAPTURES = new Set(['lawn', 'lawn_highlight', 'yard']);
 const AREA_METHODS = new Set(['broadcast_spray', 'granular_broadcast', 'fog_ulv']);
 
+// What a record the tech sees still needs: a place, and the work done as the
+// completion checks it beside the findings and products.
+function shownRecordHolds(lane, record, productCount) {
+  const work = laneWorkHold(SERVICE_COMPLETION_PRESETS[lane], record, productCount);
+  return [
+    [!record.areas.length, 'Pick where you treated: tap Change beside Where.'],
+    [work, work],
+  ];
+}
+
 // A lane visit (GATE_LANE_VOICE_FILL) has no pest facts and no trace step
 // (its outline stays on the full form): its record is the tech's to
 // confirm. A product picked as a perimeter spray needs a traced length, and
@@ -1568,10 +1583,7 @@ function laneSendHolds({ active, draft, writing, perimeterFeet, traceRead, lane,
     // Mixed indoor/outdoor lanes need an explicit place so re-entry dry-down
     // knows which side was treated; exterior-only lanes (mosquito, fire_ant)
     // always carry exterior treatment scope on the server without nagging.
-    [!exteriorOnlyLane && !laneAreas.length, 'Pick where you treated: tap Change beside Where.'],
-    // A finding the completion takes only beside the work performed (a lane
-    // with a work state) goes on the full form, which records the work.
-    [laneRecordNeedsAction(SERVICE_COMPLETION_PRESETS[lane], laneRecord), 'A finding on this record needs the work you did recorded beside it, and only the Full form records that. Use the Full form.'],
+    ...(exteriorOnlyLane ? [] : shownRecordHolds(lane, laneRecord, active.length)),
     ...ready.trace,
     // No trace is required on any visit (owner 2026-10-22): an untraced perimeter spray holds nothing.
     [unusedTrace, areaTrace
@@ -1741,9 +1753,10 @@ function laneFactsOf(heard) {
       status: 'read',
       areas: listOf(heard.areas),
       findings: listOf(heard.findings),
+      actions: listOf(heard.actions),
       unclearGroups: Array.isArray(heard.unclearGroups) ? heard.unclearGroups.filter((key) => typeof key === 'string') : [],
     }
-    : { status: 'failed', areas: [], findings: [], unclearGroups: [] };
+    : { status: 'failed', areas: [], findings: [], actions: [], unclearGroups: [] };
 }
 
 // Reads the note (where product went down, the pests named, how the sprays
@@ -1974,7 +1987,7 @@ function useLaneRecord(service) {
     mode: lane ? 'lane' : null,
     record: lane ? laneRecord : null,
     // What the report is written from, for its stale check.
-    signaturePart: (record) => (record ? { lane: [record.areas, record.values] } : null),
+    signaturePart: (record) => (record ? { lane: [record.areas, record.values, record.actions] } : null),
     inputs: (record, facts) => recordInputs(lane ? 'lane' : null, record, facts),
     recordFor,
     // Lands a read on the record and answers the filled record.
@@ -2297,7 +2310,7 @@ function ReportFlowForm({
   }), [service.serviceType, mode, productLane, ctx]);
   // One-tap: no AI read of the note for products (the tech picks them); the note's mic and its facts read stay.
   const productVoice = useProductVoiceFill({ enabled: diagUi.productVoiceEnabled(voiceFill, oneTap), request, serviceId: service.id, products, ctx, ops: voiceOps, sprayFromNote: !mode });
-  const oneBreath = useOneBreathCloseout({ gate: ctx.oneBreathCloseout, oneTap, mode, serviceId: service.id, note: form.note, setForm, noteOutcome, productVoice, activeRows: active, needsProduct: !!noProductHold(mode), hasAmountFn: hasAmount, onUpdateRow: products.updateRow, wrapUp, dictationPending, defaultMethod: DEFAULT_METHOD, restoredFromUndo: service?.restoredFromUndo });
+  const oneBreath = useOneBreathCloseout({ gate: ctx.oneBreathCloseout, oneTap, mode, serviceId: service.id, note: form.note, setForm, noteOutcome, productVoice, activeRows: active, needsProduct: !!noProductHold(mode, false, lane), hasAmountFn: hasAmount, onUpdateRow: products.updateRow, wrapUp, dictationPending, defaultMethod: DEFAULT_METHOD, restoredFromUndo: service?.restoredFromUndo });
   // A sheet with no product on it yet (a lane visit, a first cleanout), or a row
   // still missing its amount, reads the note for products BEFORE the report.
   const [preReading, setPreReading] = useState(false); const [readNote, setReadNote] = useState(null);
@@ -2329,7 +2342,7 @@ function ReportFlowForm({
   const stale = !!draft && draft.signature !== signature;
   const action = writeAction(draft, stale, report.writeError);
   const holdInputs = {
-    active, dictationPending, photoHold, traceHold, photosLoaded: visitPhotos.loaded, photosFailed: visitPhotos.failed, promisesLoaded: visitPromises.loaded, mode,
+    active, dictationPending, photoHold, traceHold, photosLoaded: visitPhotos.loaded, photosFailed: visitPhotos.failed, promisesLoaded: visitPromises.loaded, mode, lane,
     stationHold: recordState.stationGate.generate,
     stockAdvisory: ctx.stockAdvisory,
     oneTap,
@@ -2342,7 +2355,7 @@ function ReportFlowForm({
   const generateMissing = { ...baseGenerateMissing, reason: oneBreath.holdReason(diagUi.holdReason(addonCheck.holdReason(baseGenerateMissing.reason))) };
   const voiceHolds = productVoice.enabled ? { confirms: productVoice.confirms.length, checks: productVoice.checks.length } : null;
   const completeMissing = reportFlowMissing({
-    ...holdInputs, stage: 'complete', draft, writing, perimeterFeet, traceAvailable, traceRead: trace, lane, record, typedSchema: recordState.schema, traceOnReport: ctx.traceOnReport,
+    ...holdInputs, stage: 'complete', draft, writing, perimeterFeet, traceAvailable, traceRead: trace, record, typedSchema: recordState.schema, traceOnReport: ctx.traceOnReport,
     stationSendHold: recordState.stationGate.complete, typedFeet: typedFeetValue, typedFeetText: typedFeet,
     voiceHolds,
   });
@@ -2376,13 +2389,14 @@ function ReportFlowForm({
     // product where the visit needs one, or a row with no amount. The note is
     // then read for products first, and the rows it leaves are judged: a note
     // that settles neither stays on the visit, held as it always was, and no
-    // report is written.
+    // report is written. A lane visit with no product is read for one first
+    // too, then written without one: its work done is judged at Complete.
     const unsettled = (list) => {
       const on = list.filter((row) => row.active);
-      return (!on.length && !!noProductHold(mode)) || on.some((row) => !hasAmount(row));
+      return (!on.length && !!noProductHold(mode, false, lane)) || on.some((row) => !hasAmount(row));
     };
     let preFilled = null;
-    if (oneBreath.needsProductRead(readNote, noteText, form.note) && unsettled(rows)) {
+    if (oneBreath.needsProductRead(readNote, noteText, form.note) && ((mode === 'lane' && !active.length) || unsettled(rows))) {
       setPreReading(true);
       preFilled = productVoice.settle(await productVoice.read(form.note), DEFAULT_METHOD, form.note);
       setPreReading(false);

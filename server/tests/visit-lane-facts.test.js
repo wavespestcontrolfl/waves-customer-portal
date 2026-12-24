@@ -60,7 +60,7 @@ jest.mock('../services/service-completion-profiles', () => ({
 
 const { dispatchWithFallback } = require('../services/llm/call');
 const {
-  readLaneFacts, validateLaneFacts, laneSchema, laneSystemPrompt, VOICE_LANES, NOT_SAID,
+  readLaneFacts, validateLaneFacts, laneSchema, laneSystemPrompt, VOICE_LANES, NOT_SAID, voiceLaneFor,
 } = require('../services/visit-lane-facts');
 const { SPECIALTY_SERVICE_CLOSEOUTS } = require('../../shared/specialty-service-closeouts');
 const router = require('../routes/admin-dispatch');
@@ -78,10 +78,11 @@ beforeEach(() => {
 });
 
 describe('the lanes, the schema and the prompt', () => {
-  test('every lane read is one the shared closeouts define, and the lawn lanes are not read here', () => {
+  test('every lane read is one the shared closeouts define, the lawn jobs and misting included', () => {
     for (const laneKey of Object.keys(VOICE_LANES)) expect(SPECIALTY_SERVICE_CLOSEOUTS[laneKey]).toBeTruthy();
-    expect(VOICE_LANES).not.toHaveProperty('dethatching');
-    expect(VOICE_LANES).not.toHaveProperty('plugging');
+    for (const laneKey of ['dethatching', 'plugging', 'top_dressing', 'lawn_soil_test', 'mosquito_misting_service', 'mosquito_misting_install']) {
+      expect(voiceLaneFor({ profile: { serviceKey: laneKey } })).toBe(laneKey);
+    }
   });
 
   test('the schema offers only the lane\'s own places and each group\'s own values', () => {
@@ -104,6 +105,24 @@ describe('the lanes, the schema and the prompt', () => {
 });
 
 describe('validateLaneFacts', () => {
+  test('keeps work the note holds and the completion takes: never an invented quote, an inspection-only choice or a refused pair', () => {
+    const note = 'Two passes on the front lawn and hauled the debris away.';
+    const work = [
+      { action: 'Double-pass dethatching completed', quote: 'Two passes on the front lawn' },
+      { action: 'Debris removed from property', quote: 'took it all to the dump' },
+      { action: 'Inspection only', quote: 'the front lawn' },
+    ];
+    const facts = validateLaneFacts('dethatching', { areas: [], findings: {}, work }, note);
+    expect(facts.actions).toEqual([{ action: 'Double-pass dethatching completed', quote: 'two passes on the front lawn' }]);
+    const refused = validateLaneFacts('dethatching', { work, findings: { dethatching_scope: { value: 'Inspection only', quote: 'the front lawn' } } }, note);
+    expect(refused.actions).toEqual([]);
+  });
+
+  test('a lane whose record the sheet does not show reads no work', () => {
+    expect(validateLaneFacts('fire_ant', { work: [{ action: 'Individual mound treatment', quote: 'treated the mounds' }] }, 'treated the mounds').actions).toEqual([]);
+    expect(laneSystemPrompt('fire_ant', SPECIALTY_SERVICE_CLOSEOUTS.fire_ant)).not.toContain('work:');
+  });
+
   test('keeps places and findings the lane offers, standing on the note\'s own words', () => {
     const facts = validateLaneFacts('bed_bug_treatment', {
       areas: [
@@ -156,8 +175,8 @@ describe('validateLaneFacts', () => {
   });
 
   test('a malformed answer fills nothing', () => {
-    expect(validateLaneFacts('mosquito', null, 'Treated the yard.')).toEqual({ areas: [], findings: [], unclearGroups: [] });
-    expect(validateLaneFacts('mosquito', { areas: 'yard', findings: [] }, 'Treated the yard.')).toEqual({ areas: [], findings: [], unclearGroups: [] });
+    expect(validateLaneFacts('mosquito', null, 'Treated the yard.')).toEqual({ areas: [], findings: [], actions: [], unclearGroups: [] });
+    expect(validateLaneFacts('mosquito', { areas: 'yard', findings: [] }, 'Treated the yard.')).toEqual({ areas: [], findings: [], actions: [], unclearGroups: [] });
   });
 });
 
@@ -177,13 +196,13 @@ describe('readLaneFacts', () => {
     });
     const [policy, payload, options] = dispatchWithFallback.mock.calls[0];
     expect(policy.name).toBe('fastStructuredInteractive');
-    expect(payload).toMatchObject({ laneId: 'visit_lane_facts', promptVersion: 'visit-lane-facts-v1' });
+    expect(payload).toMatchObject({ laneId: 'visit_lane_facts', promptVersion: 'visit-lane-facts-v2' });
     expect(payload.jsonSchema.properties.areas.items.properties.area.enum).toEqual(SPECIALTY_SERVICE_CLOSEOUTS.bed_bug_treatment.areas);
     expect(options).toEqual({ reserveFallbackBudget: true });
   });
 
   test('a lane this step does not read, an empty note, or a note past the cap never calls the model', async () => {
-    expect(await readLaneFacts({ note: BED_BUG_NOTE, laneKey: 'dethatching' })).toMatchObject({ status: 'no_lane', areas: [], findings: [] });
+    expect(await readLaneFacts({ note: BED_BUG_NOTE, laneKey: 'bora_care' })).toMatchObject({ status: 'no_lane', areas: [], findings: [] });
     expect(await readLaneFacts({ note: BED_BUG_NOTE, laneKey: undefined })).toMatchObject({ status: 'no_lane' });
     expect(await readLaneFacts({ note: '   ', laneKey: 'mosquito' })).toMatchObject({ status: 'empty_note' });
     const { MAX_NOTE_CHARS } = require('../services/visit-voice-facts');
