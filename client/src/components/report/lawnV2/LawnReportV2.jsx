@@ -1026,7 +1026,7 @@ export function WaterFacts({ water, note = null }) {
   const target = Number(water.targetInches);
   // "Not on file" keys off the schedule alone: a no-schedule payload can carry irrigationInches null or 0 (codex P2 r24).
   const irrOnFile = water.scheduleOnFile !== false;
-  const total = known(water.totalInches) ? Number(water.totalInches) : (Number(water.rainInches) || 0) + (Number(water.irrigationInches) || 0);
+  const total = known(water.totalInches) ? Number(water.totalInches) : [water.rainInches, water.irrigationInches].filter(known).reduce((sum, v) => sum + Number(v), 0);
   const rows = [
     hasRain ? ['Rain', inchLabel(Number(water.rainInches))] : null,
     hasIrr && irrOnFile ? ['Irrigation', inchLabel(Number(water.irrigationInches))] : null,
@@ -1133,7 +1133,6 @@ export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_H
     : (hasRain ? rain : 0) + (hasIrr ? irrigation : 0);
   const hasTarget = known(water.targetInches);
   const status = water.status || 'unknown';
-  const meta = statusMeta(status === 'unknown' ? 'tracking' : status);
   // The bar scales to what it DRAWS: the stacked visible segments count even
   // when the Total row is suppressed, or a lone rain segment clamps to a full
   // bar and misplaces the target marker (codex P2 r10).

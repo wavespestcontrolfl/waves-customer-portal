@@ -1848,7 +1848,6 @@ function applicationZoneText(app = {}, zoneById = new Map(), serviceLine = 'pest
   // lawn visit that froze it; every other row keeps the zone text below.
   if (typeof app.areaUse === 'string' && app.areaUse.trim()) return app.areaUse.trim();
   const zones = applicationZoneIds(app).map((id) => zoneById.get(String(id))).filter(Boolean);
-  if (!zones.length) return app.applicationArea || 'Treated area recorded';
   // Applied to every zone → a friendly whole-coverage phrase beats listing each one
   // (and the internal A/B/C/D zone letters mean nothing to a homeowner). "Your whole
   // lawn" is only right for lawn; perimeter pest/mosquito/tree covers the property.
@@ -1856,8 +1855,7 @@ function applicationZoneText(app = {}, zoneById = new Map(), serviceLine = 'pest
   if (totalZones > 1 && zones.length >= totalZones) return serviceLine === 'lawn' ? 'Your whole lawn' : 'Your whole property';
   // Otherwise name the AREAS the customer recognizes — never the internal letters.
   const labels = zones.map((zone) => zone.label).filter(Boolean);
-  if (labels.length) return labels.join(', ');
-  return app.applicationArea || 'Treated area recorded';
+  return labels.join(', ') || app.applicationArea || 'Treated area recorded';
 }
 
 // `app` is any application in the group — the group key includes the purpose
@@ -4854,7 +4852,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
           layout={(
             <LawnLayoutBody
               data={data}
-              story={lawnLayoutOn ? lawnStory(data, applicationPurpose) : null}
+              purposeOf={applicationPurpose}
               slots={{
                 ask: <FloatingAskWaves mode={mode} token={token} serviceLine={data.serviceLine} data={data} />,
                 status: <LawnStatusCard data={data} mode={mode} layout />,

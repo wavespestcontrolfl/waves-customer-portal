@@ -52,7 +52,7 @@ import {
   whenToCallLine,
   withoutRepeatedApplied,
 } from './lawnLayoutRules';
-import { summaryAddsNothing } from './lawnFindings';
+import { lawnStory, summaryAddsNothing } from './lawnFindings';
 import { FoundAndDid, LawnWaterRow } from './LawnStory';
 
 const BODY = 'var(--text)';
@@ -227,14 +227,15 @@ function StoryWhatWeDid({ data, slots, story }) {
 function PhotosAndFindings({ data, slots, story, nowMs, printing }) {
   const v2 = data.reportV2;
   const { lead } = v2;
-  const hasPhotos = v2.photos?.length || v2.photoSet?.length || story.photoNote;
+  const hasPhotos = [v2.photos?.length, v2.photoSet?.length, story.photoNote].some(Boolean);
+  const photoFindings = v2.photoSet?.length ? v2.photoFindings || [] : [];
   const insights = insightsWithoutRepeats(v2.insights, { banner: v2.banner, aftercare: v2.aftercare, nowMs, printing });
   return (
     <>
       {hasPhotos ? <LawnPhotoStrip photos={v2.photos} photoSet={v2.photoSet} summary={story.photoNote} lead /> : null}
-      {v2.photoSet?.length && v2.photoFindings?.length ? <LawnPhotoFindings findings={v2.photoFindings} /> : null}
+      {photoFindings.length ? <LawnPhotoFindings findings={photoFindings} /> : null}
       {v2.followUp?.scheduled && v2.followUp.reason && !lead.next && !story.next ? <LawnFollowUpCard followUp={v2.followUp} showYourPart={false} /> : null}
-      <FoundAndDid story={story} insights={insights} intro={lead.why} photoFindings={Boolean(v2.photoSet?.length && v2.photoFindings?.length)} />
+      <FoundAndDid story={story} insights={insights} intro={lead.why} photoFindings={photoFindings.length > 0} />
       {slots.markedPhotos}
       {slots.highlights}
       {slots.recommendations}
@@ -393,7 +394,8 @@ function useBannerClock(banner) {
   return nowMs;
 }
 
-export function LawnLayoutBody({ data, slots, story }) {
+export function LawnLayoutBody({ data, slots, purposeOf }) {
+  const story = lawnStory(data, purposeOf);
   const nowMs = useBannerClock(data.reportV2?.banner);
   // The same signal LawnWateringBanner reads (usePrintRequested: the browser's print pass): while printing, the
   // banner prints its lines even after expiry, so the dedupe must follow it.
