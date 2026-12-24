@@ -27,7 +27,7 @@ function previewOf(list, day, { date, stopScope, verifiedRole, staffId }) {
   return cloneElement(list, {
     date, services, outlet: null, place: null, held: false, dayReady: true, compactDay: true, offlineSnapshotAt: null,
     onlyTechId: scoped.onlyTechId, technicians: day.technicians || [], bookingHours: day.bookingHours || null,
-    dayPlan: { range, finishTime: isETToday(date) && finishTimeOf(range.remainingMin), showRevenue: isAdminRole },
+    dayPlan: { range, finishTime: isETToday(date) && finishTimeOf(range.remainingMin), strip: isAdminRole },
     dayWeather: dayWeatherOf(day), scheduleBlocks: day.scheduleBlocks || [], dayDriveMinutes: day.dayDriveMinutes ?? null,
     reminders: mergeScheduleFeedReminders([], day.calendarReminders),
   });

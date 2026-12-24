@@ -665,6 +665,7 @@ jobs:
             tests/intelligence-bar-blog-publish-postgres.test.js \
             tests/intelligence-bar-social-post-postgres.test.js \
             tests/intelligence-bar-en-route-postgres.test.js \
+            tests/intelligence-bar-shelf-counts-postgres.test.js \
             tests/intelligence-bar-split-visit-postgres.test.js \
             tests/intelligence-bar-complete-visit-postgres.test.js \
             tests/intelligence-bar-send-contract-postgres.test.js \

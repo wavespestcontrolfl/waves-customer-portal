@@ -119,6 +119,7 @@ function makeDbStub(tables = {}) {
         }
         return chain;
       },
+      leftJoin() { return chain; },
       orderBy() { return chain; },
       limit(n) { rows = rows.slice(0, n); return chain; },
       forUpdate() { return chain; },
@@ -349,10 +350,11 @@ describe('recordCheckDeposit (atomic settlement, privacy, & money/comms guards)'
     expect(listed.checks[0].photo_s3_key).toBeUndefined();
     expect(listed.orphans).toHaveLength(1);
 
+    db.raw = (sql) => sql;
     const dismissed = await dismissOrphanDeposit('orp-1', { techId: 'tech-1', database: db });
     expect(dismissed).toEqual({ ok: true, id: 'orp-1' });
     expect(db._state.check_deposit_orphans[0].status).toBe('dismissed');
-    expect(closeAdminAlertKeys).toHaveBeenCalledWith(db, ['check-deposit-orphan:plaid-310'], 'check deposit dismissed', {
+    expect(closeAdminAlertKeys).toHaveBeenCalledWith(db, ['check-deposit-orphan:plaid-310', 'check-deposit-ambiguous:plaid-310'], 'check deposit dismissed', {
       resolution: 'Dismissed on the Invoices page',
     });
   });

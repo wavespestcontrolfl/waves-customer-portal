@@ -1,5 +1,5 @@
 /**
- * Dead Rodent Removal & Odor Treatment (owner approved 2026-10-26, behind GATE_DEAD_ANIMAL_REMOVAL): the pricer, one price per
+ * Dead Rodent Removal (owner approved 2026-10-26, behind GATE_DEAD_ANIMAL_REMOVAL): the pricer, one price per
  * access tier (owner 2026-10-29: other rodent work does not lower it; staff discount on the estimate), the commercial hand-off, the
  * gate (NEW QUOTES ONLY), the DB-editable row (the retired `riding` key), the staff-estimator translator and the legacy mapper.
  * All names and addresses are synthetic.
@@ -70,7 +70,7 @@ describe('priceDeadAnimalRemoval', () => {
   ])('%s -> $%i, %i minutes on site', (tier, expected, minutes) => {
     const line = priceDeadAnimalRemoval({ tier });
     expect(line).toMatchObject({
-      service: 'rodent_dead_animal_removal', name: 'Dead Rodent Removal & Odor Treatment', tier, price: expected, durationMin: minutes, pricingBasis: 'fixed_tier',
+      service: 'rodent_dead_animal_removal', name: 'Dead Rodent Removal', tier, price: expected, durationMin: minutes, pricingBasis: 'fixed_tier',
     });
     expect(line).not.toHaveProperty('riding');
     expect(line.detail).toBe(`${tier === 'attic' ? 'Attic search' : 'Easy reach'} - ${minutes} min on site`);
@@ -370,13 +370,13 @@ describe('the legacy mapper', () => {
 
   test('a priced line becomes a one-time row with the label, the price, the tier and the on-site minutes', () => {
     const item = itemOf(mapped({ deadAnimalRemoval: { tier: 'attic' } }));
-    expect(item).toMatchObject({ service: 'rodent_dead_animal_removal', name: 'Dead Rodent Removal & Odor Treatment', deadAnimalTier: 'attic', onSiteMinutes: 90 });
+    expect(item).toMatchObject({ service: 'rodent_dead_animal_removal', name: 'Dead Rodent Removal', deadAnimalTier: 'attic', onSiteMinutes: 90 });
     expect(Number(item.price)).toBe(299);
   });
 
   test('a custom-quote line stays an unpriced quote-required row', () => {
     const item = itemOf(mapped({ deadAnimalRemoval: { tier: 'in_wall' } }));
-    expect(item).toMatchObject({ service: 'rodent_dead_animal_removal', name: 'Dead Rodent Removal & Odor Treatment', quoteRequired: true });
+    expect(item).toMatchObject({ service: 'rodent_dead_animal_removal', name: 'Dead Rodent Removal', quoteRequired: true });
     expect(item.price == null).toBe(true);
   });
 

@@ -91,6 +91,7 @@ const MODULES = [
   ['blog-publish-tools', 'BLOG_PUBLISH_TOOLS', 'executeBlogPublishTool'],
   ['social-post-tools', 'SOCIAL_POST_TOOLS', 'executeSocialPostTool'],
   ['en-route-tools', 'EN_ROUTE_TOOLS', 'executeEnRouteTool'],
+  ['shelf-count-tools', 'SHELF_COUNT_TOOLS', 'executeShelfCountTool'],
   ['split-visit-tools', 'SPLIT_VISIT_TOOLS', 'executeSplitVisitTool'],
   ['complete-visit-tools', 'COMPLETE_VISIT_TOOLS', 'executeCompleteVisitTool'],
   ['place-call-tools', 'PLACE_CALL_TOOLS', 'executePlaceCallTool'],

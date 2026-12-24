@@ -153,7 +153,8 @@ export default function QuickActionMenu({ service, office, dayActions, onMessage
   const name = String(service.customerName || '').trim();
   const phone = stopPhone(service);
   const subtitle = stopSubtitle(service);
-  const showMessage = Boolean(customerMessageHref(service, { requireCustomerId: !office }));
+  // The phone's day rows have Message on them, so the menu leaves it out there.
+  const showMessage = !dayActions && Boolean(customerMessageHref(service, { requireCustomerId: !office }));
   const allLinksHref = customerMessageHref(service, { requireCustomerId: true });
   const showReschedule = Boolean(office && canRescheduleVisit(service));
   const { canCancelVisit } = cancelPermissionsFor(service, office);
@@ -203,16 +204,12 @@ export default function QuickActionMenu({ service, office, dayActions, onMessage
               <MessageSquare {...iconProps} /> Message
             </Button>
           )}
-          {phone && (office ? (
-            // The bridge still asks for confirmation before placing a call.
-            <Button onClick={rowAction(() => setTimeout(() => callViaBridge(phone, name, undefined, service.customerId), 0))}>
+          {phone && (
+            // The office's bridge still asks for confirmation before placing a call.
+            <Button onClick={rowAction(() => setTimeout(() => (office ? callViaBridge(phone, name, undefined, service.customerId) : callFromTechLine(service, phone, name)), 0))}>
               <Phone {...iconProps} /> Call
             </Button>
-          ) : (
-            <Button onClick={rowAction(() => setTimeout(() => callFromTechLine(service, phone, name), 0))}>
-              <Phone {...iconProps} /> Call
-            </Button>
-          ))}
+          )}
         </div>
         <DayStopActions key={dayActions?.visit.id} actions={dayActions} onClose={onClose}
           rowAction={rowAction} settled={settled} settledSince={settledSince} />

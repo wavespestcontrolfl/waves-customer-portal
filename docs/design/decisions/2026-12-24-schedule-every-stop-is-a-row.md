@@ -10,6 +10,7 @@ This replaces 2026-12-22-schedule-one-button-stop-card.md, 2026-12-23-no-on-site
 - One look for every stop means nothing to relearn when a stop starts.
 - Show more became Brief because one word on a button says what opens. It sits after En route, where the owner asked for it.
 - Protocol moved from More to the row, so every stop has it in one place.
+- More leaves out Message on these rows, because the row has it. This keeps the rule in 2026-12-24-fewer-things-on-the-tech-day.md now that the card is gone. A technician's day still has no weather and totals strip, and Brief has no "We owe" (2026-12-24-no-we-owe-in-show-more.md).
 - The "things need you" line is gone. Each item in it is still on its own screen.
 - Go, which marked en route and opened Maps in one tap, is two buttons again: En route and Map.
 

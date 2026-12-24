@@ -102,6 +102,12 @@ describe('QuickActionMenu rows', () => {
     expect(tools.getAllByRole('button').map((b) => b.textContent.trim())).toEqual(['En route']);
   });
 
+  it("leaves Message out on the phone's day, where the row has it", () => {
+    const dayActions = { visit: { ...STOP, technicianName: 'Taylor Sample' }, technicians: [], onRefresh: vi.fn() };
+    renderMenu({ office: false, dayActions });
+    expect(rowNames()).toEqual(['Close', 'Call', ...CODES]);
+  });
+
   it('technician login on a stop with no customer id: no Message row, as on the card', () => {
     renderMenu({ office: false, service: { ...STOP, customerId: '' } });
     expect(rowNames()).toEqual(['Close', 'Call']);

@@ -378,7 +378,7 @@ function EquipmentTab({
       {!loading && !loadError && items.length === 0 && <Card className="mb-3 p-6 text-zinc-500">
           No equipment recorded.{canEdit && " Use Add to record one."}
         </Card>}
-      <EquipmentList items={items} vehicles={vehicles} canEdit={canEdit} saving={saving} editingId={editing?.id} form={form} onEdit={e => setEditing(editableRow(e))} onPhoto={reload} showToast={showToast} />
+      <EquipmentList items={items} vehicles={vehicles} canEdit={canEdit} saving={saving} editingId={editing?.id} form={form} onEdit={e => setEditing(editableRow(e))} />
     </div>;
 }
 // Add and Edit, open in the list where Inventory opens its product form.

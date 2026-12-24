@@ -33,6 +33,7 @@ describe('service category classification', () => {
     // label, an estimate hold saved under the lead's interest: the first look), dead-rodent
     // removal, a combined pest and rodent name, a rodent name nobody has listed.
     ['Dead Rodent Removal & Odor Treatment', 'exclusion'],
+    ['Dead Rodent Removal', 'exclusion'],
     ['Rodent Something New', 'exclusion'],
     ['Rat Control', 'exclusion'],
     ['Rodent Control', 'exclusion'],

@@ -7,6 +7,12 @@ const CADENCE_COUNTS = { quarterly: 4, bimonthly: 6, bi_monthly: 6, monthly: 12,
 const ONE_TIME_NAMES = { one_time_pest: 'Pest Control Service', one_time_lawn: 'Lawn Care Service' };
 const money = value => Number(value).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
+// A one-time row with no price of its own. Free termite station setup says so in place of the price.
+function includedWords(item) {
+  if (item.kind !== 'included') return { unit: '' };
+  return item.waived && item.service === 'termite_bait_installation' ? { unit: '', priceWords: 'No charge' } : { unit: 'Included' };
+}
+
 function applicationCount(frequency) {
   return Number(frequency?.visitsPerYear || frequency?.perServiceTreatments?.[0]?.visitsPerYear)
     || CADENCE_COUNTS[frequency?.key] || null;
@@ -127,7 +133,7 @@ export default function WebsiteEstimateFlow({
     .map((item, index) => ({
       key: `${item.service || item.label}-${index}`,
       label: item.kind === 'discount' ? item.label : `One-Time ${ONE_TIME_NAMES[item.service] || String(item.label || 'Service').replace(/^one[- ]time\s+/i, '')}`,
-      amount: item.amount, unit: item.kind === 'included' ? 'Included' : '',
+      amount: item.amount, ...includedWords(item),
     }));
 
   const selectedRows = [
@@ -187,7 +193,7 @@ export default function WebsiteEstimateFlow({
             {oneTimeRows.map(row => (
               <div className="website-price-row" key={row.key}>
                 <h3>{row.label.replace(/\bService Service\b/g, 'Service')}</h3>
-                <strong>{row.amount != null && Number.isFinite(Number(row.amount)) ? money(row.amount) : 'We’ll confirm your price'}</strong>
+                <strong>{row.priceWords || (row.amount != null && Number.isFinite(Number(row.amount)) ? money(row.amount) : 'We’ll confirm your price')}</strong>
                 <small>{row.cadence}</small>
                 {row.unit ? <span>{row.unit}</span> : null}
               </div>

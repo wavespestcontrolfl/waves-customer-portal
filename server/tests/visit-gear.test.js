@@ -56,9 +56,8 @@ describe('visit gear', () => {
     }
   });
 
-  test('the FlowZone battery and the glue boards show their own pictures, with none taken by the office', async () => {
-    const read = { whereNotNull: () => read, whereNotIn: () => read, orderBy: () => read, select: async () => [] };
-    const photos = await gearPhotos(() => read);
+  test('the FlowZone battery and the glue boards show their own stock pictures', () => {
+    const photos = gearPhotos();
     for (const key of ['flowzone_battery', 'glue_boards']) expect(photos[key]).toMatch(/^data:image\/webp;base64,/);
     expect(photos.flowzone_battery).not.toBe(photos.backpack_sprayer);
   });

@@ -743,6 +743,8 @@ function DayTotals({ doneCount, leftCount, openHours, driveLabel }) {
 
 function DaySegmentHeader({ weekDay, dateStr, rainChance, dayWeather, dayPlan, doneCount, leftCount, openHours, driveLabel }) {
   if (!weekDay) {
+    // A technician's route has no strip: each stop says its own rain (owner 2026-12-24).
+    if (dayPlan?.strip === false) return null;
     return (
       <header className="schedule-status-header sticky top-0 z-10">
         <ScheduleStatusTicker

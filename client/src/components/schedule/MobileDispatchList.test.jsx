@@ -1337,3 +1337,10 @@ it('shows the last week at once with its actions locked, until that week answers
   forgetLastLists();
   vi.unstubAllGlobals();
 });
+
+it('shows a technician no weather and totals strip above the stops', () => {
+  const day = (dayPlan) => render(<MobileDispatchList mode="day" date="2026-07-15" compactDay services={[]} technicians={[]} dayPlan={dayPlan} />);
+  expect(day(undefined).container.querySelector('[data-status-ticker]')).not.toBeNull();
+  cleanup();
+  expect(day({ strip: false }).container.querySelector('[data-status-ticker]')).toBeNull();
+});

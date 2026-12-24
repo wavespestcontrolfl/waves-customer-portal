@@ -18,6 +18,21 @@ const verdictOf = (it) => (it.latest_window && VERDICTS[it.verdict]) || NO_VERDI
 
 const rank = (position, none) => (position != null ? `#${Math.round(position)}` : none);
 
+// A page with no stored title is named by its address less what every row
+// shares: the scheme, "www." and, on the main site, the site's name. The SEO
+// screens show a page as its path the same way. Another site keeps its name.
+function pageName(it) {
+  if (it.title) return it.title;
+  try {
+    const url = new URL(it.page_url);
+    const site = url.hostname.replace(/^www\./, "");
+    const path = url.pathname.replace(/\/+$/, "");
+    return site === "wavespestcontrol.com" ? path || site : site + path;
+  } catch {
+    return it.page_url;
+  }
+}
+
 function QueryImpact({ tq }) {
   return (
     <div key={tq.query} className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-14 text-ink-secondary">
@@ -55,7 +70,7 @@ function ImpactArticle({ it }) {
           rel="noreferrer"
           className="flex min-h-11 min-w-0 items-center text-16 font-medium text-[var(--waves-ocean)] u-focus-ring"
         >
-          <span className="truncate">{it.title || it.page_url}</span>
+          <span className="truncate">{pageName(it)}</span>
         </a>
         <Tag tone={verdict.tone} className="shrink-0">{verdict.text}</Tag>
       </div>

@@ -497,7 +497,7 @@ function generateWithPriceRaiseGuard(generateWithFleaRecord, generateEstimate, v
 
 function termiteInstallDetailText(tbLI, isSetup) {
   if (!isSetup) return `${tbLI.stations} stations · ${tbLI.perimeter} linear ft perimeter`;
-  if (tbLI.installation?.priceRaised === true) return `${tbLI.stations} stations · Waves-owned`;
+  if (tbLI.installation?.priceRaised === true || tbLI.setup?.waived === true) return `${tbLI.stations} stations · Waves-owned`;
   const { perStation = '', perStationAfter = perStation, firstStations } = tbLI.setup || {};
   const rate = perStationAfter !== perStation && tbLI.stations > firstStations
     ? `$${perStation} each for the first ${firstStations}, $${perStationAfter} for each after`

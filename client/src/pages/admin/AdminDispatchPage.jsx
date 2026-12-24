@@ -148,7 +148,7 @@ function AdminAlertCards({ onVisitMoved }) {
   return shown && <Suspense fallback={null}><AlertCards onVisitMoved={onVisitMoved} /></Suspense>;
 }
 
-// Above Schedule: an admin sees the cards a phone alert opened, and a technician sees their time clock, their score and what waits on them, one line each.
+// Above Schedule: an admin sees the cards a phone alert opened, and a technician sees their time clock and what waits on them, one line each.
 function AboveTab({ role, tab, ...field }) {
   if (tab !== TABS.SCHEDULE) return null;
   if (role === "admin") return <AdminAlertCards onVisitMoved={field.onVisitMoved} />;
@@ -164,8 +164,7 @@ function useScheduleTabs(isAdmin, searchParams) {
 
   // The scoreboard tab stays while its check runs; the fallback is Board for an admin, Schedule for a technician.
   const tab = tabList.find((item) => item.key === searchParams.get(TAB_KEY))?.key ?? tabList[0].key;
-  const hasScoreboard = tabList.some(({ key }) => key === TABS.SCOREBOARD);
-  return { tabList, tab, hasScoreboard, checking: tab === TABS.SCOREBOARD && scoreboard.status === "loading" };
+  return { tabList, tab, checking: tab === TABS.SCOREBOARD && scoreboard.status === "loading" };
 }
 
 // Today's visits, for the time clock above the route. A failed read keeps what is known, and so
@@ -185,7 +184,7 @@ export default function AdminDispatchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const verifiedRole = useOutletContext()?.user?.role || getAdminUser()?.role;
   const isAdmin = verifiedRole === "admin";
-  const { tabList, tab, hasScoreboard, checking } = useScheduleTabs(isAdmin, searchParams);
+  const { tabList, tab, checking } = useScheduleTabs(isAdmin, searchParams);
   const calendarRef = useRef(null);
   const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
   const [visitMoves, setVisitMoves] = useState(0);
@@ -254,7 +253,7 @@ export default function AdminDispatchPage() {
       className={`flex flex-col bg-surface-page max-w-[1300px] mx-auto ${SHELL_HEIGHT_CLASS[tab]}`}
     ><MobileActionScope>
       {ownsHeader && renderHeader()}{" "}
-      <AboveTab hasScoreboard={hasScoreboard} role={verifiedRole} tab={tab} today={today} onToday={onToday} onVisitMoved={() => setVisitMoves((n) => n + 1)} />
+      <AboveTab role={verifiedRole} tab={tab} today={today} onToday={onToday} onVisitMoved={() => setVisitMoves((n) => n + 1)} />
       <div
         aria-label="Schedule content"
         className="flex-1 min-h-0 flex flex-col"

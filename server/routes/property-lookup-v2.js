@@ -6258,7 +6258,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
       accessType: o.sanitationAccess || 'normal',
     };
   }
-  // Dead Rodent Removal & Odor Treatment (GATE_DEAD_ANIMAL_REMOVAL, new quotes
+  // Dead Rodent Removal (GATE_DEAD_ANIMAL_REMOVAL, new quotes
   // only: the engine refuses the input with a 400 when the gate is off). The
   // access tier comes from the required Access select; no default, so an unchosen
   // tier reaches the engine as a custom-quote line. Only the tier is sent: the
@@ -6512,9 +6512,22 @@ async function resolveCalculateQualifyingEvidence(options = {}, resolver = null)
   };
 }
 
+// What the customer already has, on the preview's input: qualifying services, and quarterly pest at the quoted home.
+async function stampCustomerServices(v1Input, options, lead) {
+  const evidence = await resolveCalculateQualifyingEvidence(options);
+  v1Input.priorQualifyingServices = evidence.priorQualifyingServices;
+  v1Input.setupWaiverPriorQualifyingServices = evidence.setupWaiverPriorQualifyingServices;
+  await stampQuarterlyPestAtHome(v1Input, require('../models/db'), { customerId: options.existingCustomerId, lead, address: options.address });
+  return evidence;
+}
+
 // The technician walk-up wrapper refuses the office-only 4x shrub program before it calls the handler below; this
-// refuses it for a technician who posts here directly.
+// refuses it for a technician who posts here directly. Free termite station setup is an admin's choice too.
+const { postedOperatorTermiteTerms, stampQuarterlyPestAtHome } = require('../services/pricing-engine/termite-operator-terms');
 function refuseOfficeOnlyProgramForTechnician(req, res, next) {
+  if (req.techRole !== 'admin' && req.body?.operatorTermiteTerms) {
+    return res.status(403).json({ error: 'Only an admin can waive the termite station setup.' });
+  }
   try {
     if (req.techRole !== 'admin') require('../services/pricing-engine/operator-price-adjustments').assertNoOfficeOnlyProgram(req.body);
     return next();
@@ -6597,7 +6610,7 @@ router.post('/calculate-estimate', refuseOfficeOnlyProgramForTechnician, async (
       moveSetupFeeWaived = !!(storedData && storedData.move && typeof storedData.move === 'object'
         && String(stored.customer_id || '') === String(options.existingCustomerId || ''));
     }
-    let v1Input = translateV2CallToV1Input(profile, selectedServices || [], options || {});
+    let v1Input = { ...translateV2CallToV1Input(profile, selectedServices || [], options || {}), ...postedOperatorTermiteTerms(req.body) };
     // Canonical qualifying families of the MATCHED account (codex #3591 r16
     // P1): the estimator forwards only existingCustomerId (+ the quoted
     // address / group anchor); the keys are derived server-side through the
@@ -6608,9 +6621,7 @@ router.post('/calculate-estimate', refuseOfficeOnlyProgramForTechnician, async (
     // previewing a different result than the save persists.
     let evidence;
     try {
-      evidence = await resolveCalculateQualifyingEvidence(options || {});
-      v1Input.priorQualifyingServices = evidence.priorQualifyingServices;
-      v1Input.setupWaiverPriorQualifyingServices = evidence.setupWaiverPriorQualifyingServices;
+      evidence = await stampCustomerServices(v1Input, options || {}, lead);
       require('../services/estimate-client-identity-fields').applyAuthoritativeRecurringCustomer(v1Input, evidence);
       if (v1Input.isCommercial && v1Input.services?.germanRoach && options?.existingCustomerId) {
         const { hasActiveMonthlyCommercialPestPlan } = require('../services/waveguard-existing-services');

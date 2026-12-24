@@ -5927,10 +5927,13 @@ function termiteAnnualPlanFeeForStations(stations, plan = resolveTermiteAnnualPl
 // margin exactly as it did before this lane (the amortized uplift carries the
 // hardware; nothing here changes the shipped rental feature's figures).
 const billedMargin = (billed, cost) => (billed > 0 ? (billed - cost) / billed : 0);
-function resolveAnnualTermiteProgram({ mode, annualPlan, stations, installCost }) {
+function resolveAnnualTermiteProgram({ mode, annualPlan, stations, installCost, operatorTerms = null }) {
   const isProtection = mode === 'annual_protection';
-  const setupFee = termiteSetupFeeForStations(stations, annualPlan);
-  const annualFee = termiteAnnualPlanFeeForStations(stations, annualPlan);
+  const regularSetupFee = termiteSetupFeeForStations(stations, annualPlan);
+  const ourAnnualFee = termiteAnnualPlanFeeForStations(stations, annualPlan);
+  // Staff-entered terms settle here, before any monthly, annual or per-application figure is derived.
+  const setupFee = operatorTerms ? 0 : regularSetupFee;
+  const annualFee = require('./termite-operator-terms').matchedYearlyFee(ourAnnualFee, operatorTerms);
   return {
     plan: mode,
     isRentedStations: false,
@@ -5952,16 +5955,21 @@ function resolveAnnualTermiteProgram({ mode, annualPlan, stations, installCost }
       setup: {
         price: setupFee, perStation: annualPlan.setupPerStation, stations, tierDiscountable: false,
         firstStations: annualPlan.setupFirstStations, perStationAfter: annualPlan.setupPerStationAfter,
+        ...(operatorTerms ? { waived: true } : {}),
       },
       annualFee,
+      // Staff screens only: stripped from every customer payload (STRIPPED_INTERNAL_KEYS).
+      ...(operatorTerms ? {
+        termiteTermsApplied: { regularSetupFee, ourAnnualFee, otherYearlyPrice: operatorTerms.otherYearlyPrice, needsPestAtHome: operatorTerms.needsPestAtHome },
+      } : {}),
     },
     planKnobs: { plan: mode, ...Object.fromEntries(TERMITE_ANNUAL_PLAN_KNOBS.map(([key]) => [key, annualPlan[key]])) },
   };
 }
 
-function resolveTermiteProgram({ isAnnualPlan, isAnnualMonitoring, annualPlan, stations, installPrice, installCost, ownership }) {
+function resolveTermiteProgram({ isAnnualPlan, isAnnualMonitoring, annualPlan, stations, installPrice, installCost, ownership, operatorTerms }) {
   if (isAnnualPlan) return resolveAnnualTermiteProgram({ mode: 'annual_protection', annualPlan, stations, installCost });
-  if (isAnnualMonitoring) return resolveAnnualTermiteProgram({ mode: 'annual_monitoring', annualPlan, stations, installCost });
+  if (isAnnualMonitoring) return resolveAnnualTermiteProgram({ mode: 'annual_monitoring', annualPlan, stations, installCost, operatorTerms });
   const isRentedStations = ownership === 'rent';
   const monitoringMonthly = termiteMonitoringMonthlyForStations(stations);
   return {
@@ -6097,7 +6105,7 @@ function priceTermiteBait(property, options = {}) {
     // (estimate-tree-shrub-knob-replay#termiteKnobSignalForReplay, injected
     // by both authoritative replay paths). Absent on fresh quotes, which
     // resolve the live constant / catalog-linked station cost.
-    knobs = null,
+    knobs = null, operatorTerms, // operatorTerms: termiteTermsForPricing in termite-operator-terms.js
     // 'annual_protection' = the Waves Subterranean Termite Protection plan
     // (ruling A-1 = P1): station setup fee + prepaid annual fee, one
     // inspection a year. Passed by estimate-engine ONLY behind
@@ -6210,7 +6218,7 @@ function priceTermiteBait(property, options = {}) {
   // The billed program: today's quarterly station checks (install, or $0 on
   // a rental) or the annual protection plan (station SETUP fee + prepaid
   // annual fee, one inspection a year; rental / bond have no meaning there).
-  const program = resolveTermiteProgram({ isAnnualPlan, isAnnualMonitoring, annualPlan, stations, installPrice, installCost, ownership });
+  const program = resolveTermiteProgram({ isAnnualPlan, isAnnualMonitoring, annualPlan, stations, installPrice, installCost, ownership, operatorTerms });
   const { billedInstallPrice, billedInstallMargin, visitsPerYear, monitoringMonthly, monitoringAnnual } = program;
   const costs = termiteProgramCostModel({
     stations,
@@ -6850,7 +6858,7 @@ function priceSanitation(options = {}) {
 // estimate: nothing in send, accept, booking or completion calls this pricer.
 function assertDeadAnimalRemovalEnabled() {
   if (require('../../config/feature-gates').deadAnimalRemovalLive?.() === true) return;
-  const err = new Error('Dead Rodent Removal & Odor Treatment is not enabled on this environment (GATE_DEAD_ANIMAL_REMOVAL) - remove the service or flip the gate.');
+  const err = new Error('Dead Rodent Removal is not enabled on this environment (GATE_DEAD_ANIMAL_REMOVAL) - remove the service or flip the gate.');
   err.name = 'PricingError';
   err.status = 400;
   err.statusCode = 400;
@@ -6876,7 +6884,7 @@ function priceDeadAnimalRemoval(options = {}) {
   const tier = normalizeDeadAnimalTier(options.tier);
   const base = {
     service: 'rodent_dead_animal_removal',
-    name: 'Dead Rodent Removal & Odor Treatment',
+    name: 'Dead Rodent Removal',
     tier,
     oneTime: true,
   };

@@ -6498,6 +6498,15 @@ Home termite bait (owner 2026-12-23): a `termite` service is always priced as th
 `bondTerm`, `system` or `plan` the body carries (all ignored, still `200`). `per_application` is the yearly fee and
 `visits_per_year` is `1`. The one-time station setup is now part of `one_time_total` and is named by the additive
 `termite_setup_amount` (present only when there is one). Commercial bait is unchanged.
+Free station setup (2026-12-24): GET `/api/estimates/:token/data` can carry a `termite_bait_installation` one-time row with
+`amount: 0`, `kind: "included"` and the existing `waived: true`; the page, website flow and PDF print it as "No charge".
+Its line in `proposal.buildings[].lineItems[]` carries `noCharge: true`, so the document page prints the words, not $0.00.
+When the termite price on such a quote depends on the pest schedule, `pricing.frequencies` holds the quoted schedule only, and an
+accept that names another gets the existing 400 (`selectedFrequency is not available for this estimate`).
+When that price leaned on quarterly pest already active at the home and the plan is gone or changed, the open quote
+answers the existing `quoteRequired` with reason `membership_lapsed_requote`, and accept refuses.
+The staff fields behind it (`operatorTermiteTerms`, `termiteTermsApplied`) are stripped from every public payload, and a
+public, website, app or accept request that carries either one is ignored: pricing reads them from the estimate row only.
 Recurring mosquito above 2 acres (owner 2026-11-26, changed the same evening): a `mosquito` service on a
 measured lot above 87,120 sq ft (gross lot or treatable area) is PRICED for a new quote: the 2-acre per-visit
 price plus $85 per added acre (pro-rated), so it no longer answers `reason: "mosquito_lot_above_2_acres"` and the
@@ -7207,6 +7216,8 @@ table `SPECIALTY.wdo.sizeTable` (`server/services/pricing-engine/constants.js`),
 table's floor and ceiling ($150-$275, the sweep widens them if a value ever falls outside) and `notes` ends "Price by home size and
 construction." The row's shape and key are unchanged; only its numbers moved (it read $150-$350). The staff-only notes on a
 WDO estimate line (construction, foundation, an unconfirmed home size) are never part of this payload. The lawn row publishes no 6x column (that tier is retired for new sales).
+The `termite_bait_monitoring` row's `unit` is `per year` (was `per application`): that plan is billed once a year. It is the only
+row that may say so. `termite_bait_install` sweeps the same homes as the yearly fee, complex ones included, so its `high` rises.
 The `tree_shrub_care` row contracted with the Light tier's retirement
 (2026-09-24): the sweep is now `standard`/`enhanced` only (`light` dropped
 from the tier sweep the same way the lawn row above dropped its retired
@@ -8194,7 +8205,7 @@ they were quoted after the gate goes off. Only
 `includesReentryGuarantee === true` makes the row's copy state the guarantee: its bullet stays in
 the `'satisfaction'` and `'none'` guarantee scopes (as a purchased trenching warranty does) and its terms
 line names the renewal price; a row without the flag never states it.
-Dead Rodent Removal & Odor Treatment rows (`rodent_dead_animal_removal`, dark behind
+Dead Rodent Removal rows (`rodent_dead_animal_removal`, dark behind
 `GATE_DEAD_ANIMAL_REMOVAL`) never carry `deadAnimalTier` or `onSiteMinutes`: the sold access
 tier and its on-site minutes stay in the unsanitized breakdown the booking path reads
 (`sanitizePublicOneTimeBreakdown` strips both), and the row shows its label, price and copy like
@@ -11648,6 +11659,9 @@ Offer-vs-commit arrival-grace parity & 409 anti-loop refresh (2026-12-14, `serve
 
 Paper check deposit reconciliation & dark receipt gate (`GATE_CHECK_DEPOSIT_RECEIPTS`, owner 2026-12-15 `"do your picks"`, `server/config/feature-gates.js`, `server/services/check-deposit-reconciler.js`, `server/services/accounting/posting-rules.js`, `server/services/accounting/sync-bridge.js`, `server/services/plaid-sync.js`, `server/services/scheduler.js`):
 - `GATE_CHECK_DEPOSIT_RECEIPTS` (`checkDepositReceiptsMode()` in `server/config/feature-gates.js`, modes `off | shadow | true`, ships DARK by default, est. ~$0.07-$0.13/mo Twilio SMS once enabled): governs only whether the hourly Plaid bank-feed check-deposit reconciler enqueues paid self-pay invoice receipts via `receipt-delivery-queue` when a recorded check matches a posted Capital One Mobile Deposit (`off` and `shadow` enqueue zero customer receipts). No public routes added or modified.
+
+Bills paid by check wait for their bank deposit (owner 2026-12-24 `"fix checks"`, `server/services/check-deposit-auto.js`, `server/services/check-deposit-plan.js`, `server/services/check-deposit-reconciler.js`, `server/routes/admin-check-deposits.js`, migration `20261224210000_check_deposit_source.js`):
+- `POST /api/admin/invoices/check-deposits/orphans/:orphanId/match` (admin-only `requireAdmin`) with `{ checkDepositIds }`: matches an open bank deposit to one answer its card offers. Returns `{ ok, id }`; `400` for an answer the card does not offer, `404` for a card no longer open, `409` when the deposit or check changed. A card's `candidates` list either open invoices (`invoice_id`) or waiting checks (`check_deposit_ids`), never both. `POST .../dismiss` takes the same optional `{ checkDepositIds }` (the checks the page showed): only those are ruled out for that deposit. No customer message, gate or public route added.
 
 Customer 360 optional desktop Property Outlines viewer & tracer (owner 2026-12-15 `"PACK, MAKE THEM ALL OPTIONAL FOR NOW"`, `server/services/customer-property-outlines.js`, `server/routes/admin-dispatch.js`, `client/src/components/admin/Customer360OutlinesSection.jsx`, `client/src/components/admin/Customer360ProfileV2.jsx`):
 - `GET /api/admin/dispatch/customers/:customerId/property-outlines` (admin-only `requireAdmin`): returns `{ enabled, customerName, address, lat, lng, items }` summarizing hand-saved Pest, Lawn, and Mosquito outlines (with presigned S3 snapshot previews) and the best target visit per family (upcoming visit preferred, else latest completed) so desktop admins can open `TechTreatmentZoneModal` (`openVisitOnly=false`) to outline a property once without DB migrations. No public routes added or modified.

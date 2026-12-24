@@ -80,11 +80,6 @@ function profitWords({ ownerProfitPct: pct, ownerPayCounted }) {
   return pct < 0 ? `You lost ${percent(-pct)} after your pay` : `You kept ${percent(pct)} after your pay`;
 }
 
-function columnColor({ ownerProfitPct, ownerPayCounted }) {
-  if (ownerProfitPct < 0) return CHART_ALERT;
-  return ownerPayCounted ? CHART_BAR : CHART_BAR_SOFT;
-}
-
 function costSlide({ spend, revenue, month, ownerPayCounted }) {
   const sub = `Where each $100 went, ${monthName(month)}`;
   if (!spend) return { name: "Costs", say: "Breakdown unavailable", sub };
@@ -98,7 +93,14 @@ function costSlide({ spend, revenue, month, ownerPayCounted }) {
   };
 }
 
-// A month stored without the owner's own pay overstates the profit, so it is pale and says so.
+// A month stored without the owner's own pay overstates the profit, so the chart says how many do, and a tap says which.
+function beforePay(months) {
+  const count = months.filter((m) => !m.ownerPayCounted).length;
+  if (count === 0) return undefined;
+  if (count === months.length) return "Before your pay";
+  return `${count} ${count === 1 ? "month is" : "months are"} before your pay`;
+}
+
 export function profitSlides({ buyerView }, errors) {
   const months = (buyerView?.series || []).filter((m) => m.ownerProfitPct != null);
   const latest = months.at(-1);
@@ -106,11 +108,11 @@ export function profitSlides({ buyerView }, errors) {
   return [
     {
       name: "Month", say: profitWords(latest), tone: latest.ownerProfitPct < 0 ? "bad" : undefined, sub: `Profit by month, through ${monthName(latest.month)}`,
-      columns: months.map((m) => ({
+      line: months.map((m) => ({
         key: m.month, name: monthName(m.month), label: formatETDateOnly(m.month, { month: "narrow" }), value: percent(m.ownerProfitPct), text: percent(m.ownerProfitPct),
-        sub: m.ownerPayCounted ? "after your pay" : "before your pay", bars: [{ from: 0, to: m.ownerProfitPct, color: columnColor(m) }],
+        sub: m.ownerPayCounted ? "after your pay" : "before your pay", amount: m.ownerProfitPct,
       })),
-      legend: months.some((m) => !m.ownerPayCounted) ? [["After your pay", CHART_BAR], ["Before your pay", CHART_BAR_SOFT]] : undefined,
+      note: beforePay(months),
     },
     costSlide(latest),
   ];
