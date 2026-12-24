@@ -99,7 +99,7 @@ const ModelContext = require('../services/intelligence-bar/model-context');
 const MultiCard = require('../services/intelligence-bar/multi-card');
 const { getBreaker } = require('../services/intelligence-bar/circuit-breaker');
 const { recordToolEvent } = require('../services/intelligence-bar/tool-events');
-const { gapReportPromptLine, createGapCollector, firstOpenGapId } = require('../services/agent-gap-reports');
+const { gapReportPromptLine, createGapCollector } = require('../services/agent-gap-reports');
 const ToolAdditions = require('../services/intelligence-bar/tool-additions');
 const { isUserFeatureEnabled } = require('../services/feature-flags');
 const { approvedAgentEstimateMemoryPrompt } = require('../services/agent-estimate-memory');
@@ -4636,7 +4636,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     // discover_capabilities loop there to gather signals from); the admin
     // platform collector already searches first, so passing it there too is
     // inert on every request that already gathered a signal.
-    const savedGaps = await gapCollector?.flush({ reply: finalResponse, ask: context === 'tech' ? prompt : undefined, stepLimitReached, noReply });
+    await gapCollector?.flush({ reply: finalResponse, ask: context === 'tech' ? prompt : undefined, stepLimitReached, noReply });
 
     // Phantom-card guard (2026-09-25 production case): the model can write
     // "awaiting your Confirm on the card below" in plain prose with no tool
@@ -4788,11 +4788,6 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
       // none, and dropped when this turn made a card or committed a direct
       // edit: a button must never sit beside a Confirm control or a receipt.
       ...(offeredChoices && !pendingProposals.length && !directActionIds.length ? { choices: offeredChoices } : {}),
-      // The bar searched its tools and changed nothing. Owner login on the admin platform
-      // only; the palette shows "Claude has this as gap #N." or a Send to Claude button. Absent otherwise.
-      ...(platformEnabled && ibFullAccess(req) && gapCollector?.searched()
-        && !pendingProposals.length && !directActionIds.length
-        ? { answerClaude: { stuck: true, gapId: firstOpenGapId(savedGaps) } } : {}),
       // Return the structured data from the last tool call for UI rendering
       structuredData: toolResults.length > 0 ? toolResults[toolResults.length - 1].result : null,
       // Pending write proposals for the client confirmation card. This is the

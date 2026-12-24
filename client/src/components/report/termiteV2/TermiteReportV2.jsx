@@ -300,24 +300,6 @@ export function TermiteWhatsNext({ nextStep }) {
   );
 }
 
-// ── Your one move: the tech's top customer recommendation ──────────────────────
-export function TermiteNextStep({ primaryMove }) {
-  if (!primaryMove) return null;
-  return (
-    <section data-glass="card" style={card}>
-      <div style={eyebrow}>Your one move</div>
-      <h3 style={{ margin: 0, fontSize: 17, lineHeight: 1.3, color: TEXT }}>{primaryMove.title}</h3>
-      {primaryMove.why ? (
-        <p className="sr-v2-body" style={{ margin: '8px 0 0', fontSize: 16, lineHeight: 1.5, color: TEXT }}>{primaryMove.why}</p>
-      ) : null}
-      <div style={{ marginTop: 12, display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 14, color: MUTED }}>
-        {primaryMove.impact ? <span>{primaryMove.impact}</span> : null}
-        {primaryMove.dueLabel ? <span style={{ fontWeight: 700 }}>{primaryMove.dueLabel}</span> : null}
-      </div>
-    </section>
-  );
-}
-
 // ── Your termite protection: program · next visit · warranty ───────────────────
 // The report reinforces what the customer actually bought: an installed
 // monitoring network around the property, documented visit by visit.
