@@ -52,7 +52,8 @@ export default function useVisitLink({ params, setParams, loading, data, date, v
     const { selected: open, date: shown } = latest.current;
     if (turn.current !== mine || shown !== day || (open && open !== before)) return;
     const visit = rowIn(fresh || known, id);
-    setArrival(visit ? notice : null);
+    // Its Move and En route need the day as it is now, not what was loaded before.
+    setArrival(fresh && visit ? notice : null);
     if (visit) latest.current.onOpen(visit, linked);
     else setMissing(fresh ? GONE : UNREAD);
   }, [fetchDay]);

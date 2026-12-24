@@ -21,13 +21,13 @@ function useLineFor(needed) {
   return line;
 }
 
-export default function ScheduleVisitSheet({ arrival, onArrivalClosed, dayServices, onEnRoute, ...sheet }) {
+export default function ScheduleVisitSheet({ arrival, onArrivalClosed, dayServices, offlineSnapshotAt, onEnRoute, ...sheet }) {
   const { service, adminActions, onClose, onMessage } = sheet;
   const mine = String(arrival?.payload?.visit_id || '') === String(service?.id);
   const callBridge = useWavesBridgeCall({ techLine: useLineFor(mine), request: adminFetch });
-  // Nothing shows for an alert the visit has outrun: finished, on site, moved.
+  // Nothing shows for an alert the visit has outrun (finished, on site, moved), or while the day is a saved copy.
   const target = mine ? resolveAlertVisitTarget(service.id, {
-    stops: groupServicesIntoStops(dayServices || []), notices: [arrival], todayET: etDateString(),
+    stops: groupServicesIntoStops(dayServices || []), notices: [arrival], todayET: etDateString(), routeLive: !offlineSnapshotAt,
   }) : null;
   const closeAlert = (id) => {
     adminFetch(`/tech/notifications/${id}/dismiss`, { method: 'POST' }).catch(() => {});

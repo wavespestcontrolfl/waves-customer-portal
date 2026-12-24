@@ -44,11 +44,18 @@ it('an alert reads its day again, so a visit added a minute ago opens with its a
   expect(screen.getByTestId('url').textContent).toBe('?tab=schedule&date=2026-12-24');
 });
 
+it('opens a visit already on screen without its alert when the day cannot be read again', async () => {
+  adminFetch.mockResolvedValue({ notifications: [{ ...NOTICE, payload: { visit_id: 'v1' } }] }); fetchDay.mockResolvedValue(null);
+  open('date=2026-12-24&appointment=v1&alert=arrival');
+  await waitFor(() => expect(onOpen).toHaveBeenCalled());
+  expect(screen.getByTestId('arrival')).toHaveTextContent(/^$/);
+});
+
 it('opens the visit when the alerts cannot be read', async () => {
   adminFetch.mockRejectedValue(new Error('offline')); fetchDay.mockResolvedValue(day('v2'));
   open('date=2026-12-24&appointment=v2&alert=arrival');
   await waitFor(() => expect(onOpen).toHaveBeenCalled());
-  expect(screen.getByTestId('arrival')).toHaveTextContent('');
+  expect(screen.getByTestId('arrival')).toHaveTextContent(/^$/);
 });
 
 it.each([['moved away', day('v1'), 'Visit not on this day'], ['unread', null, 'Could not load this visit']])('says so when the visit is %s, and keeps the page', async (_n, fresh, title) => {

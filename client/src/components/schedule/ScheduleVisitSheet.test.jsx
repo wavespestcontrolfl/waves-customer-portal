@@ -37,6 +37,7 @@ it.each([
   ['a visit already on site', { service: { ...visit, status: 'on_site' }, dayServices: [{ ...visit, status: 'on_site' }] }],
   ['another visit', { arrival: arrival({ visit_id: 'v2' }) }],
   ['no alert', { arrival: null }],
+  ['a saved copy of the day', { offlineSnapshotAt: '2026-12-24T12:00:00Z' }],
 ])('shows plain details for %s', async (_name, props) => {
   show(props);
   expect(screen.getByText('Details v1')).toBeInTheDocument();

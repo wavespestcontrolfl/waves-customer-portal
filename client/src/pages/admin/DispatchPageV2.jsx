@@ -2558,7 +2558,7 @@ export default function DispatchPageV2({
       {missingVisit}
       {detailService && (
         <MobileAppointmentDetailSheet
-          service={detailService} arrival={arrival} onArrivalClosed={closeArrival} dayServices={safeData.services} onEnRoute={handleEnRoute}
+          service={detailService} arrival={arrival} onArrivalClosed={closeArrival} dayServices={safeData.services} offlineSnapshotAt={offlineSnapshotAt} onEnRoute={handleEnRoute}
           // A technician login (the tech portal's Edit / Book next hand-off
           // lands here too) sees no office-only controls the server refuses.
           adminActions={verifiedRole === "admin"} canEditPrice={safeData.techPriceChanges}
