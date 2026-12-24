@@ -5384,9 +5384,10 @@ guarded promote fences (state + case_version), or letting the sweep make
 its own eligibility judgments is a P0),
 `/api/bouncie` + `/api/webhooks/bouncie` (a `trip-end` also makes
 `server/services/spoken-alerts.js` write one `spoken_alerts` row: what Waves
-would say in the technician's glasses, nothing spoken or sent; the row holds
-ids, short codes and the count `dropped` only, and a failure there is logged
-by code or class and never changes the response), `/api/webhooks/sendgrid`,
+says in the technician's glasses; the row holds ids, short codes and the count
+`dropped` only; a technician who turned speech on gets it as one quiet push to
+their own Waves Admin iPhone, nobody else and never a customer; a failure there
+is logged by code or class and never changes the response), `/api/webhooks/sendgrid`,
 `/api/webhooks/resend` (Svix-signed), `/api/webhooks/lead`
 (+ `POST /api/leads`, an alias accepting the same pair with identical
 semantics; both also accept an OPTIONAL `timeline` — the visitor's own
@@ -11725,6 +11726,10 @@ Office messages for a technician (`technicians.can_use_office_messages`, off for
 Office-only 4x tree & shrub program (`four_x`, owner 2026-12-22; `server/services/pricing-engine/retired-sale-catalog.js`, `server/routes/estimate-public.js`, `server/routes/property-lookup-v2.js`): no new public or `/:token` route, body or token change. The public quote and the Intelligence Bar still refuse it, and `light` and any 4-visit row not marked `four_x` on every tier key stay retired (409, above).
 - `/api/estimates/:token/data` on an office 4x quote returns one `tree_shrub` frequency, key `four_x`, label "Quarterly (4 visits)", at the billed amount a visit (after the bundle or member discount). The accept path takes that key and books 4 quarterly visits, except when the customer reserves another service's slot first: as for a 6x bundle whose visit counts differ, the shrub visits are then left for the office to schedule. A 6x or 9x quote never lists `four_x`.
 - Staff only: `POST /api/admin/estimator/calculate-estimate` answers a technician who asks for `four_x` with 403 `{ error, code: 'TECH_OFFICE_ONLY_PROGRAM' }`, as the technician walk-up routes do.
+
+Spoken alerts in the glasses (owner 2026-12-21, `server/services/spoken-alert-push.js`): not public routes, listed because their router also serves the public VAPID key.
+- All staff-only (staff sign-in, technician or admin), and each reads and writes only the signed-in person's own setting and alerts: `GET /api/admin/push/spoken` (`{ available, on, today }`; `today` names customers, never a word of a text or a note), `PUT /api/admin/push/spoken` (`{ on }`, off until turned on), `POST /api/admin/push/spoken/receipts` (`{ receipts: [{ id, outcome, heard, seconds, appStarted }] }`, 50 at most, an unknown id, answer or item id is dropped) and `PUT /api/admin/push/spoken/:id/not-useful` (`{ notUseful }`, 404 for another person's alert).
+- `POST /api/admin/push/native-subscribe` also takes `speaks: true` from an app that can speak.
 
 Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown-alerts.js`): not a public route, listed because its router also serves the public VAPID key.
 - Staff-only `POST /api/admin/push/handled-alerts` (staff sign-in, technician or admin). Body `{ keys }`: the `alertKey` ids a Waves Admin iPhone still shows, 500 at most. Answers `{ handled }`: those of the signed-in person's own phones whose alert is read, done, dismissed or out of the feed. Unknown keys and another person's keys are left out, with no error.
