@@ -35,6 +35,7 @@ import { Exhibit } from "../../components/dashboard/exhibits";
 import { MIN_BASE } from "../../lib/chartHeadlines";
 import { newsletterHeadline } from "../../lib/salesHeadlines";
 import { formatETDate } from "../../lib/timezone";
+import { CHART_PRIMARY, CHART_PRIOR, CHART_WAITING, CHART_WARN, SplitBar } from "../../components/dashboard/chartPrimitives";
 import { SectionCreateButton } from "../../components/admin/AdminMobileActionSlot";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function formatEtDateTime(value) {
@@ -922,10 +923,16 @@ function AggStat({ label, value, alert }) {
 // ── Subscribers ───────────────────────────────────────────────────
 
 const SUBSCRIBERS_PAGE_SIZE = 100;
-function subscriberQuery(filter, q, offset) {
+// What the list and the CSV ask for: nothing typed is the active list; typed text is searched across
+// everyone, where a state word ("pending", "unsubscribed", "bounced", "all") is that state.
+function subscriberScope(q) {
   const qs = new URLSearchParams();
-  if (filter !== "all") qs.set("status", filter);
-  if (q) qs.set("q", q);
+  if (q.trim()) qs.set("q", q.trim());
+  else qs.set("status", "active");
+  return qs;
+}
+function subscriberQuery(q, offset) {
+  const qs = subscriberScope(q);
   qs.set("limit", String(SUBSCRIBERS_PAGE_SIZE));
   qs.set("offset", String(offset));
   return qs;
@@ -995,7 +1002,7 @@ function AddSubscriberDialog({ open, onClose, onAdded }) {
             Cancel
           </Button>
           <Button type="submit" loading={adding} disabled={!email}>
-            {again ? "Resubscribe" : "Add subscriber"}
+            {again ? "Resubscribe" : "Add"}
           </Button>
         </DialogFooter>
       </form>
@@ -1013,7 +1020,7 @@ function importAnswer({ inserted = 0, skipped = 0, confirmationsQueued: queued =
 }
 // Import: pick a CSV, then one question that holds the consent choice and says
 // who gets a confirmation email. `onDone` gets the line that says what happened.
-function ImportSubscribers({ onDone }) {
+function ImportSubscribers({ target, onDone }) {
   const [subscribers, setSubscribers] = useState(null);
   const [preConsented, setPreConsented] = useState(false);
   const [error, setError] = useState("");
@@ -1061,10 +1068,10 @@ function ImportSubscribers({ onDone }) {
   return (
     <>
       <Input ref={inputRef} type="file" accept=".csv,text/csv" onChange={importCsv} className="hidden" aria-label="CSV file" />
-      <Button onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); inputRef.current?.click(); }}>
-        <Upload size={14} strokeWidth={1.75} className="mr-2" aria-hidden />
-        Import CSV
-      </Button>
+      <SectionCreateButton target={target} icon={Upload} className="gap-2"
+        onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); inputRef.current?.click(); }}>
+        Import
+      </SectionCreateButton>
       <Dialog open={Boolean(subscribers)} onClose={close} size="sm">
         <DialogHeader>
           <DialogTitle>Import subscribers?</DialogTitle>
@@ -1142,10 +1149,45 @@ function UnsubscribeDialog({ target, onClose, onDone }) {
     </Dialog>
   );
 }
+// The stored word for where an address came from, as staff say it.
+const SOURCE_WORDS = {
+  "astro-website": "Website",
+  beehiiv_migration: "Beehiiv",
+  beehiiv_migration_orphan: "Beehiiv",
+  call_recording: "Phone call",
+  out_of_area_waitlist: "Waitlist",
+  admin_manual: "Added by staff",
+  admin_import: "Imported",
+};
+const sourceWord = (source) => SOURCE_WORDS[source] || String(source || "").replace(/[_-]+/g, " ").replace(/^./, (c) => c.toUpperCase());
+
+// One subscriber: the address, a mark only for a state that needs a look, then who, from where and since when (Eastern).
+// Most active subscribers are customers, so that is not marked.
+// Nothing is cut short: a long address or name wraps, and on a phone Unsubscribe sits under the text, not beside it.
+function SubscriberRow({ subscriber: s, onUnsubscribe }) {
+  const name = `${s.first_name || ""} ${s.last_name || ""}`.trim();
+  const joined = s.subscribed_at ? formatETDate(s.subscribed_at, { month: "short", day: "numeric", year: "numeric" }) : "";
+  return (
+    <li className="flex flex-col gap-1 border-b border-hairline border-zinc-200 px-4 py-3 last:border-b-0 md:flex-row md:items-center md:gap-3">
+      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        <div className="flex flex-wrap items-center gap-x-2 [&>.ui-tag]:whitespace-nowrap">
+          <span className="text-ui-body text-zinc-900 u-nums">{s.email}</span>
+          {s.status === "unsubscribed" && <Badge tone="neutral">Unsubscribed</Badge>}
+          {s.status === "pending" && <Badge tone="neutral">Pending</Badge>}
+          {s.bounce_count > 0 && <Badge tone="alert">{plural(s.bounce_count, "bounce")}</Badge>}
+        </div>
+        <div className="text-ui-body text-ink-tertiary">
+          {[name, sourceWord(s.source), joined].filter(Boolean).join(" · ")}
+        </div>
+      </div>
+      {s.status === "active" && <Button type="button" variant="ghost" className="self-end md:self-auto" onClick={onUnsubscribe}>Unsubscribe</Button>}
+    </li>
+  );
+}
+
 export function SubscribersView({ mobileActionTarget }) {
   const [subs, setSubs] = useState([]);
   const [counts, setCounts] = useState({});
-  const [filter, setFilter] = useState("active");
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -1162,8 +1204,8 @@ export function SubscribersView({ mobileActionTarget }) {
     setStatus(message);
     setStatusError(error);
   };
-  // Initial / filter-changed fetch — resets the list. Re-runs whenever
-  // the filter or search query changes (via the useEffect below). Each run
+  // The first page of the list. Re-runs whenever the search changes (via
+  // the useEffect below). Each run
   // gets a new controller, which loadMore uses to drop a page that belongs
   // to an older query.
   const load = useCallback(() => {
@@ -1173,7 +1215,7 @@ export function SubscribersView({ mobileActionTarget }) {
     setLoading(true);
     setLoadingMore(false);
     setLoadError(false);
-    const qs = subscriberQuery(filter, q, 0);
+    const qs = subscriberQuery(q, 0);
     adminFetch(`/admin/newsletter/subscribers?${qs}`, { signal: controller.signal })
       .then((d) => {
         if (controller.signal.aborted) return;
@@ -1194,9 +1236,9 @@ export function SubscribersView({ mobileActionTarget }) {
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
-  }, [filter, q]);
+  }, [q]);
   useEffect(() => {
-    // A new search or state starts clean: the line from an earlier action goes.
+    // A new search starts clean: the line from an earlier action goes.
     setStatus("");
     load();
     return () => subscribersAbortRef.current?.abort();
@@ -1216,7 +1258,7 @@ export function SubscribersView({ mobileActionTarget }) {
       subscribersAbortRef.current !== listController || listController.signal.aborted;
     if (!listController || stale()) return;
     setLoadingMore(true);
-    const qs = subscriberQuery(filter, q, offset);
+    const qs = subscriberQuery(q, offset);
     try {
       const d = await adminFetch(`/admin/newsletter/subscribers?${qs}`);
       if (stale()) return;
@@ -1234,9 +1276,7 @@ export function SubscribersView({ mobileActionTarget }) {
   const exportCsv = async () => {
     showStatus("Building CSV…");
     try {
-      const qs = new URLSearchParams();
-      if (filter !== "all") qs.set("status", filter);
-      if (q) qs.set("q", q);
+      const qs = subscriberScope(q);
       // Bypass adminFetch's JSON parsing — this returns text/csv.
       const res = await fetch(
         `${API_BASE}/admin/newsletter/subscribers.csv?${qs}`,
@@ -1261,79 +1301,43 @@ export function SubscribersView({ mobileActionTarget }) {
       showStatus("Could not build the CSV. Try again.", true);
     }
   };
+  // A state with no rows comes back with no count: that is 0, and it gets no part in the bar.
+  const n = (state) => counts[state] || 0;
+  const bar = [
+    { label: "Active", amount: n("active"), color: CHART_PRIMARY },
+    { label: "Pending", amount: n("pending"), color: CHART_WAITING },
+    { label: "Unsubscribed", amount: n("unsubscribed"), color: CHART_PRIOR },
+    { label: "Other", amount: n("all") - n("active") - n("pending") - n("unsubscribed"), color: CHART_WARN },
+  ].filter((part) => part.amount > 0);
   return (
     <UiSurface density="comfortable" className="space-y-4">
       <Card className="p-0 overflow-hidden">
-        {" "}
-        <div className="flex items-start justify-between p-4 border-b border-hairline border-zinc-200 flex-wrap gap-3">
-          {" "}
-          <div>
-            {" "}
-            <h3 className="text-16 font-medium text-zinc-900">
-              Subscribers
-            </h3>{" "}
-            <p className="text-ui-body text-ink-tertiary mt-0.5">
-              Search the list, export filtered contacts, and manage opt-outs.
-            </p>{" "}
-          </div>{" "}
-          <div className="flex items-center gap-2 flex-wrap">
-            <ImportSubscribers onDone={(message, error) => (error ? showStatus(message, true) : acted(message))} />{" "}
-            <Button onClick={exportCsv}>
-              {" "}
-              <Download
-                size={14}
-                strokeWidth={1.75}
-                className="mr-2"
-                aria-hidden
-              />
-              Export
-            </Button>{" "}
+        {/* On a phone Add and Import sit above the sections (the mobile slot); Export stays beside the search. */}
+        <div className="flex items-center gap-2 border-b border-hairline border-zinc-200 p-4">
+          <div className="min-w-0 flex-1 md:w-72 md:flex-none">
+            <SearchInput value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search subscribers" />
+          </div>
+          <div className="flex items-center gap-2 md:ml-auto">
             <SectionCreateButton target={mobileActionTarget} icon={UserPlus} className="gap-2"
               onClick={(event) => {
                 event.currentTarget.focus({ preventScroll: true });
                 setAddOpen(true);
               }}
             >
-              Add Subscriber
-            </SectionCreateButton>{" "}
-          </div>{" "}
-        </div>{" "}
-        <div className="p-4 border-b border-hairline border-zinc-100 flex items-center gap-2 flex-wrap">
-          <div className="relative w-full md:order-last md:w-72 md:ml-auto">
-            <SearchInput value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search email…" />
-          </div>{" "}
-          <div role="group" aria-label="Filter subscribers" className="u-mobile-slider flex flex-wrap items-center gap-2">
-          {["active", "pending", "unsubscribed", "bounced", "all"].map((f) => {
-            const active = filter === f;
-            const count =
-              f === "all"
-                ? (counts.all ??
-                  Object.entries(counts)
-                    .filter(([key]) => !["all", "bounced"].includes(key))
-                    .reduce((sum, [, value]) => sum + Number(value || 0), 0))
-                : counts[f] || 0;
-            return (
-              <Button
-                key={f}
-                type="button"
-                onClick={() => setFilter(f)}
-                className="gap-1.5 rounded-full"
-                    aria-pressed={active}
-              >
-                {f.charAt(0).toUpperCase() + f.slice(1)}
-                <span
-                  className={cn(
-                    "u-nums text-ui-body",
-                    active ? "text-current" : "text-ink-secondary",
-                  )}
-                >
-                  {count}
-                </span>{" "}
-              </Button>
-            );
-          })}
+              Add
+            </SectionCreateButton>
+            <ImportSubscribers target={mobileActionTarget} onDone={(message, error) => (error ? showStatus(message, true) : acted(message))} />
+            <Button onClick={exportCsv} className="gap-2">
+              <Download size={14} strokeWidth={1.75} className="shrink-0" aria-hidden />
+              Export
+            </Button>
           </div>
         </div>
+        {bar.length > 0 && (
+          <div className="border-b border-hairline border-zinc-200 px-4 py-3">
+            <SplitBar parts={bar} />
+          </div>
+        )}
         {status && (
           <ActionFeedback error={statusError} className="mx-4 mt-3">
             {status}
@@ -1349,78 +1353,27 @@ export function SubscribersView({ mobileActionTarget }) {
           </ActionFeedback>
         ) : subs.length === 0 ? (
           <div className="text-ui-body text-ink-secondary p-8 text-center">
-            No subscribers in this filter.
+            No subscribers found.
           </div>
         ) : (
           // Rows of the last list stay while the next one is read; a slow read dims them.
-          <div aria-busy={loading} className={cn("transition-opacity", loading && "opacity-50 delay-300")}>
+          <ul aria-busy={loading} className={cn("m-0 list-none p-0 transition-opacity", loading && "opacity-50 delay-300")}>
             {subs.map((s) => (
-              <div
-                key={s.id}
-                className="px-4 py-3 border-b border-hairline border-zinc-200 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4"
-              >
-                {" "}
-                <div className="flex-1 min-w-0">
-                  {" "}
-                  <div className="flex items-center gap-2">
-                    {" "}
-                    <span className="text-ui-body text-zinc-900 u-nums truncate">
-                      {s.email}
-                    </span>
-                    {s.status === "unsubscribed" && (
-                      <Badge tone="neutral">Unsubscribed</Badge>
-                    )}
-                    {s.status === "pending" && (
-                      <Badge tone="neutral">Pending confirmation</Badge>
-                    )}
-                    {s.bounce_count > 0 && <Badge tone="alert">Bounced</Badge>}
-                    {s.customer_id && <Badge tone="neutral">Customer</Badge>}
-                  </div>{" "}
-                  <div className="text-ui-body text-ink-tertiary">
-                    {s.first_name || s.last_name
-                      ? `${s.first_name || ""} ${s.last_name || ""}`.trim() +
-                        " · "
-                      : ""}
-                    Source: {s.source || "unknown"} · Joined{" "}
-                    {new Date(s.subscribed_at).toLocaleDateString()}
-                    {s.bounce_count > 0 &&
-                      ` · ${s.bounce_count} bounce${s.bounce_count === 1 ? "" : "s"}`}
-                  </div>{" "}
-                </div>
-                {s.status === "active" && (
-                  <Button
-                    type="button"
-                    onClick={(event) => {
-                      event.currentTarget.focus({ preventScroll: true });
-                      setUnsubscribeTarget({ id: s.id, email: s.email });
-                    }}
-                    variant="ghost"
-                  >
-                    Unsubscribe
-                  </Button>
-                )}
-              </div>
+              <SubscriberRow key={s.id} subscriber={s}
+                onUnsubscribe={(event) => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  setUnsubscribeTarget({ id: s.id, email: s.email });
+                }}
+              />
             ))}
             {hasMore && !loading && (
-              <div className="px-5 py-4 text-center">
-                {" "}
-                <Button
-                  onClick={loadMore}
-                  disabled={loadingMore}
-                >
-                  {loadingMore
-                    ? "Loading…"
-                    : `Load ${SUBSCRIBERS_PAGE_SIZE} more`}
-                </Button>{" "}
-              </div>
+              <li className="px-5 py-4 text-center">
+                <Button onClick={loadMore} disabled={loadingMore}>
+                  {loadingMore ? "Loading…" : "Load"}
+                </Button>
+              </li>
             )}
-            {!hasMore && subs.length > SUBSCRIBERS_PAGE_SIZE && (
-              <div className="px-5 py-4 text-center text-ui-body text-ink-tertiary">
-                Showing all {subs.length} subscriber
-                {subs.length === 1 ? "" : "s"} in this filter.
-              </div>
-            )}
-          </div>
+          </ul>
         )}
       </Card>
       <AddSubscriberDialog

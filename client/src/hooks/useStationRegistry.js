@@ -8,7 +8,12 @@ import { useEffect, useRef, useState } from 'react';
 const NO_MAP = { stations: [], image: null, nextNumber: 1, cap: 80 };
 const NOT_LOADED = Object.freeze({ state: 'loading', ...NO_MAP });
 const FAILED = Object.freeze({ state: 'failed', ...NO_MAP });
-const circleOf = (station) => (station.geometryImage?.type === 'circle' ? station.geometryImage : null);
+const circleOf = (shape) => (shape?.type === 'circle' ? shape : null);
+
+// An install visit's stations as AI planned them (server/services/station-plan.js): shown and arranged like stations, but
+// none is on record until the visit is finished, so their ids are this sheet's own.
+const plannedStations = (res, program) => (res.stationPlan?.program === program ? res.stationPlan.shapes : [])
+  .map((shape, i) => ({ id: `plan-${i + 1}`, number: i + 1, label: null, shape, pinned: true, stale: false }));
 
 export function registryOf(res, program) {
   // An unavailable map, or a station query that failed, is not "no stations":
@@ -16,19 +21,23 @@ export function registryOf(res, program) {
   if (!res?.available || res.stationsLoaded === false) return FAILED;
   const stations = (Array.isArray(res.stations) ? res.stations : [])
     .filter((station) => (station.program || 'termite') === program)
+    .map((station) => ({ ...station, geometryImage: res.stationPhoto?.pins ? res.stationPhoto.pins[station.id] : station.geometryImage }))
     .map((station) => ({
       id: String(station.id),
       number: station.number,
       label: station.label || null,
-      shape: circleOf(station),
-      pinned: !!circleOf(station),
+      shape: circleOf(station.geometryImage),
+      pinned: !!circleOf(station.geometryImage),
       stale: station.staleMark === true,
     }))
     .sort((a, b) => Number(a.number) - Number(b.number));
+  const planned = stations.length ? [] : plannedStations(res, program);
   return {
     state: 'ready',
-    stations,
-    image: res.image || null,
+    stations: planned.length ? planned : stations,
+    planned: planned.length > 0,
+    // The photo AI placed the stations on, when it did, in place of the live picture (pins above are on it).
+    image: res.image ? { ...res.image, ...res.stationPhoto } : null,
     nextNumber: Number(res.nextStationNumberByProgram?.[program]) || 1,
     cap: Number(res.stationCap) || NO_MAP.cap,
   };

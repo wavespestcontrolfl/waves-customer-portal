@@ -132,7 +132,6 @@ function revivableSiblingsQuery(database, estimate) {
     // revived below (GH codex P2 r26).
     .whereRaw("COALESCE(estimate_data->'estimatorEngine'->>'linkage_invalidated_at', '') = ''")
     .whereRaw("COALESCE(estimate_data->'estimatorEngine'->>'invalidation_pending_at', '') = ''")
-    .whereRaw(PLAN_RESTART_ABSENT_SQL)
     // A plan offer's quote ends on its own date and is never revived (the sibling update below).
     .whereRaw(require('./plan-offer-estimate').PLAN_OFFER_ABSENT_SQL);
 }

@@ -140,7 +140,7 @@ const TECHNICAL_SNIPPETS = [
   },
   {
     label: "Rodent entry",
-    text: "Entry points should be sealed with durable materials after active trapping pressure is reduced, so rodents are not locked inside and future access is limited.",
+    text: "Entry points should be sealed with durable materials so no new rodents get in, with traps set the same day for any still inside.",
   },
   {
     label: "Sanitation",

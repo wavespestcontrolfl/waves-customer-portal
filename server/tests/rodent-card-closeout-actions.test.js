@@ -22,6 +22,12 @@ describe('rodent card close-out actions', () => {
     expect(treated.sort()).toEqual([[5, 'blox', true, 'bait_placement'], [5, 'tomcat', true, 'bait_placement']]);
   });
 
+  test('every rodent step fits the 240 characters a closeout can submit', () => {
+    const long = protocols.rodent.visits.flatMap((visit) => [visit.primary, visit.secondary].flatMap((text) => String(text || '').split('\n')))
+      .filter((line) => line.length > 240);
+    expect(long).toEqual([]);
+  });
+
   test('the pest program keeps no rodent card of its own: rodent work is the rodent program\'s', () => {
     expect(protocols.pest.visits.every((v) => !/rodent|rat|mice|bait station/i.test(String(v.visit_type || '')))).toBe(true);
     expect(protocols.pest.visits.find((v) => v.visit === 5)?.visit_type).toBe('Fire Ant Yard Treatment');

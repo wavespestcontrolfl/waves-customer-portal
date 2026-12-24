@@ -28,6 +28,7 @@ export function stationMapEntries(edits, image = {}, now = new Date()) {
   const ref = {
     lat: image.center?.lat, lng: image.center?.lng, zoom: image.zoom,
     width: image.width || 640, height: image.height || 340, capturedAt: now.toISOString(),
+    ...(image.photo ? { photo: image.photo } : {}),
   };
   return [
     ...edits.retired.map((id) => ({ id, retire: true })),
@@ -36,6 +37,9 @@ export function stationMapEntries(edits, image = {}, now = new Date()) {
   ];
 }
 
+// Every station of a plan as it stands, new to the record.
+export const planEntries = (stations, image) => stationMapEntries({ ...NO_EDITS, added: stations }, image);
+
 export default function useStationMapEdits({ serviceId, request, program, registry, onRosterChanged, onMoved }) {
   const [open, setOpen] = useState(false);
   const [edits, setEdits] = useState(NO_EDITS);
@@ -43,6 +47,7 @@ export default function useStationMapEdits({ serviceId, request, program, regist
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const seqRef = useRef(0);
+  const planned = registry.planned === true;
 
   const reset = useCallback((nextOpen) => {
     setEdits(NO_EDITS);
@@ -61,7 +66,10 @@ export default function useStationMapEdits({ serviceId, request, program, regist
     : { ...prev, moves: { ...prev.moves, [key]: pinAt(point) } }));
   // A pin placed just now goes away; a station on record asks first.
   const remove = (key) => {
-    if (edits.added.some((s) => s.key === key)) setEdits((prev) => ({ ...prev, added: prev.added.filter((s) => s.key !== key) }));
+    if (planned && !edits.added.some((s) => s.key === key)) {
+      // Not installed yet, so there is nothing to retire.
+      setEdits((prev) => ({ ...prev, moves: without(prev.moves, key), retired: [...prev.retired, key] }));
+    } else if (edits.added.some((s) => s.key === key)) setEdits((prev) => ({ ...prev, added: prev.added.filter((s) => s.key !== key) }));
     else setRetiring(registry.stations.find((station) => station.id === key) || null);
   };
   const answerRetire = (yes) => {
@@ -71,21 +79,29 @@ export default function useStationMapEdits({ serviceId, request, program, regist
     setRetiring(null);
   };
 
+  const stations = editedStations(registry.stations, edits, registry.nextNumber + (planned ? registry.stations.length : 0))
+    // Not on record: the map offers "remove", never "retire".
+    .map((station) => (planned ? { ...station, id: null } : station));
   const count = edits.added.length + Object.keys(edits.moves).length + edits.retired.length;
   const save = async () => {
     if (!count || saving) return;
     setSaving(true);
     setError('');
     try {
-      await request(`/admin/dispatch/${serviceId}/stations`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          program,
-          stations: stationMapEntries(edits, registry.image),
-          // The stations this map showed: the save is refused if they have changed since.
-          seen: { ids: registry.stations.map((station) => station.id), nextNumber: registry.nextNumber },
-        }),
-      });
+      // The stations this map showed (`seen`): the save is refused if they have changed since. A plan is saved whole.
+      if (planned) {
+        await request(`/admin/dispatch/${serviceId}/station-plan`, { method: 'PUT', body: JSON.stringify({ stations: planEntries(stations, registry.image), seen: planEntries(registry.stations, registry.image).map((entry) => entry.shape) }) });
+      } else {
+        await request(`/admin/dispatch/${serviceId}/stations`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            program,
+            stations: stationMapEntries(edits, registry.image),
+            // The stations this map showed: the save is refused if they have changed since.
+            seen: { ids: registry.stations.map((station) => station.id), nextNumber: registry.nextNumber },
+          }),
+        });
+      }
       reset(false);
       // New or retired stations are a new roster; a moved pin is not.
       if (edits.added.length || edits.retired.length) onRosterChanged();
@@ -103,10 +119,13 @@ export default function useStationMapEdits({ serviceId, request, program, regist
   };
 
   return {
-    open, saving, error, retiring, count, program,
+    // A plan is always on show; it holds the sheet only while it has edits to save.
+    open: planned ? count > 0 : open,
+    planned, canSave: count > 0 && (!planned || stations.length > 0),
+    saving, error, retiring, count, program,
     image: registry.image,
     cap: registry.cap,
-    stations: editedStations(registry.stations, edits, registry.nextNumber),
+    stations,
     start: () => reset(true),
     cancel: () => reset(false),
     add, move, remove, answerRetire, save,

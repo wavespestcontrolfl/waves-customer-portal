@@ -40,13 +40,14 @@ describe('PR 2 audit protocol safety, catalog-name lint, rodent kit & 11 active 
       expect(v6.primary).toMatch(/hatch count tag/i);
     });
 
-    test('rodent v3/v4 require trap count-out against hatch tag and Traps removed entry', () => {
-      const v3 = rodent.visits.find((v) => v.visit === 3);
-      const v4 = rodent.visits.find((v) => v.visit === 4);
-      expect(v3.primary).toMatch(/remove every trap/i);
+    // Owner 2026-12-24: the traps stay in on sealing day (v3) and are counted out at the final check about a week later (v4, v7).
+    test('rodent traps stay in at sealing; v4/v7 require trap count-out against hatch tag and Traps removed entry', () => {
+      const [v3, v4, v7] = [3, 4, 7].map((num) => rodent.visits.find((v) => v.visit === num));
       expect(v3.primary).toMatch(/log catches by trap/i);
-      expect(v3.primary).toMatch(/count out against the hatch count tag/i);
-      expect(v3.primary).toMatch(/Traps removed/i);
+      expect(v3.primary).toMatch(/leave them in until the final check/i);
+      expect(v3.primary).not.toMatch(/remove every trap/i);
+      expect(v7.primary).toMatch(/count out and remove every trap against the hatch count tag/i);
+      expect(v7.primary).toMatch(/Traps removed/i);
       expect(v4.primary).toMatch(/count out and remove every trap/i);
       expect(v4.primary).toMatch(/Traps removed/i);
     });

@@ -52,7 +52,7 @@ export default function StationMapEditor({ map, locked = false, inPage = false }
       {!map.retiring && map.open && (
         <div className="tech-station-map-actions">
           <Button type="button" variant="ghost" className="tech-visit-action" disabled={busy} onClick={map.cancel}>Cancel</Button>
-          <Button aria-label="Save map" type="button" className="tech-visit-action" loading={map.saving} disabled={busy || !map.count} onClick={map.save}>Save</Button>
+          <Button aria-label="Save map" type="button" className="tech-visit-action" loading={map.saving} disabled={busy || !map.canSave} onClick={map.save}>Save</Button>
         </div>
       )}
     </div>

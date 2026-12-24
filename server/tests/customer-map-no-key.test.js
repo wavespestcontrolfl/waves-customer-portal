@@ -26,7 +26,7 @@ jest.mock('../models/db', () => {
   const db = jest.fn((table) => {
     const rows = () => Promise.resolve(tables[table] || []);
     const q = {};
-    for (const m of ['where', 'whereIn', 'orderBy', 'select', 'join']) q[m] = jest.fn(() => q);
+    for (const m of ['where', 'whereIn', 'whereNotExists', 'whereRaw', 'orderBy', 'select', 'join']) q[m] = jest.fn(() => q);
     q.first = jest.fn(async () => (tables[table] || [])[0] || null);
     q.then = (ok, bad) => rows().then(ok, bad);
     q.catch = (fn) => rows().catch(fn);

@@ -39,7 +39,8 @@ const SCHEMA_VERSION = 2;
 // in #5116 so a visit may carry no advice. A v3 snapshot still renders its
 // persisted pointer text; the version is what tells fixtures and audits which
 // copy produced a row (codex r7 P2 on #5116).
-const COPY_MAP_VERSION = 4;
+// Copy map v5: the exclusion recommendation is seal first, traps the same day (owner 2026-12-24).
+const COPY_MAP_VERSION = 5;
 // Summary template v5: every gauge lane accepts the tech-reviewed AI report
 // copy as the body (bodySource 'technician_report'), not just rodent
 // trapping — cockroach, bed bug, the termite family, bait stations, and
@@ -450,6 +451,8 @@ const CUSTOMER_VALUE_LABELS = {
   // banned-copy list below).
   exclusion_recommendation: {
     'Not needed at this time': 'No exclusion work is needed at this time.',
+    'Recommended — seal first and trap the same day': 'Exclusion repairs are recommended to reduce rodent access, with traps in place for any rodents still inside.',
+    // Retired 2026-12-24 (seal first): kept for reports and drafts that already carry it.
     'Recommended after activity stops': 'Exclusion repairs are recommended to reduce rodent access once trapping activity stops.',
     'Quote provided — awaiting approval': 'An exclusion quote has been provided and is awaiting your approval.',
     'Approved — scheduling': 'Exclusion work is approved and will be scheduled.',
@@ -1147,7 +1150,8 @@ function validateTypedFindings({ type, values, expectedType, enforceRequired = f
     const value = values[field.key];
     if (value == null || value === '') continue;
     if (field.type === 'select' && Array.isArray(field.options) && field.options.length) {
-      if (!field.options.includes(String(value))) {
+      // A retired choice is no longer offered, but a phone still on the old screen may send it.
+      if (![field.options, field.retiredOptions].flat().includes(String(value))) {
         errors.push(`Invalid value for ${field.key}: ${value}`);
       }
     }
@@ -1884,6 +1888,42 @@ function baitStationSentence(projectType, values = {}) {
   return sentence;
 }
 
+// The visit that put its planned stations in (station-plan.js) checked none: the built snapshot's own copy says installed.
+const IN_PLACE = { termite_bait_station: 'Your termite bait stations are in place.', rodent_bait_station: 'Your rodent bait stations are in place.' };
+// Defaults of the station form: a station minutes old has no activity to report. A real finding stays.
+const NOTHING = ['0', 'None', 'None observed', 'None — bait intact'];
+const CHECK_FIELDS = ['stations_inaccessible', 'stations_with_activity', 'termite_activity', 'bait_consumption'];
+// The form's values for the report writer on an install: no count of stations "checked", and none of the form's defaults.
+const installValues = (values) => values && Object.fromEntries(Object.entries(values)
+  .filter(([key, value]) => key !== 'stations_checked' && !(CHECK_FIELDS.includes(key) && NOTHING.includes(String(value)))));
+// `reviewed`: the report the technician read before sending. It is the customer's unless it goes against the recorded facts.
+// Strict, as the standard words stand in: no sentence about the stations or the bait may give another number than went in, or
+// say anything of their condition.
+const ABOUT_STATIONS_RE = /\b(?:stations?|bait|them|they|all|each|every|both)\b/i;
+const CONDITION_RE = /(?<!\bbe )\b(?:checked|inspected|serviced|monitored|refilled)\b|\b(?:consumption|feeding|intact|activity|evidence|signs?|damaged?|found|observed|noted|saw|seen|empty|eaten|replaced|not|no|none|never)\b/i;
+function fitsInstall(snapshot, reviewed) {
+  const count = String(snapshot.values?.stations_checked);
+  const about = normalizeWordNumbers(reviewed).split(/[.!?](?=\s|$)|\n/).filter((sentence) => ABOUT_STATIONS_RE.test(sentence));
+  return Boolean(reviewed) && about.every((sentence) => !CONDITION_RE.test(sentence) && (sentence.match(/\d+/g) || []).every((n) => n === count))
+    && !typedBodyContradictions(snapshot.type, snapshot.values, snapshot.activity?.score ?? 0, reviewed).length;
+}
+function asStationInstall(snapshot, reviewed = null) {
+  const { headline, body } = snapshot.todaysResult;
+  const own = fitsInstall(snapshot, reviewed);
+  return {
+    ...snapshot,
+    // Read by the report's own views, whether or not its map can be drawn.
+    installed: true,
+    findings: snapshot.findings.filter((item) => !CHECK_FIELDS.includes(item.fieldKey) || !NOTHING.includes(String(item.value))).map((item) => (item.fieldKey === 'stations_checked' ? { ...item, customerLabel: 'Stations installed' } : item)),
+    todaysResult: {
+      ...snapshot.todaysResult,
+      headline: snapshot.activity ? headline : IN_PLACE[snapshot.type],
+      body: String(body || '').replace(/^We (?:inspected|checked(?: and serviced)?) (?=\d+ (?:termite|exterior rodent) bait station)/, 'We installed '),
+      ...(own ? { body: reviewed, bodySource: 'technician_report' } : {}),
+    },
+  };
+}
+
 function composedWorkSentence(projectType, values = {}) {
   // Inspection visits compose from the areas covered instead of work chips.
   if (projectType === 'pest_inspection') {
@@ -2226,7 +2266,7 @@ function parseNonNegativeInt(raw) {
 }
 
 // Non-blocking count-out guard for trapping follow-ups and exclusion visits
-// (owner ruling D15a: final check / exclusion-only removes every trap).
+// (owner 2026-12-24: traps stay in after sealing; the final check about a week later removes every trap).
 // Returns a plain warning string when removed < expected, or null when clean.
 function rodentTrapCountOutWarning(values = {}, { priorTrapsSet = null } = {}) {
   const removed = parseNonNegativeInt(values?.traps_removed);
@@ -4565,6 +4605,8 @@ module.exports = {
   trendDirection,
   buildTodaysResult,
   buildTypedReportSnapshot,
+  asStationInstall,
+  installValues,
   typedBodyContradictions,
   typedStoryAcceptsBody,
   technicianReportDrivesSummary,

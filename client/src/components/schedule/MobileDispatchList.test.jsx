@@ -40,7 +40,7 @@ it('the week list reports the totals of the week it shows', async () => {
 });
 
 describe('MobileDispatchList technician workflow', () => {
-  it('leaves out the visit the card above already shows, and keeps another at the same door, earlier hours and reminders', () => {
+  it('keeps every visit, two at the same door included, in time order with earlier hours and reminders', () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date('2026-12-18T11:30:00Z'));
@@ -51,8 +51,8 @@ describe('MobileDispatchList technician workflow', () => {
       const sibling = { ...next, id: 'svc-same-door', serviceType: 'Mosquito' };
       const reminder = { id: 'r1', status: 'active', reminderDate: date, reminderTime: '09:00', title: 'Restock' };
       const { container } = render(<MobileDispatchList mode="day" date={date} services={[later, sibling, next]} reminders={[reminder]}
-        compactDay routeFocus={{ stop: next, members: [next, sibling] }} onOpenStopMenu={vi.fn()} onCreateSlot={vi.fn()} />);
-      expect([...container.querySelectorAll('[data-place-id]')].map((el) => el.dataset.placeId)).toEqual(['svc-same-door', 'svc-2']);
+        compactDay onOpenStopMenu={vi.fn()} onCreateSlot={vi.fn()} />);
+      expect([...container.querySelectorAll('[data-place-id]')].map((el) => el.dataset.placeId)).toEqual(['svc-same-door', next.id, 'svc-2']);
       const earlier = screen.getByText('Restock');
       expect(screen.getAllByText('Open')[0].compareDocumentPosition(earlier) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     } finally {
@@ -80,7 +80,7 @@ describe('MobileDispatchList technician workflow', () => {
     expect(screen.getByText(/Pest Control · Alex Tech/)).toBeVisible();
     expect(screen.getByText('65% rain')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Tech En Route' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Protocol' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Protocol' })).toBeVisible();
     rerender(<MobileDispatchList {...props} services={[{ ...visit, technicianId: null, technicianName: null }]} />);
     expect(screen.getByRole('button', { name: 'Assign technician' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Protocol' })).toBeVisible();
@@ -1107,7 +1107,6 @@ it('renders consistent icons across compact visit buttons and uniform weight in 
         mode="day"
         date="2026-07-15"
         compactDay
-        routeFocus={{ stop: { id: 'card-above' } }}
         services={[svc]}
         canAssign
         onEdit={vi.fn()}
@@ -1117,7 +1116,7 @@ it('renders consistent icons across compact visit buttons and uniform weight in 
         onOpenStopMenu={vi.fn()}
       />,
     );
-    const header = container.querySelector('header[data-route-totals="true"]');
+    const header = container.querySelector('header.schedule-status-header');
     expect(header).not.toBeNull();
     expect(header.querySelector('strong')).toBeNull();
     expect(header.querySelector('[data-status-ticker="true"]')).not.toBeNull();

@@ -10,7 +10,7 @@ const { greetingFirstToken, estimateGreetingFirstToken, estimateGreetingFirstNam
 // TTL-aware "no LIVE delivery claim" predicate + marker fragments,
 // shared with the admin routes so every whole-blob write applies the same
 // rule (dependency-free module: partial test mocks can't blank a guard).
-const { DELIVERY_CLAIM_NOT_LIVE_SQL, REPRICE_PENDING_ABSENT_SQL, ADDRESS_UNVERIFIED_ABSENT_SQL, callSideBlockForEstimateData, estimateOffCustomerSurface, sendClaimLive } = require('../utils/estimate-claim-sql');
+const { DELIVERY_CLAIM_NOT_LIVE_SQL, REPRICE_PENDING_ABSENT_SQL, ADDRESS_UNVERIFIED_ABSENT_SQL, callSideBlockForEstimateData, estimateOffCustomerSurface } = require('../utils/estimate-claim-sql');
 const { lockCustomerComms, tryLockCustomerComms } = require('../utils/customer-comms-lock');
 const { applyContactNormalization } = require('../utils/intake-normalize');
 const { verifyStaffBearer } = require('../middleware/admin-auth');
@@ -23215,7 +23215,7 @@ function isEstimateExtensionRequestEligible(estimate = {}, now = new Date()) {
   if (['accepted', 'declined', ...UNPUBLISHED_ESTIMATE_STATUSES].includes(estimate.status)) return false;
   if (!estimate.sent_at && !estimate.viewed_at) return false;
   // The office is resending it right now: that send sets the new date.
-  if (sendClaimLive(estimate, now)) return false;
+  if (require('../utils/estimate-claim-sql').sendClaimLive(estimate, now)) return false;
   if (estimate.status === 'expired') return true;
   return !!(estimate.expires_at && new Date(estimate.expires_at) < now);
 }
