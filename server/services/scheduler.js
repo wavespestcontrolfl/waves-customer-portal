@@ -4465,7 +4465,9 @@ function initScheduledJobs() {
   // gated, PII-redacted); writes ONLY customer_insight_clusters aggregates —
   // never raw transcripts. Without this the clusters table goes stale (it was
   // empty in prod until the first manual run). Same gate as the engine.
+  // The duplicates email goes first, on its own (owner 2026-12-24): no new cron slot.
   cron.schedule('15 7 * * *', async () => {
+    await runDuplicatesEmailTick();
     if (!isEnabled('autonomousContentEngine')) return;
     logger.info('Running: Customer Insights Miner');
     try {
@@ -11198,6 +11200,7 @@ function initScheduledJobs() {
   registerDeployKillRetry('tech-handoff-checkin', runTechHandoffCheckinTick);
 
   registerDeployKillRetry('morning-ops-audit-email', runMorningOpsAuditTick);
+  registerDeployKillRetry('duplicates-agent-email', runDuplicatesEmailTick);
 
   logger.info('Scheduled jobs initialized');
 }
@@ -11210,6 +11213,12 @@ function runMorningOpsAuditTick() {
     const res = await require('./morning-ops-audit-email').runMorningOpsAuditEmail({ nowDate: new Date() });
     if (res && res.error === true) throw new Error('morning-ops audit email delivery failed');
   }).catch((err) => logger.error(`[morning-ops-audit] cron failed: ${err.message}`));
+}
+
+// DAILY 7:15 AM ET — the duplicates agent's ties and its email (duplicates-agent-email.js), after the office Mac's run.
+function runDuplicatesEmailTick() {
+  return runExclusive('duplicates-agent-email', () => require('./duplicates-agent-email').runDuplicatesEmail())
+    .catch((err) => logger.error(`[duplicates-email] cron failed: ${err.message}`));
 }
 
 // Banking sync is a passive Stripe→DB mirror with no customer-facing side

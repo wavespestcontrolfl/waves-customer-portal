@@ -1,0 +1,192 @@
+/**
+ * The duplicates agent and its email (live Postgres). The model only proposes: a tie is written when the records
+ * themselves back it, a person's answer always stands, and the email still comes when the agent or a check did not.
+ * Made-up records.
+ */
+const SKIP = !process.env.DATABASE_URL;
+const maybeDescribe = SKIP ? describe.skip : describe;
+
+jest.setTimeout(60000);
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+
+const GATES = ['GATE_DUPLICATES_SAME_ADDRESS', 'GATE_DUPLICATES_SAME_NAME'];
+const QUOTE = 'the tenant Marlon lets the technician in';
+const NOTE = `Grace owns the house and said ${QUOTE} on service days.`;
+
+maybeDescribe('the duplicates agent (live Postgres)', () => {
+  let db;
+  let Home;
+  let Agent;
+  let Email;
+  let kinds;
+  let serial = 0;
+  const made = [];
+  const saved = {};
+
+  beforeAll(() => {
+    GATES.forEach((gate) => { saved[gate] = process.env[gate]; process.env[gate] = 'true'; });
+    db = require('../models/db');
+    Home = require('../services/home-people');
+    Agent = require('../services/duplicates-agent');
+    Email = require('../services/duplicates-agent-email');
+    kinds = require('../services/duplicate-bell-kinds').DUPLICATE_KINDS;
+  });
+  const clear = async () => {
+    await db('notifications').whereRaw("metadata->>'opsJob' = 'duplicates-agent' OR metadata->>'dedupeKey' LIKE 'customer-duplicate:%'").del();
+    await db('ops_email_send_state').where({ email_key: 'duplicates-agent-email' }).del();
+    await db('customer_duplicate_dismissals').whereIn('customer_id_a', made).orWhereIn('customer_id_b', made).del();
+    await db('call_log').whereIn('customer_id', made).del();
+    await db('customers').whereIn('id', made).del();
+  };
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    delete process.env.DUPLICATES_EMAIL_DISABLED;
+    await clear();
+  });
+  afterAll(async () => {
+    GATES.forEach((gate) => { if (saved[gate] === undefined) delete process.env[gate]; else process.env[gate] = saved[gate]; });
+    await db.destroy();
+  });
+
+  async function customer(first, last, street) {
+    serial += 1;
+    const address = { address_line1: street, city: 'Bradenton', state: 'FL', zip: '34202' };
+    const [{ id }] = await db('customers').insert({ first_name: first, last_name: last, phone: `+1555557${7000 + serial}`, active: true, pipeline_stage: 'new_lead', ...address }).returning('id');
+    made.push(id);
+    await db('customer_properties').where({ customer_id: id }).del();
+    await db('customer_properties').insert({ customer_id: id, ...address, is_primary: true, active: true, address_key: require('../services/customer-properties').addressKey(address) });
+    return id;
+  }
+  async function pair({ names = [['Grace', 'Agentfixture'], ['Marlon', 'Otherfixture']], streets, note = NOTE } = {}) {
+    const street = `${7000 + serial} Example Agent Way`;
+    const [homeId, personId] = [await customer(...names[0], streets?.[0] || street), await customer(...names[1], streets?.[1] || street)];
+    if (note) await db('call_log').insert({ customer_id: homeId, direction: 'inbound', status: 'completed', from_phone: '+15555570001', to_phone: '+15555570002', call_summary: note });
+    return { homeId, personId, role: 'tenant', quote: QUOTE };
+  }
+  const run = (ties, patch = {}) => ({ readPairs: ties.length, model: 'ok', write: true, ties, ...patch });
+  const leaveRun = (value, at = new Date()) => db('notifications').insert({
+    recipient_type: 'admin', category: 'system', title: 'Daily duplicates check', body: 'x', created_at: at, done_at: at, done_by: 'ops-bells', metadata: JSON.stringify({ opsJob: 'duplicates-agent', run: value }),
+  });
+  const live = ({ homeId }) => db('home_people').where({ customer_id: homeId }).whereNull('removed_at').first();
+  const mailer = () => ({ isConfigured: () => true, sendOne: jest.fn(async () => {}) });
+
+  test('writes a tie the notes and the saved address back, with the quote and as the agent', async () => {
+    const tie = await pair();
+    expect(await Agent.applyAgentTies(run([tie]))).toEqual({ tied: 1, refused: [] });
+    expect(await live(tie)).toMatchObject({ person_customer_id: tie.personId, role: 'tenant', source: 'agent', set_by: 'duplicates-agent', quote: QUOTE });
+  });
+
+  test.each([
+    ['the line is not in their notes', { note: 'Grace asked about ants in the kitchen today.' }, 'no_quote'],
+    ['the line is there but says nothing of who they are', { note: 'Grace reported an excessive amount of spider webs on the patio.', quote: 'an excessive amount of spider webs on the patio' }, 'no_quote'],
+    ['their notes say nothing', { note: null }, 'no_quote'],
+    ['they have one name, like a father and son', { names: [['Grace', 'Agentfixture'], ['Grace', 'Agentfixture']] }, 'same_name'],
+    ['they have two addresses', { streets: ['7900 Example Agent Way', '7901 Example Agent Way'] }, 'two_addresses'],
+  ])('writes nothing when %s', async (_why, about, code) => {
+    const tie = { ...await pair(about), ...(about.quote && { quote: about.quote }) };
+    expect(await Agent.applyAgentTies(run([tie]))).toEqual({ tied: 0, refused: [code] });
+    expect(await live(tie)).toBeUndefined();
+    expect(await db('customer_duplicate_dismissals').whereIn('customer_id_a', [tie.homeId, tie.personId])).toEqual([]);
+  });
+
+  test('a scrap of a quote, a merged record and a role that does not exist are refused, and the next tie is still written', async () => {
+    const [scrap, gone, badRole, good] = [await pair(), await pair(), await pair(), await pair()];
+    await db('customers').where({ id: gone.personId }).update({ deleted_at: new Date() });
+    const result = await Agent.applyAgentTies(run([{ ...scrap, quote: 'the tenant' }, gone, { ...badRole, role: 'boss' }, good]));
+    expect(result).toEqual({ tied: 1, refused: ['no_quote', 'gone', 'bad_role'] });
+    expect(await live(good)).toBeTruthy();
+  });
+
+  test('with writing off, or no run, it writes nothing', async () => {
+    const tie = await pair();
+    expect(await Agent.applyAgentTies(run([tie], { write: false }))).toEqual({ tied: 0, refused: [] });
+    expect(await Agent.applyAgentTies(null)).toEqual({ tied: 0, refused: [] });
+    expect(await live(tie)).toBeUndefined();
+  });
+
+  test('a tie a person removed or corrected is never put back, and both count as its mistakes', async () => {
+    const [removed, corrected] = [await pair(), await pair()];
+    await Agent.applyAgentTies(run([removed, corrected]));
+    await Home.removeHomePerson({ customerId: removed.homeId, otherId: removed.personId, removedBy: 'admin:Fixture' });
+    await Home.setHomePerson({ ...corrected, role: 'household', setBy: 'admin:Fixture' });
+    expect(await Agent.applyAgentTies(run([removed, corrected]))).toEqual({ tied: 0, refused: ['person_decided'] });
+    expect(await live(corrected)).toMatchObject({ role: 'household', source: 'person' });
+    const { text } = await Email.runDuplicatesEmail({ mailer: mailer() });
+    expect(text.match(/a person changed it/g)).toHaveLength(2);
+    expect(text).toContain('Of 2 ties so far, people changed 2.');
+    expect(text).not.toContain('Settled by the agent');
+  });
+
+  test('a busy day: writes the ties, then names them with the reason, and lists what needs a tap', async () => {
+    const tie = await pair();
+    const waiting = await pair({ names: [['Ann', 'Waitfixture'], ['Bob', 'Waitother']] });
+    const id = [waiting.homeId, waiting.personId].sort().join(':');
+    await db('notifications').insert({ recipient_type: 'admin', category: 'customer', title: 'x', body: 'y', metadata: JSON.stringify({ dedupeKey: `customer-duplicate:${id}` }) });
+    await leaveRun(run([tie], { readPairs: 2 }));
+    const post = mailer();
+    const { subject, text, html } = await Email.runDuplicatesEmail({ mailer: post });
+    expect(subject).toMatch(/: 1 needs your tap, 1 settled$/);
+    expect(text).toContain('Marlon Otherfixture, at the home of Grace Agentfixture');
+    expect(text).toContain(`Tenant. Our notes say: "${QUOTE}"`);
+    expect(text).toMatch(/Needs your tap\n- .*Waitfixture/);
+    expect(text).toContain('- Customers: 1');
+    expect(html).toContain(`customerId=${tie.homeId}`);
+    expect(post.sendOne).toHaveBeenCalledWith(expect.objectContaining({ to: 'contact@wavespestcontrol.com', subject }));
+  });
+
+  test('a second run the same day sends nothing', async () => {
+    const post = mailer();
+    expect((await Email.runDuplicatesEmail({ mailer: post })).sent).toBe(true);
+    expect(await Email.runDuplicatesEmail({ mailer: post })).toEqual({ skipped: 'already_sent' });
+    expect(post.sendOne).toHaveBeenCalledTimes(1);
+  });
+
+  test('says the agent did not run, even when it ran yesterday', async () => {
+    await leaveRun(run([]), new Date(Date.now() - 26 * 3600 * 1000));
+    const { subject, text } = await Email.runDuplicatesEmail({ mailer: mailer() });
+    expect(subject).toContain('the agent did not run');
+    expect(text).toContain('The agent did not run this morning');
+  });
+
+  test('a check that breaks is named and never reads as nothing found', async () => {
+    await leaveRun(run([]));
+    jest.spyOn(kinds[0], 'load').mockRejectedValue(new Error('made-up failure'));
+    const { subject, text } = await Email.runDuplicatesEmail({ mailer: mailer() });
+    expect(subject).toContain('1 check did not run');
+    expect(text).toMatch(/Did not run\n- Customers/);
+    expect(text).not.toContain('Nothing new was entered twice');
+  });
+
+  test('a pair nobody answered goes quiet after two weeks, until one of them calls', async () => {
+    const old = await pair({ names: [['Ann', 'Quietfixture'], ['Bob', 'Quietother']], note: null });
+    const id = [old.homeId, old.personId].sort().join(':');
+    await db('notifications').insert({ recipient_type: 'admin', category: 'customer', title: 'x', body: 'y', created_at: new Date(Date.now() - 20 * 864e5), metadata: JSON.stringify({ dedupeKey: `customer-duplicate:${id}` }) });
+    await leaveRun(run([]));
+    expect((await Email.runDuplicatesEmail({ mailer: mailer() })).text).not.toContain('Quietfixture');
+    await db('ops_email_send_state').where({ email_key: 'duplicates-agent-email' }).del();
+    await db('call_log').insert({ customer_id: old.personId, direction: 'inbound', status: 'completed', from_phone: '+15555570001', to_phone: '+15555570002' });
+    expect((await Email.runDuplicatesEmail({ mailer: mailer() })).text).toContain('Quietfixture');
+  });
+
+  test('daily at first; later a quiet day sends nothing, except on Mondays', async () => {
+    const quiet = async (iso) => {
+      const now = new Date(iso);
+      await db('ops_email_send_state').where({ email_key: 'duplicates-agent-email' }).del();
+      await db('notifications').whereRaw("metadata->>'opsJob' = 'duplicates-agent'").del();
+      await leaveRun(run([]), new Date(now.getTime() - 600000));
+      const { sent, skipped } = await Email.runDuplicatesEmail({ now, mailer: mailer() });
+      return sent ? 'sent' : skipped;
+    };
+    expect(await quiet('2027-01-08T12:15:00Z')).toBe('sent');
+    expect(await quiet('2027-01-12T12:15:00Z')).toBe('nothing_to_report');
+    expect(await quiet('2027-01-18T12:15:00Z')).toBe('sent');
+  });
+
+  test('switched off, it sends nothing; when the send fails, the next try still sends', async () => {
+    process.env.DUPLICATES_EMAIL_DISABLED = '1';
+    expect((await Email.runDuplicatesEmail({ mailer: mailer() })).skipped).toBe('disabled');
+    delete process.env.DUPLICATES_EMAIL_DISABLED;
+    await expect(Email.runDuplicatesEmail({ mailer: { isConfigured: () => true, sendOne: async () => { throw new Error('made-up outage'); } } })).rejects.toThrow('made-up outage');
+    expect((await Email.runDuplicatesEmail({ mailer: mailer() })).sent).toBe(true);
+  });
+});
