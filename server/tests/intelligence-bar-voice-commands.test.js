@@ -25,6 +25,7 @@ describe('a text: his own words, cut from what he said', () => {
     ["we're ten minutes out, send that as a text to Jane Doe", "we're ten minutes out", "We're ten minutes out"],
     ['Jane Doe needs a heads up, text her please unlock the gate', 'unlock the gate', 'Please unlock the gate'],
     ["please text Jane Doe please, we're late", "we're late", "We're late"],
+    ['text Jane Doe Hi José!', 'Hi José!', 'Hi José!'], ['text Jane Doe your discount is 10%', 'your discount is 10%', 'Your discount is 10%'], ['text Jane Doe see you at gate #4', 'see you at gate 4', 'See you at gate #4'],
     ["text Jane Doe that we're on the way", "that we're on the way", "We're on the way"],
     ['tell Jane Doe that was a wasp nest', 'that was a wasp nest', 'That was a wasp nest'],
     ['let Jane Doe know we are 3.5 miles out', 'We are 3.5 miles out.', 'We are 3.5 miles out'],
@@ -158,6 +159,11 @@ describe('a cancellation is one visit', () => {
   test('"this visit" is the open one', async () => {
     expect((await check('cancel this visit', cancel({ person: '', open_record: true }), { screen: 'jane-pest-2' })).toolUse.input.appointment_id).toBe('jane-pest-2');
   });
+  test('"her next appointment" is the next one, whichever is open', async () => {
+    const her = (words) => check(words, cancel({ person: '', open_record: true }), { screen: 'jane-pest-2' });
+    expect((await her('cancel her next appointment')).toolUse.input.appointment_id).toBe('jane-pest');
+    expect((await her('cancel her appointment')).toolUse.input.appointment_id).toBe('jane-pest-2');
+  });
   test.each([
     ['cancel Jane Doe', {}], ["cancel Jane Doe's service", { service: 'service' }], ["cancel Jane Doe's plan visit", {}], ["cancel all of Jane Doe's visits", {}],
     ["cancel Jane Doe's visit and don't text her", {}], ["cancel Jane Doe's visit and charge the fee", {}], ["cancel Jane Doe's visit because she moved", {}],
@@ -222,7 +228,7 @@ describe('three questions answered by code', () => {
   test.each([
     ['my_schedule', 'what does my week look like'], ['my_schedule', "what's Miguel's schedule"], ['my_schedule', 'what did I do yesterday'], ['my_schedule', 'how much do I make today'],
     ['next_stop', "who's after my next stop"], ['next_stop', "what's my first stop tomorrow"], ['next_stop', "what's Miguel's next stop"], ['next_stop', 'how far is my next stop'],
-    ['next_visit', "when was Jane Doe's last visit"], ['next_visit', "who's doing Jane Doe's next visit"], ['next_visit', "how much is Jane Doe's next visit"],
+    ['next_visit', 'when is the March visit for Jane Doe'], ['next_visit', 'is Jane Doe booked on Tuesday'], ['next_visit', "when was Jane Doe's last visit"], ['next_visit', "who's doing Jane Doe's next visit"], ['next_visit', "how much is Jane Doe's next visit"],
   ])("another question, whatever the model made of it: %s, %s", async (action, words) => {
     expect((await check(words, { action, ...(action === 'next_visit' ? { person: 'Jane Doe' } : {}) })).kind).toBe('full_bar');
   });
@@ -263,6 +269,7 @@ describe("the answer to Waves' own question", () => {
     const onScreen = question('no_person', { words: 'move to Thursday', choices: ['Yes, Tom Nguyen'], people: ['tom'] });
     expect(Question.together(onScreen, 'yes please')).toEqual({ words: 'move to Thursday', customerId: 'tom' });
     expect(Question.together(onScreen, 'Jane Doe')).toEqual({ words: 'move to Thursday, Jane Doe' });
+    expect(Question.together(question('no_day', { customerId: 'mary2' }), 'Thursday')).toEqual({ words: 'move Mary Smith to Tuesday at 2, Thursday', customerId: 'mary2' }); // picked one question earlier
     expect(Question.together(question('day_unclear'), 'Wednesday')).toBeNull();
     expect(Question.together(question('already_booked'), 'book another')).toBeNull();
   });

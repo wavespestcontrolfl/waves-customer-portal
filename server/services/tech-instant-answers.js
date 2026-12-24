@@ -60,6 +60,7 @@ const stopColumns = (conn) => [
   'scheduled_services.scheduled_date',
   'scheduled_services.window_start',
   'scheduled_services.window_end',
+  'scheduled_services.customer_pick_by', 'scheduled_services.recurring_dispatch_due_date',
   'scheduled_services.arrived_at',
   'scheduled_services.notes',
   'scheduled_services.property_id', 'scheduled_services.source_estimate_id', 'scheduled_services.service_address_line1', 'scheduled_services.service_address_line2', 'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',

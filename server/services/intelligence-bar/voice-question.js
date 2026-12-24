@@ -16,7 +16,7 @@ const ORDER = [/^(?:the )?(?:first|1st)(?: one)?$/, /^(?:the )?(?:second|2nd)(?:
 
 const plain = (text) => String(text || '').toLowerCase().replace(/[’']s\b/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 
-/** The question this conversation ended with, when the short path asked it a moment ago: { words, action, reason, choices, people } or null. */
+/** The question this conversation ended with, when the short path asked it a moment ago: { words, action, reason, choices, people, customerId, on } or null. */
 async function lastQuestion(actorId, { threadId, threadSeq } = {}) {
   if (!actorId || !threadId || threadSeq === undefined || threadSeq === null) return null; // which conversation he answers is not known
   const task = await db('ib_tasks').where({ actor_id: String(actorId) }).whereRaw("response -> 'spokenAsk' IS NOT NULL")
@@ -41,19 +41,22 @@ function choiceMeant(answer, choices) {
   return own.length === 1 && words.every((word) => NOTHING_MORE.has(word) || listed[own[0]].includes(word)) ? own[0] : -1;
 }
 
-/** The first command and the answer as one: { words, customerId? }, or null when today's path must read the answer. */
-function together({ reason, words, choices, people = [] }, answer) {
+/** The first command and the answer as one: { words, customerId? }, or null when today's path must read the answer. `customerId` = picked in an earlier answer. */
+function together({ reason, words, choices, people = [], customerId: picked }, answer) {
   if (!ADDS_WHAT_WAS_MISSING.has(reason) || SOMETHING_ELSE.test(answer) || plain(answer).split(' ').length > LONGEST_ANSWER) return null;
-  const customerId = ['two_people', 'no_person'].includes(reason) ? people[choiceMeant(answer, choices)] : null;
+  const customerId = ['two_people', 'no_person'].includes(reason) ? people[choiceMeant(answer, choices)] : picked;
   if (customerId) return { words, customerId };
   return reason === 'two_people' ? null : { words: `${words}, ${answer}` }; // it names none of the two, or both
 }
 
+/** What is open on his screen, as the question keeps it: "this visit" must still be the same one when he answers. */
+const onScreen = ({ customerId, visitId } = {}) => [customerId || null, visitId || null].join('|');
+
 /** His words when Waves had just asked: { words, customerId?, exact, action }, the finished command and the first one, or null. */
-async function finished(actorId, thread, answer) {
+async function finished(actorId, thread, answer, screen) {
   const question = await lastQuestion(actorId, thread);
-  const command = question && together(question, answer);
+  const command = question?.on === onScreen(screen) && together(question, answer);
   return command ? { ...command, exact: question.words, action: question.action } : null;
 }
 
-module.exports = { finished, together };
+module.exports = { finished, together, onScreen };

@@ -4,8 +4,10 @@
 // message starts, but the words are cut from what was said, never taken from the model. Everything before them must be the
 // request itself ("text Jane Doe that"), and nothing may follow: a word that fits neither would be lost without a word.
 
-const tokens = (text) => [...String(text || '').matchAll(/[A-Za-z0-9$]+(?:['’.,:/-][A-Za-z0-9]+)*/g)]
-  .map((m) => ({ word: m[0].toLowerCase().replace(/[’']s$/, '').replace(/[^a-z0-9]/g, ''), index: m.index, end: m.index + m[0].length }));
+// A sign that means something ("10%", "José", "#4") is part of its word, so that a cut never loses it. Words are compared
+// without accents and signs.
+const tokens = (text) => [...String(text || '').matchAll(/[\p{L}\p{M}\p{N}\p{S}#%&@*]+(?:['’.,:/-][\p{L}\p{M}\p{N}\p{S}#%&@*]+)*/gu)]
+  .map((m) => ({ word: m[0].toLowerCase().replace(/[’']s$/, '').normalize('NFD').replace(/[^\p{L}\p{N}]/gu, '') || m[0], index: m.index, end: m.index + m[0].length }));
 
 const COMMON = 'please okay ok hey uh um so and can could you i need want a an the to for at on over as with her him them his their this that customer';
 const ASKS = {
@@ -63,7 +65,7 @@ function saidExactly(kind, value, words, known) {
   // "Text her please unlock the gate": that "please" is for the customer. "Please text her" and "text Jane please, ..." are not.
   const please = start > 1 && said[start - 1].word === 'please' && /^\s+$/.test(words.slice(said[start - 1].end, said[start].index));
   const { end } = said[start + wanted.length - 1];
-  const exact = words.slice(said[start - Number(please)].index, end) + /^[.?!]?/.exec(words.slice(end))[0];
+  const exact = words.slice(said[start - Number(please)].index, end) + /^[.?!]*/.exec(words.slice(end))[0];
   return exact[0].toUpperCase() + exact.slice(1);
 }
 

@@ -240,8 +240,11 @@ suite('spoken commands, short path (scripted model)', () => {
       expect(await ask("What's on my schedule tomorrow", { action: 'my_schedule', day: addDays(1) })).toMatch(new RegExp(`^You have 1 stop on .*: 10 AM Max ${name}, Bradenton\\.$`));
       expect(await ask(`When is Max ${name} next`, { action: 'next_visit', person: `Max ${name}` })).toContain(`Max ${name}'s next visit is `);
       expect((await log()).map((row) => row.outcome)).toEqual(['answered', 'answered', 'answered']);
+      // A visit that still waits for its place on the route is no stop.
+      await db('scheduled_services').where({ id: await visit(await customer('Una', name), addDays(1)) }).update({ technician_id: owner, window_start: null, window_end: null, recurring_dispatch_due_date: addDays(1) });
+      expect(await ask("What's on my schedule tomorrow", { action: 'my_schedule', day: addDays(1) })).toMatch(/^You have 1 stop on /);
       // Two services at one stop are one stop, and he is there when either says so. A visit that was moved away or is over for the tracker is not booked.
-      const lee = made.customers[made.customers.length - 2];
+      const lee = made.customers[made.customers.length - 3];
       const [first] = await db('scheduled_services').where({ customer_id: lee }).select('id');
       const second = await visit(lee, addDays(0));
       await db('scheduled_services').where({ id: second }).update({ technician_id: owner, window_start: '23:00', status: 'on_site', service_type: 'Lawn Care' });
@@ -261,6 +264,21 @@ suite('spoken commands, short path (scripted model)', () => {
       expect([...first.spokenAsk.people].sort()).toEqual(both.sort());
       expect((await cards(second.taskId))[0].params).toMatchObject({ customer_id: first.spokenAsk.people[1], message: 'The gate is open' });
       expect(JSON.stringify(mockModel.mock.calls)).not.toContain('Example Street');
+    }, 60000);
+    test('"this visit" is still the visit that was open when Waves asked', async () => {
+      const id = await customer('Ria', name);
+      const [open, other] = [await visit(id, addDays(3)), await visit(id, addDays(9))];
+      const on = (visitId) => ({ pageData: { customer_id: id, appointment_id: visitId } });
+      const ask = async () => { mockModel.mockReset(); mockModel.mockResolvedValueOnce(heard({ action: 'move_visit', open_record: true })); return (await say('Move this visit', on(open))).body; };
+      const answer = async (first, visitId) => {
+        mockModel.mockReset(); mockModel.mockResolvedValue(longPath()); mockModel.mockResolvedValueOnce(heard({ action: 'move_visit', open_record: true, day: addDays(1), time: '15:00' }));
+        return (await say('tomorrow at three', { ...on(visitId), thread_id: first.threadId, thread_seq: first.threadSeq, conversationHistory: first.conversationHistory })).body;
+      };
+      const same = await answer(await ask(), open);
+      expect((await cards(same.taskId))[0].params).toMatchObject({ appointment_id: open });
+      const moved = await answer(await ask(), other);
+      expect(await cards(moved.taskId)).toEqual([]);
+      expect(moved.voiceFast).toBeUndefined();
     }, 60000);
     test('an answer finishes the question of its own conversation, never the newest one of another', async () => {
       const ask = async (person) => {

@@ -21,6 +21,7 @@ const Question = require('./voice-question');
 const { saidExactly } = require('./voice-exact');
 const { nextStop, mySchedule, nextVisit, clockText } = require('./voice-answers');
 const { holdsCode } = require('./house-note-tools');
+const { isPlacedOrLegacyDateOnly, placedOrLegacySql } = require('../stops-ahead');
 const { ACTIONS, SCHEMA, SYSTEM, UNITS, modelInput, longDay } = require('./voice-fields');
 const { TERMINAL_APPOINTMENT_STATUSES } = require('./proposal-pins');
 const { etDateString, dateOnlyString } = require('../../utils/datetime-et');
@@ -80,7 +81,7 @@ async function openVisits(customerId, now = new Date()) {
 async function comingVisits(customerId, now = new Date()) {
   const { liveStops } = require('../visit-tech-relay');
   const rows = await liveStops(db('scheduled_services').where({ customer_id: customerId }).where('scheduled_date', '>=', etDateString(now)), db)
-    .whereRaw(require('../stops-ahead').placedOrLegacySql()).orderBy([{ column: 'scheduled_date' }, { column: 'window_start' }]).limit(60)
+    .whereRaw(placedOrLegacySql()).orderBy([{ column: 'scheduled_date' }, { column: 'window_start' }]).limit(60)
     .select('id', 'scheduled_date', 'window_start', 'service_type');
   return rows.map((row) => ({ ...row, date: dateOnlyString(row.scheduled_date), time: String(row.window_start || '').slice(0, 5) }));
 }
@@ -93,7 +94,7 @@ async function visitById(id) {
 async function dayStops(technicianId, date) {
   const Day = require('../tech-instant-answers');
   const stops = new Map();
-  for (const row of await Day.dayStops(db, technicianId, date)) {
+  for (const row of (await Day.dayStops(db, technicianId, date)).filter(isPlacedOrLegacyDateOnly)) { // one that waits for its place is no stop yet
     const key = `${row.customer_id}|${row.window_start || ''}`;
     const stop = stops.get(key) || { ...row, here: false, services: [] };
     stop.here ||= Day.atStop(row);
@@ -165,6 +166,7 @@ const OTHER_VISIT = new RegExp(`\\b(?:(?:last|final|second|third|fourth|fifth|2n
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 // "Her March visit", "the January lawn visit": the month names the visit, it is not the day to move it to.
 const MONTH_VISIT = new RegExp(`\\b(${MONTHS.join('|')}) (?=(?:(?!to |for |on )[a-z]+ )?(?:visit|appointment|stop|service)\\b)`, 'i');
+const A_MONTH = new RegExp(`\\b(?:${MONTHS.join('|')})\\b`, 'i');
 const monthOfVisit = (words) => { const m = MONTH_VISIT.exec(words); return m ? MONTHS.indexOf(m[1].toLowerCase()) + 1 : null; };
 const MANY_VISITS = /\b(?:visits|appointments|stops|all|every|each|everything|rest of)\b/;
 const ONE_PRICE = new RegExp(`\\b(?:(?:next|first|upcoming) (?:[a-z]+ ){0,2}${VISIT}|just|only|once|one time|this time)\\b`);
@@ -191,12 +193,15 @@ function sameService(visit, service) {
 
 const visitText = (v) => `${v.service_type}, ${longDay(v.date)}${v.time ? ` at ${clockText(v.time)}` : ''}`;
 
+// "Her next appointment" is the next one booked, whichever is open.
+const NEXT_VISIT = new RegExp(`\\b(?:next|upcoming) (?:[a-z]+ ){0,2}${VISIT}\\b`);
+
 // One visit: the open one, else the next one that fits the service, day and time said. Two kinds of service, or the
 // same service at two homes, is a question.
 function pickVisit(visits, fields, said, screen) {
   if (!visits.length) return bar('no_open_visit');
   let fits = visits;
-  if (said.pointed || (fields.open_record && !fields.person && screen.visitId)) fits = fits.filter((v) => String(v.id) === String(screen.visitId));
+  if (said.pointed || (fields.open_record && !fields.person && screen.visitId && !said.next)) fits = fits.filter((v) => String(v.id) === String(screen.visitId));
   if (fields.service) {
     fits = fits.filter((v) => sameService(v, fields.service));
   }
@@ -353,8 +358,9 @@ const BUILD = {
   async cancel_visit(fields, ctx) {
     return cancelsOneVisit(ctx.words, ctx) ? call('cancel_appointment', { appointment_id: ctx.visit.id }) : bar('cancel_what');
   },
-  async next_visit(fields, { customer, visits, words }) {
-    if (OTHER_QUESTION.next_visit.test(words)) return bar('another_question');
+  async next_visit(fields, { customer, visits, words, now }) {
+    const day = Words.daysIn(Words.fold(words), now); // "her March visit", "is she booked Tuesday": not the next one
+    if (OTHER_QUESTION.next_visit.test(words) || A_MONTH.test(words) || day.days.length || day.unsupported) return bar('another_question');
     return reply(nextVisit(customer, visits, fields.service, (v) => sameService(v, fields.service)));
   },
   async move_visit(fields, { said, visit }) {
@@ -417,7 +423,7 @@ async function addVisits(fields, ctx, find) {
   ctx.pointed = pointed;
   ctx.visits = await (fields.action === 'next_visit' ? find.comingVisits : find.openVisits)(ctx.customer.id, ctx.now);
   if (!ON_A_VISIT.has(fields.action)) return null;
-  const picked = pickVisit(ctx.visits, fields, { ...ctx.said, pointed }, ctx.screen);
+  const picked = pickVisit(ctx.visits, fields, { ...ctx.said, pointed, next: NEXT_VISIT.test(norm(ctx.words)) }, ctx.screen);
   ctx.visit = picked.visit;
   return picked.visit ? null : picked;
 }
@@ -607,9 +613,9 @@ async function run({ words: heard, pageData, history = [], thread, taskId = null
   let id = null;
   try {
     if (String(heard).length > MAX_WORDS) return bar('too_long');
-    const command = asked(history) ? await Question.finished(actorId, thread, heard) : { words: heard };
-    if (!command) return bar('answers_a_question');
     const screen = await screenRecord(pageData);
+    const command = asked(history) ? await Question.finished(actorId, thread, heard, screen) : { words: heard };
+    if (!command) return bar('answers_a_question');
     const decided = await decide(command.words, { screen, taskId, now });
     id = decided.id;
     if (!decided.fields) return { ...bar(decided.reason), id };
@@ -617,7 +623,7 @@ async function run({ words: heard, pageData, history = [], thread, taskId = null
     // The answer to a question finishes the command it was asked about, and no other.
     const changed = command.action ? action !== command.action : talkedAbout(decided.fields, history);
     if (changed) return { ...bar('follows_the_conversation'), id, action };
-    return { ...(await ground(decided.fields, { ...command, screen, now, technicianId })), id, action, words: command.words };
+    return { ...(await ground(decided.fields, { ...command, screen, now, technicianId })), id, action, words: command.words, customerId: command.customerId, on: Question.onScreen(screen) };
   } catch (err) {
     logger.warn(`[ib-voice-fast] short path failed (${err?.code || err?.name || 'error'})`);
     return { ...bar('error'), id };
@@ -632,9 +638,9 @@ async function record(result, { outcome, reason = result.reason, startedAt }) {
 }
 
 /** A question or an answer of the short path as the bar's reply, or null when it is neither. */
-function spokenReply({ kind, question, choices, people, reply: answer, reason, action, words }) {
+function spokenReply({ kind, question, choices, people, reply: answer, reason, action, words, customerId, on }) {
   const none = { pendingActions: [], toolActivity: [] };
-  if (kind === 'ask') return { response: question, choices, ...none, spokenAsk: { reason, action, words, people } };
+  if (kind === 'ask') return { response: question, choices, ...none, spokenAsk: { reason, action, words, people, customerId, on } };
   return kind === 'answer' ? { response: answer, ...none } : null;
 }
 
