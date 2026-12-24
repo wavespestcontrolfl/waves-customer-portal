@@ -19,10 +19,11 @@ function deadRodentKeyForText(raw = '') {
 // contacted us. A charge, never a service: no minutes, no visit, no percent discount. `sameDayDate` is that day (Eastern).
 const SAME_DAY_FEE_KEY = 'dead_rodent_same_day_fee';
 const SAME_DAY_FEE = 75;
+const SAME_DAY_FEE_NAME = 'Same-Day Service Fee';
 const sameDayFeeLine = (sameDayDate) => ({
   service: SAME_DAY_FEE_KEY,
-  name: 'Same-Day Service Fee',
-  label: 'Same-Day Service Fee',
+  name: SAME_DAY_FEE_NAME,
+  label: SAME_DAY_FEE_NAME,
   price: SAME_DAY_FEE,
   oneTime: true,
   sameDayDate,
@@ -42,5 +43,5 @@ function withSameDayFee(line, sameDayDate) {
 }
 
 module.exports = {
-  DEAD_RODENT_NAMES, DEAD_RODENT_LINE_KEYS, isDeadRodentLine, deadRodentKeyForText, SAME_DAY_FEE_KEY, SAME_DAY_FEE, withSameDayFee,
+  DEAD_RODENT_NAMES, DEAD_RODENT_LINE_KEYS, isDeadRodentLine, deadRodentKeyForText, SAME_DAY_FEE_KEY, SAME_DAY_FEE, SAME_DAY_FEE_NAME, withSameDayFee,
 };

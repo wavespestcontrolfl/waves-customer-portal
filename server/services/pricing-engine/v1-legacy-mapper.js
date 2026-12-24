@@ -818,6 +818,7 @@ function mapSpecItemForLegacyOneTime(s) {
     customQuoteReason: s.customQuoteReason,
     fleaExteriorZones: s.fleaExteriorZones,
     ...specItemFlags(s),
+    ...presentFields(s, ['sameDayDate']),
     ...boraCareRowFields(s),
     source: s.source,
     pricingModel: s.pricingModel,

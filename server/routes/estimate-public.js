@@ -13767,7 +13767,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
             .where((builder) => {
               builder.whereNull('source_estimate_id').orWhere('source_estimate_id', estimate.id);
             })
-            .update(updates);
+            .update(require('../services/same-day-fee').stampSameDayFee(updates, { estimate: acceptedEstimateForScheduling, serviceMode: treatAsOneTime ? 'one_time' : serviceMode, visitDate: lockedAdoptRow.scheduled_date }));
           assertExistingAppointmentUpdateApplied(updatedCount);
           reservationCommitted = true;
           await writeAdoptedAreaAddOnRows(trx, {

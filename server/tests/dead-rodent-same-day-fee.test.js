@@ -59,3 +59,34 @@ describe('a charge, never a service', () => {
     expect(rows.map((r) => r.engineKey)).toEqual(['rodent_dead_animal_sanitation']);
   });
 });
+
+describe('booking the visit', () => {
+  const { stampSameDayFee, splitSameDayFee, soldSameDayFee } = require('../services/same-day-fee');
+  const estimate = (input) => ({ id: 'e1', estimate_data: { result: mapV1ToLegacyShape(quote(input)) } });
+  const sold = estimate({ tier: 'reachable', sanitation: 'light', sameDayDate: TODAY });
+  const stamp = (from, visitDate, serviceMode = 'one_time') => stampSameDayFee({ estimated_price: 669 }, { estimate: from, serviceMode, visitDate });
+
+  test('the visit on that day keeps the full total and says how much is the fee', () => {
+    expect(soldSameDayFee(sold)).toEqual({ amount: 75, date: TODAY });
+    expect(stamp(sold, TODAY)).toEqual({ estimated_price: 669, same_day_fee: 75 });
+    expect(stamp(sold, new Date(`${TODAY}T00:00:00`))).toEqual({ estimated_price: 669, same_day_fee: 75 });
+  });
+
+  test('another day is refused: never charged, and never taken off without a new estimate', () => {
+    expect(() => stamp(sold, '2026-12-25')).toThrow(expect.objectContaining({ status: 409, code: 'SAME_DAY_FEE_OTHER_DAY', message: expect.stringMatching(/Thursday, December 24/) }));
+  });
+
+  test('an estimate without the fee, and a plan visit, are left as they were', () => {
+    expect(stamp(estimate({ tier: 'attic' }), '2026-12-25')).toEqual({ estimated_price: 669 });
+    expect(stamp(sold, '2026-12-25', 'recurring')).toEqual({ estimated_price: 669 });
+  });
+
+  test('the invoice line is split, to the cent, once', () => {
+    const line = { client_id: 'v', description: 'Dead Rodent Removal & Sanitation', quantity: 1, unit_price: 609.6, amount: 609.6 };
+    const split = splitSameDayFee([line], 75, () => true);
+    expect(split.map((l) => [l.description, l.amount])).toEqual([['Dead Rodent Removal & Sanitation', 534.6], ['Same-Day Service Fee', 75]]);
+    expect(splitSameDayFee(split, 75, () => true)).toBe(split);
+    expect(splitSameDayFee([line], null, () => true)).toEqual([line]);
+    expect(splitSameDayFee([{ ...line, unit_price: 75 }], 75, () => true)).toHaveLength(1);
+  });
+});

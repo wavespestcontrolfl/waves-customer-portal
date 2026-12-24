@@ -32,6 +32,7 @@
 const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
 const db = require('../models/db');
 const logger = require('./logger');
+const { stampSameDayFee } = require('./same-day-fee');
 const { DEAD_RODENT_NAMES, deadRodentKeyForText } = require('./pricing-engine/dead-rodent-lines');
 const { assertAssignableTechnician, shiftExcluding, NOT_ASSIGNABLE } = require('./technician-eligibility');
 const estimateSlotAvailability = require('./estimate-slot-availability');
@@ -2800,7 +2801,7 @@ async function commitReservation({
 
     const [updated] = await client('scheduled_services')
       .where({ id: scheduledServiceId })
-      .update(updates)
+      .update(stampSameDayFee(updates, { estimate, serviceMode, visitDate: scheduledDate }))
       .returning('*');
     await writeAcceptedAreaAddOns(client, updated, serviceProfile);
     if (capacityFit) await persistArrivalOrder(client, capacityFit, scheduledServiceId);
