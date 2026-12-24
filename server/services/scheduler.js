@@ -7922,21 +7922,6 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // DAILY 2:45AM — Build anonymized service report neighborhood pressure rolls
-  // =========================================================================
-  cron.schedule('45 2 * * *', async () => {
-    try {
-      const { buildNeighborhoodPressureAggregates } = require('./service-report/neighborhood-pressure-aggregates');
-      const result = await buildNeighborhoodPressureAggregates();
-      if (result.inserted > 0) {
-        logger.info(`[service-report-pressure] Built ${result.inserted} neighborhood aggregate row(s) for ${result.periodStart} to ${result.periodEnd}`);
-      }
-    } catch (err) {
-      logger.error(`Service report neighborhood pressure aggregate failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
-  // =========================================================================
   // EVERY 5 MINUTES — Send scheduled estimates whose time has arrived
   // =========================================================================
   cron.schedule('*/5 * * * *', async () => {
@@ -9815,12 +9800,13 @@ function initScheduledJobs() {
   cron.schedule('40 7 * * *', async () => {
     try {
       await runExclusive('llm-cost-check', async () => {
-        const { runLlmCostCheck } = require('./llm-cost');
-        const result = await runLlmCostCheck();
+        const result = await require('./llm-cost').runLlmCostCheck();
         if (result.raised) logger.info(`[llm-cost] spend spike item raised: ${result.spikes} lane(s)`);
         if (result.reason === 'alert_not_persisted') throw new Error('spend spike item was not persisted');
       });
     } catch (e) { logger.error(`[llm-cost] daily spend check failed: ${e.message}`); }
+    // Same tick, its own job: newly released AI models (no tokens spent, not gated).
+    await runExclusive('model-release-check', () => require('./model-releases').runModelReleaseCheck()).catch((e) => logger.error(`[model-releases] daily check failed: ${e.message}`));
   }, { timezone: 'America/New_York' });
 
   // =========================================================================

@@ -1846,6 +1846,24 @@ describe('preflightLawnFastCompletion', () => {
     expect(await run({ lawn_assessments: undefined })).toMatchObject({ status: 400, payload: { code: 'lawn_fast_assessment_required' } });
   });
 
+  describe('a one-time lawn service: photos are optional (owner 2026-12-24)', () => {
+    const oneTime = { lawnFast: { visitType: 'one_time' } };
+    beforeEach(() => resolveCompletionProfileForScheduledService.mockResolvedValue(
+      PROFILE({ serviceKey: 'lawn_care_one_time', billingType: 'one_time', findingsType: 'one_time_lawn_treatment' })));
+
+    test('no assessment passes; a recurring visit still needs one', async () => {
+      expect(await run({}, { ...oneTime, lawnAssessmentId: null })).toBeNull();
+      resolveCompletionProfileForScheduledService.mockResolvedValue(PROFILE());
+      expect(await run({}, { lawnAssessmentId: null })).toMatchObject({ payload: { code: 'lawn_fast_assessment_required' } });
+    });
+
+    test('an assessment that is sent must still be this visit\'s, and confirmed', async () => {
+      expect(await run({ lawn_assessments: undefined }, oneTime)).toMatchObject({ payload: { code: 'lawn_fast_assessment_required' } });
+      expect(await run({ lawn_assessments: { id: ASSESSMENT, confirmed_by_tech: false } }, oneTime))
+        .toMatchObject({ payload: { code: 'lawn_assessment_unconfirmed' } });
+    });
+  });
+
   test('an unconfirmed assessment: 400 lawn_assessment_unconfirmed', async () => {
     expect(await run({ lawn_assessments: { id: ASSESSMENT, confirmed_by_tech: false } }))
       .toMatchObject({ status: 400, payload: { code: 'lawn_assessment_unconfirmed', lawnAssessmentId: ASSESSMENT } });

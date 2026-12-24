@@ -59,7 +59,6 @@ const matchesProduct = (product, nameRe, epaRe) => {
 };
 // Taurus itself: the house mix's own row.
 export const isTaurusProduct = (product) => matchesProduct(product, TAURUS_RE, TAURUS_EPA_RE);
-export const isNavigatorProduct = (product) => matchesProduct(product, /^navigator\s*sc\b/i, /(?:^|[^0-9])93182-23(?:[^0-9]|$)/);
 // Any product the yearly count covers: Taurus SC, Navigator SC or Termidor SC.
 export const isCountedFipronil = (product) => matchesProduct(product, COUNTED_RE, COUNTED_EPA_RE);
 

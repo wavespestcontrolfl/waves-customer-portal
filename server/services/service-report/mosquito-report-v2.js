@@ -25,7 +25,7 @@
 
 const { validateCustomerCopy } = require('./premium-experience');
 const { detectServiceLine } = require('./service-line-configs');
-const { isOneTimeServiceLabel } = require('../pest-pressure/review-window');
+const { isOneTimeServiceLabel } = require('../visit-history/one-time-visits');
 const { attachLivingVisualsFields } = require('./living-visuals-meta');
 
 const STATUS_BY_KEY = {
@@ -128,7 +128,7 @@ function isActiveFinding(finding) {
   return finding && finding.category !== 'no_activity';
 }
 
-function resolveStatusKey({ findings = [], treatedToday, pressureScore }) {
+function resolveStatusKey({ findings = [], treatedToday }) {
   const active = findings.filter(isActiveFinding);
   const highAction = active.some((finding) => ['critical', 'high'].includes(finding.severity) && finding.recommendation);
   if (highAction) return 'action';
@@ -136,11 +136,9 @@ function resolveStatusKey({ findings = [], treatedToday, pressureScore }) {
   // Documented activity — even without a recommendation — is never "protected";
   // the honest read is that we treated and we're watching it.
   if (active.length) return 'watching';
-  const lowPressure = Number.isFinite(pressureScore) && pressureScore < 2;
   // A yard-wide application with nothing flagged is the strong outcome for a
-  // recurring mosquito visit — pressure (when tracked) can only confirm it.
-  if (treatedToday && (lowPressure || !Number.isFinite(pressureScore))) return 'protected';
-  return 'watching';
+  // recurring mosquito visit.
+  return treatedToday ? 'protected' : 'watching';
 }
 
 function buildHabitat({ findings = [], applications = [] }) {
@@ -181,30 +179,7 @@ function buildHabitat({ findings = [], applications = [] }) {
   return { treatedToday, summary, items };
 }
 
-function buildSupportingMetric({ pestPressure, activity }) {
-  if (pestPressure && pestPressure.showOnCustomerReport !== false && pestPressure.enabled !== false) {
-    const score = pestPressure.displayScore ?? pestPressure.score;
-    // A visible-but-insufficient pressure view (score still null) can still
-    // carry the one-shot client-rating calibration. Since the dashboard
-    // suppresses the standalone PestPressureCard, the rating prompt must ride
-    // this metric or first-report customers lose the calibration flow
-    // entirely (codex P2). The client hides the score pill when score is
-    // null and renders only the picker.
-    if (score != null || pestPressure.canCaptureClientRating) {
-      return {
-        kind: 'pressure',
-        score: score != null ? String(score) : null,
-        max: pestPressure.maxScore || 5,
-        label: score != null ? (pestPressure.label || null) : null,
-        trend: score != null ? (pestPressure.trend || null) : null,
-        caption: 'Mosquito pressure',
-        rating: pestPressure.canCaptureClientRating
-          ? { question: pestPressure.clientRatingQuestion || 'Over the past month, how much mosquito activity have you noticed in your yard?' }
-          : null,
-        submittedRating: pestPressure.submittedClientRating ?? null,
-      };
-    }
-  }
+function buildSupportingMetric(activity) {
   if (activity && (activity.levelWord || activity.score != null)) {
     return {
       kind: 'activity',
@@ -294,7 +269,6 @@ function buildOutlook({ forecast, weatherCall }) {
  * when there is nothing meaningful to surface.
  *
  * @param {object} premiumExperience  dynamicContext.premiumExperience
- * @param {object} pestPressure       data.pestPressure | null
  * @param {object} activity           data.activity | null
  * @param {Array}  findings           data.findings (customer-visible report findings)
  * @param {Array}  applications       data.applications (normalized, with .method)
@@ -305,7 +279,6 @@ function buildOutlook({ forecast, weatherCall }) {
  */
 function buildMosquitoReportV2({
   premiumExperience,
-  pestPressure = null,
   activity = null,
   findings = [],
   applications = [],
@@ -318,7 +291,7 @@ function buildMosquitoReportV2({
   if (!premiumExperience) return null;
 
   const habitat = buildHabitat({ findings, applications });
-  const supportingMetric = buildSupportingMetric({ pestPressure, activity });
+  const supportingMetric = buildSupportingMetric(activity);
   const primaryMove = buildPrimaryMove(premiumExperience.primaryMove)
     || defaultSourceReductionMove(habitat);
   const outlook = buildOutlook({ forecast, weatherCall: premiumExperience.weatherCall });
@@ -339,11 +312,9 @@ function buildMosquitoReportV2({
     return null;
   }
 
-  const pressureScore = Number(pestPressure?.displayScore ?? pestPressure?.score);
   const statusKey = resolveStatusKey({
     findings,
     treatedToday: habitat.treatedToday,
-    pressureScore: Number.isFinite(pressureScore) ? pressureScore : null,
   });
   const status = STATUS_BY_KEY[statusKey] || STATUS_BY_KEY.watching;
 
@@ -362,7 +333,7 @@ function buildMosquitoReportV2({
 // BEFORE the mosquito_event typed cutover carry serviceLine 'mosquito' with
 // no typed snapshot (codex P2), so the route's `!data.typedReport` check
 // alone would render recurring copy ("between visits", "before next
-// service") on a single-visit event report. Reuses the pest-pressure
+// service") on a single-visit event report. Reuses the shared
 // one-time label check and additionally treats event sprays as one-time.
 function isRecurringMosquitoServiceType(serviceType) {
   const text = String(serviceType || '');

@@ -1,7 +1,5 @@
 // Follow-ups to #4741 (owner "do the follow up", 2026-09-24).
-const { confirmFirstVisitUnderLock } = require('../services/pest-pressure/first-visit');
-const { activityScaleNames, DEFAULT_ACTIVITY_SCALE } = require('../services/pest-pressure/label');
-const { DEFAULT_CONFIG } = require('../services/pest-pressure/config');
+const { confirmFirstVisitUnderLock } = require('../services/technician-activity-rating');
 const { buildPrompt } = require('../services/completion-recap');
 
 function fakeTrx(priorRow) {
@@ -43,37 +41,9 @@ describe('confirmFirstVisitUnderLock', () => {
   });
 });
 
-describe('activityScaleNames', () => {
-  test('default labels give the six-band scale', () => {
-    expect(activityScaleNames(DEFAULT_CONFIG.labels)).toEqual(['none', 'very low', 'low', 'moderate', 'elevated', 'high']);
-  });
-
-  test('a customized label set names each rating by its band', () => {
-    const labels = [
-      { key: 'calm', name: 'Calm', min: 0, max: 2.4 },
-      { key: 'busy', name: 'Busy', min: 2.5, max: 4.4 },
-      { key: 'severe', name: 'Severe', min: 4.5, max: 5 },
-    ];
-    expect(activityScaleNames(labels)).toEqual(['calm', 'calm', 'calm', 'busy', 'busy', 'severe']);
-  });
-
-  test('missing labels fall back to the default names', () => {
-    expect(activityScaleNames(null)).toEqual([...DEFAULT_ACTIVITY_SCALE]);
-  });
-});
-
-describe('completion recap prompt uses the active scale', () => {
-  test('default scale when the caller has none', () => {
+describe('completion recap prompt names the rating', () => {
+  test('by its scale word', () => {
     const prompt = buildPrompt({ serviceType: 'Quarterly Pest Control Service', pestActivityRating: 4 });
     expect(prompt).toMatch(/on a 0 \(none\) to 5 \(high\) scale: 4 \(elevated\)/);
-  });
-
-  test('customized scale names flow into the prompt', () => {
-    const prompt = buildPrompt({
-      serviceType: 'Quarterly Pest Control Service',
-      pestActivityRating: 5,
-      pestActivityScale: ['calm', 'calm', 'calm', 'busy', 'busy', 'severe'],
-    });
-    expect(prompt).toMatch(/on a 0 \(calm\) to 5 \(severe\) scale: 5 \(severe\)/);
   });
 });

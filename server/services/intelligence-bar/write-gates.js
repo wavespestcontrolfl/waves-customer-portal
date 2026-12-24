@@ -150,6 +150,8 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'split_visit',
   // complete_visit (owner ruling 2026-12-24): the pest Complete sheet behind a card on every login; it messages and can bill.
   'complete_visit',
+  // place_call (owner ruling 2026-12-24): the Call button behind a card on every login; it rings a staff phone, then the customer.
+  'place_call',
   // The Invoices page's edit-type handlers (owner ruling 2026-10-12), each run in process behind its own card: edit an unpaid
   // invoice's title, notes or due date, archive / unarchive a voided invoice, unvoid. None sends or moves money.
   'edit_invoice',

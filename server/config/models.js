@@ -602,6 +602,11 @@ const MODEL_CATALOG = {
   // admits it to the voice relay's sandbox / eval-harness thinking-on path
   // (relay-conversation.js) — never production inbound or collections.
   'claude-opus-5-5': { label: 'Claude Opus 5.5', provider: 'anthropic', caps: ['text', 'vision'], status: 'current', requires: 'deep', voice: { thinking: 'adaptive' } },
+  // Opus 5.6 takes the same requests as 5.5 (thinking always on, no forced
+  // tool_choice), so it is held to the deep selectors the same way. No `voice`
+  // (not evaluated there) and no fast mode. It needs 30-day data retention on
+  // the Anthropic account; the picker's probe shows whether ours has it.
+  'claude-opus-5-6': { label: 'Claude Opus 5.6', provider: 'anthropic', caps: ['text', 'vision'], status: 'current', requires: 'deep' },
   'claude-opus-4-8': { label: 'Claude Opus 4.8', provider: 'anthropic', caps: ['text', 'vision'], status: 'legacy' },
   'claude-sonnet-5': { label: 'Claude Sonnet 5', provider: 'anthropic', caps: ['text', 'vision'], status: 'current' },
   // Sonnet 5.5 (released 2026-09-28) rejects `thinking: { type: 'disabled' }`

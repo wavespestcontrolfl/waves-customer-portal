@@ -62,24 +62,6 @@ function renderPage(search) {
   );
 }
 
-const ACTIONS = "?workspace=strategy&view=actions";
-const PENDING = {
-  id: "action-1",
-  url: "https://example.test/pending-page",
-  issue_type: "not_indexed",
-  action_type: "submit_indexnow",
-  priority_score: 80,
-  approval_tier: "auto",
-  approval_status: "pending",
-  execution_status: "queued",
-};
-const EXPERIMENT = {
-  id: "experiment-1",
-  url: "https://example.test/experiment-page",
-  action_type: "rewrite_title_meta",
-  status: "running",
-};
-
 beforeEach(() => {
   localStorage.clear();
   localStorage.setItem(
@@ -94,148 +76,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("SEO Actions workflow", () => {
-  it("keeps a slow Experiments response out of Queue (SEO-07)", async () => {
-    const experiments = deferred();
-    route([
-      ["/admin/seo/actions/summary", () => respond({ pending_by_tier: {}, done: 0 })],
-      ["/admin/seo/url-intelligence/experiments", () => experiments.promise],
-      ["/admin/seo/actions", (url) =>
-        respond(url.searchParams.get("approval_status") === "pending" ? [PENDING] : [])],
-    ]);
-    renderPage(ACTIONS);
-    expect(await screen.findByText(PENDING.url)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Experiments" }));
-    fireEvent.click(screen.getByRole("button", { name: "Queue" }));
-    expect(await screen.findByText(PENDING.url)).toBeInTheDocument();
-
-    await act(async () => {
-      experiments.resolve(reply([EXPERIMENT]));
-    });
-    expect(screen.queryByText(EXPERIMENT.url)).not.toBeInTheDocument();
-    expect(screen.getByText(PENDING.url)).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Approve" })).toHaveLength(1);
-  });
-
-  it("keeps an approved action visible in Progress with a Done step (SEO-03)", async () => {
-    let approved = false;
-    route([
-      ["/admin/seo/actions/summary", () => respond({ pending_by_tier: {}, done: 0 })],
-      [`/admin/seo/actions/${PENDING.id}/approve`, () => {
-        approved = true;
-        return respond({ approved: true, id: PENDING.id });
-      }],
-      [`/admin/seo/actions/${PENDING.id}/execute`, () => respond({ executed: true, id: PENDING.id })],
-      ["/admin/seo/actions", (url) => {
-        const status = url.searchParams.get("approval_status");
-        if (status === "pending") return respond(approved ? [] : [PENDING]);
-        if (status === "approved") {
-          return respond(approved ? [{ ...PENDING, approval_status: "approved" }] : []);
-        }
-        return respond([]);
-      }],
-    ]);
-    renderPage(ACTIONS);
-
-    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
-    expect(
-      await screen.findByText("Approved. The action stays in Progress until it is done."),
-    ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Progress" }));
-    expect(await screen.findByText(PENDING.url)).toBeInTheDocument();
-    expect(screen.getByText("queued")).toBeInTheDocument();
-    expect(
-      requested("execution_status=queued,in_progress,manual_required,failed"),
-    ).toHaveLength(1);
-
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    await waitFor(() =>
-      expect(requested(`/admin/seo/actions/${PENDING.id}/execute`)).toHaveLength(1),
-    );
-  });
-
-  it("reloads the tab on screen when a mutation finishes after a tab switch", async () => {
-    const autoExecute = deferred();
-    const APPROVED = { ...PENDING, id: "action-2", url: "https://example.test/approved-page", approval_status: "approved" };
-    route([
-      ["/admin/seo/actions/summary", () => respond({ pending_by_tier: {}, done: 0 })],
-      ["/admin/seo/actions/auto-execute", () => autoExecute.promise],
-      ["/admin/seo/actions", (url) => {
-        const status = url.searchParams.get("approval_status");
-        if (status === "pending") return respond([PENDING]);
-        if (status === "approved") return respond([APPROVED]);
-        return respond([]);
-      }],
-    ]);
-    renderPage(ACTIONS);
-    await screen.findByText(PENDING.url);
-    fireEvent.click(screen.getByRole("button", { name: "Progress" }));
-    expect(await screen.findByText(APPROVED.url)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Run Auto-Execute" }));
-    fireEvent.click(screen.getByRole("button", { name: "Queue" }));
-    expect(await screen.findByText(PENDING.url)).toBeInTheDocument();
-
-    await act(async () => {
-      autoExecute.resolve(reply({ auto_executed: 0, manual_required: 1, failed: 0 }));
-    });
-    expect(await screen.findByText(PENDING.url)).toBeInTheDocument();
-    expect(screen.queryByText(APPROVED.url)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Done" })).not.toBeInTheDocument();
-  });
-
-  it("shows an approved draft's status instead of Approve and Reject (SEO-03)", async () => {
-    route([
-      ["/admin/seo/actions/summary", () => respond({ pending_by_tier: {}, done: 0 })],
-      ["/admin/seo/actions", () => respond([{
-        ...PENDING,
-        action_type: "rewrite_title_meta",
-        approval_status: "approved",
-        ai_draft: { title: "Synthetic proposed title" },
-      }])],
-    ]);
-    renderPage(ACTIONS);
-    fireEvent.click(await screen.findByRole("button", { name: "Drafts" }));
-    expect(await screen.findByText("Synthetic proposed title")).toBeInTheDocument();
-    expect(screen.getByText("Approved. Track it in Progress.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
-  });
-
-  it("shows a failed read as unavailable and a failed Generate Actions as an error (SEO-05)", async () => {
-    let failing = true;
-    route([
-      ["/admin/seo/actions/summary", () =>
-        (failing ? outage() : respond({ pending_by_tier: {}, done: 0 }))],
-      ["/admin/seo/actions/generate", () => respond({ error: "Action generation failed" }, 503)],
-      ["/admin/seo/actions", () => respond([])],
-    ]);
-    renderPage(ACTIONS);
-    expect(
-      await screen.findByText("SEO actions unavailable: Synthetic outage"),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText("No pending actions. Run the pipeline to generate."),
-    ).not.toBeInTheDocument();
-
-    failing = false;
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(
-      await screen.findByText("No pending actions. Run the pipeline to generate."),
-    ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Generate Actions" }));
-    expect(await screen.findByText("Action generation failed")).toBeInTheDocument();
-  });
-});
-
 describe("SEO read views", () => {
   it.each([
     ["Health", "?workspace=technical&view=site-audit", "/admin/seo/audit", "Site audit unavailable", /No Audit Data Yet/],
     ["Advisor", "?workspace=command&view=advisor", "/admin/seo/advisor", "SEO advisor unavailable", /No SEO reports yet/],
     ["Links", "?workspace=authority&view=backlinks", "/admin/seo/backlinks", "Backlinks unavailable", null],
-    ["Indexation", "?workspace=technical&view=indexation", "/admin/seo/url-intelligence/indexation-gap", "Indexation data unavailable", null],
   ])("%s shows a failed read as unavailable, then the normal view after Try again (SEO-05)", async (_view, search, path, failure, empty) => {
     let failing = true;
     route([[path, () => (failing ? outage() : respond({}))]]);

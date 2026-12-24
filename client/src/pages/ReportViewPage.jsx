@@ -57,7 +57,6 @@ import { CustomerColumn, PublicStateCard } from '../components/brand';
 import CustomerReportHeader, { usesSharedReportTemplate } from '../components/report/CustomerReportHeader';
 import { useWavesShell } from '../components/brand/WavesShellContext';
 import { useGlassSurface } from '../glass/glass-engine';
-import PestPressureCard from '../components/PestPressureCard';
 import { etDateString } from '../lib/timezone';
 import TREATMENT_AREA_SCOPES from '../../../shared/treatment-area-scopes.json';
 import ActivityCard from '../components/ActivityCard';
@@ -77,7 +76,6 @@ import {
   calendarDateFromDateOnlyValue,
   formatDate,
   formatEnumLabel,
-  formatPressureIndex,
   formatShortDate,
   formatTimelineDate,
   lawnPhotoAlt,
@@ -127,7 +125,6 @@ const PreloadableLawnAssessmentCard = createPreloadablePanel(() => import('../co
 const PreloadableLawnMowingHeight = createPreloadablePanel(() => import('../components/report/panels/LegacyLawnPanels'), (m) => m.LawnMowingHeight);
 const PreloadableLawnProtocolCard = createPreloadablePanel(() => import('../components/report/panels/LegacyLawnPanels'), (m) => m.LawnProtocolCard);
 const PreloadableLawnProgramOverviewCard = createPreloadablePanel(() => import('../components/report/panels/LegacyLawnPanels'), (m) => m.LawnProgramOverviewCard);
-const PreloadablePressureTrendCard = createPreloadablePanel(() => import('../components/report/panels/PressureTrendCard'));
 const PreloadableReserviceReportCard = createPreloadablePanel(() => import('../components/report/panels/ReserviceReportPanels'));
 const PreloadableFloatingAskWaves = createPreloadablePanel(() => import('../components/report/panels/FloatingAskWaves'));
 const PreloadableTodaysResultCard = createPreloadablePanel(() => import('../components/report/panels/TypedReportPanels'), (m) => m.TodaysResultCard);
@@ -183,11 +180,6 @@ function LawnProtocolCard(props) {
 function LawnProgramOverviewCard(props) {
   if (!props.context) return null;
   return <PreloadableLawnProgramOverviewCard {...props} />;
-}
-
-function PressureTrendCard(props) {
-  if (!props.context) return null;
-  return <PreloadablePressureTrendCard {...props} />;
 }
 
 export function ReserviceReportCard(props) {
@@ -305,7 +297,6 @@ const LIVE_CHUNK_PRELOADERS = [
   [(d) => d.serviceLine === 'lawn' && Boolean(d.mowingHeight) && !d.reportV2, () => PreloadableLawnMowingHeight.preload()],
   [(d) => !d.reportV2 && Boolean(d.dynamicContext?.lawnProtocol?.window), () => PreloadableLawnProtocolCard.preload()],
   [(d) => d.serviceLine === 'lawn' && !d.reportV2 && Boolean(d.lawnProgramOverview), () => PreloadableLawnProgramOverviewCard.preload()],
-  [(d) => Boolean(d.dynamicContext?.pressureTrend), () => PreloadablePressureTrendCard.preload()],
   [(d, m) => m === 'live' && Boolean(d.reserviceAsksReport || d.reserviceReportCard), () => PreloadableReserviceReportCard.preload()],
   [(_d, m) => m === 'live', () => PreloadableFloatingAskWaves.preload()],
   [(d) => Boolean(d.typedReport?.todaysResult?.headline) || (d.companionReports || []).some((c) => Boolean(c?.todaysResult?.headline)), () => PreloadableTodaysResultCard.preload()],
@@ -363,7 +354,6 @@ if (import.meta.env.MODE === 'test' && typeof window !== 'undefined') {
     PreloadableLawnMowingHeight.preload(),
     PreloadableLawnProtocolCard.preload(),
     PreloadableLawnProgramOverviewCard.preload(),
-    PreloadablePressureTrendCard.preload(),
     PreloadableReserviceReportCard.preload(),
     PreloadableFloatingAskWaves.preload(),
     PreloadableTodaysResultCard.preload(),
@@ -451,7 +441,6 @@ const REVIEW_LOCATIONS = [
 
 function formatMetric(metric) {
   if (metric.value == null || metric.value === '') return '—';
-  if (metric.key === 'pressure_index') return formatPressureIndex(metric.value);
   if (metric.format === 'decimal_1') return Number(metric.value).toFixed(1);
   return `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`;
 }
@@ -1255,17 +1244,6 @@ function statusSummaryCore(data = {}, mode = 'live', nowMs = Date.now()) {
     };
   }
 
-  if (context.pressureTrend?.direction === 'down' && !noTreatmentVisit) {
-    return {
-      heading: 'pest pressure is trending down!',
-      status: allReady ? 'Ready now' : 'Service complete',
-      statusTone: 'ready',
-      result: context.pressureTrend.customerSummary || 'Activity has decreased since the last visit.',
-      completedLine: completedAreas ? `${completedItems.length} area${completedItems.length === 1 ? '' : 's'} completed · ${completedAreas}` : 'Protective service maintained today.',
-      detail: 'Today we maintained the protective treatment plan for this property.',
-    };
-  }
-
   // Re-service visits are follow-ups on reported activity — "routine
   // service completed" undersells the entire point of the visit (owner
   // dry-run review 2026-07-21). Name what the visit was.
@@ -1428,15 +1406,7 @@ function pestVisitResultLine(data = {}) {
   if (outside && inside) where = 'We treated outside and inside.';
   else if (outside) where = 'We treated outside.';
   else if (inside) where = 'We treated inside.';
-  const pressure = data.pestPressure;
-  const pressureLabel = pressure?.enabled && pressure?.showOnCustomerReport && typeof pressure.label === 'string'
-    ? pressure.label.trim().toLowerCase()
-    : '';
-  // "Pest pressure", the gauge's own name: the score can blend the review
-  // window's reports, re-services and risk factors, so it is not "today's
-  // activity" (Codex P2 r2 #5888).
-  const activity = pressureLabel ? `Pest pressure: ${pressureLabel}.` : null;
-  return [where, activity].filter(Boolean).join(' ') || null;
+  return where;
 }
 
 function dynamicHeroSummary(data) {
@@ -1444,7 +1414,7 @@ function dynamicHeroSummary(data) {
     return `Lawn assessment is complete. ${data.lawnAssessment.customerSummary}`;
   }
   const context = data?.dynamicContext || {};
-  if (!context.reentry && !context.pressureTrend) return null;
+  if (!context.reentry) return null;
   const findings = Array.isArray(data?.findings) ? data.findings : [];
   if (findings.some((finding) => ['critical', 'high'].includes(String(finding.severity || '').toLowerCase()))) {
     return 'Service is complete. One recommendation needs your attention to help reduce recurring activity.';
@@ -1452,12 +1422,6 @@ function dynamicHeroSummary(data) {
   const pendingTarget = latestPendingReentryTarget(context.reentry?.targets);
   if (pendingTarget) {
     return `Service is complete. ${pendingTarget.label} areas are ready at ${formatReadyTime(pendingTarget.readyAt, context.reentry.displayTimezone)}.`;
-  }
-  if (context.pressureTrend?.direction === 'down') {
-    return `Service is complete. ${context.pressureTrend.customerSummary}`;
-  }
-  if (context.pressureTrend?.direction === 'up') {
-    return 'Service is complete. Pest pressure increased this visit, and we treated the active zones.';
   }
   return 'Your routine service is complete.';
 }
@@ -3030,9 +2994,6 @@ export function reportAskPrompts(data = {}, serviceLine = 'pest') {
   const hasReentry = reentryInfoPresent(data.dynamicContext?.reentry);
   const coverage = normalizeServiceCoverage(data);
   const hasCoverage = Array.isArray(coverage?.items) && coverage.items.length > 0;
-  const hasPressure = data.pestPressure
-    && data.pestPressure.showOnCustomerReport !== false
-    && data.pestPressure.enabled !== false;
   const hasInaccessible = hasCoverage && coverage.items.some((item) => isInaccessibleCoverageStatus(item.status));
 
   // Lead with questions tied to THIS visit's actual findings (from reportV2), so the
@@ -3061,7 +3022,6 @@ export function reportAskPrompts(data = {}, serviceLine = 'pest') {
   if (hasCoverage && serviceLine !== 'pest') add('What areas were treated?');
   if (product) add(`Why was ${product} used?`);
   else if ((data.applications || []).length) add('Why were these products used?');
-  if (hasPressure) add('What does Pest Pressure mean?');
   if (hasInaccessible) add('What should I do about the inaccessible area?');
   // Exactly three questions on every report (owner 2026-10-22). Visit-specific
   // questions lead; this per-line set fills any gap so each line always has 3.
@@ -4541,15 +4501,11 @@ function PestLeadReportView({
 }) {
   const serviceLabel = serviceDisplayName(data);
   const rawHeading = smartStatusSummary(data, mode, Date.now()).heading;
-  const trendSlot = dynamicContext.pressureTrend && data.pestReportV2?.status
-    ? <PressureTrendCard context={dynamicContext.pressureTrend} neighborhood={dynamicContext.neighborhoodPressure} mode={mode} token={token} embedded />
-    : null;
   const pestV2 = (
     <div id="visit-summary">
       <PestReportV2Section
         data={data.pestReportV2} reportSections={reportSections} nextVisitLabel={nextSameServiceLabel}
         print={false} token={token} mode={mode} tracedMap={data.treatmentMap?.traced || null}
-        pressureTrendSlot={trendSlot}
       />
       {recordedFindingsList && (
         <section data-glass="card" className="sr-section">
@@ -4635,20 +4591,6 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
   // slots lower down. `isV2LeadLayout` is the shared gate for that reordering.
   const isTreeShrubV2 = data.serviceLine === 'tree_shrub' && !!data.reportV2;
   const isV2LeadLayout = (isLawnReport && !!data.reportV2) || isTreeShrubV2;
-  // RULE (owner 2026-07-30): the pressure trend and the Pest Pressure gauge
-  // render as ONE box, not two stacked cards. When the gauge will render,
-  // the trend embeds inside it (replacing the gauge's own history chart);
-  // the standalone trend card remains only for layouts with no gauge.
-  // (a COMPANION termite dashboard leaves the primary pest gauge in place —
-  // only a primary termite dashboard replaces it; codex P2 #3600 r15)
-  const pressureGaugeVisible = !data.activity
-    && !data.pestReportV2
-    && !data.mosquitoReportV2
-    && !(data.termiteReportV2 && data.termiteReportV2.source !== 'companion')
-    && !data.cockroachReportV2
-    && !!data.pestPressure
-    && data.pestPressure.enabled !== false
-    && data.pestPressure.showOnCustomerReport !== false;
   const proofMoments = Array.isArray(data.proofMoments)
     ? data.proofMoments
     : (Array.isArray(data.visualServiceMoments) ? data.visualServiceMoments : []);
@@ -4680,7 +4622,6 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
     timingSource: data,
     serviceType: visitTimelineServiceType,
   });
-  const hasPestPressure = Boolean(data.pestPressure && data.pestPressure.showOnCustomerReport !== false && data.pestPressure.enabled !== false);
   // Engagement cards are INTERWOVEN, not stacked at the bottom: review ask
   // high (under the status card), cross-sell mid, referral after the
   // treatment record. Lawn/tree V2 and pest already place the review ask
@@ -4996,10 +4937,10 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
 
         {/* Pest Report V2 — protection-first dashboard, right under Re-entry so it
             leads the pest report. Surfaces the premium-experience intelligence
-            (protection status, next step, bug files, receipt) + the seasonal
+            (protection status, next step, bug files) + the seasonal
             forecast. Flag-gated: the payload only exists for pest visits with
-            PEST_REPORT_V2 on, so this is a no-op everywhere else. The legacy
-            pest-pressure chart + products + photos stay below as supporting detail. */}
+            PEST_REPORT_V2 on, so this is a no-op everywhere else. The products
+            and photos stay below as supporting detail. */}
         {data.pestReportV2 && (
           <div id="visit-summary">
             <PestReportV2Section
@@ -5010,18 +4951,6 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
               token={token}
               mode={mode}
               tracedMap={data.treatmentMap?.traced || null}
-              /* Pressure trend rides INSIDE the hero (owner 2026-07-30:
-                 "merge into one block") — the standalone card below is
-                 suppressed whenever this slot is filled. */
-              pressureTrendSlot={dynamicContext.pressureTrend && data.pestReportV2?.status ? (
-                <PressureTrendCard
-                  context={dynamicContext.pressureTrend}
-                  neighborhood={dynamicContext.neighborhoodPressure}
-                  mode={mode}
-                  token={token}
-                  embedded
-                />
-              ) : null}
             />
             {recordedFindingsList && (
               <section data-glass="card" className="sr-section">
@@ -5045,18 +4974,6 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
               print={mode === 'pdf' || mode === 'static'}
               token={token}
               mode={mode}
-              /* Pressure trend rides INSIDE the hero (owner 2026-08-27: one
-                 block, pest-hero parity) — the standalone card below is
-                 suppressed whenever this slot is filled. */
-              pressureTrendSlot={dynamicContext.pressureTrend && data.mosquitoReportV2?.status ? (
-                <PressureTrendCard
-                  context={dynamicContext.pressureTrend}
-                  neighborhood={dynamicContext.neighborhoodPressure}
-                  mode={mode}
-                  token={token}
-                  embedded
-                />
-              ) : null}
             />
           </div>
         )}
@@ -5285,28 +5202,10 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
             there — same pattern as LawnProgramOverviewCard below. */}
         {!data.reportV2 && <LawnProtocolCard protocol={dynamicContext.lawnProtocol} mode={mode} />}
 
-        {/* Standalone trend card: only for layouts that embed it nowhere
-            else — the gauge card hosts it on recurring reports, and the pest
-            / mosquito V2 heroes host it on dashboard reports (owner
-            2026-07-30 / 2026-08-27). */}
-        {dynamicContext.pressureTrend && !pressureGaugeVisible && !data.pestReportV2?.status && !data.mosquitoReportV2?.status && (
-          <PressureTrendCard
-            context={dynamicContext.pressureTrend}
-            neighborhood={dynamicContext.neighborhoodPressure}
-            mode={mode}
-            token={token}
-          />
-        )}
-
-        {/* Typed specialty reports render the activity gauge in this slot;
-            recurring reports keep PestPressureCard (the server nulls
-            pestPressure whenever activity is present, and vice versa).
-            Only pass token in live mode so the interactive rating picker
-            doesn't render into generated/cached PDFs (mode === 'pdf' /
-            'static') where the controls would be non-functional anyway. */}
-        {/* Pest/Mosquito V2 surface the pressure/activity reading in the dashboard
-            hero, so the standalone meter is suppressed for them (no double report)
-            — EXCEPT typed reports with a gauge (owner ruling 2026-07-14): they
+        {/* Typed specialty reports render the activity gauge in this slot. */}
+        {/* Pest/Mosquito V2 surface an untyped visit's activity reading in the
+            dashboard hero, so the standalone meter is suppressed for them (no double
+            report) — EXCEPT typed reports with a gauge (owner ruling 2026-07-14): they
             render the full ActivityCard (score history + knockdown progress chip)
             alongside the dashboard, and the server withholds `activity` from the
             hero on typed visits so the reading still shows exactly once. */}
@@ -5316,23 +5215,8 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
         {/* A reconciled cockroach reading (live evidence beside a "None
             observed" select) must not sit above a gauge that still shows the
             stale zero — the dashboard is the reading (local codex P1). */}
-        {!termiteV2Primary && !(cockroachV2Primary && data.cockroachReportV2?.statusReconciled) && ((data.typedReport && data.activity) || (!data.pestReportV2 && !data.mosquitoReportV2)) && (data.activity
-          ? <ActivityCard data={data.activity} />
-          : (
-            <PestPressureCard
-              data={data.pestPressure}
-              token={mode === 'live' ? token : null}
-              trendSection={dynamicContext.pressureTrend && pressureGaugeVisible ? (
-                <PressureTrendCard
-                  context={dynamicContext.pressureTrend}
-                  neighborhood={dynamicContext.neighborhoodPressure}
-                  mode={mode}
-                  token={token}
-                  embedded
-                />
-              ) : null}
-            />
-          ))}
+        {!termiteV2Primary && !(cockroachV2Primary && data.cockroachReportV2?.statusReconciled) && ((data.typedReport && data.activity) || (!data.pestReportV2 && !data.mosquitoReportV2))
+          && data.activity && <ActivityCard data={data.activity} />}
 
         {/* D2: cross-visit timeline right under the gauge — the same trend
             neighborhood. Server ships it only for typed trend programs with

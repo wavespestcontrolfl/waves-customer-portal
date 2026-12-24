@@ -17,8 +17,8 @@
 const db = require('../../models/db');
 const { etMonthStart, etMonthEnd } = require('../../utils/datetime-et');
 const { treatmentTargets, treatmentTargetKey } = require('./visit-products');
-const { applyCustomerVisibleServiceRecordFilter } = require('../pest-pressure/history-filter');
-const { NON_PERFORMED_VISIT_OUTCOMES } = require('../pest-pressure/first-visit');
+const { applyCustomerVisibleServiceRecordFilter } = require('../visit-history/history-filter');
+const { NON_PERFORMED_VISIT_OUTCOMES } = require('../visit-history/performed-visits');
 const {
   PEST_TARGET_SUGGESTIONS, LAWN_TARGET_SUGGESTIONS, ORNAMENTAL_TARGET_SUGGESTIONS, NUTRITION_TARGET_SUGGESTIONS,
 } = require('../../config/treatment-target-vocabulary');
@@ -108,9 +108,8 @@ async function computeAreaIntel({ month = new Date(), conn = db } = {}) {
   // count — status = 'completed' is not enough on its own (a completed row
   // can still carry structured_notes.visitOutcome 'customer_declined' or
   // 'inspection_only'); this reuses the exact predicate
-  // getActivityRatingAverages below does, straight from Pest Pressure's own
-  // first-visit history (server/services/pest-pressure/first-visit.js +
-  // history-filter.js), never re-derived. Every performed, visible visit
+  // getActivityRatingAverages below does, the shared
+  // first-visit history (server/services/visit-history/), never re-derived. Every performed, visible visit
   // counts toward the denominator whether or not it recorded any target —
   // a visit with no targets still happened and must not silently shrink
   // `visits` (and so understate the true visit volume behind the

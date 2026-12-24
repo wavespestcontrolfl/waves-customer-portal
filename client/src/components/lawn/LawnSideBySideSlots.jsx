@@ -1,7 +1,7 @@
 // client/src/components/lawn/LawnSideBySideSlots.jsx
 //
 // Side-by-side previous visit vs. today lawn photo capture slots (owner 2026-12-18):
-// Front (required), Close-up (required), and Problem spot (optional).
+// Front, Close-up and Problem spot, each required or optional as the slot says.
 import React, { useEffect, useState } from "react";
 import useModalFocus from "../../hooks/useModalFocus";
 import { Button } from "../ui";

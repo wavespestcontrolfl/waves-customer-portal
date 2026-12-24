@@ -1,14 +1,14 @@
 // admin-ui-standard: v1
-// The visit's brief on the phone's current stop: why we are here, what we promised, how to get in, the home's notes, what
-// to collect, what the customer asked for and past visits. It starts closed behind Show more; only the safety warnings always show (owner 2026-12-23).
+// The visit's brief on the phone's current stop: what to be careful of, why we are here, what we promised, how to get in, the
+// home's notes, what to collect, the customer's photos and requests, and past visits. Closed, it is Show more
+// and nothing else, warnings included (owner 2026-12-24). It is the whole brief: one button, Details (owner 2026-12-24).
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { ChevronDown } from 'lucide-react';
-import { Button, buttonStyles } from '../ui';
+import { Button } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { accessLinesOf } from '../../lib/schedule-access';
-import { etDateString, formatETDateOnly } from '../../lib/timezone';
+import { formatETDateOnly } from '../../lib/timezone';
 import CustomerAskedSection from '../../pages/tech/CustomerAskedSection';
 import PastVisitsSection from '../../pages/tech/PastVisitsSection';
 import VisitTextsSection from '../../pages/tech/VisitTextsSection';
@@ -16,6 +16,8 @@ import { fmtMoney, stopCollectSummary, visitMoneySummary } from '../../pages/tec
 import { lineTag } from './ScheduleAccess';
 import { homeNoteFor } from '../../pages/tech/HomeNoteSection';
 import { visitNoteRows } from './VisitNotes';
+import StopBriefPhotos from './StopBriefPhotos';
+import { carefulRows } from './stopBriefWarnings';
 import './StopBrief.css';
 
 const EMPTY = { key: '', byService: {}, failed: false };
@@ -57,7 +59,6 @@ function accessRow(service) {
   return { key: 'access', label: 'Get in', text, warn: lines.some((l) => l.unconfirmed) };
 }
 
-const SOURCE_WORDS = { call: 'call', lead: 'quote request', sms: 'text', email: 'email' };
 const shortDay = (day) => formatETDateOnly(String(day).slice(0, 10), { month: 'short', day: 'numeric' });
 
 // Rows that belong to one service of the stop (its reason, its note): the same words once, and named by service on a stop
@@ -75,21 +76,22 @@ function serviceRows(memberBits, rowsOf) {
     types.length === memberBits.length ? row : { ...row, source: [types.filter(Boolean).join(' + '), row.source].filter(Boolean).join(', ') }));
 }
 
-// Why we are here, what we promised, what the customer still waits for and what they emailed lately, each with where and when it was said. Each
-// service has its own reason (the call that booked it); promises and requests are the customer's, so each shows once.
+// Why we are here, what we promised, what the customer still waits for and what they emailed lately. Each service has its own
+// reason (the call that booked it); promises and requests are the customer's, so each shows once. Where and when it was said is
+// left out (owner 2026-12-24); that it may be about another home is not.
 function contextRows(memberBits) {
-  const from = (context, source, day) => [SOURCE_WORDS[source], day && shortDay(day), context.account_wide && 'may be about another home'].filter(Boolean).join(', ');
+  const from = (context) => (context.account_wide ? 'May be about another home' : '');
   const why = serviceRows(memberBits, ({ facts }) => {
     const context = facts?.visit_context;
     if (!context?.why) return [];
-    const { text, source, at } = context.why;
-    return [{ key: `Why: ${text}`, label: 'Why', text, source: from(context, source, etDateString(new Date(at))) }];
+    const { text } = context.why;
+    return [{ key: `Why: ${text}`, label: 'Why', text, source: from(context) }];
   });
   const open = new Map();
   for (const [label, list] of [['We owe', 'we_owe'], ['Waiting', 'waiting'], ['Emailed', 'emails']]) {
     for (const context of memberBits.map((m) => m.facts?.visit_context).filter(Boolean)) {
-      for (const { text, source, since } of context[list] || []) {
-        open.set(`${label}: ${text}`, { key: `${label}: ${text}`, label, text, source: from(context, source, since) });
+      for (const { text } of context[list] || []) {
+        open.set(`${label}: ${text}`, { key: `${label}: ${text}`, label, text, source: from(context) });
       }
     }
   }
@@ -109,14 +111,18 @@ function awayRows(services, byService) {
   return lines.map((text) => ({ key: `away: ${text}`, label: 'Away', text }));
 }
 
+// What the call booking writes ahead of the customer's own words: how it was booked, the call's code, who was assigned.
+const BOOKED_BY_CALL = /^\s*Booked via phone call\.\s*(?:Call SID: \w+\.\s*)?(?:Auto-assigned technician: .+?\.(?:\s+|$))?/;
+
 // The visit's note without the lines "Customer asked" already shows. A booking line keeps what the booking added after the
 // customer's words ("Self-booked. Notes: Text me first — Unit: 5"), and every other instruction stays.
 function noteWithoutAsked(note, asked) {
   return note.split('\n').map((raw) => {
-    const line = raw.replace(/^\s*Self-booked\.\s*Notes:\s*/, '').replace(/\s+/g, ' ').trim();
+    const words = raw.replace(BOOKED_BY_CALL, '');
+    const line = words.replace(/^\s*Self-booked\.\s*Notes:\s*/, '').replace(/\s+/g, ' ').trim();
     if (asked.some((text) => text.includes(line))) return '';
-    const words = asked.find((text) => line.startsWith(`${text} — `));
-    return words ? line.slice(words.length + 3) : raw.trim();
+    const said = asked.find((text) => line.startsWith(`${text} — `));
+    return said ? line.slice(said.length + 3) : words.trim();
   }).filter(Boolean).join('\n');
 }
 
@@ -134,7 +140,8 @@ function lastVisitRow(service, memberBits) {
   // The visit history below already leads with the last visit.
   if (past.some((visits) => visits.length)) return null;
   const isNew = (service.propertyAlerts || []).some((a) => a?.type === 'new_customer');
-  if (past.length) return { key: 'last', label: 'Last visit', text: isNew ? 'None yet, new customer' : 'None yet' };
+  if (isNew) return { key: 'last', label: 'Last visit', text: 'New customer' };
+  if (past.length) return null;
   const last = { date: service.lastLineServiceDate, notes: service.lastLineServiceNotes, type: service.lastLineServiceType };
   if (!last.date) return null;
   return { key: 'last', label: 'Last visit', text: [shortDay(last.date), last.notes || last.type].filter(Boolean).join('. '), clamp: true };
@@ -154,6 +161,7 @@ function briefRows(services, memberBits, byService) {
   const notes = visitNoteRows(primary);
   return [
     ...notes.filter((row) => row.warn),
+    ...carefulRows(memberBits),
     ...contextRows(memberBits),
     accessRow(primary),
     homeNoteRow(services, byService),
@@ -190,29 +198,24 @@ function LongText({ text }) {
   );
 }
 
-function MoreBrief({ services, memberBits, byService, failed, fullBriefHref, onOpenDetails }) {
-  const photos = memberBits.reduce((n, m) => n + (m.facts?.customerFlagged?.length || 0), 0);
+function MoreBrief({ services, memberBits, byService, failed, onOpenDetails }) {
   return (
     <div className="stop-brief-more">
       {failed && <p role="status" className="stop-brief-status">Some of this visit could not load.</p>}
       <CustomerAskedSection memberBits={memberBits} />
+      <StopBriefPhotos memberBits={memberBits} />
       {services.map((s) => <VisitTextsSection key={s.id} service={s} byService={byService} request={adminFetch} />)}
       <PastVisitsSection memberBits={memberBits} />
-      {photos > 0 && <p className="stop-brief-status">The customer sent photos. Open the full brief to see them.</p>}
-      <div className="stop-brief-links">
-        {fullBriefHref && <Link to={fullBriefHref} className={buttonStyles({ density: 'touch', className: 'flex-1 no-underline' })}>Full brief</Link>}
-        <Button density="touch" className="flex-1" onClick={() => onOpenDetails(services[0])}>Visit details</Button>
-      </div>
+      <Button density="touch" className="mt-3 w-full" onClick={() => onOpenDetails(services[0])}>Details</Button>
     </div>
   );
 }
 
-export default function StopBrief({ services, fullBriefHref, onOpenDetails }) {
+export default function StopBrief({ services, fullBriefHref, onOpenDetails, children }) {
   const [open, setOpen] = useState(false);
   const { byService, failed } = useStopBriefs(services);
-  const memberBits = services.map((service) => ({ service, facts: byService[service.id]?.brief?.facts }));
-  // Closed, only a sensitivity, a service instruction or "Do not spray" shows.
-  const rows = open ? briefRows(services, memberBits, byService) : visitNoteRows(services[0]).filter((row) => row.warn);
+  const memberBits = services.map((service) => ({ service, facts: byService[service.id]?.brief?.facts, accessFlags: byService[service.id]?.brief?.accessFlags }));
+  const rows = open ? briefRows(services, memberBits, byService) : [];
   return (
     <div className="stop-brief" data-testid="stop-brief">
       {rows.length > 0 && <dl>
@@ -228,9 +231,9 @@ export default function StopBrief({ services, fullBriefHref, onOpenDetails }) {
         ))}
       </dl>}
       {open && (
-        <MoreBrief services={services} memberBits={memberBits} byService={byService} failed={failed}
-          fullBriefHref={fullBriefHref} onOpenDetails={onOpenDetails} />
+        <MoreBrief services={services} memberBits={memberBits} byService={byService} failed={failed} onOpenDetails={onOpenDetails} />
       )}
+      {open && children}
       <button type="button" className="stop-brief-toggle u-focus-ring" aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? 'Show less' : 'Show more'}
         <ChevronDown size={18} aria-hidden="true" style={open ? { transform: 'rotate(180deg)' } : undefined} />

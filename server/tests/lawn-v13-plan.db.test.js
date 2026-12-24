@@ -279,6 +279,64 @@ describeDb('the v13 plan through PostgreSQL', () => {
     });
   });
 
+  // Owner 2026-12-24: a lawn nobody recorded is planned as St. Augustine at the size the property areas read shows.
+  describe.each(PREREQ)('no turf profile: completion defaults %s, property history %s', (completion, history) => {
+    const areas = require('../services/property-service-areas');
+    const savedAreas = process.env.GATE_PROPERTY_SERVICE_AREAS;
+    let read;
+    beforeEach(() => { setGates({ v13: 'on', completion, history }); process.env.GATE_PROPERTY_SERVICE_AREAS = 'true'; read = jest.spyOn(areas, 'readAreaMeasurements'); });
+    afterEach(() => { read.mockRestore(); if (savedAreas === undefined) delete process.env.GATE_PROPERTY_SERVICE_AREAS; else process.env.GATE_PROPERTY_SERVICE_AREAS = savedAreas; });
+    const unrecordedVisit = async (customer = {}) => {
+      const visit = await plannedVisit();
+      await knex('customer_turf_profiles').where({ customer_id: visit.customer_id }).del();
+      if (Object.keys(customer).length) await knex('customers').where({ id: visit.customer_id }).update(customer);
+      return visit;
+    };
+
+    test('plans St. Augustine at the satellite size, with the ordinance still checked and nothing saved', async () => {
+      read.mockResolvedValue({ areas: { lawn: { sqft: 18500, source: 'imagery', reviewedAt: null } } });
+      const visit = await unrecordedVisit();
+      const result = await plan(visit);
+      expect(result.protocol.trackKey ?? result.propertyGate.trackKey).toBe('st_augustine');
+      expect(result.mixCalculator.lawnSqft).toBe(18500);
+      expect(result.propertyGate).toMatchObject({ lawnSqft: 18500, profileLawnSqft: null });
+      expect(codes(result)).not.toContain('missing_lawn_area');
+      expect(codes(result)).not.toContain('lawn_property_unresolved');
+      expect(result.propertyGate.ordinanceStatus).toBeTruthy();
+      expect(await knex('customer_turf_profiles').where({ customer_id: visit.customer_id })).toEqual([]);
+    });
+
+    test('a fertilizer blackout still applies to that lawn', async () => {
+      read.mockResolvedValue({ areas: { lawn: { sqft: 18500, source: 'imagery', reviewedAt: null } } });
+      const [rule] = await knex('municipality_ordinances').insert({
+        jurisdiction_name: 'Fixture City', jurisdiction_type: 'city', city: 'Fixture City', county: 'Manatee', restricted_nitrogen: true, source_url: 'https://fixture.invalid', source_name: 'Fixture', source_checked_at: '2026-01-01',
+        restricted_start_month: 5, restricted_start_day: 1, restricted_end_month: 9, restricted_end_day: 30, active: true,
+      }).returning('*');
+      try {
+        const result = await plan(await unrecordedVisit());
+        expect(result.propertyGate).toMatchObject({ ordinanceStatus: 'restricted_window_active', activeOrdinanceWindows: [{ jurisdictionName: 'Fixture City', restrictedNitrogen: true }] });
+      } finally { await knex('municipality_ordinances').where({ id: rule.id }).del(); }
+    });
+
+    test('Bahia in the customer record still plans nothing', async () => {
+      read.mockResolvedValue({ areas: { lawn: { sqft: 18500, source: 'imagery', reviewedAt: null } } });
+      expect(codes(await plan(await unrecordedVisit({ lawn_type: 'Bahia' })))).toContain('lawn_v13_bahia_no_program');
+    });
+
+    test.each([['no estimate', { areas: { lawn: null } }], ['a failed read', new Error('down')]])('%s: the plan asks for the lawn size', async (_name, answer) => {
+      if (answer instanceof Error) read.mockRejectedValue(answer); else read.mockResolvedValue(answer);
+      const result = await plan(await unrecordedVisit());
+      expect(codes(result)).toContain('missing_lawn_area');
+      expect(result.propertyGate.lawnSqft).toBeNull();
+    });
+
+    test('a saved size is used as is, and the estimate is never read', async () => {
+      const result = await plan(await plannedVisit());
+      expect(result.mixCalculator.lawnSqft).toBe(10000);
+      expect(read).not.toHaveBeenCalled();
+    });
+  });
+
   test('gate off: an explicit bahia lawn carries no bahia block', async () => {
     setGates({ v13: 'off' });
     const result = await plan(await plannedVisit({}, { grass_type: 'bahia', track_key: null }));
