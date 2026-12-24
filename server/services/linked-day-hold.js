@@ -20,9 +20,11 @@ const { etDateString } = require('../utils/datetime-et');
  *   bill  = the one job whose invoice, charge and text speak for all of them;
  *   rider = a job on that invoice: only what is its own is left (its home's report for its own contacts, watering advice).
  * `free` = the office made the job free while it waited: this run bills nothing for it (`noBill`), but still tells the customer.
+ * `photosFirst` = the saved close-out keeps no photo bytes, so the photos are stored with the record (`photosDone`); one of
+ * a linked job that fails is tried once more after it, as an ordinary close's is, and never stops the technician.
  * `quiet` = no bill, charge or customer message from this run; hold() sets it, with `held`, when it holds the job.
  */
-function runOf(linked, packetEffects) {
+function runOf(linked, packetEffects, packetRecords = false) {
   const role = linked?.role;
   return {
     ...linked,
@@ -30,6 +32,8 @@ function runOf(linked, packetEffects) {
     held: role === 'hold',
     quiet: packetEffects || role === 'hold' || role === 'rider',
     get noBill() { return this.quiet || this.free === true; },
+    get photosFirst() { return packetRecords || Boolean(this.day); },
+    photosDone(result) { return !(this.day && result.failed > 0); },
     noReportEmail: packetEffects || role === 'hold',
     bills: role === 'bill',
     rides: role === 'rider',

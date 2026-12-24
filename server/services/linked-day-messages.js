@@ -132,18 +132,20 @@ async function emailReports(group, { count, url, recordId }) {
  * paid, or while it is owed and nothing (a dispute, a wrong number) holds its pay link back. */
 async function readList(token, conn, publishable) {
   const group = await conn('linked_day_groups').where({ list_token_hash: sha256(token) }).whereIn('status', ['releasing', 'sent'])
-    .first('id', 'invoice_id', 'anchor_service_id', conn.raw("to_char(service_date, 'YYYY-MM-DD') as day"));
+    .first('id', 'customer_id', 'invoice_id', 'anchor_service_id', conn.raw("to_char(service_date, 'YYYY-MM-DD') as day"));
   if (!group) return null;
   const rows = await conn('linked_day_jobs as j').join('service_records as r', 'r.id', 'j.service_record_id')
     .join('scheduled_services as s', 's.id', 'j.scheduled_service_id').join('customers as c', 'c.id', 's.customer_id')
     .leftJoin('customer_properties as p', function ownProperty() { this.on('p.id', '=', 's.property_id').andOn('p.customer_id', '=', 's.customer_id'); })
     .leftJoin('estimates as e', 'e.id', 's.source_estimate_id')
-    .where('j.group_id', group.id).whereIn('j.state', ['billed', 'sent']).orderBy('s.window_start').orderBy('s.id')
+    // Only what is still this customer's: a visit or record moved to another account shows nothing of it here.
+    .where('j.group_id', group.id).whereIn('j.state', ['billed', 'sent']).where('s.customer_id', group.customer_id)
+    .where('r.customer_id', group.customer_id).whereRaw('r.scheduled_service_id = s.id').orderBy('s.window_start').orderBy('s.id')
     .select('r.id', 'r.service_type', 'r.structured_notes', 'r.report_view_token',
       ...homeColumns(conn));
   const visible = publishable(rows);
   if (!visible.length) return null;
-  const invoice = await conn('invoices').where({ customer_id: conn('linked_day_groups').where({ id: group.id }).select('customer_id') })
+  const invoice = await conn('invoices').where({ customer_id: group.customer_id })
     .where(group.invoice_id ? { id: group.invoice_id } : { scheduled_service_id: group.anchor_service_id })
     .whereNull('payer_id').orderBy('created_at', 'desc').first();
   const showBill = invoice && (['paid', 'processing'].includes(invoice.status) || (isInvoiceCollectibleStatus(invoice.status)

@@ -3817,7 +3817,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
   // work until the packet's billing/delivery coordinator owns that phase.
   const packetRecords = packetContext?.phase === 'records';
   const packetEffects = packetContext?.phase === 'effects';
-  const run = LinkedDayHold.runOf(linked, packetEffects);
+  const run = LinkedDayHold.runOf(linked, packetEffects, packetRecords);
   const db = packetRecords ? packetContext.trx : require('../models/db');
   if (packetContext && (!packetContext.itemId || (!packetRecords && !packetEffects)
       || (packetRecords && (!db?.isTransaction || !Array.isArray(packetContext.uploadedPhotoRows))))) {
@@ -9731,10 +9731,11 @@ async function completeScheduledService(completionInput, packetContext = null, l
             .update({ structured_notes: serializeJsonb(record.structured_notes) });
         }
 
-        // Packets keep photo identities, not retryable image bytes. Every
-        // submitted photo must therefore be durable before the record phase
-        // returns; a failed upload rolls the packet back for a complete retry.
-        if (treeShrubPhotoGateRequired || awayWatchPhotoGateRequired || (packetRecords && completionPhotos?.length)) {
+        // Packets and linked jobs keep photo identities, not retryable image
+        // bytes. Every submitted photo must therefore be durable before the
+        // record phase returns; a failed upload rolls a packet back for a
+        // complete retry.
+        if (treeShrubPhotoGateRequired || awayWatchPhotoGateRequired || (run.photosFirst && completionPhotos?.length)) {
           completionPhotoUploadResult = await uploadServicePhotoDataUrls({
             serviceRecordId: record.id,
             photos: completionPhotos,
@@ -9780,7 +9781,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           if (packetRecords && completionPhotoUploadResult.failed > 0) {
             throw packetPhotoUploadRequiredError(completionPhotoUploadResult);
           }
-          completionPhotosUploadedBeforeCommit = true;
+          completionPhotosUploadedBeforeCommit = run.photosDone(completionPhotoUploadResult);
           const photoNotes = {
             ...parseJsonObject(record.structured_notes),
             ...(treeShrubCloseoutWarnings.length ? { treeShrubCloseoutWarnings } : {}),

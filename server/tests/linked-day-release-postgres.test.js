@@ -31,6 +31,7 @@ jest.mock('../services/stripe', () => ({ chargeInvoiceWithSavedCard: jest.fn(),
   retrievePaymentIntent: jest.fn(async () => null),
   cancelPaymentIntent: jest.fn(async () => null),
 }));
+jest.mock('../services/service-photos', () => ({ ...jest.requireActual('../services/service-photos'), uploadServicePhotoDataUrls: jest.fn() }));
 jest.mock('../services/feature-flags', () => ({ isUserFeatureEnabled: jest.fn(async () => false) }));
 jest.mock('../services/notification-triggers', () => ({ triggerNotification: jest.fn(async () => ({ suppressed: true })) }));
 jest.mock('../services/push-notifications', () => ({ sendToAdminUsers: jest.fn(async () => ({ sent: 0 })) }));
@@ -281,7 +282,7 @@ postgres('linked jobs of one day: one invoice, one charge, one text, one email (
     expect(texts()).toHaveLength(1);
   });
 
-  test.each([['paid ahead', { prepaid_amount: 60.5, prepaid_method: 'cash' }], ['reopened', { status: 'confirmed' }], ['billed to someone else', 'payer']])(
+  test.each([['paid ahead', { prepaid_amount: 60.5, prepaid_method: 'cash' }], ['reopened', { status: 'confirmed' }], ['billed to someone else', 'payer'], ['given a lower price', { estimated_price: 10 }]])(
     'a job is %s between the invoice and the charge: nobody is charged and nothing is sent', async (_what, change) => {
       await autopay();
       await close(0); await close(1); await close(2);
@@ -294,8 +295,8 @@ postgres('linked jobs of one day: one invoice, one charge, one text, one email (
       const payer = change === 'payer' ? (await mockPg('payers').insert({ display_name: 'Fixture Payer' }).returning('id'))[0].id : null;
       expect(await ridersTotal(mockPg, bill)).toBe(100.5);
       await mockPg('scheduled_services').where({ id: f.jobs[1] }).update(payer ? { payer_id: payer } : change);
-      // Who pays is asked under the locks (assertSharedBill), not by the cap.
-      expect(await ridersTotal(mockPg, bill)).toBe(payer ? 100.5 : 0);
+      // Who pays, and today's price, are asked under the locks (assertSharedBill), not by the cap.
+      expect(await ridersTotal(mockPg, bill)).toBe(payer || change.estimated_price ? 100.5 : 0);
       await sweep();
       expect(Stripe.chargeInvoiceWithSavedCard).not.toHaveBeenCalled();
       expect([texts(), emails()]).toEqual([[], []]);
@@ -356,6 +357,42 @@ postgres('linked jobs of one day: one invoice, one charge, one text, one email (
     expect(Stripe.chargeInvoiceWithSavedCard).toHaveBeenCalledTimes(1);
     expect(texts()).toHaveLength(1);
     expect(texts()[0].body).toContain('your 3 Waves services');
+  });
+
+  test('a job put back to open after the invoice was made: once that is voided, only the finished jobs are billed', async () => {
+    const bill = await billedNotCharged();
+    await mockPg('scheduled_services').where({ id: f.jobs[2] }).update({ status: 'confirmed' });
+    await mockPg('invoices').where({ id: bill.id }).update({ status: 'void' });
+    await sweep(); await sweep();
+    expect((await invoices()).map((one) => [one.status, Number(one.subtotal)])).toEqual([['void', 200.5], ['paid', 160.5]]);
+    expect(await mockPg('linked_day_jobs').where({ scheduled_service_id: f.jobs[2] }).first()).toBeUndefined();
+    expect(texts().map((input) => input.body)).toEqual([expect.stringContaining('your 2 Waves services')]);
+  });
+
+  test('photos are stored with the record before the job is held; one that fails is tried again and never stops the close', async () => {
+    const { uploadServicePhotoDataUrls: upload } = require('../services/service-photos');
+    const completionPhotos = [{ data: 'data:image/jpeg;base64,/9j/', name: 'fixture.jpg' }];
+    const answer = (failed) => ({ uploaded: 1 - failed, uniqueUploaded: 1 - failed, failed, photos: [] });
+    upload.mockReset().mockResolvedValue(answer(0));
+    expect(await close(0, randomUUID(), { completionPhotos })).toMatchObject({ status: 200, body: { linkedHold: true } });
+    expect(upload.mock.calls.map(([input]) => Boolean(input.knex))).toEqual([true]);
+    upload.mockReset().mockResolvedValue(answer(1));
+    expect(await close(1, randomUUID(), { completionPhotos })).toMatchObject({ status: 200, body: { linkedHold: true } });
+    expect(upload.mock.calls.map(([input]) => Boolean(input.knex))).toEqual([true, false]);
+  });
+
+  test('the list never shows a visit or a report that is no longer this customer\'s', async () => {
+    await close(0); await close(1); await close(2); await sweep();
+    expect((await listOf()).services).toHaveLength(3);
+    const other = randomUUID();
+    await mockPg('customers').insert({ id: other, first_name: 'Other', last_name: 'Fixture', phone: '+13055550000' });
+    await mockPg('scheduled_services').where({ id: f.jobs[1] }).update({ customer_id: other, property_id: null });
+    expect((await listOf()).services).toHaveLength(2);
+    await mockPg('scheduled_services').where({ id: f.jobs[1] }).update({ customer_id: f.customerId });
+    await mockPg('service_records').where({ scheduled_service_id: f.jobs[1] }).update({ customer_id: other });
+    expect((await listOf()).services).toHaveLength(2);
+    await mockPg('service_records').where({ scheduled_service_id: f.jobs[1] }).update({ customer_id: f.customerId });
+    await mockPg('customers').where({ id: other }).del();
   });
 
   test('a held job put back to open is let go: nothing of it is sent and its close-out is over', async () => {

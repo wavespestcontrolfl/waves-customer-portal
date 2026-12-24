@@ -337,18 +337,29 @@ async function billedJobs(conn, invoiceId, lock = '') {
   return rows;
 }
 
+/** Until the customer has the invoice: is one of its jobs worth less today than the invoice asks (a new price, now a free visit)? */
+async function costsLessNow(trx, dayKey, customerId, jobs) {
+  const [day] = await loadDays(trx, [dayKey], customerId);
+  return jobs.some(({ id }) => {
+    const job = day?.jobs.find((one) => same(one.id, id));
+    return !job || Number(jobPrice({ ...job, hold_state: null })) < Number(job.billed_amount) - 0.005;
+  });
+}
+
 /**
  * Before any automatic charge or account credit, inside its transaction: locks every job on a shared invoice and refuses
  * when one is no longer owed on it. An ordinary invoice has no such job.
  */
 async function assertSharedBill(trx, invoice) {
-  if (!invoice.id || !await trx('linked_day_jobs').where({ invoice_id: invoice.id }).first('group_id')) return;
+  const group = invoice.id && await trx('linked_day_jobs as j').join('linked_day_groups as g', 'g.id', 'j.group_id').where({ 'j.invoice_id': invoice.id })
+    .first('g.status', trx.raw("to_char(g.service_date, 'YYYY-MM-DD') as day"));
+  if (!group) return;
   // The customer first, then the jobs: a payer can be set on either.
   await trx('customers').where({ id: invoice.customer_id }).forUpdate().first('id');
   const jobs = await billedJobs(trx, invoice.id, 'for update of s');
   const payers = [];
   for (const job of jobs) payers.push((await require('./payer').resolveForInvoice({ database: trx, customerId: invoice.customer_id, scheduledServiceId: job.id, throwOnError: true })).payerId);
-  if (payers.some(Boolean) || jobs.some((job) => !job.owed)) throw refuse(409, 'shared_bill_changed', 'A job on this invoice was changed after the invoice was made. Void it, and the jobs are billed again as they are now.');
+  if (payers.some(Boolean) || jobs.some((job) => !job.owed) || (group.status !== 'sent' && await costsLessNow(trx, group.day, invoice.customer_id, jobs))) throw refuse(409, 'shared_bill_changed', 'A job on this invoice was changed after the invoice was made. Void it, and the jobs are billed again as they are now.');
   for (const job of jobs) await require('./call-billing-payer-guard').assertSelfPayVisitNotBillingHeld(trx, job.id, false, logger);
 }
 

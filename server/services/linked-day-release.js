@@ -24,6 +24,7 @@ const Messages = require('./linked-day-messages');
 const { completionStatusForService } = require('./completion-attempts');
 const { acquireScheduledInvoiceMintLock } = require('./scheduled-invoice-mint');
 const { etDateString } = require('../utils/datetime-et');
+const { invoiceDueBaseDay } = require('../utils/invoice-due-base-day');
 
 const LEASE_MS = 10 * 60000;
 const WAIT_MS = 30000;
@@ -55,8 +56,8 @@ async function resume(job, role, { context = {}, body = {} } = {}) {
 }
 
 /**
- * A held job that is no longer finished (its visit was put back or cancelled by hand): nothing of it is sent, and its
- * close-out ends as an ordinary one's has by then, so it holds up neither a new one nor the customer's billing type.
+ * Jobs still to be billed that are no longer finished (the visit was put back or cancelled by hand): nothing of them is
+ * billed or sent, and their close-outs end as an ordinary one's has by then, so none holds up the customer's billing type.
  */
 async function letGo(trx, ids) {
   await trx('service_completion_attempts').whereIn('service_id', ids).where({ status: 'side_effects_pending' }).update({ status: 'succeeded', error: null, updated_at: new Date() });
@@ -133,7 +134,7 @@ async function putOnOneInvoice(trx, group, billed) {
   const [anchor, ...riders] = billed;
   const invoice = await require('./invoice').create({
     database: trx, customerId: group.customer_id, scheduledServiceId: anchor.id, serviceRecordId: anchor.recordId,
-    serviceDate: group.day, dueDate: group.day, title: 'Same-day services', lineItems: billed.flatMap((member) => member.bill.lineItems),
+    serviceDate: group.day, dueDate: invoiceDueBaseDay(group.day), title: 'Same-day services', lineItems: billed.flatMap((member) => member.bill.lineItems),
     trustedStoredDiscountSources: ['scheduled_service'],
   });
   if (invoice.payer_id) throw new Error('Bill-To changed while the invoice was made');
@@ -217,6 +218,12 @@ async function sendTogether(groupId) {
   });
 }
 
+const letGoSoloReopened = (group) => db.transaction(async (trx) => {
+  const reopened = await jobsOf(group, trx).join('scheduled_services as s', 's.id', 'linked_day_jobs.scheduled_service_id').where('linked_day_jobs.state', 'solo')
+    .whereNotNull('linked_day_jobs.submission').whereNot('s.status', 'completed').select('s.id');
+  await letGo(trx, reopened.map((job) => job.id));
+});
+
 /** Everything that can happen to one group now. True = look again soon. */
 async function step(group) {
   // A close-out cut short by a restart finishes first, still quiet.
@@ -226,6 +233,7 @@ async function step(group) {
     await startOverIfVoided(group);
     await makeInvoice(group);
   }
+  await letGoSoloReopened(group);
   // One job that cannot go out by itself yet never keeps the others from the customer.
   const failures = [];
   const attempt = (work) => work.catch((err) => failures.push(err));
