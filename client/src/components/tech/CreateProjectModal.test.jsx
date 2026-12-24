@@ -1386,6 +1386,21 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
     expect(saved[0]).toMatchObject({ linear_feet: '', trench_depth_ft: '', gallons_applied: '240', applicator_attestation: expect.stringContaining('I am the licensed Florida applicator') });
   });
 
+  it('previews the sticker and certificate from the boxes, without saving', async () => {
+    const { saved } = openCertificate({ projects: { defaultProjectDate: '2026-12-24' } });
+    await waitFor(() => expect(screen.getByText('EPA 7969-210 · fipronil · 0.060%')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Preview sticker and certificate' }));
+    const preview = await screen.findByRole('dialog', { name: 'Sticker and certificate' });
+    const sticker = within(preview).getByTestId('termite-notice-sticker');
+    for (const text of ['12/24/2026', '12/24/2027', 'Termidor SC / fipronil', '2,400 sq ft', '240 gal']) expect(sticker.textContent).toContain(text);
+    expect(within(preview).getByText('WV-002')).toBeTruthy();
+    // Not signed until the applicator ticks the statement.
+    expect(within(preview).queryByText(/Signed electronically/i)).toBeNull();
+    fireEvent.click(within(preview).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Sticker and certificate' })).toBeNull();
+    expect(saved).toEqual([]);
+  });
+
   it('changes the method with the product, and asks the Bora-Care questions only for Bora-Care', async () => {
     const { input } = openCertificate();
     await waitFor(() => expect(input('product_name')?.value).toBe('Termidor SC'));

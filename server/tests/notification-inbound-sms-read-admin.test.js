@@ -22,7 +22,13 @@ jest.mock('../models/db', () => {
 
 const NotificationService = require('../services/notification-service');
 
-const raws = () => mockCalls.filter((c) => c[0] === 'whereRaw');
+// Past the unread rule itself, which every call carries.
+const { UNREAD_SQL } = require('../services/bell-inbox');
+const raws = () => {
+  const all = mockCalls.filter((c) => c[0] === 'whereRaw');
+  expect(all[0][1]).toBe(UNREAD_SQL);
+  return all.slice(1);
+};
 
 beforeEach(() => { mockCalls = []; });
 

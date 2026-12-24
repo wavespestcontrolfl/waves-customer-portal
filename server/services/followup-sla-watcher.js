@@ -860,13 +860,13 @@ async function runFollowUpSlaWatcher({ now = new Date() } = {}) {
   });
 }
 
-function standingUpdatePatch(meta, list, link, ids) {
+function standingUpdatePatch(trx, meta, list, link, ids) {
   return {
     title: list.stored.title,
     body: list.stored.body,
     detail: list.stored.detail,
     link,
-    metadata: JSON.stringify({ ...meta, ...list.metadata, missed_commitment_ids: ids }),
+    metadata: NotificationService._private.quietMetadata(trx, { ...meta, ...list.metadata, missed_commitment_ids: ids }),
   };
 }
 
@@ -895,7 +895,7 @@ async function applyFreshDailyAlert({ trx, latest, meta, ids, freshCount, list, 
   const staffClosedToday = Boolean(latest?.done_at) && isPersonDoneBy(latest?.done_by);
   if (meta?.dedupeKey === key && (!meta.emptied || staffClosedToday)) {
     if (!latest?.done_at) {
-      await trx('notifications').where({ id: latest.id }).whereNull('done_at').update(standingUpdatePatch(meta, list, link, ids));
+      await trx('notifications').where({ id: latest.id }).whereNull('done_at').update(standingUpdatePatch(trx, meta, list, link, ids));
     }
     return 0;
   }
@@ -931,7 +931,7 @@ async function applyRollingAlert({ trx, latest, meta, shown, ids, fresh, list, l
   }
   if (!shown.length) return 0;
   if (list && latest?.done_at) return 0;
-  const patch = list ? standingUpdatePatch(meta, list, link, ids) : emptiedStandingPatch(meta, latest, emptiedText, now, trx);
+  const patch = list ? standingUpdatePatch(trx, meta, list, link, ids) : emptiedStandingPatch(meta, latest, emptiedText, now, trx);
   if (sameStandingContent(patch, latest, ids.length, shown.length)) return 0;
   const q = trx('notifications').where({ id: latest.id });
   await (list ? q.whereNull('done_at') : q).update(patch);

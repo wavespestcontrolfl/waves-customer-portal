@@ -144,9 +144,9 @@ describe('TechNoticeFeed placement', () => {
     expect(stack.style.zIndex).toBe('');
     expect(stack.style.maxHeight).toBe('');
     expect(stack.style.overflowY).toBe('');
-    // The visit with no arrival, the storm, then MAX_VISIT_CARDS (2) of the six other kept cards; the rest are summarized.
-    expect(within(stack).getAllByRole('button', { name: 'Dismiss' })).toHaveLength(4);
-    expect(screen.getByTestId('visit-notice-more')).toHaveTextContent('4 more notices');
+    // The visit with no arrival, the storm and the customer's text, then MAX_VISIT_CARDS (2) of the five other kept cards.
+    expect(within(stack).getAllByRole('button', { name: 'Dismiss' })).toHaveLength(5);
+    expect(screen.getByTestId('visit-notice-more')).toHaveTextContent('3 more notices');
     expect(screen.getByText(/Storm watch/)).toBeInTheDocument();
     expect(screen.queryByTestId('notices-on-today')).not.toBeInTheDocument();
     // No card wrapper floats or carries a pointer-events overlay.

@@ -466,7 +466,7 @@ async function publishLeadSpeedBell(conn, waiting, now, { judgeLeadsFn = null } 
     body: alert.stored.body,
     detail: alert.stored.detail,
     link: alert.link,
-    metadata: JSON.stringify({ ...meta, ...alert.metadata, overdue_lead_ids: ids }),
+    metadata: NotificationService._private.quietMetadata(conn, { ...meta, ...alert.metadata, overdue_lead_ids: ids }),
   });
   return { alerted: 0, closed: 0 };
 }

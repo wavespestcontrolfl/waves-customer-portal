@@ -147,6 +147,7 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
+const { contactSinceReopen } = require('./bell-inbox');
 const { adminAlertRelevanceLive } = require('../config/feature-gates');
 const { etDateString } = require('../utils/datetime-et');
 const { VISIT_NEVER_RAN_STATUSES } = require('./invoice-helpers');
@@ -412,7 +413,7 @@ async function loadContact(rows, data, conn) {
     // unfinished-booking bell's is the drop-off (bookingBoundaryAt).
     const bellAt = BELL_EVENT_CLASSES.has(cls.key) ? bellEventAt(row)
       : (cls.key === 'portal_unfinished_booking' ? bookingBoundaryAt(row) : (row.created_at ? new Date(row.created_at) : null));
-    items.push({ id: row.id, kind: cls.contact, bellAt: bellAt && !Number.isNaN(bellAt.getTime()) ? bellAt : null, refs });
+    items.push({ id: row.id, kind: cls.contact, bellAt: bellAt && !Number.isNaN(bellAt.getTime()) ? bellAt : null, keptAt: parseMeta(row.metadata).keptOpenAt, refs });
   }
   if (!items.length) return;
   try {
@@ -1158,7 +1159,7 @@ function subjectFor(row, data, todayET) {
     // This row's contact witnesses (absent = the subject could not be identified, or the
     // load failed — contactUnknown — and either way nothing is judged).
     contactUnknown: data.contactFailed,
-    contact: data.contact.get(String(row.id)) || null,
+    contact: contactSinceReopen(data.contact.get(String(row.id)) || null, resolved.refs.meta),
     // When a visit for the bell's customer was completed after the bell (text-note bells only).
     noteVisitDoneAt: data.noteVisits.get(String(row.id)) || null,
     // A bounced-email alert's address and its owner's live record (those alerts only).
@@ -2006,7 +2007,8 @@ function judge(cls, s) {
   if (base) return { reason: base };
   if (!cls.contactRule) return NONE;
   const reason = cls.contactRule(s);
-  return reason ? { reason } : NONE;
+  // `undo`: a person may put this one back (bell-inbox.js). Not where the close settles a request too.
+  return reason ? { reason, undo: !cls.onRetired } : NONE;
 }
 
 // The class a row belongs to, or null. Category first, then the emitter's
@@ -2089,14 +2091,14 @@ async function retireIfStillMovedOn(row, cls, todayET, now) {
   const current = await db('notifications').where({ id: row.id, recipient_type: 'admin' }).whereNull('done_at')
     .first('id', 'category', 'link', 'metadata', 'created_at');
   if (!current || !sameRow(current, row)) return null;
-  const reason = judge(cls, subjectFor(current, await loadSubjects([current]), todayET)).reason;
+  const { reason, undo } = judge(cls, subjectFor(current, await loadSubjects([current]), todayET));
   if (!reason) return null;
   // The stamp's `at` IS the done_at this write stores — an explicit
   // millisecond instant, not NOW() (Postgres keeps microseconds, which a JS
   // Date read back would truncate) — so every put-back, now or on a later
   // run, can require that this module's done is still the one on the row.
   const doneAt = new Date(now.getTime());
-  const stamp = { by: RETIRED_BY, reason, at: doneAt.toISOString() };
+  const stamp = { by: RETIRED_BY, reason, at: doneAt.toISOString(), ...(undo && { undo }) };
   const [retired] = await sameVersion(db('notifications').where({ id: row.id, recipient_type: 'admin' }).whereNull('done_at'), current)
     .update({
       ...doneState().doneColumns({ by: 'relevance', resolution: reason, at: doneAt, keepExisting: true }),

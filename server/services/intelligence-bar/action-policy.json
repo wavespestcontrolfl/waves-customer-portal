@@ -967,6 +967,14 @@
     "approval": null,
     "scope": "none"
   },
+  "get_mix_sheet": {
+    "module": "tech-tools.js",
+    "domain": "tech",
+    "kind": "read",
+    "role": "technician_or_admin",
+    "approval": null,
+    "scope": "record"
+  },
   "get_mix_coach": {
     "module": "tech-tools.js",
     "domain": "tech",
@@ -2493,6 +2501,22 @@
   "buy_store_order": {
     "module": "store-order-tools.js",
     "domain": "procurement",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "open_blog_preview": {
+    "module": "blog-publish-tools.js",
+    "domain": "content",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "publish_blog_post": {
+    "module": "blog-publish-tools.js",
+    "domain": "content",
     "kind": "external_action",
     "role": "admin",
     "approval": "ui_confirm",

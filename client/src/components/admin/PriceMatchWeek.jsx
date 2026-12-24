@@ -48,7 +48,8 @@ function findingActions(finding, decide) {
   const { best, overpaidPerUnit } = finding;
   const cheaper = Boolean(best) && overpaidPerUnit > 0;
   const base = {
-    key: finding.key, name: nameWithSize(finding), itemNumber: finding.itemNumber, size: finding.size, seenPrice: finding.latest.price,
+    key: finding.key, name: nameWithSize(finding), itemNumber: finding.itemNumber, size: finding.size,
+    seenPrice: Math.max(finding.latest.price, finding.priceNow ?? 0), // the higher price on the screen: a skipped item is back only above it
     wantedPrice: cheaper ? best.price : finding.lowest?.price, wantedFrom: cheaper ? best.vendor : null,
   };
   const choices = [["open", "Add to my list for Mark"], ["bought", "I bought the cheaper one"], ["skipped", "Skip"]];
@@ -70,7 +71,9 @@ function Finding({ finding, decide, busy }) {
     <Line name={nameWithSize(finding)} actions={busy ? null : findingActions(finding, decide)}>
       {yearlySaving > 0 && <Quiet>Could save about {dollars(yearlySaving)} a year</Quiet>}
       <Quiet>Paid {money(latest.price)} on {day(latest.on)}</Quiet>
-      {finding.priceNow > latest.price && <p className="text-ui-body text-alert-fg u-nums">SiteOne asks {money(finding.priceNow)} now</p>}
+      {(finding.priceNow > latest.price || finding.overQuote) && (
+        <p className="text-ui-body text-alert-fg u-nums">SiteOne asks {money(finding.priceNow)} now{finding.overQuote ? `, over Mark's ${money(finding.overQuote.price)}` : ""}</p>
+      )}
       {risePerUnit > 0 && <p className="text-ui-body text-alert-fg u-nums">Up from {money(lowest.price)} on {day(lowest.on)}</p>}
       {best && overpaidPerUnit > 0 && (
         <p className="text-ui-body font-medium u-nums">

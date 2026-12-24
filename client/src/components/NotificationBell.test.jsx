@@ -1094,6 +1094,7 @@ describe('NotificationBell admin "Done" (docs/admin-notifications.md section 4.3
     global.fetch = vi.fn(async (url, options = {}) => {
       if (options.method === 'PUT') return { ok: false, status: 409, json: async () => ({ error: 'changed' }) };
       if (String(url).includes('/unread-count')) return jsonResponse({ count: 2 });
+      if (String(url).endsWith('/inbox')) return jsonResponse({});
       listCalls += 1;
       return jsonResponse({ notifications: listCalls === 1 ? rows() : [{ ...rows()[0], title: 'Schedule: price two series', version: 'f'.repeat(32) }] });
     });

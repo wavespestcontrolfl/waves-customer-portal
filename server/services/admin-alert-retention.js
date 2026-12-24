@@ -91,7 +91,8 @@ const FUTURE_SLACK_MS = DAY_MS;
 // The one list of what counts as a sign of life, for both policies (the nightly one and the quiet one below).
 // quietHoldFrom is a Reopen's stamp (notification-service QUIET_HOLD_KEY): a reopened row is news, so neither
 // policy may close it again at once.
-const ACTIVITY_STAMP_KEYS = ['rungAt', 'observedAt', 'lastFailureAt', 'quietHoldFrom'];
+// laterUntil: an alert somebody put off (bell-inbox.js) gets its three days from when it comes back.
+const ACTIVITY_STAMP_KEYS = ['rungAt', 'observedAt', 'lastFailureAt', 'quietHoldFrom', 'laterUntil'];
 const RESOLUTIONS = {
   age30: 'Expired: no action in 30 days',
   fyi7: 'FYI expired after 7 days',
