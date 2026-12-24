@@ -1,0 +1,114 @@
+/**
+ * Plain words on a confirmation card (ask bar step 1, item 2). The rule under test: a customer message, money, something
+ * that cannot be undone and a double booking are always said above the button, whatever words a tool has of its own.
+ */
+const { plainCard } = require('../services/intelligence-bar/plain-card');
+const AuthorizationContract = require('../services/intelligence-bar/authorization-contract');
+
+beforeAll(() => jest.useFakeTimers({ now: new Date('2026-12-23T17:00:00Z') }));
+afterAll(() => jest.useRealTimers());
+
+const contractOf = (over) => ({ action_label: 'Fix a thing', notifies_customer: false, irreversible: false, effects: [], ...over });
+const visit = { id: 'v1', customer_name: 'Sam Rivera', service_type: 'Quarterly Pest Control Service', scheduled_date: '2026-12-29', window_start: '09:00', window_end: '10:00' };
+const said = (card) => [...(card.lines || []), ...(card.warnings || []), card.quote || ''].join('\n');
+
+// A preview each worded tool really reads, so its own words are the ones tested.
+const PREVIEWS = {
+  reschedule_appointment: { params: { appointment_id: 'v1', new_date: '2026-12-30', new_time_window: '13:00-14:00' }, preview: { pinned_appointment: visit } },
+  move_stops_to_day: { preview: { would_move_to: '2026-12-30', will_text_customers: true, stops: [{ customer: 'Sam Rivera', city: 'Bradenton', old_date: '2026-12-29' }] } },
+  cancel_appointment: { preview: { cancellation: { customer_notice: 'may', appointment: { ...visit, window: '09:00-10:00' } } } },
+  update_customer: { params: { updates: { email: 'sam@example.invalid' } }, preview: { pinned_customer: { name: 'Sam Rivera' } } },
+  quick_move: { preview: { quick_move: true, customer_name: 'Sam Rivera', service: 'Pest Control', old_slot: 'Tue, Dec 29, 9 AM', new_slot: 'Wed, Dec 30, 1 PM', notify_customer: false, overlaps: [] } },
+  a_tool_with_no_words: { preview: {} },
+};
+
+describe('warnings never fold', () => {
+  test.each(Object.keys(PREVIEWS))('%s says the contact, the money, the double booking and that it cannot be undone', (toolName) => {
+    const contract = contractOf({
+      notifies_customer: true, irreversible: true,
+      effects: [
+        { kind: 'comms', label: 'Text to Sam (…0100): "Your visit moved."' },
+        { kind: 'billing', label: 'Charges $42.00 to the saved card' },
+        { kind: 'scheduling', label: 'Overlaps another visit at 1 PM' },
+      ],
+    });
+    const card = plainCard({ toolName, ...PREVIEWS[toolName], contract });
+    expect(said(card)).toMatch(/\$42\.00/);
+    expect(said(card)).toMatch(/gets a message|gets this text|Text to Sam/);
+    expect(card.warnings).toContain("This can't be undone.");
+    expect(said(card)).toMatch(/Overlaps another visit|already booked/);
+    expect(said(card)).not.toMatch(/No text goes/);
+  });
+
+  test('a booking at a busy time names the other visit, and one with no time does not claim silence it cannot know', () => {
+    const book = (over, contract) => plainCard({ toolName: 'create_appointment', params: { scheduled_date: '2026-12-30', service_type: 'Pest Control', ...over.params }, preview: { pinned_customer: { name: 'Sam Rivera' }, ...over.preview }, contract: contractOf(contract) });
+    const busy = book({ params: { time_window: '13:00-14:00' }, preview: { slot_overlap: { already_overlaps: true, with: [{ customer: 'Kit Example', service: 'Lawn Care', window: '1 PM' }] } } }, { notifies_customer: true });
+    expect(busy).toMatchObject({ button: 'Book anyway', warnings: [expect.stringMatching(/Kit Example.*already booked/)] });
+    expect(said(busy)).toMatch(/Sam gets a booking confirmation/);
+    expect(said(book({}, { notifies_customer: true }))).toMatch(/gets a message/);
+    expect(said(book({}, { notifies_customer: true }))).not.toMatch(/no confirmation/);
+  });
+
+  test('a long card cuts plain facts, never money or messages', () => {
+    const effects = [...Array(20)].map((_, n) => ({ kind: 'operational', label: `fact_${n}: value number ${n}` }));
+    const contract = contractOf({ effects: [...effects, { kind: 'billing', label: 'monthly_total: $88.00' }, { kind: 'comms', label: 'recipients: text to …0100' }] });
+    const card = plainCard({ toolName: 'other', preview: {}, contract });
+    expect(card.rows.map((r) => r.value)).toEqual(expect.arrayContaining(['$88.00', 'text to …0100']));
+    expect(card.lines).toContain('There is more under Show details.');
+  });
+
+  test('a card may only promise silence when the contract sends nothing', () => {
+    const cancel = (over, contract) => said(plainCard({ toolName: 'cancel_appointment', preview: { cancellation: { ...PREVIEWS.cancel_appointment.preview.cancellation, ...over } }, contract: contractOf(contract) }));
+    expect(cancel({ customer_notice: 'none' }, {})).toMatch(/No text goes to Sam/);
+    expect(cancel({ customer_notice: 'none' }, { notifies_customer: true })).not.toMatch(/No text goes/);
+    expect(cancel({ customer_notice: 'may' }, {})).not.toMatch(/No text goes/);
+  });
+});
+
+test('canceling a plan says who is told, and says nobody only when nobody is', () => {
+  const plan = { preview: true, customer_name: 'Sam Rivera', send_confirmation: true };
+  const contract = contractOf({ effects: [{ kind: 'operational', label: 'send confirmation: SMS + email' }, { kind: 'operational', label: 'scope: whole account' }, { kind: 'billing', label: 'visit fees: $75.00' }] });
+  const told = plainCard({ toolName: 'cancel_plan', preview: plan, contract });
+  expect(told.warnings).toEqual(['Sam gets a message saying the plan is canceled (SMS + email).']);
+  expect(told.rows).toEqual([{ label: 'Covers', value: 'whole account' }, { label: 'Visit fees', value: '$75.00' }]);
+  const quiet = plainCard({ toolName: 'cancel_plan', preview: { ...plan, send_confirmation: false }, contract });
+  expect(said(quiet)).toMatch(/No message goes to Sam/);
+});
+
+test('money facts are never dropped from a tool with its own words', () => {
+  const contract = contractOf({ effects: [{ kind: 'billing', label: 'late fee: $15.00' }] });
+  expect(plainCard({ toolName: 'reschedule_appointment', ...PREVIEWS.reschedule_appointment, contract }).rows).toContainEqual({ label: 'Late fee', value: '$15.00' });
+});
+
+test('a move reads as a question with From, To and a named button', () => {
+  const card = plainCard({ toolName: 'reschedule_appointment', ...PREVIEWS.reschedule_appointment, contract: contractOf(), place: { city: 'Bradenton', technician: 'Adam Tester' } });
+  expect(card).toMatchObject({
+    title: "Move Sam Rivera's quarterly pest control visit?", place: 'Bradenton, with Adam',
+    from: 'Tue, Dec 29, 9 AM', to: 'Wed, Dec 30, 1 PM', button: 'Move visit', done: "Sam's visit is moved.", not_done: 'Not moved.',
+  });
+});
+
+test('no record number or stored date reaches the words', () => {
+  const id = '0b7b1c1e-1111-4222-8333-444455556666';
+  const contract = contractOf({ effects: [
+    { kind: 'operational', label: `customer_id: ${id}` }, { kind: 'operational', label: `Updates property ${id} from 2026-12-29` },
+  ] });
+  const words = JSON.stringify(plainCard({ toolName: 'other', preview: {}, contract }));
+  expect(words).not.toContain(id);
+  expect(words).toContain('Tue, Dec 29');
+});
+
+test('a preview of another shape still gets a card', () => {
+  for (const toolName of ['reschedule_appointment', 'move_stops_to_day', 'cancel_appointment', 'create_appointment', 'create_invoice', 'send_invoice', 'send_sms', 'reply_via_sms', 'schedule_sms', 'quick_move', 'update_customer']) {
+    expect(plainCard({ toolName, params: null, preview: null, contract: contractOf() })).toMatchObject({ title: expect.stringMatching(/\?$/), button: expect.any(String), done: expect.any(String), not_done: expect.any(String) });
+  }
+});
+
+test('the words change nothing that Confirm binds', () => {
+  const contract = AuthorizationContract.buildContract({ toolName: 'update_customer', params: { customer_id: 'c1', updates: { city: 'Venice' } }, displayParams: { city: 'Venice' }, preview: {} });
+  const before = JSON.stringify(contract);
+  const hash = AuthorizationContract.contractHash(contract);
+  plainCard({ toolName: 'update_customer', params: { updates: { city: 'Venice' } }, preview: {}, contract });
+  expect(JSON.stringify(contract)).toBe(before);
+  expect(AuthorizationContract.contractHash(contract)).toBe(hash);
+});

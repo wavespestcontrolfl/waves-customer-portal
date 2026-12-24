@@ -1,0 +1,312 @@
+'use strict';
+
+/**
+ * Plain words for a confirmation card (ask bar step 1, item 2; owner 2026-12-23, "ok build steps").
+ *
+ * plainCard() turns a proposal the server already built into what the operator reads first: a question, the few facts
+ * that matter, what the button does, and what to say after. Code makes it from the same preview and contract as the
+ * full card, never a model. It adds nothing to what is approved: the contract, its hash and the commit checks do not
+ * change, and the full contract stays under "Show details".
+ *
+ * WARNINGS NEVER FOLD. A customer message, money, something that cannot be undone and a double booking always show
+ * above the button. A tool's own words list in `says` what this card really said; whatever is not there is added here
+ * from the contract, so new or changed words cannot lose one. Two rules for anyone adding words: promise "no text" only
+ * when the contract contacts nobody, and claim 'undo' unsaid only where the button plainly sends or books something.
+ */
+
+const DAY = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
+const DAY_YEAR = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+const DOUBLE_BOOKED = /overlap|another visit is at this time|booked window|⚠️/i;
+const NO_ONE = /^((?:Nothing is sent|Confirming sends nothing)): no text, email or call goes to [^.]*\.?/i;
+const CONTACTED = /^customer (will|may) be contacted/i;
+
+const ymdOf = (value) => (value instanceof Date ? value.toISOString() : String(value || '')).slice(0, 10);
+
+/** '2027-01-20' -> 'Wed, Jan 20', with the year only when the date is more than 300 days away. */
+function plainDay(value) {
+  const at = new Date(`${ymdOf(value)}T12:00:00Z`);
+  if (Number.isNaN(at.getTime())) return null;
+  return (Math.abs(at.getTime() - Date.now()) > 300 * 86400000 ? DAY_YEAR : DAY).format(at);
+}
+
+/** The time a visit starts: '14:30-15:30' -> '2:30 PM', '09:00 AM - 11:00 AM' -> '9 AM'. */
+function plainTime(value) {
+  const found = String(value || '').match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i);
+  if (!found) return null;
+  const hour = Number(found[1]);
+  const half = found[3] ? found[3].toUpperCase() : (hour < 12 ? 'AM' : 'PM');
+  return `${hour % 12 || 12}${found[2] === '00' ? '' : `:${found[2]}`} ${half}`;
+}
+
+const slot = (day, time) => [plainDay(day), plainTime(time)].filter(Boolean).join(', ') || null;
+const first = (name) => String(name || '').trim().split(/\s+/)[0] || 'the customer';
+const whose = (name) => (name ? `${name}'s` : 'this');
+const noIds = (text) => String(text).replace(/( (at|for) property)? ?\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi, '').replace(/ ?\b[0-9a-f]{32}\b/gi, '');
+const MOMENT = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const plainDates = (text) => text.replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}[\d:.]*Z/g, (at) => MOMENT.format(new Date(at))).replace(/\b(\d{4}-\d{2}-\d{2})(?: \((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\))?/g, (all, day) => plainDay(day) || all);
+/** A contract line in plain punctuation and dates, without record numbers. */
+const sentence = (text) => plainDates(noIds(text)).replace(/\s+—\s+/g, ', ').replace(/\s*(→|->)\s*/g, ' to ');
+/** 'Quarterly Pest Control Service' -> 'quarterly pest control visit'. */
+const visitName = (service) => `${String(service || '').replace(/\b(service|visit|appointment)\b/gi, '').replace(/\s+/g, ' ').trim().toLowerCase()} visit`.trim();
+
+function laterVisits(plan) {
+  const [next, ...rest] = (plan?.occurrences || []).filter((o) => String(o.id) !== String(plan.anchor_id))
+    .sort((a, b) => String(a.to_date).localeCompare(String(b.to_date)));
+  if (!next) return null;
+  const n = rest.length + 1;
+  return `${n} later visit${n === 1 ? ' moves' : 's move'} too, starting ${plainDay(next.to_date)} (was ${plainDay(next.from_date)}).`;
+}
+
+// One builder per most-used card. Each reads only what the server resolved for this proposal.
+const WORDS = {
+  move_stops_to_day({ preview, contract }) {
+    if (!Array.isArray(preview.stops) || !preview.stops.length) return null;
+    const silent = !preview.will_text_customers && !contract.notifies_customer;
+    const many = `${preview.stops.length} visit${preview.stops.length === 1 ? '' : 's'}`;
+    return {
+      title: `Move ${many} to ${plainDay(preview.would_move_to)}?`,
+      rows: preview.stops.map((stop) => ({ label: [stop.customer, stop.city].filter(Boolean).join(', '), value: plainDay(stop.old_date) && `from ${plainDay(stop.old_date)}` })),
+      lines: [silent && `No text goes to ${preview.stops.length === 1 ? 'the customer' : 'the customers'}.`],
+      button: `Move ${many}`, done: `${many} moved.`, not_done: 'Not moved.', says: silent ? ['contact'] : [],
+    };
+  },
+  reschedule_appointment({ params, preview, contract, place }) {
+    const visit = preview.pinned_appointment;
+    const plan = preview.series_move;
+    const who = first(visit.customer_name);
+    const booked = plan?.conflict_dates || [];
+    const now = visit.window_start || visit.time_window;
+    const live = { en_route: 'The technician is on the way to this visit now. Moving it ends that trip.', on_site: 'The technician is at this visit now. Moving it ends the job in progress.' }[visit.status];
+    return {
+      title: `Move ${whose(visit.customer_name)} ${visitName(visit.service_type)}?`,
+      place: [place?.city, place?.technician && `with ${first(place.technician)}`].filter(Boolean).join(', ') || null,
+      from: slot(visit.scheduled_date, now),
+      to: slot(params.new_date || visit.scheduled_date, params.new_time_window || now),
+      lines: [laterVisits(plan), `${contract.notifies_customer ? '' : `No text goes to ${who} now. `}Reminders follow the new date.`],
+      warnings: [live, booked.length && `Another visit is already booked at the new time on ${booked.map(plainDay).join(', ')}. Both stay on the calendar.`],
+      button: booked.length || live ? 'Move anyway' : 'Move visit',
+      done: `${whose(who)} visit is moved.`, not_done: 'Not moved.', says: booked.length ? ['overlap'] : [],
+    };
+  },
+  quick_move({ preview, contract }) {
+    if (preview.quick_move !== true) return null;
+    const who = first(preview.customer_name);
+    const silent = !preview.notify_customer && !contract.notifies_customer;
+    const texted = preview.notify_customer && preview.customer_text;
+    const overlaps = preview.overlaps || [];
+    return {
+      title: `Move ${whose(preview.customer_name)} ${visitName(preview.service)}?`,
+      place: [preview.address, preview.technician && `with ${first(preview.technician)}`].filter(Boolean).join(', ') || null,
+      from: preview.old_slot, to: preview.new_slot,
+      lines: [laterVisits(preview.series_move), preview.reason && `Reason: ${preview.reason}`, texted && `${who} gets this text.`, silent && `No text goes to ${who}.`],
+      quote: texted || null,
+      warnings: [...overlaps.map((o) => `${o}. The move still saves.`), preview.shift_warning],
+      button: overlaps.length ? 'Move anyway' : 'Move visit',
+      done: `${whose(who)} visit is moved.`, not_done: 'Not moved.', says: [overlaps.length && 'overlap', (texted || silent) && 'contact'],
+    };
+  },
+  create_appointment({ params, preview, contract }) {
+    const name = preview.pinned_customer?.name;
+    const price = contract.effects.find((e) => e.kind === 'billing' && /^price/i.test(e.label));
+    const busy = preview.slot_overlap?.already_overlaps;
+    const other = preview.slot_overlap?.with?.[0];
+    const silent = contract.notifies_customer ? null : 'No time is set yet, so no confirmation goes out.';
+    const notice = params.time_window ? `${first(name)} gets a booking confirmation by text or email, if they take them.` : silent;
+    return {
+      title: `Book ${name ? `a visit for ${name}` : 'this visit'}?`,
+      rows: [{ label: 'When', value: slot(params.scheduled_date, params.time_window) }, { label: 'Service', value: params.service_type }],
+      lines: [price && sentence(price.label), notice],
+      warnings: [busy && (other ? `${[other.customer, other.service, other.window].filter(Boolean).join(', ')} is already booked at this time. Both stay on the calendar.` : 'Another visit is already booked at this time. Both stay on the calendar.')],
+      button: busy ? 'Book anyway' : 'Book visit',
+      done: 'The visit is booked.', not_done: 'Not booked.', says: ['undo', busy && 'overlap', notice && 'contact', price && 'price'],
+    };
+  },
+  cancel_appointment({ preview, contract }) {
+    const plan = preview.cancellation;
+    const visit = plan?.appointment;
+    if (!visit) return null;
+    const who = first(visit.customer_name);
+    // One text is quoted here. Several texts, or a "may", are left to the contract's own message lines.
+    const silent = contract.notifies_customer !== true && plan.customer_notice === 'none';
+    const texts = plan.notify_customer && plan.customer_text?.would_send ? plan.customer_text.recipients : [];
+    const only = !silent && plan.customer_notice === 'none' && texts.length === 1 ? texts[0].body : null;
+    return {
+      title: `Cancel ${whose(visit.customer_name)} ${visitName(visit.service_type)}?`,
+      place: visit.address,
+      rows: [{ label: 'When', value: slot(visit.scheduled_date, visit.window) }],
+      quote: only,
+      lines: [silent && `No text goes to ${who}.`, only && `${who} gets this text, if they can receive texts.`, 'Only this visit is canceled. Later visits stay.',
+        ...(plan.linked_visits || []).map((v) => `Its follow-up visit on ${plainDay(v.scheduled_date) || 'a later day'} is canceled too.`)],
+      button: 'Cancel visit', done: `${whose(who)} visit is canceled.`, not_done: 'Not canceled.', says: silent || only ? ['contact'] : [],
+    };
+  },
+  cancel_plan({ preview, contract }) {
+    if (preview.preview !== true || !preview.customer_name) return null;
+    const who = first(preview.customer_name);
+    const tells = preview.send_confirmation === true;
+    return {
+      title: `Cancel ${whose(preview.customer_name)} plan?`,
+      rows: [['Covers', 'scope'], ['Ends', 'effective'], ['Visits taken off', 'visits to pull'], ['First one off', 'next visit cancelled'], ['Plan level', 'tier'], ['Still owed', 'open balance']]
+        .map(([name, key]) => ({ label: name, value: factOf(contract, key) })).filter((row) => row.value && row.value !== '0'),
+      lines: [!tells && `No message goes to ${who}.`],
+      warnings: [tells && `${who} gets a message saying the plan is canceled (${factOf(contract, 'send confirmation') || 'text or email'}).`],
+      button: 'Cancel plan', done: `${whose(preview.customer_name)} plan is canceled.`, not_done: 'Not canceled.', says: ['contact'],
+    };
+  },
+  merge_customers({ preview }) {
+    if (!preview.winner_name || !preview.loser_name) return null;
+    const who = (name, phone) => (phone ? `${name}, phone ending ${String(phone).slice(-4)}` : name);
+    return {
+      title: `Merge two records for ${preview.winner_name}?`,
+      rows: [{ label: 'Stays', value: who(preview.winner_name, preview.winner_phone) }, { label: 'Goes away', value: who(preview.loser_name, preview.loser_phone) }],
+      warnings: ['One of the two records goes away.'],
+      button: 'Merge records', done: 'The two records are one now.', not_done: 'Not merged.', says: [],
+    };
+  },
+  charge_saved_card({ preview }) {
+    if (preview.preview !== true || !preview.charge_total) return null;
+    return {
+      title: `Charge ${preview.customer_name} ${preview.charge_total}?`,
+      rows: [{ label: preview.is_bank ? 'Bank account' : 'Card', value: preview.method }],
+      button: `Charge ${preview.charge_total}`, done: `${preview.charge_total} is charged.`, not_done: 'Not charged.', says: [],
+    };
+  },
+  update_customer({ params, preview }) {
+    const name = preview.pinned_customer?.name;
+    const fields = Object.entries(params.updates || {});
+    const shown = (value) => (value === null || value === '' ? 'cleared' : typeof value === 'object' ? JSON.stringify(value) : value === true ? 'yes' : value === false ? 'no' : String(value));
+    return {
+      title: `Change ${name ? `${name}'s record` : 'this customer record'}?`,
+      rows: fields.filter(([key]) => key !== 'notes').map(([key, value]) => ({ label: label(key), value: shown(value) })),
+      quote: params.updates?.notes ? `Notes: ${params.updates.notes}` : null,
+      lines: [preview.phone_replaced?.before && `The phone number on file now is ${preview.phone_replaced.before}.`, params.updates?.notes === null && 'The notes are cleared.'],
+      warnings: [preview.notes_replaced?.before && `This deletes the notes there now: "${preview.notes_replaced.before}"`],
+      button: 'Save change', done: `${name ? `${name}'s` : 'The'} record is updated.`, not_done: 'Not saved.', says: [],
+    };
+  },
+  create_invoice({ preview }) {
+    if (preview.preview !== true || !Array.isArray(preview.lines)) return null;
+    const rows = preview.lines.map((line) => {
+      const [, what, total] = String(line).match(/^(.*?)(?::\s.*=\s|\s)(\$[\d,.]+)$/) || [];
+      return what ? { label: what, value: total } : { label: String(line), value: '' };
+    });
+    return {
+      title: `Make a ${preview.total} bill for ${preview.customer_name}?`,
+      rows: [...rows, Number(String(preview.tax).replace(/[^\d.]/g, '')) > 0 && { label: 'Tax', value: preview.tax }],
+      lines: [preview.due_date && `Due ${plainDay(preview.due_date)}.`, 'It is a draft. Nothing is sent and no card is charged.'],
+      button: 'Make draft bill', done: 'The draft bill is made. Nothing was sent.', not_done: 'No bill was made.', says: ['money', 'contact'],
+    };
+  },
+  send_invoice({ preview, contract }) {
+    if (preview.preview !== true) return null;
+    return {
+      title: `Send ${preview.customer_name} the ${preview.amount_due} bill?`,
+      rows: [{ label: 'Bill', value: preview.invoice_number }],
+      lines: [preview.text, preview.email, ...contract.effects.filter((e) => e.kind === 'comms' && /reminder/i.test(e.label)).map((e) => sentence(e.label))],
+      button: 'Send bill', done: 'The bill is sent.', not_done: 'Not sent.', says: ['contact', 'undo', 'money'],
+    };
+  },
+};
+WORDS.send_sms = ({ params, preview }) => {
+  const to = preview.pinned_recipient;
+  const words = params.message ?? params.body;
+  return to && words && {
+    title: `Text ${to.name}?`, quote: words, lines: [`Goes to the number ending ${to.phone_last4 || 'unknown'}.`],
+    button: 'Send text', done: 'The text is on its way.', not_done: 'Not sent.', says: ['contact', 'undo'],
+  };
+};
+WORDS.reply_via_sms = WORDS.send_sms;
+WORDS.schedule_sms = ({ preview }) => preview.preview === true && {
+  title: `Text ${preview.customer_name} later?`, quote: preview.message,
+  lines: [`Goes ${preview.send_time_et} to the number ending ${preview.to_last4}.`, 'You can cancel it before it goes.'],
+  button: 'Schedule text', done: 'The text is scheduled.', not_done: 'Not scheduled.', says: ['contact'],
+};
+
+function label(key) {
+  const words = String(key).replace(/^loser/i, 'record that goes away').replace(/^winner/i, 'record that stays').replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+// Any other card: its label as a question, then every line of the contract except record numbers and repeats.
+const isSentence = (text) => /^[A-Z\d$“"]/.test(text);
+const PLUMBING = /\b(hash|version|ids?|fingerprint)$|^(would (create|update|merge)|sends to customer|notif(y|ies) customers?|will text customers|status|lines|eligible)$/i;
+const EMPTY = /^(none|no|nothing|false|unset|—|)( (→|->) (none|unset|—))?$/i;
+const MANY = 12;
+
+/** The contract's 'key: value' lines, without record numbers, repeats, or anything already said. */
+function factsOf(contract, alreadySaid) {
+  const spoken = [...alreadySaid, ...contract.effects.filter((e) => isSentence(e.label)).map((e) => e.label)].join('\n');
+  return contract.effects.filter((e) => !isSentence(e.label) && e.label.includes(': '))
+    .map((e) => ({ kind: e.kind, key: e.label.slice(0, e.label.indexOf(': ')), value: noIds(e.label.slice(e.label.indexOf(': ') + 2)).trim() }))
+    .filter(({ key, value }) => !PLUMBING.test(key) && !EMPTY.test(value) && !/[{}]/.test(value) && !(value.length > 3 && spoken.includes(value)))
+    // The same words twice (a cut copy ends in an ellipsis) are said once.
+    .filter((fact, n, all) => fact.value.length < 8 || !all.some((other, m) => m !== n && other.value.includes(fact.value.replace(/…$/, '')) && (other.value.length > fact.value.length || m < n)));
+}
+const asRow = (fact) => ({ label: label(fact.key), value: sentence(fact.value) });
+
+/** One 'key: value' line of the contract in plain dates, or null. */
+function factOf(contract, key) {
+  const found = contract.effects.find((e) => e.label.startsWith(`${key}: `));
+  return found ? sentence(found.label.slice(key.length + 2)) : null;
+}
+
+function commonWords({ preview, contract }) {
+  const name = String(contract.action_label || 'Make this change').replace(/\s*\(.*\)\s*$/, '');
+  const title = name.charAt(0).toUpperCase() + name.slice(1);
+  const place = preview.customer_name || preview.pinned_customer?.name || null;
+  const rest = contract.effects.filter((e) => !['comms', 'billing'].includes(e.kind) && !/^\(\+\d+ more/.test(e.label));
+  const lines = rest.filter((e) => isSentence(e.label) && !DOUBLE_BOOKED.test(e.label)).map((e) => sentence(e.label));
+  const facts = factsOf(contract, [title, place]);
+  // Money and message facts come first and are never cut. The rest stop at a readable length.
+  const always = facts.filter((f) => f.kind === 'billing' || f.kind === 'comms');
+  const others = facts.filter((f) => !always.includes(f)).slice(0, Math.max(MANY - always.length, 0));
+  const kept = lines.slice(0, Math.max(MANY - always.length - others.length, 3));
+  const more = kept.length < lines.length || always.length + others.length < facts.length;
+  return {
+    title: `${title}?`, place,
+    rows: [...always, ...others].map(asRow),
+    lines: [...kept, more && 'There is more under Show details.'],
+    button: title.length <= 28 ? title : 'Confirm', done: 'The change went through.', not_done: 'That did not go through.', says: [],
+  };
+}
+
+// The warnings the words above did not say, from the contract itself. A message's own words are never reworded.
+function unsaid(contract, says) {
+  const spoken = (kind) => contract.effects.filter((e) => e.kind === kind && isSentence(e.label) && !DOUBLE_BOOKED.test(e.label));
+  const lines = [];
+  const warnings = [];
+  if (!says.includes('contact')) {
+    if (contract.notifies_customer) {
+      warnings.push(contract.effects.some((e) => e.kind === 'comms' && /\bmay be (contacted|texted|emailed)\b/i.test(e.label)) ? 'The customer may get a message.' : 'The customer gets a message.');
+    }
+    lines.push(...spoken('comms').filter((e) => !CONTACTED.test(e.label)).map((e) => noIds(e.label).replace(NO_ONE, '$1.')));
+  }
+  if (!says.includes('money')) {
+    lines.push(...spoken('billing').filter((e) => !(says.includes('price') && /^price/i.test(e.label))).map((e) => sentence(e.label)));
+  }
+  if (!says.includes('overlap')) warnings.push(...contract.effects.filter((e) => DOUBLE_BOOKED.test(e.label)).map((e) => sentence(e.label)));
+  if (!says.includes('undo') && contract.irreversible) warnings.push("This can't be undone.");
+  return { lines, warnings };
+}
+
+const tidy = (list) => [...new Set((list || []).filter(Boolean).map(String))];
+
+/** The plain words for one proposal: always an object, because a card with no words of its own gets the common layout. */
+function plainCard({ toolName, params, preview, contract, place = null }) {
+  const about = { params: params || {}, preview: preview || {}, contract, place };
+  let words = null;
+  try { words = WORDS[toolName]?.(about); } catch { /* a preview of another shape gets the common words */ }
+  const { says, ...said } = words || commonWords(about);
+  const rest = unsaid(contract, says);
+  // A tool's own words that did not cover the money get the contract's money facts as well.
+  const money = words && !says.includes('money') ? factsOf(contract, [JSON.stringify(said)]).filter((f) => f.kind === 'billing' && !(says.includes('price') && /^price/i.test(f.key))) : [];
+  const card = {
+    ...said,
+    rows: [...(said.rows || []).filter((row) => row && row.value != null), ...money.map(asRow)],
+    lines: tidy([...(said.lines || []), ...rest.lines]),
+    warnings: tidy([...(said.warnings || []), ...rest.warnings]),
+  };
+  return Object.fromEntries(Object.entries(card).filter(([, value]) => value != null && value !== false && !(Array.isArray(value) && !value.length)));
+}
+
+module.exports = { plainCard };

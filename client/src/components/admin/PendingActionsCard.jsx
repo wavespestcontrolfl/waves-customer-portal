@@ -18,6 +18,7 @@
  * All approval hosts use the same controls and follow the active staff theme.
  */
 import { Button } from "../ui/Button";
+import { NO_ANSWER, PlainCard, countdownLabel, showsPlain } from "./PlainActionCard";
 import { useEffect, useRef, useState } from "react";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -75,18 +76,13 @@ function receiptMessage(body, state, fallbackError) {
   if (direct) return direct;
   if (state === undefined && body.outcome === "awaiting_approval") return fallbackError || null;
   if (state === "unknown") return "The outcome is not established. Check status before taking further action.";
-  if (state === "failed") return "The action could not be completed";
+  if (state === "failed") return NO_ANSWER;
   return null;
 }
 
 function detailIsNeutral(body, state) {
   return state === 'confirmed'
     && !(body?.warning || body?.result?.warning || body?.result?.error) && Boolean(body?.result?.message);
-}
-
-function countdownLabel(ms) {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  return `Expires in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 // The server's shortlist on a "choose the product" card, or null.
@@ -506,6 +502,14 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
         // one it is, and its buttons are described by that title (their names stay Confirm and Cancel). One card reads as before.
         const several = shown.length > 1;
         const titleId = `pending-card-title-${action.id}`;
+        if (!expired && showsPlain(action.contract, status)) {
+          return (
+            <PlainCard key={action.id} plain={action.contract.plain} status={status} detail={detail} receipt={savedReceipt} titleId={titleId}
+              remaining={remaining} number={cardIndex + 1} total={shown.length}
+              details={<ContractView contract={action.contract} showApproval={!settled} />}
+              onConfirm={() => decide(action, "confirm")} onCancel={() => decide(action, "cancel")} onCheck={() => checkStatus(action)} />
+          );
+        }
 
         return (
           <div
