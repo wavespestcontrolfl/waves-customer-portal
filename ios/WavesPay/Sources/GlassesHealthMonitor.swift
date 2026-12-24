@@ -69,7 +69,16 @@ final class GlassesHealthMonitor {
     static let lastSeenKey = "waves.glasses.lastSeenPin.v1"
     static let disconnectLogKey = "waves.glasses.disconnectLog.v1"
     static let enrolledKey = "waves.glasses.enrolled.v1"
-    static let nightlyReminderId = "waves.glasses.nightly-charge"
+    // Up to app 1.14: every day at 8 PM. Phones can still have it planned.
+    static let oldNightlyReminderId = "waves.glasses.nightly-charge"
+    static let leaveReminderId = "waves.glasses.leave-last-stop"
+    static let leaveMeters: CLLocationDistance = 200
+    static let chargeReminderId = "waves.glasses.charge"
+    static let batteryKey = "waves.glasses.batteryAlerts.v1"
+    // Off his face this long, in work hours (ET): time to charge. Then not again for a while.
+    static let chargeAfterOff: TimeInterval = 15 * 60
+    static let chargeAlertEvery: TimeInterval = 2 * 3600
+    static let workHours = 7..<18
     static let hotLevels: Set<String> = ["severe", "critical", "emergency", "shutdown"]
     static let coolLevels: Set<String> = ["none", "light", "unknown"]
 
@@ -78,8 +87,25 @@ final class GlassesHealthMonitor {
     private let iso = ISO8601DateFormatter()
 
     private(set) var lastSnapshot = GlassesHealthSnapshot()
-    private(set) var lastKnownBattery: Int?
-    private(set) var lastKnownBatteryAt: Date?
+    // Saved, because iOS closes and starts this app many times a day: an alert that was sent must not come again.
+    private struct BatteryMemory: Codable, Equatable {
+        var sent20 = false, sent10 = false
+        var firmwareDay: String?
+        var level: Int?, levelAt: Date?
+        // Glasses that lie around: when the alert is planned, when the last one came, and whether he wore or charged them since.
+        var chargePlannedAt: Date?, chargeSentAt: Date?
+        var chargeMayAsk = true
+        struct Stop: Codable, Equatable { let latitude, longitude: Double; let day: String }
+        var lastStop: Stop?
+        // What iOS was asked to show when he leaves it.
+        var leaveRequest: String?
+    }
+    private var memory = BatteryMemory() {
+        didSet { if memory != oldValue, let d = try? JSONEncoder().encode(memory) { defaults.set(d, forKey: Self.batteryKey) } }
+    }
+    var lastKnownBattery: Int? { memory.level }
+    var lastKnownBatteryAt: Date? { memory.levelAt }
+    var chargePlannedAt: Date? { memory.chargePlannedAt }
     private(set) var inTruckCase = false
     private(set) var thermalCooldownRequired = false
     private(set) var driveAwayAlarmEnabled = false
@@ -87,8 +113,8 @@ final class GlassesHealthMonitor {
     private(set) var lastSeenPin: GlassesLastSeenPin?
     private(set) var disconnectLog: [GlassesDisconnectLogEntry] = []
 
-    private var sentFull = false, sent20 = false, sent10 = false, sentWarm = false, sentHot = false
-    private var morningDay: String?, firmwareDay: String?, disconnectedAt: Date?, activeDisconnectPin: GlassesLastSeenPin?, loggedDisplacement = false
+    private var sentWarm = false, sentHot = false
+    private var disconnectedAt: Date?, activeDisconnectPin: GlassesLastSeenPin?, loggedDisplacement = false
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -97,6 +123,7 @@ final class GlassesHealthMonitor {
         self.calendarET = cal
         if let d = defaults.data(forKey: Self.lastSeenKey), let p = try? JSONDecoder().decode(GlassesLastSeenPin.self, from: d) { lastSeenPin = p }
         if let d = defaults.data(forKey: Self.disconnectLogKey), let l = try? JSONDecoder().decode([GlassesDisconnectLogEntry].self, from: d) { disconnectLog = l }
+        if let d = defaults.data(forKey: Self.batteryKey), let m = try? JSONDecoder().decode(BatteryMemory.self, from: d) { memory = m }
         hasEnrolledGlasses = defaults.bool(forKey: Self.enrolledKey) || lastSeenPin != nil
     }
 
@@ -137,47 +164,36 @@ final class GlassesHealthMonitor {
         return out
     }
 
-    func evaluate(_ next: GlassesHealthSnapshot, now: Date = Date(), location: CLLocation? = nil, stopLabel: String? = nil) -> [GlassesHealthEvent] {
+    // `mayAlert` false (signed out, or a customer holds the phone): nothing is shown, so nothing counts as sent.
+    func evaluate(_ next: GlassesHealthSnapshot, now: Date = Date(), location: CLLocation? = nil, stopLabel: String? = nil, mayAlert: Bool = true) -> [GlassesHealthEvent] {
         let prev = lastSnapshot; lastSnapshot = next
         var evs: [GlassesHealthEvent] = []
         if next.connected { markGlassesEnrolled() }
-        if let b = next.batteryLevel { lastKnownBattery = b; lastKnownBatteryAt = now }
+        if let b = next.batteryLevel { memory.level = b; memory.levelAt = now }
         if next.connected && next.donState == "donned" && inTruckCase { inTruckCase = false }
         if !prev.connected && next.connected && disconnectedAt != nil {
             disconnectedAt = nil; activeDisconnectPin = nil; loggedDisplacement = false
             log("reconnected", at: now, dist: nil, battery: next.batteryLevel, stop: stopLabel)
         }
-        evaluateBatteryAndFirmware(next, now: now, into: &evs)
+        evaluateBatteryAndFirmware(next, now: now, mayAlert: mayAlert, into: &evs)
         evaluateThermal(next, into: &evs)
         evaluateDisconnect(prev: prev, next: next, now: now, location: location, stopLabel: stopLabel)
         return evs
     }
 
-    private func evaluateBatteryAndFirmware(_ next: GlassesHealthSnapshot, now: Date, into evs: inout [GlassesHealthEvent]) {
-        if next.connected, next.chargingState == "charging", let b = next.batteryLevel {
-            if b >= 95 && !sentFull {
-                sentFull = true
-                evs.append(.init(kind: "batteryFull", severity: "info", title: "Waves Vision charged (\(b)%)", body: "Glasses are at \(b)% and ready for stops.", shouldSpeak: false, shouldNotify: true, shouldFlushAndStopCamera: false))
-            }
-        } else if next.chargingState == "notCharging" || (next.batteryLevel ?? 100) < 90 { sentFull = false }
+    private func evaluateBatteryAndFirmware(_ next: GlassesHealthSnapshot, now: Date, mayAlert: Bool, into evs: inout [GlassesHealthEvent]) {
         let day = etDay(now)
-        if next.connected, let b = next.batteryLevel, morningDay != day {
-            morningDay = day
-            if b < 80 && next.chargingState != "charging" {
-                evs.append(.init(kind: "morningBatteryLow", severity: "warn", title: "Charge Waves Vision (\(b)%)", body: "Glasses started at \(b)%. Top up in the truck between stops.", shouldSpeak: false, shouldNotify: true, shouldFlushAndStopCamera: false))
-            }
-        }
-        if next.connected, firmwareDay != day, (next.compatibility == "deviceUpdateRequired" || next.compatibility == "sdkUpdateRequired") {
-            firmwareDay = day
+        if next.connected, memory.firmwareDay != day, (next.compatibility == "deviceUpdateRequired" || next.compatibility == "sdkUpdateRequired") {
+            if mayAlert { memory.firmwareDay = day }
             evs.append(.init(kind: "firmwareUpdateRequired", severity: "warn", title: "Glasses update needed", body: "Open Meta AI before your route to update Waves Vision software.", shouldSpeak: false, shouldNotify: true, shouldFlushAndStopCamera: false))
         }
         guard next.connected, let b = next.batteryLevel else { return }
-        if next.chargingState == "charging" || b >= 25 { sent20 = false; sent10 = false }
-        else if b <= 10 && !sent10 {
-            sent10 = true; sent20 = true
+        if next.chargingState == "charging" || b >= 25 { memory.sent20 = false; memory.sent10 = false }
+        else if b <= 10 && !memory.sent10 {
+            if mayAlert { memory.sent10 = true; memory.sent20 = true }
             evs.append(.init(kind: "batteryCritical10", severity: "critical", title: "Waves Vision at \(b)% — video paused", body: "Saved unfinished video and stopped camera. Put glasses in charging case.", shouldSpeak: true, shouldNotify: true, shouldFlushAndStopCamera: true))
-        } else if b <= 20 && !sent20 {
-            sent20 = true
+        } else if b <= 20 && !memory.sent20 {
+            if mayAlert { memory.sent20 = true }
             evs.append(.init(kind: "batteryLow20", severity: "warn", title: "Waves Vision low (\(b)%)", body: "Battery is at \(b)%. Keep clips short and charge at the truck.", shouldSpeak: true, shouldNotify: true, shouldFlushAndStopCamera: false))
         }
     }
@@ -235,31 +251,76 @@ final class GlassesHealthMonitor {
     func deliverLocalNotification(_ ev: GlassesHealthEvent) {
         guard ev.shouldNotify, !HandoffLock.shared.isActive else { return }
         let c = UNMutableNotificationContent(); c.title = ev.title; c.body = ev.body; c.sound = .default
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "waves.glasses.\(ev.kind).\(UUID().uuidString)", content: c, trigger: nil))
+        // One place on the screen for each kind: a new alert replaces the old one.
+        let slot = ev.kind.hasPrefix("battery") ? "battery" : ev.kind
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "waves.glasses.\(slot)", content: c, trigger: nil))
     }
 
     func cancelPendingReminders() {
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Self.nightlyReminderId])
+        memory.chargePlannedAt = nil
+        memory.leaveRequest = nil
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Self.oldNightlyReminderId, Self.leaveReminderId, Self.chargeReminderId])
     }
 
-    func shouldScheduleNightlyChargeReminder(authorized: Bool) -> Bool {
-        authorized && hasEnrolledGlasses && !HandoffLock.shared.isActive
-            && !(lastSnapshot.connected && lastSnapshot.chargingState == "charging" && (lastSnapshot.batteryLevel ?? 0) >= 80)
-    }
+    // MARK: - Glasses that lie around
 
-    func refreshNightlyChargeReminder(authorized: Bool = true) {
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: [Self.nightlyReminderId])
-        guard shouldScheduleNightlyChargeReminder(authorized: authorized) else { return }
-        let c = UNMutableNotificationContent(); c.title = "Plug in Waves Vision for tomorrow"; c.sound = .default
-        if let b = lastKnownBattery, let ts = lastKnownBatteryAt {
-            let tf = DateFormatter(); tf.timeZone = calendarET.timeZone; tf.dateFormat = "h:mm a"
-            c.body = "8 PM reminder: last seen at \(b)% (\(tf.string(from: ts))). Check that the case is plugged in."
-        } else {
-            c.body = "8 PM reminder: check that your Waves Vision glasses case is plugged in."
+    // iOS shows it at the planned time, also when this app sleeps. Once each time he takes them off.
+    func refreshChargeReminder(authorized: Bool, now: Date = Date()) {
+        if let planned = memory.chargePlannedAt, planned <= now {
+            memory.chargeSentAt = planned; memory.chargePlannedAt = nil; memory.chargeMayAsk = false
         }
-        var comps = DateComponents(); comps.timeZone = calendarET.timeZone; comps.hour = 20; comps.minute = 0
-        center.add(UNNotificationRequest(identifier: Self.nightlyReminderId, content: c, trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)))
+        let s = lastSnapshot, center = UNUserNotificationCenter.current()
+        let isCharging = s.chargingState == "charging"
+        if s.connected, isCharging || s.donState == "donned" {
+            memory.chargeMayAsk = true
+            center.removeDeliveredNotifications(withIdentifiers: [Self.chargeReminderId])
+        }
+        guard authorized, !HandoffLock.shared.isActive, s.connected, s.donState == "doffed", !isCharging, let b = s.batteryLevel, b < 100 else {
+            if memory.chargePlannedAt != nil {
+                memory.chargePlannedAt = nil
+                center.removePendingNotificationRequests(withIdentifiers: [Self.chargeReminderId])
+            }
+            return
+        }
+        guard memory.chargeMayAsk, memory.chargePlannedAt == nil else { return }
+        let at = max(now.addingTimeInterval(Self.chargeAfterOff), memory.chargeSentAt?.addingTimeInterval(Self.chargeAlertEvery) ?? .distantPast)
+        guard Self.workHours.contains(calendarET.component(.hour, from: at)) else { return }
+        memory.chargePlannedAt = at
+        let c = UNMutableNotificationContent(); c.title = "Charge Waves Vision (\(b)%)"; c.sound = .default
+        c.body = "You are not wearing them. Put them in the charging case."
+        center.add(UNNotificationRequest(identifier: Self.chargeReminderId, content: c, trigger: UNTimeIntervalNotificationTrigger(timeInterval: at.timeIntervalSince(now), repeats: false)))
+    }
+
+    // MARK: - Leaving the last stop of the day (owner 2026-12-24, in place of 8 PM)
+
+    // The place of the last open visit of the day; nil when another visit is open. The page says which visit that is.
+    func setLastStop(_ place: CLLocationCoordinate2D?, now: Date = Date()) {
+        memory.lastStop = place.map { .init(latitude: $0.latitude, longitude: $0.longitude, day: etDay(now)) }
+    }
+
+    // About how full they are, when he should hear about it: known today, not full, not charging.
+    func levelToRemindWhenLeaving(authorized: Bool, now: Date = Date()) -> Int? {
+        guard authorized, hasEnrolledGlasses, !HandoffLock.shared.isActive, let stop = memory.lastStop, stop.day == etDay(now),
+              let level = lastKnownBattery, level < 100, lastKnownBatteryAt.map(etDay) == stop.day,
+              !(lastSnapshot.connected && lastSnapshot.chargingState == "charging") else { return nil }
+        return level / 10 * 10
+    }
+
+    // iOS watches the place and shows the alert, also when this app sleeps. The request is only touched when it changes:
+    // a new one in the middle of leaving would miss it.
+    func refreshLeaveReminder(authorized: Bool, now: Date = Date()) {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [Self.oldNightlyReminderId])
+        let level = levelToRemindWhenLeaving(authorized: authorized, now: now)
+        let wanted = level.flatMap { level in memory.lastStop.map { "\($0.day) \($0.latitude) \($0.longitude) \(level)" } }
+        guard wanted != memory.leaveRequest else { return }
+        memory.leaveRequest = wanted
+        guard let level, let stop = memory.lastStop else { return center.removePendingNotificationRequests(withIdentifiers: [Self.leaveReminderId]) }
+        let region = CLCircularRegion(center: .init(latitude: stop.latitude, longitude: stop.longitude), radius: Self.leaveMeters, identifier: Self.leaveReminderId)
+        region.notifyOnEntry = false; region.notifyOnExit = true
+        let c = UNMutableNotificationContent(); c.title = "Charge Waves Vision tonight"; c.sound = .default
+        c.body = level < 10 ? "They were last seen at under 10%." : "They were last seen at about \(level)%."
+        center.add(UNNotificationRequest(identifier: Self.leaveReminderId, content: c, trigger: UNLocationNotificationTrigger(region: region, repeats: false)))
     }
 
     private func etDay(_ date: Date) -> String {

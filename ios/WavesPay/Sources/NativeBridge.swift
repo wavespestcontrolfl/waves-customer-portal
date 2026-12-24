@@ -235,7 +235,8 @@ final class NativeBridge {
         case "glassesSetActiveStop":
             glasses.setActiveStop(
                 id: body["stopId"] as? String, label: body["stopLabel"] as? String,
-                staffId: body["staffId"] as? String, customerId: body["customerId"] as? String
+                staffId: body["staffId"] as? String, customerId: body["customerId"] as? String,
+                isLastOfDay: body["isLastOfDay"] as? Bool ?? false
             )
             reply(["status": "ok", "action": type])
         case "glassesSetPhotoWindow":

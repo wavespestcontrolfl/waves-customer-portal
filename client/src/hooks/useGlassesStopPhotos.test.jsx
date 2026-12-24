@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import GlassesStatusPill from '../components/admin/GlassesStatusPill';
 import VisitPhotoReview from '../components/tech/VisitPhotoReview';
 import { isDraftOfStopPhoto, uploadStopPhotos } from '../lib/glasses-stop-photos';
-import { activeGlassesVisit, useGlassesActiveStop } from './useGlassesStopPhotos';
+import { activeGlassesVisit, isLastVisitOfDay, useGlassesActiveStop } from './useGlassesStopPhotos';
 
 vi.mock('../lib/adminAuth', async (original) => ({ ...(await original()), getAdminAuthToken: () => 'token', getAdminUser: () => ({ id: 'staff-1' }) }));
 
@@ -123,7 +123,7 @@ describe('active visit', () => {
     const services = statuses.map((status, i) => ({ id: `visit-${i}`, status, customerName: 'Test Customer', customerId: 'home-a' }));
     return { services, primary: services[0] };
   };
-  const Route = (props) => { useGlassesActiveStop(props.stop, { loading: !props.ready }); return null; };
+  const Route = (props) => { useGlassesActiveStop(props.stop, { loading: !props.ready, services: props.services }); return null; };
   const sent = () => posted.filter((msg) => msg.type === 'glassesSetActiveStop').map((msg) => msg.stopId ?? null);
 
   it('is the visit on site, the main one first', () => {
@@ -131,6 +131,25 @@ describe('active visit', () => {
     expect(activeGlassesVisit(stop('completed', 'on_site')).id).toBe('visit-1');
     expect(activeGlassesVisit(stop('en_route'))).toBeNull();
     expect(activeGlassesVisit(null)).toBeNull();
+  });
+
+  it('knows the last visit of the day, for the charge reminder', async () => {
+    const here = stop('on_site', 'on_site');
+    const other = (status, extra = {}) => ({ id: 'other', status, ...extra });
+    expect(isLastVisitOfDay(here, here.services)).toBe(true);
+    expect(isLastVisitOfDay(here, [...here.services, other('completed')])).toBe(true);
+    expect(isLastVisitOfDay(here, [...here.services, other('confirmed')])).toBe(false);
+    expect(isLastVisitOfDay(null, [other('completed')])).toBe(true);
+    expect(isLastVisitOfDay(null, [other('on_site', { activeStagedHold: { status: 'pending' } })])).toBe(true);
+    expect(isLastVisitOfDay(null, [other('en_route')])).toBe(false);
+    expect(isLastVisitOfDay(null, [])).toBe(false);
+
+    const last = () => posted.filter((msg) => msg.type === 'glassesSetActiveStop').map((msg) => msg.isLastOfDay);
+    const view = render(<Route stop={here} services={here.services} ready />);
+    await waitFor(() => expect(last()).toEqual([true]));
+    // A visit is added later that day.
+    view.rerender(<Route stop={here} services={[...here.services, other('confirmed')]} ready />);
+    await waitFor(() => expect(last()).toEqual([true, false]));
   });
 
   it('starts and ends with the visit; a route that is loading ends nothing', async () => {

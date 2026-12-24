@@ -1019,7 +1019,7 @@ export default function TechHomePage({ section = 'today' }) {
   const selectedVisit = findSelectedStop(stops, selectedVisitKey);
   const selectedTargetService = resolveSelectedService(selectedVisit, selectedVisitKey);
   // The stop the tech is at: of the stops on site, the one arrived at last.
-  const fieldNextStop = useGlassesActiveStop(currentStopOf(stops), { loading, error: scheduleError });
+  const fieldNextStop = useGlassesActiveStop(currentStopOf(stops), { loading, error: scheduleError, services: myServices });
   // Reconcile FORWARD to the most advanced live member (codex r4): a sibling
   // that an admin/GPS signal already put on site pulls the whole stop to
   // on_site; the server's on-site path accepts an en_route primary.
