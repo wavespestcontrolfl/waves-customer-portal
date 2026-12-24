@@ -7,8 +7,7 @@ import { BrandLogo, BrandName } from "../../components/admin/BrandLogo";
 import {
   ActionFeedback, Badge, Button, Card, Field, Input, Table, TBody, TD, TH, THead, TR, Textarea, useConfirmDialog,
 } from "../../components/ui";
-import { formatETDate } from "../../lib/timezone";
-import { LoadRetry, adminFetch } from "./inventoryCompactHelpers";
+import { LoadRetry, adminFetch, safeExternalHref } from "./inventoryCompactHelpers";
 
 const spaced = (value) => String(value || "").replaceAll("_", " ");
 const HeadRow = ({ labels }) => <THead><TR>{labels.map((label) => <TH key={label}>{label}</TH>)}</TR></THead>;
@@ -87,7 +86,7 @@ function VendorCard({ vendor, editing, onEdit, onSave, mapping, onAutoMap }) {
         <div className="flex min-w-0 items-center gap-3">
           <BrandLogo name={vendor.name} website={vendor.website} />
           <div className="min-w-0">
-            <div className="break-words font-medium text-zinc-900">{vendor.name}</div>
+            <h3 className="m-0 break-words text-16 font-semibold text-zinc-900">{vendor.name}</h3>
             <div>{vendor.type}</div>
           </div>
         </div>
@@ -306,48 +305,90 @@ function NeedsMappingTable({ products }) {
   );
 }
 
-const dollars = (value) => (value == null ? "—" : `$${value.toFixed(2)}`);
-const percent = (value, digits) => (value == null ? "—" : `${value.toFixed(digits)}%`);
-// Price updates kept in their own list on the server (price_approval_events), apart from the approvals
-// above them. Shown only when there are some, or when the read failed.
-export function VendorPriceUpdates() {
-  const [updates, setUpdates] = useState([]);
-  const [loadError, setLoadError] = useState(null);
+const priceAndPack = (price, pack) => [`$${Number(price).toFixed(2)}`, pack].filter(Boolean).join(" · ");
+function unitChangeText({ percent, unit }) {
+  if (!percent) return `Same per ${unit} as the saved price`;
+  return `${Math.abs(percent)}% ${percent > 0 ? "more" : "less"} per ${unit} than the saved price`;
+}
+
+// One price change to decide. The vendor heads the card, then the product, the saved price and the new one, and
+// Reject or Approve. A percentage shows only when the two packs can be compared per unit. `select` is the tick
+// box of a list that decides several at once.
+export function PriceChangeCard({ change, select, disabled, onDecide }) {
+  const source = safeExternalHref(change.sourceUrl);
+  const { unitChange } = change;
+  return (
+    <Card className="grid content-start gap-3 p-4 text-ui-body text-zinc-900">
+      <div className="flex items-center gap-3">
+        <BrandLogo name={change.vendorName} />
+        <h3 className="m-0 min-w-0 flex-1 break-words text-16 font-semibold">{change.vendorName}</h3>
+        {select}
+      </div>
+      <div>
+        <div className="font-medium">{change.productName}</div>
+        <div className="text-ink-secondary">{change.category}</div>
+        {change.notes && <div className="text-ink-secondary">{change.notes}</div>}
+      </div>
+      <div className="u-nums">
+        {change.savedPrice != null && <div className="text-ink-secondary line-through">{priceAndPack(change.savedPrice, change.savedPack)}</div>}
+        <div className="text-18 font-semibold">{priceAndPack(change.newPrice, change.pack)}</div>
+        {unitChange && <Badge tone={unitChange.percent > 0 ? "warn" : "neutral"}>{unitChangeText(unitChange)}</Badge>}
+      </div>
+      {source && (
+        <a href={source} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center justify-self-start text-zinc-900 underline underline-offset-2">
+          Price page ↗
+        </a>
+      )}
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="ghost" className="w-full" disabled={disabled} onClick={() => onDecide("reject")}>Reject</Button>
+        <Button variant="primary" className="w-full" disabled={disabled} onClick={() => onDecide("approve")}>Approve</Button>
+      </div>
+    </Card>
+  );
+}
+
+// Price updates vendors sent in. The server keeps them in their own list (price_approval_events), apart
+// from the approvals above them, so each one is decided through its own route.
+export function VendorPriceUpdates({ updates, onReload, showToast, onUpdate }) {
+  const [deciding, setDeciding] = useState(false);
+  // Held until the new list is on screen: rows move up, so a second tap could land on another product.
+  const decide = async (id, action) => {
+    setDeciding(true);
+    try {
+      await adminFetch(`/admin/inventory/price-sync/review-queue/${id}/${action}`, { method: "POST" });
+      showToast(action === "approve" ? "Approved" : "Rejected");
+    } catch (e) {
+      showToast(`Failed: ${e.message}`);
+    }
+    // A refusal can mean it was decided elsewhere, so the list and the counts are read again either way.
+    onUpdate();
+    await onReload();
+    setDeciding(false);
+  };
+  return (
+    <section className="mt-4">
+      <h2 className="inv-detail-title">Vendor price updates</h2>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] gap-3">
+        {updates.map((update) => (
+          <PriceChangeCard key={update.id} disabled={deciding} onDecide={(action) => decide(update.id, action)}
+            change={{ ...update, notes: update.approvalReason }} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+// The vendor price updates waiting for a decision; `error` is set when they could not be read.
+export function useVendorPriceUpdates() {
+  const [state, setState] = useState({ updates: [], error: null });
   const load = useCallback(async () => {
     try {
       const data = await adminFetch("/admin/inventory/price-sync/review-queue");
-      setUpdates(data.approvals || []);
-      setLoadError(null);
+      setState({ updates: data.approvals || [], error: null });
     } catch (e) {
-      setLoadError(e.message);
+      setState({ updates: [], error: e.message });
     }
   }, []);
   useEffect(() => { load(); }, [load]);
-  if (loadError) return <div className="mt-4"><LoadRetry what="vendor price updates" error={loadError} onRetry={() => { setLoadError(null); load(); }} /></div>;
-  if (!updates.length) return null;
-  return (
-    <section className="mt-4">
-      <h2 className="inv-detail-title">Vendor price updates (view only)</h2>
-      <Card>
-        <Table layout="records" aria-label="Vendor price updates">
-          <HeadRow labels={["Product", "Vendor", "Old", "New", "Change", "Source", "Confidence", "Reason", "Captured"]} />
-          <TBody>
-            {updates.map((update) => (
-              <TR key={update.id}>
-                <TD className="font-medium text-zinc-900">{update.productName}</TD>
-                <TD data-label="Vendor"><BrandName name={update.vendorName} /></TD>
-                <TD nums data-label="Old">{dollars(update.oldPrice)}</TD>
-                <TD nums data-label="New">{dollars(update.newPrice)}</TD>
-                <TD nums data-label="Change">{percent(update.changePercent, 1)}</TD>
-                <TD data-label="Source">{spaced(update.sourceType) || "—"}</TD>
-                <TD nums data-label="Confidence">{percent(update.confidence == null ? null : update.confidence * 100, 0)}</TD>
-                <TD data-label="Reason">{update.approvalReason || "—"}</TD>
-                <TD nums data-label="Captured">{update.capturedAt ? formatETDate(new Date(update.capturedAt)) : "—"}</TD>
-              </TR>
-            ))}
-          </TBody>
-        </Table>
-      </Card>
-    </section>
-  );
+  return { ...state, load };
 }

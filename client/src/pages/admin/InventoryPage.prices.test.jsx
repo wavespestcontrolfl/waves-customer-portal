@@ -16,16 +16,21 @@ const VENDOR = {
   mappedProducts: 3, verifiedMappings: 1, currentPrices: 2, bestPrices: 1, pendingApprovals: 0, nextAction: 'Needs mapping',
 };
 let updates;
+let refusal;
+let approvalsRead;
 beforeEach(() => {
   updates = [];
+  refusal = null;
+  approvalsRead = async () => reply({});
   vi.stubGlobal('localStorage', { getItem: () => 'synthetic-test' });
   vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
     const path = String(url);
-    if (opts.method) return reply({ message: 'Done', imported: 1, rowsReceived: 1 });
+    if (opts.method) return refusal || reply({ message: 'Done', imported: 1, rowsReceived: 1 });
     if (path.endsWith('/inventory/vendors')) return reply({ vendors: [{ id: 'v1', name: 'Synthetic Vendor', type: 'distributor', active: true, hasCredentials: true }] });
     if (path.endsWith('/inventory/stats')) return reply({ approvals: { pending: 3 } });
     if (path.endsWith('/price-sync/vendors')) return reply({ vendors: [VENDOR] });
     if (path.endsWith('/price-sync/needs-mapping')) return reply({ products: [{ id: 'p1', name: 'Synthetic bait' }, { id: 'p2', name: 'Synthetic gel' }] });
+    if (path.includes('/inventory/approvals?')) return approvalsRead();
     if (path.endsWith('/price-sync/review-queue')) return reply({ approvals: updates });
     return reply({});
   }));
@@ -81,17 +86,55 @@ test('an old Prices link opens Vendors, where one card holds the login and the p
   expect(sub.getAllByRole('button').map((tab) => tab.textContent)).toEqual(['All vendors', 'Approvals (3)', 'Needs mapping', 'Price match']);
 });
 
-test('Approvals also lists the vendor price updates, view only, and leaves them out when there are none', async () => {
-  updates = [{ id: 'e1', productName: 'Synthetic bait', vendorName: 'Synthetic Vendor', oldPrice: 8, newPrice: 10, changePercent: 25, sourceType: 'manual_csv', confidence: 0.9 }];
+const UPDATE = { id: 'e1', productName: 'Synthetic bait', vendorName: 'Synthetic Vendor', category: 'Bait', oldPrice: 8, newPrice: 10, changePercent: 25,
+  pack: '2.5 gal', savedPrice: 8, savedPack: '1 gal', unitChange: { percent: -50, unit: 'gallon' }, sourceUrl: 'https://vendor.example/item', approvalReason: 'Vendor price report' };
+const decisions = () => fetch.mock.calls.filter(([, opts]) => opts?.method === 'POST').map(([url]) => String(url).split('/admin/inventory/')[1]);
+
+test('a vendor price update shows its pack and source, and a double tap on Approve decides it once', async () => {
+  updates = [UPDATE];
   open('approvals');
-  const table = await screen.findByRole('table', { name: 'Vendor price updates' });
-  expect(table).toHaveTextContent('$10.00');
-  expect(within(table).queryByRole('button')).not.toBeInTheDocument();
-  cleanup();
+  const list = within((await screen.findByRole('heading', { name: 'Vendor price updates' })).closest('section'));
+  expect(list.getByRole('heading', { name: 'Synthetic Vendor' })).toBeInTheDocument();
+  for (const text of ['$8.00 · 1 gal', '$10.00 · 2.5 gal', '50% less per gallon than the saved price']) expect(list.getByText(text)).toBeInTheDocument();
+  expect(list.getByRole('link', { name: /Price page/ })).toHaveAttribute('href', 'https://vendor.example/item');
+  expect(screen.queryByText('No pending approvals')).not.toBeInTheDocument();
+  const statsReads = () => fetch.mock.calls.filter(([url]) => String(url).endsWith('/inventory/stats')).length;
+  const before = statsReads();
   updates = [];
-  open('approvals');
+  fireEvent.click(list.getByRole('button', { name: 'Approve' }));
+  fireEvent.click(list.getByRole('button', { name: 'Approve' }));
   expect(await screen.findByText('No pending approvals')).toBeInTheDocument();
-  expect(screen.queryByText(/Vendor price updates/)).not.toBeInTheDocument();
+  expect(decisions()).toEqual(['price-sync/review-queue/e1/approve']);
+  expect(statsReads()).toBe(before + 1);
+});
+
+test('Reject sends a rejection, and an update decided elsewhere says so and leaves the list', async () => {
+  updates = [UPDATE, { ...UPDATE, id: 'e2', productName: 'Synthetic gel' }];
+  open('approvals');
+  await screen.findByText('Synthetic gel');
+  updates = [updates[1]];
+  fireEvent.click(screen.getAllByRole('button', { name: 'Reject' })[0]);
+  await waitFor(() => expect(screen.queryByText('Synthetic bait')).not.toBeInTheDocument());
+  expect(decisions()).toEqual(['price-sync/review-queue/e1/reject']);
+  refusal = { ok: false, status: 409, json: async () => ({ error: 'Already decided' }) };
+  updates = [];
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+  expect(await screen.findByText('Failed: Already decided')).toBeInTheDocument();
+  expect(await screen.findByText('No pending approvals')).toBeInTheDocument();
+});
+
+test.each([
+  ['fails', async () => ({ ok: false, status: 500, json: async () => ({ error: 'synthetic failure' }) })],
+  ['is slow', () => new Promise(() => {})],
+])('a vendor price update can still be approved when the approvals read %s', async (_, read) => {
+  approvalsRead = read;
+  updates = [UPDATE];
+  open('approvals');
+  await screen.findByRole('heading', { name: 'Vendor price updates' });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+  await waitFor(() => expect(decisions()).toEqual(['price-sync/review-queue/e1/approve']));
 });
 
 test('an export shows the file to copy', async () => {

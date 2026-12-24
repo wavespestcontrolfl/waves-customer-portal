@@ -28,7 +28,7 @@ import VendorCancellationDialog from "../../components/admin/VendorCancellationD
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import { OrderAddCard } from "./InventoryOrderSection";
 import { editAmount, UsageForm, UsageLines, UsageServiceCard } from "./InventoryUsageSection";
-import { MappingTab, VendorPriceUpdates, VendorsTab } from "./InventoryVendorsSection";
+import { MappingTab, PriceChangeCard, useVendorPriceUpdates, VendorPriceUpdates, VendorsTab } from "./InventoryVendorsSection";
 import "./inventoryCompact.css";
 import { lazyPanel } from "../../components/LazyPanel";
 import {
@@ -43,6 +43,7 @@ import {
   ProductStock,
   UnitSelect,
   adminFetch,
+  safeExternalHref,
   unitText,
 } from "./inventoryCompactHelpers";
 import ProductPhoto, { BesideProductPhoto } from "../../components/ProductPhoto";
@@ -76,14 +77,6 @@ import {
 } from "../../components/ui";
 import useIsMobile from "../../hooks/useIsMobile";
 import { formatETDate, formatETDateOnly } from "../../lib/timezone";
-function safeExternalHref(value) {
-  try {
-    const url = new URL(String(value || ""));
-    return ["http:", "https:"].includes(url.protocol) ? url.href : null;
-  } catch {
-    return null;
-  }
-}
 function formatMoney(value, decimals = 2) {
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) return "—";
@@ -275,7 +268,7 @@ const PLAIN_TABS = {
   registry: RegistryTab,
   vendors: VendorsTab,
   "price-match": PriceMatchPage,
-  approvals: (props) => <><ApprovalsTab {...props} /><VendorPriceUpdates /></>,
+  approvals: ApprovalsSection,
   limits: ReorderLimitsTab,
   "unit-review": UnitReviewTab,
 };
@@ -3070,7 +3063,19 @@ function RegistryTab({ showToast }) {
 // ══════════════════════════════════════════════════════════════
 // The pending queue pages 100 at a time; the header card counts all of them.
 const APPROVALS_PER_PAGE = 100;
-function ApprovalsTab({ showToast, onUpdate }) {
+// Two lists with their own reads: one that fails or is slow never hides the other.
+function ApprovalsSection({ showToast, onUpdate }) {
+  const { updates, error, load } = useVendorPriceUpdates();
+  return (
+    <>
+      <ApprovalsTab showToast={showToast} onUpdate={onUpdate} hideEmpty={updates.length > 0 || Boolean(error)} />
+      {error && <LoadRetry what="vendor price updates" error={error} onRetry={load} />}
+      {updates.length > 0 && <VendorPriceUpdates updates={updates} onReload={load} showToast={showToast} onUpdate={onUpdate} />}
+    </>
+  );
+}
+
+function ApprovalsTab({ showToast, onUpdate, hideEmpty }) {
   const [approvals, setApprovals] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -3199,52 +3204,20 @@ function ApprovalsTab({ showToast, onUpdate }) {
           <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleBulk("approve")}>Approve selected</Button>
         </Card>
       )}
-      {approvals.length === 0 ? (
+      {approvals.length === 0 ? !hideEmpty && (
         <Card className="mb-3 p-4 text-ui-body text-ink-secondary">
           No pending approvals
         </Card>
       ) : (
-        <div className="grid gap-[8px]">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] gap-3">
           {approvals.map((a) => {
-            const pct =
-              a.price_change_pct ||
-              (Number(a.old_price) > 0
-                ? (((a.new_price - a.old_price) / a.old_price) * 100).toFixed(1)
-                : null);
-            const isUp = pct > 0;
-            const source = safeExternalHref(a.source_url);
             return (
-              <Card key={a.id} className="grid gap-3 p-4">
-                <div className="flex items-start gap-3 text-ui-body text-zinc-900">
-                  <Checkbox
-                    aria-label={`Select ${a.product_name} from ${a.vendor_name}`}
-                    checked={selected.has(a.id)}
-                    onChange={() => toggleSel(a.id)}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="font-medium">{a.product_name}</div>
-                    <div className="text-ink-secondary"><BrandName name={a.vendor_name} /> · {a.category}</div>
-                    {a.notes && <div>{a.notes}</div>}
-                    {source && (
-                      <a href={source} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center underline underline-offset-2">
-                        Price page ↗
-                      </a>
-                    )}
-                  </div>
-                  <div className="text-right u-nums">
-                    {Number(a.old_price) > 0 && (
-                      <div className="text-ink-secondary line-through">${parseFloat(a.old_price).toFixed(2)}</div>
-                    )}
-                    <div className="font-semibold">${parseFloat(a.new_price).toFixed(2)}</div>
-                    {a.new_quantity && <div className="text-ink-secondary">{a.new_quantity}</div>}
-                    {pct !== null && <Badge tone={isUp ? "warn" : "neutral"}>{isUp ? "+" : ""}{pct}%</Badge>}
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleAction(a.id, "reject")}>Reject</Button>
-                  <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleAction(a.id, "approve")}>Approve</Button>
-                </div>
-              </Card>
+              <PriceChangeCard key={a.id} disabled={deciding} onDecide={(action) => handleAction(a.id, action)}
+                select={<Checkbox aria-label={`Select ${a.product_name} from ${a.vendor_name}`} checked={selected.has(a.id)} onChange={() => toggleSel(a.id)} />}
+                change={{
+                  productName: a.product_name, vendorName: a.vendor_name, category: a.category, notes: a.notes, sourceUrl: a.source_url,
+                  newPrice: a.new_price, pack: a.new_quantity, savedPrice: a.savedPrice, savedPack: a.savedPack, unitChange: a.unitChange,
+                }} />
             );
           })}
         </div>
