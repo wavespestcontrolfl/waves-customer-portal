@@ -12,6 +12,10 @@
  *   PUT    /api/admin/push/preferences            — bulk update prefs
  *   GET    /api/admin/push/alert-settings         — this login's alerts and what it picked
  *   PUT    /api/admin/push/alert-settings         — save one pick { id, level }
+ *   GET    /api/admin/push/spoken                 — spoken alerts in the glasses: on/off, and today's list
+ *   PUT    /api/admin/push/spoken                 — turn them on or off
+ *   POST   /api/admin/push/spoken/receipts        — what this user's iPhone did with each one
+ *   PUT    /api/admin/push/spoken/:id/not-useful  — mark one not useful
  *   POST   /api/admin/push/test                    — fire a test notification to current user
  */
 const express = require('express');
@@ -25,6 +29,7 @@ const {
 } = require('../services/notification-bell-policy');
 const { readAlertSettings, saveAlertChoice } = require('../services/alert-choices');
 const PushService = require('../services/push-notifications');
+const spokenPush = require('../services/spoken-alert-push');
 const { STAFF_APP_BUNDLE_ID } = require('../services/apns');
 const {
   adminAuthenticate,
@@ -189,7 +194,7 @@ const SIGN_UP_ID = /^[A-Za-z0-9-]{8,64}$/;
 
 async function nativeSubscribe(req, res, next) {
   try {
-    const { token, environment, reg, clearsAlerts } = req.body || {};
+    const { token, environment, reg, clearsAlerts, speaks } = req.body || {};
     if (typeof token !== 'string' || !DEVICE_TOKEN.test(token)) {
       return res.status(400).json({ error: 'device token required' });
     }
@@ -214,7 +219,7 @@ async function nativeSubscribe(req, res, next) {
         role: technician.role,
         platform: 'ios',
         device_token: token,
-        subscription_data: JSON.stringify({ token, topic: STAFF_APP_BUNDLE_ID, environment, reg, clears_alerts: clearsAlerts === true || undefined,
+        subscription_data: JSON.stringify({ token, topic: STAFF_APP_BUNDLE_ID, environment, reg, clears_alerts: clearsAlerts === true || undefined, speaks: speaks === true || undefined,
           session_exp: sessionExp ?? undefined, session_jti: req.staffToken?.jti, session_sid: req.staffToken?.sid }),
         device_info: 'Waves Admin (iPhone)',
         active: true,
@@ -242,6 +247,37 @@ router.post('/native-subscribe', nativeSubscribe);
 router.post('/handled-alerts', async (req, res, next) => {
   try { res.json({ handled: await require('../services/shown-alerts').handledAlerts(req.technicianId, req.body?.keys) }); }
   catch (err) { next(err); }
+});
+
+// Spoken alerts in the glasses, each staff member's own (services/spoken-alert-push.js).
+router.get('/spoken', async (req, res, next) => {
+  try { res.json(await spokenPush.speechSettings(req.technicianId)); } catch (err) { next(err); }
+});
+
+router.put('/spoken', async (req, res, next) => {
+  try {
+    if (typeof req.body?.on !== 'boolean') return res.status(400).json({ error: 'on must be true or false' });
+    await spokenPush.setOn(req.technicianId, req.body.on);
+    return res.json({ ok: true, on: req.body.on });
+  } catch (err) { return next(err); }
+});
+
+router.post('/spoken/receipts', async (req, res, next) => {
+  try {
+    // The app keeps at most this many. A longer list is refused whole: the page tells the phone to forget what was saved.
+    const receipts = req.body?.receipts;
+    if (!Array.isArray(receipts) || receipts.length > spokenPush.RECEIPTS_MAX) return res.status(400).json({ error: `receipts must be a list of at most ${spokenPush.RECEIPTS_MAX}` });
+    await spokenPush.saveReceipts(req.technicianId, receipts);
+    return res.json({ ok: true });
+  } catch (err) { return next(err); }
+});
+
+router.put('/spoken/:id/not-useful', async (req, res, next) => {
+  try {
+    if (!spokenPush.UUID_RE.test(req.params.id) || typeof req.body?.notUseful !== 'boolean') return res.status(400).json({ error: 'notUseful must be true or false' });
+    const updated = await spokenPush.markNotUseful(req.technicianId, req.params.id, req.body.notUseful);
+    return updated ? res.json({ ok: true }) : res.status(404).json({ error: 'Not found' });
+  } catch (err) { return next(err); }
 });
 
 // Sign-out on Waves Admin: the page releases this device's sign-up before its
@@ -325,8 +361,9 @@ function rowUpdatedAtMs(row) {
 // rows (values + updated_at timestamps). Every accepted save advances
 // updated_at strictly past the prior max so even re-saving identical values
 // invalidates an earlier timed-out request carrying the old expectedVersion.
+// The spoken alerts line has its own switch (PUT /spoken), so it never makes this page's Save stale.
 function preferencesVersion(rows) {
-  const canonical = (rows || [])
+  const canonical = (rows || []).filter((r) => r.trigger_key !== spokenPush.PREFERENCE_KEY)
     .map((r) => `${r.trigger_key}:${r.push_enabled ? 1 : 0}:${r.bell_enabled ? 1 : 0}:${r.sound_enabled ? 1 : 0}:${rowUpdatedAtMs(r)}`)
     .sort()
     .join('|');

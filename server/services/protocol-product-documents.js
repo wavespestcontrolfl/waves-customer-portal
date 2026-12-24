@@ -29,6 +29,8 @@ const labelPages = [
     'https://www3.epa.gov/pesticides/chem_search/ppls/091234-00401-20251216.pdf', [['Indoor uses', 7], ['Outdoor uses', 10]]],
   ['Taurus SC', '53883-279', 'SC',
     'https://www.controlsolutionsinc.com/hubfs/Specimen%20Labels/Specimen-Taurus%20SC-53883-279.pdf', [['Perimeter', 13]]],
+  ['Navigator SC', '93182-23', 'SC',
+    'https://www3.epa.gov/pesticides/chem_search/ppls/093182-00023-20240708.pdf', [['Pre-construction', 9], ['Post-construction', 10], ['Perimeter', 19]]],
   ['Tekko Pro IGR', '53883-335', 'emulsifiable concentrate',
     'https://www3.epa.gov/pesticides/chem_search/ppls/053883-00335-20250522.pdf', [['Cockroaches', 8], ['Flying insects', 11]]],
   ['Artavia 2 SC (Azoxy)', '91234-74', 'SC',

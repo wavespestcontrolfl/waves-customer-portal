@@ -68,9 +68,9 @@ function MosquitoForm(props) {
   const products = useProductRows(ctx);
   const { rows, active } = products;
   const fromYard = tankGallons(ctx.yardSqft);
-  const state = useTermiteForm({ service, initial: { water: '', gallons: String(fromYard || ''), dunks: '1' }, readNote: readMosquitoNote });
+  const state = useTermiteForm({ service, initial: { water: '', gallons: String(fromYard || ''), gallonsTyped: false, dunks: '1' }, readNote: readMosquitoNote });
   const { form, setField, heard } = state;
-  const { water, gallons, dunks } = form;
+  const { water, gallons, gallonsTyped, dunks } = form;
   const picker = useProductPicker({ products: ctx.products, commonProducts: [], rows, locked: locked || dictationPending, isMobile, onFullForm, onPick: products.addProduct });
   const yardSqft = Number(gallons) === fromYard ? ctx.yardSqft : null;
 
@@ -82,7 +82,7 @@ function MosquitoForm(props) {
       state={state}
       missing={missingAnswer(water, active, form)}
       reminder={reminderFor({ water, active, heard })}
-      record={() => mosquitoRecord({ typed: ctx.typed, water, rows: active, gallons, dunks, yardSqft, heard })}
+      record={() => mosquitoRecord({ typed: ctx.typed, water, rows: active, gallons, gallonsTyped, dunks, yardSqft, heard })}
       summary={active.map((row) => row.name).join(', ') || 'Mosquito visit'}
       applicationsRecorded={active.length > 0}
       picker={picker}
@@ -125,7 +125,7 @@ function ProductsSection({ products, form, fromYard, yardSqft, locked, picker, s
       {has('tank') && yardSqft && <p className="tech-visit-muted">{`From the property: ${yardSqft.toLocaleString('en-US')} sq ft of yard, ${form.gallons} gallons`}</p>}
       {boxes.length > 0 && (
         <div className="tech-visit-tile-grid">
-          {boxes.map((box) => <AmountBox key={box.key} label={box.label} mode={box.mode} value={form[box.key]} locked={locked} onChange={(value) => setField(box.key, value)} />)}
+          {boxes.map((box) => <AmountBox key={box.key} label={box.label} mode={box.mode} value={form[box.key]} locked={locked} onChange={(value) => { setField(box.key, value); if (box.key === 'gallons') setField('gallonsTyped', true); }} />)}
         </div>
       )}
       {offersEdit && <Button type="button" variant="secondary" className="tech-visit-action" disabled={locked} onClick={() => setEditing(true)}>Used a different amount</Button>}

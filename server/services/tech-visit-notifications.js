@@ -51,6 +51,7 @@ const { isAssignable } = require('./technician-eligibility');
 const { parseETDateTime, TZ, etParts, etDateString } = require('../utils/datetime-et');
 const { VOICE_AGENT_BOOKING_SOURCE_ACTION } = require('./call-booking-source-actions');
 const { awaitingCustomerPick } = require('./scheduling/self-serve-notice');
+const { NOTICES_URL, visitAlertUrl } = require('./field-links');
 
 const GATE = 'GATE_TECH_VISIT_NOTIFICATIONS';
 // Auto-dispatch moves many visits in one nightly run. Its cards are written
@@ -302,8 +303,12 @@ function trackingPushTitle(promisedWindow, name = null) {
   if (!(Date.parse(promisedWindow?.end_at) > Date.now())) return 'Arrival window passed';
   return name ? `Leave now for ${name}` : 'Leave now for your visit';
 }
-function trackingPushUrl(visitId) {
-  return visitId ? `/admin/today?alertVisit=${encodeURIComponent(visitId)}` : '/admin/today';
+function trackingPushUrl(visitId, promisedWindow = null) {
+  return visitAlertUrl(visitId, etDateString(new Date(promisedWindow?.start_at || Date.now())), 'arrival');
+}
+// A visit still on the route opens on its day. One moved off or cancelled has nothing to open: its card says what happened.
+function visitPushUrl(kind, visitId, parts) {
+  return ON_ROUTE_KINDS.has(kind) ? visitAlertUrl(visitId, parts?.date) : NOTICES_URL;
 }
 
 // A push's detail lines stay well inside the providers' 4 KB payload (APNs,
@@ -659,7 +664,7 @@ async function pushCard(notice, { checkCurrent = null, liveBody = null, failClos
     const push = {
       title: notice.pushTitle,
       body: notice.pushBody || '',
-      url: notice.url || '/tech',
+      url: notice.url || NOTICES_URL,
       tag: `visit-${notice.visitId}`,
       priority: 'high',
       techAlert: notice.kind ? `tech_visit_${notice.kind}` : 'tech_leave_now', // no kind = the detector's tracking notice
@@ -722,7 +727,8 @@ async function deliver(notices) {
       const card = await writeCard(n);
       // A push that goes out now says what its card was just written with.
       if (card) {
-        written.push({ ...n, cardId: card.id || null, pushBody: fitBody(pushDetail(partsFromCard(card.payload, n.kind))),
+        const parts = partsFromCard(card.payload, n.kind);
+        written.push({ ...n, cardId: card.id || null, pushBody: fitBody(pushDetail(parts)), url: visitPushUrl(n.kind, n.visitId, parts),
           previousWhen: card.payload.previous_when || null });
       }
       else dropped += 1;
@@ -993,7 +999,7 @@ async function flushHeldAutoDispatchPushes({ runId = null, tag }) {
       delivered = heldPushDelivered(await PushService.sendToAdminUser(technicianId, {
         title: `Auto-dispatch moved ${n} visit${n === 1 ? '' : 's'}`,
         body: '',
-        url: '/admin/today',
+        url: NOTICES_URL,
         tag,
         priority: 'high',
         techAlert: 'tech_visit_rescheduled',
@@ -1163,12 +1169,12 @@ function bundleDetail(plan) {
 function bundlePush(plan) {
   const named = plan.every((notice) => !notice.unverified);
   if (plan.length === 1) {
-    return { title: plan[0].pushTitle, body: named ? fitBody(pushDetail(plan[0].parts)) : '', url: '/tech', tag: `visit-${plan[0].visitId}`, priority: 'high' };
+    return { title: plan[0].pushTitle, body: named ? fitBody(pushDetail(plan[0].parts)) : '', url: visitPushUrl(plan[0].kind, plan[0].visitId, plan[0].parts), tag: `visit-${plan[0].visitId}`, priority: 'high' };
   }
   return {
     title: bundleTitle(plan.map((notice) => notice.kind)),
     body: named ? fitBody(bundleDetail(plan)) : '',
-    url: '/admin/today',
+    url: NOTICES_URL,
     tag: `route-changes-${[...plan].map((notice) => String(notice.cardId)).sort()[0]}`,
     priority: 'high',
   };
@@ -1373,7 +1379,7 @@ function trackingNoticeMeta({ row, technicianId, visitId, stage, payload }) {
     promisedStartAt: promisedWindow ? promisedWindow.start_at || null : null,
     pushTitle: trackingPushTitle(promisedWindow),
     pushBody: trackingPushBody({ name: p.customer_full_name || null, service: p.service_type || null, when: p.when || null }),
-    url: trackingPushUrl(visitId),
+    url: trackingPushUrl(visitId, promisedWindow),
     cardId: (typeof row === 'object' ? row.id : row) || null,
   };
 }

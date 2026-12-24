@@ -307,10 +307,10 @@ async function logMileage({
         .returning('*');
     }
 
-    // Update vehicle current_miles
+    // A trip logged late carries an older reading: the truck's miles never go down for it.
     await db('equipment')
       .where('id', vehicleId)
-      .update({ current_miles: odometerEnd, updated_at: db.fn.now() });
+      .update({ current_miles: db.raw('GREATEST(COALESCE(current_miles, 0), ?::int)', [parseInt(odometerEnd, 10)]), updated_at: db.fn.now() });
 
     logger.info(`${tag} Logged ${totalMiles} miles for ${vehicleId} on ${logDate}`);
     return result;

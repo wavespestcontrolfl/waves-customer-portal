@@ -2262,6 +2262,8 @@ async function dispatchPasses({ conn, notify, adapters, now, env, onlyAdapters =
 }
 
 // Cart orders after the morning's own. A store that already failed this run is not asked again for them.
+const automaticPasses = async (cartOnly, args) => (cartOnly ? { results: [], seen: new Set(), runLevelError: null } : dispatchPasses(args));
+
 async function withCartOrders(passes, { adapters, conn, notify, env, onlyAdapters }) {
   if (passes.runLevelError) return passes;
   try {
@@ -2293,8 +2295,8 @@ function runProblems({ results, recovered, bellsPending, staleAlertError = null,
 
 // onlyAdapters + reconcile:false = the Mac runner (scripts/siteone-mac-order-run.js): it dispatches
 // only its own vendor's requests and leaves reconciliation (stale claims, bells that never landed) to
-// the server's 6:10 run, which owns it for every vendor.
-async function runVendorOrderDispatch({ conn = db, notify = null, adapters = null, now = new Date(), env = process.env, onlyAdapters = null, reconcile = true } = {}) {
+// the server's 6:10 run, which owns it for every vendor. cartOnly: what nobody tapped is not even looked at.
+async function runVendorOrderDispatch({ conn = db, notify = null, adapters = null, now = new Date(), env = process.env, onlyAdapters = null, reconcile = true, cartOnly } = {}) {
   // Reconciliation runs BEFORE and REGARDLESS of the gate: a 'placing' claim
   // the dispatcher died on, or a park whose bell never sent, is an order that
   // may already exist at the vendor — killing the lane must surface it, not
@@ -2315,7 +2317,8 @@ async function runVendorOrderDispatch({ conn = db, notify = null, adapters = nul
     catch (err) { staleAlertError = err.message; logger.error(`[order-dispatch] open-request alerts: ${err.message}`); }
   }
   const gated = !gateEnvValue(GATE);
-  const { results, seen, runLevelError } = await withCartOrders(await dispatchPasses({ conn, notify, adapters, now, env, onlyAdapters }), { conn, notify, adapters, env, onlyAdapters });
+  const automatic = await automaticPasses(cartOnly, { conn, notify, adapters, now, env, onlyAdapters });
+  const { results, seen, runLevelError } = await withCartOrders(automatic, { conn, notify, adapters, env, onlyAdapters });
   const bellsPending = [...new Set([...bells.pending, ...results.flatMap((r) => r.bellsPending || (r.bellPending ? [r.ledgerId] : []))])];
   logger.info(`[order-dispatch] ${results.filter((r) => r.status === 'placed').length} placed, ${results.filter((r) => r.status === 'needs_review').length} parked, ${results.filter((r) => r.status === 'failed').length} failed, ${results.filter((r) => r.skipped).length} skipped of ${seen.size}; ${bells.rung.length} bells re-rung, ${bellsPending.length} pending`);
   if (runLevelError) throw runLevelError;

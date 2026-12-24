@@ -193,6 +193,24 @@ describe('dictation-word-bank strict source allow-list and extraction', () => {
     expect(warnLines.join(' ')).not.toContain('Quinocarb');
   });
 
+  test('the 2,000-word cap never drops one of the owner\'s own words, and still holds', async () => {
+    const ownerWords = Object.values(require('../config/dictation-curated-terms.json').domains).flat();
+    // 2,500 rare words, each said by two sources, so every one of them outranks a word only the owner listed.
+    const letters = (n) => [0, 1, 2].map((i) => String.fromCharCode(97 + (Math.floor(n / 26 ** i) % 26))).join('');
+    const corpus = Array.from({ length: 2500 }, (_, n) => `Zyx${letters(n)}qov`).join(' ');
+    const knowledgeConnectors = {
+      CONNECTORS: ['kb', 'product_label'].map((source) => ({ source, load: async () => [{ sourceId: source, title: 'T', content: corpus }] })),
+      loadCorpus: async (c) => c.load(),
+    };
+    const bank = await buildDictationWordBank(makeWordBankKnex(), { knowledgeConnectors });
+    const keys = new Set(bank.terms.map((t) => t.key));
+    expect(ownerWords.filter((word) => !keys.has(word.toLowerCase()))).toEqual([]);
+    expect(bank.terms).toHaveLength(2000);
+    // The other words still fill the rest of the room, best first.
+    expect(bank.terms.filter((t) => t.key.startsWith('zyx')).length).toBeGreaterThan(1000);
+    expect(keys.has('examplex')).toBe(true);
+  });
+
   test('shortSpokenProductNames puts display name and short alias ahead of full packaging title', () => {
     const names = shortSpokenProductNames(
       { name: 'Zetafix SC Termiticide/Insecticide 78 oz', display_name: 'Zetafix SC' },

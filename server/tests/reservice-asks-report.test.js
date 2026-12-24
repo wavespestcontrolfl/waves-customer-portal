@@ -308,6 +308,90 @@ describe('reserviceAsksReport builder', () => {
   });
 });
 
+describe('the pest lead: headline, rows with the why, dated steps', () => {
+  const ROWS = [
+    { product_id: 'fc', product_name: 'Onslaught Fastcap', epa_reg_number: '1021-2574', product_category: 'insecticide' },
+    { product_id: 'les', product_name: 'LESCO 90/10 Nonionic Surfactant', product_category: 'adjuvant' },
+    { product_id: 'tau', product_name: 'Taurus SC', product_category: 'insecticide' },
+    { product_id: 'gel', product_name: 'Advion Ant Bait Gel', product_category: 'insecticide' },
+    { product_id: 'x', product_name: 'Unreviewed Product', product_category: 'insecticide' },
+  ];
+  const lead = (pests, productIds, extra = {}) => {
+    on();
+    process.env.GATE_REPORT_PRODUCT_COPY = 'true';
+    const asks = frozen([item({ pests, ...extra })], { 'text:1': { answer: 'treated', productIds } });
+    return buildReserviceAsksReport(service(asks, { service_date: '2026-12-23' }), { block: BLOCK, products: ROWS });
+  };
+
+  test('spiders and Onslaught FastCap: says the pest, the label and how it works; the spreader is never "treated with"', () => {
+    const report = lead(['Spiders'], ['les', 'fc']);
+    expect(report.headline).toBe('we came back for the spiders');
+    expect(report.items).toEqual([{
+      label: 'You told us · Oct 30',
+      words: '“Ants are back in the kitchen.”',
+      line: 'We treated for spiders with Onslaught FastCap.',
+      why: { title: 'Why Onslaught FastCap', text: expect.stringMatching(/^It’s made for spiders, and spiders are listed on its EPA label\.\nIt does two jobs\. .*a spider that crosses one days later.*\nWe mixed in LESCO 90\/10, /) },
+    }]);
+    expect(report.expectationSteps.map((step) => step.when)).toEqual(['Next few days', 'By January 6', 'After January 6']);
+    expect(report.expectationSteps[1].text).toMatch(/A slow spider/);
+  });
+
+  test('the copy follows the pest named, whatever it is', () => {
+    expect(lead(['Ghost ants'], ['gel']).items[0].line).toBe('We treated for ghost ants with Advion Ant Bait Gel.');
+    // The Taurus label lists ants only by species, so "ants" gets how it works and no label sentence.
+    const ants = lead(['Ants'], ['tau']).items[0];
+    expect(ants.line).toBe('We treated for ants with Taurus SC.');
+    expect(ants.why.text).toMatch(/^Ants can’t detect it/);
+    expect(lead(['Roaches'], ['fc']).items[0].why.text).toMatch(/^Roaches are listed on its EPA label\./);
+    expect(lead(['Ants', 'Spiders'], ['tau', 'fc']).items[0].why.title).toBe('Why these products');
+  });
+
+  test('a pest the label does not cover is never claimed: the product alone, no why, general steps', () => {
+    for (const [pests, ids] of [[['Fire ants'], ['fc']], [['Mice'], ['fc']], [['Spiders'], ['x']]]) {
+      const report = lead(pests, ids);
+      expect(report.items[0].line).toMatch(/^We treated with /);
+      expect(report.items[0].why).toBeNull();
+      expect(report.expectationSteps[0].text).toMatch(/can take several days/);
+    }
+    const { headline, items, expectationSteps, stillSeeing } = lead(['Scorpions'], ['fc']);
+    expect(JSON.stringify({ headline, items, expectationSteps, stillSeeing })).not.toMatch(/scorpion/i);
+  });
+
+  test('several asks count, the same why prints once, and only treated asks add steps', () => {
+    on();
+    process.env.GATE_REPORT_PRODUCT_COPY = 'true';
+    const items = ['a', 'b', 'c'].map((id) => item({ id, pests: ['Spiders'], kind: id === 'c' ? 'question' : 'problem' }));
+    const asks = frozen(items, { a: { answer: 'treated', productIds: ['fc'] }, b: { answer: 'treated', productIds: ['fc'] }, c: { answer: 'noted' } });
+    const report = buildReserviceAsksReport(service(asks), { block: BLOCK, products: ROWS });
+    expect(report.headline).toBe('we came back for the 3 things you sent us');
+    expect(report.items.map((row) => Boolean(row.why))).toEqual([true, false, false]);
+    expect(report.items[2].label).toBe('You asked · Oct 30');
+    const noted = buildReserviceAsksReport(service(frozen([item()], { 'text:1': { answer: 'noted' } })), { block: BLOCK, products: ROWS });
+    expect(noted.expectationSteps).toEqual([]);
+  });
+
+  test('every reviewed why and step passes the customer-copy screens; the wording gate off drops the why; lawn has no lead', () => {
+    on();
+    const { RESERVICE_WHY_COPY, RESERVICE_STEP_COPY } = require('../config/reservice-why-copy');
+    const { findReportProductCopyEntry } = require('../config/report-product-copy');
+    const { passesReportCopyScreen } = require('../services/service-report/report-product-copy');
+    const { customerCopyViolations } = require('../services/service-report/technician-report-copy');
+    const words = { many: 'spiders', one: 'a spider', noun: 'spider', few: 'a spider or two' };
+    for (const [name, why] of Object.entries(RESERVICE_WHY_COPY)) {
+      expect(findReportProductCopyEntry({ name })?.names[0]).toBe(name);
+      expect([name, passesReportCopyScreen(why.works(words)), customerCopyViolations(why.works(words))]).toEqual([name, true, []]);
+    }
+    for (const step of Object.values(RESERVICE_STEP_COPY)) {
+      expect(customerCopyViolations(step.soon(words))).toEqual([]);
+      expect(customerCopyViolations(step.later(words))).toEqual([]);
+    }
+    delete process.env.GATE_REPORT_PRODUCT_COPY;
+    const asks = frozen([item({ pests: ['Spiders'] })], { 'text:1': { answer: 'treated', productIds: ['fc'] } });
+    expect(buildReserviceAsksReport(service(asks), { block: BLOCK, products: ROWS }).items[0].why).toBeNull();
+    expect(buildReserviceAsksReport(service({ ...asks, lane: 'lawn' }), { block: BLOCK, products: ROWS })).not.toHaveProperty('items');
+  });
+});
+
 describe('PDF cache key and render fence', () => {
   const asks = frozen([item()], { 'text:1': { answer: 'noted' } });
   const member = service(asks, { service_tier: 'Gold', service_tier_source: 'manual' });
@@ -330,11 +414,11 @@ describe('PDF cache key and render fence', () => {
     on();
     process.env.GATE_RESERVICE_REPORT_COPY = 'true';
     process.env.GATE_RESERVICE_REPORT_CARD = 'true';
-    expect(await reserviceReportPdfSignature(member, { knex: null })).toBe('-rs2nt-ras1');
-    expect(reserviceReportRenderedSignature({ reserviceReport: block, reserviceAsksReport: { version: 1 } }, member)).toBe('-rs2nt-ras1');
+    expect(await reserviceReportPdfSignature(member, { knex: null })).toBe('-rs2nt-ras2');
+    expect(reserviceReportRenderedSignature({ reserviceReport: block, reserviceAsksReport: { version: 1 } }, member)).toBe('-rs2nt-ras2');
     process.env.GATE_REPORT_PRODUCT_COPY = 'true';
-    expect(await reserviceReportPdfSignature(member, { knex: null })).toBe('-rs2nt-ras1p');
-    expect(reserviceReportRenderedSignature({ reserviceReport: block, reserviceAsksReport: { version: 1 } }, member)).toBe('-rs2nt-ras1p');
+    expect(await reserviceReportPdfSignature(member, { knex: null })).toBe('-rs2nt-ras2p');
+    expect(reserviceReportRenderedSignature({ reserviceReport: block, reserviceAsksReport: { version: 1 } }, member)).toBe('-rs2nt-ras2p');
   });
 
   test('gate on but this record has no freeze: the card keys are untouched', async () => {
@@ -360,8 +444,8 @@ describe('PDF cache key and render fence', () => {
   test('copy gate off: the asks part stands alone on both sides', async () => {
     on();
     delete process.env.GATE_RESERVICE_REPORT_COPY;
-    expect(await reserviceReportPdfSignature(member, { knex: null })).toBe('-ras1');
-    expect(reserviceReportRenderedSignature({ reserviceAsksReport: { version: 1 } }, member)).toBe('-ras1');
+    expect(await reserviceReportPdfSignature(member, { knex: null })).toBe('-ras2');
+    expect(reserviceReportRenderedSignature({ reserviceAsksReport: { version: 1 } }, member)).toBe('-ras2');
     expect(reserviceReportRenderedSignature({}, member)).toBe('');
   });
 

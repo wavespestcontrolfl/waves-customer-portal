@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultApplicationMethodForLine, resolveRatePrefill } from './product-rate-prefill';
+import { productForVisit } from './taurus-yearly-limit';
 
 // The catalog keeps a label's own mL figure (migration 20260816000010: five
 // Arborjet rows in ml/inch dbh, Palm-Jet in ml/palm, SUPERthrive and Bloom
@@ -101,6 +102,29 @@ describe('resolveRatePrefill for every other product', () => {
       rate: 0.292, labelMaxRate: 0.8, rateUnit: 'oz', amountUnit: 'oz',
       usePestSprayDefault: true, perBasisUnit: true, defaultUnit: 'fl_oz/gal',
     });
+  });
+
+  it('starts Navigator SC at the Taurus amount, not the 4 oz of other sprays', () => {
+    const start = (name) => resolveRatePrefill({ name, category: 'termiticide / insecticide', default_rate: '0.4-0.8', default_unit: 'fl_oz/gal' }, { applicationMethod: 'perimeter_spray', serviceLine: 'pest' }).rate;
+    expect([start('Taurus SC'), start('Navigator SC'), start('Example Spray')]).toEqual([0.292, 0.292, 4]);
+    expect(resolveRatePrefill({ name: 'Gharda fipronil', epa_reg_number: '93182-23', default_rate: '0.4-0.8', default_unit: 'fl_oz/gal' }, { applicationMethod: 'perimeter_spray', serviceLine: 'pest' }).rate).toBe(0.292);
+  });
+
+  it('starts fipronil termite work at 0.06%, up to 0.125% on soil only, and a pest + bait visit at the foundation band', () => {
+    const start = (name, serviceType) => resolveRatePrefill(
+      productForVisit({ name, default_rate: '0.4-0.8', default_unit: 'fl_oz/gal' }, { serviceType }),
+      { applicationMethod: 'station_check', serviceLine: 'termite' },
+    );
+    for (const name of ['Taurus SC', 'Navigator SC', 'Termidor SC']) {
+      for (const soil of ['Subterranean Termite Liquid Treatment', 'Termite Trenching', 'Pre-Slab Termite Treatment']) {
+        expect(start(name, soil)).toMatchObject({ rate: 0.8, labelMaxRate: 1.6, rateUnit: 'fl_oz/gal' });
+      }
+      for (const local of ['Termite Spot Treatment Service', 'Drill-and-Foam Termite', 'Recurring Foam Treatment']) {
+        expect(start(name, local)).toMatchObject({ rate: 0.8, labelMaxRate: 0.8, rateUnit: 'fl_oz/gal' });
+      }
+      expect(start(name, 'Quarterly Pest + Termite Bait Station').rate).toBe(0.4);
+    }
+    expect(start('Bifen IT', 'Termite Spot Treatment Service').rate).toBe(0.4);
   });
 
   it('keeps a verified per-1,000 rate', () => {

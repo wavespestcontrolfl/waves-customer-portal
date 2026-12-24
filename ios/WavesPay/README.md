@@ -26,6 +26,8 @@ ios/WavesPay/
 │   ├── StaffAlerts.swift     — staff alerts: push registration, badge, taps
 │   ├── NativeBridge.swift    — admin bridge: capabilities, handoffOpen, save-card run
 │   ├── GlassesBridge.swift   — Meta glasses: photos, clips, buttons, voice, GPS lock
+│   ├── SpokenAlerts.swift    — alerts said in the glasses: the rules, receipts, double press
+│   ├── WavesVoice.swift      — the one place that speaks, and Apple's voice
 │   ├── CustomerHandoff.swift — isolated customer web view + its bridge
 │   ├── HandoffLock.swift     — hand-off mode flag + Face ID check
 │   ├── SaveCardFlow.swift    — save a card with Tap to Pay, no charge
@@ -182,7 +184,25 @@ page sets that visit (`glassesSetActiveStop`). The app takes the photo, keeps it
 saved." The page uploads the queue when it wakes. While the page's photo window is
 on screen (`glassesSetPhotoWindow`) the page takes the press itself, so one press
 never gives two photos: `captureButton` carries `handledByApp` when the app took it.
-All presses go through `handleCapturePress`; double press and hold do nothing yet.
+All presses go through `handleCapturePress`. A double press reads out the last spoken
+alert in full and never takes a photo; hold does nothing yet.
+
+Everything Waves says goes through one function, `WavesVoice.say` (`WavesVoice.swift`):
+the first voice of `speakers` that is ready says the whole message. A voice only makes
+sound; the driving, hand-off and output rules stay in `GlassesBridge` and `SpokenAlerts`.
+The glasses panel shows which voice speaks (`voiceName` in the status).
+
+Spoken alerts (1.14 and later, `SpokenAlerts.swift`; the server half is in
+`docs/admin-notifications.md`). The token event says `speaks: true`, and a push for a
+staff member who turned the switch on carries `speak`. The app says it within 20 seconds
+of the push or not at all, only out of the glasses (matched by the saved Bluetooth
+address of their sound output, never the phone's speaker), and only with a yes to
+"parked": a speed reading at most 20 seconds old, else the truck's engine-off for 24
+seconds at a stop, else the phone's motion sensor, where driving wins over standing
+still. No answer is a no. It is silent in a call, a recording and a hand-off. Each push
+leaves a receipt without a word of what was said; the open page asks for them with
+`{ type: 'spokenReceipts' }`, gets `wavesadmin:spokenreceipts` (`{ receipts }`), and
+answers `{ type: 'spokenReceiptsSaved', ids }`.
 
 Photos travel over Bluetooth, which needs `external-accessory` and
 `com.meta.ar.wearable` in `project.yml`. **Take both out before a TestFlight or App

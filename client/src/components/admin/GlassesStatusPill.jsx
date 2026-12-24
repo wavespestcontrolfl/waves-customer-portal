@@ -163,6 +163,12 @@ function TruckCaseRow({ status, busy, onToggle }) {
   );
 }
 
+// App 1.14 and later.
+function VoiceRows({ status }) {
+  if (!status?.voiceName) return null;
+  return <p className="mt-2 text-12 text-zinc-600">To hear the last alert in full: press the glasses’ button twice. Voice: {status.voiceName}.</p>;
+}
+
 function GlassesControlPopover({ status, busy, notice, activeStopId, visit, onOpenPhotos, canCapture, waitingPhotos, runAction }) {
   const isRecording = Boolean(status?.recordingClip);
   const noticeClass = notice && (notice.severity === 'critical' || notice.severity === 'warn')
@@ -213,6 +219,7 @@ function GlassesControlPopover({ status, busy, notice, activeStopId, visit, onOp
       <p className="mt-2 text-12 text-zinc-600">{pressSavesPhotoSync()
         ? 'To save a photo: start the visit, lock the phone, then press the glasses’ button once. The photo goes to that visit.'
         : 'To save a photo: open the visit, tap Photos, then Glasses.'}</p>
+      <VoiceRows status={status} />
       {waitingPhotos > 0 && (
         <p role="status" className="mt-2 text-12 text-zinc-900">
           Glasses photos still on this phone: {waitingPhotos}. To see them, open the visit and tap Photos.

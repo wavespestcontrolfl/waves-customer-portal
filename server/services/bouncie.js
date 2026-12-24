@@ -249,6 +249,7 @@ class BouncieService {
   async syncMileage(startDate, endDate) {
     try {
       const vehicles = await this.getVehicles();
+      await mileageWriter.saveTruckMiles(vehicles);
       let tripsImported = 0;
       let totalMiles = 0;
       let totalDeduction = 0;
