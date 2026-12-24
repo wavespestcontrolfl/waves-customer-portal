@@ -145,6 +145,8 @@ const CUSTOMER_CONTACT_TOOL_NAMES = new Set([
   'schedule_sms',
   // The customer is told their technician is on the way.
   'mark_en_route',
+  // The customer is texted their report (and may be asked for a review).
+  'complete_visit',
   'reply_via_sms',
   'trigger_review_request',
   // The confirmed run emails and/or texts the customer their paid receipt.
@@ -197,6 +199,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('schedule_sms');
 CURATED_PREVIEW_TOOL_NAMES.add('mark_en_route');
 // split_visit: its card lines come from its own preview (split-visit-tools.js cardLines). It messages nobody.
 CURATED_PREVIEW_TOOL_NAMES.add('split_visit');
+// complete_visit: its card lines come from its own preview (complete-visit-tools.js cardLines).
+CURATED_PREVIEW_TOOL_NAMES.add('complete_visit');
 // The invoice edit cards: card lines come from their own previews (invoice-edit-tools.js cardLines). None sends anything.
 for (const name of ['edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice']) CURATED_PREVIEW_TOOL_NAMES.add(name);
 // The invoice reminder and payment-plan cards: their card lines come from their own previews (invoice-reminder-tools.js and
@@ -306,6 +310,7 @@ const ACTION_LABELS = {
   schedule_sms: 'Schedule a text to a customer',
   mark_en_route: 'Mark a visit En route (messages the customer)',
   split_visit: 'Separate a service into its own visit',
+  complete_visit: 'Complete a pest visit',
   edit_invoice: 'Edit an invoice’s title, notes or due date (sends nothing)',
   archive_invoice: 'Archive a voided invoice (sends nothing)',
   unarchive_invoice: 'Unarchive an invoice (sends nothing)',
@@ -398,6 +403,8 @@ const OWN_CARD_LINES = {
   mark_en_route: (p) => require('./en-route-tools').cardLines(p),
   // The service that comes off, what stays, and that it can't be put back.
   split_visit: (p) => require('./split-visit-tools').cardLines(p),
+  // Every product and amount, the report word for word, what the customer is sent, and the bill.
+  complete_visit: (p) => require('./complete-visit-tools').cardLines(p),
 };
 
 // Tools that contact the customer only when their preview says so (notifies_customer), and how the card says it.

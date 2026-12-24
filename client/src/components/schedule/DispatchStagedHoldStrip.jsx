@@ -3,6 +3,8 @@ import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import React, { useEffect, useMemo, useRef } from "react";
 import { BackgroundHoldStrip } from "../tech/SameDrivewayParts";
 import { isActiveBackgroundHold, useDrivewaySheetBridge } from "../../pages/tech/sameDrivewayFlow";
+import { sortByWindow } from "./MobileDispatchList";
+import { canMarkEnRoute } from "./visitActions";
 import "../tech/tech-field.css";
 
 function techKeyOf(svc) {
@@ -61,16 +63,31 @@ export function findOtherOpenOnSiteStop(servicesOrData, targetService) {
   );
 }
 
-export async function confirmEnRouteWithOpenOnSiteStop(services, targetService, confirmFn) {
-  const openStop = findOtherOpenOnSiteStop(services, targetService);
-  if (!openStop) return true;
-  const openCustomer = String(openStop.customerName || openStop.customer_name || "Previous stop").trim();
-  const openSvc = String(openStop.serviceTypeDisplay || openStop.serviceType || openStop.service_type || "visit").trim();
-  const nextCustomer = String(targetService.customerName || targetService.customer_name || "the next stop").trim();
-  return confirmFn(
-    `${openCustomer} (${openSvc}) is still marked On site and not closed yet. Head to ${nextCustomer} anyway?`,
-    { confirmLabel: "Mark en route" },
-  );
+const dayOf = (svc) => String(svc.scheduledDate || svc.scheduled_date || "").slice(0, 10);
+
+// The same technician's other stops that day, in the order the schedule shows them. A visit with no time has no place in that order. A closeout in its 60 seconds is finished.
+function otherStopsOfDay(services, target) {
+  const others = services.filter((s) => s && String(s.id) !== String(target.id) && dayOf(s) === dayOf(target)
+    && techKeyOf(s) && techKeyOf(s) === techKeyOf(target)
+    && !isSamePremise(premiseKeyOf(s), premiseKeyOf(target)) && !isActiveBackgroundHold(s.activeStagedHold));
+  const ordered = sortByWindow([...others, target]);
+  return { others, earlier: ordered.slice(0, ordered.indexOf(target)).filter((s) => s.windowStart && canMarkEnRoute(s)) };
+}
+
+// What to ask before a stop goes en route, or null when it is simply the next one (owner 2026-12-24): En route messages the
+// customer at once, so a later stop, or one tapped while another is under way, asks first.
+export function enRouteQuestion(servicesOrData, target) {
+  const services = Array.isArray(servicesOrData) ? servicesOrData : servicesOrData?.services;
+  if (!Array.isArray(services) || !target) return null;
+  const { others, earlier } = otherStopsOfDay(services, target);
+  const underWay = findOtherOpenOnSiteStop(services, target) || others.find((s) => s.status === "en_route");
+  if (underWay) return `Leave ${String(underWay.customerName || underWay.customer_name || "the last stop").trim()}?`;
+  return earlier.length ? `Skip ${earlier.length} ${earlier.length === 1 ? "stop" : "stops"}?` : null;
+}
+
+export async function confirmEnRoute(services, targetService, confirmFn) {
+  const question = enRouteQuestion(services, targetService);
+  return !question || confirmFn(question, { confirmLabel: "En route" });
 }
 
 export function shouldMarkCompletionStatusDone(response) {
