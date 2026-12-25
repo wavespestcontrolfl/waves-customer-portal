@@ -36,7 +36,7 @@
 const logger = require('../logger');
 const { hasAlignedAuth } = require('../email/inbox-hygiene');
 const { stripQuotedHistory, NUMERIC_DATE, QUOTE_CHARS } = require('./deal-email-text');
-const { etWeekStart, etParts, etDateString, parseETDateTime } = require('../../utils/datetime-et');
+const { addETDays, etWeekStart, etParts, etDateString, parseETDateTime } = require('../../utils/datetime-et');
 
 const WINDOW_DAYS = 7;
 const BODY_CHARS = 6000;
@@ -172,8 +172,10 @@ function isDealEmail(email) {
 const AMOUNT_OFF = /(?:\$\s?\d[\d,.]*|\b\d{1,2}\s?%)\s*off\b/i;
 // "5% off orders $250+", "$5 OFF Your Next Purchase": good for whatever we buy there.
 const WHOLE_ORDER_OFF = new RegExp(`${AMOUNT_OFF.source}\\s+(?:(?:your|all|any|entire|next|first)\\s+)*(?:purchases?|orders?)\\b`, 'i');
-const STORE_ORDER_SUBJECT = /\border\s*#|\b(?:has )?shipped\b|\bdelivered\b/i;
-const PROMO_CODE = /\b(?:code|coupon):?\s+([A-Z0-9]{4,20})\b/g;
+// Mail about an order already placed: "Order Confirmation", "Your Order #SO1 Has Shipped!", "Thank you for your order".
+const STORE_ORDER_SUBJECT = /\border\s*#|\border (?:number|details|update|status|(?:is|has|was)\b)|\bfor your (?:order|purchase)\b|\bconfirm(?:ed|ation)\b|\breceipt\b|\bshipped\b|\bdelivered\b/i;
+// "code BFCM5", "Use Code WINTER5", "COUPON CODE: SAVE10"; in capitals the next word can be a plain one ("CODE BELOW").
+const PROMO_CODE = /\b(?:[Cc]ode|CODE|[Cc]oupon|COUPON)(?:\s+(?:[Cc]ode|CODE))?:?\s+(?!(?:CODE|BELOW|INSIDE|WITH|FROM|WHEN|YOUR|THIS)\b)([A-Z0-9]{4,20})\b/g;
 
 const dealText = (email) => `${email.subject || ''}\n${bodyPlainText(email)}`;
 
@@ -387,11 +389,11 @@ function toProductDeal(email, names) {
  * that is not itself on sale, and its codes are untested: this says what to look at, never a saving.
  */
 async function dealsForProduct({ names, stores }, { conn, now = new Date() }) {
-  const since = new Date(now.getTime() - DEAL_DAYS * 86400000);
+  const since = addETDays(now, -DEAL_DAYS);
   const [suppliers, shops] = await Promise.all([candidateEmailQuery(conn, since, now), readStoreDeals(conn, since, now)]);
   const states = (email) => dealWordsIn(String(email.subject || '')) > 0 || AMOUNT_OFF.test(dealText(email));
   const offered = suppliers.filter((email) => isDealEmail(email) && !PRICE_MATCH_SUBJECT.test(email.subject || '') && states(email));
-  const [today, noEndSince] = [etDateString(now), etDateString(new Date(now.getTime() - NO_END_DAYS * 86400000))];
+  const [today, noEndSince] = [etDateString(now), etDateString(addETDays(now, -NO_END_DAYS))];
   const isLive = ({ endsOn, receivedOn }) => (endsOn ? endsOn >= today : receivedOn >= noEndSince);
   const sold = new Set(stores.map((store) => store.toLowerCase()));
   return [...offered, ...shops].sort((a, b) => new Date(b.received_at) - new Date(a.received_at))

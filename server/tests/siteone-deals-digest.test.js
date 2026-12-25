@@ -212,12 +212,15 @@ describe('isStoreDeal', () => {
   test.each([
     ['a stated percent off', {}],
     ['a stated dollar amount off, in the subject', { subject: "Here's $5 OFF Your Next Purchase of $50 or more.", body_text: FOOTER }],
+    ['a sale that asks for an order by a day', { subject: 'Order by Friday' }],
     ['Sprayer Depot codes', { from_address: 'sales@sprayerdepot.com', body_text: '5% off orders $250+ with code BFCM5' }],
   ])('sale: %s', (_label, over) => expect(isStoreDeal(storeMail(over))).toBe(true));
 
   test.each([
     ['a newsletter that only says deals and offers', { body_text: `Advion Ant Bait Gel $24.57 ${FOOTER}` }],
     ['an order notice with an ad in it', { from_address: 'orders@sprayerdepot.com', subject: 'Your Order #SO1 Has Shipped!', body_text: '5% off your next order' }],
+    ['an order confirmation with a discount on it', { subject: 'Order Confirmation', body_text: 'Demand CS, 10% off applied to your order.' }],
+    ['a thank-you for an order', { subject: 'Thank you for your order', body_text: 'Demand CS, 10% off applied.' }],
     ['a spoofed sender', { authentication_results: SPOOFED }],
     ['a trashed row', { label_ids: ['TRASH'] }],
     ['a lookalike domain', { from_address: 'x@domyown.com.evil.example' }],
@@ -253,6 +256,12 @@ describe('dealsForProduct', () => {
     const codes = storeMail({ from_address: 'sales@sprayerdepot.com', subject: 'Cyber Monday', received_at: sent('2026-12-27'), body_text: '5% off orders $250+ with code BFCM5. 8% off orders $750+ with code BFCM8. Use code BFCM5.' });
     expect(await ask([codes])).toEqual([]);
     expect(await ask([codes], { stores: ['Sprayer Depot'] })).toMatchObject([{ store: 'Sprayer Depot', codes: ['BFCM5', 'BFCM8'], namesItem: false, wholeOrder: true }]);
+  });
+
+  test.each([
+    ['Use Code WINTER5 today', ['WINTER5']], ['CODE: WINTER5', ['WINTER5']], ['COUPON CODE SAVE10', ['SAVE10']], ['USE THE CODE BELOW', []], ['our Code of conduct', []],
+  ])('codes in "%s"', async (words, codes) => {
+    expect((await ask([storeMail({ received_at: sent('2026-12-27'), body_text: `10% off Demand CS. ${words}` })]))[0].codes).toEqual(codes);
   });
 
   test('a sale on other items of a store that sells this one is not shown', async () => {
