@@ -4471,10 +4471,8 @@ function initScheduledJobs() {
     if (!isEnabled('autonomousContentEngine')) return;
     logger.info('Running: Customer Insights Miner');
     try {
-      const insightsMiner = require('./content/customer-insights-miner');
-      const result = await insightsMiner.mineAll({ days: 120, persist: true });
-      const persistedCount = Array.isArray(result?.persisted) ? result.persisted.length : (result?.persisted ?? '?');
-      logger.info(`Customer insights mine: ${result?.cluster_count ?? '?'} clusters (${result?.qualifying_count ?? '?'} qualifying), ${persistedCount} persisted`);
+      const result = await require('./content/customer-insights-miner').mineAll({ days: 120, persist: true });
+      logger.info(`Customer insights mine: ${result?.cluster_count ?? '?'} clusters (${result?.qualifying_count ?? '?'} qualifying), ${result?.persisted?.length ?? result?.persisted ?? '?'} persisted`);
     } catch (err) { logger.error(`Customer insights miner failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
