@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { adminFetch } from "../../lib/adminFetch";
 import MixSheet from "./MixSheet";
@@ -21,6 +21,7 @@ const PRODUCTS = [
   { id: "c", name: "Chart C", spreader: { ...RULES, rows: [{ lbPer1000: 2, settingLabel: "#8", basisLabel: "Math estimate" }, { lbPer1000: 4, settingLabel: "#11", basisLabel: "Math estimate" }] }, useSiteRates: [] },
   { id: "d", name: "Bait D", spreader: { ...RULES, rows: [], noNumber: { reason: "Put down by hand." } }, useSiteRates: [rate("h", "Lawn", "lawn", { basis: "per_1000", unit: "lb" })] },
   { id: "e", name: "Drench E", useSiteRates: [rate("t", "Tree drench", "tree_shrub", { basis: "per_dbh_in" })] },
+  { id: "k", name: "Block K", useSiteRates: [rate("m", "Mouse station", "pest", { basis: "direct", unit: "blocks", rateMin: 1, rateMax: 2, defaultRate: 1, note: "1 block a station." })] },
   { id: "f", name: "Foam F", useSiteRates: [rate("r", "Voids", "termite", { basis: "direct", defaultRate: 0, rateMin: 0, rateMax: 0 })] },
   { id: "n", name: "New N", rateNote: "Label not checked yet.", useSiteRates: [], spreader: { ...RULES, rows: [], weighTestOnly: { reason: "No dial on the bag." } } },
   { id: "s", name: "Yard sign", category: "supplies", useSiteRates: [] },
@@ -52,7 +53,7 @@ it("starts with no product, this service's first, and leaves the yard signs out"
   expect(select("Product")).toHaveValue("");
   const groups = within(select("Product")).getAllByRole("group").map((group) => [group.label, [...group.children].map((option) => option.textContent)]);
   expect([...select("Product").children].filter((node) => node.tagName === "OPTION").map((option) => option.textContent)).toEqual(["Product", "Spray A", "Granule B", "Chart C", "Bait D"]);
-  expect(groups).toEqual([["Other services", ["Drench E", "Foam F"]], ["No rate on file", ["New N"]]]);
+  expect(groups).toEqual([["Other services", ["Drench E", "Block K", "Foam F"]], ["No rate on file", ["New N"]]]);
   expect(screen.queryByRole("region", { name: "Add to tank" })).toBeNull();
 });
 
@@ -142,6 +143,18 @@ it("shows another service's rate only once it is picked", async () => {
   expect(rows("Use")).toEqual(["Foam FReady to use", "No label on fileNo SDS on file"]);
 });
 
+it("gives the dose of something put down as it is, with the label's limits", async () => {
+  await open(["pest"]);
+  choose("Product", "Block K");
+  expect(rows("Use")).toEqual(["Block K1 block", "RateLabel 1 to 21 block", "No label on fileNo SDS on file"]);
+  fireEvent.click(screen.getByRole("button", { name: /^Rate/ }));
+  type("Rate", "2");
+  expect(amount()).toBe("2 blocks");
+  expect(screen.getByLabelText("Rate")).toBeVisible();
+  type("Rate", "3");
+  expect(screen.getByRole("alert")).toHaveTextContent("Above the label");
+});
+
 it("sends the office a product that has no rate", async () => {
   await open([]);
   choose("Product", "New N");
@@ -187,7 +200,17 @@ it("mixes from the device's own copy without signal, and says so once", async ()
   expect(await screen.findByRole("alert")).toHaveTextContent("Not up to date.");
   choose("Product", "Spray A");
   expect(amount()).toBe("2 fl oz");
+  // The rate has changed since: the old one goes, and the tank stays.
+  choose("Sprayer", "100 gallon rig");
+  answers["/tech/knowledge/reference?section=products"] = async () => reply({ products: PRODUCTS.map((product) => (product.id === "a"
+    ? { ...product, useSiteRates: product.useSiteRates.map((use) => ({ ...use, defaultRate: 0.8 })) } : product)) });
+  answers["/tech/mix-plan"] = async () => reply(PLAN);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(amount()).toBe("80 fl oz"));
+  expect(screen.queryByRole("alert")).toBeNull();
   cleanup();
+  answers["/tech/knowledge/reference?section=products"] = lost;
+  answers["/tech/mix-plan"] = lost;
   window.localStorage.clear();
   render(<MixSheet onClose={vi.fn()} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not load everything.");

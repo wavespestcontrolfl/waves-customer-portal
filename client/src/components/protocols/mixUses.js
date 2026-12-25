@@ -38,10 +38,17 @@ export function sizeOf({ basis, unit, carrierGalPer1000 }) {
 /** A rate per 1,000 sq ft in a tank also depends on the water put on that area. */
 export const byWater = (use) => use.basis === "per_1000" && sizeOf(use) === "gallons";
 
+/** Whether there is a rate to change: a chart's rate is picked, and something put down as it is may have no dose. */
+export const hasRate = (use) => !use.chart && (sizeOf(use) !== "" || use.defaultRate > 0);
+
+/** A number with its unit: 1 block, not 1 blocks. */
+export const counted = (number, unit) => `${number} ${Number(number) === 1 ? unit.replace(/s$/, "") : unit}`;
+
 /** The amount, once every number it needs is there. */
 export function mixOf({ product, use, rate, carrier, sizes }) {
-  if (use.basis === "direct") return { formatted: "Ready to use" };
   const size = sizeOf(use);
+  if (!size && !hasRate(use)) return { formatted: "Ready to use" };
+  if (!size) return Number(rate) > 0 ? { formatted: counted(rate, use.unit) } : {};
   const needed = [rate, sizes[size], byWater(use) ? carrier : 1];
   if (!needed.every((typed) => Number(typed) > 0)) return {};
   return computeSiteMix({ product, site: use, rate, carrier, [size]: Number(sizes[size]) });

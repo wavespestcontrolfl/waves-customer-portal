@@ -54,10 +54,14 @@ it.each(BASES)("asks for the size of %s and counts with it", (_name, basis, size
   if (byWater(basis)) expect(ask({ [size]: "4" }, rate, "")).toEqual({});
 });
 
-it("needs no size for something ready to use", () => {
-  const direct = { basis: "direct", unit: "oz", defaultRate: 0 };
-  expect(sizeOf(direct)).toBe("");
-  expect(mixOf({ product: {}, use: direct, rate: "0", carrier: "2", sizes: {} })).toEqual({ formatted: "Ready to use" });
+it("needs no size for something put down as it is, and gives its dose when it has one", () => {
+  const blocks = { basis: "direct", unit: "blocks", defaultRate: 2 };
+  expect(sizeOf(blocks)).toBe("");
+  const dose = (rate, use = blocks) => mixOf({ product: {}, use, rate, carrier: "2", sizes: {} });
+  expect(dose("2")).toEqual({ formatted: "2 blocks" });
+  expect(dose("1")).toEqual({ formatted: "1 block" });
+  expect(dose("")).toEqual({});
+  expect(dose("0", { ...blocks, defaultRate: 0 })).toEqual({ formatted: "Ready to use" });
 });
 
 it("says the label's limits, and when a rate is outside them", () => {
