@@ -10853,7 +10853,7 @@ async function scheduleCreateHandler(req, res, next) {
       multiServiceSplit = applySplitBookingPrimaryIfActive(insertData, multiServiceSplit, cols, pricing, {
         stampPricingRegimeMarker, discountStackingEnabled: discountStackingLive(),
       });
-      const adminCreateInsert = await completeScheduledServiceInsert(require('../services/same-day-fee').stampStaffSameDayFee(insertData, lockedLinkedEstimate), { trx, cols, source: { sourceAction: 'admin_manual' } });
+      const adminCreateInsert = await completeScheduledServiceInsert(require('../services/same-day-fee').stampStaffSameDayFee(insertData, lockedLinkedEstimate, pricing), { trx, cols, source: { sourceAction: 'admin_manual' } });
       [svc] = await trx('scheduled_services').insert(adminCreateInsert).returning('*');
       approvalRows.push(svc);
       if (separateProgram) {
@@ -15456,13 +15456,12 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       throw Object.assign(httpError(422, DISCOUNT_PRICE_REQUIRED_MESSAGE), { code: 'DISCOUNT_PRICE_REQUIRED' });
     }
     const propertyId = req.body.propertyId;
-    if (propertyId !== undefined) {
-      if (typeof propertyId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(propertyId)) {
-        throw httpError(422, 'Choose a saved customer address.');
-      }
+    if (propertyId !== undefined
+      && (typeof propertyId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(propertyId))) {
+      throw httpError(422, 'Choose a saved customer address.');
     }
-    // Before the series planner: a shared stop moved 'together' leaves no
-    // date on the body for it to plan.
+    await require('../services/same-day-fee').refuseSameDayFeeDiscount(db, req.params.id, req.body);
+    // Before the series planner: a shared stop moved 'together' leaves it no date on the body to plan.
     const comboMovePlan = await planComboEditMove(req);
     if (comboMovePlan?.separated) discloseComboSeparation(res);
     const seriesMovePlan = await planCollectiveEditDateMove(req);

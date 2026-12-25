@@ -143,3 +143,59 @@ describe('review round 1', () => {
     expect(line.priceRaisable).not.toBe(true);
   });
 });
+
+describe('review round 2', () => {
+  const sameDay = require('../services/same-day-fee');
+  const sold = { id: 'e9', estimate_data: { result: mapV1ToLegacyShape(quote({ tier: 'reachable', sanitation: 'light', sameDayDate: TODAY })) } };
+  const visit = (service_type = 'Dead Rodent Removal & Sanitation') => ({ service_type, scheduled_date: TODAY, estimated_price: 669 });
+  const PERCENT = { discountType: 'percentage', discountAmount: 10 };
+
+  test('the office cannot put the job on another service as an add-on while the estimate sells the fee', () => {
+    const pricing = { addonLines: [{ serviceName: 'Dead Rodent Removal' }] };
+    expect(() => sameDay.stampStaffSameDayFee(visit('One-Time Pest Control'), sold, pricing)).toThrow(expect.objectContaining({ status: 409, code: 'SAME_DAY_FEE_MAIN_SERVICE' }));
+    expect(sameDay.stampStaffSameDayFee(visit('One-Time Pest Control'), sold, { addonLines: [{ serviceName: 'Wasp Removal' }] })).not.toHaveProperty('same_day_fee');
+    const plain = { id: 'e8', estimate_data: { result: mapV1ToLegacyShape(quote({ tier: 'reachable' })) } };
+    expect(sameDay.stampStaffSameDayFee(visit('One-Time Pest Control'), plain, pricing)).not.toHaveProperty('same_day_fee');
+  });
+
+  test.each([['appointmentDiscount'], ['primaryDiscount']])('no booking discount can cut into the fee: %s', (slot) => {
+    expect(() => sameDay.stampStaffSameDayFee(visit(), sold, { addonLines: [], [slot]: PERCENT })).toThrow(expect.objectContaining({ code: 'SAME_DAY_FEE_NO_DISCOUNT' }));
+    expect(sameDay.stampStaffSameDayFee(visit(), sold, { addonLines: [], [slot]: null }).same_day_fee).toBe(75);
+  });
+
+  test('nor can a later edit, and an edit without a discount is not looked up', async () => {
+    const reads = [];
+    const db = (fee) => () => ({ where: () => ({ first: async (column) => { reads.push(column); return { same_day_fee: fee }; } }) });
+    await expect(sameDay.refuseSameDayFeeDiscount(db('75.00'), 'v1', PERCENT)).rejects.toMatchObject({ status: 409, code: 'SAME_DAY_FEE_NO_DISCOUNT' });
+    await expect(sameDay.refuseSameDayFeeDiscount(db(null), 'v1', PERCENT)).resolves.toBeUndefined();
+    expect(reads).toHaveLength(2);
+    await sameDay.refuseSameDayFeeDiscount(db('75.00'), 'v1', { discountType: null, estimatedPrice: 669 });
+    expect(reads).toHaveLength(2);
+  });
+
+  test('the office row keeps its list price and its net apart, zero included', () => {
+    const fee = { service: SAME_DAY_FEE_KEY, price: 75 };
+    const work = { service: 'rodent_dead_animal_sanitation', price: 594, priceBeforeDiscount: 594 };
+    expect(sameDay.foldSameDayFee([{ ...work, manualFinalOneTime: 534.6 }, fee])).toEqual([{ ...work, price: 669, priceBeforeDiscount: 669, manualFinalOneTime: 609.6 }]);
+    expect(sameDay.foldSameDayFee([{ ...work, manualFinalOneTime: 0 }, fee])[0].manualFinalOneTime).toBe(75);
+  });
+
+  test('a search for other dates offers nothing, and a wider one only the day', () => {
+    const dates = (dateFrom, dateTo) => sameDay.sameDayFeeDates(sold, 'one_time', { dateFrom, dateTo });
+    const tomorrow = dates('2026-12-25', '2026-12-25');
+    expect(tomorrow.dateFrom > tomorrow.dateTo).toBe(true);
+    const earlier = dates('2026-12-20', '2026-12-23');
+    expect(earlier.dateFrom > earlier.dateTo).toBe(true);
+    expect(dates('2026-12-20', '2026-12-30')).toEqual({ dateFrom: TODAY, dateTo: TODAY });
+    expect(dates(undefined, undefined)).toEqual({ dateFrom: TODAY, dateTo: TODAY });
+  });
+
+  test('a move the database refuses is a 409 in our words, without the SQL', () => {
+    const { errorHandler } = require('../middleware/errors');
+    const res = { status: jest.fn(() => res), json: jest.fn(() => res) };
+    const words = 'This visit cannot move to another day yet: its unpaid invoice includes the same-day fee. The office has to correct the invoice first.';
+    errorHandler(Object.assign(new Error(`update "scheduled_services" set "scheduled_date" = $1 - ${words}`), { code: 'WVFEE' }), { method: 'PUT', body: {} }, res, () => {});
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith({ error: words, code: 'SAME_DAY_FEE_MOVE_REFUSED' });
+  });
+});

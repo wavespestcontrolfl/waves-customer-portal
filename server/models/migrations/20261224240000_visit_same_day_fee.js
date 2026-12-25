@@ -5,6 +5,8 @@
  *
  * The fee is for one day, so a visit that moves to another day loses it, whoever moves it: the trigger takes it out of the
  * price and leaves the office a note (internal_notes, never shown to the customer). A new price saved with the move stands.
+ * The move is refused (SQLSTATE WVFEE, a 409 with these words in middleware/errors.js) when taking the fee off cannot be
+ * done here: an unpaid invoice still charges it, or the fee is the whole price.
  */
 const TABLE = 'scheduled_services';
 const COLUMN = 'same_day_fee';
@@ -16,7 +18,18 @@ exports.up = async function up(knex) {
   await knex.raw(`
     CREATE OR REPLACE FUNCTION ${FUNCTION}() RETURNS trigger AS $fn$
     BEGIN
-      IF NEW.estimated_price = OLD.estimated_price AND OLD.estimated_price > OLD.same_day_fee THEN
+      IF EXISTS (SELECT 1 FROM invoices i
+        WHERE i.customer_id = OLD.customer_id
+          AND (i.scheduled_service_id = OLD.id OR (i.scheduled_service_id IS NULL
+            AND i.notes LIKE 'Auto-generated from accepted estimate #' || OLD.source_estimate_id::text || '%'))
+          AND i.status NOT IN ('void', 'refunded', 'canceled', 'cancelled', 'paid', 'prepaid')
+          AND i.line_items::text LIKE '%Same-Day Service Fee%') THEN
+        RAISE EXCEPTION USING ERRCODE = 'WVFEE', MESSAGE = 'This visit cannot move to another day yet: its unpaid invoice includes the same-day fee. The office has to correct the invoice first.';
+      END IF;
+      IF NEW.estimated_price = OLD.estimated_price AND OLD.estimated_price <= OLD.same_day_fee THEN
+        RAISE EXCEPTION USING ERRCODE = 'WVFEE', MESSAGE = 'This visit cannot move to another day yet: the same-day fee is its whole price. The office has to set a new price with the move.';
+      END IF;
+      IF NEW.estimated_price = OLD.estimated_price THEN
         NEW.estimated_price := OLD.estimated_price - OLD.same_day_fee;
       END IF;
       IF NEW.primary_line_price = OLD.primary_line_price AND OLD.primary_line_price > OLD.same_day_fee THEN
@@ -25,7 +38,7 @@ exports.up = async function up(knex) {
       NEW.same_day_fee := NULL;
       NEW.internal_notes := concat_ws(' ', NULLIF(BTRIM(NEW.internal_notes), ''), 'The same-day fee ($' || OLD.same_day_fee
         || ') came off because this visit moved from ' || to_char(OLD.scheduled_date, 'FMMM/FMDD')
-        || '. Check the price, and any invoice already sent.');
+        || '. Check the price, and any invoice already paid.');
       RETURN NEW;
     END;
     $fn$ LANGUAGE plpgsql

@@ -8,6 +8,7 @@ postgres('same-day fee comes off a moved visit (migrated PostgreSQL)', () => {
   let database;
   let trx;
   let visitId;
+  let customerId;
 
   beforeAll(() => {
     const connection = process.env.DATABASE_URL;
@@ -21,7 +22,7 @@ postgres('same-day fee comes off a moved visit (migrated PostgreSQL)', () => {
 
   beforeEach(async () => {
     trx = await database.transaction();
-    const customerId = randomUUID();
+    customerId = randomUUID();
     await trx('customers').insert({ id: customerId, first_name: 'Synthetic', last_name: 'Fee',
       email: `${customerId}@example.invalid`, phone: `fixture-${customerId.slice(0, 8)}`,
       address_line1: '100 Test Lane', city: 'Test City', zip: '00000', active: true, pipeline_stage: 'active_customer' });
@@ -41,7 +42,7 @@ postgres('same-day fee comes off a moved visit (migrated PostgreSQL)', () => {
 
   test('another day: the fee comes off the price and the office is told', async () => {
     expect(await visit({ scheduled_date: '2099-08-05' })).toEqual({ price: 594, fee: null,
-      notes: 'Side door The same-day fee ($75.00) came off because this visit moved from 8/4. Check the price, and any invoice already sent.' });
+      notes: 'Side door The same-day fee ($75.00) came off because this visit moved from 8/4. Check the price, and any invoice already paid.' });
   });
 
   test('a save that sends the old price with the new day is the same move', async () => {
@@ -55,6 +56,39 @@ postgres('same-day fee comes off a moved visit (migrated PostgreSQL)', () => {
   test('moving back does not take it off twice or put it back', async () => {
     await visit({ scheduled_date: '2099-08-05' });
     expect(await visit({ scheduled_date: '2099-08-04' })).toMatchObject({ price: 594, fee: null });
+  });
+
+  const invoice = (status, change = {}) => trx('invoices').insert({ id: randomUUID(), invoice_number: `T-${randomUUID().slice(0, 8)}`, token: randomUUID(), customer_id: customerId,
+    scheduled_service_id: visitId, status, total: 669, subtotal: 669, amount_paid: 0, line_items: JSON.stringify([{ description: 'Dead Rodent Removal', amount: 594 }, { description: 'Same-Day Service Fee', amount: 75 }]), ...change });
+
+  test('an unpaid invoice that charges the fee stops the move', async () => {
+    await invoice('sent');
+    await expect(trx.transaction((inner) => inner('scheduled_services').where({ id: visitId }).update({ scheduled_date: '2099-08-05' }))).rejects.toMatchObject({ code: 'WVFEE' });
+    expect(await visit()).toMatchObject({ price: 669, fee: 75 });
+  });
+
+  test('so does one made when the estimate was approved, before the visit existed', async () => {
+    const estimateId = randomUUID();
+    await trx('estimates').insert({ id: estimateId, customer_id: customerId, customer_name: 'Fixture Customer', status: 'accepted', token: randomUUID() });
+    await visit({ source_estimate_id: estimateId });
+    await invoice('draft', { scheduled_service_id: null, notes: `Auto-generated from accepted estimate #${estimateId} (invoice-mode one-time).` });
+    await expect(trx.transaction((inner) => inner('scheduled_services').where({ id: visitId }).update({ scheduled_date: '2099-08-05' }))).rejects.toMatchObject({ code: 'WVFEE' });
+  });
+
+  test.each([['void'], ['paid']])('a %s invoice does not', async (status) => {
+    await invoice(status);
+    expect(await visit({ scheduled_date: '2099-08-05' })).toMatchObject({ price: 594, fee: null });
+  });
+
+  test('an unpaid invoice without the fee does not', async () => {
+    await invoice('sent', { total: 120, line_items: JSON.stringify([{ description: 'Gutter Cleaning', amount: 120 }]) });
+    expect(await visit({ scheduled_date: '2099-08-05' })).toMatchObject({ price: 594, fee: null });
+  });
+
+  test('a visit whose whole price is the fee needs a new price with the move', async () => {
+    await visit({ estimated_price: 75 });
+    await expect(trx.transaction((inner) => inner('scheduled_services').where({ id: visitId }).update({ scheduled_date: '2099-08-05' }))).rejects.toMatchObject({ code: 'WVFEE' });
+    expect(await visit({ scheduled_date: '2099-08-05', estimated_price: 0 })).toMatchObject({ price: 0, fee: null });
   });
 
   test('another time on the same day keeps it', async () => {
