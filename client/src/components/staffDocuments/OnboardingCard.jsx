@@ -14,7 +14,8 @@ export function outstandingLabel(count) {
 // own record there; nothing is pre-created.
 export const onboardingLink = (item) => `/admin/timetracking?${new URLSearchParams({ tab: 'documents', document: item.document_id, version: item.version_id })}`;
 
-export default function OnboardingCard({ available }) {
+// What is left to sign: none while staff documents are unavailable, the server says onboarding is off, or the read failed.
+export function useOutstandingDocuments(available) {
   const [outstanding, setOutstanding] = useState([]);
   useEffect(() => {
     setOutstanding([]);
@@ -25,6 +26,11 @@ export default function OnboardingCard({ available }) {
       .catch(() => { if (!controller.signal.aborted) setOutstanding([]); });
     return () => controller.abort();
   }, [available]);
+  return outstanding;
+}
+
+export default function OnboardingCard({ available }) {
+  const outstanding = useOutstandingDocuments(available);
   if (!available || !outstanding.length) return null;
   return <section className="tf-card" data-testid="onboarding-card" aria-label="Finish setup" style={{ marginBottom: 12 }}>
     <div className="tf-card-top" style={{ fontSize: 14 }}><ClipboardCheck aria-hidden="true" />Finish setup</div>

@@ -107,7 +107,6 @@ import {
   bindStaffSocketTokenExpiry,
   clearStaffDeviceData,
   getAdminAuthToken,
-  getAdminDisplayName,
   getAdminUser,
   subscribeAdminTokenRefresh,
 } from '../../lib/adminAuth';
@@ -714,9 +713,6 @@ export default function TechHomePage({ section = 'today' }) {
   // station visit also opens the sheet, which carries the station checks (as
   // on admin Dispatch).
   const stationSheetOn = stationMapKnownOn(stationMap);
-  // The verified profile's name first: the timecard signature pre-fill must
-  // not fall back to a stale or missing stored copy.
-  const techName = staff?.name || getAdminDisplayName('Tech');
   // Login persists `waves_admin_user` as JSON ({ id, name, email, role }).
   // Use it to scope `schedule` to this tech's own jobs — /api/admin/schedule
   // returns the whole route board (not tech-filtered), so without this
@@ -1343,7 +1339,7 @@ export default function TechHomePage({ section = 'today' }) {
           timeClock={<TechTimeTrackingCard nextStop={fieldNextStop?.primary} visitDone={myServices.some((s) => s.status === 'completed')} />} hideTimeClock={techRole === 'admin'}
           truckCheck={<TechTruckCheckCard kit={truckKit.data} />} toolGaps={toolGapsOf(truckKit.data)}
           onboarding={<OnboardingCard available={documentsAvailable} />}
-          timecardSignoff={<div className="tf-existing"><TimecardSignoffCard techName={techName} /></div>}
+          timecardSignoff={<div className="tf-existing"><TimecardSignoffCard /></div>}
           timekeeping={<MoreResources documentsAvailable={documentsAvailable} />}
           visit={selectedVisitKey && section === 'today' ? (
             <TechFieldVisit

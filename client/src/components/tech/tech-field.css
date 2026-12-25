@@ -209,6 +209,8 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 /* The existing field panels (visit brief, tools, assistant bar) draw their own
    surfaces in the admin look through the --tfx-* tokens above. */
 .tf-existing { color: var(--tf-ink); margin-top: 16px; }
+.tf-existing > .ui-surface .ui-card { border-radius: 14px; }
+.tf-existing > .ui-surface .ui-control { border-radius: 10px; }
 @media (min-width: 768px) {
   .tf-main { padding: 20px 0 0; }
   .tf-today-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); align-items: start; gap: 16px; }
@@ -292,18 +294,8 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 .tf-picker-item { min-height: 48px; padding: 12px 14px; border: 1px solid var(--tf-line-strong); background: var(--tfx-bg); }
 .tf-picker-item:hover, .tf-qm-slot:hover:not([aria-pressed="true"]) { background: var(--tf-subtle); }
 .tf-picker-name { font-size: 15px; font-weight: 700; color: var(--tf-ink); overflow-wrap: anywhere; }
-.tf-signoff-card { border-left: 4px solid var(--tf-ocean); margin: 16px 0; }
-.tf-signoff-done, .tf-signoff-ok { background: var(--tf-ok-bg, #ecfdf5); color: var(--tf-ok-ink, #065f46); border: 1px solid var(--tf-ok-border, #a7f3d0); }
+.tf-signoff-done { background: var(--tf-ok-bg, #ecfdf5); color: var(--tf-ok-ink, #065f46); border: 1px solid var(--tf-ok-border, #a7f3d0); }
 .tf-signoff-done { overflow-wrap: anywhere; border-left: 4px solid var(--tf-ok-ink, #065f46); padding: 12px 14px; margin: 16px 0; font-size: 14px; font-weight: 600; }
-.tf-signoff-stats { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 10px 0 14px; padding: 10px 12px; border-radius: 10px; background: var(--tf-subtle); font-size: 14px; }
-@media (max-width: 480px) {
-  .tf-signoff-stats { display: grid; grid-template-columns: auto 1fr; }
-}
-.tf-signoff-stats strong, .tf-signoff-label { color: var(--tf-ink); }
-.tf-signoff-stats span { color: var(--tf-muted); }
-.tf-signoff-label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 4px; }
-.tf-signoff-input { margin: 0 0 12px; }
-.tf-signoff-feedback { margin: 12px 0 0; }
 .tf-qm-meta, .tf-qm-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
 .tf-qm-customer, .tf-qm-slot-main { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
 .tf-qm-loading { padding: 20px; text-align: center; }
@@ -506,9 +498,8 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 .tech-sales-sheet .tf-sales-success { margin: auto; text-align: center; padding: 28px 16px; color: var(--tf-ink, #1b2c5b); }
 .tech-sales-sheet .tf-sales-check { font-size: 40px; line-height: 1; margin-bottom: 8px; color: var(--tf-ocean, #065a8c); }
 .tech-sales-sheet .tf-sales-done { font-size: 16px; font-weight: 700; }
-/* The technician's score and what waits for them, above their route. Takes no space when nothing waits. */
+/* A technician's alerts, above the route on Schedule. */
 .tf-landing-notices { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; background: transparent; }
-.tf-landing-notices:not(:empty) { padding: 12px 0 16px; }
 .tf-landing-notices > * { margin: 0 !important; }
 
 /* Office: one button that floats above the tab bar, under every sheet and window. The page ends with room to scroll past it. */
@@ -522,20 +513,6 @@ html[data-keyboard-open] .tf-office-float { opacity: 0; pointer-events: none; }
 @media (max-width: 767px) and (orientation: portrait) { .tf-ask-drawer .tf-drawer-body { padding-bottom: 128px; } }
 .tf-drawer-body > [aria-label="From the office"] > .tf-button { margin-top: 12px; }
 .tf-ask-words { margin: 6px 0; color: var(--tf-ink); font-size: 18px; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
-
-/* The score, and the alerts, each as one line that opens them. */
-.tf-notice-line { box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 0 14px; border: 1px solid var(--tf-line); border-radius: 14px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 16px; font-weight: 600; text-align: left; text-decoration: none; cursor: pointer; }
-.tf-notice-line > svg { flex-shrink: 0; width: 20px; height: 20px; color: var(--tf-muted); }
-.tf-notice-line > svg:last-child { margin-left: auto; }
-.tf-clock-line { min-height: 54px; padding: 0 4px 0 14px; cursor: default; }
-.tf-clock-open { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 48px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.tf-clock-open > svg { flex-shrink: 0; width: 20px; height: 20px; color: var(--tf-muted); }
-.tf-clock-open > svg:last-child { margin-left: auto; }
-.tf-clock-open > .tf-clock-worked { color: var(--tf-muted); font-weight: 500; }
-.tf-clock-line > .tf-button { min-height: 44px; margin-left: auto; width: auto; padding: 0 16px; }
-.tf-clock-open[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
-.tf-clock-hours { margin-top: 8px; padding: 14px; }
-.tf-notice-line[aria-expanded="true"] > svg { transform: rotate(180deg); }
 
 /* One layout for every technician alert (TechNoticeCards.jsx). */
 .tf-notice-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-bottom: 12px; min-width: 0; }

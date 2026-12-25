@@ -11,6 +11,9 @@ const RECHECK_MS = 60000;
 
 const SHOWN = 3;
 
+// The stop a technician is at comes before those only marked on the way.
+const inOrder = (visits) => [...visits.filter((v) => v.status === 'on_site'), ...visits.filter((v) => v.status === 'en_route')];
+
 // No X: it leaves when the visit is finished.
 function UnfinishedCard({ visit, busy }) {
   const navigate = useNavigate();
@@ -33,7 +36,7 @@ function UnfinishedCard({ visit, busy }) {
 export function UnfinishedPriorVisitsStrip({ visits = [], busy = false }) {
   const [showAll, setShowAll] = useState(false);
   if (!Array.isArray(visits) || !visits.length) return null;
-  const ordered = [...visits.filter((v) => v.status === 'on_site'), ...visits.filter((v) => v.status === 'en_route')];
+  const ordered = inOrder(visits);
   const shown = showAll ? ordered : ordered.slice(0, SHOWN);
   return (
     <section className="tf-notice-stack" aria-label="Unfinished visits from prior days">
@@ -43,9 +46,9 @@ export function UnfinishedPriorVisitsStrip({ visits = [], busy = false }) {
   );
 }
 
-// The same list for the pages that do not read the route themselves. The server sends a technician
+// The same visits for the page that does not read the route itself. The server sends a technician
 // their own visits only; `onDay` gets today's from the same read (null when it failed) and when that read began. It is read again while something is still open, so a finished visit leaves.
-export default function UnfinishedVisits({ busy, collapsed = false, onCount, onDay }) {
+export default function useUnfinishedVisits(onDay) {
   const [visits, setVisits] = useState([]);
   const [checks, setChecks] = useState(0);
   const waiting = visits.length > 0;
@@ -66,6 +69,5 @@ export default function UnfinishedVisits({ busy, collapsed = false, onCount, onD
     const timer = setInterval(() => { if (!document.hidden) setChecks((n) => n + 1); }, RECHECK_MS);
     return () => clearInterval(timer);
   }, [waiting]);
-  useEffect(() => { onCount?.(visits.length); }, [visits.length, onCount]);
-  return collapsed ? null : <UnfinishedPriorVisitsStrip visits={visits} busy={busy} />;
+  return inOrder(visits);
 }

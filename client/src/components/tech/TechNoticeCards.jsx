@@ -230,7 +230,7 @@ function PhotoNotice({ n, view, tools, busy, onDismiss }) {
   );
 }
 
-// The 7 PM reminder. A visit started on an earlier day is already in Unfinished visits, so it is only counted here.
+// The 7 PM reminder. A visit started on an earlier day has its own row or card on the page, so it is only counted here.
 function OpenVisitsNotice({ n, view, tools, busy, onDismiss }) {
   const { visit_ids: today = [], carryover_ids: earlier = [] } = n.payload;
   const left = (n.visits || []).filter((v) => v.status !== 'completed');
@@ -246,7 +246,7 @@ function OpenVisitsNotice({ n, view, tools, busy, onDismiss }) {
           <NoticeButtons label={v.customerName || 'this visit'} actions={[tools.actions.finish(v)]} busy={busy} />
         </div>
       ))}
-      {below > 0 && <p>{`${below} from earlier days: see Unfinished visit below.`}</p>}
+      {below > 0 && <p>{`${below} from earlier days, listed on this page.`}</p>}
       {named && !left.length && <p>Nothing left to finish here.</p>}
       {!named && <p>{bodyOf(n)}</p>}
       {n.payload.clock_out && <StillClockedIn busy={busy} />}
