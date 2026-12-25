@@ -22,3 +22,11 @@ test('releaseAskedTimePatch clears the recorded ask only for an explicit true', 
   expect(releaseAskedTimePatch(true)).toEqual({ customer_asked_time: null, customer_asked_time_at: null });
   for (const value of [undefined, false, null, 'true', 1]) expect(releaseAskedTimePatch(value)).toEqual({});
 });
+
+test('moveLockOptions: the switch as rebooker options; only the office clears a staff lock', () => {
+  const { moveLockOptions } = require('../services/auto-dispatch/staff-edit-lock');
+  expect(moveLockOptions({ customerAskedTime: true }, 'admin')).toEqual({ customerAskedTime: true });
+  expect(moveLockOptions({ customerAskedTime: false, releaseStaffLock: true }, 'admin')).toEqual({ customerAskedTime: false, releaseStaffLock: true });
+  expect(moveLockOptions({ releaseStaffLock: true }, 'technician')).toEqual({ customerAskedTime: false });
+  expect(moveLockOptions(undefined, 'admin')).toEqual({ customerAskedTime: false });
+});

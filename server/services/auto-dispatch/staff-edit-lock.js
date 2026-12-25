@@ -27,4 +27,13 @@ function releaseAskedTimePatch(release) {
   return release === true ? { customer_asked_time: null, customer_asked_time_at: null } : {};
 }
 
-module.exports = { autoDispatchBoxPatch, releaseAskedTimePatch };
+// A reschedule request's lock switch, as rebooker options: On is the agreed time of the new slot; Off with releaseStaffLock
+// also clears a staff lock already on the visit (office only: a technician's request never clears one).
+function moveLockOptions(body, techRole) {
+  return {
+    customerAskedTime: body?.customerAskedTime === true,
+    ...(techRole === 'admin' && body?.releaseStaffLock === true ? { releaseStaffLock: true } : {}),
+  };
+}
+
+module.exports = { autoDispatchBoxPatch, releaseAskedTimePatch, moveLockOptions };

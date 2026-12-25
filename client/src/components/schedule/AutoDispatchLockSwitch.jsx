@@ -39,7 +39,9 @@ export function lockMoveFields(service, locked) {
   };
 }
 
-export default function AutoDispatchLockSwitch({ checked, onChange, disabled }) {
+// `service`: the visit of a save that does not move it; a row that offers no lock shows nothing.
+export default function AutoDispatchLockSwitch({ checked, onChange, disabled, service = null }) {
+  if (service && !lockOffered(service)) return null;
   const on = checked === true;
   return (
     <button

@@ -17,7 +17,7 @@ import { createPortal } from 'react-dom';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Check } from 'lucide-react';
 import { apiErrorMessage } from './seriesMove';
-import AutoDispatchLockSwitch, { lockOffered, lockSaveFields, lockSeed } from './AutoDispatchLockSwitch';
+import AutoDispatchLockSwitch, { lockSaveFields, lockSeed } from './AutoDispatchLockSwitch';
 import { initialEditableServiceNotes, ScheduleAppointmentNoteField } from './ScheduleAppointmentNoteField';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -565,7 +565,7 @@ function MobileServiceEditModal({
           </span>
         </div>
 
-        {lockOffered(service) && <AutoDispatchLockSwitch checked={autoDispatchLocked} onChange={setAutoDispatchLocked} disabled={saving} />}
+        <AutoDispatchLockSwitch service={service} checked={autoDispatchLocked} onChange={setAutoDispatchLocked} disabled={saving} />
 
         {/* Notes */}
         <div

@@ -1,3 +1,4 @@
+const { moveLockOptions } = require('../services/auto-dispatch/staff-edit-lock');
 const { sanitizeTechCompletionPayload } = require('../services/tech-response-filter');
 const {
   completeScheduledService,
@@ -7312,8 +7313,7 @@ async function planVisitMoveForStaff({ serviceId, newDate, newWindow, notifyCust
   rescheduleOptions.sourceSurface = sourceSurface;
   // GATE_DAY_ONLY_PROMISE part B2/B3: the office's "customer asked for this time" (or day only) for the new slot. The rebooker writes it
   // in the same UPDATE that moves each visit (per member of a grouped stop), so it belongs to this move alone.
-  rescheduleOptions.customerAskedTime = body?.customerAskedTime === true;
-  if (actor.techRole === 'admin' && body?.releaseStaffLock === true) rescheduleOptions.releaseStaffLock = true;
+  Object.assign(rescheduleOptions, moveLockOptions(body, actor.techRole));
   rescheduleOptions.notifyRequested = notifyCustomer !== false;
   if (operationKey) rescheduleOptions.operationKey = operationKey;
   const expectVisit = body.expectVisit;
@@ -7322,7 +7322,7 @@ async function planVisitMoveForStaff({ serviceId, newDate, newWindow, notifyCust
   const disclosureRefusal = await planCollectiveDisclosure({ serviceId, newDate, observedForMove, body, actor, rescheduleOptions, seriesPolicy });
   if (disclosureRefusal) return disclosureRefusal;
   mergeCallerExpect(rescheduleOptions, expect);
-  return { plan: { rescheduleOptions, effectiveWindow, expectVisit, qualityDates, customerAskedTime: body?.customerAskedTime === true } };
+  return { plan: { rescheduleOptions, effectiveWindow, expectVisit, qualityDates, customerAskedTime: rescheduleOptions.customerAskedTime } };
 }
 
 // Effects: the collective choke point widened this move to the series.
@@ -7631,8 +7631,7 @@ router.post('/:serviceId/reschedule', async (req, res, next) => {
         sourceSurface: 'dispatch_board',
         // GATE_DAY_ONLY_PROMISE: the office's "customer asked for this time" for the anchor's new slot, as the single move
         // passes it; the series writer records it on the anchor only.
-        customerAskedTime: req.body?.customerAskedTime === true,
-        ...(req.techRole === 'admin' && req.body?.releaseStaffLock === true ? { releaseStaffLock: true } : {}),
+        ...moveLockOptions(req.body, req.techRole),
         notifyRequested: notifyCustomer !== false,
         ...(operationKey ? { operationKey } : {}),
         // Staff surface: occupancy clashes commit with a warning instead of

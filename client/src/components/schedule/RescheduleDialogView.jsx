@@ -105,7 +105,7 @@ export default function RescheduleDialogView({
           <MoveNotificationSection
             service={service} notificationType={notificationType} setNotificationType={setNotificationType}
             locked={locked} setLocked={setLocked} disabled={sending}
-            picked={timePromise ? timePromise.picked : true} onPicked={timePromise?.onPicked}
+            {...timePromise}
           />
           {seriesConfirm && (
             <Card data-testid="series-move-confirm"><CardBody>

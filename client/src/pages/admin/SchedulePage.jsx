@@ -124,7 +124,7 @@ import RescheduleDialogView from "../../components/schedule/RescheduleDialogView
 
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import { completionDraftKey } from "../../lib/completion-drafts";
-import AutoDispatchLockSwitch, { lockMoveFields, lockOffered, lockSaveFields, lockSeed } from "../../components/schedule/AutoDispatchLockSwitch";
+import AutoDispatchLockSwitch, { lockMoveFields, lockSaveFields, lockSeed } from "../../components/schedule/AutoDispatchLockSwitch";
 import { onSiteMinutesOf, elapsedSince, onSiteTimeOf } from "../../lib/on-site-time";
 import {
   MAX_REVIEW_DELAY_MS,
@@ -6281,8 +6281,8 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   picked={timePromisePicked}
                   onPicked={() => setTimePromisePicked(true)}
                 />
-              ) : lockOffered(service) && (
-                <AutoDispatchLockSwitch checked={locked} onChange={setLocked} disabled={saving} />
+              ) : (
+                <AutoDispatchLockSwitch service={service} checked={locked} onChange={setLocked} disabled={saving} />
               )}
               <div
                 style={{
