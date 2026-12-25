@@ -759,3 +759,18 @@ describe('MobileAppointmentDetailSheet sibling invoice needs-review visit', () =
     expect(screen.getByRole('button', { name: /Review visit details/i })).toBeInTheDocument();
   });
 });
+
+it('says one invoice for the linked jobs of the day while this visit is one of them, and its own invoice when it is not', async () => {
+  const service = { ...BASE_SERVICE, billingLane: { mode: 'per_visit', prediction: { kind: 'invoice', amount: 100 } } };
+  const jobs = (linked) => [{ id: 'svc-1', title: '12 Palm Ave', price: 100, linked, canChange: true }, ...['b', 'c'].map((id) => ({ id, title: `${id} Shell St`, price: 90, linked: true, canChange: true }))];
+  const serve = (box) => { global.fetch = vi.fn(async (url) => ({ ok: true, json: async () => (String(url).includes('/same-day-jobs') ? { box } : {}) })); };
+  serve({ jobs: jobs(true), count: 3, total: 280 });
+  const { unmount } = render(<MobileAppointmentDetailSheet service={service} onClose={() => {}} />);
+  expect(await screen.findByText('When all 3 linked jobs are done: one invoice to the customer.')).toBeInTheDocument();
+  expect(screen.queryByText(/sends the customer a \$100\.00 invoice/)).toBeNull();
+  unmount();
+  serve({ jobs: jobs(false), count: 2, total: 180 });
+  render(<MobileAppointmentDetailSheet service={service} onClose={() => {}} />);
+  expect(await screen.findByText('One invoice, 2 jobs')).toBeInTheDocument();
+  expect(screen.getByText('On completion: sends the customer a $100.00 invoice.')).toBeInTheDocument();
+});
