@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -23,7 +23,7 @@ beforeEach(() => {
   adminFetch.mockReset();
   adminFetch.mockImplementation(async (path, init) => (init ? { success: true, ...answers.post } : answers[path.split('/').pop()] || { lines: [], low: [], readAt: '2026-12-23T10:00:00Z' }));
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.useRealTimers(); });
 const mount = (isAdmin, children = null) => render(
   <MemoryRouter initialEntries={['/admin/schedule']}><StockOrdersProvider isAdmin={isAdmin} onStale={vi.fn()}>{children}<OrderCart /></StockOrdersProvider></MemoryRouter>,
 );
@@ -183,6 +183,16 @@ describe('a cart that did not load', () => {
     expect(screen.queryByText('The cart did not load.')).toBeNull();
   });
 
+  it('loads by itself after a read that failed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    adminFetch.mockRejectedValueOnce(new Error('Request failed (500)'));
+    tech([line('a', 'Synthetic spray')]);
+    mount(false);
+    expect(await screen.findByText('The cart did not load.')).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(await screen.findByRole('button', { name: 'Cart 1' })).toBeTruthy();
+    expect(screen.queryByText('The cart did not load.')).toBeNull();
+  });
   it('a technician starts on their own branch and can pick another; a store without a choice shows none', async () => {
     tech([line('a', 'Synthetic spray'), line('b', 'Synthetic dust', { store: SOUTH, why: 'store_by_hand' })]);
     answers['tech-cart'].pickup = { storeId: line('a', '').store.id, usual: '9', branches: [{ id: '238', name: 'Lakewood Ranch' }, { id: '9', name: 'Sarasota' }] };

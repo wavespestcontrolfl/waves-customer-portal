@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Clock } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import useReadAgain from '../../hooks/useReadAgain';
 import { adminFetch } from '../../utils/admin-fetch';
 import { etDateString, formatETDateOnly } from '../../lib/timezone';
 import { formatTimeWindow } from '../schedule/timeWindow';
@@ -51,6 +52,7 @@ export function UnfinishedPriorVisitsStrip({ visits = [], busy = false }) {
 export default function useUnfinishedVisits(onDay) {
   const [visits, setVisits] = useState([]);
   const [checks, setChecks] = useState(0);
+  const [round, failed] = useReadAgain();
   const waiting = visits.length > 0;
   useEffect(() => {
     let live = true;
@@ -61,9 +63,9 @@ export default function useUnfinishedVisits(onDay) {
         setVisits(Array.isArray(d?.unfinishedPriorVisits) ? d.unfinishedPriorVisits : []);
         onDay?.(Array.isArray(d?.services) ? d.services : [], readAt);
       })
-      .catch(() => { if (live) onDay?.(null, readAt); }); // keep what is known
+      .catch((err) => { if (live) { onDay?.(null, readAt); failed(err); } }); // keep what is known
     return () => { live = false; };
-  }, [checks, onDay]);
+  }, [checks, round, failed, onDay]);
   useEffect(() => {
     if (!waiting) return undefined;
     const timer = setInterval(() => { if (!document.hidden) setChecks((n) => n + 1); }, RECHECK_MS);

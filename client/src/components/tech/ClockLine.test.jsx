@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import ClockLine from './ClockLine';
 
@@ -33,7 +33,7 @@ beforeEach(() => {
     return status ? answer(200, status) : answer(503, { error: 'Time clock unavailable' });
   }));
 });
-afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); localStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it('starts the shift with one tap', async () => {
   status = clock();
@@ -138,4 +138,53 @@ it('offers Retry and no punch while the clock cannot be read', async () => {
   status = clock();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('Off the clock')).toBeInTheDocument();
+});
+
+it('does not take an answer that was cut off for "Off the clock"', async () => {
+  fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => { throw new TypeError('No answer from Waves.'); } });
+  status = clock({ clockedIn: true, shiftStart: '2026-12-24T13:02:00Z' });
+  render(<ClockLine services={[STOP]} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('No answer from Waves.');
+  expect(punch()).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('Since 8:02 AM')).toBeInTheDocument();
+});
+
+it('says nothing when the phone comes back with no signal, and reads the clock once there is some', async () => {
+  status = clock();
+  render(<ClockLine services={[STOP]} />);
+  await line();
+  const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  fetch.mockClear();
+  act(() => { window.dispatchEvent(new Event('focus')); });
+  expect(fetch).not.toHaveBeenCalled();
+  status = clock(ON);
+  onLine.mockReturnValue(true);
+  act(() => { window.dispatchEvent(new Event('online')); });
+  expect(await screen.findByText('Since 7:42 AM')).toBeInTheDocument();
+});
+
+it('reads the clock again by itself after no answer', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  status = clock();
+  fetch.mockRejectedValueOnce(new TypeError('No answer from Waves.'));
+  render(<ClockLine services={[STOP]} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('No answer from Waves.');
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  await line();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('says that a punch got no answer, and shows by itself whether it counted', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  status = clock();
+  render(<ClockLine services={[STOP]} />);
+  await line();
+  fetch.mockRejectedValueOnce(new TypeError('No answer from Waves.'));
+  fireEvent.click(punch());
+  expect(await screen.findByRole('alert')).toHaveTextContent('No answer from Waves.');
+  status = clock({ clockedIn: true, shiftStart: '2026-12-24T13:02:00Z' });
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(await screen.findByText('Since 8:02 AM')).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).toBeNull();
 });

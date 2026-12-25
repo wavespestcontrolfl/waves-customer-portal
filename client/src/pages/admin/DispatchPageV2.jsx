@@ -115,6 +115,7 @@ import { getAdminUser } from "../../lib/adminAuth";
 import { formatPhone } from "../../lib/formatPhone";
 import { acquireVisitStepReloadHold } from "../../components/tech/TechNavigationLock";
 import useIsMobile from "../../hooks/useIsMobile";
+import useReadAgain from "../../hooks/useReadAgain";
 import { ActionFeedback, Button, cn, useConfirmDialog } from "../../components/ui";
 import {
   etDateString,
@@ -1161,27 +1162,25 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   // any error or an off gate leaves the list empty and the page unchanged.
   // A new date or view drops any pending Book it lookup with the old rows
   // (a plain refresh of the same day does not).
+  const [heldRound, heldFailed] = useReadAgain();
   useEffect(() => { bookHeldSeq.current += 1; }, [date, viewMode]);
   useEffect(() => {
-    // The strip is office-only: a technician login would only get a 403.
-    if (viewMode !== "day" || verifiedRole !== "admin") {
-      setHeldVisits([]);
-      return undefined;
-    }
-    let cancelled = false;
     // Rows belong to the date that produced them: drop the last list before the
     // new request, so a slow response never shows one day's rows under another.
     setHeldVisits([]);
+    // The strip is office-only: a technician login would only get a 403.
+    if (viewMode !== "day" || verifiedRole !== "admin") return undefined;
+    let cancelled = false;
     (async () => {
       try {
         const res = await adminFetch(`/admin/schedule/held-visits?date=${date}`);
         if (!cancelled) setHeldVisits(Array.isArray(res?.heldVisits) ? res.heldVisits : []);
-      } catch {
-        if (!cancelled) setHeldVisits([]);
+      } catch (err) {
+        if (!cancelled) heldFailed(err);
       }
     })();
     return () => { cancelled = true; };
-  }, [date, viewMode, scheduleRefreshKey, verifiedRole]);
+  }, [date, viewMode, scheduleRefreshKey, verifiedRole, heldRound, heldFailed]);
 
   const hasScheduleError = Boolean(error);
   // Auto-Dispatch audit links open the existing appointment detail sheet.

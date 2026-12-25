@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import OnboardingCard, { onboardingLink, outstandingLabel } from './OnboardingCard';
@@ -55,9 +55,12 @@ test('hidden, and nothing is fetched, while staff documents are unavailable', ()
   expect(screen.queryByTestId('onboarding-card')).not.toBeInTheDocument();
 });
 
-test('hidden when the read fails', async () => {
-  request.mockRejectedValue(new Error('offline'));
+test('hidden when the read fails, until the signal is back', async () => {
+  request.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ enabled: true, documents: [policy] });
   card();
-  await waitFor(() => expect(request).toHaveBeenCalled());
+  await act(async () => {});
+  expect(request).toHaveBeenCalledTimes(1);
   expect(screen.queryByTestId('onboarding-card')).not.toBeInTheDocument();
+  act(() => { window.dispatchEvent(new Event('online')); });
+  expect(await screen.findByTestId('onboarding-card')).toBeInTheDocument();
 });

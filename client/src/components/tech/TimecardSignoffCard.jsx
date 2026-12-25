@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useState } from 'react';
+import useReadAgain from '../../hooks/useReadAgain';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { formatETDateOnly } from '../../lib/timezone';
 import { OpenRow, RowCard } from '../protocols/SheetRows';
@@ -34,12 +35,13 @@ async function timecard(path, options = {}) {
 
 // The server says which week this tech should sign now, and whether they still can. Railway runs in UTC and a browser may not be
 // in ET, so a date worked out here would drift near midnight.
-const readWeek = () => timecard('/pending-signoff').then((week) => (week.weekly ? week : null), () => null);
+const readWeek = () => timecard('/pending-signoff').then((week) => (week.weekly ? week : null));
 
 export function useSignoffWeek() {
   const [week, setWeek] = useState(null);
-  const load = useCallback(() => readWeek().then(setWeek), []);
-  useEffect(() => { load(); }, [load]);
+  const [round, failed] = useReadAgain();
+  const load = useCallback(() => readWeek().then(setWeek, (err) => { setWeek(null); failed(err); }), [failed]);
+  useEffect(() => { load(); }, [load, round]);
   return { week, load };
 }
 
@@ -59,7 +61,7 @@ export function TimecardForm({ week, onSigned }) {
       await onSigned();
     } catch (failure) {
       // The office changed the hours while they were on screen: show them as they are now, to be read and signed again.
-      const now = failure.status === 409 ? await readWeek() : null;
+      const now = failure.status === 409 ? await readWeek().catch(() => null) : null;
       const changed = now?.pending && now.weekStart === weekStart && now.reviewToken !== reviewToken;
       if (changed) { setShown(now); setSignature(''); }
       setError(changed ? 'Your hours changed. Check them, then sign again.' : failure.message || 'Sign failed');

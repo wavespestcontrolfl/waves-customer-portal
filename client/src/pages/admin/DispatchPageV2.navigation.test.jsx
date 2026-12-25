@@ -547,6 +547,23 @@ it('shows a held visit above the stops and Book it opens the new-appointment mod
   });
 });
 
+it('reads the held visits again by itself when they got no answer', async () => {
+  localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+  let signal = false;
+  vi.mocked(adminFetch).mockImplementation(async (url) => {
+    if (!url.startsWith('/admin/schedule/held-visits')) return { services: [], technicians: [], products: [], types: [] };
+    if (!signal) throw new TypeError('No answer from Waves.');
+    return { heldVisits: [{ call_log_id: 'call-held', kind: 'confirmed', date_et: '2026-10-14', minutes: 660, time_label: '11:00 AM', caller_name: 'Pat Sample', address: {}, call_at: '2026-10-12T14:30:00.000Z' }] };
+  });
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 /></MemoryRouter>);
+  await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/held-visits?date=2026-10-14'));
+  await act(async () => {});
+  expect(screen.queryByText('From calls, not on the calendar')).toBeNull();
+  signal = true;
+  act(() => { window.dispatchEvent(new Event('focus')); });
+  expect(await screen.findByText('From calls, not on the calendar')).toBeInTheDocument();
+});
+
 it('only the newest Book it click opens the form when an earlier customer lookup is slow', async () => {
   localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
   const row = (id, customerId) => ({

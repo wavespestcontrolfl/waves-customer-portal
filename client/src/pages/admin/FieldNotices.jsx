@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { useOutletContext, useSearchParams } from "react-router-dom";
 import { adminFetch } from "../../utils/admin-fetch";
+import useReadAgain from "../../hooks/useReadAgain";
 import useStaffDocumentsAvailable from "../../hooks/useStaffDocumentsAvailable";
 import { InfoSheet } from "../../components/protocols/SheetRows";
 import { useOutstandingDocuments } from "../../components/staffDocuments/OnboardingCard";
@@ -19,11 +20,12 @@ import "../../components/tech/tech-field.css";
 // A failed read keeps a known line and never says "no line": see TechHomePage's fetchTechLine.
 function useTechLine() {
   const [line, setLine] = useState({ unknown: true });
+  const [round, failed] = useReadAgain();
   useEffect(() => {
     let live = true;
-    adminFetch("/tech/line").then((d) => { if (live) setLine(d?.line ? d : null); }).catch(() => {});
+    adminFetch("/tech/line").then((d) => { if (live) setLine(d?.line ? d : null); }).catch((err) => { if (live) failed(err); });
     return () => { live = false; };
-  }, []);
+  }, [round, failed]);
   return line;
 }
 
