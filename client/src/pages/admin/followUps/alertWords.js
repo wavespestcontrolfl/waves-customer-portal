@@ -43,13 +43,13 @@ const MONEY_KEY = /^(?:amount|feeAmount)$/;
 const MONEY_LIST_LABEL = { setupFeeParked: 'Setup fee to bill', existingSetupCharges: 'Setup fee already billed' };
 
 // "review_enrollment_unrecorded" / "limitType" -> "Review enrollment unrecorded" / "Limit type".
-export function plainWords(code) {
+function plainWords(code) {
   const words = String(code || '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ').trim().toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 const inWords = (text) => CODE_SENTENCE[text] || (CODE_VALUE.test(text) ? plainWords(text) : String(text));
-export const invoiceHref = (id) => `/admin/invoices?invoice=${encodeURIComponent(id)}`;
+const invoiceHref = (id) => `/admin/invoices?invoice=${encodeURIComponent(id)}`;
 export const alertKind = (type) => KIND[type] || plainWords(type);
 
 function isReadableKey(key, value) {
@@ -67,7 +67,7 @@ function factText(key, value) {
   return MONEY_KEY.test(key) && Number.isFinite(Number(value)) ? `$${Number(value).toFixed(2)}` : inWords(value);
 }
 
-export function payloadFacts(payload) {
+function payloadFacts(payload) {
   return Object.entries(payload).filter(([key, value]) => isReadableKey(key, value)).flatMap(([key, value]) => {
     if (MONEY_LIST_LABEL[key] && Array.isArray(value)) {
       return value.map((row) => ({
@@ -78,7 +78,7 @@ export function payloadFacts(payload) {
   }).filter(({ text }) => text);
 }
 
-export function payloadSentences(payload) {
+function payloadSentences(payload) {
   return SENTENCE_KEYS.flatMap((key) => payload[key]).filter((text) => typeof text === 'string' && text.trim()).map(inWords);
 }
 

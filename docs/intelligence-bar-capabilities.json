@@ -23042,26 +23042,6 @@
       "status": "unmapped"
     },
     {
-      "id": "8954c0e21bf4c248d8f17ff3",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/hooks/useDispatchAlerts.js",
-        "line": 250,
-        "handler": "useDispatchAlerts"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/dispatch/not-closed-out/:param/:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_exception",
-      "reviewedFingerprint": "4Ty25tPESFQupZpkAIWFJiqQEclpYAHfLefm92le7as",
-      "exception": {
-        "review": "Not-closed-out worklist (missed-visit worklist rulings, owner 2026-10-03): request and routes traced in-session against server/routes/admin-dispatch.js POST /not-closed-out/:logId/confirm-miss and /dismiss (requireAdmin) and server/services/not-closed-out.js; server tests not-closed-out.test.js, client tests AlertCard.test.jsx.",
-        "reason": "Admin-only dispatcher decision on one Action Queue card (was this visit a miss / not a miss). It settles one reschedule_log row and closes the card; no customer contact, no money, no schedule change. The decision needs the dispatcher looking at the visit, so it stays on the card and is not offered as an Intelligence Bar tool."
-      }
-    },
-    {
       "id": "89948c50c4170551ff517aff",
       "module": "shared admin",
       "ui": {
@@ -33742,22 +33722,6 @@
       "status": "unmapped"
     },
     {
-      "id": "c892d8e91b046659d5ad9074",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/hooks/useDispatchAlerts.js",
-        "line": 67,
-        "handler": "useDispatchAlerts"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/dispatch/alerts",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "55zvqqYjAIk5qoKKWiN-MfuDIlcfN1IygjKDpyHy9Qw",
-      "status": "unmapped"
-    },
-    {
       "id": "c8a4a5cdf7eefa6f4f3a4c7c",
       "module": "CallRecordingsPanel.jsx",
       "ui": {
@@ -35079,22 +35043,6 @@
         "review": "Ad results card: source review plus AdsResultsCard client tests (campaign lines add the days up, the per-day view opens, a period change asks again, a failed load shows a muted line) and server tests for the report (per-day spend, no-campaign leads, paid invoice window, plan or one-time, rain-day join) and the route (period handling).",
         "reason": "Read-only: loads GET /admin/ads/results (adminAuthenticate + requireAdmin) to show, per campaign and day, ad spend, leads, paid customers, plan or one-time, 90-day paid, cancels and the rain-day call. No write, no customer send, no ad platform call. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
-    },
-    {
-      "id": "d18df3785855b957eeb5f075",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/hooks/useDispatchAlerts.js",
-        "line": 166,
-        "handler": "useDispatchAlerts"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/dispatch/alerts/resolve-all",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "paI8u7-bYZoa1RdefR2YamDdy4h4vCq3YzhGzW9L3i4",
-      "status": "unmapped"
     },
     {
       "id": "d19af6752a4516c6afc01f23",
@@ -39778,21 +39726,20 @@
       }
     },
     {
-      "id": "ec74e99d3fc0a1a936d6646b",
-      "module": "shared admin",
+      "id": "04a2de006c4e34b1a8459935",
+      "module": "followUps",
       "ui": {
-        "file": "client/src/hooks/useDispatchAlerts.js",
-        "line": 156,
-        "handler": "useDispatchAlerts"
+        "file": "client/src/pages/admin/followUps/useRowActions.js",
+        "line": 11,
+        "handler": "resolveAlert"
       },
       "operation": {
         "method": "PATCH",
         "endpoint": "/admin/dispatch/alerts/:param/resolve",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "pZfbf4J6P0mwMWWtZ9kXtQbgUxWMB3ZtFMlC8t0bAfw",
       "status": "partially_verified",
-      "reviewedFingerprint": "pZfbf4J6P0mwMWWtZ9kXtQbgUxWMB3ZtFMlC8t0bAfw",
+      "reviewedFingerprint": "sxUCszXEmVmkAJKxi4jq0Pka5s7o_flW8mMfll01uOs",
       "tools": [
         "resolve_dispatch_alert"
       ],
@@ -39805,12 +39752,12 @@
       ],
       "remainingScopes": [
         {
-          "scope": "clearing the whole queue (the Clear all button, POST /admin/dispatch/alerts/resolve-all)",
-          "reason": "Bulk resolve stays on the board; the bar refuses and resolves one alert at a time."
+          "scope": "clearing every open alert at once (POST /admin/dispatch/alerts/resolve-all)",
+          "reason": "No screen offers it any more; the bar refuses and resolves one alert at a time."
         },
         {
           "scope": "a Visit not closed out card",
-          "reason": "It is settled by This was a miss or Not a miss on the board, which record a decision; a bare resolve records nothing."
+          "reason": "It is settled by Missed, Undo or Done on Schedule > Follow-ups, which record a decision; a bare resolve records nothing."
         }
       ],
       "review": "server/services/intelligence-bar/dispatch-alert-tools.js",
