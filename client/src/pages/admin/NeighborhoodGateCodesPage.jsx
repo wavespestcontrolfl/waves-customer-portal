@@ -1038,7 +1038,7 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
           )}
       </>
       </GateCodesTabBody>
-      {openId && <NeighborhoodSheet key={openId} id={openId} onClose={() => openNeighborhood("")} onChanged={reload} onMerged={(target) => { openNeighborhood(target.id); reload(); }} />}
+      {openId && <NeighborhoodSheet key={openId} id={openId} onClose={() => openNeighborhood("")} onChanged={reload} onMerged={(target) => openNeighborhood(target.id)} />}
     </UiSurface>
     </>
   );

@@ -50,11 +50,11 @@ export function MergeCheck({ source, target, sure = () => true, onMerged, onBack
   );
 }
 
-/** The other names of a neighborhood, each from a merge that can be undone. */
-export function OtherNames({ merges, ask, onChanged }) {
+/** The other names of a neighborhood, each from a merge that can be undone. What is `unsaved` for an entrance can be lost with it. */
+export function OtherNames({ merges, unsaved, ask, onChanged }) {
   const [state, setState] = useState({}); // { busy, failed, why, said }
   const undo = async ({ mergeId, name }) => {
-    if (!(await ask(`Undo the merge of ${name}? Its homes and entrances go back to it.`, { confirmLabel: 'Undo' }))) return;
+    if (!(await ask(`Undo the merge of ${name}${unsaved ? ' without saving' : ''}? Its homes and entrances go back to it.`, { confirmLabel: 'Undo' }))) return;
     setState({ busy: mergeId });
     try {
       const { homesKept, entriesKept } = await undoMerge(mergeId);

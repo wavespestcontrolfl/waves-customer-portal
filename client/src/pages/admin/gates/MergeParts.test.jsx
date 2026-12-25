@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -115,6 +115,20 @@ it('asks before a merge that would lose what was typed for an entrance', async (
   await waitFor(() => expect(onMerged).toHaveBeenCalledTimes(1));
 });
 
+it('a merge that ends after the pop-up was closed opens nothing, but the list is read again', async () => {
+  let end;
+  answers.merge = () => new Promise((resolve) => { end = resolve; });
+  const { onChanged, onMerged } = await edit();
+  await pick();
+  await into().findByText(/2 homes and 1 entrance/);
+  fireEvent.click(into().getByRole('button', { name: 'Merge' }));
+  await waitFor(() => expect(calls('merge')).toHaveLength(1));
+  cleanup();
+  await act(async () => end({ mergeId: 'm1' }));
+  expect(onChanged).toHaveBeenCalledTimes(1);
+  expect(onMerged).not.toHaveBeenCalled();
+});
+
 it('a search with no match, and one that did not answer, each say so', async () => {
   await edit();
   answers.search = () => ({ neighborhoods: [COVE] });
@@ -157,4 +171,16 @@ it('Undo asks, puts a merge back, and says what stays', async () => {
   expect(calls('undo').at(-1).slice(0, 1)).toEqual(['/admin/neighborhood-access/merges/m1/undo']);
   expect(names.getAllByRole('listitem').map((row) => row.textContent)).toEqual(['Old LakesUndo']);
   expect(onChanged).toHaveBeenCalledTimes(1);
+});
+
+it('Undo says when something typed can be lost with it, and Cancel keeps that', async () => {
+  hood = { ...hood, ...LAKES, mergedIn: [{ mergeId: 'm1', name: 'Cove at Sample Lakes' }] };
+  await edit();
+  fireEvent.change(screen.getByLabelText('Code'), { target: { value: '#1234' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Undo Cove at Sample Lakes' }));
+  expect(await screen.findByRole('dialog', { name: 'Confirmation' })).toHaveTextContent('Undo the merge of Cove at Sample Lakes without saving? Its homes and entrances go back to it.');
+  await answer('Cancel');
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull());
+  expect(calls('undo')).toHaveLength(0);
+  expect(screen.getByLabelText('Code')).toHaveValue('#1234');
 });
