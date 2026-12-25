@@ -9,6 +9,9 @@ export const SOP_VIEWS = [
   { key: "pest", label: "Pest" },
 ];
 
+// Diagnose, open over the Lawn SOPs.
+export const DIAGNOSE_LINK = "/admin/dispatch?tab=protocols&view=lawn&tool=Diagnose";
+
 // What a saved link to one SOP, program or search leaves in the address.
 export const SOP_LINK_PARAMS = ["view", "program", "visit", "card", "month", "serviceId", "serviceKey", "category"];
 

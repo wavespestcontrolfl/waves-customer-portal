@@ -22,7 +22,7 @@
   --tf-gold-ink: var(--waves-gold-ink, #04395e);
   --tf-on-ocean: #ffffff;
   /* Tokens for the inline-styled field panels (VisitBriefPanel, VisualNotesPanel,
-     the protocol, lawn-diagnostic and social-post tools). Each reads
+     the protocol and social-post tools). Each reads
      var(--tfx-*, <the same light value>). */
   --tfx-bg: var(--surface-page, #f3f7fa);
   --tfx-card: var(--surface-primary, #ffffff);
@@ -230,12 +230,10 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 .tf-quick-pills { display: flex; align-items: center; gap: 6px; padding: 0; flex-shrink: 0; }
 .tf-pill-btn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 48px; min-width: 48px; padding: 0 10px; border: 1px solid var(--tf-line-strong); border-radius: 10px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .tf-pill-btn:hover { background: var(--tf-subtle); }
-.tf-pill-qr { border-color: var(--tf-line-strong); background: var(--tf-surface); color: var(--tf-ink); }
 .tf-pill-sos { border: 1.5px solid var(--tf-ink); background: var(--tf-surface); color: var(--tf-ink); font-weight: 700; }
 .tf-qr-card { display: flex; justify-content: center; padding: 16px; background: #ffffff; border: 1px solid var(--tf-line); border-radius: 10px; }
 .tf-qr-error { margin: 0; font-size: 14px; color: #1b2c5b; }
 .tf-qr-img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
-.tf-qr-badge { margin: 0; font-size: 14px; font-weight: 500; color: var(--tf-muted); text-align: center; }
 @media (max-width: 450px) {
   .tf-top-strip { gap: 4px; }
   .tf-tabs { gap: 2px; }
@@ -253,10 +251,8 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 .tf-drawer-head > button { flex-shrink: 0; white-space: nowrap; }
 .tf-drawer-head strong { color: var(--tf-ink); font-size: 16px; }
 .tf-drawer-body { flex: 1; min-height: 0; padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
-.tf-pill-grid { display: flex; flex-wrap: wrap; gap: 6px; }
 .tf-chip { min-height: 48px; padding: 8px 12px; border: 1px solid var(--tf-line-strong); border-radius: 10px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; text-align: left; }
-.tf-chip:hover:not(.tf-chip-active) { background: var(--tf-subtle); }
-.tf-chip.tf-chip-active { background: var(--tf-ocean); color: var(--tf-on-ocean); border-color: var(--tf-ocean); }
+.tf-chip:hover { background: var(--tf-subtle); }
 .tf-mix-tabs-wrap { position: relative; flex-shrink: 0; }
 .tf-mix-tabs-wrap::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 32px; pointer-events: none; background: linear-gradient(to right, transparent, var(--tf-surface)); }
 .tf-mix-tabs-wrap--page { min-width: 0; max-width: 100%; }
@@ -275,15 +271,10 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 @media (max-width: 365px) {
   .tech-field [aria-label="Reminders and Drive-Bys"] > div:only-child button { max-width: 104px; }
 }
-.tf-resource-panel { padding: 0 14px 14px; margin-top: 0; }
 .tf-bullet-list { margin: 8px 0 0 18px; padding: 0; }
 .tf-bullet-list li { margin-bottom: 4px; }
 .tf-stack { display: flex; flex-direction: column; gap: 12px; }
-.tf-calc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-top: 8px; }
-.tf-calc-grid label, .tf-field-label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--tf-muted); }
 .tf-input { width: 100%; box-sizing: border-box; min-height: 48px; padding: 8px 10px; border: 1px solid var(--tf-line-strong); border-radius: 10px; font: inherit; font-size: 16px; background: var(--tf-surface); color: var(--tf-body); }
-.tf-sds-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-.tf-sds-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--tf-line); }
 
 /* ProjectServicePicker, TimecardSignoffCard, RainOutSheet (Quick Move) */
 .tf-picker-backdrop, .tf-qm-backdrop { position: fixed; inset: 0; z-index: 200; background: rgba(9, 9, 11, 0.64); display: flex; justify-content: center; box-sizing: border-box; }
@@ -414,46 +405,21 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 }
 
 /* Controls shared by the field tools, within the technician workspace. */
-.tech-field :is(.tf-lawn-fields, .tf-tool-page) :is(input, select, textarea):focus-visible,
+.tech-field .tf-tool-page :is(input, select, textarea):focus-visible,
 .tech-field-portal.tech-estimate-sheet :is(button, input, a):focus-visible,
 .tech-sales-sheet :is(button, input, select, textarea, a):focus-visible {
   outline: 2px solid var(--tf-ocean);
   outline-offset: 2px;
 }
 
-/* Lawn Diagnostic */
-.tf-lawn-page, .tf-tool-page { max-width: 720px; margin-inline: auto; }
-.tf-lawn-page .tf-page-heading > button, .tf-tool-page .tf-page-heading > button { flex-shrink: 0; }
+/* Field tools with a page of their own */
+.tf-tool-page { max-width: 720px; margin-inline: auto; }
+.tf-tool-page .tf-page-heading > button { flex-shrink: 0; }
 .tf-lawn-add { width: 100%; }
 .tf-page h2.tf-lawn-section-title { margin-bottom: 10px; }
-.tf-lawn-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin-bottom: 12px; }
-.tf-lawn-photo { position: relative; }
-.tf-lawn-photo-img { display: block; width: 100%; height: 96px; object-fit: cover; border-radius: 10px; border: 1px solid var(--tf-line); }
 .tf-lawn-photo-remove { position: absolute; top: 0; right: 0; width: 48px; height: 48px; display: inline-flex; align-items: flex-start; justify-content: flex-end; padding: 4px; border: 0; border-radius: 10px; background: transparent; cursor: pointer; }
 .tf-lawn-photo-remove span { width: 26px; height: 26px; border-radius: 999px; background: rgba(15, 23, 42, 0.78); color: #ffffff; font-size: 16px; font-weight: 700; line-height: 26px; text-align: center; }
-.tf-lawn-toggle { width: 100%; justify-content: flex-start; padding-inline: 6px; text-align: left; color: var(--tf-ink); }
-.tf-lawn-fields { display: grid; gap: 8px; margin-top: 12px; }
-.tf-lawn-fields .tf-input { min-width: 0; margin-top: 0; }
-.tf-lawn-city-row { display: grid; grid-template-columns: minmax(0, 1fr) 72px 104px; gap: 8px; }
-@media (max-width: 380px) {
-  .tf-lawn-city-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .tf-lawn-city-row > :first-child { grid-column: 1 / -1; }
-}
 .tf-lawn-submit { width: 100%; }
-.tf-lawn-diag-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
-.tf-page p.tf-lawn-summary { margin: 0 0 12px; font-size: 14px; line-height: 1.55; color: var(--tf-body); }
-.tf-lawn-findings { display: grid; gap: 8px; }
-.tf-lawn-finding { padding: 10px 12px; border: 1px solid var(--tf-line); border-left: 4px solid var(--tf-ocean); border-radius: 10px; background: var(--tfx-bg); }
-.tf-lawn-finding[data-severity="mild"] { border-left-color: var(--tf-ok-ink, #065f46); }
-.tf-lawn-finding[data-severity="moderate"] { border-left-color: var(--tfx-amber); }
-.tf-lawn-finding[data-severity="severe"] { border-left-color: var(--tfx-red); }
-.tf-lawn-finding-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 8px; }
-.tf-lawn-finding-name { font-size: 16px; font-weight: 700; color: var(--tf-ink); }
-.tf-page p.tf-lawn-confirm { margin-top: 6px; font-size: 14px; font-weight: 600; color: var(--tfx-amber); }
-.tf-lawn-watering { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--tf-line); }
-.tf-lawn-eyebrow { font-size: 14px; font-weight: 700; color: var(--tf-ink); margin-bottom: 4px; }
-.tf-lawn-ready { border-color: var(--tf-ok-border, #a7f3d0); }
-.tf-lawn-link { word-break: break-all; color: var(--tf-ocean); font-size: 14px; }
 .tf-lawn-actions { display: grid; gap: 8px; }
 
 /* An error beside its Retry. */
