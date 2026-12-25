@@ -1,11 +1,11 @@
 // admin-ui-standard: v1
 import { useState } from "react";
-import { Link, useOutletContext } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { ChevronRight } from "lucide-react";
 import { Button, Card } from "../../components/ui";
 import TechInstantAnswers from "../../components/tech/TechInstantAnswers";
 import TechSnapId, { snapFetch } from "../../components/tech/TechSnapId";
-import TechMixCalcDrawer from "../../components/tech/TechMixCalcDrawer";
+import MixSheet from "../../components/protocols/MixSheet";
 import "../../components/tech/tech-field.css";
 
 const LINKS = [
@@ -16,7 +16,6 @@ const LINKS = [
 // Schedule > Resources: what the field Tools and More pages held, in one tab (owner 2026-12-21).
 // Emergency numbers are in Quick Links for the office and technicians alike (owner 2026-12-22).
 export default function FieldResourcesPanel() {
-  const { user } = useOutletContext() || {};
   const [mixOpen, setMixOpen] = useState(false);
   return (
     <div className="space-y-4 text-14">
@@ -30,9 +29,7 @@ export default function FieldResourcesPanel() {
         ))}
       </Card>
       <Card className="pt-3 empty:hidden"><TechSnapId /></Card>
-      <div className="tech-field">
-        <TechMixCalcDrawer open={mixOpen} onClose={() => setMixOpen(false)} reporterId={user?.id || null} />
-      </div>
+      {mixOpen && <MixSheet onClose={() => setMixOpen(false)} />}
     </div>
   );
 }

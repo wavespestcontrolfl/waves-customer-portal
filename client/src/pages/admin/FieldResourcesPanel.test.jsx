@@ -11,7 +11,7 @@ vi.mock("../../components/tech/TechSnapId", () => ({
     ? { kinds: [{ kind: "access_notes", label: "Access notes" }, { kind: "promises", label: "Customer promises" }] }
     : { title: "Access notes", lines: ["Side gate on the left."] })),
 }));
-vi.mock("../../components/tech/TechMixCalcDrawer", () => ({ default: ({ open }) => (open ? <div>Mix panel</div> : null) }));
+vi.mock("../../components/protocols/MixSheet", () => ({ default: () => <div>Mix panel</div> }));
 
 import FieldResourcesPanel from "./FieldResourcesPanel";
 

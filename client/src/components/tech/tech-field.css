@@ -224,7 +224,7 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
   .tf-primary { width: auto; }
 }
 
-/* Field Tech Hub persistent Mix + SOS strip and the Mix drawer (owner 2026-11-28) */
+/* Field Tech Hub persistent Mix + SOS strip and the drawers (owner 2026-11-28) */
 .tf-top-strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; max-width: 1200px; margin: 0 auto; padding-bottom: 10px; border-bottom: 1px solid var(--tf-line); }
 .tf-top-strip .tf-tabs { margin: 0; border-bottom: 0; flex: 0 0 auto; }
 .tf-quick-pills { display: flex; align-items: center; gap: 6px; padding: 0; flex-shrink: 0; }
@@ -264,7 +264,6 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 .tf-mix-tabs { display: flex; flex-wrap: nowrap; gap: 8px; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding: 4px 32px 4px 4px; scroll-padding-inline: 4px 32px; }
 .tf-mix-tabs::-webkit-scrollbar { display: none; }
 .tf-mix-tab { flex: 0 0 auto; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
-.tf-mix-drawer .tf-card-main, .tf-mix-drawer .tf-bullet-list, .tf-mix-drawer .tf-step-list { color: var(--tf-body); }
 /* When the strip contains only its header, keep Add Reminder beside it.
    The form, alerts and populated lists retain their normal layout. */
 .tech-field section[aria-label="Reminders and Drive-Bys"]:has(> div:only-child) { border: 1px solid var(--tf-line); border-radius: 14px; background: var(--tf-surface); padding: 10px 12px; }
@@ -277,8 +276,8 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
   .tech-field [aria-label="Reminders and Drive-Bys"] > div:only-child button { max-width: 104px; }
 }
 .tf-resource-panel { padding: 0 14px 14px; margin-top: 0; }
-.tf-step-list, .tf-bullet-list { margin: 8px 0 0 18px; padding: 0; }
-.tf-step-list li, .tf-bullet-list li { margin-bottom: 4px; }
+.tf-bullet-list { margin: 8px 0 0 18px; padding: 0; }
+.tf-bullet-list li { margin-bottom: 4px; }
 .tf-stack { display: flex; flex-direction: column; gap: 12px; }
 .tf-calc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-top: 8px; }
 .tf-calc-grid label, .tf-field-label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--tf-muted); }
