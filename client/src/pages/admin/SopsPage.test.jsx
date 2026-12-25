@@ -9,11 +9,17 @@ import SopsPage from "./SopsPage";
 vi.mock("../../components/protocols/ProtocolGlancePanel", () => ({ default: ({ view }) => <div>Library: {view}</div> }));
 vi.mock("../../components/protocols/SopStepReports", () => ({ default: () => <div>Steps marked wrong</div> }));
 vi.mock("../../components/protocols/PestPhotoLibrary", () => ({ default: () => <div>Pest ID photos</div> }));
-afterEach(cleanup);
+const identify = vi.hoisted(() => ({ answer: null }));
+vi.mock("../../components/protocols/IdentifySheet", () => ({
+  useIdentify: () => identify.answer,
+  default: ({ line, canSaveExample, onClose }) => <div role="dialog">Identify for {line || "any"}, saves examples: {String(canSaveExample)}<button type="button" onClick={onClose}>Close</button></div>,
+}));
+afterEach(() => { cleanup(); identify.answer = null; });
 
 const Address = () => <output>{useLocation().search}</output>;
-const header = ({ secondarySections, secondaryActiveKey, onSecondaryChange, secondaryAriaLabel }) => (
+const header = ({ actions, secondarySections, secondaryActiveKey, onSecondaryChange, secondaryAriaLabel }) => (
   <nav aria-label={secondaryAriaLabel}>
+    {actions.map(({ label, onClick }) => <button key={label} onClick={onClick}>{label}</button>)}
     {secondarySections.map(({ key, label }) => <button key={key} aria-current={key === secondaryActiveKey} onClick={() => onSecondaryChange(key)}>{label}</button>)}
   </nav>
 );
@@ -47,4 +53,16 @@ it("gives the steps marked wrong and the photos to approve to the office only, o
   show("tab=protocols", false);
   expect(screen.queryByText("Steps marked wrong")).toBeNull();
   expect(screen.queryByText("Pest ID photos")).toBeNull();
+});
+
+it("offers Identify on every view, where the server says it is on, for the line of that view", () => {
+  identify.answer = { enabled: true, canSaveExample: false };
+  show("tab=protocols", false);
+  fireEvent.click(screen.getByRole("button", { name: "Identify" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("Identify for any, saves examples: false");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Tree & Shrub" }));
+  fireEvent.click(screen.getByRole("button", { name: "Identify" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("Identify for tree_shrub");
 });

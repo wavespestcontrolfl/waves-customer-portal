@@ -1,17 +1,18 @@
 // admin-ui-standard: v1
-// Every service's SOP under its heading, the approved pest photos, and one search over services and products (owner 2026-12-24).
+// Every service's SOP under its heading, the approved pest photos, the scripts and checklists, and one search over them and the products (owner 2026-12-24).
 // A row opens its pop-up. Every answer is the published SOP or the label's own words, never AI.
 import React, { useEffect, useRef, useState } from "react";
 import { DICTATED_EVENT } from "../../lib/dictationInsert";
 import { etDateString } from "../../lib/timezone";
 import { ActionFeedback, SearchInput, Select } from "../ui";
+import FieldSheets, { useFieldSheets } from "./FieldSheets";
 import { namedProduct, productSearch } from "./fieldProductSearch";
 import SopPhotos from "./PestPhotos";
 import ProductSheet, { productNote } from "./ProductSheet";
 import ServiceSopSheet from "./ServiceSopSheet";
 import { OpenRow, RowCard } from "./SheetRows";
 import { useSopDownload } from "./sopDownload";
-import { CATEGORY_WORDS, groupSops, photoIn, searchSops, searchWords } from "./sopGroups";
+import { CATEGORY_WORDS, groupSops, lineIn, searchSheets, searchSops, searchWords } from "./sopGroups";
 import useLibraryData, { LIBRARY_API } from "./useLibraryData";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -49,18 +50,30 @@ function LibraryState({ loaded, error, retry, message, missing, none }) {
   </>;
 }
 
-// Every service and product, and what some words find among them. No words find every service and no product.
+// Every service, script, checklist and product, and what some words find among them. No words find all but the products.
 function useCatalog() {
   const { data, error, retry } = useLibraryData("services=1&includeProducts=1");
+  const { sheets, ...sheetsState } = useFieldSheets();
   const { services = [], products = [], references = [], grassTracks = [] } = data || {};
   const find = (text) => {
     const words = searchWords(text);
-    return { searching: words.length > 0, services: searchSops(services, words), products: productSearch([...products, ...references], text) };
+    return {
+      searching: words.length > 0, services: searchSops(services, words),
+      products: productSearch([...products, ...references], text), sheets: searchSheets(sheets, words),
+    };
   };
-  return { loaded: Boolean(data), error, retry, services, grassTracks, find };
+  return { loaded: Boolean(data), error, retry, services, grassTracks, sheetsState, find };
 }
 
-function SopRows({ groups, products, onService, onProduct }) {
+// What a view shows of what was found: its own services and sheets, or while searching all of them.
+function inView({ searching, services, products, sheets }, view) {
+  const all = searching || view === "all";
+  const groups = groupSops(services, all ? "all" : view);
+  const shown = all ? sheets : sheets.filter(lineIn(view));
+  return { rows: { groups, products, sheets: shown }, none: searching && ![...groups, ...products, ...shown].length };
+}
+
+function SopRows({ groups, products, sheets, onService, onProduct }) {
   return (
     <div className="lg:columns-2 lg:gap-6">
       {groups.map(({ title, services }) => (
@@ -73,6 +86,7 @@ function SopRows({ groups, products, onService, onProduct }) {
       {products.length > 0 && <RowCard title="Products" className="mb-5 break-inside-avoid">
         {products.map((p) => <OpenRow key={p.id} name={p.product} note={productNote(p)} onOpen={() => onProduct(p)} />)}
       </RowCard>}
+      <FieldSheets sheets={sheets} className="mb-5 break-inside-avoid" />
     </div>
   );
 }
@@ -103,11 +117,11 @@ export default function SopLibrary({ searchParams, view }) {
   const [opened, setOpened] = useState({ id: link.serviceId || link.serviceKey, visit: link.card });
   const [product, setProduct] = useState(null);
   const [message, setMessage] = useState("");
-  const { services, grassTracks, find, ...catalog } = useCatalog();
+  const { services, grassTracks, sheetsState, find, ...catalog } = useCatalog();
 
   const service = opened.id && services.find((s) => [s.id, s.serviceKey].includes(opened.id));
-  const { searching, ...found } = find(query);
-  const groups = groupSops(found.services, searching ? "all" : view);
+  const found = find(query);
+  const { rows, none } = inView(found, view);
   const grassSelect = grassTracks.length > 0 && <GrassSelect tracks={grassTracks} grass={grass} onGrass={setGrass} />;
   const openService = (s) => { setMessage(""); setOpened({ id: s.id }); };
   const openProduct = (p, question) => setProduct({ product: p, question });
@@ -131,10 +145,11 @@ export default function SopLibrary({ searchParams, view }) {
       <form ref={form} tabIndex={-1} aria-label="SOP search" className="outline-none" onSubmit={(event) => { event.preventDefault(); ask(query); }}>
         <SearchInput aria-label="Search SOPs" value={query} density="comfortable" className="min-h-12" onChange={(event) => setTyped({ view, text: event.target.value })} />
       </form>
-      <LibraryState {...catalog} message={message} missing={opened.id && !service} none={searching && !groups.length && !found.products.length} />
-      {view === "lawn" && !searching && grassSelect}
-      <SopPhotos only={photoIn(view)} hidden={searching || view === "all"} />
-      <SopRows groups={groups} products={found.products} onService={openService} onProduct={(p) => openProduct(p, p.choiceQuestion ?? query)} />
+      <LibraryState {...catalog} message={message} missing={opened.id && !service} none={none} />
+      {view === "lawn" && !found.searching && grassSelect}
+      <SopPhotos only={lineIn(view)} hidden={found.searching || view === "all"} />
+      <SopRows {...rows} onService={openService} onProduct={(p) => openProduct(p, p.choiceQuestion ?? query)} />
+      {sheetsState.error && <ActionFeedback error onRetry={sheetsState.retry}>Could not load the scripts and checklists.</ActionFeedback>}
       {service && <LibrarySop {...{ service, month, grass, grassSelect }} visit={opened.visit} onMessage={setMessage} onProduct={openProduct} onClose={() => setOpened({})} />}
       {product && <ProductSheet {...product} onClose={() => setProduct(null)} />}
     </div>

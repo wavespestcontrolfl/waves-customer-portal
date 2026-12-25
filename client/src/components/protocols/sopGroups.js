@@ -37,8 +37,10 @@ export function groupSops(services, view = "all") {
     .filter((group) => group.services.length);
 }
 
-/** Whether a Pest ID photo belongs to a view. An entry with no line of its own (a centipede) is a pest. */
-export const photoIn = (view) => ({ line }) => ({ lawn: "lawn", tree_shrub: "tree-shrub" }[line] || "pest") === view;
+// A photo, script or checklist belongs to a service line. One with no line of its own (a centipede) is a pest, and what is said to
+// every customer shows in All only.
+const LINE_VIEWS = { lawn: "lawn", tree_shrub: "tree-shrub", general: "all" };
+export const lineIn = (view) => ({ line }) => (LINE_VIEWS[line] || "pest") === view;
 
 // Inventory's ?category= link opens as this search.
 export const CATEGORY_WORDS = {
@@ -58,11 +60,18 @@ export function searchWords(query) {
   return (telling.length ? telling : words).map(singular);
 }
 
+const carries = (parts, words) => {
+  const text = plain(parts.filter(Boolean).join(" "));
+  return words.every((word) => text.includes(word));
+};
+
 /** The services that carry every word, in their name, heading or category. A heading that lists several pests is not one of them. */
 export function searchSops(services, words) {
   return services.filter((service) => {
     const heading = headingOf(service);
-    const text = plain([service.name, heading !== INSECTS && heading, CATEGORY_WORDS[service.category]].filter(Boolean).join(" "));
-    return words.every((word) => text.includes(word));
+    return carries([service.name, heading !== INSECTS && heading, CATEGORY_WORDS[service.category]], words);
   });
 }
+
+/** The scripts and checklists that carry every word, in their name or heading. */
+export const searchSheets = (sheets, words) => sheets.filter(({ name, group }) => carries([name, group], words));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupSops, photoIn, searchSops, searchWords } from "./sopGroups";
+import { groupSops, lineIn, searchSheets, searchSops, searchWords } from "./sopGroups";
 
 const service = (name, category, programKey, serviceKey = name) => ({ name, category, programKey, serviceKey, isLawn: programKey === "st_augustine" });
 const SERVICES = [
@@ -36,12 +36,12 @@ describe("groupSops", () => {
   });
 });
 
-describe("photoIn", () => {
-  it("shows a pest with no line of its own, like a centipede, in Pest", () => {
-    const cards = [{ line: "lawn" }, { line: "tree_shrub" }, { line: "termite" }, { line: null }];
-    expect(cards.filter(photoIn("lawn"))).toEqual([{ line: "lawn" }]);
-    expect(cards.filter(photoIn("tree-shrub"))).toEqual([{ line: "tree_shrub" }]);
-    expect(cards.filter(photoIn("pest"))).toEqual([{ line: "termite" }, { line: null }]);
+describe("lineIn", () => {
+  it("shows a pest with no line of its own, like a centipede, in Pest, and what every customer hears in no one line", () => {
+    const cards = [{ line: "lawn" }, { line: "tree_shrub" }, { line: "termite" }, { line: null }, { line: "general" }];
+    expect(cards.filter(lineIn("lawn"))).toEqual([{ line: "lawn" }]);
+    expect(cards.filter(lineIn("tree-shrub"))).toEqual([{ line: "tree_shrub" }]);
+    expect(cards.filter(lineIn("pest"))).toEqual([{ line: "termite" }, { line: null }]);
   });
 });
 
@@ -60,6 +60,15 @@ describe("the search", () => {
     ["zebra", []],
     ["for", []], // on the way to "formosan"
   ])("finds by %s", (query, names) => expect(found(query)).toEqual(names));
+
+  it("finds a script or a checklist by its name or its heading", () => {
+    const sheets = [{ name: "Too Expensive", group: "Scripts" }, { name: "Tree & Shrub — Standard Visit", group: "Checklists" }];
+    const names = (query) => searchSheets(sheets, searchWords(query)).map(({ name }) => name);
+    expect(names("expensive")).toEqual(["Too Expensive"]);
+    expect(names("scripts")).toEqual(["Too Expensive"]);
+    expect(names("standard visit")).toEqual(["Tree & Shrub — Standard Visit"]);
+    expect(names("zebra")).toEqual([]);
+  });
 
   it("asks for nothing when only the asking words are there", () => {
     for (const query of ["", "open", "SOPs", "protocol steps"]) expect(searchWords(query)).toEqual([]);
