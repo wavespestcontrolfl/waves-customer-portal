@@ -19,21 +19,27 @@ const LAST_WORKED_SQL = `(SELECT max(r.tried_at) FROM gate_code_results r
 const STANDS_SQL = `NOT r.worked AND lower(r.code) = lower(neighborhood_access.code)
   AND r.tried_at > COALESCE(neighborhood_access.last_confirmed_at, '-infinity')`;
 
-/** One answer per code and visit: a second tap on the same visit replaces the first. */
+// One physical stop: the services of one customer, home and technician on one day answer together. Saved with the answer, so
+// a visit moved later does not turn one try into two.
+const STOP_SQL = "concat_ws(':', s.customer_id, COALESCE(s.property_id::text, '-'), COALESCE(s.technician_id::text, '-'), s.scheduled_date::date::text)";
+
+/** One answer per code and stop: a second tap at the same stop replaces the first. */
 async function recordResult(trx, { entryId, visitId, staffId, code, worked }) {
   await trx('gate_code_results')
-    .insert({ neighborhood_access_id: entryId, scheduled_service_id: visitId, technician_id: staffId, code, worked, tried_at: trx.raw('clock_timestamp()') })
-    .onConflict(['neighborhood_access_id', 'scheduled_service_id', 'code']).merge(['technician_id', 'worked', 'tried_at']);
+    .insert({
+      neighborhood_access_id: entryId, scheduled_service_id: visitId, technician_id: staffId, code, worked, tried_at: trx.raw('clock_timestamp()'),
+      stop: trx.raw(`(SELECT ${STOP_SQL} FROM scheduled_services s WHERE s.id = ?)`, [visitId]),
+    })
+    .onConflict(['neighborhood_access_id', 'stop', 'code']).merge(['scheduled_service_id', 'technician_id', 'worked', 'tried_at']);
 }
 
-// `visit:entry` for every report behind these entries' wrong flags. One customer's services on one day are one stop:
-// they answer together here, and count once below.
-async function failedHere(conn, entryIds) {
-  const rows = await conn('gate_code_results as r').join('neighborhood_access', 'neighborhood_access.id', 'r.neighborhood_access_id')
-    .join('scheduled_services as tried', 'tried.id', 'r.scheduled_service_id')
-    .join('scheduled_services as s', (j) => j.on('s.customer_id', 'tried.customer_id').andOn('s.scheduled_date', 'tried.scheduled_date'))
-    .whereIn('neighborhood_access.id', entryIds).whereRaw(STANDS_SQL).select('s.id', 'r.neighborhood_access_id');
-  return new Set(rows.map((r) => `${r.id}:${r.neighborhood_access_id}`));
+// `visit:entry` for every one of these visits whose stop is behind an entry's wrong flag.
+async function failedHere(conn, entryIds, visitIds) {
+  const reports = await conn('gate_code_results as r').join('neighborhood_access', 'neighborhood_access.id', 'r.neighborhood_access_id')
+    .whereIn('neighborhood_access.id', entryIds).whereRaw(STANDS_SQL).select('r.stop', 'r.neighborhood_access_id');
+  if (!reports.length) return new Set();
+  const visits = await conn('scheduled_services as s').whereIn('s.id', visitIds).select('s.id', conn.raw(`${STOP_SQL} AS stop`));
+  return new Set(visits.flatMap((v) => reports.filter((r) => r.stop === v.stop).map((r) => `${v.id}:${r.neighborhood_access_id}`)));
 }
 
 // Reported wrong, with failures that still stand on two different visits.
@@ -41,7 +47,7 @@ async function loadFailingCodes(conn = db) {
   const { rows } = await conn.raw(`SELECT neighborhood_access.id, n.id AS neighborhood_id, n.name
     FROM neighborhood_access JOIN neighborhoods n ON n.id = neighborhood_access.neighborhood_id AND n.active
     WHERE neighborhood_access.status <> 'retired' AND neighborhood_access.flagged_wrong_at IS NOT NULL
-      AND (SELECT count(DISTINCT (s.customer_id, s.scheduled_date)) FROM gate_code_results r JOIN scheduled_services s ON s.id = r.scheduled_service_id WHERE r.neighborhood_access_id = neighborhood_access.id AND ${STANDS_SQL}) >= ?
+      AND (SELECT count(*) FROM gate_code_results r WHERE r.neighborhood_access_id = neighborhood_access.id AND ${STANDS_SQL}) >= ?
     ORDER BY neighborhood_access.id`, [FAILED_VISITS]);
   return rows.map((row) => ({
     id: String(row.id), metadata: { neighborhoodId: row.neighborhood_id },

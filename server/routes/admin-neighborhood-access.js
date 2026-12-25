@@ -478,8 +478,9 @@ const GATE_ANSWERS = {
   wrong: (trx, staffId) => ({ status: 'needs_confirm', flagged_wrong_at: trx.fn.now(), flagged_wrong_by: staffId }),
 };
 
-router.post('/visits/:visitId/entries/:entryId/:answer(worked|wrong)', requireTechOrAdmin, async (req, res) => {
-  const { entryId, answer } = req.params;
+router.post(['/visits/:visitId/entries/:entryId/worked', '/visits/:visitId/entries/:entryId/wrong'], requireTechOrAdmin, async (req, res) => {
+  const { entryId } = req.params;
+  const answer = /\/worked\/?$/i.test(req.path) ? 'worked' : 'wrong';
   if (!UUID_RE.test(entryId)) return res.status(404).json({ error: 'Gate code not found' });
   // The code the technician was shown: an entry the office edited since is a
   // different code, never tested at the gate, and is not answered.

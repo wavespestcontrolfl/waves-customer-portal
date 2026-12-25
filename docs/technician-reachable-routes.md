@@ -212,6 +212,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/lawn-assessment/photos/:photoId/original` | admin-lawn-assessment |
 | GET | `/api/admin/lawn-assessment/service/:serviceId` | admin-lawn-assessment |
 | POST | `/api/admin/neighborhood-access/visits/:visitId/entries` | admin-neighborhood-access |
+| POST | `/api/admin/neighborhood-access/visits/:visitId/entries/:entryId/worked` | admin-neighborhood-access |
+| POST | `/api/admin/neighborhood-access/visits/:visitId/entries/:entryId/wrong` | admin-neighborhood-access |
 | GET | `/api/admin/notifications` | admin-notifications |
 | PUT | `/api/admin/notifications/:id/read` | admin-notifications |
 | PUT | `/api/admin/notifications/read-all` | admin-notifications |
@@ -652,7 +654,6 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | POST | `/api/admin/knowledge-bridge/sync` | admin-knowledge-bridge |
 | GET | `/api/admin/lookup/property` | admin-property-lookup |
 | GET | `/api/admin/needs-me` | admin-needs-me |
-| POST | `/api/admin/neighborhood-access/visits/:visitId/entries/:entryId/:answer(worked|wrong)` | admin-neighborhood-access |
 | GET | `/api/admin/notification-events` | admin-notification-events |
 | GET | `/api/admin/photo-assessments` | admin-photo-assessments |
 | POST | `/api/admin/photo-assessments/:type` | admin-photo-assessments |

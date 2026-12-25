@@ -312,7 +312,7 @@ postgres('neighborhood gate codes from a visit', () => {
       expect((await loadFailingCodes(trx)).map((bell) => bell.id)).not.toContain(id);
     });
 
-    test('two services for one customer on one day are one stop: one answer, and no alert; another day is a new one', async () => {
+    test('two services for one customer on one day are one stop: one answer, and no alert, though one is moved later; another home that day is its own stop', async () => {
       const n = await neighborhood('Cypress Row');
       const id = await entry(n, { code: '6565' });
       const first = await visit(n);
@@ -324,6 +324,17 @@ postgres('neighborhood gate codes from a visit', () => {
       await wrong(second.id, id);
       expect((await loadFailingCodes(trx)).map((bell) => bell.id)).not.toContain(id);
       await trx('scheduled_services').where({ id: first.id }).update({ scheduled_date: etDateString(addETDays(new Date(), -1)) });
+      expect((await loadFailingCodes(trx)).map((bell) => bell.id)).not.toContain(id);
+      const otherHome = randomUUID();
+      await trx('customer_properties').insert({
+        id: otherHome, customer_id: first.customer_id, label: 'Synthetic two', occupancy_type: 'owner_occupied', address_line1: '102 Synthetic Way',
+        city: 'Lakewood Ranch', zip: '34202', active: true, address_key: randomUUID(), neighborhood_id: n, neighborhood_source: 'office',
+      });
+      const [third] = await trx('scheduled_services').insert({
+        customer_id: first.customer_id, property_id: otherHome, technician_id: tech.id, scheduled_date: TODAY, service_type: 'Pest Control', status: 'confirmed',
+      }).returning('*');
+      expect((await neighborhoodGateEntriesForVisits(trx, [third])).get(third.id)[0].failed_here).toBeUndefined();
+      await wrong(third.id, id);
       expect((await loadFailingCodes(trx)).map((bell) => bell.id)).toContain(id);
     });
 
