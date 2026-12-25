@@ -58,10 +58,13 @@ export function customerAssetFiles(bundle, base = '/') {
 
 // The build step (vite.config.js). It writes the list beside the build's own
 // file list, with a name that ends the same way so the server never caches it.
+// After Vite's own steps (enforce post): one of them drops each script that only
+// held styles, and a list naming a dropped script can never be whole on a phone.
 export function customerBuildAssetsPlugin() {
   return {
     name: 'waves-customer-build-assets',
     apply: 'build',
+    enforce: 'post',
     generateBundle(_options, bundle) {
       const files = customerAssetFiles(bundle);
       if (!files) {
