@@ -105,6 +105,9 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     ['a comma stands between the other one\'s role and the name', { note: 'Grace is the tenant, Marlon is the owner.', quote: 'Grace is the tenant, Marlon is the owner.' }, 'no_quote'],
     ['the person is the one with a tenant', { note: 'Marlon has a new tenant named Grace.', quote: 'Marlon has a new tenant named Grace.' }, 'no_quote'],
     ['the person rents it out', { note: 'Marlon rents to Grace since May.', quote: 'Marlon rents to Grace since May.' }, 'no_quote'],
+    ['the other one rents from the person', { note: 'Grace rents from Marlon since May.', quote: 'Grace rents from Marlon since May.' }, 'no_quote'],
+    ['the person is the son of the owner', { role: 'owner', note: "Marlon is the owner's son.", quote: "Marlon is the owner's son." }, 'no_quote'],
+    ['two sentences speak of two things', { role: 'household', note: 'Grace is the mother of Edgar. Marlon is the landlord.', quote: 'Grace is the mother of Edgar. Marlon is the landlord.' }, 'no_quote'],
     ['the line says what they were', { note: 'Marlon was the tenant before moving out.', quote: 'Marlon was the tenant before moving out.' }, 'no_quote'],
     ['the saved address has no street', { streets: ['', ''] }, 'two_addresses'],
     ['the line gives them a tenant of their own', { note: 'Marlon called about his tenant.', quote: 'Marlon called about his tenant.' }, 'no_quote'],
@@ -136,7 +139,7 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
   test.each([
     ['tenant', 'Grace is the owner and Marlon is the new tenant.'], ['household', 'Grace said her husband Marlon will be home.'],
     ['household', 'Marlon, her husband, will be home.'], ['owner', 'Marlon owns the house Grace asked about.'], ['past_resident', 'Marlon moved out in September.'],
-    ['property_manager', 'The property manager is Marlon, call them first.'], ['lender', 'Marlon, loan officer at Example Bank, asked for the report.'], ['other', 'Her realtor Marlon will meet us there.'],
+    ['property_manager', 'The property manager is Marlon, call them first.'], ['lender', 'Marlon, loan officer at Example Bank, asked for the report.'], ['other', 'Her realtor Marlon will meet us there.'], ['tenant', 'Marlon rents from Grace since May.'],
   ])('writes a %s tie from "%s"', async (role, note) => {
     const tie = { ...await pair({ note }), role, quote: note };
     expect(await Agent.applyAgentTies(run([tie]))).toEqual({ tied: 1, refused: [], failed: 0 });

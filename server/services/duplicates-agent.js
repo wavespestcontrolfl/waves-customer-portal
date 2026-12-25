@@ -26,11 +26,13 @@ const plain = (text) => String(text || '').replace(/\s+/g, ' ').trim().toLowerCa
 const NOW = '(?<!former |previous |past |prior |old |ex )';
 const ROLE_WORDS = {
   household: 'wife|husband|spouse|partner|fianc\\S*|girlfriend|boyfriend|mother|father|mom|dad|son|daughter|brother|sister|roommate',
-  owner: `${NOW}(?:landlord|homeowner|owner)|owns`,
-  tenant: `${NOW}(?:tenant|renter)|rents from|is renting from`,
+  owner: `${NOW}(?:landlord|homeowner|owner)`,
+  tenant: `${NOW}(?:tenant|renter)`,
   property_manager: 'property manager', realtor: 'realtor|real estate agent|listing agent|broker', lender: 'lender|loan officer|loan processor|mortgage officer',
-  past_resident: '(?:former|previous|past|prior) (?:tenant|renter|owner|resident)|(?:(?:has|already) )*moved out|used to live',
+  past_resident: '(?:former|previous|past|prior) (?:tenant|renter|owner|resident)',
 };
+// What only the name before it can do: "Grace rents from Marlon" makes nobody but Grace the tenant.
+const ROLE_VERBS = { owner: 'owns', tenant: 'rents from|is renting from', past_resident: '(?:(?:has|already) )*moved out|used to live' };
 const NAME_FIRST = '(?:(?:,|is|who|the|a|an|new|current) )*';
 const ROLE_FIRST = '(?:(?:is|named|the|mr|mrs|ms) )*';
 const NOT_SO = /\b(not|never|no longer|nor|isn't|wasn't|isn’t|wasn’t)\b/i;
@@ -42,9 +44,11 @@ const firstNameOf = (person) => wordsOf(person.first_name).split(' ')[0];
 function callsThem(sentence, person, role) {
   const name = firstNameOf(person);
   if (!name) return false;
-  const said = role === 'other' ? Object.values(ROLE_WORDS).join('|') : ROLE_WORDS[role];
+  const wordsFor = (list) => (role === 'other' ? Object.values(list).join('|') : list[role]);
+  const said = wordsFor(ROLE_WORDS);
+  const does = wordsFor(ROLE_VERBS) || said;
   const theirs = role === 'household' ? '(?:his |her |their )?' : '';
-  return new RegExp(`(?:^| )(?:${name} (?!s )${NAME_FIRST}${theirs}(?:${said})|(?:${said}) ${ROLE_FIRST}${name}(?! s(?: |$)))(?= |$)`, 'u').test(` ${sentence.split(',').map(wordsOf).join(' , ')} `);
+  return new RegExp(`(?:^| )(?:${name} (?!s )${NAME_FIRST}${theirs}(?:${said}|${does})(?! s )|(?:${said}) ${ROLE_FIRST}${name}(?! s(?: |$)))(?= |$)`, 'u').test(` ${sentence.split(',').map(wordsOf).join(' , ')} `);
 }
 
 // The sentences of a note that a quote touches, whole: a quote may leave out the "former" or the "not" beside it.
@@ -59,11 +63,11 @@ function sentencesOf(note, words) {
 // They tie the two together: one is called that (for a role, the person who has it) in a sentence that denies nothing, and
 // the other is named there too or is the customer whose note this is.
 function backs(sentences, noteOf, people, { personId, role }) {
-  const names = (person) => ` ${wordsOf(sentences.join(' '))} `.includes(` ${firstNameOf(person)} `);
+  const names = (sentence, person) => Boolean(firstNameOf(person)) && ` ${wordsOf(sentence)} `.includes(` ${firstNameOf(person)} `);
   return people.some((person) => {
     if (role !== 'household' && person.id !== personId) return false;
     const other = people.find(({ id }) => id !== person.id);
-    return (other.id === noteOf || (firstNameOf(other) && names(other))) && sentences.some((sentence) => !NOT_SO.test(sentence) && callsThem(sentence, person, role));
+    return sentences.some((sentence) => (other.id === noteOf || names(sentence, other)) && !NOT_SO.test(sentence) && callsThem(sentence, person, role));
   });
 }
 
