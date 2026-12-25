@@ -118,8 +118,8 @@ function boardJobFromPayload(payload) {
 }
 
 // Window event the board hook re-emits for every dispatch:tech_absence
-// broadcast, so components with their own state for one technician (the
-// TechDrawer's TechOutSection) can refetch without prop threading. detail =
+// broadcast, so a component with its own list of who works that day (the
+// JobDrawer's assignment list) can refetch without prop threading. detail =
 // the broadcast payload ({ tech_id, date, out, absence_id }).
 export const TECH_ABSENCE_EVENT = 'waves:tech-absence-changed';
 // The same for a stop that waits because its technician is out: its alert appeared or changed (detail.tech_id), or some alert was
@@ -523,7 +523,7 @@ export function useDispatchBoard() {
     function handleTechAbsence(payload) {
       if (!payload || !payload.tech_id) return;
       refreshTechs();
-      // Relay to the open drawer (TechOutSection) — see TECH_ABSENCE_EVENT.
+      // Relay to the open JobDrawer — see TECH_ABSENCE_EVENT.
       try { window.dispatchEvent(new CustomEvent(TECH_ABSENCE_EVENT, { detail: payload })); } catch { /* non-DOM env */ }
     }
 
