@@ -522,6 +522,14 @@ function readGateCodeParams(searchParams) {
   };
 }
 
+// The address with one neighborhood open over the list, or with none.
+const withNeighborhood = (id) => (now) => {
+  const next = new URLSearchParams(now);
+  if (id) next.set("neighborhood", id);
+  else next.delete("neighborhood");
+  return next;
+};
+
 function gateCodeSections({ unplaced, unplacedFailed, tab, found }) {
   const showUnplacedTab = unplaced.length > 0 || unplacedFailed || tab === "unplaced";
   return [
@@ -747,7 +755,7 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
   }, []);
   useEffect(() => { loadUnplaced(); }, [loadUnplaced]);
   const reload = () => Promise.all([loadRef.current(), loadSuggestions(), loadUnplaced()]);
-  const closeNeighborhood = () => setSearchParams((prev) => { const next = new URLSearchParams(prev); next.delete("neighborhood"); return next; }, { replace: true });
+  const openNeighborhood = (id) => setSearchParams(withNeighborhood(id), { replace: true });
 
   const mutate = async ({ key, path, method, body, successText, onError }) => {
     setBusyKey(key);
@@ -1030,7 +1038,7 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
           )}
       </>
       </GateCodesTabBody>
-      {openId && <NeighborhoodSheet key={openId} id={openId} onClose={closeNeighborhood} onChanged={reload} />}
+      {openId && <NeighborhoodSheet key={openId} id={openId} onClose={() => openNeighborhood("")} onChanged={reload} onMerged={(target) => openNeighborhood(target.id)} />}
     </UiSurface>
     </>
   );

@@ -260,7 +260,8 @@ it('leaving with nothing typed does not ask', async () => {
   tap('Back');
   await screen.findByRole('button', { name: 'Edit' });
   tap('Close');
-  expect(onClose).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull();
 });
 
 it('a neighborhood without an entrance offers Add, with the boxes open and its first gate named', async () => {
