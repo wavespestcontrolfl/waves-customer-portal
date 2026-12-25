@@ -82,8 +82,8 @@ async function setHomePerson({ homeId, personId, role, source = 'person', setBy,
       evidence: evidence ? JSON.stringify(evidence) : null, updated_at: now(trx),
     };
     const live = history.find((row) => !row.removed_at);
-    // A new role at the same home keeps the address it was tied at, even after the person moved.
-    if (live?.customer_id !== homeId || !live.address_key) values.address_key = await sharedAddress(trx, homeId, personId);
+    // A new role at the same home keeps the address it was tied at, or that nobody said which, whatever changed since.
+    if (live?.customer_id !== homeId) values.address_key = await sharedAddress(trx, homeId, personId);
     const [row] = live
       ? await trx('home_people').where({ id: live.id }).update(values).returning('*')
       : await trx('home_people').insert(values).returning('*');
