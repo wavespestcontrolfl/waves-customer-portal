@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupSops, lineIn, searchSheets, searchSops, searchWords } from "./sopGroups";
+import { folded, groupSops, lineIn, says, searchSheets, searchSops, searchWords } from "./sopGroups";
 
 const service = (name, category, programKey, serviceKey = name) => ({ name, category, programKey, serviceKey, isLawn: programKey === "st_augustine" });
 const SERVICES = [
@@ -69,6 +69,27 @@ describe("the search", () => {
     expect(names("standard visit")).toEqual(["Tree & Shrub — Standard Visit"]);
     expect(names("zebra")).toEqual([]);
   });
+
+  it("finds a guide by a word it says, and not by a part of one", () => {
+    const guides = [{ name: "General Pest", group: "Guides", text: folded(["Keep bait off treated baseboards.", null]) }];
+    const names = (query) => searchSheets(guides, searchWords(query)).map(({ name }) => name);
+    expect(names("baits")).toEqual(["General Pest"]);
+    expect(names("board")).toEqual([]);
+  });
+
+  it.each([
+    ["whiteflies", "Ficus Whitefly", "whole"],
+    ["bushes", "Bush", "whole"],
+    ["mealy bug", "Longtailed Mealybug", "whole"], // two words for one
+    ["bee", "June Beetle", "start"],
+    ["worm", "Fall Armyworm", "inside"],
+    ["s", "Spider", "start"], // on the way to a name: not every entry
+  ])("fits %s to %s", (query, name, best) => {
+    const fits = (how) => says(folded([name]), searchWords(query), how);
+    expect([fits("whole"), fits("start"), fits()]).toEqual([best === "whole", best !== "inside", true]);
+  });
+
+  it("does not fit one letter to a name without it", () => expect(says(folded(["Cat Flea"]), searchWords("s"))).toBe(false));
 
   it("asks for nothing when only the asking words are there", () => {
     for (const query of ["", "open", "SOPs", "protocol steps"]) expect(searchWords(query)).toEqual([]);

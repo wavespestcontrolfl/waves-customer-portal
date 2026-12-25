@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
-import SafeMarkdown from './SafeMarkdown';
+import SafeMarkdown, { markdownSections } from './SafeMarkdown';
 
 const require = createRequire(import.meta.url);
 const { renderSource } = require('../../../server/services/staff-document-source');
@@ -29,6 +29,20 @@ function summarizeDom(root) {
   const dangerous = root.querySelectorAll('script, img, iframe').length;
   return { headings, strongs, ems, codes, links, nestedUlItems, nestedOlItems, tableRows, dangerous };
 }
+
+describe('markdownSections', () => {
+  it('cuts a text at its headings, and a list into its points', () => {
+    const sections = markdownSections('Short **rules**.\n\n## 1. *Order* of `work`\n\n- **Knock:** first\n  - then walk\n- Sweep webs\n\n---\n\n2. Second step\n\n### Empty');
+    render(sections.map(([heading, points]) => <ul key={heading} aria-label={heading || 'Opening'}>{points.map((point, i) => <li key={i} data-testid="point">{point}</li>)}</ul>));
+    const points = (name) => within(screen.getByRole('list', { name })).queryAllByTestId('point').map((point) => point.textContent);
+    expect(sections.map(([heading]) => heading)).toEqual(['', '1. Order of work', 'Empty']);
+    expect(points('Opening')).toEqual(['Short rules.']);
+    expect(points('1. Order of work')).toEqual(['Knock: firstthen walk', 'Sweep webs', '2. Second step']);
+    expect(points('Empty')).toEqual([]);
+  });
+
+  it('has none for an empty text', () => expect(markdownSections('')).toEqual([]));
+});
 
 describe('SafeMarkdown', () => {
   it('keeps each clause number of a numbered list, across a blank line too', () => {

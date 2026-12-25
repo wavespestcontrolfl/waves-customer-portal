@@ -486,7 +486,7 @@ function CatalogBody({ state, trackData }) {
 export default function ProtocolGlancePanel(props) {
   const params = props.searchParams;
   if (!params || (params.has("program") && !params.has("serviceKey") && !params.has("serviceId"))) {
-    return <ProgramReference {...props} />;
+    return <><ProgramReference {...props} />{props.children}</>;
   }
   // A new link starts the list over. The view is a filter on it and an open tool lies over it: neither is a new link.
   const link = new URLSearchParams([...params].filter(([key]) => !["view", "tool"].includes(key))).toString();

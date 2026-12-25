@@ -1,12 +1,14 @@
 // admin-ui-standard: v1
-// Every service's SOP under its heading, the approved pest photos, the scripts and checklists, and one search over them and the products (owner 2026-12-24).
-// A row opens its pop-up. Every answer is the published SOP or the label's own words, never AI.
+// Every service's SOP under its heading, the approved pest photos, the guides, scripts and checklists, and one search over them, the
+// products and Pest ID (owner 2026-12-24).
+// A row opens its pop-up. Every answer is the published SOP, the label's own words, or an approved guide or entry, never AI.
 import React, { useEffect, useRef, useState } from "react";
 import { DICTATED_EVENT } from "../../lib/dictationInsert";
 import { etDateString } from "../../lib/timezone";
 import { ActionFeedback, SearchInput, Select } from "../ui";
 import FieldSheets, { useFieldSheets } from "./FieldSheets";
 import { namedProduct, productSearch } from "./fieldProductSearch";
+import PestIdRows, { usePestId } from "./PestIdSheet";
 import SopPhotos from "./PestPhotos";
 import ProductSheet, { productNote } from "./ProductSheet";
 import ServiceSopSheet from "./ServiceSopSheet";
@@ -50,15 +52,15 @@ function LibraryState({ loaded, error, retry, message, missing, none }) {
   </>;
 }
 
-// Every service, script, checklist and product, and what some words find among them. No words find all but the products.
+// Every service, guide, script, checklist and product, and what some words find among them. No words find all but the products.
 function useCatalog() {
   const { data, error, retry } = useLibraryData("services=1&includeProducts=1");
-  const { sheets, ...sheetsState } = useFieldSheets();
+  const { sheets, loaded: sheetsLoaded, ...sheetsState } = useFieldSheets();
   const { services = [], products = [], references = [], grassTracks = [] } = data || {};
   const find = (text) => {
     const words = searchWords(text);
     return {
-      searching: words.length > 0, services: searchSops(services, words),
+      words, sheetsLoaded, searching: words.length > 0, services: searchSops(services, words),
       products: productSearch([...products, ...references], text), sheets: searchSheets(sheets, words),
     };
   };
@@ -66,14 +68,16 @@ function useCatalog() {
 }
 
 // What a view shows of what was found: its own services and sheets, or while searching all of them.
-function inView({ searching, services, products, sheets }, view) {
+function inView({ searching, sheetsLoaded, services, products, sheets }, pests, view) {
   const all = searching || view === "all";
   const groups = groupSops(services, all ? "all" : view);
   const shown = all ? sheets : sheets.filter(lineIn(view));
-  return { rows: { groups, products, sheets: shown }, none: searching && ![...groups, ...products, ...shown].length };
+  // Nothing matches only once everything was looked through.
+  const none = searching && sheetsLoaded && pests.loaded && ![groups, products, shown, pests.found].flat().length;
+  return { none, rows: { groups, products, sheets: shown, pests } };
 }
 
-function SopRows({ groups, products, sheets, onService, onProduct }) {
+function SopRows({ groups, products, sheets, pests, onService, onProduct }) {
   return (
     <div className="lg:columns-2 lg:gap-6">
       {groups.map(({ title, services }) => (
@@ -87,6 +91,7 @@ function SopRows({ groups, products, sheets, onService, onProduct }) {
         {products.map((p) => <OpenRow key={p.id} name={p.product} note={productNote(p)} onOpen={() => onProduct(p)} />)}
       </RowCard>}
       <FieldSheets sheets={sheets} className="mb-5 break-inside-avoid" />
+      <PestIdRows {...pests} className="mb-5 break-inside-avoid" />
     </div>
   );
 }
@@ -105,8 +110,9 @@ function useSearchForm(ask) {
   return form;
 }
 
-/** `view` is one of SOP_VIEWS. Inventory's ?category= link opens as a search, and a saved ?serviceKey= link on its SOP. */
-export default function SopLibrary({ searchParams, view }) {
+/** `view` is one of SOP_VIEWS. Inventory's ?category= link opens as a search, and a saved ?serviceKey= link on its SOP. `children` is
+ *  what the page has under the list, out of the way while someone searches. */
+export default function SopLibrary({ searchParams, view, children }) {
   const link = Object.fromEntries(searchParams);
   // The words belong to the view they were typed in, so another view starts with none.
   const [typed, setTyped] = useState({ view, text: CATEGORY_WORDS[link.category] || "" });
@@ -121,7 +127,8 @@ export default function SopLibrary({ searchParams, view }) {
 
   const service = opened.id && services.find((s) => [s.id, s.serviceKey].includes(opened.id));
   const found = find(query);
-  const { rows, none } = inView(found, view);
+  const pests = usePestId(found.words);
+  const { rows, none } = inView(found, pests, view);
   const grassSelect = grassTracks.length > 0 && <GrassSelect tracks={grassTracks} grass={grass} onGrass={setGrass} />;
   const openService = (s) => { setMessage(""); setOpened({ id: s.id }); };
   const openProduct = (p, question) => setProduct({ product: p, question });
@@ -149,7 +156,8 @@ export default function SopLibrary({ searchParams, view }) {
       {view === "lawn" && !found.searching && grassSelect}
       <SopPhotos only={lineIn(view)} hidden={found.searching || view === "all"} />
       <SopRows {...rows} onService={openService} onProduct={(p) => openProduct(p, p.choiceQuestion ?? query)} />
-      {sheetsState.error && <ActionFeedback error onRetry={sheetsState.retry}>Could not load the scripts and checklists.</ActionFeedback>}
+      {sheetsState.error && <ActionFeedback error onRetry={sheetsState.retry}>Could not load the guides, scripts and checklists.</ActionFeedback>}
+      <div hidden={found.searching}>{children}</div>
       {service && <LibrarySop {...{ service, month, grass, grassSelect }} visit={opened.visit} onMessage={setMessage} onProduct={openProduct} onClose={() => setOpened({})} />}
       {product && <ProductSheet {...product} onClose={() => setProduct(null)} />}
     </div>
