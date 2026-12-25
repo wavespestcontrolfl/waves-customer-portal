@@ -200,6 +200,30 @@ it("a view that is tapped goes into the address, and Neighborhoods takes it out"
   expect(screen.getByTestId("address").textContent).toBe("?tab=gate-codes");
 });
 
+it("under Entrances New picks the neighborhood, then asks for one on the map; Scan stands beside it only there", async () => {
+  let scanned = false;
+  rawAdminFetch.mockImplementation((path) => {
+    if (path.endsWith("/mine")) { scanned = true; return response({ gatesInserted: 1, gatesUpdated: 0 }); }
+    return response(path.startsWith("/admin/community-gates") ? { communities: scanned ? [{ id: ONE_ID, name: "Synthetic Oaks", gates: [{ id: "g1", label: "Found gate", accessKind: "keypad", status: "observed", entryOk: true, exitOk: true, lat: 27.4, lng: -82.4 }] }] : [] } : ALL);
+  });
+  renderPage();
+  await screen.findByRole("region", { name: "Neighborhoods" });
+  expect(screen.queryByRole("button", { name: "Scan" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Entrances" }));
+  expect(await screen.findByText("No entrances yet.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "New" }));
+  fireEvent.change(within(screen.getByRole("dialog", { name: "New entrance" })).getByRole("searchbox", { name: "Neighborhood" }), { target: { value: "oaks" } });
+  fireEvent.click(await screen.findByRole("button", { name: /^Synthetic Oaks/ }));
+  const popUp = within(await screen.findByRole("dialog", { name: "New entrance" }));
+  expect(popUp.getByLabelText("Map point")).toHaveValue("");
+  expect(popUp.getByText("Synthetic Oaks")).toBeInTheDocument();
+  fireEvent.click(popUp.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Scan" }));
+  expect(await screen.findByText("1 new entrance.")).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Verify Found gate" })).toBeInTheDocument();
+});
+
 it("a bell's link on a page that is open reads its lists again, each time; opening a neighborhood does not", async () => {
   const pines = { ...ALL.neighborhoods[1], mergedIn: [], properties: [] };
   rawAdminFetch.mockImplementation((path) => response(path.includes("neighborhood=") ? { total: 1, neighborhoods: [pines] } : ALL));
