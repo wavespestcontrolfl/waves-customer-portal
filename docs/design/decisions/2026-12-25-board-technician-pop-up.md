@@ -1,0 +1,6 @@
+# December 25, 2026 — A technician's pop-up on the Board: reach them, now, and next
+
+**Decision:** A tap on a technician on the Board opens a pop-up with Message and Call, "Now" (what they are doing, at whose stop, and an old GPS position in red) and "Next" (the stops they still have today, in the order of the route, with their times). A stop in it opens its visit. Message opens the owner's messages with that technician and shows only where Message office is on for the login.
+**Context:** The owner approved the picture with Message, Now and Next on December 24. The old pop-up had the role, the email, whether the person is active, counts of done and late stops, the time of the last position, and a card for every stop of the day with its status, service and address.
+**Reasoning:** Role, email and active stand under Staff, Team. A late stop has its bell while someone can still act on it. The stops that are done are on Schedule. The service and address of a stop are one tap away, in the visit. Call stays beside Message: it is the quickest way to reach someone on the road, and it was there before.
+**Revisit if:** the office asks for the stops that are done, or for the email, in this pop-up.

@@ -5,12 +5,12 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import DispatchMap from "../../components/dispatch/DispatchMap";
 import JobDrawer from "../../components/dispatch/JobDrawer";
-import TechDrawer from "../../components/dispatch/TechDrawer";
 import { ActionFeedback, Card, UiSurface, cn } from "../../components/ui";
 import { useDispatchBoard } from "../../hooks/useDispatchBoard";
 import useIsMobile from "../../hooks/useIsMobile";
 import { adminFetch } from "../../utils/admin-fetch";
 import BoardRoster from "./board/BoardRoster";
+import TechnicianSheet from "./board/TechnicianSheet";
 
 const VIEWS = [{ key: "roster", label: "Roster" }, { key: "map", label: "Map" }];
 const LATE_MS = 3000;
@@ -66,6 +66,7 @@ function BoardParts({ board, view, wide }) {
   const [drawn, setDrawn] = useState(false);
   const mapOpen = wide || view === "map";
   if (mapOpen && !drawn) setDrawn(true);
+  const tech = techs.find((row) => row.id === selectedTechId);
   return (
     <>
       {late && <ActionFeedback className="mb-4">The board may be out of date.</ActionFeedback>}
@@ -81,7 +82,10 @@ function BoardParts({ board, view, wide }) {
         )}
       </div>
       <JobDrawer jobId={selectedJobId} onClose={() => setSelectedJobId(null)} refetchSignal={saved} />
-      <TechDrawer techId={selectedTechId} onClose={() => setSelectedTechId(null)} onAbsenceChanged={refreshTechs} />
+      {tech && (
+        <TechnicianSheet key={tech.id} tech={tech} jobs={jobs} jobsById={jobsById} onAbsenceChanged={refreshTechs}
+          onOpenJob={(id) => { setSelectedTechId(null); setSelectedJobId(id); }} onClose={() => setSelectedTechId(null)} />
+      )}
     </>
   );
 }

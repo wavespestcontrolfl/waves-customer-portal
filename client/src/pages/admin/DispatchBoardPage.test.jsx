@@ -6,10 +6,10 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The page itself is under test: the board's data and its pop-ups are stand-ins, and so is Google's map.
-const board = vi.hoisted(() => ({ now: {}, maps: 0, map: null, visit: null }));
+const board = vi.hoisted(() => ({ now: {}, maps: 0, map: null, visit: null, person: null }));
 vi.mock('../../hooks/useDispatchBoard', () => ({ useDispatchBoard: () => board.now }));
 vi.mock('../../components/dispatch/JobDrawer', () => ({ default: (props) => { board.visit = props; return null; } }));
-vi.mock('../../components/dispatch/TechDrawer', () => ({ default: () => null }));
+vi.mock('./board/TechnicianSheet', () => ({ default: (props) => { board.person = props; return null; } }));
 vi.mock('../../components/dispatch/DispatchMap', async () => {
   const { useEffect } = await import('react');
   return { default: (props) => { board.map = props; useEffect(() => { board.maps += 1; }, []); return <div>Drawn map</div>; } };
@@ -31,7 +31,7 @@ const tap = (name) => fireEvent.click(screen.getByRole('button', { name }));
 
 beforeEach(() => {
   widthOf(1440);
-  Object.assign(board, { maps: 0, map: null, visit: null, now: {
+  Object.assign(board, { maps: 0, map: null, visit: null, person: null, now: {
     techs: [tech], jobs: [], jobsById: new Map(), selectedTechId: null, setSelectedTechId: vi.fn(), selectedJobId: null, setSelectedJobId: vi.fn(),
     loading: false, error: null, refreshTechs: vi.fn(async () => {}), boardStatus: 'live',
   } });
@@ -68,6 +68,17 @@ describe('Roster and Map', () => {
     widthOf(390);
     open('/admin/dispatch?tab=board&view=map');
     expect(mapCard()).not.toHaveClass('hidden');
+  });
+});
+
+describe('the pop-ups', () => {
+  it('a technician opens in one, and a stop in it opens the visit in its place', () => {
+    board.now.selectedTechId = 't1';
+    open();
+    expect(board.person.tech).toBe(tech);
+    act(() => board.person.onOpenJob('j1'));
+    expect(board.now.setSelectedTechId).toHaveBeenCalledWith(null);
+    expect(board.now.setSelectedJobId).toHaveBeenCalledWith('j1');
   });
 });
 
