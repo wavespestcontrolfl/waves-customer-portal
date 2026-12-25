@@ -947,7 +947,7 @@ function PipelineCommandHeader({
       activeKey={activeTab}
       onSectionChange={onTabChange}
       ariaLabel="Quotes section"
-      actions={[{ label: "Lead", icon: Plus, onClick: onNewLead, variant: "secondary" }, { label: "Estimate", icon: Plus, onClick: () => onTabChange("new"), variant: "primary" }]}
+      actions={[{ label: "Lead", icon: Plus, onClick: onNewLead, variant: "primary" }, { label: "Estimate", icon: Plus, onClick: () => onTabChange("new"), variant: "primary" }]}
     />
   );
 }

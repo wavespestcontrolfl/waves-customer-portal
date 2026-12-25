@@ -4,7 +4,7 @@ import ActionSlider from "../../../components/admin/ActionSlider";
 import LeadSourceCell from "../../../components/admin/LeadSourceCell";
 import SliderCard from "../../../components/dashboard/SliderCard";
 import { GmailMark, MapsMark, PhoneMark } from "../../../components/admin/brandMarks";
-import { Badge, Button, Card, SearchInput, Select } from "../../../components/ui";
+import { Card, SearchInput, Select } from "../../../components/ui";
 import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT } from "../../../components/dashboard/chartPrimitives";
 import { resultSlides, speedSlides } from "./quote-slides";
 const ms = ["07", "08", "09", "10", "11", "12"].map((m) => `2026-${m}-01`);
@@ -26,7 +26,7 @@ const SLIDES = [
 ];
 const PEOPLE = [
   ["Sample Person A", "New", "Pest Control", null, "Asked Dec 25, 6:18 PM", "google_business", "Google Business Profile"],
-  ["Sample Person B", "Contacted", "Lawn Care", "Draft, $89 a month", "Called Dec 25, 9:42 AM", "website", "Website"],
+  ["Sample Person B", "Contacted", "Lawn Care", "$89 a month", "Called Dec 25, 9:42 AM", "website", "Website"],
   ["Sample Person C", "Sent", "Pest Control", "$64 a month", "Opened Dec 24, 3:05 PM", "referral", "Referral"],
   ["Sample Person D", "Sent", "Rodent", "$425 one time", "Sent Dec 21, 11:30 AM, not opened", "website", "Website"],
   ["Sample Person E", "New", "Mosquito", null, "Asked Dec 24, 1:12 PM", "google_ads", "Google Ads"],
@@ -47,10 +47,18 @@ export function MockDashboard() {
     </div>
   );
 }
-const NEXT = ["Call", "Send", "Text", "Call", "Call", "Book"];
 const line = (Mark, words) => <div className="flex items-center gap-2 text-14 font-normal text-ink-primary"><Mark size={20} />{words}</div>;
-const Contact = () => <div className="grid gap-2 py-1 md:col-span-full">{line(PhoneMark, "(941) 555-0100")}{line(GmailMark, "sample@example.com")}{line(MapsMark, "100 Example St, Bradenton")}</div>;
-const Actions = () => <ActionSlider className="mt-3" label="Actions for Sample Person B" actions={["Call", "Text", "Edit", "Book", "Link", "History"].map((w) => ({ key: w, label: w }))} />;
+const Contact = () => <div className="grid gap-2 py-1 xl:col-span-full">{line(PhoneMark, "(941) 555-0100")}{line(GmailMark, "sample@example.com")}{line(MapsMark, "100 Example St, Bradenton")}</div>;
+// The next step comes first and is the one yellow button. The rest run from most used to least.
+const BUTTONS = [
+  ["Call", "Text", "Estimate", "Book", "Copy", "History"],
+  ["Send", "Call", "Text", "Edit", "Book", "Copy", "History"],
+  ["Text", "Call", "Book", "Resend", "Edit", "Copy", "History"],
+  ["Call", "Text", "Resend", "Book", "Edit", "Copy", "History"],
+  ["Call", "Text", "Estimate", "Book", "Copy", "History"],
+  ["Book", "Call", "Text", "Resend", "Edit", "Copy", "History"],
+];
+const Urgent = () => <span className="text-14 font-semibold text-alert-fg">Urgent</span>;
 export default function MockQuotes() {
   const [q, setQ] = useState("");
   return (
@@ -59,20 +67,20 @@ export default function MockQuotes() {
       <Card className="min-w-0 p-0">
         {PEOPLE.map(([name, stage, service, price, last, kind, label], i) => (
           <div key={name} className={`px-4 py-3 ${i ? "border-t border-hairline border-zinc-200" : ""}`}>
-            <div className="grid gap-1 md:grid-cols-[1.1fr_1.3fr_1fr_1.2fr_140px_90px] md:items-center md:gap-4">
+            <div className="grid gap-1 xl:grid-cols-[1fr_1.3fr_1.4fr_1.1fr_140px_72px] xl:items-center xl:gap-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-2 text-16 font-semibold text-[var(--waves-navy)]">{name}{i === 0 && <Badge tone="alert">Urgent</Badge>}</span>
-                <span className="w-[130px] shrink-0 md:hidden"><Stage name={name} stage={stage} /></span>
+                <span className="min-w-0 text-16 font-semibold text-[var(--waves-navy)]">{name}</span>
+                {i === 0 && <span className="shrink-0 xl:hidden"><Urgent /></span>}
               </div>
-              {i === 1 && <div className="md:hidden"><Contact /></div>}
+              {i === 1 && <div className="xl:hidden"><Contact /></div>}
               <div className="text-14"><span className="font-medium text-ink-primary">{service}</span>{price && <span className="u-nums font-semibold text-ink-primary">{`, ${price}`}</span>}</div>
               <div className="text-14 text-ink-secondary">{last}</div>
-              <div className="flex items-center justify-between gap-2 text-14 text-ink-secondary"><LeadSourceCell compact evidence={{ kind, label }} /><span className="w-[84px] md:hidden"><Button variant="primary" className="w-full">{NEXT[i]}</Button></span></div>
-              <span className="hidden md:block"><Stage name={name} stage={stage} /></span>
-              <span className="hidden md:block"><Button variant="primary" className="w-full">{NEXT[i]}</Button></span>
-              {i === 1 && <div className="hidden md:col-span-full md:block"><Contact /></div>}
+              <div className="flex items-center justify-between gap-2 text-14 text-ink-secondary"><LeadSourceCell compact evidence={{ kind, label }} /><span className="w-[130px] shrink-0 xl:hidden"><Stage name={name} stage={stage} /></span></div>
+              <span className="hidden xl:block"><Stage name={name} stage={stage} /></span>
+              <span className="hidden justify-self-end xl:block">{i === 0 && <Urgent />}</span>
+              {i === 1 && <div className="hidden xl:col-span-full xl:block"><Contact /></div>}
             </div>
-            {i === 1 && <Actions />}
+            <ActionSlider className="mt-2" label={`Actions for ${name}`} actions={BUTTONS[i].map((w, n) => ({ key: w, label: w, variant: n ? "secondary" : "primary" }))} />
           </div>
         ))}
       </Card>
