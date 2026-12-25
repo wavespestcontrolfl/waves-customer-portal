@@ -2,11 +2,19 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, useNavigate } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const { rawAdminFetch } = vi.hoisted(() => ({ rawAdminFetch: vi.fn() }));
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: rawAdminFetch }));
+// The pop-up for one neighborhood asks the same server through the helper that answers the body.
+vi.mock("../../utils/admin-fetch", () => ({
+  adminFetch: async (...args) => {
+    const res = await rawAdminFetch(...args);
+    if (!res.ok) throw Object.assign(new Error("refused"), { status: res.status });
+    return res.json();
+  },
+}));
 
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import GateCodesTab from "./NeighborhoodGateCodesPage";
@@ -156,57 +164,61 @@ it("a gate's map point shows on its row, prefills Edit, and travels on Add as ga
 
 const ONE_ID = "5d1e0b64-8f4f-4c61-9f0e-2f6a7d1c3b11";
 
-it("?neighborhood= asks for just that neighborhood and Show all clears it", async () => {
-  rawAdminFetch.mockImplementation((path) => response(path.includes("neighborhood=") ? { total: 1, neighborhoods: [ALL.neighborhoods[0]] } : ALL));
-  renderPage(`/?neighborhood=${ONE_ID}`);
-  expect(await screen.findByText("Synthetic Oaks")).toBeInTheDocument();
-  expect(rawAdminFetch.mock.calls[0][0]).toContain(`neighborhood=${ONE_ID}`);
-  expect(screen.getByText("Showing one neighborhood")).toBeInTheDocument();
-  expect(screen.queryByText("Sample Pines")).toBeNull();
+const ONE = { ...ALL.neighborhoods[0], id: ONE_ID, mergedIn: [], properties: [{ id: "p1", customerId: "c1", customerName: "Pat Sample", address: "1 Synthetic Way", unconfirmed: false }] };
+const withOne = (path) => response(path.includes("neighborhood=") ? { total: 1, neighborhoods: [ONE] } : ALL);
+const listReads = () => rawAdminFetch.mock.calls.filter(([path, options]) => !options?.method && path.startsWith("/admin/neighborhood-access?limit="));
 
-  fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+it("a link to one neighborhood opens it over the whole list, and Close drops the link", async () => {
+  rawAdminFetch.mockImplementation(withOne);
+  function Address() { return <p data-testid="address">{useLocation().search}</p>; }
+  render(<MemoryRouter initialEntries={[`/?tab=gate-codes&neighborhood=${ONE_ID}`]}><Address /><NeighborhoodGateCodesPage /></MemoryRouter>);
+  const popUp = await screen.findByRole("dialog", { name: "Synthetic Oaks" });
+  expect(within(popUp).getByRole("link", { name: /Pat Sample/ })).toHaveAttribute("href", "/admin/customers?customerId=c1");
+  // The list behind it is the usual one: every neighborhood, and every view in the header.
   expect(await screen.findByText("Sample Pines")).toBeInTheDocument();
-  expect(screen.queryByText("Showing one neighborhood")).toBeNull();
-  expect(rawAdminFetch.mock.calls.at(-1)[0]).not.toContain("neighborhood=");
+  expect(listReads().every(([path]) => !path.includes("neighborhood="))).toBe(true);
+  expect(screen.getByText("Review")).toBeInTheDocument();
+  fireEvent.click(within(popUp).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByTestId("address").textContent).toBe("?tab=gate-codes");
+  expect(screen.getByText("Sample Pines")).toBeInTheDocument();
 });
 
-it("a linked neighborhood opens on its own: a filter set before never narrows it away", async () => {
-  rawAdminFetch.mockImplementation((path) => response(path.includes("neighborhood=") ? { total: 1, neighborhoods: [ALL.neighborhoods[0]] } : ALL));
+it("a change in the pop-up reads the list behind it again", async () => {
+  const waiting = { ...ONE, entries: [entry({ status: "needs_confirm" })] };
+  rawAdminFetch.mockImplementation((path, options) => (options?.method ? response({ id: "e1", status: "active" })
+    : response(path.includes("neighborhood=") ? { total: 1, neighborhoods: [waiting] } : ALL)));
   renderPage(`/?neighborhood=${ONE_ID}`);
-  expect(await screen.findByText("Synthetic Oaks")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
-  const nbCalls = rawAdminFetch.mock.calls.filter(([u]) => u.includes("neighborhood="));
-  expect(nbCalls.length).toBeGreaterThan(0);
-  for (const [url] of nbCalls) {
-    expect(url).toContain(`neighborhood=${ONE_ID}`);
-    expect(url).not.toContain("filter=");
-    expect(url).not.toContain("q=");
-  }
+  const popUp = await screen.findByRole("dialog", { name: "Synthetic Oaks" });
+  await screen.findByText("Sample Pines");
+  const before = listReads().length;
+  fireEvent.click(within(popUp).getByRole("button", { name: "Confirm Main gate" }));
+  await waitFor(() => expect(listReads()).toHaveLength(before + 1));
+  expect(rawAdminFetch.mock.calls.filter(([path]) => path.endsWith("/unplaced"))).toHaveLength(2);
+  expect(rawAdminFetch.mock.calls.filter(([path]) => path.endsWith("/merge-suggestions"))).toHaveLength(2);
 });
 
-it("opening a linked neighborhood on the mounted page drops the previous rows at once, while its load is still pending", async () => {
-  rawAdminFetch.mockImplementation((path) => (path.includes("neighborhood=")
-    ? new Promise(() => {}) // a slow load that has not answered yet
-    : response(ALL)));
+it("a second link on the open page shows that neighborhood, never the one before it", async () => {
+  const OTHER_ID = "7c0f3c52-1b7e-4b2d-8f10-3a9b6f1c2d44";
+  rawAdminFetch.mockImplementation((path) => (path.includes(`neighborhood=${OTHER_ID}`) ? new Promise(() => {}) : withOne(path)));
   function GoToBell() {
     const navigate = useNavigate();
-    return <button type="button" onClick={() => navigate(`/?neighborhood=${ONE_ID}`)}>Open bell link</button>;
+    return <button type="button" onClick={() => navigate(`/?neighborhood=${OTHER_ID}`)}>Open bell link</button>;
   }
-  render(<MemoryRouter initialEntries={["/"]}><GoToBell /><NeighborhoodGateCodesPage /></MemoryRouter>);
-  expect(await screen.findByText("Sample Pines")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Open bell link" }));
-  await waitFor(() => expect(rawAdminFetch.mock.calls.at(-1)[0]).toContain(`neighborhood=${ONE_ID}`));
-  await waitFor(() => expect(screen.queryByText("Sample Pines")).toBeNull());
-  expect(screen.queryByText("Synthetic Oaks")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+  render(<MemoryRouter initialEntries={[`/?neighborhood=${ONE_ID}`]}><GoToBell /><NeighborhoodGateCodesPage /></MemoryRouter>);
+  expect(await screen.findByRole("dialog", { name: "Synthetic Oaks" })).toHaveTextContent("#4821");
+  fireEvent.click(screen.getByText("Open bell link"));
+  const popUp = await screen.findByRole("dialog", { name: "Neighborhood" });
+  expect(popUp).toHaveTextContent("Loading");
+  expect(popUp).not.toHaveTextContent("#4821");
 });
 
-it("a malformed ?neighborhood= is ignored: everything lists, no control", async () => {
+it("a malformed ?neighborhood= is ignored: everything lists, nothing opens", async () => {
   rawAdminFetch.mockImplementation(() => response(ALL));
   renderPage("/?neighborhood=not-an-id");
   expect(await screen.findByText("Sample Pines")).toBeInTheDocument();
-  expect(rawAdminFetch.mock.calls[0][0]).not.toContain("neighborhood=");
-  expect(screen.queryByText("Showing one neighborhood")).toBeNull();
+  expect(rawAdminFetch.mock.calls.some(([path]) => path.includes("neighborhood="))).toBe(false);
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 // ---- Found in messages (access codes section) ----
@@ -752,17 +764,17 @@ it("New gate code dialog has a visible Close button disabled while saving and ke
   rawAdminFetch.mockImplementation((path, options) => {
     if (path.includes("picker=1")) return response(PICKS);
     if (options?.method === "POST") return pendingSave.then(() => response({ id: "e-new", status: "active" }, { status: 201 }));
-    if (path.includes(`neighborhood=${ONE_ID}`)) return pendingLoad.then(() => response({ total: 1, neighborhoods: [{ ...ALL.neighborhoods[0] }] }));
-    return response(ALL);
+    if (path.startsWith("/admin/neighborhood-access?limit=")) return pendingLoad.then(() => response(ALL));
+    return response({});
   });
-  renderPage(`/?neighborhood=${ONE_ID}`);
+  renderPage();
   fireEvent.click(screen.getByRole("button", { name: "New" }));
   const dialog = screen.getByRole("dialog");
   expect(within(dialog).getByRole("button", { name: "Close" })).toBeEnabled();
   expect(within(dialog).getByText("Search neighborhoods")).toBeInTheDocument();
   fireEvent.click(await within(dialog).findByRole("button", { name: "Synthetic Oaks Estates · Manatee · 5 properties" }));
   expect(within(dialog).getByText("Synthetic Oaks Estates")).toBeInTheDocument();
-  // List refresh resolves initialNeighborhood while the dialog is open: selection must not reset.
+  // The list loads while the dialog is open: what was picked stays.
   releaseLoad();
   expect(await screen.findByText("Synthetic Oaks")).toBeInTheDocument();
   expect(within(dialog).getByText("Synthetic Oaks Estates")).toBeInTheDocument();

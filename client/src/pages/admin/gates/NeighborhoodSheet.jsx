@@ -1,0 +1,97 @@
+// admin-ui-standard: v1
+// One neighborhood: its entrances with their codes, and the homes in it (owner 2026-12-24). Edit opens the boxes of its entrances.
+import { useCallback, useState } from 'react';
+import { InfoSheet, OpenRow, RowCard } from '../../../components/protocols/SheetRows';
+import { ActionFeedback, Button } from '../../../components/ui';
+import { useAdminDialogs } from '../../../hooks/useAdminDialogs';
+import { adminFetch } from '../../../utils/admin-fetch';
+import useOfficeList from '../followUps/useOfficeList';
+import EntranceForms from './EntranceForms';
+import { KINDS, reason, whyConfirm } from './gateWords';
+
+// There is none once it was merged into another one, or switched off.
+const readHood = (id) => adminFetch(`/admin/neighborhood-access?neighborhood=${id}`).then(({ neighborhoods }) => ({ hood: neighborhoods[0] }));
+const confirmEntrance = (id) => adminFetch(`/admin/neighborhood-access/entries/${id}`, { method: 'PATCH', body: JSON.stringify({ action: 'confirm' }) });
+
+// What stands at the end of a row: the code, or a few words. More of them, or words beside a button, read better under the name.
+const endOf = ({ code, instructions }, why) => code || (!why && instructions?.length <= 40 ? instructions : null);
+
+function Entrances({ entries, onChanged }) {
+  const [state, setState] = useState({}); // { busy, failed, why }
+  const confirmIt = async (id) => {
+    setState({ busy: id });
+    try {
+      await confirmEntrance(id);
+      await onChanged();
+      setState({});
+    } catch (error) {
+      setState({ failed: id, why: reason(error) });
+    }
+  };
+  if (!entries.length) return null;
+  return (
+    <RowCard title="Entrances">
+      {entries.map((entry) => {
+        const { id, gateLabel, accessType, instructions, markedWrongAt } = entry;
+        const why = whyConfirm(entry);
+        const end = endOf(entry, why);
+        return (
+          <OpenRow key={id} name={gateLabel} value={end} expanded={state.failed === id}
+            note={<>
+              {KINDS[accessType]}
+              {instructions && instructions !== end && <span className="block whitespace-pre-line">{instructions}</span>}
+              {why && <span className={markedWrongAt ? 'block text-alert-fg' : 'block'}>{why}</span>}
+            </>}
+            action={why && <Button aria-label={`Confirm ${gateLabel}`} loading={state.busy === id} disabled={Boolean(state.busy)} onClick={() => confirmIt(id)}>Confirm</Button>}>
+            <ActionFeedback error className="px-4 pb-3">{`Not confirmed. ${state.why}`}</ActionFeedback>
+          </OpenRow>
+        );
+      })}
+    </RowCard>
+  );
+}
+
+function Homes({ homes }) {
+  if (!homes.length) return null;
+  return (
+    <RowCard title="Properties">
+      {homes.map(({ id, customerId, customerName, address, unconfirmed }) => (
+        <OpenRow key={id} name={customerName || 'Customer'} to={`/admin/customers?customerId=${customerId}`}
+          note={<>{address}{unconfirmed && <span className="block">Neighborhood not confirmed</span>}</>} />
+      ))}
+    </RowCard>
+  );
+}
+
+function ReadState({ list: { data, failed, read } }) {
+  if (failed) return <ActionFeedback error onRetry={read}>{data?.hood ? 'This may be out of date.' : 'This neighborhood did not load.'}</ActionFeedback>;
+  if (!data) return <ActionFeedback>Loading</ActionFeedback>;
+  return data.hood ? null : <ActionFeedback>This neighborhood was merged into another one or switched off.</ActionFeedback>;
+}
+
+const noteOf = ({ county, mergedIn }) => [county && `${county} County`, mergedIn.length > 0 && `also ${mergedIn.map(({ name }) => name).join(' and ')}`]
+  .filter(Boolean).join(', ');
+
+/** `adding` opens it on a new entrance. `onChanged` hears of every change, so the list behind it can be read again. */
+export default function NeighborhoodSheet({ id, adding = false, onClose, onChanged }) {
+  const list = useOfficeList(useCallback(() => readHood(id), [id]));
+  const [editing, setEditing] = useState(adding);
+  const [unsaved, setUnsaved] = useState(false);
+  const { ask, dialog } = useAdminDialogs();
+  const hood = list.data?.hood;
+  const changed = () => { onChanged(); return list.read(); };
+  const done = () => setEditing(false);
+  const leave = async (then) => { if (!unsaved || await ask('Leave without saving?', { confirmLabel: 'Leave' })) then(); };
+  return (
+    <InfoSheet title={hood?.name || 'Neighborhood'} note={hood && noteOf(hood)} swipeToClose={!editing} onClose={() => leave(onClose)}>
+      {dialog}
+      <ReadState list={list} />
+      {hood && editing && <EntranceForms hood={hood} adding={adding || !hood.entries.length} ask={ask} onUnsaved={setUnsaved} onChanged={changed} onDone={done} onBack={() => leave(done)} />}
+      {hood && !editing && <>
+        <Button className="w-full" onClick={() => setEditing(true)}>{hood.entries.length ? 'Edit' : 'Add'}</Button>
+        <Entrances entries={hood.entries} onChanged={changed} />
+        <Homes homes={hood.properties} />
+      </>}
+    </InfoSheet>
+  );
+}

@@ -75,13 +75,9 @@ export function NeighborhoodPicker({ idPrefix, onSearch, onPick, busy, initialLo
   );
 }
 
-export function NewGateCodeDialog({ open, initialNeighborhood, busy, onSearch, onClose, renderForm }) {
-  const [picked, setPicked] = useState(initialNeighborhood || null);
-  const wasOpen = useRef(false);
-  useEffect(() => {
-    if (open && !wasOpen.current) setPicked(initialNeighborhood || null);
-    wasOpen.current = open;
-  }, [open, initialNeighborhood]);
+export function NewGateCodeDialog({ open, busy, onSearch, onClose, renderForm }) {
+  const [picked, setPicked] = useState(null);
+  useEffect(() => { if (open) setPicked(null); }, [open]);
   const handleClose = busy ? () => {} : onClose;
   return (
     <Dialog open={open} onClose={handleClose} size="md">

@@ -10,6 +10,7 @@ import { adminFetch as rawAdminFetch } from "../../lib/adminFetch";
 import { FoundCodeCard } from "../../components/admin/AccessCodePanels";
 import CommunityGatesPanel from "../../components/admin/CommunityGatesPanel";
 import { NeighborhoodPicker, NewGateCodeDialog, SEARCH_DEBOUNCE_MS, plural } from "./GateCodePicker";
+import NeighborhoodSheet from "./gates/NeighborhoodSheet";
 
 const PAGE_SIZE = 100;
 
@@ -370,8 +371,8 @@ function HelperListFailed({ rows, onRetry }) {
 // Entries whose names read as one community (server rules: a phase, a
 // spelling, "X at Y"). The office merges one or marks it Not the same; a
 // person always decides (owner ruling 2026-10-25).
-// Empty while the merge switch is off (the page clears the list); hidden on a
-// linked single-neighborhood view. A refused Not the same shows in its row.
+// Empty while the merge switch is off (the page clears the list). A refused
+// Not the same shows in its row.
 function SuggestedMerges({ items, failed, onRetry, hidden, reviewing, disabled, rowError, onReview, onDismiss, renderPanel }) {
   const [all, setAll] = useState(false);
   if (hidden || (!items.length && !failed)) return null;
@@ -514,41 +515,36 @@ function emptyListMessage(filter, query) {
 }
 
 function readGateCodeParams(searchParams) {
-  const rawOnly = searchParams.get("neighborhood") || "";
+  const rawId = searchParams.get("neighborhood") || "";
   return {
-    onlyNeighborhood: UUID_RE.test(rawOnly) ? rawOnly : "",
+    openId: UUID_RE.test(rawId) ? rawId : "",
     requestedView: REQUESTED_VIEWS[searchParams.get("view")] || "",
   };
 }
 
-function gateCodeSections({ onlyNeighborhood, unplaced, unplacedFailed, tab, found }) {
-  const showUnplacedTab = !onlyNeighborhood && (unplaced.length > 0 || unplacedFailed || tab === "unplaced");
+function gateCodeSections({ unplaced, unplacedFailed, tab, found }) {
+  const showUnplacedTab = unplaced.length > 0 || unplacedFailed || tab === "unplaced";
   return [
     { key: "neighborhoods", label: "Neighborhoods" },
-    ...(!onlyNeighborhood ? [
-      { key: "needs_confirm", label: "Review" },
-      { key: "missing_codes", label: "Missing" },
-    ] : []),
+    { key: "needs_confirm", label: "Review" },
+    { key: "missing_codes", label: "Missing" },
     ...(showUnplacedTab ? [{ key: "unplaced", label: unplaced.length ? `Unplaced (${unplaced.length})` : "Unplaced" }] : []),
     { key: "gates", label: "Entrances" },
     ...(found.available ? [{ key: "found", label: `Found (${found.total})` }] : []),
   ];
 }
 
-function deriveGateCodesView({ onlyNeighborhood, tab, unplaced, unplacedFailed, found, query, searching }) {
-  const activeTab = onlyNeighborhood && FILTER_TABS.has(tab) ? "neighborhoods" : tab;
-  const filter = FILTER_TABS.has(activeTab) ? activeTab : "all";
-  const matchingUnplacedCount = query && !onlyNeighborhood && activeTab === "neighborhoods"
+function deriveGateCodesView({ tab, unplaced, unplacedFailed, found, query, searching }) {
+  const matchingUnplacedCount = query && tab === "neighborhoods"
     ? unplaced.filter((h) => matchesUnplaced(h, query)).length
     : 0;
   return {
-    activeTab,
-    filter,
-    sections: gateCodeSections({ onlyNeighborhood, unplaced, unplacedFailed, tab: activeTab, found }),
-    showSearch: !onlyNeighborhood && SEARCH_TABS.has(activeTab),
+    filter: FILTER_TABS.has(tab) ? tab : "all",
+    sections: gateCodeSections({ unplaced, unplacedFailed, tab, found }),
+    showSearch: SEARCH_TABS.has(tab),
     matchingUnplacedCount,
     // A search shows its matches directly under the bar, never below the duplicates list.
-    hideSuggestions: Boolean(onlyNeighborhood) || FILTER_TABS.has(activeTab) || searching,
+    hideSuggestions: FILTER_TABS.has(tab) || searching,
   };
 }
 
@@ -592,9 +588,9 @@ function undoMergeMessage(name, r) {
 
 export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
   const { ask, dialog } = useAdminDialogs();
-  // A link (a conflict bell, a customer's neighborhood) can open one neighborhood.
+  // A link (a bell about a code that failed) opens one neighborhood over the list.
   const [searchParams, setSearchParams] = useSearchParams();
-  const { onlyNeighborhood, requestedView } = readGateCodeParams(searchParams);
+  const { openId, requestedView } = readGateCodeParams(searchParams);
   const [neighborhoods, setNeighborhoods] = useState([]);
   const [total, setTotal] = useState(0);
   const [search, setSearch] = useState("");
@@ -663,17 +659,17 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
   }, [search]);
 
   const {
-    activeTab, filter, sections, showSearch, matchingUnplacedCount, hideSuggestions,
-  } = deriveGateCodesView({ onlyNeighborhood, tab, unplaced, unplacedFailed, found, query, searching: Boolean(search.trim()) });
+    filter, sections, showSearch, matchingUnplacedCount, hideSuggestions,
+  } = deriveGateCodesView({ tab, unplaced, unplacedFailed, found, query, searching: Boolean(search.trim()) });
   const readSeq = useRef(0);
   // What the rows on screen were loaded for. A first page for a different
-  // view (search, filter or linked neighborhood) drops the old rows at once,
-  // so a slow or failed load never leaves another view's entries actionable;
-  // a reload of the same view (after a save) keeps them in place.
+  // view (search or filter) drops the old rows at once, so a slow or failed
+  // load never leaves another view's entries actionable; a reload of the same
+  // view (after a save) keeps them in place.
   const shownView = useRef(null);
   const load = useCallback(async ({ offset = 0 } = {}) => {
     const seq = ++readSeq.current;
-    const view = `${onlyNeighborhood || ""}|${query}|${filter}`;
+    const view = `${query}|${filter}`;
     if (!offset && shownView.current !== view) {
       setNeighborhoods([]);
       setTotal(0);
@@ -683,13 +679,8 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
     setReadError("");
     try {
       const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
-      // A linked single neighborhood (the conflict bell) opens on its own: a
-      // search or filter left from before must never hide it.
-      if (onlyNeighborhood) params.set("neighborhood", onlyNeighborhood);
-      else {
-        if (query) params.set("q", query);
-        if (filter !== "all") params.set("filter", filter);
-      }
+      if (query) params.set("q", query);
+      if (filter !== "all") params.set("filter", filter);
       const data = await api(`/admin/neighborhood-access?${params.toString()}`);
       if (seq !== readSeq.current) return;
       setNeighborhoods((prev) => (offset ? [...prev, ...(data.neighborhoods || [])] : data.neighborhoods || []));
@@ -700,7 +691,7 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
     } finally {
       if (seq === readSeq.current) setLoading(false);
     }
-  }, [query, filter, onlyNeighborhood]);
+  }, [query, filter]);
 
   useEffect(() => { load(); }, [load]);
   // After the neighborhood read, so that stays the first request the page makes.
@@ -755,6 +746,8 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
     }
   }, []);
   useEffect(() => { loadUnplaced(); }, [loadUnplaced]);
+  const reload = () => Promise.all([loadRef.current(), loadSuggestions(), loadUnplaced()]);
+  const closeNeighborhood = () => setSearchParams((prev) => { const next = new URLSearchParams(prev); next.delete("neighborhood"); return next; }, { replace: true });
 
   const mutate = async ({ key, path, method, body, successText, onError }) => {
     setBusyKey(key);
@@ -764,9 +757,7 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
     try {
       const result = await api(path, { method, body: JSON.stringify(body) });
       closeForms();
-      await loadRef.current();
-      await loadSuggestions();
-      await loadUnplaced();
+      await reload();
       setToast(typeof successText === "function" ? successText(result) : successText);
     } catch (err) {
       if (onError) onError(err.message || "Action failed");
@@ -865,7 +856,7 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
       {/* A Schedule tab: its views are the second row of the Schedule header. */}
       {renderHubHeader({
         secondarySections: sections,
-        secondaryActiveKey: activeTab,
+        secondaryActiveKey: tab,
         onSecondaryChange: setTab,
         secondaryAriaLabel: "Gate codes view",
         actions: [{ label: "New", onClick: () => { closeForms(); setCreatingNew(true); }, disabled: busyKey !== "" }],
@@ -875,7 +866,6 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
 
       <NewGateCodeDialog
         open={creatingNew}
-        initialNeighborhood={onlyNeighborhood ? neighborhoods[0] : null}
         busy={busyKey.endsWith(":add")}
         onSearch={searchNeighborhoods}
         onClose={closeForms}
@@ -894,7 +884,7 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
       />
 
       <GateCodesTabBody
-        tab={activeTab} found={found}
+        tab={tab} found={found}
         unplacedProps={{
           items: unplaced, failed: unplacedFailed, onRetry: loadUnplaced, disabled: busyKey !== "",
           rowError, onLink: onLinkUnplaced, onLinkPicked: onLinkPickedNeighborhood,
@@ -938,19 +928,6 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
               />
             )}
           />
-
-          {onlyNeighborhood && (
-            <div className="mb-3 flex flex-wrap items-center gap-2 text-ui-body text-ink-secondary">
-              <span>Showing one neighborhood</span>
-              <span aria-hidden="true">·</span>
-              <Button
-                variant="ghost"
-                onClick={() => setSearchParams((prev) => { const next = new URLSearchParams(prev); next.delete("neighborhood"); return next; })}
-              >
-                Show all
-              </Button>
-            </div>
-          )}
 
           {readError && <ActionFeedback error onRetry={() => load()} className="mb-3">{readError}</ActionFeedback>}
           {actionError && <ActionFeedback error className="mb-3">{actionError}</ActionFeedback>}
@@ -1053,6 +1030,7 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
           )}
       </>
       </GateCodesTabBody>
+      {openId && <NeighborhoodSheet key={openId} id={openId} onClose={closeNeighborhood} onChanged={reload} />}
     </UiSurface>
     </>
   );
