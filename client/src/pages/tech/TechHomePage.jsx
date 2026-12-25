@@ -967,7 +967,7 @@ export default function TechHomePage({ section = 'today' }) {
   // unconditionally — cheap, correct.
   //
   // Cleanup: socket.off + socket.disconnect on unmount, matching the
-  // pattern in useDispatchAlerts / useDispatchBoard / TrackPage.
+  // pattern in useDispatchBoard / TrackPage.
   // Either alone leaks on every navigation away from the tech home.
   const [socketAuthEpoch, setSocketAuthEpoch] = useState(0);
   useEffect(() => subscribeAdminTokenRefresh(() => setSocketAuthEpoch((n) => n + 1)), []);
