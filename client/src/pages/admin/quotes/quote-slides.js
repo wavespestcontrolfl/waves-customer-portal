@@ -2,7 +2,7 @@
 // The slides of the two cards in Quotes, from the feeds QuoteCharts.jsx reads. Pure: no React, no fetches. A slide's shape is in SliderCard.jsx.
 import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT } from "../../../components/dashboard/chartPrimitives";
 import { blankSlide, money } from "../dashboard/key-numbers";
-import { compact, monthColumn, sum } from "../dashboard/money-cards";
+import { SO_FAR, compact, monthColumn, sum } from "../dashboard/money-cards";
 import { lostReasonLabel } from "../../../lib/leadLostReasons";
 import { isCallTodayEstimate } from "@estimate-call-today";
 import { isFollowUpOverdueEstimate, isGoingColdEstimate, isPickReasonEstimate, isSentGroupEstimate } from "../PipelineAnalytics";
@@ -22,14 +22,15 @@ export function duration(minutes) {
 }
 const shortTime = (minutes) => duration(minutes).replace(/ (m|h|d).*/, "$1");
 
+// A month with no first contact has no point: at zero it would read as an instant answer.
 function speedByMonth(months) {
   const now = months[months.length - 1];
+  const known = months.filter((m) => m.minutes != null);
+  const unfinished = known.length > 1 && known.at(-1) === now;
   return {
     name: "Speed", say: now.minutes == null ? "No first contact yet this month" : `${duration(now.minutes)} to first contact`, sub: "Typical time to first contact by month",
-    columns: months.map((m) => ({
-      ...monthColumn(m.month, m === now), value: m.minutes == null ? "—" : duration(m.minutes), sub: m.leads ? `typical, from ${count(m.leads, "lead")}` : "no first contact recorded",
-      text: m.minutes == null ? "—" : shortTime(m.minutes), bars: [{ from: 0, to: m.minutes ?? 0, color: m === now ? CHART_BAR : CHART_BAR_SOFT }],
-    })),
+    line: known.map((m) => ({ ...monthColumn(m.month, m === now), amount: m.minutes, value: duration(m.minutes), sub: `typical, from ${count(m.leads, "lead")}`, text: shortTime(m.minutes) })),
+    unfinished, note: unfinished && SO_FAR,
   };
 }
 
@@ -63,17 +64,14 @@ export function speedSlides(feed, error) {
 }
 
 // Accepted beside what was lost, each month. `pick` reads the count or the dollars of an outcome.
-function sideBySide(months, pick, format, text) {
+function wonAndLost(months, pick, format, text) {
   const now = months[months.length - 1];
-  return months.map((m) => {
+  const line = months.map((m) => {
     const [won, expired, declined] = [m.accepted, m.expired, m.declined].map(pick);
-    return {
-      ...monthColumn(m.month, m === now), value: `${format(won)} accepted`, sub: `${format(expired)} expired, ${format(declined)} declined`, text: text(won, expired + declined),
-      bars: [{ from: 0, to: won, color: CHART_BAR, lane: 0 }, { from: 0, to: expired, color: CHART_BAR_SOFT, lane: 1 }, { from: expired, to: expired + declined, color: CHART_ALERT, lane: 1 }],
-    };
+    return { ...monthColumn(m.month, m === now), amount: won, bad: expired + declined, value: `${format(won)} accepted`, sub: `${format(expired)} expired, ${format(declined)} declined`, text: text(won) };
   });
+  return { line, unfinished: true, note: SO_FAR, legend: [["Accepted", CHART_BAR], ["Expired or declined", CHART_ALERT]] };
 }
-const OUTCOMES = [["Accepted", CHART_BAR], ["Expired", CHART_BAR_SOFT], ["Declined", CHART_ALERT]];
 
 function steps({ sent, viewed, accepted }, days) {
   if (!sent) return { name: "Steps", say: "No estimates sent yet", sub: `Last ${days} days` };
@@ -89,10 +87,10 @@ export function resultSlides(feed, error) {
   const months = feed.months.slice(-SHOWN);
   const now = months[months.length - 1];
   return [
-    { name: "Count", say: `${now.accepted.count} accepted, ${now.expired.count + now.declined.count} lost this month`, sub: "Estimates accepted, expired and declined by month",
-      columns: sideBySide(months, (o) => o.count, String, (won, lost) => `${won} / ${lost}`), legend: OUTCOMES },
+    { name: "Count", say: `${now.accepted.count} accepted, ${now.expired.count + now.declined.count} lost this month`, sub: "Accepted and lost estimates by month",
+      ...wonAndLost(months, (o) => o.count, String, String) },
     { name: "Value", say: `${money(now.accepted.value)} accepted this month`, sub: "Estimate value by month, counting a year of each plan",
-      columns: sideBySide(months, (o) => o.value, money, (won) => compact(won)), legend: OUTCOMES },
+      ...wonAndLost(months, (o) => o.value, money, compact) },
     steps(feed.steps, feed.recentDays),
   ];
 }

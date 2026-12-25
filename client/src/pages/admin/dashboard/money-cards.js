@@ -19,7 +19,7 @@ function against(now, before) {
   return `${money(Math.abs(gap))} ${gap > 0 ? "ahead" : "behind"}`;
 }
 
-const SO_FAR = "Dots: this month so far";
+export const SO_FAR = "Dots: this month so far";
 
 // This month in weeks of its dates, each beside the same dates last month.
 function revenueMonth({ compare }, errors) {
