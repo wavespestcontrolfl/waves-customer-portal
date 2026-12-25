@@ -157,7 +157,7 @@ function composeDuplicatesEmail({ now, run, settled, mistakes, codes, soFar, kin
     { heading: `Needs your answer${taps.length > MAX_TAPS ? ` (${MAX_TAPS} of ${taps.length}, oldest first)` : ''}`, items: taps.slice(0, MAX_TAPS),
       note: waiting ? `${count(waiting, 'older one')} also ${waiting === 1 ? 'waits' : 'wait'} on the Duplicates page.` : null },
     { heading: 'Done for you', items: settled, note: settled.length ? 'Wrong? Open it, find the name under People at this home, and pick Not at this home.' : null },
-    { heading: 'Corrected by a person', items: mistakes, note: soFar },
+    { heading: mistakes.length ? 'Corrected by a person' : 'Its record', items: mistakes, note: soFar },
     { heading: 'Gate codes tried by staff', items: codes, note: null },
     { heading: 'New possible duplicates', items: fresh.map((kind) => ({ title: `${kind.words}: ${kind.fresh}` })), note: fresh.length || broken.length ? null : 'Nothing new was entered twice.' },
   ].filter(({ items, note }) => items.length || note);

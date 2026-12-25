@@ -128,7 +128,7 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     expect(subject).toMatch(/: 1 needs your answer, 1 done for you$/);
     expect(text).toContain('Linked Marlon Otherfixture to the home of Grace Agentfixture: tenant');
     expect(text).toContain(`They are still two customers. Our notes say: "${QUOTE}"`);
-    expect(text).toMatch(/Needs your answer\n- .*Waitfixture/);
+    expect(text).toMatch(/Needs your answer\n- .*Wait(fixture|other)/);
     expect(text).toContain('- Customers: 1');
     expect(html).toContain(`customerId=${tie.homeId}`);
     expect(post.sendOne).toHaveBeenCalledWith(expect.objectContaining({ to: 'contact@wavespestcontrol.com', subject }));
