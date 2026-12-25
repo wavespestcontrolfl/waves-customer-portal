@@ -242,7 +242,7 @@ async function findFreeBestSlots(target, { now, findSlotsFn, guardSlotsFn }) {
 
 async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, now, findSlotsFn, guardSlotsFn }) {
   const today = etDateString(now);
-  const [openVisits, smsRows, openCommitments, recentCalls, openEstimates, invoiceRows, lastVisit, prefs, bestSlots, homePeople] = await Promise.all([
+  const [openVisits, smsRows, openCommitments, recentCalls, openEstimates, invoiceRows, lastVisit, prefs, bestSlots] = await Promise.all([
     safeRead('open_visits', () => excludeHeld(conn('scheduled_services as ss')
       .leftJoin('technicians as t', 'ss.technician_id', 't.id')
       .where('ss.customer_id', customer.id)
@@ -294,7 +294,6 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
       .where({ customer_id: customer.id })
       .first('pets_secured_plan', 'chemical_sensitivities', 'chemical_sensitivity_details', 'special_instructions'), null),
     findFreeBestSlots(selectedProp || customer, { now, findSlotsFn, guardSlotsFn }),
-    safeRead('home_people', () => listHomePeople(customer.id, conn), []),
   ]);
 
   const draftById = await loadSmsDraftMap(smsRows, conn);
@@ -322,8 +321,6 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
       address: cleanText([v.service_address_line1, v.service_address_city].filter(Boolean).join(', '), 100),
     })),
     best_slots: bestSlots,
-    // Who else is at this home: a name and a role, nothing of theirs. A tie to another of this customer's homes is left off.
-    home_people: homePeople.filter((p) => !selectedProp || !p.addressKey || p.addressKey === selectedProp.address_key).map(({ name, roleLabel, isHome }) => ({ name, role: roleLabel, is_home: isHome })),
     open_questions: openQuestions,
     previous_context: {
       recent_calls: recentCalls.map((c) => ({ summary: cleanText(c.call_summary, 200), at: c.created_at || null })).filter((c) => c.summary),
@@ -334,6 +331,13 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
       property_notes: formatPropertyNotes(prefs),
     },
   };
+}
+
+// Who else is at the picked home: a name and a role, nothing of theirs. A tie to another of this customer's homes is left off.
+async function loadPeopleAtHome(customerId, selectedProp, conn) {
+  const people = await safeRead('home_people', () => listHomePeople(customerId, conn), []);
+  return people.filter((p) => !selectedProp || !p.addressKey || p.addressKey === selectedProp.address_key)
+    .map(({ name, roleLabel, isHome }) => ({ name, role: roleLabel, is_home: isHome }));
 }
 
 function buildLeadPriorityData(lead) {
@@ -398,7 +402,11 @@ async function buildScreenPopForCall(callRow, { propertyId = null, now = new Dat
 
   let priorityData = buildNewCallerPriorityData();
   if (identity.customer) {
-    priorityData = await loadCustomerPriorityData(identity.customer, { callId: callRow.id, selectedProp, conn: db, now, findSlotsFn, guardSlotsFn });
+    const [loaded, homePeople] = await Promise.all([
+      loadCustomerPriorityData(identity.customer, { callId: callRow.id, selectedProp, conn: db, now, findSlotsFn, guardSlotsFn }),
+      loadPeopleAtHome(identity.customer.id, selectedProp, db),
+    ]);
+    priorityData = { ...loaded, home_people: homePeople };
   } else if (identity.lead) {
     priorityData = buildLeadPriorityData(identity.lead);
   }
