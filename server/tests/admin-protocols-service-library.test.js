@@ -112,7 +112,7 @@ describe('GET /api/admin/protocols/programs service-library and PDF endpoints', 
     expect(res.statusCode).toBe(200);
     const body = res.json.mock.calls[0][0];
     expect(body.viewerRole).toBe('technician');
-    expect(body.services).toHaveLength(4);
+    expect(body.services.filter((s) => s.id !== s.serviceKey)).toHaveLength(4);
 
     const barrier = body.services.find((s) => s.id === SVC_MOSQ_BARRIER.id);
     const station = body.services.find((s) => s.id === SVC_MOSQ_STATION.id);
@@ -166,6 +166,39 @@ describe('GET /api/admin/protocols/programs service-library and PDF endpoints', 
 
     const badIdRes = await callPrograms({ pdf: '1', serviceId: 'not-a-uuid' }, 'technician');
     expect(badIdRes.statusCode).toBe(400);
+  });
+});
+
+describe('a step of our protocols that no service shows', () => {
+  const rows = async (services) => {
+    stubDb(services);
+    const { services: listed } = (await callPrograms({ services: '1', month: 'Apr' })).json.mock.calls[0][0];
+    return listed.filter((s) => s.id === s.serviceKey);
+  };
+
+  test('is listed under the program of a listed service, once, and by its own name', async () => {
+    const steps = await rows([SVC_MOSQ_BARRIER, SVC_MOSQ_STATION, { ...SVC_MOSQ_STATION, service_key: 'tree_shrub_program', category: 'tree_shrub', name: 'Tree & Shrub' }]);
+    // The barrier is step 1 and the station is step 5. A Tree & Shrub step is a month, which its service shows.
+    expect(steps.map((s) => s.id)).toEqual(['mosquito-2', 'mosquito-3', 'mosquito-4']);
+    expect(steps[2]).toMatchObject({ name: 'Mosquito Callback', category: 'mosquito', programKey: 'mosquito', visitNumber: 4, available: true, isMonthly: false });
+    expect(await rows([SVC_UNAVAILABLE])).toEqual([]);
+  });
+
+  test('opens and prints as an SOP, without a service to look up', async () => {
+    db.mockClear();
+    stubDb([]);
+    const sop = (await callPrograms({ serviceId: 'mosquito-4' })).json.mock.calls[0][0];
+    expect(sop).toMatchObject({ available: true, service: { id: 'mosquito-4', name: 'Mosquito Callback', visitNumber: 4 } });
+    expect(sop.primaryLines).toContain('Ask the customer where and when they are bitten');
+    expect(sop.products.map(({ product }) => product)).toContain('LESCO Crosscheck Plus');
+    expect(sop.revision).toMatch(/^[0-9a-f]{10}$/);
+    const pdf = await callPrograms({ serviceId: 'mosquito-4', pdf: '1' });
+    expect(pdf.headers['Content-Disposition']).toContain('waves-sop-mosquito-4-visit-4');
+    expect(pdf.headers['X-SOP-Service-Id']).toBe('mosquito-4');
+    expect(db.mock.calls.flat()).not.toContain('services');
+    expect((await callPrograms({ serviceId: 'mosquito-4', visit: '1' })).statusCode).toBe(404);
+    for (const serviceId of ['mosquito-9', 'tree_shrub-2', 'lawn-1', 'constructor-1']) expect((await callPrograms({ serviceId })).statusCode).toBe(404);
+    for (const serviceId of ['mosquito', 'mosquito-', 'mosquito-4 ', ['mosquito-4']]) expect((await callPrograms({ serviceId })).statusCode).toBe(400);
   });
 });
 

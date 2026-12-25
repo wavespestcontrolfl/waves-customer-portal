@@ -84,13 +84,31 @@ function resolveServiceProtocol(row, protocols, options = {}) {
     pdfUrl: servicePdfLink(id, step, isMonthly, grassKey), program, step };
 }
 
+// A step of a listed program that no service shows, such as a callback or a second treatment, has a row and an SOP of its own. Its id is
+// the program and the step's number. The steps of the lawn and Tree & Shrub programs are months, which their services show.
+const STEP_ID = /^([a-z_]+)-(\d{1,2})$/;
+function programStep(protocols, id, asked) {
+  const [, programKey, visit] = STEP_ID.exec(id);
+  const program = programKey !== 'tree_shrub' && Object.hasOwn(protocols, programKey) && protocols[programKey];
+  const step = program?.visits?.find(v => String(v.visit) === visit);
+  if (!step?.primary || (asked && asked !== visit)) return null;
+  const name = clean(step.visit_type) || lines(step.primary)[0];
+  return { id, serviceKey: id, category: null, name, programKey, isLawn: false, isMonthly: false, available: true, checklist: false,
+    procedureOnly: false, visitNumber: step.visit, month: null, visitTitle: name, pdfUrl: servicePdfLink(id, step, false, null), program, step };
+}
+
+function stepsOfNoService(protocols, services) {
+  const shown = services.map(s => s.programKey + '-' + s.visitNumber);
+  const categories = new Map(services.map(s => [s.programKey, s.category]).reverse()); // of a program's first service
+  const steps = [...categories.keys()].flatMap(key => (protocols[key]?.visits || []).map(({ visit }) => programStep(protocols, key + '-' + visit)));
+  return steps.filter(step => step && !shown.includes(step.id)).map(step => ({ ...step, category: categories.get(step.programKey) }));
+}
+
 async function listFieldServices(db, protocols, options) {
   const rows = await db('services').where({ is_active: true, is_archived: false }).select(columns)
     .orderBy(['category', 'sort_order', 'name']);
-  return rows.filter(row => !billing.has(row.service_key)).map(row => {
-    const { program: _program, step: _step, ...service } = resolveServiceProtocol(row, protocols, options);
-    return service;
-  });
+  const services = rows.filter(row => !billing.has(row.service_key)).map(row => resolveServiceProtocol(row, protocols, options));
+  return [...services, ...stepsOfNoService(protocols, services)].map(({ program: _program, step: _step, ...service }) => service);
 }
 
 // Match the exact catalog identity before exposing a document. A lookup
@@ -200,10 +218,16 @@ async function sopGear(db, service, sources, catalog) {
   return (gear || []).map(({ key, name }) => ({ key, name }));
 }
 
+async function fieldService(db, protocols, id, options) {
+  if (STEP_ID.test(id)) return programStep(protocols, id, options.visit);
+  const row = await db('services').where({ id, is_active: true, is_archived: false }).first(columns);
+  return row && !billing.has(row.service_key) ? resolveServiceProtocol(row, protocols, options) : null;
+}
+
 async function loadFieldServiceDetail(db, protocols, serviceId, options) {
-  const row = await db('services').where({ id: serviceId, is_active: true, is_archived: false }).first(columns);
-  if (!row || billing.has(row.service_key)) return { notFound: true };
-  const { program, step, ...service } = resolveServiceProtocol(row, protocols, options);
+  const found = await fieldService(db, protocols, serviceId, options);
+  if (!found) return { notFound: true };
+  const { program, step, ...service } = found;
   if (!service.available) return { service, available: false, unavailableReason: service.unavailableReason };
   const guide = service.programKey === 'tree_shrub' && treeShrubFieldGuide(step);
   const sources = service.procedureOnly ? [] : guide?.mixRates || step.mixRates || (service.isLawn ? lawnProducts(step) : []);
@@ -280,4 +304,4 @@ function renderServiceSopPdf(detail) {
   });
 }
 
-module.exports = { listFieldProducts, loadFieldProduct, listFieldServices, loadFieldServiceDetail, pdfFilenameForService, renderServiceSopPdf, resolveServiceProtocol };
+module.exports = { listFieldProducts, loadFieldProduct, STEP_ID, listFieldServices, loadFieldServiceDetail, pdfFilenameForService, renderServiceSopPdf, resolveServiceProtocol };

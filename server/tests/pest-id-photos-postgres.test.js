@@ -130,6 +130,20 @@ describeDb('Pest ID photos (PostgreSQL)', () => {
     } finally { gate.mockRestore(); }
   });
 
+  test('links to the step of our protocols that says it', async () => {
+    const linkOf = async (subject) => (await add({ subject })).photo.protocol;
+    expect(await linkOf('ghost-ant')).toEqual({ program: 'pest', visit: 3 });
+    expect(await linkOf('mud-dauber')).toEqual({ program: 'field_nonchemical', visit: 1 }); // a step comes before another program's note
+    expect(await linkOf('raccoon')).toEqual({ program: 'rodent' }); // only a note says it, so every step does
+    expect(await linkOf('doveweed')).toBeNull();
+    // A step a month: this month when its SOP says it, else the next month that does.
+    const gate = jest.spyOn(require('../config/feature-gates'), 'lawnV13Live').mockReturnValue(true);
+    try {
+      expect(await linkOf('gray-leaf-spot')).toEqual({ program: 'lawn', month: new Date().toLocaleString('en-US', { month: 'short', timeZone: 'America/New_York' }) });
+      expect(await linkOf('anthracnose')).toEqual({ program: 'tree_shrub', month: 'Feb' });
+    } finally { gate.mockRestore(); }
+  });
+
   test('location data is dropped before the photo is stored', async () => {
     expect((await sharp(picture).metadata()).exif).toBeDefined();
     await add();
