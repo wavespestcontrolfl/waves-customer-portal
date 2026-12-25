@@ -6,6 +6,7 @@ const {
   loadPriorOutboundBodies,
 } = require('./sms-response-policy');
 const { signMediaForClient } = require('./sms-media');
+const { NOT_A_DRAFT_SQL } = require('./email/label-sql');
 
 const TIMELINE_TYPES = new Set([
   'all', 'interaction', 'sms', 'call', 'service', 'invoice', 'estimate',
@@ -204,7 +205,7 @@ const EMAIL_SOURCE = eventSource({
   columns: ['e.id as email_id', 'e.subject', 'e.snippet', 'e.from_address', 'e.to_address', 'e.label_ids'],
   query: (knex, customerId, readBefore) => knex('emails as e')
     .where(mine => mine.where('e.customer_id', customerId).orWhere(thread => require('./intelligence-bar/email-tools').scopeEmailCandidates(thread, [customerId]))).where('e.received_at', '<=', readBefore)
-    .whereRaw("NOT coalesce(e.label_ids, '[]'::jsonb) @> '[\"DRAFT\"]'::jsonb"),
+    .whereRaw(NOT_A_DRAFT_SQL),
   search: "concat_ws(' ', e.subject, coalesce(nullif(e.body_text, ''), e.snippet))",
   map: row => ({ id: row.event_key, type: 'email', title: `Email ${JSON.stringify(row.label_ids || '').includes('SENT') ? `from us to ${row.to_address}` : `from ${row.from_address}`}: ${row.subject || 'no subject'}`, description: row.snippet || '', date: row.event_at, metadata: { emailId: row.email_id } }),
 });

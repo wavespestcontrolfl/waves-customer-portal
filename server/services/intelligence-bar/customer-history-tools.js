@@ -15,6 +15,7 @@ const logger = require('../logger');
 const TWILIO_NUMBERS = require('../../config/twilio-numbers');
 const { etCalendarDayOf, etDateString } = require('../../utils/datetime-et');
 const { WAVES_OWNED_EMAIL_DOMAINS } = require('../../utils/internal-email-recipients');
+const { NOT_A_DRAFT_SQL } = require('../email/label-sql');
 const { listCustomerTimeline, HistoryValidationError } = require('../customer-history');
 
 // What the operator can ask for -> the timeline sources that answer it. "Opened" and "created" rows are left out.
@@ -30,6 +31,7 @@ const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 50;
 const MAX_DETAIL = 240;
 const MAX_CALLS = 500;
+const MAX_EMAILS = 300;
 const MAX_MENTIONS = 5;
 
 const CUSTOMER_HISTORY_TOOLS = [
@@ -73,8 +75,12 @@ function linkOf({ type, metadata = {} }, customerId, day) {
   return customer;
 }
 
+const CALENDAR_DAYS = new Set(['service', 'scheduled_service', 'payment']); // a day on the calendar, not a moment
+const momentDay = at => etDateString(new Date(at));
+
 function toRow(event, customerId) {
-  const day = event.date ? etCalendarDayOf(event.date) : null;
+  const dayOf = CALENDAR_DAYS.has(event.type) ? etCalendarDayOf : momentDay;
+  const day = event.date ? dayOf(event.date) : null;
   return {
     date: day, type: event.type, title: event.title, ...(event.description ? { detail: clip(event.description, MAX_DETAIL) } : {}),
     ...(event.metadata?.callId ? { call_id: event.metadata.callId } : {}), link: linkOf(event, customerId, day),
@@ -99,14 +105,16 @@ function parsed(value) {
 
 const found = (text, re, read) => [...String(text || '').matchAll(re)]
   .map(match => ({ value: read(match).toLowerCase(), words: clip(text.slice(Math.max(0, match.index - 80), match.index + match[0].length + 40), 200) }));
+const emailsIn = text => found(text, EMAIL_RE, match => match[0]);
+const phonesIn = text => found(text, PHONE_RE, match => last10(match[0]));
 
 /** Every address and number one call gives: its transcript's words, and what the call notes took down. */
 function givenOnCall(call) {
   const notes = [parsed(call.ai_extraction).email, call.v2_extraction_status === 'valid' && parsed(call.ai_extraction_enriched).caller?.email]
     .filter(value => typeof value === 'string' && value.includes('@')).map(value => ({ value: value.trim().toLowerCase(), words: 'In the call notes' }));
   return {
-    emails: [...found(call.transcription, EMAIL_RE, match => match[0]), ...found(call.transcription, SPOKEN_EMAIL_RE, unspoken), ...notes],
-    phones: found(call.transcription, PHONE_RE, match => last10(match[0])),
+    emails: [...emailsIn(call.transcription), ...found(call.transcription, SPOKEN_EMAIL_RE, unspoken), ...notes],
+    phones: phonesIn(call.transcription),
   };
 }
 
@@ -114,11 +122,12 @@ function customerCalls(customer) {
   const phone = last10(customer.phone);
   return db('call_log').where(who => {
     who.where('customer_id', customer.id);
-    // A call from their number that was never tied to a customer is theirs too.
-    if (phone.length === 10) who.orWhere(q => q.whereNull('customer_id').whereRaw("RIGHT(REGEXP_REPLACE(from_phone, '[^0-9]', '', 'g'), 10) = ?", [phone]));
+    // A call from their number that was never tied to a customer may be theirs: read, and marked, unless somebody else has that number too.
+    if (phone.length === 10) who.orWhere(q => q.whereNull('customer_id').whereRaw("RIGHT(REGEXP_REPLACE(from_phone, '[^0-9]', '', 'g'), 10) = ?", [phone])
+      .whereNotExists(db('customers').whereNull('deleted_at').whereNot('id', customer.id).whereRaw("RIGHT(REGEXP_REPLACE(phone, '[^0-9]', '', 'g'), 10) = ?", [phone])));
   }).modify(q => require('../voice-agent/relay-protocol').whereNotSandboxCall(q, 'call_log.source'))
     .orderBy('created_at', 'desc').limit(MAX_CALLS + 1)
-    .select('id', 'created_at', 'transcription', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status');
+    .select('id', 'customer_id', 'created_at', 'transcription', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status');
 }
 
 /** One entry per different value, oldest mention first, each with where it was given. */
@@ -133,23 +142,26 @@ function gathered(mentions, onFile) {
 }
 
 async function contactDetails(customer) {
-  const [newestCalls, senders] = await Promise.all([
+  const [newestCalls, newestEmails] = await Promise.all([
     customerCalls(customer),
-    db('emails').where({ customer_id: customer.id }).groupByRaw('lower(from_address)').select(db.raw('lower(from_address) AS value')).max('received_at as at'),
+    db('emails').where({ customer_id: customer.id }).whereRaw(NOT_A_DRAFT_SQL).orderBy('received_at', 'desc').limit(MAX_EMAILS + 1)
+      .select('id', 'from_address', 'received_at', db.raw("left(coalesce(nullif(body_text, ''), snippet), 5000) AS body")),
   ]);
   const calls = newestCalls.slice(0, MAX_CALLS).reverse();
-  const from = (call, mention) => ({ ...mention, source: 'call', date: etCalendarDayOf(call.created_at), call_id: call.id, link: callLink(call.id) });
+  const from = (call, mention) => ({ ...mention, source: 'call', date: momentDay(call.created_at), ...(call.customer_id ? {} : { call_not_linked_to_them: true }), call_id: call.id, link: callLink(call.id) });
   const given = calls.map(call => ({ call, ...givenOnCall(call) }));
-  const written = senders.map(({ value, at }) => ({ value, source: 'email', date: etCalendarDayOf(at), words: 'They wrote from it', link: '/admin/communications#tab=email' }));
+  const written = read => newestEmails.slice(0, MAX_EMAILS).reverse().flatMap(email => read(email).map(mention => ({ ...mention, source: 'email',
+    date: momentDay(email.received_at), link: linkOf({ type: 'email', metadata: { emailId: email.id } }) })));
   const emailOnFile = String(customer.email || '').trim().toLowerCase() || null;
-  const emails = gathered([...given.flatMap(({ call, emails: list }) => list.map(item => from(call, item))), ...written].filter(item => !ourEmail(item.value)), emailOnFile);
-  const phones = gathered(given.flatMap(({ call, phones: list }) => list.map(item => from(call, item))).filter(item => !ourPhone(item.value)), last10(customer.phone));
+  const emails = gathered([...given.flatMap(({ call, emails: list }) => list.map(item => from(call, item))), ...written(email => [{ value: email.from_address.toLowerCase(), words: 'They wrote from it' }, ...emailsIn(email.body)])].filter(item => !ourEmail(item.value)), emailOnFile);
+  const phones = gathered([...given.flatMap(({ call, phones: list }) => list.map(item => from(call, item))), ...written(email => phonesIn(email.body))].filter(item => !ourPhone(item.value)), last10(customer.phone));
   const conflict = (list, onFile) => new Set([...list.map(item => item.value), onFile].filter(Boolean)).size > 1;
   return {
     email_on_file: emailOnFile, emails, emails_conflict: conflict(emails, emailOnFile),
     phone_on_file: customer.phone || null, phones, phones_conflict: conflict(phones, last10(customer.phone)),
     calls_read: calls.length, calls_without_transcript: calls.filter(call => !call.transcription).length, older_calls_not_read: newestCalls.length > MAX_CALLS,
-    note: 'A conflict is for the operator to settle: give every value with its date and source. A transcript can mishear, so quote its words.',
+    older_emails_not_read: newestEmails.length > MAX_EMAILS,
+    note: 'A conflict is for the operator to settle: give every value with its date and source. A transcript can mishear, so quote its words. An email can quote somebody else\'s, and call_not_linked_to_them is only a call from their number: say so.',
   };
 }
 

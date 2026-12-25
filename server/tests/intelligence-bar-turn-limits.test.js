@@ -33,6 +33,7 @@ test('what ended a question with no answer is named for the gap list; an answere
   limits.mayStart(1); limits.turn(); limits.noteReply('');
   expect(limits.ending()).toBe('tool_loop_exhausted');
   expect(limits.ending(['Friday', 'Monday'])).toBeNull(); // buttons are on screen: a question, not a failure
+  expect(limits.ending(['Friday', 'Monday'], 1)).toBe('tool_loop_exhausted'); // a card took their place
   const slow = limitsAt();
   slow.limits.mayStart(0); slow.limits.turn();
   slow.clock.ms = TIME_LIMIT_MS;

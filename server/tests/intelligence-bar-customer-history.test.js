@@ -56,11 +56,23 @@ test('spoken addresses, the call notes and emails they wrote are read; our own a
     call('spoken', '2026-11-05', 'It is jon dot sampel at example dot com. Write to contact@wavespestcontrol.com or call 941-555-0177.'),
     call('notes', '2026-11-04', null, { ai_extraction: JSON.stringify({ email: 'notes@example.invalid' }) }),
   ];
-  mockRows.emails = [{ value: 'wrote@example.invalid', at: '2026-11-06T15:00:00Z' }];
+  mockRows.emails = [{ id: 'e1', from_address: 'Wrote@example.invalid', received_at: '2026-11-06T15:00:00Z', body: 'Hi' }];
   const { contact_details: found } = await read({ contact_details: true });
   expect(found.emails.map(entry => entry.value)).toEqual(['notes@example.invalid', 'jon.sampel@example.com', 'wrote@example.invalid']);
   expect(found.phones).toEqual([expect.objectContaining({ value: '9415550177', on_file: false, times_given: 1 })]);
   expect(found).toMatchObject({ phones_conflict: true, calls_read: 2, calls_without_transcript: 1, older_calls_not_read: false });
+});
+
+test('what an email asks us to use counts too, with its own link; a call never tied to them is marked', async () => {
+  mockRows.call_log = [call('loose', '2026-11-05', 'Use loose@example.invalid.', { customer_id: null }), call('tied', '2026-11-04', 'Use tied@example.invalid.', { customer_id: A })];
+  mockRows.emails = [{ id: 'e1', from_address: 'old@example.invalid', received_at: '2026-12-04T00:00:00Z', body: 'Please use new@example.invalid or 941-555-0188 from now on.' }];
+  const { contact_details: found } = await read({ contact_details: true });
+  const given = value => found.emails.find(entry => entry.value === value).given[0];
+  expect(given('new@example.invalid')).toMatchObject({ source: 'email', date: '2026-12-03', link: '/admin/communications?id=e1#tab=email', words: expect.stringContaining('from now on') });
+  expect(found.phones.map(entry => entry.value)).toEqual(['9415550188']);
+  expect(found).toMatchObject({ emails_conflict: true, phones_conflict: true, older_emails_not_read: false });
+  expect(given('loose@example.invalid').call_not_linked_to_them).toBe(true);
+  expect(given('tied@example.invalid').call_not_linked_to_them).toBeUndefined();
 });
 
 test('rows are short, dated in Eastern time and open their own record; transcripts are never returned', async () => {
