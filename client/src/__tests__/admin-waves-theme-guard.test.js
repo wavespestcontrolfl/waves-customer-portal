@@ -103,7 +103,6 @@ const MIGRATED_ADMIN_FILES = [
   'components/admin/recruiting/PrehireVettingSection.jsx',
   'components/admin/SmsDictationAssist.jsx',
   'components/admin/SmsInboxTriageControls.jsx',
-  'components/dispatch/AlertCard.jsx',
   'components/schedule/CalendarViewsV2.jsx',
   'components/schedule/CartParts.jsx',
   'components/schedule/CountButtons.jsx',

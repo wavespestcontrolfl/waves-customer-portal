@@ -404,8 +404,8 @@ describe('Follow-ups', () => {
         'Sam SampleCloseout needs reviewCockroach TreatmentYesterday, Tech OneThe payment needs a check.The bill moved to another payer.The summary may not have arrived.Setup fee to bill: $99.00Done'],
       ['a code it has no words for', check('visit_closeout_review', { visitId: 'v', packetId: 'p', serviceId: 's', code: 'some_new_code' }),
         'Sam SampleCloseout needs reviewCockroach TreatmentYesterday, Tech OneCode: Some new codeDone'],
-      ['a kind the page does not know', check('brand_new_kind', { source: 'x', somethingOdd: 'half_done', count: 3, recordId: 'r-1' }),
-        'Sam SampleBrand new kindCockroach TreatmentYesterday, Tech OneSomething odd: Half doneCount: 3Done'],
+      ['a kind the page does not know', check('brand_new_kind', { source: 'x', somethingOdd: 'half_done', count: 3, recordId: 'r-1', limits: [{ name: 'Nitrogen', totalAmount: 4, rowId: 'x-1' }], zones: ['front', 'back'] }),
+        'Sam SampleBrand new kindCockroach TreatmentYesterday, Tech OneSomething odd: Half doneCount: 3Limits: Name Nitrogen, Total amount 4Zones: front; backDone'],
     ])('says what is wrong for %s, without ids or technical text', async (_what, one, words) => {
       expect(await row(one)).toBe(words);
       expect(linkTo(/^Sam Sample/)).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-24', appointment: 'v-x' }]);
