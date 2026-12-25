@@ -1,6 +1,7 @@
 // ============================================================
 // service-pricing.js — All service line pricing calculations
 // ============================================================
+const { validDateOnly } = require('../../utils/date-only');
 const {
   GLOBAL, PROPERTY_TYPE_ADJ, PEST, LAWN_TIERS, LAWN_SOLD_TIERS, LAWN_PRICING_V2, BERMUDA_SUPPRESSION_COST_DEFAULTS, LAWN_BERMUDA_REMOVAL_SPRAYS_PER_YEAR, LAWN_FREQS,
   LAWN_TABLE_MAX_SQFT, LAWN_TRACK_DISPLAY, GRASS_TYPE_ALIASES, LAWN_ONE_LANE, LAWN_BRACKETS,
@@ -6903,7 +6904,7 @@ function readDeadAnimalInput({ deadAnimalRemoval: input, sanitation: separateSan
   const { tier, sanitation, sameDayDate } = input;
   wantsLightSanitation(sanitation, separateSanitation);
   // The day the customer contacted us, as a real date: the booking is checked against it.
-  if (sameDayDate !== undefined && sameDayDate !== null && !(/^\d{4}-\d{2}-\d{2}$/.test(sameDayDate) && !Number.isNaN(Date.parse(`${sameDayDate}T12:00:00Z`)))) {
+  if (sameDayDate !== undefined && sameDayDate !== null && !validDateOnly(sameDayDate)) {
     throw buildPricingError('deadAnimalRemoval.sameDayDate must be a YYYY-MM-DD date or left out', { field: 'deadAnimalRemoval.sameDayDate' });
   }
   return { tier, sanitation, separateSanitation, sameDayDate };
