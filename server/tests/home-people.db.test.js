@@ -58,10 +58,10 @@ maybeDescribe('people at a home (live Postgres)', () => {
 
   test('shows on both customers, in the right direction, with a name, a phone, a stage and a role only', async () => {
     const ids = await family();
-    const [property] = await db('customer_properties').insert({ customer_id: ids.homeId, active: true, is_primary: true, address_key: 'fixture-tie-key', ...home(1) }).returning('id');
+    await db('customer_properties').insert({ customer_id: ids.homeId, active: true, is_primary: true, address_key: 'fixture-tie-key', ...home(1) });
     await db('customer_properties').insert({ customer_id: ids.personId, active: true, is_primary: true, address_key: 'fixture-tie-key', ...home(1) });
     const row = await tie(ids);
-    expect(row).toMatchObject({ source: 'person', address_key: property.address_key });
+    expect(row).toMatchObject({ source: 'person', address_key: 'fixture-tie-key' });
     expect(await Home.listHomePeople(ids.homeId)).toEqual([expect.objectContaining({ customerId: ids.personId, name: 'Marlon Otherfixture', role: 'tenant', roleLabel: 'Tenant', isHome: true, setByAgent: false })]);
     const [seen] = await Home.listHomePeople(ids.personId);
     expect(seen).toMatchObject({ customerId: ids.homeId, isHome: false, address: '1 Example Tie Way' });
