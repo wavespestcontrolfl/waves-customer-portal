@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TechTimeTrackingCard from './TechTimeTrackingCard';
 
@@ -139,6 +139,19 @@ describe('TechTimeTrackingCard', () => {
     expect(screen.getByRole('button', { name: 'Clock out' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Clock in' })).not.toBeInTheDocument();
   });
+
+  it('a read that began before a punch no longer counts, also when it fails', async () => {
+    const fails = [];
+    vi.stubGlobal('fetch', vi.fn(async () => response(200, status({ truckTracksMe: false }))));
+    render(<TechTimeTrackingCard nextStop={{ id: 'visit-1', status: 'on_site' }} />);
+    const button = await screen.findByRole('button', { name: 'Clock in' });
+    fetch.mockImplementation(() => new Promise((_, reject) => { fails.push(reject); }));
+    window.dispatchEvent(new Event('focus'));
+    fireEvent.click(button);
+    await act(async () => fails[0](new TypeError('No answer from Waves.')));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   describe('no unpaid lunch', () => {
     const clockedInStatus = (extra = {}) => ({
       clockedIn: true,

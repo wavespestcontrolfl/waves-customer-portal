@@ -1,11 +1,21 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import RecurringAlertsBannerV2 from './RecurringAlertsBannerV2';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it('comes back by itself when the first read got no answer', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('No answer from Waves.'); }));
+  render(<RecurringAlertsBannerV2 />);
+  await act(async () => {});
+  expect(screen.queryByRole('button')).toBeNull();
+  fetch.mockResolvedValue({ ok: true, json: async () => ({ alerts: [{ id: 'sample', source: 'recurring' }] }) });
+  act(() => { window.dispatchEvent(new Event('online')); });
+  expect(await screen.findByText('1 recurring plan needs review')).toBeInTheDocument();
+});
 
 it('asks before letting a plan lapse', async () => {
   const alerts = [{ id: 'sample', source: 'recurring', customerName: 'Sample', serviceType: 'Pest' }];

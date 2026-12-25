@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActionFeedback, Button, Field, Select } from '../ui';
 import { BrandLogo } from '../admin/BrandLogo';
 import ProductPhoto from '../ProductPhoto';
+import useReadAgain from '../../hooks/useReadAgain';
 import { adminFetch } from '../../utils/admin-fetch';
 import CountButtons from './CountButtons';
 import './OrderCart.css';
@@ -34,14 +35,19 @@ const WAITING_MS = 10000;
 export function useCart(path, on, saves, isWaiting) {
   const [state, setState] = useState({ data: null, error: '' });
   const [again, setAgain] = useState(0);
+  const [round, failed] = useReadAgain();
   useEffect(() => {
     if (!on) return undefined;
     let current = true;
     adminFetch(path)
       .then((data) => current && setState({ data, error: '' }))
-      .catch((err) => current && setState((had) => ({ ...had, error: err.message || 'Not loaded. Try again.' })));
+      .catch((err) => {
+        if (!current) return;
+        setState((had) => ({ ...had, error: err.message || 'Not loaded. Try again.' }));
+        failed(err);
+      });
     return () => { current = false; };
-  }, [path, on, saves, again]);
+  }, [path, on, saves, again, round, failed]);
   const reload = useCallback(() => setAgain((n) => n + 1), []);
   useEffect(() => {
     const back = () => { if (document.visibilityState === 'visible') reload(); };

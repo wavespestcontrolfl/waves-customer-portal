@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -63,6 +63,27 @@ it("shows a text to the technician's line at once, and one line for what waits, 
   fireEvent.click(line);
   expect(screen.queryByText("Handbook")).toBeNull();
   expect(screen.getByText("Gate is open")).toBeInTheDocument();
+});
+
+it("brings what waits, and Reply, back by itself once Waves answers", async () => {
+  const answered = fetch.getMockImplementation();
+  fetch.mockImplementation(async () => { throw new TypeError("No answer from Waves."); });
+  show();
+  await screen.findByText("No answer from Waves.");
+  answers["/tech/truck-check"] = { truck: { id: "t1", name: "Truck 2" }, kit: [], due: true, lastCheck: null };
+  answers["/staff-documents/availability"] = { available: true };
+  answers["/staff-documents/onboarding"] = { enabled: true, documents: [{ document_id: "d1", version_id: "v1", title: "Handbook" }] };
+  answers["/timetracking/pending-signoff"] = WEEK("2026-12-14", "t1");
+  answers["/admin/schedule?date="] = { services: [], unfinishedPriorVisits: [LATE_VISIT] };
+  answers["/tech/line"] = { line: { number: "+15555550111", formatted: "(555) 555-0111" } };
+  answers["/tech/notifications"] = { notifications: [{ id: "n1", type: "tech_line_sms", message: "Text", created_at: new Date().toISOString(),
+    payload: { headline: "Text on your line", customer_name: "Avery Example", body: "Gate is open", from: "+15555550100", reply_visit_id: "visit-9" }, visits: [VISIT] }] };
+  expect(screen.queryByRole("button", { name: /to do$/ })).toBeNull();
+  fetch.mockImplementation(answered);
+  act(() => { window.dispatchEvent(new Event("online")); });
+  expect(await toDo(4)).toBeInTheDocument();
+  act(() => { window.dispatchEvent(new Event("focus")); });
+  expect(await screen.findByRole("button", { name: /Reply/ })).toBeInTheDocument();
 });
 
 it("signs the timecard in a pop-up; the row leaves, or names the next week that waits", async () => {

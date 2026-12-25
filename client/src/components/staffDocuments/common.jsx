@@ -24,7 +24,7 @@ export async function request(path, body, signal) {
   }).catch((failure) => { throw failure.name === 'AbortError' ? failure : new Error('Check your connection and try again.'); });
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
-    throw new Error(payload.error || 'Unable to load staff documents.');
+    throw Object.assign(new Error(payload.error || 'Unable to load staff documents.'), { status: response.status });
   }
   return response.headers.get('content-type')?.includes('application/pdf') ? response.blob() : response.json();
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ClipboardCheck } from 'lucide-react';
+import useReadAgain from '../../hooks/useReadAgain';
 import { request } from './common';
 
 // Today-page card for staff onboarding documents. It sits in the
@@ -17,15 +18,16 @@ export const onboardingLink = (item) => `/admin/timetracking?${new URLSearchPara
 // What is left to sign: none while staff documents are unavailable, the server says onboarding is off, or the read failed.
 export function useOutstandingDocuments(available) {
   const [outstanding, setOutstanding] = useState([]);
+  const [round, failed] = useReadAgain();
   useEffect(() => {
     setOutstanding([]);
     if (!available) return undefined;
     const controller = new AbortController();
     Promise.resolve(request('/onboarding', undefined, controller.signal))
       .then(result => { if (!controller.signal.aborted && result?.enabled === true) setOutstanding(result.documents || []); })
-      .catch(() => { if (!controller.signal.aborted) setOutstanding([]); });
+      .catch((err) => { if (!controller.signal.aborted) failed(err); });
     return () => controller.abort();
-  }, [available]);
+  }, [available, round, failed]);
   return outstanding;
 }
 

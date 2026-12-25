@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import useReadAgain from '../../hooks/useReadAgain';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 
 const API = import.meta.env.VITE_API_URL || '';
@@ -37,6 +38,7 @@ export function lastCheckedLabel(checkedAt, now = new Date()) {
 // its stale answer over a fresher one.
 export default function useTruckKit() {
   const [state, setState] = useState({ loading: true, data: null, error: '' });
+  const [round, failed] = useReadAgain();
   const seq = useRef(0);
   const inflight = useRef(null);
   const load = useCallback(async () => {
@@ -54,12 +56,13 @@ export default function useTruckKit() {
       // (two trucks assigned, a server fault): keep the Tools tile reachable
       // so the check can show it with its retry.
       setState({ loading: false, data: { ...TRUCK_KIT_ERROR, errorCode: err?.code || null }, error: err?.message || 'Could not load your truck' });
+      failed(err);
     }
-  }, []);
+  }, [failed]);
   useEffect(() => {
     void load();
     return () => { seq.current += 1; if (inflight.current) inflight.current.abort(); };
-  }, [load]);
+  }, [load, round]);
   // Stable, so a page can fold it into its own route refresh without churn.
   const reload = useCallback(() => load(), [load]);
   return { ...state, reload };
