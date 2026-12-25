@@ -49,7 +49,7 @@ describe('fieldViewLanding (an open of /admin, before the session check)', () =>
     expect(fieldViewLanding('/admin')).toBeNull();
   });
 
-  // Pre-push P1: an expired session must not move to Today, or the sign-in
+  // Pre-push P1: an expired session must not move on, or the sign-in
   // it ends in returns the next login there.
   it('does nothing when the token has expired, so the shell checks the login at /admin', () => {
     signedIn({ token: staffJwt(Math.floor(Date.now() / 1000) - 60) });
@@ -69,14 +69,28 @@ describe('fieldViewLanding (an open of /admin, before the session check)', () =>
     expect(fieldViewLanding('/admin')).toBeNull();
   });
 
-  it('sends a technician to Schedule, or to Today when the phone has no connection, and ignores non-staff roles', () => {
+  it('sends a technician to Schedule, with a connection or none, and ignores non-staff roles', () => {
     signedIn({ profile: { id: 'tech-1', name: 'Fixture Tech', role: 'technician' }, fieldView: null });
     expect(fieldViewLanding('/admin')).toBe('/admin/dispatch?tab=schedule');
     const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
-    expect(fieldViewLanding('/admin/')).toBe('/admin/today');
-    onLine.mockRestore();
+    expect(fieldViewLanding('/admin/')).toBe('/admin/dispatch?tab=schedule');
     clearDevice();
     signedIn({ profile: { id: 'other-1', name: 'Fixture Guest', role: 'customer' }, fieldView: true });
+    expect(fieldViewLanding('/admin')).toBeNull();
+    onLine.mockRestore();
+    expect(fieldViewLanding('/admin')).toBeNull();
+  });
+
+  // The dashboard cannot open with no connection, so an admin who drives a route gets Schedule too.
+  it('sends an admin to Schedule while the phone has no connection, and leaves them to the shell with one', () => {
+    signedIn({ fieldView: null });
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    expect(fieldViewLanding('/admin')).toBe('/admin/dispatch?tab=schedule');
+    expect(fieldViewLanding('/admin/customers')).toBeNull();
+    localStorage.removeItem('waves_tech_offline_pass');
+    expect(fieldViewLanding('/admin')).toBeNull();
+    onLine.mockRestore();
+    signedIn({ fieldView: null });
     expect(fieldViewLanding('/admin')).toBeNull();
   });
 
@@ -95,24 +109,24 @@ describe('fieldViewLanding (an open of /admin, before the session check)', () =>
 });
 
 describe('signInReturnLocation', () => {
-  it('returns a Field view landing on Today to /admin, and any other address to itself', () => {
-    expect(signInReturnLocation({ pathname: '/admin/today', search: '', hash: '', state: FIELD_VIEW_LANDING_STATE }))
+  it('returns a Field view landing to /admin, and any other address to itself', () => {
+    expect(signInReturnLocation({ pathname: '/admin/dispatch', search: '?tab=schedule', hash: '', state: FIELD_VIEW_LANDING_STATE }))
       .toEqual({ pathname: '/admin', search: '', hash: '' });
-    const byHand = { pathname: '/admin/today', search: '?visit=1', hash: '', state: null };
+    const byHand = { pathname: '/admin/dispatch', search: '?tab=schedule', hash: '', state: null };
     expect(signInReturnLocation(byHand)).toBe(byHand);
     const other = { pathname: '/admin/customers', search: '', hash: '', state: { from: 'x' } };
     expect(signInReturnLocation(other)).toBe(other);
   });
 });
 
-// Pre-push P1 (rounds 5 to 7): Field view readies Today's code for an open
+// Pre-push P1 (rounds 5 to 7): Field view readies Schedule's code for an open
 // with no signal, and says when it could not. A fresh module per test,
 // because a session warms once per page.
 describe('warmFieldViewLanding', () => {
-  const TODAY_FILES = ['/assets/TodayShell-b2.js', '/assets/TechFieldShell-c3.css', '/assets/TechHomePage-d4.js'];
+  const PAGE_FILES = ['/assets/AdminDispatchPage-b2.js', '/assets/VisitMenu-c3.css', '/assets/DispatchPageV2-d4.js'];
 
   // The page's own build list, as the build writes it into index.html.
-  function listTodayFiles(files = TODAY_FILES) {
+  function listPageFiles(files = PAGE_FILES) {
     const element = document.createElement('script');
     element.type = 'application/json';
     element.id = FIELD_VIEW_ASSETS_ID;
@@ -128,7 +142,7 @@ describe('warmFieldViewLanding', () => {
   // is the page it saved for an open with no signal ('/'): its HTML (by
   // default this page's own build), an Error its read throws, or null when
   // none is saved. `cache.saveShell(html)` replaces it, as a newer tab does.
-  function controlledBy({ stored = [], stores = () => true, shell = savedShell(TODAY_FILES), adminShell = null } = {}) {
+  function controlledBy({ stored = [], stores = () => true, shell = savedShell(PAGE_FILES), adminShell = null } = {}) {
     const cache = new Set(stored);
     let shellPage = shell;
     let adminShellPage = adminShell;
@@ -173,19 +187,19 @@ describe('warmFieldViewLanding', () => {
   // when it answers a request for it, so the warm asks for every file.
   it('asks the worker for every file, stored or not, and reports true once it stored each', async () => {
     vi.useFakeTimers();
-    listTodayFiles();
-    controlledBy({ stored: ['/assets/TodayShell-b2.js'] });
+    listPageFiles();
+    controlledBy({ stored: ['/assets/AdminDispatchPage-b2.js'] });
     const warm = await freshWarm();
     const ready = warm();
     await vi.advanceTimersByTimeAsync(2000);
     await expect(ready).resolves.toBe(true);
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual(TODAY_FILES);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(PAGE_FILES);
   });
 
   it('reports false when the worker could not store a file (full storage)', async () => {
     vi.useFakeTimers();
-    listTodayFiles();
-    controlledBy({ stores: (url) => url !== '/assets/TechHomePage-d4.js' });
+    listPageFiles();
+    controlledBy({ stores: (url) => url !== '/assets/DispatchPageV2-d4.js' });
     const warm = await freshWarm();
     const ready = warm();
     await vi.advanceTimersByTimeAsync(5000);
@@ -193,38 +207,38 @@ describe('warmFieldViewLanding', () => {
   });
 
   it('reports true at once when the phone holds every file, after asking the worker for each', async () => {
-    listTodayFiles();
-    controlledBy({ stored: TODAY_FILES });
+    listPageFiles();
+    controlledBy({ stored: PAGE_FILES });
     const warm = await freshWarm();
     await expect(warm()).resolves.toBe(true);
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual(TODAY_FILES);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(PAGE_FILES);
   });
 
   // Pre-push P1 (round 11): an open with no signal gets the shell the worker
   // saved last, and a tab on a newer deploy can replace it. Its files count.
-  const NEWER_FILES = ['/assets/TodayShell-e5.js', '/assets/TechFieldShell-c3.css', '/assets/TechHomePage-f6.js'];
+  const NEWER_FILES = ['/assets/AdminDispatchPage-e5.js', '/assets/VisitMenu-c3.css', '/assets/DispatchPageV2-f6.js'];
   it("asks for the saved shell's files too, and reports false while one is not stored", async () => {
     vi.useFakeTimers();
-    listTodayFiles();
+    listPageFiles();
     controlledBy({ shell: savedShell(NEWER_FILES), stores: (url) => url !== NEWER_FILES[2] });
     const warm = await freshWarm();
     const ready = warm();
     await vi.advanceTimersByTimeAsync(5000);
     await expect(ready).resolves.toBe(false);
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([...TODAY_FILES, NEWER_FILES[0], NEWER_FILES[2]]);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([...PAGE_FILES, NEWER_FILES[0], NEWER_FILES[2]]);
   });
   it("still needs this page's own files when the saved shell is another build", async () => {
     vi.useFakeTimers();
-    listTodayFiles();
-    controlledBy({ shell: savedShell(NEWER_FILES), stored: NEWER_FILES, stores: (url) => url !== TODAY_FILES[0] });
+    listPageFiles();
+    controlledBy({ shell: savedShell(NEWER_FILES), stored: NEWER_FILES, stores: (url) => url !== PAGE_FILES[0] });
     const warm = await freshWarm();
     const ready = warm();
     await vi.advanceTimersByTimeAsync(5000);
     await expect(ready).resolves.toBe(false);
   });
   it("with no signal counts the saved shell's files too", async () => {
-    listTodayFiles();
-    const cache = controlledBy({ shell: savedShell(NEWER_FILES), stored: TODAY_FILES });
+    listPageFiles();
+    const cache = controlledBy({ shell: savedShell(NEWER_FILES), stored: PAGE_FILES });
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     const warm = await freshWarm();
     await expect(warm()).resolves.toBe(false);
@@ -236,11 +250,11 @@ describe('warmFieldViewLanding', () => {
   // with no signal cannot be shown to work, even when the phone holds this
   // page's files. The try still asks for them.
   it('reports false with no readable list in a saved shell, also with no signal, and still asks for the files', async () => {
-    listTodayFiles();
+    listPageFiles();
     for (const shell of ['<!doctype html><html><head></head><body></body></html>', new Error('read failed'), null]) {
-      controlledBy({ shell, stored: TODAY_FILES });
+      controlledBy({ shell, stored: PAGE_FILES });
       await expect((await freshWarm())()).resolves.toBe(false);
-      expect(fetch.mock.calls.map(([url]) => url)).toEqual(TODAY_FILES);
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual(PAGE_FILES);
       const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
       await expect((await freshWarm())()).resolves.toBe(false);
       onLine.mockRestore();
@@ -250,17 +264,17 @@ describe('warmFieldViewLanding', () => {
   // shell under the same worker, so a try that worked holds only while the
   // saved shell is the one it checked.
   it('reuses a try that worked while the saved shell stays the same, and tries anew once another tab replaced it', async () => {
-    listTodayFiles();
-    const cache = controlledBy({ stored: [...TODAY_FILES, ...NEWER_FILES] });
+    listPageFiles();
+    const cache = controlledBy({ stored: [...PAGE_FILES, ...NEWER_FILES] });
     const warm = await freshWarm();
     await expect(warm()).resolves.toBe(true);
     await expect(warm()).resolves.toBe(true);
-    expect(fetch).toHaveBeenCalledTimes(TODAY_FILES.length);
+    expect(fetch).toHaveBeenCalledTimes(PAGE_FILES.length);
     cache.saveShell(savedShell(NEWER_FILES));
     await expect(warm()).resolves.toBe(true);
-    expect(fetch.mock.calls.slice(TODAY_FILES.length).map(([url]) => url)).toEqual([...TODAY_FILES, NEWER_FILES[0], NEWER_FILES[2]]);
+    expect(fetch.mock.calls.slice(PAGE_FILES.length).map(([url]) => url)).toEqual([...PAGE_FILES, NEWER_FILES[0], NEWER_FILES[2]]);
     await expect(warm()).resolves.toBe(true);
-    expect(fetch).toHaveBeenCalledTimes(TODAY_FILES.length * 2 + 2);
+    expect(fetch).toHaveBeenCalledTimes(PAGE_FILES.length * 2 + 2);
   });
 
   // Pre-push P1 (rounds 8 and 9): a try before the worker took control must
@@ -268,8 +282,8 @@ describe('warmFieldViewLanding', () => {
   // must not download the same files again and again.
   it('keeps a failed try for 5 minutes: a call reuses it, then runs again; a tap runs at once', async () => {
     vi.useFakeTimers();
-    listTodayFiles();
-    controlledBy({ stored: TODAY_FILES });
+    listPageFiles();
+    controlledBy({ stored: PAGE_FILES });
     Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { controller: null } });
     const warm = await freshWarm();
     await expect(warm()).resolves.toBe(false);
@@ -279,22 +293,22 @@ describe('warmFieldViewLanding', () => {
     expect(fetch).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(60 * 1000);
     await expect(warm()).resolves.toBe(true);
-    expect(fetch).toHaveBeenCalledTimes(TODAY_FILES.length);
+    expect(fetch).toHaveBeenCalledTimes(PAGE_FILES.length);
     await expect(warm()).resolves.toBe(true);
-    expect(fetch).toHaveBeenCalledTimes(TODAY_FILES.length);
+    expect(fetch).toHaveBeenCalledTimes(PAGE_FILES.length);
     await expect(warm({ again: true })).resolves.toBe(true);
-    expect(fetch).toHaveBeenCalledTimes(TODAY_FILES.length * 2);
+    expect(fetch).toHaveBeenCalledTimes(PAGE_FILES.length * 2);
   });
 
   // Pre-push P1 (round 9): a download that stalls must not hold the try open.
   it('gives up on a stalled download after 60 s: cancels the rest and reports false', async () => {
     vi.useFakeTimers();
-    listTodayFiles();
-    controlledBy({ stored: TODAY_FILES.slice(0, 2) });
+    listPageFiles();
+    controlledBy({ stored: PAGE_FILES.slice(0, 2) });
     const signals = [];
     fetch.mockImplementation((url, options) => {
       signals.push(options?.signal);
-      return url === TODAY_FILES[2] ? new Promise(() => {}) : Promise.resolve({ arrayBuffer: async () => new ArrayBuffer(0) });
+      return url === PAGE_FILES[2] ? new Promise(() => {}) : Promise.resolve({ arrayBuffer: async () => new ArrayBuffer(0) });
     });
     const warm = await freshWarm();
     let settled = false;
@@ -303,14 +317,14 @@ describe('warmFieldViewLanding', () => {
     expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(5 * 1000);
     await expect(ready).resolves.toBe(false);
-    expect(signals).toHaveLength(TODAY_FILES.length);
+    expect(signals).toHaveLength(PAGE_FILES.length);
     expect(signals.every((signal) => signal?.aborted === true)).toBe(true);
   });
 
   // Pre-push P1 (round 9): the Settings row shows the newest try's answer.
   it("shares the newest try's answer: null while it runs, then its result", async () => {
-    listTodayFiles();
-    controlledBy({ stored: TODAY_FILES });
+    listPageFiles();
+    controlledBy({ stored: PAGE_FILES });
     vi.resetModules();
     const fieldView = await import('./fieldView');
     const heard = vi.fn();
@@ -330,8 +344,8 @@ describe('warmFieldViewLanding', () => {
 
   it("never lets an older try that ends late overwrite a newer try's answer", async () => {
     vi.useFakeTimers();
-    listTodayFiles();
-    const cache = controlledBy({ stored: TODAY_FILES });
+    listPageFiles();
+    const cache = controlledBy({ stored: PAGE_FILES });
     let release;
     fetch.mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve({ arrayBuffer: async () => new ArrayBuffer(0) }); }));
     vi.resetModules();
@@ -340,7 +354,7 @@ describe('warmFieldViewLanding', () => {
     const newer = fieldView.warmFieldViewLanding({ again: true });
     await vi.advanceTimersByTimeAsync(200);
     await expect(newer).resolves.toBe(true);
-    cache.delete(TODAY_FILES[2]);
+    cache.delete(PAGE_FILES[2]);
     release();
     await vi.advanceTimersByTimeAsync(5000);
     await expect(older).resolves.toBe(false);
@@ -350,21 +364,21 @@ describe('warmFieldViewLanding', () => {
   // Pre-push P1 (round 9): with no signal the row's answer must still be
   // true when the phone already holds every file.
   it('with no signal asks for nothing, answers from storage alone, and keeps nothing', async () => {
-    listTodayFiles();
-    const cache = controlledBy({ stored: TODAY_FILES.slice(0, 2) });
+    listPageFiles();
+    const cache = controlledBy({ stored: PAGE_FILES.slice(0, 2) });
     const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     const warm = await freshWarm();
     await expect(warm()).resolves.toBe(false);
-    cache.add(TODAY_FILES[2]);
+    cache.add(PAGE_FILES[2]);
     await expect(warm()).resolves.toBe(true);
     expect(fetch).not.toHaveBeenCalled();
     onLine.mockReturnValue(true);
     await expect(warm()).resolves.toBe(true);
-    expect(fetch).toHaveBeenCalledTimes(TODAY_FILES.length);
+    expect(fetch).toHaveBeenCalledTimes(PAGE_FILES.length);
   });
 
   it('with no service worker in control reports false and asks for nothing', async () => {
-    listTodayFiles();
+    listPageFiles();
     controlledBy();
     Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { controller: null } });
     const warm = await freshWarm();
@@ -381,21 +395,21 @@ describe('warmFieldViewLanding', () => {
   });
 
   it("tries once per page; the switch's own tap tries again", async () => {
-    listTodayFiles();
-    controlledBy({ stored: TODAY_FILES });
+    listPageFiles();
+    controlledBy({ stored: PAGE_FILES });
     const warm = await freshWarm();
     const first = warm();
     expect(warm()).toBe(first);
     await expect(first).resolves.toBe(true);
-    expect(fetch).toHaveBeenCalledTimes(TODAY_FILES.length);
+    expect(fetch).toHaveBeenCalledTimes(PAGE_FILES.length);
     await expect(warm({ again: true })).resolves.toBe(true);
-    expect(fetch).toHaveBeenCalledTimes(TODAY_FILES.length * 2);
+    expect(fetch).toHaveBeenCalledTimes(PAGE_FILES.length * 2);
   });
 
   it('keeps waiting past 3 s while the worker steadily stores a large file list', async () => {
     vi.useFakeTimers();
-    const manyFiles = Array.from({ length: 24 }, (_, idx) => `/assets/TodayChunk-${idx}.js`);
-    listTodayFiles(manyFiles);
+    const manyFiles = Array.from({ length: 24 }, (_, idx) => `/assets/PageChunk-${idx}.js`);
+    listPageFiles(manyFiles);
     const cache = controlledBy({ shell: savedShell(manyFiles), stores: () => false });
     let nextToStore = 0;
     fetch.mockImplementation(async (url) => {
@@ -411,43 +425,43 @@ describe('warmFieldViewLanding', () => {
 
   it('checks the isolated admin shell (/__waves/admin-shell) before /', async () => {
     vi.useFakeTimers();
-    listTodayFiles();
+    listPageFiles();
     controlledBy({
-      shell: savedShell(TODAY_FILES),
+      shell: savedShell(PAGE_FILES),
       adminShell: savedShell(NEWER_FILES),
-      stored: TODAY_FILES,
+      stored: PAGE_FILES,
       stores: (url) => url !== NEWER_FILES[2],
     });
     const warm = await freshWarm();
     const ready = warm();
     await vi.advanceTimersByTimeAsync(5000);
     await expect(ready).resolves.toBe(false);
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([...TODAY_FILES, NEWER_FILES[0], NEWER_FILES[2]]);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([...PAGE_FILES, NEWER_FILES[0], NEWER_FILES[2]]);
   });
 
   it('does not fall back to / when /__waves/admin-shell exists without a readable list', async () => {
-    listTodayFiles();
+    listPageFiles();
     controlledBy({
-      shell: savedShell(TODAY_FILES),
+      shell: savedShell(PAGE_FILES),
       adminShell: '<!doctype html><html><head></head><body></body></html>',
-      stored: TODAY_FILES,
+      stored: PAGE_FILES,
     });
     await expect((await freshWarm())()).resolves.toBe(false);
   });
 
   it('recovers mid-warm when the worker commits a newer saved shell after a deploy, even if an old-deploy fetch rejected', async () => {
     vi.useFakeTimers();
-    const OLD_FILES = ['/assets/TodayShell-old1.js', '/assets/TechHomePage-old2.js'];
-    listTodayFiles();
+    const OLD_FILES = ['/assets/AdminDispatchPage-old1.js', '/assets/DispatchPageV2-old2.js'];
+    listPageFiles();
     const cache = controlledBy({
       shell: savedShell(OLD_FILES),
-      stores: (url) => TODAY_FILES.includes(url),
+      stores: (url) => PAGE_FILES.includes(url),
     });
     const baseFetch = fetch.getMockImplementation();
     fetch.mockImplementation((url, options) => (
       OLD_FILES.includes(url) ? Promise.reject(new Error('old deploy gone')) : baseFetch(url, options)
     ));
-    setTimeout(() => cache.saveAdminShell(savedShell(TODAY_FILES)), 900);
+    setTimeout(() => cache.saveAdminShell(savedShell(PAGE_FILES)), 900);
     const warm = await freshWarm();
     const ready = warm();
     await vi.advanceTimersByTimeAsync(2000);
@@ -456,11 +470,11 @@ describe('warmFieldViewLanding', () => {
 
   it('retries inside the 5-minute cooldown once the saved shell changes, without looping on full storage', async () => {
     vi.useFakeTimers();
-    const OLD_FILES = ['/assets/TodayShell-old1.js', '/assets/TechHomePage-old2.js'];
-    listTodayFiles();
+    const OLD_FILES = ['/assets/AdminDispatchPage-old1.js', '/assets/DispatchPageV2-old2.js'];
+    listPageFiles();
     const cache = controlledBy({
       shell: savedShell(OLD_FILES),
-      stores: (url) => TODAY_FILES.includes(url),
+      stores: (url) => PAGE_FILES.includes(url),
     });
     const warm = await freshWarm();
     const first = warm();
@@ -473,7 +487,7 @@ describe('warmFieldViewLanding', () => {
     expect(fetch).toHaveBeenCalledTimes(fetchesAfterFail);
 
     // Worker finishes committing the new deploy's admin shell: retries immediately.
-    cache.saveAdminShell(savedShell(TODAY_FILES));
+    cache.saveAdminShell(savedShell(PAGE_FILES));
     const retry = warm();
     await vi.advanceTimersByTimeAsync(500);
     await expect(retry).resolves.toBe(true);
@@ -482,8 +496,8 @@ describe('warmFieldViewLanding', () => {
 
   it('promotes a timed-out warm to ready from local storage without refetching once all files finish saving', async () => {
     vi.useFakeTimers();
-    listTodayFiles();
-    const cache = controlledBy({ stores: (url) => url !== TODAY_FILES[2] });
+    listPageFiles();
+    const cache = controlledBy({ stores: (url) => url !== PAGE_FILES[2] });
     vi.resetModules();
     const fieldView = await import('./fieldView');
     const first = fieldView.warmFieldViewLanding();
@@ -493,7 +507,7 @@ describe('warmFieldViewLanding', () => {
     const fetchesAfterFail = fetch.mock.calls.length;
 
     // Background worker finishes writing the last file 10 s later (inside 5-min window).
-    cache.add(TODAY_FILES[2]);
+    cache.add(PAGE_FILES[2]);
     await vi.advanceTimersByTimeAsync(10 * 1000);
     await expect(fieldView.warmFieldViewLanding()).resolves.toBe(true);
     expect(fieldView.fieldViewReadiness()).toBe(true);

@@ -849,7 +849,8 @@ export default function App() {
           <Route path="/admin/reset-password" element={isNativeApp() ? <Navigate to="/" replace /> : <Suspense fallback={<div style={{background:'#FAFAFA',minHeight:'100vh'}}/>}><AdminResetPasswordPage /></Suspense>} />
           {/* The standalone tech portal is retired: the field workspace lives at
               /admin/today. Installed PWAs, push notifications and bookmarks still
-              open /tech/*, so every such URL redirects there permanently. */}
+              open /tech/*, so every such URL redirects there permanently, except
+              bare /tech, which goes to /admin. */}
           <Route path="/tech/*" element={<TechPortalRedirect />} />
           <Route path="/admin" element={isNativeApp() ? <Navigate to="/" replace /> : <Suspense fallback={<RouteFallback label="Loading admin..." />}><AdminFieldViewEntry><AdminLayout pageBoundary={AdminPageBoundary} /></AdminFieldViewEntry></Suspense>}>
             <Route index element={<AdminIndexRedirect />} />

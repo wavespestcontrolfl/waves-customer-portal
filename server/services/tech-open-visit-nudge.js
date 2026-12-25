@@ -41,7 +41,7 @@
  *
  * Owner banner (owner 2026-11-04, "banner"): the owner gets the same words as a
  * Waves Admin phone banner (the open_visits_nudge trigger, pushOnly to his own
- * admin user, a tap opens /tech) instead of the text. The banner counts only
+ * admin user, a tap opens Schedule) instead of the text. The banner counts only
  * when a device accepted it (push sent > 0); otherwise the same text goes out,
  * so the nudge is never lost. Never both.
  *
@@ -58,6 +58,7 @@ const { usableCell } = require('./tech-line');
 const { eveningTiming, inEveningHours } = require('./evening-nudge-timing');
 const { etDateString, etParts } = require('../utils/datetime-et');
 const { publicPortalUrl } = require('../utils/portal-url');
+const { NOTICES_URL } = require('./field-links');
 
 const GATE = 'GATE_TECH_OPEN_VISIT_NUDGE';
 const CARRYOVER_DAYS = 30;
@@ -327,7 +328,7 @@ function headlineText(visits, carryovers = []) {
 }
 
 function buildMessage(visits, carryovers = []) {
-  const link = `${publicPortalUrl()}/tech`;
+  const link = `${publicPortalUrl()}${NOTICES_URL}`;
   const header = `Waves: ${headlineText(visits, carryovers)}. Tap to close out: ${link}`;
   return [header, ...bodyLines(visits, carryovers)].join('\n');
 }
@@ -402,7 +403,7 @@ async function releaseClaim(technicianId, etDate) {
   }
 }
 
-// The owner's banner: the same words as the text, minus the link (a tap opens /tech). pushOnly
+// The owner's banner: the same words as the text, minus the link (a tap opens the same page). pushOnly
 // to the owner's own admin user (technicians.id is the admin user id, as cardNudge's push relies on), so no bell row and
 // no other admin's phone. True only when a device accepted it (push sent > 0): a Push Settings switch off, no device, a
 // policy silence or any error is false, and the caller falls back to the text. Never throws.

@@ -697,7 +697,7 @@ describe('re-service carry-over', () => {
     const r = await runTechOpenVisitNudge({ now: EVE });
     expect(r).toEqual({ status: 'ok', techs: 1, sent: 1, skipped: 0, waiting: 0, visits: 1, carryover: 2 });
     const lines = TwilioService.sendSMS.mock.calls[0][1].split('\n');
-    expect(lines[0]).toMatch(/^Waves: 1 visit from today are still open\. Tap to close out: .*\/tech$/);
+    expect(lines[0]).toMatch(/^Waves: 1 visit from today are still open\. Tap to close out: https:\/\/[^/ ]+\/admin\/dispatch\?tab=schedule&notices=1$/);
     expect(lines.slice(1)).toEqual([
       '9:00 AM - Ana R. - Pest Control',
       'Re-services still open from earlier days:',
@@ -711,7 +711,7 @@ describe('re-service carry-over', () => {
     const r = await runTechOpenVisitNudge({ now: EVE });
     expect(r).toEqual({ status: 'ok', techs: 1, sent: 1, skipped: 0, waiting: 0, visits: 0, carryover: 2 });
     const lines = TwilioService.sendSMS.mock.calls[0][1].split('\n');
-    expect(lines[0]).toMatch(/^Waves: 2 re-services from earlier days are still open\. Tap to close out: .*\/tech$/);
+    expect(lines[0]).toMatch(/^Waves: 2 re-services from earlier days are still open\. Tap to close out: https:\/\/[^/ ]+\/admin\/dispatch\?tab=schedule&notices=1$/);
     expect(lines).toHaveLength(3);
     expect(lines[1]).toBe('Tue Oct 27 - Dana Q. - Lawn Care Re-Service (not started)');
     expect(TwilioService.sendSMS.mock.calls[0][1]).not.toContain('Re-services still open from earlier days:');
@@ -932,7 +932,7 @@ describe('owner banner', () => {
     expect(triggerNotification).toHaveBeenCalledTimes(1);
     const [key, payload, opts] = triggerNotification.mock.calls[0];
     expect(key).toBe('open_visits_nudge');
-    // The words of the text, minus the link: a tap opens /tech.
+    // The words of the text, minus the link.
     expect(payload.headline).toBe('1 visit from today are still open');
     expect(payload.lines).toEqual(['9:00 AM - Ana R. - Pest Control']);
     expect(payload.day).toBe('2026-09-28');

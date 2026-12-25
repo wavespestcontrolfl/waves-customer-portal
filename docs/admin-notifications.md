@@ -900,7 +900,7 @@ throws inside the cron's `runExclusive` callback, so job health records the run 
 The owner's open-visit banner (owner 2026-11-04, "banner"): the evening open-visit nudge
 (`server/services/tech-open-visit-nudge.js`; when it goes out: `evening-nudge-timing.js`, owner 2026-12-23) reaches the owner as a Waves Admin banner instead of a text. It is the
 `open_visits_nudge` trigger, sent `pushOnly` to his own admin user only (`onlyUserIds`): no bell row, one banner per ET day
-(the nudge's own per-technician claim), same words as the text, a tap opens `/tech`. It counts as delivered only when a phone
+(the nudge's own per-technician claim), same words as the text; both open the alert cards on Schedule. It counts as delivered only when a phone
 accepted it; otherwise the text goes out (only with `GATE_TECH_OPEN_VISIT_NUDGE` on). The owner can turn the type off in Alert settings (Alerts group,
 "Evening nudge: visits still open"), which sends the text instead. It sends nothing to a customer.
 

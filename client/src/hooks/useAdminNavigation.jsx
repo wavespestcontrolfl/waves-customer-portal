@@ -181,12 +181,11 @@ export function AdminNavigationProvider({ user, enabled, agentEstimateEnabled, c
     };
   }, [enabled, darkMode]);
 
-  // A verified session whose offline landing is Today (a technician, or an
-  // admin in Field view) warms Today's code so a reopen with no signal lands
-  // on Today even after a deploy.
-  const warmsToday = user?.role === 'technician';
+  // A technician, or an admin in Field view, keeps Schedule's code on the phone,
+  // so a reopen with no signal lands there even after a deploy.
+  const warmsLanding = user?.role === 'technician';
   useEffect(() => {
-    if (!enabled || !warmsToday) return undefined;
+    if (!enabled || !warmsLanding) return undefined;
     const warm = () => { void warmFieldViewLanding(); };
     const warmAgain = () => { void warmFieldViewLanding({ again: true }); };
     const worker = typeof navigator === 'undefined' ? null : navigator.serviceWorker;
@@ -198,7 +197,7 @@ export function AdminNavigationProvider({ user, enabled, agentEstimateEnabled, c
       worker?.removeEventListener?.('controllerchange', warmAgain);
     };
     // Every page asks again, so a try that failed runs again on a later page.
-  }, [enabled, warmsToday, location.pathname]);
+  }, [enabled, warmsLanding, location.pathname]);
 
   return <AdminNavigationContext.Provider value={enabled ? { accountId: user?.id, role: user?.role, groups, expanded, toggleGroup, selection, publishView, pinnedItems, togglePin, fieldView, setFieldView, darkMode, setDarkMode } : null}>
     {children}

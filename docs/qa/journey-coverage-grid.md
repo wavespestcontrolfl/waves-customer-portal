@@ -15,7 +15,7 @@ Tracks every end-to-end journey run by `npm run qa:e2e` (`scripts/qa/e2e.js` + `
 | accessibility-wcag-audit | Accessibility (WCAG) | yes | no | no | no | UI (1440px: `/login`, `/book`, `/estimate/:token`) | no |
 | estimate-acceptance-is-idempotent | Booking & Estimates | yes | yes (409) | yes (stale accept refusal) | yes (concurrent `Promise.all` + replay) | API | no |
 | reschedule-detects-unassigned-conflict-and-preserves-duration | Dispatch & Schedule | yes | yes (422) | no | no | API | no |
-| technician-photo-ownership-interruption-retry-and-deduplication | Field & Photos | yes | yes (400, 403, 413, 500) | no | yes (interrupted upload + concurrent dedupe) | UI (390px + 1440px: `/tech`) + API | yes |
+| technician-photo-ownership-interruption-retry-and-deduplication | Field & Photos | yes | yes (400, 403, 413, 500) | no | yes (interrupted upload + concurrent dedupe) | UI (390px + 1440px: `/admin/today`) + API | yes |
 | completion-and-report-redaction | Field & Reports | yes | yes (400, 409) | no | yes (idempotent key) | UI (1440px: `/report/:token`) + API | no |
 | completion-replay-and-new-key-refusal | Field & Billing | yes | yes (409) | yes (new-key refusal) | yes (replay + duplicate key) | API | no |
 | completed-photo-concurrent-retry | Field & Photos | yes | no | no | yes (concurrent upload race) | API | no |

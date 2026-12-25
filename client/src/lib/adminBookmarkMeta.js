@@ -132,7 +132,7 @@ export function snapshotBookmarkMeta() {
   if (document.documentElement.classList.contains("admin-app")) return null;
   const manifest = document.querySelector('link[rel="manifest"]');
   // A legacy /tech URL is server-rendered with the field identity and then
-  // redirected into /admin/today: that transient identity is not a pre-admin
+  // redirected into the admin app: that transient identity is not a pre-admin
   // state, so leaving admin restores the customer defaults (Codex #5573 r6).
   // Both field manifests count: the client's own and the one server/index.js
   // renders for a /tech section load (Codex #5573 r7).

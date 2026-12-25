@@ -192,7 +192,7 @@ async function main() {
           }
           await page.setViewportSize(viewport);
         }
-        await page.goto(`${server.baseUrl}/tech`);
+        await page.goto(`${server.baseUrl}/admin/today`);
         const stop = page.getByRole('button', { name: /Avery Example.*on site/ });
         await stop.waitFor();
         await screenshot('today');

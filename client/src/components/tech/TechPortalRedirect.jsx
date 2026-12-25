@@ -9,7 +9,7 @@ import { ADMIN_FONT, AUTH, authPrimaryButton } from '../admin/adminAuthStyles';
 // /admin/today. Installed PWAs, push notifications and old bookmarks still open
 // /tech/*, so every such URL maps to its /admin/today equivalent forever. The
 // old icon opens /tech alone: that goes to /admin, which lands a technician on
-// Schedule, or on Today with no signal (lib/fieldView.js).
+// Schedule, with no signal too (lib/fieldView.js).
 function targetOf({ pathname, search, hash }) {
   const rest = pathname.replace(/^\/tech/i, '').replace(/\/+$/, '');
   return rest || search || hash ? `/admin/today${rest}${search}${hash}` : '/admin';
