@@ -259,6 +259,22 @@ maybeDescribe('people at a home (live Postgres)', () => {
       expect((await Home.listHomePeople(c)).map((p) => p.customerId)).toEqual([d]);
     });
 
+    test('two merges on both sides of two ties, the older one undone: the tie the newer one ended comes back', async () => {
+      const a = await family();
+      const [b, d] = [await copyOf(a.homeId), await copyOf(a.personId)];
+      await tie(a, { role: 'realtor' });
+      await tie({ homeId: b, personId: d });
+      await db('notification_prefs').whereIn('customer_id', [a.homeId, a.personId, b, d]).del();
+      const older = await merge(a.homeId, b);
+      await merge(d, a.personId);
+      await dedupe.revertMerge({ journalId: older.journalId, performedBy: 'fixture' });
+      const roles = async (id) => (await Home.listHomePeople(id)).map((p) => `${p.customerId}:${p.role}`);
+      expect(await roles(a.homeId)).toEqual([`${d}:realtor`]);
+      expect(await roles(b)).toEqual([`${d}:tenant`]);
+      expect((await answer(a.homeId, d)).reason).toBe('home_tie');
+      expect(await listed(a.homeId, d)).toBe(false);
+    });
+
     test('undone, a tie made since then no longer shows the restored customer\'s address', async () => {
       const elsewhere = home(9700 + serial);
       const keptId = await customer('Grace', 'Fixture', home(9600 + serial));

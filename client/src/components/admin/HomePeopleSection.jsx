@@ -18,7 +18,7 @@ const joined = (parts, by) => parts.filter(Boolean).join(by);
 function rowsOf(people, neighbors) {
   const near = new Map(neighbors.map((n) => [n.id, n]));
   const addressOf = (n) => n && joined([joined([n.address?.line1, n.address?.line2], ", ") || "Address on file", n.matchedVia === "property" && "secondary property"], " · ");
-  const tied = people.map((p) => ({ ...p, id: p.customerId, where: addressOf(near.get(p.customerId)) || p.address }));
+  const tied = people.map((p) => ({ ...p, id: p.customerId, where: p.address || addressOf(near.get(p.customerId)) }));
   const known = new Set(tied.map((p) => p.id));
   const others = neighbors.filter((n) => !known.has(n.id)).map((n) => ({
     id: n.id, name: joined([n.firstName, n.lastName], " ") || "(no name)", phone: n.phone, stage: n.pipelineStage, where: addressOf(n), role: "",

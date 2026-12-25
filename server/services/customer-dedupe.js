@@ -7115,7 +7115,8 @@ async function revertMerge({ journalId, performedBy, performedById }) {
       // reads the bump as post-merge activity and refuses — fail-closed,
       // exactly the untouched-merges contract (an interleaved undo IS
       // activity).
-      if (ACTIVITY_CHECKED_TABLES.has(plan.table)) repointPayload.updated_at = trx.fn.now();
+      // A tie to a home has no such reader (its writers lock both customers first), so it keeps its own time.
+      if (ACTIVITY_CHECKED_TABLES.has(plan.table) && plan.table !== 'home_people') repointPayload.updated_at = trx.fn.now();
       const count = await trx(plan.table)
         .whereIn(plan.pkColumn, plan.ids)
         .where(plan.column, winnerId)

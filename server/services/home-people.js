@@ -139,22 +139,21 @@ async function carryAnswer(trx, winnerId, personId, reason) {
   return { pair, reason, before: before || null };
 }
 
-// Which of these ties to one person the kept customer has after a merge: one a person set, the kept customer's own first.
-// The agent's stays only where no person took a tie to them away from either record.
-function tieThatStays(ties, winnerId) {
-  const live = ties.filter((row) => !row.removed_at).sort((a, b) => (b.side === winnerId) - (a.side === winnerId));
-  const staffRemoved = ties.some((row) => row.removed_at && row.removed_by !== BY_MERGE);
-  return live.find((row) => row.source === 'person') || (staffRemoved ? null : live[0]) || null;
-}
+// A merge ends a tie without touching its updated_at: no person changed it, so no undo reads it as a change.
+const endedByMerge = (row) => row.removed_at && row.removed_by === BY_MERGE;
+const removedByPerson = (row) => row.removed_at && row.removed_by !== BY_MERGE;
+
+// The one of `open` that stands among all the `ties` between two customers: a person's first. The agent's stands only where
+// no person ever took a tie between them away.
+const tieThatStands = (open, ties) => open.find((row) => row.source === 'person') || (ties.some(removedByPerson) ? null : open[0]) || null;
 
 /**
  * A merge, before its sweep moves the retired record's rows (customer-dedupe.js). A tie between the two being merged ends,
- * and where both were tied to one person one tie stays (tieThatStays). The record it returns goes in the merge's journal.
+ * and where both were tied to one person one tie stays (tieThatStands). The record it returns goes in the merge's journal.
  */
 async function endTiesBeforeMerge(trx, winnerId, loserId) {
   const both = [winnerId, loserId];
-  const rows = await trx('home_people').where((q) => q.whereIn('customer_id', both).orWhereIn('person_customer_id', both)).orderBy('id').forUpdate()
-    .select('*', trx.raw('updated_at::text AS changed_at'));
+  const rows = await trx('home_people').where((q) => q.whereIn('customer_id', both).orWhereIn('person_customer_id', both)).orderBy('id').forUpdate();
   const pairs = new Map();
   for (const row of rows) {
     const side = [row.customer_id, row.person_customer_id].includes(winnerId) ? winnerId : loserId;
@@ -164,12 +163,21 @@ async function endTiesBeforeMerge(trx, winnerId, loserId) {
   const ended = [];
   const answers = [];
   for (const [personId, ties] of pairs) {
-    const stays = both.includes(personId) ? null : tieThatStays(ties, winnerId);
-    ended.push(...ties.filter((row) => !row.removed_at && row !== stays).map(({ id, changed_at }) => ({ id, changed_at })));
+    // The kept customer's own tie before the retired record's.
+    const live = ties.filter((row) => !row.removed_at).sort((a, b) => (b.side === winnerId) - (a.side === winnerId));
+    const stays = both.includes(personId) ? null : tieThatStands(live, ties);
+    ended.push(...live.filter((row) => row !== stays).map(({ id }) => id));
     if (!both.includes(personId)) answers.push(await carryAnswer(trx, winnerId, personId, stays ? ANSWER : undone()));
   }
-  if (ended.length) await trx('home_people').whereIn('id', ended.map(({ id }) => id)).update({ removed_at: now(trx), removed_by: BY_MERGE, updated_at: now(trx) });
-  return { ended, answers: answers.filter(Boolean) };
+  if (ended.length) await trx('home_people').whereIn('id', ended).update({ removed_at: now(trx), removed_by: BY_MERGE });
+  return { answers: answers.filter(Boolean) };
+}
+
+// Two customers with no live tie left get back the one a merge had ended, unless a person took their tie away since.
+async function reviveTie(trx, ties) {
+  const open = ties.filter((row) => endedByMerge(row) && !ties.some((gone) => removedByPerson(gone) && gone.removed_at > row.updated_at));
+  const back = ties.every((row) => row.removed_at) && tieThatStands(open, ties);
+  if (back) await trx('home_people').where({ id: back.id }).update({ removed_at: null, removed_by: null });
 }
 
 /**
@@ -177,13 +185,18 @@ async function endTiesBeforeMerge(trx, winnerId, loserId) {
  * merges wrote about these two is worked out again from the ties themselves, still as a merge's writing so the next undo
  * works it out again too. A person's own answer is never touched. A home's address never stays on another customer's.
  */
-async function restoreTiesAfterUndo(trx, both, { ended = [], answers = [] } = {}) {
+async function restoreTiesAfterUndo(trx, both, { answers = [] } = {}) {
   await trx('customer_duplicate_dismissals').where({ created_by: BY_MERGE }).where((q) => q.whereIn('customer_id_a', both).orWhereIn('customer_id_b', both)).del();
   const keep = (row) => trx('customer_duplicate_dismissals').insert(row).onConflict(['customer_id_a', 'customer_id_b']).ignore();
   for (const { pair, before } of answers) if (before) await keep({ ...pair, ...before });
-  // With the time it had: no person changed it, and an older merge's undo must not read this one as a change.
-  for (const { id, changed_at } of ended) await trx('home_people').where({ id, removed_by: BY_MERGE }).update({ removed_at: null, removed_by: null, updated_at: changed_at });
-  for (const tie of await trx('home_people').where((q) => q.whereIn('customer_id', both).orWhereIn('person_customer_id', both))) {
+  const theirs = () => trx('home_people').where((q) => q.whereIn('customer_id', both).orWhereIn('person_customer_id', both)).orderBy('created_at').orderBy('id');
+  const pairs = new Map();
+  for (const row of await theirs()) {
+    const key = ordered(row.customer_id, row.person_customer_id).join(':');
+    if (row.customer_id !== row.person_customer_id) pairs.set(key, [...(pairs.get(key) || []), row]);
+  }
+  for (const ties of pairs.values()) await reviveTie(trx, ties);
+  for (const tie of await theirs()) {
     const [a, b] = ordered(tie.customer_id, tie.person_customer_id);
     if (!tie.removed_at) await answerNotADuplicate(trx, a, b, BY_MERGE);
     else if (a !== b && tie.removed_by !== BY_MERGE) await keep({ customer_id_a: a, customer_id_b: b, reason: undone(), created_by: BY_MERGE });

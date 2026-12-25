@@ -148,7 +148,7 @@ function sameNameConfirm(customer, winner, evidence, { keepAddress }) {
 function permissionNote(evidence, winner) {
   if (evidence?.clears_text_permission === "unknown") return " We could not check whether this clears a permission to text.";
   return evidence?.clears_text_permission
-    ? ` The permission to text the contacts of ${displayName(winner)} will be cleared, so they get no texts until the office confirms it again.` : "";
+    ? ` The permission to text the contacts of ${displayName(winner)} will be cleared, so they get no texts until it is given again.` : "";
 }
 
 // Nearly every merge folds two rows of message settings into one, and the server refuses to undo that.
