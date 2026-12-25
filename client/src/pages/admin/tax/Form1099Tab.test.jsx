@@ -221,3 +221,18 @@ it('the W-9 form has date boxes: saved dates show, a cleared date is sent as nul
     payee_key: 'pat-example', w9_status: 'received', w9_received_on: null, filed_on: `${LAST_YEAR + 1}-01-20`, notes: 'asked again by email',
   });
 });
+
+it('totals the payments that do not say who was paid, across both lists, and says nothing when every payee is named', async () => {
+  const unnamed = (key, name, total) => ({ ...list.payees[1], key, name, total, unresolved: true, unclear_method: false });
+  list.payees.push(unnamed('unresolved:e8', 'Check 1050', 1500));
+  list.misc_payees = [unnamed('unresolved:e9', 'Check 1051', 700)];
+  const { unmount } = render(<Form1099Tab />);
+  expect(await screen.findByText('Payments that do not say who was paid: 2 ($2,200.00). Check whether one person got several.')).toBeInTheDocument();
+  unmount();
+
+  list.payees.pop();
+  list.misc_payees = [];
+  render(<Form1099Tab />);
+  await screen.findByText('Pat Example');
+  expect(screen.queryByText(/do not say who was paid/)).toBeNull();
+});
