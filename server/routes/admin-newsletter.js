@@ -23,7 +23,7 @@ const {
   isEligibleForFreshDigest,
 } = require('../services/event-freshness');
 const { parseETDateTime, addETDays, etDateString } = require('../utils/datetime-et');
-const { computeSendRates, ratesFromTotals } = require('../services/newsletter-analytics');
+const { computeSendRates } = require('../services/newsletter-analytics');
 const { hasQuizToken } = require('../services/newsletter-quiz');
 const { applySubscriberSearch, applyEventSearch, scopeEventsByDate } = require('../services/newsletter-admin-search');
 const { newsletterAutoSendLive } = require('../config/feature-gates');
@@ -383,38 +383,6 @@ router.get('/sends', async (req, res, next) => {
       correctable: ['failed', 'sent'].includes(row.status) && row.has_outstanding === true,
     }));
 
-    // Pooled aggregate is summed across ALL sent campaigns in the DB — not
-    // the capped 500-row window above — so accounts with >500 rows still get
-    // accurate lifetime rates (mirrors the uncapped status breakdown below).
-    const aggRow = await db('newsletter_sends')
-      .where('status', 'sent')
-      .where('recipient_count', '>', 0)
-      .select(
-        db.raw('COUNT(*)::int as "campaignCount"'),
-        db.raw('COALESCE(SUM(recipient_count), 0)::int as recipients'),
-        db.raw('COALESCE(SUM(delivered_count), 0)::int as delivered'),
-        db.raw('COALESCE(SUM(opened_count), 0)::int as opened'),
-        db.raw('COALESCE(SUM(clicked_count), 0)::int as clicked'),
-        db.raw('COALESCE(SUM(bounced_count), 0)::int as bounced'),
-        db.raw('COALESCE(SUM(unsubscribed_count), 0)::int as unsubscribed'),
-        db.raw('COALESCE(SUM(complained_count), 0)::int as complained'),
-      )
-      .first();
-    const totals = {
-      recipients: Number(aggRow?.recipients || 0),
-      delivered: Number(aggRow?.delivered || 0),
-      opened: Number(aggRow?.opened || 0),
-      clicked: Number(aggRow?.clicked || 0),
-      bounced: Number(aggRow?.bounced || 0),
-      unsubscribed: Number(aggRow?.unsubscribed || 0),
-      complained: Number(aggRow?.complained || 0),
-    };
-    const aggregate = {
-      campaignCount: Number(aggRow?.campaignCount || 0),
-      totals,
-      rates: ratesFromTotals(totals),
-    };
-
     // Uncapped status breakdown so callers (e.g. the Dashboard's Scheduled
     // tile) don't have to derive counts from the 500-row payload.
     const countRows = await db('newsletter_sends')
@@ -423,7 +391,7 @@ router.get('/sends', async (req, res, next) => {
       .groupBy('status');
     const counts = Object.fromEntries(countRows.map((r) => [r.status, Number(r.count)]));
 
-    res.json({ sends, counts, aggregate });
+    res.json({ sends, counts });
   } catch (err) { next(err); }
 });
 
@@ -432,11 +400,6 @@ router.get('/sends/:id', async (req, res, next) => {
   try {
     const send = await db('newsletter_sends').where({ id: req.params.id }).first();
     if (!send) return res.status(404).json({ error: 'not found' });
-
-    const deliveries = await db('newsletter_send_deliveries')
-      .where({ send_id: req.params.id })
-      .orderBy('created_at', 'desc')
-      .limit(1000);
 
     // Per-variant aggregate for A/B sends — operator currently has to
     // run a DB query to know which subject won. Computed via COUNT
@@ -518,15 +481,19 @@ router.get('/sends/:id', async (req, res, next) => {
         .select('feedback_missing')
         .limit(5000);
       for (const row of missingRows) {
-        let keys = row.feedback_missing;
-        if (typeof keys === 'string') { try { keys = JSON.parse(keys); } catch { keys = []; } }
-        for (const k of (Array.isArray(keys) ? keys : [])) {
+        // A jsonb column comes back parsed: the list of option keys the reader ticked.
+        for (const k of (Array.isArray(row.feedback_missing) ? row.feedback_missing : [])) {
           feedback.missing[k] = (feedback.missing[k] || 0) + 1;
         }
       }
     }
 
-    res.json({ send, deliveries, variantStats, feedback, eventClicks });
+    // The campaign's record on the staff screen reads the A/B split and the reactions. The two
+    // bodies stay on the server, as in the list: they are large and nothing reads them here.
+    const row = { ...send };
+    delete row.html_body;
+    delete row.text_body;
+    res.json({ send: row, variantStats, feedback, eventClicks });
   } catch (err) { next(err); }
 });
 
@@ -1180,44 +1147,6 @@ router.get('/events/duplicates', async (req, res, next) => {
     }));
 
     res.json({ clusters, clusterCount: clusters.length });
-  } catch (err) { next(err); }
-});
-
-// GET /api/admin/newsletter/events/sources — source health dashboard
-router.get('/events/sources', async (req, res, next) => {
-  try {
-    const sources = await db('event_sources')
-      .select('*')
-      .orderBy('priority_tier', 'asc')
-      .orderBy('name', 'asc');
-
-    // Event counts per source
-    const countsRaw = await db('events_raw')
-      .select('source_id')
-      .count('* as count')
-      .groupBy('source_id');
-    const countMap = Object.fromEntries(countsRaw.map((r) => [r.source_id, Number(r.count)]));
-
-    const result = sources.map((s) => ({
-      id: s.id,
-      name: s.name,
-      url: s.url,
-      feedUrl: s.feed_url,
-      feedType: s.feed_type,
-      coverageGeo: s.coverage_geo,
-      priorityTier: s.priority_tier,
-      enabled: s.enabled,
-      lastPulledAt: s.last_pulled_at,
-      lastPullStatus: s.last_pull_status,
-      lastError: s.last_error,
-      consecutiveFailures: s.consecutive_failures,
-      consecutiveZeroYields: s.consecutive_zero_yields ?? 0,
-      lastYieldCount: s.last_yield_count,
-      lastNonzeroYieldAt: s.last_nonzero_yield_at,
-      eventCount: countMap[s.id] || 0,
-    }));
-
-    res.json({ sources: result });
   } catch (err) { next(err); }
 });
 
