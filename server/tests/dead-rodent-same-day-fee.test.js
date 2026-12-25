@@ -173,11 +173,28 @@ describe('review round 2', () => {
     expect(reads).toHaveLength(2);
   });
 
-  test('the office row keeps its list price and its net apart, zero included', () => {
+  test('the office row is priced after the discount on the estimate, zero included', () => {
     const fee = { service: SAME_DAY_FEE_KEY, price: 75 };
     const work = { service: 'rodent_dead_animal_sanitation', price: 594, priceBeforeDiscount: 594 };
-    expect(sameDay.foldSameDayFee([{ ...work, manualFinalOneTime: 534.6 }, fee])).toEqual([{ ...work, price: 669, priceBeforeDiscount: 669, manualFinalOneTime: 609.6 }]);
-    expect(sameDay.foldSameDayFee([{ ...work, manualFinalOneTime: 0 }, fee])[0].manualFinalOneTime).toBe(75);
+    expect(sameDay.foldSameDayFee([{ ...work, manualFinalOneTime: 534.6 }, fee])).toEqual([{ ...work, price: 609.6, manualFinalOneTime: 609.6, sameDayFee: 75 }]);
+    expect(sameDay.foldSameDayFee([{ ...work, manualFinalOneTime: 0 }, fee])[0]).toMatchObject({ price: 75, manualFinalOneTime: 75 });
+  });
+
+  test('10% off the estimate: the office books $609.60, and the price before the discount is refused', () => {
+    const result = mapV1ToLegacyShape(generateEstimate({ homeSqFt: 2000, lotSqFt: 9000, stories: 1, propertyType: 'single_family', manualDiscount: { type: 'PERCENT', value: 10 },
+      services: { deadAnimalRemoval: { tier: 'reachable', sanitation: 'light', sameDayDate: TODAY } } }));
+    const estimate = { id: 'e10', onetime_total: 609.6, estimate_data: { result } };
+    const { scheduleLinesFromEstimate, indexServicesForSchedule } = require('../routes/admin-customers')._private;
+    expect(scheduleLinesFromEstimate(estimate, indexServicesForSchedule([])).map((l) => [l.price, l.sameDayFee])).toEqual([[609.6, 75]]);
+    expect(sameDay.stampStaffSameDayFee({ ...visit(), estimated_price: 609.6 }, estimate, { addonLines: [] }).same_day_fee).toBe(75);
+    expect(() => sameDay.stampStaffSameDayFee(visit(), estimate, { addonLines: [] })).toThrow(expect.objectContaining({ status: 409 }));
+  });
+
+  test('a service the office renamed is still found by its catalog key', () => {
+    const renamed = { ...visit('Critter Pickup'), scheduled_date: '2026-12-25' };
+    expect(() => sameDay.stampStaffSameDayFee(renamed, sold, { primaryServiceKey: 'rodent_dead_animal_sanitation', addonLines: [] })).toThrow(expect.objectContaining({ status: 409 }));
+    expect(() => sameDay.stampStaffSameDayFee(visit('One-Time Pest Control'), sold, { primaryServiceKey: 'pest_one_time', addonLines: [{ serviceKey: 'rodent_dead_animal_removal', serviceName: 'Critter Pickup' }] }))
+      .toThrow(expect.objectContaining({ code: 'SAME_DAY_FEE_MAIN_SERVICE' }));
   });
 
   test('a search for other dates offers nothing, and a wider one only the day', () => {

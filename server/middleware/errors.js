@@ -126,7 +126,7 @@ function errorHandler(err, req, res, next) {
     });
   }
 
-  // A visit the database will not move while the same-day fee is on it (migrations 20261224240000, 20261225020000): the words are ours.
+  // A visit the database will not move while the same-day fee is on it (migrations 20261224240000 to 20261225030000): the words are ours.
   if (err.code === 'WVFEE') return res.status(409).json({ error: SAME_DAY_MOVE_WORDS.exec(err.message)?.[0], code: 'SAME_DAY_FEE_MOVE_REFUSED' });
 
   // Joi validation errors

@@ -77,8 +77,10 @@ const NO_DISCOUNT = 'This visit\'s price includes the same-day fee, which takes 
 function stampStaffSameDayFee(visit, estimate, pricing = {}) {
   if (!estimate) return visit;
   const addons = pricing.addonLines || [];
-  if (!deadRodentKeyForText(visit.service_type)) {
-    if (soldSameDayFee(estimate) && addons.some((line) => deadRodentKeyForText(line.serviceName || line.name || ''))) {
+  // By catalog key first: the office can rename a service.
+  const isDeadRodent = (...words) => Boolean(deadRodentKeyForText(words.filter(Boolean).join(' ')));
+  if (!isDeadRodent(pricing.primaryServiceKey, visit.service_type)) {
+    if (soldSameDayFee(estimate) && addons.some((line) => isDeadRodent(line.serviceKey, line.serviceName, line.name))) {
       throw refusal('This estimate includes a same-day fee. Book the dead rodent job as the visit\'s main service, not as an add-on.', 'SAME_DAY_FEE_MAIN_SERVICE');
     }
     return visit;
@@ -100,8 +102,9 @@ function stampStaffSameDayFee(visit, estimate, pricing = {}) {
 function assertPriceHoldsFee(price, estimate) {
   const { acceptanceServiceLists, parseEstimateDataSafe } = require('../routes/estimate-public');
   const { oneTimeList } = acceptanceServiceLists(parseEstimateDataSafe(estimate));
-  const sold = foldSameDayFee(oneTimeList).filter(isWorkRow).flatMap((row) => ROW_PRICES.map((key) => row[key])).concat(estimate.onetime_total);
-  if (price != null && sold.some((amount) => amount != null && cents(amount) === cents(price))) return;
+  const work = foldSameDayFee(oneTimeList).find(isWorkRow);
+  const sold = work && ROW_PRICES.map((key) => work[key]).find(isAmount);
+  if (isAmount(price) && isAmount(sold) && cents(sold) === cents(price)) return;
   throw refusal('This price does not match the estimate, which includes a same-day fee. Reload the estimate, or change the price on the estimate first.', 'SAME_DAY_FEE_PRICE_CHANGED');
 }
 
@@ -119,16 +122,24 @@ function refuseCheckoutDiscount(visit, extraLines) {
 }
 
 const isWorkRow = (row) => Boolean(deadRodentKeyForText([row?.service, row?.name, row?.label].join(' ')));
-const ROW_PRICES = ['priceBeforeDiscount', 'priceAfterDiscount', 'amountAfterDiscount', 'totalAfterDiscount', 'manualFinalOneTime', 'price', 'amount', 'total'];
+// What a sold row costs, in the order the booking window reads it.
+const ROW_PRICES = ['priceAfterDiscount', 'amountAfterDiscount', 'totalAfterDiscount', 'price', 'amount', 'total'];
+const isAmount = (value) => value != null && value !== '' && Number.isFinite(Number(value));
 
 /**
  * The sold rows as the office books them: the fee is never a visit of its own, so its dollars ride the dead rodent row. A saved
  * estimate can list the same rows twice (oneTime.specItems and specItems), so every copy is treated alike and stays a copy.
+ * A discount on the estimate is already in the row's price here: a booking that holds the fee takes no discount of its own.
  */
 function foldSameDayFee(rows) {
   const fee = rows.find((row) => row?.service === SAME_DAY_FEE_KEY);
   if (!fee) return rows;
-  const withFee = (row) => ({ ...row, ...Object.fromEntries(ROW_PRICES.filter((key) => row[key] != null && row[key] !== '' && Number.isFinite(Number(row[key]))).map((key) => [key, (cents(row[key]) + cents(fee.price)) / 100])) });
+  const plus = (value) => (cents(value) + cents(fee.price)) / 100;
+  const withFee = (row) => {
+    const net = isAmount(row.manualFinalOneTime) ? { manualFinalOneTime: plus(row.manualFinalOneTime) } : {};
+    const prices = ROW_PRICES.filter((key) => isAmount(row[key])).map((key) => [key, net.manualFinalOneTime ?? plus(row[key])]);
+    return { ...row, ...net, ...Object.fromEntries(prices), sameDayFee: Number(fee.price) };
+  };
   return rows.filter((row) => row?.service !== SAME_DAY_FEE_KEY).map((row) => (isWorkRow(row) ? withFee(row) : row));
 }
 

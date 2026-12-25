@@ -173,6 +173,16 @@ describe("the same-day fee takes no discount in the preview either", () => {
     expect(repriceAllFreshDiscounts(args(null)).find((i) => i.client_id === "off").unit_price).toBe(-59.4);
   });
 
+  test("with stacking off, credits still stop at the work: $200 on $199 of work leaves the $75", () => {
+    const lineItems = [
+      { client_id: "work", _kind: "service", description: "Dead Rodent Removal", quantity: 1, unit_price: 199 },
+      { client_id: "fee", _kind: "service", description: "Same-Day Service Fee", quantity: 1, unit_price: 75 },
+      { client_id: "off", _kind: "discount", discount_for: "work", description: "Credit", quantity: 1, unit_price: -200 },
+    ];
+    expect(computeInvoiceLineDiscountTotal({ lineItems, availableDiscounts: [], stackingEnabled: false })).toBe(199);
+    expect(computeInvoiceLineDiscountTotal({ lineItems: lineItems.filter((i) => i.client_id !== "fee"), availableDiscounts: [], stackingEnabled: false })).toBe(199);
+  });
+
   test("a discount put on the fee itself is worth nothing, however the office renamed the line", () => {
     expect(computeInvoiceLineDiscountTotal(args("fee"))).toBe(0);
     expect(discountableLineAmount({ description: "Came out today", service_key: "dead_rodent_same_day_fee", quantity: 1, unit_price: 75 })).toBe(0);

@@ -68,6 +68,7 @@ import InPersonCardSheet from './InPersonCardSheet';
 import { CreateTimeLockSwitch } from './TimePromiseChoice';
 import { askedTimeCreateFields } from './dayOnlyPromise';
 import { openEstimateLinkNotice } from './openEstimateLink';
+import { useLinkedEstimate } from './useLinkedEstimate';
 import { ReminderModalPanel } from './CalendarRemindersStrip';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -2235,7 +2236,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const [scheduleEstimates, setScheduleEstimates] = useState([]);
   const [scheduleEstimatesLoading, setScheduleEstimatesLoading] = useState(false);
   const [scheduleEstimateError, setScheduleEstimateError] = useState('');
-  const [linkedEstimate, setLinkedEstimate] = useState(null);
+  const [linkedEstimate, setLinkedEstimate] = useLinkedEstimate(setServices);
   const autoAppliedScheduleEstimateRef = useRef(null);
   const autoLinkedOpenQuoteRef = useRef(null);
 
@@ -2971,7 +2972,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         multiDay: line.multiDay === true, officeFourVisit: line.officeFourVisit, priceRequired: line.priceRequired, oneFirstBill: line.oneFirstBill,
         priceMin: line.price,
         priceMax: line.price,
-        base_price: line.price,
+        base_price: line.price, sameDayFee: line.sameDayFee,
         lineId: `estimate_${estimate.id}_${line.serviceId || line.name}_${Math.random().toString(36).slice(2, 8)}`,
         price: line.price != null ? String(line.price) : '',
         cadence: line.cadence || inferred.cadence,

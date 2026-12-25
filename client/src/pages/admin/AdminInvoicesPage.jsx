@@ -782,7 +782,8 @@ export function computeInvoiceLineDiscountTotal({
       .filter((i) => i._kind === "discount")
       .reduce((sum, i) => sum + Math.min(0, invoiceLineAmount(i)), 0),
   );
-  if (!stackingEnabled) return additive;
+  const discountable = items.reduce((sum, i) => sum + (i._kind === "discount" ? 0 : discountableLineAmount(i)), 0);
+  if (!stackingEnabled) return Math.min(additive, Math.round(discountable * 100) / 100);
   const discountRowById = new Map(
     (availableDiscounts || []).map((d) => [String(d.id), d]),
   );

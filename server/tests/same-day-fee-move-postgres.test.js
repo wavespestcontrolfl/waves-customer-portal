@@ -53,6 +53,21 @@ postgres('same-day fee comes off a moved visit (migrated PostgreSQL)', () => {
     expect(await visit({ scheduled_date: '2099-08-05', estimated_price: 550 })).toMatchObject({ price: 550, fee: null });
   });
 
+  // $274 of removal; an add-on is added or removed in the same save as the move.
+  test.each([
+    ['its own line priced, a $50 add-on added', { primary_line_price: 274, estimated_price: 274 }, 0, { primary_line_price: 274, estimated_price: 324 }, 249, 199],
+    ['its own line priced, a $50 add-on removed', { primary_line_price: 274, estimated_price: 324 }, 50, { primary_line_price: 274, estimated_price: 274 }, 199, 199],
+    ['only a total, a $50 add-on added', { primary_line_price: null, estimated_price: 274 }, 0, { primary_line_price: 274, estimated_price: 324 }, 249, 199],
+    ['only a total, a $50 add-on removed', { primary_line_price: null, estimated_price: 324 }, 50, { primary_line_price: 274, estimated_price: 274 }, 199, 199],
+    ['its own line given a new price stands', { primary_line_price: 274, estimated_price: 274 }, 0, { primary_line_price: 250, estimated_price: 300 }, 300, 250],
+  ])('a move that also changes add-ons: %s', async (_name, before, addon, after, total, line) => {
+    await visit(before);
+    if (addon) await trx('scheduled_service_addons').insert({ scheduled_service_id: visitId, service_name: 'Fixture add-on', estimated_price: addon });
+    expect(await visit({ scheduled_date: '2099-08-05', ...after })).toMatchObject({ price: total, fee: null });
+    const row = await trx('scheduled_services').where({ id: visitId }).first('primary_line_price');
+    expect(Number(row.primary_line_price)).toBe(line);
+  });
+
   test('moving back does not take it off twice or put it back', async () => {
     await visit({ scheduled_date: '2099-08-05' });
     expect(await visit({ scheduled_date: '2099-08-04' })).toMatchObject({ price: 594, fee: null });

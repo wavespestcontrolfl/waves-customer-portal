@@ -910,7 +910,7 @@ function formatEstimateLine(line, { kind, estimate, serviceIndex, parentRecurrin
     frequency: matched?.frequency || line?.frequency || null,
     visitsPerYear: matched?.visits_per_year || line?.visitsPerYear || null,
     ...durationFields,
-    price,
+    price, sameDayFee: line.sameDayFee,
     cadence: schedulerCadence,
     intervalDays: cadence === 'every_6_weeks' ? 42 : null,
     source: kind,
