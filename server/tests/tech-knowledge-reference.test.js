@@ -159,8 +159,8 @@ describe('GET /api/tech/knowledge/reference', () => {
       expect(res.status).toBe(200);
       const body = await res.json();
 
-      // Articles: only visible_to_techs=true, no wiki/_*, no vendor price, no mL rate
-      expect(body.articles.map((a) => a.id)).toEqual(['kb-tech-ok']);
+      // Articles: only visible_to_techs=true, no wiki/_*, no vendor price, no mL rate. The palm table comes last.
+      expect(body.articles.map((a) => a.id)).toEqual(['kb-tech-ok', 'palm-types']);
       expect(body.articles[0].content).not.toMatch(/Best Price|Test Vendor|\$|ml\/gal/i);
       expect(body.articles[0].content).toContain('Default Rate: 0.5 oz/gal');
 
@@ -261,6 +261,23 @@ describe('GET /api/tech/knowledge/reference', () => {
       expect(body.protocols).toEqual([]);
       expect(body.species).toEqual([]);
       expect(body.products.map((p) => p.name)).toEqual(['Demand CS']);
+    });
+  });
+
+  test('the palm table is a Tree & Shrub guide: each palm, then its facts', async () => {
+    await withServer(async (base) => {
+      const { articles } = await (await fetch(`${base}/api/tech/knowledge/reference?section=articles&q=frizzle-top`)).json();
+      expect(articles.map(({ title, tags }) => [title, tags])).toEqual([['Palm types', ['tree_shrub']]]);
+      expect(articles[0].content).toContain([
+        '- **Royal palm** (*Roystonea spp.*)',
+        '  - Lethal bronzing host (UF list): not listed',
+        '  - Nutrient problems it is prone to: Potassium, manganese (frizzle-top)',
+        '  - Drops its own dead fronds: yes',
+        '  - Not currently listed as a confirmed host (UF). Potassium deficiency is the leading cause of royal palm death in south Florida.',
+        '- **Foxtail palm**',
+      ].join('\n'));
+      expect(articles[0].content).toMatch(/- \*\*Other \/ not sure\*\*\n/);
+      expect(articles[0].content).toMatch(/- \[UF\/IFAS EP443 · Pruning Palms\]\(https:\/\/edis\.ifas\.ufl\.edu\/publication\/EP443\)/);
     });
   });
 
