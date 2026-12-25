@@ -9,6 +9,10 @@ import { DICTATED_EVENT, insertDictatedText } from "../../lib/dictationInsert";
 import ProtocolGlancePanel from "./ProtocolGlancePanel";
 
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
+vi.mock("../tech/PestPhotos", () => ({
+  PestPhotoThumb: ({ photo }) => <span data-testid={`thumb-${photo.id}`} />,
+  PestPhotoStrip: ({ photos }) => <div data-testid="pictures">{photos.map(({ id }) => id).join(", ")}</div>,
+}));
 
 const SERVICES = [
   { id: "one", serviceKey: "mosquito_monthly", name: "Monthly Mosquito Service", category: "mosquito", programKey: "mosquito", available: true },
@@ -37,6 +41,26 @@ const CHECKLISTS = [{
   id: "c1", service_type: "Lawn Care — Standard Visit", service_line: "lawn", notes: null,
   checklist_items: [{ category: "Sprayers", items: [{ item: "Fan nozzle", required: true }, { item: "Guard plate", required: false, note: "Beds only" }] }],
 }];
+const GUIDES = {
+  guides: [{ id: "g1", title: "Using the spreader", content: null, photos: [], numbers: {
+    heading: "Dial numbers", notes: ["Walk 10 ft apart."],
+    rows: [{ label: "Training 24-0-11", value: "#8", detail: "2.1 lb per 1,000 sq ft", basis: "Field tested", cautions: ["Weigh it first."] }],
+  } }],
+  articles: [
+    { id: "g2", title: "General Pest — Field Judgment Rules", tags: ["cockroach", "pest"], content: "# General Pest — Field Judgment Rules\n\nFollow the label.\n\n## 1. Order\n\n- **Knock:** then walk.\n- Skip granules." },
+    { id: "g3", title: "On the phone", tags: [], content: "Say your name." },
+  ],
+};
+const entry = (id, title, fields) => ({ id, title, category: "", aliases: [], traits: [], fieldChecks: [], photos: [], libraryPhotos: [], ...fields });
+const SPECIES = [
+  entry("aphid", "Aphid (Aphidoidea)", { category: "Plant pests", techNotes: "An ant trail leads to them." }),
+  entry("june-beetle", "June Beetle (Phyllophaga spp.)", { traits: ["Not in every giant plant"] }),
+  entry("ghost-ant", "Ghost Ant (Tapinoma melanocephalum)", {
+    category: "Ants", aliases: ["sugar ant"], safetyLine: "No sting.", traits: ["Pale legs"], fieldChecks: ["Look under the sink."],
+    techNotes: "Bait it.\nNo sprays.", whatItMeans: "Tiny ants.", photos: [{ id: "ours" }], libraryPhotos: [{ id: "library" }],
+  }),
+  entry("honey-bee", "Honey Bee (swarm) (Apis mellifera)"),
+];
 const CARDS = [["Ghost ant", "pest_control"], ["Chinch bug", "lawn"]].map(([name, line], id) => ({ id, name, line, photoUrl: `https://photos.example/${id}.jpg`, looksLike: ["Small"], confusedWith: [] }));
 
 let grasses;
@@ -49,12 +73,15 @@ const sop = (id) => ({
   safetyRules: [`Rule of ${id}`], primaryLines: [`Step of ${id}`], secondaryLines: [], notes: [],
 });
 beforeEach(() => {
-  grasses = []; answers = {}; sheets = { scripts: [], equipment: [] };
+  grasses = []; answers = {}; sheets = { guides: {}, scripts: [], equipment: [] };
   adminFetch.mockReset().mockImplementation(async (url) => {
     const { pathname, searchParams: q } = new URL(url, "https://example.test");
     if (pathname.endsWith("/photos")) return reply({ photos: CARDS });
     if (pathname.endsWith("/scripts")) return answers.scripts?.() || reply({ scripts: sheets.scripts });
     if (pathname.endsWith("/equipment")) return reply({ checklists: sheets.equipment });
+    if (q.get("section") === "articles") return answers.guides?.() || reply(sheets.guides);
+    if (q.get("section") === "species") return answers.species?.() || reply({ species: SPECIES });
+    if (pathname.includes("/species/")) return answers.entry?.() || reply({ entry: { ...SPECIES.find(({ id }) => pathname.endsWith(`/${id}`)), lookAlikes: [{ id: "x", name: "White-footed ant", difference: "Black all over.", photo: { id: "other" } }] } });
     if (q.has("services")) return answers.catalog?.() || reply({ services: SERVICES, products: PRODUCTS.map(({ directions, ...p }) => p), references: [REFERENCE], grassTracks: grasses });
     if (q.has("productId")) return answers.product?.() || reply({ available: true, products: PRODUCTS.filter((p) => p.id === q.get("productId")) });
     return answers.sop?.(q) || reply(sop(q.get("serviceId")));
@@ -230,14 +257,16 @@ it("says a failed load and asks again on Retry or when the connection is back", 
   await waitFor(() => expect(screen.getByText("Rate not verified. Check the label.")).toBeVisible());
 });
 
-it("ends each view with its own scripts and checklists, and opens one from its row", async () => {
-  sheets = { scripts: SCRIPTS, equipment: CHECKLISTS };
+it("ends each view with its own guides, scripts and checklists, and opens one from its row", async () => {
+  sheets = { guides: GUIDES, scripts: SCRIPTS, equipment: CHECKLISTS };
   const names = () => screen.getAllByRole("heading").map((heading) => heading.textContent);
   const { rerender } = show();
   await row("Kids and Pets Safety");
-  expect(names()).toEqual(["Lawn care", "Cockroach", "Mosquito", "General", "Scripts", "Checklists"]);
+  expect(names()).toEqual(["Lawn care", "Cockroach", "Mosquito", "General", "Guides", "Scripts", "Checklists"]);
+  expect(within(screen.getByRole("region", { name: "Guides" })).getAllByRole("button").map((button) => button.textContent)).toEqual(["Using the spreader", "General Pest", "On the phone"]);
   rerender(library("view=pest", "pest"));
-  expect(names()).toEqual(["Photos", "Cockroach", "Mosquito", "Scripts"]);
+  expect(names()).toEqual(["Photos", "Cockroach", "Mosquito", "Guides", "Scripts"]);
+  expect(within(screen.getByRole("region", { name: "Guides" })).getAllByRole("button").map((button) => button.textContent)).toEqual(["General Pest"]);
   expect(screen.queryByText("Kids and Pets Safety")).toBeNull();
   fireEvent.click(await row("I'm Still Seeing Bugs"));
   const script = within(screen.getByRole("dialog", { name: "I'm Still Seeing Bugs" }));
@@ -251,8 +280,87 @@ it("ends each view with its own scripts and checklists, and opens one from its r
   expect(checklist.queryByRole("region", { name: "Notes" })).toBeNull();
 });
 
+it("shows a guide's words and numbers in the rows of every other pop-up", async () => {
+  sheets.guides = GUIDES;
+  show();
+  fireEvent.click(await row("General Pest"));
+  const rules = within(screen.getByRole("dialog", { name: "General Pest" }));
+  expect(rules.getAllByRole("heading").map((heading) => heading.textContent)).toEqual(["General Pest", "1. Order"]);
+  expect(rules.getAllByRole("listitem").map((line) => line.textContent)).toEqual(["Follow the label.", "Knock: then walk.", "Skip granules."]);
+  fireEvent.click(rules.getByRole("button", { name: "Close" }));
+  fireEvent.click(await row("Using the spreader"));
+  const spreader = within(screen.getByRole("dialog", { name: "Using the spreader" }));
+  expect(spreader.getAllByRole("listitem").map((line) => line.textContent)).toEqual(["Training 24-0-112.1 lb per 1,000 sq ft. Field testedWeigh it first.#8", "Walk 10 ft apart."]);
+});
+
+it("reads Pest ID with the first search, and lists the best fit first", async () => {
+  show("view=lawn", "lawn");
+  await row("Monthly Lawn Care");
+  const names = () => within(screen.getByRole("region", { name: "Pest ID" })).getAllByRole("button").map((button) => button.textContent);
+  expect(asked("section=species")).toHaveLength(0);
+  type("ants");
+  // By its name, then by what it says. "Giant" and "plant" in a sentence are no ants.
+  await waitFor(() => expect(names()).toEqual(["Ghost AntTapinoma melanocephalum", "AphidAphidoidea"]));
+  type("bee");
+  expect(names()).toEqual(["Honey Bee (swarm)Apis mellifera", "June BeetlePhyllophaga spp."]);
+  type("sugar");
+  expect(names()).toEqual(["Ghost AntTapinoma melanocephalum"]);
+  type("gia");
+  expect(names()).toEqual(["June BeetlePhyllophaga spp."]);
+  type("");
+  expect(screen.queryByRole("region", { name: "Pest ID" })).toBeNull();
+  expect(asked("section=species")).toHaveLength(1);
+});
+
+it("opens an entry at once with what the list has, and adds what it is confused with", async () => {
+  answers.entry = () => reply({}, false);
+  show();
+  await row("German Roach Service");
+  type("ghost ant");
+  fireEvent.click(await row(/^Ghost Ant/));
+  const sheet = within(screen.getByRole("dialog", { name: "Ghost Ant" }));
+  const headings = () => sheet.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
+  expect(headings()).toEqual(["Safety", "Look for", "Hand check", "Field notes", "About"]);
+  expect(sheet.getAllByRole("listitem").map((line) => line.textContent)).toEqual(["No sting.", "Pale legs", "Look under the sink.", "Bait it.", "No sprays.", "Tiny ants."]);
+  expect(sheet.getByTestId("pictures")).toHaveTextContent("ours, library");
+  expect(await sheet.findByText("Could not load what it is confused with.")).toBeVisible();
+  answers = {};
+  fireEvent.click(sheet.getByRole("button", { name: "Retry" }));
+  const others = await sheet.findByRole("region", { name: "Not to be confused with" });
+  expect(others).toHaveTextContent("White-footed antBlack all over.");
+  expect(within(others).getByTestId("thumb-other")).toBeInTheDocument();
+  expect(sheet.queryByRole("alert")).toBeNull();
+});
+
+it("says nothing matches only once Pest ID was looked through", async () => {
+  let arrive;
+  answers.species = () => new Promise((resolve) => { arrive = () => resolve(reply({}, false)); });
+  show();
+  await row("German Roach Service");
+  type("zebra");
+  expect(screen.getByText("Loading")).toBeVisible();
+  expect(screen.queryByText("No matches.")).toBeNull();
+  await act(async () => arrive());
+  expect(await screen.findByText("Could not load Pest ID.")).toBeVisible();
+  expect(screen.queryByText("No matches.")).toBeNull();
+  answers = {};
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("No matches.")).toBeVisible();
+  expect(screen.queryByText("Loading")).toBeNull();
+});
+
+it("puts what the page has under the list out of the way of a search", async () => {
+  render(<MemoryRouter><ProtocolGlancePanel searchParams={new URLSearchParams()} view="all">Photos to approve</ProtocolGlancePanel></MemoryRouter>);
+  await row("German Roach Service");
+  expect(screen.getByText("Photos to approve")).toBeVisible();
+  type("ghost");
+  expect(screen.getByText("Photos to approve")).not.toBeVisible();
+  type("");
+  expect(screen.getByText("Photos to approve")).toBeVisible();
+});
+
 it("finds a script or a checklist from any view", async () => {
-  sheets = { scripts: SCRIPTS, equipment: CHECKLISTS };
+  sheets = { guides: GUIDES, scripts: SCRIPTS, equipment: CHECKLISTS };
   show("view=pest", "pest");
   await row("I'm Still Seeing Bugs");
   type("kids");
@@ -263,15 +371,17 @@ it("finds a script or a checklist from any view", async () => {
   expect(screen.queryByText("No matches.")).toBeNull();
 });
 
-it("keeps the SOPs when the scripts and checklists do not load, and asks for them again", async () => {
-  sheets = { scripts: SCRIPTS, equipment: CHECKLISTS };
+it("keeps the SOPs and the guides when the scripts do not load, and asks for them again", async () => {
+  sheets = { guides: GUIDES, scripts: SCRIPTS, equipment: CHECKLISTS };
   answers.scripts = () => reply({}, false);
   show();
-  expect(await screen.findByText("Could not load the scripts and checklists.")).toBeVisible();
+  expect(await screen.findByText("Could not load the guides, scripts and checklists.")).toBeVisible();
   expect(await row("German Roach Service")).toBeVisible();
+  expect(await row("Using the spreader")).toBeVisible();
   answers = {};
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await row("I'm Still Seeing Bugs")).toBeVisible();
-  expect(screen.queryByText("Could not load the scripts and checklists.")).toBeNull();
+  expect(screen.queryByText("Could not load the guides, scripts and checklists.")).toBeNull();
+  expect(asked("section=articles")).toHaveLength(1);
   expect(asked("services=1")).toHaveLength(1);
 });

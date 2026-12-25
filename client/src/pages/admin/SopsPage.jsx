@@ -34,8 +34,7 @@ export default function SopsPage({ renderHubHeader, isAdmin }) {
     <UiSurface density="comfortable" className="min-h-full text-14 text-zinc-900 pb-36 md:pb-6">
       {renderHubHeader({ actions, secondarySections: SOP_VIEWS, secondaryActiveKey: view, onSecondaryChange: setView, secondaryAriaLabel: 'SOPs view' })}
       {office && <SopStepReports />}
-      <ProtocolGlancePanel searchParams={params} view={view} />
-      {office && <PestPhotoLibrary />}
+      <ProtocolGlancePanel searchParams={params} view={view}>{office && <PestPhotoLibrary />}</ProtocolGlancePanel>
       {tool === 'Mix' && <MixSheet lines={LINES[view]} onClose={close} />}
       {tool === 'Diagnose' && <DiagnoseSheet onClose={close} />}
       {tool === 'Identify' && <IdentifySheet line={LINES[view]?.[0]} canSaveExample={identify.canSaveExample} onClose={close} />}

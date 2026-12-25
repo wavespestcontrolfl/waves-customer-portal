@@ -53,21 +53,30 @@ export const CATEGORY_WORDS = {
 
 // "Bimonthly", "bi monthly" and "Bi-Monthly" are one word here, and so are "roaches" and "roach".
 const plain = (text) => text.toLowerCase().replace(/&/g, "and").replace(/-/g, "").replace(/[.,!?;:]/g, " ");
-const singular = (word) => word.replace(/(ch|o)es$/, "$1").replace(/s$/, "");
+const singular = (word) => word.replace(/(ch|sh|ss|x|o)es?$/, "$1").replace(/ies$/, "y").replace(/(.)s$/, "$1");
+const wordsOf = (text) => plain(text).split(/[^a-z0-9]+/).filter(Boolean);
 const ASKING = /\b(?:sops?|protocols?|checklists?|steps|open|find|this month|today)\b/g;
 const SMALL = ["the", "a", "an", "for", "of", "in", "on"];
 
 /** What a typed or spoken question asks about. A small word counts only when it is all there is ("for", on the way to "formosan"). */
 export function searchWords(query) {
-  const words = plain(withoutIntent(query)).replace(ASKING, " ").split(/\s+/).filter(Boolean);
+  const words = wordsOf(plain(withoutIntent(query)).replace(ASKING, " "));
   const telling = words.filter((word) => !SMALL.includes(word));
   return (telling.length ? telling : words).map(singular);
 }
 
-const carries = (parts, words) => {
-  const text = plain(parts.filter(Boolean).join(" "));
-  return words.every((word) => text.includes(word));
-};
+/** Some texts as one, in the form `searchWords` gives, with a space on both sides of each word. */
+export const folded = (parts) => ` ${wordsOf(parts.filter(Boolean).join(" ")).map(singular).join(" ")} `;
+
+/** Whether a `folded` text has each word: as a "whole" word, at the "start" of one, or anywhere in one. "Mealy bug" fits "mealybug" too. */
+export function says(text, words, how) {
+  const before = how ? " " : "";
+  const after = how === "whole" ? " " : "";
+  const has = (word) => text.includes(before + word + after);
+  return words.every(has) || has(words.join(""));
+}
+
+const carries = (parts, words) => says(folded(parts), words);
 
 /** The services that carry every word, in their name, heading or category. A heading that lists several pests is not one of them. */
 export function searchSops(services, words) {
@@ -77,5 +86,5 @@ export function searchSops(services, words) {
   });
 }
 
-/** The scripts and checklists that carry every word, in their name or heading. */
-export const searchSheets = (sheets, words) => sheets.filter(({ name, group }) => carries([name, group], words));
+/** The guides, scripts and checklists that carry every word, in their name or heading, or that say them in their `text`. */
+export const searchSheets = (sheets, words) => sheets.filter(({ name, group, text }) => carries([name, group], words) || (text && says(text, words, "whole")));

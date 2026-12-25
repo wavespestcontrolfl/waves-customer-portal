@@ -1,24 +1,13 @@
 // admin-ui-standard: v1
 import React, { useCallback, useEffect, useState } from 'react';
 import StopSheet from './StopSheet';
-import { EntryBody } from '../protocols/PestIdList';
+import { PestFacts } from '../protocols/PestIdSheet';
 import { PestPhotoThumb } from '../tech/PestPhotos';
 import { fieldName } from '../../lib/field-names';
 import { formatETDateOnly } from '../../lib/timezone';
 
 const FIRST = 5;
 const headingStyle = { fontSize: 16, fontWeight: 600, margin: '20px 0 4px' };
-
-function LookAlikes({ items, D }) {
-  if (!items?.length) return null;
-  return <section style={{ borderTop: `1px solid ${D.border}`, paddingTop: 12 }}>
-    <h3 style={{ fontSize: 16, fontWeight: 600, margin: '0 0 8px' }}>Easy to confuse with</h3>
-    {items.map((other) => <div key={other.id} style={{ display: 'flex', gap: 12, marginBottom: 12 }}>
-      {other.photo && <PestPhotoThumb photo={other.photo} />}
-      <div style={{ minWidth: 0 }}><strong style={{ fontWeight: 600 }}>{other.name}</strong><div>{other.difference}</div></div>
-    </div>)}
-  </section>;
-}
 
 // One problem, opened over the stop: its pictures, how to tell it, what to check, what it is confused with.
 function ProblemSheet({ problem, request, onClose, D }) {
@@ -39,10 +28,10 @@ function ProblemSheet({ problem, request, onClose, D }) {
   }, [load]);
   const { entry, failed } = state;
   return <StopSheet title={problem.name} onClose={onClose} D={D}>
-    <div style={{ fontSize: 16 }}>
+    <div className="space-y-5 text-16 text-zinc-900">
       {failed && <div role="alert"><p style={{ margin: '0 0 12px' }}>This did not load.</p><button type="button" onClick={() => load()} style={D.action}>Try again</button></div>}
       {!entry && !failed && <p role="status">Loading…</p>}
-      {entry && <><EntryBody entry={entry} /><LookAlikes items={entry.lookAlikes} D={D} /></>}
+      {entry && <PestFacts entry={entry} name={problem.name} />}
     </div>
   </StopSheet>;
 }

@@ -278,6 +278,27 @@ function Block({ block }) {
   );
 }
 
+// The points of a list one by one, a numbered one with its number. Anything else is one point.
+function pointsOf(block, at) {
+  if (!block.items) return [<Block key={at} block={block} />];
+  return block.items.map((item, i) => (
+    <React.Fragment key={`${at}-${i}`}>
+      <Block block={{ type: "p", text: item.number ? `${item.number}. ${item.text}` : item.text }} />
+      <Sublists sublists={item.sublists} />
+    </React.Fragment>
+  ));
+}
+
+/** The text cut at its headings, for a screen that gives each its own card: [heading, [point, ...]]. Text before the first heading has none. */
+export function markdownSections(markdown) {
+  const sections = [["", []]];
+  parseBlocks(markdown).forEach((block, at) => {
+    if (block.type === "h") sections.push([block.text.replace(/[*`]/g, ""), []]);
+    else if (block.type !== "hr") sections[sections.length - 1][1].push(...pointsOf(block, at));
+  });
+  return sections.filter(([heading, points]) => heading || points.length);
+}
+
 export default function SafeMarkdown({ markdown, className = "", style }) {
   const blocks = parseBlocks(markdown);
   return (
