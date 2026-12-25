@@ -1339,6 +1339,13 @@ any case). Any other value, `any` or none applies no time-of-day filter. Before
 2026-11-07 any string passed through: an unknown value filtered like `afternoon`
 and, because the slot cache key carries it, forced a fresh list build on every new
 value. The estimate page sends no `timeOfDay`.
+An estimate that sells the $75 same-day fee on a dead rodent job (owner 2026-12-24) is for one
+day, the day the customer contacted us. For its one-time choice, `available-slots` holds
+only that day's times (none once it has passed; no new field), and
+`PUT /api/estimates/:token/accept` with a visit on any other day answers `409 { error, code: 'SAME_DAY_FEE_OTHER_DAY' }`,
+where `error` names the day and says to contact the office. Nothing is booked or charged,
+and the page shows `error` as it does for its other coded refusals. Any other estimate:
+byte-identical.
 `/book`'s self-booking offers (`/api/booking/availability`, `/find-slots`,
 the `/capture-intent` revalidation, public re-service, and inspection
 booking) evaluate the new visit at every position in the technician's route,

@@ -3346,7 +3346,6 @@ async function getSlotDebug(estimateId, userOpts = {}) {
   // Mirrors the live path's config read so this debug surface's dayEndHour
   // reflects what the customer is actually offered (Codex r1 P2 on #4663).
   await refreshCustomerBookingWindowConfig();
-
   const estimate = await db('estimates').where({ id: estimateId }).first();
   if (!estimate) {
     const err = new Error('estimate not found');
