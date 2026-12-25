@@ -40,6 +40,7 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/FieldNotices.jsx',
   'pages/admin/toDo/ToDoRows.jsx',
   'pages/admin/board/BoardRoster.jsx',
+  'pages/admin/board/OutToday.jsx',
   'pages/admin/board/TechnicianSheet.jsx',
   'pages/admin/followUps/FollowUpLists.jsx',
   'pages/admin/gates/EntranceForms.jsx',

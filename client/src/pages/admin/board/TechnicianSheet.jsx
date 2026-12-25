@@ -4,12 +4,12 @@
 import { useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import useStaffMessageLink from '../../../components/admin/useStaffMessageLink';
-import TechOutSection from '../../../components/dispatch/TechOutSection';
 import { InfoSheet, OpenRow, RowCard } from '../../../components/protocols/SheetRows';
 import { formatTimeWindow } from '../../../components/schedule/timeWindow';
 import { ActionFeedback, buttonStyles } from '../../../components/ui';
 import { adminFetch } from '../../../utils/admin-fetch';
 import useOfficeList from '../followUps/useOfficeList';
+import OutToday from './OutToday';
 import { OVER, byTime, customerOf, doing, oldGps, stopOf, street, useClock } from './whereabouts';
 
 const readTechnician = (id) => adminFetch(`/admin/dispatch/techs/${id}`);
@@ -29,7 +29,7 @@ function Reach({ tech, phone }) {
 
 function Now({ tech, stop, onOpenJob }) {
   const old = oldGps(tech, useClock());
-  const place = stop && `${tech.out_today ? 'Still at ' : ''}${[stop.customer_name, street(stop)].filter(Boolean).join(', ')}`;
+  const place = stop && [stop.customer_name, street(stop)].filter(Boolean).join(', ');
   return (
     <RowCard title="Now">
       <OpenRow name={doing(tech)} onOpen={stop ? () => onOpenJob(stop.id) : undefined}
@@ -45,27 +45,34 @@ function comingStops(jobs, tech, stop, route = []) {
   return coming.sort(coming.every((job) => place.has(job.id)) ? (a, b) => place.get(a.id) - place.get(b.id) : byTime);
 }
 
+function Stops({ title, stops, onOpenJob }) {
+  if (!stops.length) return null;
+  return (
+    <RowCard title={title}>
+      {stops.map((job) => (
+        <OpenRow key={job.id} name={customerOf(job)} value={formatTimeWindow(job.window_start, job.window_end) || 'Any time'} onOpen={() => onOpenJob(job.id)} />
+      ))}
+    </RowCard>
+  );
+}
+
 export default function TechnicianSheet({ tech, jobs, jobsById, onOpenJob, onAbsenceChanged, onClose }) {
   // Read again when one of their stops comes, goes or changes.
-  const stops = jobs.filter((job) => job.technician_id === tech.id).map((job) => [job.id, job.status, job.window_start].join(' ')).join();
-  const { data, failed, read } = useOfficeList(useCallback(() => readTechnician(tech.id), [tech.id]), stops);
+  const theirs = jobs.filter((job) => job.technician_id === tech.id).map((job) => [job.id, job.status, job.window_start].join(' ')).join();
+  const { data, failed, read } = useOfficeList(useCallback(() => readTechnician(tech.id), [tech.id]), theirs);
   const stop = stopOf(tech, jobsById.get(tech.current_job_id));
+  const isOut = tech.out_today;
   // An order from before a failed read may be old.
-  const next = comingStops(jobs, tech, stop, failed ? [] : data?.route);
-  const missing = [!data && 'phone number', next.length > 1 && 'order of the stops'].filter(Boolean).join(' and ');
+  const coming = comingStops(jobs, tech, stop, failed ? [] : data?.route);
+  const missing = [!data && 'phone number', coming.length > 1 && 'order of the stops'].filter(Boolean).join(' and ');
+  const stops = <Stops key="stops" title={isOut ? 'Stops' : 'Next'} stops={coming} onOpenJob={onOpenJob} />;
+  const out = <OutToday key="out" tech={tech} onChanged={onAbsenceChanged} />;
   return (
     <InfoSheet title={tech.name} swipeToClose={false} onClose={onClose}>
       <Reach tech={tech} phone={data?.phone} />
       {failed && missing && <ActionFeedback error onRetry={read}>The {missing} did not load.</ActionFeedback>}
-      <Now tech={tech} stop={stop} onOpenJob={onOpenJob} />
-      {next.length > 0 && (
-        <RowCard title="Next">
-          {next.map((job) => (
-            <OpenRow key={job.id} name={customerOf(job)} value={formatTimeWindow(job.window_start, job.window_end) || 'Any time'} onOpen={() => onOpenJob(job.id)} />
-          ))}
-        </RowCard>
-      )}
-      <TechOutSection techId={tech.id} techName={tech.name} onChanged={() => onAbsenceChanged()} />
+      {(stop || !isOut) && <Now tech={tech} stop={stop} onOpenJob={onOpenJob} />}
+      {isOut ? [out, stops] : [stops, out]}
     </InfoSheet>
   );
 }
