@@ -17,14 +17,15 @@ export async function downloadSopPdf(path) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
-// pdfUrl as the server states it, /api prefix included.
-export function useSopDownload() {
+// pdfUrl as the server states it, /api prefix included. `onMessage` tells the page too, for a download that fails after its pop-up closes.
+export function useSopDownload(onMessage) {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const say = (text) => { setMessage(text); onMessage?.(text); };
   const download = async (pdfUrl) => {
-    setSaving(true); setMessage("");
+    setSaving(true); say("");
     try { await downloadSopPdf(pdfUrl.replace(/^\/api/, "")); }
-    catch { setMessage(DOWNLOAD_ERROR); }
+    catch { say(DOWNLOAD_ERROR); }
     finally { setSaving(false); }
   };
   return { saving, message, download };

@@ -18,26 +18,16 @@ function Visit() {
 }
 afterEach(() => { cleanup(); unmounted.mockClear(); window.history.replaceState({}, '', '/'); });
 
-function renderShell(path = '/admin/today', documentsAvailable = false) {
+function renderShell(path = '/admin/today') {
   return render(<TechNavigationLock><MemoryRouter initialEntries={[path]}><Routes>
-    <Route path="/admin/today" element={<TechFieldShell techName="Fixture Tech" documentsAvailable={documentsAvailable} />}>
+    <Route path="/admin/today" element={<TechFieldShell techName="Fixture Tech" documentsAvailable={false} />}>
       <Route index element={<div>Route content</div>} />
       <Route path="tools" element={<div>Tools content</div>} />
       <Route path="more" element={<div>More content</div>} />
       <Route path="protocols" element={<div>Protocols content</div>} />
-      <Route path="documents" element={<div>Protected staff documents</div>} />
     </Route>
   </Routes></MemoryRouter></TechNavigationLock>);
 }
-
-it.each(['/admin/today/documents', '/admin/today/documents/', '/ADMIN/TODAY/DOCUMENTS/'])('keeps documents gated at %s', (path) => {
-  const mounted = renderShell(path);
-  expect(screen.getByText('Staff documents are unavailable.')).toBeInTheDocument();
-  expect(screen.queryByText('Protected staff documents')).not.toBeInTheDocument();
-  mounted.unmount();
-  renderShell(path, true);
-  expect(screen.getByText('Protected staff documents')).toBeInTheDocument();
-});
 
 it.each([
   ['/admin/today/', 'Today', false], ['/ADMIN/TODAY/', 'Today', false],

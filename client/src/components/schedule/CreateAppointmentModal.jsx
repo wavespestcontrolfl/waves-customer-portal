@@ -1804,15 +1804,18 @@ const MODAL_MODE_TABS = [
   { id: 'appointment', label: 'Appointment' },
   { id: 'reminder', label: 'Reminder / Drive-By' },
 ];
+const BLOCK_TAB = { id: 'block', label: 'Block' };
 
-function ScheduleModalModeTabs({ modalMode, disabled, onSelect }) {
+// Block leaves this form, so it is offered only until something is chosen.
+function ScheduleModalModeTabs({ modalMode, disabled, onSelect, onBlockTime, chosen }) {
+  const canBlock = onBlockTime && !chosen.some(Boolean);
   return (
     <div
       role="tablist"
       aria-label="New schedule item type"
       style={{
         display: 'grid',
-        gridTemplateColumns: '1fr 1fr',
+        gridTemplateColumns: canBlock ? 'auto auto auto' : '1fr 1fr',
         gap: 6,
         padding: 4,
         marginBottom: 14,
@@ -1821,7 +1824,7 @@ function ScheduleModalModeTabs({ modalMode, disabled, onSelect }) {
         background: D.bg,
       }}
     >
-      {MODAL_MODE_TABS.map((tab) => {
+      {(canBlock ? [...MODAL_MODE_TABS, BLOCK_TAB] : MODAL_MODE_TABS).map((tab) => {
         const active = modalMode === tab.id;
         return (
           <button
@@ -1830,10 +1833,10 @@ function ScheduleModalModeTabs({ modalMode, disabled, onSelect }) {
             role="tab"
             aria-selected={active}
             disabled={disabled}
-            onClick={() => onSelect(tab.id)}
+            onClick={() => (tab === BLOCK_TAB ? onBlockTime() : onSelect(tab.id))}
             style={{
               minHeight: 44,
-              padding: '8px 4px',
+              padding: tab === BLOCK_TAB ? '8px 14px' : '8px 4px',
               borderRadius: 7,
               border: active ? `1px solid ${D.border}` : '1px solid transparent',
               background: active ? D.card : 'transparent',
@@ -6046,7 +6049,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           <ScheduleModalModeTabs
             modalMode={modalMode}
             disabled={closeDisabled}
-            onSelect={setModalMode}
+            onSelect={setModalMode} onBlockTime={reminderConfig.onBlockTime} chosen={[selectedCustomer, showQuickAdd, ...services]}
           />
         )}
 

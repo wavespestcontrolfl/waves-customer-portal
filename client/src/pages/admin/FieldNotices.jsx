@@ -13,8 +13,6 @@ import { useTechNavigationLock } from "../../components/tech/TechNavigationLock"
 import useTruckKit from "../../components/tech/useTruckKit";
 import "../../components/tech/tech-field.css";
 
-const BASE = "/admin/today";
-
 // A failed read keeps a known line and never says "no line": see TechHomePage's fetchTechLine.
 function useTechLine() {
   const [line, setLine] = useState({ unknown: true });
@@ -88,8 +86,8 @@ export default function FieldNotices({ onVisitMoved, today, onToday }) {
       <ClockLine services={mine} />
       <TechNoticeFeed laterLine={<NoticeLine total={notices.total + unfinished} open={open} onToggle={() => setOpen(!open)} />} collapsed={!open} onCount={setNotices} techLine={techLine} onReplySending={lock?.setNavigationBusy} navigationBusy={busy} onVisitMoved={onVisitMoved} />
       <UnfinishedVisits collapsed={!open} onCount={setUnfinished} onDay={onToday} busy={busy} />
-      <OnboardingCard available={documentsAvailable === true} base={BASE} />
-      <TechTruckCheckCard kit={truck.data} base={BASE} />
+      <OnboardingCard available={documentsAvailable === true} />
+      <TechTruckCheckCard kit={truck.data} />
       <TimecardSignoffCard techName={user?.name} />
     </div>
   );

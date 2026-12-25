@@ -1,8 +1,7 @@
 // admin-ui-standard: v1
 import { Fragment, useState } from "react";
 import { ChevronRight } from "lucide-react";
-import { BrandLogo } from "../../components/admin/BrandLogo";
-import { makerLogo } from "../../lib/makerBrands";
+import EquipmentPicture from "../../components/EquipmentPicture";
 import ProductPhoto from "../../components/ProductPhoto";
 import { Button, Card, Field, Select, cn } from "../../components/ui";
 import EquipmentListFilters, { matchesEquipmentSearch, vehicleLabel } from "./EquipmentListFilters";
@@ -99,12 +98,6 @@ function usageText(e) {
 }
 
 // One line per item, laid out as on Inventory; a tap opens the rest of what is stored, and Edit for the office.
-// The item's stock picture; until it has one, its maker's logo in the same space.
-function EquipmentPicture({ item: e }) {
-  return <span className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-md border border-zinc-200 bg-white">
-      {e.photoUrl ? <ProductPhoto url={e.photoUrl} size={64} /> : <BrandLogo name={e.make || e.name} logo={makerLogo(e.make || e.name)} size="lg" />}
-    </span>;
-}
 function EquipmentRow({ item: e, canEdit, saving, expanded, onToggle, onEdit }) {
   const attention = attentionText(e);
   const usage = usageText(e);

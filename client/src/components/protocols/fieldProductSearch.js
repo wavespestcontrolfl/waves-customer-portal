@@ -2,7 +2,7 @@
 // can open a product. Keep grades, decimals and formulation codes distinct.
 const norm = s => String(s || "").toLowerCase().trim().replace(/[?]+$/, "").replace(/\s+/g, " ");
 const intent = /\b(?:what(?:'s| is)|show me|how much|mix(?:ing)?|rates?|dos(?:age|e)|label|sds|msds|safety|ppe)\b/g;
-const withoutIntent = s => norm(s.replace(intent, " "));
+export const withoutIntent = s => norm(norm(s).replace(intent, " "));
 const includesName = (query, name) => (" " + query + " ").includes(" " + name + " ");
 
 export function productSearch(products, query) {

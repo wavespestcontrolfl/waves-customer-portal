@@ -13,6 +13,7 @@
 const db = require('../models/db');
 const { fitAction, fullName } = require('./admin-alert-names');
 const { customerDuplicatePairs } = require('./duplicate-pairs');
+const { duplicateButtons } = require('./duplicate-alert-buttons');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
 const { etDateString, addETDays, formatETDayDate, dateOnlyString } = require('../utils/datetime-et');
 
@@ -27,8 +28,8 @@ const money = (value) => `$${Number(value).toLocaleString('en-US', { minimumFrac
 const isTest = (name) => INTERNAL_TEST_CUSTOMERS.includes(name.toLowerCase());
 const customerLink = (id) => `/admin/customers?customerId=${id}`;
 
-function item({ id, area, name, templates, why, link, subject, doneWhen, refs }) {
-  const spec = { area, severity: 'needs-you', who: 'person', action: fitAction(area, name, templates), why, link, subject, doneWhen };
+function item({ id, area, name, templates, why, link, subject, doneWhen, refs, buttons }) {
+  const spec = { area, severity: 'needs-you', who: 'person', action: fitAction(area, name, templates), why, link, subject, doneWhen, ...(buttons ? { buttons } : {}) };
   return { id, spec, metadata: refs };
 }
 
@@ -51,7 +52,7 @@ function customerItem(pair) {
     id: pair.id, area: 'Customers', name: names[0],
     templates: [...(sameName ? [] : [(who) => `${who} and ${names[1]} may be one customer`]), (who) => `${who} may be in twice`],
     why: whyOf(pair), link: '/admin/customers/duplicates', subject: { type: 'customer', id: String(pair.winner.id) },
-    doneWhen: 'pair_answered', refs: { duplicateCustomerIds: pair.id.split(':') },
+    doneWhen: 'pair_answered', refs: { duplicateCustomerIds: pair.id.split(':') }, buttons: duplicateButtons(pair),
   });
 }
 
@@ -159,7 +160,7 @@ const LIMITED = [
 const dailyLimit = { rings: DAILY_LIMIT, prefixes: LIMITED.map(({ prefix }) => prefix) };
 
 const DUPLICATE_KINDS = [
-  { prefix: 'customer-duplicate:', category: 'customer', load: loadCustomers, backlog: true, done: 'Merged, or marked as not a duplicate',
+  { prefix: 'customer-duplicate:', category: 'customer', load: loadCustomers, backlog: true, done: 'Merged, tied to one home, or marked as not a duplicate',
     group: group('Customers', 'possible duplicate to review', 'possible duplicates to review', '/admin/customers/duplicates') },
   ...LIMITED.map((kind) => ({ ...kind, backlog: true, dailyLimit })),
 ];

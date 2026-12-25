@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-// The office list of Pest ID photos on the Protocols tab. Technicians see one only after the owner approves it here.
+// The office list of Pest ID photos on the SOPs tab. Technicians see one only after the owner approves it here.
 import React, { useCallback, useEffect, useState } from "react";
 import { adminFetch } from "../../lib/adminFetch";
 import { MobileCreateAction } from "../admin/AdminMobileActionSlot";
@@ -44,7 +44,7 @@ export default function PestPhotoLibrary() {
   return <Card className="mt-4">
     <CardHeader className="flex items-center justify-between gap-3"><CardTitle>Pest ID photos</CardTitle>{data?.canDecide && <MobileCreateAction onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setAdding(true); }}>+ Add a photo</MobileCreateAction>}</CardHeader>
     <CardBody className="space-y-4">
-      {error && <ActionFeedback error action={<Button onClick={load}>Retry</Button>}>{error}</ActionFeedback>}
+      {error && <ActionFeedback error onRetry={load}>{error}</ActionFeedback>}
       {data && !data.photos.length && <p className="m-0 text-ui-body text-ink-secondary">No photos yet.</p>}
       {data?.photos.map((photo) => <Row key={photo.id} photo={photo} canDecide={data.canDecide} busy={busy} act={act} />)}
     </CardBody>

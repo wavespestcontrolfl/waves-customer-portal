@@ -233,7 +233,7 @@ describe('Field product reference', () => {
     }
     const result = await callPrograms({ productId });
     expect(result.headers['Cache-Control']).toContain('no-store');
-    expect(result.json.mock.calls[0][0].products).toEqual([{ product: 'Training A', formulation: 'liquid', epa: '123-456',
+    expect(result.json.mock.calls[0][0].products).toEqual([{ id: productId, product: 'Training A', formulation: 'liquid', epa: '123-456',
       labelUrl: 'https://portal.wavespestcontrol.com/labels/training-a.pdf', sdsUrl: null, directions: [] }]);
   });
 

@@ -226,44 +226,6 @@ html[data-glass-theme] .staff-document-reader-body .field-section-heading {
   overflow-wrap: anywhere;
 }
 
-/* Only the controls around the issued document follow the technician theme.
-   Shared office components supply inline styles. Keep paper and print untouched. */
-@media screen {
-  .tech-field .staff-document-reader { gap: 14px; }
-  .tech-field .staff-document-reader-chrome,
-  .tech-field .staff-document-reader-actions > :is(section, form, div) {
-    background: var(--tf-surface) !important;
-    border-color: var(--tf-line) !important;
-    border-radius: 14px !important;
-    color: var(--tf-body);
-    padding: 16px !important;
-    overflow-wrap: anywhere;
-  }
-  .tech-field .staff-document-reader-chrome { border-left-color: var(--tf-ocean) !important; }
-  .tech-field .staff-document-reader-chrome > div:first-child > span,
-  .tech-field .staff-document-reader .waves-field-no-print :is(h2, label, summary) { color: var(--tf-ink) !important; }
-  .tech-field .staff-document-reader-chrome summary { min-height: 48px; box-sizing: border-box; }
-  .tech-field .staff-document-reader-chrome nav a {
-    display: inline-flex; align-items: center; min-height: 48px; max-width: 100%; padding: 6px 12px !important; box-sizing: border-box;
-    border: 1px solid var(--tf-line); border-radius: 10px; background: var(--tf-subtle);
-    color: var(--tf-ocean) !important; text-decoration: none !important; font-weight: 600;
-  }
-  .tech-field .staff-document-reader .waves-field-no-print :is(input:not([type="checkbox"]), select, textarea, button) {
-    min-height: 48px !important; border-radius: 10px !important; border-color: var(--tf-line-strong) !important;
-    background: var(--tf-surface) !important; color: var(--tf-ink) !important;
-  }
-  .tech-field .staff-document-reader .waves-field-no-print :is(input, select, textarea) { font-size: 16px !important; }
-  .tech-field .staff-document-reader-actions label:has(input[type="checkbox"]) { min-height: 48px; flex-wrap: nowrap !important; }
-  .tech-field .staff-document-reader-actions input[type="checkbox"] { flex-shrink: 0; accent-color: var(--tf-ocean) !important; }
-  .tech-field .staff-document-reader .staff-document-reader-actions :is(button[type="submit"], button.staff-record-complete) {
-    background: var(--tf-gold) !important; border-color: var(--tf-gold-border) !important; color: var(--tf-gold-ink) !important;
-    font-weight: 700 !important; width: 100%;
-  }
-  .tech-field .staff-document-reader-actions .staff-name-error { color: var(--tfx-red) !important; }
-  .tech-field .staff-document-reader-actions section > p:not([role="alert"]) { color: var(--tf-muted) !important; background: transparent !important; }
-  .tech-field .staff-document-reader .waves-field-no-print :focus-visible { outline: 2px solid var(--tf-ocean); outline-offset: 2px; }
-}
-
 @media screen and (max-width: 700px) {
   .staff-document-reader {
     gap: 16px;

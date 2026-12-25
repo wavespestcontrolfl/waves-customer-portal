@@ -1,3 +1,0 @@
-[
-  {"id":"f8530fa37bf72f027c3ad215","module":"shared admin","ui":{"file":"client/src/components/schedule/MobileDispatchList.jsx","line":939,"handler":"useWeekList"},"operation":{"method":"GET","endpoint":"/admin/schedule/week","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"yX1vyfRKe7oF1rTYh3Om3siLRcOf-e_iSpdHtipvRjo","exception":{"review":"Phone Schedule Week list: its existing read of the week.","reason":"Read only (GET /admin/schedule/week), moved unchanged from MobileDispatchList into its useWeekList hook. No Intelligence Bar support is claimed."}}
-]

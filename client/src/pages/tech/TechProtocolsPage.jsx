@@ -24,7 +24,9 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { useTechBasePath } from '../../components/tech/techBasePath';
-import { PestPhoto } from '../../components/protocols/PestPhotos';
+import { ChevronRight } from 'lucide-react';
+import { PestPhotoSheet } from '../../components/protocols/PestPhotos';
+import { Card } from '../../components/ui';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -159,7 +161,7 @@ export default function TechProtocolsPage() {
       ) : items.length === 0 ? (
         <p className="tf-muted tf-proto-empty">{activeTab === 'photos' ? 'No photos yet.' : `No ${activeTab} for this filter.`}</p>
       ) : activeTab === 'photos' ? (
-        <PhotoGrid photos={items} referencePath={`${techBase}/reference`} />
+        <PhotoList photos={items} referencePath={`${techBase}/reference`} />
       ) : activeTab === 'scripts' ? (
         <ScriptList scripts={items} />
       ) : (
@@ -169,11 +171,24 @@ export default function TechProtocolsPage() {
   );
 }
 
-function PhotoGrid({ photos, referencePath }) {
+function PhotoList({ photos, referencePath }) {
+  const [open, setOpen] = useState(null);
   return (
-    <div className="protocol-glance-root tf-stack">
-      {photos.map((card) => <PestPhoto key={card.id} card={card} referencePath={referencePath} />)}
-    </div>
+    <Card className="overflow-hidden">
+      <ul className="m-0 list-none p-0" aria-label="Photos">
+        {photos.map((card) => (
+          <li key={card.id} className="border-t border-hairline border-zinc-200 first:border-t-0">
+            <button type="button" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setOpen(card); }}
+              className="flex min-h-[72px] w-full items-center gap-3 border-0 bg-transparent p-2 pr-4 text-left text-16 font-medium text-zinc-900 u-focus-ring">
+              <img src={card.photoUrl} alt="" loading="lazy" className="size-14 shrink-0 rounded-[10px] object-cover" />
+              <span className="min-w-0 flex-1">{card.name}</span>
+              <ChevronRight size={18} aria-hidden className="shrink-0 text-ink-secondary" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {open && <PestPhotoSheet card={open} referencePath={referencePath} onClose={() => setOpen(null)} />}
+    </Card>
   );
 }
 

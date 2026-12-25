@@ -46,7 +46,7 @@ it("shows a text to the technician's line, a due truck check, a document to sign
   answers["/timetracking/pending-signoff"] = { pending: true, weekStart: "2026-12-14", weekly: { week_start: "2026-12-14", total_shift_minutes: 2400 } };
   show();
   expect(await screen.findByText("Gate is open")).toBeInTheDocument();
-  expect(await screen.findByRole("link", { name: "Check" })).toHaveAttribute("href", "/admin/today/truck-check");
+  expect(await screen.findByRole("link", { name: "Check" })).toHaveAttribute("href", "/admin/dispatch?tab=truck&check=1");
   expect(await screen.findByRole("link", { name: "Open" })).toBeInTheDocument();
   expect(await screen.findByRole("button", { name: "Sign" })).toBeInTheDocument();
 });

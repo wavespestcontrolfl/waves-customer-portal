@@ -1,8 +1,12 @@
 // admin-ui-standard: v1
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { X, Trash2 } from "lucide-react";
 import { Button, Dialog, DialogBody, DialogHeader, DialogTitle, Input, Select, UiSurface } from "../ui";
 import { getAdminAuthToken } from "../../lib/adminAuth";
+import { parseHHMMToMin } from "../../lib/arrivalWindowDisplay";
+import { etNowMinutes, isETToday } from "../../lib/timezone";
+import { minsToHHMM } from "./inlineReminders";
+import { NOT_OCCUPYING, occupiedRange } from "./openHours";
 
 const REMINDER_OPTIONS = [
   { value: "15", label: "15 min before (phone + bell)" },
@@ -75,8 +79,24 @@ function UpcomingBlocksSection({ loading, blocks, deletingId, onDelete }) {
   );
 }
 
+// The form's first half hour: from the open hour that was tapped, the end of the stop whose Block button opened it, or
+// 2:00 PM. Opened from an hour or a stop, it goes past time that is gone and past visits that hold the person picked,
+// unassigned ones too: the server refuses those.
+function firstWindow(stop, technicianId, visits, date) {
+  let start = parseHHMMToMin(stop?.openHour) ?? occupiedRange(stop)?.[1] ?? 14 * 60;
+  if (stop) {
+    if (isETToday(date)) start = Math.max(start, (Math.floor(etNowMinutes() / 15) + 1) * 15);
+    const held = visits
+      .filter((visit) => (visit.technicianId || technicianId) === technicianId && !NOT_OCCUPYING.has(visit.status))
+      .map(occupiedRange).filter(Boolean).sort(([a], [b]) => a - b);
+    for (const [from, to] of held) if (from < start + 30 && to > start) start = to;
+  }
+  return [start, start + 30].map((at) => minsToHHMM(Math.min(at, 23 * 60 + 59)));
+}
+
+// `stop`: the visit whose Block button opened this, `{ openHour, technicianId }` for a tapped hour, or none. `visits`: that day's.
 export default function ScheduleBlockModal({
-  open,
+  open, stop, visits = [],
   onClose,
   onChanged,
   defaultDate,
@@ -90,20 +110,20 @@ export default function ScheduleBlockModal({
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [error, setError] = useState("");
-  const [technicianId, setTechnicianId] = useState("");
+  const [technicianId, setTechnicianId] = useState(stop?.technicianId || "");
   const [title, setTitle] = useState("");
   const [date, setDate] = useState(defaultDate || "");
-  const [startTime, setStartTime] = useState("14:00");
-  const [endTime, setEndTime] = useState("14:30");
+  // The half hour follows the person picked, until a time is typed.
+  const [typed, setTyped] = useState(null);
+  const free = useMemo(() => firstWindow(stop, technicianId, visits, defaultDate), [technicianId]);
+  const [startTime, endTime] = typed || free;
   const [reminderMinutes, setReminderMinutes] = useState("15");
   const [notes, setNotes] = useState("");
 
   useEffect(() => {
     if (!open) return;
     setDate(defaultDate || "");
-    if (!technicianId && activeStaff.length > 0) {
-      setTechnicianId(activeStaff[0].id);
-    }
+    if (!technicianId && activeStaff.length > 0) setTechnicianId(activeStaff[0].id);
     setError("");
     let cancelled = false;
     async function load() {
@@ -118,7 +138,7 @@ export default function ScheduleBlockModal({
           setBlocks(Array.isArray(data.blocks) ? data.blocks : []);
           if (Array.isArray(data.staff) && data.staff.length > 0) {
             setRoster(data.staff);
-            setTechnicianId((prev) => prev || data.staff[0].id);
+            setTechnicianId((prev) => (data.staff.some((person) => person.id === prev) ? prev : data.staff[0].id));
           }
         }
       } catch (err) {
@@ -280,7 +300,7 @@ export default function ScheduleBlockModal({
                   type="time"
                   required
                   value={startTime}
-                  onChange={(e) => setStartTime(e.target.value)}
+                  onChange={(e) => setTyped([e.target.value, endTime])}
                 />
               </div>
               <div className="min-w-0">
@@ -292,7 +312,7 @@ export default function ScheduleBlockModal({
                   type="time"
                   required
                   value={endTime}
-                  onChange={(e) => setEndTime(e.target.value)}
+                  onChange={(e) => setTyped([startTime, e.target.value])}
                 />
               </div>
             </div>

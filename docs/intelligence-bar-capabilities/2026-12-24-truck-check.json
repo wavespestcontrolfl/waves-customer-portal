@@ -1,0 +1,3 @@
+[
+  {"id":"29d224c9c4044f2d7ab7513d","module":"truck","ui":{"file":"client/src/pages/admin/truck/TruckCheck.jsx","line":38,"handler":"submit"},"operation":{"method":"POST","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"GPx8g0q03gxauqMOTuieQ6CJxEk6KhOQD47p61gBf7g","exception":{"review":"client/src/pages/admin/truck/TruckCheck.test.jsx; server/tests/tech-truck-check-routes.test.js; docs/design/decisions/2026-12-24-truck-check-on-truck.md","reason":"POST /tech/truck-check, moved from the Truck check page. Only the person at the truck can say what is on it."}}
+]

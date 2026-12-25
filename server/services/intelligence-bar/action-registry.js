@@ -49,6 +49,7 @@ const MODULES = [
   ['estimate-tools', 'ESTIMATE_TOOLS', 'executeEstimateTool'],
   ['customer-lifecycle-tools', 'CUSTOMER_LIFECYCLE_TOOLS', 'executeCustomerLifecycleTool'],
   ['history-tools', 'HISTORY_TOOLS', 'executeHistoryTool'],
+  ['customer-history-tools', 'CUSTOMER_HISTORY_TOOLS', 'executeCustomerHistoryTool'],
   ['ops-tools', 'OPS_TOOLS', 'executeOpsTool'],
   ['sentry-ops-tools', 'SENTRY_OPS_TOOLS', 'executeSentryOpsTool'],
   ['cloudflare-ops-tools', 'CLOUDFLARE_OPS_TOOLS', 'executeCloudflareOpsTool'],

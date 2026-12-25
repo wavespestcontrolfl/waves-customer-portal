@@ -1361,7 +1361,7 @@ describeDb('pin check after a visit (PostgreSQL)', () => {
 
     test('executeMerge retires the loser suggestion before its sweep', () => {
       const source = require('fs').readFileSync(require('path').join(__dirname, '../services/customer-dedupe.js'), 'utf8');
-      expect(source).toMatch(/await retirePinSuggestionsBeforeSweep\(trx, loser\.id\);\s*const fks = await customerFkColumns\(trx\);/);
+      expect(source).toMatch(/await retirePinSuggestionsBeforeSweep\(trx, loser\.id\);\s*await require\('\.\/home-people'\)\.endTiesBeforeMerge\(trx, winnerId, loserId\);\s*for \(const \{[^}]*\} of await customerFkColumns\(trx\)\)/);
     });
   });
 

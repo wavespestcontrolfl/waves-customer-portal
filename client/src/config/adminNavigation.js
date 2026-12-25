@@ -109,7 +109,7 @@ export const ADMIN_NAV_ITEMS = {
     id: "staff",
     path: "/admin/timetracking",
     label: "Staff",
-    keywords: ["time tracking", "timesheets", "team", "recruiting", "hiring", "careers"],
+    keywords: ["time tracking", "timesheets", "team", "staff documents", "policies", "recruiting", "hiring", "careers"],
     icon: Clock,
   },
   services: {
@@ -522,7 +522,7 @@ const MOBILE_BUSINESS_GROUPS = [
 const TECH_SCHEDULE_LINKS = [
   { id: "scheduleTruck", path: "/admin/dispatch?tab=truck", label: "Truck", icon: Truck },
   { id: "scheduleScoreboard", path: "/admin/dispatch?tab=scoreboard", label: "Scoreboard", icon: Star },
-  { id: "scheduleProtocols", path: "/admin/dispatch?tab=protocols", label: "Protocols", icon: ClipboardList },
+  { id: "scheduleProtocols", path: "/admin/dispatch?tab=protocols", label: "SOPs", icon: ClipboardList },
   { id: "scheduleReports", path: "/admin/dispatch?tab=reports", label: "Reports", icon: FileText },
   { id: "scheduleResources", path: "/admin/dispatch?tab=resources", label: "Resources", icon: BookOpen },
 ];

@@ -5,9 +5,6 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const documents = vi.hoisted(() => ({ available: true }));
-vi.mock("../../hooks/useStaffDocumentsAvailable", () => ({ default: () => documents.available }));
-vi.mock("../../components/staffDocuments/Library", () => ({ default: () => <div>Staff document list</div> }));
 vi.mock("../../components/tech/TechSnapId", () => ({
   default: () => <button type="button">Identify</button>,
   snapFetch: vi.fn(async (path) => (path === "/tech/answers"
@@ -23,18 +20,17 @@ const show = () => render(
     <Route index element={<FieldResourcesPanel />} />
   </Route></Routes></MemoryRouter>,
 );
-afterEach(() => { cleanup(); documents.available = true; });
+afterEach(cleanup);
 
 describe("Schedule > Resources", () => {
-  it("holds Mix, photo ID, the field links and staff documents", () => {
+  it("holds Mix, photo ID and the field links", () => {
     show();
     // Emergency numbers are in Quick Links, as in the office's Messages.
     expect(screen.queryByRole("button", { name: /^(SOS|Emergency)$/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Mix" }));
     expect(screen.getByText("Mix panel")).toBeVisible();
     expect(screen.getByRole("button", { name: "Identify" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Truck check" })).toHaveAttribute("href", "/admin/today/truck-check");
-    expect(screen.getByText("Staff document list")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Lawn Diagnostic" })).toHaveAttribute("href", "/admin/today/lawn-diagnostic");
   });
 
   it("opens a quick answer about the stop, without the commands only Today can run", async () => {
@@ -44,11 +40,5 @@ describe("Schedule > Resources", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close answer" }));
     expect(screen.getByRole("button", { name: "Customer promises" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Close stop" })).toBeNull();
-  });
-
-  it("leaves staff documents out while that feature is off", () => {
-    documents.available = false;
-    show();
-    expect(screen.queryByText("Staff document list")).toBeNull();
   });
 });

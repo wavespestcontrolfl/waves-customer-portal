@@ -1,7 +1,8 @@
 # Controlled Staff documents
 
 Policies, procedures and forms live in **Staff → Team → Documents**. Claudeopedia
-continues to hold editable knowledge. The technician reader is `/tech/documents`.
+continues to hold editable knowledge. A technician reads and signs them on the same
+page; the old field addresses open it.
 Staff tabs, document selections and version selections survive a page reload;
 clause anchors such as `#pto-accrual` open the matching procedure step on a phone.
 

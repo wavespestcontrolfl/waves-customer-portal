@@ -219,7 +219,7 @@ export default function DispatchMap({
   }
 
   return (
-    <div className="flex-1 relative min-w-0">
+    <div className="flex-1 relative min-w-0" data-own-swipe>
       <GoogleMap
         mapContainerStyle={{ width: '100%', height: '100%' }}
         center={mapCenter}

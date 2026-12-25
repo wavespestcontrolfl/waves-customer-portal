@@ -2773,6 +2773,10 @@
         "month": "Any",
         "visit_type": "Dead Rodent Removal",
         "stepsOnly": true,
+        "onSite": [
+          { "label": "Ask first", "text": "Do not open a wall or ceiling without a written OK." },
+          { "label": "Photos", "text": "What you find, and any openings rodents can use." }
+        ],
         "primary": "Dead Rodent Removal\nInspect attic, crawl, garage, wall voids, and exterior with flashlight to pinpoint the odor source\nPut on nitrile gloves; wet carcass and surrounding droppings with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag (never mix bleach with enzymes or vinegar)\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor treatment to accessible spot where carcass sat if odor remains\nInspect nearby roofline and openings for active entry points and photograph findings",
         "secondary": "Carcass inside a sealed wall or inaccessible chase: do not cut drywall without written customer approval; note full service fee still applies with one 14-day recheck\nDo not guarantee complete odor elimination; quote trapping or exclusion separately if new activity is found",
         "material_cost": "materials",
@@ -2806,6 +2810,10 @@
         "month": "Any",
         "visit_type": "Dead Rodent Removal & Sanitation",
         "stepsOnly": true,
+        "onSite": [
+          { "label": "Ask first", "text": "Do not open a wall or ceiling without a written OK." },
+          { "label": "Photos", "text": "The cleaned areas, and any openings rodents can use." }
+        ],
         "primary": "Dead Rodent Removal & Sanitation\nInspect attic, crawl, garage, wall voids, and exterior with flashlight to pinpoint the odor source\nPut on biohazard PPE: nitrile gloves and eye protection; wear a fit-tested P100 half-mask respirator (never N95) for heavy attic cleanup\nWet carcass, droppings and soiled nesting thoroughly with 1 part bleach to 9 parts water and wait 5 minutes before handling (never oversaturate above drywall ceilings)\nRemove carcass, wetted droppings and nesting by hand into contractor bags and double-bag; never sweep or vacuum dry droppings\nAfter surfaces dry, apply Biokleen Bac-Out enzyme odor treatment to the spot where the carcass sat, and to accessible soiled framing only if odor persists (never mix bleach with enzymes, vinegar, or ammonia)\nPhotograph accessible cleaned zones, document inaccessible insulation or structural limits, and inspect nearby roofline and openings for active entry points",
         "secondary": "Sold cleanup is the light scope, up to 300 sq ft: quote Rodent Sanitation separately for a larger area\nCarcass not found after the search: apply the Biokleen Bac-Out odor treatment where the smell is strongest and still do the sold cleanup; full fee applies with one 14-day recheck\nCarcass inside a sealed wall or inaccessible chase: do not cut drywall without written customer approval; note full service fee still applies with one 14-day recheck\nDo not promise complete odor elimination; tell the customer: keep clear of treated attic zones until dry; quote trapping or exclusion separately if new activity is found",
         "material_cost": "materials",

@@ -1,5 +1,9 @@
 # Tool inventory tracker (truck kit): scope
 
+> **Update 2026-12-24:** the truck check is a pop-up behind Check on Schedule's
+> Truck tab (`client/src/pages/admin/truck/TruckCheck.jsx`). Its own page in the
+> field workspace, described under PR 1, is gone.
+
 > **Update 2026-11-06:** `GATE_TRUCK_KIT` is removed. The truck check, kit keys
 > and receipt link below have been live since 2026-10-23; the text that says
 > "dark" or "behind the gate" is the original plan.

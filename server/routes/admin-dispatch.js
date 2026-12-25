@@ -916,7 +916,7 @@ router.get('/:serviceId/promises', async (req, res, next) => {
       return res.json({ available: false, promises: [] });
     }
     const include = String(req.query?.include || '').split(',').map((id) => id.trim()).filter(Boolean);
-    const { promises, total } = await VisitPromises.loadVisitPromises(db, { customerId: svc.customer_id, include });
+    const { promises, total } = await VisitPromises.loadVisitPromises(db, { customerId: svc.customer_id, include, forTechnician: isTechnicianRequest(req) });
     res.json({ available: true, promises, total });
   } catch (err) { next(err); }
 });

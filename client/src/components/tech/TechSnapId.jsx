@@ -255,7 +255,7 @@ function SaveExample({ result }) {
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState(false);
   if (!['pest', 'weed_lawn'].includes(result.category)) return null;
-  if (saved) return <p role="status" style={{ fontSize: 14 }}>Saved. Approve it in Schedule, Protocols, Pest ID photos.</p>;
+  if (saved) return <p role="status" style={{ fontSize: 14 }}>Saved. Approve it in Schedule, SOPs, Pest ID photos.</p>;
   return (
     <>
       <button type="button" className="tf-button tf-btn-outline" style={{ marginTop: 12, width: '100%' }} onClick={() => setOpen(true)}>Save example</button>

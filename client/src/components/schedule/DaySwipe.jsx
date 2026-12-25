@@ -110,7 +110,7 @@ export default function DaySwipe({ date, fresh, onSelect, warmDay, stopScope, ve
   const besideDate = beside && dayBeside(date, beside.step);
   const day = beside && readLastList(`day:${besideDate}`);
   return (
-    <div ref={boxRef} className="phone-day-swipe">
+    <div ref={boxRef} className="phone-day-swipe" data-own-swipe>
       <div ref={trackRef} className="relative">
         {children}
         {beside && (

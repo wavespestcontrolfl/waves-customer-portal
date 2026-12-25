@@ -1,0 +1,71 @@
+// admin-ui-standard: v1
+// What every SOP screen is made of: a heading over a card of rows, and the frame of a pop-up.
+import React from "react";
+import { ChevronRight } from "lucide-react";
+import { Button, Card, Sheet, SheetBody, SheetHeader, UiSurface, cn } from "../ui";
+
+const LINE = "border-t border-hairline border-zinc-200 first:border-t-0";
+const ROW = "box-border flex min-h-12 w-full items-center gap-3 border-0 bg-transparent px-4 py-2 text-left text-16 font-medium text-zinc-900 no-underline u-focus-ring";
+
+export function InfoSheet({ title, note, ariaLabel = title, swipeToClose = true, onClose, children }) {
+  return (
+    <Sheet open swipeToClose={swipeToClose} onClose={onClose} width="lg" ariaLabel={ariaLabel}>
+      <SheetHeader className="gap-3">
+        <div className="min-w-0">
+          <h2 className="m-0 break-words text-18 font-medium text-zinc-900">{title}</h2>
+          {note && <div className="text-14 text-ink-secondary">{note}</div>}
+        </div>
+        <Button variant="ghost" density="comfortable" onClick={onClose} className="shrink-0">Close</Button>
+      </SheetHeader>
+      <SheetBody>
+        <UiSurface density="comfortable" className="space-y-5 text-16 text-zinc-900">{children}</UiSurface>
+      </SheetBody>
+    </Sheet>
+  );
+}
+
+export function RowCard({ title, ordered = false, className, children }) {
+  const List = ordered ? "ol" : "ul";
+  return (
+    <section aria-label={title} className={className}>
+      <h3 className="m-0 mb-2 text-18 font-medium text-zinc-900">{title}</h3>
+      <Card className="overflow-hidden"><List className="m-0 list-none p-0">{children}</List></Card>
+    </section>
+  );
+}
+
+/** A row that opens something: a pop-up, a file with `href`, or its own `children` with `expanded`. With neither it only names
+ *  something, and can end in an `action` button. */
+export function OpenRow({ name, note, href, onOpen, action, expanded, children }) {
+  const inside = <>
+    <span className="min-w-0 flex-1 break-words">{name}{note && <span className="block text-14 font-normal text-ink-secondary u-nums">{note}</span>}</span>
+    {action}
+    {(href || onOpen) && <ChevronRight size={18} aria-hidden className={cn("shrink-0 text-ink-secondary", expanded && "rotate-90")} />}
+  </>;
+  // Safari does not focus a tapped button, and what it opens gives focus back on closing.
+  const open = (event) => { event.currentTarget.focus({ preventScroll: true }); onOpen(); };
+  return (
+    <li className={LINE}>
+      {href ? <a href={href} target="_blank" rel="noopener noreferrer" className={ROW}>{inside}</a>
+        : onOpen ? <button type="button" aria-expanded={expanded} className={ROW} onClick={open}>{inside}</button>
+          : <div className={ROW}>{inside}</div>}
+      {expanded && children}
+    </li>
+  );
+}
+
+// Lines of text. No lines: nothing shows. `ordered` numbers them.
+export default function SheetRows({ title, lines, ordered = false }) {
+  const shown = lines.filter(Boolean);
+  if (!shown.length) return null;
+  return (
+    <RowCard title={title} ordered={ordered}>
+      {shown.map((line, i) => (
+        <li key={i} className={cn("flex gap-2 px-4 py-3", LINE)}>
+          {ordered && <span className="u-nums shrink-0">{`${i + 1}.`}</span>}
+          <div className="min-w-0 flex-1 break-words">{line}</div>
+        </li>
+      ))}
+    </RowCard>
+  );
+}

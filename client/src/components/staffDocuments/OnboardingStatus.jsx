@@ -1,33 +1,28 @@
-import { useEffect, useState } from 'react';
-import { box, row, request, dateLabel } from './common';
+// admin-ui-standard: v1
+// For the office: how much of what is required at onboarding each active staff member has signed. Nothing shows while the gate
+// is off, on a failed read, or when no document is required.
+import { useState } from 'react';
+import { formatETDate } from '../../lib/timezone';
+import { OpenRow, RowCard } from '../protocols/SheetRows';
+import useStaffRead from './useStaffRead';
 
-// Admin view on the staff documents page (staff onboarding documents): for each active staff
-// member, the required documents they signed and the ones still outstanding. Renders nothing
-// while the gate is off, on a failed read, or when no document is required.
-export default function OnboardingStatus({ enabled = false }) {
-  const [team, setTeam] = useState(null);
-  useEffect(() => {
-    setTeam(null);
-    if (!enabled) return undefined;
-    const controller = new AbortController();
-    Promise.resolve(request('/onboarding/team', undefined, controller.signal))
-      .then(result => { if (!controller.signal.aborted) setTeam(result?.enabled === true ? result.technicians : null); })
-      .catch(() => { if (!controller.signal.aborted) setTeam(null); });
-    return () => controller.abort();
-  }, [enabled]);
-  const people = (team || []).filter(person => person.signed.length + person.outstanding.length > 0);
+const day = (value) => formatETDate(value, { month: 'short', day: 'numeric', year: 'numeric' });
+
+export default function OnboardingStatus({ reload, className }) {
+  const { data } = useStaffRead('/onboarding/team', reload);
+  const [open, setOpen] = useState(null);
+  const people = (data?.enabled === true ? data.technicians : []).filter(({ signed, outstanding }) => signed.length + outstanding.length > 0);
   if (!people.length) return null;
-  return <section style={box} data-testid="onboarding-status">
-    <h2 style={{ fontSize: 20, margin: 0 }}>Required at onboarding</h2>
-    <p style={{ marginTop: 4 }}>Each active staff member, with the required documents signed and still outstanding.</p>
-    <div style={{ display: 'grid', gap: 10 }}>
-      {people.map(person => <details key={person.technician_id}>
-        <summary style={{ cursor: 'pointer', padding: '6px 0' }}><strong>{person.name}</strong> · {person.signed.length} of {person.signed.length + person.outstanding.length} signed{person.outstanding.length ? ` · ${person.outstanding.length} outstanding` : ''}</summary>
-        <ul style={{ margin: '4px 0 8px' }}>
-          {person.outstanding.map(item => <li key={item.document_id}><span style={row}>Outstanding: {item.title}{item.due_at ? ` (due ${dateLabel(item.due_at)})` : ''}</span></li>)}
-          {person.signed.map(item => <li key={item.document_id}>Signed: {item.title} ({dateLabel(item.completed_at)})</li>)}
-        </ul>
-      </details>)}
-    </div>
-  </section>;
+  return (
+    <RowCard title="Signatures" className={className}>
+      {people.map(({ technician_id: id, name, signed, outstanding }) => (
+        <OpenRow key={id} name={name} note={`${signed.length} of ${signed.length + outstanding.length} signed`} expanded={open === id} onOpen={() => setOpen(open === id ? null : id)}>
+          <ul className="m-0 list-none space-y-1 px-4 pb-3 text-14 text-ink-secondary">
+            {outstanding.map((item) => <li key={item.document_id}>{item.title}: not signed{item.due_at ? `, due ${day(item.due_at)}` : ''}</li>)}
+            {signed.map((item) => <li key={item.document_id}>{item.title}: signed {day(item.completed_at)}</li>)}
+          </ul>
+        </OpenRow>
+      ))}
+    </RowCard>
+  );
 }

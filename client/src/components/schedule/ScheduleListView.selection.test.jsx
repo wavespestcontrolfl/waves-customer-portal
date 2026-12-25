@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import ScheduleListView from './ScheduleListView';
 
@@ -47,6 +47,16 @@ it('preserves row identity and partial selection when sorting, then selects and 
   fireEvent.click(header());
   expect(checkbox('Alpha')).not.toBeChecked();
   expect(checkbox('Beta')).not.toBeChecked();
+});
+
+it('reassigns every selected visit', async () => {
+  render(<ScheduleListView technicians={[{ id: 't1', name: 'Fixture Tech' }]} />); await screen.findByText('Synthetic Alpha');
+  fireEvent.click(header());
+  fireEvent.change(screen.getByDisplayValue('Choose action…'), { target: { value: 'reassign' } });
+  fireEvent.change(screen.getByDisplayValue('Unassign'), { target: { value: 't1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  const posts = () => fetch.mock.calls.filter(([url]) => String(url).includes('bulk-action')).map(([, init]) => JSON.parse(init.body));
+  await waitFor(() => expect(posts()).toEqual([{ action: 'reassign', serviceIds: ['qa-0', 'qa-1'], payload: { technicianId: 't1' } }]));
 });
 
 it('does not mark a disjoint next page selected and preserves individual cross-page selection', async () => {

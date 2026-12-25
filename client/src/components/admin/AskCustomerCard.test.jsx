@@ -133,6 +133,13 @@ it('keeps the card when the answer settled who was meant, and for the next quest
   expect(screen.getByText(CARD.name)).toBeInTheDocument();
 });
 
+it('drops the card when the answer turned out to be about somebody else', () => {
+  const task = (customer_id) => ({ taskState: 'responded', taskTarget: { customer_id } });
+  expect(show({ card: CARD }, { task: task('somebody-else') }).container).toBeEmptyDOMElement();
+  show({ card: CARD }, { task: task(CARD.customer_id) });
+  expect(screen.getByText(CARD.name)).toBeInTheDocument();
+});
+
 it('does not ask which customer beside names that are already on screen', () => {
   show({ choices: [{ customer_id: 'one', name: 'Alex Sample' }] }, { asked: [undefined, [{}]] });
   expect(screen.queryByText('Which customer?')).toBeNull();

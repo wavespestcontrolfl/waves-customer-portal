@@ -5,7 +5,8 @@
  * accept kind 'same_name' for those pairs. Technicians are refused by the
  * router-level requireAdmin (the REAL one).
  */
-jest.mock('../models/db', () => jest.fn());
+// Its one read here is the full rows for the text-permission note: nobody on this list has contacts.
+jest.mock('../models/db', () => jest.fn(() => ({ whereIn: () => ({ select: async () => [] }) })));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 // adminAuthenticate is stubbed to read the role from a header; requireAdmin is the real middleware.
 jest.mock('../middleware/admin-auth', () => {
@@ -236,4 +237,11 @@ describe('technicians cannot read or act on any of it (router-level requireAdmin
     expect(mockFindSameName).not.toHaveBeenCalled();
     expect(mockExecuteMerge).not.toHaveBeenCalled();
   });
+});
+
+test('when the text-permission check fails, every pair says it is not known', async () => {
+  require('../models/db').mockImplementationOnce(() => { throw new Error('made-up failure'); });
+  const res = await call('get', '/');
+  expect(res.status).toBe(200);
+  expect(res.body.groups[0].candidates[0].evidence.clears_text_permission).toBe('unknown');
 });

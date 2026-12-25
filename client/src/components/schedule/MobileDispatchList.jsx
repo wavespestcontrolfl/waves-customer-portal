@@ -1,26 +1,20 @@
 // admin-ui-standard: v1
-// Mobile-only scrollable list view for Dispatch.
+// The phone's Schedule: one day's visits, reminders and open hours in order.
+// The Dispatch page fetches the day (/admin/schedule?date=) and passes it in.
 //
-// Replaces the mobile time-grid calendar. Two modes:
-//   mode="day"   → single section, today's appointments.
-//                  Services come from the parent (already fetched by the
-//                  Dispatch page from /admin/schedule?date=).
-//   mode="week"  → 7 segments starting Monday of the week `date` falls in.
-//                  Fetches /admin/schedule/week?start=<ET-monday>.
-//
-// ET-anchored: "today," week anchoring, and section headers all compute
-// against America/New_York — the business is in SW Florida. No UTC.
+// ET-anchored: "today" computes against America/New_York — the business is
+// in SW Florida. No UTC.
 
-import { rangeTotals } from './rangeTotals';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, MoreHorizontal } from 'lucide-react';
-import { HoldUntilFresh, useKeepLastList, usePhoneListPosition } from '../../hooks/usePhoneListReturn';
-import { readLastList } from '../../lib/adminReadCache';
+import { ChevronDown } from 'lucide-react';
+import { HoldUntilFresh, usePhoneListPosition } from '../../hooks/usePhoneListReturn';
 import { canMarkEnRoute, canRescheduleVisit, compactDayStop } from './visitActions';
 import { Badge, buttonStyles } from '../ui';
 import { TierMark } from '../admin/TierShield';
 import { serviceColor } from '../../lib/service-colors';
-import { TIMEZONE, etDateString, etParts, isETToday, addETDays } from '../../lib/timezone';
+import { isETToday } from '../../lib/timezone';
+import { callViaBridge } from '../admin/CallBridgeLink';
+import { callFromTechLine } from './techLineCall';
 import InlineTechPicker from './InlineTechPicker';
 import DriveLine, { lateMessageVisit } from './DriveLine';
 import StockOrderRow from './StockOrderRow';
@@ -31,32 +25,12 @@ import { paidReportNotSent } from './visitInvoice';
 import { stopDirectionsHref } from '../../lib/directionsHref';
 import { interleaveMobileRows, mergeCallbackBlockReminders } from './inlineReminders';
 import { RouteReminderRow } from './InlineReminderCard';
-import { customerMessageHref } from './customerMessageHref';
+import { customerMessageHref, stopPhone } from './customerMessageHref';
 import ScheduleStatusTicker from './ScheduleStatusTicker';
 import './phoneSchedule.css';
 
-const API_BASE = import.meta.env.VITE_API_URL || '/api';
-
-function adminFetch(path) {
-  return fetch(`${API_BASE}${path}`, {
-    headers: { Authorization: `Bearer ${localStorage.getItem('waves_admin_token')}` },
-  }).then(async (r) => {
-    if (!r.ok) throw new Error(await r.text().catch(() => `${r.status}`));
-    return r.json();
-  });
-}
-
 function serviceDisplayName(service) {
   return service?.serviceTypeDisplay || service?.serviceType || '';
-}
-
-// Monday of the ET week that contains `dateStr` ('YYYY-MM-DD'). Returned
-// as the same 'YYYY-MM-DD' shape so it can go straight into the API call.
-function mondayOfETWeek(dateStr) {
-  const d = new Date(dateStr + 'T12:00:00Z');
-  const { dayOfWeek } = etParts(d);
-  const offset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek; // Sun → back 6, else back to Mon
-  return etDateString(addETDays(d, offset));
 }
 
 function parseHHMM(s) {
@@ -130,21 +104,6 @@ export function sortByWindow(services) {
     .map((x) => x.s);
 }
 
-// Week-list section header for each day: Today / Tomorrow / else weekday +
-// month-day. The day list has the date strip above it and shows none.
-function headerLabel(dateStr) {
-  if (isETToday(dateStr)) return 'Today';
-  const tomorrow = etDateString(addETDays(new Date(), 1));
-  if (dateStr === tomorrow) return 'Tomorrow';
-  const d = new Date(dateStr + 'T12:00:00Z');
-  return d.toLocaleDateString('en-US', {
-    timeZone: TIMEZONE,
-    weekday: 'long',
-    month: 'short',
-    day: 'numeric',
-  });
-}
-
 // "AT" for Alex Tech: two techs sharing a first initial still read apart.
 function techInitials(name) {
   const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
@@ -186,10 +145,23 @@ function MessageStopButton({ compact, service, onMessage, requireCustomerId, cla
       }}
       className={className}
       style={style}
-      title="Message customer"
-      aria-label={label ? `Message ${label}` : 'Message customer'}
+      title="Text customer"
+      aria-label={label ? `Text ${label}` : 'Text customer'}
     >
-      <ButtonLabel>Message</ButtonLabel>
+      <ButtonLabel>Text</ButtonLabel>
+    </button>
+  );
+}
+
+// Waves rings the office's or the technician's own phone first; each asks before it dials.
+function CallStopButton({ service, office, className, style }) {
+  const phone = stopPhone(service);
+  if (!phone) return null;
+  const name = String(service.customerName || '').trim();
+  const call = () => (office ? callViaBridge(phone, name, undefined, service.customerId) : callFromTechLine(service, phone, name));
+  return (
+    <button type="button" className={className} style={style} aria-label={name ? `Call ${name}` : 'Call customer'} onClick={call}>
+      <ButtonLabel>Call</ButtonLabel>
     </button>
   );
 }
@@ -212,7 +184,7 @@ function MapStopButton({ compact, service, className, style }) {
   );
 }
 
-function MoreStopButton({ compact, service, onOpenStopMenu, className, height }) {
+function MoreStopButton({ service, onOpenStopMenu, className, style }) {
   if (!onOpenStopMenu) return null;
   const name = String(service.customerName || '').trim();
   return (
@@ -223,11 +195,11 @@ function MoreStopButton({ compact, service, onOpenStopMenu, className, height })
         onOpenStopMenu(service);
       }}
       className={className}
-      style={compact ? { height } : { height, width: 44, flex: '0 0 44px' }}
+      style={style}
       aria-haspopup="dialog"
       aria-label={name ? `More actions for ${name}` : 'More actions'}
     >
-      <MoreHorizontal size={20} strokeWidth={2} aria-hidden />
+      <ButtonLabel>More</ButtonLabel>
     </button>
   );
 }
@@ -238,6 +210,17 @@ function MoveStopButton({ compact, service, canAssign, onReschedule, className, 
     <button type="button" className={className} style={style}
       aria-label={`Reschedule ${service.customerName || 'visit'}`} onClick={() => onReschedule(service)}>
       <ButtonLabel>Move</ButtonLabel>
+    </button>
+  );
+}
+
+// Holds time on this stop's day and technician for something that is not a visit.
+function BlockStopButton({ service, onBlockTime, className, style }) {
+  if (!onBlockTime || !canRescheduleVisit(service)) return null;
+  return (
+    <button type="button" className={className} style={style}
+      aria-label={`Block time near ${service.customerName || 'this visit'}`} onClick={() => onBlockTime(service)}>
+      <ButtonLabel>Block</ButtonLabel>
     </button>
   );
 }
@@ -374,13 +357,15 @@ const STOP_ACTION_BTN_CLASS = buttonStyles({
   variant: 'primary', density: 'comfortable', className: 'stop-action-btn flex-col shrink-0 min-h-12',
 });
 
-function stopActionFlags({ service, compact, onReschedule, onEnRoute, onBrief, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu }) {
+function stopActionFlags({ service, compact, onReschedule, onEnRoute, onBlockTime, onBrief, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu }) {
   const flags = {
     showNavigate: Boolean(service.address),
     showEnRoute: Boolean(onEnRoute) && canMarkEnRoute(service) && (!compact || isETToday(service.scheduledDate)),
     showBrief: canBrief(service, onBrief),
     showMessage: Boolean(onMessage && customerMessageHref(service, { requireCustomerId: !canAssign })),
+    showCall: Boolean(stopPhone(service)),
     showMove: Boolean(canAssign && onReschedule && canRescheduleVisit(service)),
+    showBlock: Boolean(onBlockTime && canRescheduleVisit(service)),
     showAudit: service.status === 'completed' && Boolean(onViewAudit) && Boolean(service.customerId || service.customer_id),
     showProtocol: Boolean(onProtocol),
     // Only admins with a technician list can reassign stops (P1-10: prevents
@@ -391,17 +376,30 @@ function stopActionFlags({ service, compact, onReschedule, onEnRoute, onBrief, o
   return { ...flags, hasActions: Object.values(flags).some(Boolean) };
 }
 
+// The owner's order (2026-12-24): Map, En route, Move, Block, Call, Text. Three show whole before a slide.
 function StopActionSlider(props) {
-  const { service, compact, onEdit, onReschedule, onEnRoute, onBrief, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu, onRefresh } = props;
+  const { service, compact, onReschedule, onEnRoute, onBlockTime, onBrief, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu, onRefresh } = props;
   const { showEnRoute, showAudit, showProtocol, canAssignTechnician, hasActions } = stopActionFlags(props);
   if (!hasActions) return null;
-  const btnStyle = compact ? { height: 48 } : { height: 56, gap: 2, flex: '0 0 120px', width: 120, paddingInline: 14 };
+  const btnStyle = compact ? { height: 48 } : { height: 56, gap: 2, flex: '0 0 100px', width: 100, paddingInline: 10 };
   return (
-    <div className={compact ? 'phone-stop-actions u-mobile-slider' : 'u-mobile-slider flex items-stretch gap-2 md:flex-wrap'} style={{ marginTop: 10 }}>
+    // An iPhone does not focus a tapped button, and a window that closes gives the focus back to what had it.
+    <div className={compact ? 'phone-stop-actions u-mobile-slider' : 'u-mobile-slider flex items-stretch gap-2 md:flex-wrap'} style={{ marginTop: 10 }}
+      onClickCapture={(e) => e.target.closest('button')?.focus({ preventScroll: true })}>
       <MapStopButton compact={compact} service={service} className={STOP_ACTION_BTN_CLASS} style={btnStyle} />
       <EnRouteStopButton
         service={service} compact={compact} showEnRoute={showEnRoute}
         onEnRoute={onEnRoute} className={STOP_ACTION_BTN_CLASS} btnStyle={btnStyle}
+      />
+      <MoveStopButton
+        compact={compact} service={service} canAssign={canAssign} onReschedule={onReschedule}
+        className={STOP_ACTION_BTN_CLASS} style={btnStyle}
+      />
+      <BlockStopButton service={service} onBlockTime={onBlockTime} className={STOP_ACTION_BTN_CLASS} style={btnStyle} />
+      <CallStopButton service={service} office={canAssign} className={STOP_ACTION_BTN_CLASS} style={btnStyle} />
+      <MessageStopButton
+        compact={compact} service={service} onMessage={onMessage} requireCustomerId={!canAssign}
+        className={STOP_ACTION_BTN_CLASS} style={btnStyle}
       />
       <BriefStopButton service={service} onBrief={onBrief} className={STOP_ACTION_BTN_CLASS} style={btnStyle} />
       {showProtocol && (
@@ -409,7 +407,6 @@ function StopActionSlider(props) {
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            e.currentTarget.focus({ preventScroll: true });
             onProtocol(service);
           }}
           className={STOP_ACTION_BTN_CLASS}
@@ -420,14 +417,6 @@ function StopActionSlider(props) {
           <ButtonLabel>Protocol</ButtonLabel>
         </button>
       )}
-      <MessageStopButton
-        compact={compact} service={service} onMessage={onMessage} requireCustomerId={!canAssign}
-        className={STOP_ACTION_BTN_CLASS} style={btnStyle}
-      />
-      <MoveStopButton
-        compact={compact} service={service} canAssign={canAssign} onReschedule={onReschedule}
-        className={STOP_ACTION_BTN_CLASS} style={btnStyle}
-      />
       {showAudit && (
         <button
           type="button"
@@ -444,10 +433,7 @@ function StopActionSlider(props) {
         <StopTechButton service={service} technicians={technicians} onRefresh={onRefresh}
           primaryBtnClass={STOP_ACTION_BTN_CLASS} btnStyle={btnStyle} />
       )}
-      <MoreStopButton
-        compact={compact} service={service} onOpenStopMenu={onOpenStopMenu}
-        className={STOP_ACTION_BTN_CLASS} height={btnStyle.height}
-      />
+      <MoreStopButton service={service} onOpenStopMenu={onOpenStopMenu} className={STOP_ACTION_BTN_CLASS} style={btnStyle} />
     </div>
   );
 }
@@ -561,7 +547,7 @@ function AppointmentRow(props) {
   // its closeout stays unfolded.
   const done = service.status === 'completed';
   const folds = done && !owesCompletion?.(service);
-  // Long-press opens the stop menu like ⋯ (owner 2026-12-03); a 10 px move, a scroll or a cancelled pointer drops it.
+  // Long-press opens the stop menu like More (owner 2026-12-03); a 10 px move, a scroll or a cancelled pointer drops it.
   const longPress = useRef({ timer: null, x: 0, y: 0, triggered: false, onScroll: null });
   const endLongPress = useCallback(() => {
     const press = longPress.current;
@@ -688,7 +674,7 @@ function withOpenHours(sorted, openHours) {
   return rows;
 }
 
-function MobileDayEntry({ entry, prevName, compactDay, dateStr, visitsById, reminderBusyId, onReminderStatusChange, onEditReminder, onReassignReminder, onEdit, onReschedule, onEnRoute, onBrief, onProtocol, onViewAudit, onMessage, onMessageLate, owesCompletion, technicians, canAssign, onOpenStopMenu, onRefresh, onCreateSlot, freeFor, soleFreeTech }) {
+function MobileDayEntry({ entry, prevName, compactDay, dateStr, visitsById, reminderBusyId, onReminderStatusChange, onEditReminder, onReassignReminder, onEdit, onReschedule, onBlockTime, onEnRoute, onBrief, onProtocol, onViewAudit, onMessage, onMessageLate, owesCompletion, technicians, canAssign, onOpenStopMenu, onRefresh, onCreateSlot, freeFor, soleFreeTech }) {
   if (entry.type === 'reminder') {
     return (
       <Fragment>
@@ -719,7 +705,7 @@ function MobileDayEntry({ entry, prevName, compactDay, dateStr, visitsById, remi
       <AppointmentRow
         dayCard={compactDay}
         compact={compactDay && onOpenStopMenu && compactDayStop(svc, dateStr)}
-        service={svc} onEdit={onEdit} onReschedule={onReschedule} onEnRoute={onEnRoute} onBrief={onBrief} onProtocol={onProtocol}
+        service={svc} onEdit={onEdit} onReschedule={onReschedule} onBlockTime={onBlockTime} onEnRoute={onEnRoute} onBrief={onBrief} onProtocol={onProtocol}
         onViewAudit={onViewAudit} onMessage={lateVisit === svc ? undefined : onMessage} owesCompletion={owesCompletion}
         technicians={technicians} canAssign={canAssign} onOpenStopMenu={onOpenStopMenu} onRefresh={onRefresh}
       />
@@ -727,66 +713,14 @@ function MobileDayEntry({ entry, prevName, compactDay, dateStr, visitsById, remi
   );
 }
 
-const DAY_HEADER_STYLE = { padding: '8px 14px', minHeight: 44, fontSize: 14, gap: 8 };
-
-function DayTotals({ doneCount, leftCount, openHours, driveLabel }) {
-  const openLabel = openHours.length ? `${openHours.length} open ${openHours.length === 1 ? 'hr' : 'hrs'}` : '';
-  const travel = driveLabel && `${driveLabel} driving`;
-  return (
-    <span className="ml-auto text-right">
-      {doneCount} done · {leftCount} left
-      {openLabel && ` · ${openLabel}`}
-      {travel && ` · ${travel}`}
-    </span>
-  );
-}
-
-function DaySegmentHeader({ weekDay, dateStr, rainChance, dayWeather, dayPlan, doneCount, leftCount, openHours, driveLabel }) {
-  if (!weekDay) {
-    // A technician's route has no strip: each stop says its own rain (owner 2026-12-24).
-    if (dayPlan?.strip === false) return null;
-    return (
-      <header className="schedule-status-header sticky top-0 z-10">
-        <ScheduleStatusTicker
-          weather={dayWeather} plan={dayPlan}
-          totals={{ doneCount, leftCount, openHoursCount: openHours.length, driveLabel }}
-        />
-      </header>
-    );
-  }
-  return (
-    <header
-      className="sticky top-0 z-10 bg-white border-b border-hairline border-zinc-200 flex flex-wrap items-center justify-between u-nums font-bold text-[color:var(--text-primary)]"
-      style={DAY_HEADER_STYLE}
-    >
-      {/* A week section names its day and carries that day's rain chance
-          (the week feed stamps no per-stop figure); the day list's date
-          strip and status ticker already say both. Rain shows on every day
-          with a forecast, like the stops (owner 2026-11-02), alert-red
-          from 50%. */}
-      <span className="flex items-center min-w-0" style={{ gap: 8 }}>
-        <span>{headerLabel(dateStr)}</span>
-        {rainChance != null && (
-          <span className={rainChance >= 50 ? 'text-alert-fg' : undefined} title={`${rainChance}% chance of rain`}>
-            {rainChance}% rain
-          </span>
-        )}
-      </span>
-      <DayTotals doneCount={doneCount} leftCount={leftCount}
-        openHours={openHours} driveLabel={driveLabel} />
-    </header>
-  );
-}
-
-function DaySegment({ dateStr, onlyTechId, compactDay, dayWeather = null, dayPlan, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, weekDay, rainChance, onEdit, onReschedule, onEnRoute, onBrief, onProtocol, onViewAudit, onMessage, onMessageLate, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
+function DaySegment({ dateStr, onlyTechId, compactDay, dayWeather = null, dayPlan, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, onEdit, onReschedule, onBlockTime, onEnRoute, onBrief, onProtocol, onViewAudit, onMessage, onMessageLate, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours }) {
   // One person's day lists their stops; an open hour is still judged against every visit.
   const shown = useMemo(() => (services || []).filter((s) => !onlyTechId || String(s.technicianId ?? '') === onlyTechId), [services, onlyTechId]);
   const sorted = useMemo(() => sortByWindow(shown), [shown]);
   const now = useHourClock();
   // Techs marked out for the day can't take a booking; with the whole roster
-  // out there is no open hour to offer. A week segment names its own day's
-  // absences (outTechIds); the day list's roster carries outToday.
-  const working = (technicians || []).filter((t) => (outTechIds ? !outTechIds.includes(t.id) : !t.outToday) && (!onlyTechId || String(t.id) === onlyTechId));
+  // out there is no open hour to offer.
+  const working = (technicians || []).filter((t) => !t.outToday && (!onlyTechId || String(t.id) === onlyTechId));
   const allOut = (technicians || []).length > 0 && working.length === 0;
   const workingKey = working.map((t) => t.id).join(',');
   // An hour is open when ANY working tech is free in it (their own visits
@@ -836,10 +770,15 @@ function DaySegment({ dateStr, onlyTechId, compactDay, dayWeather = null, dayPla
   const visitsById = useMemo(() => new Map((services || []).map((s) => [s.id, s])), [services]);
   return (
     <section>
-      <DaySegmentHeader
-        weekDay={weekDay} dateStr={dateStr} rainChance={rainChance} dayWeather={dayWeather} dayPlan={dayPlan}
-        doneCount={doneCount} leftCount={leftCount} openHours={openHours} driveLabel={driveLabel}
-      />
+      {/* A technician's route has no strip: each stop says its own rain (owner 2026-12-24). */}
+      {dayPlan?.strip !== false && (
+        <header className="schedule-status-header sticky top-0 z-10">
+          <ScheduleStatusTicker
+            weather={dayWeather} plan={dayPlan}
+            totals={{ doneCount, leftCount, openHoursCount: openHours.length, driveLabel }}
+          />
+        </header>
+      )}
       {displayRows.length === 0 ? (
         <div
           className="text-ink-tertiary italic"
@@ -853,7 +792,7 @@ function DaySegment({ dateStr, onlyTechId, compactDay, dayWeather = null, dayPla
             key={entry.type === 'reminder' ? `rem-${entry.reminder.id}` : (entry.item.svc ? entry.item.svc.id : `open-${entry.item.hour}`)}
             entry={entry} prevName={displayRows[i - 1]?.item?.svc?.customerName} compactDay={compactDay} dateStr={dateStr} visitsById={visitsById}
             reminderBusyId={reminderBusyId} onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder}
-            onEdit={onEdit} onReschedule={onReschedule} onEnRoute={onEnRoute} onBrief={onBrief} onProtocol={onProtocol} onViewAudit={onViewAudit}
+            onEdit={onEdit} onReschedule={onReschedule} onBlockTime={onBlockTime} onEnRoute={onEnRoute} onBrief={onBrief} onProtocol={onProtocol} onViewAudit={onViewAudit}
             onMessage={onMessage} onMessageLate={onMessageLate} owesCompletion={owesCompletion} technicians={technicians}
             canAssign={canAssign} onOpenStopMenu={onOpenStopMenu} onRefresh={onRefresh}
             onCreateSlot={onCreateSlot} freeFor={freeFor} soleFreeTech={soleFreeTech}
@@ -864,131 +803,13 @@ function DaySegment({ dateStr, onlyTechId, compactDay, dayWeather = null, dayPla
   );
 }
 
-// The phone week's rows, and the totals of the week they belong to.
-function useWeekList({ mode, date, refreshKey, onStatsChange }) {
-  const [weekData, setWeekData] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-
-  const weekStart = useMemo(() => mode === 'week' ? mondayOfETWeek(date) : null, [mode, date]);
-  // The week as last seen, held until its own rows arrive.
-  const last = weekStart && weekData?.startDate !== weekStart ? readLastList(`week:${weekStart}`) : null;
-
-  useEffect(() => {
-    if (mode !== 'week') return undefined;
-    // A superseded request (the user moved on to another week) must not
-    // land late and replace the newer week's rows.
-    let current = true;
-    setLoading(true);
-    setError(null);
-    adminFetch(`/admin/schedule/week?start=${weekStart}`)
-      .then((j) => {
-        if (!current) return;
-        setWeekData(j);
-        setLoading(false);
-      })
-      .catch((e) => {
-        if (!current) return;
-        setError(e.message || 'Failed to load week');
-        setLoading(false);
-      });
-    return () => { current = false; };
-    // refreshKey bumps when a parent mutation (e.g. a rain-out that moves a
-    // stop to another day) invalidates the cached week list.
-  }, [mode, weekStart, refreshKey]);
-
-  const weekReady = !loading && !error && weekData?.startDate === weekStart;
-  useEffect(() => {
-    if (!weekReady) return;
-    const days = weekData.days || [];
-    onStatsChange?.(rangeTotals({ startDate: weekStart, dayCount: days.length, services: days.flatMap((d) => d.services || []) }));
-  }, [weekReady, weekData, weekStart, onStatsChange]);
-  useKeepLastList(`week:${weekStart}`, weekData, weekReady);
-  return { weekData: last || weekData, setWeekData, weekReady, held: Boolean(last), error };
-}
-
-export default function MobileDispatchList({ mode, onlyTechId, compactDay, dayWeather = null, dayPlan, date, outlet, place, dayReady = true, held = false, offlineSnapshotAt, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, refreshKey, onEdit, onReschedule, onEnRoute, onBrief, onProtocol, onViewAudit, onMessage, onMessageLate, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours, onStatsChange }) {
-  const { weekData, setWeekData, weekReady, held: weekHeld, error } = useWeekList({ mode, date, refreshKey, onStatsChange });
-
-  const listReady = mode === 'day' ? dayReady && !offlineSnapshotAt : weekReady;
+export default function MobileDispatchList({ date, outlet, place, dayReady = true, held = false, offlineSnapshotAt, onReschedule, ...day }) {
   // A held list draws the same rows and buttons, locked.
-  const listShown = listReady || held || weekHeld;
-  const move = listShown ? onReschedule : undefined;
-  usePhoneListPosition(outlet, 'schedule', place, listShown, { date, viewMode: mode });
-
-  const handleEnRoute = useCallback(async (service) => {
-    const succeeded = await onEnRoute?.(service);
-    if (mode !== 'week' || succeeded === false) return;
-    setWeekData((previous) => {
-      if (!previous) return previous;
-      return {
-        ...previous,
-        days: (previous.days || []).map((day) => ({
-          ...day,
-          services: (day.services || []).map((item) =>
-            item.id === service.id ? { ...item, status: 'en_route' } : item,
-          ),
-        })),
-      };
-    });
-  }, [mode, onEnRoute]);
-  const enRoute = onEnRoute ? handleEnRoute : undefined;
-
-  if (mode === 'day') {
-    return (
-      <HoldUntilFresh held={held}><div className="bg-white [&_button]:appearance-none" data-compact-day={compactDay}>
-        <DaySegment
-          onlyTechId={onlyTechId} compactDay={compactDay} dayWeather={dayWeather} dayPlan={dayPlan} dateStr={date} services={services} reminders={reminders} scheduleBlocks={scheduleBlocks} dayDriveMinutes={dayDriveMinutes}
-          onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder} reminderBusyId={reminderBusyId} onEdit={onEdit} onReschedule={move}
-          onEnRoute={enRoute} onBrief={onBrief}
-          onProtocol={onProtocol}
-          onViewAudit={onViewAudit}
-          onMessage={onMessage} onMessageLate={onMessageLate}
-          owesCompletion={owesCompletion}
-          technicians={technicians}
-          canAssign={canAssign}
-          onOpenStopMenu={onOpenStopMenu}
-          onRefresh={onRefresh}
-          onCreateSlot={onCreateSlot}
-          bookingHours={bookingHours}
-        />
-      </div></HoldUntilFresh>
-    );
-  }
-
-  if (error) {
-    return <div className="py-10 text-center text-14 text-alert-fg">{error}</div>;
-  }
-  if (!weekData) {
-    return <div className="py-10 text-center text-14 text-ink-secondary">Loading week</div>;
-  }
-
-  const days = weekData.days || [];
+  const shown = (dayReady && !offlineSnapshotAt) || held;
+  usePhoneListPosition(outlet, 'schedule', place, shown, { date });
   return (
-    <HoldUntilFresh held={weekHeld}><div className="bg-white [&_button]:appearance-none">
-      {days.map((d) => (
-        <DaySegment
-          key={d.date}
-          dateStr={d.date}
-          weekDay
-          rainChance={typeof d.rainChance === 'number' ? d.rainChance : null}
-          services={d.services || []} reminders={d.calendarReminders || []} scheduleBlocks={d.scheduleBlocks || []} dayDriveMinutes={d.dayDriveMinutes ?? null}
-          onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder} reminderBusyId={reminderBusyId} onEdit={onEdit} onReschedule={move}
-          onEnRoute={enRoute} onBrief={onBrief}
-          onProtocol={onProtocol}
-          onViewAudit={onViewAudit}
-          onMessage={onMessage}
-          owesCompletion={owesCompletion}
-          technicians={technicians}
-          canAssign={canAssign}
-          onOpenStopMenu={onOpenStopMenu}
-          onRefresh={onRefresh}
-          // A week still loading shows the previous week's rows: no booking from them.
-          onCreateSlot={listShown ? onCreateSlot : undefined}
-          outTechIds={d.outTechIds || []}
-          bookingHours={weekData.bookingHours}
-        />
-      ))}
+    <HoldUntilFresh held={held}><div className="bg-white [&_button]:appearance-none" data-compact-day={day.compactDay}>
+      <DaySegment {...day} dateStr={date} onReschedule={shown ? onReschedule : undefined} />
     </div></HoldUntilFresh>
   );
 }

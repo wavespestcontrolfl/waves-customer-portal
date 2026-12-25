@@ -1,0 +1,73 @@
+// admin-ui-standard: v1
+// One product of the SOP library: its picture, label and SDS, its reviewed rates in the label's own words, and the label's pages.
+import React, { useState } from "react";
+import { EPA_REG_PATTERN } from "../../lib/product-label";
+import { ProductPicture } from "../schedule/SlideParts";
+import { ActionFeedback, Card, CardBody } from "../ui";
+import { matchingProducts } from "./fieldProductSearch";
+import { DocLink, ProductLinks } from "./ServiceSopSheet";
+import SheetRows, { InfoSheet, OpenRow, RowCard } from "./SheetRows";
+import useLibraryData from "./useLibraryData";
+
+export const productNote = ({ formulation, epa, archived }) => [formulation, EPA_REG_PATTERN.test(epa || "") && `EPA ${epa}`, archived && "Archived"].filter(Boolean).join(" · ");
+
+const PART = { heading: "Table heading", instructions: "Instructions", restriction: "Restriction" };
+
+// The label's own table heading, the rate, then what the label says about using it, each with its page.
+function RatePassage({ use }) {
+  const context = use.context || [];
+  const headings = context.filter((part) => part.kind === "heading");
+  return (
+    <div className="space-y-2 px-4 pb-3">
+      {[...headings, use, ...context.filter((part) => !headings.includes(part))].map((part, i) => (
+        <div key={i}>
+          <p className="m-0 whitespace-pre-line break-words">{part.quote}</p>
+          <DocLink href={part.url}>{`${PART[part.kind] || "Label"} · Page ${part.page}`}</DocLink>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// A rate is for one use on the label, so the person picks the use. Only a question that names one use exactly opens on it.
+function Rates({ product, question }) {
+  const [match] = matchingProducts([product], question);
+  const uses = (match.noMatch ? match.uses : match.directions) || [];
+  const direct = uses.length === 1 && Boolean(match.qualified) && !match.noMatch;
+  const [open, setOpen] = useState(direct ? 0 : null);
+  if (!uses.length) return <SheetRows title="Rates" lines={["Rate not verified. Check the label."]} />;
+  return (
+    <RowCard title="Rates">
+      {match.noMatch && <li className="px-4 py-3">No reviewed match for those words. Choose a use only if it matches the job. If none does, check the label.</li>}
+      {!match.noMatch && !direct && <li className="px-4 py-3">Choose the label use that matches the job.</li>}
+      {uses.map((use, i) => (
+        <OpenRow key={i} name={[use.useSite, use.targets, use.method].filter(Boolean).join(" · ")} expanded={open === i} onOpen={() => setOpen(open === i ? null : i)}>
+          <RatePassage use={use} />
+        </OpenRow>
+      ))}
+    </RowCard>
+  );
+}
+
+/** `product` as the search or an SOP names it. An SOP's product and a label document are whole; the search's asks for the rest. */
+export default function ProductSheet({ product, question = "", onClose }) {
+  const whole = product.directions || product.documentOnly;
+  const { data, error, retry } = useLibraryData(whole ? "" : `productId=${product.id}`);
+  const full = whole ? product : data?.products?.[0];
+  return (
+    <InfoSheet title={product.product} note={productNote(full || product)} onClose={onClose}>
+      {error && <ActionFeedback error onRetry={retry}>Could not load this product.</ActionFeedback>}
+      {!full && !error && <ActionFeedback>Loading</ActionFeedback>}
+      {full && <>
+        <Card><CardBody className="flex items-center gap-4">
+          <span className="slide-picture"><ProductPicture productId={product.id} /></span>
+          <span className="min-w-0 flex-1"><ProductLinks product={full} /></span>
+        </CardBody></Card>
+        <Rates product={full} question={question} />
+        {full.labelUrl && full.sections?.length > 0 && <RowCard title="Label pages">
+          {full.sections.map(({ title, page }) => <OpenRow key={page} name={title} note={`Page ${page}`} href={`${full.labelUrl}#page=${page}`} />)}
+        </RowCard>}
+      </>}
+    </InfoSheet>
+  );
+}

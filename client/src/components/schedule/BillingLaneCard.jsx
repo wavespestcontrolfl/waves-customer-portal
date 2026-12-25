@@ -32,6 +32,14 @@ function money(n) {
   return `$${v.toFixed(2)}`;
 }
 
+// A visit linked with others that day does not bill at its own close: the last one to close bills for them all
+// (SameDayJobs.jsx, the box above this card).
+function completionLine({ prediction, siblingCoverage }, linkedJobs) {
+  if (!(linkedJobs > 1) || !['invoice', 'auto_charge'].includes(prediction?.kind)) return predictionLine(prediction, siblingCoverage);
+  const bill = prediction.kind === 'auto_charge' ? 'one invoice, auto-charged to the saved payment method' : 'one invoice to the customer';
+  return { color: NEUTRAL.ink, text: `When all ${linkedJobs} linked jobs are done: ${bill}.` };
+}
+
 function predictionLine(prediction, siblingCoverage) {
   if (!prediction) return null;
   switch (prediction.kind) {
@@ -125,13 +133,13 @@ function planMoneyState(billingLane) {
   };
 }
 
-export default function BillingLaneCard({ billingLane, style, onSendCardLink, sendingCardLink }) {
+export default function BillingLaneCard({ billingLane, linkedJobs, style, onSendCardLink, sendingCardLink }) {
   if (!billingLane || !billingLane.mode) return null;
   const laneLabel = LANE_LABEL[billingLane.mode] || billingLane.mode;
   const rate = Number(billingLane.monthlyRate);
   const isMember = billingLane.mode === 'monthly_membership';
   const { showRate, duesLine, showBalance } = planMoneyState(billingLane);
-  const line = predictionLine(billingLane.prediction, billingLane.siblingCoverage);
+  const line = completionLine(billingLane, linkedJobs);
   const conflict = !!billingLane.prediction?.conflictStampedPrice;
   const breakdown = breakdownLines(billingLane.prediction);
   const autopayOff = isMember && billingLane.autopayActive === false;

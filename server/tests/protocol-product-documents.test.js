@@ -156,6 +156,7 @@ describe('protocol-product-documents (service detail lookup)', () => {
       { month: 'Dec' },
     );
     for (const entry of entriesNamed(okProducts, 'DiPel PRO DF')) {
+      expect(entry.id).toBe(DIPEL_ROW.id);
       expect(entry.labelUrl).toBe(DIPEL_ROW.label_url);
       expect(entry.sdsUrl).toBe(DIPEL_ROW.sds_url);
       expect(entry.directions).toEqual([]);
@@ -170,6 +171,7 @@ describe('protocol-product-documents (service detail lookup)', () => {
     for (const catalog of mismatchCases) {
       const products = await productsFor(SVC_TREE_SHRUB, catalog, { month: 'Dec' });
       for (const entry of entriesNamed(products, 'DiPel PRO DF')) {
+        expect(entry.id).toBeUndefined();
         expect(entry.labelUrl).toBeNull();
         expect(entry.sdsUrl).toBeNull();
         expect(entry.directions).toEqual([]);

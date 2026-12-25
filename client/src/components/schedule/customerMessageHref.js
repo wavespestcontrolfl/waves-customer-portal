@@ -13,7 +13,7 @@ function firstTrimmed(values) {
   return '';
 }
 
-// The stop's customer phone, as every schedule action reads it (Message, the stop menu's Call).
+// The stop's customer phone, as every schedule action reads it (Text, and the row's Call).
 export function stopPhone(service) {
   return String(service?.customerPhone || service?.customer_phone || service?.phone || '').trim();
 }

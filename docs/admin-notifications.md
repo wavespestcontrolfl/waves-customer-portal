@@ -145,6 +145,12 @@ Kinds today:
   desk's own save step (`saveBidUpdate` in `server/routes/admin-bid-desk.js`, behind the page's Save
   decision) with the same checks again under its row lock: still new, and a confirmed date for Bid.
   It sends nothing to a buyer or customer and moves no money.
+- `customer_duplicate` (`server/services/duplicate-alert-buttons.js`, always on; owner 2026-12-24 "ok go ahead"):
+  **Merge**, **Tie to home** and **Not a duplicate** on an alert about two customer records. Each is the Duplicates
+  page's own step, checked again at the tap; none texts, emails or bills anyone. Merge asks first, by name, and says it
+  cannot be undone with one tap. It is left off when the page must decide something: two Stripe profiles, two addresses,
+  or two people. A tap refuses, and sends the person to the page, when the merge would clear a permission to text. Tie to
+  home saves the role "Other"; the customer page changes it.
 - `call_back` (`server/services/alert-call-button.js`, always on — gate removed 2026-12-01; owner 2026-11-02 +
   2026-12-04 `"fast path"`): **Call** on a row about one caller or single customer/lead. The owner's ruling for
   this kind under rule 3: a tap places a call, and only after the owner presses 1 on their own phone does it ring
@@ -509,6 +515,7 @@ customer's message by this rule.
 | `visit-billed-twice:` | one visit has two live bills | one bill is left |
 | `visit-booked-twice:` | one service is booked twice in one day, more than 7 days out (the 5:30 AM email has the nearer ones) | one visit is left, or the day enters the email's 7 days |
 | `home-saved-twice:` | one customer has the same address on two properties | one property is left |
+| `gate-code-failing:` | a neighborhood gate code was reported wrong on two visits since it was last confirmed; the alert never shows the code | it works again, or the office confirms, changes or retires it |
 | `code-saved-twice:` | the same access code is on a customer twice; two different codes never ring | one code is left |
 | `closeout-gap` (counted only) | a visit completed today is not closed out | it is closed out, or the day ends |
 | `plan-at-risk` (counted only) | a recurring account's next bill cannot be counted on | none are left |
