@@ -48,6 +48,10 @@ vi.mock("./SopsPage", () => ({
   default: ({ renderHubHeader }) => <div>{renderHubHeader({})}<div>SOPs workspace</div></div>,
 }));
 
+vi.mock("./ScoreboardPage", () => ({
+  default: ({ renderHubHeader }) => <div>{renderHubHeader({})}<div>Scoreboard workspace</div></div>,
+}));
+
 vi.mock("./NeighborhoodGateCodesPage", () => ({
   default: ({ renderHubHeader }) => (
     <div>
@@ -227,12 +231,15 @@ describe("AdminDispatchPage", () => {
     expect(screen.getByRole("button", { name: "Add Reminder" })).toBeInTheDocument();
   });
 
-  it("keeps a technician on the scoreboard while its check runs", () => {
+  it("keeps a technician on the scoreboard while its check runs", async () => {
     localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
-    renderSchedule("/admin/dispatch?tab=scoreboard");
-    expect(screen.getByRole("button", { name: "Scoreboard" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByText("Loading scoreboard…")).toBeInTheDocument();
-    expect(screen.queryByText(/Dispatch workspace:/)).not.toBeInTheDocument();
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    try {
+      renderSchedule("/admin/dispatch?tab=scoreboard");
+      expect(screen.getByRole("button", { name: "Scoreboard" })).toHaveAttribute("aria-current", "page");
+      expect(await screen.findByText("Scoreboard workspace")).toBeInTheDocument();
+      expect(screen.queryByText(/Dispatch workspace:/)).not.toBeInTheDocument();
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("exposes Board, Schedule, SOPs and Gate codes only for an admin", () => {

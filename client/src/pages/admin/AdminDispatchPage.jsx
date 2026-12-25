@@ -42,14 +42,13 @@ import { SOP_LINK_PARAMS } from "../../components/protocols/sopGroups";
 
 const DispatchBoardPage = lazyPanel(() => import("./DispatchBoardPage"));
 const ReportArchivePanel = lazyPanel(() => import("./ReportArchivePanel"));
-const Scoreboard = lazyPanel(() => import("../../components/techRewards/Scoreboard"));
 const FieldNotices = lazyPanel(() => import("./FieldNotices"));
 const AlertCards = lazyPanel(() => import("./FieldNotices").then((m) => ({ default: m.AlertCards })));
 const DispatchPageV2 = lazyPanel(() => import("./DispatchPageV2"));
 const TruckPage = lazyPanel(() => import("./TruckPage"));
 const SopsPage = lazyPanel(() => import("./SopsPage"));
 const NeighborhoodGateCodesPage = lazyPanel(() => import("./NeighborhoodGateCodesPage"));
-
+const ScoreboardPage = lazyPanel(() => import("./ScoreboardPage"));
 const FollowUpsPage = lazyPanel(() => import("./FollowUpsPage"));
 
 const TAB_KEY = "tab";
@@ -81,26 +80,20 @@ const TAB_LIST = [
   // ?tab= links fall back cleanly to Board (admin) or Schedule (technician).
 ];
 
-const PLAIN_PANELS = {
-  [TABS.REPORTS]: ReportArchivePanel,
-  [TABS.SCOREBOARD]: Scoreboard,
-};
-
 // These draw the Schedule header themselves, with their own views as its second row.
 const HUB_PAGES = {
   [TABS.BOARD]: DispatchBoardPage,
   [TABS.GATE_CODES]: NeighborhoodGateCodesPage,
   [TABS.TRUCK]: TruckPage,
   [TABS.PROTOCOLS]: SopsPage,
+  [TABS.SCOREBOARD]: ScoreboardPage,
 };
 
-function DispatchTabContent({ calendarRef, onToday, tab, followUps, checking, setOpenCreateHandler, renderHeader, isAdmin }) {
+function DispatchTabContent({ calendarRef, onToday, tab, followUps, setOpenCreateHandler, renderHeader, isAdmin }) {
   const HubPage = HUB_PAGES[tab];
   if (HubPage) return <HubPage renderHubHeader={renderHeader} isAdmin={isAdmin} />;
   if (followUps) return <FollowUpsPage />;
-  if (checking) return <p role="status" className="p-4 text-14">Loading scoreboard…</p>;
-  const Panel = PLAIN_PANELS[tab];
-  if (Panel) return <UiSurface density="comfortable" className="min-h-full text-14 text-zinc-900 pb-36 md:pb-6"><Panel /></UiSurface>;
+  if (tab === TABS.REPORTS) return <UiSurface density="comfortable" className="min-h-full text-14 text-zinc-900 pb-36 md:pb-6"><ReportArchivePanel /></UiSurface>;
   return (
     <DispatchPageV2
       activeTab="board"
@@ -187,7 +180,7 @@ function useScheduleTabs(isAdmin, searchParams) {
 
   // The scoreboard tab stays while its check runs; the fallback is Board for an admin, Schedule for a technician.
   const tab = tabList.find((item) => item.key === searchParams.get(TAB_KEY))?.key ?? tabList[0].key;
-  return { tabList, tab, checking: tab === TABS.SCOREBOARD && scoreboard.status === "loading" };
+  return { tabList, tab };
 }
 
 // Today's visits, for the time clock above the route. A failed read keeps what is known, and so
@@ -207,7 +200,7 @@ export default function AdminDispatchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const verifiedRole = useOutletContext()?.user?.role || getAdminUser()?.role;
   const isAdmin = verifiedRole === "admin";
-  const { tabList, tab, checking } = useScheduleTabs(isAdmin, searchParams);
+  const { tabList, tab } = useScheduleTabs(isAdmin, searchParams);
   const { followUps, header } = useScheduleViews(isAdmin && tab === TABS.SCHEDULE);
   const calendarRef = useRef(null);
   const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
@@ -269,7 +262,6 @@ export default function AdminDispatchPage() {
             key={visitMoves}
             calendarRef={calendarRef} onToday={onToday}
             tab={tab} followUps={followUps}
-            checking={checking}
             setOpenCreateHandler={setOpenCreateHandler}
             renderHeader={renderHeader}
             isAdmin={isAdmin}
