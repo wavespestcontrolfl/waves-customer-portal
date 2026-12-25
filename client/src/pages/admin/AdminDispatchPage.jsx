@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import PageSwipe from "../../components/admin/PageSwipe";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import useTechScoreboardAvailability from "../../hooks/useTechScoreboardAvailability";
 import { getAdminUser } from "../../lib/adminAuth";
@@ -249,7 +250,7 @@ export default function AdminDispatchPage() {
   const ownsHeader = ![TABS.GATE_CODES, TABS.TRUCK].includes(tab);
 
   return (
-    <div
+    <PageSwipe sections={tabList.map((item) => item.key)} active={tab} onSelect={setTab} disabled={fieldBusy}
       className={`flex flex-col bg-surface-page max-w-[1300px] mx-auto ${SHELL_HEIGHT_CLASS[tab]}`}
     ><MobileActionScope>
       {ownsHeader && renderHeader()}{" "}
@@ -279,6 +280,6 @@ export default function AdminDispatchPage() {
           />
         </Suspense>
       </div>{" "}
-    </MobileActionScope></div>
+    </MobileActionScope></PageSwipe>
   );
 }

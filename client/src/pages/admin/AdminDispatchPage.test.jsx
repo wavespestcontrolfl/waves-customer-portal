@@ -318,6 +318,21 @@ describe("AdminDispatchPage", () => {
   });
 });
 
+it.each([
+  ["admin", "Gate code directory"],
+  ["technician", "Past service reports workspace"], // Gates is the office's, so the swipe goes past it.
+])("swipes from Protocols to the next section this login has (%s)", async (role, next) => {
+  vi.stubGlobal("innerWidth", 390);
+  localStorage.setItem("waves_admin_user", JSON.stringify({ role }));
+  renderSchedule("/admin/dispatch?tab=protocols");
+  const page = await screen.findByText("Shared protocol library workspace");
+  fireEvent.touchStart(page, { touches: [{ clientX: 300, clientY: 300 }] });
+  fireEvent.touchMove(page, { touches: [{ clientX: 100, clientY: 300 }], cancelable: true });
+  fireEvent.touchEnd(page, { touches: [] });
+  expect(await screen.findByText(next)).toBeInTheDocument();
+  vi.unstubAllGlobals();
+});
+
 it("leaves pending visit actions behind on a tab change and retains the date and source", async () => {
   renderSchedule("/admin/dispatch?tab=schedule&date=2026-09-30&source=desk&customer=a&book=1&chooseTime=1&windowStart=10&propertyId=p&techId=t&appointment=z&moveVisit=z&completeService=z&completeSheet=1");
   fireEvent.click(await screen.findByRole("button", { name: "Board" }));

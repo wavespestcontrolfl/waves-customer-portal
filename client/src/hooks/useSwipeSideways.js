@@ -17,7 +17,7 @@ function keepsItsTouch(target, box) {
 
 // `onDrag(dx)` follows a sideways finger; `onEnd(step)` says where it was let go: 1 (left, next), -1 (right, previous) or 0 (stay).
 // A touch that goes up or down first stays an ordinary scroll. `onTouch()` hears every touch on
-// the page; `ready()` is asked at each one that starts in the box.
+// the page; `ready(target)` is asked at each one that starts in the box.
 // Listeners are native: React's touchmove is passive and could not stop the page from scrolling too. The start is
 // heard on the document, before React, because a list held until it is fresh swallows presses there.
 export default function useSwipeSideways(boxRef, handlers) {
@@ -40,7 +40,7 @@ export default function useSwipeSideways(boxRef, handlers) {
     const onStart = (event) => {
       finish(0);
       live.current.onTouch();
-      if (!box.contains(event.target) || event.touches.length !== 1 || !live.current.ready()) return;
+      if (!box.contains(event.target) || event.touches.length !== 1 || !live.current.ready(event.target)) return;
       const { clientX, clientY } = event.touches[0];
       if (clientX < EDGE_PX || clientX > window.innerWidth - EDGE_PX || keepsItsTouch(event.target, box)) return;
       start = { x: clientX, y: clientY, at: event.timeStamp };
