@@ -7,7 +7,7 @@ const once = (rows) => [...new Map(rows.map((row) => [String(row.id ?? row.callL
 
 /** Every page of `lists`, so no row waits behind a button: a full page may have more after it. */
 export async function readPages(path, lists) {
-  const readPage = (offset) => adminFetch(`${path}?limit=${PAGE}&offset=${offset}`);
+  const readPage = (offset) => adminFetch(`${path}${path.includes('?') ? '&' : '?'}limit=${PAGE}&offset=${offset}`);
   const all = await readPage(0);
   let page = all;
   for (let offset = PAGE; lists.some((key) => page[key]?.length === PAGE); offset += PAGE) {
@@ -19,19 +19,21 @@ export async function readPages(path, lists) {
   return all;
 }
 
-/** One list of the page. A failed read keeps what is known, and an answer to an older question is dropped. */
-export default function useOfficeList(ask) {
-  const [state, setState] = useState({ data: null, failed: false });
+/** One list of the page, read again when `version` goes up. A failed read keeps what is known. A new question drops what the one before
+ *  it answered, also when that answer is still on its way. */
+export default function useOfficeList(ask, version = 0) {
+  const [state, setState] = useState({}); // { ask, data, failed }
   const latest = useRef(0);
   const read = useCallback(async () => {
     latest.current += 1;
     const mine = latest.current;
     const data = await ask().catch(() => null);
-    if (mine === latest.current) setState((had) => ({ data: data || had.data, failed: !data }));
+    if (mine === latest.current) setState((had) => ({ ask, data: data || (had.ask === ask ? had.data : null), failed: !data }));
   }, [ask]);
   useEffect(() => {
     void read();
     return () => { latest.current += 1; };
-  }, [read]);
-  return { ...state, read };
+  }, [read, version]);
+  const { data = null, failed = false } = state.ask === ask ? state : {};
+  return { data, failed, read };
 }

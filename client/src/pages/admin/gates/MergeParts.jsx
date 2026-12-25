@@ -10,6 +10,8 @@ import { plural, reason } from './gateWords';
 // Counts what would move and writes nothing.
 const tryMerge = (id, into) => adminFetch(`/admin/neighborhood-access/${id}/merge`, { method: 'POST', body: JSON.stringify({ into, dryRun: true }) });
 const mergeHoods = (id, into) => adminFetch(`/admin/neighborhood-access/${id}/merge`, { method: 'POST', body: JSON.stringify({ into }) });
+// The two are never offered as one place again.
+const tellApart = (sourceId, targetId) => adminFetch('/admin/neighborhood-access/merge-suggestions/dismiss', { method: 'POST', body: JSON.stringify({ sourceId, targetId }) });
 const undoMerge = (mergeId) => adminFetch(`/admin/neighborhood-access/merges/${mergeId}/undo`, { method: 'POST', body: '{}' });
 
 const movesOf = ({ homes, entries, duplicatesRetired: twice }, source, target) => [
@@ -18,33 +20,36 @@ const movesOf = ({ homes, entries, duplicatesRetired: twice }, source, target) =
   `${source.name} stays as another name for it.`,
 ].filter(Boolean).join(' ');
 
-/** What a merge would move, read before it is done. `sure` can still stop it, and `onMerged` hears of the neighborhood that is left. */
-export function MergeCheck({ source, target, sure = () => true, onMerged, onBack }) {
+/** What a merge would move, read before it is done. `sure` can still stop it, and `onMerged` hears of the neighborhood that is left. The
+ *  other button goes back, or with `onDifferent` says they are two places. */
+export function MergeCheck({ source, target, sure = () => true, onMerged, onBack, onDifferent }) {
   const [state, setState] = useState({}); // { counts, busy, failed }
   useEffect(() => {
     let current = true;
-    tryMerge(source.id, target.id).then((counts) => ({ counts }), (error) => ({ failed: reason(error) })).then((next) => { if (current) setState(next); });
+    tryMerge(source.id, target.id).then((counts) => ({ counts }), (error) => ({ failed: reason(error) })).then((next) => { if (current) setState((now) => ({ ...now, ...next })); });
     return () => { current = false; };
   }, [source.id, target.id]);
   const { counts, busy, failed } = state;
-  const merge = async () => {
-    if (!(await sure())) return;
-    setState({ counts, busy: true });
+  const send = async (button, ask, then, refused) => {
+    setState({ counts, busy: button });
     try {
-      await mergeHoods(source.id, target.id);
-      onMerged(target);
+      await ask(source.id, target.id);
+      await then(target);
     } catch (error) {
-      setState({ counts, failed: `Not merged. ${reason(error)}` });
+      setState({ counts, failed: `${refused} ${reason(error)}` });
     }
   };
+  const merge = async () => { if (await sure()) await send('Merge', mergeHoods, onMerged, 'Not merged.'); };
+  const different = () => send('Different', tellApart, onDifferent, 'Not saved.');
   return (
     <div className="space-y-3">
       {counts && <p className="m-0">{movesOf(counts, source, target)}</p>}
       {!counts && !failed && <ActionFeedback>Loading</ActionFeedback>}
       {failed && <ActionFeedback error>{failed}</ActionFeedback>}
       <div className="grid grid-cols-2 gap-2">
-        <Button loading={Boolean(busy)} disabled={!counts} onClick={merge}>Merge</Button>
-        <Button variant="ghost" disabled={busy} onClick={onBack}>Back</Button>
+        <Button loading={busy === 'Merge'} disabled={!counts || Boolean(busy)} onClick={merge}>Merge</Button>
+        {onDifferent ? <Button loading={busy === 'Different'} disabled={Boolean(busy)} onClick={different}>Different</Button>
+          : <Button variant="ghost" disabled={Boolean(busy)} onClick={onBack}>Back</Button>}
       </div>
     </div>
   );

@@ -36042,7 +36042,7 @@
       "module": "NeighborhoodGateCodesPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 186,
+        "line": 354,
         "handler": "NeighborhoodGateCodesPage"
       },
       "operation": {
@@ -36051,9 +36051,9 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "8etDIfIepVtukWf9OfIFmMCeZ-JmcBN2FUMaDYM79dc",
+      "reviewedFingerprint": "SfW2pgr88y8IWOHuVkGp9ocyQ-VGsXssEbP70Ar8PDY",
       "exception": {
-        "review": "Gate Codes page list: GET /api/admin/neighborhood-access (search, Needs confirm filter, paging), read only. Covered by NeighborhoodGateCodesPage.test.jsx and admin-neighborhood-access-postgres.test.js.",
+        "review": "Gate codes page, the picker for a home to place (searchNeighborhoods): GET /api/admin/neighborhood-access?q=&limit=8&picker=1, the same read only list the Customer 360 neighborhood picker uses. Covered by NeighborhoodGateCodesPage.test.jsx.",
         "reason": "Office directory: neighborhood gate codes are staff-only raw access codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them."
       }
     },
