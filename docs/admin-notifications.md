@@ -529,6 +529,8 @@ customer's message by this rule.
 
 - The three alert bells (`dispatch-alert-bell-kinds.js`) read the open `dispatch_alerts` that Schedule > Follow-ups lists
   under "To check". Done on the bell resolves the alert, and Done in the list closes the bell, so neither offers Undo.
+  Two kinds also resolve by themselves just before each pass (`dispatch-alert-fixes.js`): a visit status that saved after
+  all, or whose visit was cancelled, and a held invoice that was queued, sent, paid, void or archived.
 - The last six (`attention-bell-checks.js`) read the item `dashboard-alerts.js` computes. A count held through an outage
   changes nothing.
 - The viewed, declined, expiring and may-cancel bells also clear once a person calls, texts or emails the customer
