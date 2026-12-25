@@ -17,8 +17,8 @@ maybeDescribe('dispatch alerts whose problem is gone (live Postgres)', () => {
     return saved;
   };
   const alert = (type, payload, visit) => insert('dispatch_alerts', { type, severity: 'warn', job_id: visit?.id, payload: JSON.stringify(payload) });
-  const visitThat = (trackState) => insert('scheduled_services', {
-    customer_id: customer.id, scheduled_date: '2099-01-15', service_type: 'Fixture Lawn Care', status: 'confirmed', track_state: trackState,
+  const visitThat = (trackState, more = {}) => insert('scheduled_services', {
+    customer_id: customer.id, scheduled_date: '2099-01-15', service_type: 'Fixture Lawn Care', status: 'confirmed', track_state: trackState, ...more,
   });
   let bills = 0;
   const invoiceThat = (patch) => insert('invoices', {
@@ -53,9 +53,25 @@ maybeDescribe('dispatch alerts whose problem is gone (live Postgres)', () => {
     expect(closed).toEqual(fixedAt);
   });
 
+  // A visit moved to a later day keeps the status of its earlier attempt when clearing it is what failed (stale_heal_failed).
+  test.each([
+    ['only an earlier attempt', { en_route_at: '2099-01-10T15:00:00Z', arrived_at: '2099-01-10T15:30:00Z' }, true],
+    ["the visit's own day", { en_route_at: '2099-01-15T15:00:00Z', arrived_at: '2099-01-15T15:30:00Z' }, false],
+    ['both', { en_route_at: '2099-01-15T15:00:00Z', actual_start_time: '2099-01-10T15:30:00Z' }, false],
+  ])('a status that stands on %s: still open is %p', async (_what, stamps, open) => {
+    const row = await alert('track_transition_failed', { action: 'mark_on_property', error: 'stale_heal_failed' }, await visitThat('on_property', stamps));
+    await closeFixedAlerts();
+    expect(await isOpen(row)).toBe(open);
+  });
+
+  const SEND_AT = { status: 'scheduled', scheduled_send_at: '2099-01-15T15:00:00Z' };
   test.each([
     [{ status: 'draft' }, true], [{ status: 'sending' }, true],
-    [{ status: 'scheduled' }, false], [{ status: 'sent' }, false], [{ status: 'paid' }, false], [{ status: 'void' }, false],
+    [SEND_AT, false], [{ ...SEND_AT, scheduled_send_attempts: 4 }, false],
+    // `scheduled`, and yet nothing will send it: parked without a time, out of tries, or waiting for a review.
+    [{ status: 'scheduled' }, true], [{ ...SEND_AT, scheduled_send_attempts: 5 }, true],
+    [{ ...SEND_AT, scheduled_send_error: 'chemical_addon_review: waits' }, true],
+    [{ status: 'sent' }, false], [{ status: 'paid' }, false], [{ status: 'void' }, false],
     [{ status: 'draft', archived_at: new Date() }, false],
   ])('a held invoice that is %p: still open is %p', async (patch, open) => {
     const invoice = await invoiceThat(patch);
