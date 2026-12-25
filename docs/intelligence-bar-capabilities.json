@@ -117,7 +117,6 @@
     {"id":"b0b8e46c510e12b559ae2182","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":279,"handler":"useSearchPrefetch"},"operation":{"method":"GET","endpoint":"/admin/protocols/programs","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"2z5Hh0787RMN1BtaK-GyfxDZX4xAPLEILgc2U1x-hxE","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/protocols/programs, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
     {"id":"b761b830ed91cfa8056b3a8d","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":339,"handler":"useProtocolCatalog"},"operation":{"method":"GET","endpoint":"/admin/protocols/programs","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"VZWirfCum1jF2MY2fF-1Db0cZozuQEjTMrBwXLso_OU","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/protocols/programs, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
     {"id":"f5844aae8f9afdc6de3559a2","module":"Customer360ContactAccessCard.jsx","ui":{"file":"client/src/components/admin/Customer360ContactAccessCard.jsx","line":270,"handler":"handleSave"},"operation":{"method":"PUT","endpoint":"/admin/customers/:param/contact-access","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"L9laZTbCVDtzFXgutGb3r2W6ZMS-_7F9GeowBs21rQk","evidence":["server/tests/contact-full-access.test.js","client/src/components/admin/Customer360ContactAccessCard.test.jsx"],"exception":{"review":"Full-access added contacts UI (owner 2026-12-18 \"ok do your picks\", PR #9606 backend + PR 2b UI): source review plus backend route/service guard tests and client RTL tests.","reason":"Dark-gated (GATE_CONTACT_FULL_ACCESS, default OFF) admin-only contact access grant/revoke behind an explicit Customer 360 dialog requiring primary-holder callback/email verification and note; deliberately excluded from Intelligence Bar."}},
-    {"id":"d49c0dadc4be617f9736e50c","module":"ForgottenMoneyStrip.jsx","ui":{"file":"client/src/pages/admin/ForgottenMoneyStrip.jsx","line":171,"handler":"ForgottenMoneyStrip"},"operation":{"method":"GET","endpoint":"/admin/schedule/forgotten-money","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"nL8pTf96hU-6fisi8DokLLeYPzL3i35xmdMJ9x76_gU","evidence":["server/tests/forgotten-money-net.test.js","client/src/pages/admin/ForgottenMoneyStrip.test.jsx"],"exception":{"review":"Daily forgotten-money Schedule net (owner 2026-12-18): source review plus server SQL/bell unit tests, client RTL tests, and Playwright 1440px/390px visual check.","reason":"Read-only admin-only lookup (GET /admin/schedule/forgotten-money, requireAdmin) surfacing unclosed on-site visits, dropped confirmed phone bookings, and unsent promised quotes on Schedule; zero mutations and no Intelligence Bar parity claim."}},
     {"id":"dad1973ab61fa7a75adb43c0","module":"FieldFindingSendSection.jsx","ui":{"file":"client/src/components/admin/FieldFindingSendSection.jsx","line":23,"handler":"postFieldFindingPhotoSetting"},"operation":{"method":"POST","endpoint":"/admin/estimates/:param/field-finding-photo","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"DeW1Q-vSkDYpaxgEbjOw9c63T0L6Idj0ZDTdyssWwqA","evidence":["server/tests/field-finding-publication.test.js","client/src/components/estimate/FieldFindingPhotoCard.test.jsx","client/src/components/admin/EstimateSendDialog.test.jsx"],"exception":{"review":"Send an estimate PR 2B (owner 2026-12-18 \"ok go\"): source review plus backend gate/privacy/takedown guard tests and client RTL interaction tests.","reason":"Admin-only visual photo visibility toggle, neutral caption selection, and instant post-send photo takedown (GATE_FIELD_FINDING_ESTIMATE_PHOTOS, default OFF) requiring visual photo inspection before exposing a yard photo to a customer; outside Intelligence Bar text tool scope."}},
     {"id":"876b7a0e21e3ab8eedbc287f","module":"ReferralPartnersCard.jsx","ui":{"file":"client/src/components/admin/ReferralPartnersCard.jsx","line":74,"handler":"handleAdd"},"operation":{"method":"POST","endpoint":"/admin/communications/referral-partners","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"UIytdogEP4pTyMk2S-BiEGZAAVsg0rDiDaIVz41Qc80","evidence":["server/tests/referral-partners.test.js","client/src/components/admin/ReferralPartnersQuickLinks.test.jsx"],"exception":{"review":"Referral partners Quick Links CRUD (owner 2026-12-18): source review plus server validation/route tests and client RTL tests.","reason":"Admin-only Settings > Link Library CRUD for maintaining local referral partners; Settings management form is deliberately outside Intelligence Bar text tool scope."}},
     {"id":"556e16dad1ebbcdb94d4f1b0","module":"ReferralPartnersCard.jsx","ui":{"file":"client/src/components/admin/ReferralPartnersCard.jsx","line":90,"handler":"handlePatch"},"operation":{"method":"PATCH","endpoint":"/admin/communications/referral-partners/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"cjYExs_eu4muPFsNIxIINx7mYIIQO29J5KGY2sXd0J4","evidence":["server/tests/referral-partners.test.js","client/src/components/admin/ReferralPartnersQuickLinks.test.jsx"],"exception":{"review":"Referral partners Quick Links CRUD (owner 2026-12-18): source review plus server validation/route tests and client RTL tests.","reason":"Admin-only Settings > Link Library active/opt-in toggle for referral partners; Settings management form is deliberately outside Intelligence Bar text tool scope."}},
@@ -2687,33 +2686,6 @@
       },
       "baselineFingerprint": "_mCVxexuz9vTnmtBDZ9YGsxnP3iD6LPxS_JHvW58Q_U",
       "status": "unmapped"
-    },
-    {
-      "id": "0e992bf46f1831283de2c736",
-      "module": "OnHoldStrip.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/OnHoldStrip.jsx",
-        "line": 34,
-        "handler": "release"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/schedule/:param/hold/release",
-        "resolution": "literal_or_template"
-      },
-      "fingerprint": "qobUox6D9fn9xWF2d8j1Yz_k-4mSvF3IN36KPS-21fA",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "qobUox6D9fn9xWF2d8j1Yz_k-4mSvF3IN36KPS-21fA",
-      "tools": [],
-      "evidence": [
-        "client/src/components/schedule/VisitHoldControls.test.jsx",
-        "client/src/pages/admin/OnHoldStrip.test.jsx",
-        "server/tests/visit-hold-postgres.test.js"
-      ],
-      "exception": {
-        "review": "Visit on hold (GATE_VISIT_HOLD; owner 2026-11-27 \"build hold\"). Release hold on the office's On hold list. Writes the visit's hold columns only. Route in server/routes/admin-schedule.js; gate off answers 404 { enabled: false } and both apps hide the action.",
-        "reason": "Marks one visit \"customer will call\" or lifts that mark. It texts and emails no customer and moves no visit. No Intelligence Bar capability is claimed."
-      }
     },
     {
       "id": "0e9b08a3b8b635569017eeaf",
@@ -9087,7 +9059,7 @@
       "tools": [],
       "evidence": [
         "client/src/components/schedule/VisitHoldControls.test.jsx",
-        "client/src/pages/admin/OnHoldStrip.test.jsx",
+        "client/src/pages/admin/FollowUpsPage.test.jsx",
         "server/tests/visit-hold-postgres.test.js"
       ],
       "exception": {
@@ -36291,33 +36263,6 @@
       "status": "unmapped"
     },
     {
-      "id": "d87290d77346d0c586a36ddd",
-      "module": "OnHoldStrip.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/OnHoldStrip.jsx",
-        "line": 17,
-        "handler": "OnHoldStrip"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/schedule/on-hold",
-        "resolution": "literal_or_template"
-      },
-      "fingerprint": "lS-8QyIEDVua7CsTt4uWTMHDMoOsKy9seOt1pO9DZ58",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "lS-8QyIEDVua7CsTt4uWTMHDMoOsKy9seOt1pO9DZ58",
-      "tools": [],
-      "evidence": [
-        "client/src/components/schedule/VisitHoldControls.test.jsx",
-        "client/src/pages/admin/OnHoldStrip.test.jsx",
-        "server/tests/visit-hold-postgres.test.js"
-      ],
-      "exception": {
-        "review": "Visit on hold (GATE_VISIT_HOLD; owner 2026-11-27 \"build hold\"). Read of the held visits for the office list. Changes nothing. Route in server/routes/admin-schedule.js; gate off answers 404 { enabled: false } and both apps hide the action.",
-        "reason": "Marks one visit \"customer will call\" or lifts that mark. It texts and emails no customer and moves no visit. No Intelligence Bar capability is claimed."
-      }
-    },
-    {
       "id": "d87945da2e60c085c35069c8",
       "module": "SocialMediaPage.jsx",
       "ui": {
@@ -37482,7 +37427,7 @@
       "tools": [],
       "evidence": [
         "client/src/components/schedule/VisitHoldControls.test.jsx",
-        "client/src/pages/admin/OnHoldStrip.test.jsx",
+        "client/src/pages/admin/FollowUpsPage.test.jsx",
         "server/tests/visit-hold-postgres.test.js"
       ],
       "exception": {
