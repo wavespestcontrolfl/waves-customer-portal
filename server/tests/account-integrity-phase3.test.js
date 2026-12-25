@@ -216,6 +216,7 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
           const chain = makeChain([alertRow], { count: '1' });
           chain.select = jest.fn(() => chain);
           chain.limit = jest.fn(() => chain);
+          chain.offset = jest.fn(() => chain);
           chain.then = (resolve, reject) => Promise.resolve([alertRow]).then(resolve, reject);
           return chain;
         }
