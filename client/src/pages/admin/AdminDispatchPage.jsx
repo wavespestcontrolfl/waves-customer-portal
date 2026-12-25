@@ -31,6 +31,7 @@ import {
 import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import PageSwipe from "../../components/admin/PageSwipe";
+import { UiSurface } from "../../components/ui";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import useTechScoreboardAvailability from "../../hooks/useTechScoreboardAvailability";
 import { getAdminUser } from "../../lib/adminAuth";
@@ -106,7 +107,7 @@ function DispatchTabContent({ calendarRef, onToday, tab, checking, handleOpenClo
   if (tab === TABS.BOARD) return <DispatchBoardPage onOpenCloseout={handleOpenCloseout} />;
   if (checking) return <p role="status" className="p-4 text-14">Loading scoreboard…</p>;
   const Panel = PLAIN_PANELS[tab];
-  if (Panel) return <div className="p-3 sm:p-4"><Panel /></div>;
+  if (Panel) return <UiSurface density="comfortable" className="min-h-full text-14 text-zinc-900 pb-36 md:pb-6"><Panel /></UiSurface>;
   return (
     <DispatchPageV2
       activeTab="board"
@@ -244,7 +245,7 @@ export default function AdminDispatchPage() {
 
   return (
     <PageSwipe sections={tabList.map((item) => item.key)} active={tab} onSelect={setTab} disabled={fieldBusy}
-      className={`flex flex-col bg-surface-page max-w-[1300px] mx-auto ${SHELL_HEIGHT_CLASS[tab]}`}
+      className={`flex flex-col max-w-[1300px] mx-auto ${SHELL_HEIGHT_CLASS[tab]}`}
     ><MobileActionScope>
       {ownsHeader && renderHeader()}{" "}
       <AboveTab role={verifiedRole} tab={tab} today={today} onToday={onToday} onVisitMoved={() => setVisitMoves((n) => n + 1)} />

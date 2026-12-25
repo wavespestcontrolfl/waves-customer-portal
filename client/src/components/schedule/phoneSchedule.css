@@ -80,7 +80,6 @@
 }
 @keyframes phone-drive-pulse { 0% { transform: scale(1); opacity: .6; } 70%, 100% { transform: scale(1.4); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .phone-drive-car::after { animation: none; } }
-[data-compact-day="true"] { background: transparent; }
 [data-compact-day="true"] .open-hour-book { color: var(--waves-ocean); }
 [data-compact-day="true"] section > header {
   border: 1px solid var(--border-default);

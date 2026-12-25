@@ -55,7 +55,8 @@ export default {
           fg: '#854D0E',
         },
         surface: {
-          page: '#FAFAFA',
+          // The page's own color, in the light and the dark admin theme. Outside the admin app the token is not set.
+          page: 'var(--surface-page, #FAFAFA)',
           card: '#FFFFFF',
           hover: '#F4F4F5',
           sunken: '#F4F4F5',

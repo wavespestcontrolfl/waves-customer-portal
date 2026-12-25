@@ -40,7 +40,7 @@ export function RowCard({ title, ordered = false, className, children }) {
 export function OpenRow({ name, note, value, href, onOpen, action, expanded, children }) {
   const inside = <>
     <span className="min-w-0 flex-1 break-words">{name}{note && <span className="block text-14 font-normal text-ink-secondary u-nums">{note}</span>}</span>
-    {value && <span className="max-w-[55%] shrink-0 text-right u-nums">{value}</span>}
+    {value && <span className="max-w-[55%] shrink-0 text-balance text-right u-nums">{value}</span>}
     {action}
     {(href || onOpen) && <ChevronRight size={18} aria-hidden className={cn("shrink-0 text-ink-secondary", expanded && "rotate-90")} />}
   </>;

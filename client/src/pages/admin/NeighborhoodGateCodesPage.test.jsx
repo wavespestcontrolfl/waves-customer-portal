@@ -706,7 +706,7 @@ it("Homes not placed lets staff manually pick a neighborhood for any uncertain h
   expect(JSON.parse(put[1].body)).toEqual({ neighborhoodId: "n4" });
 });
 
-it("+ New gate code opens a dialog with a neighborhood picker including empty neighborhoods and saves the entry", async () => {
+it("New opens a dialog with a neighborhood picker including empty neighborhoods and saves the entry", async () => {
   const EMPTY_PICKS = {
     total: 1,
     neighborhoods: [{ id: "n-empty", name: "Empty Palms", county: "Manatee", propertyCount: 0, entries: [] }],
@@ -720,7 +720,7 @@ it("+ New gate code opens a dialog with a neighborhood picker including empty ne
   });
   renderPage();
   await screen.findByText("Synthetic Oaks");
-  fireEvent.click(screen.getByRole("button", { name: "+ New gate code" }));
+  fireEvent.click(screen.getByRole("button", { name: "New" }));
   const pick = await screen.findByRole("button", { name: "Empty Palms · Manatee · 0 properties" });
   expect(rawAdminFetch.mock.calls.some(([p]) => p.includes("picker=1"))).toBe(true);
   fireEvent.click(pick);
@@ -756,7 +756,7 @@ it("New gate code dialog has a visible Close button disabled while saving and ke
     return response(ALL);
   });
   renderPage(`/?neighborhood=${ONE_ID}`);
-  fireEvent.click(screen.getByRole("button", { name: "+ New gate code" }));
+  fireEvent.click(screen.getByRole("button", { name: "New" }));
   const dialog = screen.getByRole("dialog");
   expect(within(dialog).getByRole("button", { name: "Close" })).toBeEnabled();
   expect(within(dialog).getByText("Search neighborhoods")).toBeInTheDocument();
