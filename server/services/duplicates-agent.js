@@ -21,7 +21,7 @@ const AGENT = 'duplicates-agent';
 const MAX_TIES = 25;
 const MIN_QUOTE = 15;
 // The quote has to say who they are to each other, in words that fit the role: a true line about spiders proves nothing.
-const FAMILY = /\b(wife|husband|spouse|partner|fianc\w*|girlfriend|boyfriend|mother|father|mom|dad|parents?|son|daughter|brother|sister|family|roommate)\b/i;
+const FAMILY = /\b(wife|husband|spouse|partner|fianc\w*|girlfriend|boyfriend|mother|father|mom|dad|parents?|son|daughter|brother|sister|roommate)\b/i;
 const TENANT = /\b(tenants?|renters?|rents|renting)\b/i;
 const OWNER = /\b(landlord|owners?|owns)\b/i;
 const ROLE_WORDS = {
@@ -36,15 +36,26 @@ const NEAR = 3; // words between the name and the role word
 const NOT_SO = /\b(not|never|no longer|nor|isn't|wasn't|isn’t|wasn’t)\b/i;
 const THEIRS = new Set(['s', 'his', 'her', 'their', 'my', 'our']);
 
-// "the tenant Marlon" and "Marlon, the new tenant" say it; "Marlon's tenant", "Marlon called about his tenant" and "not the tenant" do not.
-function saysItOf(words, firstName, role) {
+// "the tenant Marlon" and "Marlon, the new tenant" say it; "Marlon's tenant", "Marlon called about his tenant"
+// and "Grace, the tenant, called Marlon" do not. A guard only: two blind readings already agreed on who is who.
+function saysItOf(words, person, other, role) {
   const said = words.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const names = plain(firstName).split(' ').filter(Boolean);
-  if (NOT_SO.test(words)) return false;
-  return said.some((name, at) => names.includes(name) && said.some((_word, i) => {
-    if (i === at || Math.abs(i - at) > NEAR || !fitsRole(said.slice(i, i + 2).join(' '), role)) return false;
+  const placesOf = ({ first_name: name }) => said.flatMap((word, at) => (plain(name).split(' ').includes(word) ? [at] : []));
+  const others = placesOf(other);
+  return placesOf(person).some((at) => said.some((_word, i) => {
+    const far = Math.abs(i - at);
+    if (!far || far > NEAR || !fitsRole(said.slice(i, i + 2).join(' '), role)) return false;
+    if (others.some((place) => Math.abs(i - place) <= far)) return false;
     return i < at || !said.slice(at, i + 1).some((between) => THEIRS.has(between));
   }));
+}
+
+// The line is in the note, and nothing from the start of its sentence denies it.
+function saidPlainly(note, words) {
+  const at = plain(note).indexOf(words);
+  if (at < 0) return false;
+  const before = plain(note).slice(0, at);
+  return !NOT_SO.test(before.slice(Math.max(...['.', '!', '?', ';'].map((end) => before.lastIndexOf(end))) + 1) + words);
 }
 
 const NOTES = [
@@ -70,12 +81,12 @@ async function latestAgentRun(since, conn = db) {
 async function quoteBacksIt(trx, people, { personId, quote, role }) {
   const words = plain(quote);
   const backed = role === 'household'
-    ? !NOT_SO.test(words) && people.some((person) => words.split(/[^\p{L}\p{N}]+/u).includes(plain(person.first_name)))
-    : saysItOf(words, people.find((person) => person.id === personId)?.first_name, role);
+    ? people.some((person) => words.split(/[^\p{L}\p{N}]+/u).includes(plain(person.first_name)))
+    : saysItOf(words, people.find((person) => person.id === personId), people.find((person) => person.id !== personId), role);
   if (words.length < MIN_QUOTE || !backed || !fitsRole(words, role)) return false;
   for (const { table, columns } of NOTES) {
     const rows = await trx(table).whereIn('customer_id', people.map((person) => person.id)).select(columns);
-    if (rows.some((row) => columns.some((column) => plain(row[column]).includes(words)))) return true;
+    if (rows.some((row) => columns.some((column) => saidPlainly(row[column], words)))) return true;
   }
   return false;
 }

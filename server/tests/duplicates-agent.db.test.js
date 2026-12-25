@@ -99,6 +99,9 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     ['the saved address has no street', { streets: ['', ''] }, 'two_addresses'],
     ['the line gives them a tenant of their own', { note: 'Marlon called about his tenant.', quote: 'Marlon called about his tenant.' }, 'no_quote'],
     ['the line is about the tenant of the person', { note: "Marlon's tenant pays for the visit.", quote: "Marlon's tenant pays for the visit." }, 'no_quote'],
+    ['the line calls the other one the tenant', { note: 'Grace, the tenant, called Marlon.', quote: 'Grace, the tenant, called Marlon.' }, 'no_quote'],
+    ['the line speaks of a single family home', { role: 'household', note: 'Grace asked about a single family home.', quote: 'Grace asked about a single family home.' }, 'no_quote'],
+    ['the quote leaves out the "not" before it', { note: 'It is not true that the tenant Marlon lets us in.', quote: 'the tenant Marlon lets us in' }, 'no_quote'],
     ['the line says they are not', { note: 'Marlon is not the tenant.', quote: 'Marlon is not the tenant.' }, 'no_quote'],
     ['their notes say nothing', { note: null }, 'no_quote'],
     ['they have one name, like a father and son', { names: [['Grace', 'Agentfixture'], ['Grace', 'Agentfixture']] }, 'same_name'],
@@ -246,6 +249,7 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     const { text } = await Email.runDuplicatesEmail({ mailer: mailer() });
     await db('notifications').whereRaw("metadata->>'dedupeKey' = 'attention-group:home-saved-twice'").del();
     expect(text).toContain('- Homes saved twice: several, in one alert');
+    expect(text).toMatch(/^2 need your answer\./);
     expect(text).toMatch(/- 2 more homes are saved twice\n {2}Open: \S+\/admin\/customers\n/);
   });
 
@@ -261,6 +265,16 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     await db('ops_email_send_state').whereRaw("starts_with(email_key, 'duplicates-agent-email')").del();
     await db('call_log').insert({ customer_id: old.personId, direction: 'inbound', status: 'completed', from_phone: '+15555570001', to_phone: '+15555570002' });
     expect((await Email.runDuplicatesEmail({ mailer: mailer() })).text).toMatch(/Quiet(fixture|other)/);
+  });
+
+  test('an alert that came back is new again, not an old quiet one', async () => {
+    const back = await pair({ names: [['Ann', 'Quietfixture'], ['Bob', 'Quietother']], note: null });
+    const id = [back.homeId, back.personId].sort().join(':');
+    await db('notifications').insert({ recipient_type: 'admin', category: 'customer', title: 'x', body: 'y', created_at: new Date(Date.now() - 40 * 864e5), metadata: JSON.stringify({ dedupeKey: `customer-duplicate:${id}`, rungAt: new Date().toISOString() }) });
+    await leaveRun(run([]));
+    const { text } = await Email.runDuplicatesEmail({ mailer: mailer() });
+    expect(text).toMatch(/Quiet(fixture|other)/);
+    expect(text).toContain('- Customers: 1');
   });
 
   test('after the daily weeks, a quiet pair that calls again gets an email that day; a repeat visit made by itself does not', async () => {

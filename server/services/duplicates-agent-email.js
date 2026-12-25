@@ -41,6 +41,9 @@ const day = (value) => formatETDayDate(new Date(value));
 
 /* What happened */
 
+// When an alert last rang. An alert that comes back keeps its row, so created_at stays old.
+const RANG_AT = "COALESCE((metadata->>'rungAt')::timestamptz, created_at)";
+
 // From the last email up to this one's own cutoff, so nothing is told twice and nothing falls between two emails.
 const within = (column, { since, upTo }) => (q) => q.where(column, '>', since).where(column, '<=', upTo);
 
@@ -78,10 +81,11 @@ async function gateCodesSince(conn, span) {
   return rows.map((row) => ({ title: `${row.name}: ${count(row.codes, 'code')} ${row.worked ? 'worked' : 'did not work'}`, link: row.worked ? null : `/admin/dispatch?tab=gate-codes&neighborhood=${row.id}`, action: 'Open its codes' }));
 }
 
-// Each alert this kind has rung, by pair: when it first rang, and whether a person marked it done.
+// Each alert this kind has rung, by pair: when it last rang (one that came back rings again), and whether a person then
+// marked it done.
 async function rungAlerts(conn, prefix) {
-  const { rows } = await conn.raw(`SELECT substr(metadata->>'dedupeKey', ?::int) AS id, min(created_at) AS first_at,
-      bool_or(done_at IS NOT NULL AND ${PERSON_DONE_BY_SQL}) AS done
+  const { rows } = await conn.raw(`SELECT substr(metadata->>'dedupeKey', ?::int) AS id, max(${RANG_AT}) AS rang_at,
+      (array_agg(done_at IS NOT NULL AND ${PERSON_DONE_BY_SQL} ORDER BY ${RANG_AT} DESC))[1] AS done
     FROM notifications WHERE recipient_type = 'admin' AND starts_with(COALESCE(metadata->>'dedupeKey', ''), ?) GROUP BY 1`, [prefix.length + 1, prefix]);
   return new Map(rows.map((row) => [row.id, row]));
 }
@@ -99,26 +103,27 @@ async function activeSince(conn, ids, since) {
   return new Set(rows.map((row) => row.id));
 }
 
-// Many at once ring as one counted alert (attention-bells.js), which moves to the time it last rang.
-async function groupRang(conn, kind, span) {
+// Many at once ring as one counted alert (attention-bells.js): when it last rang, and what is in it while it is open.
+async function groupAlert(conn, kind) {
   const row = await conn('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'dedupeKey' = ?", [`attention-group:${kind.prefix.slice(0, -1)}`])
-    .modify(within(conn.raw("COALESCE((metadata->>'rungAt')::timestamptz, created_at)"), span)).first('id');
-  return Boolean(row);
+    .orderByRaw(`${RANG_AT} DESC`).first('done_at', 'metadata', conn.raw(`${RANG_AT} AS rang_at`));
+  return { rang_at: row?.rang_at, ids: new Set(row && !row.done_at ? row.metadata.itemKeys : []) };
 }
 
 async function readKind(conn, kind, { since, upTo, now }) {
-  const [items, rung] = [await kind.load(), await rungAlerts(conn, kind.prefix)];
+  const [items, rung, group] = [await kind.load(), await rungAlerts(conn, kind.prefix), await groupAlert(conn, kind)];
+  const isNew = (alert) => alert.rang_at > since && alert.rang_at <= upTo;
   const quietBefore = addETDays(now, -QUIET_DAYS);
-  const old = items.filter((item) => rung.get(item.id)?.first_at < quietBefore);
+  const old = items.filter((item) => rung.get(item.id)?.rang_at < quietBefore);
   const oldIds = old.flatMap((item) => item.metadata.duplicateCustomerIds || []);
   const active = await activeSince(conn, oldIds, quietBefore);
   const isQuiet = (item) => old.includes(item) && kind.prefix === 'customer-duplicate:' && !item.metadata.duplicateCustomerIds.some((id) => active.has(id));
   const taps = items.filter((item) => rung.has(item.id) && !rung.get(item.id).done && !isQuiet(item));
   return {
-    words: KIND_WORDS[kind.prefix], fresh: [...rung.values()].filter((alert) => alert.first_at > since && alert.first_at <= upTo).length,
-    grouped: await groupRang(conn, kind, { since, upTo }),
-    taps: taps.map((item) => ({ title: `${item.spec.action[0].toUpperCase()}${item.spec.action.slice(1)}`, detail: `${item.spec.why} Waiting since ${day(rung.get(item.id).first_at)}.`, link: item.spec.link, at: rung.get(item.id).first_at })),
-    waiting: items.length - taps.length, group: kind.group, onPage: kind.prefix === 'customer-duplicate:',
+    words: KIND_WORDS[kind.prefix], fresh: [...rung.values()].filter(isNew).length, grouped: isNew(group),
+    taps: taps.map((item) => ({ title: `${item.spec.action[0].toUpperCase()}${item.spec.action.slice(1)}`, detail: `${item.spec.why} Waiting since ${day(rung.get(item.id).rang_at)}.`, link: item.spec.link, at: rung.get(item.id).rang_at })),
+    waiting: items.length - taps.length, onPage: kind.prefix === 'customer-duplicate:',
+    inGroup: items.filter((item) => group.ids.has(item.id) && !rung.has(item.id)).length, group: kind.group,
     // A pair that had gone quiet and is back is worth an email by itself.
     woke: (await activeSince(conn, oldIds, since)).size > 0,
   };
@@ -166,9 +171,9 @@ function agentLine(run) {
 }
 
 // The first line: what is wrong comes before what is new.
-function verdictOf({ run, broken, taps, settled }) {
+function verdictOf({ run, broken, settled, asks, several }) {
   const wrong = [run ? null : 'the agent did not run', run && run.model !== 'ok' ? 'the agent read nothing' : null, broken.length ? `${count(broken.length, 'check')} could not run` : null];
-  const news = [taps.length ? `${taps.length} need${taps.length === 1 ? 's' : ''} your answer` : null, settled.length ? `${settled.length} done for you` : null];
+  const news = [asks ? `${asks} need${asks === 1 ? 's' : ''} your answer` : null, several ? 'several new possible duplicates' : null, settled.length ? `${settled.length} done for you` : null];
   return [...wrong, ...news].filter(Boolean).join(', ') || 'all fine';
 }
 
@@ -176,8 +181,8 @@ function composeDuplicatesEmail({ now, run, settled, mistakes, codes, soFar, kin
   const taps = kinds.flatMap((kind) => kind.taps).sort((a, b) => a.at - b.at);
   const waiting = kinds.find((kind) => kind.onPage)?.waiting || 0;
   // The other kinds wait elsewhere, each behind its own link.
-  const elsewhere = kinds.filter((kind) => !kind.onPage && kind.waiting).map(({ waiting: left, group }) => ({ title: group.action(left), link: group.link }));
-  const verdict = verdictOf({ run, broken, taps, settled });
+  const elsewhere = kinds.filter((kind) => !kind.onPage && kind.inGroup).map(({ inGroup, group }) => ({ title: group.action(inGroup), link: group.link, inGroup }));
+  const verdict = verdictOf({ run, broken, settled, asks: elsewhere.reduce((sum, { inGroup }) => sum + inGroup, taps.length), several: kinds.some((kind) => kind.onPage && kind.grouped) });
   const fresh = kinds.filter((kind) => kind.fresh || kind.grouped);
   const sections = [
     { heading: 'Could not check', items: broken.map((title) => ({ title })), note: broken.length ? 'It tries again tomorrow. Tell Claude if this shows up twice.' : null },
