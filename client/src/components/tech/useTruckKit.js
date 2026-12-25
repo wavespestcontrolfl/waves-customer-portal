@@ -18,7 +18,7 @@ export async function fetchTruckKit(signal) {
   return data;
 }
 
-// "Last checked 9 days ago" for the card and the page; whole days are enough.
+// "Last checked 9 days ago" for the card; whole days are enough.
 export function lastCheckedLabel(checkedAt, now = new Date()) {
   if (!checkedAt) return 'Never checked';
   const at = new Date(checkedAt).getTime();
@@ -31,7 +31,7 @@ export function lastCheckedLabel(checkedAt, now = new Date()) {
 
 // The Today card and the Tools tile read this once per mount. A read that
 // fails leaves `data` null: the card and the tile simply stay away (the
-// truck check page shows the error and a retry).
+// truck check itself shows the error and a retry).
 // Latest wins: a reload aborts the read in flight, and a read that was
 // superseded anyway (sequence guard, like the schedule loader) never writes
 // its stale answer over a fresher one.
@@ -52,7 +52,7 @@ export default function useTruckKit() {
       if (err?.name === 'AbortError' || mine !== seq.current) return;
       // The kit answered with an error the technician must see and act on
       // (two trucks assigned, a server fault): keep the Tools tile reachable
-      // so the check page can show it with its retry.
+      // so the check can show it with its retry.
       setState({ loading: false, data: { ...TRUCK_KIT_ERROR, errorCode: err?.code || null }, error: err?.message || 'Could not load your truck' });
     }
   }, []);

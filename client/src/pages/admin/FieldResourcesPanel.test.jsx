@@ -33,7 +33,9 @@ describe("Schedule > Resources", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mix" }));
     expect(screen.getByText("Mix panel")).toBeVisible();
     expect(screen.getByRole("button", { name: "Identify" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Truck check" })).toHaveAttribute("href", "/admin/today/truck-check");
+    expect(screen.getByRole("link", { name: "Lawn Diagnostic" })).toHaveAttribute("href", "/admin/today/lawn-diagnostic");
+    // It is the Check button of the Truck tab.
+    expect(screen.queryByRole("link", { name: "Truck check" })).toBeNull();
     expect(screen.getByText("Staff document list")).toBeVisible();
   });
 

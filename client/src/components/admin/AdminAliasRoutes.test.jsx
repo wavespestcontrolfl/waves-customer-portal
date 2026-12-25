@@ -127,6 +127,11 @@ describe("App's existing admin aliases", () => {
     expect(props.replace).toBe(true);
     expect(isPathAdminOnly(`/admin/${source}`)).toBe(true);
   });
+
+  it("opens an old truck check link as the pop-up on the Truck tab, for a technician too", () => {
+    expect(adminRoutes).toContain('<Route path="today/truck-check" element={<Navigate to="/admin/dispatch?tab=truck&check=1" replace />} />');
+    expect(isPathAdminOnly("/admin/today/truck-check")).toBe(false);
+  });
 });
 
 describe("App's /admin index and catch-all", () => {
