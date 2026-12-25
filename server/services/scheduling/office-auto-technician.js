@@ -27,7 +27,7 @@ const eligibility = require('../technician-eligibility');
 const { applyAssignable, absentTechDays } = eligibility;
 const featureGates = require('../../config/feature-gates');
 const { serviceLineFor, lineMapLive, pickLineTechnician } = require('./line-technician');
-const { stateOf, inactiveCapabilitiesForServices } = require('../technician-capabilities');
+const { stateOf, capabilitiesForServices, inactiveCapabilitiesForServices } = require('../technician-capabilities');
 const { rowBlockMinutes } = require('./window-rules');
 const { dateOnlyString } = require('../../utils/datetime-et');
 
@@ -60,20 +60,21 @@ async function assignableTechnicians(conn, { day, serviceId, serviceKey, service
   if (!techs.length) return [];
   techs = await filterTechsByShift(conn, techs, { day, windowStart, windowEnd, durationMinutes });
   if (!techs.length) return [];
+  // The line decides the main service's category; only its clearance (WDO, Arborjet) is added to it.
   const { line } = await serviceLineFor(conn, { serviceId, serviceKey, serviceType });
-  if (line) {
+  const [[, ...clearances]] = await capabilitiesForServices(conn, [{ service_type: serviceType, service_id: serviceId, service_key: serviceKey }]);
+  const needs = [line, ...clearances].filter(Boolean);
+  if (needs.length) {
     const rows = await conn('technician_capabilities')
-      .whereIn('technician_id', techs.map((t) => t.id)).where({ service_category: line })
+      .whereIn('technician_id', techs.map((t) => t.id)).whereIn('service_category', needs)
       .select('technician_id', 'service_category', 'capability_level', 'active');
     const off = new Set(rows.filter((row) => stateOf(row) === 'off').map((row) => row.technician_id));
     techs = techs.filter((t) => !off.has(t.id));
   }
-  // Every service on the visit, with the clearance it needs (WDO, Arborjet).
-  const services = [{ service_type: serviceType, service_id: serviceId, service_key: serviceKey }, ...(serviceAddons || [])]
-    .filter((s) => s.service_type || s.service_id || s.service_key || s.service_name);
-  if (techs.length && services.length) {
-    const off = new Set((await inactiveCapabilitiesForServices(conn, techs.map((t) => t.id), services)).map((row) => row.technician_id));
-    techs = techs.filter((t) => !off.has(t.id));
+  if (techs.length && Array.isArray(serviceAddons) && serviceAddons.length) {
+    const addonOff = await inactiveCapabilitiesForServices(conn, techs.map((t) => t.id), serviceAddons);
+    const addonOffIds = new Set(addonOff.map((row) => row.technician_id));
+    techs = techs.filter((t) => !addonOffIds.has(t.id));
   }
   return techs;
 }

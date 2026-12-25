@@ -114,6 +114,15 @@ describeDb('clearances on PostgreSQL', () => {
     expect(await off([needs])).toEqual([]);
   });
 
+  test('office Auto keeps the catalog line for the main service while job type checks are off: Off for general pest does not drop a lawn row', async () => {
+    delete process.env.GATE_TECH_JOB_TYPE_CHECKS;
+    const palm = await trx('services').where({ service_key: 'palm_treatment' }).first('id', 'service_key', 'name');
+    await capabilities.writeCapabilities(trx, hire, [{ service_category: 'general', state: 'off' }], owner);
+    const auto = async (serviceType, extra) => (await assignableTechnicians(trx, { day: DAY, serviceType, ...extra })).map((t) => t.id);
+    expect(await auto(palm.name, { serviceId: palm.id, serviceKey: palm.service_key })).toContain(hire);
+    expect(await auto(PALM.service_type)).not.toContain(hire);
+  });
+
   test('the migration starts everyone not taking field work at Off, leaves the rest alone, and goes down and up', async () => {
     const prospective = await technician({ active: false, employment_status: 'prospective' });
     const notYetInField = await technician({ field_dispatchable: false });
