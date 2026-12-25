@@ -85,6 +85,16 @@ describe('TruckPage', () => {
     expect(adminFetch.mock.calls.map(([path]) => path).sort()).toEqual(['/admin/inventory/tech-cart', `/admin/schedule?date=${etDateString()}`, '/tech/truck-day']);
   });
 
+  it('each sprayer says the water its visits take, and how many lawns are not in it', async () => {
+    const gear = ['lawn_spray_gun', 'backpack_sprayer', 'mist_blower'].map((key) => ({ key, name: `Sample ${key}`, checklist: null }));
+    fetch.mockImplementation(async () => ({ ok: true, json: async () => ({ enabled: true, visits: [{ serviceId: '1', checkedAt: 'now', ordersReadAt: 'a', issues: [], products, stock: [], gear }] }) }));
+    answers[`/admin/schedule?date=${etDateString()}`].services.pop();
+    answers['/tech/truck-day'].water = { t1: { gallons: { lawn_spray_gun: 26, backpack_sprayer: 0, bg_sprayer: 0 }, lawnsNotMeasured: 1 }, t2: { gallons: { lawn_spray_gun: 90 } } };
+    mount('technician');
+    const bring = within(await screen.findByRole('list', { name: 'Bring' }));
+    expect(bring.getAllByRole('listitem').map((item) => item.textContent.replace(/\u00a0/g, ' '))).toEqual(['Sample lawn_spray_gun (26 gal of water)1 lawn not measured', 'Sample backpack_sprayer', 'Sample mist_blower']);
+  });
+
   it('one truck out is open already; a low product is said once, and another day has its own things', async () => {
     const [date, other] = ['2099-01-02', '2099-01-03'];
     answers = { ...answers, [`/admin/schedule?date=${date}`]: { services: [visit('1', 't1', 'Sam')] }, '/tech/truck-day': { date, trucks: [], gas: {}, missingGateCodes: [] },

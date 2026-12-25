@@ -54,8 +54,12 @@ function GateTile({ stop, isAdmin }) {
   );
 }
 
-// The evening before, a battery is something to charge.
-const gearName = ({ key, name }, later) => (later && CHARGED.has(key) ? `Charge the ${name}` : name);
+// The evening before, a battery is something to charge. A sprayer says the water to fill.
+function gearName({ key, name, gallons }, later) {
+  if (later && CHARGED.has(key)) return `Charge the ${name}`;
+  return gallons ? `${name} (${gallons}\u00a0gal of water)` : name;
+}
+const notMeasured = ({ lawnsNotMeasured: n }) => (n ? `${n} ${n === 1 ? 'lawn' : 'lawns'} not measured` : null);
 
 // Gas when it is low and a store with an order waiting, then what the day is low on (owner 2026-12-24).
 export function TruckFirst({ row, isAdmin, plan }) {
@@ -80,7 +84,7 @@ export function TruckNeeds({ row, isAdmin, later }) {
           {row.gates.map((stop) => <GateTile key={stop.key} stop={stop} isAdmin={isAdmin} />)}
         </Section>
       )}
-      {row.bring.length > 0 && <Section title="Bring">{row.bring.map((item) => <Slide key={item.key} picture={gearPicture(item)} name={gearName(item, later)} />)}</Section>}
+      {row.bring.length > 0 && <Section title="Bring">{row.bring.map((item) => <Slide key={item.key} picture={gearPicture(item)} name={gearName(item, later)} note={notMeasured(item)} />)}</Section>}
       {load.length > 0 && <Section title="Load">{load.map((product) => <Slide key={product.productId} picture={<ProductPicture productId={product.productId} />} name={withAmount(product)} />)}</Section>}
     </>
   );
