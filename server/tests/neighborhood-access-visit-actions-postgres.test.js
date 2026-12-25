@@ -280,7 +280,7 @@ postgres('neighborhood gate codes from a visit', () => {
 
     test('two visits in a row that could not get in ring the office, by neighborhood and never with the code', async () => {
       const n = await neighborhood('Willow Bay');
-      const id = await entry(n, { code: '5151' });
+      const id = await entry(n, { code: '5151#' });
       const [first, second] = [await visit(n), await visit(n)];
       const ringing = async () => (await loadFailingCodes(trx)).filter((bell) => bell.id === id);
       await wrong(first.id, id);
@@ -289,10 +289,10 @@ postgres('neighborhood gate codes from a visit', () => {
       await wrong(second.id, id);
       const [bell] = await ringing();
       expect(bell.spec).toMatchObject({ action: 'check a gate code at Willow Bay', why: 'It did not work on two visits in a row.' });
-      expect(JSON.stringify(bell)).not.toContain('5151');
+      expect(JSON.stringify(bell)).not.toContain('5151#');
       // It worked since: quiet, and one more failure alone does not ring again.
       await nextDay();
-      await worked((await visit(n)).id, id, '5151');
+      await worked((await visit(n)).id, id, '5151#');
       expect(await ringing()).toEqual([]);
       await nextDay();
       await wrong((await visit(n)).id, id);
@@ -317,7 +317,7 @@ postgres('neighborhood gate codes from a visit', () => {
       const id = await entry(n, { code: '6565' });
       const first = await visit(n);
       const [second] = await trx('scheduled_services').insert({
-        customer_id: first.customer_id, property_id: first.property_id, technician_id: tech.id, scheduled_date: TODAY, service_type: 'Lawn Care', status: 'confirmed',
+        customer_id: first.customer_id, property_id: null, technician_id: tech.id, scheduled_date: TODAY, service_type: 'Lawn Care', status: 'confirmed',
       }).returning('*');
       await wrong(first.id, id);
       expect((await neighborhoodGateEntriesForVisits(trx, [second])).get(second.id)[0].failed_here).toBe(true);

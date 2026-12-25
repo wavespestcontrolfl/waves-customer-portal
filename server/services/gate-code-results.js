@@ -20,8 +20,9 @@ const STANDS_SQL = `NOT r.worked AND lower(r.code) = lower(neighborhood_access.c
   AND r.tried_at > COALESCE(neighborhood_access.last_confirmed_at, '-infinity')`;
 
 // One physical stop: the services of one customer, home and technician on one day answer together. Saved with the answer, so
-// a visit moved later does not turn one try into two.
-const STOP_SQL = "concat_ws(':', s.customer_id, COALESCE(s.property_id::text, '-'), COALESCE(s.technician_id::text, '-'), s.scheduled_date::date::text)";
+// a visit moved later does not turn one try into two. A visit with no home on it is at the customer's only one.
+const STOP_SQL = `concat_ws(':', s.customer_id, COALESCE(s.property_id::text, (SELECT min(p.id::text) FROM customer_properties p
+  WHERE p.customer_id = s.customer_id AND p.active HAVING count(*) = 1), '-'), COALESCE(s.technician_id::text, '-'), s.scheduled_date::date::text)`;
 
 /** One answer per code and stop: a second tap at the same stop replaces the first. */
 async function recordResult(trx, { entryId, visitId, staffId, code, worked }) {
