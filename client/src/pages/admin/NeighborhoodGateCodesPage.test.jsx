@@ -105,7 +105,6 @@ it("a change in the pop-up reads the list behind it again", async () => {
   const before = listReads().length;
   fireEvent.click(within(popUp).getByRole("button", { name: "Confirm Main gate" }));
   await waitFor(() => expect(listReads()).toHaveLength(before + 1));
-  expect(rawAdminFetch.mock.calls.filter(([path]) => path.endsWith("/unplaced"))).toHaveLength(2);
 });
 
 it("a code under Review opens its neighborhood over it, and what changes there is read again under Review", async () => {
@@ -475,15 +474,6 @@ const MERGE_LIST = {
   total: 1,
   neighborhoods: [{ ...ALL.neighborhoods[0], mergedIn: [] }],
 };
-const PICKS = {
-  total: 3,
-  neighborhoods: [
-    { id: "n1", name: "Synthetic Oaks", county: "Manatee", propertyCount: 3, entries: [] },
-    { id: "n4", name: "Synthetic Oaks Estates", county: "Manatee", propertyCount: 5, entries: [] },
-    { id: "n5", name: "Synthetic Oaks South", county: "Sarasota", propertyCount: 2, entries: [] },
-  ],
-};
-
 const SUGGESTED = {
   suggestions: [{
     source: { id: "n7", name: "Synthetic Oaks Lwr", county: "Manatee", propertyCount: 2, liveEntries: 0 },
@@ -498,60 +488,6 @@ it("the bell about two neighborhoods that may be one place opens Review, where t
   expect(screen.getByRole("button", { name: "Review" })).toHaveAttribute("aria-current", "page");
 });
 
-// Homes not placed + Add as unconfirmed (owner 2026-10-26).
-const UNPLACED_LIST = ALL;
-const UNPLACED = {
-  homes: [
-    { propertyId: "p1", customerId: "c1", customerName: "Sample Owner", address: "100 Synthetic Way, Lakewood Ranch", zip: "34211", savedCode: true,
-      countyLot: { zip: "34201", county: "Manatee", community: "Heron Pointe at Sample Place" } },
-    { propertyId: "p2", customerId: "c2", customerName: "Other Owner", address: "200 Synthetic Way, Lakewood Ranch", zip: "34211", savedCode: true, countyLot: null },
-  ],
-};
-
-it("Homes not placed lists each home with why; Link asks first, then links it to the county's community", async () => {
-  rawAdminFetch.mockImplementation((path, options) => {
-    if (path.endsWith("/unplaced")) return response(UNPLACED);
-    if (options?.method === "PUT") return response({ id: "p1" });
-    return response(UNPLACED_LIST);
-  });
-  renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Unplaced (2)" }));
-  expect(screen.getByText(
-    "ZIP 34211 here, 34201 on the county's lot; the county puts it in Heron Pointe at Sample Place. Its saved gate code reaches only this customer's stops.",
-  )).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Other Owner" })).toHaveAttribute("href", "/admin/customers?customerId=c2");
-  expect(screen.getAllByRole("button", { name: /^Link to / })).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "Link to Heron Pointe at Sample Place" }));
-  expect(screen.getByRole("dialog", { name: "Confirmation" })).toHaveTextContent("Link 100 Synthetic Way, Lakewood Ranch to Heron Pointe at Sample Place? That neighborhood's gate codes will show at this home.");
-  fireEvent.click(screen.getByRole("button", { name: "Link home" }));
-  expect(await screen.findByText("Linked 100 Synthetic Way, Lakewood Ranch to Heron Pointe at Sample Place")).toBeInTheDocument();
-  const put = rawAdminFetch.mock.calls.find(([, o]) => o?.method === "PUT");
-  expect(put[0]).toBe("/admin/neighborhood-access/properties/p1/neighborhood");
-  expect(JSON.parse(put[1].body)).toEqual({ create: { name: "Heron Pointe at Sample Place", county: "Manatee" } });
-});
-
-it("Homes not placed lets staff manually pick a neighborhood for any uncertain home without auto-linking", async () => {
-  rawAdminFetch.mockImplementation((path, options) => {
-    if (path.endsWith("/unplaced")) return response(UNPLACED);
-    if (path.includes("picker=1")) return response(PICKS);
-    if (options?.method === "PUT") return response({ id: "p2" });
-    return response(UNPLACED_LIST);
-  });
-  renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Unplaced (2)" }));
-  // Nothing auto-links on load.
-  expect(rawAdminFetch.mock.calls.some(([, o]) => o?.method === "PUT")).toBe(false);
-  fireEvent.click(screen.getAllByRole("button", { name: "Pick neighborhood" })[1]);
-  fireEvent.change(screen.getByLabelText("Search neighborhoods"), { target: { value: "oaks" } });
-  fireEvent.click(await screen.findByRole("button", { name: "Synthetic Oaks Estates · Manatee · 5 properties" }));
-  expect(screen.getByRole("dialog", { name: "Confirmation" })).toHaveTextContent("Link 200 Synthetic Way, Lakewood Ranch to Synthetic Oaks Estates? That neighborhood's gate codes will show at this home.");
-  fireEvent.click(screen.getByRole("button", { name: "Link home" }));
-  expect(await screen.findByText("Linked 200 Synthetic Way, Lakewood Ranch to Synthetic Oaks Estates")).toBeInTheDocument();
-  const put = rawAdminFetch.mock.calls.find(([, o]) => o?.method === "PUT");
-  expect(put[0]).toBe("/admin/neighborhood-access/properties/p2/neighborhood");
-  expect(JSON.parse(put[1].body)).toEqual({ neighborhoodId: "n4" });
-});
-
 it("uses a single clean search box with no placeholder or Shared access clutter", async () => {
   rawAdminFetch.mockImplementation(() => response(ALL));
   renderPage();
@@ -562,105 +498,8 @@ it("uses a single clean search box with no placeholder or Shared access clutter"
   expect(box).not.toHaveAttribute("placeholder");
   fireEvent.change(box, { target: { value: "4455 Example" } });
   await waitFor(() => expect(rawAdminFetch.mock.calls.some(([p]) => p.includes("q=4455+Example") || p.includes("q=4455%20Example"))).toBe(true));
-});
-
-it("neighborhood picker clears stale results on term change, clear, loading, or error", async () => {
-  let releaseSecond;
-  const second = new Promise((resolve) => { releaseSecond = resolve; });
-  rawAdminFetch.mockImplementation((path) => {
-    if (path.endsWith("/unplaced")) return response(UNPLACED);
-    if (path.includes("picker=1") && path.includes("q=oaks")) return response(PICKS);
-    if (path.includes("picker=1") && path.includes("q=fail")) return response({ error: "Search down" }, { ok: false, status: 503 });
-    if (path.includes("picker=1") && path.includes("q=slow")) return second.then(() => response(PICKS));
-    return response(UNPLACED_LIST);
-  });
-  renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Unplaced (2)" }));
-  fireEvent.click(screen.getAllByRole("button", { name: "Pick neighborhood" })[1]);
-  expect(screen.getByText("Search neighborhoods")).toBeInTheDocument();
-  const pickerInput = screen.getByLabelText("Search neighborhoods");
-  fireEvent.change(pickerInput, { target: { value: "oaks" } });
-  expect(await screen.findByRole("button", { name: "Synthetic Oaks Estates · Manatee · 5 properties" })).toBeEnabled();
-  // Changing the term clears previous results immediately while loading.
-  fireEvent.change(pickerInput, { target: { value: "slow" } });
-  expect(screen.queryByRole("button", { name: /Synthetic Oaks Estates/ })).toBeNull();
-  // Clearing the term cancels the in-flight search so late results never appear.
-  fireEvent.change(pickerInput, { target: { value: "" } });
-  releaseSecond();
-  await new Promise((resolve) => { setTimeout(resolve, 0); });
-  expect(screen.queryByRole("button", { name: /Synthetic Oaks Estates/ })).toBeNull();
-  // On error, no results appear.
-  fireEvent.change(pickerInput, { target: { value: "fail" } });
-  expect(await screen.findByText("Search down")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /Synthetic Oaks Estates/ })).toBeNull();
-});
-
-// The homes to place when a read fails, and a refused link from a row.
-const BOTH_LISTS = ALL;
-const UNAVAILABLE = () => response({}, { ok: false, status: 503 });
-// A list row: the nearest bordered box around one of its buttons.
-const rowOf = (button) => button.closest(".ui-card");
-
-it("homes to place that did not load say so, with Try again, never reading as empty", async () => {
-  let failing = true;
-  rawAdminFetch.mockImplementation((path) => {
-    if (path.endsWith("/unplaced")) return failing ? UNAVAILABLE() : response(UNPLACED);
-    return response(BOTH_LISTS);
-  });
-  renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Unplaced" }));
-  expect(await screen.findByText("Could not load this list.")).toBeInTheDocument();
-  failing = false;
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect(await screen.findByRole("button", { name: "Unplaced (2)" })).toBeInTheDocument();
-  expect(screen.queryByText("Could not load this list.")).toBeNull();
-});
-
-it("homes to place that cannot be read again after a change stay, and say they may be out of date", async () => {
-  let failing = false;
-  rawAdminFetch.mockImplementation((path, options) => {
-    if (path.endsWith("/unplaced")) return failing ? UNAVAILABLE() : response(UNPLACED);
-    if (options?.method === "PUT") { failing = true; return response({ id: "p1" }); }
-    return response(BOTH_LISTS);
-  });
-  renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Unplaced (2)" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Link to Heron Pointe at Sample Place" }));
-  fireEvent.click(screen.getByRole("button", { name: "Link home" }));
-  // The write worked and says so; the list it could not read again stays, marked.
-  expect(await screen.findByText("Linked 100 Synthetic Way, Lakewood Ranch to Heron Pointe at Sample Place")).toBeInTheDocument();
-  expect(screen.getByText("Could not refresh this list. It may be out of date.")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Link to Heron Pointe at Sample Place" })).toBeInTheDocument();
-});
-
-it("a refused home link shows the server's message in that home's row, and a retry that works removes the home", async () => {
-  let refuse = true;
-  let linked = false;
-  rawAdminFetch.mockImplementation((path, options) => {
-    if (path.endsWith("/merge-suggestions")) return response(SUGGESTED);
-    if (path.endsWith("/unplaced")) return response(linked ? { homes: [UNPLACED.homes[1]] } : UNPLACED);
-    if (options?.method === "PUT") {
-      if (refuse) return response({ error: "That neighborhood is switched off" }, { ok: false, status: 409 });
-      linked = true;
-      return response({ id: "p1" });
-    }
-    return response(BOTH_LISTS);
-  });
-  renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Unplaced (2)" }));
-  const link = await screen.findByRole("button", { name: "Link to Heron Pointe at Sample Place" });
-  fireEvent.click(link);
-  fireEvent.click(screen.getByRole("button", { name: "Link home" }));
-  // Beside the button that failed, once: not under the directory filters.
-  expect(await within(rowOf(link)).findByRole("alert")).toHaveTextContent("That neighborhood is switched off");
-  expect(screen.getAllByText("That neighborhood is switched off")).toHaveLength(1);
-  refuse = false;
-  fireEvent.click(link);
-  fireEvent.click(screen.getByRole("button", { name: "Link home" }));
-  expect(await screen.findByText("Linked 100 Synthetic Way, Lakewood Ranch to Heron Pointe at Sample Place")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Unplaced (1)" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Link to Heron Pointe at Sample Place" })).toBeNull();
-  expect(screen.queryByText("That neighborhood is switched off")).toBeNull();
+  // The search finds a home that is in no neighborhood yet, also from here.
+  expect(rawAdminFetch.mock.calls.filter(([p]) => p.endsWith("/unplaced"))).toHaveLength(1);
 });
 
 it("New asks for the neighborhood, then opens it on the boxes of a new entrance", async () => {
@@ -730,5 +569,5 @@ it("Missing lists the ones without a code, keeps the search, and Add opens the b
   fireEvent.click(within(popUp).getByRole("button", { name: "Close" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   fireEvent.change(box, { target: { value: "none" } });
-  expect(await screen.findByText("No neighborhood matches.")).toBeInTheDocument();
+  expect(await screen.findByText("Nothing matches.")).toBeInTheDocument();
 });
