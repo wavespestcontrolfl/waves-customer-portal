@@ -291,7 +291,7 @@ async function parkTechDay(trx, { technicianId, date, reason, absentTechName, ab
  * OPEN, and also once a dispatcher dismissed it BY HAND for this same
  * absence (resolved, `payload.absence_id` = this absence, no
  * `payload.superseded_at` — the stamp resolveAlert({auto: true}) leaves;
- * same provenance rule no-show-detector uses): Resolve / Clear alerts must
+ * same provenance rule no-show-detector uses): a Resolve must
  * not grow the same card back five minutes later (auditor P1). A system
  * auto-resolve does not cover — the stop may legitimately need a fresh
  * card — and a NEW absence (marked again after "Tech is back") starts with
