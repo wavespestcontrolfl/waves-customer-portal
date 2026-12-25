@@ -196,6 +196,28 @@ postgres('truck day', () => {
     expect(await read(etDateString(addETDays(now, -1)))).toMatchObject({ date: etDateString(now) });
   });
 
+  test('each truck says the water its open visits take, a lawn with no size counted beside it, and a failed read names none', async () => {
+    const lawn = async (sqft, over = {}) => {
+      const { customerId } = await visit(sam, { serviceType: 'Lawn Care Service', ...over });
+      if (sqft) await trx('customer_turf_profiles').insert({ customer_id: customerId, lawn_sqft: sqft, active: true });
+    };
+    await lawn(8000);
+    await lawn(5000);
+    await lawn(null);
+    await lawn(90000, { status: 'completed' });
+    await lawn(3000, { date: etDateString(addETDays(now, 2)) });
+    await visit(alex);
+    await visit(alex);
+
+    const { water } = await truckDay({ conn: trx, now });
+    expect(water[sam]).toEqual({ gallons: { lawn_spray_gun: 26, backpack_sprayer: 0, bg_sprayer: 0 }, lawnsNotMeasured: 1 });
+    expect(water[alex]).toEqual({ gallons: { lawn_spray_gun: 0, backpack_sprayer: 3, bg_sprayer: 0.5 }, lawnsNotMeasured: 0 });
+    expect(Object.keys((await truckDay({ technicianId: sam, conn: trx, now })).water)).toEqual([sam]);
+
+    jest.spyOn(require('../services/tech-mix-plan'), 'buildRouteMixPlan').mockRejectedValueOnce(new Error('synthetic outage'));
+    expect(await truckDay({ technicianId: sam, conn: trx, now })).toMatchObject({ date: etDateString(now), water: {} });
+  });
+
   test('gas shows only a recent, real reading, and a tracker failure leaves the page working', async () => {
     const at = (over) => _test.gasOf({ fuelLevel: 50, lastUpdated: now.toISOString(), ...over }, now);
     expect(at({})).toEqual({ percent: 50, readAt: now.toISOString() });
