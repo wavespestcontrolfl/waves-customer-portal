@@ -1,6 +1,6 @@
 # 2026-12-24 — People at this home
 
-**Decision:** The customer page lists the other customers tied to that home, each with a role picker (owner, tenant, family or household, property manager, realtor, lender, past resident, other). "Others at this address" became part of the same list: picking a role ties the person, "Not at this home" takes the tie away. The Duplicates page has the same picker, "Tie to home", beside Merge and Not a duplicate.
+**Decision:** The customer page lists the other customers tied to that home, each with a role picker (owner, tenant, family or household, property manager, realtor, lender, past resident, other). "Others at this address" became part of the same list: picking a role ties the person, "Not at this home" takes the tie away. The Duplicates page has the same picker, "Tie to home", beside Merge and Not a duplicate. The incoming call card names each person and role.
 
 **Context:** Many "duplicates" are two real people at one home. The only answers were Merge and Not a duplicate, so the office lost who the second person was. The owner approved the plan page.
 
