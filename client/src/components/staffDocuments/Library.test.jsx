@@ -304,7 +304,8 @@ test('the office writes a document, and revises the latest version of one', asyn
 test('the office opens the shared policy values, the uploaded files, and the documents in force on a date', async () => {
   openLibrary({ office: true, uploads: <p>Old files</p>, answers: { '/policy-values': { revisions: [] } } });
   fireEvent.click(await screen.findByRole('button', { name: 'Shared policy values' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
+  expect(await screen.findByLabelText('Pay frequency')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Uploaded files' }));
   expect(screen.getByText('Old files')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
