@@ -11,7 +11,7 @@ function visitOf({ payload, ...alert }) {
   return {
     id: alert.job_id, day, href: day ? appointmentUrl(alert.job_id, day) : undefined,
     name: [alert.customer_first_name, alert.customer_last_name].filter(Boolean).join(' ') || payload?.customerName,
-    customerId: alert.customer_id, service: alert.service_type || payload?.serviceType,
+    customerId: alert.customer_id, propertyId: alert.property_id, service: alert.service_type || payload?.serviceType,
     technician: alert.tech_name, technicianId: alert.tech_id, status: alert.job_status,
     windowStart: alert.window_start, windowEnd: alert.window_end,
   };

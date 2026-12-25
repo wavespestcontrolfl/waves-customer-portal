@@ -48,12 +48,12 @@ const STARTED = { en_route: 'en route', on_site: 'on site' };
 const billed = (status) => status && status !== 'none' && `invoice ${status}`;
 const closeLink = ({ id, day }) => `/admin/dispatch?${new URLSearchParams({ tab: 'schedule', date: day, completeService: id })}`;
 
-// The New appointment form for this customer, with the same technician, on the day it is due. For a day that is over: today.
-function bookLink({ customerId, due, technicianId }) {
+// The New appointment form for this customer and property, with the same technician, on the day it is due. For a day that is over: today.
+function bookLink({ customerId, propertyId, due, technicianId }) {
   const today = etDateString();
   return `/admin/dispatch?${new URLSearchParams({
     tab: 'schedule', date: due > today ? due : today, book: 1,
-    ...(customerId && { customer: customerId, chooseTime: 1 }), ...(technicianId && { techId: technicianId }),
+    ...(customerId && { customer: customerId, chooseTime: 1 }), ...(propertyId && { propertyId }), ...(technicianId && { techId: technicianId }),
   })}`;
 }
 

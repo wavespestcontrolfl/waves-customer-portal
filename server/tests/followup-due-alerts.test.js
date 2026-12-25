@@ -584,6 +584,38 @@ describe("the office's list of open alerts", () => {
     ]);
   });
 
+  describe('a visit that could not be finished', () => {
+    const left = (over) => card({ id: 'left', type: 'visit_incomplete', property_id: 'home', ...over });
+    const listed = { id: 'left', type: 'visit_incomplete', resolved_at: null };
+    // A one-time visit, made the day after.
+    const made = (over = {}) => visitFor(left(), { created_at: '2026-10-21T15:00:00Z', day: '2026-10-28', property_id: 'home', ...over });
+    const rodent = { service_type: 'Rodent Trapping Service', service_key_snapshot: 'rodent_trapping' };
+
+    test.each([
+      ['a one-time visit of the same program', made(), 'booked'],
+      ['one with no property on file', made({ property_id: null }), 'booked'],
+      ['any visit booked from it', made({ ...rodent, followup_source_service_id: 'job-left' }), 'booked'],
+      ['any visit a call booked for it', made({ ...rodent, parent_service_id: 'job-left' }), 'booked'],
+      ["the plan's next visit", made({ is_recurring: true }), null],
+      ['an extra visit of the plan', made({ recurring_parent_id: 'plan' }), null],
+      ['another program', made(rodent), null],
+      ['another property', made({ property_id: 'rental' }), null],
+      ['another customer', made({ customer_id: 'cust-other' }), null],
+      ['a visit made before it', made({ created_at: '2026-10-19T15:00:00Z' }), null],
+      ['a second visit planned from the start', made({ created_at: '2026-10-19T15:00:00Z', parent_service_id: 'job-left' }), null],
+    ])('%s: %#', async (_what, visit, settled) => {
+      const database = fakeDb({ cards: [left()], visits: [visit] });
+      expect(await withFollowupState([listed], { database })).toEqual([{ ...listed, followup_settled: settled }]);
+    });
+
+    test('stays when the customer left, and when nobody knows the service', async () => {
+      for (const alone of [left({ active: false, pipeline_stage: 'churned' }), left({ payload: {} })]) {
+        const visits = alone.active ? [made({ service_type: null })] : [];
+        expect(await withFollowupState([listed], { database: fakeDb({ cards: [alone], visits }) })).toEqual([{ ...listed, followup_settled: null }]);
+      }
+    });
+  });
+
   test('reads nothing without an open follow-up, and a failed read keeps the list', async () => {
     const database = fakeDb();
     const list = [{ id: 'x1', type: 'tech_late', resolved_at: null }, row(card(), { resolved_at: '2026-10-25T15:00:00Z' })];

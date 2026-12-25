@@ -62,13 +62,13 @@ maybeDescribe('follow-up due alerts (live Postgres)', () => {
   }
 
   // A flagged follow-up: the completed source visit plus its dispatch card, created 2026-10-20.
-  async function flagged({ due, resolved = false, customerOver = {}, serviceType = 'Quarterly Pest Control Service', visitOver = {} }) {
+  async function flagged({ due, resolved = false, customerOver = {}, serviceType = 'Quarterly Pest Control Service', visitOver = {}, type = 'follow_up_needed' }) {
     const customerId = await customer(customerOver);
     const sourceId = await visit(customerId, {
       day: '2026-10-20', createdAt: '2026-10-01T12:00:00Z', over: { service_type: serviceType, ...visitOver },
     });
     const [alert] = await db('dispatch_alerts').insert({
-      type: 'follow_up_needed', severity: 'info', job_id: sourceId, created_at: '2026-10-20T15:00:00Z',
+      type, severity: 'info', job_id: sourceId, created_at: '2026-10-20T15:00:00Z',
       resolved_at: resolved ? '2026-10-25T15:00:00Z' : null,
       payload: JSON.stringify({ customerId, serviceType, suggestedFollowupDate: due }),
     }).returning('id');
@@ -162,6 +162,18 @@ maybeDescribe('follow-up due alerts (live Postgres)', () => {
       { ...rows[0], followup_due: '2026-11-20', followup_settled: null },
       { ...rows[1], followup_due: '2026-11-01', followup_settled: 'booked' },
     ]);
+  });
+
+  test("a visit that could not be finished is settled by its new visit, not by the plan's next one, and has no bell here", async () => {
+    const booked = await flagged({ type: 'visit_incomplete' });
+    const waiting = await flagged({ type: 'visit_incomplete' });
+    const next = { day: '2026-10-28', createdAt: '2026-10-21T12:00:00Z' };
+    await visit(booked.customerId, next);
+    await visit(waiting.customerId, { ...next, over: { is_recurring: true } });
+    const rows = [booked, waiting].map(({ cardId }) => ({ id: cardId, type: 'visit_incomplete', resolved_at: null }));
+    expect(await FollowupDue.withFollowupState(rows)).toEqual([{ ...rows[0], followup_settled: 'booked' }, { ...rows[1], followup_settled: null }]);
+    await run();
+    for (const { cardId } of [booked, waiting]) expect(await ownRows(cardId)).toHaveLength(0);
   });
 
   test('different-program visit does not clear a rodent follow-up card; same-program visit does', async () => {

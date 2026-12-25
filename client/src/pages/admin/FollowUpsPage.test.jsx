@@ -313,7 +313,8 @@ describe('Follow-ups', () => {
         later,
         followUp('s', 'Sam Sample', '2026-12-10', '2026-12-24', {}, { note: 'Check the attic traps' }),
         followUp('b', 'Booked Sample', '2026-12-10', '2026-12-24', { followup_settled: 'booked' }),
-        alert('i', 'visit_incomplete', 'Kim Sample', '2026-12-23', {}, { incompleteReason: 'Gate locked', note: 'Back yard not treated' }),
+        alert('i', 'visit_incomplete', 'Kim Sample', '2026-12-23', { followup_settled: null }, { incompleteReason: 'Gate locked', note: 'Back yard not treated' }),
+        alert('u', 'visit_incomplete', 'Returned Sample', '2026-12-23', { followup_settled: 'booked' }, { incompleteReason: 'Gate locked' }),
         // The server could not read when it is due.
         followUp('n', 'New Sample', '2026-12-24', undefined, { tech_name: null }),
         alert('c', 'customer_concern', 'Other Sample', '2026-12-23'),
@@ -357,10 +358,10 @@ describe('Follow-ups', () => {
       ['a project', '2026-12-30', { ...program, source: 'project_completion' }],
       ['what a technician asked for', '2026-12-30', { note: 'Look again' }],
     ])('opens the usual form for %s', async (_what, due, payload) => {
-      answers[ALERTS].alerts = [followUp('s', 'Sam Sample', '2026-12-10', due, {}, { ...payload, ...(payload.followupPolicy && { suggestedFollowupDate: due }) })];
+      answers[ALERTS].alerts = [followUp('s', 'Sam Sample', '2026-12-10', due, { property_id: 'home' }, { ...payload, ...(payload.followupPolicy && { suggestedFollowupDate: due }) })];
       open();
       await screen.findByText('Sam Sample');
-      expect(linkTo('Book Sam Sample')[1]).toMatchObject({ book: '1', customer: 'c-s', date: due < '2026-12-25' ? '2026-12-25' : due });
+      expect(linkTo('Book Sam Sample')[1]).toMatchObject({ book: '1', customer: 'c-s', propertyId: 'home', date: due < '2026-12-25' ? '2026-12-25' : due });
       expect(buttonsIn('Follow-ups to book')).toEqual(['Done Sam Sample']);
     });
 
