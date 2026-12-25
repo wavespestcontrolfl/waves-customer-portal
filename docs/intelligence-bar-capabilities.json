@@ -11738,22 +11738,6 @@
       "status": "unmapped"
     },
     {
-      "id": "46d1c18cd3d17c240ba7b24c",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/dispatch/TechDrawer.jsx",
-        "line": 130,
-        "handler": "TechDrawer"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/dispatch/techs/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "mG0pnxKBtCYltYdQpeSiwle9QuVhaejBNg4iwgp8DF4",
-      "status": "unmapped"
-    },
-    {
       "id": "47172aed3f3ba5b7764e7432",
       "module": "shared admin",
       "ui": {
@@ -29937,7 +29921,7 @@
       "reviewedFingerprint": "gtTXwshn9x6ucI9BiD2wUC5pzbic7jDIsrAQSgWjCGM",
       "tools": [],
       "evidence": [
-        "client/src/components/dispatch/TechDrawer.arrival-window.test.jsx"
+        "client/src/components/dispatch/JobDrawer.visit-extras.test.jsx"
       ],
       "permission": "Existing adminAuthenticate + requireAdmin on GET /api/admin/dispatch/planned-arrivals (server/routes/admin-dispatch.js).",
       "approval": "None: read-only display helper for dispatch job and technician drawers.",
