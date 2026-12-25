@@ -36042,7 +36042,7 @@
       "module": "NeighborhoodGateCodesPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 354,
+        "line": 186,
         "handler": "NeighborhoodGateCodesPage"
       },
       "operation": {

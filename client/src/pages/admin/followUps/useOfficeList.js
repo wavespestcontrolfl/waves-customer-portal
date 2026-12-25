@@ -20,20 +20,23 @@ export async function readPages(path, lists) {
 }
 
 /** One list of the page, read again when `version` goes up. A failed read keeps what is known. A new question drops what the one before
- *  it answered, also when that answer is still on its way. */
-export default function useOfficeList(ask, version = 0) {
+ *  it answered, also when that answer is still on its way. `read` asks the question of now, also for a caller who got it earlier. */
+export default function useOfficeList(question, version = 0) {
   const [state, setState] = useState({}); // { ask, data, failed }
   const latest = useRef(0);
+  const asked = useRef(question);
   const read = useCallback(async () => {
     latest.current += 1;
     const mine = latest.current;
+    const ask = asked.current;
     const data = await ask().catch(() => null);
     if (mine === latest.current) setState((had) => ({ ask, data: data || (had.ask === ask ? had.data : null), failed: !data }));
-  }, [ask]);
+  }, []);
   useEffect(() => {
+    asked.current = question;
     void read();
     return () => { latest.current += 1; };
-  }, [read, version]);
-  const { data = null, failed = false } = state.ask === ask ? state : {};
+  }, [question, read, version]);
+  const { data = null, failed = false } = state.ask === question ? state : {};
   return { data, failed, read };
 }

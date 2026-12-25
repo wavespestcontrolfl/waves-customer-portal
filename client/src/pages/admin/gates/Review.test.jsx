@@ -153,6 +153,25 @@ it('a search asks the server for the codes and keeps the pairs it names; older r
   expect(calls('pairs')).toHaveLength(1);
 });
 
+it('a code confirmed while the search changes reads what the search asks now', async () => {
+  const ends = {};
+  const wait = (name) => new Promise((resolve) => { ends[name] = resolve; });
+  const { rerender } = render(page());
+  await screen.findByRole('region', { name: 'Codes to confirm' });
+  answers.confirm = () => wait('confirm');
+  tap('Confirm Sample Preserve, North gate');
+  answers.hoods = (path) => wait(new URLSearchParams(path.split('?')[1]).get('q'));
+  rerender(page({ words: 'lakes' }));
+  await waitFor(() => expect(ends.lakes).toBeTruthy());
+  const first = ends.lakes;
+  await act(async () => ends.confirm({}));
+  // The refresh asks for the same words, so whichever answer comes last is the list of this search.
+  expect(calls('hoods').slice(1).map(([path]) => new URLSearchParams(path.split('?')[1]).get('q'))).toEqual(['lakes', 'lakes']);
+  const found = { neighborhoods: [{ ...LAKES, entries: [entrance('e3', 'Main gate', { status: 'needs_confirm' })] }] };
+  await act(async () => { first(found); ends.lakes(found); });
+  expect(lines('Codes to confirm')).toEqual(['Sample LakesMain gate#0000Confirm']);
+});
+
 it('a list that did not load is said, and Retry asks for that one only', async () => {
   const loads = answers.pairs;
   answers.pairs = () => { throw new TypeError('Failed to fetch'); };

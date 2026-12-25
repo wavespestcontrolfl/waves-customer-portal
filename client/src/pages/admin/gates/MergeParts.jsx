@@ -20,8 +20,7 @@ const movesOf = ({ homes, entries, duplicatesRetired: twice }, source, target) =
   `${source.name} stays as another name for it.`,
 ].filter(Boolean).join(' ');
 
-/** What a merge would move, read before it is done. `sure` can still stop it, and `onMerged` hears of the neighborhood that is left. The
- *  other button goes back, or with `onDifferent` says they are two places. */
+/** What a merge would move, read before it is done. `sure` can still stop it, and `onMerged` hears of the neighborhood that is left. */
 export function MergeCheck({ source, target, sure = () => true, onMerged, onBack, onDifferent }) {
   const [state, setState] = useState({}); // { counts, busy, failed }
   useEffect(() => {
@@ -48,6 +47,7 @@ export function MergeCheck({ source, target, sure = () => true, onMerged, onBack
       {failed && <ActionFeedback error>{failed}</ActionFeedback>}
       <div className="grid grid-cols-2 gap-2">
         <Button loading={busy === 'Merge'} disabled={!counts || Boolean(busy)} onClick={merge}>Merge</Button>
+        {/* Two that are offered as one place can be told apart instead of going back. */}
         {onDifferent ? <Button loading={busy === 'Different'} disabled={Boolean(busy)} onClick={different}>Different</Button>
           : <Button variant="ghost" disabled={Boolean(busy)} onClick={onBack}>Back</Button>}
       </div>
