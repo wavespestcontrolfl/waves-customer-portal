@@ -8570,7 +8570,7 @@ router.patch('/alerts/:id/resolve', requireAdmin, async (req, res, next) => {
       resolvedBy: req.technicianId,
     });
     if (result.outcome === 'decision_required') {
-      return res.status(409).json({ error: 'This card needs a decision. Use "This was a miss" or "Not a miss".', code: 'DECISION_REQUIRED' });
+      return res.status(409).json({ error: 'This visit needs a decision: close it, or mark it Missed.', code: 'DECISION_REQUIRED' });
     }
     if (result.outcome === 'not_found') return res.status(404).json({ error: 'alert not found' });
     return res.json({ alert: result.alert });
