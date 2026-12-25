@@ -65,7 +65,7 @@ it('starts from Here, or from what an earlier check reported, and saves a state 
   expect(posts[0].clientKey).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
 });
 
-it('says why a save failed and keeps the answers: the same ones go again as one check, changed ones as another', async () => {
+it('says why a save failed and keeps the answers: the ones last sent go again as one check, others as a new one', async () => {
   const { onSaved, onClose } = open();
   await screen.findByText('Moisture meter');
   saved = () => reply({ error: 'Database unavailable' }, 503);
@@ -75,14 +75,22 @@ it('says why a save failed and keeps the answers: the same ones go again as one 
   expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();
   expect(await screen.findByRole('alert')).toHaveTextContent('Database unavailable');
   expect(picked('Moisture meter')).toEqual(['Missing']);
+  // Changed and put back, or tapped again as it was, is still the answer last sent.
+  for (const state of ['Here', 'Missing', 'Missing']) fireEvent.click(item('Moisture meter').getByRole('button', { name: state }));
   save();
   await waitFor(() => expect(posts).toHaveLength(2));
   await screen.findByRole('alert');
   fireEvent.click(item('Moisture meter').getByRole('button', { name: 'Here' }));
   save();
   await waitFor(() => expect(posts).toHaveLength(3));
-  expect(posts[1].clientKey).toBe(posts[0].clientKey);
-  expect(posts[2].clientKey).not.toBe(posts[0].clientKey);
+  await screen.findByRole('alert');
+  // The first answers after others were sent are the newest word, so a new check.
+  fireEvent.click(item('Moisture meter').getByRole('button', { name: 'Missing' }));
+  save();
+  await waitFor(() => expect(posts).toHaveLength(4));
+  const keys = posts.map((post) => post.clientKey);
+  expect(keys[1]).toBe(keys[0]);
+  expect(new Set(keys).size).toBe(3);
   expect(onSaved).not.toHaveBeenCalled();
   await screen.findByRole('alert');
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));
@@ -94,13 +102,12 @@ it('reloads a list the office changed, and asks for another look before it saves
   await screen.findByText('Moisture meter');
   fireEvent.click(item('Moisture meter').getByRole('button', { name: 'Missing' }));
   saved = () => reply({ error: 'The truck list changed since it was loaded', code: 'kit_changed', kit: [] }, 409);
-  status = () => reply({ truck: TRUCK, kit: [METER, { ...METER, id: 'e3', asset_tag: 'T-003' }] });
+  status = () => reply({ truck: TRUCK, kit: [METER, { ...METER, id: 'e3', asset_tag: 'T-003' }, { ...METER, id: 'e4', asset_tag: null, serial_number: '48213' }] });
   save();
   expect(await screen.findByRole('alert')).toHaveTextContent('The office changed this list');
   expect(reads()).toBe(2);
-  // Two of one name are told apart by their tag, and the old answers are gone.
-  expect(picked('Moisture meter T-002')).toEqual(['Here']);
-  expect(picked('Moisture meter T-003')).toEqual(['Here']);
+  // Items of one name are told apart by their tag, or their serial number, and the old answers are gone.
+  for (const own of ['T-002', 'T-003', 'serial 48213']) expect(picked(`Moisture meter ${own}`)).toEqual(['Here']);
   expect(onSaved).not.toHaveBeenCalled();
 });
 

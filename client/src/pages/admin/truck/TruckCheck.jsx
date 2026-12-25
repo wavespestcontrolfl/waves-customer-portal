@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 // The truck check: every item on your own truck is Here unless you, or an earlier check, say otherwise, and one Save.
 // The server takes the truck from the login, so the office gets its own truck here, whichever one the page shows.
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import EquipmentPicture from '../../../components/EquipmentPicture';
 import { ActionFeedback, Button, Card, Input, Sheet, SheetBody, SheetHeader, UiSurface, buttonStyles } from '../../../components/ui';
@@ -10,21 +10,20 @@ import { adminFetch } from '../../../utils/admin-fetch';
 
 const STATES = [['present', 'Here'], ['missing', 'Missing'], ['damaged', 'Damaged']];
 
-// Two items of one name are told apart by their tag.
+// Two items of one name are told apart by their tag or, without one, by their serial number.
 function nameIn(kit, item) {
   const twin = kit.some((other) => other.id !== item.id && other.name === item.name);
-  return twin && item.asset_tag ? `${item.name} ${item.asset_tag}` : item.name;
+  const own = item.asset_tag || (item.serial_number && `serial ${item.serial_number}`);
+  return twin && own ? `${item.name} ${own}` : item.name;
 }
-
-// One key for each set of answers: the same ones sent again after a lost reply are one check on the server, changed ones a new check.
-const answered = (marks) => ({ marks, key: crypto.randomUUID() });
 
 function useTruckCheck(onSaved) {
   const { loading, data, error, reload } = useTruckKit();
-  const [answers, setAnswers] = useState(() => answered({}));
+  const [marks, setMarks] = useState({});
   const [save, setSave] = useState({});
-  const answerOf = (item) => ({ state: item.open_issue || 'present', note: '', ...answers.marks[item.id] });
-  const mark = (item, change) => setAnswers(({ marks }) => answered({ ...marks, [item.id]: { ...marks[item.id], ...change } }));
+  const sent = useRef({});
+  const answerOf = (item) => ({ state: item.open_issue || 'present', note: '', ...marks[item.id] });
+  const mark = (item, change) => setMarks((had) => ({ ...had, [item.id]: { ...had[item.id], ...change } }));
 
   const submit = async () => {
     setSave({ busy: true });
@@ -32,13 +31,16 @@ function useTruckCheck(onSaved) {
       const { state, note } = answerOf(item);
       return { equipmentId: item.id, state, note: state === 'present' ? '' : note };
     });
+    // The answers last sent, sent again after a lost reply, keep their key: one check on the server. Other answers are a new check.
+    const answers = JSON.stringify(results);
+    if (sent.current.answers !== answers) sent.current = { answers, clientKey: crypto.randomUUID() };
     try {
-      await adminFetch('/tech/truck-check', { method: 'POST', body: JSON.stringify({ clientKey: answers.key, results }) });
+      await adminFetch('/tech/truck-check', { method: 'POST', body: JSON.stringify({ clientKey: sent.current.clientKey, results }) });
       onSaved();
     } catch (err) {
       const changed = err.code === 'kit_changed';
       if (changed) {
-        setAnswers(answered({}));
+        setMarks({});
         await reload();
       }
       setSave({ error: changed ? 'The office changed this list. Look it over and save again.' : err.message || 'Not saved. Try again.' });
