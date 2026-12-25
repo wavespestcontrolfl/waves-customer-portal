@@ -35427,22 +35427,6 @@
       "status": "unmapped"
     },
     {
-      "id": "d3a3b909cb44b0036a387934",
-      "module": "DispatchBoardPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/DispatchBoardPage.jsx",
-        "line": 113,
-        "handler": "DispatchBoardPage"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/dispatch/jobs/:param/assign",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "UxCzgcaz2M3uivZsZciJTCgp4OfP-sD2dZGiOoNlGiA",
-      "status": "unmapped"
-    },
-    {
       "id": "d3ac383fa9dab4435625ddf0",
       "module": "PhotoAssessmentsPage.jsx",
       "ui": {

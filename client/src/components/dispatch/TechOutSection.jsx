@@ -22,10 +22,10 @@
  * zinc ramp, fontWeight 400/500, 14px text minimum.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Badge, Button, Card, Select, Textarea } from '../ui';
 import { etDateString } from '../../lib/timezone';
-import { TECH_ABSENCE_EVENT } from '../../hooks/useDispatchBoard';
-import { TECH_OUT_ALERTS_EVENT } from '../../hooks/useDispatchAlerts';
+import { TECH_ABSENCE_EVENT, TECH_OUT_ALERTS_EVENT } from '../../hooks/useDispatchBoard';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -56,6 +56,15 @@ function postErrorMessage(errCode) {
 
 function stopWord(count) {
   return count === 1 ? 'stop' : 'stops';
+}
+
+function ParkedStops({ count }) {
+  if (!count) return null;
+  return (
+    <Link to="/admin/dispatch?tab=schedule&view=follow-ups" className="mb-3 flex min-h-11 items-center text-14 text-ink-primary underline underline-offset-2 u-focus-ring">
+      {`${count} parked ${stopWord(count)} in Follow-ups`}
+    </Link>
+  );
 }
 
 export default function TechOutSection({ techId, techName, onChanged }) {
@@ -184,7 +193,7 @@ export default function TechOutSection({ techId, techName, onChanged }) {
   // same absence, under its own sequence, so a late read never regresses.
   useEffect(() => {
     async function onTechOutAlertsChange(event) {
-      // tech_id null = a card resolved before the board knew whose it was.
+      // tech_id null = an alert was settled, and nothing says whose it was.
       const eventTechId = event?.detail?.tech_id;
       if (eventTechId && eventTechId !== techIdRef.current) return;
       const changedTechId = techIdRef.current;
@@ -416,12 +425,7 @@ export default function TechOutSection({ techId, techName, onChanged }) {
             Out today · {REASON_LABELS[absence.reason] || absence.reason}
           </Badge>
         </div>
-        <div className="text-14 text-ink-primary mb-3">
-          {parkedCount} {stopWord(parkedCount)} parked in the Action Queue — decide who to move
-        </div>
-        <div className="text-14 text-ink-tertiary mb-3">
-          Parked stops are in the Action Queue as &quot;Needs a decision&quot;.
-        </div>
+        <ParkedStops count={parkedCount} />
         {autoMoveEnabled && parkedCount > 0 && (
           <div className="mb-3">
             <Button onClick={handleAutoAssign} disabled={autoAssigning}>

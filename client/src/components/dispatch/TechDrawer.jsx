@@ -29,6 +29,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Sheet, SheetHeader, SheetBody, Badge, Button, Card, cn } from '../ui';
 import TechOutSection from './TechOutSection';
 import { formatTimeWindow } from '../schedule/timeWindow';
+import { formatETDateTime } from '../../lib/timezone';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -68,6 +69,17 @@ function Field({ label, children }) {
       </div>
       <div className="text-14 text-ink-primary">{children}</div>
     </div>
+  );
+}
+
+// The last time the truck said where it is.
+function RoleAndGps({ tech }) {
+  const at = tech.location_updated_at;
+  return (
+    <>
+      <Field label="Role">{tech.role}</Field>
+      <Field label="GPS">{at ? formatETDateTime(at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'None'}</Field>
+    </>
   );
 }
 
@@ -201,7 +213,7 @@ export default function TechDrawer({ techId, onClose, onAbsenceChanged }) {
         )}
         {tech && (
           <>
-            <Field label="Role">{tech.role}</Field>
+            <RoleAndGps tech={tech} />
             <Field label="Phone">
               {tech.phone ? (
                 <a
