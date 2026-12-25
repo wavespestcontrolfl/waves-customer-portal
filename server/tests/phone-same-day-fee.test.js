@@ -14,14 +14,14 @@ const book = (price, transcript = SAID, extra = {}) => phoneSameDayPrice(
   { serviceType: COMBO, scheduledDate: '2026-12-24', callAt: '2026-12-24T20:15:00Z', transcript, ...extra },
 );
 const agent = (said) => `Agent: ${said}\nCaller: Okay.`;
-const NOT_ON_VISIT = expect.stringMatching(/was not heard on the call.*nothing was added.*does not already include it/);
-const NOT_ADDED = expect.stringMatching(/came up on the call.*nothing was added.*does not already include it/);
+const ASK_OFFICE = expect.stringMatching(/was not confirmed from the call.*nothing was added.*only if the customer agreed.*does not already include it/);
 
 test.each([
   ['the combined job', COMBO, 669, "It's $594 plus $75 for same day, so $669 total."],
   ['the combined job in the attic', COMBO, 769, "It's $694, plus a $75 same-day fee. That's $769."],
   ['removal only', 'Dead Rodent Removal', 274, "It's $274 with the same-day fee."],
   ['removal in the attic', 'Dead Rodent Removal', 374, "It's $299. If you want us to come out today, there's an extra $75 for same-day service. That comes to $374."],
+  ['a question after it', COMBO, 669, "It's $594 plus $75 for same day, so $669 total. Does that work for you?"],
   ['the total first', COMBO, 669, "It's $669 total. That includes the $75 same-day fee."],
   ['the fee said in words', COMBO, 669, "It's $669, including the seventy-five dollar same-day fee."],
   ['the fee, then the total', COMBO, 669, 'The same-day fee is $75, bringing that to $669.'],
@@ -37,17 +37,20 @@ test.each([
   ["It's $594. There's a $75 same-day fee, but I'll eat that."], ["It's $594. There's a $75 same-day fee if you need another visit today."],
 ])('$594 agreed stays $594, and the office is asked to check: %s', (said) => {
   const priced = book(594, agent(said));
-  expect(priced).toEqual({ price: 594, source: 'transcript', officeNote: NOT_ADDED });
+  expect(priced).toEqual({ price: 594, source: 'transcript', officeNote: ASK_OFFICE });
   expect(priced.officeNote).toContain('saved at $594.00');
 });
 
 test.each([
-  ["It's $669. We won't charge a same-day fee.", NOT_ADDED], ["It's $669 without the same-day fee.", NOT_ADDED], ['The same-day fee is $175. It is $669.', NOT_ADDED],
-  ["It's $594 plus $75 for same day, so $669. I'll waive the same-day fee on the next one.", NOT_ADDED],
-  ["There's a $75 same-day fee. I'll waive that. Your total is $669.", NOT_ADDED], ["There's a $75 same-day fee. We can skip that. Your total is $669.", NOT_ADDED],
-  ["It's $669 with the same-day fee. You know what, I'll waive that.", NOT_ADDED], ["It's $594 plus $75 for same day.", NOT_ADDED],
-  ["It's $669 including the $75 fee for coming out today.", NOT_ON_VISIT],
-  ["It's $669 including $75 for sanitation.", NOT_ON_VISIT], ["It's $669.", NOT_ON_VISIT], ['The trap check is $75. We can come today. It is $669.', NOT_ON_VISIT],
+  ["It's $669. We won't charge a same-day fee.", ASK_OFFICE], ["It's $669 without the same-day fee.", ASK_OFFICE], ['The same-day fee is $175. It is $669.', ASK_OFFICE],
+  ["It's $594 plus $75 for same day, so $669. I'll waive the same-day fee on the next one.", ASK_OFFICE],
+  ["There's a $75 same-day fee. I'll waive that. Your total is $669.", ASK_OFFICE], ["There's a $75 same-day fee. We can skip that. Your total is $669.", ASK_OFFICE],
+  ["It's $669 with the same-day fee. You know what, I'll waive that.", ASK_OFFICE], ["It's $594 plus $75 for same day.", ASK_OFFICE],
+  ["It's $669 including the $75 fee for coming out today.", ASK_OFFICE],
+  ["It is $669 for removal and sanitation. There is a $75 same-day fee. We can skip that today.", ASK_OFFICE],
+  ["It's $594 plus $75 for same day, so $669 total. We can skip that today.", ASK_OFFICE],
+  ["There's a $75 same-day fee. That makes it $669. Let me take that off.", ASK_OFFICE],
+  ["It's $669 including $75 for sanitation.", ASK_OFFICE], ["It's $669.", ASK_OFFICE], ['The trap check is $75. We can come today. It is $669.', ASK_OFFICE],
 ])('$669 agreed is not marked as holding the fee: %s', (said, officeNote) => {
   expect(book(669, agent(said))).toEqual({ price: 669, source: 'transcript', officeNote });
 });
@@ -56,18 +59,18 @@ test.each([
   ['nobody said it', 594, 'Agent: It is $594 and we can come today.\nCaller: Great.'],
   ['only the caller asked about it', 669, 'Caller: Is there a $75 same-day fee?\nAgent: Let me check on that for you.'],
   ['there is no transcript', 669, null],
-])('%s: the price stays as said and the note says the fee was not heard', (_, price, transcript) => {
-  expect(book(price, transcript)).toEqual({ price, source: 'transcript', officeNote: NOT_ON_VISIT });
+])('%s: the price stays as said and the office is asked', (_, price, transcript) => {
+  expect(book(price, transcript)).toEqual({ price, source: 'transcript', officeNote: ASK_OFFICE });
 });
 
 test('a price that is not the list price plus $75 is never marked', () => {
-  expect(book(500)).toEqual({ price: 500, source: 'transcript', officeNote: NOT_ADDED });
+  expect(book(500)).toEqual({ price: 500, source: 'transcript', officeNote: ASK_OFFICE });
   expect(book(669, SAID, { serviceType: 'Dead Rodent Removal' })).not.toHaveProperty('visitFields');
 });
 
 test('who said it must be known: a call Waves placed needs a staff introduction, and the label switch must be on', () => {
   const introduced = `Agent: Hi, this is Sam with Waves Pest Control.\nCaller: Hi.\n${SAID}`;
-  expect(book(669, SAID, { outbound: true })).toEqual({ price: 669, source: 'transcript', officeNote: NOT_ADDED });
+  expect(book(669, SAID, { outbound: true })).toEqual({ price: 669, source: 'transcript', officeNote: ASK_OFFICE });
   expect(book(669, introduced, { outbound: true })).toMatchObject({ visitFields: { same_day_fee: 75 } });
   jest.isolateModules(() => {
     process.env.GATE_CALL_AGENT_COMMIT_TRUSTED_LABELS = 'false';
@@ -83,7 +86,7 @@ test('who said it must be known: a call Waves placed needs a staff introduction,
 test('with new quotes turned off the call still books, at the price agreed, and the office is asked', () => {
   process.env.GATE_DEAD_ANIMAL_REMOVAL = 'false';
   try {
-    expect(book(669)).toEqual({ price: 669, source: 'transcript', officeNote: NOT_ADDED });
+    expect(book(669)).toEqual({ price: 669, source: 'transcript', officeNote: ASK_OFFICE });
   } finally { process.env.GATE_DEAD_ANIMAL_REMOVAL = 'true'; }
 });
 

@@ -43,15 +43,20 @@ function listPriceUnderFee(price, serviceKey) {
   return list.find((amount) => amount === price - cents(SAME_DAY_FEE)) ?? null;
 }
 
-// Staff said this total and the fee together, in one sentence or two in a row ("it's $594 plus $75 for same day, so $669"), every
-// other time they named the fee was as plain, and nothing they said was about waiving.
+// Staff said this total and the fee together: in one sentence ("it's $594 plus $75 for same day, so $669"), or in two where the
+// second gives the total or says what it includes. What they said next does not point back at it ("we can skip that"), every
+// other time they named the fee was as plain, and nothing was about waiving.
 function feeInPrice(price, serviceKey, staff) {
   const list = listPriceUnderFee(price, serviceKey);
   if (list === null || staff.some((text) => /\bwaiv/i.test(text))) return false;
   const plain = (text) => (text.toLowerCase().match(/[a-z][a-z'-]*/g) || []).every((word) => PLAIN_WORDS.has(word))
     && amountsIn(text).every((amount) => [list, cents(SAME_DAY_FEE), price].includes(amount));
-  const together = (sentences) => sentences.every(plain) && sentences.some(namesFee) && sentences.some((text) => amountsIn(text).includes(price));
-  return staff.filter(namesFee).every(plain) && staff.some((text, i) => together([text]) || together(staff.slice(i, i + 2)));
+  const hasTotal = (text = '') => amountsIn(text).includes(price);
+  const pointsBack = (text = '') => /\b(?:that|this|it)\b/i.test(text) && !/\?\s*$/.test(text) && !(plain(text) && hasTotal(text));
+  const together = (first, second = '') => plain(first) && plain(second)
+    && ((namesFee(first) && hasTotal(second)) || (hasTotal(first) && namesFee(second) && /\binclud/i.test(second)));
+  return staff.filter(namesFee).every(plain) && staff.some((text, i) => (
+    (plain(text) && namesFee(text) && hasTotal(text) && !pointsBack(staff[i + 1])) || (together(text, staff[i + 1]) && !pointsBack(staff[i + 2]))));
 }
 
 /** The price a phone booking is saved with, unchanged, plus `visitFields` for the visit row or `officeNote` for its internal note. */
@@ -65,10 +70,9 @@ function phoneSameDayPrice(priceInfo, { serviceType, scheduledDate, callAt, tran
     return { ...priceInfo, visitFields: { same_day_fee: SAME_DAY_FEE } };
   }
   const saved = priceInfo.price > 0 ? `This visit is saved at ${dollars(priceInfo.price)}` : 'This visit has no price yet';
-  const heard = staff.some(namesFee) ? 'came up on the call, but it is not clear the price has it' : 'was not heard on the call';
   return {
     ...priceInfo,
-    officeNote: `Same-day dead rodent job: the $${SAME_DAY_FEE} same-day fee ${heard}. ${saved}, and nothing was added. Check the call. Add the fee only if the customer agreed to it before booking and the price does not already include it, and never on a free recheck.`,
+    officeNote: `Same-day dead rodent job: the $${SAME_DAY_FEE} same-day fee was not confirmed from the call. ${saved}, and nothing was added. Check the call. Add the fee only if the customer agreed to it before booking and the price does not already include it, and never on a free recheck.`,
   };
 }
 
