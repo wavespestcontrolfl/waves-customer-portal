@@ -63,7 +63,7 @@ function JobRow({ job, busy, onChange }) {
   );
 }
 
-function Box({ visitId, onChanged }) {
+function Box({ visitId, onChanged, onLinkedJobs }) {
   const [box, setBox] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -73,6 +73,9 @@ function Box({ visitId, onChanged }) {
     request(visitId).then((found) => { if (live) setBox(found); }).catch(() => {});
     return () => { live = false; };
   }, [visitId]);
+  // How many jobs share this visit's invoice: 0 when it bills on its own.
+  const linkedJobs = box?.jobs.some((job) => job.linked && job.id === visitId) ? box.count : 0;
+  useEffect(() => { onLinkedJobs?.(linkedJobs); }, [linkedJobs, onLinkedJobs]);
   const { ask, dialog } = useAdminDialogs(box);
   const save = async (body, path) => {
     setBusy(true);
@@ -112,6 +115,6 @@ function Box({ visitId, onChanged }) {
   );
 }
 
-export default function SameDayJobs({ visitId, onChanged }) {
-  return visitId ? <Box key={visitId} visitId={visitId} onChanged={onChanged} /> : null;
+export default function SameDayJobs({ visitId, ...rest }) {
+  return visitId ? <Box key={visitId} visitId={visitId} {...rest} /> : null;
 }
