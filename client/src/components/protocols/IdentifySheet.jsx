@@ -6,7 +6,7 @@ import { adminFetch } from "../../lib/adminFetch";
 import { fileToImagePart } from "../../utils/ibImages";
 import { ActionFeedback, Button, Select } from "../ui";
 import PestPhotoForm from "./PestPhotoForm";
-import SheetRows, { InfoSheet, OpenRow, RowCard } from "./SheetRows";
+import SheetRows, { CopyText, InfoSheet, OpenRow, RowCard } from "./SheetRows";
 
 const SERVICES = { lawn: "Lawn care", tree_shrub: "Tree & shrub", pest: "Pest", termite: "Termite", rodent: "Rodent", mosquito: "Mosquito" };
 const GRASSES = { st_augustine: "St. Augustine", bermuda: "Bermuda", zoysia: "Zoysia", bahia: "Bahia" };
@@ -72,17 +72,6 @@ function LabelJob({ job, onJob, busy, onCheck }) {
         <option value="">Grass type</option>{options(GRASSES)}
       </Select>}
       <Button className="w-full" disabled={busy || !job.serviceType || (lawn && !job.grassType)} onClick={onCheck}>Check</Button>
-    </div>
-  );
-}
-
-function CopyText({ text }) {
-  const [said, setSaid] = useState("Copy");
-  const copy = () => navigator.clipboard.writeText(text).then(() => setSaid("Copied"), () => setSaid("Not copied"));
-  return (
-    <div className="flex items-center gap-3">
-      <span className="min-w-0 flex-1 whitespace-pre-wrap break-words font-medium">{text}</span>
-      <Button className="shrink-0" onClick={copy}>{said}</Button>
     </div>
   );
 }

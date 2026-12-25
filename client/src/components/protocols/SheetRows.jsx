@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 // What every SOP screen is made of: a heading over a card of rows, and the frame of a pop-up.
-import React from "react";
+import React, { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Button, Card, Sheet, SheetBody, SheetHeader, UiSurface, cn } from "../ui";
 
@@ -24,11 +24,12 @@ export function InfoSheet({ title, note, ariaLabel = title, swipeToClose = true,
   );
 }
 
+// With no title its one row is its name.
 export function RowCard({ title, ordered = false, className, children }) {
   const List = ordered ? "ol" : "ul";
   return (
     <section aria-label={title} className={className}>
-      <h3 className="m-0 mb-2 text-18 font-medium text-zinc-900">{title}</h3>
+      {title && <h3 className="m-0 mb-2 text-18 font-medium text-zinc-900">{title}</h3>}
       <Card className="overflow-hidden"><List className="m-0 list-none p-0">{children}</List></Card>
     </section>
   );
@@ -52,6 +53,18 @@ export function OpenRow({ name, note, value, href, onOpen, action, expanded, chi
           : <div className={ROW}>{inside}</div>}
       {expanded && children}
     </li>
+  );
+}
+
+// Text to take elsewhere, such as a code or a link.
+export function CopyText({ text }) {
+  const [said, setSaid] = useState("Copy");
+  const copy = () => navigator.clipboard.writeText(text).then(() => setSaid("Copied"), () => setSaid("Not copied"));
+  return (
+    <div className="flex items-center gap-3">
+      <span className="min-w-0 flex-1 whitespace-pre-wrap break-words font-medium">{text}</span>
+      <Button className="shrink-0" onClick={copy}>{said}</Button>
+    </div>
   );
 }
 
