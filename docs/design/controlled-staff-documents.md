@@ -68,6 +68,10 @@ an acknowledgment export includes the actual recorded signer and timestamp.
 Effective, acknowledgment, due and completion times print in Eastern time.
 Only procedure records include clause checklists; forms print their typed answers.
 
+The form lists citations and record fields as rows, each with its own pop-up. A
+field keeps its id when its name changes. The type **Signature** saves the required
+text field `signed-name`, which makes the form a signed one.
+
 Bindings are restricted to `{{policy.pay_frequency}}`, `{{policy.pay_schedule}}`,
 `{{policy.pto_accrual}}`, `{{policy.paid_holidays}}`,
 `{{policy.unpaid_holidays}}` and `{{policy.equipment_deduction_terms}}`.
