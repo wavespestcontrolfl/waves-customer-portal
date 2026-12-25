@@ -158,6 +158,7 @@ export function replyLinkFor(n, type) {
 const OPEN_LABELS = {
   'stock-low': 'Order', 'stock-unit': 'Fix', 'estimate-viewed': 'View', 'estimate-declined': 'View', 'estimate-expiring': 'View',
   'estimate-unsent': 'View', 'invoice-overdue': 'View', 'visit-overdue': 'View', estimate_accepted: 'View', payment_failed: 'View',
+  'visit-alert': 'View', 'visit-check': 'View', 'billing-alert': 'View',
 };
 export function openLabelFor(n) {
   const meta = parsedMetadata(n);

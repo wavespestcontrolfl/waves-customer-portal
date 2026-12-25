@@ -588,6 +588,14 @@ async function doneAccess(req, res, next) {
   } catch (err) { return next(err); }
 }
 
+// Done also settles what the bell speaks for, so nothing asks for it again: a text's follow-up, or a dispatch alert.
+async function settleWorkBehind(id, technicianId) {
+  try { await require('../services/sms-operational-actions').settleCommitmentsForDoneAlert(db, id, { reviewedBy: technicianId }); }
+  catch (err) { logger.warn(`[admin-notifications] follow-up not settled for done alert ${id}: ${err.message}`); }
+  try { await require('../services/dispatch-alert-bell-kinds').settleAlertOfDoneBell(db, id, { resolvedBy: technicianId }); }
+  catch (err) { logger.warn(`[admin-notifications] dispatch alert not settled for done alert ${id}: ${err.message}`); }
+}
+
 router.put('/:id/done', doneAccess, async (req, res, next) => {
   try {
     const id = String(req.params.id);
@@ -604,12 +612,7 @@ router.put('/:id/done', doneAccess, async (req, res, next) => {
       const state = await NotificationService.getAdminNotificationState(id, { role, technicianId: req.technicianId });
       if (state && !state.done && state.version !== version.toLowerCase()) return res.status(409).json({ error: 'changed' });
     }
-    // Done on a text follow-up bell also settles
-    // the follow-up it speaks for, so the sweep does not ring it again.
-    if (updated > 0) {
-      try { await require('../services/sms-operational-actions').settleCommitmentsForDoneAlert(db, id, { reviewedBy: req.technicianId }); }
-      catch (err) { logger.warn(`[admin-notifications] follow-up not settled for done alert ${id}: ${err.message}`); }
-    }
+    if (updated > 0) await settleWorkBehind(id, req.technicianId);
     res.json({ success: true, updated: updated > 0 });
   } catch (err) { next(err); }
 });

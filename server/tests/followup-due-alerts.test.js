@@ -357,7 +357,7 @@ describe('alert copy', () => {
     const old = { card: dueOn('2026-08-20', { first_name: 'Sam', last_name: 'Example', payload: { serviceType: 'rodent_trapping', suggestedFollowupDate: '2026-08-20' } }), due: '2026-08-20' };
     const recent = { card: dueOn('2026-10-25'), due: '2026-10-25' };
     const composed = composeCatchUp([old, recent], TODAY);
-    expect(composed.spec).toMatchObject({ action: 'book 2 older follow-ups', link: '/admin/dispatch', subject: { type: 'check', id: 'followup-due-older' }, doneWhen: 'count_zero' });
+    expect(composed.spec).toMatchObject({ action: 'book 2 older follow-ups', link: '/admin/dispatch?tab=schedule&view=follow-ups', subject: { type: 'check', id: 'followup-due-older' }, doneWhen: 'count_zero' });
     expect(composed.spec.why).toBe('2 follow-ups you flagged have no visit booked; the oldest was due Aug 20.');
     expect(composeAdminAlert(composed.spec).headline).toBe('Schedule — book 2 older follow-ups');
     expect(composed.detail).toContain('Sam E. · rodent trapping · due Aug 20 (74 days ago)');
@@ -460,7 +460,7 @@ describe('runFollowupDueAlerts', () => {
     expect(category).toBe('schedule');
     expect(headline).toBe('Schedule — book 2 older follow-ups');
     expect(why).toContain('the oldest was due Aug 20');
-    expect(opts).toMatchObject({ dedupeKey: 'followup-due-older', bell: true, refreshOnDedupe: true, bumpOnRefresh: true, link: '/admin/dispatch' });
+    expect(opts).toMatchObject({ dedupeKey: 'followup-due-older', bell: true, refreshOnDedupe: true, bumpOnRefresh: true, link: '/admin/dispatch?tab=schedule&view=follow-ups' });
     expect(opts.metadata).toMatchObject({ itemKeys: [a.id, b.id].sort(), count: 2, promise: true });
     expect(opts.detail.split('\n')[1]).toMatch(/^Pat S\. · Quarterly Pest Control Service · due Aug 20/);
     expect(opts.ringOnRefresh(null, { itemKeys: [a.id, b.id] })).toBe(false);

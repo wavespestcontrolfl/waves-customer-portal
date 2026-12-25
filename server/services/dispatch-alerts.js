@@ -472,7 +472,10 @@ async function resolveAlertAsDispatcher({ id, resolvedBy, trx } = {}) {
     return { outcome: 'decision_required' };
   }
   const row = await resolveAlert({ id, resolvedBy, trx });
-  if (row) return { outcome: 'resolved', alert: row };
+  if (row) {
+    await require('./dispatch-alert-bell-kinds').closeBellOfAlert(conn, id);
+    return { outcome: 'resolved', alert: row };
+  }
 
   const existing = await conn('dispatch_alerts').where({ id }).first();
   if (!existing) return { outcome: 'not_found' };
