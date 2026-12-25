@@ -505,6 +505,7 @@ customer's message by this rule.
 | `estimate-unsent:` | a draft waits 24 hours | sent, or closed any other way |
 | `needs-estimate:` | a caller waits 2 days with no estimate or visit | an estimate goes out, a visit is booked, the lead closes |
 | `invoice-overdue:` | more than 30 days past due, billed to the customer | paid, voided, written off or archived |
+| `invoice-unsent:` | a scheduled invoice failed five times, or its send stopped partway and nobody knows if it arrived | sent, scheduled again, voided or archived |
 | `visit-overdue:` | the visit's day passed and it is still open | completed, cancelled or moved |
 | `stock-low:` | at its low mark, or short for the booked visits | restocked |
 | `stock-unit:` | the unit needs review | the unit is set |
