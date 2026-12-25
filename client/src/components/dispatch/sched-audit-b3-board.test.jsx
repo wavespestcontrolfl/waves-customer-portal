@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 
-import TechOutSection from './TechOutSection';
 import AdminDispatchPage from '../../pages/admin/AdminDispatchPage';
 
 beforeEach(() => {
@@ -19,19 +18,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('Schedule & Dispatch audit Batch 3 — TechOut & AdminDispatchPage', () => {
-  it('P2: TechOutSection renders error banner with Retry on transient 500 failure and recovers', async () => {
-    fetch
-      .mockResolvedValueOnce({ ok: false, status: 500 })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ enabled: true, absence: null }) });
-
-    render(<TechOutSection techId="tech-1" techName="Tech One" />);
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load tech-out status: HTTP 500');
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByRole('button', { name: 'Mark out today' })).toBeInTheDocument();
-  });
-
+describe('Schedule & Dispatch audit Batch 3 — AdminDispatchPage', () => {
   it('P2: AdminDispatchPage trusts verified outlet.user role over tampered localStorage role', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ id: 't1', role: 'admin' }));
     fetch.mockResolvedValue({ ok: true, json: async () => ({ enabled: false }) });

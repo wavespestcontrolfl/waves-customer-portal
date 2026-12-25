@@ -69,7 +69,7 @@ function customerDisplayName(row) {
  * `redistribution.parked` summary (frozen at mark-out time, only amended by
  * the late-arrival sweep), this reflects a dispatcher resolving cards by
  * hand or an auto-move run resolving them since — a Codex r8 P2 on #4678
- * (TechOutSection was showing a permanently stale count).
+ * (the board was showing a permanently stale count).
  */
 async function openParkedStopCount({ technicianId, date, conn = db }) {
   const rows = await conn('dispatch_alerts')
