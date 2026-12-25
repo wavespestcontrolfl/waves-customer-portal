@@ -42,8 +42,8 @@ vi.mock("./FieldNotices", () => ({ default: ({ today, onToday }) => (
     <button onClick={() => onToday([{ id: "old-copy" }], 0)}>Older read lands</button></div>) }));
 vi.mock("./ReportArchivePanel", () => ({ default: () => <div>Past service reports workspace</div> }));
 
-vi.mock("../../components/protocols/ProtocolGlancePanel", () => ({
-  default: () => <div>Shared protocol library workspace</div>,
+vi.mock("./SopsPage", () => ({
+  default: ({ renderHubHeader }) => <div>{renderHubHeader({})}<div>SOPs workspace</div></div>,
 }));
 
 vi.mock("./NeighborhoodGateCodesPage", () => ({
@@ -204,10 +204,10 @@ describe("AdminDispatchPage", () => {
     expect(screen.queryByText(/Dispatch workspace:/)).not.toBeInTheDocument();
   });
 
-  it("exposes Board, Schedule, Protocols and Gate codes only for an admin", () => {
+  it("exposes Board, Schedule, SOPs and Gate codes only for an admin", () => {
     renderSchedule("/admin/dispatch?tab=schedule");
 
-    for (const label of ["Board", "Schedule", "Protocols", "Gates", "Reports"]) {
+    for (const label of ["Board", "Schedule", "SOPs", "Gates", "Reports"]) {
       expect(screen.getByRole("button", { name: label })).not.toHaveClass("hidden");
     }
     for (const retired of ["Scores", "Capacity", "Scorecard"]) {
@@ -226,14 +226,14 @@ describe("AdminDispatchPage", () => {
     expect(screen.getByRole("button", { name: "Board" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("gives a technician Schedule, Protocols and Reports only and falls retired deep links back to Schedule", async () => {
+  it("gives a technician Schedule, SOPs and Reports only and falls retired deep links back to Schedule", async () => {
     localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
     renderSchedule("/admin/dispatch?tab=revenue");
 
     for (const label of ["Board", "Gates", "Matching", "Booking", "Insights", "Scores", "Capacity", "Scorecard"]) {
       expect(screen.queryByRole("button", { name: label })).not.toBeInTheDocument();
     }
-    for (const label of ["Schedule", "Protocols", "Reports"]) {
+    for (const label of ["Schedule", "SOPs", "Reports"]) {
       expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
     }
     expect(await screen.findByText(/Dispatch workspace:/)).toBeInTheDocument();
@@ -256,8 +256,8 @@ describe("AdminDispatchPage", () => {
     expect(screen.getAllByRole("navigation", { name: "Schedule section" })).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Truck" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("button", { name: /^Add / })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Protocols" }));
-    expect(await screen.findByText("Shared protocol library workspace")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "SOPs" }));
+    expect(await screen.findByText("SOPs workspace")).toBeInTheDocument();
     expect(screen.getByTestId("location-search").textContent).toBe("/admin/dispatch?tab=protocols");
   });
 
@@ -267,7 +267,7 @@ describe("AdminDispatchPage", () => {
     try {
       renderSchedule("/admin/dispatch?tab=schedule");
       expect(await screen.findByText("Field notices")).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "Protocols" }));
+      fireEvent.click(screen.getByRole("button", { name: "SOPs" }));
       expect(screen.getByRole("button", { name: "Schedule" })).toHaveAttribute("aria-current", "page");
       expect(screen.getByText("Field notices")).toBeInTheDocument();
     } finally { mockLock.navigationBusy = false; }
@@ -307,9 +307,9 @@ describe("AdminDispatchPage", () => {
     expect(await screen.findByText("Past service reports workspace")).toBeVisible();
     expect(screen.queryByText(/Dispatch workspace:/)).not.toBeInTheDocument();
   });
-  it("renders Protocols outside DispatchPageV2 with no search bar above the Schedule tabs", async () => {
+  it("renders SOPs outside DispatchPageV2 with no search bar above the Schedule tabs", async () => {
     renderSchedule("/admin/dispatch?tab=protocols");
-    expect(await screen.findByText("Shared protocol library workspace")).toBeInTheDocument();
+    expect(await screen.findByText("SOPs workspace")).toBeInTheDocument();
     expect(screen.queryByText(/Dispatch workspace:/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add Appointment" })).not.toBeInTheDocument();
     const scheduleTabs = screen.getByRole("navigation", { name: "Schedule section" });
@@ -321,11 +321,11 @@ describe("AdminDispatchPage", () => {
 it.each([
   ["admin", "Gate code directory"],
   ["technician", "Past service reports workspace"], // Gates is the office's, so the swipe goes past it.
-])("swipes from Protocols to the next section this login has (%s)", async (role, next) => {
+])("swipes from SOPs to the next section this login has (%s)", async (role, next) => {
   vi.stubGlobal("innerWidth", 390);
   localStorage.setItem("waves_admin_user", JSON.stringify({ role }));
   renderSchedule("/admin/dispatch?tab=protocols");
-  const page = await screen.findByText("Shared protocol library workspace");
+  const page = await screen.findByText("SOPs workspace");
   fireEvent.touchStart(page, { touches: [{ clientX: 300, clientY: 300 }] });
   fireEvent.touchMove(page, { touches: [{ clientX: 100, clientY: 300 }], cancelable: true });
   fireEvent.touchEnd(page, { touches: [] });

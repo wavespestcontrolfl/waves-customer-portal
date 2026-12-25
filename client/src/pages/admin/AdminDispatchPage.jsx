@@ -5,7 +5,7 @@
  *   - "Board"        — phase 2 dispatch board (map + roster)
  *   - "Schedule"     — DispatchPageV2's schedule grid
  *   - "Truck"        — what each truck needs today
- *   - "Protocols"    — Service SOP library
+ *   - "SOPs"         — every service's SOP, by All, Lawn, Tree & Shrub and Pest
  *   - "Gate codes"   — neighborhood gate code directory (owner-only)
  * Auto-Dispatch runs in the background; old diagnostic links still redirect.
  *
@@ -36,11 +36,9 @@ import useTechScoreboardAvailability from "../../hooks/useTechScoreboardAvailabi
 import { getAdminUser } from "../../lib/adminAuth";
 import { useTechNavigationLock } from "../../components/tech/TechNavigationLock";
 import AdminTabRedirect from "../../components/admin/AdminTabRedirect";
+import { SOP_LINK_PARAMS } from "../../components/protocols/sopGroups";
 
 const DispatchBoardPage = lazyPanel(() => import("./DispatchBoardPage"));
-const ProtocolGlancePanel = lazyPanel(() => import("../../components/protocols/ProtocolGlancePanel"));
-const SopStepReports = lazyPanel(() => import("../../components/protocols/SopStepReports"));
-const PestPhotoLibrary = lazyPanel(() => import("../../components/protocols/PestPhotoLibrary"));
 const ReportArchivePanel = lazyPanel(() => import("./ReportArchivePanel"));
 const Scoreboard = lazyPanel(() => import("../../components/techRewards/Scoreboard"));
 const FieldResourcesPanel = lazyPanel(() => import("./FieldResourcesPanel"));
@@ -48,6 +46,7 @@ const FieldNotices = lazyPanel(() => import("./FieldNotices"));
 const AlertCards = lazyPanel(() => import("./FieldNotices").then((m) => ({ default: m.AlertCards })));
 const DispatchPageV2 = lazyPanel(() => import("./DispatchPageV2"));
 const TruckPage = lazyPanel(() => import("./TruckPage"));
+const SopsPage = lazyPanel(() => import("./SopsPage"));
 const NeighborhoodGateCodesPage = lazyPanel(() => import("./NeighborhoodGateCodesPage"));
 
 const ScheduleFollowUps = lazyPanel(() => import("./DispatchPageV2").then((m) => ({ default: m.ScheduleFollowUps })));
@@ -70,7 +69,7 @@ const TAB_LIST = [
   { key: TABS.SCHEDULE, label: "Schedule" },
   // What each truck needs today: a technician sees their own, the office every one (owner 2026-12-24).
   { key: TABS.TRUCK, label: "Truck" },
-  { key: TABS.PROTOCOLS, label: "Protocols" },
+  { key: TABS.PROTOCOLS, label: "SOPs" },
   // The gate code directory (GET /admin/neighborhood-access) is requireAdmin.
   { key: TABS.GATE_CODES, label: "Gates", adminOnly: true },
   // Past service reports for every customer, for admins and technicians (owner 2026-12-20).
@@ -99,21 +98,17 @@ const PLAIN_PANELS = {
   [TABS.RESOURCES]: FieldResourcesPanel,
 };
 
-function DispatchTabContent({ calendarRef, onToday, tab, checking, searchParams, handleOpenCloseout, setOpenCreateHandler, renderHeader, isAdmin }) {
-  // Gate codes draws the Schedule header itself, with its own views as the second row.
-  if (tab === TABS.GATE_CODES) return <NeighborhoodGateCodesPage renderHubHeader={renderHeader} />;
-  // So does Truck, with Ready and Stops as its second row on a phone.
-  if (tab === TABS.TRUCK) return <TruckPage renderHubHeader={renderHeader} />;
+// These draw the Schedule header themselves, with their own views as its second row.
+const HUB_PAGES = {
+  [TABS.GATE_CODES]: NeighborhoodGateCodesPage,
+  [TABS.TRUCK]: TruckPage,
+  [TABS.PROTOCOLS]: SopsPage,
+};
+
+function DispatchTabContent({ calendarRef, onToday, tab, checking, handleOpenCloseout, setOpenCreateHandler, renderHeader, isAdmin }) {
+  const HubPage = HUB_PAGES[tab];
+  if (HubPage) return <HubPage renderHubHeader={renderHeader} isAdmin={isAdmin} />;
   if (tab === TABS.BOARD) return <DispatchBoardPage onOpenCloseout={handleOpenCloseout} />;
-  if (tab === TABS.PROTOCOLS) {
-    return (
-      <div className="p-3 sm:p-4">
-        {isAdmin && <SopStepReports />}
-        <ProtocolGlancePanel searchParams={searchParams} />
-        {isAdmin && <PestPhotoLibrary />}
-      </div>
-    );
-  }
   if (checking) return <p role="status" className="p-4 text-14">Loading scoreboard…</p>;
   const Panel = PLAIN_PANELS[tab];
   if (Panel) return <div className="p-3 sm:p-4"><Panel /></div>;
@@ -194,9 +189,9 @@ export default function AdminDispatchPage() {
     // A reply being sent from FieldNotices holds the section, as the shell holds its own links.
     if (nextTab === tab || fieldBusy) return;
     const next = new URLSearchParams(searchParams);
-    // Only the original Schedule link can launch a visit or booking action. `view` and `tech` belong to one tab.
+    // Only the original Schedule link can launch a visit or booking action. `view`, `tech` and a link to one SOP belong to one tab.
     for (const key of ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId",
-      "appointment", "moveVisit", "completeService", "completeSheet", "onSiteMinutes", "neighborhood", "tech", "view"]) next.delete(key);
+      "appointment", "moveVisit", "completeService", "completeSheet", "onSiteMinutes", "neighborhood", "tech", ...SOP_LINK_PARAMS]) next.delete(key);
     next.set(TAB_KEY, nextTab);
     setSearchParams(next, { replace: true });
   };
@@ -247,7 +242,7 @@ export default function AdminDispatchPage() {
       />{" "}
     </div>
   );
-  const ownsHeader = ![TABS.GATE_CODES, TABS.TRUCK].includes(tab);
+  const ownsHeader = !HUB_PAGES[tab];
 
   return (
     <PageSwipe sections={tabList.map((item) => item.key)} active={tab} onSelect={setTab} disabled={fieldBusy}
@@ -272,7 +267,6 @@ export default function AdminDispatchPage() {
             calendarRef={calendarRef} onToday={onToday}
             tab={tab}
             checking={checking}
-            searchParams={searchParams}
             handleOpenCloseout={handleOpenCloseout}
             setOpenCreateHandler={setOpenCreateHandler}
             renderHeader={renderHeader}

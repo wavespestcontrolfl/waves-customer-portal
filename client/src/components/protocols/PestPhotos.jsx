@@ -43,8 +43,8 @@ export function PestPhotoSheet({ card, referencePath, onClose }) {
   );
 }
 
-/** The approved pictures for one SOP's service line. Nothing approved: nothing shows. A failed load says so. */
-export default function SopPhotos({ line, referencePath = "/admin/today/reference" }) {
+/** The approved pictures of one service line, or with no `line` those `only` takes. Nothing approved: nothing shows. A failed load says so. */
+export default function SopPhotos({ line = "", only = () => true, hidden = false, referencePath = "/admin/today/reference" }) {
   const [state, setState] = useState({ cards: [] });
   const [open, setOpen] = useState(null);
   useEffect(() => {
@@ -59,11 +59,13 @@ export default function SopPhotos({ line, referencePath = "/admin/today/referenc
       .catch((err) => { if (err.name !== "AbortError") setState({ cards: [], failed: true }); });
     return () => controller.abort();
   }, [line]);
+  if (hidden) return null;
   if (state.failed) return <p role="status" className="m-0">Photos did not load.</p>;
-  if (!state.cards.length) return null;
+  const cards = state.cards.filter(only);
+  if (!cards.length) return null;
   return <>
-    <Section title="Photos">
-      {state.cards.map((card) => <Slide key={card.id} picture={<img src={card.photoUrl} alt="" loading="lazy" className="slide-photo" />} name={card.name} note={card.caption} onOpen={() => setOpen(card)} />)}
+    <Section key={cards[0].id} title="Photos">
+      {cards.map((card) => <Slide key={card.id} picture={<img src={card.photoUrl} alt="" loading="lazy" className="slide-photo" />} name={card.name} note={card.caption} onOpen={() => setOpen(card)} />)}
     </Section>
     {open && <PestPhotoSheet card={open} referencePath={referencePath} onClose={() => setOpen(null)} />}
   </>;

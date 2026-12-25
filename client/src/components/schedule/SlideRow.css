@@ -22,6 +22,8 @@
 .slide-link::after { content: ''; position: absolute; inset: -12px 0; }
 .slide-open { position: static; padding: 0; border: 0; font: inherit; color: inherit; text-align: left; background: none; cursor: pointer; }
 .slide-open::after { inset: 0; }
+/* Above a slide that opens as a whole, so its own links still work. */
+.slide-action { position: relative; }
 .slide-action > * { width: 100%; }
 .slide-action > div { justify-content: space-between; }
 @media (min-width: 1024px) {

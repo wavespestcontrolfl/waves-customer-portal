@@ -103,4 +103,14 @@ describe("open step reports", () => {
     await waitFor(() => expect(screen.queryByText("Inside comes first")).not.toBeInTheDocument());
     expect(calls(fetchMock)).toContainEqual(["/admin/protocols/step-reports/r1/close", "POST"]);
   });
+
+  it("loads the reports again from Retry", async () => {
+    let up = false;
+    vi.stubGlobal("fetch", vi.fn(async () => (up ? answer({ reports: [report] }) : { ok: false, status: 500, json: async () => ({}) })));
+    render(<SopStepReports />);
+    expect(await screen.findByText("Could not load the SOP step reports.")).toBeVisible();
+    up = true;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Inside comes first")).toBeVisible();
+  });
 });

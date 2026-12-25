@@ -1,0 +1,68 @@
+// Where each SOP sits on the SOPs page: its heading, and the view the heading is in. Pest carries cockroach, termite and the
+// rest (owner 2026-12-24). A heading with no view shows in All only.
+import { withoutIntent } from "./fieldProductSearch";
+
+export const SOP_VIEWS = [
+  { key: "all", label: "All" },
+  { key: "lawn", label: "Lawn" },
+  { key: "tree-shrub", label: "Tree & Shrub" },
+  { key: "pest", label: "Pest" },
+];
+
+// What a saved link to one SOP, program or search leaves in the address.
+export const SOP_LINK_PARAMS = ["view", "program", "visit", "card", "month", "serviceId", "serviceKey", "category"];
+
+const INSECTS = "Flea, bed bug, bee and wasp";
+const HEADINGS = [
+  ["Lawn care", "lawn"], ["Lawn projects", "lawn"], ["Tree & shrub", "tree-shrub"], ["Palm", "tree-shrub"],
+  ["General pest", "pest"], ["Cockroach", "pest"], ["Termite", "pest"], ["Rodent", "pest"], ["Mosquito", "pest"], [INSECTS, "pest"],
+  ["General", null],
+];
+const BY_SERVICE = { pest_inspection: "General pest", wildlife_trapping: "General pest", mud_dauber_removal: INSECTS };
+const BY_PROGRAM = {
+  palm_injection: "Palm", pest: "General pest", cockroach: "Cockroach", termite: "Termite", rodent: "Rodent",
+  flea: INSECTS, bed_bug: INSECTS, bee_wasp: INSECTS,
+};
+const BY_CATEGORY = { tree_shrub: "Tree & shrub", pest_control: "General pest", termite: "Termite", rodent: "Rodent", mosquito: "Mosquito" };
+
+function headingOf(service) {
+  if (service.category === "lawn_care") return service.isLawn ? "Lawn care" : "Lawn projects";
+  return BY_SERVICE[service.serviceKey] || BY_PROGRAM[service.programKey] || BY_CATEGORY[service.category] || "General";
+}
+
+/** The services of one view under their headings, in the order they came. */
+export function groupSops(services, view = "all") {
+  return HEADINGS.filter(([, shownIn]) => view === "all" || shownIn === view)
+    .map(([title]) => ({ title, services: services.filter((service) => headingOf(service) === title) }))
+    .filter((group) => group.services.length);
+}
+
+/** Whether a Pest ID photo belongs to a view. An entry with no line of its own (a centipede) is a pest. */
+export const photoIn = (view) => ({ line }) => ({ lawn: "lawn", tree_shrub: "tree-shrub" }[line] || "pest") === view;
+
+// Inventory's ?category= link opens as this search.
+export const CATEGORY_WORDS = {
+  pest_control: "Pest Control", lawn_care: "Lawn Care", tree_shrub: "Tree & Shrub", termite: "Termite", rodent: "Rodent", mosquito: "Mosquito",
+};
+
+// "Bimonthly", "bi monthly" and "Bi-Monthly" are one word here, and so are "roaches" and "roach".
+const plain = (text) => text.toLowerCase().replace(/&/g, "and").replace(/-/g, "").replace(/[.,!?;:]/g, " ");
+const singular = (word) => word.replace(/(ch|o)es$/, "$1").replace(/s$/, "");
+const ASKING = /\b(?:sops?|protocols?|checklists?|steps|open|find|this month|today)\b/g;
+const SMALL = ["the", "a", "an", "for", "of", "in", "on"];
+
+/** What a typed or spoken question asks about. A small word counts only when it is all there is ("for", on the way to "formosan"). */
+export function searchWords(query) {
+  const words = plain(withoutIntent(query)).replace(ASKING, " ").split(/\s+/).filter(Boolean);
+  const telling = words.filter((word) => !SMALL.includes(word));
+  return (telling.length ? telling : words).map(singular);
+}
+
+/** The services that carry every word, in their name, heading or category. A heading that lists several pests is not one of them. */
+export function searchSops(services, words) {
+  return services.filter((service) => {
+    const heading = headingOf(service);
+    const text = plain([service.name, heading !== INSECTS && heading, CATEGORY_WORDS[service.category]].filter(Boolean).join(" "));
+    return words.every((word) => text.includes(word));
+  });
+}
