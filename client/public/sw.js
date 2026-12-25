@@ -139,8 +139,15 @@ function firmTagsOf(response) {
 // Merge claims into the entry's existing ones, newest first. A build claimed
 // firmly anywhere in the merge stays firm: a later provisional guess about a
 // chunk must never downgrade a claim read off a shell that actually lists it.
+//
+// The copy is stored without the server's Vary header. The server answers
+// every file with "Vary: Origin", a page asks for its scripts with an Origin
+// header and this worker asks without one, so with Vary kept the cache never
+// gave a page the file this worker had stored, nor this worker the page's: an
+// open with no signal stayed blank. A hashed file is the same for everyone.
 function tagWithBuild(response, buildIds) {
   const headers = new Headers(response.headers);
+  headers.delete('vary');
   const order = [].concat(buildIds).filter(Boolean).concat(rawTagsOf(response));
   const firm = new Set(order.filter(tag => tag[0] !== PROVISIONAL_CLAIM));
   const seen = new Set();
@@ -1319,7 +1326,8 @@ self.addEventListener('fetch', event => {
   // use; pruneStaleAssets evicts them once the shell moves to a newer build.
   if (url.pathname.startsWith('/assets/')) {
     event.respondWith(
-      caches.open(CACHE_NAME).then(cache => cache.match(event.request).then(cached => {
+      // ignoreVary: a file an older worker stored still has its Vary header (tagWithBuild).
+      caches.open(CACHE_NAME).then(cache => cache.match(event.request, { ignoreVary: true }).then(cached => {
         if (cached) {
           // A chunk unchanged between builds keeps its hash, so a hit may
           // not carry the live build's tag (or the cached shell's) yet; add

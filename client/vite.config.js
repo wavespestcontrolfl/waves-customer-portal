@@ -63,9 +63,11 @@ export default defineConfig({
     // which chunks a retained generation actually owns. An /assets/ request
     // cannot reveal that on its own — the worker has no way to know which
     // tab asked — so without this list it has to guess, and a guess either
-    // keeps dead chunks or drops live ones.
+    // keeps dead chunks or drops live ones. After Vite's own steps, so it
+    // names no script that one of them dropped (customerBuildAssets.js).
     name: 'waves-build-assets-manifest',
     apply: 'build',
+    enforce: 'post',
     generateBundle(_options, bundle) {
       const assets = Object.keys(bundle)
         .filter(fileName => fileName.startsWith('assets/'))

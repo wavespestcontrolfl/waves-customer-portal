@@ -107,10 +107,12 @@ export function adminCoreAssetFiles(bundle, base = '/') {
   return [...files].sort().map((file) => `${base}${file}`);
 }
 
+// After Vite's own steps, as with the customer list (customerBuildAssets.js).
 export function adminCoreBuildAssetsPlugin() {
   return {
     name: 'waves-admin-core-build-assets',
     apply: 'build',
+    enforce: 'post',
     generateBundle(_options, bundle) {
       const files = adminCoreAssetFiles(bundle);
       if (!files) {
