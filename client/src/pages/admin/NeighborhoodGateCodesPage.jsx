@@ -2,28 +2,16 @@
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import {
-  ActionFeedback, Badge, Button, Card, CardBody, Checkbox,
-  Field, Input, SearchInput, Select, Textarea, UiSurface,
-} from "../../components/ui";
+import { ActionFeedback, Button, Card, CardBody, Field, SearchInput, UiSurface } from "../../components/ui";
 import { adminFetch as rawAdminFetch } from "../../lib/adminFetch";
 import { FoundCodeCard } from "../../components/admin/AccessCodePanels";
 import CommunityGatesPanel from "../../components/admin/CommunityGatesPanel";
-import { NeighborhoodPicker, NewGateCodeDialog, SEARCH_DEBOUNCE_MS, plural } from "./GateCodePicker";
+import { NeighborhoodPicker, SEARCH_DEBOUNCE_MS, plural } from "./GateCodePicker";
+import HoodRows from "./gates/HoodRows";
 import NeighborhoodSheet from "./gates/NeighborhoodSheet";
+import NewEntrance from "./gates/NewEntrance";
 
 const PAGE_SIZE = 100;
-
-const ACCESS_TYPES = [
-  { value: "keypad", label: "Keypad code" },
-  { value: "callbox", label: "Call box" },
-  { value: "guard", label: "Guard" },
-  { value: "pass", label: "Pass / app" },
-  { value: "open", label: "Open" },
-  { value: "instructions", label: "Instructions" },
-];
-const TYPE_LABEL = Object.fromEntries(ACCESS_TYPES.map((t) => [t.value, t.label]));
-const STATUS_LABEL = { active: "Active", needs_confirm: "Needs confirm", retired: "Retired" };
 
 class ApiError extends Error {
   constructor(message, status, body) {
@@ -38,169 +26,6 @@ async function api(path, options = {}) {
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(body.error || `HTTP ${res.status}`, res.status, body);
   return body;
-}
-
-function fmtDate(value) {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" });
-}
-
-const BLANK_FORM = { gateLabel: "Main gate", accessType: "keypad", code: "", instructions: "", gateLocation: "", unconfirmed: false };
-
-// "27.4321, -82.4567": the stored pin as the office typed it, and as it reads
-// back in the form.
-const locationText = (point) => (point ? `${point.lat}, ${point.lng}` : "");
-// Where the pin opens on a map, for the office to check it is the main gate.
-const locationMapHref = (point) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${point.lat},${point.lng}`)}`;
-
-function formFromEntry(entry) {
-  return {
-    gateLabel: entry.gateLabel || "Main gate",
-    accessType: entry.accessType,
-    code: entry.code || "",
-    instructions: entry.instructions || "",
-    gateLocation: locationText(entry.gateLocation),
-  };
-}
-
-// The request body for an add or an edit. A code travels only with a keypad
-// entry; every other type is instructions only (passes are never stored). The
-// gate's map point always travels (null clears it), so the office can take a
-// pin off as easily as it set one.
-function bodyFromForm(form) {
-  const body = { gate_label: form.gateLabel, access_type: form.accessType, gate_location: form.gateLocation.trim() || null };
-  if (form.accessType === "keypad") body.code = form.code;
-  else body.instructions = form.instructions;
-  // An old code the office has not seen work files as Needs confirm (owner 2026-10-26).
-  if (form.unconfirmed) body.unconfirmed = true;
-  return body;
-}
-
-function EntryForm({ initial, submitLabel, busy, error, onSubmit, onCancel, idPrefix, showUnconfirmed = false }) {
-  const [form, setForm] = useState(initial);
-  const set = (key) => (event) => setForm((f) => ({ ...f, [key]: event.target.value }));
-  const keypad = form.accessType === "keypad";
-  return (
-    <form
-      className="grid gap-3 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-3"
-      onSubmit={(event) => { event.preventDefault(); onSubmit(bodyFromForm(form)); }}
-    >
-      <div className="grid gap-3 md:grid-cols-3">
-        <Field id={`${idPrefix}-label`} label="Gate label">
-          <Input value={form.gateLabel} onChange={set("gateLabel")} maxLength={60} />
-        </Field>
-        <Field id={`${idPrefix}-type`} label="Access type">
-          <Select value={form.accessType} onChange={set("accessType")}>
-            {ACCESS_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-          </Select>
-        </Field>
-        {keypad ? (
-          <Field id={`${idPrefix}-code`} label="Code" help="3 to 8 digits, # or * allowed at either end">
-            <Input value={form.code} onChange={set("code")} maxLength={100} autoComplete="off" inputMode="text" />
-          </Field>
-        ) : null}
-      </div>
-      {!keypad && (
-        <Field id={`${idPrefix}-instructions`} label="Instructions" help="How to get in. Never store a pass or QR code itself, only how to get one.">
-          <Textarea rows={3} value={form.instructions} onChange={set("instructions")} maxLength={1000} />
-        </Field>
-      )}
-      <Field
-        id={`${idPrefix}-location`}
-        label="Gate location"
-        help="Where this gate is on the map: paste a Google Maps link to it, or type lat, lng. Directions for every visit in the neighborhood then route through this gate first. Leave blank for none."
-      >
-        <Input value={form.gateLocation} onChange={set("gateLocation")} maxLength={2048} autoComplete="off" placeholder="27.4321, -82.4567 or a Google Maps link" />
-      </Field>
-      {showUnconfirmed && (
-        <Checkbox
-          id={`${idPrefix}-unconfirmed`}
-          label="I have not seen this work (file it as Needs confirm)"
-          checked={form.unconfirmed === true}
-          onChange={(event) => setForm((f) => ({ ...f, unconfirmed: event.target.checked }))}
-        />
-      )}
-      {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-        <Button type="submit" className="w-full sm:w-auto" disabled={busy}>{submitLabel}</Button>
-        <Button variant="ghost" className="w-full sm:w-auto" disabled={busy} onClick={onCancel}>Cancel</Button>
-      </div>
-    </form>
-  );
-}
-
-function EntryRow({ entry, busyKey, editing, formError, onAction, onEdit, onCancelEdit, onSaveEdit }) {
-  // Any save in flight locks every row's actions, so a finishing save can
-  // never close (or put its error under) a form opened meanwhile.
-  const busy = busyKey !== "";
-  const retired = entry.status === "retired";
-  // The badge means the entry is waiting on the office (status needs_confirm),
-  // the same rule as the Needs confirm filter. A live code nobody has
-  // confirmed yet only reads "Never confirmed" below, and turns Stale after
-  // 6 months from when it was filed (owner ruling D2).
-  const unconfirmed = !retired && entry.status === "needs_confirm";
-  if (editing) {
-    return (
-      <EntryForm
-        idPrefix={`edit-${entry.id}`}
-        initial={formFromEntry(entry)}
-        submitLabel="Save"
-        busy={busy}
-        error={formError}
-        onSubmit={(body) => onSaveEdit(entry, body)}
-        onCancel={onCancelEdit}
-      />
-    );
-  }
-  return (
-    <div className="flex flex-wrap items-start justify-between gap-3 rounded-sm border-hairline border-zinc-200 px-3 py-2">
-      <div className="min-w-0 basis-full flex-1 md:basis-auto">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-ui-body font-medium text-zinc-900">{entry.gateLabel}</span>
-          <span className="text-ui-body text-ink-secondary">{TYPE_LABEL[entry.accessType] || entry.accessType}</span>
-          <Badge tone={!retired && entry.status === "active" ? "strong" : "neutral"}>
-            {STATUS_LABEL[entry.status] || entry.status}
-          </Badge>
-          {entry.conflict && <Badge tone="alert">Conflicting codes</Badge>}
-          {unconfirmed && <Badge tone="neutral">Unconfirmed</Badge>}
-          {entry.stale && <Badge tone="neutral">Stale</Badge>}
-        </div>
-        {entry.code && (
-          <div className="mt-1 u-nums break-all text-ui-body font-medium text-zinc-900">{entry.code}</div>
-        )}
-        {entry.instructions && (
-          <div className="mt-1 break-words whitespace-pre-line text-ui-body text-zinc-900">{entry.instructions}</div>
-        )}
-        {entry.gateLocation && (
-          <div className="mt-1 text-ui-body text-ink-secondary">
-            Directions route through this gate
-            {" · "}
-            <a className="u-nums text-zinc-900 underline" href={locationMapHref(entry.gateLocation)} target="_blank" rel="noopener noreferrer">
-              {locationText(entry.gateLocation)}
-            </a>
-          </div>
-        )}
-        <div className="mt-1 text-ui-body text-ink-secondary">
-          {entry.lastConfirmedAt ? `Last confirmed ${fmtDate(entry.lastConfirmedAt)}` : "Never confirmed"}
-          {entry.addedBy ? ` · Added on a visit by ${entry.addedBy}` : ""}
-        </div>
-        {entry.markedWrongAt && (
-          <div className="mt-1 text-ui-body text-ink-secondary">
-            Reported wrong on a visit by {entry.markedWrongBy}, {fmtDate(entry.markedWrongAt)}
-          </div>
-        )}
-      </div>
-      {!retired && (
-        <div className="flex shrink-0 items-center gap-2 u-mobile-slider u-action-row md:flex-wrap">
-          <Button disabled={busy} onClick={() => onAction(entry, "confirm")}>Confirm</Button>
-          <Button variant="ghost" disabled={busy} onClick={() => onEdit(entry)}>Edit</Button>
-          <Button variant="ghost" disabled={busy} onClick={() => onAction(entry, "retire")}>Retire</Button>
-        </div>
-      )}
-    </div>
-  );
 }
 
 // Codes found in customers' texts, waiting for a one-tap office save. The
@@ -481,32 +306,18 @@ function UnplacedHomes({ items, failed, onRetry, disabled, rowError, onLink, onL
   );
 }
 
-// The entries merged into this one: their names still find it, and each
-// merge can be undone.
-function MergedIn({ merges, disabled, onUndo }) {
-  if (!merges?.length) return null;
-  return (
-    <div className="flex flex-wrap items-center gap-2 text-ui-body text-ink-secondary">
-      <span>Also named:</span>
-      {merges.map((m) => (
-        <span key={m.mergeId} className="inline-flex items-center gap-1">
-          <span>{m.name}</span>
-          <Button variant="ghost" disabled={disabled} onClick={() => onUndo(m)}>Undo merge</Button>
-        </span>
-      ))}
-    </div>
-  );
-}
-
 const REQUESTED_VIEWS = {
   found: "found",
   gates: "gates",
   unplaced: "unplaced",
+  review: "needs_confirm",
   needs_confirm: "needs_confirm",
   missing_codes: "missing_codes",
 };
 const FILTER_TABS = new Set(["needs_confirm", "missing_codes"]);
 const SEARCH_TABS = new Set(["neighborhoods", "needs_confirm", "missing_codes", "unplaced"]);
+
+const LIST_TITLES = { all: "Neighborhoods", needs_confirm: "Codes to confirm", missing_codes: "No code" };
 
 function emptyListMessage(filter, query) {
   if (filter === "needs_confirm") return "Nothing needs confirming.";
@@ -551,8 +362,8 @@ function deriveGateCodesView({ tab, unplaced, unplacedFailed, found, query, sear
     sections: gateCodeSections({ unplaced, unplacedFailed, tab, found }),
     showSearch: SEARCH_TABS.has(tab),
     matchingUnplacedCount,
-    // A search shows its matches directly under the bar, never below the duplicates list.
-    hideSuggestions: FILTER_TABS.has(tab) || searching,
+    // They wait under Review. A search shows its matches directly under the bar, never below them.
+    hideSuggestions: tab !== "needs_confirm" || searching,
   };
 }
 
@@ -587,13 +398,6 @@ function GateCodesTabBody({ tab, found, unplacedProps, onRetry, onMore, onSave, 
   return children;
 }
 
-function undoMergeMessage(name, r) {
-  const kept = (r?.homesKept || 0) + (r?.entriesKept || 0);
-  return kept
-    ? `Undid the merge of ${name}. ${plural(kept, "item", "items")} changed since ${kept === 1 ? "stays" : "stay"} here.`
-    : `Undid the merge of ${name}`;
-}
-
 export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
   const { ask, dialog } = useAdminDialogs();
   // A link (a bell about a code that failed) opens one neighborhood over the list.
@@ -606,12 +410,10 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
   const [loading, setLoading] = useState(false);
   const [readError, setReadError] = useState("");
   const [toast, setToast] = useState("");
-  const [actionError, setActionError] = useState("");
   const [busyKey, setBusyKey] = useState("");
-  const [editingId, setEditingId] = useState("");
+  // New: a neighborhood is picked first, then its pop-up opens on a new entrance.
+  const [picking, setPicking] = useState(false);
   const [addingTo, setAddingTo] = useState("");
-  const [creatingNew, setCreatingNew] = useState(false);
-  const [mergingFrom, setMergingFrom] = useState("");
   const [suggestions, setSuggestions] = useState([]);
   const [suggestionsFailed, setSuggestionsFailed] = useState(false);
   const [unplaced, setUnplaced] = useState([]);
@@ -721,7 +523,7 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
   const loadRef = useRef(load);
   loadRef.current = load;
 
-  const closeForms = () => { setEditingId(""); setAddingTo(""); setCreatingNew(false); setMergingFrom(""); setReviewing(""); setFormError(""); };
+  const closeForms = () => { setReviewing(""); setFormError(""); };
 
   // The two help lists beside the directory. A failed read keeps the rows
   // already shown and marks the list failed, so its panel says so with Try
@@ -755,54 +557,29 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
   }, []);
   useEffect(() => { loadUnplaced(); }, [loadUnplaced]);
   const reload = () => Promise.all([loadRef.current(), loadSuggestions(), loadUnplaced()]);
-  const openNeighborhood = (id) => setSearchParams(withNeighborhood(id), { replace: true });
+  const openNeighborhood = (id, adding = false) => {
+    setPicking(false);
+    setAddingTo(adding ? id : "");
+    setSearchParams(withNeighborhood(id), { replace: true });
+  };
 
   const mutate = async ({ key, path, method, body, successText, onError }) => {
     setBusyKey(key);
-    setActionError("");
     setRowError(null);
     setToast("");
     try {
-      const result = await api(path, { method, body: JSON.stringify(body) });
+      await api(path, { method, body: JSON.stringify(body) });
       closeForms();
       await reload();
-      setToast(typeof successText === "function" ? successText(result) : successText);
+      setToast(successText);
     } catch (err) {
-      if (onError) onError(err.message || "Action failed");
-      else setActionError(err.message || "Action failed");
+      onError(err.message || "Action failed");
     } finally {
       setBusyKey("");
     }
   };
 
-  const onAction = async (entry, action) => {
-    if (action === "retire" && !(await ask("Retire this gate entry? It stops showing to staff; it is kept for history.", { confirmLabel: "Retire entry" }))) return;
-    mutate({
-      key: `${entry.id}:${action}`,
-      path: `/admin/neighborhood-access/entries/${entry.id}`,
-      method: "PATCH",
-      body: { action },
-      successText: action === "confirm" ? "Confirmed" : "Retired",
-    });
-  };
-  const onSaveEdit = (entry, body) => mutate({
-    key: `${entry.id}:edit`,
-    path: `/admin/neighborhood-access/entries/${entry.id}`,
-    method: "PATCH",
-    body,
-    successText: "Saved",
-    onError: setFormError,
-  });
-  const onAdd = (neighborhood, body) => mutate({
-    key: `${neighborhood.id}:add`,
-    path: `/admin/neighborhood-access/${neighborhood.id}/entries`,
-    method: "POST",
-    body,
-    successText: "Entry added",
-    onError: setFormError,
-  });
-
-  // The merge and new-entry picker's search: every active neighborhood, empty ones included.
+  // The merge and home picker's search: every active neighborhood, empty ones included.
   const searchNeighborhoods = useCallback(async (term) => {
     const data = await api(`/admin/neighborhood-access?q=${encodeURIComponent(term)}&limit=8&picker=1`);
     return data.neighborhoods || [];
@@ -819,16 +596,6 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
     successText: `Merged ${neighborhood.name} into ${target.name}`,
     onError: setFormError,
   });
-  const onUndoMerge = async (merge) => {
-    if (!(await ask(`Undo the merge of ${merge.name}? Its homes and gate entries go back to it.`, { confirmLabel: "Undo changes" }))) return;
-    mutate({
-      key: `${merge.mergeId}:undo`,
-      path: `/admin/neighborhood-access/merges/${merge.mergeId}/undo`,
-      method: "POST",
-      body: {},
-      successText: (r) => undoMergeMessage(merge.name, r),
-    });
-  };
   const onDismissSuggestion = (s) => mutate({
     key: `${s.source.id}:dismiss`,
     path: "/admin/neighborhood-access/merge-suggestions/dismiss",
@@ -867,29 +634,10 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
         secondaryActiveKey: tab,
         onSecondaryChange: setTab,
         secondaryAriaLabel: "Gate codes view",
-        actions: [{ label: "New", onClick: () => { closeForms(); setCreatingNew(true); }, disabled: busyKey !== "" }],
+        actions: [{ label: "New", onClick: () => setPicking(true) }],
       })}
     <UiSurface density="comfortable" className="min-h-full pb-36 md:pb-6">
       <GateCodesSearch showSearch={showSearch} search={search} onSearchChange={setSearch} toast={toast} />
-
-      <NewGateCodeDialog
-        open={creatingNew}
-        busy={busyKey.endsWith(":add")}
-        onSearch={searchNeighborhoods}
-        onClose={closeForms}
-        renderForm={(picked) => (
-          <EntryForm
-            idPrefix={`new-${picked.id}`}
-            initial={BLANK_FORM}
-            showUnconfirmed
-            submitLabel="Save entry"
-            busy={busyKey.endsWith(":add")}
-            error={formError}
-            onSubmit={(body) => onAdd(picked, body)}
-            onCancel={closeForms}
-          />
-        )}
-      />
 
       <GateCodesTabBody
         tab={tab} found={found}
@@ -938,107 +686,17 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
           />
 
           {readError && <ActionFeedback error onRetry={() => load()} className="mb-3">{readError}</ActionFeedback>}
-          {actionError && <ActionFeedback error className="mb-3">{actionError}</ActionFeedback>}
-
-          {loading && !neighborhoods.length && (
-            <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">Loading gate codes…</div>
-          )}
-          {showEmpty && (
-            <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">
-              {emptyListMessage(filter, query)}
-            </div>
-          )}
-
-          <div className="grid gap-3">
-            {neighborhoods.map((n) => (
-              <Card key={n.id}>
-                <CardBody>
-                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <span className="break-words text-ui-body font-medium text-zinc-900">{n.name}</span>
-                      <span className="ml-2 text-ui-body text-ink-secondary">
-                        {[n.county, `${n.propertyCount} ${n.propertyCount === 1 ? "property" : "properties"}`].filter(Boolean).join(" · ")}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {mergingFrom !== n.id && (
-                        <Button
-                          variant="ghost"
-                          disabled={busyKey !== ""}
-                          onClick={() => { closeForms(); setMergingFrom(n.id); }}
-                        >
-                          Merge into…
-                        </Button>
-                      )}
-                      {addingTo !== n.id && (
-                        <Button
-                          disabled={busyKey !== ""}
-                          onClick={() => { closeForms(); setAddingTo(n.id); }}
-                        >
-                          Add entry
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                  <MergedIn merges={n.mergedIn} disabled={busyKey !== ""} onUndo={onUndoMerge} />
-                  {mergingFrom === n.id && (
-                    <div className="mb-2">
-                      <MergeIntoPanel
-                        neighborhood={n}
-                        busy={busyKey === `${n.id}:merge`}
-                        error={formError}
-                        onSearch={searchNeighborhoods}
-                        onPreview={(targetId) => previewMerge(n, targetId)}
-                        onMerge={(target) => onMerge(n, target)}
-                        onCancel={closeForms}
-                      />
-                    </div>
-                  )}
-                  <div className="grid gap-2">
-                    {n.entries.length === 0 && addingTo !== n.id && (
-                      <div className="text-ui-body text-ink-secondary">No gate entry on file yet.</div>
-                    )}
-                    {n.entries.map((entry) => (
-                      <EntryRow
-                        key={entry.id}
-                        entry={entry}
-                        busyKey={busyKey}
-                        editing={editingId === entry.id}
-                        formError={editingId === entry.id ? formError : ""}
-                        onAction={onAction}
-                        onEdit={(e) => { closeForms(); setEditingId(e.id); }}
-                        onCancelEdit={closeForms}
-                        onSaveEdit={onSaveEdit}
-                      />
-                    ))}
-                    {addingTo === n.id && (
-                      <EntryForm
-                        idPrefix={`add-${n.id}`}
-                        initial={BLANK_FORM}
-                        showUnconfirmed
-                        submitLabel="Save entry"
-                        busy={busyKey === `${n.id}:add`}
-                        error={formError}
-                        onSubmit={(body) => onAdd(n, body)}
-                        onCancel={closeForms}
-                      />
-                    )}
-                  </div>
-                </CardBody>
-              </Card>
-            ))}
-          </div>
-
+          {loading && !neighborhoods.length && <ActionFeedback>Loading</ActionFeedback>}
+          {showEmpty && <ActionFeedback>{emptyListMessage(filter, query)}</ActionFeedback>}
+          <HoodRows title={LIST_TITLES[filter]} hoods={neighborhoods} onOpen={openNeighborhood}
+            onAdd={filter === "missing_codes" ? (id) => openNeighborhood(id, true) : undefined} />
           {neighborhoods.length > 0 && neighborhoods.length < total && (
-            <div className="mt-3 text-center">
-              <Button disabled={loading} onClick={() => load({ offset: neighborhoods.length })}>
-                Show more ({total - neighborhoods.length} left)
-              </Button>
-            </div>
+            <Button className="mt-3 w-full" loading={loading} onClick={() => load({ offset: neighborhoods.length })}>Load</Button>
           )}
       </>
       </GateCodesTabBody>
-      {openId && <NeighborhoodSheet key={openId} id={openId} onClose={() => openNeighborhood("")} onChanged={reload} onMerged={(target) => openNeighborhood(target.id)} />}
+      {picking && <NewEntrance onPick={({ id }) => openNeighborhood(id, true)} onClose={() => setPicking(false)} />}
+      {openId && <NeighborhoodSheet key={openId} id={openId} adding={addingTo === openId} onClose={() => openNeighborhood("")} onChanged={reload} onMerged={(target) => openNeighborhood(target.id)} />}
     </UiSurface>
     </>
   );

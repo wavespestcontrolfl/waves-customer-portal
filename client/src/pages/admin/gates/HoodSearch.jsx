@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { OpenRow, RowCard } from '../../../components/protocols/SheetRows';
 import { ActionFeedback, SearchInput } from '../../../components/ui';
 import { adminFetch } from '../../../utils/admin-fetch';
-import { plural } from './gateWords';
+import { homesOf } from './gateWords';
 
 const WAIT_MS = 250;
 // Every active neighborhood, also one that has no home and no entrance yet.
@@ -34,7 +34,7 @@ export default function HoodSearch({ label, fits = () => true, none = 'No neighb
       {rows?.length === 0 && <ActionFeedback>{none}</ActionFeedback>}
       {rows?.length > 0 && (
         <RowCard>
-          {rows.map((hood) => <OpenRow key={hood.id} name={hood.name} note={[hood.county, plural(hood.propertyCount, 'property', 'properties')].filter(Boolean).join(', ')} onOpen={() => onPick(hood)} />)}
+          {rows.map((hood) => <OpenRow key={hood.id} name={hood.name} note={[hood.county, homesOf(hood)].filter(Boolean).join(', ')} onOpen={() => onPick(hood)} />)}
         </RowCard>
       )}
     </div>

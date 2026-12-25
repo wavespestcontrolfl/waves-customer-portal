@@ -40,3 +40,6 @@ export const isChanged = (form, had) => Boolean(form) && JSON.stringify(bodyOf(f
 export const reason = (error) => (error.status ? error.message : 'Check your connection and try again.');
 
 export const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+
+// How many homes a neighborhood has. None yet is not said.
+export const homesOf = ({ propertyCount }) => propertyCount > 0 && plural(propertyCount, 'property', 'properties');

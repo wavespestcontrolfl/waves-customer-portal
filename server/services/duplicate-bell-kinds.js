@@ -68,7 +68,7 @@ async function loadNeighborhoods() {
   return suggestions.map(({ source, target }) => item({
     id: [source.id, target.id].sort().join(':'), area: 'Customers', name: source.name,
     templates: [(name) => `${name} and ${target.name} may be one place`, (name) => `${name} may be listed twice`],
-    why: `The other neighborhood is ${target.name}.`, link: '/admin/dispatch?tab=gate-codes',
+    why: `The other neighborhood is ${target.name}.`, link: '/admin/dispatch?tab=gate-codes&view=review',
     subject: { type: 'check', id: `neighborhood:${source.id}` }, doneWhen: 'pair_answered', refs: { neighborhoodIds: [source.id, target.id].sort() },
   }));
 }
@@ -147,7 +147,7 @@ const group = (area, one, many, link) => ({ area, action: (n) => plural(n, one, 
 
 const LIMITED = [
   { prefix: 'neighborhood-duplicate:', category: 'customer', load: loadNeighborhoods, done: 'Merged, or marked as different places',
-    group: group('Customers', 'neighborhood may be listed twice', 'neighborhoods may be listed twice', '/admin/dispatch?tab=gate-codes') },
+    group: group('Customers', 'neighborhood may be listed twice', 'neighborhoods may be listed twice', '/admin/dispatch?tab=gate-codes&view=review') },
   { prefix: 'visit-billed-twice:', category: 'billing', load: loadBilledTwice, done: 'Only one bill is left for the visit',
     group: group('Billing', 'more visit may be billed twice', 'more visits may be billed twice', '/admin/invoices') },
   { prefix: 'visit-booked-twice:', category: 'schedule', load: loadBookedTwice, done: 'Only one is booked, or it is now in the morning email',

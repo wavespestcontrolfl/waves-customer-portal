@@ -246,7 +246,7 @@ maybeDescribe('bells for something entered twice (live Postgres)', () => {
     const [one, two] = [await place('Quokka Fixture Phase 1'), await place('Quokka Fixture Phase 2')];
     const key = `neighborhood-duplicate:${[one.id, two.id].sort().join(':')}`;
     await run('neighborhood-duplicate:');
-    expect(await bell(key)).toMatchObject({ title: expect.stringMatching(/^Customers — Quokka Fixture Phase \d/), link: '/admin/dispatch?tab=gate-codes', done_at: null });
+    expect(await bell(key)).toMatchObject({ title: expect.stringMatching(/^Customers — Quokka Fixture Phase \d/), link: '/admin/dispatch?tab=gate-codes&view=review', done_at: null });
     await require('../services/neighborhood-merge').dismissSuggestion(db, { sourceId: two.id, targetId: one.id });
     await run('neighborhood-duplicate:');
     expect(await bell(key)).toMatchObject({ resolution: 'Merged, or marked as different places' });

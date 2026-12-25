@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  ActionFeedback, Button, Dialog, DialogBody, DialogHeader, DialogTitle, Field, SearchInput,
-} from "../../components/ui";
+import { ActionFeedback, Button, Field, SearchInput } from "../../components/ui";
 
 export const SEARCH_DEBOUNCE_MS = 250;
 export const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -72,38 +70,5 @@ export function NeighborhoodPicker({ idPrefix, onSearch, onPick, busy, initialLo
         </div>
       )}
     </div>
-  );
-}
-
-export function NewGateCodeDialog({ open, busy, onSearch, onClose, renderForm }) {
-  const [picked, setPicked] = useState(null);
-  useEffect(() => { if (open) setPicked(null); }, [open]);
-  const handleClose = busy ? () => {} : onClose;
-  return (
-    <Dialog open={open} onClose={handleClose} size="md">
-      <DialogHeader className="flex items-center justify-between gap-3">
-        <DialogTitle>New gate code</DialogTitle>
-        <Button variant="ghost" disabled={busy} onClick={onClose}>Close</Button>
-      </DialogHeader>
-      <DialogBody className="grid gap-3">
-        {picked ? (
-          <>
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2">
-              <div className="min-w-0">
-                <span className="break-words text-ui-body font-medium text-zinc-900">{picked.name}</span>
-                {picked.county && <span className="ml-2 text-ui-body text-ink-secondary">{picked.county}</span>}
-              </div>
-              <Button variant="ghost" disabled={busy} onClick={() => setPicked(null)}>Change</Button>
-            </div>
-            {renderForm(picked)}
-          </>
-        ) : (
-          <div className="grid gap-2">
-            <div className="text-ui-body font-medium text-zinc-900">Neighborhood</div>
-            <NeighborhoodPicker idPrefix="new-gate-nb" initialLoad onSearch={onSearch} onPick={setPicked} busy={busy} />
-          </div>
-        )}
-      </DialogBody>
-    </Dialog>
   );
 }
