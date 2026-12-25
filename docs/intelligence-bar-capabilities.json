@@ -39428,10 +39428,6 @@
       ],
       "remainingScopes": [
         {
-          "scope": "clearing every open alert at once (POST /admin/dispatch/alerts/resolve-all)",
-          "reason": "No screen offers it any more; the bar refuses and resolves one alert at a time."
-        },
-        {
           "scope": "a Visit not closed out card",
           "reason": "It is settled by Missed, Undo or Done on Schedule > Follow-ups, which record a decision; a bare resolve records nothing."
         }
@@ -39440,7 +39436,6 @@
       "evidence": [
         "server/tests/intelligence-bar-dispatch-alert.test.js",
         "server/tests/intelligence-bar-dispatch-alert-postgres.test.js",
-        "server/tests/dispatch-alerts-resolve-all.test.js",
         "server/tests/intelligence-bar-write-gate-contract.test.js"
       ]
     },
@@ -46804,14 +46799,6 @@
           "line": 5399,
           "method": "GET",
           "path": "/alerts",
-          "guards": [
-            "requireAdmin"
-          ]
-        },
-        {
-          "line": 5488,
-          "method": "POST",
-          "path": "/alerts/resolve-all",
           "guards": [
             "requireAdmin"
           ]

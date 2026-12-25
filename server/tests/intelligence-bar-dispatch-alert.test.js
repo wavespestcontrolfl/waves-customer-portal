@@ -460,8 +460,9 @@ describe('the board route runs the shared function and keeps its replies', () =>
     expect(route).toContain('res.json({ alert: result.alert })');
   });
 
-  test('the bulk Clear all route is untouched and the bar has no bulk tool', () => {
-    expect(source).toContain("router.post('/alerts/resolve-all', requireAdmin");
+  test('no route and no bar tool clears every alert at once', () => {
+    expect(source).not.toContain("'/alerts/resolve-all'");
+    expect(dispatchAlerts.resolveAllOpenAlerts).toBeUndefined();
     expect(DISPATCH_ALERT_TOOLS.map((t) => t.name)).toEqual(['resolve_dispatch_alert']);
     expect(Object.keys(DISPATCH_ALERT_TOOLS[0].input_schema.properties)).toEqual(['alert_id', 'job_id']);
   });
