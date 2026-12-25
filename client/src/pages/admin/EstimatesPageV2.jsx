@@ -924,7 +924,7 @@ function fmtDateTime(value) {
 
 // The page's one tab row. Lead sources, lost reasons and follow-up counts are on the dashboard.
 const PIPELINE_SECTIONS = [
-  { key: "leads", label: "Leads & estimates" },
+  { key: "leads", label: "Leads" },
   { key: "estimates", label: "Dashboard" },
 ];
 function PipelineCommandHeader({
@@ -947,7 +947,7 @@ function PipelineCommandHeader({
       activeKey={activeTab}
       onSectionChange={onTabChange}
       ariaLabel="Quotes section"
-      actions={[{ label: "New lead", icon: Plus, onClick: onNewLead, variant: "secondary" }, { label: "Create estimate", icon: FilePlus2, onClick: () => onTabChange("new"), variant: "primary" }]}
+      actions={[{ label: "Lead", icon: Plus, onClick: onNewLead, variant: "secondary" }, { label: "Estimate", icon: Plus, onClick: () => onTabChange("new"), variant: "primary" }]}
     />
   );
 }

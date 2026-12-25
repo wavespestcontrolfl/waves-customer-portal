@@ -66,9 +66,9 @@ function Slide({ slide, active }) {
   const { tone, sub } = column || slide;
   return (
     <div ref={ref} role="group" aria-label={slide.name} data-chart-draw={draw} inert={active ? undefined : ""} className="px-4 pb-4 pt-3">
-      <div aria-live="polite" className="min-h-[76px] pb-3">
+      <div aria-live="polite" className={slide.sub ? "min-h-[76px] pb-3" : "min-h-[60px] pb-2"}>
         <div className={cn("u-nums text-22 font-semibold leading-tight", tone === "bad" ? "text-alert-fg" : "text-[var(--waves-navy)]")}>{column ? column.value : slide.say}</div>
-        <div className="mt-1 text-14 text-[var(--text-secondary)]">{column && `${column.name}, `}{sub}</div>
+        {sub && <div className="mt-1 text-14 text-[var(--text-secondary)]">{column && `${column.name}, `}{sub}</div>}
       </div>
       <Chart slide={slide} picked={column ? picked : null} onPick={setPicked} />
       {(slide.legend || slide.note) && (
@@ -114,7 +114,7 @@ export default function SliderCard({ title, slides }) {
   const release = () => { aim.current = null; };
   return (
     <UiSurface as={Card} density="comfortable" className="min-w-0 overflow-hidden">
-      <CardTitle className="px-4 pt-4 !text-16">{title}</CardTitle>
+      {title && <CardTitle className="px-4 pt-4 !text-16">{title}</CardTitle>}
       {slides.length > 1 && (
         <Tabs value={slides[at].name} onValueChange={pick} className="px-4">
           <TabList scrollable={slides.length > 4} aria-label={`${title} charts`}>{slides.map((slide) => <Tab key={slide.name} value={slide.name}>{slide.name}</Tab>)}</TabList>
