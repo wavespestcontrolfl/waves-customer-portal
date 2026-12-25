@@ -1,14 +1,5 @@
-// Pure client helper for the All-Inventory Product Mix & Spreader Calculator (owner ruling 2026-12-19).
+// The amounts of Mix on SOPs (components/protocols/mixUses.js).
 // Zero mL output for sprays (uses teaspoons for <0.25 fl oz, fl oz / gal for larger volumes, g/oz/lb for dry).
-
-export const SPRAYER_PRESETS = [
-  { id: 'bg_1_gal', label: '1-gal B&G', gallons: 1 },
-  { id: 'mist_blower_3_gal', label: '3-gal Mist', gallons: 3 },
-  { id: 'flowzone_4_gal', label: '4-gal FlowZone', gallons: 4 },
-  { id: 'rig_100_gal', label: '100-gal Rig', gallons: 100 },
-  { id: 'tank_110_1', label: '110-gal Lawn', gallons: 110 },
-  { id: 'tank_110_2', label: '110-gal T&S', gallons: 110 },
-];
 
 const FALLBACK_BAG_WEIGHTS = {
   'espoma organic alfalfa meal': 3,

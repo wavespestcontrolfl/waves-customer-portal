@@ -5,7 +5,6 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import RecordCheckDepositModal from "./admin/RecordCheckDepositModal";
-import TechProductMixTab from "./tech/TechProductMixTab";
 import ServiceSearchResults from "./schedule/ServiceSearchResults";
 import MobileItemDiscountPickerSheet from "./schedule/MobileItemDiscountPickerSheet";
 
@@ -30,12 +29,6 @@ it("check deposit: a failed customer search shows an error, an empty one says no
   fireEvent.change(box, { target: { value: "smithers" } });
   fireEvent.change(box, { target: { value: "" } });
   expect(screen.queryByText("Searching customers…")).not.toBeInTheDocument();
-});
-
-it("mix calculator: a failed inventory load says so", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 503 })));
-  render(<TechProductMixTab />);
-  expect(await screen.findByText(/Inventory could not be loaded/)).toBeInTheDocument();
 });
 
 it("add discount: a failed load of saved discounts says so", async () => {
