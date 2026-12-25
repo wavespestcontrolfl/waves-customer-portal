@@ -14,28 +14,35 @@ import ProductSheet, { productNote } from "./ProductSheet";
 import ServiceSopSheet from "./ServiceSopSheet";
 import { OpenRow, RowCard } from "./SheetRows";
 import { useSopDownload } from "./sopDownload";
-import { CATEGORY_WORDS, groupSops, lineIn, searchSheets, searchSops, searchWords } from "./sopGroups";
+import { CATEGORY_WORDS, groupSops, lineIn, namedSop, searchSheets, searchSops, searchWords } from "./sopGroups";
 import useLibraryData, { LIBRARY_API } from "./useLibraryData";
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const monthOf = (raw) => MONTHS.find((m) => m.toLowerCase() === raw?.slice(0, 3).toLowerCase())
-  || MONTHS[Number(raw) - 1] || MONTHS[Number(etDateString().slice(5, 7)) - 1];
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+  .map((name) => ({ key: name.slice(0, 3), name }));
+const monthOf = (raw) => (MONTHS.find(({ key }) => key.toLowerCase() === raw?.slice(0, 3).toLowerCase())
+  || MONTHS[Number(raw) - 1] || MONTHS[Number(etDateString().slice(5, 7)) - 1]).key;
 
-function GrassSelect({ tracks, grass, onGrass }) {
+// `none` is what it says until one of the `options` is picked.
+function Pick({ label, none, options, value, onPick }) {
   return (
-    <Select aria-label="Grass type" density="comfortable" value={grass} onChange={(event) => onGrass(event.target.value)}>
-      <option value="">Grass type</option>
-      {tracks.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}
+    <Select aria-label={label} density="comfortable" value={value} onChange={(event) => onPick(event.target.value)}>
+      {none && <option value="">{none}</option>}
+      {options.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}
     </Select>
   );
 }
 
 // Same request as the PDF without pdf=1, so the screen and the file carry one revision.
-function LibrarySop({ service, visit, month, grass, grassSelect, onMessage, ...sheet }) {
-  const choice = service.isLawn && grassSelect;
+function LibrarySop({ service, visit, linkedMonth, grass, grassPick, onMessage, ...sheet }) {
+  const [month, setMonth] = useState(() => monthOf(linkedMonth));
   // A lawn SOP belongs to one grass, so nothing shows until someone says which.
-  const waiting = Boolean(choice) && !grass;
-  const query = new URLSearchParams({ serviceId: service.id, month, grass, ...(visit && { visit }) }).toString();
+  const lawnPick = service.isLawn && grassPick;
+  const waiting = Boolean(lawnPick) && !grass;
+  // Where each step is a month, it starts on this one.
+  const choice = service.isMonthly && (
+    <div className="flex gap-3">{lawnPick}<Pick label="Month" options={MONTHS} value={month} onPick={setMonth} /></div>
+  );
+  const query = new URLSearchParams({ serviceId: service.id, month, grass, ...(visit && !service.isMonthly && { visit }) }).toString();
   const detail = useLibraryData(waiting ? "" : query);
   const { saving, message, download } = useSopDownload(onMessage);
   return <ServiceSopSheet {...{ service, choice, saving, message, ...sheet }} busy={saving} detail={waiting ? null : detail} retry={detail.retry}
@@ -110,27 +117,35 @@ function useSearchForm(ask) {
   return form;
 }
 
-/** `view` is one of SOP_VIEWS. Inventory's ?category= link opens as a search, and a saved ?serviceKey= link on its SOP. `children` is
- *  what the page has under the list, out of the way while someone searches. */
-export default function SopLibrary({ searchParams, view, children }) {
-  const link = Object.fromEntries(searchParams);
+// The SOP a link opens: ?serviceId= or ?serviceKey=, or a step of a program, as ?program=pest&visit=3 or ?program=lawn&month=Apr.
+const linkedSop = ({ serviceId, serviceKey, program, visit, card, month }) => ({ id: serviceId || serviceKey, program, visit: card || visit, month });
+
+/** `view` is one of SOP_VIEWS. A ?category= link opens as a search. `children` is what the page has under the list, out of the way while
+ *  someone searches. */
+export default function SopLibrary({ searchParams, ...props }) {
+  // Another link starts the list over. The view is a filter on it and an open tool lies over it: neither is another link.
+  const { view: _view, tool: _tool, ...link } = Object.fromEntries(searchParams);
+  return <Library key={new URLSearchParams(link).toString()} link={link} {...props} />;
+}
+
+function Library({ link, view, children }) {
   // The words belong to the view they were typed in, so another view starts with none.
   const [typed, setTyped] = useState({ view, text: CATEGORY_WORDS[link.category] || "" });
   if (typed.view !== view) setTyped({ view, text: "" });
   const query = typed.text;
-  const [month] = useState(() => monthOf(link.month));
   const [grass, setGrass] = useState("");
-  const [opened, setOpened] = useState({ id: link.serviceId || link.serviceKey, visit: link.card });
+  const [opened, setOpened] = useState(() => linkedSop(link));
   const [product, setProduct] = useState(null);
   const [message, setMessage] = useState("");
   const { services, grassTracks, sheetsState, find, ...catalog } = useCatalog();
 
-  const service = opened.id && services.find((s) => [s.id, s.serviceKey].includes(opened.id));
+  const service = namedSop(services, opened);
   const found = find(query);
   const pests = usePestId(found.words);
   const { rows, none } = inView(found, pests, view);
-  const grassSelect = grassTracks.length > 0 && <GrassSelect tracks={grassTracks} grass={grass} onGrass={setGrass} />;
-  const openService = (s) => { setMessage(""); setOpened({ id: s.id }); };
+  const grassPick = grassTracks.length > 0 && <Pick label="Grass type" none="Grass type" options={grassTracks} value={grass} onPick={setGrass} />;
+  const openSop = (sop) => { setMessage(""); setOpened(sop); };
+  const openService = (s) => openSop({ id: s.id });
   const openProduct = (p, question) => setProduct({ product: p, question });
 
   // The keyboard's Go key, or words the mic just put in the box: one service, or one product named in full, opens at once.
@@ -153,12 +168,12 @@ export default function SopLibrary({ searchParams, view, children }) {
         <SearchInput aria-label="Search SOPs" value={query} density="comfortable" className="min-h-12" onChange={(event) => setTyped({ view, text: event.target.value })} />
       </form>
       <LibraryState {...catalog} message={message} missing={opened.id && !service} none={none} />
-      {view === "lawn" && !found.searching && grassSelect}
-      <SopPhotos only={lineIn(view)} hidden={found.searching || view === "all"} />
+      {view === "lawn" && !found.searching && grassPick}
+      <SopPhotos only={lineIn(view)} hidden={found.searching || view === "all"} onStep={openSop} />
       <SopRows {...rows} onService={openService} onProduct={(p) => openProduct(p, p.choiceQuestion ?? query)} />
       {sheetsState.error && <ActionFeedback error onRetry={sheetsState.retry}>Could not load the guides, scripts and checklists.</ActionFeedback>}
       <div hidden={found.searching}>{children}</div>
-      {service && <LibrarySop {...{ service, month, grass, grassSelect }} visit={opened.visit} onMessage={setMessage} onProduct={openProduct} onClose={() => setOpened({})} />}
+      {service && <LibrarySop {...{ service, grass, grassPick }} visit={opened.id && opened.visit} linkedMonth={opened.month} onMessage={setMessage} onProduct={openProduct} onClose={() => setOpened({})} />}
       {product && <ProductSheet {...product} onClose={() => setProduct(null)} />}
     </div>
   );

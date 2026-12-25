@@ -1,13 +1,11 @@
 // admin-ui-standard: v1
 // Pest ID pictures the owner approved. One opens its facts: they are the Pest ID entry's own, and our protocols are linked, never copied here.
 import React, { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { ChevronRight } from "lucide-react";
 import { adminFetch } from "../../lib/adminFetch";
 import { Section } from "../schedule/SlideParts";
 import { Slide } from "../schedule/SlideRow";
-import { Button, Card, Sheet, SheetBody, SheetHeader, UiSurface } from "../ui";
-import SheetRows from "./SheetRows";
+import SheetRows, { InfoSheet, OpenRow, RowCard } from "./SheetRows";
+import { stepLink } from "./sopGroups";
 
 // A look-alike's own picture sits under its difference, when there is one.
 function LookAlike({ other }) {
@@ -17,34 +15,25 @@ function LookAlike({ other }) {
   </>;
 }
 
-export function PestPhotoSheet({ card, referencePath, onClose }) {
+function PestPhotoSheet({ card, onStep, onClose }) {
+  const step = card.protocol;
   return (
-    <Sheet open swipeToClose onClose={onClose} width="lg" ariaLabel={card.name}>
-      <SheetHeader className="gap-3">
-        <div className="min-w-0">
-          <h2 className="m-0 break-words text-18 font-medium text-zinc-900">{card.name}</h2>
-          {card.caption && <div className="text-14 text-ink-secondary">{card.caption}</div>}
-        </div>
-        <Button variant="ghost" density="comfortable" onClick={onClose} className="shrink-0">Close</Button>
-      </SheetHeader>
-      <SheetBody>
-        <UiSurface density="comfortable" className="space-y-5 text-16 text-zinc-900">
-          <img src={card.photoUrl} alt={card.name} className="block max-h-[420px] max-w-full rounded-[14px]" />
-          <SheetRows title="Look for" lines={card.looksLike} />
-          <SheetRows title="Not to be confused with" lines={card.confusedWith.map((other) => <LookAlike key={other.subject} other={other} />)} />
-          <SheetRows title="Hand check" lines={[card.handCheck]} />
-          <SheetRows title="Field notes" lines={[card.fieldNotes]} />
-          {card.protocolTerm
-            ? <Card><Link className="flex min-h-12 items-center justify-between gap-3 px-4 font-medium text-zinc-900 no-underline u-focus-ring" to={`${referencePath}?q=${encodeURIComponent(card.protocolTerm)}`}>Our protocol<ChevronRight size={18} aria-hidden /></Link></Card>
-            : <p className="m-0">Not named in our protocols. Ask Adam before treating.</p>}
-        </UiSurface>
-      </SheetBody>
-    </Sheet>
+    <InfoSheet title={card.name} note={card.caption} onClose={onClose}>
+      <img src={card.photoUrl} alt={card.name} className="block max-h-[420px] max-w-full rounded-[14px]" />
+      <SheetRows title="Look for" lines={card.looksLike} />
+      <SheetRows title="Not to be confused with" lines={card.confusedWith.map((other) => <LookAlike key={other.subject} other={other} />)} />
+      <SheetRows title="Hand check" lines={[card.handCheck]} />
+      <SheetRows title="Field notes" lines={[card.fieldNotes]} />
+      {step
+        ? <RowCard><OpenRow name="Our protocol" {...(onStep ? { onOpen: () => onStep(step) } : { to: stepLink(step) })} /></RowCard>
+        : <p className="m-0">Not named in our protocols. Ask Adam before treating.</p>}
+    </InfoSheet>
   );
 }
 
-/** The approved pictures of one service line, or with no `line` those `only` takes. Nothing approved: nothing shows. A failed load says so. */
-export default function SopPhotos({ line = "", only = () => true, hidden = false, referencePath = "/admin/today/reference" }) {
+/** The approved pictures of one service line, or with no `line` those `only` takes. Nothing approved: nothing shows. A failed load says so.
+ *  `onStep` opens the step of our protocols that names a pest. Without it the step is a link to SOPs. */
+export default function SopPhotos({ line = "", only = () => true, hidden = false, onStep }) {
   const [state, setState] = useState({ cards: [] });
   const [open, setOpen] = useState(null);
   useEffect(() => {
@@ -67,6 +56,6 @@ export default function SopPhotos({ line = "", only = () => true, hidden = false
     <Section key={cards[0].id} title="Photos">
       {cards.map((card) => <Slide key={card.id} picture={<img src={card.photoUrl} alt="" loading="lazy" className="slide-photo" />} name={card.name} note={card.caption} onOpen={() => setOpen(card)} />)}
     </Section>
-    {open && <PestPhotoSheet card={open} referencePath={referencePath} onClose={() => setOpen(null)} />}
+    {open && <PestPhotoSheet card={open} onStep={onStep} onClose={() => setOpen(null)} />}
   </>;
 }
