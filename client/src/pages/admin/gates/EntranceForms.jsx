@@ -1,0 +1,122 @@
+// admin-ui-standard: v1
+// Every entrance of a neighborhood with its boxes, and one Save for all of them.
+import { useEffect, useState } from 'react';
+import { FormCard } from '../../../components/staffDocuments/FormParts';
+import { ActionFeedback, Button, Checkbox, Field, Input, Select, Textarea } from '../../../components/ui';
+import { adminFetch } from '../../../utils/admin-fetch';
+import { KINDS, bodyOf, formOf, isChanged, mapHref, reason } from './gateWords';
+
+const addEntrance = (hoodId, form) => adminFetch(`/admin/neighborhood-access/${hoodId}/entries`, { method: 'POST', body: JSON.stringify(bodyOf(form)) });
+const changeEntrance = (id, form) => adminFetch(`/admin/neighborhood-access/entries/${id}`, { method: 'PATCH', body: JSON.stringify(bodyOf(form)) });
+const retireEntrance = (id) => adminFetch(`/admin/neighborhood-access/entries/${id}`, { method: 'PATCH', body: JSON.stringify({ action: 'retire' }) });
+
+const blank = (first) => ({ gateLabel: first ? 'Main gate' : '', accessType: 'keypad', code: '', instructions: '', gateLocation: '', unconfirmed: false });
+
+function EntranceFields({ form, onChange }) {
+  const typed = (key) => (event) => onChange({ ...form, [key]: event.target.value });
+  const box = (key, props) => <Input value={form[key]} onChange={typed(key)} autoComplete="off" {...props} />;
+  return (
+    <>
+      <div className="grid gap-4 md:grid-cols-2">
+        <Field label="Name">{box('gateLabel', { maxLength: 60, required: true })}</Field>
+        <Field label="Type">
+          <Select value={form.accessType} onChange={typed('accessType')}>
+            {Object.entries(KINDS).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
+          </Select>
+        </Field>
+      </div>
+      {form.accessType === 'keypad' ? <Field label="Code">{box('code', { maxLength: 100 })}</Field> : (
+        <Field label="How to get in" help={form.accessType === 'pass' ? 'Never the pass or QR code itself.' : undefined}>
+          <Textarea rows={3} value={form.instructions} onChange={typed('instructions')} maxLength={1000} />
+        </Field>
+      )}
+      <Field label="Map point for directions">{box('gateLocation', { maxLength: 2048, placeholder: 'Google Maps link or 27.4321, -82.4567' })}</Field>
+    </>
+  );
+}
+
+// Where the boxes of a new entrance are kept. The others are under their own id, from the first thing typed in them.
+const NEW = 'new';
+
+// What Save sends. A neighborhood has one map point, so an entrance that gives it up goes before one that takes it.
+function changesOf(hoodId, changed, drafts, added) {
+  const edits = changed.map(({ id }) => ({ key: id, form: drafts[id], send: () => changeEntrance(id, drafts[id]) }));
+  const pinned = ({ form }) => Boolean(form.gateLocation.trim());
+  return [...edits.filter((edit) => !pinned(edit)), ...edits.filter(pinned),
+    ...(added ? [{ key: NEW, form: drafts[NEW], send: () => addEntrance(hoodId, drafts[NEW]) }] : [])];
+}
+
+/** `onDone` after everything was saved, `onBack` for the way out. */
+export default function EntranceForms({ hood: { id, entries }, adding, ask, onUnsaved, onChanged, onDone, onBack }) {
+  const [start] = useState(() => blank(!entries.length));
+  const [drafts, setDrafts] = useState(adding ? { [NEW]: start } : {});
+  const [state, setState] = useState({}); // { busy, failed, why }: 'save', or the entrance being retired
+  const setDraft = (key, form) => setDrafts((had) => ({ ...had, [key]: form }));
+  const changed = entries.filter((entry) => isChanged(drafts[entry.id], formOf(entry)));
+  const added = isChanged(drafts[NEW], start);
+  const unsaved = changed.length > 0 || added;
+  useEffect(() => { onUnsaved(unsaved); return () => onUnsaved(false); }, [unsaved, onUnsaved]);
+
+  const save = async (event) => {
+    event.preventDefault();
+    setState({ busy: 'save' });
+    const changes = changesOf(id, changed, drafts, added);
+    const saved = [];
+    try {
+      for (const { key, send } of changes) { await send(); saved.push(key); }
+    } catch (error) {
+      if (saved.length) await onChanged();
+      for (const key of saved) setDraft(key);
+      setState({ failed: 'save', why: `${changes[saved.length].form.gateLabel.trim() || 'New entrance'} was not saved. ${reason(error)}` });
+      return;
+    }
+    await onChanged();
+    onDone();
+  };
+
+  const retire = async (entry) => {
+    if (!(await ask(`Retire ${entry.gateLabel}? It stops showing to staff and is kept for history.`, { confirmLabel: 'Retire' }))) return;
+    setState({ busy: entry.id });
+    try {
+      await retireEntrance(entry.id);
+      await onChanged();
+      setState({});
+      if (!added && changed.every((other) => other === entry)) onDone();
+    } catch (error) {
+      setState({ failed: entry.id, why: `Not retired. ${reason(error)}` });
+    }
+  };
+
+  // Its empty Name would hold back Save for the others.
+  const dropNew = async () => { if (!added || await ask('Drop the new entrance?', { confirmLabel: 'Drop' })) setDraft(NEW); };
+
+  const failure = (key) => state.failed === key && <ActionFeedback error>{state.why}</ActionFeedback>;
+  return (
+    <form onSubmit={save}>
+      <fieldset disabled={Boolean(state.busy)} className="m-0 min-w-0 space-y-5 border-0 p-0">
+        {entries.map((entry) => (
+          <FormCard key={entry.id} title={entry.gateLabel}>
+            <EntranceFields form={drafts[entry.id] || formOf(entry)} onChange={(form) => setDraft(entry.id, form)} />
+            {failure(entry.id)}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="ghost" aria-label={`Retire ${entry.gateLabel}`} loading={state.busy === entry.id} onClick={() => retire(entry)}>Retire</Button>
+              {entry.gateLocation && <a href={mapHref(entry.gateLocation)} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center px-3 text-zinc-900 underline underline-offset-2 u-focus-ring">Map</a>}
+            </div>
+          </FormCard>
+        ))}
+        {drafts[NEW] ? (
+          <FormCard title="New entrance">
+            <EntranceFields form={drafts[NEW]} onChange={(form) => setDraft(NEW, form)} />
+            <Checkbox id="entrance-unconfirmed" label="I have not seen this work" checked={drafts[NEW].unconfirmed} onChange={(event) => setDraft(NEW, { ...drafts[NEW], unconfirmed: event.target.checked })} />
+            {entries.length > 0 && <div><Button variant="ghost" aria-label="Cancel new entrance" onClick={dropNew}>Cancel</Button></div>}
+          </FormCard>
+        ) : <Button className="w-full" onClick={() => setDraft(NEW, start)}>Add</Button>}
+        {failure('save')}
+        <div className="grid grid-cols-2 gap-2">
+          <Button type="submit" loading={state.busy === 'save'} disabled={!unsaved}>Save</Button>
+          <Button variant="ghost" onClick={onBack}>Back</Button>
+        </div>
+      </fieldset>
+    </form>
+  );
+}
