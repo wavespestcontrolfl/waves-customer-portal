@@ -1,0 +1,38 @@
+# Wakes the Claude thread "Main CI failure alert" when the full `tests` run fails on `main` (owner 2026-12-25).
+# The thread finds the cause and reports it. It changes nothing by itself. How to set up and undo: docs/merge-lock.md.
+#
+# Runs this file from main, never from a PR. PR runs, batches and cancelled runs are ignored. A failed re-run alerts again.
+name: main-red
+
+on:
+  workflow_run:
+    workflows: [tests]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  alert:
+    if: >-
+      github.event.workflow_run.event == 'push'
+      && contains(fromJSON('["failure","timed_out","startup_failure"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          TOKEN: ${{ secrets.CLAUDE_MAIN_RED_TOKEN }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          RESULT: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          if [ -z "$TOKEN" ]; then echo "::warning::CLAUDE_MAIN_RED_TOKEN is not set, so no alert was sent."; exit 0; fi
+          # No retry: a call that timed out may still have arrived, and would alert twice.
+          curl --fail-with-body -sS -m 60 -X POST \
+            https://api.anthropic.com/v1/claude_code/routines/trig_01T2B88aubxoEveiR2ie532E/fire \
+            -H "Authorization: Bearer $TOKEN" \
+            -H 'anthropic-version: 2023-06-01' \
+            -H 'anthropic-beta: experimental-cc-routine-2026-04-01' \
+            -H 'Content-Type: application/json' \
+            -d "{\"text\":\"tests run $RUN (attempt $ATTEMPT) on main ended as $RESULT at commit $SHA\"}"
