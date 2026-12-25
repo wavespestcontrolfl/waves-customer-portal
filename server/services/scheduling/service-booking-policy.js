@@ -6,7 +6,7 @@ const { MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES } = require('../pricing-engine/servi
 const SELF_BOOK_MAX_MINUTES = MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES;
 const SERVICE_SEASON_WINDOWS = Object.freeze({ dethatching: Object.freeze({ startMonth: 4, endMonth: 8, label: 'April through August' }), plugging: Object.freeze({ startMonth: 4, endMonth: 9, label: 'April through September' }), top_dressing: Object.freeze({ startMonth: 4, endMonth: 9, label: 'April through September' }) });
 const ATTIC_MORNING_START_MONTH = 5; const ATTIC_MORNING_END_MONTH = 10; const ATTIC_LATEST_START_MINUTES = 9 * 60;
-const ATTIC_HEAT_SERVICE_KEYS = new Set(['bora_care', 'rodent_sanitation', 'rodent_sanitation_light', 'rodent_sanitation_standard', 'rodent_sanitation_heavy', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation']);
+const ATTIC_HEAT_SERVICE_KEYS = new Set(['bora_care', 'rodent_sanitation', 'rodent_sanitation_light', 'rodent_sanitation_standard', 'rodent_sanitation_heavy', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation', 'rodent_dead_animal_sanitation']);
 const SERVICE_PREP_LEAD_HOURS = Object.freeze({ german_roach: 48, flea_tick: 48, flea_package: 48, bed_bug: 72, bed_bug_treatment: 72 });
 const PACKAGE_FOLLOWUP_FUNNEL_KEYS = new Set(['cockroach_control', 'german_roach', 'flea_tick', 'vehicle_german_roach']);
 const SINGLE_SERVICE_ONLY_FUNNEL_KEYS = new Set([...PACKAGE_FOLLOWUP_FUNNEL_KEYS, 'area_addon_fire_ant_yard']);

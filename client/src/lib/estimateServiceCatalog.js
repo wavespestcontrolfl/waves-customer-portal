@@ -127,7 +127,7 @@ export const ESTIMATE_SERVICES = [
   { key: 'svcRodentSanitation', label: 'Rodent sanitation', group: 'Rodent', lines: ['rodent_sanitation'], details: true,
     say: ['sanitation', 'droppings cleanup', 'attic cleanup', 'rodent cleanup'],
     ask: [{ field: 'sanitationArea', label: 'How many sq ft to clean?', number: true }] },
-  { key: 'svcRodentDeadAnimal', label: 'Dead rodent removal', group: 'Rodent', lines: ['rodent_dead_animal_removal'], flag: 'deadAnimal', details: true,
+  { key: 'svcRodentDeadAnimal', label: 'Dead rodent removal', group: 'Rodent', lines: ['rodent_dead_animal_removal', 'rodent_dead_animal_sanitation'], flag: 'deadAnimal', details: true,
     say: ['dead animal', 'dead rat', 'dead rodent', 'dead mouse'],
     ask: [NEEDS_DETAILS('Dead rodent removal needs where it is', (form) => Boolean(form.deadAnimalAccess))] },
   { key: 'svcRodentGuarantee', label: 'Rodent guarantee', group: 'Rodent', lines: ['rodent_guarantee'], details: true,

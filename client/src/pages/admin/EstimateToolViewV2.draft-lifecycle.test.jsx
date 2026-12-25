@@ -299,6 +299,15 @@ describe('automated draft service prefill (null inputs)', () => {
     expect(plans.map((el) => el.value)).toEqual([termitePlan]);
   });
 
+  it('reopens a dead rodent removal with its light sanitation still ticked', async () => {
+    currentSource = {
+      ...structuredClone(source), id: 'dead-rodent-draft', inputs: null, engineRequest: null,
+      draftRequestedServices: { svcRodentDeadAnimal: true, deadAnimalSanitation: true },
+    };
+    renderEditor({ editEstimateId: 'dead-rodent-draft' });
+    expect(await screen.findByRole('checkbox', { name: 'Add light sanitation (up to 300 sq ft)' })).toBeChecked();
+  });
+
   it('ignores draftRequestedServices when builder inputs were already saved', async () => {
     currentSource = {
       ...structuredClone(source),

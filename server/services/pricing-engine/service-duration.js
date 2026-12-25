@@ -59,6 +59,7 @@ const SERVICE_TEXT_RULES = [
   [/termite.*(install|setup|station)|(install|setup|station).*termite/, 'termite_bait_install'],
   [/termite.*foam|foam.*termite/, 'foam_drill'],
   [/termite/, 'termite_bait'],
+  [/dead (?:rodent|animal).*sanitation/, 'rodent_dead_animal_sanitation'],
   [/sanitation/, 'rodent_sanitation'],
   [/exclusion|wire mesh|bird box|barrel tile/, 'rodent_exclusion'],
   [/dead rodent|dead animal/, 'rodent_dead_animal_removal'],
@@ -436,6 +437,11 @@ function fixedOrExplicitMinutes(fallbackMin) {
   return (line = {}) => explicitLineMinutes(line) ?? fallbackMin;
 }
 
+// The sold access tier's minutes ride the row (legacy shape onSiteMinutes, raw engine line durationMin).
+function deadRodentSanitationMinutes(line = {}) {
+  return explicitLineMinutes(line) ?? positiveNumber(line.onSiteMinutes) ?? positiveNumber(line.durationMin) ?? 165;
+}
+
 function palmInjectionOnSiteMinutes(line = {}) {
   const palms = positiveNumber(line.palmCount) ?? positiveNumber(line.palms) ?? positiveNumber(line.quantity);
   if (palms) return Math.round(15 + Math.max(0, palms - 1) * 9);
@@ -523,6 +529,7 @@ const SERVICE_DURATION_HANDLERS = Object.freeze({
   bee_wasp_removal: fixedOrExplicitMinutes(30),
   mud_dauber_removal: fixedOrExplicitMinutes(30),
   rodent_dead_animal_removal: fixedOrExplicitMinutes(45),
+  rodent_dead_animal_sanitation: (line) => deadRodentSanitationMinutes(line),
   area_addon_web_sweep: fixedOrExplicitMinutes(20),
   area_addon_fire_ant_yard: fixedOrExplicitMinutes(30),
   fire_ant: fixedOrExplicitMinutes(30),
@@ -1019,9 +1026,12 @@ function resolveDurationForMappedLine(mappedRow = {}, estData = {}, { isInstall 
   return candidates.length > 0 ? Math.max(...candidates) : null;
 }
 
+// Staff-sold only, so the office books it whatever its minutes come to (its catalog row is not bookable online).
+const OFFICE_BOOKED_SERVICE_KEYS = new Set(['rodent_dead_animal_sanitation']);
+
 function buildMultiHourOfficeVerdict(summary) {
   const baitInstallOfficeHold = summary.hasTermiteBaitInstall === true;
-  const exceeds = summary.exceedsSelfBookCutoff === true;
+  const exceeds = summary.exceedsSelfBookCutoff === true || summary.lines.some((line) => OFFICE_BOOKED_SERVICE_KEYS.has(line.service));
   const officeScheduleReason = baitInstallOfficeHold ? TERMITE_BAIT_INSTALL_OFFICE_REASON : null;
   return {
     multiHourOfficeSchedule: exceeds || baitInstallOfficeHold,

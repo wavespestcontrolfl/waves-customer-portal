@@ -13,6 +13,7 @@
 
 const { priceTopDressing, priceTreeShrub, assertFinitePriceFields } = require('./service-pricing');
 const { TREE_SHRUB } = require('./constants');
+const { isDeadRodentLine } = require('./dead-rodent-lines');
 const { pricedTreeShrubPalmCount } = require('./tree-shrub-palm-priced');
 const { isOfficeOnlyTreeShrubTier } = require('./retired-sale-catalog');
 const { hasIncludedReentryGuarantee, includedReentryGuaranteeFields } = require('../../../shared/estimate-purchased-warranty.cjs');
@@ -358,7 +359,7 @@ const SERVICE_LABEL = {
   exclusion: 'Exclusion',
   rodent_trapping: 'Rodent Trapping',
   rodent_sanitation: 'Rodent Sanitation',
-  rodent_dead_animal_removal: 'Dead Rodent Removal',
+  rodent_dead_animal_removal: 'Dead Rodent Removal', rodent_dead_animal_sanitation: 'Dead Rodent Removal & Sanitation',
   rodent_bundle_discount: 'Rodent Bundle Discount',
   rodent_guarantee: 'Rodent Guarantee Service',
   trap_only_retainer: 'Trap-Only Monitoring Retainer',
@@ -1611,7 +1612,7 @@ function mapV1ToLegacyShape(v1Result) {
         // travel with the sold row so the booking sizes its slot by the tier (45 or 90 minutes),
         // not only by the catalog default.
         ...foamDrillPushFields(li),
-        ...(li.service === 'rodent_dead_animal_removal'
+        ...(isDeadRodentLine(li.service)
           ? { deadAnimalTier: li.tier || null, ...(Number(li.durationMin) > 0 ? { onSiteMinutes: Number(li.durationMin) } : {}) }
           : {}),
         fleaExteriorZones: li.fleaExteriorZones || [],

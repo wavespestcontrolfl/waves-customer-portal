@@ -374,6 +374,14 @@ add-on cost formula is the floor under each price; it is not evaluated at quote 
 | `reachable` | 45 min | $12 | (45 + 20) min: $37.92 + $12 + $8 = $57.92 / 0.40 = $144.79 -> $149 -> **$199** |
 | `attic` | 90 min | $15 | (90 + 20) min: $64.17 + $15 + $8 = $87.17 / 0.40 = $217.92 -> $219 -> **$299** |
 
+**Dead Rodent Removal & Sanitation** (owner 2026-12-24; line key `rodent_dead_animal_sanitation`, same gate and pricer):
+`deadAnimalRemoval: { tier, sanitation: 'light' }` sells the removal plus a light sanitation as ONE line: `reachable`
+$199 + $395 = **$594** (165 min), `attic` $299 + $395 = **$694** (210 min), no bundle discount; `in_wall` or no tier =
+custom quote. Both parts come from the prices staff already edit (`rodent_dead_animal_removal`, `rodent_sanitation`
+light), so there is no separate price row. It covers the light tier's 300 sq ft only: any other `sanitation` value, or a
+separate `services.sanitation` on the same estimate, is a 400. For a larger area sell the plain removal and Rodent
+Sanitation separately. Staff-sold only (not self-bookable, not in the public price ranges).
+
 Until 2026-10-29 a second, lower "riding" price applied when the estimate had other
 priced rodent work; the owner retired it the same day. Only `tier` is read from the
 request. The line carries its stated cost in `costs` so the pricing audit costs it

@@ -199,6 +199,13 @@ const MATCH_RULES = [
   },
   {
     programKey: 'rodent',
+    visit: 12,
+    reason: 'rodent_dead_animal_sanitation',
+    serviceKeys: ['rodent_dead_animal_sanitation'],
+    terms: ['dead rodent removal & sanitation', 'dead rodent removal and sanitation'],
+  },
+  {
+    programKey: 'rodent',
     visit: 8,
     reason: 'rodent_sanitation',
     serviceKeys: ['rodent_sanitation_light', 'rodent_sanitation_medium', 'rodent_sanitation_standard', 'rodent_sanitation_heavy'],

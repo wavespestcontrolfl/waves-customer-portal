@@ -320,7 +320,7 @@ const {
   calculateExclusionPrice, calculateRodentGuaranteeCombo,
   resolvePalmCount, resolveGuaranteeHomeSize,
   normalizeRoachType, assertFinitePriceFields,
-  priceDeadAnimalRemoval, assertDeadAnimalRemovalEnabled, buildPricingError,
+  priceDeadAnimalRemoval, readDeadAnimalInput, buildPricingError,
 } = require('./service-pricing');
 const {
   determineWaveGuardTier, getEffectiveDiscount, applyDiscount, applyMarginGuard, lineFlagsBlockPercentDiscount,
@@ -1774,6 +1774,11 @@ function addCommercialRecurringResult({
     if (!result.quoteRequired) activeServiceKeys.push(result.service);
   }
 }
+
+// Trapping or a sanitation on the estimate waives the exclusion inspection fee, however the sanitation is sold.
+const waivesExclusionInspectFee = ({ rodentTrapping, sanitation, deadAnimalRemoval }) => Boolean(
+  rodentTrapping || sanitation || deadAnimalRemoval?.sanitation === 'light',
+);
 
 function generateEstimate(rawInput, opts) {
   const { input, services, operatorAdjustmentsAllowed } = prepareEngineInputForAdjustments(rawInput, opts);
@@ -3336,9 +3341,7 @@ function generateEstimate(rawInput, opts) {
         'customBirdBoxes', 'meshSoftLF', 'meshConcreteLF']
         .some((k) => Number(services.exclusion[k]) > 0),
   })) {
-    const hasRodentServiceOptIn = !!(
-      services.rodentTrapping || services.sanitation
-    );
+    const hasRodentServiceOptIn = waivesExclusionInspectFee(services);
     if (services.exclusion.pricingVersion === 'v2') {
       const result = priceRodentExclusionV2({
         standardWireMeshPoints: services.exclusion.standardWireMeshPoints || 0,
@@ -3594,22 +3597,16 @@ function generateEstimate(rawInput, opts) {
 
   // Dead Rodent Removal (GATE_DEAD_ANIMAL_REMOVAL, NEW QUOTES
   // ONLY). One price per access tier (owner 2026-10-29): other rodent work on
-  // this estimate does not change it, and only `tier` is read from the request;
+  // this estimate does not change it; only `tier` and `sanitation` are read from the request;
   // staff discount on the estimate itself (manualDiscount). The gate is
   // enforced BEFORE the commercial hand-off so a commercial property cannot
   // swallow the input silently; a malformed envelope throws, never skips.
   // Commercial property: always a manual quote (no scopedOneTime opt-in, and the
   // key is not in COMMERCIAL_SCOPED_ONETIME_SERVICES).
   if (services.deadAnimalRemoval) {
-    assertDeadAnimalRemovalEnabled();
-    const deadAnimalInput = services.deadAnimalRemoval;
-    if (deadAnimalInput !== true && Object.prototype.toString.call(deadAnimalInput) !== '[object Object]') {
-      throw buildPricingError('deadAnimalRemoval must be an object like { tier }', { field: 'deadAnimalRemoval' });
-    }
-    if (!useCommercialManualQuote(deadAnimalInput, 'pest_control')) {
-      const result = priceDeadAnimalRemoval({
-        tier: deadAnimalInput === true ? undefined : deadAnimalInput.tier,
-      });
+    const deadAnimalInput = readDeadAnimalInput(services);
+    if (!useCommercialManualQuote(services.deadAnimalRemoval, 'pest_control')) {
+      const result = priceDeadAnimalRemoval(deadAnimalInput);
       (result.manualReviewReasons || []).forEach(addManualReviewReason);
       lineItems.push(result);
     }

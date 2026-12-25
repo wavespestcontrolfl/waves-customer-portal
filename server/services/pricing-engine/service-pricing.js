@@ -6841,7 +6841,10 @@ function priceSanitation(options = {}) {
 // (the owner's add-on cost formula is documented there and in the pricing
 // engine README; it is NOT evaluated here).
 //
-// Input: { tier: 'reachable' | 'attic' | 'in_wall' }
+// Input: { tier: 'reachable' | 'attic' | 'in_wall', sanitation: 'light' (optional) }
+//   sanitation 'light'  sells Dead Rodent Removal & Sanitation instead (owner 2026-12-24): the tier's price plus the
+//              light sanitation price, no bundle discount. Light scope only (its included square feet); a larger area
+//              is this removal plus a separate sanitation line.
 //   reachable  easy reach (garage, crawl-space opening, under a cabinet, attic floor near the hatch)
 //   attic      attic search (found by smell, insulation moved as needed)
 //   in_wall    inside a wall or ceiling (needs an opening): a CUSTOM QUOTE, never priced here
@@ -6877,13 +6880,40 @@ function normalizeDeadAnimalTier(rawTier) {
   return rawTier;
 }
 
+// The cleanup sold with the removal (owner 2026-12-24: "light scope only, up to 300 sq ft"). The estimator, the customer
+// copy and the job card say this number, so the price is the light tier's for this area, whatever its included area is set to.
+const DEAD_RODENT_SANITATION_SQFT = 300;
+
+function wantsLightSanitation(raw, separateSanitation) {
+  if (raw === undefined || raw === null) return false;
+  // One cleanup, one charge.
+  if (separateSanitation) {
+    throw buildPricingError('Dead Rodent Removal & Sanitation already includes light sanitation. For a larger area, take it off the removal and price Rodent Sanitation on its own.', { field: 'deadAnimalRemoval.sanitation' });
+  }
+  if (raw === 'light') return true;
+  throw buildPricingError("deadAnimalRemoval.sanitation must be 'light' or left out", { field: 'deadAnimalRemoval.sanitation' });
+}
+
+// The estimate input, checked before the commercial hand-off too: a manual quote never hides a bad or double cleanup.
+function readDeadAnimalInput({ deadAnimalRemoval: input, sanitation: separateSanitation }) {
+  assertDeadAnimalRemovalEnabled();
+  if (input !== true && Object.prototype.toString.call(input) !== '[object Object]') {
+    throw buildPricingError('deadAnimalRemoval must be an object like { tier }', { field: 'deadAnimalRemoval' });
+  }
+  const { tier, sanitation } = input;
+  wantsLightSanitation(sanitation, separateSanitation);
+  return { tier, sanitation, separateSanitation };
+}
+
 function priceDeadAnimalRemoval(options = {}) {
   assertDeadAnimalRemovalEnabled();
   const cfg = RODENT.deadAnimalRemoval;
   const tier = normalizeDeadAnimalTier(options.tier);
+  const withSanitation = wantsLightSanitation(options.sanitation, options.separateSanitation);
   const base = {
-    service: 'rodent_dead_animal_removal',
-    name: 'Dead Rodent Removal',
+    ...(withSanitation
+      ? { service: 'rodent_dead_animal_sanitation', name: 'Dead Rodent Removal & Sanitation' }
+      : { service: 'rodent_dead_animal_removal', name: 'Dead Rodent Removal' }),
     tier,
     oneTime: true,
   };
@@ -6904,6 +6934,21 @@ function priceDeadAnimalRemoval(options = {}) {
   if (tier === 'in_wall') return customQuote('dead_animal_in_wall_custom_quote');
 
   const tierCfg = cfg[tier];
+  if (withSanitation) {
+    const durationMin = tierCfg.durationMin + RODENT.sanitation.light.durationMin;
+    // No stated cost: like the sanitation line, its material is not in the price table.
+    return {
+      ...base,
+      price: tierCfg.alone + priceSanitation({ tier: 'light', affectedSqFt: DEAD_RODENT_SANITATION_SQFT }).price,
+      pricingBasis: 'fixed_tier',
+      durationMin,
+      sanitationSqFt: DEAD_RODENT_SANITATION_SQFT,
+      manualReviewReasons: [],
+      warnings: [],
+      // Customer-visible: no access tier, no minutes.
+      detail: `Includes light sanitation up to ${DEAD_RODENT_SANITATION_SQFT} sq ft`,
+    };
+  }
   // `alone` is the tier's one price (the key predates the one-price rule; the stored
   // pricing_config row keeps it).
   const price = tierCfg.alone;
@@ -12594,7 +12639,7 @@ module.exports = {
   termiteMonitoringMonthlyForStations,
   priceRodentBait, rodentBaitBracketFor, priceRodentTrapping,
   priceRodentTrappingFollowups, priceSanitation, priceBaitSetup,
-  priceDeadAnimalRemoval, assertDeadAnimalRemovalEnabled,
+  priceDeadAnimalRemoval, readDeadAnimalInput,
   priceRodentInspection, priceTrapOnlyRetainer, priceRodentWireMesh,
   estimateRodentWireMeshLinearFeet, priceRodentBirdBoxes,
   selectRodentBundle, applyRodentBundle,

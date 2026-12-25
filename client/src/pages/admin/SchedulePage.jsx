@@ -1863,6 +1863,7 @@ const EDIT_FALLBACK_SERVICES = [
       { name: "Rodent Trapping Service", serviceKey: "rodent_trapping" },
       { name: "Rodent Exclusion Service", serviceKey: "rodent_exclusion_only" },
       { name: "Dead Rodent Removal", serviceKey: "rodent_dead_animal_removal" },
+      { name: "Dead Rodent Removal & Sanitation", serviceKey: "rodent_dead_animal_sanitation" },
       {
         name: "Rodent Bait Station Service",
         serviceKey: "rodent_bait_quarterly",

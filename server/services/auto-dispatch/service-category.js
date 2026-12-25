@@ -116,6 +116,7 @@ const CATALOG_KEY_LINES = Object.freeze({
   rodent_general_one_time: 'exclusion',
   // Dead-rodent removal and odor treatment: cleanup, reported with the sanitation services.
   rodent_dead_animal_removal: 'exclusion',
+  rodent_dead_animal_sanitation: 'exclusion',
   // Trapping and bait stations: the rodent line.
   rodent_trapping: 'rodent',
   rodent_trapping_followup: 'rodent',

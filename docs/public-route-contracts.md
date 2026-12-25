@@ -8227,7 +8227,8 @@ they were quoted after the gate goes off. Only
 `includesReentryGuarantee === true` makes the row's copy state the guarantee: its bullet stays in
 the `'satisfaction'` and `'none'` guarantee scopes (as a purchased trenching warranty does) and its terms
 line names the renewal price; a row without the flag never states it.
-Dead Rodent Removal rows (`rodent_dead_animal_removal`, dark behind
+Dead Rodent Removal rows (`rodent_dead_animal_removal`, and
+`rodent_dead_animal_sanitation` for the one sold with light sanitation, dark behind
 `GATE_DEAD_ANIMAL_REMOVAL`) never carry `deadAnimalTier` or `onSiteMinutes`: the sold access
 tier and its on-site minutes stay in the unsanitized breakdown the booking path reads
 (`sanitizePublicOneTimeBreakdown` strips both), and the row shows its label, price and copy like
