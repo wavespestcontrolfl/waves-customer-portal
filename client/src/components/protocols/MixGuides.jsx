@@ -36,7 +36,8 @@ function PalmsAndBeds({ products }) {
 const LOW_TANK = "Under 10 gallons left in the 110 gallon rig: spray it out before topping off.";
 
 /** What to keep of the server's mix plan. */
-export const pickGuides = ({ walesOrder, rinsateRules, calculators }) => ({
+export const pickGuides = ({ walesOrder, rinsateRules, calculators, stopServiceLines }) => ({
+  visits: stopServiceLines,
   order: walesOrder.map(({ label }) => label),
   leftover: [...rinsateRules, LOW_TANK],
   beds: Object.values(calculators.bedGranularProducts),

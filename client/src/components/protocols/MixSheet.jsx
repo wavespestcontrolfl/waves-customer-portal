@@ -129,10 +129,17 @@ function ProductMix({ product, lines, ...sizes }) {
 
 const pickProducts = ({ products }) => products.filter(({ category }) => category !== "supplies");
 
-/** `lines` are the service lines it was opened for: the first one's rates open first, and another service's only once picked. */
-export default function MixSheet({ lines = [], onClose }) {
+/** What it reads, and the service lines it is for: from a visit that visit's own, else the ones it was opened for. */
+function useMix(asked, visit) {
   const products = useSavedAnswer("/tech/knowledge/reference?section=products", "waves_tech_inventory_mix_products_v1", pickProducts);
   const guides = useSavedAnswer("/tech/mix-plan", "waves_mix_guides_v1", pickGuides);
+  const own = guides.data?.visits?.[visit];
+  return { products, guides, lines: own ? [own] : asked };
+}
+
+/** `lines` are the service lines it was opened for: the first one's rates open first, and another service's only once picked. */
+export default function MixSheet({ lines: asked = [], visit, onClose }) {
+  const { products, guides, lines } = useMix(asked, visit);
   const [productId, setProductId] = useState("");
   const [sizes, setSizes] = useState({ sprayer: "4", gallons: "4", sqft: "", bedSqft: "", dbhIn: "", shrubHeightFt: "" });
   const product = products.data?.find(({ id }) => id === productId);

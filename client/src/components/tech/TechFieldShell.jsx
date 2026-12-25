@@ -3,7 +3,7 @@ import { Link, matchPath, Outlet, useLocation, useNavigate } from 'react-router-
 import { useTechNavigationLock } from './TechNavigationLock';
 import { useTechBasePath } from './techBasePath';
 import TechEmergencySosDrawer from './TechEmergencySosDrawer';
-import TechMixCalcDrawer from './TechMixCalcDrawer';
+import MixSheet from '../protocols/MixSheet';
 import { MessageOfficeButton, MessageOfficeSheet, useMessageOffice } from './MessageOffice';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { dispatchVoiceCommand, normalizeVoiceCommand, useGlassesVoiceCommands, WAVES_VOICE_COMMANDS, WAVES_VOICE_EVENT } from './wavesVoiceCommands';
@@ -141,7 +141,7 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
         </div>
       </div>
       <MessageOfficeSheet chat={messageOffice} stopKey={visitKey} />
-      <TechMixCalcDrawer open={mixOpen} onClose={() => setMixOpen(false)} serviceId={visitKey} reporterId={staffProfile?.id || null} />
+      {mixOpen && <MixSheet visit={visitKey} onClose={() => setMixOpen(false)} />}
       <TechEmergencySosDrawer open={sosOpen} onClose={() => setSosOpen(false)} serviceId={visitKey} reporterId={staffProfile?.id || null} />
     </div>
   );

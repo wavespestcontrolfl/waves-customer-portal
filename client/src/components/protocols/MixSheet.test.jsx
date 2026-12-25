@@ -29,6 +29,7 @@ const PRODUCTS = [
 const PLAN = {
   walesOrder: [{ step: 1, code: "W", label: "Water first." }, { step: 2, code: "E", label: "Oils last." }],
   rinsateRules: ["Spray it out on the border."],
+  stopServiceLines: { "row:two": "mosquito" },
   calculators: { bedGranularProducts: { x: { name: "Bed food", ratePer100Sqft: 0.75, note: "0.75 lb per 100 sq ft." }, y: { name: "Bed weeds", ratePer1000Min: 2, ratePer1000Max: 4, note: "By area." } }, soilDrenchProducts: { z: { name: "Drench Z", note: "By height." } } },
 };
 const reply = (body, ok = true) => ({ ok, json: async () => body });
@@ -40,7 +41,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const open = async (lines) => { render(<MixSheet lines={lines} onClose={vi.fn()} />); await screen.findByRole("combobox", { name: "Product" }); await screen.findByRole("region", { name: "Guides" }); };
+const open = async (lines, visit) => { render(<MixSheet lines={lines} visit={visit} onClose={vi.fn()} />); await screen.findByRole("combobox", { name: "Product" }); await screen.findByRole("region", { name: "Guides" }); };
 const select = (name) => screen.getByRole("combobox", { name });
 const choose = (name, text) => fireEvent.change(select(name), { target: { value: within(select(name)).getByRole("option", { name: text }).value } });
 const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -55,6 +56,16 @@ it("starts with no product, this service's first, and leaves the yard signs out"
   expect([...select("Product").children].filter((node) => node.tagName === "OPTION").map((option) => option.textContent)).toEqual(["Product", "Spray A", "Granule B", "Chart C", "Bait D"]);
   expect(groups).toEqual([["Other services", ["Drench E", "Block K", "Foam F"]], ["No rate on file", ["New N"]]]);
   expect(screen.queryByRole("region", { name: "Add to tank" })).toBeNull();
+});
+
+it("opens a visit's own rates, and any when the visit is not on today's list", async () => {
+  await open(undefined, "row:two");
+  choose("Product", "Spray A");
+  expect(within(select("Use")).getByRole("option", { selected: true })).toHaveTextContent("Mosquito leaves");
+  expect(within(select("Product")).getAllByRole("group").map(({ label }) => label)).toEqual(["Other services", "No rate on file"]);
+  cleanup();
+  await open(undefined, "row:other");
+  expect(within(select("Product")).getAllByRole("group").map(({ label }) => label)).toEqual(["No rate on file"]);
 });
 
 it("gives the amount for the sprayer, and for the water added on a top-off", async () => {
