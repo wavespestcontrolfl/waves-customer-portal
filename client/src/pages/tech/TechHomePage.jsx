@@ -2,10 +2,8 @@
 //
 // Tech portal home page (/tech). Mobile-first; the dashboard a tech
 // sees when they open the app on their phone in the field. Renders
-// the day's route, quick actions (start service, complete service,
-// mark en-route, notice acknowledge), and the
-// TechIntelligenceBar (read-only Claude-powered Q&A scoped to
-// tech-tools).
+// the day's route and quick actions (start service, complete service,
+// mark en-route, notice acknowledge).
 //
 // Endpoints:
 //   GET   /api/tech/services?date=…           (today's route)

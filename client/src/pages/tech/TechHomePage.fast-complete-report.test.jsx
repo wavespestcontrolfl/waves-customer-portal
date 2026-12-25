@@ -22,7 +22,6 @@ vi.mock('../../lib/completion-resume-store', () => ({
   listFastCompletionMarkers: (...args) => mocks.listMarkers(...args),
   pruneRecapClipDrafts: () => Promise.resolve(0),
 }));
-vi.mock('../../components/tech/TechIntelligenceBar', () => ({ default: () => <div>Field assistant</div> }));
 vi.mock('../../components/tech/TechNoticeFeed', () => ({ default: () => null }));
 vi.mock('../../components/tech/CreateProjectModal', () => ({ default: () => null, wdoFeeSeedFromVisit: () => null }));
 vi.mock('../../components/tech/TechTimeTrackingCard', () => ({ default: () => <div>Shift time</div> }));

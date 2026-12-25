@@ -2,7 +2,7 @@
  * Tech Vision "Snap-to-ID" Button (Pest / Weed / Label / Gate Code).
  * client/src/components/tech/TechSnapId.jsx
  *
- * Mounts inside TechIntelligenceBar. Fetches GET /tech/snap-id on mount and
+ * Mounts on Schedule > Resources. Fetches GET /tech/snap-id on mount and
  * renders nothing while dark (`enabled: false`). When enabled, renders a 1-tap
  * "Identify" button that opens a mobile-first inline panel (never a modal)
  * grounded in Waves' live protocols.json.
