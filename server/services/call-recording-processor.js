@@ -306,6 +306,7 @@ const { enrichFromCall } = require('./call-profile-enrichment');
 const { isV2Extraction, flatView, mapServiceCategoryToLegacy, adoptV2PrimaryFields, callerIdDisclaimedNoteText, EXTRACTION_INVALID_JSON_SUMMARY } = require('../utils/extraction-compat');
 const { flagCallBookingRain } = require('./call-booking-rain-flag');
 const { loadBookableCallServices, loadCallReServiceRows, hasCallReServiceIntent, isReServiceCatalogRow, reServiceLaneForRow, findServiceByName, resolveCallBookingCatalogService, resolveCallBookingPrice, resolveTwoVisitSplitInstallment, callServiceBooksAtPrice, resolveCallFollowUpPlan, callBookingInvoiceOnComplete, callFollowUpBillingShape, callBookingDateOnly, followUpProbeEnd, applyCatalogSelectionGuard } = require('./call-booking-catalog');
+const { phoneSameDayPrice } = require('./phone-same-day-fee');
 const { wdoCallPriceBeforeBooking, wdoCallPriceForBooking, callBookingPriceNote, wdoTableNote } = require('./wdo-booking-price');
 const { syncCallbackPriceIfEligible } = require('./call-callback-price-sync');
 const { validateAddress, SERVICE_STATE } = require('./address-validation');
@@ -22824,7 +22825,7 @@ const CallRecordingProcessor = {
                   : null;
                 const bookedPriceInfo = preInsertSplit
                   ? { ...rawBookedPriceInfo, price: preInsertSplit.totalPrice }
-                  : rawBookedPriceInfo;
+                  : phoneSameDayPrice(rawBookedPriceInfo, { serviceType, scheduledDate, callAt: callStartedAt(call) || call.created_at, transcript: transcription });
                 // codex P1: resolveCallBookingPropertyLinkage returns a null
                 // address with holdReason set when the on-file proof was
                 // rejected (computed against a different customer than
@@ -23394,7 +23395,7 @@ const CallRecordingProcessor = {
                   window_display: windowDisplay,
                   service_type: serviceType,
                   service_id: callBookingCatalogRow?.id || null,
-                  estimated_price: bookedPriceInfo.price,
+                  estimated_price: bookedPriceInfo.price, ...bookedPriceInfo.visitFields,
                   create_invoice_on_complete: callBookingInvoiceOnComplete({
                     price: bookedPriceInfo.price,
                     catalogRow: callBookingCatalogRow,
@@ -23460,7 +23461,7 @@ const CallRecordingProcessor = {
                       : null,
                     // A WDO inspection saved at its table price: nobody on the
                     // call said that number, so the office sees where it came from.
-                    wdoTableNote(bookedPriceInfo.wdoTable),
+                    wdoTableNote(bookedPriceInfo.wdoTable), bookedPriceInfo.officeNote,
                     // Recurring services never stamp estimated_price (the rate
                     // belongs to plan/subscription billing, not this visit) —
                     // but a rate the agent quoted on the call must not vanish:
