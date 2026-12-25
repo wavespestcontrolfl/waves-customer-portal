@@ -1167,7 +1167,7 @@ function DeadAnimalSameDayBox() {
 function deadAnimalNote({ deadAnimalAccess, deadAnimalSanitation }) {
   if (!deadAnimalAccess) return "Pick the access. With no access chosen this line is a custom quote.";
   if (deadAnimalAccess === "in_wall") return "Custom quote: the price is set after we look at the opening.";
-  return deadAnimalSanitation ? "One fixed price for both. For a larger area, untick this and use Rodent Sanitation." : "Fixed price.";
+  return deadAnimalSanitation ? "One fixed price for both. For a larger area, untick light sanitation and use Rodent Sanitation." : "Fixed price.";
 }
 // The three rodent-guarantee eligibility confirmations (sanitation is not required, owner 2026-11-23). They are per-job
 // affirmations (work actually completed for THIS property), so they must reset

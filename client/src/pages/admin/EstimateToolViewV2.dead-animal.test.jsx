@@ -165,7 +165,7 @@ describe("what the calculate request carries", () => {
     expect(screen.getByTestId("dead-animal-note")).toHaveTextContent("Fixed price.");
     expect((await generate()).options).not.toHaveProperty("deadAnimalSanitation");
     fireEvent.click(screen.getByRole("checkbox", { name: "Add light sanitation (up to 300 sq ft)" }));
-    expect(screen.getByTestId("dead-animal-note")).toHaveTextContent(/larger area, untick this and use Rodent Sanitation/);
+    expect(screen.getByTestId("dead-animal-note")).toHaveTextContent(/larger area, untick light sanitation and use Rodent Sanitation/);
     expect((await generate()).options).toMatchObject({ deadAnimalAccess: "attic", deadAnimalSanitation: "light" });
   });
 
