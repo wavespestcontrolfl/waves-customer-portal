@@ -101,7 +101,6 @@ const MIGRATED_ADMIN_FILES = [
   'components/admin/AdsResultsCard.jsx',
   'components/admin/AdsRouteFillTab.jsx',
   'components/admin/BrandLogo.jsx',
-  'components/admin/CommunityGatesPanel.jsx',
   'components/admin/FieldAiScoreboardTab.jsx',
   'pages/admin/CredentialsPage.jsx',
   'components/admin/FocusedBoxMic.jsx',

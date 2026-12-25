@@ -103,12 +103,6 @@
     {"id":"59c71b2d526cda8f5c7601e0","module":"shared admin","ui":{"file":"client/src/components/tech/GateNavigationPanel.jsx","line":176,"handler":"finish"},"operation":{"method":"POST","endpoint":"/admin/community-gates/visits/:param/track","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"f1nLNl0-yOLO-FfvtMHLGofq_Spk9DjBnJErJu5nKAM","evidence":["client/src/components/tech/GateNavigationPanel.test.jsx","client/src/lib/directionsHref.test.js"],"exception":{"review":"Field gate-first navigation, offline inside track, and parked gate report UI (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Technician field-only parked gate issue report and opt-in active-visit inside-path track upload over /admin/community-gates/visits/:visitId/(report|track); no Intelligence Bar chat parity claim."}},
     {"id":"dec2340fe71c70d9492e0810","module":"shared admin","ui":{"file":"client/src/components/tech/FollowUpVisitCard.jsx","line":25,"handler":"adopt"},"operation":{"method":"GET","endpoint":"/admin/dispatch/:param/followup-visit-line","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"4xLNypHAmvYrzBGNDY5rvL7t4JBCxieS-yPfU91KCDI","tools":[],"evidence":["client/src/components/tech/FollowUpVisitCard.test.jsx","server/tests/post-visit-followup-attached-visit.test.js"],"exception":{"review":"Complete Service follow-up visit card (owner 2026-12-20 build): source review, Vitest RTL and Jest tests, and desktop/mobile light/dark visual verification.","reason":"Admin-only read of the server-written visit line for a visit just booked from the Follow-Up & Review composer (GET /admin/dispatch/:serviceId/followup-visit-line); a composer-internal preview read with no Intelligence Bar chat parity claim."}},
     {"id":"d1ffd4c64743c8dce598317a","module":"shared admin","ui":{"file":"client/src/components/tech/GateNavigationPanel.jsx","line":93,"handler":"submit"},"operation":{"method":"POST","endpoint":"/admin/community-gates/visits/:param/report","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"jxlI8FKq3vaAJs_2cPow3IDTZyFf86b0GnkLYPCv0uM","evidence":["client/src/components/tech/GateNavigationPanel.test.jsx","client/src/lib/directionsHref.test.js"],"exception":{"review":"Field gate-first navigation, offline inside track, and parked gate report UI (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Technician field-only parked gate issue report and opt-in active-visit inside-path track upload over /admin/community-gates/visits/:visitId/(report|track); no Intelligence Bar chat parity claim."}},
-    {"id":"0445713ad53dcc53b0e8938b","module":"CommunityGatesPanel.jsx","ui":{"file":"client/src/components/admin/CommunityGatesPanel.jsx","line":381,"handler":"scanGps"},"operation":{"method":"POST","endpoint":"/admin/community-gates/mine","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"95pv6Mp1-UQ0co7hOycPlP3DEz77MG8PXMts9upwiyU","evidence":["client/src/components/admin/CommunityGatesPanel.test.jsx","client/src/pages/admin/NeighborhoodGateCodesPage.test.jsx"],"exception":{"review":"Community entrance/exit gate review UI and 14-day dispatch gate coverage strip (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Visual map pin review, 1-click entrance/exit/resident-only triage, GPS scan trigger, and 14-day dispatch gate coverage banner over /admin/community-gates; no Intelligence Bar chat parity claim."}},
-    {"id":"2ca32ee387af491a8ddde044","module":"CommunityGatesPanel.jsx","ui":{"file":"client/src/components/admin/CommunityGatesPanel.jsx","line":385,"handler":"addGate"},"operation":{"method":"POST","endpoint":"/admin/community-gates/neighborhoods/:param/gates","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"i3ABCh2M31sy7rJHZZo6RtMU0oVMdW3deMuDQz1xNWg","evidence":["client/src/components/admin/CommunityGatesPanel.test.jsx","client/src/pages/admin/NeighborhoodGateCodesPage.test.jsx"],"exception":{"review":"Community entrance/exit gate review UI and 14-day dispatch gate coverage strip (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Visual map pin review, 1-click entrance/exit/resident-only triage, GPS scan trigger, and 14-day dispatch gate coverage banner over /admin/community-gates; no Intelligence Bar chat parity claim."}},
-    {"id":"450309c4e0e29492f17917ab","module":"CommunityGatesPanel.jsx","ui":{"file":"client/src/components/admin/CommunityGatesPanel.jsx","line":387,"handler":"deleteGate"},"operation":{"method":"DELETE","endpoint":"/admin/community-gates/gates/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"W4SEU4x06b5mnzuSYsLtssh-E1413M2oB6Y1JcM-FxQ","evidence":["client/src/components/admin/CommunityGatesPanel.test.jsx","client/src/pages/admin/NeighborhoodGateCodesPage.test.jsx"],"exception":{"review":"Community entrance/exit gate review UI and 14-day dispatch gate coverage strip (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Visual map pin review, 1-click entrance/exit/resident-only triage, GPS scan trigger, and 14-day dispatch gate coverage banner over /admin/community-gates; no Intelligence Bar chat parity claim."}},
-    {"id":"5b3847de7505bb26429054db","module":"CommunityGatesPanel.jsx","ui":{"file":"client/src/components/admin/CommunityGatesPanel.jsx","line":352,"handler":"CommunityGatesPanel"},"operation":{"method":"GET","endpoint":"/admin/community-gates","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"CeHVhZTj-3JcPCBst89KJeY_Wp-lTJohhHTb5C0Dwp4","evidence":["client/src/components/admin/CommunityGatesPanel.test.jsx","client/src/pages/admin/NeighborhoodGateCodesPage.test.jsx"],"exception":{"review":"Community entrance/exit gate review UI and 14-day dispatch gate coverage strip (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Visual map pin review, 1-click entrance/exit/resident-only triage, GPS scan trigger, and 14-day dispatch gate coverage banner over /admin/community-gates; no Intelligence Bar chat parity claim."}},
-    {"id":"8500918a6854cff2108af2c1","module":"CommunityGatesPanel.jsx","ui":{"file":"client/src/components/admin/CommunityGatesPanel.jsx","line":41,"handler":"apiJson"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"NuAhqfCDQQ1wcb0GAAHctF9rmAO8nSFmhKbEyk0hQi8","evidence":["client/src/components/admin/CommunityGatesPanel.test.jsx","client/src/pages/admin/NeighborhoodGateCodesPage.test.jsx"],"exception":{"review":"Community entrance/exit gate review UI and 14-day dispatch gate coverage strip (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Visual map pin review, 1-click entrance/exit/resident-only triage, GPS scan trigger, and 14-day dispatch gate coverage banner over /admin/community-gates; no Intelligence Bar chat parity claim."}},
-    {"id":"b1e5390fd015f8c0936cb2a5","module":"CommunityGatesPanel.jsx","ui":{"file":"client/src/components/admin/CommunityGatesPanel.jsx","line":384,"handler":"patchGate"},"operation":{"method":"PATCH","endpoint":"/admin/community-gates/gates/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"TiYYajvjbqS7lvQoRoRxuJOKlUBYSrps6mExhDLN8aw","evidence":["client/src/components/admin/CommunityGatesPanel.test.jsx","client/src/pages/admin/NeighborhoodGateCodesPage.test.jsx"],"exception":{"review":"Community entrance/exit gate review UI and 14-day dispatch gate coverage strip (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Visual map pin review, 1-click entrance/exit/resident-only triage, GPS scan trigger, and 14-day dispatch gate coverage banner over /admin/community-gates; no Intelligence Bar chat parity claim."}},
     {"id":"1e0d3e1579874a626df3adad","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":323,"handler":"useProtocolCatalog"},"operation":{"method":"GET","endpoint":"/admin/protocols/programs","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"q3iRcs69dZYeWg6r7jbR11BgGvlIJZ-3U36O8vpvtVA","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/protocols/programs, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
     {"id":"6336a6c92fdaa511cab7add1","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":115,"handler":"LawnSection"},"operation":{"method":"GET","endpoint":"/admin/equipment-systems/calibrations","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"bjTFsdbCVFW_0kbhpAMqyct6rpSOxfWd0KGk68W8Goo","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/equipment-systems/calibrations, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
     {"id":"8ce1e62e7cb6ba4d0d4a1351","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":127,"handler":"LawnSection"},"operation":{"method":"GET","endpoint":"/admin/protocols/lawn-mix","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"6_cJspO3YCta1cEs40k_y44LHMkLw9BOgaO5jnYQbzE","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/protocols/lawn-mix, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
@@ -9573,26 +9567,6 @@
       "exception": {
         "review": "PR #5446 (auto-routed verdict binding): the calls-tab route-feedback POST now also sends routeDecisionRevision (the decision row's xmin, which changes on every update) beside routeDecisionId; the server rejects a stale displayed decision with 409 and the tab reloads the call.",
         "reason": "Same existing request, method and handler; the payload gains the displayed decision id and its revision (the row's xmin) so the server can refuse a verdict on a decision refreshed or superseded since it rendered (409 STALE_ROUTE_DECISION). No new Intelligence Bar tool or verified capability is introduced: this site remains unsupported/unverified."
-      }
-    },
-    {
-      "id": "379ff4acd5a50cf9e069180c",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/dispatch/TechOutSection.jsx",
-        "line": 179,
-        "handler": "onTechOutAlertsChange"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/tech-out/:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "rdUSpmGrD2tW2GiMnfh5yuO1sDYoZxhm_yvHXPdaKBA",
-      "exception": {
-        "review": "PR #4759 tech-out auto-move (Codex r2 P2): the TechDrawer re-reads GET /admin/tech-out/:technicianId when an overflow card for the shown technician appears, changes or resolves, and merges ONLY absence.parked_open_count into the open absence so the live parked count and the auto-assign button never go stale.",
-        "reason": "GET-only status read behind a dark gate; same endpoint the section already reads on open. It adds no Intelligence Bar tool or verified domain capability; the underlying admin endpoint is recorded and stays unsupported/unverified until an IB adapter is mapped by hand."
       }
     },
     {
@@ -30189,26 +30163,6 @@
       "status": "unmapped"
     },
     {
-      "id": "b5baeb366e524990bd5e87a1",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/dispatch/TechOutSection.jsx",
-        "line": 188,
-        "handler": "handleTechIsBack"
-      },
-      "operation": {
-        "method": "DELETE",
-        "endpoint": "/admin/tech-out/:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "D2tcF4j_XY5-yYLj1MrgMfDxVjg2VKVOwLdMQ68GYR0",
-      "exception": {
-        "review": "PR #4678 tech out today (GATE_TECH_OUT_REDISTRIBUTE, dark): dispatch-board TechDrawer section reads/marks/clears a technician absence through /api/admin/tech-out/:technicianId.",
-        "reason": "Operator-only dispatch action behind a dark gate. It adds no Intelligence Bar tool or verified domain capability; the underlying admin endpoint is recorded and stays unsupported/unverified until an IB adapter is mapped by hand."
-      }
-    },
-    {
       "id": "b5cba6efe7bc71e07313a9a9",
       "module": "OwedTabV2.jsx",
       "ui": {
@@ -34934,26 +34888,6 @@
       }
     },
     {
-      "id": "d204f074be03af9013604a53",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/dispatch/TechOutSection.jsx",
-        "line": 139,
-        "handler": "handleConfirmMarkOut"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/tech-out/:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Z467GyW5d4BfEnBqHjpMJcFc6dPWdIroDgda0iWM8F4",
-      "exception": {
-        "review": "PR #4678 tech out today (GATE_TECH_OUT_REDISTRIBUTE, dark): dispatch-board TechDrawer section reads/marks/clears a technician absence through /api/admin/tech-out/:technicianId.",
-        "reason": "Operator-only dispatch action behind a dark gate. It adds no Intelligence Bar tool or verified domain capability; the underlying admin endpoint is recorded and stays unsupported/unverified until an IB adapter is mapped by hand."
-      }
-    },
-    {
       "id": "d2358d2322b48c70b45a2ba0",
       "module": "PPCDashboardPage.jsx",
       "ui": {
@@ -36065,26 +35999,6 @@
       },
       "baselineFingerprint": "CSzKPvLao48sYWI2VsPJ_KRcgtjcluxGzc77Mo04e7A",
       "status": "unmapped"
-    },
-    {
-      "id": "d8df8b4eb2ca0804e6bc9624",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/dispatch/TechOutSection.jsx",
-        "line": 81,
-        "handler": "TechOutSection"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/tech-out/:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "iQlUbZZR42-E80iBmwhYLQkLVBtQURVs2eBNpMaSocQ",
-      "exception": {
-        "review": "PR #4678 tech out today (GATE_TECH_OUT_REDISTRIBUTE, dark): dispatch-board TechDrawer section reads/marks/clears a technician absence through /api/admin/tech-out/:technicianId.",
-        "reason": "Operator-only dispatch action behind a dark gate. It adds no Intelligence Bar tool or verified domain capability; the underlying admin endpoint is recorded and stays unsupported/unverified until an IB adapter is mapped by hand."
-      }
     },
     {
       "id": "d8f6c566532afef65893f420",
@@ -42117,26 +42031,6 @@
       "exception": {
         "review": "Standard wording preview on the Complete Service form (GATE_STANDARD_WORDING_PREVIEW, owner mockup approval 2026-10-03): while a typed visit's record says nothing was found (the rule that greys out Generate AI report), the form shows the exact standard sentences the customer's report keeps. Read-only: the server builds the report's own Today's Result as /complete builds it, from the visit's own form and the form's own fields, and answers them only when the report keeps its standard wording. Tests: server standard-wording-preview tests, client SchedulePage.standard-wording tests.",
         "reason": "A read-only display helper inside the completion form, not an operator action for the Intelligence Bar to map."
-      }
-    },
-    {
-      "id": "fb9ec4ddeb7f3fc47e0cb9db",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/dispatch/TechOutSection.jsx",
-        "line": 293,
-        "handler": "handleAutoAssign"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/tech-out/:param/auto-assign",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "IT2BJIPAcEZmOSGoKtcWQ7MIGTiMArgrZXq2Ecyhk5g",
-      "exception": {
-        "review": "PR #4759 tech-out auto-move (GATE_TECH_OUT_AUTO_MOVE, dark; needs GATE_TECH_OUT_REDISTRIBUTE): the TechDrawer \"Auto-assign parked stops\" button posts /api/admin/tech-out/:technicianId/auto-assign, which moves each open tech_out_overflow alert's stop to another eligible technician at the same date and window through SmartRebooker.reschedule.",
-        "reason": "Operator-only dispatch action behind a dark gate. It adds no Intelligence Bar tool or verified domain capability; the underlying admin endpoint is recorded and stays unsupported/unverified until an IB adapter is mapped by hand."
       }
     },
     {
