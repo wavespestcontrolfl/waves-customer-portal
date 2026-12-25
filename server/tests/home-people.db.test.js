@@ -387,13 +387,18 @@ maybeDescribe('people at a home (live Postgres)', () => {
 
   test('the migration runs twice and rolls back', async () => {
     const migration = require('../models/migrations/20261224220000_home_people');
+    const address = require('../models/migrations/20261225000000_home_people_address_key');
     await migration.up(db);
+    await address.up(db);
     const trx = await db.transaction();
     try {
+      await address.down(trx);
+      expect(await trx.schema.hasColumn('home_people', 'property_id')).toBe(true);
       await migration.down(trx);
       expect(await trx.schema.hasTable('home_people')).toBe(false);
       await migration.up(trx);
-      expect(await trx.schema.hasTable('home_people')).toBe(true);
+      await address.up(trx);
+      expect(await trx.schema.hasColumn('home_people', 'address_key')).toBe(true);
     } finally {
       await trx.rollback();
     }

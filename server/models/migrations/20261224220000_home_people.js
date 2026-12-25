@@ -15,9 +15,7 @@ exports.up = async function up(knex) {
     t.uuid('id').primary().defaultTo(knex.raw('gen_random_uuid()'));
     t.uuid('customer_id').notNullable().references('id').inTable('customers').onDelete('CASCADE');
     t.uuid('person_customer_id').notNullable().references('id').inTable('customers').onDelete('CASCADE');
-    // Which of the home's saved addresses (customer_properties.address_key). A home that moved no longer has it, so the
-    // tie then shows no address rather than the new one.
-    t.text('address_key').nullable();
+    t.uuid('property_id').nullable().references('id').inTable('customer_properties').onDelete('SET NULL');
     t.string('role', 24).notNullable();
     t.string('source', 8).notNullable();
     t.string('set_by', 255).notNullable();
