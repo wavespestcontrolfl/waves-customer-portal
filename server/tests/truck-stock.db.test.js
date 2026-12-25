@@ -18,7 +18,7 @@ postgres('stock on trucks', () => {
   const truck = (name, holder) => insert('equipment', { name, category: 'vehicle', status: 'active', assigned_to: holder });
   const move = (movement_type, quantity, over = {}) => insert('product_inventory_movements', {
     product_id: product, technician_id: sam, movement_type, quantity, unit: 'fl_oz', created_at: minutes(5), ...over });
-  const count = (quantity, over = {}) => recordTruckCount({ technicianId: sam, productId: product, quantity, unit: 'fl oz', actor: { id: sam, role: 'technician' }, ...over }, trx);
+  const count = (quantity, over = {}) => recordTruckCount({ technicianId: sam, truckId: samTruck, productId: product, quantity, unit: 'fl oz', actor: { id: sam, role: 'technician' }, ...over }, trx);
   const read = () => stockOnTrucks([{ id: samTruck, technicianId: sam }, { id: alexTruck, technicianId: alex }], trx);
   const amount = async (who = sam) => (await read())[who]?.[0]?.amount;
 
@@ -51,7 +51,7 @@ postgres('stock on trucks', () => {
 
   test("follows what that technician bought, used, lost and handed over, and nobody else's", async () => {
     await count(40);
-    await count(10, { technicianId: alex });
+    await count(10, { technicianId: alex, truckId: alexTruck });
     await move('restock', 78);
     await move('usage', 6);
     await move('damaged_lost', 2);
@@ -90,6 +90,9 @@ postgres('stock on trucks', () => {
     await count(40);
     await trx('equipment').where({ id: samTruck }).update({ assigned_to: null });
     const other = await truck('Truck C', sam);
+    expect(await stockOnTrucks([{ id: other, technicianId: sam }], trx)).toEqual({});
+    // Counted on the old truck, saved after the office gave them another one.
+    await expect(count(5)).rejects.toMatchObject({ status: 409, isOperational: true });
     expect(await stockOnTrucks([{ id: other, technicianId: sam }], trx)).toEqual({});
     await truck('Truck D', sam);
     await expect(count(5)).rejects.toMatchObject({ status: 409, isOperational: true });

@@ -79,6 +79,8 @@ describe('truck day', () => {
     expect(need({ need: 1, unit: 'lb' })).toBeNull();
     expect(need({ need: null, unit: 'oz' })).toBeNull();
     expect(amountText({ need: 4, unit: 'each' })).toBe('4');
+    expect(amountText({ need: 0.003125, unit: 'gal' })).toBe('0.003 gal');
+    expect(amountText({ need: 0, unit: 'gal' })).toBe('0 gal');
   });
 
   it('loads only what the truck does not already have, and the whole amount when it was never counted', () => {
@@ -86,6 +88,7 @@ describe('truck day', () => {
     const has = (amount, unit = 'oz') => ({ t1: [{ productId: 'p1', name: 'Product A', amount, unit }] });
     expect(load(has(0.6))).toEqual([]);
     expect(load(has(0.4))).toEqual([0.2]);
+    expect(load(has(0), { products: [{ productId: 'p1', name: 'Product A', need: 0.003125, unit: 'oz' }] })).toEqual([0.003125]);
     expect(load(has(0))).toEqual([0.6]);
     expect(load({})).toEqual([0.6]);
     expect(load(null)).toEqual([0.6]);

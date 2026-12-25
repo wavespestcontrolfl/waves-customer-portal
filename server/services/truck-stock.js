@@ -9,7 +9,7 @@
 const db = require('../models/db');
 const { convertInventoryQuantity, normalizeInventoryUnit, unitDefinition } = require('./inventory-units');
 const { isCountCorrection, usedBeforeCount } = require('./inventory-count-guard');
-const { truckForTechnician } = require('./truck-kit');
+const { lockTruck, truckForTechnician } = require('./truck-kit');
 
 const MOVES = ['restock', 'usage', 'damaged_lost', 'correction', 'tech_transfer'];
 const MAX_COUNT = 100000;
@@ -84,12 +84,14 @@ async function stockOnTrucks(trucks, conn = db) {
   return stock;
 }
 
-/** Saves how much of a product is on a technician's truck now, in the product's own unit. Company stock does not change. */
-async function recordTruckCount({ technicianId, productId, quantity, unit, actor }, conn = db) {
+/** Saves how much of a product is on `truckId` now, in the product's own unit, while that technician still has it. Company stock does not change. */
+async function recordTruckCount({ technicianId, truckId, productId, quantity, unit, actor }, conn = db) {
   if (typeof quantity !== 'number' || !(quantity >= 0 && quantity <= MAX_COUNT)) throw refuse('Enter how much is on the truck.');
   return conn.transaction(async (trx) => {
+    await lockTruck(trx, truckId); // the lock Equipment takes to give the truck to someone else
     const truck = await truckForTechnician(technicianId, trx).catch((err) => { throw err.code === 'ambiguous_truck' ? refuse(err.message, 409) : err; });
     if (!truck) throw refuse('No truck is assigned to this technician.', 409);
+    if (!same(truck.id, truckId)) throw refuse('This technician has another truck now. Reload and count again.', 409);
     const product = await trx('products_catalog').where({ id: productId, active: true }).forUpdate().first('id', 'inventory_unit', 'inventory_on_hand');
     if (!product) throw refuse('Product not found.', 404);
     if (!unitDefinition(product.inventory_unit) || normalizeInventoryUnit(unit) !== normalizeInventoryUnit(product.inventory_unit)) {

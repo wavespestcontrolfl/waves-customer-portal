@@ -21,7 +21,7 @@ function addAmounts(uses) {
 
 export function amountText({ need, unit }) {
   if (need == null) return '';
-  return [need.toLocaleString('en-US', { maximumFractionDigits: 2 }), unit === 'each' ? '' : unit].filter(Boolean).join(' ');
+  return [need.toLocaleString('en-US', need > 0 && need < 0.01 ? { maximumSignificantDigits: 1 } : { maximumFractionDigits: 2 }), unit === 'each' ? '' : unit].filter(Boolean).join(' ');
 }
 
 // Each product with a stock problem once, its worst first, carrying when its order state was read.
@@ -99,7 +99,7 @@ function loadOf(products, stock, onTruck) {
   return products.filter((product) => !low.has(product.productId)).map((product) => {
     const item = had.get(product.productId);
     if (!item || product.need == null || item.unit !== product.unit) return product;
-    return { ...product, need: Number((product.need - item.amount).toFixed(2)) };
+    return { ...product, need: Number((product.need - item.amount).toFixed(6)) };
   }).filter((product) => product.need == null || product.need > 0);
 }
 

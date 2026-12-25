@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input } from '../../../components/ui';
 import { adminFetch } from '../../../utils/admin-fetch';
 
-function CountDialog({ item, technicianId, onClose, onSaved }) {
+function CountDialog({ item, row, onClose, onSaved }) {
   const [typed, setTyped] = useState(item.amount == null ? '' : String(item.amount));
   const [save, setSave] = useState({});
   const quantity = Number(typed);
@@ -14,7 +14,7 @@ function CountDialog({ item, technicianId, onClose, onSaved }) {
     if (!valid || save.busy) return;
     setSave({ busy: true });
     try {
-      await adminFetch('/tech/truck-day/count', { method: 'POST', body: JSON.stringify({ technicianId, productId: item.productId, quantity, unit: item.unit }) });
+      await adminFetch('/tech/truck-day/count', { method: 'POST', body: JSON.stringify({ technicianId: row.technicianId, truckId: row.truck.id, productId: item.productId, quantity, unit: item.unit }) });
       onSaved();
       onClose();
     } catch (err) {
@@ -41,13 +41,13 @@ function CountDialog({ item, technicianId, onClose, onSaved }) {
   );
 }
 
-export default function CountControl({ item, technicianId, onSaved }) {
+export default function CountControl({ item, row, onSaved }) {
   const [open, setOpen] = useState(false);
   if (!item.unit) return null;
   return (
     <>
       <Button variant="primary" aria-label={`Count ${item.name}`} onClick={() => setOpen(true)}>Count</Button>
-      {open && <CountDialog item={item} technicianId={technicianId} onClose={() => setOpen(false)} onSaved={onSaved} />}
+      {open && <CountDialog item={item} row={row} onClose={() => setOpen(false)} onSaved={onSaved} />}
     </>
   );
 }

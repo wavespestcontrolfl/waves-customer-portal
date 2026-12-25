@@ -51,9 +51,10 @@ const planning = (work) => forTechnician(async (technicianId, req) => {
 });
 
 router.post('/count', forTechnician((technicianId, req) => {
-  const { productId, quantity, unit } = req.body;
+  const { truckId, productId, quantity, unit } = req.body;
+  if (!UUID.test(truckId || '')) throw Object.assign(new Error('No truck'), { isOperational: true });
   if (!UUID.test(productId || '')) throw Object.assign(new Error('No product'), { isOperational: true });
-  return recordTruckCount({ technicianId, productId, quantity, unit, actor: { id: req.technicianId, role: req.techRole } });
+  return recordTruckCount({ technicianId, truckId, productId, quantity, unit, actor: { id: req.technicianId, role: req.techRole } });
 }));
 router.post('/gas', planning(async (day) => ({ stations: await gasFor(day) })));
 router.post('/stops', planning((day, req) => addStop({

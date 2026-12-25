@@ -177,7 +177,21 @@ describe('TruckPage', () => {
     expect(within(screen.getByRole('list', { name: 'Stock' })).getByText('Product A (0.5 oz)')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
     const [, options] = adminFetch.mock.calls.find(([path]) => path === '/tech/truck-day/count');
-    expect(JSON.parse(options.body)).toEqual({ technicianId: 't2', productId: 'p1', quantity: 0.5, unit: 'oz' });
+    expect(JSON.parse(options.body)).toEqual({ technicianId: 't2', truckId: 'Truck B', productId: 'p1', quantity: 0.5, unit: 'oz' });
+  });
+
+  it('something low is counted from Low the first time, and from Stock after that', async () => {
+    answers['/tech/truck-day'].stock = {};
+    answers['/tech/truck-day/count'] = { id: 'm1' };
+    mount('admin', '/admin/dispatch?tab=truck&tech=t1');
+    const low = within(await screen.findByRole('list', { name: 'Low' }));
+    fireEvent.click(low.getByRole('button', { name: 'Count Product A' }));
+    fireEvent.change(screen.getByLabelText('On the truck, oz'), { target: { value: '2' } });
+    answers['/tech/truck-day'] = { ...answers['/tech/truck-day'], stock: { t1: [{ productId: 'p1', name: 'Product A', amount: 2, unit: 'oz' }] } };
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const stockList = within(await screen.findByRole('list', { name: 'Stock' }));
+    expect(stockList.getByRole('button', { name: 'Count Product A' })).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Count Product A' })).toHaveLength(1);
   });
 
   it('a count that did not save says why and keeps what was typed', async () => {
