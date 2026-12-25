@@ -87,7 +87,7 @@ describe('booking the visit', () => {
     expect(split.map((l) => [l.description, l.amount])).toEqual([['Dead Rodent Removal & Sanitation', 534.6], ['Same-Day Service Fee', 75]]);
     expect(splitSameDayFee(split, { amount: 75 })).toBe(split);
     expect(splitSameDayFee([line], null)).toEqual([line]);
-    expect(splitSameDayFee([{ ...line, unit_price: 75 }], { amount: 75 })).toHaveLength(1);
+    expect(splitSameDayFee([{ ...line, unit_price: 74 }], { amount: 75 })).toHaveLength(1);
   });
 
   test('a customer is only offered that day, and a plan visit or an estimate without the fee keeps every day', () => {
@@ -114,12 +114,12 @@ describe('review round 1', () => {
   const selling = (sameDayDate) => ({ id: 'e9', estimate_data: { result: mapV1ToLegacyShape(quote({ tier: 'reachable', sanitation: 'light', sameDayDate })) } });
 
   test('approving after the day has passed is refused, even with no time picked; on the day it is not', () => {
-    expect(sameDay.expiredSameDayFeeRefusal(selling('2026-01-05'), 'one_time')).toEqual({
+    expect(sameDay.otherDayRefusal(selling('2026-01-05'), 'one_time')).toEqual({
       status: 409, body: { code: 'SAME_DAY_FEE_OTHER_DAY', error: expect.stringContaining('Monday, January 5') },
     });
-    expect(sameDay.expiredSameDayFeeRefusal(selling(etDateString()), 'one_time')).toBeNull();
-    expect(sameDay.expiredSameDayFeeRefusal(selling('2026-01-05'), 'recurring')).toBeNull();
-    expect(sameDay.expiredSameDayFeeRefusal(selling(undefined), 'one_time')).toBeNull();
+    expect(sameDay.otherDayRefusal(selling(etDateString()), 'one_time')).toBeNull();
+    expect(sameDay.otherDayRefusal(selling('2026-01-05'), 'recurring')).toBeNull();
+    expect(sameDay.otherDayRefusal(selling(undefined), 'one_time')).toBeNull();
   });
 
   test('the accept route asks before it writes anything', () => {
@@ -197,5 +197,44 @@ describe('review round 2', () => {
     errorHandler(Object.assign(new Error(`update "scheduled_services" set "scheduled_date" = $1 - ${words}`), { code: 'WVFEE' }), { method: 'PUT', body: {} }, res, () => {});
     expect(res.status).toHaveBeenCalledWith(409);
     expect(res.json).toHaveBeenCalledWith({ error: words, code: 'SAME_DAY_FEE_MOVE_REFUSED' });
+  });
+});
+
+describe('review round 3', () => {
+  const sameDay = require('../services/same-day-fee');
+  const mapped = (input) => mapV1ToLegacyShape(quote({ tier: 'reachable', sanitation: 'light', ...input }));
+  const sold = { id: 'e3', estimate_data: { result: mapped({ sameDayDate: TODAY }) } };
+
+  test('the office is offered one job at $669, from a saved estimate that lists its rows twice', () => {
+    const { scheduleLinesFromEstimate, indexServicesForSchedule } = require('../routes/admin-customers')._private;
+    const lines = scheduleLinesFromEstimate({ id: 'e3', onetime_total: 669, estimate_data: { result: mapped({ sameDayDate: TODAY }) } }, indexServicesForSchedule([]));
+    expect(lines.map((line) => Number(line.price))).toEqual([669]);
+  });
+
+  test('a visit already on the schedule drops its older price and discounts for the accepted total', () => {
+    const adopted = { primary_line_price: '594.00', line_discount_type: 'percentage', line_discount_dollars: '59.40', discount_id: null, service_type: 'Dead Rodent Removal' };
+    const stamp = (estimate) => sameDay.stampSameDayFee({ estimated_price: 669 }, { estimate, serviceMode: 'one_time', visitDate: TODAY, adopted });
+    expect(stamp(sold)).toEqual({ estimated_price: 669, primary_line_price: null, line_discount_type: null, line_discount_dollars: null, same_day_fee: 75 });
+    expect(stamp({ id: 'e4', estimate_data: { result: mapped({}) } })).toEqual({ estimated_price: 669 });
+    expect(require('fs').readFileSync(require.resolve('../routes/estimate-public'), 'utf8')).toMatch(/visitDate: lockedAdoptRow\.scheduled_date, adopted: lockedAdoptRow \}/);
+  });
+
+  test('work discounted to nothing leaves the fee as the fee, not as removal work', () => {
+    expect(sameDay.splitSameDayFee([{ description: 'Dead Rodent Removal', quantity: 1, unit_price: 75 }], { amount: 75, total: 75 }))
+      .toEqual([expect.objectContaining({ description: 'Dead Rodent Removal', unit_price: 0, amount: 0 }), expect.objectContaining({ description: 'Same-Day Service Fee', amount: 75, service_key: SAME_DAY_FEE_KEY })]);
+  });
+
+  test('a time on another day is refused before it is held, and the fee day is not', () => {
+    expect(sameDay.otherDayRefusal(sold, 'one_time', '2026-12-25')).toMatchObject({ status: 409, body: { code: 'SAME_DAY_FEE_OTHER_DAY' } });
+    expect(sameDay.otherDayRefusal(sold, 'one_time', TODAY)).toBeNull();
+    expect(sameDay.otherDayRefusal(sold, 'recurring', '2026-12-25')).toBeNull();
+    const route = require('fs').readFileSync(require.resolve('../routes/estimate-slots-public'), 'utf8');
+    expect(route.match(/same-day-fee'\)\.otherDayRefusal\(/g)).toHaveLength(2);
+  });
+
+  test('Treat Today still sees one service, and the fee alone is none', () => {
+    const { isSingleServiceTreatTodayEstimate } = require('../services/onsite-assessment-treat-today');
+    expect(isSingleServiceTreatTodayEstimate(sold)).toBe(true);
+    expect(isSingleServiceTreatTodayEstimate({ id: 'e5', estimate_data: { result: { oneTime: { items: [{ service: SAME_DAY_FEE_KEY, name: 'Same-Day Service Fee', price: 75 }] } } } })).toBe(false);
   });
 });

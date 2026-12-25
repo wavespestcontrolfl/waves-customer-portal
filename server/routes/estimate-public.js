@@ -1,5 +1,5 @@
 const express = require('express');
-const { expiredSameDayFeeRefusal, stampSameDayFee, splitSameDayFee, soldSameDayFee, isSameDayFeeLine } = require('../services/same-day-fee');
+const { otherDayRefusal, stampSameDayFee, splitSameDayFee, soldSameDayFee, isSameDayFeeLine } = require('../services/same-day-fee');
 const router = express.Router();
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
@@ -10626,7 +10626,7 @@ function validateAcceptPreflightConflicts({
   if (treatTodayAssessmentId && preflightMultiHour?.multiHourOfficeSchedule) {
     return { status: 409, body: { error: 'Your tech has left — please pick a day below.', code: 'ONSITE_ASSESSMENT_UNAVAILABLE' } };
   }
-  return expiredSameDayFeeRefusal(estimate, serviceMode);
+  return otherDayRefusal(estimate, serviceMode);
 }
 
 async function retireDroppedSetupIntentOnStaffQuoteChange(estimate, body) {
@@ -13765,7 +13765,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
             .where((builder) => {
               builder.whereNull('source_estimate_id').orWhere('source_estimate_id', estimate.id);
             })
-            .update(stampSameDayFee(updates, { estimate: acceptedEstimateForScheduling, serviceMode: treatAsOneTime ? 'one_time' : serviceMode, visitDate: lockedAdoptRow.scheduled_date }));
+            .update(stampSameDayFee(updates, { estimate: acceptedEstimateForScheduling, serviceMode: treatAsOneTime ? 'one_time' : serviceMode, visitDate: lockedAdoptRow.scheduled_date, adopted: lockedAdoptRow }));
           assertExistingAppointmentUpdateApplied(updatedCount);
           reservationCommitted = true;
           await writeAdoptedAreaAddOnRows(trx, {
