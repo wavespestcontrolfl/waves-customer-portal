@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { ChevronRight, Clock } from 'lucide-react';
 import { useAdminDialogs } from '../../hooks/useAdminDialogs';
+import { useOfflineStatus } from '../../lib/adminOfflineCore';
 import { formatETTime } from '../../lib/timezone';
 import { currentStopOf, groupServicesIntoStops } from '../../pages/tech/routeStops';
 import { InfoSheet } from '../protocols/SheetRows';
@@ -33,8 +34,10 @@ function stepsFor(status, services) {
   return { nextStop, ...clockSteps(status, nextStop, services.some((s) => s.status === 'completed')) };
 }
 
-// The clock before it is known, and when it could not be read.
-function UnknownRow({ loading, load }) {
+// The clock before it is known, and when it could not be read. With no signal it stays away: a punch cannot be saved
+// then, and Schedule says so once.
+function UnknownRow({ loading, offline, load }) {
+  if (offline) return null;
   return (
     <div className={ROW} role={loading ? 'status' : undefined}>
       <Clock size={18} aria-hidden="true" className="shrink-0" />
@@ -93,6 +96,7 @@ function HoursSheet({ hours, note, byHand, failed }) {
 export default function ClockLine({ services, children }) {
   const { status, loading, busy, feedback, act, load } = useTimeClock();
   const hours = useMyHours();
+  const offline = useOfflineStatus();
   const { ask, dialog } = useAdminDialogs();
   const { nextStop, note, action, byHand } = status ? stepsFor(status, services) : {};
   // It sits by the route, and pay comes from it: a stray tap must not end the day.
@@ -103,11 +107,11 @@ export default function ClockLine({ services, children }) {
   };
   const button = (step) => step && <PunchButton step={step} busy={busy} punch={punch} />;
   // A punch that worked shows in the row itself. One that failed says so by the button that was tapped.
-  const failed = feedback?.isError && <ActionFeedback error className={hours.open ? undefined : 'px-4 pb-3'}>{feedback.text}</ActionFeedback>;
+  const failed = feedback?.isError && (status || !offline) && <ActionFeedback error className={hours.open ? undefined : 'px-4 pb-3'}>{feedback.text}</ActionFeedback>;
   return (
     <section aria-label="Time clock">
-      <Card className="overflow-hidden">
-        {status ? <ClockRow status={status} onOpen={hours.toggle}>{button(action)}</ClockRow> : <UnknownRow loading={loading} load={load} />}
+      <Card className="overflow-hidden empty:hidden">
+        {status ? <ClockRow status={status} onOpen={hours.toggle}>{button(action)}</ClockRow> : <UnknownRow loading={loading} offline={offline} load={load} />}
         <LegacyTimers status={status} nextStop={nextStop} disabled={Boolean(busy)} act={act} />
         {!hours.open && failed}
         {children}

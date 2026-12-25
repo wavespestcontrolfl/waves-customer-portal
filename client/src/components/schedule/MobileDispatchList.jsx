@@ -803,13 +803,15 @@ function DaySegment({ dateStr, onlyTechId, compactDay, dayWeather = null, dayPla
   );
 }
 
-export default function MobileDispatchList({ date, outlet, place, dayReady = true, held = false, offlineSnapshotAt, onReschedule, ...day }) {
+export default function MobileDispatchList({ date, outlet, place, dayReady = true, held = false, offlineSnapshotAt, onReschedule, onBlockTime, onCreateSlot, ...day }) {
   // A held list draws the same rows and buttons, locked.
   const shown = (dayReady && !offlineSnapshotAt) || held;
+  // On the saved copy nothing can be booked, held or given to someone else, and it does not know the day's blocks.
+  const booking = offlineSnapshotAt ? { technicians: [] } : { onBlockTime, onCreateSlot };
   usePhoneListPosition(outlet, 'schedule', place, shown, { date });
   return (
     <HoldUntilFresh held={held}><div className={cn(!day.compactDay && 'bg-white', '[&_button]:appearance-none')} data-compact-day={day.compactDay}>
-      <DaySegment {...day} dateStr={date} onReschedule={shown ? onReschedule : undefined} />
+      <DaySegment {...day} {...booking} dateStr={date} onReschedule={shown ? onReschedule : undefined} />
     </div></HoldUntilFresh>
   );
 }

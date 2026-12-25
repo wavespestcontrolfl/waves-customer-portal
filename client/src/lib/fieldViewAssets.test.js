@@ -2,8 +2,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FIELD_VIEW_ASSETS_ID, fieldViewAssetFiles, fieldViewAssetsPlugin, readFieldViewAssets } from './fieldViewAssets';
 
-// A Rollup output bundle as Vite hands it to the last HTML step: Schedule's two
-// chunks, a chunk they share with its own CSS, the entry, and a page
+// A Rollup output bundle as Vite hands it to the last HTML step: Schedule's three
+// chunks, a chunk two of them share with its own CSS, the entry, and a page
 // Field view never opens.
 function bundleWith({ page = true } = {}) {
   const chunk = (fileName, moduleId, { imports = [], css = [] } = {}) => ({
@@ -14,6 +14,7 @@ function bundleWith({ page = true } = {}) {
     chunk('assets/AdminDispatchPage-b2.js', 'pages/admin/AdminDispatchPage.jsx', { imports: ['assets/index-a1.js', 'assets/VisitMenu-c3.js'] }),
     chunk('assets/VisitMenu-c3.js', 'components/schedule/VisitMenu.jsx', { css: ['assets/VisitMenu-c3.css'] }),
     page && chunk('assets/DispatchPageV2-d4.js', 'pages/admin/DispatchPageV2.jsx', { imports: ['assets/VisitMenu-c3.js'], css: ['assets/DispatchPageV2-d4.css'] }),
+    chunk('assets/FieldNotices-g7.js', 'pages/admin/FieldNotices.jsx', { imports: ['assets/index-a1.js'] }),
     chunk('assets/CustomersPageV2-e5.js', 'pages/admin/CustomersPageV2.jsx', { imports: ['assets/index-a1.js'], css: ['assets/CustomersPageV2-e5.css'] }),
     { type: 'asset', fileName: 'assets/logo-f6.png' },
   ].filter(Boolean);
@@ -21,14 +22,14 @@ function bundleWith({ page = true } = {}) {
 }
 
 describe("fieldViewAssetFiles (Schedule's files in one build)", () => {
-  it("lists Schedule's two chunks, every chunk they import and their CSS, and no other page", () => {
+  it("lists Schedule's three chunks, every chunk they import and their CSS, and no other page", () => {
     expect(fieldViewAssetFiles(bundleWith())).toEqual([
       '/assets/AdminDispatchPage-b2.js', '/assets/DispatchPageV2-d4.css', '/assets/DispatchPageV2-d4.js',
-      '/assets/VisitMenu-c3.css', '/assets/VisitMenu-c3.js', '/assets/index-a1.css', '/assets/index-a1.js',
+      '/assets/FieldNotices-g7.js', '/assets/VisitMenu-c3.css', '/assets/VisitMenu-c3.js', '/assets/index-a1.css', '/assets/index-a1.js',
     ]);
   });
 
-  it('lists nothing when the build has no chunk for one of the two modules', () => {
+  it('lists nothing when the build has no chunk for one of the modules', () => {
     expect(fieldViewAssetFiles(bundleWith({ page: false }))).toBeNull();
     expect(fieldViewAssetFiles(undefined)).toBeNull();
   });

@@ -1,3 +1,4 @@
+import { isBrowserOffline, offlineBlockMessage } from "../../lib/adminOfflineCore";
 import { adminFetch } from "../../utils/admin-fetch";
 import { captureDialogSession, showAdminDialog } from "../admin/showAdminDialog";
 
@@ -11,6 +12,7 @@ export async function callFromTechLine(service, phone, name, dial = (href) => { 
   const current = captureDialogSession();
   const tell = (words) => (current() ? showAdminDialog(words, { confirmLabel: "OK", cancelLabel: null }) : null);
   try {
+    if (isBrowserOffline()) { await tell(offlineBlockMessage("call")); return; }
     let held;
     try { held = await adminFetch("/tech/line"); }
     catch { await tell("Your Waves number could not be checked. Try again in a moment."); return; }
@@ -20,7 +22,7 @@ export async function callFromTechLine(service, phone, name, dial = (href) => { 
     if (!(await showAdminDialog(`Call ${name || "the customer"} from ${held.line.formatted}?\n\nWaves will call your phone first. Press 1 to connect.`, { confirmLabel: "Call" })) || !current()) return;
     try { await adminFetch("/tech/line/call", { method: "POST", body: JSON.stringify({ scheduledServiceId: service.id }) }); }
     catch (err) {
-      await tell(err?.status >= 400 && err.status < 500 ? `Call failed: ${err.message}` : "We could not confirm the call. Check your phone before trying again.");
+      await tell(Math.floor(err?.status / 100) === 4 ? `Call failed: ${err.message}` : "We could not confirm the call. Check your phone before trying again.");
     }
   } finally { calling = false; }
 }

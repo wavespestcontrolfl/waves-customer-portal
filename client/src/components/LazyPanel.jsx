@@ -65,12 +65,14 @@ function PanelPending() {
 // build (missingCodeIsNewVersion). Offline, the part's code may be fine and
 // only out of reach; otherwise the cause is unknown. The text follows both
 // while it shows. A part that loads its code with its own import() shows it
-// too (CustomersPageV2.jsx).
-export function MissingPanelCode() {
+// too (CustomersPageV2.jsx). A part that draws the tabs above it gets them as
+// `renderHubHeader` (AdminDispatchPage.jsx): they show, so the others stay a
+// tap away.
+export function MissingPanelCode({ renderHubHeader }) {
   const offline = useBrowserOffline();
   const newVersion = missingCodeIsNewVersion(useNewerBuild(), offline);
   let message = 'This part of the page did not load. Check your connection and try again.';
   if (offline) message = 'This part of the page did not load: this device is offline.';
   else if (newVersion) message = 'This part of the page did not load: the portal has a new version.';
-  return <PortalReloadPrompt message={message} />;
+  return <>{renderHubHeader?.()}<PortalReloadPrompt message={message} /></>;
 }

@@ -6,6 +6,7 @@ import { BrandLogo } from '../admin/BrandLogo';
 import ProductPhoto from '../ProductPhoto';
 import useReadAgain from '../../hooks/useReadAgain';
 import { adminFetch } from '../../utils/admin-fetch';
+import { useOfflineStatus } from '../../lib/adminOfflineCore';
 import CountButtons from './CountButtons';
 import './OrderCart.css';
 
@@ -157,10 +158,12 @@ export function BranchPick({ pickup, branchId, disabled, onPick }) {
   );
 }
 
-// A cart that never loaded says so here, because there is no button to open it with. An open cart says it itself.
+// A cart that never loaded says so here, because there is no button to open it with. An open cart says it itself, and with
+// no signal the page does.
 // `sent` and `spent`: with nothing to buy, the same button still opens what is on order and what the technicians spent.
 export function CartBar({ cart, open, count, total, sent = 0, spent = 0, onOpen }) {
-  if (!open && !cart.data && cart.error) return <ReadFailed error="The cart did not load." onRetry={cart.reload} />;
+  const offline = useOfflineStatus();
+  if (!open && !cart.data && cart.error) return offline ? null : <ReadFailed error="The cart did not load." onRetry={cart.reload} />;
   if (!count && !sent && !spent) return null;
   const label = count ? titled(`Cart ${count}`, total) : sent ? `Orders ${sent}` : `Tech spending, ${usd(spent)}`;
   return (
