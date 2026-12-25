@@ -10,6 +10,7 @@ import { tankCoverageLines } from "../../pages/admin/protocolTankOptions";
 import TreeShrubFieldGuide from "../admin/TreeShrubFieldGuide";
 import ProtocolSopSheet from "./ProtocolSopSheet";
 import ProtocolIntelligenceBar from "./ProtocolIntelligenceBar";
+import SopLibrary from "./SopLibrary";
 import "./protocol-glance.css";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -487,7 +488,10 @@ export default function ProtocolGlancePanel(props) {
   if (!params || (params.has("program") && !params.has("serviceKey") && !params.has("serviceId"))) {
     return <ProgramReference {...props} />;
   }
-  return <ProtocolIntelligenceBar key={params.toString()} {...props} />;
+  // A new link starts the list over. The view is a filter on it, not a new link.
+  const link = new URLSearchParams([...params].filter(([key]) => key !== "view")).toString();
+  // The field reference page names no view, and still lists its services the older way.
+  return props.view ? <SopLibrary key={link} {...props} /> : <ProtocolIntelligenceBar key={link} {...props} />;
 }
 
 function ProgramReference({ searchParams = null, initialProgram = null, initialVisit = null, initialMonth = null, query: controlledQuery, onQueryChange = null }) {

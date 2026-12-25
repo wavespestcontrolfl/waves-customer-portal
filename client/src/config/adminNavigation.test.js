@@ -148,7 +148,7 @@ describe("getAdminMobileMenu", () => {
     expect(field("technician", { scoreboard: true }).slice(0, 5).map(({ label, path }) => [label, path])).toEqual([
       ["Truck", "/admin/dispatch?tab=truck"],
       ["Scoreboard", "/admin/dispatch?tab=scoreboard"],
-      ["Protocols", "/admin/dispatch?tab=protocols"],
+      ["SOPs", "/admin/dispatch?tab=protocols"],
       ["Reports", "/admin/dispatch?tab=reports"],
       ["Resources", "/admin/dispatch?tab=resources"],
     ]);

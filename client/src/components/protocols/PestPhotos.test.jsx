@@ -44,6 +44,14 @@ it('shows nothing when no photo is approved, and says so when they do not load',
   expect(await screen.findByText('Photos did not load.')).toBeInTheDocument();
 });
 
+it('loads the office list again from Retry', async () => {
+  show(<PestPhotoLibrary />);
+  expect(await screen.findByText('Could not load the Pest ID photos.')).toBeVisible();
+  answers['GET /admin/protocols/pest-photos'] = () => reply(LIST);
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByRole('heading', { name: 'Chinch bug' })).toBeVisible();
+});
+
 it('approves a waiting photo from the office list', async () => {
   answers['GET /admin/protocols/pest-photos'] = () => reply(LIST);
   answers['POST /admin/protocols/pest-photos/a/approve'] = vi.fn(() => reply({ success: true }));
