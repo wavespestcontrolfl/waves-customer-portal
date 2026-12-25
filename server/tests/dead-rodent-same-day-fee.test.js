@@ -99,7 +99,7 @@ describe('booking the visit', () => {
 
   test('the office books the dead rodent visit on that day, or is told what to do; its other visits are left alone', () => {
     const { stampStaffSameDayFee } = require('../services/same-day-fee');
-    const visit = (service_type, scheduled_date) => ({ service_type, scheduled_date });
+    const visit = (service_type, scheduled_date) => ({ service_type, scheduled_date, estimated_price: 669 });
     expect(stampStaffSameDayFee(visit('Dead Rodent Removal & Sanitation', TODAY), sold).same_day_fee).toBe(75);
     expect(() => stampStaffSameDayFee(visit('Dead Rodent Removal & Sanitation', '2026-12-25'), sold))
       .toThrow('This price includes a same-day fee for a visit on Thursday, December 24. To book another day, take the fee off the estimate first.');
@@ -166,10 +166,10 @@ describe('review round 2', () => {
   test('nor can a later edit, and an edit without a discount is not looked up', async () => {
     const reads = [];
     const db = (fee) => () => ({ where: () => ({ first: async (column) => { reads.push(column); return { same_day_fee: fee }; } }) });
-    await expect(sameDay.refuseSameDayFeeDiscount(db('75.00'), 'v1', PERCENT)).rejects.toMatchObject({ status: 409, code: 'SAME_DAY_FEE_NO_DISCOUNT' });
-    await expect(sameDay.refuseSameDayFeeDiscount(db(null), 'v1', PERCENT)).resolves.toBeUndefined();
+    await expect(sameDay.refuseSameDayFeeEdit(db('75.00'), 'v1', PERCENT)).rejects.toMatchObject({ status: 409, code: 'SAME_DAY_FEE_NO_DISCOUNT' });
+    await expect(sameDay.refuseSameDayFeeEdit(db(null), 'v1', PERCENT)).resolves.toBeUndefined();
     expect(reads).toHaveLength(2);
-    await sameDay.refuseSameDayFeeDiscount(db('75.00'), 'v1', { discountType: null, estimatedPrice: 669 });
+    await sameDay.refuseSameDayFeeEdit(db('75.00'), 'v1', { discountType: null, estimatedPrice: 669 });
     expect(reads).toHaveLength(2);
   });
 
@@ -236,5 +236,39 @@ describe('review round 3', () => {
     const { isSingleServiceTreatTodayEstimate } = require('../services/onsite-assessment-treat-today');
     expect(isSingleServiceTreatTodayEstimate(sold)).toBe(true);
     expect(isSingleServiceTreatTodayEstimate({ id: 'e5', estimate_data: { result: { oneTime: { items: [{ service: SAME_DAY_FEE_KEY, name: 'Same-Day Service Fee', price: 75 }] } } } })).toBe(false);
+  });
+});
+
+describe('review round 4', () => {
+  const sameDay = require('../services/same-day-fee');
+  const sold = { id: 'e6', onetime_total: '669.00', estimate_data: { result: mapV1ToLegacyShape(quote({ tier: 'reachable', sanitation: 'light', sameDayDate: TODAY })) } };
+  const visit = (change = {}) => ({ service_type: 'Dead Rodent Removal & Sanitation', scheduled_date: TODAY, estimated_price: 669, ...change });
+
+  test('the office cannot book it as a repeating service, or turn it into one later', async () => {
+    expect(() => sameDay.stampStaffSameDayFee(visit({ is_recurring: true }), sold)).toThrow(expect.objectContaining({ status: 409, code: 'SAME_DAY_FEE_ONE_VISIT' }));
+    const db = (fee) => () => ({ where: () => ({ first: async () => ({ same_day_fee: fee }) }) });
+    await expect(sameDay.refuseSameDayFeeEdit(db('75.00'), 'v1', { isRecurring: true })).rejects.toMatchObject({ status: 409, code: 'SAME_DAY_FEE_ONE_VISIT' });
+    await expect(sameDay.refuseSameDayFeeEdit(db(null), 'v1', { isRecurring: true })).resolves.toBeUndefined();
+  });
+
+  test.each([[594], [199], [null]])('a booking sent with a price that does not hold the fee is refused: %s', (price) => {
+    expect(() => sameDay.stampStaffSameDayFee(visit({ estimated_price: price }), sold, { primaryBase: price })).toThrow(expect.objectContaining({ status: 409, code: 'SAME_DAY_FEE_PRICE_CHANGED' }));
+    expect(sameDay.stampStaffSameDayFee(visit(), sold, { primaryBase: 669 }).same_day_fee).toBe(75);
+  });
+
+  test('checkout at the visit takes no discount on a price that holds the fee, and still takes extra work', () => {
+    const extra = [{ description: 'Trap', amount: 20 }];
+    const off = [...extra, { description: 'Ten off', amount: -66.9 }];
+    expect(() => sameDay.refuseCheckoutDiscount({ same_day_fee: '75.00' }, off)).toThrow(expect.objectContaining({ status: 409, code: 'SAME_DAY_FEE_NO_DISCOUNT' }));
+    expect(sameDay.refuseCheckoutDiscount({ same_day_fee: '75.00' }, extra)).toBe(extra);
+    expect(sameDay.refuseCheckoutDiscount({ same_day_fee: null }, off)).toBe(off);
+    expect(require('fs').readFileSync(require.resolve('../routes/admin-schedule'), 'utf8')).toMatch(/refuseCheckoutDiscount\(svc, await buildValidatedCheckoutExtraLines\(/);
+  });
+
+  test('the invoice made at approval names the fee, so renaming the line keeps it the fee', () => {
+    const { oneTimeList } = estimatePublic.acceptanceServiceLists({ result: { oneTime: { items: [
+      { service: 'rodent_dead_animal_sanitation', name: 'Dead Rodent Removal & Sanitation', price: 594 }, { service: SAME_DAY_FEE_KEY, name: 'Same-Day Service Fee', price: 75 }] } } });
+    const { lineItems } = estimatePublic.buildEstimateInvoiceModeDraft({ estimate: sold, estData: sold.estimate_data, treatAsOneTime: true, effectiveOneTimeTotal: 669, oneTimeList });
+    expect(lineItems.map((line) => [line.unit_price, sameDay.isSameDayFeeLine({ ...line, description: 'Came today' })])).toEqual([[594, false], [75, true]]);
   });
 });

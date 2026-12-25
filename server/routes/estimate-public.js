@@ -1,5 +1,5 @@
 const express = require('express');
-const { otherDayRefusal, stampSameDayFee, splitSameDayFee, soldSameDayFee, isSameDayFeeLine } = require('../services/same-day-fee');
+const { otherDayRefusal, sameDayFeeIdentity, stampSameDayFee, splitSameDayFee, soldSameDayFee, isSameDayFeeLine } = require('../services/same-day-fee');
 const router = express.Router();
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
@@ -2660,12 +2660,13 @@ function buildEstimateInvoiceModeDraft({
       .map((row) => ({
         description: String(row?.label || row?.name || '').trim(),
         unit_price: roundInvoiceAmount(row?.price),
+        ...sameDayFeeIdentity(row),
       }))
       .filter((row) => row.description && Number(row.unit_price) > 0);
     const rowsTotal = billableRows.reduce((sum, row) => Math.round((sum + row.unit_price) * 100) / 100, 0);
     const itemize = billableRows.length > 1 && Math.abs(rowsTotal - amount) < 0.01;
     const lineItems = itemize
-      ? billableRows.map((row) => ({ description: row.description, quantity: 1, unit_price: row.unit_price }))
+      ? billableRows.map((row) => ({ quantity: 1, ...row }))
       : splitSameDayFee([{ description: serviceLabel, quantity: 1, unit_price: amount }], { ...soldSameDayFee(estimate), total: amount });
     const title = itemize
       ? `${billableRows.filter((row) => !isSameDayFeeLine(row)).map((row) => row.description).join(' + ')} — one-time service`

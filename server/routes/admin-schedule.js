@@ -15460,7 +15460,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       && (typeof propertyId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(propertyId))) {
       throw httpError(422, 'Choose a saved customer address.');
     }
-    await require('../services/same-day-fee').refuseSameDayFeeDiscount(db, req.params.id, req.body);
+    await require('../services/same-day-fee').refuseSameDayFeeEdit(db, req.params.id, req.body);
     // Before the series planner: a shared stop moved 'together' leaves it no date on the body to plan.
     const comboMovePlan = await planComboEditMove(req);
     if (comboMovePlan?.separated) discloseComboSeparation(res);
@@ -21164,7 +21164,7 @@ router.post('/:id/invoice', async (req, res, next) => {
     // caller of this endpoint, and any client older than this slice) skips
     // the check entirely — byte-identical to before.
     const expectedDiscountStacking = req.body?.expected_discount_stacking;
-    const invoiceExtraLines = await buildValidatedCheckoutExtraLines(extras, amount);
+    const invoiceExtraLines = require('../services/same-day-fee').refuseCheckoutDiscount(svc, await buildValidatedCheckoutExtraLines(extras, amount));
 
     const extrasTotal = invoiceExtraLines.reduce((s, e) => s + e.amount, 0);
     if (!(amount > 0) && extrasTotal <= 0) {
