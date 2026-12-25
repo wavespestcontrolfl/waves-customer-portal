@@ -23,7 +23,7 @@ const GEAR = {
   lawn_spray_gun: { name: 'Lawn spray gun', machine: 'LESCO Lawn Spray Gun' },
   push_spreader: { name: 'LESCO spreader', machine: 'LESCO 50 lb broadcast spreader' },
   hand_spreader: { name: 'Hand spreader', machine: 'LESCO 5 lb handheld spreader' },
-  mist_blower: { name: 'Invatech sprayer' },
+  mist_blower: { name: 'Invatech sprayer', machine: 'Invatech Italia Mister Duster' },
   eye_ear_protection: { name: 'Eye and ear protection' },
   soil_probe: { name: 'Soil probe' },
   soil_thermometer: { name: 'Soil thermometer' },

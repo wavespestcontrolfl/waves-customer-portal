@@ -56,9 +56,9 @@ describe('visit gear', () => {
     }
   });
 
-  test('the FlowZone battery and the glue boards show their own stock pictures', () => {
+  test('the FlowZone battery, the glue boards, the Invatech and the air injector show their own stock pictures', () => {
     const photos = gearPhotos();
-    for (const key of ['flowzone_battery', 'glue_boards']) expect(photos[key]).toMatch(/^data:image\/webp;base64,/);
+    for (const key of ['flowzone_battery', 'glue_boards', 'mist_blower', 'injector']) expect(photos[key]).toMatch(/^data:image\/webp;base64,/);
     expect(photos.flowzone_battery).not.toBe(photos.backpack_sprayer);
   });
 
