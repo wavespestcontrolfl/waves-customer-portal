@@ -112,7 +112,7 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     expect(await Agent.applyAgentTies(run([removed, corrected]))).toEqual({ tied: 0, refused: ['person_decided'] });
     expect(await live(corrected)).toMatchObject({ role: 'household', source: 'person' });
     const { text } = await Email.runDuplicatesEmail({ mailer: mailer() });
-    expect(text.match(/a person changed it/g)).toHaveLength(2);
+    expect(text.match(/A person changed it/g)).toHaveLength(2);
     expect(text).toContain('So far: 2 links made, 2 corrected by a person.');
     expect(text).not.toContain('Done for you');
   });
@@ -140,7 +140,7 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     const [visit] = await db('scheduled_services').insert({ customer_id: homeId, scheduled_date: '2026-12-24', service_type: 'Quarterly Pest Control', status: 'completed' }).returning('id');
     for (const [code, worked] of [['737373', true], ['848484', false]]) {
       const [entry] = await db('neighborhood_access').insert({ neighborhood_id: neighborhoodId, gate_label: 'Main gate', access_type: 'keypad', code, status: 'active', source: 'office' }).returning('id');
-      await db('gate_code_results').insert({ neighborhood_access_id: entry.id, scheduled_service_id: visit.id, code, worked });
+      await db('gate_code_results').insert({ neighborhood_access_id: entry.id, scheduled_service_id: visit.id, code, stop: 'fixture stop', worked });
     }
     await leaveRun(run([]));
     const { text } = await Email.runDuplicatesEmail({ mailer: mailer() });
@@ -167,7 +167,7 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     await leaveRun(run([]));
     jest.spyOn(kinds[0], 'load').mockRejectedValue(new Error('made-up failure'));
     const { subject, text } = await Email.runDuplicatesEmail({ mailer: mailer() });
-    expect(subject).toContain('1 check did not run');
+    expect(subject).toContain('1 check could not run');
     expect(text).toMatch(/Could not check\n- Customers/);
     expect(text).not.toContain('Nothing new was entered twice');
   });
