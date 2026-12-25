@@ -37,26 +37,28 @@ export function RowCard({ title, ordered = false, className, children }) {
 }
 
 const NAME = "min-w-0 flex-1 break-words";
+const OPENS = "border-0 bg-transparent p-0 text-left text-16 font-medium text-inherit no-underline u-focus-ring";
 
-// What the row itself is: a link to a file, a link inside the app, a button, or nothing to tap.
-function frameOf({ href, to, action, onOpen, expanded }) {
+// What a tap goes to: a link to a file, a link inside the app, a button, or nothing.
+function openerOf({ href, to, onOpen, expanded }) {
   if (href) return ["a", { href, target: "_blank", rel: "noopener noreferrer" }];
-  if (to && !action) return [Link, { to }];
+  if (to) return [Link, { to }];
   // Safari does not focus a tapped button, and what it opens gives focus back on closing.
   const open = (event) => { event.currentTarget.focus({ preventScroll: true }); onOpen(); };
-  return onOpen ? ["button", { type: "button", "aria-expanded": expanded, onClick: open }] : ["div", null];
+  return onOpen ? ["button", { type: "button", "aria-expanded": expanded, onClick: open }] : [null, null];
 }
 
 /** A row that opens something: a page of the app with `to`, a file with `href`, a pop-up, or its own `children` with `expanded`. With
- *  none of them it only names something. It can end in a `value`, as an amount beside its product, or in an `action` button; then `to` is
- *  its name's. Anything else goes on the row itself. */
+ *  none of them it only names something. It can end in a `value`, as an amount beside its product, or in an `action` button; then only
+ *  its name opens it, as no button can hold another one. Anything else goes on the row itself. */
 export function OpenRow({ name, note, value, href, to, onOpen, action, expanded, className, children, ...row }) {
-  const [Frame, props] = frameOf({ href, to, action, onOpen, expanded });
+  const [Opener, opens] = openerOf({ href, to, onOpen, expanded: action ? undefined : expanded });
+  const [Frame, frame] = action || !Opener ? ["div"] : [Opener, opens];
   const text = <>{name}{note && <span className="block text-14 font-normal text-ink-secondary u-nums">{note}</span>}</>;
   return (
     <li className={cn(LINE, className)} {...row}>
-      <Frame className={ROW} {...props}>
-        {to && action ? <Link to={to} className={cn(NAME, "text-inherit no-underline u-focus-ring")}>{text}</Link> : <span className={NAME}>{text}</span>}
+      <Frame className={ROW} {...frame}>
+        {action && Opener ? <Opener className={cn(NAME, OPENS)} {...opens}>{text}</Opener> : <span className={NAME}>{text}</span>}
         {value && <span className="max-w-[55%] shrink-0 text-balance text-right u-nums">{value}</span>}
         {action}
         {Frame !== "div" && <ChevronRight size={18} aria-hidden className={cn("shrink-0 text-ink-secondary", expanded && "rotate-90")} />}

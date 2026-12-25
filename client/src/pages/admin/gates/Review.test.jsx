@@ -25,6 +25,7 @@ const kindOf = (path, options) => {
   if (path.endsWith('/dismiss')) return 'different';
   if (path.endsWith('/merge-suggestions')) return 'pairs';
   if (path.endsWith('/unplaced')) return 'homes';
+  if (path.startsWith('/admin/access-codes/found')) return 'codes';
   if (path.endsWith('/merge')) return JSON.parse(options.body).dryRun ? 'try' : 'merge';
   return options?.method === 'PATCH' ? 'confirm' : 'hoods';
 };
@@ -38,6 +39,7 @@ beforeEach(() => {
     pairs: () => ({ suggestions: pairs }),
     hoods: () => ({ neighborhoods: hoods }),
     homes: () => ({ homes: [] }),
+    codes: () => ({ items: [] }),
     try: () => ({ homes: 2, entries: 1, duplicatesRetired: 0 }),
     merge: () => { pairs = []; return { mergeId: 'm1' }; },
     different: () => { pairs = []; return { dismissed: true }; },

@@ -1,5 +1,5 @@
 /**
- * Access codes section: the pieces Customer 360 and the Gate codes page share.
+ * Access codes section: the pieces Customer 360 and the Gates page share.
  *
  * Presentational only. The two callers own the fetches (so each fetch site is
  * visible to the intelligence-bar coverage check) and hand these components
@@ -109,7 +109,7 @@ function LifeToggle({ value, onChange, disabled }) {
 
 // kind / code / directions / life / visit: the fields a found code is edited
 // in and a staff code is typed into. `draft` and `setDraft` live in the caller.
-function CodeFields({ idPrefix, draft, setDraft, choices, busy, homes = [], needHome = false }) {
+export function CodeFields({ idPrefix, draft, setDraft, choices, busy, homes = [], needHome = false }) {
   const set = (key) => (event) => setDraft((d) => ({ ...d, [key]: event.target.value }));
   return (
     <div className="grid gap-2">
@@ -190,7 +190,7 @@ export function bodyFromDraft(draft, original = null) {
   return body;
 }
 
-function draftFromRow(row, choices) {
+export function draftFromRow(row, choices) {
   const bound = row.scheduledServiceId && choices.some((c) => c.id === row.scheduledServiceId) ? row.scheduledServiceId : "";
   return {
     kind: row.kind || "other",

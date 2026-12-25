@@ -48,8 +48,15 @@ const ALL = {
   ],
 };
 
+const Address = () => <p data-testid="address">{useLocation().search}</p>;
+// What a tapped bell does on a page that is open.
+function Bell() {
+  const navigate = useNavigate();
+  return <button type="button" onClick={() => navigate("/?view=found")}>Bell</button>;
+}
+
 function renderPage(url = "/") {
-  return render(<MemoryRouter initialEntries={[url]}><NeighborhoodGateCodesPage /></MemoryRouter>);
+  return render(<MemoryRouter initialEntries={[url]}><Address /><Bell /><NeighborhoodGateCodesPage /></MemoryRouter>);
 }
 
 beforeEach(() => {
@@ -81,8 +88,7 @@ const withOne = (path) => response(path.includes("neighborhood=") ? { total: 1, 
 
 it("a link to one neighborhood opens it over the whole list, and Close drops the link", async () => {
   rawAdminFetch.mockImplementation(withOne);
-  function Address() { return <p data-testid="address">{useLocation().search}</p>; }
-  render(<MemoryRouter initialEntries={[`/?tab=gate-codes&neighborhood=${ONE_ID}`]}><Address /><NeighborhoodGateCodesPage /></MemoryRouter>);
+  renderPage(`/?tab=gate-codes&neighborhood=${ONE_ID}`);
   const popUp = await screen.findByRole("dialog", { name: "Synthetic Oaks" });
   expect(within(popUp).getByRole("link", { name: /Pat Sample/ })).toHaveAttribute("href", "/admin/customers?customerId=c1");
   // The list behind it is the usual one: every neighborhood, and every view in the header.
@@ -169,304 +175,46 @@ it("a malformed ?neighborhood= is ignored: everything lists, nothing opens", asy
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-// ---- Found in messages (access codes section) ----
+// ---- The views are in the address, so a bell can link to one ----
 
-const FOUND_ROW = {
-  id: "f1", customerId: "cust-1", customerName: "Pat Sample", kind: "door", code: "9876", instructions: null,
-  life: "standing", scheduledServiceId: null, scheduledDate: null, status: "found", sourceType: "sms",
-  sourceQuote: "Door code is 9876", sourceAt: "2026-10-03T15:00:00.000Z",
-  visitChoices: [{ id: "v1", scheduled_date: "2026-10-08", service_type: "Pest control", status: "confirmed" }],
-};
+const VIEW_NAMES = ["Neighborhoods", "Review", "Missing", "Entrances"];
+const shownView = () => VIEW_NAMES.filter((name) => screen.getByRole("button", { name }).getAttribute("aria-current") === "page");
 
-function foundRoutes(over = {}) {
-  return (path, init = {}) => {
-    if (path.startsWith("/admin/access-codes/found")) return over.found ? over.found() : response({ total: 1, items: [FOUND_ROW] });
-    if (path.startsWith("/admin/access-codes/")) return response({ accessCode: { ...FOUND_ROW, status: "active" } });
-    if (path.startsWith("/admin/customers/cust-1")) return response({ upcomingScheduled: [{ id: "v1", scheduled_date: "2026-10-08", service_type: "Pest control", status: "confirmed" }] });
-    return response(ALL);
-  };
-}
-
-it("has no Found in messages tab when the found list answers 404", async () => {
-  rawAdminFetch.mockImplementation((path) => (path.startsWith("/admin/access-codes/found")
-    ? response({ enabled: false }, { ok: false, status: 404 })
-    : response(ALL)));
-  renderPage();
-  expect(await screen.findByText("Synthetic Oaks")).toBeInTheDocument();
-  await waitFor(() => expect(rawAdminFetch.mock.calls.some(([p]) => p.startsWith("/admin/access-codes/found"))).toBe(true));
-  expect(screen.queryByRole("button", { name: /^Found/ })).toBeNull();
+it.each([
+  ["", "Neighborhoods"], ["review", "Review"], ["missing", "Missing"], ["entrances", "Entrances"], ["anything", "Neighborhoods"],
+  // What bells and older links call them.
+  ["found", "Review"], ["unplaced", "Review"], ["needs_confirm", "Review"], ["missing_codes", "Missing"], ["gates", "Entrances"],
+])("the address says which view shows (%s)", async (asked, shown) => {
+  rawAdminFetch.mockImplementation((path) => response(path.startsWith("/admin/community-gates") ? { communities: [] } : ALL));
+  renderPage(`/?view=${asked}`);
+  await waitFor(() => expect(rawAdminFetch).toHaveBeenCalled());
+  expect(shownView()).toEqual([shown]);
 });
 
-it("lists found codes with the customer linked, the client sentence and the code; Save posts accept", async () => {
-  let items = [FOUND_ROW];
-  rawAdminFetch.mockImplementation((path, init) => {
-    if (path.startsWith("/admin/access-codes/found")) return response({ total: items.length, items });
-    if (init?.method === "POST") { items = []; return response({ accessCode: {} }); }
-    return foundRoutes()(path, init);
-  });
-  renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
-  expect(await screen.findByText("Door code is 9876")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Pat Sample" })).toHaveAttribute("href", "/admin/customers?customerId=cust-1");
-  expect(screen.getByLabelText("Code")).toHaveValue("9876");
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(screen.getByText("No codes are waiting.")).toBeInTheDocument());
-  const post = rawAdminFetch.mock.calls.find(([, init]) => init?.method === "POST");
-  expect(post[0]).toBe("/admin/access-codes/f1/accept");
-  // Nothing edited: the save sends no field, so the server keeps the row as filed.
-  expect(JSON.parse(post[1].body)).toEqual({});
-});
-
-it("Dismiss posts dismiss, and a one-visit code offers the visits that came with the list", async () => {
-  rawAdminFetch.mockImplementation(foundRoutes());
-  renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
-  await screen.findByText("Door code is 9876");
-  fireEvent.click(screen.getByRole("button", { name: "This visit only" }));
-  expect(await screen.findByRole("option", { name: "Thu, Oct 8 · Pest control" })).toBeInTheDocument();
-  // The choices come with the found list: no customer record is loaded per card.
-  expect(rawAdminFetch.mock.calls.some(([p]) => String(p).startsWith("/admin/customers/"))).toBe(false);
-  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-  await waitFor(() => expect(rawAdminFetch.mock.calls.some(([p]) => p === "/admin/access-codes/f1/dismiss")).toBe(true));
-});
-
-it("a failed first load keeps the tab with a retry", async () => {
-  let calls = 0;
-  rawAdminFetch.mockImplementation((path, init) => (path.startsWith("/admin/access-codes/found")
-    ? (++calls === 1 ? response({ error: "Server error" }, { ok: false, status: 500 }) : response({ total: 1, items: [FOUND_ROW] }))
-    : foundRoutes()(path, init)));
-  renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: /^Found/ }));
-  fireEvent.click(await screen.findByRole("button", { name: /Try again|Retry/ }));
-  expect(await screen.findByText("Door code is 9876")).toBeInTheDocument();
-});
-
-it("a row the server changed starts a fresh draft, so Save never sends the old life back", async () => {
-  let version = 1;
-  rawAdminFetch.mockImplementation((path, init) => (path.startsWith("/admin/access-codes/found")
-    ? response({ total: 1, items: [version === 1 ? FOUND_ROW : { ...FOUND_ROW, life: "visit", updatedAt: "2026-10-04T10:00:00.000Z" }] })
-    : foundRoutes()(path, init)));
-  renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: /^Found/ }));
-  await screen.findByText("Door code is 9876");
-  version = 2;
-  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "This visit only" })).toHaveAttribute("aria-pressed", "true"));
-});
-
-it("shows the server's message when a save is refused", async () => {
-  rawAdminFetch.mockImplementation((path, init) => (init?.method === "POST"
-    ? response({ error: "That customer already has this code", code: "duplicate_active" }, { ok: false, status: 409 })
-    : foundRoutes()(path, init)));
-  renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Save" }));
-  expect(await screen.findByText("That customer already has this code")).toBeInTheDocument();
-});
-
-// ---- A code from a number with no customer record (owner ruling 2026-10-05) ----
-
-const UNLINKED_ROW = {
-  id: "f2", customerId: null, customerName: null, senderPhone: "+19415550188", kind: "pass", code: null,
-  instructions: "View your pass: https://pass.example.com/v/abc123", life: "standing", scheduledServiceId: null, scheduledDate: null,
-  status: "found", sourceType: "sms", sourceQuote: "Shared with you a Visitor Pass to visit 4455 Example Lane", sourceAt: "2026-10-03T15:00:00.000Z",
-  suggestedCustomer: { id: "cust-9", name: "Pat Sample", address: "4455 Example Lane, Lakewood Ranch" },
-};
-
-function unlinkedRoutes({ linkedAfter = true } = {}) {
-  let linked = false;
-  return (path, init = {}) => {
-    if (path.startsWith("/admin/access-codes/found")) {
-      return response({ total: 1, items: [linked ? { ...UNLINKED_ROW, customerId: "cust-9", customerName: "Pat Sample", senderPhone: null, suggestedCustomer: null } : UNLINKED_ROW] });
-    }
-    if (path === "/admin/access-codes/f2/link" && init.method === "POST") { linked = linkedAfter; return response({ accessCode: {} }); }
-    if (path.startsWith("/admin/customers?search=")) {
-      return response({ customers: [{ id: "cust-7", firstName: "Lee", lastName: "Example", address: "12 Other Court", phone: "+19415550142" }] });
-    }
-    if (path.startsWith("/admin/customers/")) return response({ upcomingScheduled: [] });
-    return response(ALL);
-  };
-}
-
-it("a code from an unknown number shows the sender and a one-tap link to the suggested customer, with no Save until linked", async () => {
-  rawAdminFetch.mockImplementation(unlinkedRoutes());
-  renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
-  expect(await screen.findByText(/From \(941\) 555-0188, a number with no customer record/)).toBeInTheDocument();
-  expect(screen.getByText("No customer yet")).toBeInTheDocument();
-  expect(screen.getByText("4455 Example Lane, Lakewood Ranch")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Link to Pat Sample" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument());
-  const post = rawAdminFetch.mock.calls.find(([, init]) => init?.method === "POST");
-  expect(post[0]).toBe("/admin/access-codes/f2/link");
-  expect(JSON.parse(post[1].body)).toEqual({ customerId: "cust-9" });
-  // Linked: it is an ordinary found row now, under the customer's name.
-  expect(screen.getByRole("link", { name: "Pat Sample" })).toHaveAttribute("href", "/admin/customers?customerId=cust-9");
-  expect(screen.queryByText(/a number with no customer record/)).toBeNull();
-});
-
-it("a code from an email address with no customer shows the address, and the row says Email", async () => {
-  rawAdminFetch.mockImplementation((path, init) => (path.startsWith("/admin/access-codes/found")
-    ? response({ total: 1, items: [{ ...UNLINKED_ROW, senderPhone: null, senderEmail: "stranger@example.invalid", sourceType: "email", code: "#4821", kind: "neighborhood_gate", instructions: null,
-      sourceQuote: "the gate code is #4821", suggestedCustomer: null }] })
-    : unlinkedRoutes()(path, init)));
-  renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
-  expect(await screen.findByText(/From stranger@example.invalid, an address with no customer record/)).toBeInTheDocument();
-  expect(screen.queryByText(/a number with no customer record/)).toBeNull();
-  expect(screen.getByText(/^Email, /)).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-});
-
-it("with no suggestion the office finds a customer and links the one it picks", async () => {
-  rawAdminFetch.mockImplementation((path, init) => (path.startsWith("/admin/access-codes/found")
-    ? response({ total: 1, items: [{ ...UNLINKED_ROW, suggestedCustomer: null }] })
-    : unlinkedRoutes()(path, init)));
-  renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
-  expect(screen.queryByRole("button", { name: /^Link to / })).toBeNull();
-  fireEvent.change(await screen.findByLabelText("Find a customer"), { target: { value: "Example" } });
-  const pick = await screen.findByRole("button", { name: "Lee Example · 12 Other Court · +19415550142" });
-  expect(rawAdminFetch.mock.calls.some(([p]) => p === "/admin/customers?search=Example&limit=8&sort=name")).toBe(true);
-  fireEvent.click(pick);
-  await waitFor(() => expect(rawAdminFetch.mock.calls.some(([p, init]) => p === "/admin/access-codes/f2/link" && init?.method === "POST")).toBe(true));
-  const post = rawAdminFetch.mock.calls.find(([p]) => p === "/admin/access-codes/f2/link");
-  expect(JSON.parse(post[1].body)).toEqual({ customerId: "cust-7" });
-});
-
-it("an unlinked code can be dismissed, and a refused link shows the server's message", async () => {
-  rawAdminFetch.mockImplementation((path, init) => (path === "/admin/access-codes/f2/link"
-    ? response({ error: "That code already belongs to a customer", code: "not_unlinked" }, { ok: false, status: 409 })
-    : unlinkedRoutes()(path, init)));
-  renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Link to Pat Sample" }));
-  expect(await screen.findByText("That code already belongs to a customer")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-  await waitFor(() => expect(rawAdminFetch.mock.calls.some(([p]) => p === "/admin/access-codes/f2/dismiss")).toBe(true));
-});
-
-it("a new search term clears the old results at once and no result can be picked while a search runs", async () => {
-  let release;
-  const pending = new Promise((resolve) => { release = resolve; });
-  rawAdminFetch.mockImplementation((path, init) => {
-    if (path.startsWith("/admin/access-codes/found")) return response({ total: 1, items: [{ ...UNLINKED_ROW, suggestedCustomer: null }] });
-    if (path === "/admin/customers?search=Example&limit=8&sort=name") {
-      return response({ customers: [{ id: "cust-7", firstName: "Lee", lastName: "Example", address: "12 Other Court", phone: "+19415550142" }] });
-    }
-    if (path === "/admin/customers?search=Examples&limit=8&sort=name") return pending.then(() => response({ customers: [] }));
-    return unlinkedRoutes()(path, init);
-  });
-  renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
-  const box = await screen.findByLabelText("Find a customer");
-  fireEvent.change(box, { target: { value: "Example" } });
-  expect(await screen.findByRole("button", { name: /Lee Example/ })).toBeEnabled();
-  fireEvent.change(box, { target: { value: "Examples" } });
-  expect(screen.queryByRole("button", { name: /Lee Example/ })).toBeNull();
-  release();
-  await waitFor(() => expect(screen.queryByText("Searching…")).toBeNull());
-  expect(screen.queryByRole("button", { name: /Lee Example/ })).toBeNull();
-});
-
-const SEARCH_EXAMPLE = "/admin/customers?search=Example&limit=8&sort=name";
-const LEE = { id: "cust-7", firstName: "Lee", lastName: "Example", address: "12 Other Court", phone: "+19415550142" };
-const noSuggestion = (route) => (path, init) => (path.startsWith("/admin/access-codes/found")
-  ? response({ total: 1, items: [{ ...UNLINKED_ROW, suggestedCustomer: null }] })
-  : route(path, init));
-
-it("a failed customer search says so with Try again, which reruns the same term", async () => {
-  let fail = true;
-  rawAdminFetch.mockImplementation(noSuggestion((path, init) => {
-    if (path === SEARCH_EXAMPLE) return fail ? response({}, { ok: false, status: 503 }) : response({ customers: [LEE] });
-    return unlinkedRoutes()(path, init);
-  }));
-  renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
-  fireEvent.change(await screen.findByLabelText("Find a customer"), { target: { value: "Example" } });
-  // A failure never reads as "no one matched".
-  expect(await screen.findByText("Could not search customers")).toBeInTheDocument();
-  expect(screen.queryByText("No customer matches.")).toBeNull();
-  fail = false;
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect(await screen.findByRole("button", { name: /Lee Example/ })).toBeEnabled();
-  expect(screen.queryByText("Could not search customers")).toBeNull();
-  expect(rawAdminFetch.mock.calls.filter(([p]) => p === SEARCH_EXAMPLE)).toHaveLength(2);
-});
-
-it("a search that finds no one says No customer matches, with no error", async () => {
-  rawAdminFetch.mockImplementation(noSuggestion((path, init) => (path === "/admin/customers?search=Nobody&limit=8&sort=name"
-    ? response({ customers: [] })
-    : unlinkedRoutes()(path, init))));
-  renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
-  fireEvent.change(await screen.findByLabelText("Find a customer"), { target: { value: "Nobody" } });
-  expect(await screen.findByText("No customer matches.")).toBeInTheDocument();
-  expect(screen.queryByText("Could not search customers")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-});
-
-it("a failure that answers after the term changed never shows over the new term's results", async () => {
-  let failOld;
-  const old = new Promise((resolve) => { failOld = resolve; });
-  rawAdminFetch.mockImplementation(noSuggestion((path, init) => {
-    if (path === "/admin/customers?search=Exam&limit=8&sort=name") return old.then(() => response({}, { ok: false, status: 503 }));
-    if (path === SEARCH_EXAMPLE) return response({ customers: [LEE] });
-    return unlinkedRoutes()(path, init);
-  }));
-  renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
-  const box = await screen.findByLabelText("Find a customer");
-  fireEvent.change(box, { target: { value: "Exam" } });
-  await waitFor(() => expect(rawAdminFetch.mock.calls.some(([p]) => p === "/admin/customers?search=Exam&limit=8&sort=name")).toBe(true));
-  fireEvent.change(box, { target: { value: "Example" } });
-  expect(await screen.findByRole("button", { name: /Lee Example/ })).toBeEnabled();
-  failOld();
-  await new Promise((resolve) => { setTimeout(resolve, 0); });
-  expect(screen.queryByText("Could not search customers")).toBeNull();
-  expect(screen.getByRole("button", { name: /Lee Example/ })).toBeEnabled();
-});
-
-// ---- The found-codes bell links here with ?view=found ----
-
-it("a bell link (?view=found) opens Found in messages without a click", async () => {
-  rawAdminFetch.mockImplementation(foundRoutes());
-  renderPage("/?view=found");
-  expect(await screen.findByText("Door code is 9876")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Found (1)" })).toHaveAttribute("aria-current", "page");
-  expect(screen.queryByText("Synthetic Oaks")).toBeNull();
-});
-
-it("a bell link when the found list answers 404 shows the neighborhoods", async () => {
-  rawAdminFetch.mockImplementation((path) => (path.startsWith("/admin/access-codes/found")
-    ? response({ enabled: false }, { ok: false, status: 404 })
-    : response(ALL)));
-  renderPage("/?view=found");
-  expect(await screen.findByText("Synthetic Oaks")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /^Found/ })).toBeNull();
-});
-
-it("a bell link on a page already open switches to Found in messages with a fresh read, and works again", async () => {
-  rawAdminFetch.mockImplementation(foundRoutes());
-  function GoToBell() {
-    const navigate = useNavigate();
-    return <button type="button" onClick={() => navigate("/?view=found")}>Open found bell</button>;
-  }
-  render(<MemoryRouter initialEntries={["/"]}><GoToBell /><NeighborhoodGateCodesPage /></MemoryRouter>);
-  expect(await screen.findByText("Synthetic Oaks")).toBeInTheDocument();
-  const foundReads = () => rawAdminFetch.mock.calls.filter(([p]) => p.startsWith("/admin/access-codes/found")).length;
-  await waitFor(() => expect(foundReads()).toBe(1));
-  fireEvent.click(screen.getByRole("button", { name: "Open found bell" }));
-  expect(await screen.findByText("Door code is 9876")).toBeInTheDocument();
-  await waitFor(() => expect(foundReads()).toBe(2));
-  // Back to the neighborhoods, then the bell again: the marker was dropped, so it opens again.
+it("a view that is tapped goes into the address, and Neighborhoods takes it out", async () => {
+  rawAdminFetch.mockImplementation(() => response(ALL));
+  renderPage("/?tab=gate-codes&view=found");
+  fireEvent.click(screen.getByRole("button", { name: "Missing" }));
+  expect(screen.getByTestId("address").textContent).toBe("?tab=gate-codes&view=missing");
   fireEvent.click(screen.getByRole("button", { name: "Neighborhoods" }));
-  expect(await screen.findByText("Synthetic Oaks")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Open found bell" }));
-  expect(await screen.findByText("Door code is 9876")).toBeInTheDocument();
-  await waitFor(() => expect(foundReads()).toBe(3));
+  expect(screen.getByTestId("address").textContent).toBe("?tab=gate-codes");
+});
+
+it("a bell's link on a page that is open reads its lists again, each time; opening a neighborhood does not", async () => {
+  const pines = { ...ALL.neighborhoods[1], mergedIn: [], properties: [] };
+  rawAdminFetch.mockImplementation((path) => response(path.includes("neighborhood=") ? { total: 1, neighborhoods: [pines] } : ALL));
+  renderPage();
+  await screen.findByRole("region", { name: "Neighborhoods" });
+  const reads = () => rawAdminFetch.mock.calls.filter(([path]) => path.startsWith("/admin/access-codes/found")).length;
+  expect(reads()).toBe(0);
+  fireEvent.click(screen.getByRole("button", { name: "Bell" }));
+  await screen.findByRole("region", { name: "Codes to confirm" });
+  const first = reads();
+  fireEvent.click(screen.getByRole("button", { name: "Bell" }));
+  await waitFor(() => expect(reads()).toBe(first + 1));
+  fireEvent.click(screen.getAllByRole("link", { name: /^Sample Pines/ })[0]);
+  await screen.findByRole("dialog", { name: "Sample Pines" });
+  expect(reads()).toBe(first + 1);
 });
 
 // Neighborhood merge (owner 2026-10-25).
