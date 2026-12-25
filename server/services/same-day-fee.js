@@ -48,31 +48,58 @@ const isSameDayFeeLine = (line) => line?.service_key === SAME_DAY_FEE_KEY || [li
 const sameDayFeeTotal = (lines) => lines.filter(isSameDayFeeLine).reduce((sum, line) => sum + cents(line.amount), 0) / 100;
 const isDeadRodentInvoiceLine = (line) => Boolean(deadRodentKeyForText([line.service_key, line.category, line.description].join(' ')));
 
-/** The only day a customer is offered for a price with the fee, as slot-search options; {} for any other estimate. */
-function sameDayFeeDates(estimate, serviceMode) {
+/**
+ * The only day a customer is offered for a price with the fee, as slot-search options; {} for any other estimate. Dates the
+ * customer asked for are kept to: a search that leaves the day out gets an empty window (from after to), which offers nothing.
+ */
+function sameDayFeeDates(estimate, serviceMode, { dateFrom, dateTo } = {}) {
   const fee = serviceMode === 'one_time' ? soldSameDayFee(estimate) : null;
-  return fee ? { dateFrom: fee.date, dateTo: fee.date } : {};
+  if (!fee) return {};
+  const asked = dateFrom && dateTo;
+  return { dateFrom: asked && dateFrom > fee.date ? dateFrom : fee.date, dateTo: asked && dateTo < fee.date ? dateTo : fee.date };
 }
 
-/** The office booking a visit from an estimate: only the dead rodent visit itself holds the fee. */
-function stampStaffSameDayFee(visit, estimate) {
-  if (!estimate || !deadRodentKeyForText(visit.service_type)) return visit;
+const refusal = (message, code) => Object.assign(new Error(message), { status: 409, statusCode: 409, code, isOperational: true });
+const NO_DISCOUNT = 'This visit\'s price includes the same-day fee, which takes no discount. Put the discount on the estimate or on the invoice.';
+
+/**
+ * The office booking a visit from an estimate: only the dead rodent visit itself holds the fee. It has to be the visit's main
+ * service, so the fee is on the line that a move takes it off, and it takes no booking discount, which would cut the fee too.
+ */
+function stampStaffSameDayFee(visit, estimate, pricing = {}) {
+  if (!estimate) return visit;
+  const addons = pricing.addonLines || [];
+  if (!deadRodentKeyForText(visit.service_type)) {
+    if (soldSameDayFee(estimate) && addons.some((line) => deadRodentKeyForText(line.serviceName || line.name || ''))) {
+      throw refusal('This estimate includes a same-day fee. Book the dead rodent job as the visit\'s main service, not as an add-on.', 'SAME_DAY_FEE_MAIN_SERVICE');
+    }
+    return visit;
+  }
   try {
-    return stampSameDayFee(visit, { estimate, serviceMode: 'one_time', visitDate: visit.scheduled_date });
+    stampSameDayFee(visit, { estimate, serviceMode: 'one_time', visitDate: visit.scheduled_date });
   } catch (err) {
     err.message = `${err.message.split('. ')[0]}. To book another day, take the fee off the estimate first.`;
     throw err;
   }
+  if (visit.same_day_fee && (pricing.appointmentDiscount || pricing.primaryDiscount)) throw refusal(NO_DISCOUNT, 'SAME_DAY_FEE_NO_DISCOUNT');
+  return visit;
 }
 
-const ROW_PRICES = ['priceAfterDiscount', 'amountAfterDiscount', 'totalAfterDiscount', 'manualFinalOneTime', 'price', 'amount', 'total'];
+/** The office adding a discount to a booked visit that holds the fee. */
+async function refuseSameDayFeeDiscount(database, visitId, { discountId, discountType } = {}) {
+  if (!discountId && !discountType) return;
+  const visit = await database('scheduled_services').where({ id: visitId }).first('same_day_fee');
+  if (visit?.same_day_fee) throw refusal(NO_DISCOUNT, 'SAME_DAY_FEE_NO_DISCOUNT');
+}
+
+const ROW_PRICES = ['priceBeforeDiscount', 'priceAfterDiscount', 'amountAfterDiscount', 'totalAfterDiscount', 'manualFinalOneTime', 'price', 'amount', 'total'];
 
 /** The sold rows as the office books them: the fee is never a visit of its own, so its dollars ride the dead rodent row. */
 function foldSameDayFee(rows) {
   const fee = rows.find((row) => row?.service === SAME_DAY_FEE_KEY);
   if (!fee) return rows;
   const work = rows.find((row) => row !== fee && deadRodentKeyForText([row?.service, row?.name, row?.label].join(' ')));
-  const withFee = (row) => ({ ...row, ...Object.fromEntries(ROW_PRICES.filter((key) => Number(row[key]) > 0).map((key) => [key, (cents(row[key]) + cents(fee.price)) / 100])) });
+  const withFee = (row) => ({ ...row, ...Object.fromEntries(ROW_PRICES.filter((key) => row[key] != null && row[key] !== '' && Number.isFinite(Number(row[key]))).map((key) => [key, (cents(row[key]) + cents(fee.price)) / 100])) });
   return rows.filter((row) => row !== fee).map((row) => (row === work ? withFee(row) : row));
 }
 
@@ -102,6 +129,6 @@ async function withVisitSameDayFee(database, visitId, lineItems) {
 }
 
 module.exports = {
-  expiredSameDayFeeRefusal, foldSameDayFee, soldSameDayFee, stampSameDayFee, stampStaffSameDayFee, sameDayFeeDates, splitSameDayFee,
+  refuseSameDayFeeDiscount, expiredSameDayFeeRefusal, foldSameDayFee, soldSameDayFee, stampSameDayFee, stampStaffSameDayFee, sameDayFeeDates, splitSameDayFee,
   withVisitSameDayFee, isSameDayFeeLine, sameDayFeeTotal,
 };
