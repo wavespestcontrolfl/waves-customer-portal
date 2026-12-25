@@ -290,8 +290,8 @@ function composeCatchUp(items, today) {
     who: 'person',
     subject: { type: 'check', id: CATCHUP_KEY },
     doneWhen: 'count_zero',
-    // One card: open its customer. Several: the Dispatch board, where the cards live.
-    link: count === 1 ? customerLink(oldest.card) : '/admin/dispatch',
+    // One card: open its customer. Several: the list with a Book button on each.
+    link: count === 1 ? customerLink(oldest.card) : '/admin/dispatch?tab=schedule&view=follow-ups',
     promise: true,
   };
   // The FULL membership: ringOnNewCard compares it with the stored list, so a cap here would miss a joining card or

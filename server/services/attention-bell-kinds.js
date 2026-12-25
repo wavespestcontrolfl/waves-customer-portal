@@ -20,6 +20,7 @@ const db = require('../models/db');
 const { fitAction } = require('./admin-alert-names');
 const { callButtons } = require('./alert-call-button');
 const { CHECK_KINDS } = require('./attention-bell-checks');
+const { DISPATCH_ALERT_KINDS } = require('./dispatch-alert-bell-kinds');
 const { DUPLICATE_KINDS } = require('./duplicate-bell-kinds');
 const { FAILING_CODE_KIND } = require('./gate-code-results');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
@@ -292,6 +293,7 @@ const KINDS = [
   { prefix: 'card-expiring:', category: 'billing', load: loadExpiringCards, backlog: true, settled: cardsDone,
     group: { area: 'Billing', action: (n) => `${plural(n, 'more card is', 'more cards are')} expiring`, link: '/admin/customers' } },
   FAILING_CODE_KIND,
+  ...DISPATCH_ALERT_KINDS,
   ...DUPLICATE_KINDS,
   ...CHECK_KINDS,
 ];
@@ -299,4 +301,4 @@ const KINDS = [
 // These also close once a person called, texted or emailed the customer back (admin-alert-relevance.js).
 const CONTACT_CLOSES = [['estimate-viewed:', 'estimate'], ['estimate-declined:', 'estimate'], ['estimate-expiring:', 'estimate'], ['may-cancel:', 'customer']];
 
-module.exports = { KINDS, CONTACT_CLOSES, WORK_THE_LIST, estimateItem };
+module.exports = { KINDS, CONTACT_CLOSES, WORK_THE_LIST, estimateItem, item };

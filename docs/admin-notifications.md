@@ -517,6 +517,9 @@ customer's message by this rule.
 | `home-saved-twice:` | one customer has the same address on two properties | one property is left |
 | `gate-code-failing:` | a neighborhood gate code was reported wrong on two visits since it was last confirmed; the alert never shows the code | it works again, or the office confirms, changes or retires it |
 | `code-saved-twice:` | the same access code is on a customer twice; two different codes never ring | one code is left |
+| `visit-alert:` | a customer's concern, a product over its limit, a visit status that did not save, or a dispatch alert of a kind added later | the alert is resolved: Done here or in Follow-ups, or by itself |
+| `visit-check:` (list, never rings) | visit photos to check, or a product to rotate next time | the same |
+| `billing-alert:` | a setup fee to bill, a held invoice that will not send, or a closeout to check | the same |
 | `closeout-gap` (counted only) | a visit completed today is not closed out | it is closed out, or the day ends |
 | `plan-at-risk` (counted only) | a recurring account's next bill cannot be counted on | none are left |
 | `builder-warranty` (counted only) | a lead's builder warranty is ending | the window passes or the lead closes |
@@ -524,6 +527,8 @@ customer's message by this rule.
 | `number-unknown` (counted only) | a number that is not set up rang today | it is set up, or the day ends |
 | `lawn-price` (counted only) | the lawn price check failed | the check passes |
 
+- The three alert bells (`dispatch-alert-bell-kinds.js`) read the open `dispatch_alerts` that Schedule > Follow-ups lists
+  under "To check". Done on the bell resolves the alert, and Done in the list closes the bell, so neither offers Undo.
 - The last six (`attention-bell-checks.js`) read the item `dashboard-alerts.js` computes. A count held through an outage
   changes nothing.
 - The viewed, declined, expiring and may-cancel bells also clear once a person calls, texts or emails the customer
