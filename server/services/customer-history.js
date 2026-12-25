@@ -241,7 +241,7 @@ function buildTimelineSources(db) {
         ) c ON TRUE`, [customerId, readBefore])
         .where('conv.customer_id', customerId).where('m.channel', 'voice').where('m.created_at', '<=', readBefore),
       search: "concat_ws(' ', 'Phone call', coalesce(nullif(m.ai_summary, ''), nullif(c.call_summary, ''), m.body), c.disposition)",
-      map: row => ({ id: row.event_key, type: 'call', title: 'Phone call', description: [row.ai_summary || row.call_summary || row.body, row.disposition].filter(Boolean).join(' · '), date: row.event_at, metadata: { durationSeconds: row.duration_seconds, callId: row.call_id || null } }),
+      map: row => ({ id: row.event_key, type: 'call', title: 'Phone call', description: [row.ai_summary || row.call_summary || row.body, row.disposition].filter(Boolean).join(' · '), date: row.event_at, metadata: { durationSeconds: row.duration_seconds, callId: row.call_id || null, noSummary: !(row.ai_summary || row.call_summary) } }),
     }),
     eventSource({
       key: 'legacy_call', type: 'call', eventAt: 'c.created_at', eventKey: "'legacy_call:' || c.id::text",
@@ -259,11 +259,11 @@ function buildTimelineSources(db) {
     }),
     eventSource({
       key: 'service', type: 'service', eventAt: 's.service_date', eventKey: "'service:' || s.id::text",
-      columns: ['s.service_type', 't.name as tech_name'],
+      columns: ['s.service_type', 's.status', 't.name as tech_name'],
       query: (knex, customerId, readBefore) => simpleQuery('service_records', 's')(knex, customerId, readBefore)
         .leftJoin('technicians as t', 's.technician_id', 't.id'),
       search: "concat_ws(' ', 'Service:', s.service_type, CASE WHEN t.name IS NULL THEN 'Service recorded' ELSE 'Performed by ' || t.name END)",
-      map: row => ({ id: row.event_key, type: 'service', title: `Service: ${row.service_type}`, description: row.tech_name ? `Performed by ${row.tech_name}` : 'Service recorded', date: row.event_at, metadata: { serviceType: row.service_type, techName: row.tech_name } }),
+      map: row => ({ id: row.event_key, type: 'service', title: `Service: ${row.service_type}`, description: row.tech_name ? `Performed by ${row.tech_name}` : 'Service recorded', date: row.event_at, metadata: { serviceType: row.service_type, techName: row.tech_name, serviceStatus: row.status } }),
     }),
   ];
 

@@ -16,6 +16,7 @@ const TWILIO_NUMBERS = require('../../config/twilio-numbers');
 const { etCalendarDayOf, etDateString } = require('../../utils/datetime-et');
 const { WAVES_OWNED_EMAIL_DOMAINS } = require('../../utils/internal-email-recipients');
 const { NOT_EXPLICITLY_UNLINKED_SQL, notStandaloneCallSql } = require('../../utils/call-link-override');
+const { phoneMatchDigits } = require('../../utils/phone');
 const { NOT_A_DRAFT_SQL } = require('../email/label-sql');
 const { listCustomerTimeline, HistoryValidationError } = require('../customer-history');
 
@@ -82,8 +83,10 @@ const momentDay = at => etDateString(new Date(at));
 function toRow(event, customerId) {
   const dayOf = CALENDAR_DAYS.has(event.type) ? etCalendarDayOf : momentDay;
   const day = event.date ? dayOf(event.date) : null;
+  const { serviceStatus, noSummary } = event.metadata || {};
+  const detail = serviceStatus && serviceStatus !== 'completed' ? `Not a finished visit (${serviceStatus})` : !noSummary && event.description;
   return {
-    date: day, type: event.type, title: event.title, ...(event.description ? { detail: clip(event.description, MAX_DETAIL) } : {}),
+    date: day, type: event.type, title: event.title, ...(detail ? { detail: clip(detail, MAX_DETAIL) } : {}),
     ...(event.metadata?.callId ? { call_id: event.metadata.callId } : {}), link: linkOf(event, customerId, day),
   };
 }
@@ -115,17 +118,19 @@ function givenOnCall(call) {
   const noted = (values, read) => values.flatMap(value => read(String(value || ''))).map(({ value }) => ({ value, words: 'In the call notes' }));
   return {
     emails: [...emailsIn(call.transcription), ...found(call.transcription, SPOKEN_EMAIL_RE, unspoken), ...noted([parsed(call.ai_extraction).email, caller.email], emailsIn)],
-    phones: [...phonesIn(call.transcription), ...noted([caller.phone_e164, caller.text_phone_e164], phonesIn)], // also a number said in words
+    phones: [...phonesIn(call.transcription), ...noted([['spoken', 'both'].includes(caller.phone_source) && caller.phone_e164, caller.text_phone_e164], phonesIn)], // said in words; caller ID alone is not given
   };
 }
 
-function customerCalls(customer) {
-  const phone = last10(customer.phone);
+async function customerCalls(customer) {
+  // A call from their number that was never tied to a customer may be theirs: read, and marked, unless somebody else has that
+  // number too or staff took it off.
+  const owners = await require('../call-crm-address-link').phoneOwners(db, customer.phone);
+  const theirs = owners.length > 0 && owners.every(owner => owner.id === customer.id);
   return db('call_log').where(who => {
     who.where('customer_id', customer.id);
-    // A call from their number that was never tied to a customer may be theirs: read, and marked, unless somebody else has that number too or staff took it off.
-    if (phone.length === 10) who.orWhere(q => q.whereNull('customer_id').whereRaw(NOT_EXPLICITLY_UNLINKED_SQL).whereRaw(notStandaloneCallSql()).whereRaw("RIGHT(REGEXP_REPLACE(from_phone, '[^0-9]', '', 'g'), 10) = ?", [phone])
-      .whereNotExists(db('customers').whereNull('deleted_at').whereNot('id', customer.id).whereRaw("RIGHT(REGEXP_REPLACE(phone, '[^0-9]', '', 'g'), 10) = ?", [phone])));
+    if (theirs) who.orWhere(q => q.whereNull('customer_id').whereRaw(NOT_EXPLICITLY_UNLINKED_SQL).whereRaw(notStandaloneCallSql())
+      .whereRaw("REGEXP_REPLACE(from_phone, '[^0-9]', '', 'g') = ANY(?::text[])", [phoneMatchDigits(customer.phone)]));
   }).modify(q => require('../voice-agent/relay-protocol').whereNotSandboxCall(q, 'call_log.source'))
     .orderBy('created_at', 'desc').limit(MAX_CALLS + 1)
     .select('id', 'customer_id', 'created_at', 'transcription', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status');

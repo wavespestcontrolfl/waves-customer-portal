@@ -515,7 +515,7 @@
         "services/customer-history.js#config.query",
         "services/customer-history.js#source.load"
       ],
-      "hash": "6103216f6b789f3b69bd464925edd98c"
+      "hash": "a0fc72dd32f74d8eb71fbd2b0347be3a"
     },
     {
       "endpoint": "/admin/discounts",

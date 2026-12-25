@@ -3,11 +3,13 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/customer-history', () => ({ ...jest.requireActual('../services/customer-history'), listCustomerTimeline: jest.fn() }));
 jest.mock('../services/intelligence-bar/comms-tools', () => ({ resolveCustomer: jest.fn() }));
 const mockRows = {};
+const mockUnlinked = jest.fn();
+jest.mock('../services/call-crm-address-link', () => ({ phoneOwners: jest.fn(async () => []) }));
 jest.mock('../models/db', () => {
   const db = jest.fn(table => {
     const chain = new Proxy({}, { get: (_, key) => (key === 'then'
       ? (resolve, reject) => Promise.resolve(mockRows[table] || []).then(resolve, reject)
-      : (...args) => { if (typeof args[0] === 'function' && key === 'modify') args[0](chain); return chain; }) });
+      : (...args) => { if (key === 'orWhere') mockUnlinked(); if (typeof args[0] === 'function' && ['modify', 'where'].includes(key)) args[0](chain); return chain; }) });
     return chain;
   });
   db.raw = sql => sql;
@@ -16,6 +18,7 @@ jest.mock('../models/db', () => {
 
 const { etDateString } = require('../utils/datetime-et');
 const { listCustomerTimeline, HistoryValidationError } = require('../services/customer-history');
+const { phoneOwners } = require('../services/call-crm-address-link');
 const { resolveCustomer } = require('../services/intelligence-bar/comms-tools');
 const { executeCustomerHistoryTool } = require('../services/intelligence-bar/customer-history-tools');
 
@@ -76,13 +79,31 @@ test('what an email asks us to use counts too, with its own link; a call never t
 });
 
 test('a texting number the call notes took down from words counts, only from checked notes', async () => {
-  const notes = status => ({ v2_extraction_status: status, ai_extraction_enriched: { caller: { phone_e164: '+19415550142', text_phone_e164: '+19415550199' } } });
+  const notes = status => ({ v2_extraction_status: status, ai_extraction_enriched: { caller: { phone_source: 'caller_id', phone_e164: '+19415550177', text_phone_e164: '+19415550199' } } });
   mockRows.call_log = [call('words', '2026-11-05', 'Text me at nine four one, five five five...', notes('valid'))];
   const { contact_details: found } = await read({ contact_details: true });
-  expect(found.phones.map(entry => [entry.value, entry.on_file])).toEqual([['9415550142', true], ['9415550199', false]]);
+  expect(found.phones.map(entry => [entry.value, entry.on_file])).toEqual([['9415550199', false]]); // caller ID is not a number they gave
   expect(found.phones_conflict).toBe(true);
   mockRows.call_log = [call('words', '2026-11-05', 'Text me.', notes('invalid'))];
   expect((await read({ contact_details: true })).contact_details.phones).toEqual([]);
+});
+
+test('an unfinished visit is never called done, and a call without a summary shows no transcript', async () => {
+  listCustomerTimeline.mockResolvedValue({ hasMore: false, nextCursor: null, timeline: [
+    { type: 'service', title: 'Service: Pest', description: 'Performed by Sam', date: '2026-12-02', metadata: { serviceStatus: 'incomplete' } },
+    { type: 'service', title: 'Service: Pest', description: 'Performed by Sam', date: '2026-11-02', metadata: { serviceStatus: null } },
+    { type: 'call', title: 'Phone call', description: 'Hello, is this Waves?', date: new Date('2026-11-01T15:00:00Z'), metadata: { callId: 'c1', noSummary: true } },
+  ] });
+  expect((await read()).rows.map(row => row.detail)).toEqual(['Not a finished visit (incomplete)', 'Performed by Sam', undefined]);
+});
+
+test('a call that was never tied to anybody is read only when the number is theirs alone', async () => {
+  phoneOwners.mockResolvedValueOnce([{ id: A }]);
+  await read({ contact_details: true });
+  expect(mockUnlinked).toHaveBeenCalledTimes(1);
+  phoneOwners.mockResolvedValueOnce([{ id: A }, { id: 'somebody-else' }]);
+  await read({ contact_details: true });
+  expect(mockUnlinked).toHaveBeenCalledTimes(1);
 });
 
 test('rows are short, dated in Eastern time and open their own record; transcripts are never returned', async () => {
