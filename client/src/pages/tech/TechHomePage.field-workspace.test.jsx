@@ -538,10 +538,13 @@ describe('Tech field workspace uses the existing route workflow', () => {
     expect(screen.queryByText('Messages')).not.toBeInTheDocument();
   });
 
-  it('Lawn Diagnostic in Tools opens Diagnose on the Lawn SOPs (owner 2026-12-24)', async () => {
+  it.each([
+    [/Lawn Diagnostic/, '?tab=protocols&view=lawn&tool=Diagnose'],
+    [/ID guide and scripts/, '?tab=protocols'],
+  ])('%s in Tools opens on SOPs (owner 2026-12-24)', async (row, search) => {
     mount('/admin/today/tools?visit=one');
-    fireEvent.click(await screen.findByRole('button', { name: /Lawn Diagnostic/ }));
-    expect(await screen.findByTestId('schedule-location')).toHaveTextContent('?tab=protocols&view=lawn&tool=Diagnose');
+    fireEvent.click(await screen.findByRole('button', { name: row }));
+    expect((await screen.findByTestId('schedule-location')).textContent).toBe(search);
   });
 
   it('Order list in Tools opens the shared list, where a technician asks for a product (owner 2026-12-21)', async () => {

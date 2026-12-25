@@ -150,6 +150,11 @@ describe("App's existing admin aliases", () => {
     expect(adminRoutes).toContain('<Route path="today/lawn-diagnostic" element={<Navigate to="/admin/dispatch?tab=protocols&view=lawn&tool=Diagnose" replace />} />');
     expect(isPathAdminOnly("/admin/today/lawn-diagnostic")).toBe(false);
   });
+
+  it("opens an old ID guide link on SOPs, for a technician too", () => {
+    expect(adminRoutes).toContain('<Route path="today/protocols" element={<Navigate to="/admin/dispatch?tab=protocols" replace />} />');
+    expect(isPathAdminOnly("/admin/today/protocols")).toBe(false);
+  });
 });
 
 describe("App's /admin index and catch-all", () => {

@@ -9,6 +9,7 @@ export const SOP_VIEWS = [
   { key: "pest", label: "Pest" },
 ];
 
+export const SOPS_LINK = "/admin/dispatch?tab=protocols";
 // Diagnose, open over the Lawn SOPs.
 export const DIAGNOSE_LINK = "/admin/dispatch?tab=protocols&view=lawn&tool=Diagnose";
 

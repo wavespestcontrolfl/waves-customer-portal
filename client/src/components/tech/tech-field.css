@@ -422,9 +422,6 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 .tf-lawn-submit { width: 100%; }
 .tf-lawn-actions { display: grid; gap: 8px; }
 
-/* An error beside its Retry. */
-.tf-docs-error { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 0; }
-
 /* The technician estimate opens in a portal, outside the field workspace. */
 .tech-estimate-sheet { overflow-wrap: anywhere; }
 .tf-estimate-service {
@@ -435,24 +432,10 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 .tf-estimate-service:has(:checked) { background: var(--tf-ice); color: var(--tf-ocean); border-color: currentColor; font-weight: 700; }
 .tech-estimate-sheet input[type="checkbox"] { flex-shrink: 0; accent-color: var(--tf-ocean); }
 .tech-estimate-sheet label:has(input[type="checkbox"]) { min-height: 48px !important; }
-.tech-estimate-sheet .tf-chip[aria-pressed="true"], .tf-proto-row .tf-chip[aria-pressed="true"] { background: var(--tf-ocean); color: var(--tf-on-ocean); border-color: var(--tf-ocean); }
+.tech-estimate-sheet .tf-chip[aria-pressed="true"] { background: var(--tf-ocean); color: var(--tf-on-ocean); border-color: var(--tf-ocean); }
 
-/* ID guide and Social Post */
-.tf-proto-row { display: flex; flex-wrap: nowrap; gap: 8px; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding: 2px 2px 6px; margin-bottom: 10px; }
-.tf-proto-row::-webkit-scrollbar { display: none; }
-.tf-proto-empty { text-align: center; padding: 28px 12px; }
-.tf-proto-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.tf-proto-photo { min-height: 48px; display: block; text-decoration: none; min-width: 0; }
-.tf-proto-img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
-.tf-proto-caption { padding: 8px 10px; }
-.tf-proto-name { font-size: 14px; font-weight: 700; color: var(--tf-ink); overflow-wrap: anywhere; }
-.tf-proto-cap { text-transform: capitalize; overflow-wrap: anywhere; }
-.tf-proto-card-head, .tf-social-plat-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 8px; margin-bottom: 8px; }
-.tf-proto-card-title { font-size: 16px; font-weight: 700; color: var(--tf-ink); text-transform: capitalize; overflow-wrap: anywhere; }
-.tf-proto-script { margin: 0; font-size: 14px; color: var(--tf-body); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
-.tf-proto-group { margin-top: 10px; }
-.tf-proto-cat { font-size: 14px; font-weight: 700; color: var(--tf-ink); margin-bottom: 4px; overflow-wrap: anywhere; }
-.tf-proto-list { list-style: disc; color: var(--tf-body); line-height: 1.55; overflow-wrap: anywhere; }
+/* Social Post */
+.tf-social-plat-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 8px; margin-bottom: 8px; }
 .tf-social-photo-wrap { position: relative; margin-bottom: 12px; }
 .tf-social-photo-img { display: block; width: 100%; max-height: 320px; object-fit: contain; background: var(--tf-subtle); border-radius: 10px; border: 1px solid var(--tf-line); }
 .tf-social-textarea { min-height: 76px; resize: vertical; line-height: 1.5; margin-top: 0; }
