@@ -3,7 +3,8 @@
  *
  * GET    /                          — neighborhoods with their gate entries
  *                                     (?q= search, ?filter=needs_confirm|missing_codes,
- *                                     ?include_retired=1, ?neighborhood=<id>, ?limit, ?offset)
+ *                                     ?include_retired=1, ?limit, ?offset); ?neighborhood=<id>
+ *                                     answers that one, an empty one too, with its homes
  * GET    /customers/:customerId/properties — the customer's active properties, each
  *                                     with its neighborhood and that neighborhood's live entries
  * PUT    /properties/:propertyId/neighborhood — the office links a property to a
@@ -126,6 +127,25 @@ function serializeEntry(row, { cutoff, conflicted, staffNames }) {
     // Where the gate is (owner 2026-10-24): a visit's Directions link routes
     // through it before the house. null = not set.
     gateLocation: gateLocationOf(row),
+  };
+}
+
+// The service's conflict rule (neighborhoodHasCodeConflict): two or more
+// live codes with at least one unconfirmed. Two codes the office has
+// confirmed are two real gates, not a conflict.
+function hasCodeConflict(entries) {
+  const liveCodes = entries.filter((r) => r.code && r.status !== 'retired');
+  return liveCodes.length > 1 && liveCodes.some((r) => r.status === 'needs_confirm');
+}
+
+function serializeHome(row) {
+  return {
+    id: row.id,
+    customerId: row.customer_id,
+    customerName: [row.first_name, row.last_name].filter(Boolean).join(' ') || row.company_name || null,
+    address: [row.address_line1, row.address_line2].filter(Boolean).join(', ') || null,
+    // The customer's own words, which the office has not confirmed: this home gets no codes yet.
+    unconfirmed: row.neighborhood_source === 'caller',
   };
 }
 
@@ -521,9 +541,9 @@ router.use(requireAdmin);
 
 function buildDirectoryWhere({ q, filter, picker, onlyId, cutoff }) {
   const bindings = [cutoff];
-  // The picker, search and Missing codes include active neighborhoods
-  // even with zero homes and zero entries, so an empty one can be found or reused.
-  const includeEmpty = picker || Boolean(q) || filter === 'missing_codes';
+  // The picker, search, Missing codes and one asked for by id include active neighborhoods
+  // even with zero homes and zero entries, so an empty one can be found, opened or reused.
+  const includeEmpty = picker || Boolean(q) || filter === 'missing_codes' || Boolean(onlyId);
   let where = includeEmpty ? 'n.active' : 'n.active AND (COALESCE(f.live, 0) > 0 OR COALESCE(p.cnt, 0) > 0)';
   if (onlyId) {
     where += ' AND n.id = ?';
@@ -538,6 +558,12 @@ function buildDirectoryWhere({ q, filter, picker, onlyId, cutoff }) {
   }
   return { where, bindings };
 }
+
+// A neighborhood's homes: the active ones of customers who are not archived. The count on each row is of these.
+const homesOf = (neighborhoodId) => db('customer_properties as p').join('customers as c', 'c.id', 'p.customer_id')
+  .where({ 'p.neighborhood_id': neighborhoodId, 'p.active': true }).whereNull('c.deleted_at')
+  .orderByRaw("lower(COALESCE(NULLIF(CONCAT_WS(' ', NULLIF(c.first_name, ''), NULLIF(c.last_name, '')), ''), c.company_name)), p.address_line1, p.id")
+  .select('p.id', 'p.customer_id', 'p.address_line1', 'p.address_line2', 'p.neighborhood_source', 'c.first_name', 'c.last_name', 'c.company_name');
 
 router.get('/', async (req, res) => {
   try {
@@ -556,8 +582,8 @@ router.get('/', async (req, res) => {
       SELECT n.id, n.name, n.county, COALESCE(p.cnt, 0)::int AS property_count
       FROM neighborhoods n
       LEFT JOIN (
-        SELECT neighborhood_id, count(*) AS cnt FROM customer_properties
-        WHERE active AND neighborhood_id IS NOT NULL GROUP BY neighborhood_id
+        SELECT hp.neighborhood_id, count(*) AS cnt FROM customer_properties hp JOIN customers hc ON hc.id = hp.customer_id
+        WHERE hp.active AND hp.neighborhood_id IS NOT NULL AND hc.deleted_at IS NULL GROUP BY hp.neighborhood_id
       ) p ON p.neighborhood_id = n.id
       LEFT JOIN (
         SELECT neighborhood_id,
@@ -588,14 +614,11 @@ router.get('/', async (req, res) => {
       ? (await db('technicians').whereIn('id', staffIds).select('id', 'name')).map((t) => [t.id, t.name])
       : []);
     const merged = await mergesInto(db, ids);
+    const homes = onlyId && ids.length ? { properties: (await homesOf(onlyId)).map(serializeHome) } : {};
 
     const neighborhoods = page.map((n) => {
       const rows = byNeighborhood.get(n.id);
-      // The service's conflict rule (neighborhoodHasCodeConflict): two or more
-      // live codes with at least one unconfirmed. Two codes the office has
-      // confirmed are two real gates, not a conflict.
-      const liveCodes = rows.filter((r) => r.code && r.status !== 'retired');
-      const conflicted = liveCodes.length > 1 && liveCodes.some((r) => r.status === 'needs_confirm');
+      const conflicted = hasCodeConflict(rows);
       return {
         id: n.id,
         name: n.name,
@@ -603,6 +626,7 @@ router.get('/', async (req, res) => {
         propertyCount: n.property_count,
         hasConflict: conflicted,
         mergedIn: merged.get(n.id) || [],
+        ...homes,
         entries: rows
           .filter((r) => includeRetired || r.status !== 'retired')
           .map((r) => serializeEntry(r, { cutoff, conflicted, staffNames })),
