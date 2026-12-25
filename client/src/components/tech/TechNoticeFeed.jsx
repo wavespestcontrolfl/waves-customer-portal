@@ -213,7 +213,7 @@ function useNotificationPoll({ seenIds, seenAt, replyStatesRef, setActive }) {
   return { feedLoaded, feedError, poll };
 }
 
-export default function TechNoticeFeed({ inlineScheduleChanges = false, placement = 'page', navigationBusy = false, techLine = null, request = adminFetch, onReplySending = null, onVisitMoved, onQuickMove, onEnRoute, onTrackingNoticesChange, collapsed, onCount, laterLine = null }) {
+export default function TechNoticeFeed({ inlineScheduleChanges = false, placement = 'page', navigationBusy = false, techLine = null, request = adminFetch, onReplySending = null, onVisitMoved, onQuickMove, onEnRoute, onTrackingNoticesChange, collapsed, onCount }) {
   const elsewhere = placement === 'elsewhere';
   const [active, setActive] = useState([]);
   const seenIds = useRef(new Set());
@@ -376,19 +376,18 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
     <>
       {dialogs}{undoBar}
       {elsewhere && waitingCount > 0 && <NoticesOnToday count={waitingCount} busy={navigationBusy} />}
-      <NoticeStack cards={shownCards} drawCard={drawCard} laterLine={laterLine} hiddenVisitCount={hiddenVisitCount} hiddenStormCount={hiddenStormCount} />
+      <NoticeStack cards={shownCards} drawCard={drawCard} hiddenVisitCount={hiddenVisitCount} hiddenStormCount={hiddenStormCount} />
     </>
   );
 }
 
-// What needs the technician now, then `laterLine` (the page's own line that folds the rest), then the rest.
+// What needs the technician now, then the rest.
 const canWait = (n) => KEPT_TYPES.has(n.type) && !NOW_TYPES.has(n.type) && n.type !== 'follow_through_tracking';
-function NoticeStack({ cards, drawCard, laterLine, hiddenVisitCount, hiddenStormCount }) {
-  if (!cards.length && !hiddenVisitCount && !hiddenStormCount) return laterLine;
+function NoticeStack({ cards, drawCard, hiddenVisitCount, hiddenStormCount }) {
+  if (!cards.length && !hiddenVisitCount && !hiddenStormCount) return null;
   return (
     <div data-testid="notice-stack" data-placement="page" className="tf-notice-stack">
       {cards.filter((n) => !canWait(n)).map(drawCard)}
-      {laterLine}
       {cards.filter(canWait).map(drawCard)}
       {hiddenVisitCount > 0 && <p className="tf-notice-more" data-testid="visit-notice-more">{hiddenVisitCount} more {hiddenVisitCount === 1 ? 'notice' : 'notices'}. They show as you clear these.</p>}
       {hiddenStormCount > 0 && <p className="tf-notice-more">{hiddenStormCount} more storm watch{hiddenStormCount === 1 ? '' : 'es'}. They show as you clear these.</p>}

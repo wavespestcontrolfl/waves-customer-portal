@@ -18,6 +18,8 @@ const SRC_ROOT = resolve(HERE, '..');
 const MIGRATED_ADMIN_FILES = [
   'components/tech/TechEmergencySosDrawer.jsx',
   'components/tech/EmergencyContactsView.jsx',
+  'components/tech/ClockLine.jsx',
+  'components/tech/TimecardSignoffCard.jsx',
   'pages/admin/EmailTemplateList.jsx',
   'pages/admin/EmailTemplateEditor.jsx',
   'pages/admin/SmsTemplateEditor.jsx',
@@ -35,6 +37,8 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/truck/TruckCheck.jsx',
   'pages/admin/FollowUpsPage.jsx',
   'pages/admin/DispatchBoardPage.jsx',
+  'pages/admin/FieldNotices.jsx',
+  'pages/admin/toDo/ToDoRows.jsx',
   'pages/admin/board/BoardRoster.jsx',
   'pages/admin/board/TechnicianSheet.jsx',
   'pages/admin/followUps/FollowUpLists.jsx',
