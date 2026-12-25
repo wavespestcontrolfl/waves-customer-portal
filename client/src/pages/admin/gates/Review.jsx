@@ -1,11 +1,12 @@
 // admin-ui-standard: v1
-// What waits for the office on Gates (owner 2026-12-24): neighborhoods that may be on file twice, and codes to confirm.
+// What waits for the office on Gates (owner 2026-12-24): neighborhoods that may be on file twice, codes to confirm, homes to place.
 import { useCallback, useState } from 'react';
 import { InfoSheet, OpenRow, RowCard } from '../../../components/protocols/SheetRows';
 import { Button } from '../../../components/ui';
 import { adminFetch } from '../../../utils/admin-fetch';
 import useOfficeList from '../followUps/useOfficeList';
 import EntranceRow from './EntranceRow';
+import HomesToPlace, { useHomesToPlace } from './HomesToPlace';
 import { readHoods } from './HoodList';
 import ListState from './ListState';
 import { MergeCheck } from './MergeParts';
@@ -27,7 +28,9 @@ export default function Review({ words, version, linkTo }) {
   const [pair, setPair] = useState(null);
   const twice = useOfficeList(askTwice, version);
   const unsure = useOfficeList(useCallback(() => readHoods({ words, filter: 'needs_confirm' }), [words]), version);
-  const read = () => Promise.all([twice.read(), unsure.read()]);
+  const unplaced = useHomesToPlace(words, version);
+  const lists = [twice, unsure, unplaced];
+  const read = () => Promise.all(lists.map((list) => list.read()));
   // The answer to a pair that was closed early leaves the one that is open now alone.
   const settled = async () => { await read(); setPair((now) => (now === pair ? null : now)); };
   const named = ({ source, target }) => `${source.name} ${target.name}`.toLowerCase().includes(words.toLowerCase());
@@ -35,7 +38,7 @@ export default function Review({ words, version, linkTo }) {
   const waiting = (unsure.data?.neighborhoods || []).flatMap((hood) => hood.entries.filter(whyConfirm).map((entry) => ({ hood, entry })));
   return (
     <>
-      <ListState lists={[twice, unsure]} any={pairs.length + waiting.length > 0} none={words ? 'Nothing matches.' : 'Nothing to review.'} />
+      <ListState lists={lists} any={pairs.length + waiting.length + unplaced.homes.length > 0} none={words ? 'Nothing matches.' : 'Nothing to review.'} />
       <div className="lg:columns-2 lg:gap-6">
         {pairs.length > 0 && (
           <RowCard title="Possible duplicates" className="mb-5 break-inside-avoid">
@@ -50,6 +53,7 @@ export default function Review({ words, version, linkTo }) {
             {waiting.map(({ hood, entry }) => <EntranceRow key={entry.id} entry={entry} hood={hood} to={linkTo(hood.id)} onChanged={read} />)}
           </RowCard>
         )}
+        <HomesToPlace homes={unplaced.homes} onChanged={read} />
       </div>
       {pair && <SamePlace pair={pair} onDone={settled} onClose={() => setPair(null)} />}
     </>

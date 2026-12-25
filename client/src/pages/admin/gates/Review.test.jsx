@@ -24,6 +24,7 @@ let answers;
 const kindOf = (path, options) => {
   if (path.endsWith('/dismiss')) return 'different';
   if (path.endsWith('/merge-suggestions')) return 'pairs';
+  if (path.endsWith('/unplaced')) return 'homes';
   if (path.endsWith('/merge')) return JSON.parse(options.body).dryRun ? 'try' : 'merge';
   return options?.method === 'PATCH' ? 'confirm' : 'hoods';
 };
@@ -36,6 +37,7 @@ beforeEach(() => {
   answers = {
     pairs: () => ({ suggestions: pairs }),
     hoods: () => ({ neighborhoods: hoods }),
+    homes: () => ({ homes: [] }),
     try: () => ({ homes: 2, entries: 1, duplicatesRetired: 0 }),
     merge: () => { pairs = []; return { mergeId: 'm1' }; },
     different: () => { pairs = []; return { dismissed: true }; },

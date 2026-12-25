@@ -40,6 +40,7 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/followUps/FollowUpLists.jsx',
   'pages/admin/gates/EntranceForms.jsx',
   'pages/admin/gates/EntranceRow.jsx',
+  'pages/admin/gates/HomesToPlace.jsx',
   'pages/admin/gates/HoodList.jsx',
   'pages/admin/gates/HoodSearch.jsx',
   'pages/admin/gates/ListState.jsx',

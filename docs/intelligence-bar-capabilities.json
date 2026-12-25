@@ -5637,26 +5637,6 @@
       "status": "unmapped"
     },
     {
-      "id": "20a97444db5aa25c353406e2",
-      "module": "NeighborhoodGateCodesPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 555,
-        "handler": "previewMerge"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/neighborhood-access/:param/merge",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "nkRlkH-UysExPr98GvMcYmcZGPo5oGxO6ERo2r-8Ru0",
-      "exception": {
-        "review": "Gate codes page Merge into preview (previewMerge): POST /api/admin/neighborhood-access/:id/merge with dryRun true runs the merge in a transaction that is rolled back and answers the counts (homes, gate entries, duplicates); writes nothing; admin-only router, ids logged only. The merge itself and Undo merge go through the page's existing mutate write. Covered by NeighborhoodGateCodesPage.test.jsx and neighborhood-merge-postgres.test.js.",
-        "reason": "Office directory: neighborhood gate codes are staff-only raw access codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them, and a merge is an office decision (owner ruling 2026-10-25: no merge without a person)."
-      }
-    },
-    {
       "id": "20eee77901c7b99bf25e5b29",
       "module": "DocumentTemplatesPage.jsx",
       "ui": {
@@ -9454,26 +9434,6 @@
       },
       "baselineFingerprint": "aNUBdzQD2PIUDVCH0SICIX-tHm2Yo1dFfzypg5mAh1o",
       "status": "unmapped"
-    },
-    {
-      "id": "370b34fe85a6863fb9374613",
-      "module": "NeighborhoodGateCodesPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 637,
-        "handler": "NeighborhoodGateCodesPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/neighborhood-access/unplaced",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "MqYNK7Hmslct-Yf-i9o0ikZXcipUo685QRu-2okJ3GA",
-      "exception": {
-        "review": "Gate codes page Homes not placed (loadUnplaced): GET /api/admin/neighborhood-access/unplaced lists live homes with no neighborhood (customer name, address, our ZIP, the county lot's ZIP and community, whether a gate code is saved; never a code), read only, admin-only router. Link to the county's community goes through the page's existing mutate (the office pick PUT /properties/:id/neighborhood). Covered by NeighborhoodGateCodesPage.test.jsx and neighborhood-unplaced-postgres.test.js.",
-        "reason": "Office directory: neighborhood gate codes are staff-only raw access codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them, and placing a home is an office decision (owner ruling 2026-10-26: nothing links by itself)."
-      }
     },
     {
       "id": "370f3df3e04610dbb1082001",
@@ -16548,26 +16508,6 @@
       "status": "unmapped"
     },
     {
-      "id": "62b05ade6a8b293f6ce29b3d",
-      "module": "NeighborhoodGateCodesPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 561,
-        "handler": "NeighborhoodGateCodesPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/neighborhood-access/merge-suggestions",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "o5p-UA8G7LOU2Y22-M3fLDTBeort5pvTk6RLZh_xbGg",
-      "exception": {
-        "review": "Gate codes page Possible duplicates (loadSuggestions): GET /api/admin/neighborhood-access/merge-suggestions lists pairs of entries whose names read as one community (names, counties, home and entry counts; never a code), read only, admin-only router. Merge and Not the same go through the page's existing mutate and previewMerge sites. Covered by NeighborhoodGateCodesPage.test.jsx, neighborhood-merge-postgres.test.js and neighborhood-merge-suggestions.test.js.",
-        "reason": "Office directory: neighborhood gate codes are staff-only raw access codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them, and a merge is an office decision (owner ruling 2026-10-25: no merge without a person)."
-      }
-    },
-    {
       "id": "631ccf15822ac3e1d45916b1",
       "module": "shared admin",
       "ui": {
@@ -23150,26 +23090,6 @@
       },
       "baselineFingerprint": "dqEsd-kfCYQnxTwH2xXMtmPu8Pefhq1HiHfcK3xLJc8",
       "status": "unmapped"
-    },
-    {
-      "id": "8a57327d0deada099d9e04af",
-      "module": "NeighborhoodGateCodesPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 213,
-        "handler": "mutate"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "YVlHQTBPlGAjRdXvdJk3eNYZ9rQ7gAtM1Lc1F-WDG4Y",
-      "exception": {
-        "review": "Gate Codes page writes (mutate): add an entry (POST /:neighborhoodId/entries) or confirm / retire / edit one (PATCH /entries/:id) on the admin-only router; logs ids only, never a code. Covered by NeighborhoodGateCodesPage.test.jsx and admin-neighborhood-access-postgres.test.js.",
-        "reason": "Office directory: neighborhood gate codes are staff-only raw access codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them."
-      }
     },
     {"id":"e5c09701d379dc0f61729650","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamForm.jsx","line":222,"handler":"linkGoogleSignin"},"operation":{"method":"PUT","endpoint":"/admin/timetracking/technicians/:param/google-signin","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"P5hAbMe0hZDQOkHklBLsepFf1Z3XEeD2rishS_Z6itE","exception":{"review":"Moved from client/src/pages/admin/staff/TeamTab.jsx (8a71eba3c8c369db6ebe6183) to client/src/pages/admin/staff/TeamForm.jsx when the Add/Edit technician form became a dialog in the new admin look (2026-12-21); the method, endpoint and request body do not change. Earlier review: Staff Sign in with Google (GATE_STAFF_GOOGLE_SIGNIN, owner \"yes\" to the recommended plan 2026-11-02): the staff sign-in page asks the server whether Google sign-in is on (GET /admin/auth/google/status), sends the browser to GET /admin/auth/google/start with the SHA-256 of a page secret (Waves Admin 1.7+ runs it in Apple's sign-in sheet instead), returns to /admin/login with the one-time result and POSTs /admin/auth/google/finish with the secret; the Team tab links or clears a staff member's company Google account through PUT /admin/timetracking/technicians/:id/google-signin (admin only, the owner row only from the owner login). Tests: server staff-google-signin-postgres.test.js; client AdminLoginPage.test.jsx, TimeTrackingTeam.test.jsx. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition.","reason":"Choosing which Google account can sign in as a staff member is a staff identity change kept on the Team tab; the Intelligence Bar does not change who can sign in. Parity remains unsupported and unverified."}},
     {
@@ -36022,26 +35942,6 @@
       "status": "unmapped"
     },
     {
-      "id": "d7c19ad2f2ea7ff52dcaeb55",
-      "module": "NeighborhoodGateCodesPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 186,
-        "handler": "NeighborhoodGateCodesPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/neighborhood-access",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "SfW2pgr88y8IWOHuVkGp9ocyQ-VGsXssEbP70Ar8PDY",
-      "exception": {
-        "review": "Gate codes page, the picker for a home to place (searchNeighborhoods): GET /api/admin/neighborhood-access?q=&limit=8&picker=1, the same read only list the Customer 360 neighborhood picker uses. Covered by NeighborhoodGateCodesPage.test.jsx.",
-        "reason": "Office directory: neighborhood gate codes are staff-only raw access codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them."
-      }
-    },
-    {
       "id": "d7fa0ce7747b69c517e2badd",
       "module": "ProjectsPage.jsx",
       "ui": {
@@ -39593,26 +39493,6 @@
       "baselineFingerprint": "BO05_0Tb1OE6b6hDyQ_Sh-rU7A1hdpgmfFaWgb4q2uM",
       "baselineSource": "333ac44b64af0433d122d2fb7d5d8f9d8a6321bb",
       "status": "unmapped"
-    },
-    {
-      "id": "ebe4a26095cd200c2575cada",
-      "module": "NeighborhoodGateCodesPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 552,
-        "handler": "NeighborhoodGateCodesPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/neighborhood-access",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "SfW2pgr88y8IWOHuVkGp9ocyQ-VGsXssEbP70Ar8PDY",
-      "exception": {
-        "review": "Gate codes page Merge into search (searchNeighborhoods): GET /api/admin/neighborhood-access?q=&limit=8&picker=1, the same read only list the Customer 360 neighborhood picker uses, to pick the entry to merge into. Covered by NeighborhoodGateCodesPage.test.jsx.",
-        "reason": "Office directory: neighborhood gate codes are staff-only raw access codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them, and a merge is an office decision (owner ruling 2026-10-25: no merge without a person)."
-      }
     },
     {
       "id": "ebfd9c83c9bc5426f0b0e433",
