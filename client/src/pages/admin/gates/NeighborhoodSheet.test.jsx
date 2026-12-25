@@ -109,8 +109,9 @@ it('a refused or lost Confirm says so in its own row', async () => {
   expect(lines('Entrances')[1]).toContain('Not confirmed. This entry is retired');
   refuse = (path) => path === ENTRY('e1') && new TypeError('Failed to fetch');
   tap('Confirm North gate');
-  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Not confirmed. Check your connection and try again.'));
-  expect(lines('Entrances')[0]).toContain('Check your connection');
+  await waitFor(() => expect(lines('Entrances')[0]).toContain('Not confirmed. Check your connection and try again.'));
+  // What was said of the other one stays with it.
+  expect(lines('Entrances')[1]).toContain('Not confirmed. This entry is retired');
   expect(onChanged).not.toHaveBeenCalled();
 });
 
