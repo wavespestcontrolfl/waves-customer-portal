@@ -324,11 +324,17 @@ export default function DuplicateCustomersPage() {
             {group.candidates.map(({ customer, tier, reasons, evidence }) => {
               const { winner: keptHere, loser: matchedAddress } = evidence?.matched_address || {};
               const acting = actionKey.startsWith(`${customer.id}:`);
-              // Every positive address disagreement (street, unit, ZIP, city) is a potential second property worth preserving.
-              // A same-name pair always offers BOTH actions: its addresses differ by definition (or one is missing), and the
-              // office chooses whether the other address survives as a property. The save-as-property action is offered only
-              // when it can do what it says: the other record has an address AND the kept customer already has one (when it
-              // has none, a plain merge copies the other address onto it, so there is nothing left to keep).
+              // Every positive address disagreement (street, unit, ZIP,
+              // city) is a potential second property worth preserving.
+              // A same-name pair always offers BOTH actions: its addresses
+              // differ by definition (or one is missing), and the office
+              // chooses whether the other address survives as a property.
+              // The save-as-property action is offered only when it can do what
+              // it says: the other record has an address AND the kept customer
+              // already has one (when it has none, a plain merge copies the
+              // other address onto it, so there is nothing left to keep).
+              // Address-conflict candidates must go through "Merge + keep address": the server 409s a plain merge so
+              // the second service address isn't lost.
               const addressConflict = sameName
                 ? (!!customer.address_line1 && evidence?.address_outcome !== "copied")
                 : reasons.some((r) => r.startsWith("address_"));
@@ -359,9 +365,6 @@ export default function DuplicateCustomersPage() {
                     </div>
                   </div>
                   <div className="grid w-full grid-cols-2 gap-2 [&>:last-child:nth-child(odd)]:col-span-2 md:flex md:w-auto md:shrink-0">
-                    {/* Address-conflict candidates must go through
-                        "Merge + keep address" — the server 409s a plain
-                        merge so the second service address isn't lost. */}
                     {tier !== "red" && (!addressConflict || sameName) && (
                       <Button
                         disabled={acting}
@@ -414,11 +417,7 @@ export default function DuplicateCustomersPage() {
                         Merge + keep address
                       </Button>
                     )}
-                    <TieToHome label={`Tie ${displayName(customer)} to the home of ${displayName(group.winner)}`} disabled={acting}
-                      onPick={(role) => runAction({
-                        key: `${customer.id}:tie`, endpoint: `/admin/home-people/${group.winner.id}/${customer.id}`, method: "PUT", body: { role },
-                        successText: `${displayName(customer)} is tied to the home of ${displayName(group.winner)}`,
-                      })} />
+                    <TieToHome home={group.winner} person={customer} disabled={acting} run={runAction} />
                     <Button
                       variant="ghost"
                       disabled={acting}

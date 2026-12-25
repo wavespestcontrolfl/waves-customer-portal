@@ -173,39 +173,45 @@ async function endTiesBeforeMerge(trx, winnerId, loserId) {
   return { answers: answers.filter(Boolean) };
 }
 
-// Two customers with no live tie left get back the one a merge had ended, unless a person took their tie away since.
-async function reviveTie(trx, ties) {
-  const open = ties.filter((row) => endedByMerge(row) && !ties.some((gone) => removedByPerson(gone) && gone.removed_at > row.updated_at));
-  const back = ties.every((row) => row.removed_at) && tieThatStands(open, ties);
+// The live tie between two customers. With none left, the one a merge had ended is live again, unless a person took their
+// tie away since.
+async function standingTie(trx, ties) {
+  const live = ties.find((row) => !row.removed_at);
+  if (live) return live;
+  const back = tieThatStands(ties.filter((row) => endedByMerge(row) && !ties.some((gone) => removedByPerson(gone) && gone.removed_at > row.updated_at)), ties);
   if (back) await trx('home_people').where({ id: back.id }).update({ removed_at: null, removed_by: null });
+  return back;
+}
+
+// A home's address never stays on a tie once it is another customer's again.
+async function rematchAddress(trx, tie) {
+  const home = tie.property_id && await trx('customer_properties').where({ id: tie.property_id }).first('customer_id');
+  if (home && home.customer_id !== tie.customer_id) {
+    await trx('home_people').where({ id: tie.id }).update({ property_id: await sharedProperty(trx, tie.customer_id, tie.person_customer_id) });
+  }
 }
 
 /**
  * The merge undone, after its rows moved back. Another merge or undo in between can have changed who a tie names, so what
  * merges wrote about these two is worked out again from the ties themselves, still as a merge's writing so the next undo
- * works it out again too. A person's own answer is never touched. A home's address never stays on another customer's.
+ * works it out again too. A person's own answer is never touched.
  */
 async function restoreTiesAfterUndo(trx, both, { answers = [] } = {}) {
   await trx('customer_duplicate_dismissals').where({ created_by: BY_MERGE }).where((q) => q.whereIn('customer_id_a', both).orWhereIn('customer_id_b', both)).del();
   const keep = (row) => trx('customer_duplicate_dismissals').insert(row).onConflict(['customer_id_a', 'customer_id_b']).ignore();
   for (const { pair, before } of answers) if (before) await keep({ ...pair, ...before });
-  const theirs = () => trx('home_people').where((q) => q.whereIn('customer_id', both).orWhereIn('person_customer_id', both)).orderBy('created_at').orderBy('id');
+  const rows = await trx('home_people').where((q) => q.whereIn('customer_id', both).orWhereIn('person_customer_id', both)).orderBy('created_at').orderBy('id');
   const pairs = new Map();
-  for (const row of await theirs()) {
+  for (const row of rows) {
     const key = ordered(row.customer_id, row.person_customer_id).join(':');
     if (row.customer_id !== row.person_customer_id) pairs.set(key, [...(pairs.get(key) || []), row]);
   }
-  for (const ties of pairs.values()) await reviveTie(trx, ties);
-  for (const tie of await theirs()) {
-    const [a, b] = ordered(tie.customer_id, tie.person_customer_id);
-    if (!tie.removed_at) await answerNotADuplicate(trx, a, b, BY_MERGE);
-    else if (a !== b && tie.removed_by !== BY_MERGE) await keep({ customer_id_a: a, customer_id_b: b, reason: undone(), created_by: BY_MERGE });
-    const home = tie.property_id && await trx('customer_properties').where({ id: tie.property_id }).first('customer_id');
-    // The row's own time stays here too.
-    if (home && home.customer_id !== tie.customer_id) {
-      await trx('home_people').where({ id: tie.id }).update({ property_id: await sharedProperty(trx, tie.customer_id, tie.person_customer_id) });
-    }
+  for (const [key, ties] of pairs) {
+    const [a, b] = key.split(':');
+    if (await standingTie(trx, ties)) await answerNotADuplicate(trx, a, b, BY_MERGE);
+    else if (ties.some(removedByPerson)) await keep({ customer_id_a: a, customer_id_b: b, reason: undone(), created_by: BY_MERGE });
   }
+  for (const tie of rows) await rematchAddress(trx, tie);
 }
 
 module.exports = { ROLES, ANSWER, HomePeopleError, setHomePerson, removeHomePerson, listHomePeople, endTiesBeforeMerge, restoreTiesAfterUndo };

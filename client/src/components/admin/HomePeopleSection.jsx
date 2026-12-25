@@ -53,10 +53,15 @@ function Person({ person, stageLabels, saving, canEdit, onRole, onOpen }) {
 }
 
 // Ties are the office's (the route is admin only): without `canEdit` only the others at the address are listed, as before.
-/** The same roles as one step on the Duplicates page. */
-export function TieToHome({ label, disabled, onPick }) {
+/** The same roles as one step on the Duplicates page. `run` is the page's own action runner. */
+export function TieToHome({ home, person, disabled, run }) {
+  const [who, whose] = [person, home].map((c) => joined([c.first_name, c.last_name], " ") || "(no name)");
+  const tie = (role) => run({
+    key: `${person.id}:tie`, endpoint: `/admin/home-people/${home.id}/${person.id}`, method: "PUT", body: { role },
+    successText: `${who} is tied to the home of ${whose}`,
+  });
   return (
-    <Select aria-label={label} className="md:w-auto" disabled={disabled} value="" onChange={(event) => onPick(event.target.value)}>
+    <Select aria-label={`Tie ${who} to the home of ${whose}`} className="md:w-auto" disabled={disabled} value="" onChange={(event) => tie(event.target.value)}>
       <option value="" disabled>Tie to home</option>
       {HOME_ROLES.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
     </Select>
