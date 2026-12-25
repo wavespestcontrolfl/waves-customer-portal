@@ -120,7 +120,7 @@ async function openVisitPromises(conn, { customerId }) {
       party: 'waves', kinds: VISIT_PROMISE_KINDS, customerId, prepare: false, ...page,
     }));
     for (const row of callRows) {
-      rows.push({ id: row.id, description: row.description, source: 'call', madeAt: row.call_started_at || row.created_at });
+      rows.push({ id: row.id, description: row.description, source: 'call', madeAt: row.call_started_at || row.created_at, callId: row.call_log_id });
     }
   }
   const { smsCommitmentsEnabled, listSmsCommitments } = require('../sms-operational-actions');
@@ -153,13 +153,39 @@ async function openVisitPromises(conn, { customerId }) {
     .sort((a, b) => (Date.parse(b.madeAt || 0) || 0) - (Date.parse(a.madeAt || 0) || 0));
 }
 
+// "We will text you a confirmation" is the system's job, and the call reader files some of those as `other` (owner 2026-12-24:
+// it still showed on the close-out after the text was delivered). A technician never gets one. The office does, until the
+// confirmation is on record: the ledger closes the row only when its later sweep runs.
+const CONFIRMATION_TEXT_RE = /^(?=.*\bconfirm(?:ation|ing)\b)(?=.*\b(?:text|sms|e-?mail|message)\b)(?=.*\b(?:appointment|visit|booking|service|date|time)\b)/i;
+
+async function confirmationSent(conn, { id, callId }) {
+  const { resolveFulfillment } = require('../call-commitments');
+  const [commitment, call] = await Promise.all([
+    conn('call_commitments').where({ id }).first(), conn('call_log').where({ id: callId }).first()]);
+  // One a person confirmed, edited or reopened stays theirs to close.
+  if (!commitment || !call || commitment.human_state) return false;
+  const proof = await resolveFulfillment(conn, { ...commitment, kind: 'send_appointment_confirmation' }, call);
+  return Boolean(proof);
+}
+
+async function withoutConfirmationTexts(conn, open, { forTechnician }) {
+  const kept = await Promise.all(open.map(async ({ callId, ...row }) => {
+    if (!callId || !CONFIRMATION_TEXT_RE.test(row.description)) return row;
+    if (forTechnician) return null;
+    // A failed lookup keeps the row: the office sees one line too many, never one too few.
+    const sent = await confirmationSent(conn, { id: row.id, callId }).catch(() => false);
+    return sent ? null : row;
+  }));
+  return kept.filter(Boolean);
+}
+
 // The card's list, newest first: { promises: [{ id, description, source:
 // call|text|email, madeAt, version }], total } (total counts every open
 // visit promise, so the card can say when older ones are not shown).
 // `include`: older open promises a restored draft had marked, listed after
 // the newest ten so the mark is kept and shown (Codex #5516).
-async function loadVisitPromises(conn, { customerId, include = [] }) {
-  const open = await openVisitPromises(conn, { customerId });
+async function loadVisitPromises(conn, { customerId, include = [], forTechnician = false }) {
+  const open = await withoutConfirmationTexts(conn, await openVisitPromises(conn, { customerId }), { forTechnician });
   const wanted = new Set((Array.isArray(include) ? include : [])
     .filter((id) => UUID_RE.test(String(id))).slice(0, MAX_MARKS).map((id) => String(id).toLowerCase()));
   const older = open.slice(MAX_LISTED_PROMISES).filter((row) => wanted.has(String(row.id).toLowerCase()));

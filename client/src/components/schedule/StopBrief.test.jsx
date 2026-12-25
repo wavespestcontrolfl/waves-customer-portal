@@ -247,3 +247,23 @@ it.each([
   await act(async () => {});
   expect([...document.querySelectorAll('.stop-brief-row--warn dd')].map((el) => el.textContent)).toEqual(warnings);
 });
+
+it('leads with what to do on site, and does not say the renter line again in the visit note', async () => {
+  const line = 'Call the property manager from the site before starting: confirm approval, the price and who gets the bill.';
+  adminFetch.mockResolvedValue({ facts: { visit_context: { why: { text: 'Dead rat smell' }, waiting: [], emails: [], do_on_site: [
+    { label: 'First', text: `A renter booked this. ${line}`, replaces: line }, { label: 'Price', text: 'Say it before starting' },
+  ] } } });
+  render(show({ ...VISIT, propertyAlerts: [{ type: 'note', text: `${line} Booked via phone call. Call SID: CA123. Park on the left` }] }));
+  const block = await screen.findByRole('region', { name: 'Do on site' });
+  expect(block).toHaveTextContent(`FirstA renter booked this. ${line}`);
+  expect(screen.getByTestId('stop-brief').firstChild).toBe(block);
+  expect(screen.getAllByText(/property manager/)).toHaveLength(1);
+  expect(screen.getByText('Park on the left')).toBeVisible();
+});
+
+it('shows no Do on site block on an ordinary visit', async () => {
+  adminFetch.mockResolvedValue({ facts: { visit_context: { why: { text: 'Ants' }, waiting: [], emails: [] } } });
+  render(show(VISIT));
+  expect(await screen.findByText('Ants')).toBeVisible();
+  expect(screen.queryByText('Do on site')).toBeNull();
+});
