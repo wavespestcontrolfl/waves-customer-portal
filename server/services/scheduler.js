@@ -3712,7 +3712,7 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // The found-codes bell (owner ruling 2026-10-24): one standing admin row for
-  // the codes waiting on Customers → Gate codes, 90 seconds after each sweep
+  // the codes waiting on Schedule → Gates, 90 seconds after each sweep
   // tick so a code the sweep just filed is listed. It rings when a code joins,
   // refreshes quietly when one leaves and closes itself when none wait. No cron lease: the
   // sync holds the row's own advisory lock in one transaction (one pooled

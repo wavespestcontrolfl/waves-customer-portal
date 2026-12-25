@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
-// What waits for the office on Gates (owner 2026-12-24): neighborhoods that may be on file twice, codes to confirm, homes to place.
+// What waits for the office on Gates (owner 2026-12-24): codes from messages, neighborhoods that may be on file twice, codes to
+// confirm, homes to place.
 import { useCallback, useState } from 'react';
 import { InfoSheet, OpenRow, RowCard } from '../../../components/protocols/SheetRows';
 import { Button } from '../../../components/ui';
@@ -10,6 +11,7 @@ import HomesToPlace, { useHomesToPlace } from './HomesToPlace';
 import { readHoods } from './HoodList';
 import ListState from './ListState';
 import { MergeCheck } from './MergeParts';
+import MessageCodes, { useMessageCodes } from './MessageCodes';
 import { homesOf, whyConfirm } from './gateWords';
 
 const askTwice = () => adminFetch('/admin/neighborhood-access/merge-suggestions');
@@ -29,7 +31,8 @@ export default function Review({ words, version, linkTo }) {
   const twice = useOfficeList(askTwice, version);
   const unsure = useOfficeList(useCallback(() => readHoods({ words, filter: 'needs_confirm' }), [words]), version);
   const unplaced = useHomesToPlace(words, version);
-  const lists = [twice, unsure, unplaced];
+  const messages = useMessageCodes(words, version);
+  const lists = [twice, unsure, unplaced, messages];
   const read = () => Promise.all(lists.map((list) => list.read()));
   // The answer to a pair that was closed early leaves the one that is open now alone.
   const settled = async () => { await read(); setPair((now) => (now === pair ? null : now)); };
@@ -38,8 +41,10 @@ export default function Review({ words, version, linkTo }) {
   const waiting = (unsure.data?.neighborhoods || []).flatMap((hood) => hood.entries.filter(whyConfirm).map((entry) => ({ hood, entry })));
   return (
     <>
-      <ListState lists={lists} any={pairs.length + waiting.length + unplaced.homes.length > 0} none={words ? 'Nothing matches.' : 'Nothing to review.'} />
+      <ListState lists={lists} any={pairs.length + waiting.length + unplaced.homes.length + messages.codes.length > 0}
+        none={words ? 'Nothing matches.' : 'Nothing to review.'} />
       <div className="lg:columns-2 lg:gap-6">
+        <MessageCodes list={messages} onChanged={read} />
         {pairs.length > 0 && (
           <RowCard title="Possible duplicates" className="mb-5 break-inside-avoid">
             {pairs.map((each) => (

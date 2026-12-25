@@ -26,6 +26,7 @@ const kindOf = (path, options) => {
   if (options?.method === 'PUT') return 'place';
   if (path.endsWith('/merge-suggestions')) return 'pairs';
   if (path.endsWith('/unplaced')) return 'homes';
+  if (path.startsWith('/admin/access-codes/found')) return 'codes';
   return path.includes('picker=1') ? 'search' : 'hoods';
 };
 const calls = (kind) => adminFetch.mock.calls.filter(([path, options]) => kindOf(path, options) === kind);
@@ -37,6 +38,7 @@ beforeEach(() => {
     pairs: () => ({ suggestions: [] }),
     hoods: () => ({ neighborhoods: [] }),
     homes: () => ({ homes }),
+    codes: () => ({ items: [] }),
     search: () => ({ neighborhoods: [LAKES] }),
     place: (path) => { homes = homes.filter(({ propertyId }) => !path.includes(propertyId)); return { id: 'x' }; },
   };
