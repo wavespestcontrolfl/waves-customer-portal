@@ -46,6 +46,7 @@ const NON_WORK_SERVICE_KEYS = new Set([
   'rodent_package_discount',
   'rodent_guarantee',
   'rodent_bait_setup',
+  'dead_rodent_same_day_fee',
   'termite_bond',
   'termite_station_rental',
   'manual_discount',

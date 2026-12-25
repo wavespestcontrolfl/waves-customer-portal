@@ -4,6 +4,7 @@
 // and member links share the caller's transaction. No delivery or charge here.
 const db = require('../models/db');
 const InvoiceService = require('./invoice');
+const { withVisitSameDayFee } = require('./same-day-fee');
 const {
   acquireScheduledInvoiceMintLock, assertScheduledInvoiceNotBilledElsewhere, TERMINAL_INVOICE_STATUSES,
 } = require('./scheduled-invoice-mint');
@@ -330,7 +331,8 @@ async function buildMemberLines(member, customer, trx, checkedEligibility = unde
     fallbackAmount: amount, fallbackDescription: member.service_type, database: trx,
   });
   if (!built.lineItems.length) return office('member_lines_missing', member.id);
-  return built;
+  // Here and not at the invoice: a combined invoice only knows its first visit.
+  return { ...built, lineItems: await withVisitSameDayFee(trx, member.id, built.lineItems) };
 }
 
 // The member's series parent's LIVE setup-fee claim, or null: scheduled_services.

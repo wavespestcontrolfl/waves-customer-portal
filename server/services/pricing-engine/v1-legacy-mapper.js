@@ -269,6 +269,9 @@ function oneTimeLineIdentityFields(li = {}) {
   return fields;
 }
 
+// The named fields the line has a value for, as they are.
+const presentFields = (li, keys) => Object.fromEntries(keys.filter((key) => li[key]).map((key) => [key, li[key]]));
+
 function areaAddOnFields(li = {}) {
   if (li.service !== 'area_addon') return {};
   return {
@@ -816,6 +819,7 @@ function mapSpecItemForLegacyOneTime(s) {
     customQuoteReason: s.customQuoteReason,
     fleaExteriorZones: s.fleaExteriorZones,
     ...specItemFlags(s),
+    ...presentFields(s, ['sameDayDate']),
     ...boraCareRowFields(s),
     source: s.source,
     pricingModel: s.pricingModel,
@@ -1534,8 +1538,7 @@ function mapV1ToLegacyShape(v1Result) {
       const mappedDetail = termiticideDetail(li, detail);
       v1SpecItems.push({
         service: li.service, name, price, det: mappedDetail,
-        ...(li.catalogServiceKey ? { catalogServiceKey: li.catalogServiceKey } : {}),
-        ...(li.addOnKey ? { addOnKey: li.addOnKey } : {}),
+        ...presentFields(li, ['catalogServiceKey', 'addOnKey', 'sameDayDate']),
         ...(Number(li.areaSqFt) > 0 ? { areaSqFt: Number(li.areaSqFt) } : {}),
         ...(Number(li.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(li.onSiteMinutes)) } : {}),
         ...standaloneFireAntSpecFields(li),
@@ -2275,6 +2278,7 @@ const AREA_ADDONS_ONE_TIME_ONLY_CODE = 'AREA_ADDONS_ONE_TIME_ACCEPT_ONLY';
 const AREA_ADDONS_ONE_TIME_ONLY_CUSTOMER_MESSAGE = 'This estimate includes add-on treatments that our office schedules with you directly. Please contact our office to finish booking.';
 
 module.exports = {
+  presentFields,
   mapV1ToLegacyShape,
   RECURRING_SERVICES,
   estimateDataCarriesBermudaSuppression,

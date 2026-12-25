@@ -71,6 +71,7 @@ import {
   manualDiscountTypeForCatalogRow,
 } from "../../lib/discountCatalog";
 import { humanizeQuoteReason, quoteRequiredReasonNote } from "../../lib/quoteDisplay";
+import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import { largePalmHelpText, shownTreeShrubRows, TREE_SHRUB_PROGRAM_LABELS, treeShrubFactsText, treeShrubPalmAddText } from "../../lib/treeShrubResult";
 import { EMPTY_PROPERTY_MEASUREMENTS, palmPrefillAllowed, pricedPalmFields, withProfilePalmCount, lookupHomeSqFtPrefill, homeSqFtIsUnverifiedPlatMedian, lookupLotIsUnitParcel, scopeUnitParcelProfile, scrubReopenedEstimateForm } from "../../lib/lookupPrefill";
 import { COMMERCIAL_SUITE_SOURCE_LABELS, sizedSuite } from "../../lib/commercialSuiteSize";
@@ -1138,14 +1139,35 @@ const DEAD_ANIMAL_ACCESS_OPTIONS = [
   { value: "in_wall", label: "Inside a wall or ceiling (needs an opening) - custom quote" },
 ];
 const DEAD_ANIMAL_ACCESS_VALUES = DEAD_ANIMAL_ACCESS_OPTIONS.map((o) => o.value).filter(Boolean);
-const deadAnimalOptions = ({ deadAnimalAccess, deadAnimalSanitation }) => ({
+const deadAnimalOptions = ({ deadAnimalAccess, deadAnimalSanitation, deadAnimalSameDayDate }) => ({
   deadAnimalAccess: DEAD_ANIMAL_ACCESS_VALUES.includes(deadAnimalAccess) ? deadAnimalAccess : "",
   ...(deadAnimalSanitation ? { deadAnimalSanitation: "light" } : {}),
+  ...(deadAnimalSameDayDate ? { deadAnimalSameDayDate } : {}),
 });
+const SAME_DAY_FORMAT = { weekday: "long", month: "long", day: "numeric" };
+// The $75 same-day fee (owner 2026-12-24): ticking it means the customer contacted us today and wants the visit today. The day is
+// kept, not worked out again later, so an estimate reopened tomorrow does not quietly become a price for tomorrow.
+function DeadAnimalSameDayBox() {
+  const { form, set } = useContext(FormCtx);
+  const day = form.deadAnimalSameDayDate;
+  return (
+    <div className="mb-1">
+      <Checkbox id="estimate-deadAnimalSameDay" label="Same-day visit: add the $75 fee" checked={!!day}
+        onChange={() => set("deadAnimalSameDayDate", day ? "" : etDateString())} />
+      {day && (
+        <div className="ml-7 text-14 text-zinc-600" data-testid="dead-animal-same-day-note">
+          {day < etDateString()
+            ? `This fee was for ${formatETDateOnly(day, SAME_DAY_FORMAT)}, which has passed. Untick it.`
+            : `Only bookable for today, ${formatETDateOnly(day, SAME_DAY_FORMAT)}.`}
+        </div>
+      )}
+    </div>
+  );
+}
 function deadAnimalNote({ deadAnimalAccess, deadAnimalSanitation }) {
   if (!deadAnimalAccess) return "Pick the access. With no access chosen this line is a custom quote.";
   if (deadAnimalAccess === "in_wall") return "Custom quote: the price is set after we look at the opening.";
-  return deadAnimalSanitation ? "One fixed price for both. For a larger area, untick this and use Rodent Sanitation." : "Fixed price.";
+  return deadAnimalSanitation ? "One fixed price for both. For a larger area, untick light sanitation and use Rodent Sanitation." : "Fixed price.";
 }
 // The three rodent-guarantee eligibility confirmations (sanitation is not required, owner 2026-11-23). They are per-job
 // affirmations (work actually completed for THIS property), so they must reset
@@ -1171,6 +1193,7 @@ const PER_JOB_ELIGIBILITY_KEYS = [
 const PER_JOB_RESET = {
   ...Object.fromEntries(PER_JOB_ELIGIBILITY_KEYS.map((k) => [k, false])),
   ...termiteTermsFormValues(null),
+  deadAnimalSameDayDate: "",
 };
 
 const MOSQUITO_PROTOCOL_STEPS = [
@@ -2783,7 +2806,7 @@ function EstimateToolViewV2({
     sanitationAccess: "normal",
     // Dead Rodent Removal: no default access tier. An unchosen
     // tier goes to the server as a custom-quote line.
-    deadAnimalAccess: "", deadAnimalSanitation: false,
+    deadAnimalAccess: "", deadAnimalSanitation: false, deadAnimalSameDayDate: "",
     bedbugRooms: "1",
     bedbugMethod: "CHEMICAL",
     bedbugSeverity: "light",
@@ -9238,7 +9261,7 @@ function EstimateToolViewV2({
                       <Field label="Access (required)" id="estimate-deadAnimalAccess" className="mb-4">
                         <SelectV2 k="deadAnimalAccess" options={DEAD_ANIMAL_ACCESS_OPTIONS} />
                       </Field>
-                      <CheckboxV2 k="deadAnimalSanitation" label="Add light sanitation (up to 300 sq ft)" />
+                      <CheckboxV2 k="deadAnimalSanitation" label="Add light sanitation (up to 300 sq ft)" /><DeadAnimalSameDayBox />
                       <div className="text-14 text-zinc-600" data-testid="dead-animal-note">
                         {deadAnimalNote(form)}
                       </div>
