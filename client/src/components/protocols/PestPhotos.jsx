@@ -49,7 +49,7 @@ export default function SopPhotos({ line = "", only = () => true, hidden = false
   const [open, setOpen] = useState(null);
   useEffect(() => {
     const controller = new AbortController();
-    adminFetch(`/admin/protocols/photos${line && `?line=${line}`}`, { signal: controller.signal })
+    adminFetch(`/admin/protocols/photos?line=${line}`, { signal: controller.signal })
       .then(async (res) => {
         const cards = res.ok && (await res.json()).photos;
         // Anything but a list is a failed load: the pictures must never take the SOP down with them.

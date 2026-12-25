@@ -1,0 +1,3 @@
+[
+  {"id":"9d4a2c40b75dbfd947abdc04","module":"shared admin","ui":{"file":"client/src/components/protocols/useLibraryData.js","line":16,"handler":"useLibraryData"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"J0XnDOqCnuUmSPfci-U_-7UePmtItpUHzueja4e84IE","evidence":["server/tests/admin-protocols-service-library.test.js","client/src/components/protocols/SopLibrary.test.jsx"],"exception":{"review":"2026-12-24 Protocols is now SOPs: SopLibrary.test.jsx and SopsPage.test.jsx.","reason":"SOPs page: read-only load of the service list, one service's SOP or one product. It is the read ProtocolIntelligenceBar.jsx already makes, in its own file. No write or Intelligence Bar action."}}
+]
