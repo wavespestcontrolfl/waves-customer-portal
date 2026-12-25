@@ -18,7 +18,7 @@ const KIND = {
 // What a kind says besides its sentences. A kind that is not here says every plain fact it has.
 const ALSO = {
   customer_concern: [], track_transition_failed: [], tech_out_overflow: [], collection_hold_invoice_queue_failed: [],
-  service_photo_reconciliation_required: [], tree_shrub_assessment_partial_photos: [],
+  service_photo_reconciliation_required: [], tree_shrub_assessment_partial_photos: [], schedule_route_quality: [],
   application_limit: ['product_name'], moa_violation: ['product_name'],
   setup_fee_office_billing: ['amount', 'existingSetupCharges'],
   visit_closeout_review: ['payment', 'reason', 'delivery', 'code', 'setupFeeParked'],
@@ -34,7 +34,7 @@ const CODE_SENTENCE = {
 };
 
 // Fields the server writes as sentences for the office, in reading order.
-const SENTENCE_KEYS = ['message', 'detail', 'action', 'bump_reason', 'note'];
+const SENTENCE_KEYS = ['message', 'detail', 'action', 'bump_reason', 'note', 'issues'];
 const RECORD_ID_KEY = /(?:^id|_ids?|Ids?)$/;
 const UUID_VALUE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CODE_VALUE = /^[a-z0-9]+(?:_[a-z0-9]+)+$/;
@@ -79,7 +79,7 @@ export function payloadFacts(payload) {
 }
 
 export function payloadSentences(payload) {
-  return SENTENCE_KEYS.map((key) => payload[key]).filter((text) => typeof text === 'string' && text.trim()).map(inWords);
+  return SENTENCE_KEYS.flatMap((key) => payload[key]).filter((text) => typeof text === 'string' && text.trim()).map(inWords);
 }
 
 // A sentence, a product's name and what to bill need no label.

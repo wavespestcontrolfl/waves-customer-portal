@@ -429,6 +429,12 @@ describe('Follow-ups', () => {
       expect(linkTo(/^Held invoice/)).toEqual(['/admin/invoices', { invoice: 'inv-1' }]);
     });
 
+    it('opens the day of a route to review, and says each problem on its own line', async () => {
+      const route = check('schedule_route_quality', { date: '2026-12-27', techName: 'Tech One', issues: ['2 visits are double-booked.', '1 visit may start late.'], doubleBookings: 1, departureMinutes: 480 }, noVisit);
+      expect(await row(route)).toBe('Route needs reviewDec 27, Tech One2 visits are double-booked.1 visit may start late.Done');
+      expect(linkTo(/^Route needs review/)).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-27' }]);
+    });
+
     it('links each of several invoices', async () => {
       const owed = check('visit_closeout_review', { reason: 'review_enrollment_unrecorded', source: 'statement', invoiceIds: ['inv-1', 'inv-2'], detail: 'These settled invoices owe a review ask.' }, noVisit);
       expect(await row(owed)).toBe('Closeout needs reviewThese settled invoices owe a review ask.DoneInvoice 1Invoice 2');

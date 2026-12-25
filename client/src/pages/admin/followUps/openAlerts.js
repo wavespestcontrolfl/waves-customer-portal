@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { appointmentUrl } from '../../../components/schedule/visitActions';
+import { appointmentUrl, scheduleDayUrl } from '../../../components/schedule/visitActions';
 import { etDateString } from '../../../lib/timezone';
 import { alertKind, alertSays } from './alertWords';
 
@@ -37,10 +37,15 @@ function toBook(alert) {
   };
 }
 
-// The setup fee has no invoice yet: the office makes it on the customer's page. Everything else is about one invoice or one visit.
+// A route to review is about a technician's day, not one visit.
+const routeOf = ({ job_id: visitId, tech_name: name }, { date, techName }) => (
+  date && !visitId ? { day: date, technician: techName || name, href: scheduleDayUrl(date) } : {}
+);
+
+// The setup fee has no invoice yet: the office makes it on the customer's page. Everything else is about one invoice, visit or day.
 function toCheck(alert) {
   const payload = alert.payload || {};
-  const visit = visitOf(alert);
+  const visit = { ...visitOf(alert), ...routeOf(alert, payload) };
   const customerId = visit.customerId || payload.customerId;
   const customer = customerId && `/admin/customers?customerId=${encodeURIComponent(customerId)}`;
   const { lines, invoice, links } = alertSays(alert.type, payload);
