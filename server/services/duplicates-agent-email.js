@@ -87,12 +87,14 @@ async function rungAlerts(conn, prefix) {
 }
 
 // Two customers nobody has answered go quiet after two weeks, until one of them calls, writes, asks for a quote or books.
-// A call or a text from us does not count.
+// A call, text or email from us does not count, nor a visit the schedule made by itself.
 async function activeSince(conn, ids, since) {
   const { rows } = await conn.raw(`SELECT DISTINCT customer_id AS id FROM (
       SELECT customer_id, created_at FROM call_log WHERE direction = 'inbound'
       UNION ALL SELECT customer_id, last_inbound_at FROM conversations UNION ALL SELECT customer_id, created_at FROM leads
-      UNION ALL SELECT customer_id, created_at FROM emails UNION ALL SELECT customer_id, created_at FROM scheduled_services
+      UNION ALL SELECT customer_id, received_at FROM emails WHERE from_address NOT ILIKE '%@wavespestcontrol.com'
+      UNION ALL SELECT customer_id, created_at FROM scheduled_services
+        WHERE COALESCE(recurring_parent_id, parent_service_id, followup_source_service_id, rides_parent_id) IS NULL
     ) seen WHERE customer_id = ANY(?::uuid[]) AND created_at > ?`, [ids, since]);
   return new Set(rows.map((row) => row.id));
 }
@@ -108,7 +110,8 @@ async function readKind(conn, kind, { since, upTo, now }) {
   const [items, rung] = [await kind.load(), await rungAlerts(conn, kind.prefix)];
   const quietBefore = addETDays(now, -QUIET_DAYS);
   const old = items.filter((item) => rung.get(item.id)?.first_at < quietBefore);
-  const active = await activeSince(conn, old.flatMap((item) => item.metadata.duplicateCustomerIds || []), quietBefore);
+  const oldIds = old.flatMap((item) => item.metadata.duplicateCustomerIds || []);
+  const active = await activeSince(conn, oldIds, quietBefore);
   const isQuiet = (item) => old.includes(item) && kind.prefix === 'customer-duplicate:' && !item.metadata.duplicateCustomerIds.some((id) => active.has(id));
   const taps = items.filter((item) => rung.has(item.id) && !rung.get(item.id).done && !isQuiet(item));
   return {
@@ -116,6 +119,8 @@ async function readKind(conn, kind, { since, upTo, now }) {
     grouped: await groupRang(conn, kind, { since, upTo }),
     taps: taps.map((item) => ({ title: `${item.spec.action[0].toUpperCase()}${item.spec.action.slice(1)}`, detail: `${item.spec.why} Waiting since ${day(rung.get(item.id).first_at)}.`, link: item.spec.link, at: rung.get(item.id).first_at })),
     waiting: items.length - taps.length,
+    // A pair that had gone quiet and is back is worth an email by itself.
+    woke: (await activeSince(conn, oldIds, since)).size > 0,
   };
 }
 
@@ -188,7 +193,7 @@ function composeDuplicatesEmail({ now, run, settled, mistakes, codes, soFar, kin
     html: [`<div style="max-width:600px;${FONT}"><p style="font-size:18px;margin:0 0 8px;"><strong>${esc(top)}</strong></p><p style="margin:0;color:#475569;">${esc(agentLine(run))}</p>`,
       ...sections.map(({ heading, items, note }) => `<h3 style="margin:24px 0 12px;padding-top:16px;border-top:1px solid #cbd5e1;font-size:20px;">${esc(heading)}</h3>${items.map(itemHtml).join('')}${note ? `<p style="margin:0;color:#475569;">${esc(note)}</p>` : ''}`),
       `<p style="margin:20px 0 0;"><a href="${esc(portal('/admin/customers/duplicates'))}" style="color:#065A8C;">See all possible duplicates</a></p></div>`].join('\n'),
-    worthSending: run?.model !== 'ok' || [broken, settled, mistakes, codes, fresh].some((list) => list.length),
+    worthSending: run?.model !== 'ok' || [broken, settled, mistakes, codes, fresh].some((list) => list.length) || kinds.some((kind) => kind.woke),
   };
 }
 

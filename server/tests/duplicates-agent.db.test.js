@@ -41,6 +41,9 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     await db('ops_email_send_state').whereRaw("starts_with(email_key, 'duplicates-agent-email')").del();
     await db('customer_duplicate_dismissals').whereIn('customer_id_a', made).orWhereIn('customer_id_b', made).del();
     await db('call_log').whereIn('customer_id', made).del();
+    await db('conversations').whereIn('customer_id', made).del();
+    await db('scheduled_services').whereIn('customer_id', made).whereNotNull('recurring_parent_id').del();
+    await db('scheduled_services').whereIn('customer_id', made).del();
     await db('customers').whereIn('id', made).del();
   };
   const clearMail = () => db('ops_email_send_state').whereRaw("starts_with(email_key, 'duplicates-agent-email')").del();
@@ -63,9 +66,10 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     await db('customer_properties').insert({ customer_id: id, ...address, is_primary: true, active: true, address_key: require('../services/customer-properties').addressKey(address) });
     return id;
   }
-  async function pair({ names = [['Grace', 'Agentfixture'], ['Marlon', 'Otherfixture']], streets, note = NOTE } = {}) {
+  async function pair({ names = [['Grace', 'Agentfixture'], ['Marlon', 'Otherfixture']], streets, propertyType, note = NOTE } = {}) {
     const street = `${7000 + serial} Example Agent Way`;
-    const [homeId, personId] = [await customer(...names[0], streets?.[0] || street), await customer(...names[1], streets?.[1] || street)];
+    const [homeId, personId] = [await customer(...names[0], streets?.[0] ?? street), await customer(...names[1], streets?.[1] ?? street)];
+    if (propertyType) await db('customer_properties').whereIn('customer_id', [homeId, personId]).update({ property_type: propertyType });
     if (note) await db('call_log').insert({ customer_id: homeId, direction: 'inbound', status: 'completed', from_phone: '+15555570001', to_phone: '+15555570002', call_summary: note });
     return { homeId, personId, role: 'tenant', quote: QUOTE };
   }
@@ -90,6 +94,9 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     ['the line says tenant and the role is owner', { role: 'owner' }, 'no_quote'],
     ['the line has an owner and a tenant in it', { note: 'Grace is the owner and Marlon is the tenant.', quote: 'Grace is the owner and Marlon is the tenant' }, 'no_quote'],
     ['a record has no last name and the line names nobody', { names: [['Grace', 'Agentfixture'], ['Marlon', null]], note: 'The tenant next door pays for the visit.', quote: 'The tenant next door pays for the visit.' }, 'no_quote'],
+    ['the line names only the other one', { note: 'Grace called about her tenant next door.', quote: 'Grace called about her tenant next door' }, 'no_quote'],
+    ['two condos have no unit saved', { propertyType: 'condo' }, 'two_addresses'],
+    ['the saved address has no street', { streets: ['', ''] }, 'two_addresses'],
     ['their notes say nothing', { note: null }, 'no_quote'],
     ['they have one name, like a father and son', { names: [['Grace', 'Agentfixture'], ['Grace', 'Agentfixture']] }, 'same_name'],
     ['they have two addresses', { streets: ['7900 Example Agent Way', '7901 Example Agent Way'] }, 'two_addresses'],
@@ -237,6 +244,23 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     await db('ops_email_send_state').whereRaw("starts_with(email_key, 'duplicates-agent-email')").del();
     await db('call_log').insert({ customer_id: old.personId, direction: 'inbound', status: 'completed', from_phone: '+15555570001', to_phone: '+15555570002' });
     expect((await Email.runDuplicatesEmail({ mailer: mailer() })).text).toMatch(/Quiet(fixture|other)/);
+  });
+
+  test('after the daily weeks, a quiet pair that calls again gets an email that day; a repeat visit made by itself does not', async () => {
+    const tuesday = new Date('2027-01-12T12:15:00Z');
+    const back = await pair({ names: [['Ann', 'Quietfixture'], ['Bob', 'Quietother']], note: null });
+    const id = [back.homeId, back.personId].sort().join(':');
+    await db('notifications').insert({ recipient_type: 'admin', category: 'customer', title: 'x', body: 'y', created_at: new Date('2026-12-20T12:00:00Z'), metadata: JSON.stringify({ dedupeKey: `customer-duplicate:${id}` }) });
+    await db('call_log').whereIn('customer_id', made).del();
+    await leaveRun(run([]), new Date(tuesday.getTime() - 600000));
+    const at = new Date(tuesday.getTime() - 3600000);
+    const [plan] = await db('scheduled_services').insert({ customer_id: back.personId, scheduled_date: '2026-10-01', service_type: 'Quarterly Pest Control', status: 'completed', created_at: new Date('2026-09-01') }).returning('id');
+    await db('scheduled_services').insert({ customer_id: back.personId, scheduled_date: '2027-04-01', service_type: 'Quarterly Pest Control', status: 'pending', recurring_parent_id: plan.id, created_at: at });
+    expect((await Email.runDuplicatesEmail({ now: tuesday, mailer: mailer() })).skipped).toBe('nothing_to_report');
+    await db('conversations').insert({ customer_id: back.personId, channel: 'sms', last_inbound_at: at });
+    const result = await Email.runDuplicatesEmail({ now: tuesday, mailer: mailer() });
+    expect(result.sent).toBe(true);
+    expect(result.text).toMatch(/Quiet(fixture|other)/);
   });
 
   test('daily at first; later a quiet day sends nothing, except on Mondays', async () => {

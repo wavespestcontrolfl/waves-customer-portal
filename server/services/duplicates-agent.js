@@ -47,11 +47,13 @@ async function latestAgentRun(since, conn = db) {
   return row ? { ranAt: row.created_at, ...row.metadata.run } : null;
 }
 
-// Word for word, in the two customers' own notes, and naming one of them: a line about somebody else's tenant proves nothing.
-async function quoteBacksIt(trx, people, { quote, role }) {
+// Word for word, in the two customers' own notes. The line names the person who has the role (a line about somebody else's
+// tenant proves nothing); for two of one family, either of them.
+async function quoteBacksIt(trx, people, { personId, quote, role }) {
   const words = plain(quote);
   const said = new Set(words.split(/[^\p{L}\p{N}]+/u));
-  const named = people.some((person) => [person.first_name, person.last_name].some((name) => plain(name) && said.has(plain(name))));
+  const named = people.filter((person) => role === 'household' || person.id === personId)
+    .some((person) => plain(person.first_name).split(' ').some((name) => name && said.has(name)));
   if (words.length < MIN_QUOTE || !named || !fitsRole(words, role)) return false;
   for (const { table, columns } of NOTES) {
     const rows = await trx(table).whereIn('customer_id', people.map((person) => person.id)).select(columns);
@@ -60,15 +62,25 @@ async function quoteBacksIt(trx, people, { quote, role }) {
   return false;
 }
 
+// The Duplicates page's own rule: a street and house number, and in a stacked building the same unit, named on both.
+async function isOneHome(trx, people, addressKey) {
+  const { isStackedUnitPropertyType } = require('./estimator-engine/unit-scope-model');
+  const typeOf = new Map(people.map((person) => [person.id, person.property_type]));
+  const homes = await trx('customer_properties').whereIn('customer_id', [...typeOf.keys()]).where({ address_key: addressKey, active: true });
+  return require('./customer-address-match').pairCustomersAtSameAddress(homes.map((home) => ({
+    ...home, customerId: home.customer_id, multiUnit: isStackedUnitPropertyType(home.property_type || typeOf.get(home.customer_id)),
+  }))).length > 0;
+}
+
 async function writeTie({ homeId, personId, role, quote }, conn) {
   return conn.transaction(async (trx) => {
-    const both = await trx('customers').whereIn('id', [homeId, personId]).whereNull('deleted_at').orderBy('id').forShare().select('id', 'first_name', 'last_name');
+    const both = await trx('customers').whereIn('id', [homeId, personId]).whereNull('deleted_at').orderBy('id').forShare().select('id', 'first_name', 'last_name', 'property_type');
     const names = both.map((row) => plain(fullName(row)));
     if (both.length !== 2 || !names[0] || !names[1]) refuse('gone', 'One record was merged, or has no name.');
     if (names[0] === names[1]) refuse('same_name', 'Two records with one name are for a person to answer.');
-    if (Object.hasOwn(ROLES, role) && !await quoteBacksIt(trx, both, { quote, role })) refuse('no_quote', 'No line in their notes backs this.');
+    if (Object.hasOwn(ROLES, role) && !await quoteBacksIt(trx, both, { personId, quote, role })) refuse('no_quote', 'No line in their notes backs this.');
     const row = await setHomePerson({ homeId, personId, role, source: 'agent', setBy: AGENT, quote: String(quote).trim() }, trx);
-    if (!row.address_key) refuse('two_addresses', 'They do not share a saved address.');
+    if (!row.address_key || !await isOneHome(trx, both, row.address_key)) refuse('two_addresses', 'They do not share a saved home.');
     return row;
   });
 }
