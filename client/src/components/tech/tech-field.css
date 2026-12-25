@@ -256,8 +256,6 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 .tf-chip:hover { background: var(--tf-subtle); }
 .tf-mix-tabs-wrap { position: relative; flex-shrink: 0; }
 .tf-mix-tabs-wrap::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 32px; pointer-events: none; background: linear-gradient(to right, transparent, var(--tf-surface)); }
-.tf-mix-tabs-wrap--page { min-width: 0; max-width: 100%; }
-.tf-mix-tabs-wrap--page::after { background: linear-gradient(to right, transparent, var(--tfx-bg)); }
 .tf-mix-tabs { display: flex; flex-wrap: nowrap; gap: 8px; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding: 4px 32px 4px 4px; scroll-padding-inline: 4px 32px; }
 .tf-mix-tabs::-webkit-scrollbar { display: none; }
 .tf-mix-tab { flex: 0 0 auto; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
