@@ -95,7 +95,7 @@ import { zoneModalProps } from '../../components/tech/zoneModalProps';
 import TechTimeTrackingCard from '../../components/tech/TechTimeTrackingCard';
 import TechFollowThroughCards from '../../components/tech/TechFollowThroughCards';
 import TechTruckCheckCard, { TRUCK_CHECK_LINK } from '../../components/tech/TechTruckCheckCard';
-import { DIAGNOSE_LINK } from '../../components/protocols/sopGroups';
+import { DIAGNOSE_LINK, SOPS_LINK } from '../../components/protocols/sopGroups';
 import useTruckKit from '../../components/tech/useTruckKit';
 import FieldLeadModal from '../../components/tech/FieldLeadModal';
 import TechEstimateSheet from '../../components/tech/TechEstimateSheet';
@@ -1283,7 +1283,7 @@ export default function TechHomePage({ section = 'today' }) {
   };
   const fieldTools = [
     { group: 'reference', label: 'Protocols', description: 'Mix amounts, safety rules, and full SOPs', icon: 'reference', onClick: openProtocolsReference },
-    { group: 'reference', label: 'ID guide and scripts', description: 'Pest ID photos, customer scripts, and equipment checklists', icon: 'protocol', onClick: () => navigate(`${base}/protocols${visitSearch}`) },
+    { group: 'reference', label: 'ID guide and scripts', description: 'Pest ID photos, customer scripts, and equipment checklists', icon: 'protocol', onClick: () => navigate(SOPS_LINK) },
     ...truckCheckTool(truckKit.data, () => navigate(TRUCK_CHECK_LINK)),
     { label: 'Order list', description: 'Ask for a product that is running low', icon: 'order', onClick: () => navigate('/admin/inventory?tab=restock') },
     { label: 'Lawn Diagnostic', description: 'Inspect and document lawn conditions', icon: 'lawn', onClick: () => navigate(DIAGNOSE_LINK) },
