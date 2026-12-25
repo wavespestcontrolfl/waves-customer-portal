@@ -520,7 +520,7 @@ describeDb('spoken alerts dry run', () => {
       const [row] = await rows();
       expect(row).toMatchObject({ outcome: 'sent', sent_at: NOW, scheduled_service_id: visit });
       expect(pushes()).toEqual([{
-        title: 'Waves', body: '2 texts, 1 house note', url: '/admin/today', tag: 'waves-spoken', silent: true, expiresAt: at(85).toISOString(),
+        title: 'Waves', body: '2 texts, 1 house note', url: '/admin/dispatch?tab=schedule&notices=1', tag: 'waves-spoken', silent: true, expiresAt: at(85).toISOString(),
         speak: {
           v: 1, id: row.id, sentAt: NOW.getTime(), exp: at(85).getTime() / 1000, atStop: true, offAt: at(-5).getTime() / 1000,
           items: [

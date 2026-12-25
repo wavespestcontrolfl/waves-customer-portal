@@ -2,43 +2,43 @@ import { getAdminAuthToken, loadStaffOfflinePass } from './adminAuth';
 import { readFieldViewAssets } from './fieldViewAssets';
 import { applyFieldView } from './fieldViewRole';
 
-// Where Field view (fieldViewRole.js) and a technician login open, and keeping Today's files on the phone for no signal.
+// Where Field view (fieldViewRole.js) and a technician login open, and keeping that page's files on the phone for no signal.
 // Everything here reads device storage only, so it can run before the admin shell checks the login with the server.
 
 // Where a signed-in technician lands: their route (owner 2026-12-23).
 export const TECHNICIAN_HOME = '/admin/dispatch?tab=schedule';
 
 // The landing page of an open of /admin, before the shell checks the login.
-// That early move exists for one case: with no signal the shell can open
-// Today alone, from the offline pass a verified check left for THIS token.
-// So it moves only when that pass would open (this token, unexpired, an
-// admin profile) and that login's saved switch is on. In any other case (no
-// pass, an expired token, another token's pass) it returns null: the shell
-// checks the login at /admin, a sign-in it asks for returns there, and the
-// index rule (AdminIndexRedirect) lands the verified login by its own switch.
+// That early move exists for one case: with no signal the shell cannot open
+// /admin itself, only a few pages, from the offline pass a verified check left
+// for THIS token (isOfflineCorePath). So it moves only when that pass would
+// open (this token, unexpired), to the route: a technician and Field view
+// always, any other admin only while the phone has no connection. In any other
+// case (no pass, an expired token, another token's pass) it returns null: the
+// shell checks the login at /admin, a sign-in it asks for returns there, and
+// the index rule (AdminIndexRedirect) lands the verified login by its own switch.
 export function fieldViewLanding(pathname) {
   const target = String(pathname || '').toLowerCase().replace(/\/$/, '');
   if (target !== '/admin') return null;
   try {
     const profile = applyFieldView(loadStaffOfflinePass(getAdminAuthToken()));
-    if (profile?.role !== 'technician') return null;
-    // Today's files are the ones kept on the phone, so a phone with no connection still opens there.
-    return navigator.onLine === false ? '/admin/today' : TECHNICIAN_HOME;
+    if (!profile) return null;
+    return profile.role === 'technician' || navigator.onLine === false ? TECHNICIAN_HOME : null;
   } catch { return null; }
 }
 
-// Field view opens on Today, so an open with no signal needs Today's code on
+// Field view opens on Schedule, so an open with no signal needs its code on
 // the phone, and the service worker keeps a file only once the app asked for
-// it. This asks the worker for each of Today's files that this build listed
+// it. This asks the worker for each of the page's files that this build listed
 // (fieldViewAssets.js), and those the worker's saved shell lists, then
 // checks that the worker stored every one. It asks
 // for the stored files too: the worker answers those from storage and claims
 // each for this build as it does, or its prune drops a file once the builds
 // that stored it are two deploys old. It fetches the files and never imports
-// them: a failed import() leaves Vite treating Today's CSS as loaded for the
-// rest of the tab, and Today's code does not run early.
-// The worker writes one file at a time behind a shared cache lock, and Today
-// now spans 100+ small chunks. Keep polling while stored count keeps shrinking
+// them: a failed import() leaves Vite treating the page's CSS as loaded for the
+// rest of the tab, and its code does not run early.
+// The worker writes one file at a time behind a shared cache lock, and the page
+// spans 100+ small chunks. Keep polling while stored count keeps shrinking
 // (up to 30 s), and give up after ~3 s with zero newly stored files so full or
 // blocked storage still fails quickly.
 const STORE_CHECK_MS = 300;
@@ -91,10 +91,10 @@ async function downloadAll(files, resolved = new Set()) {
 // (/__waves/admin-shell) first, falling back to '/' only when no admin shell
 // is cached (client/public/sw.js offlineNavigationResponse). That shell can be
 // another build than this page: a tab that loaded a newer deploy replaced it,
-// or the worker has not saved this page's build yet (or could not). So Today
-// is ready only when the phone holds that shell's Today files as well as this
+// or the worker has not saved this page's build yet (or could not). So Schedule
+// is ready only when the phone holds that shell's files for it as well as this
 // page's. With no readable list there (none saved, a build from before Field
-// view), Today is not ready; a try still asks for this page's files, which the
+// view), it is not ready; a try still asks for this page's files, which the
 // next saved shell may list. This returns the saved shell's list, or null.
 async function savedShellFiles() {
   try {
@@ -147,7 +147,7 @@ async function waitForStoredFiles(pageFiles, initialShellFiles, attempted, resol
 
 // Resolves `{ ready, shellKey, fetched }`: ready is true when the phone holds
 // every file of both lists and the active worker answered every fetch.
-async function warmTodayFiles(pageFiles) {
+async function warmLandingFiles(pageFiles) {
   if (typeof caches === 'undefined' || !navigator.serviceWorker?.controller) {
     const shellFiles = typeof caches === 'undefined' ? null : await savedShellFiles();
     return { ready: false, shellKey: shellKeyOf(shellFiles), fetched: false };
@@ -249,7 +249,7 @@ export function warmFieldViewLanding({ again = false } = {}) {
   failedShell = null;
   failedAfterFetch = false;
   readyShell = null;
-  const warm = warmTodayFiles(files)
+  const warm = warmLandingFiles(files)
     .catch(() => ({ ready: false, shellKey: null, fetched: false }))
     .then(({ ready, shellKey, fetched }) => {
       if (pageWarm === warm) {
@@ -267,12 +267,12 @@ export function warmFieldViewLanding({ again = false } = {}) {
   return warm;
 }
 
-// Router state on the Today address a Field view landing opened.
+// Router state on the address a Field view landing opened.
 export const FIELD_VIEW_LANDING_STATE = Object.freeze({ fieldViewLanding: true });
 
-// The address a sign-in returns to. Today opened by a Field view landing
+// The address a sign-in returns to. A page opened by a Field view landing
 // returns to /admin, so the login that signs in next lands by its own
-// switch; any other address (Today opened by hand too) returns to itself.
+// switch; any other address (the same page opened by hand too) returns to itself.
 export function signInReturnLocation(location) {
   return location?.state?.fieldViewLanding === true ? { pathname: '/admin', search: '', hash: '' } : location;
 }

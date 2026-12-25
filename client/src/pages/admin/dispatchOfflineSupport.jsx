@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { useEffect } from 'react';
+import useEmergencySosOutbox from '../../hooks/useEmergencySosOutbox';
 import {
   etDateString,
   getAdminAuthToken,
@@ -136,10 +137,12 @@ export function sendEnRoute(service, staffId, onOthersMoved) {
     : adminFetch(`/admin/schedule/${service.id}/status`, { method: 'PUT', body: JSON.stringify({ status: 'en_route' }), keepalive: true });
 }
 
-// Replays today's queued Today "On site" arrival taps as soon as
-// signal returns and silently refreshes the displayed Schedule day. Always uses
-// today's ET date so viewing tomorrow never wipes today's queued arrivals.
+// Sends what waits on this phone as soon as signal returns: an emergency alert
+// from Messages, and today's queued Today "On site" arrival taps, which silently
+// refresh the displayed Schedule day. Always uses today's ET date so viewing
+// tomorrow never wipes today's queued arrivals.
 export function useDispatchOnlineReplay({ staffId, date, onReplayed }) {
+  useEmergencySosOutbox({ active: false, enabled: Boolean(staffId), reporterId: staffId });
   useEffect(() => {
     if (typeof window === 'undefined' || !staffId || !date) return undefined;
     let active = true;

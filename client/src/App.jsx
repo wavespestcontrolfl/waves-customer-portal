@@ -17,6 +17,7 @@ import { useGlassSurface } from './glass/glass-engine';
 import Icon from './components/Icon';
 import CustomerDialogHost from './components/brand/CustomerDialogHost';
 import TechPortalRedirect from './components/tech/TechPortalRedirect';
+import { TECHNICIAN_HOME } from './lib/fieldView';
 
 const TODAY_ESTIMATE_PREFILL_KEYS = [
   'customerId', 'customerName', 'customerPhone', 'customerEmail',
@@ -27,7 +28,7 @@ function TodayEstimateRedirect() {
   const outlet = useOutletContext() || {};
   const location = useLocation();
   const isAdmin = outlet.techRole === 'admin';
-  if (!isAdmin) return <Navigate to="/admin/today" replace />;
+  if (!isAdmin) return <Navigate to={TECHNICIAN_HOME} replace />;
   const incoming = new URLSearchParams(location.search);
   const forwarded = new URLSearchParams();
   forwarded.set('tab', incoming.get('estimateId') && !incoming.get('editEstimateId') ? 'estimates' : 'new');
@@ -848,7 +849,8 @@ export default function App() {
           <Route path="/admin/reset-password" element={isNativeApp() ? <Navigate to="/" replace /> : <Suspense fallback={<div style={{background:'#FAFAFA',minHeight:'100vh'}}/>}><AdminResetPasswordPage /></Suspense>} />
           {/* The standalone tech portal is retired: the field workspace lives at
               /admin/today. Installed PWAs, push notifications and bookmarks still
-              open /tech/*, so every such URL redirects there permanently. */}
+              open /tech/*, so every such URL redirects there permanently, except
+              bare /tech, which goes to /admin. */}
           <Route path="/tech/*" element={<TechPortalRedirect />} />
           <Route path="/admin" element={isNativeApp() ? <Navigate to="/" replace /> : <Suspense fallback={<RouteFallback label="Loading admin..." />}><AdminFieldViewEntry><AdminLayout pageBoundary={AdminPageBoundary} /></AdminFieldViewEntry></Suspense>}>
             <Route index element={<AdminIndexRedirect />} />

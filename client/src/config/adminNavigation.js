@@ -63,8 +63,7 @@ export const ADMIN_NAV_ITEMS = {
     adminOnly: true,
   },
   // The technician field workspace (route, visits, tools) inside Waves Admin.
-  // No menu lists it: Schedule holds the time clock too (owner 2026-12-24). The page stays for arrival alerts, visit
-  // links, alert settings and opening with no signal.
+  // No menu lists it: Schedule holds the time clock too (owner 2026-12-24). The page stays for the links that still open it.
   today: {
     id: "today",
     path: "/admin/today",

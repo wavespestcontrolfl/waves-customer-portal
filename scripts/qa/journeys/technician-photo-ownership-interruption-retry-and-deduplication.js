@@ -37,7 +37,7 @@ module.exports = {
     await db('scheduled_services').where({ id: fixture.appointmentId }).update({ scheduled_date: etDateString() });
     await page.evaluate(token => localStorage.setItem('waves_admin_token', token), ctx.techToken);
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`${baseUrl}/tech`);
+    await page.goto(`${baseUrl}/admin/today`);
     await page.getByRole('button', { name: /QA Customer/ }).click();
     await page.getByRole('button', { name: /Photos/ }).click();
     await page.getByRole('heading', { name: 'Service Photos', exact: true }).waitFor();

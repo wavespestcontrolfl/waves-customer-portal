@@ -9,6 +9,7 @@ import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { captureTelemetryHeaders } from "../../hooks/serverDictation";
 import { formatElapsed } from "../../hooks/useMicMeter";
 import { getAdminAuthToken } from "../../lib/adminAuth";
+import { TECHNICIAN_HOME } from "../../lib/fieldView";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const SESSION_STORAGE_KEY = "waves_mic_test_session_id";
@@ -525,7 +526,7 @@ export default function AdminMicTestPage() {
   });
   const mic = useSpeechDictation(null, { clipHandler: actions.handleClipRecorded, audioConstraints: pass === "filters_off" ? FILTERS_OFF_CONSTRAINTS : FILTERS_ON_CONSTRAINTS, inlineRetry: true });
 
-  if (role && role !== "admin") return <Navigate to="/admin/today" replace />;
+  if (role && role !== "admin") return <Navigate to={TECHNICIAN_HOME} replace />;
 
   const locked = isPageBusy(session.loading, mic, actions.busy);
   const switchTab = (setter, val) => { if (!locked) { setter(val); setActiveIndex(0); setFeedback(null); } };

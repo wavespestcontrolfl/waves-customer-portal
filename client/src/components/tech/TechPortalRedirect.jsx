@@ -7,10 +7,12 @@ import { ADMIN_FONT, AUTH, authPrimaryButton } from '../admin/adminAuthStyles';
 
 // The standalone /tech portal shell is retired: the field workspace lives at
 // /admin/today. Installed PWAs, push notifications and old bookmarks still open
-// /tech/*, so every such URL maps to its /admin/today equivalent forever.
-export function techToTodayPath(pathname) {
+// /tech/*, so every such URL maps to its /admin/today equivalent forever. The
+// old icon opens /tech alone: that goes to /admin, which lands a technician on
+// Schedule, with no signal too (lib/fieldView.js).
+function targetOf({ pathname, search, hash }) {
   const rest = pathname.replace(/^\/tech/i, '').replace(/\/+$/, '');
-  return `/admin/today${rest}`;
+  return rest || search || hash ? `/admin/today${rest}${search}${hash}` : '/admin';
 }
 
 // While the signed-out landing is mounted the document carries the Field Tools
@@ -41,9 +43,9 @@ function useFieldInstallIdentity(active) {
 }
 
 export default function TechPortalRedirect() {
-  const { pathname, search, hash } = useLocation();
+  const location = useLocation();
   // Reactive to a sign-in (or out) in another tab, as the retired shell was:
-  // the landing then redirects to /admin/today (Codex #5573 r18).
+  // the landing then redirects into /admin (Codex #5573 r18).
   const [hasToken, setHasToken] = useState(() => !!getAdminAuthToken());
   useEffect(() => {
     const onStorage = (event) => {
@@ -55,9 +57,9 @@ export default function TechPortalRedirect() {
   const signedOutLanding = !isNativeApp() && !hasToken;
   useFieldInstallIdentity(signedOutLanding);
   if (isNativeApp()) return <Navigate to="/" replace />;
-  const target = `${techToTodayPath(pathname)}${search}${hash}`;
+  const target = targetOf(location);
   // Signed out: keep this lightweight landing page so /tech bookmarks and
-  // deep links hand off cleanly to /admin/login?next=/admin/today... without
+  // deep links hand off cleanly to /admin/login?next=/admin... without
   // an inline Safari install banner (phone setup lives in the technician
   // onboarding runbook, owner 2026-12-19).
   if (signedOutLanding) {
