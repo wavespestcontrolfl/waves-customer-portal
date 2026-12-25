@@ -151,6 +151,36 @@ it("opens an SOP from its row, gives focus back to the row, and downloads the sa
   fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(await row("German Roach Service")).toHaveFocus();
+  expect(screen.getByText("Could not download this file. Try again.")).toBeVisible();
+});
+
+it("shows the whole SOP, and calls a checklist a checklist", async () => {
+  catalog = [{ ...SERVICES[1], checklist: true }];
+  answers.sop = () => reply({
+    ...sop("two"), revision: "abc1234567", effectiveDate: "2026-10-01", mainGoal: "Lower the count.", secondaryLines: ["Skip blooms."], notes: ["Log standing water."],
+    products: [{ product: "Old Dust", labelUrl: "https://example.test/old.pdf", archived: true, documentNote: "Check the container." }],
+  });
+  show("serviceId=two");
+  const sheet = within(await screen.findByRole("dialog", { name: "German Roach Service checklist" }));
+  expect(await sheet.findByText("Revision abc1234567 · Effective 2026-10-01")).toBeVisible();
+  expect(sheet.getAllByRole("region").map((region) => region.textContent)).toEqual(["SafetyRead the label.Rule of two", "Steps1.Step of two", "If neededSkip blooms.", "NotesGoal: Lower the count.Log standing water."]);
+  expect(sheet.getByText("Check the container.")).toBeVisible();
+  expect(sheet.getByRole("link", { name: "Archived label" })).toHaveAttribute("href", "https://example.test/old.pdf");
+});
+
+it("says when an SOP waits for signal, and asks again on Retry or when it is back", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  answers.sop = () => { throw new TypeError("Failed to fetch"); };
+  show("serviceId=two");
+  expect(await screen.findByText("You are offline. This SOP opens when the connection is back.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+  online.mockRestore();
+  answers.sop = () => reply({}, false);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Could not load this SOP.")).toBeVisible();
+  answers = {};
+  act(() => { window.dispatchEvent(new Event("online")); });
+  expect(await screen.findByText("Step of two")).toBeVisible();
 });
 
 it("opens a product over its SOP, and Escape closes only the product", async () => {
