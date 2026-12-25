@@ -415,7 +415,7 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 }
 
 /* Controls shared by the field tools, within the technician workspace. */
-.tech-field :is(.tf-lawn-fields, .tf-truck-row, .tf-docs-filter-grid, .tf-tool-page) :is(input, select, textarea):focus-visible,
+.tech-field :is(.tf-lawn-fields, .tf-docs-filter-grid, .tf-tool-page) :is(input, select, textarea):focus-visible,
 .tech-field-portal.tech-estimate-sheet :is(button, input, a):focus-visible,
 .tech-sales-sheet :is(button, input, select, textarea, a):focus-visible {
   outline: 2px solid var(--tf-ocean);
@@ -424,7 +424,7 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 
 /* Lawn Diagnostic */
 .tf-lawn-page, .tf-tool-page { max-width: 720px; margin-inline: auto; }
-.tf-lawn-page .tf-page-heading > button, .tf-tool-page .tf-page-heading > button, .tf-truck-heading > a { flex-shrink: 0; }
+.tf-lawn-page .tf-page-heading > button, .tf-tool-page .tf-page-heading > button { flex-shrink: 0; }
 .tf-lawn-add { width: 100%; }
 .tf-page h2.tf-lawn-section-title { margin-bottom: 10px; }
 .tf-lawn-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin-bottom: 12px; }
@@ -456,29 +456,6 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 .tf-lawn-ready { border-color: var(--tf-ok-border, #a7f3d0); }
 .tf-lawn-link { word-break: break-all; color: var(--tf-ocean); font-size: 14px; }
 .tf-lawn-actions { display: grid; gap: 8px; }
-
-/* Truck Check */
-.tf-page p.tf-truck-intro { margin: 0 0 12px; }
-.tf-truck-saved-title { display: inline-flex; align-items: center; gap: 8px; }
-.tf-page h2.tf-truck-group-title { font-size: 16px; }
-.tf-truck-page > section + section { margin-top: 12px; }
-.tf-truck-row + .tf-truck-row { border-top: 1px solid var(--tf-line); }
-.tf-truck-row { padding: 12px 14px; }
-.tf-truck-row[data-issue="true"] { background: var(--tf-subtle); }
-.tf-truck-item-name { display: block; font-size: 16px; font-weight: 700; color: var(--tf-ink); overflow-wrap: anywhere; }
-.tf-truck-open-issue { color: var(--tfx-amber); font-weight: 600; }
-.tf-truck-states { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
-.tf-truck-state { display: inline-flex; align-items: center; justify-content: center; width: 100%; min-width: 0; min-height: 48px; padding: 8px 4px; text-align: center; }
-.tf-truck-state[aria-pressed="true"] { background: var(--tf-ocean); border-color: var(--tf-ocean); color: var(--tf-on-ocean); font-weight: 700; }
-.tf-truck-note { margin-top: 10px; }
-
-@media (min-width: 768px) {
-  .tf-truck-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(310px, 42%); align-items: center; gap: 10px 16px; }
-  .tf-truck-row .tf-truck-states, .tf-truck-row .tf-truck-note { margin-top: 0; }
-  .tf-truck-note { grid-column: 1 / -1; }
-  .tf-truck-page > .tf-actions { justify-content: flex-end; }
-  .tf-truck-page > .tf-actions > button { flex: 0 1 42%; }
-}
 
 /* Staff Documents. The office library keeps its own styles. */
 .tf-docs-head .tf-docs-title { font-size: 22px; line-height: 1.3; font-weight: 700; color: var(--tf-ink); margin: 0; }

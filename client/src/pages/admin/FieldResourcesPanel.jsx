@@ -11,7 +11,6 @@ import TechMixCalcDrawer from "../../components/tech/TechMixCalcDrawer";
 import "../../components/tech/tech-field.css";
 
 const LINKS = [
-  ["/admin/today/truck-check", "Truck check"],
   ["/admin/today/protocols", "ID guide and scripts"],
   ["/admin/today/lawn-diagnostic", "Lawn Diagnostic"],
 ];

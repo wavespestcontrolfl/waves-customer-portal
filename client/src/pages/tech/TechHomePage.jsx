@@ -96,7 +96,7 @@ import TechTreatmentZoneModal from '../../components/tech/TechTreatmentZoneModal
 import { zoneModalProps } from '../../components/tech/zoneModalProps';
 import TechTimeTrackingCard from '../../components/tech/TechTimeTrackingCard';
 import TechFollowThroughCards from '../../components/tech/TechFollowThroughCards';
-import TechTruckCheckCard from '../../components/tech/TechTruckCheckCard';
+import TechTruckCheckCard, { TRUCK_CHECK_LINK } from '../../components/tech/TechTruckCheckCard';
 import useTruckKit from '../../components/tech/useTruckKit';
 import FieldLeadModal from '../../components/tech/FieldLeadModal';
 import TechEstimateSheet from '../../components/tech/TechEstimateSheet';
@@ -1285,7 +1285,7 @@ export default function TechHomePage({ section = 'today' }) {
   const fieldTools = [
     { group: 'reference', label: 'Protocols', description: 'Mix amounts, safety rules, and full SOPs', icon: 'reference', onClick: openProtocolsReference },
     { group: 'reference', label: 'ID guide and scripts', description: 'Pest ID photos, customer scripts, and equipment checklists', icon: 'protocol', onClick: () => navigate(`${base}/protocols${visitSearch}`) },
-    ...truckCheckTool(truckKit.data, () => navigate(`${base}/truck-check${visitSearch}`)),
+    ...truckCheckTool(truckKit.data, () => navigate(TRUCK_CHECK_LINK)),
     { label: 'Order list', description: 'Ask for a product that is running low', icon: 'order', onClick: () => navigate('/admin/inventory?tab=restock') },
     { label: 'Lawn Diagnostic', description: 'Inspect and document lawn conditions', icon: 'lawn', onClick: () => navigate(`${base}/lawn-diagnostic${visitSearch}`) },
     projectReportTool({ saved, projectServices, loading, onClick: handleProjectQuickAction }),
@@ -1342,7 +1342,7 @@ export default function TechHomePage({ section = 'today' }) {
           reminders={<CalendarRemindersStrip date={todayET} role={techRole} staff={staff} refreshKey={remindersRefreshKey} inlineIds={techInlineReminders.inlineIds} onRemindersChange={setRemindersState} onMutate={() => refreshRoute()} onEdit={setEditingReminder} request={sheetRequest} />}
           backgroundHolds={backgroundHoldsStrip} unfinishedPriorVisits={filterPriorVisitsForTech(unfinishedPriorVisits, currentTechId)} heldVisits={techRole === 'admin' ? <TechHeldVisits /> : null}
           timeClock={<TechTimeTrackingCard nextStop={fieldNextStop?.primary} visitDone={myServices.some((s) => s.status === 'completed')} />} hideTimeClock={techRole === 'admin'}
-          truckCheck={<TechTruckCheckCard kit={truckKit.data} base={base} visitSearch={visitSearch} />} toolGaps={toolGapsOf(truckKit.data)}
+          truckCheck={<TechTruckCheckCard kit={truckKit.data} />} toolGaps={toolGapsOf(truckKit.data)}
           onboarding={<OnboardingCard available={documentsAvailable} base={base} visitSearch={visitSearch} />}
           timecardSignoff={<div className="tf-existing"><TimecardSignoffCard techName={techName} /></div>}
           timekeeping={<MoreResources documentsAvailable={documentsAvailable} base={base} visitSearch={visitSearch} />}

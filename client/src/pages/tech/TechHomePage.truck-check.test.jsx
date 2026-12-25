@@ -4,7 +4,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ truckKit: { loading: false, data: null, error: '', reload: () => {} } }));
@@ -22,6 +22,7 @@ vi.mock('./VisitBriefPanel', () => ({ default: () => null }));
 vi.mock('../../components/tech/useTruckKit', () => ({ default: () => mocks.truckKit, lastCheckedLabel: () => 'Never checked' }));
 import TechHomePage from './TechHomePage';
 
+const Where = () => { const { pathname, search } = useLocation(); return <output>{pathname + search}</output>; };
 function mount(path) {
   localStorage.setItem('waves_admin_token', 'fixture-only');
   localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'tech-fixture', name: 'Fixture Technician', role: 'technician' }));
@@ -30,6 +31,7 @@ function mount(path) {
       <Route index element={<TechHomePage />} />
       <Route path="tools" element={<TechHomePage section="tools" />} />
     </Route>
+    <Route path="*" element={<Where />} />
   </Routes></MemoryRouter>);
 }
 
@@ -45,11 +47,12 @@ describe('truck check in the field workspace', () => {
   it('shows the Tools tile and the Today card when the kit is on and a check is due', async () => {
     mocks.truckKit = { loading: false, error: '', data: { enabled: true, truck: { id: 'v1', name: 'Synthetic truck' }, kit: [{ id: 'e1' }], lastCheck: null, due: true } };
     mount('/admin/today/tools');
-    expect(await screen.findByRole('button', { name: /Truck check/ })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /Truck check/ }));
+    expect(screen.getByText('/admin/dispatch?tab=truck&check=1')).toBeInTheDocument();
     cleanup();
     mount('/admin/today');
     expect(await screen.findByText('Truck check due')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Check' })).toHaveAttribute('href', '/admin/today/truck-check');
+    expect(screen.getByRole('link', { name: 'Check' })).toHaveAttribute('href', '/admin/dispatch?tab=truck&check=1');
   });
 
   it('a route refresh re-reads the truck kit, so a stop added mid-day gets its tool line', async () => {
