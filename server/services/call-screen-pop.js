@@ -46,7 +46,7 @@ const parseMeta = (raw) => (raw && typeof raw === 'object' ? raw : (() => { try 
 const cleanText = (v, max = 160) => (v == null ? null : redactAccessCodes(scrubPans(String(v))).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max).trim() || null);
 const phoneLast10 = (raw) => { const d = String(raw || '').replace(/\D/g, ''); return d.length === 11 && d.startsWith('1') ? d.slice(1) : (d.length >= 10 ? d.slice(-10) : null); };
 const safeRead = (label, fn, fallback) => Promise.resolve().then(fn).catch((err) => { logger.warn(`[call-screen-pop] ${label} unreadable: ${Object(err).code || Object(err).name || 'error'}`); return fallback; });
-const formatAddress = (row) => (row ? cleanText([row.address_line1 || row.address, row.city, row.zip].map((s) => String(s || '').trim()).filter(Boolean).join(', '), 140) : null);
+const formatAddress = (row) => (row ? cleanText([row.address_line1 || row.address, row.address_line2, row.city, row.zip].map((s) => String(s || '').trim()).filter(Boolean).join(', '), 140) : null);
 
 function callStateOf(call, nowMs) {
   const meta = parseMeta(call.metadata);
@@ -80,7 +80,7 @@ async function resolveCallerIdentity(call, conn) {
         .where({ customer_id: customer.id, active: true })
         .orderBy('is_primary', 'desc')
         .limit(10)
-        .select('id', 'label', 'address_line1', 'city', 'zip', 'latitude', 'longitude', 'address_key'), []);
+        .select('id', 'label', 'address_line1', 'address_line2', 'city', 'zip', 'latitude', 'longitude', 'address_key'), []);
       const name = [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim() || 'Customer';
       return {
         caller_type: properties.length > 1 ? 'multi_property' : 'existing',
