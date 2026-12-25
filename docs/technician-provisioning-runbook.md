@@ -120,7 +120,7 @@ completed through an emailed reset link.
    or by voice — not SMS/email that persists next to the address).
 2. First login forces them to set their own password before anything else
    works (the middleware 403s every API call until they do). Both entry
-   points lead to the same flow: `/admin/today` (and `/tech`, which now
+   points lead to the same flow: `/admin` (and `/tech`, which now
    redirects there) bounces unauthenticated visitors to the shared
    `/admin/login`, and logging in there with the temporary
    password discards the session and routes to the reset screen, which
@@ -128,12 +128,12 @@ completed through an emailed reset link.
    password from that link and log in again. This is the deliberate
    forced-reset flow — do not hand-edit it.
 3. Install the **Waves Admin** iPhone app on their company/work iPhone
-   (see **Phone app setup** below) and have them sign in to `/admin/today`.
+   (see **Phone app setup** below) and have them sign in. It opens on Schedule.
    Push notifications and location are enabled during first launch.
 
 ### Phone app setup (Day-1 onboarding)
 
-Phone installation is a Day-1 onboarding step handled here — `/admin/today`
+Phone installation is a Day-1 onboarding step handled here — Waves Admin
 does not show an in-app Safari "Add to Home Screen" banner (owner
 2026-12-19), so new hires are not steered into a browser shortcut instead
 of the native app.
@@ -145,9 +145,9 @@ of the native app.
    - Install **Waves Admin** onto the iPhone (Xcode or TestFlight), open it,
      and allow **Location** and **Notifications** on first launch.
    - Sign in with their company Google account (or email + password + two-step
-     code); technicians land directly on `/admin/today`.
+     code); technicians land directly on Schedule.
 2. **Temporary Safari fallback (only before the native app is installed):**
-   - Open `https://portal.wavespestcontrol.com/admin/today` in iOS Safari.
+   - Open `https://portal.wavespestcontrol.com/admin` in iOS Safari.
    - Tap the **Share** button (square with up arrow), choose **Add to Home
      Screen**, and open the saved icon to sign in once.
    - Switch to the native **Waves Admin** iPhone app before solo routes so
@@ -251,8 +251,8 @@ Gate off: the card is hidden and nothing is logged.
 
 ## What the account can do
 
-A technician logs in to the admin app and lands on `/admin/today`; `/tech`
-is retired and redirects there. What the role may reach is an allow-list in
+A technician logs in to the admin app and lands on Schedule; `/tech`
+is retired and redirects into the admin app. What the role may reach is an allow-list in
 `server/middleware/technician-scope.js`: their own schedule and visits,
 timesheet and mileage, texts with customers on their own visits, promises,
 protocols, the knowledge base, equipment and inventory stock reads, and the

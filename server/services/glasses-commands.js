@@ -140,7 +140,7 @@ function answerOf(handler, req) {
 async function tellLimitReached() {
   await require('./admin-alert-compose').raiseAdminAlert('llm_cost', {
     area: 'System', action: 'use the phone for long glasses questions', why: `this month's $${Spend.MONTHLY_LIMIT_USD} for the glasses is nearly used`, severity: 'needs-you',
-    link: '/admin/today', subject: { type: 'check', id: 'glasses-commands-limit' }, doneWhen: 'spend_reviewed', who: 'person',
+    link: '/admin/dispatch', subject: { type: 'check', id: 'glasses-commands-limit' }, doneWhen: 'spend_reviewed', who: 'person',
   }, { detail: 'Long answers from the glasses are off until next month. Short commands (move, book, stock, gate codes) still work, and Ask Waves on the phone is not affected.',
     dedupeKey: `glasses-commands-limit:${etDateString(new Date()).slice(0, 7)}` })
     .catch((err) => logger.warn(`[glasses-commands] limit notice not saved (${err.code || err.name || 'error'})`));

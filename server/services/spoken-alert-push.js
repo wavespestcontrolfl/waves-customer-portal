@@ -8,6 +8,7 @@
 const db = require('../models/db');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { countLine } = require('./spoken-alert-words');
+const { NOTICES_URL } = require('./field-links');
 
 const PREFERENCE_KEY = 'spoken_alert';
 const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -40,7 +41,7 @@ const speakingPhones = async (technicianId) => (await isOn(technicianId) ? phone
 async function sendSpoken(technicianId, { id, sentences, items, sentAt, validUntilMs, atStop, offAtMs, isStillTrue, isInTime }) {
   const push = require('./push-notifications');
   const notification = {
-    title: 'Waves', body: countLine(items), url: '/admin/today', tag: 'waves-spoken', silent: true,
+    title: 'Waves', body: countLine(items), url: NOTICES_URL, tag: 'waves-spoken', silent: true,
     expiresAt: new Date(validUntilMs).toISOString(),
     speak: {
       v: 1, id, sentAt: sentAt.getTime(), exp: Math.floor(validUntilMs / 1000), atStop,

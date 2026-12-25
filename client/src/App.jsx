@@ -17,6 +17,7 @@ import { useGlassSurface } from './glass/glass-engine';
 import Icon from './components/Icon';
 import CustomerDialogHost from './components/brand/CustomerDialogHost';
 import TechPortalRedirect from './components/tech/TechPortalRedirect';
+import { TECHNICIAN_HOME } from './lib/fieldView';
 
 const TODAY_ESTIMATE_PREFILL_KEYS = [
   'customerId', 'customerName', 'customerPhone', 'customerEmail',
@@ -27,7 +28,7 @@ function TodayEstimateRedirect() {
   const outlet = useOutletContext() || {};
   const location = useLocation();
   const isAdmin = outlet.techRole === 'admin';
-  if (!isAdmin) return <Navigate to="/admin/today" replace />;
+  if (!isAdmin) return <Navigate to={TECHNICIAN_HOME} replace />;
   const incoming = new URLSearchParams(location.search);
   const forwarded = new URLSearchParams();
   forwarded.set('tab', incoming.get('estimateId') && !incoming.get('editEstimateId') ? 'estimates' : 'new');
