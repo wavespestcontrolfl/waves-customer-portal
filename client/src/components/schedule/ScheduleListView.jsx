@@ -3,9 +3,7 @@ import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ClipboardList } from 'lucide-react';
 import { Badge, Button, SearchInput, cn, useConfirmDialog } from '../ui';
-import MobileListFilters from '../admin/MobileListFilters';
 import { TierMark } from '../admin/TierShield';
-import useIsMobile from '../../hooks/useIsMobile';
 import { addETDays, etDateString } from '../../lib/timezone';
 import { useBulkSlotConflicts } from './useSlotConflicts';
 import { fetchSeriesMovePreview, isCollectivePreview } from './seriesMove';
@@ -161,31 +159,6 @@ function ListFilterFields({ filters, setFilter, technicians }) {
   );
 }
 
-const PHONE_SORTS = [
-  ['scheduledDate:asc', 'Date, earliest first'], ['scheduledDate:desc', 'Date, latest first'],
-  ['customerName:asc', 'Customer, A to Z'], ['customerName:desc', 'Customer, Z to A'],
-  ['serviceType:asc', 'Service, A to Z'], ['serviceType:desc', 'Service, Z to A'],
-  ['technicianName:asc', 'Tech, A to Z'], ['technicianName:desc', 'Tech, Z to A'],
-  ['status:asc', 'Status, A to Z'], ['status:desc', 'Status, Z to A'],
-  ['estimatedPrice:asc', 'Price, low to high'], ['estimatedPrice:desc', 'Price, high to low'],
-];
-
-function PhoneListControls({ filters, setFilter, technicians, activeCount, onClear, sort, onSort }) {
-  return (
-    <MobileListFilters searchLabel="Search" search={filters.search} onSearchChange={(value) => setFilter('search', value)}
-      activeFilterCount={activeCount} onClearFilters={onClear}>
-      <ListFilterFields filters={filters} setFilter={setFilter} technicians={technicians} />
-      <label className="flex flex-col gap-0.5">
-        <span className="text-14 text-zinc-500 font-medium">Sort this page</span>
-        <select value={sort} onChange={(e) => onSort(...e.target.value.split(':'))}
-          className="min-h-11 text-16 px-2 py-1.5 border-hairline border-zinc-300 rounded-sm">
-          {PHONE_SORTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
-      </label>
-    </MobileListFilters>
-  );
-}
-
 function BulkActionFields({
   technicians, bulkAction, bulkTechId, setBulkTechId, bulkDate, setBulkDate, bulkNotify, setBulkNotify,
   bulkWaiveCardHoldFee, setBulkWaiveCardHoldFee, bulkPrepaidAmount, setBulkPrepaidAmount, bulkPrepaidMethod, setBulkPrepaidMethod,
@@ -261,13 +234,12 @@ function BulkNotices({ bulkAction, bulkDate, bulkConflicts, bulkCancelPlanNotice
   );
 }
 
-// Stays in view while a phone's cards scroll under it.
 function BulkBar({ count, busy, listReady, onApply, onClear, fields, notices }) {
   const { bulkAction, setBulkAction, setBulkWaiveCardHoldFee, setBulkNotify, bulkDate, bulkPrepaidAmount } = fields;
   const missingValue = (bulkAction === 'reschedule' && !bulkDate) || (bulkAction === 'mark_prepaid' && !bulkPrepaidAmount);
   return (
     <div role="group" aria-label="Bulk actions"
-      className="sticky -top-4 z-10 flex flex-wrap items-center gap-2 px-3 py-2 bg-zinc-900 text-white rounded-sm text-14 md:static">
+      className="flex flex-wrap items-center gap-2 px-3 py-2 bg-zinc-900 text-white rounded-sm text-14">
       <span className="u-nums font-medium">{count} selected</span>
       <span className="text-zinc-500">·</span>
       <select value={bulkAction}
@@ -289,61 +261,6 @@ function BulkBar({ count, busy, listReady, onApply, onClear, fields, notices }) 
       <button type="button" onClick={onClear} className="min-h-11 px-2 text-14 text-white">Clear</button>
       <BulkNotices {...notices} />
     </div>
-  );
-}
-
-function PhoneVisitCard({ service: s, selected, onToggle, onEdit, onViewCustomer }) {
-  const time = [s.windowStart, s.windowEnd].filter(Boolean).map(fmtTime).join('–');
-  const when = [fmtDate(s.scheduledDate), time].filter(Boolean).join(' · ');
-  return (
-    <li className={cn('flex gap-1 rounded-md border-hairline border-solid border-zinc-200 bg-white p-2', selected && 'bg-zinc-50')}>
-      {onToggle && (
-        <label className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center">
-          <input type="checkbox" checked={selected} onChange={() => onToggle(s.id)}
-            aria-label={`Select ${s.customerName || 'Unassigned'}, ${when}`} className="h-5 w-5 accent-[color:var(--waves-ocean)]" />
-        </label>
-      )}
-      <div className="min-w-0 flex-1 cursor-pointer px-1 [&_button]:min-h-11 [&_button]:min-w-11" onClick={() => onEdit?.(s)}>
-        <ListCustomer service={s} onViewCustomer={onViewCustomer} onEdit={onEdit} />
-        <div className="text-14 text-zinc-900">{s.serviceType}</div>
-        <div className="text-14 u-nums text-zinc-500">{when} · {s.technicianName || 'No tech'}</div>
-        <div className="mt-1 flex flex-wrap items-center gap-2">
-          <StatusBadge status={s.status} />
-          {isPrepaid(s) && <Badge tone="neutral">Prepaid</Badge>}
-          {s.estimatedPrice != null && <span className="ml-auto text-14 font-medium u-nums text-zinc-900">${s.estimatedPrice.toFixed(2)}</span>}
-        </div>
-      </div>
-    </li>
-  );
-}
-
-function PhoneVisitCards({ status, onRetry, rows, selected, onToggle, all, onEdit, onViewCustomer }) {
-  if (status.loading) return <p className="py-8 text-center text-14 text-zinc-500">Loading…</p>;
-  if (status.loadError) return (
-    <div className="py-8 text-center text-14">
-      <div role="alert" className="mb-3 text-alert-fg">Failed to load appointments</div>
-      <Button density="comfortable" onClick={onRetry}>Retry</Button>
-    </div>
-  );
-  return (
-    <>
-      <div className="flex min-h-11 items-center justify-between gap-2 text-14 text-zinc-500">
-        {onToggle && rows.length > 0 && (
-          <label className="flex min-h-11 cursor-pointer items-center gap-3 pl-5 text-zinc-900">
-            <input type="checkbox" checked={all.checked} onChange={all.onToggle} className="h-5 w-5 accent-[color:var(--waves-ocean)]"
-              ref={node => { if (node) node.indeterminate = all.some && !all.checked; }} />
-            Select all on this page
-          </label>
-        )}
-        <span className="ml-auto u-nums">{status.total} results</span>
-      </div>
-      {rows.length === 0 && <p className="py-8 text-center text-14 text-zinc-500">No appointments match your filters</p>}
-      <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label="Appointments">
-        {rows.map((s) => (
-          <PhoneVisitCard key={s.id} service={s} selected={selected.has(s.id)} onToggle={onToggle} onEdit={onEdit} onViewCustomer={onViewCustomer} />
-        ))}
-      </ul>
-    </>
   );
 }
 
@@ -386,11 +303,9 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
   const [sortCol, setSortCol] = useState('scheduledDate');
   const [sortDir, setSortDir] = useState('asc');
 
-  const isMobile = useIsMobile();
-  const defaultFilters = useMemo(() => ({
+  const [filters, setFilters] = useState(() => ({
     from: etDateString(), to: etDateString(addETDays(new Date(), 30)), status: '', techId: '', prepaid: '', search: '',
-  }), []);
-  const [filters, setFilters] = useState(defaultFilters);
+  }));
   const setFilter = (key, value) => { setFilters((prev) => ({ ...prev, [key]: value })); setPage(1); };
   const [bulkAction, setBulkAction] = useState('');
   const [bulkTechId, setBulkTechId] = useState('');
@@ -656,21 +571,14 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
   return (
     <div className="flex flex-col gap-3">
       {confirmDialog}
-      {isMobile ? (
-        <PhoneListControls filters={filters} setFilter={setFilter} technicians={technicians}
-          activeCount={Object.keys(filters).filter((key) => key !== 'search' && filters[key] !== defaultFilters[key]).length}
-          onClear={() => { setFilters((prev) => ({ ...defaultFilters, search: prev.search })); setPage(1); }}
-          sort={`${sortCol}:${sortDir}`} onSort={(col, dir) => { setSortCol(col); setSortDir(dir); }} />
-      ) : (
-        <div className="flex flex-wrap items-end gap-2 px-1">
-          <ListFilterFields filters={filters} setFilter={setFilter} technicians={technicians} />
-          <div className="w-full md:w-52">
-            <SearchInput aria-label="Search" value={filters.search} onChange={e => setFilter('search', e.target.value)} />
-          </div>
-          <div className="flex-1" />
-          {!loading && !loadError && <span className="text-14 text-zinc-500 u-nums self-end pb-1.5">{total} results</span>}
+      <div className="flex flex-wrap items-end gap-2 px-1">
+        <ListFilterFields filters={filters} setFilter={setFilter} technicians={technicians} />
+        <div className="w-52">
+          <SearchInput aria-label="Search" value={filters.search} onChange={e => setFilter('search', e.target.value)} />
         </div>
-      )}
+        <div className="flex-1" />
+        {!loading && !loadError && <span className="text-14 text-zinc-500 u-nums self-end pb-1.5">{total} results</span>}
+      </div>
 
       {/* Bulk actions toolbar */}
       {canBulk && selected.size > 0 && (
@@ -687,17 +595,8 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
         />
       )}
 
-      {isMobile && (
-        <PhoneVisitCards
-          status={{ loading, loadError, total }} onRetry={() => fetchList(pendingSaveRef.current)}
-          rows={sorted} selected={selected} onToggle={canBulk ? toggleSelect : null}
-          all={{ checked: allVisibleSelected, some: someVisibleSelected, onToggle: toggleAll }}
-          onEdit={onEdit} onViewCustomer={onViewCustomer}
-        />
-      )}
-
       {/* Table */}
-      {!isMobile && <div className="overflow-x-auto">
+      <div className="overflow-x-auto">
         <table className="w-full border-collapse min-w-[700px]">
           <thead>
             <tr>
@@ -775,7 +674,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
             })}
           </tbody>
         </table>
-      </div>}
+      </div>
 
       {/* Pagination */}
       {total > 50 && (

@@ -93,18 +93,7 @@ describe('DispatchPageV2 message in place (Phase 1)', () => {
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('scrollTo', vi.fn());
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
-    vi.stubGlobal('fetch', vi.fn(async (url) => {
-      if (String(url).includes('/admin/schedule/week')) {
-        return {
-          ok: true,
-          json: async () => ({
-            services: [STOP_FULL],
-            days: [{ date: '2026-09-12', services: [STOP_FULL] }],
-          }),
-        };
-      }
-      return { ok: true, json: async () => ({ alerts: [] }) };
-    }));
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ alerts: [] }) })));
   });
 
   afterEach(() => {
@@ -116,7 +105,7 @@ describe('DispatchPageV2 message in place (Phase 1)', () => {
     document.body.style.position = '';
   });
 
-  it('day list Message opens CustomerSmsPanel as a sheet in place for admin without navigating away', async () => {
+  it('Text opens CustomerSmsPanel as a sheet in place for admin without navigating away', async () => {
     adminFetch.mockImplementation(async (url) => {
       if (url.startsWith('/admin/schedule?date=')) {
         return { date: '2026-09-12', services: [STOP_FULL], technicians: [], products: [], types: [] };
@@ -133,7 +122,7 @@ describe('DispatchPageV2 message in place (Phase 1)', () => {
     });
 
     renderDispatch({ role: 'admin' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Message Avery Sample' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Text Avery Sample' }));
 
     const dialog = await screen.findByRole('dialog', { name: 'Messages with Avery Sample' });
     expect(dialog).toHaveAttribute('data-layout', 'sheet');
@@ -145,27 +134,6 @@ describe('DispatchPageV2 message in place (Phase 1)', () => {
       '/admin/communications/messages/read',
       expect.objectContaining({ method: 'POST' }),
     ));
-  });
-
-  it('week list Message opens CustomerSmsPanel as a sheet in place without navigating away', async () => {
-    adminFetch.mockImplementation(async (url) => {
-      if (url.startsWith('/admin/schedule?date=')) {
-        return { date: '2026-09-12', services: [], technicians: [], products: [], types: [] };
-      }
-      if (url === '/admin/customers/11111111-1111-4111-8111-111111111111/comms?limit=100') {
-        return { comms: [] };
-      }
-      return { products: [] };
-    });
-
-    renderDispatch({ role: 'admin' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Week', exact: true }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Message Avery Sample' }));
-
-    const dialog = await screen.findByRole('dialog', { name: 'Messages with Avery Sample' });
-    expect(dialog).toHaveAttribute('data-layout', 'sheet');
-    expect(screen.getByText('9:00–10:00 AM · 123 Palm Ave, Bradenton')).toBeInTheDocument();
-    expect(screen.getByTestId('location')).toHaveTextContent('/admin/dispatch?date=2026-09-12');
   });
 
   it('detail sheet Message saves a dirty note first, closes the detail sheet, and opens the SMS sheet in place', async () => {
@@ -236,7 +204,7 @@ describe('DispatchPageV2 message in place (Phase 1)', () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Message Avery Sample' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Text Avery Sample' }));
     expect(await screen.findByText('Dog is inside')).toBeInTheDocument();
     const urls = adminFetch.mock.calls.map(([u]) => u);
     expect(urls).toContain('/admin/communications/log?customerId=11111111-1111-4111-8111-111111111111&limit=100');
@@ -246,7 +214,7 @@ describe('DispatchPageV2 message in place (Phase 1)', () => {
     expect(urls.some((u) => u === '/admin/communications/messages/read')).toBe(false);
   });
 
-  it('preserves Message button eligibility: hides when no phone, and hides for technician without customerId', async () => {
+  it('preserves Text button eligibility: hides when no phone, and hides for technician without customerId', async () => {
     adminFetch.mockImplementation(async (url) => {
       if (url.startsWith('/admin/schedule?date=')) {
         return {
@@ -261,15 +229,15 @@ describe('DispatchPageV2 message in place (Phase 1)', () => {
     });
 
     const { unmount } = renderDispatch({ role: 'technician' });
-    expect(await screen.findByRole('button', { name: 'Message Avery Sample' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Message No Phone Customer' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Message Phone Only Customer' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Text Avery Sample' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Text No Phone Customer' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Text Phone Only Customer' })).not.toBeInTheDocument();
     unmount();
 
     renderDispatch({ role: 'admin' });
-    expect(await screen.findByRole('button', { name: 'Message Avery Sample' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Message No Phone Customer' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Message Phone Only Customer' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Text Avery Sample' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Text No Phone Customer' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Text Phone Only Customer' })).toBeInTheDocument();
   });
 
   it('buildScheduleMessageTarget returns null (openCustomerMessages no-ops) when phone is missing or technician lacks customerId', () => {
@@ -307,10 +275,10 @@ describe('DispatchPageV2 message in place (Phase 1)', () => {
     });
 
     renderDispatch({ role: 'admin' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Message Avery Sample' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Text Avery Sample' }));
     const box = await screen.findByLabelText(/Message to Avery Sample/);
     fireEvent.change(box, { target: { value: 'On my way in 10' } });
-    // Triggering a re-render via day/week switch or refresh leaves the draft intact.
+    // A re-render leaves the draft intact.
     expect(box).toHaveValue('On my way in 10');
     await act(async () => {});
     expect(screen.getByRole('dialog', { name: 'Messages with Avery Sample' })).toBeInTheDocument();

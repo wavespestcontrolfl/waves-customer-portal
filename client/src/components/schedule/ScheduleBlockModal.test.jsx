@@ -102,6 +102,57 @@ describe("ScheduleBlockModal", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  const STOP = { id: "svc-1", technicianId: STAFF[1].id, status: "confirmed", windowStart: "09:00", windowEnd: "10:00:00" };
+  const visit = (windowStart, windowEnd, more) => ({ ...STOP, id: windowStart, windowStart, windowEnd, ...more });
+  it.each([
+    ["when the stop ends", STOP, [], "10:00", "10:30"],
+    ["after its length when no end is saved", { ...STOP, windowEnd: null, estimatedDuration: 75 }, [], "10:15", "10:45"],
+    ["after a longer service at the same stop, and the visits right behind it", STOP,
+      [visit("10:30", "11:30"), visit("09:00", "10:30"), visit("11:30", "12:00", { technicianId: STAFF[0].id }), visit("11:30", "12:00", { status: "completed" })], "11:30", "12:00"],
+    ["after a visit nobody has yet", STOP, [visit("10:15", "11:00", { technicianId: null })], "11:00", "11:30"],
+    ["at the open hour that was tapped", { openHour: "15:00", technicianId: STAFF[1].id }, [], "15:00", "15:30"],
+    ["at the end of the day", { ...STOP, windowEnd: "23:45" }, [], "23:45", "23:59"],
+  ])("opened from a stop, it starts %s, with that stop's technician", async (_, stop, others, start, end) => {
+    global.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ blocks: [], staff: STAFF }) });
+    render(
+      <ScheduleBlockModal open onClose={() => {}} defaultDate="2026-12-15" technicians={STAFF} stop={stop} visits={[stop, ...others]} />,
+    );
+    await screen.findByText("No upcoming schedule blocks.");
+    const typed = ["Who", "Date", "Start (ET)", "End (ET)"].map((label) => screen.getByLabelText(label).value);
+    expect(typed).toEqual([STAFF[1].id, "2026-12-15", start, end]);
+  });
+
+  it("from a stop nobody has, it offers the free half hour of whoever is picked, until a time is typed", async () => {
+    global.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ blocks: [], staff: STAFF }) });
+    const stop = { ...STOP, technicianId: null };
+    render(
+      <ScheduleBlockModal open onClose={() => {}} defaultDate="2026-12-15" stop={stop} visits={[stop, visit("10:00", "11:00", { technicianId: STAFF[0].id })]} />,
+    );
+    const field = (label) => screen.getByLabelText(label);
+    const times = () => [field("Start (ET)").value, field("End (ET)").value];
+    await waitFor(() => expect(field("Who").value).toBe(STAFF[0].id));
+    expect(times()).toEqual(["11:00", "11:30"]);
+    fireEvent.change(field("Who"), { target: { value: STAFF[1].id } });
+    expect(times()).toEqual(["10:00", "10:30"]);
+    fireEvent.change(field("End (ET)"), { target: { value: "13:00" } });
+    fireEvent.change(field("Who"), { target: { value: STAFF[0].id } });
+    expect(times()).toEqual(["10:00", "13:00"]);
+  });
+
+  it("never starts in the past, and names someone who still works here", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-15T15:20:00Z") }); // 10:20 AM in Florida
+    global.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ blocks: [], staff: STAFF }) });
+    render(<ScheduleBlockModal open onClose={() => {}} defaultDate="2026-12-15" technicians={STAFF} stop={{ ...STOP, technicianId: "left" }} />);
+    await screen.findByText("No upcoming schedule blocks.");
+    expect(screen.getByLabelText("Start (ET)").value).toBe("10:30");
+    await waitFor(() => expect(screen.getByLabelText("Who").value).toBe(STAFF[0].id));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Meeting" } });
+    global.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ block: { id: "b1", title: "Meeting" } }) });
+    fireEvent.click(screen.getByRole("button", { name: "Block Time & Set Alert" }));
+    await waitFor(() => expect(JSON.parse(global.fetch.mock.calls.at(-1)[1].body).technician_id).toBe(STAFF[0].id));
+    vi.useRealTimers();
+  });
+
   it("displays a 409 overlap error clearly", async () => {
     global.fetch
       .mockResolvedValueOnce({ ok: true, json: async () => ({ blocks: [] }) })

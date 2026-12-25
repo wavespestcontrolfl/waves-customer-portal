@@ -2,7 +2,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router-dom';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DispatchPageV2 from './DispatchPageV2';
 import { adminFetch } from '../../utils/admin-fetch';
@@ -20,11 +20,7 @@ vi.mock('../../components/schedule/TimeGridDays', () => ({
 }));
 vi.mock('../../components/schedule/MobileDispatchList', async (original) => ({
   ...await original(),
-  default: ({ mode, services = [] }) => (
-    <div data-testid={`mobile-${mode}`}>
-      {mode === 'day' ? services.map((s) => s.customerName).join(', ') : 'Mobile week'}
-    </div>
-  ),
+  default: ({ services = [] }) => <div data-testid="mobile-day">{services.map((s) => s.customerName).join(', ')}</div>,
 }));
 vi.mock('../../hooks/useFeatureFlag', () => ({
   useFeatureFlag: () => false,
@@ -97,10 +93,10 @@ describe('DispatchPageV2 offline day-view fallback', () => {
     expect(screen.queryByTestId('week-grid')).not.toBeInTheDocument();
   });
 
-  it('switches mobile week view back to day view when offline fallback activates', async () => {
+  it('switches the desktop week back to day view when offline fallback activates', async () => {
     const today = etDateString();
     seedStaffSession();
-    stubViewport(true);
+    stubViewport(false);
     let offline = false;
     vi.mocked(adminFetch).mockImplementation(async (path) => {
       if (offline) throw new TypeError('Failed to fetch');
@@ -121,16 +117,13 @@ describe('DispatchPageV2 offline day-view fallback', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByTestId('mobile-day')).toHaveTextContent('Today Live');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Week' }));
-    expect(await screen.findByTestId('mobile-week')).toBeInTheDocument();
+    expect(await screen.findByTestId('week-grid')).toBeInTheDocument();
 
     offline = true;
     window.dispatchEvent(new Event('online'));
 
     expect(await screen.findByTestId('dispatch-offline-banner')).toBeInTheDocument();
-    expect(screen.getByTestId('mobile-day')).toHaveTextContent('Today Live');
-    expect(screen.queryByTestId('mobile-week')).not.toBeInTheDocument();
+    expect(screen.getByTestId('day-grid')).toHaveTextContent('Today Live');
+    expect(screen.queryByTestId('week-grid')).not.toBeInTheDocument();
   });
 });

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The late line's Message on the phone day list: what the text says, and that nothing is sent by opening it.
+// The late line's Text on the phone day list: what the text says, and that nothing is sent by opening it.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
@@ -75,7 +75,7 @@ async function tapLate(beforeTap = () => {}) {
       </Routes>
     </MemoryRouter>,
   );
-  const button = await screen.findByRole('button', { name: 'Message customer about running late' });
+  const button = await screen.findByRole('button', { name: 'Text customer about running late' });
   beforeTap();
   fireEvent.click(button);
 }
@@ -110,7 +110,7 @@ it('never replaces another customer opened while the late text was still loading
   }];
   let finish;
   await tapLate(() => { holdDay = new Promise((resolve) => { finish = resolve; }); });
-  fireEvent.click(screen.getByRole('button', { name: /^Message( Blake Sample)?$/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Text Blake Sample' }));
   expect(await screen.findByRole('textbox', { name: 'Message to Blake Sample' })).toHaveValue('');
   await act(async () => { finish(); await holdDay; });
   await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 50); }); });
@@ -118,11 +118,11 @@ it('never replaces another customer opened while the late text was still loading
   expect(screen.queryByRole('textbox', { name: 'Message to Avery Sample' })).toBeNull();
 });
 
-it('works the same on an assigned stop, whose row then has no second Message button', async () => {
+it('works the same on an assigned stop, whose row then has no second Text button', async () => {
   day = { ...LATE, technicianId: 'tech-1' };
   await tapLate();
   const card = document.querySelector('[data-place-id]').closest('section');
-  expect(within(card).getAllByRole('button', { name: /^Message/ })).toHaveLength(1);
-  expect(within(card).getByRole('button', { name: 'Message customer about running late' })).toBeInTheDocument();
+  expect(within(card).getAllByRole('button', { name: /^Text/ })).toHaveLength(1);
+  expect(within(card).getByRole('button', { name: 'Text customer about running late' })).toBeInTheDocument();
   expect((await screen.findByRole('textbox', { name: 'Message to Avery Sample' })).value).toContain('about 4 hours 10 minutes behind');
 });

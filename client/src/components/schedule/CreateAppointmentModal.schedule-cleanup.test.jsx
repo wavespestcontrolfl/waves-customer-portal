@@ -94,6 +94,19 @@ describe('CreateAppointmentModal schedule cleanup', () => {
     localStorage.clear();
   });
 
+  it('offers Block, which leaves this form, only until something is chosen', async () => {
+    installFetch();
+    const onBlockTime = vi.fn();
+    const props = { defaultDate: '2026-12-04', reminderConfig: { isAdmin: true, request: vi.fn(async () => ({})), onBlockTime }, onClose: vi.fn(), onCreated: vi.fn() };
+    const { unmount } = render(<CreateAppointmentModal {...props} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Block' }));
+    expect(onBlockTime).toHaveBeenCalledTimes(1);
+    unmount();
+    render(<CreateAppointmentModal {...props} defaultCustomer={CUSTOMER} />);
+    expect(await screen.findByRole('tab', { name: 'Reminder / Drive-By' })).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: 'Block' })).toBeNull();
+  });
+
   it('hides Appointment discount behind a button on a single-service booking until clicked', async () => {
     render(
       <CreateAppointmentModal
