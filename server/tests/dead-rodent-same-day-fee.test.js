@@ -124,9 +124,7 @@ describe('review round 1', () => {
 
   test('the accept route asks before it writes anything', () => {
     const src = require('node:fs').readFileSync(require.resolve('../routes/estimate-public'), 'utf8');
-    const check = src.indexOf('paymentMethodPreference, serviceMode: preflightServiceMode }');
-    expect(check).toBeGreaterThan(0);
-    expect(check).toBeLessThan(src.indexOf('buildEstimateInvoiceModeDraft({', src.indexOf('const invoiceDraft')));
+    expect(src).toMatch(/serviceMode: preflightServiceMode \}\);\n\s+if \(treatTodayMultiHourErr\) return res[\s\S]*const invoiceDraft = buildEstimateInvoiceModeDraft\(/);
   });
 
   test('the office books one visit at the full price, never the fee as a second service', () => {
