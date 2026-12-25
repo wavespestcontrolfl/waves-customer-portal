@@ -9,7 +9,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { ChevronDown } from 'lucide-react';
 import { HoldUntilFresh, usePhoneListPosition } from '../../hooks/usePhoneListReturn';
 import { canMarkEnRoute, canRescheduleVisit, compactDayStop } from './visitActions';
-import { Badge, buttonStyles } from '../ui';
+import { Badge, buttonStyles, cn } from '../ui';
 import { TierMark } from '../admin/TierShield';
 import { serviceColor } from '../../lib/service-colors';
 import { isETToday } from '../../lib/timezone';
@@ -808,7 +808,7 @@ export default function MobileDispatchList({ date, outlet, place, dayReady = tru
   const shown = (dayReady && !offlineSnapshotAt) || held;
   usePhoneListPosition(outlet, 'schedule', place, shown, { date });
   return (
-    <HoldUntilFresh held={held}><div className="bg-white [&_button]:appearance-none" data-compact-day={day.compactDay}>
+    <HoldUntilFresh held={held}><div className={cn(!day.compactDay && 'bg-white', '[&_button]:appearance-none')} data-compact-day={day.compactDay}>
       <DaySegment {...day} dateStr={date} onReschedule={shown ? onReschedule : undefined} />
     </div></HoldUntilFresh>
   );

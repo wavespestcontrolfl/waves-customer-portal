@@ -868,9 +868,9 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
         secondaryActiveKey: activeTab,
         onSecondaryChange: setTab,
         secondaryAriaLabel: "Gate codes view",
-        actions: [{ label: "+ New gate code", onClick: () => { closeForms(); setCreatingNew(true); }, disabled: busyKey !== "" }],
+        actions: [{ label: "New", onClick: () => { closeForms(); setCreatingNew(true); }, disabled: busyKey !== "" }],
       })}
-    <UiSurface density="comfortable" className="p-3 sm:p-4">
+    <UiSurface density="comfortable" className="min-h-full pb-36 md:pb-6">
       <GateCodesSearch showSearch={showSearch} search={search} onSearchChange={setSearch} toast={toast} />
 
       <NewGateCodeDialog

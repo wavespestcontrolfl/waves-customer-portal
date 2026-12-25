@@ -182,6 +182,7 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/tax/ReturnTab.jsx',
   'pages/admin/tax/SalesTaxTab.jsx',
   'pages/admin/RecruitingPage.jsx',
+  'pages/admin/ReportArchivePanel.jsx',
   'pages/admin/service-library/CatalogList.jsx',
   'pages/admin/service-library/CatalogTab.jsx',
   'pages/admin/service-library/DiscountList.jsx',
