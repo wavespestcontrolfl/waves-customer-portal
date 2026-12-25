@@ -175,6 +175,45 @@ it('closed while it is saving: the board is read again all the same', async () =
   expect(onChanged).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  ['Mark out', () => {}, false, 'Mark out'],
+  ['Returned', () => out(), true, 'Returned'],
+])('%s was saved but could not be read again: the card says it is not up to date, with Retry', async (button, before, outToday, still) => {
+  before();
+  render(section({ out_today: outToday }));
+  await screen.findByRole('button', { name: button });
+  answers.read = () => { throw refusal(500, 'Request failed'); };
+  tap(button);
+  if (!outToday) await answer(button);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Out today is not up to date.');
+  expect(screen.getByRole('button', { name: still })).toBeEnabled();
+  expect(onChanged).toHaveBeenCalledTimes(1);
+  answers.read = () => now;
+  tap('Retry');
+  await screen.findByRole('button', { name: outToday ? 'Mark out' : 'Returned' });
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('a failed read keeps what was typed, and says nothing where it is switched off', async () => {
+  const { rerender } = render(section());
+  await form();
+  fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Car trouble' } });
+  answers.read = () => { throw refusal(500, 'Request failed'); };
+  rerender(section({ out_today: undefined }));
+  await screen.findByRole('alert');
+  expect(screen.getByLabelText('Note')).toHaveValue('Car trouble');
+  cleanup();
+  answers.read = () => ({ enabled: false });
+  const off = render(section());
+  await waitFor(() => expect(calls('read').length).toBeGreaterThan(2));
+  answers.read = () => { throw refusal(500, 'Request failed'); };
+  const asked = calls('read').length;
+  off.rerender(section({ out_today: true }));
+  await waitFor(() => expect(calls('read').length).toBeGreaterThan(asked));
+  await act(async () => {});
+  expect(off.container).toBeEmptyDOMElement();
+});
+
 it('says so when it did not load, with Retry', async () => {
   answers.read = () => { throw refusal(500, 'Request failed'); };
   render(section());

@@ -97,8 +97,12 @@ export default function OutToday({ tech, onChanged }) {
     return () => window.removeEventListener(TECH_OUT_ALERTS_EVENT, onNews);
   }, [id, read]);
 
-  if (failed && !data) return <ActionFeedback error onRetry={read}>Out today did not load.</ActionFeedback>;
-  if (!data?.enabled) return null;
-  if (!data.absence) return <MarkOut tech={tech} read={read} onChanged={onChanged} />;
-  return <IsOut tech={tech} absence={data.absence} canAssign={data.auto_move_enabled} read={read} onChanged={onChanged} />;
+  if (data ? !data.enabled : !failed) return null;
+  const Card = data?.absence ? IsOut : MarkOut;
+  return (
+    <div className="space-y-3">
+      {failed && <ActionFeedback error onRetry={read}>{data ? 'Out today is not up to date.' : 'Out today did not load.'}</ActionFeedback>}
+      {data && <Card tech={tech} absence={data.absence} canAssign={data.auto_move_enabled} read={read} onChanged={onChanged} />}
+    </div>
+  );
 }
