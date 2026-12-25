@@ -107,36 +107,33 @@ function resolveWeekAutopayFromResult(service, paymentMethodsResult) {
   }, methods);
 }
 
-function emptyWeekBatches(absentTechs) {
+function emptyWeekBatches() {
   return {
     addonsByServiceId: new Map(), projectCompletionContextByServiceId: new Map(), deferredPrepayCustomerIds: null,
     checkoutInvoicesResult: { ok: true, value: new Map() }, prepaidAppliedSet: new Set(),
     paymentMethodsResult: { ok: true, value: new Map() }, resolveOpenInvoices: async () => zeroOpenInvoiceFacts(),
     weekKeyByCatalogId: new Map(), weekPointerByKey: new Map(), weekPointerLookupFailed: false,
-    absentTechs, paymentMethodsLoaderForGap: () => new Map(),
+    paymentMethodsLoaderForGap: () => new Map(),
     monthlyDuesResult: { ok: true, value: { resolve: () => false } },
     monthlyDuesPromise: Promise.resolve({ resolve: () => false }),
   };
 }
 
 async function loadWeekViewBatches(opts) {
-  const { db, services, traceGateOn, dateFrom, dateTo, weekDates, now = new Date() } = opts;
+  const { db, services, traceGateOn, weekDates, now = new Date() } = opts;
   const allServices = Array.isArray(services) ? services : [];
-  if (!allServices.length) {
-    return emptyWeekBatches(settledOr(await settledCall(() => opts.absentTechDays(db, { dateFrom, dateTo })), null));
-  }
+  if (!allServices.length) return emptyWeekBatches();
   const allServiceIds = allServices.map((s) => s.id);
   const uniqueCustomerIds = [...new Set(allServices.map((s) => s.customer_id).filter(Boolean))];
   const monthlyCustomerIds = monthlyMembershipCustomerIds(allServices);
-  const duesMonthKeys = duesMonthKeysForDates(now, weekDates || [dateFrom, dateTo]);
+  const duesMonthKeys = duesMonthKeysForDates(now, weekDates);
   const cap = effectivePoolConcurrency(db, WEEK_POOL_CONCURRENCY);
-  const [addonsResult, deferredPrepayResult, checkoutInvoicesResult, paymentMethodsResult, openCandidatesResult, absentResult] = await runBoundedPool(cap, [
+  const [addonsResult, deferredPrepayResult, checkoutInvoicesResult, paymentMethodsResult, openCandidatesResult] = await runBoundedPool(cap, [
     () => settledCall(() => opts.loadAddonsByServiceId(allServiceIds)),
     () => settledCall(() => opts.deferredPrepayHoldCustomerIds(db, uniqueCustomerIds)),
     () => settledCall(() => opts.loadBatchCheckoutInvoices(allServiceIds)),
     () => settledCall(() => loadBatchStripePaymentMethods(db, uniqueCustomerIds)),
     () => settledCall(() => loadOpenSelfPayCandidateCustomerIds(uniqueCustomerIds, { db })),
-    () => settledCall(() => opts.absentTechDays(db, { dateFrom, dateTo })),
   ]);
   const addonsByServiceId = settledOr(addonsResult, new Map());
   // Separate phase so nested pools (projectCompletionContext & monthlyDues) never compete inside Phase 1.
@@ -159,7 +156,6 @@ async function loadWeekViewBatches(opts) {
     checkoutInvoicesResult, prepaidAppliedSet: settledOr(prepaidResult, new Set()),
     paymentMethodsResult, resolveOpenInvoices: makeWeekOpenInvoiceResolver(db, openCandidatesResult),
     weekKeyByCatalogId: addonCatalog.weekKeyByCatalogId, weekPointerByKey: addonCatalog.weekPointerByKey, weekPointerLookupFailed: addonCatalog.weekPointerLookupFailed,
-    absentTechs: settledOr(absentResult, null),
     monthlyDuesResult,
     monthlyDuesPromise,
     paymentMethodsLoaderForGap: () => { if (!paymentMethodsResult.ok) throw paymentMethodsResult.error; return paymentMethodsResult.value; },

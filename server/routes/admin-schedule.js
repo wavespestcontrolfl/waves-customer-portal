@@ -8318,22 +8318,18 @@ router.get('/week', async (req, res, next) => {
       weekKeyByCatalogId,
       weekPointerByKey,
       weekPointerLookupFailed,
-      absentTechs,
       monthlyDuesPromise,
       paymentMethodsLoaderForGap,
     } = await loadWeekViewBatches({
       db,
       services: allServices,
       traceGateOn,
-      dateFrom: weekDates[0],
-      dateTo: weekDates[weekDates.length - 1],
       weekDates,
       now: weekNow,
       loadAddonsByServiceId,
       loadProjectCompletionContextByServiceId,
       loadBatchCheckoutInvoices,
       deferredPrepayHoldCustomerIds: AnnualPrepayRenewals.deferredPrepayHoldCustomerIds,
-      absentTechDays,
     });
 
     for (const { dateStr, dayOfWeek, dayNum } of calendarDays) {
@@ -8620,15 +8616,6 @@ router.get('/week', async (req, res, next) => {
       for (const day of days) day.rainChance = null;
     }
 
-    // Techs marked out per day, so the mobile week list offers no open hour
-    // the booking check would refuse. Unreadable = nothing hidden.
-    if (absentTechs) {
-      for (const day of days) {
-        const suffix = `:${day.date}`;
-        day.outTechIds = [...absentTechs].filter((k) => k.endsWith(suffix)).map((k) => k.slice(0, -suffix.length));
-      }
-    }
-
     // The neighborhood's pinned gate per visit, as the day feed carries it
     // (owner 2026-10-24, #6653): the mobile dispatch list and appointment
     // sheet route Directions through it before the house. One lookup for the
@@ -8639,12 +8626,9 @@ router.get('/week', async (req, res, next) => {
 
     await attachScheduleFeedExtras(req, days.flatMap((day) => day.services));
     sanitizeTechScheduleRows(req, days.flatMap((day) => day.services));
-    // Coworker absences are the office's view; the caller's own stays.
-    if (isTechnicianRequest(req)) for (const day of days) if (day.outTechIds) day.outTechIds = day.outTechIds.filter((id) => id === req.technicianId);
-    await require('../services/scheduling/schedule-feed-reminders').attachWeekRemindersAndBlocks({ conn: db, days, req });
     await require('../services/community-gates').recheckTechWeekGateGuidance(db, req, weekGateVisits, days);
     await recheckTechWeekNotesAndAlerts(db, req, days, weekTechAlertCandidates);
-    res.json({ startDate, days, visitCloseout: visitCloseoutEnabled, bookingHours: require('../services/scheduling/policy').schedulingPolicyForDisplay() });
+    res.json({ startDate, days, visitCloseout: visitCloseoutEnabled });
   } catch (err) { next(err); }
 });
 
