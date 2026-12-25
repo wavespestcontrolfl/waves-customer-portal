@@ -165,7 +165,10 @@ async function confirmationSent(conn, { id, callId }) {
   // One a person confirmed, edited or reopened stays theirs to close.
   if (!commitment || !call || commitment.human_state) return false;
   const proof = await resolveFulfillment(conn, { ...commitment, kind: 'send_appointment_confirmation' }, call);
-  return Boolean(proof);
+  if (!proof) return false;
+  // With PROMISE_EVIDENCE_CLOSE off the ledger also answers with a text still waiting to go out: only a sent one counts here.
+  if (proof.record_type !== 'sms_log') return true;
+  return Boolean(await conn('sms_log').where({ id: proof.record_id }).whereIn('status', ['sent', 'delivered']).first('id'));
 }
 
 async function withoutConfirmationTexts(conn, open, { forTechnician }) {

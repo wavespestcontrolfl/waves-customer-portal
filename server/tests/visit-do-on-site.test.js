@@ -29,6 +29,15 @@ test('the combined service says its own prices, and a visit booked under the old
   expect(labels(doOnSiteRows(dead({ service_type: 'Dead Rodent Removal & Odor Treatment' }), said(null)))).toEqual(['Price', 'Ask first', 'Photos']);
 });
 
+test('with new quotes turned off, a booked visit keeps every row and asks the office for the price', () => {
+  process.env.GATE_DEAD_ANIMAL_REMOVAL = 'false';
+  try {
+    const rows = doOnSiteRows(dead(), said(SMELL));
+    expect(labels(rows)).toEqual(['Where', 'Price', 'Ask first', 'Photos']);
+    expect(rows[1].text).toBe('None on this visit. Get it from the office and say it before starting.');
+  } finally { process.env.GATE_DEAD_ANIMAL_REMOVAL = 'true'; }
+});
+
 test('a price on the visit, or a free recheck, shows no price row', () => {
   for (const estimated_price of ['299.00', '0.00']) expect(labels(doOnSiteRows(dead({ estimated_price }), said(null)))).toEqual(['Ask first', 'Photos']);
 });

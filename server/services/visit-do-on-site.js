@@ -8,6 +8,7 @@
  */
 const { rodent } = require('../config/protocols.json');
 const { DEAD_RODENT_NAMES, deadRodentKeyForText } = require('./pricing-engine/dead-rodent-lines');
+const { deadAnimalRemovalLive } = require('../config/feature-gates');
 const { RENTER_VISIT_NOTE } = require('./call-renter-booking');
 
 const MAX_ROWS = 5;
@@ -37,6 +38,8 @@ function placeRow(x, { mayShow, why }) {
 // Only while the visit has no price at all: a free recheck is $0, and a price on the visit already shows under Collect.
 function priceRow(svc, serviceKey) {
   if (svc.estimated_price != null) return null;
+  // The gate stops new quotes only: a visit already booked keeps its rows, and the office has the price.
+  if (!deadAnimalRemovalLive()) return { label: 'Price', text: 'None on this visit. Get it from the office and say it before starting.' };
   const { priceDeadAnimalRemoval } = require('./pricing-engine/service-pricing');
   const sanitation = serviceKey === 'rodent_dead_animal_sanitation' ? 'light' : undefined;
   const [easy, attic] = ['reachable', 'attic'].map((tier) => priceDeadAnimalRemoval({ tier, sanitation }).price);
