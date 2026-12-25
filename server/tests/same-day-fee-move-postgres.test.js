@@ -75,6 +75,21 @@ postgres('same-day fee comes off a moved visit (migrated PostgreSQL)', () => {
     await expect(trx.transaction((inner) => inner('scheduled_services').where({ id: visitId }).update({ scheduled_date: '2099-08-05' }))).rejects.toMatchObject({ code: 'WVFEE' });
   });
 
+  const link = {
+    visit_billing_dispositions: (invoiceId) => trx('visit_billing_dispositions').insert({ scheduled_service_id: visitId, disposition: 'billed_elsewhere', invoice_id: invoiceId }),
+    visit_completion_packet_items: async (invoiceId) => {
+      const [stop] = await trx('service_visits').insert({ customer_id: customerId, scheduled_date: '2099-08-04', stop_base_key: 'fixture', created_by: 'test' }).returning('id');
+      const [packet] = await trx('visit_completion_packets').insert({ visit_id: stop.id, idempotency_key: randomUUID(), request_hash: 'h', payload: '{}' }).returning('id');
+      await trx('visit_completion_packet_items').insert({ packet_id: packet.id, scheduled_service_id: visitId, derived_idempotency_key: randomUUID(), invoice_id: invoiceId });
+    },
+  };
+
+  test.each([['visit_billing_dispositions'], ['visit_completion_packet_items']])('so does a combined invoice linked to another visit, found through %s', async (table) => {
+    const [{ id: invoiceId }] = await invoice('sent', { scheduled_service_id: null }).returning('id');
+    await link[table](invoiceId);
+    await expect(trx.transaction((inner) => inner('scheduled_services').where({ id: visitId }).update({ scheduled_date: '2099-08-05' }))).rejects.toMatchObject({ code: 'WVFEE' });
+  });
+
   test.each([['void'], ['paid']])('a %s invoice does not', async (status) => {
     await invoice(status);
     expect(await visit({ scheduled_date: '2099-08-05' })).toMatchObject({ price: 594, fee: null });

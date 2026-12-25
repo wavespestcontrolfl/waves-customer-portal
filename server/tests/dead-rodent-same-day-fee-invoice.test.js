@@ -87,9 +87,14 @@ test.each([
   expect(Number(invoice.total)).toBe(75);
 });
 
-test('a combined invoice splits the fee out of the visit that holds it', () => {
-  expect(require('fs').readFileSync(require.resolve('../services/visit-completion-invoice'), 'utf8'))
-    .toMatch(/billed\.flatMap\(\(\{ member, lineItems: own \}\) => splitSameDayFee\(own, \{ amount: member\.same_day_fee, total: member\.estimated_price \}\)\)/);
+test('each visit on a combined invoice brings its own fee line, whichever visit the invoice is linked to', async () => {
+  const visit = { ...VISIT, estimated_price: '669.00', status: 'completed' };
+  setup({ visit });
+  const { buildMemberLines } = require('../services/visit-completion-invoice');
+  const lines = jest.spyOn(InvoiceService, 'buildLineItemsForScheduledService').mockResolvedValue({ lineItems: [line(669)] });
+  const built = await buildMemberLines({ ...visit, create_invoice_on_complete: true }, { id: 'c1', billing_mode: 'one_time' }, db, null);
+  lines.mockRestore();
+  expect(built.lineItems.map((l) => [l.description, l.unit_price])).toEqual([['Dead Rodent Removal & Sanitation', 594], ['Same-Day Service Fee', 75]]);
 });
 
 test('an office edit cannot discount the fee either: a credit past the work, or one put on the fee line', async () => {
