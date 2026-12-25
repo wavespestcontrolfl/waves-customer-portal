@@ -32,6 +32,7 @@ import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot"
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import PageSwipe from "../../components/admin/PageSwipe";
 import { UiSurface } from "../../components/ui";
+import useIsMobile from "../../hooks/useIsMobile";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import useTechScoreboardAvailability from "../../hooks/useTechScoreboardAvailability";
 import { getAdminUser } from "../../lib/adminAuth";
@@ -49,7 +50,7 @@ const TruckPage = lazyPanel(() => import("./TruckPage"));
 const SopsPage = lazyPanel(() => import("./SopsPage"));
 const NeighborhoodGateCodesPage = lazyPanel(() => import("./NeighborhoodGateCodesPage"));
 
-const ScheduleFollowUps = lazyPanel(() => import("./DispatchPageV2").then((m) => ({ default: m.ScheduleFollowUps })));
+const FollowUpsPage = lazyPanel(() => import("./FollowUpsPage"));
 
 const TAB_KEY = "tab";
 const TABS = {
@@ -101,9 +102,10 @@ const HUB_PAGES = {
   [TABS.PROTOCOLS]: SopsPage,
 };
 
-function DispatchTabContent({ calendarRef, onToday, tab, checking, handleOpenCloseout, setOpenCreateHandler, renderHeader, isAdmin }) {
+function DispatchTabContent({ calendarRef, onToday, tab, followUps, checking, handleOpenCloseout, setOpenCreateHandler, renderHeader, isAdmin }) {
   const HubPage = HUB_PAGES[tab];
   if (HubPage) return <HubPage renderHubHeader={renderHeader} isAdmin={isAdmin} />;
+  if (followUps) return <FollowUpsPage />;
   if (tab === TABS.BOARD) return <DispatchBoardPage onOpenCloseout={handleOpenCloseout} />;
   if (checking) return <p role="status" className="p-4 text-14">Loading scoreboard…</p>;
   const Panel = PLAIN_PANELS[tab];
@@ -118,20 +120,55 @@ function DispatchTabContent({ calendarRef, onToday, tab, checking, handleOpenClo
   );
 }
 
-// Where a saved link to a page that moved goes. The last two are the office's.
+// Where a saved link to a page that moved goes. The last one is the office's.
 function movedTo(params, isAdmin) {
   const tab = params.get(TAB_KEY);
   if (tab === "resources") return <AdminTabRedirect to="/admin/dispatch" tab={TABS.PROTOCOLS} />;
-  if (!isAdmin) return null;
-  if (tab === "automation") return <AdminTabRedirect to="/admin/agents" tab="dispatch" />;
-  if (tab === TABS.SCHEDULE && ["follow-ups", "on-hold"].includes(params.get("view"))) {
-    return (
-      <Suspense fallback={<div role="status">Loading follow-ups…</div>}>
-        <ScheduleFollowUps />
-      </Suspense>
-    );
-  }
+  if (isAdmin && tab === "automation") return <AdminTabRedirect to="/admin/agents" tab="dispatch" />;
   return null;
+}
+
+// Only the original Schedule link can launch a visit or booking action. `view`, `tech` and a link to one SOP belong to one tab.
+function withoutLink(params) {
+  const next = new URLSearchParams(params);
+  for (const key of ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId",
+    "appointment", "moveVisit", "completeService", "completeSheet", "onSiteMinutes", "neighborhood", "tech", ...SOP_LINK_PARAMS]) next.delete(key);
+  return next;
+}
+
+// Schedule's second row, for the office: the calendar (on a phone, one day) and what still has to be settled. Older links say `on-hold`.
+function useScheduleViews(shown) {
+  const [params, setParams] = useSearchParams();
+  const phone = useIsMobile();
+  if (!shown) return {};
+  const followUps = ["follow-ups", "on-hold"].includes(params.get("view"));
+  const onSecondaryChange = (key) => {
+    const next = withoutLink(params);
+    if (key === "follow-ups") next.set("view", key);
+    setParams(next, { replace: true });
+  };
+  return {
+    followUps,
+    header: {
+      secondarySections: [{ key: "calendar", label: phone ? "Day" : "Calendar" }, { key: "follow-ups", label: "Follow-ups" }],
+      secondaryActiveKey: followUps ? "follow-ups" : "calendar",
+      secondaryAriaLabel: "Schedule view",
+      onSecondaryChange,
+      ...(followUps && { actions: [] }),
+    },
+  };
+}
+
+// The header of every Schedule tab. Creating an appointment is office-only on the server; a technician adds a reminder here instead.
+function ScheduleHeader({ isAdmin, activeKey, openCreate, actions, ...own }) {
+  const create = { label: isAdmin ? "Add Appointment" : "Add Reminder", icon: CalendarPlus, onClick: openCreate, disabled: !openCreate };
+  return (
+    <div className="shrink-0">
+      <AdminCommandHeader title="Schedule" icon={CalendarDays} activeKey={activeKey} ariaLabel="Schedule section"
+        navGridClassName={isAdmin ? "grid-cols-7" : "grid-cols-5"} {...own}
+        actions={actions || (activeKey === TABS.SCHEDULE ? [create] : [])} />{" "}
+    </div>
+  );
 }
 
 // Loaded only when a tapped phone alert asks for the cards.
@@ -180,6 +217,7 @@ export default function AdminDispatchPage() {
   const verifiedRole = useOutletContext()?.user?.role || getAdminUser()?.role;
   const isAdmin = verifiedRole === "admin";
   const { tabList, tab, checking } = useScheduleTabs(isAdmin, searchParams);
+  const { followUps, header } = useScheduleViews(isAdmin && tab === TABS.SCHEDULE);
   const calendarRef = useRef(null);
   const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
   const [visitMoves, setVisitMoves] = useState(0);
@@ -187,10 +225,7 @@ export default function AdminDispatchPage() {
   const setTab = (nextTab) => {
     // A reply being sent from FieldNotices holds the section, as the shell holds its own links.
     if (nextTab === tab || fieldBusy) return;
-    const next = new URLSearchParams(searchParams);
-    // Only the original Schedule link can launch a visit or booking action. `view`, `tech` and a link to one SOP belong to one tab.
-    for (const key of ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId",
-      "appointment", "moveVisit", "completeService", "completeSheet", "onSiteMinutes", "neighborhood", "tech", ...SOP_LINK_PARAMS]) next.delete(key);
+    const next = withoutLink(searchParams);
     next.set(TAB_KEY, nextTab);
     setSearchParams(next, { replace: true });
   };
@@ -225,21 +260,8 @@ export default function AdminDispatchPage() {
   const destination = movedTo(searchParams, isAdmin);
   if (destination) return destination;
 
-  const renderHeader = (gateCodes = {}) => (
-    <div className="shrink-0">
-      <AdminCommandHeader
-        title="Schedule" icon={CalendarDays}
-        sections={tabList}
-        activeKey={tab} onSectionChange={setTab}
-        ariaLabel="Schedule section"
-        navGridClassName={isAdmin ? "grid-cols-7" : "grid-cols-5"}
-        {...gateCodes}
-        // Creating an appointment is office-only on the server; a technician adds a reminder here instead.
-        actions={gateCodes.actions || (tab === TABS.SCHEDULE
-          ? [{ label: isAdmin ? "Add Appointment" : "Add Reminder", icon: CalendarPlus, onClick: openCreate, disabled: !openCreate }]
-          : [])}
-      />{" "}
-    </div>
+  const renderHeader = (own = header) => (
+    <ScheduleHeader isAdmin={isAdmin} sections={tabList} activeKey={tab} onSectionChange={setTab} openCreate={openCreate} {...own} />
   );
   const ownsHeader = !HUB_PAGES[tab];
 
@@ -248,7 +270,7 @@ export default function AdminDispatchPage() {
       className={`flex flex-col max-w-[1300px] mx-auto ${SHELL_HEIGHT_CLASS[tab]}`}
     ><MobileActionScope>
       {ownsHeader && renderHeader()}{" "}
-      <AboveTab role={verifiedRole} tab={tab} today={today} onToday={onToday} onVisitMoved={() => setVisitMoves((n) => n + 1)} />
+      <AboveTab role={verifiedRole} tab={followUps ? null : tab} today={today} onToday={onToday} onVisitMoved={() => setVisitMoves((n) => n + 1)} />
       <div
         aria-label="Schedule content"
         className="flex-1 min-h-0 flex flex-col"
@@ -264,7 +286,7 @@ export default function AdminDispatchPage() {
           <DispatchTabContent
             key={visitMoves}
             calendarRef={calendarRef} onToday={onToday}
-            tab={tab}
+            tab={tab} followUps={followUps}
             checking={checking}
             handleOpenCloseout={handleOpenCloseout}
             setOpenCreateHandler={setOpenCreateHandler}
