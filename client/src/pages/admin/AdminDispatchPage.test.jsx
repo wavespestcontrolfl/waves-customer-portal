@@ -86,7 +86,7 @@ vi.mock("./DispatchBoardPage", () => ({
 vi.mock("./FollowUpsPage", () => ({ default: () => <div>Office follow-ups</div> }));
 
 vi.mock("./DispatchPageV2", () => ({
-  default: ({ activeTab, onToday }) => <><div>Dispatch workspace: {activeTab}</div><button onClick={() => onToday([{ id: "visit-1" }])}>Route read</button></>,
+  default: ({ onToday }) => <><div>Dispatch workspace: calendar</div><button onClick={() => onToday([{ id: "visit-1" }])}>Route read</button></>,
 }));
 
 vi.mock("./AutoDispatchPage", () => ({
@@ -163,13 +163,13 @@ describe("AdminDispatchPage", () => {
 
   it("goes from the calendar to Follow-ups and back, and a visit's link stays behind", async () => {
     renderSchedule("/admin/dispatch?tab=schedule&date=2026-12-22&appointment=visit-1");
-    expect(await screen.findByText("Dispatch workspace: board")).toBeVisible();
+    expect(await screen.findByText("Dispatch workspace: calendar")).toBeVisible();
     expect(screen.getByRole("button", { name: "Calendar" })).toHaveAttribute("aria-current", "page");
     fireEvent.click(screen.getByRole("button", { name: "Follow-ups" }));
     expect(await screen.findByText("Office follow-ups")).toBeVisible();
     expect(screen.getByTestId("location-search").textContent).toBe("/admin/dispatch?tab=schedule&date=2026-12-22&view=follow-ups");
     fireEvent.click(screen.getByRole("button", { name: "Calendar" }));
-    expect(await screen.findByText("Dispatch workspace: board")).toBeVisible();
+    expect(await screen.findByText("Dispatch workspace: calendar")).toBeVisible();
     expect(screen.getByTestId("location-search").textContent).toBe("/admin/dispatch?tab=schedule&date=2026-12-22");
   });
 
@@ -183,7 +183,7 @@ describe("AdminDispatchPage", () => {
   it("gives a technician no second row, and a saved link to it opens their route", async () => {
     localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
     renderSchedule("/admin/dispatch?tab=schedule&view=follow-ups");
-    expect(await screen.findByText("Dispatch workspace: board")).toBeVisible();
+    expect(await screen.findByText("Dispatch workspace: calendar")).toBeVisible();
     expect(screen.queryByText("Office follow-ups")).toBeNull();
     expect(screen.queryByRole("navigation", { name: "Schedule view" })).toBeNull();
   });

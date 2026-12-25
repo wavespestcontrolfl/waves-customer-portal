@@ -139,7 +139,6 @@ import RoutedFastSheet from "../../components/tech/RoutedFastSheet";
 import { shortAddress } from "../tech/visitBrief";
 import { serviceWindowLabel } from "../tech/routeStops";
 import { lawnSheetService } from "../tech/lawnSheetService";
-import { requestDispatchSync } from "../../lib/dispatchSync";
 
 // Tap-only sheets, modals, and secondary tabs stay out of the initial Schedule
 // bundle so today's stops paint without parsing 2+ MB of dialogs first.
@@ -159,7 +158,6 @@ const ProtocolPanel = lazyPanel(
   () => import("./SchedulePage").then((m) => ({ default: m.ProtocolPanel })),
   { dialog: "Treatment protocol" },
 );
-const ProtocolGlancePanel = lazyPanel(() => import("../../components/protocols/ProtocolGlancePanel"));
 const BaseMobileAppointmentDetailSheet = lazyPanel(
   () => import("../../components/schedule/ScheduleVisitSheet"),
   { dialog: "Appointment details" },
@@ -390,8 +388,6 @@ function slotDurationMinutes(start, end) {
 }
 
 
-const NO_SCHEDULE_ACTIONS = new URLSearchParams();
-
 // The signed-in user scopes the Fast Complete attempts this device saves, as
 // Tech Home scopes them (staffIdForDevice), so either page finds them: the
 // profile AdminLayout verified, the stored copy only as a fallback (a failed
@@ -507,9 +503,8 @@ function phoneStopActions({ compactDay, services, date, stopMenuService, technic
   return { visit, technicians: office ? technicians : [], onEnRoute: !office || isToday(date) || !canMarkEnRoute(visit) ? null : onEnRoute, onRefresh };
 }
 
-function DispatchDateControls({ date, dateHeader, setDate, activeTab, viewMode,
-  setViewMode, isMobile, shiftDate, onAppointment, children }) {
-  if (isMobile) return activeTab === "board" && <PhoneScheduleDay date={date} onSelect={setDate} onAppointment={onAppointment} />;
+function DispatchDateControls({ date, dateHeader, setDate, viewMode, setViewMode, isMobile, shiftDate, onAppointment, children }) {
+  if (isMobile) return <PhoneScheduleDay date={date} onSelect={setDate} onAppointment={onAppointment} />;
   const arrow = "min-w-11 min-h-11 px-3 waves-seg-btn rounded-sm text-14 u-focus-ring";
   return (
     <>
@@ -522,16 +517,12 @@ function DispatchDateControls({ date, dateHeader, setDate, activeTab, viewMode,
         )}
         {children}
       </div>
-      {activeTab === "board" && (
-        <div className="max-w-md mx-auto mb-4">
-          <ScheduleClientSearch onSelect={onAppointment} />
-        </div>
-      )}
-      {activeTab === "board" && (
-        <div className="flex justify-center mb-4">
-          <ViewModeSelectorV2 viewMode={viewMode} onViewModeChange={setViewMode} />
-        </div>
-      )}
+      <div className="max-w-md mx-auto mb-4">
+        <ScheduleClientSearch onSelect={onAppointment} />
+      </div>
+      <div className="flex justify-center mb-4">
+        <ViewModeSelectorV2 viewMode={viewMode} onViewModeChange={setViewMode} />
+      </div>
     </>
   );
 }
@@ -545,8 +536,8 @@ function ScheduleBlockButton({ verifiedRole, onClick }) {
   );
 }
 
-function RainOutRouteButton({ verifiedRole, enabled, activeTab, viewMode, onClick }) {
-  if (verifiedRole !== "admin" || enabled !== true || activeTab !== "board" || viewMode !== "day") return null;
+function RainOutRouteButton({ verifiedRole, enabled, viewMode, onClick }) {
+  if (verifiedRole !== "admin" || enabled !== true || viewMode !== "day") return null;
   return (
     <Button density="comfortable" variant="primary" className="min-h-11" onClick={onClick}>
       Rain-Out Route
@@ -701,15 +692,15 @@ function PendingSchedule({ date, outlet, day, onToday }) {
 
 // `fresh`: the day on screen came from the server. `held`: a phone shows the last
 // copy of that day, with its actions locked, until the server answers.
-function dayStateOf({ data, date, loading, error, offlineSnapshotAt, isMobile, isReferencePanel }) {
+function dayStateOf({ data, date, loading, error, offlineSnapshotAt, isMobile }) {
   const shown = data?.date === date && !error;
-  return { shown, fresh: shown && !loading && !offlineSnapshotAt, ready: shown && !loading, held: Boolean(isMobile && !isReferencePanel && loading && shown) };
+  return { shown, fresh: shown && !loading && !offlineSnapshotAt, ready: shown && !loading, held: Boolean(isMobile && loading && shown) };
 }
 
-// Remember the calendar while the parent renders Board or Protocols. An
+// Remember the calendar while the parent renders another tab. An
 // incoming visit link still takes precedence, even for the same URL date.
 // The phone shows one day (owner 2026-12-24); the other views are the computer's.
-function useScheduleCalendar(activeTab, params, calendarRef, place, isMobile) {
+function useScheduleCalendar(params, calendarRef, place, isMobile) {
   const linkedDate = params.get("date");
   const validDate = /^\d{4}-\d{2}-\d{2}$/.test(linkedDate || "");
   const [saved] = useState(() => {
@@ -726,7 +717,7 @@ function useScheduleCalendar(activeTab, params, calendarRef, place, isMobile) {
   useLayoutEffect(() => {
     if (calendarRef) calendarRef.current = { date, mode, linkedDate };
   }, [calendarRef, date, mode, linkedDate]);
-  return { date, setDate, viewMode: activeTab === "board" && !isMobile ? mode : "day", setViewMode };
+  return { date, setDate, viewMode: isMobile ? "day" : mode, setViewMode };
 }
 
 function useScheduleCustomer(isAdminRole) {
@@ -763,24 +754,17 @@ function useDispatchStaff(outlet) {
   return [staff, ref];
 }
 
-export default function DispatchPageV2({
-  activeTab: requestedTab = "board",
-  calendarRef,
-  setOpenCreateHandler,
-  onToday,
-} = {}) {
+export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onToday } = {}) {
   const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
   const outlet = useOutletContext();
   const place = usePhoneListReturn(outlet, "schedule");
   const feedbackRetryEnabled = searchParams.get("feedback") === "1";
-  const activeTab = requestedTab === "schedule" ? "board" : requestedTab;
-  const scheduleParams = activeTab === "board" ? searchParams : NO_SCHEDULE_ACTIONS;
   // Day view layout: Grid (time grid) or Route (stop list per technician).
   const [dayLayout, setDayLayout] = useDayLayout();
   const [remindersState, setRemindersState] = useState({ reminders: [], active: [], busyId: null, onStatusChange: null });
   const [editingReminder, setEditingReminder] = useState(null);
-  const { date, setDate, viewMode, setViewMode } = useScheduleCalendar(activeTab, searchParams, calendarRef, place, isMobile);
+  const { date, setDate, viewMode, setViewMode } = useScheduleCalendar(searchParams, calendarRef, place, isMobile);
   // Async refreshes may finish after the operator has moved to another day.
   // Keep the displayed date available to late modal callbacks and response
   // guards without tying fetchSchedule's identity to date changes.
@@ -1059,18 +1043,6 @@ export default function DispatchPageV2({
   // the list view re-verifies that row on the refresh it triggers, unlike
   // the generic key bumps for creates, completions and payments.
   const [lastSavedVisit, setLastSavedVisit] = useState(null);
-  const [syncing, setSyncing] = useState(false);
-  const [syncMsg, setSyncMsg] = useState("");
-  const syncContext = useRef(0);
-  useLayoutEffect(() => {
-    syncContext.current += 1;
-    setSyncMsg("");
-  }, [date, activeTab]);
-  useEffect(() => {
-    if (!syncMsg) return undefined;
-    const timer = setTimeout(() => setSyncMsg(""), 5000);
-    return () => clearTimeout(timer);
-  }, [syncMsg]);
   // Aggregated stats from TimeGridDays for the currently-visible range
   // (Day / 5-Day / Week). null until the grid mounts and emits the first
   // batch — at which point we use these for the centered stats row so the
@@ -1187,12 +1159,12 @@ export default function DispatchPageV2({
 
   // "From calls, not on the calendar" strip (GATE_CALL_HELD_VISIT). Fail-soft:
   // any error or an off gate leaves the list empty and the page unchanged.
-  // A new date, view or tab drops any pending Book it lookup with the old rows
+  // A new date or view drops any pending Book it lookup with the old rows
   // (a plain refresh of the same day does not).
-  useEffect(() => { bookHeldSeq.current += 1; }, [date, viewMode, activeTab]);
+  useEffect(() => { bookHeldSeq.current += 1; }, [date, viewMode]);
   useEffect(() => {
     // The strip is office-only: a technician login would only get a 403.
-    if (viewMode !== "day" || activeTab !== "board" || verifiedRole !== "admin") {
+    if (viewMode !== "day" || verifiedRole !== "admin") {
       setHeldVisits([]);
       return undefined;
     }
@@ -1209,13 +1181,13 @@ export default function DispatchPageV2({
       }
     })();
     return () => { cancelled = true; };
-  }, [date, viewMode, activeTab, scheduleRefreshKey, verifiedRole]);
+  }, [date, viewMode, scheduleRefreshKey, verifiedRole]);
 
   const hasScheduleError = Boolean(error);
   // Auto-Dispatch audit links open the existing appointment detail sheet.
   // Inspecting a move must never enter the completion or new-booking flows.
   const { arrival, closeArrival, missingVisit } = useVisitLink({
-    params: scheduleParams, setParams: setSearchParams, loading, data, date, viewMode, setDate, setViewMode, fetchDay: fetchSchedule, selected: ibSelectedService,
+    params: searchParams, setParams: setSearchParams, loading, data, date, viewMode, setDate, setViewMode, fetchDay: fetchSchedule, selected: ibSelectedService,
     onOpen: (visit, link) => (canOpenMoveLink(visit, {
       moveId: link.get("moveVisit"), targetDate: link.get("date"), dataDate: data.date, isAdminRole,
       offlineSnapshotAt, hasScheduleError, online: navigator.onLine,
@@ -1224,11 +1196,11 @@ export default function DispatchPageV2({
   });
 
   useEffect(() => {
-    const link = parseBookingLinkQuery(scheduleParams);
+    const link = parseBookingLinkQuery(searchParams);
     if (!link) return;
     setBookingLinkFailed(false);
     if (link.chooseTime && showNewAppt) {
-      setSearchParams(stripBookingLinkParams(scheduleParams), { replace: true });
+      setSearchParams(stripBookingLinkParams(searchParams), { replace: true });
       return;
     }
     let cancelled = false;
@@ -1248,17 +1220,17 @@ export default function DispatchPageV2({
       if (cancelled) return;
       if (!customer && (!link.bookFlag || link.chooseTime)) {
         setBookingLinkFailed(link.chooseTime);
-        setSearchParams(stripBookingLinkParams(scheduleParams), { replace: true });
+        setSearchParams(stripBookingLinkParams(searchParams), { replace: true });
         return;
       }
       setNewApptDefaults(buildBookingLinkDefaults(link, customer, ++bookLinkSeqRef.current));
       setShowNewAppt(true);
-      setSearchParams(stripBookingLinkParams(scheduleParams), { replace: true });
+      setSearchParams(stripBookingLinkParams(searchParams), { replace: true });
     })();
     return () => {
       cancelled = true;
     };
-  }, [scheduleParams, setSearchParams, showNewAppt]);
+  }, [searchParams, setSearchParams, showNewAppt]);
 
   // Book it: open the New appointment modal on the held day and time. The
   // customer is preloaded only when the call is linked to one (the short
@@ -1288,23 +1260,6 @@ export default function DispatchPageV2({
     await adminFetch(`/admin/schedule/held-visits/${encodeURIComponent(row.call_log_id)}/dismiss`, { method: "POST" });
     setHeldVisits((rows) => rows.filter((r) => r.call_log_id !== row.call_log_id)); setScheduleRefreshKey((k) => k + 1);
   }, []);
-
-  const syncDispatchAI = async () => {
-    const context = syncContext.current;
-    setSyncing(true);
-    setSyncMsg("");
-    try {
-      const d = await requestDispatchSync({
-        apiBase: API_BASE,
-        date,
-        token: localStorage.getItem("waves_admin_token"),
-      });
-      if (context === syncContext.current) setSyncMsg(d.message || `Synced ${d.bridge?.synced || 0} jobs from schedule`);
-    } catch (error) {
-      if (context === syncContext.current) setSyncMsg(error?.message || "Sync failed");
-    }
-    setSyncing(false);
-  };
 
   const handleStatusChange = useCallback((serviceId, newStatus) => {
     setData((prev) => {
@@ -1475,7 +1430,7 @@ export default function DispatchPageV2({
   }, [data?.visitCloseout, stationMapOff, stationSheetOn]);
 
   useCompleteServiceDeepLink({
-    searchParams: scheduleParams, setSearchParams, date, viewMode, setViewMode, setDate, data, loading, handleComplete, completedVisitOwesCompletion,
+    searchParams, setSearchParams, date, viewMode, setViewMode, setDate, data, loading, handleComplete, completedVisitOwesCompletion,
   });
 
   const closeProjectEditor = async () => {
@@ -1622,10 +1577,9 @@ export default function DispatchPageV2({
     else setDate(addMonthsISO(date, dir));
   }
 
-  const isReferencePanel = activeTab !== "board";
-  const onDayBoard = !isReferencePanel && viewMode === "day";
+  const onDayBoard = viewMode === "day";
   const phoneDay = isMobile && Boolean(verifiedRole) && onDayBoard;
-  const { shown, fresh, ready, held } = dayStateOf({ data, date, loading, error, offlineSnapshotAt, isMobile, isReferencePanel });
+  const { shown, fresh, ready, held } = dayStateOf({ data, date, loading, error, offlineSnapshotAt, isMobile });
   const dayReady = onDayBoard && ready;
   useTabReady("schedule", dayReady, !offlineSnapshotAt);
   const [lawnSaves, rereadChecks] = useReducer((n) => n + 1, 0);
@@ -1635,9 +1589,9 @@ export default function DispatchPageV2({
     ...service, readiness: readiness?.[service.id],
   })), [holds.day, readiness]);
   useKeepLastList(`day:${date}`, data, fresh);
-  if (loading && !isReferencePanel && !held)
+  if (loading && !held)
     return <PendingSchedule date={date} outlet={outlet} day={onDayBoard} onToday={() => setDate(formatDateISO(new Date()))} />;
-  if (error && !isReferencePanel) {
+  if (error) {
     if (isRateLimitError(error)) {
       return (
         <div className="py-16 text-center text-14 text-alert-fg">
@@ -1666,7 +1620,7 @@ export default function DispatchPageV2({
       </div>
     );
   }
-  if (!data && !isReferencePanel) return null;
+  if (!data) return null;
 
   const safeData = data || {};
   const services = dayServices;
@@ -1736,7 +1690,7 @@ export default function DispatchPageV2({
   // totals, and show nothing while those load or after a failed load
   // (statsAvailable). Month has its own summary; the phone shows its day's
   // totals in the status strip (dayPlan).
-  const totals = !isMobile && statsAvailable && activeTab === "board" && (
+  const totals = !isMobile && statsAvailable && (
     <ScheduleTotals range={range} finishTime={estFinishTime} showRevenue={isAdminRole} />
   );
 
@@ -1752,35 +1706,16 @@ export default function DispatchPageV2({
           <Button type="button" variant="ghost" density="comfortable" className="min-h-11" onClick={() => setBookingLinkFailed(false)}>Dismiss</Button>
         </div>
       </div>
-      {/* "↻ Sync AI Data" — right-aligned, only visible on non-board sub-tabs,
-          and only to an admin (POST /dispatch/sync is owner-only).
-          The Schedule h1 + "+ Add Appointment" pill that used to share this
-          row are now lifted into AdminDispatchPage so they sit above the
-          centered top-level tab pill. */}
-      {isReferencePanel && isAdminRole && (
-        <div className="hidden md:flex justify-end mb-4">
-          {" "}
-          <Button
-            variant="primary" density="comfortable"
-            onClick={syncDispatchAI}
-            disabled={syncing}
-          >
-            {syncing ? "Syncing…" : "↻ Sync AI Data"}
-          </Button>{" "}
-        </div>
-      )}
-
       {totals}
       <DispatchStagedHoldStrip {...holds.strip} />
       <StopScope offered={scoped.offered} scope={stopScope} onChange={setStopScope} />
       <DispatchDateControls date={date} dateHeader={dateHeader} setDate={setDate}
-        activeTab={activeTab} viewMode={viewMode} setViewMode={setViewMode}
+        viewMode={viewMode} setViewMode={setViewMode}
         isMobile={isMobile} shiftDate={shiftDate} onAppointment={handleClientSearchSelect}>
         <RainOutRouteButton verifiedRole={verifiedRole} enabled={safeData.rainoutBatchMover}
-          activeTab={activeTab} viewMode={viewMode} onClick={() => setShowBatchRainOut(true)} />
-        {!isReferencePanel && <ScheduleBlockButton verifiedRole={verifiedRole} onClick={() => setShowBlockModal(true)} />}
+          viewMode={viewMode} onClick={() => setShowBatchRainOut(true)} />
+        <ScheduleBlockButton verifiedRole={verifiedRole} onClick={() => setShowBlockModal(true)} />
       </DispatchDateControls>
-      {syncMsg && <div className="text-14 text-ink-secondary mb-2">{syncMsg}</div>}
       {showNewAppt && (
         <Suspense fallback={null}>
           <CreateAppointmentModal
@@ -1931,18 +1866,6 @@ export default function DispatchPageV2({
       )}
 
       {onDayBoard && verifiedRole === "admin" && <RecurringAlertsBannerV2 />}
-
-      {activeTab === "protocols" && (
-        <Suspense
-          fallback={
-            <div className="py-10 text-center text-14 text-ink-secondary">
-              Loading…
-            </div>
-          }
-        >
-          <ProtocolGlancePanel searchParams={searchParams} />
-        </Suspense>
-      )}
 
       {/* Board tab content */}
       {onDayBoard && (

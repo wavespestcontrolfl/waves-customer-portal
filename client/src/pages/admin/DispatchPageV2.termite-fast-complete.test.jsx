@@ -70,7 +70,7 @@ function mount(services, path = '/admin/dispatch?date=2026-09-12') {
       ? { products: [] }
       : { services, technicians: [], techSummary: [], products: [], types: [] }
   ));
-  return render(<MemoryRouter initialEntries={[path]}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  return render(<MemoryRouter initialEntries={[path]}><DispatchPageV2 /></MemoryRouter>);
 }
 
 beforeEach(() => {

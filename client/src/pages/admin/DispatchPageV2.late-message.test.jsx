@@ -68,7 +68,7 @@ async function tapLate(beforeTap = () => {}) {
     <MemoryRouter initialEntries={[`/admin/dispatch?date=${TODAY}`]}>
       <Routes>
         <Route element={<Outlet context={{ user }} />}>
-          <Route path="/admin/dispatch" element={<DispatchPageV2 activeTab="board" />} />
+          <Route path="/admin/dispatch" element={<DispatchPageV2 />} />
         </Route>
       </Routes>
     </MemoryRouter>,

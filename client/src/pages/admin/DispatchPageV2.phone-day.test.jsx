@@ -52,7 +52,7 @@ const ACTIVE_STOP = {
   propertyAlerts: [{ type: 'gate', text: 'Gate: #4812' }],
 };
 
-function renderPage({ role = 'technician', date = TODAY, activeTab = 'board', isMobile = true, onToday } = {}) {
+function renderPage({ role = 'technician', date = TODAY, isMobile = true, onToday } = {}) {
   mobileViewport = isMobile;
   localStorage.clear();
   const user = role ? { id: `staff-${role}`, role } : null;
@@ -61,7 +61,7 @@ function renderPage({ role = 'technician', date = TODAY, activeTab = 'board', is
     <MemoryRouter initialEntries={[`/admin/dispatch?date=${date}`]}>
       <Routes>
         <Route element={<Outlet context={user ? { user } : {}} />}>
-          <Route path="/admin/dispatch" element={<DispatchPageV2 activeTab={activeTab} onToday={onToday} />} />
+          <Route path="/admin/dispatch" element={<DispatchPageV2 onToday={onToday} />} />
         </Route>
       </Routes>
     </MemoryRouter>,
