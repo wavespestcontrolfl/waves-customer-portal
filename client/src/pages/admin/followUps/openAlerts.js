@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
-import { appointmentUrl } from '../../../components/schedule/visitActions';
+import { appointmentUrl, scheduleDayUrl } from '../../../components/schedule/visitActions';
 import { etDateString } from '../../../lib/timezone';
+import { alertKind, alertSays } from './alertWords';
 
 const dayOf = (value) => (value ? String(value).slice(0, 10) : null);
 
@@ -36,16 +37,38 @@ function toBook(alert) {
   };
 }
 
+// A route to review is about a technician's day, not one visit.
+const routeOf = ({ job_id: visitId, tech_name: name }, { date, techName }) => (
+  date && !visitId ? { day: date, technician: techName || name, href: scheduleDayUrl(date) } : {}
+);
+
+// The setup fee has no invoice yet: the office makes it on the customer's page. Everything else is about one invoice, visit or day.
+function toCheck(alert) {
+  const payload = alert.payload || {};
+  const visit = { ...visitOf(alert), ...routeOf(alert, payload) };
+  const customerId = visit.customerId || payload.customerId;
+  const customer = customerId && `/admin/customers?customerId=${encodeURIComponent(customerId)}`;
+  const { lines, invoice, links } = alertSays(alert.type, payload);
+  return {
+    ...visit, id: alert.id, kind: alertKind(alert.type), urgent: alert.severity === 'critical', lines, links,
+    href: invoice || (alert.type === 'setup_fee_office_billing' && customer) || visit.href || customer,
+  };
+}
+
 const TO_BOOK = ['follow_up_needed', 'visit_incomplete'];
+const FLAGGED = 'visit_not_closed_out';
+// These two ring while the day can still be saved, and close by themselves.
+const RINGING = ['tech_late', 'unassigned_overdue'];
 const soonest = (a, b) => String(a.due || a.day).localeCompare(String(b.due || b.day));
 
 /**
  * The office's open alerts by what is left to do. `flagged`: a visit nobody closed by the evening, or one marked as missed. `toBook`: a
- * visit that needs another one, unless that one is booked already.
+ * visit that needs another one, unless that one is booked already. `toCheck`: every other kind, also one this page does not know.
  */
 export default function openAlerts({ alerts = [] }) {
   return {
-    flagged: alerts.filter(({ type, job_status: status }) => type === 'visit_not_closed_out' && !CLOSED.includes(status)).map(flaggedVisit),
+    flagged: alerts.filter(({ type, job_status: status }) => type === FLAGGED && !CLOSED.includes(status)).map(flaggedVisit),
     toBook: alerts.filter(({ type, followup_settled: settled }) => TO_BOOK.includes(type) && !settled).map(toBook).sort(soonest),
+    toCheck: alerts.filter(({ type }) => ![FLAGGED, ...TO_BOOK, ...RINGING].includes(type)).map(toCheck),
   };
 }
