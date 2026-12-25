@@ -8279,6 +8279,10 @@ router.get('/techs/:id', requireAdmin, async (req, res, next) => {
 // Default ORDER BY created_at DESC (newest first) — that's the
 // dispatch board's primary read pattern. ?limit caps the result;
 // default 50, max 200 to keep payloads bounded if the table grows.
+// ?offset reads the pages after it (Schedule's Follow-ups reads them all).
+//
+// A follow_up_needed row also says when it is due and whether a visit is
+// already booked for it (services/followup-due-alerts.js, the bell's rules).
 //
 // Distinct from the dispatch:alert socket broadcast (PR #293):
 // broadcast carries the bare row at insert time (cheap, narrow);
@@ -8295,6 +8299,7 @@ router.get('/alerts', requireAdmin, async (req, res, next) => {
     const limit = Number.isFinite(requestedLimit)
       ? Math.min(Math.max(requestedLimit, 1), 200)
       : 50;
+    const offset = Math.max(Number.parseInt(req.query.offset, 10) || 0, 0);
 
     const q = db('dispatch_alerts as a')
       .leftJoin('technicians as t', 'a.tech_id', 't.id')
@@ -8318,6 +8323,8 @@ router.get('/alerts', requireAdmin, async (req, res, next) => {
         db.raw('COALESCE(s.service_address_city, c.city) as city'),
         db.raw('COALESCE(s.service_address_state, c.state) as state'),
         db.raw('COALESCE(s.service_address_zip, c.zip) as zip'),
+        's.customer_id',
+        's.status as job_status',
         's.service_type',
         's.scheduled_date',
         's.window_start',
@@ -8331,9 +8338,10 @@ router.get('/alerts', requireAdmin, async (req, res, next) => {
           ? DECISION_ONLY_ALERT_TYPES
           : ['visit_not_closed_out']).filter((t) => /^[a-z0-9_]+$/i.test(String(t)));
         const list = decisionTypes.map((t) => `'${t}'`).join(', ');
-        return `CASE WHEN a.severity = 'critical' THEN 0 WHEN a.type IN (${list}) THEN 1 WHEN a.severity = 'warn' THEN 2 ELSE 3 END ASC, a.created_at DESC, NULLIF(a.payload->>'bump_order', '')::int ASC NULLS LAST`;
+        return `CASE WHEN a.severity = 'critical' THEN 0 WHEN a.type IN (${list}) THEN 1 WHEN a.severity = 'warn' THEN 2 ELSE 3 END ASC, a.created_at DESC, NULLIF(a.payload->>'bump_order', '')::int ASC NULLS LAST, a.id ASC`;
       })())
-      .limit(limit);
+      .limit(limit)
+      .offset(offset);
 
     const countQ = db('dispatch_alerts as a');
     if (unresolved) {
@@ -8347,38 +8355,18 @@ router.get('/alerts', requireAdmin, async (req, res, next) => {
     ]);
     const total = Number(totalRow?.count ?? rows.length);
 
-    const alerts = rows.map((r) => {
+    const alerts = rows.map(({ address_line1: line1, address_line2, city, state, zip, ...alert }) => {
       // Address normalization, same shape as /board and /jobs/:id.
       // Null-safe — alerts can be tech-scoped or job-scoped or neither,
       // so customer/job fields may all be null.
       let address = null;
-      if (r.address_line1) {
-        const line2 = r.address_line2 ? ` ${r.address_line2}` : '';
-        const cityState = r.city ? `, ${r.city}` : '';
-        const stateZip = r.state ? `, ${r.state}${r.zip ? ` ${r.zip}` : ''}` : '';
-        address = `${r.address_line1}${line2}${cityState}${stateZip}`.trim();
+      if (line1) {
+        const line2 = address_line2 ? ` ${address_line2}` : '';
+        const cityState = city ? `, ${city}` : '';
+        const stateZip = state ? `, ${state}${zip ? ` ${zip}` : ''}` : '';
+        address = `${line1}${line2}${cityState}${stateZip}`.trim();
       }
-
-      return {
-        id: r.id,
-        type: r.type,
-        severity: r.severity,
-        tech_id: r.tech_id,
-        tech_name: r.tech_name || null,
-        job_id: r.job_id,
-        customer_first_name: r.customer_first_name || null,
-        customer_last_name: r.customer_last_name || null,
-        address,
-        service_type: r.service_type || null,
-        scheduled_date: r.scheduled_date || null,
-        window_start: r.window_start || null,
-        window_end: r.window_end || null,
-        // payload is JSONB — pg returns it as object directly.
-        payload: r.payload || null,
-        created_at: r.created_at,
-        resolved_at: r.resolved_at,
-        resolved_by: r.resolved_by,
-      };
+      return { ...alert, address };
     });
 
     let enrichedAlerts = alerts;
@@ -8388,7 +8376,7 @@ router.get('/alerts', requireAdmin, async (req, res, next) => {
       logger.warn(`[dispatch/alerts] unbilled arrived alert enrichment failed; returning base alerts: ${enrichErr.message}`);
     }
 
-    res.json({ alerts: enrichedAlerts, total });
+    res.json({ alerts: await require('../services/followup-due-alerts').withFollowupState(enrichedAlerts), total });
   } catch (err) {
     logger.error(`[dispatch/alerts] hydration failed: ${err.message}`);
     next(err);

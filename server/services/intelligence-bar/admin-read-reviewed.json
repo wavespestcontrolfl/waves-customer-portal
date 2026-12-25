@@ -618,7 +618,7 @@
     },
     {
       "endpoint": "/admin/dispatch/alerts",
-      "reviewed": "Handler: dispatch_alerts joined to technician, job and customer with an explicit column list; limit default 50, max 200; unresolved by default. The payload column is system-written JSON. Handler and every followed function read end to end. Keep mode (Codex #6366 round 3): the row lists the response keys it keeps and every other key is dropped, so a new column or an operator-entered text field never reaches the model; the older free-text declarations are retired on this row. Re-reviewed 2026-12-02 (Account Integrity Phase 3, GATE_INTEGRITY_PROPOSAL_BUTTONS): with the gate on, enrichUnbilledArrivedAlerts reads scheduled_services (explicit schedule/prepay coverage columns for findBillingCoveredVisits, plus VISIT_BUSY_RETRY fallback and route-level try/catch fallback returning base alerts on DB errors) + invoices + billing_lane fields (read-only covered IDs check; effect_call:mark writes only to the local covered Map, and credential_table:invoices / credential_table:scheduled_services / unresolved callees stay strictly read-only ID checks with Keep mode dropping all extra keys) to attach numeric unbilled_arrived_amount and closeout_url on matching visit_not_closed_out cards. Re-read 2026-12-19 (Billing Recovery, paid prepay years): annual-prepay-renewals firstActivationTermEnd can now throw a failed read instead of returning it, only for a caller that asks coverageRowsForTerm for `activationWindow`. findBillingCoveredVisits does not ask for it, so this read, its tables and its response are unchanged. Re-reviewed 2026-12-22 (#10599): recurringServiceKey moved to services/estimates/recurring-service-key.js, read end to end: it matches text on the row it is given and returns a service key; no query, write, outside call or new response field. Signals unchanged.",
+      "reviewed": "Handler: dispatch_alerts joined to technician, job and customer with an explicit column list; limit default 50, max 200; unresolved by default. The payload column is system-written JSON. Handler and every followed function read end to end. Keep mode (Codex #6366 round 3): the row lists the response keys it keeps and every other key is dropped, so a new column or an operator-entered text field never reaches the model; the older free-text declarations are retired on this row. Re-reviewed 2026-12-02 (Account Integrity Phase 3, GATE_INTEGRITY_PROPOSAL_BUTTONS): with the gate on, enrichUnbilledArrivedAlerts reads scheduled_services (explicit schedule/prepay coverage columns for findBillingCoveredVisits, plus VISIT_BUSY_RETRY fallback and route-level try/catch fallback returning base alerts on DB errors) + invoices + billing_lane fields (read-only covered IDs check; effect_call:mark writes only to the local covered Map, and credential_table:invoices / credential_table:scheduled_services / unresolved callees stay strictly read-only ID checks with Keep mode dropping all extra keys) to attach numeric unbilled_arrived_amount and closeout_url on matching visit_not_closed_out cards. Re-read 2026-12-19 (Billing Recovery, paid prepay years): annual-prepay-renewals firstActivationTermEnd can now throw a failed read instead of returning it, only for a caller that asks coverageRowsForTerm for `activationWindow`. findBillingCoveredVisits does not ask for it, so this read, its tables and its response are unchanged. Re-reviewed 2026-12-22 (#10599): recurringServiceKey moved to services/estimates/recurring-service-key.js, read end to end: it matches text on the row it is given and returns a service key; no query, write, outside call or new response field. Signals unchanged. Re-reviewed 2026-12-25 (the alerts as rows on Schedule's Follow-ups): each open follow_up_needed row gets followup_due and followup_settled from services/followup-due-alerts.js withFollowupState, read end to end. It reads dispatch_alerts, scheduled_services, services, customers and scheduled_service_addons with explicit columns, then compares days and service names in memory (services/protocol-matcher.js; its hasToken asks whether a word is in a service name, no login token); a failed read returns the list as it was. No write, no outside call. The row also names the visit's customer and status, and offset reads later pages. Kept for the bar: the visit's status and the two follow-up answers.",
       "scope": "broad",
       "office": true,
       "query": [
@@ -637,6 +637,7 @@
         "alerts.*.tech_id",
         "alerts.*.tech_name",
         "alerts.*.job_id",
+        "alerts.*.job_status",
         "alerts.*.customer_first_name",
         "alerts.*.customer_last_name",
         "alerts.*.address",
@@ -646,13 +647,17 @@
         "alerts.*.window_end",
         "alerts.*.created_at",
         "alerts.*.resolved_at",
-        "alerts.*.resolved_by"
+        "alerts.*.resolved_by",
+        "alerts.*.followup_due",
+        "alerts.*.followup_settled"
       ],
       "acceptSignals": [
+        "credential_link:hasToken",
         "credential_table:invoices",
         "credential_table:scheduled_services"
       ],
       "signals": [
+        "credential_link:hasToken",
         "credential_table:invoices",
         "credential_table:scheduled_services",
         "effect_call:mark"
@@ -665,9 +670,18 @@
         "services/annual-prepay-renewals.js#rowSeriesRootId (depth limit)",
         "services/annual-prepay-renewals.js#singleDistinctString (depth limit)",
         "services/estimates/recurring-service-key.js#keyByRules (depth limit)",
+        "services/followup-due-alerts.js#INTERNAL_TEST_CUSTOMERS.includes",
+        "services/protocol-matcher.js#defaultPestProgram (depth limit)",
+        "services/protocol-matcher.js#hasToken (depth limit)",
+        "services/protocol-matcher.js#isMistingDesignConsultation (depth limit)",
+        "services/protocol-matcher.js#isMistingSystemServiceUnconfigured (depth limit)",
+        "services/protocol-matcher.js#normalize (depth limit)",
+        "services/protocol-matcher.js#pestOrFleaProgram (depth limit)",
+        "services/protocol-matcher.js#ruleClaimsName (depth limit)",
+        "services/protocol-matcher.js#stageInName (depth limit)",
         "services/recurring-appointment-seeder.js#isMistingSystemIdentity (depth limit)"
       ],
-      "hash": "00dc502cce7f58d1fbe3bb123140dfb9"
+      "hash": "5decfb00d6e814d8cdbb1d9231954248"
     },
     {
       "endpoint": "/admin/dispatch/board",
