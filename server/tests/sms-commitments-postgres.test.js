@@ -4408,7 +4408,7 @@ postgres('SMS commitments on PostgreSQL', () => {
     };
     const currentOf = async (row) => ({ ...row, sms_context: { ...row.sms_context, customer_id: message.customer_id } });
     const prepayInvoice = async (sentAt, extra = {}) => {
-      const [invoice] = await mockPg('invoices').insert({ customer_id: message.customer_id, token: randomUUID(), invoice_number: `WPC-2026-${Math.floor(Math.random() * 9000 + 1000)}`,
+      const [invoice] = await mockPg('invoices').insert({ customer_id: message.customer_id, token: randomUUID(), invoice_number: `WPC-2026-${randomUUID().slice(0, 13)}`,
         title: 'Annual prepay - quarterly pest control', total: 480, subtotal: 480, status: 'sent', sent_at: sentAt,
         line_items: JSON.stringify([{ description: 'Annual prepay for 4 quarterly visits' }]), ...extra }).returning('id');
       await mockPg('annual_prepay_terms').insert({ customer_id: message.customer_id, prepay_invoice_id: invoice.id, term_start: '2040-01-01', term_end: '2040-12-31' });
