@@ -45,6 +45,13 @@ test.each([
   expect(book(price, transcript)).toEqual({ price, source: 'transcript', officeNote: expect.stringContaining('NOT added; check the price') });
 });
 
+test('with new quotes turned off the call still books, at the price said, and the office is asked', () => {
+  process.env.GATE_DEAD_ANIMAL_REMOVAL = 'false';
+  try {
+    expect(book(594)).toEqual({ price: 594, source: 'transcript', officeNote: expect.stringContaining('NOT added; check the price') });
+  } finally { process.env.GATE_DEAD_ANIMAL_REMOVAL = 'true'; }
+});
+
 test('no price said: the visit stays unpriced', () => {
   expect(book(null)).toMatchObject({ price: null });
   expect(book(null)).not.toHaveProperty('visitFields');
@@ -70,7 +77,7 @@ test('the day of the call is the Eastern day', () => {
 test('the booking writes all three: the total, the fee, and the office note, and the note never reaches the customer', () => {
   const src = require('node:fs').readFileSync(require.resolve('../services/call-recording-processor'), 'utf8');
   expect(src).toContain('estimated_price: bookedPriceInfo.price, ...bookedPriceInfo.visitFields,');
-  const internal = src.slice(src.indexOf('commercialRangeInternalNote(bookedPriceInfo),'));
-  expect(internal.slice(0, internal.indexOf("booking_source: 'phone_call'"))).toContain('bookedPriceInfo.officeNote');
+  // internal_notes comes after the customer's own notes and before booking_source in the row.
+  expect(src).toMatch(/internal_notes: \[(?:(?!\n {17}\S)[\s\S])*bookedPriceInfo\.officeNote/);
   expect(src.match(/bookedPriceInfo\.officeNote/g)).toHaveLength(1);
 });

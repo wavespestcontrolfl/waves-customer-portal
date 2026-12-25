@@ -4,6 +4,7 @@
  * other same-day job books at the price said, with a note for the office. Never a silent charge.
  */
 const { SAME_DAY_FEE, deadRodentKeyForText } = require('./pricing-engine/dead-rodent-lines');
+const { deadAnimalRemovalLive } = require('../config/feature-gates');
 const { speakerTurns } = require('./call-cadence-intent');
 const { dateOnlyString } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
@@ -32,6 +33,8 @@ function staffFeeWords(transcript) {
 
 // What this service costs without the fee, by the price table.
 function listPrices(serviceKey) {
+  // The gate stops new quotes, and the price table refuses to answer with it off. A phone booking still books, with the note.
+  if (!deadAnimalRemovalLive()) return [];
   const { priceDeadAnimalRemoval } = require('./pricing-engine/service-pricing');
   const sanitation = serviceKey === 'rodent_dead_animal_sanitation' ? 'light' : undefined;
   return ['reachable', 'attic'].map((tier) => cents(priceDeadAnimalRemoval({ tier, sanitation }).price));
