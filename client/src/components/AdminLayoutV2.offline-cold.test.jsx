@@ -40,7 +40,8 @@ afterEach(() => {
 
 it("opens the saved route when the staff check and the flag read both hang", async () => {
   Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: vi.fn() });
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  // Noon ET: the pass is good for one ET day, and a run at midnight would start in one day and end in the next.
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date("2026-06-15T16:00:00Z") });
   localStorage.setItem("waves_admin_token", staffJwt());
   const now = Date.now();
   localStorage.setItem("waves_tech_offline_pass", JSON.stringify({
