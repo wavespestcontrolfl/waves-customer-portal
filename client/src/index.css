@@ -492,9 +492,13 @@ html.admin-app :where(input, select, textarea),
 /* Staff auth pages sit outside AdminLayoutV2. They still get html.admin-app
    (server-rendered in prod, AdminSafariShell's effect otherwise) so 16px/44px
    input rules apply; this class keeps the form off the notch and the iOS
-   toolbar. */
+   toolbar. The height must not follow the keyboard or the visual-viewport
+   pan (--admin-vh): the form is centered, so each pan moved it, iOS panned
+   again to follow the focused field, and the page shook and closed the Paste
+   menu (owner 2026-12-24). */
 html.admin-app .admin-auth-page {
-  min-height: var(--admin-vh, 100dvh);
+  min-height: 100vh;
+  min-height: 100dvh;
   padding: calc(20px + env(safe-area-inset-top, 0px))
     max(20px, env(safe-area-inset-right, 0px))
     calc(20px + env(safe-area-inset-bottom, 0px))

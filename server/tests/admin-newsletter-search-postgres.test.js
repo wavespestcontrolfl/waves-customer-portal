@@ -233,6 +233,29 @@ postgres('Newsletter admin search and answers (real Postgres)', () => {
     expect(plain.has_quiz).toBe(false);
     for (const key of ['html_body', 'text_body', 'has_deliveries']) expect(quiz).not.toHaveProperty(key);
     expect(quiz.rates).toBeDefined();
+    // Lifetime totals are no longer part of the answer: nothing reads them.
+    expect(json).not.toHaveProperty('aggregate');
+  });
+
+  test('a campaign record answer carries no delivery rows and neither newsletter body', async () => {
+    const [row] = await db('newsletter_sends').insert(
+      { subject: `Synthetic record ${tag}`, subject_b: `Synthetic second ${tag}`, status: 'sent', html_body: '<p>x</p>', text_body: 'x', auto_share_social: false },
+    ).returning(['id']);
+    const reader = await db('newsletter_subscribers').where({ email: address('blake') }).first();
+    // Stored the way the feedback page stores it (newsletter-feedback.js).
+    await db('newsletter_send_deliveries').insert({ send_id: row.id, subscriber_id: reader.id, email: reader.email, status: 'sent', ab_variant: 'a', feedback_reaction: 'needs-work', feedback_missing: JSON.stringify(['local-news']) });
+    try {
+      const { status, json } = await call('GET', `/admin/newsletter/sends/${row.id}`);
+      expect(status).toBe(200);
+      expect(json).not.toHaveProperty('deliveries');
+      for (const key of ['html_body', 'text_body']) expect(json.send).not.toHaveProperty(key);
+      // What the record reads is still there.
+      expect(json.send.subject).toBe(`Synthetic record ${tag}`);
+      expect(json.variantStats.a.total).toBe(1);
+      expect(json.feedback).toEqual({ reactions: { 'needs-work': 1 }, missing: { 'local-news': 1 } });
+    } finally {
+      await db('newsletter_send_deliveries').where({ send_id: row.id }).del();
+    }
   });
 
   test('the History list says when a Resume would mail the whole audience', async () => {
