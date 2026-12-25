@@ -84,6 +84,7 @@ const MIGRATED_ADMIN_FILES = [
   'components/staffDocuments/FormParts.jsx',
   'components/staffDocuments/Library.jsx',
   'components/staffDocuments/OnboardingStatus.jsx',
+  'components/staffDocuments/PolicyValuesEditor.jsx',
   'components/staffDocuments/useStaffRead.js',
   'components/admin/ActionSlider.jsx',
   'components/admin/AdminBellActions.jsx',
