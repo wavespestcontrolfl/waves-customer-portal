@@ -14,6 +14,7 @@ vi.mock("../../components/protocols/IdentifySheet", () => ({
   useIdentify: () => identify.answer,
   default: ({ line, canSaveExample, onClose }) => <div role="dialog">Identify for {line || "any"}, saves examples: {String(canSaveExample)}<button type="button" onClick={onClose}>Close</button></div>,
 }));
+vi.mock("../../components/protocols/DiagnoseSheet", () => ({ default: ({ onClose }) => <div role="dialog">Diagnose a lawn<button type="button" onClick={onClose}>Close</button></div> }));
 vi.mock("../../components/protocols/MixSheet", () => ({
   default: ({ lines, onClose }) => <div role="dialog">Mix for {lines?.join(", ") || "any"}<button type="button" onClick={onClose}>Close</button></div>,
 }));
@@ -78,5 +79,19 @@ it("offers Mix on every view, for the services of that view", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent(`Mix for ${lines}`);
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  }
+});
+
+it("offers Diagnose on Lawn only, between Mix and Identify", () => {
+  identify.answer = { enabled: true };
+  show("tab=protocols&view=lawn", false);
+  expect(screen.getAllByRole("button").slice(0, 3).map((button) => button.textContent)).toEqual(["Mix", "Diagnose", "Identify"]);
+  fireEvent.click(screen.getByRole("button", { name: "Diagnose" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("Diagnose a lawn");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  for (const view of ["All", "Tree & Shrub", "Pest"]) {
+    fireEvent.click(screen.getByRole("button", { name: view }));
+    expect(screen.queryByRole("button", { name: "Diagnose" })).toBeNull();
   }
 });

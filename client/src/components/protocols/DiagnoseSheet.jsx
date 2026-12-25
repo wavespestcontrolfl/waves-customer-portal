@@ -1,0 +1,109 @@
+// admin-ui-standard: v1
+// Up to five photos of one lawn, read together: what it likely is and what to check on the ground (owner 2026-12-24). Photos are
+// never kept. A read is paid, so it starts only with Diagnose, once for all the photos.
+import React, { useEffect, useRef, useState } from "react";
+import { fileToImagePart } from "../../utils/ibImages";
+import { ActionFeedback, Button } from "../ui";
+import DiagnosisReport, { postDiagnosis } from "./DiagnosisReport";
+import SheetRows, { InfoSheet, OpenRow, RowCard } from "./SheetRows";
+
+const MAX = 5;
+const LEVELS = { high: "High", moderate: "Medium", low: "Low" };
+
+// One at a time, so five large photos never sit in a phone's memory together. One that cannot be opened leaves the others.
+async function openPhotos(files) {
+  const photos = [];
+  for (const [i, file] of files.entries()) {
+    const part = await fileToImagePart(file).catch(() => null);
+    if (part) photos.push({ id: `${Date.now()}-${i}`, ...part });
+  }
+  return photos;
+}
+
+async function readPhotos(photos) {
+  const answer = await postDiagnosis("/analyze", { photos: photos.map(({ data, mediaType }) => ({ data, mimeType: mediaType })) });
+  // Nobody read them: that is not a lawn with nothing wrong.
+  if (!answer.aiAvailable || !answer.reportContract) throw new Error("Could not read the photos. Try again.");
+  return answer;
+}
+
+// The photos and the answer for them: another photo drops it. Closing the pop-up drops one still on its way.
+function useDiagnosis() {
+  const [photos, setPhotos] = useState([]);
+  const [state, setState] = useState({}); // { busy, error, answer }
+  const turn = useRef(0);
+  useEffect(() => () => { turn.current += 1; }, []);
+  const start = (busy) => {
+    turn.current += 1;
+    const mine = turn.current;
+    setState({ busy });
+    return (next, kept = photos) => { if (turn.current === mine) { setPhotos(kept); setState(next); } };
+  };
+  const add = async (files) => {
+    const finish = start("add");
+    const chosen = files.slice(0, MAX - photos.length);
+    const added = await openPhotos(chosen);
+    const error = (added.length < chosen.length && "Could not open every photo.") || (chosen.length < files.length && `Only ${MAX} photos at a time.`);
+    finish({ error }, [...photos, ...added]);
+  };
+  const diagnose = async () => {
+    const finish = start("read");
+    await readPhotos(photos).then((answer) => finish({ answer }), (err) => finish({ error: err.message }));
+  };
+  const remove = (id) => start()({}, photos.filter((photo) => photo.id !== id));
+  return { photos, ...state, add, remove, diagnose };
+}
+
+function Photos({ photos, onRemove }) {
+  return (
+    <ul aria-label="Photos" className="m-0 grid list-none grid-cols-3 gap-3 p-0">
+      {photos.map(({ id, previewUrl }, i) => (
+        <li key={id}>
+          <img src={previewUrl} alt={`Photo ${i + 1}`} className="block aspect-square w-full rounded-[14px] object-cover" />
+          {onRemove && <Button variant="ghost" className="w-full" aria-label={`Remove photo ${i + 1}`} onClick={() => onRemove(id)}>Remove</Button>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// It opens to what can be told to the customer.
+function Finding({ finding: { name, confidence, customer_wording: wording } }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <OpenRow name={name} value={LEVELS[confidence]} expanded={wording ? open : undefined} onOpen={wording && (() => setOpen(!open))}>
+      <p className="m-0 px-4 pb-4">{wording}</p>
+    </OpenRow>
+  );
+}
+
+function Findings({ findings }) {
+  if (!findings.length) return <ActionFeedback>No clear finding in these photos.</ActionFeedback>;
+  return <>
+    <RowCard title="Likely">{findings.map((finding) => <Finding key={finding.finding_id} finding={finding} />)}</RowCard>
+    <SheetRows title="Check next" lines={[...new Set(findings.map((finding) => finding.confirmation_step))]} />
+  </>;
+}
+
+export default function DiagnoseSheet({ onClose }) {
+  const { photos, busy, error, answer, add, remove, diagnose } = useDiagnosis();
+  const input = useRef(null);
+  const waiting = photos.length > 0 && !answer; // photos nobody has read yet
+  const onFiles = (event) => {
+    const files = [...event.target.files];
+    event.target.value = "";
+    if (files.length) add(files);
+  };
+  return (
+    <InfoSheet title="Diagnose" onClose={onClose}>
+      {/* No capture on the input, so a phone offers its camera and its photos. */}
+      <input ref={input} type="file" accept="image/*" multiple aria-label="Photos to diagnose" hidden onChange={onFiles} />
+      {photos.length < MAX && <Button className="w-full" variant={waiting ? "ghost" : "primary"} loading={busy === "add"} disabled={Boolean(busy)} onClick={() => input.current.click()}>Add photo</Button>}
+      {photos.length > 0 && <Photos photos={photos} onRemove={!busy && remove} />}
+      {waiting && <Button className="w-full" loading={busy === "read"} disabled={Boolean(busy)} onClick={diagnose}>{busy === "read" ? "Reading" : "Diagnose"}</Button>}
+      {error && <ActionFeedback error>{error}</ActionFeedback>}
+      <div aria-live="polite" className="space-y-5 empty:hidden">{answer && <Findings findings={answer.reportContract.diagnosis?.findings || []} />}</div>
+      {answer && <DiagnosisReport answer={answer} photos={photos} />}
+    </InfoSheet>
+  );
+}

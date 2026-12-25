@@ -3,6 +3,7 @@
 // buttons. The office also gets the steps marked wrong and the Pest ID photos to approve, on All.
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import DiagnoseSheet from '../../components/protocols/DiagnoseSheet';
 import IdentifySheet, { useIdentify } from '../../components/protocols/IdentifySheet';
 import MixSheet from '../../components/protocols/MixSheet';
 import PestPhotoLibrary from '../../components/protocols/PestPhotoLibrary';
@@ -21,7 +22,7 @@ export default function SopsPage({ renderHubHeader, isAdmin }) {
   const identify = useIdentify();
   const [tool, setTool] = useState('');
   const close = () => setTool('');
-  const actions = ['Mix', identify && 'Identify'].filter(Boolean).map((label) => ({ label, onClick: () => setTool(label) }));
+  const actions = ['Mix', view === 'lawn' && 'Diagnose', identify && 'Identify'].filter(Boolean).map((label) => ({ label, onClick: () => setTool(label) }));
   const setView = (next) => setParams((had) => {
     const kept = new URLSearchParams([...had].filter(([key]) => !SOP_LINK_PARAMS.includes(key)));
     if (next !== 'all') kept.set('view', next);
@@ -34,6 +35,7 @@ export default function SopsPage({ renderHubHeader, isAdmin }) {
       <ProtocolGlancePanel searchParams={params} view={view} />
       {office && <PestPhotoLibrary />}
       {tool === 'Mix' && <MixSheet lines={LINES[view]} onClose={close} />}
+      {tool === 'Diagnose' && <DiagnoseSheet onClose={close} />}
       {tool === 'Identify' && <IdentifySheet line={LINES[view]?.[0]} canSaveExample={identify.canSaveExample} onClose={close} />}
     </UiSurface>
   );
