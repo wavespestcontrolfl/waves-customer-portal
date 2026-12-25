@@ -11,6 +11,10 @@ export const OVER = ['completed', 'skipped', 'no_show', 'cancelled'];
 export const street = (job) => String(job?.address || '').split(',')[0];
 export const customerOf = (job) => job.customer_name || street(job) || 'Customer';
 
+const startOf = (job) => job.window_start || '99';
+/** Sorts visits by their time, one with no time last. A visit added while the board is open stands at the end of its list. */
+export const byTime = (a, b) => startOf(a).localeCompare(startOf(b));
+
 /** The time, a minute at a time. */
 export function useClock() {
   const [now, setNow] = useState(() => Date.now());

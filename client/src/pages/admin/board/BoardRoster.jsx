@@ -3,9 +3,7 @@
 import { OpenRow, RowCard } from '../../../components/protocols/SheetRows';
 import { formatTimeWindow } from '../../../components/schedule/timeWindow';
 import { ActionFeedback, Button, cn } from '../../../components/ui';
-import { OVER, customerOf, oldGps, useClock, whereabouts } from './whereabouts';
-
-const startOf = (job) => job.window_start || '99';
+import { OVER, byTime, customerOf, oldGps, useClock, whereabouts } from './whereabouts';
 
 // The map gives a visit to the row its pin is dropped on (`data-tech-card-id`, read by DispatchMap). One who is out takes none.
 function TechnicianRow({ tech, job, now, dragging, onOpen }) {
@@ -27,7 +25,7 @@ function UnassignedRow({ job, onOpen }) {
 
 export default function BoardRoster({ techs, jobs, jobsById, dragging, onOpenTech, onOpenJob, className }) {
   const now = useClock();
-  const unassigned = jobs.filter((job) => !job.technician_id && !OVER.includes(job.status)).sort((a, b) => startOf(a).localeCompare(startOf(b)));
+  const unassigned = jobs.filter((job) => !job.technician_id && !OVER.includes(job.status)).sort(byTime);
   if (!techs.length && !unassigned.length) return <ActionFeedback className={className}>No technicians and no unassigned visits.</ActionFeedback>;
   return (
     <div className={cn('space-y-5', className)}>

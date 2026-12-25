@@ -10,7 +10,7 @@ import { formatTimeWindow } from '../../../components/schedule/timeWindow';
 import { ActionFeedback, buttonStyles } from '../../../components/ui';
 import { adminFetch } from '../../../utils/admin-fetch';
 import useOfficeList from '../followUps/useOfficeList';
-import { OVER, customerOf, doing, oldGps, stopOf, street, useClock } from './whereabouts';
+import { OVER, byTime, customerOf, doing, oldGps, stopOf, street, useClock } from './whereabouts';
 
 const readTechnician = (id) => adminFetch(`/admin/dispatch/techs/${id}`);
 
@@ -38,11 +38,11 @@ function Now({ tech, stop, onOpenJob }) {
   );
 }
 
-// The stops still to come after the one they are at, in the order of the route once it is known. Until then in the order of their times.
+// The stops still to come after the one they are at, in the order of the route. While that is not known for each of them, by their times.
 function comingStops(jobs, tech, stop, route = []) {
-  const place = new Map(route.map((stop, index) => [stop.job_id, index]));
-  const at = (job) => place.get(job.id) ?? route.length;
-  return jobs.filter((job) => job.technician_id === tech.id && job !== stop && !OVER.includes(job.status)).sort((a, b) => at(a) - at(b));
+  const coming = jobs.filter((job) => job.technician_id === tech.id && job !== stop && !OVER.includes(job.status));
+  const place = new Map(route.map(({ job_id: id }, index) => [id, index]));
+  return coming.sort(coming.every((job) => place.has(job.id)) ? (a, b) => place.get(a.id) - place.get(b.id) : byTime);
 }
 
 export default function TechnicianSheet({ tech, jobs, jobsById, onOpenJob, onAbsenceChanged, onClose }) {
@@ -50,11 +50,13 @@ export default function TechnicianSheet({ tech, jobs, jobsById, onOpenJob, onAbs
   const stops = jobs.filter((job) => job.technician_id === tech.id).map((job) => [job.id, job.status, job.window_start].join(' ')).join();
   const { data, failed, read } = useOfficeList(useCallback(() => readTechnician(tech.id), [tech.id]), stops);
   const stop = stopOf(tech, jobsById.get(tech.current_job_id));
-  const next = comingStops(jobs, tech, stop, data?.route);
+  // An order from before a failed read may be old.
+  const next = comingStops(jobs, tech, stop, failed ? [] : data?.route);
+  const missing = [!data && 'phone number', next.length > 1 && 'order of the stops'].filter(Boolean).join(' and ');
   return (
     <InfoSheet title={tech.name} swipeToClose={false} onClose={onClose}>
       <Reach tech={tech} phone={data?.phone} />
-      {failed && !data && <ActionFeedback error onRetry={read}>The phone number did not load.</ActionFeedback>}
+      {failed && missing && <ActionFeedback error onRetry={read}>The {missing} did not load.</ActionFeedback>}
       <Now tech={tech} stop={stop} onOpenJob={onOpenJob} />
       {next.length > 0 && (
         <RowCard title="Next">

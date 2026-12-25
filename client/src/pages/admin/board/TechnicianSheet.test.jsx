@@ -107,16 +107,46 @@ it('with nothing left there is no Next, and with no way to write to them only Ca
   expect(screen.queryByRole('link', { name: 'Message' })).toBeNull();
 });
 
-it('says so when the phone number did not load; the rest stands, and Retry asks again', async () => {
+const down = () => { throw new Error('Request failed'); };
+
+it('says so when the phone number and the order did not load: the stops go by their times, and Retry asks again', async () => {
   const load = answers.techs;
-  answers.techs = () => { throw new Error('Request failed'); };
+  answers.techs = down;
+  jobs.push(job('any', { window_start: null, window_end: null }), job('first', { window_start: '08:00:00', window_end: '09:00:00' }));
   render(sheet());
-  expect(await screen.findByRole('alert')).toHaveTextContent('The phone number did not load.');
-  expect(lines('Next')).toHaveLength(2);
+  expect(await screen.findByText('The phone number and order of the stops did not load.')).toBeInTheDocument();
+  expect(lines('Next')).toEqual(['Sample first8:00–9:00 AM', 'Sample early9:00–10:00 AM', 'Sample late1:00–3:00 PM', 'Sample anyAny time']);
   answers.techs = load;
+  jobs = jobs.slice(0, 3);
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await reached();
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('a stop they get while it is open stands by its time until the route has it, also when the route cannot be read again', async () => {
+  const { rerender } = render(sheet());
+  await reached();
+  const load = answers.techs;
+  answers.techs = down;
+  jobs = [...jobs, job('new', { window_start: '11:00:00', window_end: '12:00:00' })];
+  rerender(sheet());
+  const byTime = ['Sample early9:00–10:00 AM', 'Sample new11:00 AM–12:00 PM', 'Sample late1:00–3:00 PM'];
+  expect(lines('Next')).toEqual(byTime);
+  // The phone number is still the one they had.
+  expect(await screen.findByText('The order of the stops did not load.')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Call' })).toBeInTheDocument();
+  expect(lines('Next')).toEqual(byTime);
+  answers.techs = () => ({ ...load(), route: [{ job_id: 'at' }, { job_id: 'new' }, { job_id: 'late' }, { job_id: 'early' }] });
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(lines('Next')[0]).toBe('Sample new11:00 AM–12:00 PM'));
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('says nothing of an order when at most one stop is left', async () => {
+  jobs = jobs.slice(0, 2);
+  answers.techs = down;
+  render(sheet());
+  expect(await screen.findByText('The phone number did not load.')).toBeInTheDocument();
 });
 
 it('marking them out reads the board again', async () => {
