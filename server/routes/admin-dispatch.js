@@ -8281,8 +8281,9 @@ router.get('/techs/:id', requireAdmin, async (req, res, next) => {
 // default 50, max 200 to keep payloads bounded if the table grows.
 // ?offset reads the pages after it (Schedule's Follow-ups reads them all).
 //
-// A follow_up_needed row also says when it is due and whether a visit is
-// already booked for it (services/followup-due-alerts.js, the bell's rules).
+// A follow_up_needed or visit_incomplete row also says whether a visit is
+// already booked for it, and the first kind when it is due
+// (services/followup-due-alerts.js).
 //
 // Distinct from the dispatch:alert socket broadcast (PR #293):
 // broadcast carries the bare row at insert time (cheap, narrow);
@@ -8324,6 +8325,7 @@ router.get('/alerts', requireAdmin, async (req, res, next) => {
         db.raw('COALESCE(s.service_address_state, c.state) as state'),
         db.raw('COALESCE(s.service_address_zip, c.zip) as zip'),
         's.customer_id',
+        's.property_id',
         's.status as job_status',
         's.service_type',
         's.scheduled_date',
@@ -8396,7 +8398,7 @@ router.post('/not-closed-out/:logId/confirm-miss', requireAdmin, async (req, res
   try {
     if (!NOT_CLOSED_OUT_LOG_ID_RE.test(String(req.params.logId || ''))) return res.status(404).json({ error: 'Not found' });
     const result = await require('../services/not-closed-out').confirmMiss({ logId: req.params.logId, confirmedBy: req.technicianId });
-    if (!result.ok) return res.status(404).json({ error: 'This visit was already settled. Refresh the queue.' });
+    if (!result.ok) return res.status(404).json({ error: 'This visit was already settled.' });
     res.json({ ok: true });
   } catch (err) {
     logger.error(`[dispatch/not-closed-out/confirm-miss] failed: ${err.message}`);
@@ -8408,7 +8410,7 @@ router.post('/not-closed-out/:logId/dismiss', requireAdmin, async (req, res, nex
     if (!NOT_CLOSED_OUT_LOG_ID_RE.test(String(req.params.logId || ''))) return res.status(404).json({ error: 'Not found' });
     const note = typeof req.body?.note === 'string' ? req.body.note : null;
     const result = await require('../services/not-closed-out').dismiss({ logId: req.params.logId, dismissedBy: req.technicianId, note });
-    if (!result.ok) return res.status(404).json({ error: 'This visit was already settled. Refresh the queue.' });
+    if (!result.ok) return res.status(404).json({ error: 'This visit was already settled.' });
     res.json({ ok: true });
   } catch (err) {
     logger.error(`[dispatch/not-closed-out/dismiss] failed: ${err.message}`);
@@ -8422,7 +8424,7 @@ router.post('/not-closed-out/:logId/done', requireAdmin, async (req, res, next) 
     if (!result.ok && result.reason === 'not_confirmed') {
       return res.status(409).json({ error: 'Say whether this was a miss first.', code: 'NOT_CONFIRMED' });
     }
-    if (!result.ok) return res.status(404).json({ error: 'This visit was already settled. Refresh the queue.' });
+    if (!result.ok) return res.status(404).json({ error: 'This visit was already settled.' });
     res.json({ ok: true });
   } catch (err) {
     logger.error(`[dispatch/not-closed-out/done] failed: ${err.message}`);
