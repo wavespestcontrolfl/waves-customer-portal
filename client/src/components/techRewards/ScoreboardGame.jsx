@@ -19,6 +19,9 @@ async function post(path, body) {
 }
 
 const target = (challenge, value) => (challenge.unit === 'percent' ? `${value}%` : `${value} ${value === 1 ? 'review' : 'reviews'}`);
+// For the technician's own board, pages/admin/scoreboard. `postScoreboard` throws in words that can be shown.
+export { post as postScoreboard, target as challengeTarget };
+
 const plural = (n, word) => `${n} ${n === 1 ? word : `${word}s`}`;
 
 // The closest prize, by how much of the way there is done. Percent challenges are held, not reached, so they never lead.
