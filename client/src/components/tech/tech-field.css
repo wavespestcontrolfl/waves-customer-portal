@@ -230,12 +230,10 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 .tf-quick-pills { display: flex; align-items: center; gap: 6px; padding: 0; flex-shrink: 0; }
 .tf-pill-btn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 48px; min-width: 48px; padding: 0 10px; border: 1px solid var(--tf-line-strong); border-radius: 10px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .tf-pill-btn:hover { background: var(--tf-subtle); }
-.tf-pill-qr { border-color: var(--tf-line-strong); background: var(--tf-surface); color: var(--tf-ink); }
 .tf-pill-sos { border: 1.5px solid var(--tf-ink); background: var(--tf-surface); color: var(--tf-ink); font-weight: 700; }
 .tf-qr-card { display: flex; justify-content: center; padding: 16px; background: #ffffff; border: 1px solid var(--tf-line); border-radius: 10px; }
 .tf-qr-error { margin: 0; font-size: 14px; color: #1b2c5b; }
 .tf-qr-img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
-.tf-qr-badge { margin: 0; font-size: 14px; font-weight: 500; color: var(--tf-muted); text-align: center; }
 @media (max-width: 450px) {
   .tf-top-strip { gap: 4px; }
   .tf-tabs { gap: 2px; }
@@ -253,10 +251,8 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 .tf-drawer-head > button { flex-shrink: 0; white-space: nowrap; }
 .tf-drawer-head strong { color: var(--tf-ink); font-size: 16px; }
 .tf-drawer-body { flex: 1; min-height: 0; padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
-.tf-pill-grid { display: flex; flex-wrap: wrap; gap: 6px; }
 .tf-chip { min-height: 48px; padding: 8px 12px; border: 1px solid var(--tf-line-strong); border-radius: 10px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; text-align: left; }
-.tf-chip:hover:not(.tf-chip-active) { background: var(--tf-subtle); }
-.tf-chip.tf-chip-active { background: var(--tf-ocean); color: var(--tf-on-ocean); border-color: var(--tf-ocean); }
+.tf-chip:hover { background: var(--tf-subtle); }
 .tf-mix-tabs-wrap { position: relative; flex-shrink: 0; }
 .tf-mix-tabs-wrap::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 32px; pointer-events: none; background: linear-gradient(to right, transparent, var(--tf-surface)); }
 .tf-mix-tabs-wrap--page { min-width: 0; max-width: 100%; }
@@ -275,15 +271,10 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 @media (max-width: 365px) {
   .tech-field [aria-label="Reminders and Drive-Bys"] > div:only-child button { max-width: 104px; }
 }
-.tf-resource-panel { padding: 0 14px 14px; margin-top: 0; }
 .tf-bullet-list { margin: 8px 0 0 18px; padding: 0; }
 .tf-bullet-list li { margin-bottom: 4px; }
 .tf-stack { display: flex; flex-direction: column; gap: 12px; }
-.tf-calc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-top: 8px; }
-.tf-calc-grid label, .tf-field-label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--tf-muted); }
 .tf-input { width: 100%; box-sizing: border-box; min-height: 48px; padding: 8px 10px; border: 1px solid var(--tf-line-strong); border-radius: 10px; font: inherit; font-size: 16px; background: var(--tf-surface); color: var(--tf-body); }
-.tf-sds-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-.tf-sds-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--tf-line); }
 
 /* ProjectServicePicker, TimecardSignoffCard, RainOutSheet (Quick Move) */
 .tf-picker-backdrop, .tf-qm-backdrop { position: fixed; inset: 0; z-index: 200; background: rgba(9, 9, 11, 0.64); display: flex; justify-content: center; box-sizing: border-box; }
