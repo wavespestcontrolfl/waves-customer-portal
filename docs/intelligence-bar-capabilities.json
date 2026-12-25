@@ -16712,26 +16712,6 @@
       }
     },
     {
-      "id": "64479810ae34dfbce96e277b",
-      "module": "NeighborhoodGateCodesPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 275,
-        "handler": "foundDecision"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/access-codes:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Qcc--azYI6tkqe6aCfKjOsyAy1we8hQK1eFSMCoHlos",
-      "exception": {
-        "review": "Gate codes page Found in messages (foundDecision): POST /api/admin/access-codes/:id/accept or /:id/dismiss on a code found in a text; admin-only router, ids and error codes logged only, never a code. Covered by NeighborhoodGateCodesPage.test.jsx.",
-        "reason": "Office section: access codes a customer gives are staff-only raw codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them."
-      }
-    },
-    {
       "id": "645c52106818697591ec52c0",
       "module": "AgentDecisionsPage.jsx",
       "ui": {
@@ -32378,26 +32358,6 @@
       "status": "unmapped"
     },
     {
-      "id": "c119fa74b5aed792fd5476cb",
-      "module": "NeighborhoodGateCodesPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 32,
-        "handler": "api"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "NuAhqfCDQQ1wcb0GAAHctF9rmAO8nSFmhKbEyk0hQi8",
-      "exception": {
-        "review": "Gate Codes page fetch helper (api): every call goes to the admin-only /api/admin/neighborhood-access router (adminAuthenticate + requireAdmin, 404 while the gate is off). Covered by NeighborhoodGateCodesPage.test.jsx and admin-neighborhood-access-postgres.test.js.",
-        "reason": "Office directory: neighborhood gate codes are staff-only raw access codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them."
-      }
-    },
-    {
       "id": "c128807c7df14732e094f099",
       "module": "_DesignSystemFlagsPage.jsx",
       "ui": {
@@ -32428,26 +32388,6 @@
       },
       "baselineFingerprint": "h9gNTP0v8sAQm57otIeZORgZNnk9HTs_t5crapLLxqI",
       "status": "unmapped"
-    },
-    {
-      "id": "c13f2190dd0057460c575477",
-      "module": "NeighborhoodGateCodesPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 282,
-        "handler": "searchCustomers"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/customers",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Dyxkj-ZH9Urxse3NA486rb49XsKJVOeyB9vbuqTfELc",
-      "exception": {
-        "review": "Gate codes page Found in messages customer search (searchCustomers): GET /api/admin/customers?search= lists up to 8 customers for the office to pick one to link a code from an unknown number; the same read the schedule and document pickers use (read only, admin only); the link itself is the existing foundDecision POST. Covered by NeighborhoodGateCodesPage.test.jsx.",
-        "reason": "Office section: picking the customer for a code texted from an unknown number is an office click, and access codes are staff-only raw codes that must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them."
-      }
     },
     {
       "id": "c162071186a90464afe1e454",
@@ -35846,26 +35786,6 @@
       },
       "baselineFingerprint": "__MgQ5d_nFk_E9Or0Tpou3he7RN83R3xZ8oLyApjwtc",
       "status": "unmapped"
-    },
-    {
-      "id": "d775b1ef04d8d6220a8e8304",
-      "module": "NeighborhoodGateCodesPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 244,
-        "handler": "NeighborhoodGateCodesPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/access-codes/found",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "rN74LsUf-bE2kdHW_sDf5vlyvC7FcwX5P6PmgSTks8c",
-      "exception": {
-        "review": "Gate codes page Found in messages list: GET /api/admin/access-codes/found (read only; the tab is hidden on 404 section off or 403 not admin). Covered by NeighborhoodGateCodesPage.test.jsx.",
-        "reason": "Office section: access codes a customer gives are staff-only raw codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them."
-      }
     },
     {
       "id": "d77cbc8ade0f4912a939297b",

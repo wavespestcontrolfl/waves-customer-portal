@@ -10,9 +10,9 @@
  * Staff-only. Codes are shown to the office as typed; nothing here logs or
  * stores one.
  */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { addETDays, etDateString, formatETDateOnly } from "../../lib/timezone";
-import { ActionFeedback, Badge, Button, Input, SearchInput, Select, Textarea, cn } from "../ui";
+import { ActionFeedback, Badge, Button, Input, Select, Textarea, cn } from "../ui";
 
 export const ACCESS_KINDS = [
   { value: "neighborhood_gate", label: "Neighborhood gate" },
@@ -259,124 +259,27 @@ export function ActiveCodeRow({ row, homes = [], onRetire }) {
   );
 }
 
-const customerLabel = (c) => {
-  const name = [c.firstName, c.lastName].filter(Boolean).join(" ").trim() || c.companyName || c.email || c.phone || "Customer";
-  // The home the search matched (a second home), else the customer's address.
-  return [name, c.matchedHomeAddress || c.address, c.phone].filter(Boolean).join(" · ");
-};
-
-// A code texted from a number with no customer record: the office links it to
-// a customer (one tap on the suggested home, or a search) before it can be
-// saved. `onSearch(term)` resolves to customers { id, firstName, lastName,
-// companyName, address, phone }; `onLink(customerId)` links the code.
-function LinkToCustomer({ row, onLink, onSearch, busy, run }) {
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState([]);
-  const [searching, setSearching] = useState(false);
-  // A search that answered with no one ("No customer matches") is told apart
-  // from one that failed (an error with Try again, which reruns the same term).
-  const [searched, setSearched] = useState(false);
-  const [searchFailed, setSearchFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    const term = query.trim();
-    // Results from an earlier term are gone at once, so no click can link to a customer the new term did not find.
-    setResults([]);
-    setSearched(false);
-    setSearchFailed(false);
-    if (term.length < 2) { setSearching(false); return undefined; }
-    let cancelled = false;
-    setSearching(true);
-    const timer = setTimeout(async () => {
-      try {
-        const list = await onSearch(term);
-        if (cancelled) return;
-        setResults(Array.isArray(list) ? list : []);
-        setSearched(true);
-      } catch {
-        if (!cancelled) setSearchFailed(true);
-      } finally {
-        if (!cancelled) setSearching(false);
-      }
-    }, 250);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [query, attempt]);
-  const link = (customerId) => run(() => onLink(customerId), "Could not link the code");
-  const suggested = row.suggestedCustomer;
-  return (
-    <div className="grid gap-2">
-      <div className="text-ui-label text-ink-secondary">
-        {row.senderEmail ? `From ${row.senderEmail}, an address with no customer record.`
-          : (row.senderPhone ? `From ${phoneLabel(row.senderPhone)}, a number with no customer record.` : "From a number with no customer record.")}
-        {" "}Link it to a customer to save it.
-      </div>
-      {suggested && (
-        <div>
-          <Button size="sm" disabled={busy} onClick={() => link(suggested.id)}>{`Link to ${suggested.name}`}</Button>
-          {suggested.address && <span className="ml-2 text-ui-label text-ink-secondary">{suggested.address}</span>}
-        </div>
-      )}
-      <SearchInput
-        aria-label="Find a customer"
-        id={`link-${row.id}`}
-        value={query}
-        onChange={(event) => { setResults([]); setQuery(event.target.value); }}
-        disabled={busy}
-      />
-      {searching && <div className="text-ui-label text-ink-secondary">Searching…</div>}
-      {searchFailed && <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)}>Could not search customers</ActionFeedback>}
-      {searched && results.length === 0 && <div className="text-ui-label text-ink-secondary">No customer matches.</div>}
-      {results.length > 0 && (
-        <ul className="grid gap-1" aria-label="Matching customers">
-          {results.map((c) => (
-            <li key={c.id}>
-              <Button size="sm" variant="secondary" className="h-auto w-full justify-start whitespace-normal text-left" disabled={busy || searching} onClick={() => link(c.id)}>
-                {customerLabel(c)}
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
 // A code found in a text, waiting for the office. `visits` is the customer's
-// upcoming visits; `renderHeading` names the customer on the page that lists
-// every customer's codes. A row with no customer yet (`row.customerId` null)
-// shows the link step in place of the editor: `onLink` and `onSearch` serve it.
-export function FoundCodeCard({ row, visits, homes = null, onSave, onDismiss, renderHeading = null, onLink = null, onSearch = null }) {
-  const homeList = homes || row.propertyChoices || [];
-  const choices = visitChoices(visits, row.sourceAt, undefined, homeList);
+// upcoming visits.
+export function FoundCodeCard({ row, visits, homes, onSave, onDismiss }) {
+  const choices = visitChoices(visits, row.sourceAt, undefined, homes);
   const [draft, setDraft] = useState(() => draftFromRow(row, choices));
   const { busy, error, run } = useGuarded();
   const typed = draft.code.trim() || draft.instructions.trim();
-  const unlinked = !row.customerId;
   return (
     <div className="grid gap-2 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-3">
-      {renderHeading && <div className="text-ui-body font-medium text-zinc-900">{renderHeading(row)}</div>}
       {row.sourceQuote && (
         <blockquote className="border-l-2 border-zinc-300 pl-2 text-ui-label text-zinc-900 break-words whitespace-pre-line">
           {row.sourceQuote}
         </blockquote>
       )}
       <div className="text-ui-label text-ink-secondary">{sourceLabel(row)}</div>
-      {unlinked ? (
-        <>
-          {row.code && <div className="font-mono u-nums break-all text-ui-body font-medium text-zinc-900">{row.code}</div>}
-          {row.instructions && <div className="break-words whitespace-pre-line text-ui-label text-zinc-900">{row.instructions}</div>}
-          {onLink && onSearch && <LinkToCustomer row={row} onLink={(customerId) => onLink(row, customerId)} onSearch={onSearch} busy={busy} run={run} />}
-        </>
-      ) : (
-        <CodeFields idPrefix={`found-${row.id}`} draft={draft} setDraft={setDraft} choices={choices} busy={busy} homes={homeList} needHome={!homeList.some((h) => h.id === row.propertyId)} />
-      )}
+      <CodeFields idPrefix={`found-${row.id}`} draft={draft} setDraft={setDraft} choices={choices} busy={busy} homes={homes} needHome={!homes.some((h) => h.id === row.propertyId)} />
       {error && <ActionFeedback error>{error}</ActionFeedback>}
       <div className="flex flex-wrap items-center gap-2">
-        {!unlinked && (
-          <Button size="sm" disabled={busy || !typed} onClick={() => run(() => onSave(row, bodyFromDraft(draft, row)), "Could not save the code")}>
-            Save
-          </Button>
-        )}
+        <Button size="sm" disabled={busy || !typed} onClick={() => run(() => onSave(row, bodyFromDraft(draft, row)), "Could not save the code")}>
+          Save
+        </Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => run(() => onDismiss(row), "Could not dismiss the code")}>
           Dismiss
         </Button>
