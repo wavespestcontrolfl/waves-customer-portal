@@ -239,9 +239,6 @@
     "client/src/components/tech/TechEstimateSheet.jsx": {
       "raw-hex-color": 10
     },
-    "client/src/components/tech/TechInstantAnswers.jsx": {
-      "raw-hex-color": 6
-    },
     "client/src/components/tech/TechMixSafetySection.jsx": {
       "raw-hex-color": 1
     },

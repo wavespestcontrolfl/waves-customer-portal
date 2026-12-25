@@ -41,7 +41,6 @@ import { SOP_LINK_PARAMS } from "../../components/protocols/sopGroups";
 const DispatchBoardPage = lazyPanel(() => import("./DispatchBoardPage"));
 const ReportArchivePanel = lazyPanel(() => import("./ReportArchivePanel"));
 const Scoreboard = lazyPanel(() => import("../../components/techRewards/Scoreboard"));
-const FieldResourcesPanel = lazyPanel(() => import("./FieldResourcesPanel"));
 const FieldNotices = lazyPanel(() => import("./FieldNotices"));
 const AlertCards = lazyPanel(() => import("./FieldNotices").then((m) => ({ default: m.AlertCards })));
 const DispatchPageV2 = lazyPanel(() => import("./DispatchPageV2"));
@@ -60,7 +59,6 @@ const TABS = {
   GATE_CODES: "gate-codes",
   REPORTS: "reports",
   SCOREBOARD: "scoreboard",
-  RESOURCES: "resources",
 };
 const TAB_LIST = [
   // Board (GET /admin/dispatch/board) is a requireAdmin route: an owner-only
@@ -74,9 +72,8 @@ const TAB_LIST = [
   { key: TABS.GATE_CODES, label: "Gates", adminOnly: true },
   // Past service reports for every customer, for admins and technicians (owner 2026-12-20).
   { key: TABS.REPORTS, label: "Reports" },
-  // Scoreboard left the phone header, and Resources replaces the field More page (owner 2026-12-21).
+  // Scoreboard left the phone header (owner 2026-12-21).
   { key: TABS.SCOREBOARD, label: "Scoreboard" },
-  { key: TABS.RESOURCES, label: "Resources" },
   // Retired view-only report tabs (Matching/Booking 2026-10-31, Insights
   // 2026-11-02, Scores/Capacity/Scorecard 2026-12-19 consolidation): old
   // ?tab= links fall back cleanly to Board (admin) or Schedule (technician).
@@ -89,13 +86,11 @@ const SHELL_HEIGHT_CLASS = {
   [TABS.GATE_CODES]: "min-h-full",
   [TABS.REPORTS]: "min-h-full",
   [TABS.SCOREBOARD]: "min-h-full",
-  [TABS.RESOURCES]: "min-h-full",
 };
 
 const PLAIN_PANELS = {
   [TABS.REPORTS]: ReportArchivePanel,
   [TABS.SCOREBOARD]: Scoreboard,
-  [TABS.RESOURCES]: FieldResourcesPanel,
 };
 
 // These draw the Schedule header themselves, with their own views as its second row.
@@ -122,8 +117,11 @@ function DispatchTabContent({ calendarRef, onToday, tab, checking, handleOpenClo
   );
 }
 
-function adminDestination(params) {
+// Where a saved link to a page that moved goes. The last two are the office's.
+function movedTo(params, isAdmin) {
   const tab = params.get(TAB_KEY);
+  if (tab === "resources") return <AdminTabRedirect to="/admin/dispatch" tab={TABS.PROTOCOLS} />;
+  if (!isAdmin) return null;
   if (tab === "automation") return <AdminTabRedirect to="/admin/agents" tab="dispatch" />;
   if (tab === TABS.SCHEDULE && ["follow-ups", "on-hold"].includes(params.get("view"))) {
     return (
@@ -223,7 +221,7 @@ export default function AdminDispatchPage() {
   const [openCreate, setOpenCreate] = useState(null);
   const setOpenCreateHandler = useCallback(handler => setOpenCreate(() => handler), []);
 
-  const destination = isAdmin && adminDestination(searchParams);
+  const destination = movedTo(searchParams, isAdmin);
   if (destination) return destination;
 
   const renderHeader = (gateCodes = {}) => (
@@ -233,7 +231,7 @@ export default function AdminDispatchPage() {
         sections={tabList}
         activeKey={tab} onSectionChange={setTab}
         ariaLabel="Schedule section"
-        navGridClassName={isAdmin ? "grid-cols-8" : "grid-cols-6"}
+        navGridClassName={isAdmin ? "grid-cols-7" : "grid-cols-5"}
         {...gateCodes}
         // Creating an appointment is office-only on the server; a technician adds a reminder here instead.
         actions={gateCodes.actions || (tab === TABS.SCHEDULE
