@@ -92,7 +92,7 @@ function errandsOf({ stops, pickups, gas, addedStops = [], technicianId }) {
 }
 
 // One technician's truck: their stops still to do, numbered as the day started, and what those need.
-function buildRow({ technicianId, name, services, truck, gas }, { gearPhotos, pickups, addedStops, ...day }) {
+function buildRow({ technicianId, name, services, truck, gas, water }, { gearPhotos, pickups, addedStops, ...day }) {
   const stops = groupServicesIntoStops(services).map((stop, index) => (stop.liveCount ? buildStop(stop, index + 1, { ...day, truck }) : null)).filter(Boolean);
   const checks = stops.flatMap((stop) => stop.checks);
   const stock = stockOf(checks);
@@ -100,8 +100,9 @@ function buildRow({ technicianId, name, services, truck, gas }, { gearPhotos, pi
   const gates = stops.filter((stop) => stop.gateCode);
   const short = stock.filter((item) => item.status === 'hold').length + tools.length + gates.length;
   const products = mergeProducts(checks);
+  // A sprayer carries the water its visits take. A lawn nobody measured is not in the lawn tank's gallons, so those are counted beside them.
   const bring = [...new Map(stops.flatMap((stop) => stop.gear).map((item) => [item.key, item])).values()]
-    .map(({ key, name: gearName }) => ({ key, name: gearName, photo: gearPhotos?.[key] || null }));
+    .map(({ key, name: gearName }) => ({ key, name: gearName, photo: gearPhotos?.[key] || null, gallons: water?.gallons?.[key], lawnsNotMeasured: key === 'lawn_spray_gun' ? water?.lawnsNotMeasured : undefined }));
   // Batteries first: they have to be charged before anything is loaded.
   bring.sort((a, b) => CHARGED.has(b.key) - CHARGED.has(a.key));
   return { technicianId, name, truck, stops, stock, tools, gates, products, bring, errands: errandsOf({ stops, pickups, gas, addedStops, technicianId }), short, state: rowState(stops, short) };
@@ -120,6 +121,6 @@ export function buildTruckRows({ services, visits, truckDay }) {
     if (person && !person.truck) person.truck = truck;
   }
   return [...people.values()]
-    .map((person) => buildRow({ ...person, gas: truckDay?.gas?.[person.technicianId] || null }, { visits, missingGateCodes: truckDay?.missingGateCodes, gearPhotos: truckDay?.gearPhotos, pickups: truckDay?.pickups, addedStops: truckDay?.addedStops }))
+    .map((person) => buildRow({ ...person, gas: truckDay?.gas?.[person.technicianId] || null, water: truckDay?.water?.[person.technicianId] }, { visits, missingGateCodes: truckDay?.missingGateCodes, gearPhotos: truckDay?.gearPhotos, pickups: truckDay?.pickups, addedStops: truckDay?.addedStops }))
     .sort((a, b) => b.short - a.short || a.name.localeCompare(b.name));
 }
