@@ -31,20 +31,20 @@ const ROLE_WORDS = {
   property_manager: 'property manager', realtor: 'realtor|real estate agent|listing agent|broker', lender: 'lender|loan officer|loan processor|mortgage officer',
   past_resident: '(?:former|previous|past|prior) (?:tenant|renter|owner|resident)|moved out|used to live',
 };
-const NAME_FIRST = '(?:(?:is|was|who|the|a|an|new|current|has|had|already) )*';
+const NAME_FIRST = '(?:(?:,|is|who|the|a|an|new|current|has|already) )*';
 const ROLE_FIRST = '(?:(?:is|named|the|mr|mrs|ms) )*';
 const NOT_SO = /\b(not|never|no longer|nor|isn't|wasn't|isn’t|wasn’t)\b/i;
 
 const wordsOf = (text) => plain(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ');
 const firstNameOf = (person) => wordsOf(person.first_name).split(' ')[0];
 
-// One sentence calls this person that. "Marlon's tenant" says it of somebody else.
+// One sentence calls this person that. "Marlon's tenant" says it of somebody else, and so does "Grace is the tenant, Marlon …".
 function callsThem(sentence, person, role) {
   const name = firstNameOf(person);
   if (!name) return false;
   const said = role === 'other' ? Object.values(ROLE_WORDS).join('|') : ROLE_WORDS[role];
   const theirs = role === 'household' ? '(?:his |her |their )?' : '';
-  return new RegExp(`(?:^| )(?:${name} (?!s )${NAME_FIRST}${theirs}(?:${said})|(?:${said}) ${ROLE_FIRST}${name}(?! s(?: |$)))(?= |$)`, 'u').test(` ${wordsOf(sentence)} `);
+  return new RegExp(`(?:^| )(?:${name} (?!s )${NAME_FIRST}${theirs}(?:${said})|(?:${said}) ${ROLE_FIRST}${name}(?! s(?: |$)))(?= |$)`, 'u').test(` ${sentence.split(',').map(wordsOf).join(' , ')} `);
 }
 
 // The sentences of a note that a quote touches, whole: a quote may leave out the "former" or the "not" beside it.
@@ -98,10 +98,13 @@ async function quoteBacksIt(trx, people, tie) {
 // The Duplicates page's own rule: a street and house number, and in a stacked building the same unit, named on both.
 async function isOneHome(trx, people, addressKey) {
   const { isStackedUnitPropertyType } = require('./estimator-engine/unit-scope-model');
+  const { normalizePropertyType } = require('./pricing-engine/commercial-helpers');
   const typeOf = new Map(people.map((person) => [person.id, person.property_type]));
+  // An apartment building is one address too.
+  const manyHomes = (type) => isStackedUnitPropertyType(type) || normalizePropertyType(type) === 'commercial';
   const homes = await trx('customer_properties').whereIn('customer_id', [...typeOf.keys()]).where({ address_key: addressKey, active: true });
   return require('./customer-address-match').pairCustomersAtSameAddress(homes.map((home) => ({
-    ...home, customerId: home.customer_id, multiUnit: isStackedUnitPropertyType(home.property_type || typeOf.get(home.customer_id)),
+    ...home, customerId: home.customer_id, multiUnit: manyHomes(home.property_type) || manyHomes(typeOf.get(home.customer_id)),
   }))).length > 0;
 }
 
