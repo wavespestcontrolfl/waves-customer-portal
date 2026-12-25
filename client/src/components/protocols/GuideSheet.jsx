@@ -8,7 +8,7 @@ import SheetRows, { OpenRow, RowCard } from "./SheetRows";
 import { folded } from "./sopGroups";
 
 // The words in the colour of every other row.
-const THEME = { ...ADMIN_ARTICLE_THEME, "--safe-md-navy": "currentcolor", "--safe-md-ink": "currentcolor" };
+const STYLE = { ...ADMIN_ARTICLE_THEME, "--safe-md-navy": "currentcolor", "--safe-md-ink": "currentcolor" };
 const LINES = ["lawn", "tree_shrub", "pest", "termite", "rodent", "mosquito"];
 // An article names its service line among its tags. One that names none is for every visit, so it shows on All.
 const lineOf = (tags) => tags.map((tag) => tag.toLowerCase().replace(/\W+/g, "_")).find((tag) => LINES.includes(tag)) || "general";
@@ -39,7 +39,7 @@ function Numbers({ heading, rows, notes }) {
 
 export default function GuideBody({ title, content, numbers, photos = [] }) {
   return (
-    <div className={`space-y-5 ${ADMIN_ARTICLE_TEXT}`} style={THEME}>
+    <div className={`space-y-5 ${ADMIN_ARTICLE_TEXT}`} style={STYLE}>
       {markdownSections(withoutRepeatedTitle(content, title)).map(([heading, points], i) => (points.length
         ? <SheetRows key={i} title={heading || undefined} lines={points} />
         : <h3 key={i} className="m-0 text-18 font-medium text-zinc-900">{heading}</h3>))}
