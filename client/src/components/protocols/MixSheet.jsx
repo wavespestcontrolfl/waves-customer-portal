@@ -1,0 +1,149 @@
+// admin-ui-standard: v1
+// How much of a product goes in the sprayer, the spreader or the bucket (owner 2026-12-24). The rates are the catalog's, by use. The
+// sizes stay from one product to the next: they are for the same tank.
+import React, { useState } from "react";
+import useSavedAnswer from "../../hooks/useSavedAnswer";
+import { adminFetch } from "../../lib/adminFetch";
+import { ProductPhotoById } from "../ProductPhoto";
+import { ActionFeedback, Button, Select } from "../ui";
+import MixGuides, { NumberField, pickGuides } from "./MixGuides";
+import { ProductLinks } from "./ServiceSopSheet";
+import SheetRows, { InfoSheet, OpenRow, RowCard } from "./SheetRows";
+import { byWater, dialFor, firstUse, fits, groupProducts, mixOf, noDial, rateLimits, sizeOf, usesOf } from "./mixUses";
+
+const SPRAYERS = { 1: "1 gallon B&G", 3: "3 gallon mist blower", 4: "4 gallon backpack", 100: "100 gallon rig", 110: "110 gallon rig", other: "Other amount" };
+const SIZE_NAMES = { sqft: "Lawn (sq ft)", bedSqft: "Beds (sq ft)", dbhIn: "Trunk (inches)", shrubHeightFt: "Height (ft)" };
+const PER = { per_1000: "per 1,000 sq ft", per_100_bed: "per 100 sq ft", per_gallon: "per gallon", per_dbh_in: "per inch", per_shrub_ft: "per foot" };
+
+const option = ({ id, name }) => <option key={id} value={id}>{name}</option>;
+const ProductSelect = ({ products, lines, value, onChange }) => (
+  <Select aria-label="Product" value={value} onChange={(event) => onChange(event.target.value)}>
+    <option value="">Product</option>
+    {groupProducts(products, lines).map(([title, rows]) => (title ? rows.length > 0 && <optgroup key={title} label={title}>{rows.map(option)}</optgroup> : rows.map(option)))}
+  </Select>
+);
+
+function Size({ size, sizes, onSizes }) {
+  const field = (label, name, help) => <NumberField label={label} help={help} value={sizes[name]} onChange={(value) => onSizes({ [name]: value })} />;
+  if (size !== "gallons") return size && field(SIZE_NAMES[size], size);
+  const pick = ({ target: { value } }) => onSizes(value === "other" ? { sprayer: value } : { sprayer: value, gallons: value });
+  return <>
+    <Select aria-label="Sprayer" value={sizes.sprayer} onChange={pick}>
+      {Object.entries(SPRAYERS).map(([gallons, name]) => <option key={gallons} value={gallons}>{name}</option>)}
+    </Select>
+    {sizes.sprayer === "other" && field("Gallons", "gallons", "To top off a tank, only the water you add")}
+  </>;
+}
+
+// It opens to change the rate or the water, and cannot be folded while one of them is missing or outside the label.
+function RateRow({ use, rate, carrier, onRate, onCarrier }) {
+  const [open, setOpen] = useState(false);
+  const { help, error } = rateLimits(use, Number(rate));
+  const least = byWater(use) && Number(carrier) < use.carrierGalPer1000 && `Label at least ${use.carrierGalPer1000}`;
+  const unit = `${use.unit} ${PER[use.basis] || ""}`.trim();
+  const typed = (change) => (value) => { setOpen(true); change(value); };
+  return (
+    <OpenRow name="Rate" note={help} value={rate && `${rate} ${unit}`} expanded={open || !rate || Boolean(error || least)} onOpen={() => setOpen(!open)}>
+      <div className="grid grid-cols-2 items-start gap-3 px-4 pb-4">
+        <NumberField label="Rate" error={error} value={rate} onChange={typed(onRate)} />
+        {byWater(use) && <NumberField label="Gallons per 1,000 sq ft" error={least} value={carrier} onChange={typed(onCarrier)} />}
+      </div>
+    </OpenRow>
+  );
+}
+
+// The dial for this rate, or why there is none and the rates that have one.
+function Dial({ spreader, rate }) {
+  const hit = dialFor(spreader.rows, rate);
+  return (
+    <RowCard title={`${spreader.spreader} spreader`}>
+      {!hit && <OpenRow name={noDial(spreader) || "No dial number at this rate. Weigh test."} />}
+      {(hit ? [hit] : spreader.rows).map((row) => (
+        <OpenRow key={row.lbPer1000} name={`${row.lbPer1000} lb per 1,000 sq ft`} note={[row.basisLabel, row.note].filter(Boolean).join(". ")} value={row.settingLabel} />
+      ))}
+    </RowCard>
+  );
+}
+
+function UseMix({ product, use, lines, sizes, onSizes }) {
+  const [rate, setRate] = useState(String(use.defaultRate ?? ""));
+  const [carrier, setCarrier] = useState(String(use.carrierGalPer1000 || 2));
+  const size = sizeOf(use);
+  const mix = mixOf({ product, use, rate, carrier, sizes });
+  const spreader = size === "sqft" && product.spreader;
+  const rules = spreader && !spreader.noNumber ? spreader : {};
+  return <>
+    <Size size={size} sizes={sizes} onSizes={onSizes} />
+    <RowCard title={size === "gallons" ? "Add to tank" : "Use"}>
+      <OpenRow name={<span className="flex items-center gap-3"><ProductPhotoById productId={product.id} size={44} enlarge={product.name} />{product.name}</span>}
+        value={<output>{mix.formatted}</output>} />
+      {mix.wholeBags > 0 && <OpenRow name={`${mix.bagWeightLb} lb bags`} note={mix.leftoverLb > 0 && `${mix.leftoverLb} lb left over`} value={mix.wholeBags} />}
+      {size && !use.chart && <RateRow use={use} rate={rate} carrier={carrier} onRate={setRate} onCarrier={setCarrier} />}
+      {mix.coverageSqft > 0 && <OpenRow name="Covers" note={`At ${carrier} gal per 1,000 sq ft`} value={`${mix.coverageSqft.toLocaleString()} sq ft`} />}
+      <OpenRow name={<ProductLinks product={product} />} />
+    </RowCard>
+    {spreader && <Dial spreader={spreader} rate={Number(rate)} />}
+    <SheetRows title="Safety" lines={[
+      product.burnOrSiteWarning,
+      product.labelVerified === false && "Label not verified. Check the rate on the container before mixing.",
+      !fits(use, lines) && "This rate is for another service.",
+      use.note,
+      rules.firstUseRule,
+      rules.handheldRule,
+    ]} />
+  </>;
+}
+
+// A quiet note to the office, so the rate gets filled in.
+function ReportRate({ product }) {
+  const [state, setState] = useState("");
+  const send = async () => {
+    setState("sending");
+    const res = await adminFetch("/tech/sos/field-flag", { method: "POST", body: { kind: "missing_rate", note: product.name } }).catch(() => null);
+    setState(res?.ok ? "sent" : "failed");
+  };
+  if (state === "sent") return <ActionFeedback>Sent to the office.</ActionFeedback>;
+  if (state === "failed") return <ActionFeedback error onRetry={send}>Could not send it.</ActionFeedback>;
+  return <Button className="w-full" loading={state === "sending"} onClick={send}>Report</Button>;
+}
+
+function ProductMix({ product, lines, ...sizes }) {
+  const [picked, setPicked] = useState("");
+  const uses = usesOf(product);
+  const use = uses.find(({ site }) => site === picked) || firstUse(uses, lines);
+  const links = <ProductLinks key="links" product={product} />;
+  if (!uses.length) return <>
+    <SheetRows title="Rate" lines={[product.rateNote || "Check the label.", noDial(product.spreader), links]} />
+    <ReportRate product={product} />
+    <SheetRows title="Safety" lines={[product.burnOrSiteWarning]} />
+  </>;
+  return <>
+    {(uses.length > 1 || !use || picked) && <Select aria-label="Use" value={use?.site || ""} onChange={(event) => setPicked(event.target.value)}>
+      {!use && <option value="">Use</option>}
+      {uses.map(({ site, siteLabel }) => <option key={site} value={site}>{siteLabel}</option>)}
+    </Select>}
+    {use ? <UseMix key={use.site} product={product} use={use} lines={lines} {...sizes} />
+      : <SheetRows title="Rate" lines={["No rate on file for this service. Check the label.", product.burnOrSiteWarning, links]} />}
+  </>;
+}
+
+const pickProducts = ({ products }) => products.filter(({ category }) => category !== "supplies");
+
+/** `lines` are the service lines it was opened for: the first one's rates open first, and another service's only once picked. */
+export default function MixSheet({ lines = [], onClose }) {
+  const products = useSavedAnswer("/tech/knowledge/reference?section=products", "waves_tech_inventory_mix_products_v1", pickProducts);
+  const guides = useSavedAnswer("/tech/mix-plan", "waves_mix_guides_v1", pickGuides);
+  const [productId, setProductId] = useState("");
+  const [sizes, setSizes] = useState({ sprayer: "4", gallons: "4", sqft: "", bedSqft: "", dbhIn: "", shrubHeightFt: "" });
+  const product = products.data?.find(({ id }) => id === productId);
+  const failed = products.error || guides.error;
+  return (
+    <InfoSheet title="Mix" onClose={onClose}>
+      {failed && <ActionFeedback error onRetry={() => { products.retry(); guides.retry(); }}>{products.data && guides.data ? "Not up to date." : "Could not load everything."}</ActionFeedback>}
+      {!products.data && !failed && <ActionFeedback>Loading</ActionFeedback>}
+      {products.data && <ProductSelect products={products.data} lines={lines} value={productId} onChange={setProductId} />}
+      {product && <ProductMix key={product.id} product={product} lines={lines} sizes={sizes} onSizes={(next) => setSizes((had) => ({ ...had, ...next }))} />}
+      {guides.data && <MixGuides guides={guides.data} plants={!lines.length || lines.includes("tree_shrub")} />}
+    </InfoSheet>
+  );
+}

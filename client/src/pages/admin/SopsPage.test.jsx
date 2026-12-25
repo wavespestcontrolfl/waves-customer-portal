@@ -14,6 +14,9 @@ vi.mock("../../components/protocols/IdentifySheet", () => ({
   useIdentify: () => identify.answer,
   default: ({ line, canSaveExample, onClose }) => <div role="dialog">Identify for {line || "any"}, saves examples: {String(canSaveExample)}<button type="button" onClick={onClose}>Close</button></div>,
 }));
+vi.mock("../../components/protocols/MixSheet", () => ({
+  default: ({ lines, onClose }) => <div role="dialog">Mix for {lines?.join(", ") || "any"}<button type="button" onClick={onClose}>Close</button></div>,
+}));
 afterEach(() => { cleanup(); identify.answer = null; });
 
 const Address = () => <output>{useLocation().search}</output>;
@@ -28,7 +31,7 @@ const show = (search, isAdmin) => render(
 
 it("keeps the view in the address, and leaves a saved link to one SOP behind", () => {
   show("tab=protocols&date=2026-12-25&serviceKey=mosquito_monthly&month=Apr&card=3", false);
-  expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["All", "Lawn", "Tree & Shrub", "Pest"]);
+  expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Mix", "All", "Lawn", "Tree & Shrub", "Pest"]);
   expect(screen.getByText("Library: all")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Pest" }));
   expect(screen.getByText("Library: pest")).toBeVisible();
@@ -65,4 +68,15 @@ it("offers Identify on every view, where the server says it is on, for the line 
   fireEvent.click(screen.getByRole("button", { name: "Tree & Shrub" }));
   fireEvent.click(screen.getByRole("button", { name: "Identify" }));
   expect(screen.getByRole("dialog")).toHaveTextContent("Identify for tree_shrub");
+});
+
+it("offers Mix on every view, for the services of that view", () => {
+  show("tab=protocols", false);
+  for (const [view, lines] of [["All", "any"], ["Lawn", "lawn"], ["Tree & Shrub", "tree_shrub"], ["Pest", "pest, termite, mosquito, rodent"]]) {
+    fireEvent.click(screen.getByRole("button", { name: view }));
+    fireEvent.click(screen.getByRole("button", { name: "Mix" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent(`Mix for ${lines}`);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  }
 });

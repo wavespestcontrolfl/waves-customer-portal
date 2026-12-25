@@ -4,21 +4,24 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import IdentifySheet, { useIdentify } from '../../components/protocols/IdentifySheet';
+import MixSheet from '../../components/protocols/MixSheet';
 import PestPhotoLibrary from '../../components/protocols/PestPhotoLibrary';
 import ProtocolGlancePanel from '../../components/protocols/ProtocolGlancePanel';
 import SopStepReports from '../../components/protocols/SopStepReports';
 import { SOP_LINK_PARAMS, SOP_VIEWS } from '../../components/protocols/sopGroups';
 import { UiSurface } from '../../components/ui';
 
-const LINES = { lawn: 'lawn', 'tree-shrub': 'tree_shrub', pest: 'pest' };
+// The service lines of a view, its own first.
+const LINES = { lawn: ['lawn'], 'tree-shrub': ['tree_shrub'], pest: ['pest', 'termite', 'mosquito', 'rodent'] };
 
 export default function SopsPage({ renderHubHeader, isAdmin }) {
   const [params, setParams] = useSearchParams();
   const view = SOP_VIEWS.find(({ key }) => key === params.get('view'))?.key || 'all';
   const office = isAdmin && view === 'all';
   const identify = useIdentify();
-  const [identifying, setIdentifying] = useState(false);
-  const actions = identify ? [{ label: 'Identify', onClick: () => setIdentifying(true) }] : [];
+  const [tool, setTool] = useState('');
+  const close = () => setTool('');
+  const actions = ['Mix', identify && 'Identify'].filter(Boolean).map((label) => ({ label, onClick: () => setTool(label) }));
   const setView = (next) => setParams((had) => {
     const kept = new URLSearchParams([...had].filter(([key]) => !SOP_LINK_PARAMS.includes(key)));
     if (next !== 'all') kept.set('view', next);
@@ -30,7 +33,8 @@ export default function SopsPage({ renderHubHeader, isAdmin }) {
       {office && <SopStepReports />}
       <ProtocolGlancePanel searchParams={params} view={view} />
       {office && <PestPhotoLibrary />}
-      {identifying && <IdentifySheet line={LINES[view]} canSaveExample={identify.canSaveExample} onClose={() => setIdentifying(false)} />}
+      {tool === 'Mix' && <MixSheet lines={LINES[view]} onClose={close} />}
+      {tool === 'Identify' && <IdentifySheet line={LINES[view]?.[0]} canSaveExample={identify.canSaveExample} onClose={close} />}
     </UiSurface>
   );
 }
