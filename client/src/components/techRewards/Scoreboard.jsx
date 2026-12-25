@@ -7,18 +7,16 @@ import { Select } from '../ui/Select';
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table';
 import { UiSurface } from '../ui/UiSurface';
 import { adminFetch } from '../../lib/adminFetch';
-import useTechScoreboard from '../../hooks/useTechScoreboard';
 import { centsToDollars, dayLabel } from '../payroll/payrollFormat';
 import { FridayPayCard, LeanScoreboardTopCards } from './TechLeanScoreboardCards';
 import { GameCards, SendPerk } from './ScoreboardGame';
 import SalesCheck from './SalesCheck';
 import LadderStart from './LadderStart';
-import PersonalScorecard from './PersonalScorecard';
 import YearStatement from './YearStatement';
 
 // Tech Scorecard v2 (PR 8 of 8, owner rulings 2026-11-27 / 2026-11-28 Waterfall flat-cap lock).
-// Shared between the technician's own Scoreboard tab (behind GATE_TECH_REWARDS_SCOREBOARD) and
-// the owner's Scoreboard preview (admin only, not gated, with the "Waiting on you" panel).
+// The owner's Scoreboard preview (admin only, not gated, with the "Waiting on you" panel). The technician's own is the
+// Scoreboard tab of Schedule (pages/admin/ScoreboardPage.jsx, behind GATE_TECH_REWARDS_SCOREBOARD).
 // Owner monthly rating removed. No customer data is shown.
 
 const TIER_LABELS = { gold: 'Gold', silver: 'Silver', none: 'Building' };
@@ -252,29 +250,6 @@ export function ScoreboardView({ scoreboard, onMonthChange }) {
     <QualityHistory streak={scoreboard.streak} />
     <StayBonusCard stayBonus={scoreboard.stayBonus} />
     {scoreboard.busySeason.paidCents != null && <Stat label="Busy-season prize on paycheck" value={centsToDollars(scoreboard.busySeason.paidCents)} />}
-  </UiSurface>;
-}
-
-// Staff page, Time > Scoreboard: the signed-in technician's own board (GATE_TECH_REWARDS_SCOREBOARD).
-export default function Scoreboard() {
-  const [selectedMonth, setSelectedMonth] = useState('');
-  const [refresh, setRefresh] = useState(0);
-  const reload = () => setRefresh(n => n + 1);
-  const board = useTechScoreboard(selectedMonth, refresh);
-  if (board.status === 'off') return null;
-
-  const data = board.scoreboard;
-  return <UiSurface density="touch" aria-label="Scoreboard">
-    {board.status === 'loading' && <p role="status">Loading…</p>}
-    {board.status === 'error' && <div><p role="alert" className="text-alert-fg">{board.error}</p>
-      <Button type="button" className="w-full" onClick={reload}>Retry</Button></div>}
-    {board.status === 'ready' && <PersonalScorecard
-      key={`${data.technician.id}:${data.month}`} board={data} onMonthChange={setSelectedMonth} onRefresh={reload}
-      parts={<PartsCard parts={data.monthly.parts || []} />}
-      history={<QualityHistory streak={data.streak} />}
-      notice={<InstantReviewNotice reviews={data.reviews} monthLabel={data.monthLabel} />}
-      privateDetails={<YearStatement path="/tech/rewards-scoreboard/year-statement" />}
-    />}
   </UiSurface>;
 }
 

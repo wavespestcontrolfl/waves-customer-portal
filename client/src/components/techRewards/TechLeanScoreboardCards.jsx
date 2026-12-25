@@ -131,20 +131,8 @@ export function SalesLadderCard({ salesLadder }) {
 
 const PayMetric = ({ label, value, note }) => <div className="grid gap-1 waves-surface-tile p-3"><span className="text-ui-caption text-ink-secondary">{label}</span><span className="text-ui-title font-semibold text-ink-primary u-nums">{value}</span><span className="text-ui-caption text-ink-secondary">{note}</span></div>;
 
-function LockedRates({ lines }) {
-  return <div className="grid gap-3">
-    <strong>Recent commission entries</strong>
-    {lines.map(line => <div className="personal-row" key={line.id}>
-      <div className="grid gap-1">
-        <strong>{line.planLabel} · {fmtRate(line.rateBps)} locked</strong>
-        <span>{dayLabel(line.paymentOn)}{line.milestoneLabel && ` · ${line.milestoneLabel}`}</span>
-      </div>
-      <span>{PROOF_STATUS[line.status] || 'Open'}</span>
-    </div>)}
-  </div>;
-}
-
-export function FridayPayCard({ fridayPay, personal = false }) {
+// The owner's preview. The technician's own amounts are pages/admin/scoreboard/Earnings.jsx, without what a plan was sold for.
+export function FridayPayCard({ fridayPay }) {
   if (!fridayPay) return null;
   const check = fridayPay.latestCheck;
   const lines = fridayPay.ownSoldPlanLines || [];
@@ -159,8 +147,7 @@ export function FridayPayCard({ fridayPay, personal = false }) {
       <PayMetric label="Commission + Reviews" value={centsToDollars(check.commissionCents + check.reviewBonusCents)} note={`${centsToDollars(check.commissionCents)} comm · ${centsToDollars(check.reviewBonusCents)} rev`} />
       <PayMetric label="Route share + Rewards" value={centsToDollars(check.productionShareCents + check.techRewardsCents)} note="Confirmed on paycheck" />
     </div> : <p className="m-0 text-ui-caption text-ink-secondary">No finalized paycheck recorded yet.</p>}
-    {personal && lines.length > 0 && <LockedRates lines={lines} />}
-    {!personal && lines.length > 0 && <div className="grid gap-2">
+    {lines.length > 0 && <div className="grid gap-2">
       <h4 className="m-0 text-ui-body font-medium">Your sold-plan commission proof</h4>
       <Table aria-label="Sold-plan commission proof">
         <THead><TR><TH>Date</TH><TH>Plan</TH><TH align="right">Rate</TH><TH align="right">Basis</TH><TH align="right">Commission</TH><TH>Status</TH></TR></THead>
