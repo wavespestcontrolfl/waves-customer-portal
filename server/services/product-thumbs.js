@@ -6,6 +6,10 @@
  * A file is named for the product: `headway-g.webp` is Headway G. A catalog name gets it only when what follows is a
  * plain word or a size, so another formulation (Headway G, Acelepryn G) never borrows the wrong picture.
  * Later pictures come from other shops and the makers; the pull request that added each one lists its source page.
+ *
+ * The van is plain white with no lettering (owner 2026-12-25). It is a photo by Elise240SX, "2023 Ford Transit 250 Medium Roof 130" WB AWD in Oxford
+ * White", https://commons.wikimedia.org/wiki/File:2023_Ford_Transit_250_Medium_Roof_130%22_WB_AWD_in_Oxford_White,_front_right,_2025-05-02.jpg,
+ * CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Changed here: lettering, plate and background taken out, brightened. Same license.
  */
 const fs = require('fs');
 const path = require('path');
@@ -83,7 +87,26 @@ const ALSO = {
   'kphite-7lp': ['kphite 7lp systemic fungicide'],
   // The catalog's Atrazine 4L is Drexel's (EPA 19713-11); a name with another maker or a LESCO blend stays blank.
   'drexel-atrazine-4l': ['atrazine 4l'],
+  '46-0-0-urea': ['46 0 0 urea professional fertilizer'],
+  'biokleen-bac-out': ['biokleen bac out carpet stain odor remover'],
+  'lesco-manicure-6fl': ['lesco manicure 6fl contact fungicide'],
+  'dipel-pro-df': ['dipel pro df biological insecticide'],
+  'turflon-ester-ultra': ['corteva turflon ester ultra'],
+  sertay: ['atticus sertay'],
+  'surf-ac-910': ['surf ac 910 nonionic surfactant'],
+  'southern-ag-surfactant-for-herbicides': ['southern ag surfactant for herbicides non ionic'],
+  'vulcan-blue-nitrile-gloves': ['vulcan blue nitrile gloves box'],
+  // LESCO prints one bag for a whole line, so several names share a picture. Each name here was seen in a shop in that bag; any other stays blank.
+  'lesco-professional-fertilizer-bag': ['lesco 44 0 0', 'lesco elite 0 0 28 am', 'lesco elite 0 0 50 am', 'lesco 8 0 12 palm tropical ornamental fertilizer',
+    'lesco 24 0 11 with polyplus opti', 'lesco 13 0 13 60 polyplus landscape', 'lesco 13 24 6 landscape starter', 'lesco 15 0 15 30 polyplus',
+    'lesco 16 4 8 50 polyplus opti', 'lesco 20 2 10 30 polyplus', 'lesco 7 1 7 40 polyplus'],
+  'lesco-polyplus-opti-bag': ['lesco 10 0 22 50 polyplus opti45'],
+  'lesco-nos-plus-bag': ['lesco 24 2 11 50 nos plus bio'],
+  'lesco-nos-bag': ['lesco 24 0 11 50 nos'],
+  'lesco-fertilizer-plus-pre-emergent-bag': ['lesco dimension 0 21 18 0 10', 'lesco stonewall 0 0 7', 'lesco stonewall 0 43 0 0 7', 'lesco stonewall 0 43 0 0 8 am'],
+  'lesco-fertilizer-plus-herbicide-bag': ['lesco atrazine 0 92 20 0 20'],
   // Equipment page: the machines we run.
+  'invatech-italia-mister-duster': ['invatech italia mister duster backpack mist sprayer'],
   'udor-kappa-55-gr5-honda-gx160': ['udor kappa 55 gr5 pump honda gx160', 'udor kappa 55 gr5 honda gx160 engine assembly'],
   'udor-kappa-18-12-hp': ['udor kappa 18 12 hp volt diaphragm pump'],
   'hannay-electric-hose-reel': ['hannay powered hose reel', 'hannay reel'],
