@@ -258,13 +258,20 @@ describe('TimeTrackingPage pay stubs deep-link resolution', () => {
 });
 
 describe('TimeTrackingPage office-only leaves', () => {
-  it('opens Dashboard for a technician link to Entries, Timesheets, Analytics, Documents or Recruiting and leaves an admin where it asked', () => {
-    for (const leaf of ['entries', 'approvals', 'analytics', 'documents', 'recruiting']) {
+  it('opens Dashboard for a technician link to Entries, Timesheets, Analytics or Recruiting and leaves an admin where it asked', () => {
+    for (const leaf of ['entries', 'approvals', 'analytics', 'recruiting']) {
       expect(resolveStaffTab(leaf, 'technician')).toBe('dashboard');
       expect(resolveStaffTab(leaf)).toBe('dashboard');
       expect(resolveStaffTab(leaf, 'admin')).toBe(leaf);
     }
     expect(resolveStaffTab('team', 'technician')).toBe('team');
+  });
+
+  it('opens Documents for a technician while the library is on, waits for that answer, and leaves an admin the uploaded files', () => {
+    expect(resolveStaffTab('documents', 'technician', false, 'off', true)).toBe('documents');
+    expect(resolveStaffTab('documents', 'technician', false, 'off', null)).toBeNull();
+    expect(resolveStaffTab('documents', 'technician', false, 'off', false)).toBe('dashboard');
+    expect(resolveStaffTab('documents', 'admin', false, 'off', false)).toBe('documents');
   });
 });
 

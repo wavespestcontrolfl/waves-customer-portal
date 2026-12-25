@@ -45,7 +45,6 @@ function mount(path = '/admin/today') {
         <Route path="tools" element={<TechHomePage section="tools" />} />
         <Route path="more" element={<TechHomePage section="more" />} />
         <Route path="protocols" element={<div>Protocols page</div>} />
-        <Route path="documents" element={<div>Staff document library</div>} />
       </Route>
       </Route>
     <Route path="/tech/*" element={<div>Legacy tech shell</div>} />
@@ -90,13 +89,6 @@ describe('/admin/today field shell', () => {
     expect(screen.getByTestId('portal-class')).toHaveTextContent('none');
     const shell = await import('./TodayShell.jsx?raw').catch(() => null);
     if (shell?.default) expect(shell.default).toMatch(/<FieldPortalClassContext\.Provider value="tech-field-portal">/);
-  });
-
-  it('documents unavailable: /admin/today/documents shows the unavailable notice, not the library', async () => {
-    docs.available = false;
-    mount('/admin/today/documents');
-    expect(await screen.findByText('Staff documents are unavailable.')).toBeInTheDocument();
-    expect(screen.queryByText('Staff document library')).not.toBeInTheDocument();
   });
 
   it('opening a stop stays inside /admin/today', async () => {

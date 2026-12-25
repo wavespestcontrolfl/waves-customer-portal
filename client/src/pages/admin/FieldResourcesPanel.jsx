@@ -3,8 +3,6 @@ import { useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
 import { ChevronRight } from "lucide-react";
 import { Button, Card } from "../../components/ui";
-import useStaffDocumentsAvailable from "../../hooks/useStaffDocumentsAvailable";
-import StaffDocumentLibrary from "../../components/staffDocuments/Library";
 import TechInstantAnswers from "../../components/tech/TechInstantAnswers";
 import TechSnapId, { snapFetch } from "../../components/tech/TechSnapId";
 import TechMixCalcDrawer from "../../components/tech/TechMixCalcDrawer";
@@ -19,7 +17,6 @@ const LINKS = [
 // Emergency numbers are in Quick Links for the office and technicians alike (owner 2026-12-22).
 export default function FieldResourcesPanel() {
   const { user } = useOutletContext() || {};
-  const documentsAvailable = useStaffDocumentsAvailable(true);
   const [mixOpen, setMixOpen] = useState(false);
   return (
     <div className="space-y-4 text-14">
@@ -33,7 +30,6 @@ export default function FieldResourcesPanel() {
         ))}
       </Card>
       <Card className="pt-3 empty:hidden"><TechSnapId /></Card>
-      {documentsAvailable && <div className="tech-field"><StaffDocumentLibrary /></div>}
       <div className="tech-field">
         <TechMixCalcDrawer open={mixOpen} onClose={() => setMixOpen(false)} reporterId={user?.id || null} />
       </div>

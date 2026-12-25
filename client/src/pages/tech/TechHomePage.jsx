@@ -1343,9 +1343,9 @@ export default function TechHomePage({ section = 'today' }) {
           backgroundHolds={backgroundHoldsStrip} unfinishedPriorVisits={filterPriorVisitsForTech(unfinishedPriorVisits, currentTechId)} heldVisits={techRole === 'admin' ? <TechHeldVisits /> : null}
           timeClock={<TechTimeTrackingCard nextStop={fieldNextStop?.primary} visitDone={myServices.some((s) => s.status === 'completed')} />} hideTimeClock={techRole === 'admin'}
           truckCheck={<TechTruckCheckCard kit={truckKit.data} />} toolGaps={toolGapsOf(truckKit.data)}
-          onboarding={<OnboardingCard available={documentsAvailable} base={base} visitSearch={visitSearch} />}
+          onboarding={<OnboardingCard available={documentsAvailable} />}
           timecardSignoff={<div className="tf-existing"><TimecardSignoffCard techName={techName} /></div>}
-          timekeeping={<MoreResources documentsAvailable={documentsAvailable} base={base} visitSearch={visitSearch} />}
+          timekeeping={<MoreResources documentsAvailable={documentsAvailable} />}
           visit={selectedVisitKey && section === 'today' ? (
             <TechFieldVisit
               stop={selectedVisit} targetService={selectedTargetService} loading={loading} error={scheduleError}
@@ -1801,13 +1801,13 @@ function ProjectServicePicker({ services, recoveryServiceIds, onClose, onSelect 
   );
 }
 
-function MoreResources({ documentsAvailable, base, visitSearch }) {
+function MoreResources({ documentsAvailable }) {
   return (
     <>
       {documentsAvailable && (
         <section className="tf-tools-group" aria-label="Resources">
           <div className="tf-card tf-tool-group-card">
-            <Link className="tf-tool" to={`${base}/documents${visitSearch}`}>
+            <Link className="tf-tool" to="/admin/timetracking?tab=documents">
               <span className="tf-tool-icon" aria-hidden="true"><FileText size={20} /></span>
               <span><strong>Staff documents</strong></span>
               <ChevronRight size={20} aria-hidden="true" />

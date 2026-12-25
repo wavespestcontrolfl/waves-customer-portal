@@ -109,7 +109,7 @@ export const ADMIN_NAV_ITEMS = {
     id: "staff",
     path: "/admin/timetracking",
     label: "Staff",
-    keywords: ["time tracking", "timesheets", "team", "recruiting", "hiring", "careers"],
+    keywords: ["time tracking", "timesheets", "team", "staff documents", "policies", "recruiting", "hiring", "careers"],
     icon: Clock,
   },
   services: {
