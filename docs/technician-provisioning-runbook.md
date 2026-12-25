@@ -42,13 +42,17 @@ brand-new row and returns 409 once the placeholder owns the email, and
    take work.
 5. Team tab → **Capabilities**: a hire starts with all six dispatch
    categories (general pest, mosquito, lawn/tree & shrub, rodent trapping and
-   bait, rodent exclusion, termite/WDO) at *Needs review*, except that a job
+   bait, rodent exclusion, termite) at *Needs review*, except that a job
    title with "Pest" and no lawn or tree word starts lawn and exclusion at
    *Off*. At *Needs review* auto-dispatch may still place them there
    but scores those stops lower. Mark a category *Qualified* once you have
    seen them do it; *Off* stops auto-dispatch from offering them that work
    (visits already assigned are listed for manual reassignment, never
    moved). The editor records who verified each category and when.
+   **WDO inspection** and **Arborjet injection** are two clearances below them, Off
+   for every hire. Set one to *Cleared* once the person has the WDO license category
+   or the Arborjet training. Until then booking and auto-dispatch give that work to
+   someone else, and the office sees a warning when it assigns one by hand.
 
 ### Hired button (Google sign-in)
 

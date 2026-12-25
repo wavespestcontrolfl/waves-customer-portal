@@ -356,6 +356,12 @@ describeDb('second-tech-handover readers on PostgreSQL', () => {
     expect(new Set(plain.ids.series)).toEqual(new Set([spot.id, bait.id, lawn.id]));
     expect(plain.ids.visits).toContain(baitVisit.id);
     expect(plain.bait_customers_moving).toBe(1);
+    // Cleared for WDO in Staff > Skills: the inspection moves with its termite line.
+    await knex('technician_capabilities').insert({ technician_id: hireE, service_category: 'wdo', capability_level: 'qualified', active: true });
+    const cleared = await handover.planHandover(knex, args);
+    expect(new Set(cleared.ids.series)).toEqual(new Set([wdo.id, spot.id, bait.id, lawn.id]));
+    expect(cleared.needs_training.wdo).toBe(0);
+    await knex('technician_capabilities').where({ technician_id: hireE }).del();
     const termiteOnly = await handover.planHandover(knex, { ...args, lines: ['termite'] });
     expect(new Set(termiteOnly.ids.series)).toEqual(new Set([spot.id, bait.id]));
 

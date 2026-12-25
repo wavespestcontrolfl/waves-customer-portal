@@ -105,12 +105,17 @@ async function loadCapabilityMap() {
 }
 
 function makeCapabilityFn(map) {
-  return (techId, category) => {
+  const levelOf = (techId, category) => {
     if (!techId) return 'missing';
     const row = map.get(`${techId}:${category}`);
     if (!row) return 'missing';
     if (row.active === false) return 'deactivated';
     return row.level || 'qualified';
+  };
+  // `categories`: the visit's category, or [category, clearance]. Off for either is off; the category sets the score.
+  return (techId, categories) => {
+    const levels = [categories].flat().map((category) => levelOf(techId, category));
+    return levels.includes('deactivated') ? 'deactivated' : levels[0];
   };
 }
 

@@ -68,10 +68,12 @@ async function assignableTechnicians(conn, { day, serviceId, serviceKey, service
     const off = new Set(rows.filter((row) => stateOf(row) === 'off').map((row) => row.technician_id));
     techs = techs.filter((t) => !off.has(t.id));
   }
-  if (techs.length && Array.isArray(serviceAddons) && serviceAddons.length) {
-    const addonOff = await inactiveCapabilitiesForServices(conn, techs.map((t) => t.id), serviceAddons);
-    const addonOffIds = new Set(addonOff.map((row) => row.technician_id));
-    techs = techs.filter((t) => !addonOffIds.has(t.id));
+  // Every service on the visit, with the clearance it needs (WDO, Arborjet).
+  const services = [{ service_type: serviceType, service_id: serviceId, service_key: serviceKey }, ...(serviceAddons || [])]
+    .filter((s) => s.service_type || s.service_id || s.service_key || s.service_name);
+  if (techs.length && services.length) {
+    const off = new Set((await inactiveCapabilitiesForServices(conn, techs.map((t) => t.id), services)).map((row) => row.technician_id));
+    techs = techs.filter((t) => !off.has(t.id));
   }
   return techs;
 }

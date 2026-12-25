@@ -11,7 +11,7 @@ jest.mock('../services/technician-eligibility', () => ({
   applyAssignable: (q) => q,
   absentTechDays: jest.fn(async () => new Set()),
 }));
-jest.mock('../services/technician-capabilities', () => ({ stateOf: jest.fn(() => 'on') }));
+jest.mock('../services/technician-capabilities', () => ({ stateOf: jest.fn(() => 'on'), inactiveCapabilitiesForServices: jest.fn(async () => []) }));
 jest.mock('../services/scheduling/line-technician', () => ({
   serviceLineFor: jest.fn(async () => ({ line: null, lineFrom: null })),
   lineMapLive: () => mockState.live,
