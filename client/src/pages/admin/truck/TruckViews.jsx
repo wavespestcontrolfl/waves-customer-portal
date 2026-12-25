@@ -1,13 +1,12 @@
 // admin-ui-standard: v1
 // One truck, the same for its technician and for the office. Stock is never red.
-import ProductPhoto from '../../../components/ProductPhoto';
-import { BatteryCharging, Check, Flashlight, Hand, KeyRound, Package, SprayCan, Wrench } from 'lucide-react';
-import { Badge, Button, Card, CardBody, buttonStyles, cn, useUiDensity } from '../../../components/ui';
-import SlideRow, { Slide } from '../../../components/schedule/SlideRow';
+import { Check, KeyRound, Wrench } from 'lucide-react';
+import { Badge, Button, Card, buttonStyles, cn, useUiDensity } from '../../../components/ui';
+import { Icon, ProductPicture, Section, gearPicture } from '../../../components/schedule/SlideParts';
+import { Slide } from '../../../components/schedule/SlideRow';
 import SegmentBar from '../../../components/schedule/SegmentBar';
 import { OrderControl, segmentsLeft } from '../../../components/schedule/StockOrderRow';
 import { useStockOrders } from '../../../components/schedule/StockOrders';
-import { useProductPhoto } from '../../../lib/productPhotos';
 import StopSlide from './StopSlide';
 import { CHARGED, amountText } from './truckDay';
 import '../../../components/schedule/phoneSchedule.css';
@@ -20,9 +19,6 @@ export function StateTag({ state, short, long = false }) {
   if (state !== 'ready') return null;
   return <span className="flex shrink-0 items-center gap-1 text-zinc-700"><Check size={16} aria-hidden="true" />Ready</span>;
 }
-
-// Every block reads alike: its title, then one thing at a time.
-const Section = ({ title, children }) => <Card><CardBody><SlideRow title={title}>{children}</SlideRow></CardBody></Card>;
 
 // The page says names, not sentences (owner 2026-12-24): an amount goes in parentheses after its name.
 const withAmount = (product) => [product.name, amountText(product) && `(${amountText(product).replace(/ /g, '\u00a0')})`].filter(Boolean).join(' ');
@@ -58,17 +54,6 @@ function GateTile({ stop, isAdmin }) {
   );
 }
 
-// What stands in for a picture we do not have yet.
-const GEAR_ICONS = { flashlight: Flashlight, headlamp: Flashlight, gloves: Hand, milwaukee_batteries: BatteryCharging, backpack_sprayer: SprayCan, mist_blower: SprayCan, bg_sprayer: SprayCan, lawn_spray_gun: SprayCan };
-
-const Icon = ({ of: Shape }) => <Shape size={44} aria-hidden="true" />;
-
-function ProductPicture({ productId }) {
-  const url = useProductPhoto(productId);
-  return url ? <ProductPhoto url={url} size={96} /> : <Icon of={Package} />;
-}
-
-const gearPicture = ({ key, photo }) => (photo ? <ProductPhoto url={photo} size={96} /> : <Icon of={GEAR_ICONS[key] || Wrench} />);
 // The evening before, a battery is something to charge.
 const gearName = ({ key, name }, later) => (later && CHARGED.has(key) ? `Charge the ${name}` : name);
 

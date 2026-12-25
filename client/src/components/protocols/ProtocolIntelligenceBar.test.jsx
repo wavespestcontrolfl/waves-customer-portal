@@ -258,14 +258,14 @@ it("shows the whole SOP on screen from the PDF's own request and returns focus o
   const dialog = await openSop();
   expect(dialog).toHaveAccessibleName("Monthly service SOP");
   await within(dialog).findByText("Treat foliage.");
-  for (const text of ["Barrier visit", "Effective 2026-10-01", "Revision abc1234567", "Check the product label before use.",
-    "Lower the count.", "Wear gloves.", "Skip blooms.", "Log standing water.", "Check the container."]) expect(within(dialog).getByText(text)).toBeVisible();
+  for (const text of ["Barrier visit", "Revision abc1234567 · Effective 2026-10-01", "Check the product label before use.",
+    "Goal: Lower the count.", "Wear gloves.", "Skip blooms.", "Log standing water.", "Check the container."]) expect(within(dialog).getByText(text)).toBeVisible();
   expect(within(dialog).getByRole("link", { name: "Label" })).toHaveAttribute("href", "https://example.test/a.pdf");
   expect(within(dialog).getByRole("link", { name: "SDS" })).toHaveAttribute("href", "https://example.test/a-sds.pdf");
   expect(within(dialog).getByRole("link", { name: "Archived label" })).toHaveAttribute("href", "https://example.test/old.pdf");
 
   adminFetch.mockImplementationOnce(async () => ({ ok: false, headers: new Headers() }));
-  fireEvent.click(within(dialog).getByRole("button", { name: "Download PDF" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Download" }));
   expect(await within(dialog).findByRole("alert")).toHaveTextContent("Could not download");
   const [viewed, saved] = adminFetch.mock.calls.slice(1).map(([url]) => new URL(url, "https://example.test").searchParams);
   expect(saved.get("pdf")).toBe("1");
@@ -282,7 +282,7 @@ it("recovers from a failed load by retry and by reconnecting", async () => {
   adminFetch.mockImplementationOnce(catalogOf(services)).mockRejectedValueOnce(new TypeError("offline"));
   const dialog = await openSop();
   expect(await within(dialog).findByRole("alert")).toHaveTextContent("You are offline");
-  expect(within(dialog).queryByRole("button", { name: "Download PDF" })).toBeNull();
+  expect(within(dialog).queryByRole("button", { name: "Download" })).toBeNull();
   online.mockReturnValue(true);
   adminFetch.mockRejectedValueOnce(new Error("server"));
   fireEvent.click(within(dialog).getByRole("button", { name: "Retry" }));

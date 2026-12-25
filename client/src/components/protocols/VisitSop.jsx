@@ -64,7 +64,7 @@ function VisitSopSheet({ visit, onClose }) {
     return () => controller.abort();
   }, [visit.id, attempt]);
   const sop = detail.data?.available ? detail.data : null;
-  return <ServiceSopSheet inField service={sop?.service || { name: serviceName(visit) }} detail={detail} retry={() => setAttempt((n) => n + 1)}
+  return <ServiceSopSheet service={sop?.service || { name: serviceName(visit) }} detail={detail} retry={() => setAttempt((n) => n + 1)}
     onClose={onClose} saving={saving} busy={saving} message={message} onDownload={() => download(sop.service.pdfUrl)}
     after={sop && <><StepReport sop={sop} visitId={visit.id} /><SopPhotos line={photoLine(sop.service.category)} /></>} />;
 }
