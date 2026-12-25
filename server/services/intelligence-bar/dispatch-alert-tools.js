@@ -1,23 +1,22 @@
 /**
- * Intelligence Bar — resolve one Dispatch Action Queue card
+ * Intelligence Bar — resolve one dispatch alert
  * server/services/intelligence-bar/dispatch-alert-tools.js
  *
- * Owner ask 2026-10-28 (IB gap #4: "resolve a dispatch alert from the bar"): a card that replays the Dispatch
- * board's own single-card Resolve.
+ * Owner ask 2026-10-28 (IB gap #4: "resolve a dispatch alert from the bar"): a card that replays Done on
+ * Schedule > Follow-ups, where the board's list of alerts went (owner 2026-12-24).
  *
- *   resolve_dispatch_alert — the Action Queue card's Resolve button (PATCH /admin/dispatch/alerts/:id/resolve),
- *                            run through services/dispatch-alerts.js resolveAlertAsDispatcher: the SAME function
- *                            the route calls, so every rule and refusal is the board's own.
+ *   resolve_dispatch_alert — that button (PATCH /admin/dispatch/alerts/:id/resolve), run through
+ *                            services/dispatch-alerts.js resolveAlertAsDispatcher: the SAME function the route
+ *                            calls, so every rule and refusal is the screen's own.
  *
  * What the Resolve writes (read end to end, dispatch-alerts.js resolveAlert): the card's resolved_at and
  * resolved_by (the row is kept for history); for a no-show-detector tracking card, the admin bell linked to it
  * is closed (clearTrackingBells) and the detector's own dedupe reads a person's Resolve as an answer, so the same
- * tracking alert is not raised again; after commit, dispatch:alert_resolved goes to the dispatch:admins room so every
- * open board drops the card. It sends NO text, email or call and changes no visit, route or technician.
- * A decision-only card (a visit not closed out) is settled by its own decision routes and is refused here too.
+ * tracking alert is not raised again; after commit, dispatch:alert_resolved goes to the dispatch:admins room. It sends
+ * NO text, email or call and changes no visit, route or technician.
+ * A decision-only alert (a visit not closed out) is settled by its own decision routes and is refused here too.
  *
- * ONE card per ask. The board's "Clear all" (POST /alerts/resolve-all) stays on the board: the bar resolves one
- * alert at a time.
+ * ONE alert per ask: nothing clears them all at once.
  *
  * Always a confirm card (write-gates.js two-step), admin only (the route is requireAdmin), never owner-direct,
  * platform path only (GATE_IB_PLATFORM).
@@ -41,15 +40,15 @@ function onPlatformPath() {
 const DISPATCH_ALERT_TOOLS = [
   {
     name: 'resolve_dispatch_alert',
-    description: `Resolve ONE open card in the Dispatch board's Action Queue (late technician, unassigned job, missed photo, a tracking alert, and so on): the card's Resolve button. The first call returns a PREVIEW and writes nothing: the alert's type and text, when it was raised, the visit, customer and technician it names, and exactly what resolving does. The operator approves on the confirmation card; the confirmed run re-checks the alert and refuses if it changed or was already resolved.
-Effects: the card is marked resolved by the operator and kept in the alert history; every open Dispatch board drops it at once; a tracking alert also closes its linked admin bell and is not raised again for the same visit and promised time. Nothing is sent to the customer or the technician, and the visit, route and technician do not change. The board has no way to reopen a resolved card.
-ONE alert at a time. Clearing the whole queue ("clear all", "resolve everything", "resolve all alerts") is NOT available in the bar: tell the operator the bar resolves one alert at a time and to use the Clear all button on the Dispatch board. A card that needs a decision ("Visit not closed out": "This was a miss" or "Not a miss") is refused: those are decided on the board.
-Give alert_id (the card's id), or job_id (the visit) when that visit has exactly one open alert. With neither, or when a visit has several open alerts, the reply lists the open cards (type, raised time, id) so you can ask which one. Admin only.
-Use for: "resolve the late alert for the Smith visit", "dismiss that dispatch alert", "clear the missed photo alert on this job", "close this action queue card", "mark that dispatch alert resolved".`,
+    description: `Resolve ONE open dispatch alert (late technician, unassigned job, a product over its limit, a closeout or photos to check, a follow-up to book, a tracking alert, and so on), as Done does on Schedule > Follow-ups. The first call returns a PREVIEW and writes nothing: the alert's type and text, when it was raised, the visit, customer and technician it names, and exactly what resolving does. The operator approves on the confirmation card; the confirmed run re-checks the alert and refuses if it changed or was already resolved.
+Effects: the alert is marked resolved by the operator and kept in the alert history; it no longer shows on Schedule > Follow-ups; a tracking alert also closes its linked admin bell and is not raised again for the same visit and promised time. Nothing is sent to the customer or the technician, and the visit, route and technician do not change. A resolved alert cannot be reopened.
+ONE alert at a time. Clearing the whole queue ("clear all", "resolve everything", "resolve all alerts") is NOT available: tell the operator the bar resolves one alert at a time and that Schedule > Follow-ups lists what is open. A "Visit not closed out" alert needs a decision and is refused: the visit is closed, or marked Missed, on Schedule > Follow-ups.
+Give alert_id, or job_id (the visit) when that visit has exactly one open alert. With neither, or when a visit has several open alerts, the reply lists the open alerts (type, raised time, id) so you can ask which one. Admin only.
+Use for: "resolve the late alert for the Smith visit", "dismiss that dispatch alert", "clear the product limit alert on this job", "mark that dispatch alert resolved".`,
     input_schema: {
       type: 'object',
       properties: {
-        alert_id: { type: 'string', format: 'uuid', description: 'The Action Queue card id (from the reply that lists the open cards)' },
+        alert_id: { type: 'string', format: 'uuid', description: 'The alert id (from the reply that lists the open alerts)' },
         job_id: { type: 'string', format: 'uuid', description: 'The visit (scheduled service) id, used instead of alert_id when the visit has exactly one open alert' },
       },
     },
@@ -74,15 +73,15 @@ const clip = (text, max) => {
   return plain.length > max ? `${plain.slice(0, max - 1).trimEnd()}…` : plain;
 };
 
-// The text the board shows is type-specific (AlertCard.jsx); payloads that carry a plain `message` show it, the
-// rest show the type, with the delay when the payload has one.
+// The screen words each type (client followUps/alertWords.js); here payloads that carry a plain `message` show it,
+// the rest show the type, with the delay when the payload has one.
 function alertMessage(row) {
   const payload = row.payload && typeof row.payload === 'object' ? row.payload : {};
   if (typeof payload.message === 'string' && payload.message.trim()) return clip(payload.message, MESSAGE_CHARS);
   const delay = Number(payload.delay_minutes);
   return Number.isFinite(delay) && delay > 0
     ? `${typeLabel(row.type)}: ${delay} min`
-    : `${typeLabel(row.type)} (this card carries no more text)`;
+    : `${typeLabel(row.type)} (this alert carries no more text)`;
 }
 
 function raisedAtEt(value) {
@@ -94,7 +93,7 @@ function raisedAtEt(value) {
 
 const ALERT_COLUMNS = ['id', 'type', 'severity', 'tech_id', 'job_id', 'payload', 'created_at', 'resolved_at', 'resolved_by'];
 
-// The open cards, newest first, for the "which one?" reply. Names are first name and last initial, like the board.
+// The open alerts, newest first, for the "which one?" reply. Names are first name and last initial.
 async function openCandidates(database, jobId = null) {
   // Aliased through from(): the form the contract scanner (contract-tests/validators/db-columns.js) reads, so the a. columns are
   // checked against dispatch_alerts instead of read as an unknown table (keep source comments free of query-shaped text for it).
@@ -125,8 +124,8 @@ async function loadAlert(input, { database, lock }) {
   if (!rawId && !rawJob) {
     const candidates = await openCandidates(database);
     return refusal(candidates.length
-      ? 'Which Action Queue card? The bar resolves one alert at a time. Ask the operator which one, then pass its alert_id.'
-      : 'There is no open card in the Action Queue.', candidates.length ? 'alert_required' : 'alert_not_found', { candidates });
+      ? 'Which alert? The bar resolves one at a time. Ask the operator which one, then pass its alert_id.'
+      : 'There is no open alert.', candidates.length ? 'alert_required' : 'alert_not_found', { candidates });
   }
   if (rawId) {
     if (!UUID_RE.test(rawId)) return refusal('A valid alert_id is required', 'invalid_target');
@@ -148,12 +147,12 @@ async function loadAlert(input, { database, lock }) {
 
 function planEffects({ tracking }) {
   return [
-    { kind: 'operational', text: 'The card is marked resolved by you and stays in the alert history. It is not deleted.' },
-    { kind: 'operational', text: 'Every open Dispatch board drops the card right away.' },
+    { kind: 'operational', text: 'The alert is marked resolved by you and stays in the alert history. It is not deleted.' },
+    { kind: 'operational', text: 'It no longer shows on Schedule > Follow-ups.' },
     tracking
       ? { kind: 'operational', text: 'This is a tracking alert: its linked admin bell is marked done, and the tracking check does not raise the same alert again for this visit, promised time and stage.' }
       : null,
-    { kind: 'operational', text: 'The board has no Reopen: a resolved card does not come back.' },
+    { kind: 'operational', text: 'A resolved alert cannot be reopened.' },
     { kind: 'comms', text: 'Nothing is sent: no text, email or call goes to the customer or the technician. The visit, route and technician do not change.' },
   ].filter(Boolean);
 }
@@ -184,11 +183,11 @@ async function buildPlan(input, { database = db, lock = false } = {}) {
   if (found.error) return found;
   const { row } = found;
   if (row.resolved_at) {
-    return refusal(`That card was already resolved${raisedAtEt(row.resolved_at) ? ` (${raisedAtEt(row.resolved_at)})` : ''}. Nothing was changed.`, 'already_resolved', { alert_id: row.id });
+    return refusal(`That alert was already resolved${raisedAtEt(row.resolved_at) ? ` (${raisedAtEt(row.resolved_at)})` : ''}. Nothing was changed.`, 'already_resolved', { alert_id: row.id });
   }
   const { DECISION_ONLY_ALERT_TYPES } = require('../dispatch-alerts');
   if (DECISION_ONLY_ALERT_TYPES.includes(row.type)) {
-    return refusal('This card needs a decision, not a bare resolve: use "This was a miss" or "Not a miss" on the Dispatch board. Nothing was changed.', 'needs_decision', { alert_id: row.id });
+    return refusal('This visit needs a decision, not a bare resolve: close it, or mark it Missed, on Schedule > Follow-ups. Nothing was changed.', 'needs_decision', { alert_id: row.id });
   }
 
   const { visitView, customerName, techName } = await loadContext(database, row);
@@ -275,14 +274,14 @@ async function commitResolve(input, actionContext) {
     logger.error(`[intelligence-bar:dispatch-alert] resolve failed (${err?.code || err?.name || 'error'})`);
     if (await readsResolved(plan.alert_id)) {
       return { ...base, success: true, warning: true, sent_to_customer: false,
-        note: `The ${plan.alert_label} alert is resolved, but a later step reported a problem. Check the Dispatch board.` };
+        note: `The ${plan.alert_label} alert is resolved, but a later step reported a problem. Check Schedule > Follow-ups.` };
     }
     return { ...base, outcome_unknown: true, code: 'execution_interrupted',
-      error: 'Resolving the alert was interrupted — it may or may not have happened. Check the Dispatch board before trying again.' };
+      error: 'Resolving the alert was interrupted — it may or may not have happened. Check Schedule > Follow-ups before trying again.' };
   }
   logger.info(`[intelligence-bar:dispatch-alert] alert ${plan.alert_id} resolved`);
   return { ...base, success: true, sent_to_customer: false,
-    note: `The ${plan.alert_label} alert is resolved. The Dispatch boards drop it now. Nothing was sent to anyone.` };
+    note: `The ${plan.alert_label} alert is resolved. Nothing was sent to anyone.` };
 }
 
 // ── card lines (authorization-contract.js) ──────────────────────
@@ -317,7 +316,7 @@ async function executeDispatchAlertTool(toolName, input = {}, actionContext = {}
   } catch (err) {
     logger.error(`[intelligence-bar:dispatch-alert] ${toolName} failed (${err?.code || err?.name || 'error'})`);
     return input.confirmed === true
-      ? { outcome_unknown: true, code: 'execution_interrupted', error: 'Resolving the alert was interrupted — it may or may not have happened. Check the Dispatch board before trying again.' }
+      ? { outcome_unknown: true, code: 'execution_interrupted', error: 'Resolving the alert was interrupted — it may or may not have happened. Check Schedule > Follow-ups before trying again.' }
       : { error: 'Could not prepare the alert resolve' };
   }
 }

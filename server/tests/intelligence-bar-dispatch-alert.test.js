@@ -161,9 +161,17 @@ describe('registration', () => {
     expect(registry.allowed(registry.actions.get('resolve_dispatch_alert'), { role: 'technician', context: 'tech' })).toBe(false);
   });
 
-  test('the description tells the model the bar resolves one alert at a time and where Clear all lives', () => {
-    expect(DISPATCH_ALERT_TOOLS[0].description).toMatch(/resolves one alert at a time/i);
-    expect(DISPATCH_ALERT_TOOLS[0].description).toMatch(/Clear all button on the Dispatch board/);
+  test('the description tells the model the bar resolves one alert at a time and where the open ones are', () => {
+    expect(DISPATCH_ALERT_TOOLS[0].description).toMatch(/resolves one alert at a time and that Schedule > Follow-ups lists what is open/i);
+  });
+
+  test('no words send the operator to the list that left the Dispatch board (owner 2026-12-24)', () => {
+    const read = (file) => require('fs').readFileSync(require('path').join(__dirname, file), 'utf8');
+    const prompt = read('../routes/admin-intelligence-bar.js').split('\n').find((line) => line.startsWith('- Dispatch alerts:'));
+    const gone = /Action Queue|Clear all button|Dispatch board|This was a miss|Not a miss/i;
+    expect(prompt).toContain('Schedule > Follow-ups');
+    expect(prompt).not.toMatch(gone);
+    expect(read('../services/intelligence-bar/dispatch-alert-tools.js').replace(/^\s*(\/\/|\*|\/\*).*$/gm, '')).not.toMatch(gone);
   });
 });
 
@@ -200,8 +208,8 @@ describe('the preview', () => {
     expect(card.raised_at_et).toBe('October 28, 10:05 AM ET');
     const text = card.effects.map((e) => e.text).join('\n');
     expect(text).toMatch(/marked resolved by you and stays in the alert history/);
-    expect(text).toMatch(/Every open Dispatch board drops the card/);
-    expect(text).toMatch(/no Reopen/);
+    expect(text).toMatch(/no longer shows on Schedule > Follow-ups/);
+    expect(text).toMatch(/cannot be reopened/);
     expect(text).toMatch(/Nothing is sent: no text, email or call goes to the customer or the technician/);
     expect(text).not.toMatch(/tracking/i);
     expect(S.updates).toEqual([]);
@@ -248,7 +256,7 @@ describe('the preview', () => {
     alert().type = 'visit_not_closed_out';
     const refused = await preview();
     expect(refused).toMatchObject({ code: 'needs_decision' });
-    expect(refused.error).toMatch(/"This was a miss" or "Not a miss"/);
+    expect(refused.error).toMatch(/close it, or mark it Missed, on Schedule > Follow-ups/);
     expect(S.updates).toEqual([]);
   });
 
@@ -266,10 +274,10 @@ describe('the preview', () => {
     S.candidates = [{ id: ALERT, type: 'tech_late', severity: 'warn', created_at: new Date('2026-10-28T14:05:00Z'), first_name: 'Robin', last_name: 'Sample' }];
     const listed = await preview({});
     expect(listed).toMatchObject({ code: 'alert_required' });
-    expect(listed.error).toMatch(/resolves one alert at a time/);
+    expect(listed.error).toMatch(/^Which alert\? The bar resolves one at a time/);
     expect(listed.candidates[0].customer).toBe('Robin S.');
     S.candidates = [];
-    expect(await preview({})).toMatchObject({ code: 'alert_not_found', candidates: [] });
+    expect(await preview({})).toMatchObject({ code: 'alert_not_found', candidates: [], error: 'There is no open alert.' });
   });
 });
 
@@ -447,7 +455,7 @@ describe('the board route runs the shared function and keeps its replies', () =>
     expect(route).toContain('requireAdmin');
     expect(route).toContain('resolveAlertAsDispatcher({');
     expect(route).toContain("resolvedBy: req.technicianId");
-    expect(route).toContain("res.status(409).json({ error: 'This card needs a decision. Use \"This was a miss\" or \"Not a miss\".', code: 'DECISION_REQUIRED' })");
+    expect(route).toContain("res.status(409).json({ error: 'This visit needs a decision: close it, or mark it Missed.', code: 'DECISION_REQUIRED' })");
     expect(route).toContain("res.status(404).json({ error: 'alert not found' })");
     expect(route).toContain('res.json({ alert: result.alert })');
   });

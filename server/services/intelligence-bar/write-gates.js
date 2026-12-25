@@ -220,7 +220,7 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'approve_agent_review_draft',
   'revise_agent_review_draft',
   'ignore_agent_review_draft',
-  // resolve_dispatch_alert (IB gap #4) and unblock_sender (IB gap #6): the Dispatch board's single-card Resolve and the
+  // resolve_dispatch_alert (IB gap #4) and unblock_sender (IB gap #6): Done on Schedule > Follow-ups and the
   // Email page's Unblock, run in process behind a card; each sends nothing.
   'resolve_dispatch_alert',
   'unblock_sender',
