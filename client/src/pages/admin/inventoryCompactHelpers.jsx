@@ -139,6 +139,8 @@ export const formatStockText = (p) => {
 
 export function ProductNameButton({ product, expanded, canAuthor }) {
   const label = product.displayName || product.name;
+  // A number stays beside its unit when the line wraps.
+  const size = product.containerSize?.replace(/(\d|fl) /g, "$1\u00a0");
   return (
     <div className="flex items-center gap-[10px]">
       {/* The picture's space stays when there is none, so the names line up. */}
@@ -149,7 +151,7 @@ export function ProductNameButton({ product, expanded, canAuthor }) {
           {product.active === false && <span className="inv-row-inactive"> · Inactive</span>}
         </span>
         <span className="inv-row-meta">
-          {[product.categoryGroup || product.category, product.containerSize].filter(Boolean).join(" · ") || "—"}
+          {[product.categoryGroup || product.category, size].filter(Boolean).join(" · ") || "—"}
           {canAuthor && product.needsPricing && <span className="inv-meta-warn"> · Needs price</span>}
         </span>
       </button>

@@ -127,6 +127,19 @@ describe('Inventory compact layout and products controls', () => {
     await waitFor(() => expect(fetch.mock.calls.some(([u]) => String(u).includes('&stock=in'))).toBe(true));
   });
 
+  it.each([
+    ['admin', ['Product', 'Active Ingredient', 'MOA', 'Stock', 'Best Price', 'Unit Cost', 'Vendor', 'Status', '']],
+    ['technician', ['Product', 'Active Ingredient', 'MOA', 'Stock']],
+  ])('shows category and size once, under the name, and opens a row across every column (%s)', async (role, heads) => {
+    mount('tab=products', role);
+    const name = await screen.findByRole('button', { name: 'Zero stock bait' });
+    expect(name).toHaveTextContent('Zero stock baitRodent \u00b7 4 lb');
+    expect(screen.getAllByText(/Rodent|4 lb/)).toHaveLength(1);
+    expect(screen.getAllByRole('columnheader').map((head) => head.textContent)).toEqual(heads);
+    fireEvent.click(name);
+    expect(name.closest('tr').nextElementSibling.firstElementChild.colSpan).toBe(heads.length);
+  });
+
   it('keeps both queue shortcuts beside Low Stock at zero', async () => {
     const original = fetch.getMockImplementation();
     fetch.mockImplementation((url, opts) => String(url).includes('/inventory/stats')
