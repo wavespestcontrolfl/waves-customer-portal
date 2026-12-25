@@ -127,6 +127,23 @@ it('two that cannot be merged can still be told apart, also while the count is o
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
 
+it('a refused Different keeps the counts that came while it was sent', async () => {
+  const ends = {};
+  const wait = (name) => () => new Promise((resolve, reject) => { ends[name] = { resolve, reject }; });
+  answers.try = wait('counts');
+  answers.different = wait('different');
+  render(page());
+  await screen.findByRole('region', { name: 'Possible duplicates' });
+  tap('Review Cove at Sample Lakes and Sample Lakes');
+  await screen.findByRole('dialog', { name: 'Same place?' });
+  tap('Different');
+  await act(async () => ends.counts.resolve({ homes: 2, entries: 1, duplicatesRetired: 0 }));
+  await act(async () => ends.different.reject(refusal('That did not work.')));
+  expect(screen.getByRole('alert')).toHaveTextContent('Not saved. That did not work.');
+  expect(screen.getByText(/move to Sample Lakes/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Merge' })).toBeEnabled();
+});
+
 it('Confirm keeps the code and its row goes; with nothing left it says so', async () => {
   pairs = [];
   render(page());

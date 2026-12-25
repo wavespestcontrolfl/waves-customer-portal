@@ -30,12 +30,12 @@ export function MergeCheck({ source, target, sure = () => true, onMerged, onBack
   }, [source.id, target.id]);
   const { counts, busy, failed } = state;
   const send = async (button, ask, then, refused) => {
-    setState({ counts, busy: button });
+    setState((now) => ({ counts: now.counts, busy: button }));
     try {
       await ask(source.id, target.id);
       await then(target);
     } catch (error) {
-      setState({ counts, failed: `${refused} ${reason(error)}` });
+      setState((now) => ({ counts: now.counts, failed: `${refused} ${reason(error)}` }));
     }
   };
   const merge = async () => { if (await sure()) await send('Merge', mergeHoods, onMerged, 'Not merged.'); };
