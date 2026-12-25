@@ -27,7 +27,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
     if (options.method === 'POST') { posts.push(String(url).split('/timetracking')[1]); return refused ? answer(409, { error: refused }) : answer(200, {}); }
     if (String(url).includes('/my-hours')) {
-      return answer(200, { weekStart: '2026-12-21', weekEnd: '2026-12-27', days: [], entries: [],
+      return answer(200, { weekStart: '2026-12-21', weekEnd: '2026-12-27', days: [{ date: '2026-12-21', shiftMinutes: 480, jobCount: 5 }], entries: [],
         totals: { shiftMinutes: 480, jobCount: 5, jobMinutes: 0, driveMinutes: 0, breakMinutes: 0, unpaidMealMinutes: 0 } });
     }
     return status ? answer(200, status) : answer(503, { error: 'Time clock unavailable' });
@@ -85,7 +85,7 @@ it('opens to My hours, with the clock by hand for a shift GPS keeps', async () =
   render(<ClockLine services={[STOP]} />);
   fireEvent.click(await line());
   const hours = within(await screen.findByRole('dialog', { name: 'My hours' }));
-  expect(await hours.findByText(/Week total: 8h 00m on shift/)).toBeInTheDocument();
+  expect((await hours.findAllByRole('listitem'))[0].textContent).toBe('On shift8 h 0 m');
   expect(hours.getByText(/Truck GPS starts your shift/)).toBeInTheDocument();
   expect(hours.getByText(/Did GPS miss work time/)).toBeInTheDocument();
   const reads = () => fetch.mock.calls.filter(([url]) => String(url).includes('/my-hours')).length;
@@ -104,7 +104,7 @@ it('says why a punch was refused where it was tapped: in the pop-up, or on the l
   const { unmount } = render(<ClockLine services={[STOP]} />);
   fireEvent.click(await line());
   const hours = within(await screen.findByRole('dialog', { name: 'My hours' }));
-  await hours.findByText(/Week total/);
+  await hours.findByText('On shift');
   fireEvent.click(punch());
   expect((await screen.findByRole('alert')).textContent).toBe('Your truck is still moving.');
   expect(hours.getByRole('alert')).toBeInTheDocument();

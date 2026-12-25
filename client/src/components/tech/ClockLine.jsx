@@ -5,8 +5,8 @@ import { formatETTime } from '../../lib/timezone';
 import { currentStopOf, groupServicesIntoStops } from '../../pages/tech/routeStops';
 import { InfoSheet } from '../protocols/SheetRows';
 import { ActionFeedback, Button, Card } from '../ui';
-import { MyHoursWeek, useMyHours } from './TechMyHoursCard';
-import { LegacyActiveTimers, clockSteps, hoursLabel, useTimeClock } from './TechTimeTrackingCard';
+import { MyHoursWeek, hoursLabel, useMyHours } from './TechMyHoursCard';
+import { LegacyActiveTimers, clockSteps, useTimeClock } from './TechTimeTrackingCard';
 
 const PUNCH = {
   in: { key: 'Clock in', path: '/clock-in', label: 'Start' },
@@ -76,7 +76,7 @@ function HoursSheet({ hours, note, byHand, failed }) {
   return (
     <InfoSheet title="My hours" onClose={hours.toggle}>
       {note && <p className="m-0">{note}</p>}
-      <div className="tech-field" style={{ background: 'transparent' }}><MyHoursWeek {...hours} /></div>
+      <MyHoursWeek {...hours} />
       {byHand && (
         <div className="space-y-3">
           <p className="m-0">Did GPS miss work time, such as a shop or supplier stop? Use the clock by hand.</p>
