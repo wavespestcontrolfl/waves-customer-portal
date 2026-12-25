@@ -40,6 +40,9 @@ const day = (value) => formatETDayDate(new Date(value));
 
 /* What happened */
 
+// From the last email up to this one's own cutoff, so nothing is told twice and nothing falls between two emails.
+const within = (column, { since, upTo }) => (q) => q.where(column, '>', since).where(column, '<=', upTo);
+
 async function tieRows(conn, narrow) {
   const rows = await narrow(conn('home_people as h').join('customers as home', 'home.id', 'h.customer_id').join('customers as person', 'person.id', 'h.person_customer_id')
     .where('h.source', 'agent')).orderBy('h.created_at')
@@ -49,13 +52,13 @@ async function tieRows(conn, narrow) {
   }));
 }
 
-const settledSince = async (conn, since) => (await tieRows(conn, (q) => q.whereNull('h.removed_at').where('h.created_at', '>', since))).map((tie) => ({
+const settledSince = async (conn, span) => (await tieRows(conn, (q) => q.whereNull('h.removed_at').modify(within('h.created_at', span)))).map((tie) => ({
   title: `Linked ${tie.person} to the home of ${tie.home}: ${ROLES[tie.role].toLowerCase()}`,
   detail: `They are still two customers. Our notes say: "${tie.quote}"`, link: customerLink(tie.customer_id), action: `Open ${tie.home}`,
 }));
 
 // Graded from what people did. A tie a merge ended counts only when the two it called different people were merged together.
-const mistakesSince = async (conn, since) => (await tieRows(conn, (q) => q.where('h.removed_at', '>', since)
+const mistakesSince = async (conn, span) => (await tieRows(conn, (q) => q.modify(within('h.removed_at', span))
   .whereRaw("(h.removed_by <> 'merge' OR h.customer_id = h.person_customer_id)"))).map((tie) => (tie.customer_id === tie.person_customer_id
   ? { title: `${tie.home}: merged into one customer`, detail: 'The agent had them as two people. A person fixed it.', link: customerLink(tie.customer_id) }
   : { title: `${tie.person}, at the home of ${tie.home}`, detail: `The agent had put down "${ROLES[tie.role].toLowerCase()}". A person changed it.`, link: customerLink(tie.customer_id) }));
@@ -67,9 +70,9 @@ async function recordSoFar(conn) {
 }
 
 // What staff found out at the gates, one line per neighborhood and answer. Never the code itself.
-async function gateCodesSince(conn, since) {
+async function gateCodesSince(conn, span) {
   const rows = await conn('gate_code_results as r').join('neighborhood_access as e', 'e.id', 'r.neighborhood_access_id').join('neighborhoods as n', 'n.id', 'e.neighborhood_id')
-    .where('r.tried_at', '>', since).groupBy('n.id', 'n.name', 'r.worked').orderBy(['r.worked', 'n.name'])
+    .modify(within('r.tried_at', span)).groupBy('n.id', 'n.name', 'r.worked').orderBy(['r.worked', 'n.name'])
     .select('n.id', 'n.name', 'r.worked', conn.raw('count(DISTINCT e.id)::int AS codes'));
   return rows.map((row) => ({ title: `${row.name}: ${count(row.codes, 'code')} ${row.worked ? 'worked' : 'did not work'}`, link: row.worked ? null : `/admin/dispatch?tab=gate-codes&neighborhood=${row.id}`, action: 'Open its codes' }));
 }
@@ -91,7 +94,14 @@ async function activeSince(conn, ids, since) {
   return new Set(rows.map((row) => row.id));
 }
 
-async function readKind(conn, kind, { since, now }) {
+// Many at once ring as one counted alert (attention-bells.js), which moves to the time it last rang.
+async function groupRang(conn, kind, span) {
+  const row = await conn('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'dedupeKey' = ?", [`attention-group:${kind.prefix.slice(0, -1)}`])
+    .modify(within('created_at', span)).first('id');
+  return Boolean(row);
+}
+
+async function readKind(conn, kind, { since, upTo, now }) {
   const [items, rung] = [await kind.load(), await rungAlerts(conn, kind.prefix)];
   const quietBefore = addETDays(now, -QUIET_DAYS);
   const old = items.filter((item) => rung.get(item.id)?.first_at < quietBefore);
@@ -99,7 +109,8 @@ async function readKind(conn, kind, { since, now }) {
   const isQuiet = (item) => old.includes(item) && kind.prefix === 'customer-duplicate:' && !item.metadata.duplicateCustomerIds.some((id) => active.has(id));
   const taps = items.filter((item) => rung.has(item.id) && !rung.get(item.id).done && !isQuiet(item));
   return {
-    words: KIND_WORDS[kind.prefix], fresh: [...rung.values()].filter((alert) => alert.first_at > since).length,
+    words: KIND_WORDS[kind.prefix], fresh: [...rung.values()].filter((alert) => alert.first_at > since && alert.first_at <= upTo).length,
+    grouped: await groupRang(conn, kind, { since, upTo }),
     taps: taps.map((item) => ({ title: `${item.spec.action[0].toUpperCase()}${item.spec.action.slice(1)}`, detail: `${item.spec.why} Waiting since ${day(rung.get(item.id).first_at)}.`, link: item.spec.link, at: rung.get(item.id).first_at })),
     waiting: items.length - taps.length,
   };
@@ -121,17 +132,21 @@ async function part(broken, name, work) {
 async function loadEmail(conn, now, since) {
   const broken = [];
   const run = await part(broken, 'The agent\'s run', () => latestAgentRun(parseETDateTime(`${etDateString(now)}T00:00`), conn));
-  if (run) await part(broken, 'Writing its ties', () => applyAgentTies(run, conn));
-  const settled = await part(broken, 'What it settled', () => settledSince(conn, since));
-  const mistakes = await part(broken, 'Its mistakes', () => mistakesSince(conn, since));
+  const written = run && await part(broken, 'Saving its links', () => applyAgentTies(run, conn));
+  if (written?.failed) broken.push(`Saving ${count(written.failed, 'link')}`);
+  // The database's clock stamps the rows, so it sets the cutoff too (1 ms on: a Date drops the microseconds).
+  const { rows: [clock] } = await conn.raw('SELECT clock_timestamp() AS at');
+  const span = { since, upTo: new Date(Math.max(now, clock.at.getTime() + 1)) };
+  const settled = await part(broken, 'What it settled', () => settledSince(conn, span));
+  const mistakes = await part(broken, 'Its mistakes', () => mistakesSince(conn, span));
   const soFar = await part(broken, 'Its record so far', () => recordSoFar(conn));
-  const codes = await part(broken, 'Gate codes tried', () => gateCodesSince(conn, since));
+  const codes = await part(broken, 'Gate codes tried', () => gateCodesSince(conn, span));
   const kinds = [];
   for (const kind of DUPLICATE_KINDS) {
-    const read = await part(broken, KIND_WORDS[kind.prefix], () => readKind(conn, kind, { since, now }));
+    const read = await part(broken, KIND_WORDS[kind.prefix], () => readKind(conn, kind, { ...span, now }));
     if (read) kinds.push(read);
   }
-  return { now, since, run, settled: settled || [], mistakes: mistakes || [], codes: codes || [], soFar, kinds, broken };
+  return { now, upTo: span.upTo, run, settled: settled || [], mistakes: mistakes || [], codes: codes || [], soFar, kinds, broken };
 }
 
 function agentLine(run) {
@@ -142,7 +157,7 @@ function agentLine(run) {
 
 // The first line: what is wrong comes before what is new.
 function verdictOf({ run, broken, taps, settled }) {
-  const wrong = [run ? null : 'the agent did not run', broken.length ? `${count(broken.length, 'check')} could not run` : null];
+  const wrong = [run ? null : 'the agent did not run', run && run.model !== 'ok' ? 'the agent read nothing' : null, broken.length ? `${count(broken.length, 'check')} could not run` : null];
   const news = [taps.length ? `${taps.length} need${taps.length === 1 ? 's' : ''} your answer` : null, settled.length ? `${settled.length} done for you` : null];
   return [...wrong, ...news].filter(Boolean).join(', ') || 'all fine';
 }
@@ -151,15 +166,15 @@ function composeDuplicatesEmail({ now, run, settled, mistakes, codes, soFar, kin
   const taps = kinds.flatMap((kind) => kind.taps).sort((a, b) => a.at - b.at);
   const waiting = kinds.reduce((sum, kind) => sum + kind.waiting, 0);
   const verdict = verdictOf({ run, broken, taps, settled });
-  const fresh = kinds.filter((kind) => kind.fresh);
+  const fresh = kinds.filter((kind) => kind.fresh || kind.grouped);
   const sections = [
     { heading: 'Could not check', items: broken.map((title) => ({ title })), note: broken.length ? 'It tries again tomorrow. Tell Claude if this shows up twice.' : null },
     { heading: `Needs your answer${taps.length > MAX_TAPS ? ` (${MAX_TAPS} of ${taps.length}, oldest first)` : ''}`, items: taps.slice(0, MAX_TAPS),
-      note: waiting ? `${count(waiting, 'older one')} also ${waiting === 1 ? 'waits' : 'wait'} on the Duplicates page.` : null },
+      note: waiting ? `${waiting} more ${waiting === 1 ? 'waits' : 'wait'} on the Duplicates page.` : null },
     { heading: 'Done for you', items: settled, note: settled.length ? 'Wrong? Open it, find the name under People at this home, and pick Not at this home.' : null },
     { heading: mistakes.length ? 'Corrected by a person' : 'Its record', items: mistakes, note: soFar },
     { heading: 'Gate codes tried by staff', items: codes, note: null },
-    { heading: 'New possible duplicates', items: fresh.map((kind) => ({ title: `${kind.words}: ${kind.fresh}` })), note: fresh.length || broken.length ? null : 'Nothing new was entered twice.' },
+    { heading: 'New possible duplicates', items: fresh.map((kind) => ({ title: `${kind.words}: ${[kind.fresh || null, kind.grouped ? 'several, in one alert' : null].filter(Boolean).join(', and ')}` })), note: fresh.length || broken.length ? null : 'Nothing new was entered twice.' },
   ].filter(({ items, note }) => items.length || note);
   const top = `${verdict[0].toUpperCase()}${verdict.slice(1)}.`;
   return {
@@ -168,7 +183,7 @@ function composeDuplicatesEmail({ now, run, settled, mistakes, codes, soFar, kin
     html: [`<div style="max-width:600px;${FONT}"><p style="font-size:18px;margin:0 0 8px;"><strong>${esc(top)}</strong></p><p style="margin:0;color:#475569;">${esc(agentLine(run))}</p>`,
       ...sections.map(({ heading, items, note }) => `<h3 style="margin:24px 0 12px;padding-top:16px;border-top:1px solid #cbd5e1;font-size:20px;">${esc(heading)}</h3>${items.map(itemHtml).join('')}${note ? `<p style="margin:0;color:#475569;">${esc(note)}</p>` : ''}`),
       `<p style="margin:20px 0 0;"><a href="${esc(portal('/admin/customers/duplicates'))}" style="color:#065A8C;">See all possible duplicates</a></p></div>`].join('\n'),
-    worthSending: !run || [broken, settled, mistakes, codes, fresh].some((list) => list.length),
+    worthSending: run?.model !== 'ok' || [broken, settled, mistakes, codes, fresh].some((list) => list.length),
   };
 }
 
@@ -189,11 +204,14 @@ async function runDuplicatesEmail({ now = new Date(), conn = db, mailer = sendgr
   const marker = await conn('ops_email_send_state').where({ email_key: MARKER }).first('last_sent_at');
   if (marker?.last_sent_at && etDateString(new Date(marker.last_sent_at)) === today) return { skipped: 'already_sent' };
   // Since the last email, so a day it did not come is not lost; the first one looks back a day.
-  const email = composeDuplicatesEmail(await loadEmail(conn, now, marker?.last_sent_at || addETDays(now, -1)));
+  const facts = await loadEmail(conn, now, marker?.last_sent_at || addETDays(now, -1));
+  const email = composeDuplicatesEmail(facts);
   const skipped = heldBack(email, now, mailer);
   if (skipped) return { skipped, ...email };
-  await mailer.sendOne({ ...FROM, to: TO, subject: email.subject, html: email.html, text: email.text, categories: ['ops', MARKER], suppressErrorLog: true });
-  await conn('ops_email_send_state').insert({ email_key: MARKER, last_sent_at: now, updated_at: now }).onConflict('email_key').merge({ last_sent_at: now, updated_at: now });
+  await mailer.sendOne({ ...FROM, to: TO, subject: email.subject, html: email.html, text: email.text, categories: ['ops', MARKER], suppressErrorLog: true })
+    // The provider's own words can hold an address, and the job log keeps this message.
+    .catch((err) => { throw new Error(`send failed (${err.code || err.status || err.name})`); });
+  await conn('ops_email_send_state').insert({ email_key: MARKER, last_sent_at: facts.upTo, updated_at: now }).onConflict('email_key').merge({ last_sent_at: facts.upTo, updated_at: now });
   logger.info(`[duplicates-email] sent (${today})`);
   return { sent: true, ...email };
 }

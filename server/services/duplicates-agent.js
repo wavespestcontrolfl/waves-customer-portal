@@ -7,20 +7,28 @@
  *
  * The model's word is never enough. A tie is written only when both readings agreed with high confidence (the Mac sends no
  * others) and, on the records as they are now, under lock: both exist, they share a saved address, their names differ, the
- * quoted line names a relationship and is in their own call or lead notes word for word, and no person has answered the pair (home-people.js).
+ * quoted line names one of them and says how they are related in words that fit the role, and is in their own call or lead
+ * notes word for word, and no person has answered the pair (home-people.js).
  * It never merges, never says "same person", and never touches a contact, a bill, a visit or a permission to text.
  */
 
 const db = require('../models/db');
 const logger = require('./logger');
 const { fullName } = require('./admin-alert-names');
-const { HomePeopleError, setHomePerson } = require('./home-people');
+const { ROLES, HomePeopleError, setHomePerson } = require('./home-people');
 
 const AGENT = 'duplicates-agent';
 const MAX_TIES = 25;
 const MIN_QUOTE = 15;
-// The quote has to say who they are to each other: a true line about spiders proves nothing about two people.
-const RELATION = /\b(wife|husband|spouse|partner|fianc\w*|girlfriend|boyfriend|mother|father|mom|dad|parents?|son|daughter|brother|sister|family|roommate|tenants?|renters?|landlord|owners?|property manager|realtor|agent|broker|lender|loan officer|buyers?|sellers?|resident)\b/i;
+// The quote has to say who they are to each other, in words that fit the role: a true line about spiders proves nothing.
+const FAMILY = /\b(wife|husband|spouse|partner|fianc\w*|girlfriend|boyfriend|mother|father|mom|dad|parents?|son|daughter|brother|sister|family|roommate)\b/i;
+const RENTING = /\b(tenants?|renters?|rent(s|ed|ing)?|landlord|owners?|owns)\b/i;
+const ROLE_WORDS = {
+  household: FAMILY, owner: RENTING, tenant: RENTING,
+  property_manager: /\bproperty manage\w*/i, realtor: /\b(realtor|agent|broker|buyers?|sellers?)\b/i, lender: /\b(lender|loan|mortgage|bank)\b/i,
+  past_resident: /\b(moved|former|previous|past|sold|new (tenant|owner)|used to live)\b/i,
+};
+const fitsRole = (words, role) => (role === 'other' ? Object.values(ROLE_WORDS) : [ROLE_WORDS[role]]).some((said) => said?.test(words));
 const NOTES = [
   { table: 'call_log', columns: ['call_summary', 'ai_summary', 'lead_synopsis'] },
   { table: 'leads', columns: ['transcript_summary', 'lead_synopsis'] },
@@ -36,12 +44,14 @@ async function latestAgentRun(since, conn = db) {
   return row ? { ranAt: row.created_at, ...row.metadata.run } : null;
 }
 
-// Word for word, in the two customers' own notes. A short scrap ("yes", a name) proves nothing.
-async function quoteIsInNotes(trx, ids, quote) {
+// Word for word, in the two customers' own notes, and naming one of them: a line about somebody else's tenant proves nothing.
+async function quoteBacksIt(trx, people, { quote, role }) {
   const words = plain(quote);
-  if (words.length < MIN_QUOTE || !RELATION.test(words)) return false;
+  const said = new Set(words.split(/[^\p{L}\p{N}]+/u));
+  const named = people.some((person) => [person.first_name, person.last_name].some((name) => said.has(plain(name))));
+  if (words.length < MIN_QUOTE || !named || !fitsRole(words, role)) return false;
   for (const { table, columns } of NOTES) {
-    const rows = await trx(table).whereIn('customer_id', ids).select(columns);
+    const rows = await trx(table).whereIn('customer_id', people.map((person) => person.id)).select(columns);
     if (rows.some((row) => columns.some((column) => plain(row[column]).includes(words)))) return true;
   }
   return false;
@@ -53,18 +63,18 @@ async function writeTie({ homeId, personId, role, quote }, conn) {
     const names = both.map((row) => plain(fullName(row)));
     if (both.length !== 2 || !names[0] || !names[1]) refuse('gone', 'One record was merged, or has no name.');
     if (names[0] === names[1]) refuse('same_name', 'Two records with one name are for a person to answer.');
-    if (!await quoteIsInNotes(trx, [homeId, personId], quote)) refuse('no_quote', 'The quoted line is not in their notes.');
+    if (Object.hasOwn(ROLES, role) && !await quoteBacksIt(trx, both, { quote, role })) refuse('no_quote', 'No line in their notes backs this.');
     const row = await setHomePerson({ homeId, personId, role, source: 'agent', setBy: AGENT, quote: String(quote).trim() }, trx);
     if (!row.address_key) refuse('two_addresses', 'They do not share a saved address.');
     return row;
   });
 }
 
-/** Write what the run proposes. Returns { tied, refused: [code] }; a pair already tied is left as it is. */
+/** Write what the run proposes. Returns { tied, refused: [code], failed }; a pair already tied is left as it is. */
 async function applyAgentTies(run, conn = db) {
-  const result = { tied: 0, refused: [] };
-  if (!run?.write) return result;
-  for (const tie of (run.ties || []).slice(0, MAX_TIES)) {
+  const result = { tied: 0, refused: [], failed: 0 };
+  if (run?.write !== true || run.model !== 'ok' || !Array.isArray(run.ties)) return result;
+  for (const tie of run.ties.slice(0, MAX_TIES)) {
     try {
       const standing = await conn('home_people').whereNull('removed_at').whereIn('customer_id', [tie.homeId, tie.personId])
         .whereIn('person_customer_id', [tie.homeId, tie.personId]).first('id');
@@ -72,11 +82,16 @@ async function applyAgentTies(run, conn = db) {
       await writeTie(tie, conn);
       result.tied += 1;
     } catch (err) {
-      // One bad proposal never stops the others. A code only: the message of a database error can hold a customer's words.
-      result.refused.push(err.code || err.name);
+      // One bad proposal never stops the others. A refusal is the rules at work; anything else is a fault the email names.
+      if (err instanceof HomePeopleError) result.refused.push(err.code);
+      else {
+        result.failed += 1;
+        // A code only: the message of a database error can hold a customer's words.
+        logger.error(`[duplicates-agent] a tie was not saved (${err.code || err.name})`);
+      }
     }
   }
-  logger.info(`[duplicates-agent] tied ${result.tied}, refused ${result.refused.length} (${result.refused.join(', ') || 'none'})`);
+  logger.info(`[duplicates-agent] tied ${result.tied}, refused ${result.refused.length} (${result.refused.join(', ') || 'none'}), failed ${result.failed}`);
   return result;
 }
 
