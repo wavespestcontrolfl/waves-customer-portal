@@ -7062,10 +7062,10 @@ const InvoiceService = {
     // Calculate financials
     // Multi-property invoices: a line's property_id must be this customer's
     // saved property; its address is frozen onto the line here (400 otherwise).
-    const items = await require("./invoice-property-lines").attachInvoiceLineProperties(
+    const items = await withVisitSameDayFee(database, scheduledServiceId, await require("./invoice-property-lines").attachInvoiceLineProperties(
       database,
       customerId,
-      (await withVisitSameDayFee(database, scheduledServiceId, lineItems || [])).map((item) => {
+      (lineItems || []).map((item) => {
         const quantity = Number(item.quantity) || 1;
         const unitPrice = Number(item.unit_price) || 0;
         return {
@@ -7075,7 +7075,7 @@ const InvoiceService = {
           amount: Math.round(quantity * unitPrice * 100) / 100,
         };
       }),
-    );
+    ));
     const serviceSubtotal = items.reduce((sum, item) => {
       const amount = Number(
         item.amount ??

@@ -2759,7 +2759,7 @@ async function commitReservation({
     if (paymentMethodPreference) {
       updates.payment_method_preference = paymentMethodPreference;
     }
-    require('./member-free-wasp-usage').stampCommittedVisitPrice(updates, estimatedPrice, estimate);
+    require('./member-free-wasp-usage').stampCommittedVisitPrice(stampSameDayFee(updates, { estimate, serviceMode, visitDate: scheduledDate }), estimatedPrice, estimate);
     if (windowEnd) {
       updates.window_end = windowEnd;
       updates.estimated_duration_minutes = effectiveDurationMinutes;
@@ -2801,7 +2801,7 @@ async function commitReservation({
 
     const [updated] = await client('scheduled_services')
       .where({ id: scheduledServiceId })
-      .update(stampSameDayFee(updates, { estimate, serviceMode, visitDate: scheduledDate }))
+      .update(updates)
       .returning('*');
     await writeAcceptedAreaAddOns(client, updated, serviceProfile);
     if (capacityFit) await persistArrivalOrder(client, capacityFit, scheduledServiceId);

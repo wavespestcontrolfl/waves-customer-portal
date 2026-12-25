@@ -64,3 +64,9 @@ test('another service is billed as before, without looking up a fee', async () =
   expect(lines).toEqual([['Quarterly Pest Control', 120]]);
   expect(looked).toEqual([]);
 });
+
+test('the fee line stays with the property its work was billed to', () => {
+  const { splitSameDayFee } = require('../services/same-day-fee');
+  const [work, fee] = splitSameDayFee([{ ...line(669), amount: 669, property_id: 'p2' }], { amount: 75 });
+  expect([work.property_id, fee.property_id, work.client_id, fee.client_id]).toEqual(['p2', 'p2', 'v', undefined]);
+});

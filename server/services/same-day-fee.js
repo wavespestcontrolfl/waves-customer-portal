@@ -64,7 +64,9 @@ function splitSameDayFee(lineItems, sold) {
   const at = lineItems.findIndex((line) => isDeadRodentInvoiceLine(line) && Number(line.quantity ?? 1) === 1 && cents(line.unit_price) > fee);
   if (at < 0) return lineItems;
   const rest = (cents(lineItems[at].unit_price) - fee) / 100;
-  const feeLine = { description: SAME_DAY_FEE_NAME, quantity: 1, unit_price: fee / 100, amount: fee / 100, category: SAME_DAY_FEE_NAME, service_key: SAME_DAY_FEE_KEY };
+  // The rest of the line (its property, its address) is the fee's too; its own id is not.
+  const { client_id: _own, ...held } = lineItems[at];
+  const feeLine = { ...held, description: SAME_DAY_FEE_NAME, quantity: 1, unit_price: fee / 100, amount: fee / 100, category: SAME_DAY_FEE_NAME, service_key: SAME_DAY_FEE_KEY };
   return [...lineItems.slice(0, at), { ...lineItems[at], unit_price: rest, amount: rest }, feeLine, ...lineItems.slice(at + 1)];
 }
 
