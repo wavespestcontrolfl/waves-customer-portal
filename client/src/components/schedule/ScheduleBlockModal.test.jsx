@@ -122,6 +122,23 @@ describe("ScheduleBlockModal", () => {
     expect(typed).toEqual([STAFF[1].id, "2026-12-15", start, end]);
   });
 
+  it("from a stop nobody has, it offers the free half hour of whoever is picked, until a time is typed", async () => {
+    global.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ blocks: [], staff: STAFF }) });
+    const stop = { ...STOP, technicianId: null };
+    render(
+      <ScheduleBlockModal open onClose={() => {}} defaultDate="2026-12-15" stop={stop} visits={[stop, visit("10:00", "11:00", { technicianId: STAFF[0].id })]} />,
+    );
+    const field = (label) => screen.getByLabelText(label);
+    const times = () => [field("Start (ET)").value, field("End (ET)").value];
+    await waitFor(() => expect(field("Who").value).toBe(STAFF[0].id));
+    expect(times()).toEqual(["11:00", "11:30"]);
+    fireEvent.change(field("Who"), { target: { value: STAFF[1].id } });
+    expect(times()).toEqual(["10:00", "10:30"]);
+    fireEvent.change(field("End (ET)"), { target: { value: "13:00" } });
+    fireEvent.change(field("Who"), { target: { value: STAFF[0].id } });
+    expect(times()).toEqual(["10:00", "13:00"]);
+  });
+
   it("never starts in the past, and names someone who still works here", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-15T15:20:00Z") }); // 10:20 AM in Florida
     global.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ blocks: [], staff: STAFF }) });

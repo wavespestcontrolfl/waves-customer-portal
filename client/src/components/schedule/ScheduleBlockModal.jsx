@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { X, Trash2 } from "lucide-react";
 import { Button, Dialog, DialogBody, DialogHeader, DialogTitle, Input, Select, UiSurface } from "../ui";
 import { getAdminAuthToken } from "../../lib/adminAuth";
@@ -80,14 +80,14 @@ function UpcomingBlocksSection({ loading, blocks, deletingId, onDelete }) {
 }
 
 // The form's first half hour: from the open hour that was tapped, the end of the stop whose Block button opened it, or
-// 2:00 PM. Opened from an hour or a stop, it goes past time that is gone and past visits that hold the technician,
+// 2:00 PM. Opened from an hour or a stop, it goes past time that is gone and past visits that hold the person picked,
 // unassigned ones too: the server refuses those.
-function firstWindow(stop, visits, date) {
+function firstWindow(stop, technicianId, visits, date) {
   let start = parseHHMMToMin(stop?.openHour) ?? occupiedRange(stop)?.[1] ?? 14 * 60;
   if (stop) {
     if (isETToday(date)) start = Math.max(start, (Math.floor(etNowMinutes() / 15) + 1) * 15);
     const held = visits
-      .filter((visit) => (visit.technicianId || stop.technicianId) === stop.technicianId && !NOT_OCCUPYING.has(visit.status))
+      .filter((visit) => (visit.technicianId || technicianId) === technicianId && !NOT_OCCUPYING.has(visit.status))
       .map(occupiedRange).filter(Boolean).sort(([a], [b]) => a - b);
     for (const [from, to] of held) if (from < start + 30 && to > start) start = to;
   }
@@ -113,17 +113,17 @@ export default function ScheduleBlockModal({
   const [technicianId, setTechnicianId] = useState(stop?.technicianId || "");
   const [title, setTitle] = useState("");
   const [date, setDate] = useState(defaultDate || "");
-  const [startTime, setStartTime] = useState(() => firstWindow(stop, visits, defaultDate)[0]);
-  const [endTime, setEndTime] = useState(() => firstWindow(stop, visits, defaultDate)[1]);
+  // The half hour follows the person picked, until a time is typed.
+  const [typed, setTyped] = useState(null);
+  const free = useMemo(() => firstWindow(stop, technicianId, visits, defaultDate), [technicianId]);
+  const [startTime, endTime] = typed || free;
   const [reminderMinutes, setReminderMinutes] = useState("15");
   const [notes, setNotes] = useState("");
 
   useEffect(() => {
     if (!open) return;
     setDate(defaultDate || "");
-    if (!technicianId && activeStaff.length > 0) {
-      setTechnicianId(activeStaff[0].id);
-    }
+    if (!technicianId && activeStaff.length > 0) setTechnicianId(activeStaff[0].id);
     setError("");
     let cancelled = false;
     async function load() {
@@ -300,7 +300,7 @@ export default function ScheduleBlockModal({
                   type="time"
                   required
                   value={startTime}
-                  onChange={(e) => setStartTime(e.target.value)}
+                  onChange={(e) => setTyped([e.target.value, endTime])}
                 />
               </div>
               <div className="min-w-0">
@@ -312,7 +312,7 @@ export default function ScheduleBlockModal({
                   type="time"
                   required
                   value={endTime}
-                  onChange={(e) => setEndTime(e.target.value)}
+                  onChange={(e) => setTyped([startTime, e.target.value])}
                 />
               </div>
             </div>
