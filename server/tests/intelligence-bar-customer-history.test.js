@@ -75,6 +75,16 @@ test('what an email asks us to use counts too, with its own link; a call never t
   expect(given('tied@example.invalid').call_not_linked_to_them).toBeUndefined();
 });
 
+test('a texting number the call notes took down from words counts, only from checked notes', async () => {
+  const notes = status => ({ v2_extraction_status: status, ai_extraction_enriched: { caller: { phone_e164: '+19415550142', text_phone_e164: '+19415550199' } } });
+  mockRows.call_log = [call('words', '2026-11-05', 'Text me at nine four one, five five five...', notes('valid'))];
+  const { contact_details: found } = await read({ contact_details: true });
+  expect(found.phones.map(entry => [entry.value, entry.on_file])).toEqual([['9415550142', true], ['9415550199', false]]);
+  expect(found.phones_conflict).toBe(true);
+  mockRows.call_log = [call('words', '2026-11-05', 'Text me.', notes('invalid'))];
+  expect((await read({ contact_details: true })).contact_details.phones).toEqual([]);
+});
+
 test('rows are short, dated in Eastern time and open their own record; transcripts are never returned', async () => {
   listCustomerTimeline.mockResolvedValue({ hasMore: true, nextCursor: 'next', timeline: [
     { type: 'scheduled_service', title: 'Scheduled: Pest', description: 'Current status: confirmed', date: '2026-12-28', metadata: { scheduledServiceId: 'v1' } },

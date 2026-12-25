@@ -15,6 +15,7 @@ const logger = require('../logger');
 const TWILIO_NUMBERS = require('../../config/twilio-numbers');
 const { etCalendarDayOf, etDateString } = require('../../utils/datetime-et');
 const { WAVES_OWNED_EMAIL_DOMAINS } = require('../../utils/internal-email-recipients');
+const { NOT_EXPLICITLY_UNLINKED_SQL, notStandaloneCallSql } = require('../../utils/call-link-override');
 const { NOT_A_DRAFT_SQL } = require('../email/label-sql');
 const { listCustomerTimeline, HistoryValidationError } = require('../customer-history');
 
@@ -110,11 +111,11 @@ const phonesIn = text => found(text, PHONE_RE, match => last10(match[0]));
 
 /** Every address and number one call gives: its transcript's words, and what the call notes took down. */
 function givenOnCall(call) {
-  const notes = [parsed(call.ai_extraction).email, call.v2_extraction_status === 'valid' && parsed(call.ai_extraction_enriched).caller?.email]
-    .filter(value => typeof value === 'string' && value.includes('@')).map(value => ({ value: value.trim().toLowerCase(), words: 'In the call notes' }));
+  const caller = (call.v2_extraction_status === 'valid' && parsed(call.ai_extraction_enriched).caller) || {};
+  const noted = (values, read) => values.flatMap(value => read(String(value || ''))).map(({ value }) => ({ value, words: 'In the call notes' }));
   return {
-    emails: [...emailsIn(call.transcription), ...found(call.transcription, SPOKEN_EMAIL_RE, unspoken), ...notes],
-    phones: phonesIn(call.transcription),
+    emails: [...emailsIn(call.transcription), ...found(call.transcription, SPOKEN_EMAIL_RE, unspoken), ...noted([parsed(call.ai_extraction).email, caller.email], emailsIn)],
+    phones: [...phonesIn(call.transcription), ...noted([caller.phone_e164, caller.text_phone_e164], phonesIn)], // also a number said in words
   };
 }
 
@@ -122,8 +123,8 @@ function customerCalls(customer) {
   const phone = last10(customer.phone);
   return db('call_log').where(who => {
     who.where('customer_id', customer.id);
-    // A call from their number that was never tied to a customer may be theirs: read, and marked, unless somebody else has that number too.
-    if (phone.length === 10) who.orWhere(q => q.whereNull('customer_id').whereRaw("RIGHT(REGEXP_REPLACE(from_phone, '[^0-9]', '', 'g'), 10) = ?", [phone])
+    // A call from their number that was never tied to a customer may be theirs: read, and marked, unless somebody else has that number too or staff took it off.
+    if (phone.length === 10) who.orWhere(q => q.whereNull('customer_id').whereRaw(NOT_EXPLICITLY_UNLINKED_SQL).whereRaw(notStandaloneCallSql()).whereRaw("RIGHT(REGEXP_REPLACE(from_phone, '[^0-9]', '', 'g'), 10) = ?", [phone])
       .whereNotExists(db('customers').whereNull('deleted_at').whereNot('id', customer.id).whereRaw("RIGHT(REGEXP_REPLACE(phone, '[^0-9]', '', 'g'), 10) = ?", [phone])));
   }).modify(q => require('../voice-agent/relay-protocol').whereNotSandboxCall(q, 'call_log.source'))
     .orderBy('created_at', 'desc').limit(MAX_CALLS + 1)
