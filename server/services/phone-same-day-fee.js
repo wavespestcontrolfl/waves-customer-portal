@@ -21,7 +21,7 @@ const namesFee = (text) => FEE_NAMED_RE.test(text) || (FEE_AMOUNT_RE.test(text) 
 const PLAIN_WORDS = new Set(`okay ok so alright all right and plus yes yeah yep sure perfect great now well it's it is that's that that'll it'll be
   will would the a an our your total price comes makes altogether bringing to with including includes included for removal removing remove
   sanitation cleanup dead rodent rat mouse animal there's there there'll we do charge have fee extra additional added add adding on top of
-  same day same-day emergency service today dollars bucks seventy five seventy-five if you want need us get come coming out since because
+  same day same-day emergency service today dollar dollars bucks seventy five seventy-five if you want need us get come coming out since because
   this also`.split(/\s+/));
 
 const cents = (value) => Math.round(Number(value || 0) * 100);
@@ -43,29 +43,32 @@ function listPriceUnderFee(price, serviceKey) {
   return list.find((amount) => amount === price - cents(SAME_DAY_FEE)) ?? null;
 }
 
-// Every time staff named the fee, they said it is charged, with no dollar amount that does not fit this price.
-function feeInPrice(price, serviceKey, aboutFee) {
+// Staff said this total and the fee together, in one sentence or two in a row ("it's $594 plus $75 for same day, so $669"), every
+// other time they named the fee was as plain, and nothing they said was about waiving.
+function feeInPrice(price, serviceKey, staff) {
   const list = listPriceUnderFee(price, serviceKey);
-  return list !== null && aboutFee.length > 0 && aboutFee.every((text) => (text.toLowerCase().match(/[a-z][a-z'-]*/g) || []).every((word) => PLAIN_WORDS.has(word))
-    && amountsIn(text).every((amount) => [list, cents(SAME_DAY_FEE), price].includes(amount)));
+  if (list === null || staff.some((text) => /\bwaiv/i.test(text))) return false;
+  const plain = (text) => (text.toLowerCase().match(/[a-z][a-z'-]*/g) || []).every((word) => PLAIN_WORDS.has(word))
+    && amountsIn(text).every((amount) => [list, cents(SAME_DAY_FEE), price].includes(amount));
+  const together = (sentences) => sentences.every(plain) && sentences.some(namesFee) && sentences.some((text) => amountsIn(text).includes(price));
+  return staff.filter(namesFee).every(plain) && staff.some((text, i) => together([text]) || together(staff.slice(i, i + 2)));
 }
 
 /** The price a phone booking is saved with, unchanged, plus `visitFields` for the visit row or `officeNote` for its internal note. */
 function phoneSameDayPrice(priceInfo, { serviceType, scheduledDate, callAt, transcript, outbound = false }) {
   const serviceKey = deadRodentKeyForText(serviceType || '');
   if (!serviceKey || !callAt || dateOnlyString(scheduledDate) !== etDateString(new Date(callAt))) return priceInfo;
-  const aboutFee = staffSentences(transcript).filter(namesFee);
+  const staff = staffSentences(transcript);
   // Which words are staff's matters, so the speaker labels must be ones the other call booking rules would trust.
   const known = speakersKnown({ transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'), callDirection: outbound ? 'outbound' : 'inbound', transcript });
-  if (known && priceInfo.source === 'transcript' && feeInPrice(cents(priceInfo.price), serviceKey, aboutFee)) {
+  if (known && priceInfo.source === 'transcript' && feeInPrice(cents(priceInfo.price), serviceKey, staff)) {
     return { ...priceInfo, visitFields: { same_day_fee: SAME_DAY_FEE } };
   }
   const saved = priceInfo.price > 0 ? `This visit is saved at ${dollars(priceInfo.price)}` : 'This visit has no price yet';
+  const heard = staff.some(namesFee) ? 'came up on the call, but it is not clear the price has it' : 'was not heard on the call';
   return {
     ...priceInfo,
-    officeNote: aboutFee.length
-      ? `Same-day dead rodent job: the $${SAME_DAY_FEE} same-day fee came up on the call. ${saved}, and the fee was NOT added. Check the call, and add it only if the customer agreed and the price does not already include it.`
-      : `Same-day dead rodent job: the $${SAME_DAY_FEE} same-day fee is NOT on this visit. Add it only if the customer was told before booking, and never on a free recheck.`,
+    officeNote: `Same-day dead rodent job: the $${SAME_DAY_FEE} same-day fee ${heard}. ${saved}, and nothing was added. Check the call. Add the fee only if the customer agreed to it before booking and the price does not already include it, and never on a free recheck.`,
   };
 }
 
