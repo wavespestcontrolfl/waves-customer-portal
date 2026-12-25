@@ -29,10 +29,19 @@ const PRODUCTS = [
   { id: "b", product: "Training B", formulation: "Dust", labelUrl: "https://example.test/b.pdf", directions: [] },
 ];
 const REFERENCE = { id: "document-1", product: "Example Dust", epa: "99-1", documentOnly: true, archived: true, labelUrl: "https://example.test/dust.pdf", sdsUrl: "https://example.test/dust-sds.pdf" };
+const SCRIPTS = [
+  { id: "s1", title: 'When Customer Says: "I\'m Still Seeing Bugs"', service_line: "pest", script: 'First: validate.\n\nIF LIVE: "Takes 10-14 days."', tone_notes: "Never dismiss." },
+  { id: "s2", title: "When Customer Asks About Kids and Pets Safety", service_line: "general", script: "Once dry.", tone_notes: null },
+];
+const CHECKLISTS = [{
+  id: "c1", service_type: "Lawn Care — Standard Visit", service_line: "lawn", notes: null,
+  checklist_items: [{ category: "Sprayers", items: [{ item: "Fan nozzle", required: true }, { item: "Guard plate", required: false, note: "Beds only" }] }],
+}];
 const CARDS = [["Ghost ant", "pest_control"], ["Chinch bug", "lawn"]].map(([name, line], id) => ({ id, name, line, photoUrl: `https://photos.example/${id}.jpg`, looksLike: ["Small"], confusedWith: [] }));
 
 let grasses;
 let answers;
+let sheets;
 const reply = (body, ok = true) => ({ ok, json: async () => body });
 const sop = (id) => ({
   available: true, service: { ...SERVICES.find((s) => s.id === id), month: "Dec" }, products: [PRODUCTS[0]], gear: [],
@@ -40,10 +49,12 @@ const sop = (id) => ({
   safetyRules: [`Rule of ${id}`], primaryLines: [`Step of ${id}`], secondaryLines: [], notes: [],
 });
 beforeEach(() => {
-  grasses = []; answers = {};
+  grasses = []; answers = {}; sheets = { scripts: [], equipment: [] };
   adminFetch.mockReset().mockImplementation(async (url) => {
     const { pathname, searchParams: q } = new URL(url, "https://example.test");
     if (pathname.endsWith("/photos")) return reply({ photos: CARDS });
+    if (pathname.endsWith("/scripts")) return answers.scripts?.() || reply({ scripts: sheets.scripts });
+    if (pathname.endsWith("/equipment")) return reply({ checklists: sheets.equipment });
     if (q.has("services")) return answers.catalog?.() || reply({ services: SERVICES, products: PRODUCTS.map(({ directions, ...p }) => p), references: [REFERENCE], grassTracks: grasses });
     if (q.has("productId")) return answers.product?.() || reply({ available: true, products: PRODUCTS.filter((p) => p.id === q.get("productId")) });
     return answers.sop?.(q) || reply(sop(q.get("serviceId")));
@@ -215,4 +226,50 @@ it("says a failed load and asks again on Retry or when the connection is back", 
   answers = {};
   act(() => { window.dispatchEvent(new Event("online")); });
   await waitFor(() => expect(screen.getByText("Rate not verified. Check the label.")).toBeVisible());
+});
+
+it("ends each view with its own scripts and checklists, and opens one from its row", async () => {
+  sheets = { scripts: SCRIPTS, equipment: CHECKLISTS };
+  const names = () => screen.getAllByRole("heading").map((heading) => heading.textContent);
+  const { rerender } = show();
+  await row("Kids and Pets Safety");
+  expect(names()).toEqual(["Lawn care", "Cockroach", "Mosquito", "General", "Scripts", "Checklists"]);
+  rerender(library("view=pest", "pest"));
+  expect(names()).toEqual(["Photos", "Cockroach", "Mosquito", "Scripts"]);
+  expect(screen.queryByText("Kids and Pets Safety")).toBeNull();
+  fireEvent.click(await row("I'm Still Seeing Bugs"));
+  const script = within(screen.getByRole("dialog", { name: "I'm Still Seeing Bugs" }));
+  expect(script.getAllByRole("listitem").map((line) => line.textContent)).toEqual(["First: validate.", 'IF LIVE: "Takes 10-14 days."', "Never dismiss."]);
+  fireEvent.click(script.getByRole("button", { name: "Close" }));
+  expect(await row("I'm Still Seeing Bugs")).toHaveFocus();
+  rerender(library("view=lawn", "lawn"));
+  fireEvent.click(await row("Lawn Care — Standard Visit"));
+  const checklist = within(screen.getByRole("dialog", { name: "Lawn Care — Standard Visit" }));
+  expect(within(checklist.getByRole("region", { name: "Sprayers" })).getAllByRole("listitem").map((line) => line.textContent)).toEqual(["Fan nozzle", "Guard plateOptional. Beds only"]);
+  expect(checklist.queryByRole("region", { name: "Notes" })).toBeNull();
+});
+
+it("finds a script or a checklist from any view", async () => {
+  sheets = { scripts: SCRIPTS, equipment: CHECKLISTS };
+  show("view=pest", "pest");
+  await row("I'm Still Seeing Bugs");
+  type("kids");
+  expect(await row("Kids and Pets Safety")).toBeVisible();
+  expect(screen.queryByText("I'm Still Seeing Bugs")).toBeNull();
+  type("standard visit");
+  expect(await row("Lawn Care — Standard Visit")).toBeVisible();
+  expect(screen.queryByText("No matches.")).toBeNull();
+});
+
+it("keeps the SOPs when the scripts and checklists do not load, and asks for them again", async () => {
+  sheets = { scripts: SCRIPTS, equipment: CHECKLISTS };
+  answers.scripts = () => reply({}, false);
+  show();
+  expect(await screen.findByText("Could not load the scripts and checklists.")).toBeVisible();
+  expect(await row("German Roach Service")).toBeVisible();
+  answers = {};
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await row("I'm Still Seeing Bugs")).toBeVisible();
+  expect(screen.queryByText("Could not load the scripts and checklists.")).toBeNull();
+  expect(asked("services=1")).toHaveLength(1);
 });
