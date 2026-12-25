@@ -1748,7 +1748,7 @@ export default function DispatchPageV2({
       {confirmDialog}
       <div role="alert" hidden={!bookingLinkFailed}>
         <div className="flex items-center gap-2 mb-3 text-14 text-alert-fg">
-          Could not load this customer. Return to Messages and try Book visit again.
+          Could not load this customer. Go back and try again.
           <Button type="button" variant="ghost" density="comfortable" className="min-h-11" onClick={() => setBookingLinkFailed(false)}>Dismiss</Button>
         </div>
       </div>
