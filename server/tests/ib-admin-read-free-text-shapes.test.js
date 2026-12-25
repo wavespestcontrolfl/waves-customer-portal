@@ -656,7 +656,7 @@ const MORE = {
   '/admin/customers/:id/estimates-summary': [
     ...under('customer', ['phone', 'email', 'address_line1', 'city', 'state', 'zip', 'active', 'created_at', 'property_type', 'company_name', 'lead_source']),
     ...under('estimates.0', ['annual_total', 'onetime_total', 'waveguard_tier', 'created_at', 'sent_at', 'viewed_at', 'accepted_at', 'declined_at', 'expires_at']), 'stats.acceptedLifetimeMonthly'],
-  '/admin/dispatch/alerts': under('alerts.0', ['customer_first_name', 'customer_last_name', 'service_type', 'scheduled_date', 'window_start', 'window_end', 'resolved_by']),
+  '/admin/dispatch/alerts': under('alerts.0', ['job_status', 'customer_first_name', 'customer_last_name', 'service_type', 'scheduled_date', 'window_start', 'window_end', 'resolved_by', 'followup_due', 'followup_settled']),
   '/admin/dispatch/board': [...under('techs.0', ['current_job_id', 'eta_minutes', 'updated_at', 'location_updated_at']), ...under('jobs.0', ['lat', 'lng', 'scheduled_date'])],
   '/admin/dispatch/jobs/:id': ['customer_email', 'lat', 'lng', 'tech_id', 'tech_full_name', 'updated_at', 'visit_id'],
   '/admin/dispatch/techs/:id': ['email', 'active', 'lat', 'lng', 'status_updated_at', 'location_updated_at', ...under('route.0', ['scheduled_date', 'window_start', 'window_end'])],

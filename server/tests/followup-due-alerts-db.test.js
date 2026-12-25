@@ -153,6 +153,17 @@ maybeDescribe('follow-up due alerts (live Postgres)', () => {
     expect(backRows[0].metadata).toMatchObject({ autoCleared: false, recurrenceGeneration: 1 });
   });
 
+  test("the office's list of open alerts knows a booked follow-up from one that still needs a visit", async () => {
+    const open = await flagged({ due: '2026-11-20' });
+    const booked = await flagged({ due: '2026-11-01' });
+    await visit(booked.customerId, { day: '2026-11-10', createdAt: '2026-10-21T12:00:00Z' });
+    const rows = [open, booked].map(({ cardId }) => ({ id: cardId, type: 'follow_up_needed', resolved_at: null }));
+    expect(await FollowupDue.withFollowupState(rows)).toEqual([
+      { ...rows[0], followup_due: '2026-11-20', followup_settled: null },
+      { ...rows[1], followup_due: '2026-11-01', followup_settled: 'booked' },
+    ]);
+  });
+
   test('different-program visit does not clear a rodent follow-up card; same-program visit does', async () => {
     const rodent = await flagged({
       due: '2026-11-02',

@@ -20,7 +20,7 @@ const { raiseAdminAlert, composeAdminAlert } = require('../services/admin-alert-
 const logger = require('../services/logger');
 const FollowupDue = require('../services/followup-due-alerts');
 
-const { runFollowupDueAlerts } = FollowupDue;
+const { runFollowupDueAlerts, withFollowupState } = FollowupDue;
 const {
   dueDay, coverageOf, classify, actionFor, whyFor, ownSpec, composeCatchUp, ringOnNewCard, shortName, addDays, daysBetween,
   programIdentityOf,
@@ -562,5 +562,36 @@ describe('runFollowupDueAlerts', () => {
     await expect(runFollowupDueAlerts({ now: NOW, database })).rejects.toThrow('connection reset');
     expect(episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
     expect(episodes.raiseAdminAlertWithReopen).not.toHaveBeenCalled();
+  });
+});
+
+describe("the office's list of open alerts", () => {
+  const row = (c, over = {}) => ({ id: c.id, type: 'follow_up_needed', resolved_at: null, ...over });
+
+  test('says when each flagged follow-up is due and why it needs no booking, and leaves the rest alone', async () => {
+    const open = card();
+    const booked = dueOn('2026-11-05');
+    const gone = card({ active: false });
+    const other = { id: 'x1', type: 'moa_violation', resolved_at: null };
+    const cards = [open, booked, gone];
+    const list = await withFollowupState([row(open), other, row(booked), row(gone)], {
+      database: fakeDb({ cards, visits: [visitFor(booked, { created_at: '2026-10-25T00:00:00Z', day: '2026-11-04' })] }),
+    });
+    expect(list).toEqual([
+      row(open, { followup_due: '2026-11-02', followup_settled: null }), other,
+      row(booked, { followup_due: '2026-11-05', followup_settled: 'booked' }),
+      row(gone, { followup_due: '2026-11-02', followup_settled: 'inactive' }),
+    ]);
+  });
+
+  test('reads nothing without an open follow-up, and a failed read keeps the list', async () => {
+    const database = fakeDb();
+    const list = [{ id: 'x1', type: 'tech_late', resolved_at: null }, row(card(), { resolved_at: '2026-10-25T15:00:00Z' })];
+    expect(await withFollowupState(list, { database })).toBe(list);
+    expect(database).not.toHaveBeenCalled();
+    const flagged = [row(card())];
+    const down = jest.fn(() => { throw new Error('connection reset'); });
+    expect(await withFollowupState(flagged, { database: down })).toBe(flagged);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('connection reset'));
   });
 });

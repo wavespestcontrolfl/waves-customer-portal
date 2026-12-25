@@ -34,6 +34,7 @@ describe('P0-5, P1-9, P1-11, P1-17 & P2: admin-dispatch RBAC, board LEFT JOINs &
       };
       const rawSqls = [];
       const orderByRaws = [];
+      const offsets = [];
       const fakeDb = jest.fn((table) => {
         const c = {
           leftJoin: jest.fn().mockReturnThis(),
@@ -47,6 +48,7 @@ describe('P0-5, P1-9, P1-11, P1-17 & P2: admin-dispatch RBAC, board LEFT JOINs &
           orderBy: jest.fn().mockReturnThis(),
           orderByRaw: jest.fn((sql) => { orderByRaws.push([table, sql]); return c; }),
           limit: jest.fn().mockReturnThis(),
+          offset: jest.fn((n) => { offsets.push([table, n]); return c; }),
           count: jest.fn().mockReturnThis(),
           first: jest.fn(async () => (table === 'dispatch_alerts as a' ? { count: '73' } : mockRow)),
           then: (resolve) => Promise.resolve(table === 'dispatch_alerts as a' ? [{
@@ -55,6 +57,8 @@ describe('P0-5, P1-9, P1-11, P1-17 & P2: admin-dispatch RBAC, board LEFT JOINs &
             severity: 'warn',
             tech_id: 't1',
             job_id: 'j1',
+            job_status: 'no_show',
+            customer_id: 'c1',
             address_line1: '500 Rental Rd',
             city: 'Sarasota',
             state: 'FL',
@@ -138,6 +142,11 @@ describe('P0-5, P1-9, P1-11, P1-17 & P2: admin-dispatch RBAC, board LEFT JOINs &
           && sql.includes('critical')
           && sql.indexOf('critical') < sql.indexOf('visit_not_closed_out')
         ))).toBe(true);
+        // Schedule's Follow-ups needs whose visit it is and how it stands, and reads every page.
+        expect(alertsBody.alerts[0]).toMatchObject({ customer_id: 'c1', job_status: 'no_show' });
+        await fetch(`${base}/alerts?limit=200&offset=200`);
+        await fetch(`${base}/alerts?offset=-5`);
+        expect(offsets.filter(([t]) => t === 'dispatch_alerts as a').map(([, n]) => n)).toEqual([0, 200, 0]);
       } finally {
         await new Promise((r) => server.close(r));
       }

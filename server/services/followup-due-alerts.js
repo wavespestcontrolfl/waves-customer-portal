@@ -519,8 +519,30 @@ async function runFollowupDueAlerts({ now = new Date(), database = db } = {}) {
   return result;
 }
 
+/**
+ * The office's list of open alerts, with what the bell knows about each flagged follow-up: `followup_due` (YYYY-MM-DD) and
+ * `followup_settled`, why it needs no booking any more ('booked', 'inactive', 'internal', else null). Any other alert, and every
+ * alert when the read fails, comes back as it is.
+ */
+async function withFollowupState(alerts, { database = db } = {}) {
+  if (!alerts.some((alert) => alert.type === 'follow_up_needed' && !alert.resolved_at)) return alerts;
+  try {
+    const cards = await loadCards(database);
+    const visits = await loadVisits(database, cards);
+    const byId = new Map(cards.map((card) => [String(card.id), card]));
+    return alerts.map((alert) => {
+      const card = byId.get(String(alert.id));
+      return card ? { ...alert, followup_due: dueDay(card), followup_settled: coverageOf(card, visits) } : alert;
+    });
+  } catch (err) {
+    logger.warn(`[followup-due-alerts] due dates not read for the alerts list: ${err.message}`);
+    return alerts;
+  }
+}
+
 module.exports = {
   runFollowupDueAlerts,
+  withFollowupState,
   CATCHUP_KEY,
   OWN_PREFIX,
   _private: {
