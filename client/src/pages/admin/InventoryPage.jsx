@@ -1776,10 +1776,8 @@ export function ProductsTab({
             <TR>
               {[
                 "Product",
-                "Category",
                 "Active Ingredient",
                 "MOA",
-                "Size",
                 "Stock",
                 // Prices, vendor and the priced flag are the owner's: the
                 // server sends a technician none of them (owner 2026-10-03,
@@ -1794,7 +1792,7 @@ export function ProductsTab({
             {products.map((p) => {
               if (editing === p.id) return (
                 <TR key={p.id} className="inv-expanded-row">
-                  <TD colSpan={11}>
+                  <TD colSpan={9}>
                     <ProductForm title={p.name} form={editForm} setForm={setEditForm} saving={saving}
                       onCancel={() => setEditing(null)} onSave={() => saveEdit(p)} />
                   </TD>
@@ -1811,17 +1809,11 @@ export function ProductsTab({
                   <TD className="inv-cell-name font-medium text-zinc-900" data-label="Product">
                     <ProductNameButton product={p} expanded={isExpanded} canAuthor={canAuthor} />
                   </TD>
-                  <TD className="inv-cell-category" data-label="Category">
-                    <Badge tone="neutral">{p.categoryGroup || p.category}</Badge>
-                  </TD>
                   <TD className="inv-cell-ingredient text-ink-secondary" data-label="Active Ingredient">
                     {p.activeIngredient || "—"}
                   </TD>
                   <TD className="inv-cell-moa text-ink-secondary" data-label="MOA">
                     {p.moaGroup || "—"}
-                  </TD>
-                  <TD className="inv-cell-size" data-label="Size">
-                    {p.containerSize || "—"}
                   </TD>
                   <TD nums className="inv-cell-stock" data-label="Stock">
                     <ProductStock product={p} />
@@ -1857,7 +1849,7 @@ export function ProductsTab({
                 </TR>,
                 isExpanded && (
                   <TR key={`${p.id}-exp`} className="inv-expanded-row">
-                    <TD colSpan={canAuthor ? 11 : 6}>
+                    <TD colSpan={canAuthor ? 9 : 4}>
                       {" "}
                       <ExpandedProduct
                         product={p}
