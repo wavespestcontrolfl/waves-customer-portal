@@ -21,13 +21,21 @@ const PEOPLE = [
   ["Sample Person B", "Contacted", "Lawn Care", "Draft, $89 a month", "Called this morning", "Website"],
   ["Sample Person C", "Estimate sent", "Pest Control", "$64 a month", "Opened yesterday", "Referral"],
   ["Sample Person D", "Estimate sent", "Rodent", "$425 one time", "Not opened, sent 4 days ago", "Customer already"],
+  ["Sample Person E", "New", "Mosquito", null, "Asked yesterday", "Google Ads"],
+  ["Sample Person F", "Estimate sent", "Pest Control + Lawn Care", "$148 a month", "Opened 3 times", "Website"],
 ];
+export function MockDashboard() {
+  return (
+    <div className="grid gap-3 md:grid-cols-2">
+      {SLIDES.map((slide) => <SliderCard key={slide.name} title={slide.name} slides={[slide]} />)}
+    </div>
+  );
+}
 export default function MockQuotes() {
   const [q, setQ] = useState("");
   return (
     <div className="grid gap-3">
       <SearchInput value={q} onChange={(e) => setQ(e.target.value)} />
-      <SliderCard title="Results" slides={SLIDES} />
       <div className="text-14 text-ink-secondary">24 open quotes</div>
       <Card className="p-0">
         {PEOPLE.map(([name, stage, service, price, last, from], i) => (

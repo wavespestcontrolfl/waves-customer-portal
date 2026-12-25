@@ -40,7 +40,7 @@ import {
   detectCompetitor,
 } from "./EstimatePage";
 import { LeadsSection } from "./LeadsTabs";
-import MockQuotes from "./quotes/MockQuotes";
+import MockQuotes, { MockDashboard } from "./quotes/MockQuotes";
 import { HoldUntilFresh, useKeepLastList } from "../../hooks/usePhoneListReturn";
 import { readLastList } from "../../lib/adminReadCache";
 import RowActionsMenu from "../../components/admin/RowActionsMenu";
@@ -924,8 +924,8 @@ function fmtDateTime(value) {
 
 // The page's one tab row. Lead sources, lost reasons and follow-up counts are on the dashboard.
 const PIPELINE_SECTIONS = [
-  { key: "leads", label: "Leads" },
-  { key: "estimates", label: "Estimates" },
+  { key: "leads", label: "Leads & estimates" },
+  { key: "estimates", label: "Dashboard" },
 ];
 function PipelineCommandHeader({
   activeTab,
@@ -943,6 +943,10 @@ function PipelineCommandHeader({
       variant="workspace"
       title="Quotes"
       icon={Users}
+      sections={PIPELINE_SECTIONS}
+      activeKey={activeTab}
+      onSectionChange={onTabChange}
+      ariaLabel="Quotes section"
       actions={[{ label: "New lead", icon: Plus, onClick: onNewLead, variant: "secondary" }, { label: "Create estimate", icon: FilePlus2, onClick: () => onTabChange("new"), variant: "primary" }]}
     />
   );
@@ -4221,7 +4225,8 @@ function EstimatesWorkspace() {
       {activeTab === "leads" && !hasIncoming && (
         <MockQuotes />
       )}
-      {activeTab === "estimates" &&
+      {activeTab === "estimates" && <MockDashboard />}
+      {false &&
         (isMobile ? (
           <EstimatesMobileListView
             deepLinkEstimateId={deepLink.id}
