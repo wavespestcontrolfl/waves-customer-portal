@@ -32,6 +32,7 @@ import React, { useState } from 'react';
 import AdminLink from '../admin/AdminLink';
 import { Card, Button, cn } from '../ui';
 import { formatETTime, formatETDate } from '../../lib/timezone';
+import { invoiceHref, payloadFacts, payloadSentences, plainWords } from '../../pages/admin/followUps/alertWords';
 
 // `!`: the shell's `.ui-card` border color outranks a plain utility, which left every stripe grey.
 const SEVERITY = {
@@ -145,57 +146,6 @@ function MoaViolationBody({ alert }) {
       )}
     </div>
   );
-}
-
-// "review_enrollment_unrecorded" / "limitType" -> "Review enrollment unrecorded" / "Limit type".
-function plainWords(code) {
-  const words = String(code || '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ').trim().toLowerCase();
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-// Payload fields the generators write as sentences for the office, in reading order.
-const SENTENCE_KEYS = ['message', 'detail', 'action', 'note'];
-const RECORD_ID_KEY = /(?:^id|_ids?|Ids?)$/;
-const UUID_VALUE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const CODE_VALUE = /^[a-z0-9]+(?:_[a-z0-9]+)+$/;
-
-const MONEY_KEY = /^(?:amount|feeAmount)$/;
-const invoiceHref = (id) => `/admin/invoices?invoice=${encodeURIComponent(id)}`;
-
-function isReadableKey(key, value) {
-  if (key === 'source' || SENTENCE_KEYS.includes(key) || RECORD_ID_KEY.test(key)) return false;
-  return value !== null && value !== undefined && value !== '' && !UUID_VALUE.test(String(value));
-}
-
-// One payload value in words: dollars for an amount, plain words for a code, and a nested value's own readable parts.
-function factText(key, value) {
-  if (Array.isArray(value)) return value.filter((v) => isReadableKey('', v)).map((v) => factText(key, v)).filter(Boolean).join('; ');
-  if (value && typeof value === 'object') {
-    return Object.entries(value).filter(([k, v]) => isReadableKey(k, v))
-      .map(([k, v]) => `${plainWords(k)} ${factText(k, v)}`).join(', ');
-  }
-  if (MONEY_KEY.test(key) && Number.isFinite(Number(value))) return `$${Number(value).toFixed(2)}`;
-  return CODE_VALUE.test(value) ? plainWords(value) : String(value);
-}
-
-// Setup-fee money the office must bill by hand, and what is already billed (setup-fee-obligation.js): one line each.
-const MONEY_LIST_LABEL = { setupFeeParked: 'Setup fee to bill', existingSetupCharges: 'Setup fee already billed' };
-
-function payloadFacts(payload) {
-  return Object.entries(payload).filter(([key, value]) => isReadableKey(key, value)).flatMap(([key, value]) => {
-    if (MONEY_LIST_LABEL[key] && Array.isArray(value)) {
-      return value.map((row) => ({
-        label: MONEY_LIST_LABEL[key], text: factText('amount', row?.amount), href: row?.invoiceId ? invoiceHref(row.invoiceId) : null,
-      }));
-    }
-    return [{ label: plainWords(key), text: factText(key, value) }];
-  }).filter(({ text }) => text);
-}
-
-function payloadSentences(payload) {
-  return SENTENCE_KEYS.map((key) => payload[key])
-    .filter((text) => typeof text === 'string' && text.trim())
-    .map((text) => (CODE_VALUE.test(text) ? plainWords(text) : text));
 }
 
 // The records a payload names by id, as links: the id itself says nothing to a dispatcher.
@@ -491,15 +441,6 @@ const isTrackingAlert = (alert) => alert?.payload?.source === 'no_show_detector'
 
 function alertHeaderLabel(alert) {
   return isTrackingAlert(alert) ? 'Missing tracking' : PRETTY_HEADER_LABEL[alert?.type] || plainWords(alert?.type);
-}
-
-// The words a card shows, so the Alerts page search finds it by what is on screen.
-export function alertCardWords(alert) {
-  const payload = alert?.payload || {};
-  const words = [alertHeaderLabel(alert), ...payloadSentences(payload)];
-  // Only the fallback body prints the payload's facts.
-  if (!isTrackingAlert(alert) && !TYPE_RENDERERS[alert?.type]) words.push(...payloadFacts(payload).map(({ label, text }) => `${label}: ${text}`));
-  return words.join(' ');
 }
 
 function buildAlertCardButtons({

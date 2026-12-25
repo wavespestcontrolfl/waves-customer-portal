@@ -377,8 +377,73 @@ describe('Follow-ups', () => {
     it('says when it did not load', async () => {
       answers[ALERTS] = new Error('down');
       open();
-      expect((await screen.findByRole('alert')).textContent).toBe('Follow-ups to book did not load.Retry');
+      expect((await screen.findByRole('alert')).textContent).toBe('Follow-ups to book and To check did not load.Retry');
       expect(screen.queryByText('Nothing to follow up.')).toBeNull();
+    });
+  });
+
+  describe('To check', () => {
+    const noVisit = { job_id: null, customer_id: null, customer_first_name: null, customer_last_name: null, service_type: null, scheduled_date: null, tech_name: null };
+    const check = (type, payload, over = {}) => alert(over.id || 'x', type, 'Sam Sample', '2026-12-24', over, payload);
+    const row = async (one) => {
+      answers[ALERTS].alerts = [one];
+      open();
+      return (await within(await screen.findByRole('region', { name: 'To check' })).findByRole('listitem')).textContent;
+    };
+
+    it.each([
+      ['a concern', check('customer_concern', { status: 'open', visitOutcome: 'customer_concern', customerId: 'c-x', customerName: 'Sam Sample', serviceType: 'Lawn', note: 'Brown patches came back.' }),
+        'Sam SampleCustomer concernCockroach TreatmentYesterday, Tech OneBrown patches came back.Done'],
+      ['a yearly limit that names its product', check('application_limit', { limit_type: 'annual_max_rate', active_ingredient: 'Sample', product_name: 'Sample 65 WG', current: 104, max: 100, message: 'Sample 65 WG: 104% of the yearly label cap.' }, { severity: 'critical' }),
+        'Sam SampleProduct limitCockroach TreatmentYesterday, Tech OneSample 65 WG: 104% of the yearly label cap.Done'],
+      ['a rotation conflict that does not', check('moa_violation', { moa_group: '3A', product_name: 'Sample 65 WG', consecutive: 3, max: 2, message: 'MOA rotation due: 3 consecutive Group 3A.' }),
+        'Sam SampleProduct rotation conflictCockroach TreatmentYesterday, Tech OneMOA rotation due: 3 consecutive Group 3A.Sample 65 WGDone'],
+      ['a status that did not save', check('track_transition_failed', { action: 'mark_complete', actor_id: 'a', error: 'returned ok=false', occurred_at: '2026-12-24T18:00:00Z' }, { severity: 'critical', tech_name: null }),
+        'Sam SampleVisit status did not saveCockroach TreatmentYesterdayIt should say completed.Done'],
+      ['a closeout', check('visit_closeout_review', { visitId: 'v', packetId: 'p', payment: 'office_required', reason: 'payer_assigned', payerId: 7, delivery: 'delivery_review', setupFeeParked: [{ amount: 99, seriesId: 's' }] }),
+        'Sam SampleCloseout needs reviewCockroach TreatmentYesterday, Tech OneThe payment needs a check.The bill moved to another payer.The summary may not have arrived.Setup fee to bill: $99.00Done'],
+      ['a code it has no words for', check('visit_closeout_review', { visitId: 'v', packetId: 'p', serviceId: 's', code: 'some_new_code' }),
+        'Sam SampleCloseout needs reviewCockroach TreatmentYesterday, Tech OneCode: Some new codeDone'],
+      ['a kind the page does not know', check('brand_new_kind', { source: 'x', somethingOdd: 'half_done', count: 3, recordId: 'r-1' }),
+        'Sam SampleBrand new kindCockroach TreatmentYesterday, Tech OneSomething odd: Half doneCount: 3Done'],
+    ])('says what is wrong for %s, without ids or technical text', async (_what, one, words) => {
+      expect(await row(one)).toBe(words);
+      expect(linkTo(/^Sam Sample/)).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-24', appointment: 'v-x' }]);
+    });
+
+    it('shows a limit and a status that did not save in red', async () => {
+      await row(check('application_limit', { message: 'Over the limit.' }, { severity: 'critical' }));
+      expect(screen.getByText('Product limit')).toHaveClass('text-alert-fg');
+    });
+
+    it('opens the customer for a setup fee to bill, with the part that is billed already', async () => {
+      const words = await row(check('setup_fee_office_billing', { amount: 59, feeAmount: 99, seriesId: 's', customerId: 'c-x', origin: 'completion', existingSetupCharges: [{ invoiceId: 'inv-4', amount: 40 }] }));
+      expect(words).toBe('Sam SampleSetup fee needs billingCockroach TreatmentYesterday, Tech One$59.00DoneSetup fee already billed: $40.00');
+      expect(linkTo(/^Sam Sample/)).toEqual(['/admin/customers', { customerId: 'c-x' }]);
+      expect(linkTo('Setup fee already billed: $40.00')).toEqual(['/admin/invoices', { invoice: 'inv-4' }]);
+    });
+
+    it('is named after its kind when it is about no visit, and opens its invoice', async () => {
+      const held = check('collection_hold_invoice_queue_failed', { invoiceId: 'inv-1', customerId: 'c-9', error: 'deadlock detected', action: 'Send it from the invoice page after the hold is released.' }, noVisit);
+      expect(await row(held)).toBe('Held invoice not queuedSend it from the invoice page after the hold is released.Done');
+      expect(linkTo(/^Held invoice/)).toEqual(['/admin/invoices', { invoice: 'inv-1' }]);
+    });
+
+    it('links each of several invoices', async () => {
+      const owed = check('visit_closeout_review', { reason: 'review_enrollment_unrecorded', source: 'statement', invoiceIds: ['inv-1', 'inv-2'], detail: 'These settled invoices owe a review ask.' }, noVisit);
+      expect(await row(owed)).toBe('Closeout needs reviewThese settled invoices owe a review ask.DoneInvoice 1Invoice 2');
+      expect([linkTo('Invoice 1'), linkTo('Invoice 2')].map(([, query]) => query.invoice)).toEqual(['inv-1', 'inv-2']);
+    });
+
+    it('leaves out the two kinds that ring and close by themselves; Done takes a row off', async () => {
+      answers[ALERTS].alerts = [check('tech_late', { delay_minutes: 20 }, { id: 'late' }), check('unassigned_overdue', {}, { id: 'free' }), check('customer_concern', {})];
+      open();
+      await screen.findByText('Customer concern');
+      expect(rowsOf('To check')).toHaveLength(1);
+      answers[ALERTS] = { alerts: [] };
+      fireEvent.click(screen.getByRole('button', { name: 'Done Sam Sample' }));
+      expect(await screen.findByText('Nothing to follow up.')).toBeVisible();
+      expect(write.mock.calls).toEqual([['PATCH /admin/dispatch/alerts/x/resolve', {}]]);
     });
   });
 });

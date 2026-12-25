@@ -3,7 +3,7 @@
 import { Link } from 'react-router-dom';
 import { dayLabel } from '../../../components/admin/customer360/activity';
 import { OpenRow, RowCard } from '../../../components/protocols/SheetRows';
-import { ActionFeedback, Button, buttonStyles } from '../../../components/ui';
+import { ActionFeedback, Button, buttonStyles, cn } from '../../../components/ui';
 import { etDateString, formatETTime } from '../../../lib/timezone';
 
 const usd = (amount) => Number(amount).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
@@ -20,11 +20,12 @@ function Rows({ title, rows, first, last, children }) {
   return <RowCard title={title} className="mb-5 break-inside-avoid">{first}{rows.map(children)}{last}</RowCard>;
 }
 
-// A row whose buttons ask the server: one above the other, each also named after its row. What went wrong is said under them.
-function WorkRow({ row, name = row.name, to = row.href, note, act, buttons }) {
+// A row whose buttons ask the server: one above the other, each also named after its row. Under them the other records it names, and
+// what went wrong.
+function WorkRow({ row, name = row.name, to = row.href, note, act, buttons, links = [] }) {
   const failed = act.failed?.id === row.id && act.failed.message;
   return (
-    <OpenRow name={name || 'Customer'} to={to} note={note} expanded={Boolean(failed)}
+    <OpenRow name={name || 'Customer'} to={to} note={note} expanded={Boolean(failed || links.length)}
       action={(
         <span className="flex w-24 shrink-0 flex-col gap-2">
           {buttons.filter(Boolean).map(([label, does]) => (typeof does === 'string' ? (
@@ -35,7 +36,10 @@ function WorkRow({ row, name = row.name, to = row.href, note, act, buttons }) {
           )))}
         </span>
       )}>
-      <ActionFeedback error className="px-4 pb-3">{failed}</ActionFeedback>
+      {links.map(({ href, label }) => (
+        <Link key={href} to={href} className="flex min-h-11 items-center px-4 text-14 text-zinc-900 underline underline-offset-2 u-focus-ring">{label}</Link>
+      ))}
+      {failed && <ActionFeedback error className="px-4 pb-3">{failed}</ActionFeedback>}
     </OpenRow>
   );
 }
@@ -101,6 +105,20 @@ export function HeldVisits({ rows, act, onMove }) {
           note={<>
             {lines(row.serviceType, facts(held(row.daysOnHold), row.scheduledDate && after('was', dayOf(row.scheduledDate))), row.holdNote)}
             {row.cancelRisk && <span className="block text-alert-fg">Likely to cancel</span>}
+          </>} />
+      )}
+    </Rows>
+  );
+}
+
+export function AlertsToCheck({ rows, act }) {
+  return (
+    <Rows title="To check" rows={rows}>
+      {(row) => (
+        <WorkRow key={row.id} row={row} name={row.name || row.kind} act={act} buttons={[['Done', act.done]]} links={row.links}
+          note={<>
+            {row.name && <span className={cn('block', row.urgent && 'text-alert-fg')}>{row.kind}</span>}
+            {lines(row.service, facts(dayOf(row.day), row.technician), ...row.lines)}
           </>} />
       )}
     </Rows>

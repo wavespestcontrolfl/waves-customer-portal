@@ -7,7 +7,9 @@ import { withOfficeFields } from '../../components/schedule/useHydratedOfficeSer
 import { ActionFeedback, UiSurface } from '../../components/ui';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { adminFetch } from '../../utils/admin-fetch';
-import { FollowUpsToBook, HeldVisits, MissedBookings, QuotesToSend, StuckCharges, VisitsToBill, VisitsToClose } from './followUps/FollowUpLists';
+import {
+  AlertsToCheck, FollowUpsToBook, HeldVisits, MissedBookings, QuotesToSend, StuckCharges, VisitsToBill, VisitsToClose,
+} from './followUps/FollowUpLists';
 import openAlerts from './followUps/openAlerts';
 import openVisits from './followUps/openVisits';
 import useOfficeList, { readPages } from './followUps/useOfficeList';
@@ -41,7 +43,7 @@ function notLoaded({ visits, alerts, money, held }) {
     [visits.data?.invoiceStatusUnavailable, 'Invoices did not load.', visits],
     [visits.data?.unbilledCompletedError, visits.data?.unbilledCompletedError, visits],
     [visits.data?.ambiguousChargesError, visits.data?.ambiguousChargesError, visits],
-    [alerts.failed, alerts.data ? 'Follow-ups to book are not up to date.' : 'Follow-ups to book did not load.', alerts],
+    [alerts.failed, alerts.data ? 'Follow-ups to book and To check are not up to date.' : 'Follow-ups to book and To check did not load.', alerts],
     [money.failed, money.data ? 'Missed bookings and quotes are not up to date.' : 'Missed bookings and quotes did not load.', money],
     [held.failed, held.data ? 'Visits on hold are not up to date.' : 'Visits on hold did not load.', held],
   ].filter(([failed]) => failed);
@@ -49,13 +51,13 @@ function notLoaded({ visits, alerts, money, held }) {
 
 function Lists({ visits, alerts, money, held, onMove, onChanged }) {
   const act = useRowActions(onChanged);
-  const { flagged, toBook } = openAlerts(alerts.data || {});
+  const { flagged, toBook, toCheck } = openAlerts(alerts.data || {});
   const { recent, older } = openVisits(visits.data || {}, money.data || {}, flagged);
   const { droppedBookings = [], forgottenQuotes = [] } = money.data || {};
   const { unbilledCompleted = [], ambiguousCharges = [] } = visits.data || {};
   const heldRows = held.data?.visits || [];
   const failures = notLoaded({ visits, alerts, money, held });
-  const any = [recent, older, toBook, heldRows, droppedBookings, forgottenQuotes, unbilledCompleted, ambiguousCharges, failures].some((rows) => rows.length);
+  const any = [recent, older, toBook, heldRows, toCheck, droppedBookings, forgottenQuotes, unbilledCompleted, ambiguousCharges, failures].some((rows) => rows.length);
   if (!any) return <ActionFeedback>Nothing to follow up.</ActionFeedback>;
   return (
     <>
@@ -64,6 +66,7 @@ function Lists({ visits, alerts, money, held, onMove, onChanged }) {
         <VisitsToClose title="Not closed out" rows={recent} act={act} onMove={onMove} />
         <FollowUpsToBook rows={toBook} act={act} />
         <HeldVisits rows={heldRows} act={act} onMove={onMove} />
+        <AlertsToCheck rows={toCheck} act={act} />
         <MissedBookings rows={droppedBookings} />
         <QuotesToSend rows={forgottenQuotes} />
         <VisitsToBill rows={unbilledCompleted} />
