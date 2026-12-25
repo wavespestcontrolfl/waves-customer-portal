@@ -20,7 +20,7 @@ function addAmounts(uses) {
 }
 
 export function amountText({ need, unit }) {
-  if (!need) return '';
+  if (need == null) return '';
   return [need.toLocaleString('en-US', { maximumFractionDigits: 2 }), unit === 'each' ? '' : unit].filter(Boolean).join(' ');
 }
 
@@ -91,8 +91,20 @@ function errandsOf({ stops, pickups, gas, addedStops = [], technicianId }) {
     .filter((errand) => errand.added || !(find(mine, errand, 'completed') || find(theirs, errand, 'completed')));
 }
 
+// What still has to go on the truck. One that has enough for the day is left out, one that has some says the rest. A product
+// never counted on this truck, or with no set amount, stays as it is. What is low is under Low.
+function loadOf(products, stock, onTruck) {
+  const low = new Set(stock.map((item) => item.productId));
+  const had = new Map((onTruck || []).map((item) => [item.productId, item]));
+  return products.filter((product) => !low.has(product.productId)).map((product) => {
+    const item = had.get(product.productId);
+    if (!item || product.need == null || item.unit !== product.unit) return product;
+    return { ...product, need: Number((product.need - item.amount).toFixed(2)) };
+  }).filter((product) => product.need == null || product.need > 0);
+}
+
 // One technician's truck: their stops still to do, numbered as the day started, and what those need.
-function buildRow({ technicianId, name, services, truck, gas, water }, { gearPhotos, pickups, addedStops, ...day }) {
+function buildRow({ technicianId, name, services, truck, gas, water, onTruck }, { gearPhotos, pickups, addedStops, ...day }) {
   const stops = groupServicesIntoStops(services).map((stop, index) => (stop.liveCount ? buildStop(stop, index + 1, { ...day, truck }) : null)).filter(Boolean);
   const checks = stops.flatMap((stop) => stop.checks);
   const stock = stockOf(checks);
@@ -105,7 +117,7 @@ function buildRow({ technicianId, name, services, truck, gas, water }, { gearPho
     .map(({ key, name: gearName }) => ({ key, name: gearName, photo: gearPhotos?.[key] || null, gallons: water?.gallons?.[key], lawnsNotMeasured: key === 'lawn_spray_gun' ? water?.lawnsNotMeasured : undefined }));
   // Batteries first: they have to be charged before anything is loaded.
   bring.sort((a, b) => CHARGED.has(b.key) - CHARGED.has(a.key));
-  return { technicianId, name, truck, stops, stock, tools, gates, products, bring, errands: errandsOf({ stops, pickups, gas, addedStops, technicianId }), short, state: rowState(stops, short) };
+  return { technicianId, name, truck, stops, stock, tools, gates, products, onTruck, load: loadOf(products, stock, onTruck), bring, errands: errandsOf({ stops, pickups, gas, addedStops, technicianId }), short, state: rowState(stops, short) };
 }
 
 /** One row per technician with a visit today or a truck. `visits`: readiness by visit id. `truckDay`: GET /tech/truck-day. */
@@ -121,6 +133,7 @@ export function buildTruckRows({ services, visits, truckDay }) {
     if (person && !person.truck) person.truck = truck;
   }
   return [...people.values()]
-    .map((person) => buildRow({ ...person, gas: truckDay?.gas?.[person.technicianId] || null, water: truckDay?.water?.[person.technicianId] }, { visits, missingGateCodes: truckDay?.missingGateCodes, gearPhotos: truckDay?.gearPhotos, pickups: truckDay?.pickups, addedStops: truckDay?.addedStops }))
+    .map((person) => buildRow({ ...person, gas: truckDay?.gas?.[person.technicianId] || null, water: truckDay?.water?.[person.technicianId],
+      onTruck: person.truck && truckDay?.stock ? truckDay.stock[person.technicianId] || [] : null }, { visits, missingGateCodes: truckDay?.missingGateCodes, gearPhotos: truckDay?.gearPhotos, pickups: truckDay?.pickups, addedStops: truckDay?.addedStops }))
     .sort((a, b) => b.short - a.short || a.name.localeCompare(b.name));
 }

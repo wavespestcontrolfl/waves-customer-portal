@@ -161,4 +161,36 @@ describe('TruckPage', () => {
     mount('technician');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy());
   });
+
+  it('Count saves what is on that truck, then Load asks only for the rest', async () => {
+    const day = answers['/tech/truck-day'];
+    day.stock = {};
+    answers['/tech/truck-day/count'] = { id: 'm1' };
+    mount('admin', '/admin/dispatch?tab=truck&tech=t2');
+    fireEvent.click(await screen.findByRole('button', { name: 'Count Product A' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Product A' }));
+    expect(dialog.getByRole('button', { name: 'Save' }).disabled).toBe(true);
+    fireEvent.change(dialog.getByLabelText('On the truck, oz'), { target: { value: '0.5' } });
+    answers['/tech/truck-day'] = { ...day, stock: { t2: [{ productId: 'p1', name: 'Product A', amount: 0.5, unit: 'oz' }] } };
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Product A (0.1 oz)')).toBeTruthy();
+    expect(within(screen.getByRole('list', { name: 'Stock' })).getByText('Product A (0.5 oz)')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const [, options] = adminFetch.mock.calls.find(([path]) => path === '/tech/truck-day/count');
+    expect(JSON.parse(options.body)).toEqual({ technicianId: 't2', productId: 'p1', quantity: 0.5, unit: 'oz' });
+  });
+
+  it('a count that did not save says why and keeps what was typed', async () => {
+    answers[`/admin/schedule?date=${etDateString()}`].services.pop();
+    answers['/tech/truck-day'].trucks.pop();
+    // Product A is short on this stop, so what there is to count is what is on the truck.
+    answers['/tech/truck-day'].stock = { t1: [{ productId: 'p1', name: 'Product A', amount: 2, unit: 'oz' }] };
+    mount('technician');
+    fireEvent.click(await screen.findByRole('button', { name: 'Count Product A' }));
+    const field = screen.getByLabelText('On the truck, oz');
+    fireEvent.change(field, { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/Unexpected/)).toBeTruthy();
+    expect(field.value).toBe('3');
+  });
 });

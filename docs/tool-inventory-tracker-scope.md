@@ -288,9 +288,9 @@ polish.
 
 ## 7. Non-goals and guardrails
 
-- No per-truck consumable counts. Company stock stays one pool; a truck check
-  covers durable tools only. Per-truck chemical stock is a different and much
-  larger change (about 96 server files touch `products_catalog`).
+- A truck check covers durable tools only. Company stock stays one pool. What
+  each truck has of it is worked out from the stock ledger
+  (`server/services/truck-stock.js`, 2026-12-25) and changes no company total.
 - No scanning, QR labels or custody ledger in v1 (option B).
 - No new `vehicles` table and no third-party inventory app.
 - No customer communication from any of this (rule 12). A missing tool reaches

@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-// What each truck needs for a day (owner 2026-12-24), as the Truck tab of Schedule: stops for gas and orders, what is low, what to bring and what to load.
+// What each truck needs for a day (owner 2026-12-24), as the Truck tab of Schedule: stops for gas and orders, what is low, what to bring, what to load and what is on it.
 // A technician sees their own truck; the office sees every one and opens one. With one truck out there is nothing to pick, so it is open.
 import { useState } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router-dom';
@@ -44,7 +44,7 @@ function OfficeTrucks({ rows, openId, onOpen, wide, later, plan }) {
   if (!row) return list;
   const title = <TruckTitle row={row} messageHref={messageLink(row.technicianId)} onBack={wide || only ? null : () => onOpen(null)} />;
   const first = <TruckFirst row={row} isAdmin plan={plan} />;
-  const needs = <TruckNeeds row={row} isAdmin later={later} />;
+  const needs = <TruckNeeds row={row} isAdmin later={later} onCounted={plan.onChange} />;
   if (!wide) return <div className="space-y-4">{title}{first}{needs}</div>;
   return (
     <div className="grid grid-cols-2 items-start gap-6">
@@ -60,7 +60,7 @@ function TechnicianTruck({ row, later, plan }) {
     <div className="space-y-4">
       <TruckTitle row={{ ...row, name: null }} />
       <TruckFirst row={row} plan={plan} />
-      <TruckNeeds row={row} later={later} />
+      <TruckNeeds row={row} later={later} onCounted={plan.onChange} />
     </div>
   );
 }

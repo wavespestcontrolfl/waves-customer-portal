@@ -80,4 +80,25 @@ describe('truck day', () => {
     expect(need({ need: null, unit: 'oz' })).toBeNull();
     expect(amountText({ need: 4, unit: 'each' })).toBe('4');
   });
+
+  it('loads only what the truck does not already have, and the whole amount when it was never counted', () => {
+    const load = (stock, over) => row([visit('a')], { a: check(over) }, { trucks: [truck()], stock }).load.map((product) => product.need);
+    const has = (amount, unit = 'oz') => ({ t1: [{ productId: 'p1', name: 'Product A', amount, unit }] });
+    expect(load(has(0.6))).toEqual([]);
+    expect(load(has(0.4))).toEqual([0.2]);
+    expect(load(has(0))).toEqual([0.6]);
+    expect(load({})).toEqual([0.6]);
+    expect(load(null)).toEqual([0.6]);
+    expect(load(has(9, 'lb'))).toEqual([0.6]);
+    expect(load(has(9), { products: [{ productId: 'p1', name: 'Product A', need: null, unit: 'oz' }] })).toEqual([null]);
+    // What is low is under Low, not here.
+    expect(load({}, { stock: [{ productId: 'p1', name: 'Product A', status: 'hold' }] })).toEqual([]);
+  });
+
+  it('has nothing to count against when the read failed or the technician has no truck', () => {
+    const onTruck = (truckDay) => row([visit('a')], { a: check() }, truckDay).onTruck;
+    expect(onTruck({ trucks: [truck()], stock: {} })).toEqual([]);
+    expect(onTruck({ trucks: [truck()], stock: null })).toBeNull();
+    expect(onTruck({ trucks: [], stock: {} })).toBeNull();
+  });
 });

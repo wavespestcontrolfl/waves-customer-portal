@@ -7,6 +7,7 @@ import { Slide } from '../../../components/schedule/SlideRow';
 import SegmentBar from '../../../components/schedule/SegmentBar';
 import { OrderControl, segmentsLeft } from '../../../components/schedule/StockOrderRow';
 import { useStockOrders } from '../../../components/schedule/StockOrders';
+import CountControl from './CountControl';
 import StopSlide from './StopSlide';
 import { CHARGED, amountText } from './truckDay';
 import '../../../components/schedule/phoneSchedule.css';
@@ -71,10 +72,23 @@ export function TruckFirst({ row, isAdmin, plan }) {
   );
 }
 
-// Then what is missing, what to bring and what to load.
-export function TruckNeeds({ row, isAdmin, later }) {
-  const low = new Set(row.stock.map((item) => item.productId));
-  const load = row.products.filter((product) => !low.has(product.productId));
+// `onTruck` is null when a count has no truck, or no day, to belong to.
+function ProductSection({ title, items, row, onCounted }) {
+  if (!items?.length) return null;
+  const known = new Map((row.onTruck || []).map((item) => [item.productId, item]));
+  return (
+    <Section title={title}>
+      {items.map((item) => (
+        <Slide key={item.productId} picture={<ProductPicture productId={item.productId} />} name={withAmount(item)}>
+          {row.onTruck && <CountControl item={known.get(item.productId) || { productId: item.productId, name: item.name, unit: item.unit }} technicianId={row.technicianId} onSaved={onCounted} />}
+        </Slide>
+      ))}
+    </Section>
+  );
+}
+
+// Then what is missing, what to bring, what to load and what is on the truck already.
+export function TruckNeeds({ row, isAdmin, later, onCounted }) {
   return (
     <>
       {!row.stops.length && !row.errands.length && <div className="text-ink-secondary">No stops.</div>}
@@ -85,7 +99,8 @@ export function TruckNeeds({ row, isAdmin, later }) {
         </Section>
       )}
       {row.bring.length > 0 && <Section title="Bring">{row.bring.map((item) => <Slide key={item.key} picture={gearPicture(item)} name={gearName(item, later)} note={notMeasured(item)} />)}</Section>}
-      {load.length > 0 && <Section title="Load">{load.map((product) => <Slide key={product.productId} picture={<ProductPicture productId={product.productId} />} name={withAmount(product)} />)}</Section>}
+      <ProductSection title="Load" items={row.load} row={row} onCounted={onCounted} />
+      <ProductSection title="Stock" items={row.onTruck?.map((item) => ({ ...item, need: item.amount }))} row={row} onCounted={onCounted} />
     </>
   );
 }
