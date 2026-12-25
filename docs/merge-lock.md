@@ -30,6 +30,11 @@ Adam approved this on 2026-12-23: GitHub refuses a portal merge unless the full 
 
 Try it while it is off: Actions, `merge-batch`, Run workflow, with PR numbers. That tests them together and changes nothing on the PRs. Turn it on: Settings, Secrets and variables, Actions, Variables, `MERGE_BATCH` = `on`. Turn it off: delete the variable, then add or remove `run-ci` on PRs that still wait. The code is in `scripts/merge-batch`.
 
+**When `main` goes red.** `.github/workflows/main-red.yml` wakes one Claude thread each time the full `tests` run on `main` fails. The thread says which PR broke it, whether it is a flake, and the likely fix. It only reports: Adam decides there whether to open the fix. PR runs and cancelled runs send nothing.
+
+- Set up once: at claude.ai/code/routines open "Main CI failure alert", add an API trigger, and generate its token. Save it in GitHub (Settings, Secrets and variables, Actions) as `CLAUDE_MAIN_RED_TOKEN`. Without it, the workflow leaves a warning and sends nothing.
+- Undo: pause that task, or delete the secret.
+
 **Adam's exception.** The label `owner-exception` skips the Codex half, never the tests. Only on Adam's word for that PR, quoted in a comment. Adding any label starts a `tests` run, and the check follows when it ends. The label stays in force until removed.
 
 **What it does not do.** It stops mistakes, not someone set on getting around it: every session uses the same GitHub login. It does not know the restart windows (3:50 to 4:20 AM daily, 6:40 to 7:15 AM Mondays); those stay on Adam's Mac.
