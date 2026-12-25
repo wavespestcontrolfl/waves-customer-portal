@@ -70,7 +70,7 @@ async function checkAgentMay(trx, a, b, history) {
 }
 
 /** Tie `personId` to `homeId`'s home, or change the role of a tie that is there. Returns the live row. */
-async function setHomePerson({ homeId, personId, role, source = 'person', setBy, quote = null, evidence = null }, conn = db) {
+async function setHomePerson({ homeId, personId, role, source = 'person', setBy, quote = null, evidence = null, onlyNew = false }, conn = db) {
   if (!Object.hasOwn(ROLES, role)) refuse('bad_role', 'Pick what this person is at the home.');
   if (homeId === personId) refuse('same_record', 'Pick two different customers.');
   return conn.transaction(async (trx) => {
@@ -82,6 +82,7 @@ async function setHomePerson({ homeId, personId, role, source = 'person', setBy,
       evidence: evidence ? JSON.stringify(evidence) : null, updated_at: now(trx),
     };
     const live = history.find((row) => !row.removed_at);
+    if (live && onlyNew) refuse('already_tied', 'These two are already tied to one home.');
     // A new role at the same home keeps the address it was tied at, or that nobody said which, whatever changed since.
     if (live?.customer_id !== homeId) values.address_key = await sharedAddress(trx, homeId, personId);
     const [row] = live

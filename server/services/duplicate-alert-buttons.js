@@ -9,7 +9,7 @@
 
 const db = require('../models/db');
 const { fullName } = require('./admin-alert-names');
-const { MAX_WHY_CHARS } = require('./admin-alert-compose');
+const { buttonViolations } = require('./admin-alert-compose');
 
 const KIND = 'customer_duplicate';
 const PAIR_KINDS = ['phone', 'same_address'];
@@ -19,7 +19,9 @@ function mergePrompt(winner, loser) {
   const [kept, other] = [nameOf(winner), nameOf(loser)];
   const end = 'which cannot be undone with one tap?';
   const asked = kept.toLowerCase() === other.toLowerCase() ? `Merge the two ${kept} records, ${end}` : `Merge ${other} into ${kept}, ${end}`;
-  return asked.length <= MAX_WHY_CHARS ? asked : `Merge these two records, ${end}`;
+  // A name can break the alert rules ("J. Sample" reads as two sentences), and then the alert would never ring.
+  const broken = buttonViolations({ kind: KIND, items: [{ id: 'merge', label: 'Merge', prompt: asked }] }).length;
+  return broken ? `Merge these two records, ${end}` : asked;
 }
 
 const mergeable = ({ kind, tier, reasons = [], winner, loser }) => PAIR_KINDS.includes(kind) && tier !== 'red'
@@ -45,13 +47,15 @@ async function merge({ winner, loser, pairKind }, by) {
   const dedupe = require('./customer-dedupe');
   const verdict = await dedupe.duplicatePairEligibility(winner, loser, undefined, { kind: pairKind });
   if (!verdict.eligible) return onPage('These two can no longer be merged from here.');
-  const rows = new Map((await db('customers').whereIn('id', [winner, loser]).select('*')).map((row) => [String(row.id), row]));
+  const rows = new Map((await db('customers').whereIn('id', [winner, loser]).select('*', db.raw('updated_at::text AS version'))).map((row) => [String(row.id), row]));
   if (rows.get(winner)?.service_contacts_consent_at && dedupe.predictWinnerBackfills(rows.get(winner), rows.get(loser)).backfills.service_contacts_consent_at === null) {
     return onPage('This merge would clear a permission to text.');
   }
   try {
     await dedupe.executeMerge({
       winnerId: winner, loserId: loser, mode: 'manual', performedBy: by.name, performedById: by.id, requireQueueEligibility: true,
+      // Checked under the merge's lock: an edit since the permission check above stops it.
+      expectedVersions: { winner: rows.get(winner)?.version, loser: rows.get(loser)?.version },
       evidence: { via: 'admin_alert_button', ...(pairKind === 'phone' ? {} : { kind: pairKind }) }, ...(pairKind === 'phone' ? {} : { pairKind }),
     });
   } catch (err) {
@@ -64,8 +68,10 @@ async function merge({ winner, loser, pairKind }, by) {
 async function tieHome({ winner, loser }, by) {
   const home = require('./home-people');
   try {
-    await home.setHomePerson({ homeId: winner, personId: loser, role: 'other', setBy: by.name });
+    await home.setHomePerson({ homeId: winner, personId: loser, role: 'other', setBy: by.name, onlyNew: true });
   } catch (err) {
+    // Somebody tied them after the alert rang: their role stays.
+    if (err.code === 'already_tied') return { ok: true, message: 'Already tied to one home.', resolution: 'Tied to one home' };
     if (!(err instanceof home.HomePeopleError)) throw err;
     return refuse(err.code, err.message);
   }

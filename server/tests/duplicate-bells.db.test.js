@@ -187,6 +187,34 @@ maybeDescribe('bells for something entered twice (live Postgres)', () => {
       expect([await alive(kept), await alive(copy)]).toEqual([true, true]);
     });
 
+    test('Merge stops when a customer is edited between the permission check and the merge', async () => {
+      const kept = await customer('Lee', 'Sample', home(9309));
+      const copy = await customer('Leeann', 'Sample', { ...home(9309), pipeline_stage: 'new_lead' });
+      await run('customer-duplicate:');
+      const dedupe = require('../services/customer-dedupe');
+      const merge = dedupe.executeMerge;
+      const spy = jest.spyOn(dedupe, 'executeMerge').mockImplementation(async (args) => {
+        await change('customers', kept, { updated_at: new Date(Date.now() + 1000) });
+        return merge(args);
+      });
+      try { expect(await tap(kept, copy, 'merge')).toMatchObject({ ok: false, code: 'refused' }); } finally { spy.mockRestore(); }
+      expect([await alive(kept), await alive(copy)]).toEqual([true, true]);
+    });
+
+    test('a name with an initial still rings, and asks without the names', async () => {
+      const [a, b] = [await customer('J.', 'Sample', home(9310)), await customer('J.', 'Sample', home(9310))];
+      await run('customer-duplicate:');
+      expect((await bell(pairKey(a, b))).metadata.buttons.items[0]).toMatchObject({ id: 'merge', prompt: 'Merge these two records, which cannot be undone with one tap?' });
+    });
+
+    test('a late Tie to home keeps the role a person already picked', async () => {
+      const [lee, kim] = [await customer('Lee', 'Sample', home(9311)), await customer('Kim', 'Demo', home(9311))];
+      await run('customer-duplicate:');
+      await require('../services/home-people').setHomePerson({ homeId: kim.id, personId: lee.id, role: 'tenant', setBy: 'admin:Fixture' });
+      expect(await tap(lee, kim, 'tie_home')).toMatchObject({ ok: true, message: 'Already tied to one home.' });
+      expect(await db('home_people').whereIn('customer_id', [lee.id, kim.id])).toEqual([expect.objectContaining({ customer_id: kim.id, role: 'tenant' })]);
+    });
+
     test.each([['tie_home', 9303, 1], ['not_duplicate', 9304, 0]])('%s merges nothing, and the alert closes', async (id, number, ties) => {
       const lee = await customer('Lee', 'Sample', home(number));
       const kim = await customer('Kim', 'Demo', home(number));
