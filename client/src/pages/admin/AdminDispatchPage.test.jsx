@@ -71,7 +71,12 @@ vi.mock("./TruckPage", () => ({
 }));
 
 vi.mock("./DispatchBoardPage", () => ({
-  default: () => <div>Dispatch board workspace</div>,
+  default: ({ renderHubHeader }) => (
+    <div>
+      {renderHubHeader({})}
+      <div>Dispatch board workspace</div>
+    </div>
+  ),
 }));
 
 vi.mock("./FollowUpsPage", () => ({ default: () => <div>Office follow-ups</div> }));

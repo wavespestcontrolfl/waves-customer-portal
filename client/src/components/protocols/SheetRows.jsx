@@ -49,12 +49,12 @@ function frameOf({ href, to, action, onOpen, expanded }) {
 
 /** A row that opens something: a page of the app with `to`, a file with `href`, a pop-up, or its own `children` with `expanded`. With
  *  none of them it only names something. It can end in a `value`, as an amount beside its product, or in an `action` button; then `to` is
- *  its name's. */
-export function OpenRow({ name, note, value, href, to, onOpen, action, expanded, children }) {
+ *  its name's. Anything else goes on the row itself. */
+export function OpenRow({ name, note, value, href, to, onOpen, action, expanded, className, children, ...row }) {
   const [Frame, props] = frameOf({ href, to, action, onOpen, expanded });
   const text = <>{name}{note && <span className="block text-14 font-normal text-ink-secondary u-nums">{note}</span>}</>;
   return (
-    <li className={LINE}>
+    <li className={cn(LINE, className)} {...row}>
       <Frame className={ROW} {...props}>
         {to && action ? <Link to={to} className={cn(NAME, "text-inherit no-underline u-focus-ring")}>{text}</Link> : <span className={NAME}>{text}</span>}
         {value && <span className="max-w-[55%] shrink-0 text-balance text-right u-nums">{value}</span>}

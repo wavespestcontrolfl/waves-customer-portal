@@ -4,6 +4,8 @@
  * then subscribes to:
  *   - dispatch:tech_status → patches techs map (status/lat/lng/job)
  *   - dispatch:job_update  → patches jobs array (status/tech/window)
+ *   - dispatch:alert, dispatch:alert_resolved → only for the parked count of
+ *     an open technician pop-up (TECH_OUT_ALERTS_EVENT)
  *
  * Internal state for techs is a Map keyed by tech.id so updates are
  * O(1) and don't recreate the array. The exposed `techs` value is a
@@ -27,7 +29,7 @@
  *     board fields.
  *
  * Cleanup contract: the useEffect that wires the socket MUST return
- * a function that calls socket.off for BOTH events AND
+ * a function that calls socket.off for ALL events AND
  * socket.disconnect(). Forgetting either causes a memory leak on
  * every navigation away from the dispatch board, plus potential
  * duplicate broadcasts if the board is re-mounted while the prior
@@ -121,6 +123,20 @@ function boardJobFromPayload(payload) {
 // TechDrawer's TechOutSection) can refetch without prop threading. detail =
 // the broadcast payload ({ tech_id, date, out, absence_id }).
 export const TECH_ABSENCE_EVENT = 'waves:tech-absence-changed';
+// The same for a stop that waits because its technician is out: its alert appeared or changed (detail.tech_id), or some alert was
+// settled (null: that broadcast names neither its kind nor its technician).
+export const TECH_OUT_ALERTS_EVENT = 'waves:tech-out-alerts-changed';
+function relayTechOutAlerts(socket) {
+  const tell = (techId) => window.dispatchEvent(new CustomEvent(TECH_OUT_ALERTS_EVENT, { detail: { tech_id: techId } }));
+  const handleAlert = (alert) => { if (alert?.type === 'tech_out_overflow') tell(alert.tech_id); };
+  const handleResolved = () => tell(null);
+  socket.on('dispatch:alert', handleAlert);
+  socket.on('dispatch:alert_resolved', handleResolved);
+  return () => {
+    socket.off('dispatch:alert', handleAlert);
+    socket.off('dispatch:alert_resolved', handleResolved);
+  };
+}
 // Minimum gap between roster re-reads triggered by pings from a tech the
 // roster does not carry (see handleTechStatus).
 export const UNKNOWN_TECH_REFETCH_MS = 60_000;
@@ -533,7 +549,7 @@ export function useDispatchBoard() {
     }
     socket.on('connect', handleConnect);
     socket.on('disconnect', handleDisconnect);
-    const unbindTokenExpiry = bindStaffSocketTokenExpiry(socket, token, handleDisconnect);
+    const unbind = [bindStaffSocketTokenExpiry(socket, token, handleDisconnect), relayTechOutAlerts(socket)];
 
     // Cleanup: remove ALL handlers AND disconnect. Any one missing leaks.
     return () => {
@@ -542,7 +558,7 @@ export function useDispatchBoard() {
       socket.off('dispatch:tech_absence', handleTechAbsence);
       socket.off('connect', handleConnect);
       socket.off('disconnect', handleDisconnect);
-      unbindTokenExpiry();
+      unbind.forEach((off) => off());
       socket.disconnect();
     };
   }, [refreshTechs, applyTechStatus, applyJobUpdate, requestResync, markMaybeStale, socketAuthEpoch]);
