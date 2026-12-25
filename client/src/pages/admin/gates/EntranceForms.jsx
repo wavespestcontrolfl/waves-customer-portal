@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-// Every entrance of a neighborhood with its boxes, and one Save for all of them.
+// Every entrance of a neighborhood with its boxes, or only a new one's, and one Save for all of them.
 import { useEffect, useState } from 'react';
 import { FormCard } from '../../../components/staffDocuments/FormParts';
 import { ActionFeedback, Button, Checkbox, Field, Input, Select, Textarea } from '../../../components/ui';
@@ -46,7 +46,7 @@ function changesOf(hoodId, changed, drafts, added) {
     ...(added ? [{ key: NEW, form: drafts[NEW], send: () => addEntrance(hoodId, drafts[NEW]) }] : [])];
 }
 
-/** `onDone` after everything was saved, `onBack` for the way out. */
+/** `adding` shows only the boxes of a new entrance. `onDone` after everything was saved, `onBack` for the way out. */
 export default function EntranceForms({ hood: { id, entries }, adding, ask, onUnsaved, onChanged, onDone, onBack }) {
   const [start] = useState(() => blank(!entries.length));
   const [drafts, setDrafts] = useState(adding ? { [NEW]: start } : {});
@@ -94,7 +94,7 @@ export default function EntranceForms({ hood: { id, entries }, adding, ask, onUn
   return (
     <form onSubmit={save}>
       <fieldset disabled={Boolean(state.busy)} className="m-0 min-w-0 space-y-5 border-0 p-0">
-        {entries.map((entry) => (
+        {!adding && entries.map((entry) => (
           <FormCard key={entry.id} title={entry.gateLabel}>
             <EntranceFields form={drafts[entry.id] || formOf(entry)} onChange={(form) => setDraft(entry.id, form)} />
             {failure(entry.id)}
@@ -108,7 +108,7 @@ export default function EntranceForms({ hood: { id, entries }, adding, ask, onUn
           <FormCard title="New entrance">
             <EntranceFields form={drafts[NEW]} onChange={(form) => setDraft(NEW, form)} />
             <Checkbox id="entrance-unconfirmed" label="I have not seen this work" checked={drafts[NEW].unconfirmed} onChange={(event) => setDraft(NEW, { ...drafts[NEW], unconfirmed: event.target.checked })} />
-            {entries.length > 0 && <div><Button variant="ghost" aria-label="Cancel new entrance" onClick={dropNew}>Cancel</Button></div>}
+            {!adding && <div><Button variant="ghost" aria-label="Cancel new entrance" onClick={dropNew}>Cancel</Button></div>}
           </FormCard>
         ) : <Button className="w-full" onClick={() => setDraft(NEW, start)}>Add</Button>}
         {failure('save')}

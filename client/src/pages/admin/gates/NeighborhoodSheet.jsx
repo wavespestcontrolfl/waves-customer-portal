@@ -78,28 +78,28 @@ const noteOf = ({ county, mergedIn }) => [county && `${county} County`, mergedIn
  *  still open, `onMerged` hears of the neighborhood this one was merged into. */
 export default function NeighborhoodSheet({ id, adding = false, onClose, onChanged, onMerged }) {
   const list = useOfficeList(useCallback(() => readHood(id), [id]));
-  const [editing, setEditing] = useState(adding);
+  const [boxes, setBoxes] = useState(adding ? 'new' : null); // the open ones: 'all', or a 'new' entrance's
   const [unsaved, setUnsaved] = useState(false);
   const { ask, dialog } = useAdminDialogs();
   const hood = list.data?.hood;
   const changed = () => { onChanged(); return list.read(); };
-  const done = () => setEditing(false);
+  const done = () => setBoxes(null);
   const open = useRef(false);
   useEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
   const merged = (target) => { onChanged(); if (open.current) onMerged(target); };
   const sure = (action) => !unsaved || ask(`${action} without saving?`, { confirmLabel: action });
   const leave = async (then) => { if (await sure('Leave')) then(); };
   return (
-    <InfoSheet title={hood?.name || 'Neighborhood'} note={hood && noteOf(hood)} swipeToClose={!editing} onClose={() => leave(onClose)}>
+    <InfoSheet title={hood?.name || 'Neighborhood'} note={hood && noteOf(hood)} swipeToClose={!boxes} onClose={() => leave(onClose)}>
       {dialog}
       <ReadState list={list} />
-      {hood && editing && <>
-        <EntranceForms hood={hood} adding={adding || !hood.entries.length} ask={ask} onUnsaved={setUnsaved} onChanged={changed} onDone={done} onBack={() => leave(done)} />
+      {hood && boxes && <>
+        <EntranceForms hood={hood} adding={boxes === 'new'} ask={ask} onUnsaved={setUnsaved} onChanged={changed} onDone={done} onBack={() => leave(done)} />
         <OtherNames merges={hood.mergedIn} unsaved={unsaved} ask={ask} onChanged={changed} />
         <MergeInto hood={hood} sure={() => sure('Merge')} onMerged={merged} />
       </>}
-      {hood && !editing && <>
-        <Button className="w-full" onClick={() => setEditing(true)}>{hood.entries.length ? 'Edit' : 'Add'}</Button>
+      {hood && !boxes && <>
+        <Button className="w-full" onClick={() => setBoxes(hood.entries.length ? 'all' : 'new')}>{hood.entries.length ? 'Edit' : 'Add'}</Button>
         <Entrances entries={hood.entries} onChanged={changed} />
         <Homes homes={hood.properties} />
       </>}

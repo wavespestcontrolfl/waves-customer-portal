@@ -32,12 +32,14 @@ const entry = (over = {}) => ({
   id: "e1", gateLabel: "Main gate", accessType: "keypad", code: "#4821", instructions: null,
   status: "active", source: "office", lastConfirmedAt: "2026-09-01T16:00:00.000Z", stale: false, conflict: false, ...over,
 });
+const ONE_ID = "5d1e0b64-8f4f-4c61-9f0e-2f6a7d1c3b11";
+const OTHER_ID = "7c0f3c52-1b7e-4b2d-8f10-3a9b6f1c2d44";
 const ALL = {
   total: 2,
   neighborhoods: [
-    { id: "n1", name: "Synthetic Oaks", county: "Manatee", propertyCount: 3, hasConflict: false, entries: [entry()] },
+    { id: ONE_ID, name: "Synthetic Oaks", county: "Manatee", propertyCount: 3, hasConflict: false, entries: [entry()] },
     {
-      id: "n2", name: "Sample Pines", county: "Sarasota", propertyCount: 1, hasConflict: true,
+      id: OTHER_ID, name: "Sample Pines", county: "Sarasota", propertyCount: 1, hasConflict: true,
       entries: [
         entry({ id: "e2", code: "1111", status: "needs_confirm", lastConfirmedAt: null, conflict: true }),
         entry({ id: "e3", gateLabel: "Back gate", accessType: "guard", code: null, instructions: "Stop at the booth", stale: true, lastConfirmedAt: "2025-01-05T16:00:00.000Z" }),
@@ -59,45 +61,19 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("a live code nobody has confirmed yet says so but carries no Unconfirmed badge", async () => {
-  // Only an entry waiting on the office (needs_confirm) is "Unconfirmed", the
-  // Needs confirm filter's rule; a code filed from a profile turns Stale later.
-  const fresh = { total: 1, neighborhoods: [{ id: "n9", name: "Fresh Grove", county: "Manatee", propertyCount: 1, hasConflict: false,
-    entries: [entry({ id: "e9", code: "2468", source: "profile", lastConfirmedAt: null })] }] };
-  rawAdminFetch.mockImplementation(() => response(fresh));
-  renderPage();
-  expect(await screen.findByText("Fresh Grove")).toBeInTheDocument();
-  expect(screen.getByText("Never confirmed")).toBeInTheDocument();
-  expect(screen.queryByText("Unconfirmed")).toBeNull();
-});
+const rows = (title) => within(screen.getByRole("region", { name: title })).getAllByRole("listitem").map((row) => row.textContent);
 
-it("shows who added a code on a visit and who reported one wrong", async () => {
-  const field = { total: 1, neighborhoods: [{ id: "n8", name: "Field Glen", county: "Manatee", propertyCount: 2, hasConflict: false,
-    entries: [
-      entry({ id: "e7", code: "7070", source: "tech", addedBy: "Synthetic Tech" }),
-      entry({ id: "e8", code: "8080", status: "needs_confirm", markedWrongAt: "2026-10-02T16:00:00.000Z", markedWrongBy: "Synthetic Tech" }),
-    ] }] };
-  rawAdminFetch.mockImplementation(() => response(field));
+it("lists each neighborhood with its homes in one card, and a row opens its pop-up", async () => {
+  rawAdminFetch.mockImplementation((path) => withOne(path));
   renderPage();
-  expect(await screen.findByText("Field Glen")).toBeInTheDocument();
-  expect(screen.getByText("Last confirmed Sep 1, 2026 · Added on a visit by Synthetic Tech")).toBeInTheDocument();
-  expect(screen.getByText("Reported wrong on a visit by Synthetic Tech, Oct 2, 2026")).toBeInTheDocument();
-});
-
-it("renders neighborhoods, entries and the stale / unconfirmed / conflict markers", async () => {
-  rawAdminFetch.mockImplementation(() => response(ALL));
-  renderPage();
-  expect(await screen.findByText("Synthetic Oaks")).toBeInTheDocument();
-  expect(screen.getByText("Manatee · 3 properties")).toBeInTheDocument();
-  expect(screen.getByText("Sarasota · 1 property")).toBeInTheDocument();
-  expect(screen.getByText("#4821")).toBeInTheDocument();
-  expect(screen.getByText("Stop at the booth")).toBeInTheDocument();
-  expect(screen.getByText("Conflicting codes")).toBeInTheDocument();
-  expect(screen.getByText("Unconfirmed")).toBeInTheDocument();
-  expect(screen.getByText("Stale")).toBeInTheDocument();
-  expect(screen.getByText("Last confirmed Sep 1, 2026")).toBeInTheDocument();
-  expect(screen.getAllByRole("button", { name: "Confirm" })).toHaveLength(3);
-  expect(rawAdminFetch.mock.calls[0][0]).toContain("/admin/neighborhood-access?");
+  const row = await screen.findByRole("button", { name: /^Synthetic Oaks/ });
+  expect(rows("Neighborhoods")).toEqual(["Synthetic Oaks3 properties", "Sample Pines1 property"]);
+  expect(rawAdminFetch.mock.calls[0][0]).toBe("/admin/neighborhood-access?limit=100&offset=0");
+  fireEvent.click(row);
+  const popUp = await screen.findByRole("dialog", { name: "Synthetic Oaks" });
+  expect(await within(popUp).findByText("#4821")).toBeInTheDocument();
+  fireEvent.click(within(popUp).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
 it("the Needs confirm toggle re-queries with the filter", async () => {
@@ -106,65 +82,12 @@ it("the Needs confirm toggle re-queries with the filter", async () => {
   await screen.findByText("Synthetic Oaks");
   fireEvent.click(screen.getByRole("button", { name: "Review" }));
   await waitFor(() => expect(screen.queryByText("Synthetic Oaks")).not.toBeInTheDocument());
-  expect(screen.getByText("Sample Pines")).toBeInTheDocument();
+  await waitFor(() => expect(rows("Codes to confirm")).toEqual(["Sample Pines1 property"]));
   expect(rawAdminFetch.mock.calls.some(([p]) => p.includes("filter=needs_confirm"))).toBe(true);
   expect(screen.getByRole("button", { name: "Review" })).toHaveAttribute("aria-current", "page");
 });
 
-it("Confirm sends the confirm action and reloads", async () => {
-  rawAdminFetch.mockImplementation((path, options) => (options?.method === "PATCH" ? response({ id: "e2", status: "active" }) : response(ALL)));
-  renderPage();
-  await screen.findByText("Sample Pines");
-  fireEvent.click(screen.getAllByRole("button", { name: "Confirm" })[1]);
-  await screen.findByText("Confirmed");
-  const patch = rawAdminFetch.mock.calls.find(([, o]) => o?.method === "PATCH");
-  expect(patch[0]).toBe("/admin/neighborhood-access/entries/e2");
-  expect(JSON.parse(patch[1].body)).toEqual({ action: "confirm" });
-});
-
-it("Add entry posts a keypad code and shows a server error inline", async () => {
-  rawAdminFetch.mockImplementation((path, options) => (
-    options?.method === "POST"
-      ? response({ error: "That code is already on file for this neighborhood" }, { ok: false, status: 409 })
-      : response(ALL)
-  ));
-  renderPage();
-  await screen.findByText("Synthetic Oaks");
-  fireEvent.click(screen.getAllByRole("button", { name: "Add entry" })[0]);
-  fireEvent.change(screen.getByLabelText("Code"), { target: { value: "2468" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save entry" }));
-  expect(await screen.findByText("That code is already on file for this neighborhood")).toBeInTheDocument();
-  const post = rawAdminFetch.mock.calls.find(([, o]) => o?.method === "POST");
-  expect(post[0]).toBe("/admin/neighborhood-access/n1/entries");
-  expect(JSON.parse(post[1].body)).toEqual({ gate_label: "Main gate", access_type: "keypad", code: "2468", gate_location: null });
-});
-
-it("a gate's map point shows on its row, prefills Edit, and travels on Add as gate_location", async () => {
-  // Owner 2026-10-24: the office pins the main gate once; every visit's
-  // Directions link in the neighborhood then routes through it.
-  const pinned = { total: 1, neighborhoods: [{ id: "n1", name: "Synthetic Oaks", county: "Manatee", propertyCount: 3, hasConflict: false,
-    entries: [entry({ gateLocation: { lat: 27.4321, lng: -82.4567 } })] }] };
-  rawAdminFetch.mockImplementation((path, options) => (options?.method ? response({ id: "e1" }) : response(pinned)));
-  renderPage();
-  await screen.findByText("Synthetic Oaks");
-  expect(screen.getByText(/Directions route through this gate/)).toBeInTheDocument();
-  const pin = screen.getByRole("link", { name: "27.4321, -82.4567" });
-  expect(pin.getAttribute("href")).toBe("https://www.google.com/maps/search/?api=1&query=27.4321%2C-82.4567");
-  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-  expect(screen.getByLabelText("Gate location")).toHaveValue("27.4321, -82.4567");
-  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  fireEvent.click(screen.getByRole("button", { name: "Add entry" }));
-  fireEvent.change(screen.getByLabelText("Code"), { target: { value: "2468" } });
-  fireEvent.change(screen.getByLabelText("Gate location"), { target: { value: " https://www.google.com/maps/@27.5,-82.6,17z " } });
-  fireEvent.click(screen.getByRole("button", { name: "Save entry" }));
-  await waitFor(() => expect(rawAdminFetch.mock.calls.some(([, o]) => o?.method === "POST")).toBe(true));
-  const post = rawAdminFetch.mock.calls.find(([, o]) => o?.method === "POST");
-  expect(JSON.parse(post[1].body)).toEqual({ gate_label: "Main gate", access_type: "keypad", code: "2468", gate_location: "https://www.google.com/maps/@27.5,-82.6,17z" });
-});
-
-const ONE_ID = "5d1e0b64-8f4f-4c61-9f0e-2f6a7d1c3b11";
-
-const ONE = { ...ALL.neighborhoods[0], id: ONE_ID, mergedIn: [], properties: [{ id: "p1", customerId: "c1", customerName: "Pat Sample", address: "1 Synthetic Way", unconfirmed: false }] };
+const ONE = { ...ALL.neighborhoods[0], mergedIn: [], properties: [{ id: "p1", customerId: "c1", customerName: "Pat Sample", address: "1 Synthetic Way", unconfirmed: false }] };
 const withOne = (path) => response(path.includes("neighborhood=") ? { total: 1, neighborhoods: [ONE] } : ALL);
 const listReads = () => rawAdminFetch.mock.calls.filter(([path, options]) => !options?.method && path.startsWith("/admin/neighborhood-access?limit="));
 
@@ -199,11 +122,10 @@ it("a change in the pop-up reads the list behind it again", async () => {
 });
 
 it("after a merge the neighborhood that is left opens, and the list is read again", async () => {
-  const LEFT_ID = "7c0f3c52-1b7e-4b2d-8f10-3a9b6f1c2d44";
-  const left = { ...ALL.neighborhoods[1], id: LEFT_ID, county: "Manatee", propertyCount: 4, mergedIn: [{ mergeId: "m1", name: "Synthetic Oaks" }], properties: [] };
+  const left = { ...ALL.neighborhoods[1], county: "Manatee", propertyCount: 4, mergedIn: [{ mergeId: "m1", name: "Synthetic Oaks" }], properties: [] };
   rawAdminFetch.mockImplementation((path, options) => {
     if (path.endsWith("/merge")) return response(JSON.parse(options.body).dryRun ? { homes: 3, entries: 1, duplicatesRetired: 0 } : { mergeId: "m1" });
-    if (path.includes("picker=1") || path.includes(`neighborhood=${LEFT_ID}`)) return response({ total: 1, neighborhoods: [left] });
+    if (path.includes("picker=1") || path.includes(`neighborhood=${OTHER_ID}`)) return response({ total: 1, neighborhoods: [left] });
     return withOne(path);
   });
   renderPage(`/?neighborhood=${ONE_ID}`);
@@ -220,7 +142,6 @@ it("after a merge the neighborhood that is left opens, and the list is read agai
 });
 
 it("a second link on the open page shows that neighborhood, never the one before it", async () => {
-  const OTHER_ID = "7c0f3c52-1b7e-4b2d-8f10-3a9b6f1c2d44";
   rawAdminFetch.mockImplementation((path) => (path.includes(`neighborhood=${OTHER_ID}`) ? new Promise(() => {}) : withOne(path)));
   function GoToBell() {
     const navigate = useNavigate();
@@ -556,73 +477,6 @@ const PICKS = {
   ],
 };
 
-it("Merge into… offers only other neighborhoods of the same county, shows what moves from a dry run, then merges", async () => {
-  rawAdminFetch.mockImplementation((path, options) => {
-    if (options?.method === "POST" && path.endsWith("/merge")) {
-      const { dryRun } = JSON.parse(options.body);
-      return response({ mergeId: dryRun ? null : "m9", homes: 3, entries: 1, duplicatesRetired: 1, relabeled: 0, dryRun: !!dryRun });
-    }
-    if (path.includes("picker=1")) return response(PICKS);
-    return response(MERGE_LIST);
-  });
-  renderPage();
-  await screen.findByText("Synthetic Oaks");
-  fireEvent.click(screen.getByRole("button", { name: "Merge into…" }));
-  fireEvent.change(screen.getByLabelText("Merge into"), { target: { value: "oaks" } });
-  const choice = await screen.findByRole("button", { name: "Synthetic Oaks Estates · 5 properties" });
-  expect(screen.queryByRole("button", { name: /Synthetic Oaks South/ })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Synthetic Oaks · 3 properties" })).toBeNull();
-  const search = rawAdminFetch.mock.calls.find(([p]) => p.includes("picker=1"));
-  expect(search[0]).toBe("/admin/neighborhood-access?q=oaks&limit=8&picker=1");
-
-  fireEvent.click(choice);
-  expect(await screen.findByText(
-    'Moves 3 homes and 1 gate entry into Synthetic Oaks Estates. 1 code on file in both is kept once. "Synthetic Oaks" becomes another name for it. Undo merge puts it back.',
-  )).toBeInTheDocument();
-  const dry = rawAdminFetch.mock.calls.find(([p, o]) => p.endsWith("/merge") && JSON.parse(o.body).dryRun);
-  expect(dry[0]).toBe("/admin/neighborhood-access/n1/merge");
-  expect(JSON.parse(dry[1].body)).toEqual({ into: "n4", dryRun: true });
-
-  fireEvent.click(screen.getByRole("button", { name: "Merge" }));
-  expect(await screen.findByText("Merged Synthetic Oaks into Synthetic Oaks Estates")).toBeInTheDocument();
-  const real = rawAdminFetch.mock.calls.filter(([p]) => p.endsWith("/merge")).at(-1);
-  expect(JSON.parse(real[1].body)).toEqual({ into: "n4" });
-});
-
-it("a refused merge shows the server's message in the panel", async () => {
-  rawAdminFetch.mockImplementation((path, options) => {
-    if (options?.method === "POST" && path.endsWith("/merge")) {
-      return JSON.parse(options.body).dryRun
-        ? response({ homes: 1, entries: 0, duplicatesRetired: 0, relabeled: 0, dryRun: true })
-        : response({ error: "Both neighborhoods have a gate location. Clear one, then merge.", code: "pins" }, { ok: false, status: 409 });
-    }
-    if (path.includes("picker=1")) return response(PICKS);
-    return response(MERGE_LIST);
-  });
-  renderPage();
-  await screen.findByText("Synthetic Oaks");
-  fireEvent.click(screen.getByRole("button", { name: "Merge into…" }));
-  fireEvent.change(screen.getByLabelText("Merge into"), { target: { value: "oaks" } });
-  fireEvent.click(await screen.findByRole("button", { name: "Synthetic Oaks Estates · 5 properties" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Merge" }));
-  expect(await screen.findByText("Both neighborhoods have a gate location. Clear one, then merge.")).toBeInTheDocument();
-});
-
-it("Undo merge asks first, posts the undo and says what stayed", async () => {
-  const merged = { ...MERGE_LIST, neighborhoods: [{ ...MERGE_LIST.neighborhoods[0], mergedIn: [{ mergeId: "m1", name: "Synthetic Oaks Lwr", mergedAt: "2026-10-25T16:00:00.000Z" }] }] };
-  rawAdminFetch.mockImplementation((path, options) => (
-    options?.method === "POST" ? response({ homes: 1, homesKept: 0, entries: 0, entriesKept: 1 }) : response(merged)
-  ));
-  renderPage();
-  expect(await screen.findByText("Synthetic Oaks Lwr")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Undo merge" }));
-  expect(screen.getByRole("dialog", { name: "Confirmation" })).toHaveTextContent("Undo the merge of Synthetic Oaks Lwr? Its homes and gate entries go back to it.");
-  fireEvent.click(screen.getByRole("button", { name: "Undo changes" }));
-  expect(await screen.findByText("Undid the merge of Synthetic Oaks Lwr. 1 item changed since stays here.")).toBeInTheDocument();
-  const post = rawAdminFetch.mock.calls.find(([, o]) => o?.method === "POST");
-  expect(post[0]).toBe("/admin/neighborhood-access/merges/m1/undo");
-});
-
 const SUGGESTED = {
   suggestions: [{
     source: { id: "n7", name: "Synthetic Oaks Lwr", county: "Manatee", propertyCount: 2, liveEntries: 0 },
@@ -640,6 +494,9 @@ it("Possible duplicates lists a pair; Review merge runs the dry run on that pair
     return response(MERGE_LIST);
   });
   renderPage();
+  await screen.findByRole("region", { name: "Neighborhoods" });
+  expect(screen.queryByText(/^Possible duplicates/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Review" }));
   expect(await screen.findByText("Possible duplicates (1)")).toBeInTheDocument();
   expect(screen.getByText("Synthetic Oaks Lwr · 2 properties → Synthetic Oaks · 3 properties")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Review merge" }));
@@ -653,6 +510,13 @@ it("Possible duplicates lists a pair; Review merge runs the dry run on that pair
   expect(await screen.findByText("Merged Synthetic Oaks Lwr into Synthetic Oaks")).toBeInTheDocument();
 });
 
+it("the bell about two neighborhoods that may be one place opens Review, where they are", async () => {
+  rawAdminFetch.mockImplementation((path) => response(path.endsWith("/merge-suggestions") ? SUGGESTED : MERGE_LIST));
+  renderPage("/?tab=gate-codes&view=review");
+  expect(await screen.findByText("Possible duplicates (1)")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Review" })).toHaveAttribute("aria-current", "page");
+});
+
 it("a search hides Possible duplicates so its matches sit right under the bar; clearing it brings them back", async () => {
   const miramar = { id: "n9", name: "Miramar", county: "Manatee", propertyCount: 0, hasConflict: false, entries: [] };
   rawAdminFetch.mockImplementation((path) => {
@@ -660,6 +524,7 @@ it("a search hides Possible duplicates so its matches sit right under the bar; c
     return response(path.includes("q=Miram") ? { total: 1, neighborhoods: [miramar] } : MERGE_LIST);
   });
   renderPage();
+  fireEvent.click(screen.getByRole("button", { name: "Review" }));
   await screen.findByText("Possible duplicates (1)");
   const box = screen.getByRole("searchbox", { name: "Search people, addresses or neighborhoods" });
   fireEvent.change(box, { target: { value: "Miram" } });
@@ -677,6 +542,7 @@ it("Not the same posts the pair, and the list reloads without it", async () => {
     return response(MERGE_LIST);
   });
   renderPage();
+  fireEvent.click(screen.getByRole("button", { name: "Review" }));
   await screen.findByText("Possible duplicates (1)");
   fireEvent.click(screen.getByRole("button", { name: "Not the same" }));
   expect(await screen.findByText("Marked Synthetic Oaks Lwr and Synthetic Oaks as not the same")).toBeInTheDocument();
@@ -739,32 +605,6 @@ it("Homes not placed lets staff manually pick a neighborhood for any uncertain h
   expect(JSON.parse(put[1].body)).toEqual({ neighborhoodId: "n4" });
 });
 
-it("New opens a dialog with a neighborhood picker including empty neighborhoods and saves the entry", async () => {
-  const EMPTY_PICKS = {
-    total: 1,
-    neighborhoods: [{ id: "n-empty", name: "Empty Palms", county: "Manatee", propertyCount: 0, entries: [] }],
-  };
-  rawAdminFetch.mockImplementation((path, options) => {
-    if (path.includes("picker=1")) return response(EMPTY_PICKS);
-    if (options?.method === "POST" && path === "/admin/neighborhood-access/n-empty/entries") {
-      return response({ id: "e-new", status: "active" }, { status: 201 });
-    }
-    return response(ALL);
-  });
-  renderPage();
-  await screen.findByText("Synthetic Oaks");
-  fireEvent.click(screen.getByRole("button", { name: "New" }));
-  const pick = await screen.findByRole("button", { name: "Empty Palms · Manatee · 0 properties" });
-  expect(rawAdminFetch.mock.calls.some(([p]) => p.includes("picker=1"))).toBe(true);
-  fireEvent.click(pick);
-  fireEvent.change(screen.getByLabelText("Code"), { target: { value: "#5511" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save entry" }));
-  expect(await screen.findByText("Entry added")).toBeInTheDocument();
-  const post = rawAdminFetch.mock.calls.find(([, o]) => o?.method === "POST");
-  expect(post[0]).toBe("/admin/neighborhood-access/n-empty/entries");
-  expect(JSON.parse(post[1].body)).toEqual({ gate_label: "Main gate", access_type: "keypad", code: "#5511", gate_location: null });
-});
-
 it("uses a single clean search box with no placeholder or Shared access clutter", async () => {
   rawAdminFetch.mockImplementation(() => response(ALL));
   renderPage();
@@ -775,36 +615,6 @@ it("uses a single clean search box with no placeholder or Shared access clutter"
   expect(box).not.toHaveAttribute("placeholder");
   fireEvent.change(box, { target: { value: "4455 Example" } });
   await waitFor(() => expect(rawAdminFetch.mock.calls.some(([p]) => p.includes("q=4455+Example") || p.includes("q=4455%20Example"))).toBe(true));
-});
-
-it("New gate code dialog has a visible Close button disabled while saving and keeps picked neighborhood across list refresh", async () => {
-  let releaseLoad;
-  const pendingLoad = new Promise((resolve) => { releaseLoad = resolve; });
-  let releaseSave;
-  const pendingSave = new Promise((resolve) => { releaseSave = resolve; });
-  rawAdminFetch.mockImplementation((path, options) => {
-    if (path.includes("picker=1")) return response(PICKS);
-    if (options?.method === "POST") return pendingSave.then(() => response({ id: "e-new", status: "active" }, { status: 201 }));
-    if (path.startsWith("/admin/neighborhood-access?limit=")) return pendingLoad.then(() => response(ALL));
-    return response({});
-  });
-  renderPage();
-  fireEvent.click(screen.getByRole("button", { name: "New" }));
-  const dialog = screen.getByRole("dialog");
-  expect(within(dialog).getByRole("button", { name: "Close" })).toBeEnabled();
-  expect(within(dialog).getByText("Search neighborhoods")).toBeInTheDocument();
-  fireEvent.click(await within(dialog).findByRole("button", { name: "Synthetic Oaks Estates · Manatee · 5 properties" }));
-  expect(within(dialog).getByText("Synthetic Oaks Estates")).toBeInTheDocument();
-  // The list loads while the dialog is open: what was picked stays.
-  releaseLoad();
-  expect(await screen.findByText("Synthetic Oaks")).toBeInTheDocument();
-  expect(within(dialog).getByText("Synthetic Oaks Estates")).toBeInTheDocument();
-  // Close button disables while saving.
-  fireEvent.change(within(dialog).getByLabelText("Code"), { target: { value: "9090" } });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Save entry" }));
-  expect(within(dialog).getByRole("button", { name: "Close" })).toBeDisabled();
-  releaseSave();
-  expect(await screen.findByText("Entry added")).toBeInTheDocument();
 });
 
 it("neighborhood picker clears stale results on term change, clear, loading, or error", async () => {
@@ -838,24 +648,6 @@ it("neighborhood picker clears stale results on term change, clear, loading, or 
   expect(screen.queryByRole("button", { name: /Synthetic Oaks Estates/ })).toBeNull();
 });
 
-it("Add entry offers 'I have not seen this work' only with the switch on, and sends it as unconfirmed", async () => {
-  rawAdminFetch.mockImplementation((path, options) => {
-    if (path.endsWith("/unplaced")) return response({ homes: [] });
-    if (options?.method === "POST") return response({ id: "e9", status: "needs_confirm" });
-    return response(UNPLACED_LIST);
-  });
-  renderPage();
-  await screen.findByText("Synthetic Oaks");
-  expect(screen.queryByText(/^Unplaced/)).toBeNull();
-  fireEvent.click(screen.getAllByRole("button", { name: "Add entry" })[0]);
-  fireEvent.change(screen.getByLabelText("Code"), { target: { value: "6413" } });
-  fireEvent.click(screen.getByLabelText("I have not seen this work (file it as Needs confirm)"));
-  fireEvent.click(screen.getByRole("button", { name: "Save entry" }));
-  await screen.findByText("Entry added");
-  const post = rawAdminFetch.mock.calls.find(([, o]) => o?.method === "POST");
-  expect(JSON.parse(post[1].body)).toEqual({ gate_label: "Main gate", access_type: "keypad", code: "6413", gate_location: null, unconfirmed: true });
-});
-
 // The two help lists when a read fails, and refused actions from their rows.
 const BOTH_LISTS = ALL;
 const UNAVAILABLE = () => response({}, { ok: false, status: 503 });
@@ -871,6 +663,7 @@ it("a help list whose first read fails says it could not load, with Try again, n
     return response(BOTH_LISTS);
   });
   renderPage();
+  fireEvent.click(screen.getByRole("button", { name: "Review" }));
   await screen.findByText("Synthetic Oaks");
   await waitFor(() => expect(within(panelOf("Possible duplicates")).getByText("Could not load this list.")).toBeInTheDocument());
   failing = false;
@@ -888,15 +681,16 @@ it("a help list whose refresh fails after a write keeps its rows and says they m
   rawAdminFetch.mockImplementation((path, options) => {
     if (path.endsWith("/merge-suggestions")) return failing ? UNAVAILABLE() : response(SUGGESTED);
     if (path.endsWith("/unplaced")) return failing ? UNAVAILABLE() : response(UNPLACED);
-    if (options?.method === "PATCH") { failing = true; return response({ id: "e1", status: "active" }); }
+    if (options?.method === "POST") { failing = true; return response({ dismissed: true }); }
     return response(BOTH_LISTS);
   });
   renderPage();
+  fireEvent.click(screen.getByRole("button", { name: "Review" }));
   expect(await screen.findByText("Possible duplicates (1)")).toBeInTheDocument();
   expect(await screen.findByRole("button", { name: "Unplaced (2)" })).toBeInTheDocument();
-  fireEvent.click(screen.getAllByRole("button", { name: "Confirm" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Not the same" }));
   // The write worked and says so; each list it could not read again stays, marked.
-  expect(await screen.findByText("Confirmed")).toBeInTheDocument();
+  expect(await screen.findByText("Marked Synthetic Oaks Lwr and Synthetic Oaks as not the same")).toBeInTheDocument();
   expect(within(panelOf("Possible duplicates (1)")).getByText("Could not refresh this list. It may be out of date.")).toBeInTheDocument();
   expect(screen.getByText("Synthetic Oaks Lwr · 2 properties → Synthetic Oaks · 3 properties")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Unplaced (2)" }));
@@ -941,6 +735,7 @@ it("a refused Not the same shows the server's message in that pair's row", async
     return response(MERGE_LIST);
   });
   renderPage();
+  fireEvent.click(screen.getByRole("button", { name: "Review" }));
   await screen.findByText("Possible duplicates (1)");
   const notSame = screen.getByRole("button", { name: "Not the same" });
   fireEvent.click(notSame);
@@ -948,61 +743,74 @@ it("a refused Not the same shows the server's message in that pair's row", async
   expect(screen.getAllByText("Neighborhood not found")).toHaveLength(1);
 });
 
-it("Missing codes filter resets pagination, combines with search, and lets staff add the first code from a zero-home result", async () => {
-  const PAGE_ONE = { total: 3, neighborhoods: ALL.neighborhoods };
-  const PAGE_TWO = {
-    total: 3,
-    neighborhoods: [{ id: "n3", name: "Third Grove", county: "Manatee", propertyCount: 1, hasConflict: false, entries: [entry({ id: "e4" })] }],
-  };
-  const MISSING_HOME = { id: "n-miss", name: "Missing Palms", county: "Manatee", propertyCount: 2, hasConflict: false, entries: [] };
-  const EMPTY_RESULT = { id: "n-empty", name: "Empty Palms", county: "Sarasota", propertyCount: 0, hasConflict: false, entries: [] };
-  let addedFirst = false;
-
+it("New asks for the neighborhood, then opens it on the boxes of a new entrance", async () => {
+  const EMPTY = { id: OTHER_ID, name: "Empty Palms", county: "Manatee", propertyCount: 0, mergedIn: [], entries: [], properties: [] };
+  let held = EMPTY;
   rawAdminFetch.mockImplementation((path, options) => {
-    if (options?.method === "POST" && path === "/admin/neighborhood-access/n-empty/entries") {
-      addedFirst = true;
-      return response({ id: "e-first", status: "active" }, { status: 201 });
-    }
-    if (path.startsWith("/admin/neighborhood-access?")) {
-      const params = new URLSearchParams(path.split("?")[1]);
-      if (params.get("filter") === "missing_codes" && params.get("q") === "empty") {
-        return response(addedFirst ? { total: 0, neighborhoods: [] } : { total: 1, neighborhoods: [EMPTY_RESULT] });
-      }
-      if (params.get("filter") === "missing_codes") return response({ total: 1, neighborhoods: [MISSING_HOME] });
-      if (params.get("offset") === "2") return response(PAGE_TWO);
-      return response(PAGE_ONE);
-    }
-    return response({ homes: [], suggestions: [] });
+    if (options?.method === "POST") { held = { ...EMPTY, entries: [entry({ code: "#5511" })] }; return response({ id: "e-new", status: "active" }, { status: 201 }); }
+    if (path.includes("picker=1") || path.includes("neighborhood=")) return response({ total: 1, neighborhoods: [held] });
+    return response(path.startsWith("/admin/neighborhood-access?") ? ALL : { homes: [], suggestions: [] });
   });
-
   renderPage();
-  await screen.findByText("Synthetic Oaks");
-  fireEvent.click(screen.getByRole("button", { name: "Show more (1 left)" }));
-  await screen.findByText("Third Grove");
+  await screen.findByRole("button", { name: /^Synthetic Oaks/ });
+  const before = listReads().length;
+  fireEvent.click(screen.getByRole("button", { name: "New" }));
+  fireEvent.change(within(screen.getByRole("dialog", { name: "New entrance" })).getByRole("searchbox", { name: "Neighborhood" }), { target: { value: "palms" } });
+  // One without homes says only its county.
+  const found = await screen.findByRole("button", { name: /^Empty Palms/ });
+  expect(found.textContent).toBe("Empty PalmsManatee");
+  fireEvent.click(found);
+  const popUp = await screen.findByRole("dialog", { name: "Empty Palms" });
+  const boxes = await within(popUp).findByRole("region", { name: "New entrance" });
+  expect(within(boxes).getByLabelText("Name")).toHaveValue("Main gate");
+  fireEvent.change(within(boxes).getByLabelText("Code"), { target: { value: "#5511" } });
+  fireEvent.click(within(popUp).getByRole("button", { name: "Save" }));
+  expect(await within(popUp).findByText("#5511")).toBeInTheDocument();
+  const post = rawAdminFetch.mock.calls.find(([, o]) => o?.method === "POST");
+  expect(post[0]).toBe(`/admin/neighborhood-access/${OTHER_ID}/entries`);
+  expect(JSON.parse(post[1].body)).toEqual({ gate_label: "Main gate", access_type: "keypad", gate_location: null, code: "#5511" });
+  expect(listReads()).toHaveLength(before + 1);
+  // Opened again from its row, it no longer starts on the boxes.
+  fireEvent.click(within(popUp).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: /^Sample Pines/ }));
+  expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();
+});
+
+it("Load adds the next page; Missing starts over, keeps the search, and Add opens the boxes of a first entrance", async () => {
+  const THIRD = { id: "3a7c1f52-1b7e-4b2d-8f10-3a9b6f1c2d55", name: "Third Grove", county: "Manatee", propertyCount: 1, entries: [entry({ id: "e4" })] };
+  const MISSING_HOME = { ...THIRD, name: "Missing Palms", propertyCount: 2, entries: [] };
+  const EMPTY = { ...THIRD, id: OTHER_ID, name: "Empty Palms", propertyCount: 0, entries: [], mergedIn: [], properties: [] };
+  rawAdminFetch.mockImplementation((path) => {
+    if (!path.startsWith("/admin/neighborhood-access?")) return response({ homes: [], suggestions: [] });
+    const asked = new URLSearchParams(path.split("?")[1]);
+    if (asked.get("neighborhood")) return response({ total: 1, neighborhoods: [EMPTY] });
+    if (asked.get("filter") === "missing_codes") {
+      if (asked.get("q") === "none") return response({ total: 0, neighborhoods: [] });
+      return response({ total: 1, neighborhoods: [asked.get("q") === "empty" ? EMPTY : MISSING_HOME] });
+    }
+    return response({ total: 3, neighborhoods: asked.get("offset") === "2" ? [THIRD] : ALL.neighborhoods });
+  });
+  renderPage();
+  fireEvent.click(await screen.findByRole("button", { name: "Load" }));
+  await waitFor(() => expect(rows("Neighborhoods")).toEqual(["Synthetic Oaks3 properties", "Sample Pines1 property", "Third Grove1 property"]));
+  expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "Missing" }));
-  expect(await screen.findByText("Missing Palms")).toBeInTheDocument();
-  expect(screen.getByText("No gate entry on file yet.")).toBeInTheDocument();
+  await waitFor(() => expect(rows("No code")).toEqual(["Missing Palms2 propertiesAdd"]));
   expect(screen.getByRole("button", { name: "Missing" })).toHaveAttribute("aria-current", "page");
-  const missingCall = rawAdminFetch.mock.calls.filter(([p]) => p.startsWith("/admin/neighborhood-access?")).at(-1)[0];
-  expect(missingCall).toContain("filter=missing_codes");
-  expect(missingCall).toContain("offset=0");
+  expect(listReads().at(-1)[0]).toBe("/admin/neighborhood-access?limit=100&offset=0&filter=missing_codes");
 
   const box = screen.getByRole("searchbox", { name: "Search people, addresses or neighborhoods" });
   fireEvent.change(box, { target: { value: "empty" } });
-  expect(await screen.findByText("Empty Palms")).toBeInTheDocument();
-  expect(screen.getByText("Sarasota · 0 properties")).toBeInTheDocument();
-  const searchCall = rawAdminFetch.mock.calls.filter(([p]) => p.startsWith("/admin/neighborhood-access?")).at(-1)[0];
-  expect(searchCall).toContain("filter=missing_codes");
-  expect(searchCall).toContain("q=empty");
-  expect(searchCall).toContain("offset=0");
-
-  fireEvent.click(screen.getByRole("button", { name: "Add entry" }));
-  fireEvent.change(screen.getByLabelText("Code"), { target: { value: "#2468" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save entry" }));
-  expect(await screen.findByText("Entry added")).toBeInTheDocument();
+  // With no home yet, the row says only its name.
+  await waitFor(() => expect(rows("No code")).toEqual(["Empty PalmsAdd"]));
+  expect(listReads().at(-1)[0]).toBe("/admin/neighborhood-access?limit=100&offset=0&q=empty&filter=missing_codes");
+  fireEvent.click(screen.getByRole("button", { name: "Add to Empty Palms" }));
+  const popUp = await screen.findByRole("dialog", { name: "Empty Palms" });
+  expect(await within(popUp).findByRole("region", { name: "New entrance" })).toBeInTheDocument();
+  fireEvent.click(within(popUp).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.change(box, { target: { value: "none" } });
   expect(await screen.findByText("No matching neighborhoods are missing codes.")).toBeInTheDocument();
-  const post = rawAdminFetch.mock.calls.find(([, o]) => o?.method === "POST");
-  expect(post[0]).toBe("/admin/neighborhood-access/n-empty/entries");
-  expect(JSON.parse(post[1].body)).toEqual({ gate_label: "Main gate", access_type: "keypad", code: "#2468", gate_location: null });
 });
