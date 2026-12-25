@@ -1,5 +1,5 @@
 const { recurringDispatchDuePatch } = require('../services/scheduling/recurring-dispatch-due');
-const { autoDispatchBoxPatch } = require('../services/auto-dispatch/staff-edit-lock');
+const { autoDispatchBoxPatch, releaseAskedTimePatch } = require('../services/auto-dispatch/staff-edit-lock');
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
@@ -1865,6 +1865,7 @@ async function attachOfficeToldFields(req, rows) {
       if (saveGuardEnabled) row.saveTimePromiseGuard = true;
       if (!found) continue;
       if (found.customerAskedTime !== undefined) row.customerAskedTime = found.customerAskedTime;
+      if (found.autoDispatchLocked !== undefined) row.autoDispatchLocked = found.autoDispatchLocked;
       if (found.told) row.told = found.told;
       if (found.reminder24hOn !== undefined) row.reminder24hOn = found.reminder24hOn;
     }
@@ -15551,8 +15552,8 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         }
       }
     }
-    // A flipped "Keep auto-dispatch off this visit" box is a change in itself.
-    const updates = { ...autoDispatchBoxPatch({ now: autoDispatchLocked, was: autoDispatchLockedWas }) };
+    // A flipped "Lock from auto-dispatch" switch is a change in itself.
+    const updates = { ...autoDispatchBoxPatch({ now: autoDispatchLocked, was: autoDispatchLockedWas }), ...releaseAskedTimePatch(req.body.releaseAskedTime) };
     // A catalog preset (the modal's Discount select) posts its id so the row
     // keeps the discount's identity — name on the invoice line, service
     // filters, and the catalog's own type/amount as the authority. Without

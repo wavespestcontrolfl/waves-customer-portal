@@ -133,7 +133,7 @@ describe('rung-1 wiring (source-pattern guards)', () => {
   // merges no slot-change lock. The patch rule: auto-dispatch-staff-edit-lock.test.js.
   test('update-details seeds the box flip before detailsChanged and merges no slot-change lock', () => {
     const ud = src.slice(src.indexOf("router.put('/:id/update-details'"), src.indexOf("router.put('/:id/assign'"));
-    const seedIdx = ud.indexOf('const updates = { ...autoDispatchBoxPatch({ now: autoDispatchLocked, was: autoDispatchLockedWas }) };');
+    const seedIdx = ud.indexOf('const updates = { ...autoDispatchBoxPatch({ now: autoDispatchLocked, was: autoDispatchLockedWas }), ...releaseAskedTimePatch(req.body.releaseAskedTime) };');
     const changedIdx = ud.indexOf('const detailsChanged = Object.keys(updates).length > 0;');
     expect(seedIdx).toBeGreaterThan(-1);
     expect(seedIdx).toBeLessThan(changedIdx);

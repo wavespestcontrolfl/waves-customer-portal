@@ -65,7 +65,7 @@ import { AppointmentSearchInput } from './AppointmentSearchInput';
 import { InlineSearchInput } from '../InlineSearchInput';
 import { formatETDate, formatETTime } from '../../lib/timezone';
 import InPersonCardSheet from './InPersonCardSheet';
-import { CreateTimeLockSwitch } from './TimePromiseChoice';
+import AutoDispatchLockSwitch from './AutoDispatchLockSwitch';
 import { askedTimeCreateFields } from './dayOnlyPromise';
 import { openEstimateLinkNotice } from './openEstimateLink';
 import { useLinkedEstimate } from './useLinkedEstimate';
@@ -6388,7 +6388,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             <AppointmentStartTime timeChosen={timeChosen} windowStart={windowStart} onChange={setWindowStart} disabled={partialCommitLocked} />
           </div>
           {!newCallerBookMode && timeChosen && (
-            <CreateTimeLockSwitch checked={customerAskedTime} onChange={setCustomerAskedTime} disabled={partialCommitLocked} />
+            <AutoDispatchLockSwitch checked={customerAskedTime} onChange={setCustomerAskedTime} disabled={partialCommitLocked} />
           )}
           {duplicateConflict && (
             <section ref={duplicateConflictRef} aria-label="Existing recurring programs" style={{ padding: 16, marginBottom: 16, border: `1px solid ${D.border}`, borderRadius: 8, fontSize: 14, lineHeight: 1.5 }}>
