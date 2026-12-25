@@ -474,6 +474,7 @@ describe('P1-13 & P2: pickTechnicianForVisit and resolveOfficeAutoTechnician enf
       }));
       jest.doMock('../services/technician-capabilities', () => ({
         stateOf: jest.fn(() => 'qualified'),
+        capabilitiesForServices: jest.fn(async () => [['general']]),
         inactiveCapabilitiesForServices,
       }));
       jest.doMock('../services/scheduling/line-technician', () => ({
