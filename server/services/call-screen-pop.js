@@ -337,7 +337,7 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
 async function loadPeopleAtHome(customerId, selectedProp, conn) {
   const people = await safeRead('home_people', () => listHomePeople(customerId, conn), []);
   return people.filter((p) => !selectedProp || !p.addressKey || p.addressKey === selectedProp.address_key)
-    .map(({ name, roleLabel, isHome }) => ({ name, role: roleLabel, is_home: isHome }));
+    .map(({ name, roleLabel, isHome }) => ({ name: cleanText(name, 80), role: roleLabel, is_home: isHome }));
 }
 
 function buildLeadPriorityData(lead) {
