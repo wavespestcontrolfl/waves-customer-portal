@@ -379,7 +379,7 @@ describe('series move (rebooker.rescheduleSeries): a customer series move record
     const read = (rel) => require('fs').readFileSync(require('path').join(__dirname, rel), 'utf8');
     const dispatch = read('../routes/admin-dispatch.js');
     const series = dispatch.slice(dispatch.indexOf('SmartRebooker.rescheduleSeries(req.params.serviceId'), dispatch.indexOf('qualityDates,\n      });', dispatch.indexOf('SmartRebooker.rescheduleSeries(req.params.serviceId')));
-    expect(series).toMatch(/customerAskedTime: req\.body\?\.customerAskedTime === true,/);
+    expect(series).toContain('...moveLockOptions(req.body, req.techRole),');
     const schedule = read('../routes/admin-schedule.js');
     const edit = schedule.slice(schedule.indexOf("sourceSurface: 'edit_modal',"), schedule.indexOf('carryVisit: false,', schedule.indexOf("sourceSurface: 'edit_modal',")));
     expect(edit).toMatch(/typeof req\.body\?\.customerAskedTime === 'boolean'/);

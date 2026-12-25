@@ -15551,11 +15551,8 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         }
       }
     }
-    // A flipped "Keep auto-dispatch off this visit" box is a change in itself.
-    const updates = {
-      ...autoDispatchBoxPatch({ now: autoDispatchLocked, was: autoDispatchLockedWas }),
-      ...releaseAskedTimePatch(req.body.releaseAskedTime),
-    };
+    // A flipped "Lock from auto-dispatch" switch is a change in itself.
+    const updates = { ...autoDispatchBoxPatch({ now: autoDispatchLocked, was: autoDispatchLockedWas }), ...releaseAskedTimePatch(req.body.releaseAskedTime) };
     // A catalog preset (the modal's Discount select) posts its id so the row
     // keeps the discount's identity — name on the invoice line, service
     // filters, and the catalog's own type/amount as the authority. Without

@@ -179,8 +179,8 @@ describe('the callers pass what the decision needs (source scans)', () => {
   });
 
   test('dispatch board: the plan carries the box into the rebooker (which writes it in each member\'s own UPDATE), the sender gets the date it moved from', () => {
-    expect(dispatch).toContain('customerAskedTime: body?.customerAskedTime === true }');
-    expect(dispatch).toContain('rescheduleOptions.customerAskedTime = body?.customerAskedTime === true;');
+    expect(dispatch).toContain('customerAskedTime: rescheduleOptions.customerAskedTime }');
+    expect(dispatch).toContain('Object.assign(rescheduleOptions, moveLockOptions(body, actor.techRole));');
     expect(dispatch).toContain('previousDate: result.originalDate, customerAskedTime: plan?.customerAskedTime');
     expect(dispatch).not.toContain('recordVisitMoveIntent');
   });
