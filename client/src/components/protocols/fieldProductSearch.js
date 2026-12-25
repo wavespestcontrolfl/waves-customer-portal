@@ -17,8 +17,10 @@ export function productSearch(products, query) {
   const prefix = fragment.split(/\s+(?:for|on|with|using|in)\s+/)[0];
   const rest = fragment.slice(prefix.length);
   if (!prefix) return [];
+  // "ant" starts a word of "Fire Ant Bait". What has it inside a word ("Surfactant"), or in what is in it, comes after.
+  const starts = p => (" " + norm(p.product)).includes(" " + prefix);
   return products.filter(p => norm(p.product).includes(prefix) || norm(p.searchAlias).includes(prefix) || norm(p.epa) === prefix)
-    .map(p => ({ ...p, choiceQuestion: p.product + rest }));
+    .sort((a, b) => starts(b) - starts(a)).map(p => ({ ...p, choiceQuestion: p.product + rest }));
 }
 
 export function namedProduct(products, query) {

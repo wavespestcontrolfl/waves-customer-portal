@@ -574,7 +574,6 @@ const DesignSystemPage = lazyWithRetry(() => import('./pages/admin/_DesignSystem
 const DesignSystemFlagsPage = lazyWithRetry(() => import('./pages/admin/_DesignSystemFlagsPage'));
 const AdminBankingPage = lazyWithRetry(() => import('./pages/admin/BankingPage'));
 const AdminTodayShell = lazyWithRetry(() => import('./pages/admin/TodayShell'));
-const TechFieldReferencePage = lazyWithRetry(() => import('./pages/tech/TechFieldReferencePage'));
 const PublicBookingPage = lazyWithRetry(() => import('./pages/PublicBookingPage'));
 const ServiceOutlinePage = lazyWithRetry(() => import('./pages/ServiceOutlinePage'));
 const NewsletterArchivePage = lazyWithRetry(() => import('./pages/NewsletterArchivePage'));
@@ -967,13 +966,13 @@ export default function App() {
             <Route path="today/truck-check" element={<Navigate to="/admin/dispatch?tab=truck&check=1" replace />} />
             <Route path="today/lawn-diagnostic" element={<Navigate to="/admin/dispatch?tab=protocols&view=lawn&tool=Diagnose" replace />} />
             <Route path="today/protocols" element={<Navigate to="/admin/dispatch?tab=protocols" replace />} />
+            <Route path="today/reference" element={<AdminTabRedirect to="/admin/dispatch" tab="protocols" />} />
             <Route path="today/documents" element={<AdminTabRedirect to="/admin/timetracking" tab="documents" />} />
             <Route path="today" element={<Suspense fallback={<RouteFallback label="Loading today…" />}><AdminTodayShell /></Suspense>}>
               <Route index element={<Suspense fallback={<RouteFallback label="Loading..." />}><TechHomePage /></Suspense>} />
               <Route path="tools" element={<Suspense fallback={<RouteFallback label="Loading tools…" />}><TechHomePage section="tools" /></Suspense>} />
               <Route path="more" element={<Suspense fallback={<RouteFallback label="Loading…" />}><TechHomePage section="more" /></Suspense>} />
               <Route path="estimate" element={<TodayEstimateRedirect />} />
-              <Route path="reference" element={<Suspense fallback={<RouteFallback label="Loading field reference…" />}><TechFieldReferencePage /></Suspense>} />
               <Route path="social-post" element={<Suspense fallback={<RouteFallback label="Loading social post..." />}><TechSocialPostPage /></Suspense>} />
             </Route>
           </Route>

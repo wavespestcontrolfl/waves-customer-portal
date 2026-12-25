@@ -1274,12 +1274,11 @@ export default function TechHomePage({ section = 'today' }) {
     if (navigationBusy) return;
     setSearchParams((params) => { params.delete('visit'); return params; });
   };
-  const openProtocolsReference = () => {
-    if (!navigationBusy) navigate(`${base}/reference${visitSearch}`);
+  const openSops = () => {
+    if (!navigationBusy) navigate(SOPS_LINK);
   };
   const fieldTools = [
-    { group: 'reference', label: 'Protocols', description: 'Mix amounts, safety rules, and full SOPs', icon: 'reference', onClick: openProtocolsReference },
-    { group: 'reference', label: 'ID guide and scripts', description: 'Pest ID photos, customer scripts, and equipment checklists', icon: 'protocol', onClick: () => navigate(SOPS_LINK) },
+    { group: 'reference', label: 'SOPs', description: 'Steps, mix amounts, pest ID, scripts and checklists', icon: 'reference', onClick: openSops },
     ...truckCheckTool(truckKit.data, () => navigate(TRUCK_CHECK_LINK)),
     { label: 'Order list', description: 'Ask for a product that is running low', icon: 'order', onClick: () => navigate('/admin/inventory?tab=restock') },
     { label: 'Lawn Diagnostic', description: 'Inspect and document lawn conditions', icon: 'lawn', onClick: () => navigate(DIAGNOSE_LINK) },
@@ -1350,7 +1349,7 @@ export default function TechHomePage({ section = 'today' }) {
               onMove={(svc) => openQuickMove(svc, quickMoveReasonForStop({ service: svc, notice: readyAlertFor(svc?.id)?.notice || null, todayET }))}
               onManage={(svc) => setDetailService(svc)}
               arrivalBanner={<VisitArrivalBanner alert={readyAlertFor(selectedTargetService?.id)} onOpenActions={setDetailService} onDismiss={trackingFeed.dismiss} />}
-              onJobCard={setJobCardService} onProtocols={openProtocolsReference} backgroundHolds={backgroundHoldsStrip}
+              onJobCard={setJobCardService} onProtocols={openSops} backgroundHolds={backgroundHoldsStrip}
             >
               {selectedVisit && <div className="tf-existing"><VisitBriefPanel
                 stop={selectedVisit} detail={stopDetail[selectedVisit.primary.id]} leadAlertsShown

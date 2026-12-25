@@ -154,6 +154,8 @@ describe("App's existing admin aliases", () => {
   it("opens an old ID guide link on SOPs, for a technician too", () => {
     expect(adminRoutes).toContain('<Route path="today/protocols" element={<Navigate to="/admin/dispatch?tab=protocols" replace />} />');
     expect(isPathAdminOnly("/admin/today/protocols")).toBe(false);
+    expect(adminRoutes).toContain('<Route path="today/reference" element={<AdminTabRedirect to="/admin/dispatch" tab="protocols" />} />');
+    expect(isPathAdminOnly("/admin/today/reference")).toBe(false);
   });
 });
 

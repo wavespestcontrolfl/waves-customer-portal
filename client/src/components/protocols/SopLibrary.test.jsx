@@ -6,7 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { adminFetch } from "../../lib/adminFetch";
 import { DICTATED_EVENT, insertDictatedText } from "../../lib/dictationInsert";
-import ProtocolGlancePanel from "./ProtocolGlancePanel";
+import SopLibrary from "./SopLibrary";
 
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
 vi.mock("../tech/PestPhotos", () => ({
@@ -17,7 +17,7 @@ vi.mock("../tech/PestPhotos", () => ({
 const SERVICES = [
   { id: "one", serviceKey: "mosquito_monthly", name: "Monthly Mosquito Service", category: "mosquito", programKey: "mosquito", available: true },
   { id: "two", serviceKey: "german_roach", name: "German Roach Service", category: "pest_control", programKey: "cockroach", available: true },
-  { id: "lawn", serviceKey: "lawn_care_monthly", name: "Monthly Lawn Care", category: "lawn_care", programKey: "st_augustine", isLawn: true, available: true },
+  { id: "lawn", serviceKey: "lawn_care_monthly", name: "Monthly Lawn Care", category: "lawn_care", programKey: "st_augustine", isLawn: true, isMonthly: true, available: true },
   { id: "none", serviceKey: "general_appointment", name: "Appointment", category: "specialty", available: false },
 ];
 const URL_A = "https://example.test/a.pdf";
@@ -66,8 +66,9 @@ const FACTS = [
     pollinatorPrecautions: "Toxic to bees.", activeIngredient: "Bifenthrin", moaGroup: "Group 3A" },
   { id: "b", techSelectable: true, restrictedUse: false, signalWord: null, reiHours: null, rainFreeHours: null, maxWindMph: null },
 ];
-const CARDS = [["Ghost ant", "pest_control"], ["Chinch bug", "lawn"]].map(([name, line], id) => ({ id, name, line, photoUrl: `https://photos.example/${id}.jpg`, looksLike: ["Small"], confusedWith: [] }));
+const CARDS = [["Ghost ant", "pest_control"], ["Chinch bug", "lawn"]].map(([name, line], id) => ({ id, name, line, photoUrl: `https://photos.example/${id}.jpg`, looksLike: ["Small"], confusedWith: [], protocol: { program: "cockroach", visit: 2 } }));
 
+let catalog;
 let grasses;
 let answers;
 let sheets;
@@ -79,7 +80,7 @@ const sop = (id) => ({
 });
 beforeEach(() => {
   window.localStorage.clear();
-  grasses = []; answers = {}; sheets = { guides: {}, scripts: [], equipment: [] };
+  catalog = SERVICES; grasses = []; answers = {}; sheets = { guides: {}, scripts: [], equipment: [] };
   adminFetch.mockReset().mockImplementation(async (url) => {
     const { pathname, searchParams: q } = new URL(url, "https://example.test");
     if (pathname.endsWith("/photos")) return reply({ photos: CARDS });
@@ -89,14 +90,14 @@ beforeEach(() => {
     if (q.get("section") === "products") return answers.facts?.() || reply({ products: FACTS });
     if (q.get("section") === "species") return answers.species?.() || reply({ species: SPECIES });
     if (pathname.includes("/species/")) return answers.entry?.() || reply({ entry: { ...SPECIES.find(({ id }) => pathname.endsWith(`/${id}`)), lookAlikes: [{ id: "x", name: "White-footed ant", difference: "Black all over.", photo: { id: "other" } }] } });
-    if (q.has("services")) return answers.catalog?.() || reply({ services: SERVICES, products: PRODUCTS.map(({ directions, ...p }) => p), references: [REFERENCE], grassTracks: grasses });
+    if (q.has("services")) return answers.catalog?.() || reply({ services: catalog, products: PRODUCTS.map(({ directions, ...p }) => p), references: [REFERENCE], grassTracks: grasses });
     if (q.has("productId")) return answers.product?.() || reply({ available: true, products: PRODUCTS.filter((p) => p.id === q.get("productId")) });
     return answers.sop?.(q) || reply(sop(q.get("serviceId")));
   });
 });
 afterEach(cleanup);
 
-const library = (search, view) => <MemoryRouter><ProtocolGlancePanel searchParams={new URLSearchParams(search)} view={view} /></MemoryRouter>;
+const library = (search, view) => <MemoryRouter><SopLibrary searchParams={new URLSearchParams(search)} view={view} /></MemoryRouter>;
 const show = (search = "", view = "all") => render(library(search, view));
 const box = () => screen.getByRole("searchbox", { name: "Search SOPs" });
 const type = (value) => fireEvent.change(box(), { target: { value } });
@@ -170,6 +171,30 @@ it("opens a product over its SOP, and Escape closes only the product", async () 
   fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
   expect(screen.getByRole("dialog", { name: "German Roach Service SOP" })).toBeVisible();
+});
+
+it("opens a monthly SOP on this month, and on any other one picked", async () => {
+  show();
+  expect(await row("German Roach Service")).toBeVisible();
+  fireEvent.click(await row("Monthly Lawn Care"));
+  const sheet = await screen.findByRole("dialog", { name: "Monthly Lawn Care SOP" });
+  const month = within(sheet).getByRole("combobox", { name: "Month" });
+  expect(month).toHaveDisplayValue(new Date().toLocaleString("en-US", { month: "long", timeZone: "America/New_York" }));
+  fireEvent.change(month, { target: { value: "Apr" } });
+  await waitFor(() => expect(asked("serviceId=lawn&month=Apr")).toHaveLength(1));
+  expect(await within(sheet).findByText("Step of lawn")).toBeVisible();
+  // The month is in its box, so the heading does not say it again.
+  expect(within(sheet).queryByText("Dec")).toBeNull();
+  fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+  fireEvent.click(await row("German Roach Service"));
+  expect(within(await screen.findByRole("dialog")).queryByRole("combobox", { name: "Month" })).toBeNull();
+});
+
+it("leaves a step's own title out of its lines", async () => {
+  answers.sop = () => reply({ ...sop("two"), primaryLines: ["German Roach Service", "Open the cabinets"] });
+  show("serviceId=two");
+  const steps = await screen.findByRole("region", { name: "Steps" });
+  expect(steps.textContent).toBe("Steps1.Open the cabinets");
 });
 
 it("opens a lawn SOP only once its grass is chosen", async () => {
@@ -274,6 +299,28 @@ it("follows a saved link to one SOP, Inventory's category link, and says when a 
   cleanup();
   show("serviceKey=retired");
   expect(await screen.findByText("Service unavailable.")).toBeVisible();
+});
+
+it("opens the SOP of a program's step from a link or from a pest photo", async () => {
+  catalog = [{ ...SERVICES[1], id: "one-visit", name: "Roach Cleanout", visitNumber: 1 }, { ...SERVICES[1], visitNumber: 2 }, SERVICES[2]];
+  show("program=cockroach&visit=2");
+  expect(await screen.findByRole("dialog", { name: "German Roach Service SOP" })).toBeVisible();
+  cleanup();
+  show("program=lawn&month=Apr");
+  expect(within(await screen.findByRole("dialog", { name: "Monthly Lawn Care SOP" })).getByRole("combobox", { name: "Month" })).toHaveValue("Apr");
+  cleanup();
+  show("program=retired&visit=stop-1");
+  expect(await row("Roach Cleanout")).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  cleanup();
+  show("view=pest", "pest");
+  await row("Roach Cleanout");
+  fireEvent.click(await row("Ghost ant"));
+  for (let turn = 0; turn < 2; turn += 1) {
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Ghost ant" })).getByRole("button", { name: "Our protocol" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "German Roach Service SOP" })).getByRole("button", { name: "Close" }));
+  }
+  expect(screen.getByRole("dialog", { name: "Ghost ant" })).toBeVisible();
 });
 
 it("says a failed load and asks again on Retry or when the connection is back", async () => {
@@ -385,7 +432,7 @@ it("says nothing matches only once Pest ID was looked through", async () => {
 });
 
 it("puts what the page has under the list out of the way of a search", async () => {
-  render(<MemoryRouter><ProtocolGlancePanel searchParams={new URLSearchParams()} view="all">Photos to approve</ProtocolGlancePanel></MemoryRouter>);
+  render(<MemoryRouter><SopLibrary searchParams={new URLSearchParams()} view="all">Photos to approve</SopLibrary></MemoryRouter>);
   await row("German Roach Service");
   expect(screen.getByText("Photos to approve")).toBeVisible();
   type("ghost");

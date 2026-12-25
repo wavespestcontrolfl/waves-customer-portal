@@ -12,6 +12,9 @@ export const SOP_VIEWS = [
 export const SOPS_LINK = "/admin/dispatch?tab=protocols";
 // Diagnose, open over the Lawn SOPs.
 export const DIAGNOSE_LINK = "/admin/dispatch?tab=protocols&view=lawn&tool=Diagnose";
+export const GUIDES_LINK = "/admin/dispatch?tab=protocols&view=lawn&category=guides";
+/** Where one step of our protocols opens: { program, visit }, or { program, month } where each step is a month. */
+export const stepLink = (step) => `${SOPS_LINK}&${new URLSearchParams(step)}`;
 
 // What a saved link to one SOP, program or search leaves in the address.
 export const SOP_LINK_PARAMS = ["view", "program", "visit", "card", "month", "serviceId", "serviceKey", "category"];
@@ -34,6 +37,14 @@ function headingOf(service) {
   return BY_SERVICE[service.serviceKey] || BY_PROGRAM[service.programKey] || BY_CATEGORY[service.category] || "General";
 }
 
+/** The service a link or a pest photo names: by its id or key, or else the one that shows a step of a program. */
+export function namedSop(services, { id, program, visit }) {
+  if (id) return services.find((service) => [service.id, service.serviceKey].includes(id));
+  // A lawn service has no program until its grass is picked.
+  const own = services.filter((service) => (program === "lawn" ? service.isLawn : program && service.programKey === program));
+  return own.find(({ visitNumber }) => String(visitNumber) === String(visit)) || own[0];
+}
+
 /** The services of one view under their headings, in the order they came. */
 export function groupSops(services, view = "all") {
   return HEADINGS.filter(([, shownIn]) => view === "all" || shownIn === view)
@@ -46,9 +57,10 @@ export function groupSops(services, view = "all") {
 const LINE_VIEWS = { lawn: "lawn", tree_shrub: "tree-shrub", general: "all" };
 export const lineIn = (view) => ({ line }) => (LINE_VIEWS[line] || "pest") === view;
 
-// Inventory's ?category= link opens as this search.
+// A ?category= link, as Inventory's, opens as this search.
 export const CATEGORY_WORDS = {
   pest_control: "Pest Control", lawn_care: "Lawn Care", tree_shrub: "Tree & Shrub", termite: "Termite", rodent: "Rodent", mosquito: "Mosquito",
+  guides: "Guides",
 };
 
 // "Bimonthly", "bi monthly" and "Bi-Monthly" are one word here, and so are "roaches" and "roach".

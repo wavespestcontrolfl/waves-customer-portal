@@ -6,7 +6,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import SopsPage from "./SopsPage";
 
-vi.mock("../../components/protocols/ProtocolGlancePanel", () => ({ default: ({ view, children }) => <div>Library: {view}{children}</div> }));
+vi.mock("../../components/protocols/SopLibrary", () => ({ default: ({ view, children }) => <div>Library: {view}{children}</div> }));
 vi.mock("../../components/protocols/SopStepReports", () => ({ default: () => <div>Steps marked wrong</div> }));
 vi.mock("../../components/protocols/PestPhotoLibrary", () => ({ default: () => <div>Pest ID photos</div> }));
 const identify = vi.hoisted(() => ({ answer: null }));

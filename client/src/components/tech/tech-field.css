@@ -147,7 +147,6 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 .tech-field .ui-control.ui-btn-primary:not([aria-pressed], [aria-current], [aria-expanded], [role="tab"]) { min-height: 48px; border-color: var(--tf-gold-border); border-radius: 10px; background: var(--tf-gold); color: var(--tf-gold-ink); font-weight: 700; }
 html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:not([aria-pressed], [aria-current], [aria-expanded], [role="tab"]):hover:not(:disabled),
 .tech-field .ui-control.ui-btn-primary:not([aria-pressed], [aria-current], [aria-expanded], [role="tab"]):hover:not(:disabled) { background: var(--waves-gold-hover, #f2cb00); }
-.tf-btn-protocols { width: 100%; background: var(--tf-ice); border-color: var(--tf-ice-border); color: var(--tf-ocean); font-weight: 700; }
 .tf-back-btn { border-color: transparent; background: transparent; color: var(--tf-ocean); padding-inline: 2px; margin-bottom: 6px; }
 .tf-ghost { border-color: transparent; background: transparent; color: var(--tf-muted); }
 .tf-section-title { margin: 24px 0 12px !important; }

@@ -27,6 +27,9 @@ const ProductSlide = ({ product, onOpen }) => (
   </Slide>
 );
 
+/** The steps. Our protocols write a visit's own title above them, and the pop-up has that at the top. */
+export const mainSteps = ({ service, primaryLines }) => primaryLines.filter((line) => ![service.name, service.visitTitle].includes(line));
+
 // Section titles and the notice come from the server, which prints the same ones on the PDF.
 function SopContent({ sop, download, onProduct }) {
   const [safety, steps, ifNeeded, notes] = sop.labels.sections;
@@ -37,7 +40,7 @@ function SopContent({ sop, download, onProduct }) {
     {sop.products.length > 0 && <Section title="Products">{sop.products.map((product, i) => <ProductSlide key={i} product={product} onOpen={onProduct && (() => onProduct(product))} />)}</Section>}
     {gear.length > 0 && <Section title="Equipment">{gear.map((item) => <Slide key={item.key} picture={gearPicture(item)} name={item.name} />)}</Section>}
     <SheetRows title={safety} lines={[sop.labels.notice, ...sop.safetyRules]} />
-    <SheetRows title={steps} lines={sop.primaryLines} ordered />
+    <SheetRows title={steps} lines={mainSteps(sop)} ordered />
     <SheetRows title={ifNeeded} lines={sop.secondaryLines} />
     <SheetRows title={notes} lines={[sop.mainGoal && `Goal: ${sop.mainGoal}`, ...sop.notes]} />
     <p className="m-0 text-14 text-ink-secondary">{[`Revision ${sop.revision}`, sop.effectiveDate && `Effective ${sop.effectiveDate}`].filter(Boolean).join(" · ")}</p>
@@ -60,10 +63,11 @@ function SopBody({ detail, retry, ...content }) {
   return <SopContent sop={detail.data} {...content} />;
 }
 
-// `choice` is a pick the SOP waits for: until it is made, `detail` is null. `onProduct` opens a product's own pop-up, in the library only.
+// `choice` is what the SOP is picked by, its grass and month. Until it says one, `detail` is null. `onProduct` opens a product's own
+// pop-up, in the library only.
 export default function ServiceSopSheet({ service, choice, detail, retry, onClose, onDownload, onProduct, saving, busy, message, after = null }) {
   const sop = detail?.data?.available ? detail.data : null;
-  const visit = sop && [!choice && sop.grass, sop.service.month, sop.service.visitTitle !== service.name && sop.service.visitTitle].filter(Boolean).join(" · ");
+  const visit = sop && [!choice && sop.grass, !choice && sop.service.month, sop.service.visitTitle !== service.name && sop.service.visitTitle].filter(Boolean).join(" · ");
   return (
     <InfoSheet title={service.name} note={visit} ariaLabel={service.name + (service.checklist ? " checklist" : " SOP")} swipeToClose={!after} onClose={onClose}>
       {message && <p role="alert" className="m-0">{message}</p>}

@@ -6,7 +6,7 @@ import DiagnoseSheet from '../../components/protocols/DiagnoseSheet';
 import IdentifySheet, { useIdentify } from '../../components/protocols/IdentifySheet';
 import MixSheet from '../../components/protocols/MixSheet';
 import PestPhotoLibrary from '../../components/protocols/PestPhotoLibrary';
-import ProtocolGlancePanel from '../../components/protocols/ProtocolGlancePanel';
+import SopLibrary from '../../components/protocols/SopLibrary';
 import SopStepReports from '../../components/protocols/SopStepReports';
 import { SOP_LINK_PARAMS, SOP_VIEWS } from '../../components/protocols/sopGroups';
 import { UiSurface } from '../../components/ui';
@@ -34,7 +34,7 @@ export default function SopsPage({ renderHubHeader, isAdmin }) {
     <UiSurface density="comfortable" className="min-h-full text-14 text-zinc-900 pb-36 md:pb-6">
       {renderHubHeader({ actions, secondarySections: SOP_VIEWS, secondaryActiveKey: view, onSecondaryChange: setView, secondaryAriaLabel: 'SOPs view' })}
       {office && <SopStepReports />}
-      <ProtocolGlancePanel searchParams={params} view={view}>{office && <PestPhotoLibrary />}</ProtocolGlancePanel>
+      <SopLibrary searchParams={params} view={view}>{office && <PestPhotoLibrary />}</SopLibrary>
       {tool === 'Mix' && <MixSheet lines={LINES[view]} onClose={close} />}
       {tool === 'Diagnose' && <DiagnoseSheet onClose={close} />}
       {tool === 'Identify' && <IdentifySheet line={LINES[view]?.[0]} canSaveExample={identify.canSaveExample} onClose={close} />}
