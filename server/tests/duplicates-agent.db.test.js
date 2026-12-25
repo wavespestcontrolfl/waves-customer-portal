@@ -106,6 +106,8 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     ['the line calls the other one the tenant', { note: 'Grace, the tenant, called Marlon.', quote: 'Grace, the tenant, called Marlon.' }, 'no_quote'],
     ['the line speaks of a single family home', { role: 'household', note: 'Grace asked about a single family home.', quote: 'Grace asked about a single family home.' }, 'no_quote'],
     ['the quote leaves out the "not" before it', { note: 'It is not true that the tenant Marlon lets us in.', quote: 'the tenant Marlon lets us in' }, 'no_quote'],
+    ['the quote leaves out the "former" before it', { note: 'The former tenant Marlon called today.', quote: 'tenant Marlon called today' }, 'no_quote'],
+    ['they share a first name', { names: [['Marlon', null], ['Marlon', 'Otherfixture']] }, 'same_name'],
     ['the line says they are not', { note: 'Marlon is not the tenant.', quote: 'Marlon is not the tenant.' }, 'no_quote'],
     ['their notes say nothing', { note: null }, 'no_quote'],
     ['they have one name, like a father and son', { names: [['Grace', 'Agentfixture'], ['Grace', 'Agentfixture']] }, 'same_name'],

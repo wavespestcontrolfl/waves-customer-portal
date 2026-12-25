@@ -47,23 +47,24 @@ function callsThem(sentence, person, role) {
   return new RegExp(`(?:^| )(?:${name} (?!s )${NAME_FIRST}${theirs}(?:${said})|(?:${said}) ${ROLE_FIRST}${name}(?! s(?: |$)))(?= |$)`, 'u').test(` ${wordsOf(sentence)} `);
 }
 
-// The line ties the two together: it calls one of them that (for a role, the person who has it), and the other is named in
-// it too or is the customer whose note this is.
-function backs(words, noteOf, people, { personId, role }) {
-  const names = (person) => ` ${wordsOf(words)} `.includes(` ${firstNameOf(person)} `);
+// The sentences of a note that a quote touches, whole: a quote may leave out the "former" or the "not" beside it.
+function sentencesOf(note, words) {
+  const at = plain(note).indexOf(words);
+  if (at < 0) return [];
+  const before = plain(note).slice(0, at).split(/[.!?;]/).pop();
+  const after = plain(note).slice(at + words.length).split(/[.!?;]/)[0];
+  return `${before}${words}${after}`.split(/[.!?;]/);
+}
+
+// They tie the two together: one is called that (for a role, the person who has it) in a sentence that denies nothing, and
+// the other is named there too or is the customer whose note this is.
+function backs(sentences, noteOf, people, { personId, role }) {
+  const names = (person) => ` ${wordsOf(sentences.join(' '))} `.includes(` ${firstNameOf(person)} `);
   return people.some((person) => {
     if (role !== 'household' && person.id !== personId) return false;
     const other = people.find(({ id }) => id !== person.id);
-    return (other.id === noteOf || (firstNameOf(other) && names(other))) && words.split(/[.!?;]/).some((sentence) => callsThem(sentence, person, role));
+    return (other.id === noteOf || (firstNameOf(other) && names(other))) && sentences.some((sentence) => !NOT_SO.test(sentence) && callsThem(sentence, person, role));
   });
-}
-
-// The line is in the note, and nothing from the start of its sentence denies it.
-function saidPlainly(note, words) {
-  const at = plain(note).indexOf(words);
-  if (at < 0) return false;
-  const before = plain(note).slice(0, at);
-  return !NOT_SO.test(before.slice(Math.max(...['.', '!', '?', ';'].map((end) => before.lastIndexOf(end))) + 1) + words);
 }
 
 const NOTES = [
@@ -89,7 +90,7 @@ async function quoteBacksIt(trx, people, tie) {
   if (words.length < MIN_QUOTE) return false;
   for (const { table, columns } of NOTES) {
     const rows = await trx(table).whereIn('customer_id', people.map((person) => person.id)).select('customer_id', ...columns);
-    if (rows.some((row) => backs(words, row.customer_id, people, tie) && columns.some((column) => saidPlainly(row[column], words)))) return true;
+    if (rows.some((row) => columns.some((column) => backs(sentencesOf(row[column], words), row.customer_id, people, tie)))) return true;
   }
   return false;
 }
@@ -109,7 +110,8 @@ async function writeTie({ homeId, personId, role, quote }, conn) {
     const both = await trx('customers').whereIn('id', [homeId, personId]).whereNull('deleted_at').orderBy('id').forShare().select('id', 'first_name', 'last_name', 'property_type');
     const names = both.map((row) => plain(fullName(row)));
     if (both.length !== 2 || !names[0] || !names[1]) refuse('gone', 'One record was merged, or has no name.');
-    if (names[0] === names[1]) refuse('same_name', 'Two records with one name are for a person to answer.');
+    // One first name, and a line about "Marlon" does not say which of the two.
+    if (firstNameOf(both[0]) === firstNameOf(both[1])) refuse('same_name', 'Two records with one first name are for a person to answer.');
     if (Object.hasOwn(ROLES, role) && !await quoteBacksIt(trx, both, { personId, quote, role })) refuse('no_quote', 'No line in their notes backs this.');
     const row = await setHomePerson({ homeId, personId, role, source: 'agent', setBy: AGENT, quote: String(quote).trim() }, trx);
     if (!row.address_key || !await isOneHome(trx, both, row.address_key)) refuse('two_addresses', 'They do not share a saved home.');
