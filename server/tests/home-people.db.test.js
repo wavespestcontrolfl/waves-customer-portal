@@ -61,7 +61,7 @@ maybeDescribe('people at a home (live Postgres)', () => {
     const [property] = await db('customer_properties').insert({ customer_id: ids.homeId, active: true, is_primary: true, address_key: 'fixture-tie-key', ...home(1) }).returning('id');
     await db('customer_properties').insert({ customer_id: ids.personId, active: true, is_primary: true, address_key: 'fixture-tie-key', ...home(1) });
     const row = await tie(ids);
-    expect(row).toMatchObject({ source: 'person', property_id: property.id });
+    expect(row).toMatchObject({ source: 'person', address_key: property.address_key });
     expect(await Home.listHomePeople(ids.homeId)).toEqual([expect.objectContaining({ customerId: ids.personId, name: 'Marlon Otherfixture', role: 'tenant', roleLabel: 'Tenant', isHome: true, setByAgent: false })]);
     const [seen] = await Home.listHomePeople(ids.personId);
     expect(seen).toMatchObject({ customerId: ids.homeId, isHome: false, address: '1 Example Tie Way' });
@@ -118,6 +118,16 @@ maybeDescribe('people at a home (live Postgres)', () => {
     await db('customer_properties').where({ customer_id: ids.personId }).update({ active: false });
     await tie(ids, { role: 'past_resident' });
     expect(await Home.listHomePeople(ids.homeId)).toEqual([expect.objectContaining({ role: 'past_resident', address: at.address_line1 })]);
+  });
+
+  test('a home that moved no longer shows an address for the person who stayed behind', async () => {
+    const at = home(9750 + serial);
+    const ids = { homeId: await customer('Grace', 'Fixture', at), personId: await customer('Pat', 'Tenantfixture', at) };
+    for (const id of Object.values(ids)) await db('customer_properties').insert({ customer_id: id, active: true, address_key: `fixture-move-${serial}`, ...at, address_line2: 'Unit 4' });
+    await tie(ids);
+    expect((await Home.listHomePeople(ids.homeId))[0].address).toBe(`${at.address_line1}, Unit 4`);
+    await db('customer_properties').where({ customer_id: ids.homeId }).update({ address_key: `fixture-moved-to-${serial}`, address_line1: '1 New Fixture Way' });
+    expect((await Home.listHomePeople(ids.homeId))[0].address).toBeNull();
   });
 
   test('two ties for one pair at the same moment leave one', async () => {
@@ -225,12 +235,12 @@ maybeDescribe('people at a home (live Postgres)', () => {
         const roles = async (id) => (await Home.listHomePeople(id)).map(({ customerId, role }) => `${customerId}:${role}`).sort();
         expect(await roles(ids.homeId)).toEqual([`${ids.personId}:household`]);
         expect(await roles(copyId)).toEqual([`${ids.personId}:tenant`, `${realtorId}:realtor`].sort());
-        expect((await answer(ids.homeId, realtorId))?.reason).toBe(answered ? 'two people' : undefined);
+        expect((await answer(ids.homeId, realtorId))?.reason).toBe(answered ? 'two people' : dedupe.UNDO_MERGE_DISMISSAL_REASON);
         expect((await answer(copyId, realtorId)).reason).toBe('home_tie');
       }
     });
 
-    test('two merges undone, newest first, leave no answer on the kept customer', async () => {
+    test('two merges undone, newest first, leave no tie on the kept customer, and the pair for a person', async () => {
       const ids = await family();
       const [tiedCopy, plainCopy] = [await copyOf(ids.homeId), await copyOf(ids.homeId)];
       await tie({ homeId: tiedCopy, personId: ids.personId });
@@ -240,7 +250,8 @@ maybeDescribe('people at a home (live Postgres)', () => {
       await dedupe.revertMerge({ journalId: second.journalId, performedBy: 'fixture' });
       expect((await answer(ids.homeId, ids.personId)).reason).toBe('home_tie');
       await dedupe.revertMerge({ journalId: first.journalId, performedBy: 'fixture' });
-      expect(await answer(ids.homeId, ids.personId)).toBeUndefined();
+      expect((await answer(ids.homeId, ids.personId)).reason).toBe(dedupe.UNDO_MERGE_DISMISSAL_REASON);
+      expect(await Home.listHomePeople(ids.homeId)).toEqual([]);
       expect((await answer(tiedCopy, ids.personId)).reason).toBe('home_tie');
     });
 
@@ -273,6 +284,20 @@ maybeDescribe('people at a home (live Postgres)', () => {
       expect(await roles(b)).toEqual([`${d}:tenant`]);
       expect((await answer(a.homeId, d)).reason).toBe('home_tie');
       expect(await listed(a.homeId, d)).toBe(false);
+    });
+
+    test('an undone merge\'s "never by itself" outlives two later merges and the undo of the older one', async () => {
+      const a = await family();
+      const [b, q] = [await copyOf(a.homeId), await copyOf(a.personId)];
+      const [first, second] = [a.homeId, a.personId].sort();
+      await db('customer_duplicate_dismissals').insert({ customer_id_a: first, customer_id_b: second, reason: dedupe.UNDO_MERGE_DISMISSAL_REASON, created_by: 'admin:Fixture' });
+      await tie({ homeId: b, personId: q });
+      await db('notification_prefs').whereIn('customer_id', [a.homeId, a.personId, b, q]).del();
+      const older = await merge(a.homeId, b);
+      await merge(a.personId, q);
+      expect((await answer(a.homeId, a.personId)).reason).toBe('home_tie');
+      await dedupe.revertMerge({ journalId: older.journalId, performedBy: 'fixture' });
+      expect((await answer(a.homeId, a.personId)).reason).toBe(dedupe.UNDO_MERGE_DISMISSAL_REASON);
     });
 
     test('undone, a tie made since then no longer shows the restored customer\'s address', async () => {
@@ -315,7 +340,6 @@ maybeDescribe('people at a home (live Postgres)', () => {
       await merge(keptPersonId, ids.personId);
       await dedupe.revertMerge({ journalId, performedBy: 'fixture' });
       expect((await answer(copyId, keptPersonId)).reason).toBe(dedupe.UNDO_MERGE_DISMISSAL_REASON);
-      expect(await answer(ids.homeId, keptPersonId)).toBeUndefined();
     });
 
     test('a role changed by someone who waited for the merge counts as a change after it', async () => {

@@ -4168,7 +4168,8 @@ async function executeMerge({ winnerId, loserId, performedBy, performedById = nu
       const eligibility = mode === 'auto'
         ? await lockedPairAutoEligibility(trx, winner, loser)
         : await duplicatePairEligibility(winnerId, loserId, trx, { kind: pairKind });
-      if (!eligibility.eligible && !(allowAddressConflict && eligibility.code === 'address_conflict')) {
+      const admitted = eligibility.eligible || (allowAddressConflict && eligibility.code === 'address_conflict');
+      if (!admitted) {
         const err = new Error(`executeMerge: the pair is no longer mergeable (${eligibility.code}) — review a fresh proposal`);
         err.previewChanged = true;
         throw err;
@@ -4511,7 +4512,7 @@ async function executeMerge({ winnerId, loserId, performedBy, performedById = nu
     await prepareCustomerMovesAndCardRequestsBeforeSweep(trx, loser.id);
     // The loser's open pin suggestion (and its bell) is retired, not moved: it names the retired profile.
     await retirePinSuggestionsBeforeSweep(trx, loser.id);
-    const homeTies = await require('./home-people').endTiesBeforeMerge(trx, winnerId, loserId);
+    await require('./home-people').endTiesBeforeMerge(trx, winnerId, loserId);
     for (const { table_name: table, column_name: column } of await customerFkColumns(trx)) {
       // Capture the moving row keys BEFORE the update, in an own savepoint:
       // a table without a plain `id` PK (and no REPOINT_PK_COLUMNS entry)
@@ -5230,7 +5231,6 @@ async function executeMerge({ winnerId, loserId, performedBy, performedById = nu
         // winner's ([{ id, from, to }]; absent when none were). Audit only:
         // the undo moves those rows back by id and keeps the new numbers.
         dunning_episode_renumbers: dunningEpisodeRenumbers.length ? dunningEpisodeRenumbers : undefined,
-        home_ties: homeTies, // what home-people.js puts back at the undo
       }),
       winner_backfills: JSON.stringify(backfills),
       tier: mode === 'auto' ? 'green' : 'manual',
@@ -8008,7 +8008,7 @@ async function revertMerge({ journalId, performedBy, performedById }) {
       })
       .onConflict(['customer_id_a', 'customer_id_b'])
       .ignore();
-    await require('./home-people').restoreTiesAfterUndo(trx, [winnerId, loserId], recorded.home_ties);
+    await require('./home-people').restoreTiesAfterUndo(trx, [winnerId, loserId]);
 
     await trx('customer_merge_journal').where({ id: journalId }).update({
       undone_at: trx.fn.now(),

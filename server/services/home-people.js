@@ -54,12 +54,12 @@ async function answerNotADuplicate(trx, a, b, by) {
     .where('customer_duplicate_dismissals.reason', undone());
 }
 
-// The home's saved property that is also the other person's address. Two of them = nobody said which, so none.
-async function sharedProperty(trx, homeId, personId) {
+// The key of the home's saved address that is also the other person's. Two of them = nobody said which, so none.
+async function sharedAddress(trx, homeId, personId) {
   const shared = await trx('customer_properties as h').join('customer_properties as p', 'p.address_key', 'h.address_key')
     .where({ 'h.customer_id': homeId, 'h.active': true, 'p.customer_id': personId, 'p.active': true })
-    .whereRaw("COALESCE(h.address_key, '') <> ''").distinct('h.id').limit(2);
-  return shared.length === 1 ? shared[0].id : null;
+    .whereRaw("COALESCE(h.address_key, '') <> ''").distinct('h.address_key').limit(2);
+  return shared.length === 1 ? shared[0].address_key : null;
 }
 
 async function checkAgentMay(trx, a, b, history) {
@@ -83,7 +83,7 @@ async function setHomePerson({ homeId, personId, role, source = 'person', setBy,
     };
     const live = history.find((row) => !row.removed_at);
     // A new role at the same home keeps the address it was tied at, even after the person moved.
-    if (live?.customer_id !== homeId || !live.property_id) values.property_id = await sharedProperty(trx, homeId, personId);
+    if (live?.customer_id !== homeId || !live.address_key) values.address_key = await sharedAddress(trx, homeId, personId);
     const [row] = live
       ? await trx('home_people').where({ id: live.id }).update(values).returning('*')
       : await trx('home_people').insert(values).returning('*');
@@ -114,29 +114,25 @@ const customerCard = (row) => ({ customerId: row.id, name: fullName(row) || '(no
 async function listHomePeople(customerId, conn = db) {
   const rows = await conn('home_people as h')
     .join('customers as c', (j) => j.on('c.id', '=', conn.raw('CASE WHEN h.customer_id = ? THEN h.person_customer_id ELSE h.customer_id END', [customerId])))
-    .leftJoin('customer_properties as p', 'p.id', 'h.property_id')
     .where((q) => q.where('h.customer_id', customerId).orWhere('h.person_customer_id', customerId))
     .whereNull('h.removed_at').whereNull('c.deleted_at').orderBy('h.created_at').orderBy('h.id')
-    .select('c.id', 'c.first_name', 'c.last_name', 'c.phone', 'c.pipeline_stage', 'h.customer_id as home_id', 'h.role', 'h.source', 'p.address_line1');
+    .select('c.id', 'c.first_name', 'c.last_name', 'c.phone', 'c.pipeline_stage', 'h.customer_id as home_id', 'h.role', 'h.source', conn.raw(`(SELECT concat_ws(', ', p.address_line1, NULLIF(p.address_line2, '')) FROM customer_properties p
+      WHERE p.customer_id = h.customer_id AND p.address_key = h.address_key ORDER BY p.active DESC, p.id LIMIT 1) AS address`));
   return rows.map((row) => ({
     ...customerCard(row), isHome: row.home_id === customerId, role: row.role, roleLabel: ROLES[row.role],
-    setByAgent: row.source === 'agent', address: row.address_line1 || null,
+    setByAgent: row.source === 'agent', address: row.address || null,
   }));
 }
 
 const other = (row, id) => (row.customer_id === id ? row.person_customer_id : row.customer_id);
 
 // The kept customer's pair with `personId` takes the retired record's standing: tied (no duplicate), or a tie a person took
-// away (never merges by itself). A person's own answer stays. Returns what to put back if the merge is undone.
+// away (never merges by itself). A person's own answer stays.
 async function carryAnswer(trx, winnerId, personId, reason) {
   const [a, b] = ordered(winnerId, personId);
-  const pair = { customer_id_a: a, customer_id_b: b };
-  const before = await trx('customer_duplicate_dismissals').where(pair).forUpdate().first('reason', 'created_by');
-  const fromTies = [ANSWER, undone()];
-  if (before && (!fromTies.includes(before.reason) || before.reason === reason)) return null;
-  await trx('customer_duplicate_dismissals').insert({ ...pair, reason, created_by: BY_MERGE })
-    .onConflict(['customer_id_a', 'customer_id_b']).merge(['reason', 'created_by']).whereIn('customer_duplicate_dismissals.reason', fromTies);
-  return { pair, reason, before: before || null };
+  await trx('customer_duplicate_dismissals').insert({ customer_id_a: a, customer_id_b: b, reason, created_by: BY_MERGE })
+    .onConflict(['customer_id_a', 'customer_id_b']).merge(['reason', 'created_by'])
+    .whereIn('customer_duplicate_dismissals.reason', [ANSWER, undone()].filter((was) => was !== reason));
 }
 
 // A merge ends a tie without touching its updated_at: no person changed it, so no undo reads it as a change.
@@ -161,16 +157,14 @@ async function endTiesBeforeMerge(trx, winnerId, loserId) {
     pairs.set(personId, [...(pairs.get(personId) || []), { ...row, side }]);
   }
   const ended = [];
-  const answers = [];
   for (const [personId, ties] of pairs) {
     // The kept customer's own tie before the retired record's.
     const live = ties.filter((row) => !row.removed_at).sort((a, b) => (b.side === winnerId) - (a.side === winnerId));
     const stays = both.includes(personId) ? null : tieThatStands(live, ties);
     ended.push(...live.filter((row) => row !== stays).map(({ id }) => id));
-    if (!both.includes(personId)) answers.push(await carryAnswer(trx, winnerId, personId, stays ? ANSWER : undone()));
+    if (!both.includes(personId)) await carryAnswer(trx, winnerId, personId, stays ? ANSWER : undone());
   }
   if (ended.length) await trx('home_people').whereIn('id', ended).update({ removed_at: now(trx), removed_by: BY_MERGE });
-  return { answers: answers.filter(Boolean) };
 }
 
 // The live tie between two customers. With none left, the one a merge had ended is live again, unless a person took their
@@ -183,23 +177,15 @@ async function standingTie(trx, ties) {
   return back;
 }
 
-// A home's address never stays on a tie once it is another customer's again.
-async function rematchAddress(trx, tie) {
-  const home = tie.property_id && await trx('customer_properties').where({ id: tie.property_id }).first('customer_id');
-  if (home && home.customer_id !== tie.customer_id) {
-    await trx('home_people').where({ id: tie.id }).update({ property_id: await sharedProperty(trx, tie.customer_id, tie.person_customer_id) });
-  }
-}
-
 /**
  * The merge undone, after its rows moved back. Another merge or undo in between can have changed who a tie names, so what
  * merges wrote about these two is worked out again from the ties themselves, still as a merge's writing so the next undo
- * works it out again too. A person's own answer is never touched.
+ * works it out again too. A pair with no tie left stays on the page for a person and never merges by itself: an answer a
+ * merge wrote over is not lost by dropping the row. A person's own answer is never touched.
  */
-async function restoreTiesAfterUndo(trx, both, { answers = [] } = {}) {
-  await trx('customer_duplicate_dismissals').where({ created_by: BY_MERGE }).where((q) => q.whereIn('customer_id_a', both).orWhereIn('customer_id_b', both)).del();
-  const keep = (row) => trx('customer_duplicate_dismissals').insert(row).onConflict(['customer_id_a', 'customer_id_b']).ignore();
-  for (const { pair, before } of answers) if (before) await keep({ ...pair, ...before });
+async function restoreTiesAfterUndo(trx, both) {
+  await trx('customer_duplicate_dismissals').where({ created_by: BY_MERGE }).where((q) => q.whereIn('customer_id_a', both).orWhereIn('customer_id_b', both))
+    .update({ reason: undone() });
   const rows = await trx('home_people').where((q) => q.whereIn('customer_id', both).orWhereIn('person_customer_id', both)).orderBy('created_at').orderBy('id');
   const pairs = new Map();
   for (const row of rows) {
@@ -209,9 +195,11 @@ async function restoreTiesAfterUndo(trx, both, { answers = [] } = {}) {
   for (const [key, ties] of pairs) {
     const [a, b] = key.split(':');
     if (await standingTie(trx, ties)) await answerNotADuplicate(trx, a, b, BY_MERGE);
-    else if (ties.some(removedByPerson)) await keep({ customer_id_a: a, customer_id_b: b, reason: undone(), created_by: BY_MERGE });
+    else if (ties.some(removedByPerson)) {
+      await trx('customer_duplicate_dismissals').insert({ customer_id_a: a, customer_id_b: b, reason: undone(), created_by: BY_MERGE })
+        .onConflict(['customer_id_a', 'customer_id_b']).ignore();
+    }
   }
-  for (const tie of rows) await rematchAddress(trx, tie);
 }
 
 module.exports = { ROLES, ANSWER, HomePeopleError, setHomePerson, removeHomePerson, listHomePeople, endTiesBeforeMerge, restoreTiesAfterUndo };
