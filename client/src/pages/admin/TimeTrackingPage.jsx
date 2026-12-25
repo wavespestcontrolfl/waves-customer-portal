@@ -15,7 +15,7 @@ import {
   Users,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import { AdminMobileAction, AdminMobileActionSlot } from "../../components/admin/AdminMobileActionSlot";
+import { AdminMobileActionSlot } from "../../components/admin/AdminMobileActionSlot";
 import "./TimeTrackingPage.css";
 import { cn } from "../../components/ui";
 import { isErrorToastText, readStaffProfile } from "./staff/staffShared";
@@ -73,20 +73,26 @@ const STAFF_LEAF_BY_KEY = Object.fromEntries(
 
 // Office-only leaves read routes a technician login cannot reach
 // (docs/technician-reachable-routes.md), so a technician never sees them: its
-// Staff page is Dashboard, its own pay stubs and the roster.
+// Staff page is Dashboard, its own pay stubs, the roster and staff documents.
 const OFFICE_ONLY_STAFF_TABS = new Set([
   "entries",
   "approvals",
   "analytics",
-  "documents",
   "recruiting",
   "protocol-audit",
   "scoreboard-preview",
 ]);
 
+// With the document library off, only the office's uploaded files are left.
+function technicianDocumentsTab(available) {
+  if (available === null) return null;
+  return available ? "documents" : "dashboard";
+}
+
 // Resolve the LEAF the page will actually render for a ?tab= deep link.
-export function resolveStaffTab(rawTab, role, payrollAvailable = false, payStubsStatus = "off") {
+export function resolveStaffTab(rawTab, role, payrollAvailable = false, payStubsStatus = "off", documentsAvailable) {
   if (role !== "admin" && OFFICE_ONLY_STAFF_TABS.has(rawTab)) return "dashboard";
+  if (rawTab === "documents" && role !== "admin") return technicianDocumentsTab(documentsAvailable);
   if (rawTab === "pay-stubs") {
     if (payStubsStatus === "ready") return rawTab;
     if (payStubsStatus === "loading") return null;
@@ -106,6 +112,7 @@ function openStaffLeaves(group, leafOpen, role) {
 const AVAILABILITY_WORDS = {
   payroll: "Checking payroll availability…",
   "pay-stubs": "Checking pay stub availability…",
+  documents: "Checking document library…",
 };
 
 const LEGACY_TABS = new Set(["analytics", "team"]);
@@ -121,49 +128,10 @@ const MODERN_TABS = {
   recruiting: RecruitingPage,
 };
 
-function DocumentsTabView({ available, legacyDocsOpened, onOpenLegacyDocs, showToast, mobileActionTarget }) {
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const [openUploadOnMount, setOpenUploadOnMount] = useState(false);
-  const openLegacyForUpload = () => {
-    setDetailsOpen(true);
-    setOpenUploadOnMount(true);
-    onOpenLegacyDocs();
-  };
-  if (available === null) {
-    return <p role="status" className="m-0 text-ui-body text-ink-secondary">Checking document library…</p>;
-  }
-  if (!available) {
-    return <DocumentsTab showToast={showToast} mobileActionTarget={mobileActionTarget} />;
-  }
-  return (
-    <>
-      {!legacyDocsOpened && (
-        <AdminMobileAction target={mobileActionTarget} label="Upload" onClick={openLegacyForUpload} />
-      )}
-      <StaffDocumentLibrary manage />
-      <details
-        open={detailsOpen}
-        className="mt-6"
-        onToggle={(e) => {
-          const isOpen = e.currentTarget.open;
-          setDetailsOpen(isOpen);
-          if (isOpen) onOpenLegacyDocs();
-        }}
-      >
-        <summary className="cursor-pointer py-4 text-16 font-bold">
-          Uploaded files and historical attachments
-        </summary>
-        {legacyDocsOpened && (
-          <DocumentsTab
-            showToast={showToast}
-            mobileActionTarget={mobileActionTarget}
-            initialShowUpload={openUploadOnMount}
-            onRevealUpload={() => setDetailsOpen(true)}
-          />
-        )}
-      </details>
-    </>
-  );
+function DocumentsTabView({ available, office, showToast, mobileActionTarget }) {
+  if (available === null) return <p role="status" className="m-0 text-ui-body text-ink-secondary">{AVAILABILITY_WORDS.documents}</p>;
+  const uploads = office && <DocumentsTab showToast={showToast} mobileActionTarget={mobileActionTarget} />;
+  return available ? <StaffDocumentLibrary manage={office} uploads={uploads} mobileActionTarget={mobileActionTarget} /> : uploads;
 }
 
 function LegacyTabContent({ tab, showToast, staffProfile, payrollGateOpen, setTab, mobileActionTarget }) {
@@ -217,9 +185,10 @@ export default function TimeTrackingPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const rawTab = STAFF_LEAF_BY_KEY[searchParams.get("tab")] ? searchParams.get("tab") : "dashboard";
   const payrollGateOpen = payrollAvailable === true && staffRole === "admin";
-  const tab = resolveStaffTab(rawTab, staffRole, payrollAvailable, payStubs.status);
+  const office = staffRole === "admin";
+  const tab = resolveStaffTab(rawTab, staffRole, payrollAvailable, payStubs.status, controlledDocumentsAvailable);
   const ModernTab = MODERN_TABS[tab];
-  const leafOpen = { payroll: payrollGateOpen, "pay-stubs": payStubs.status === "ready" };
+  const leafOpen = { payroll: payrollGateOpen, "pay-stubs": payStubs.status === "ready", documents: office || controlledDocumentsAvailable === true };
   const visibleLeaves = (group) => openStaffLeaves(group, leafOpen, staffRole);
   const setTab = (value, weekStart = null) => {
     const next = new URLSearchParams(searchParams);
@@ -233,7 +202,6 @@ export default function TimeTrackingPage() {
   const activeGroup = TIMETRACKING_TAB_GROUPS.find((g) => g.tabs.includes(tab ?? rawTab)) || TIMETRACKING_TAB_GROUPS[0];
   useRenderedTabBeacon("/admin/timetracking", tab, [searchParams]);
   const [toast, setToast] = useState(null);
-  const [legacyDocsOpened, setLegacyDocsOpened] = useState(false);
   const toastTimerRef = useRef(null);
   const showToast = useCallback((m, opts = {}) => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -290,8 +258,7 @@ export default function TimeTrackingPage() {
       {tab === "documents" && (
         <DocumentsTabView
           available={controlledDocumentsAvailable}
-          legacyDocsOpened={legacyDocsOpened}
-          onOpenLegacyDocs={() => setLegacyDocsOpened(true)}
+          office={office}
           showToast={showToast}
           mobileActionTarget={mobileActionSlot}
         />

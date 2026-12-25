@@ -10,16 +10,11 @@ export function outstandingLabel(count) {
   return count === 1 ? 'Sign 1 document to finish setup' : `Sign ${count} documents to finish setup`;
 }
 
-// The first outstanding document, opened in the reader. A form or procedure starts the member's
+// The first outstanding document, opened in Staff > Team > Documents. A form or procedure starts the member's
 // own record there; nothing is pre-created.
-export function onboardingLink(base, visitSearch, item) {
-  const params = new URLSearchParams(visitSearch);
-  params.set('document', item.document_id);
-  params.set('version', item.version_id);
-  return `${base}/documents?${params}`;
-}
+export const onboardingLink = (item) => `/admin/timetracking?${new URLSearchParams({ tab: 'documents', document: item.document_id, version: item.version_id })}`;
 
-export default function OnboardingCard({ available, base, visitSearch = '' }) {
+export default function OnboardingCard({ available }) {
   const [outstanding, setOutstanding] = useState([]);
   useEffect(() => {
     setOutstanding([]);
@@ -36,7 +31,7 @@ export default function OnboardingCard({ available, base, visitSearch = '' }) {
     <div className="tf-card-main">
       <h2>{outstandingLabel(outstanding.length)}</h2>
       <p className="tf-muted">Next: {outstanding[0].title}</p>
-      <div className="tf-actions"><Link className="tf-button tf-primary" to={onboardingLink(base, visitSearch, outstanding[0])}>Open</Link></div>
+      <div className="tf-actions"><Link className="tf-button tf-primary" to={onboardingLink(outstanding[0])}>Open</Link></div>
     </div>
   </section>;
 }

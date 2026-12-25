@@ -503,7 +503,6 @@ const AdminForgotPasswordPage = lazyWithRetry(() => import('./pages/AdminForgotP
 const AdminResetPasswordPage = lazyWithRetry(() => import('./pages/AdminResetPasswordPage'));
 const InstallPrompt = lazyWithRetry(() => import('./components/InstallPrompt'));
 const WavesShell = lazyWithRetry(() => import('./components/brand/WavesShell'));
-const StaffDocumentLibrary = lazyWithRetry(() => import('./components/staffDocuments/Library'));
 const PortalPage = lazyWithRetry(() => import('./pages/PortalPage'));
 const ReportViewPage = lazyWithRetry(() => import('./pages/ReportViewPage'));
 const InspectorReportPage = lazyWithRetry(() => import('./pages/InspectorReportPage'));
@@ -968,6 +967,7 @@ export default function App() {
             <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
             <Route path="walkup-estimate/:intakeId" element={<Suspense fallback={<RouteFallback label="Loading estimate…" />}><TechWalkupEstimatePage /></Suspense>} />
             <Route path="today/truck-check" element={<Navigate to="/admin/dispatch?tab=truck&check=1" replace />} />
+            <Route path="today/documents" element={<AdminTabRedirect to="/admin/timetracking" tab="documents" />} />
             <Route path="today" element={<Suspense fallback={<RouteFallback label="Loading today…" />}><AdminTodayShell /></Suspense>}>
               <Route index element={<Suspense fallback={<RouteFallback label="Loading..." />}><TechHomePage /></Suspense>} />
               <Route path="tools" element={<Suspense fallback={<RouteFallback label="Loading tools…" />}><TechHomePage section="tools" /></Suspense>} />
@@ -975,7 +975,6 @@ export default function App() {
               <Route path="estimate" element={<TodayEstimateRedirect />} />
               <Route path="protocols" element={<Suspense fallback={<RouteFallback label="Loading protocols..." />}><TechProtocolsPage /></Suspense>} />
               <Route path="reference" element={<Suspense fallback={<RouteFallback label="Loading field reference…" />}><TechFieldReferencePage /></Suspense>} />
-              <Route path="documents" element={<Suspense fallback={<RouteFallback label="Loading documents..." />}><StaffDocumentLibrary /></Suspense>} />
               <Route path="lawn-diagnostic" element={<Suspense fallback={<RouteFallback label="Loading lawn diagnostic..." />}><TechLawnDiagnosticPage /></Suspense>} />
               <Route path="social-post" element={<Suspense fallback={<RouteFallback label="Loading social post..." />}><TechSocialPostPage /></Suspense>} />
             </Route>

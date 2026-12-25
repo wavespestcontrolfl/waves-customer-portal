@@ -27,7 +27,7 @@ test('a delayed successful list request preserves an inaccessible-document error
   await waitFor(() => expect(finishList).toBeTypeOf('function'));
   await act(async () => finishList({ documents: [] }));
   expect(screen.getByRole('alert')).toHaveTextContent('Document not found');
-  expect(screen.queryByText('Loading document…')).not.toBeInTheDocument();
+  expect(screen.queryByText('Loading')).not.toBeInTheDocument();
 });
 
 test('effective-date changes invalidate approval and ignore stale wording responses', async () => {
@@ -142,77 +142,121 @@ test('the required toggle is not offered to staff who cannot manage documents', 
   expect(screen.queryByLabelText('Required at onboarding')).not.toBeInTheDocument();
 });
 
-test('retrying a failed starters load re-fetches /starters and populates the draft picker', async () => {
-  let startersCalls = 0;
-  request.mockImplementation(path => {
-    if (path === '/people') return Promise.resolve({ self_id: 'admin-1', people: [], can_manage: true });
-    if (path === '/onboarding-status') return Promise.resolve({ people: [] });
-    if (path === '/starters') {
-      startersCalls += 1;
-      if (startersCalls === 1) return Promise.reject(new Error('Starters unavailable'));
-      return Promise.resolve({ starters: [{ key: 'pto', source: { title: 'PTO Policy' } }] });
-    }
-    return Promise.resolve({ documents: [] });
+// The list. Each kind of document under its heading, what this person still has to sign before them.
+const item = (id, staff_kind, title, more) => ({ id, version_id: `${id}-v1`, version_number: 1, staff_kind, staff_access: 'staff', title, issued: true, review_on: '2099-01-01', ...more });
+const HANDBOOK = item('handbook', 'policy', 'Employee handbook');
+const VEHICLE = item('vehicle', 'policy', 'Vehicle policy', { review_on: '2020-01-01' });
+const SPILL = item('spill', 'procedure', 'Spill response');
+const INCIDENT = item('incident', 'form', 'Incident report');
+const PAY = item('pay', 'policy', 'Pay policy', { issued: false, staff_access: 'admin' });
+const TO_SIGN = { enabled: true, documents: [{ document_id: 'handbook', version_id: 'handbook-v1', title: 'Employee handbook', kind: 'policy', due_at: null }] };
+const opened = id => ({ ...draft(), document: { id, template_key: 'qa', staff_kind: 'policy' }, version: { id: 'v1', version_number: 1, title: 'QA policy', body: '## Purpose', staff_metadata: wording().metadata } });
+const paths = () => request.mock.calls.map(([path]) => path);
+
+function openLibrary({ office = false, url = '/', answers = {}, ...rest } = {}) {
+  const reply = {
+    '/people': { self_id: 'me', people: [], can_manage: office },
+    '/onboarding': TO_SIGN,
+    '/onboarding/team': { enabled: true, technicians: [{ technician_id: 't1', name: 'Technician A', signed: [{ document_id: 'vehicle', title: 'Vehicle policy', completed_at: '2026-12-01T15:00:00Z' }], outstanding: [{ document_id: 'handbook', title: 'Employee handbook', due_at: null }] }] },
+    list: { documents: [HANDBOOK, VEHICLE, SPILL, INCIDENT] },
+    ...answers,
+  };
+  request.mockImplementation(async path => {
+    const answer = reply[path] ?? (path.startsWith('/?') ? reply.list : opened(path.split(/[/?]/)[1]));
+    if (answer instanceof Error) throw answer;
+    return typeof answer === 'function' ? answer(path) : answer;
   });
-  render(<MemoryRouter initialEntries={['/']}><Library manage /></MemoryRouter>);
-  expect(await screen.findByRole('alert')).toHaveTextContent('Starters unavailable');
-  expect(startersCalls).toBe(1);
+  render(<MemoryRouter initialEntries={[url]}><Library manage={office} {...rest} /></MemoryRouter>);
+  return reply;
+}
+const rowsIn = name => Array.from(screen.getByRole('region', { name }).querySelectorAll('li'), row => row.textContent);
+
+test('what is still to sign comes first and once, then each kind of document, and a row opens its document', async () => {
+  openLibrary();
+  expect(await screen.findByRole('region', { name: 'To sign' })).toBeInTheDocument();
+  expect(screen.getAllByRole('heading').map(heading => heading.textContent)).toEqual(['To sign', 'Policies', 'Procedures', 'Forms']);
+  // The handbook is above, so not here too. A technician sees no office notes, and nothing of the office's.
+  expect(rowsIn('Policies')).toEqual(['Vehicle policy']);
+  expect(screen.queryByRole('button', { name: 'New' })).not.toBeInTheDocument();
+  expect(paths()).not.toContain('/onboarding/team');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Sign Employee handbook' }));
+  await waitFor(() => expect(paths()).toContain('/handbook?version=handbook-v1'));
+  expect(await screen.findByLabelText('Version history')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Spill response' }));
+  await waitFor(() => expect(paths()).toContain('/spill?version=spill-v1'));
+});
+
+test('the search looks in the documents on the server, and says when nothing matches', async () => {
+  const reply = openLibrary({ answers: { list: path => ({ documents: path.includes('spill') ? [SPILL] : path.includes('none') ? [] : [HANDBOOK, SPILL] }) } });
+  await screen.findByRole('region', { name: 'To sign' });
+  const search = screen.getByRole('searchbox', { name: 'Search documents' });
+  fireEvent.change(search, { target: { value: 'spill' } });
+  // What is to be signed is found like any other document.
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'To sign' })).not.toBeInTheDocument());
+  expect(rowsIn('Procedures')).toEqual(['Spill response']);
+  fireEvent.change(search, { target: { value: 'none' } });
+  expect(await screen.findByText('No matches.')).toBeInTheDocument();
+  // A search that failed did not look: it says that, and nothing about matches.
+  reply.list = new Error('Check your connection and try again.');
+  fireEvent.change(search, { target: { value: 'handbook' } });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Check your connection and try again.');
+  expect(screen.queryByText('No matches.')).not.toBeInTheDocument();
+});
+
+test('a lost connection is said in plain words', async () => {
+  const { request: real } = await vi.importActual('./common');
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
+  await expect(real('/people')).rejects.toThrow('Check your connection and try again.');
+  vi.unstubAllGlobals();
+});
+
+test('one failure is said once, and one Retry asks again for all of it', async () => {
+  const reply = openLibrary({ answers: { list: new Error('Unable to load staff documents.'), '/onboarding': new Error('Unable to load staff documents.') } });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Unable to load staff documents.');
+  await waitFor(() => expect(paths()).toContain('/?search='));
+  Object.assign(reply, { list: { documents: [HANDBOOK] }, '/onboarding': TO_SIGN });
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-  expect(await screen.findByRole('option', { name: 'PTO Policy' })).toBeInTheDocument();
-  expect(startersCalls).toBe(2);
+  expect(await screen.findByRole('button', { name: 'Sign Employee handbook' })).toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
-test('field staff view uses compact Staff documents header and hides the admin history date filter', async () => {
-  request.mockImplementation(path => {
-    if (path === '/people') return Promise.resolve({ self_id: 'tech-1', people: [], can_manage: false });
-    return Promise.resolve({ documents: [{ id: 'doc-1', version_id: 'v1', version_number: 1, title: 'Vehicle Policy', staff_kind: 'policy', issued: true, owner_role: 'Office' }] });
-  });
-  render(<MemoryRouter initialEntries={['/']}><Library /></MemoryRouter>);
-  expect(await screen.findByRole('heading', { name: 'Staff documents' })).toBeInTheDocument();
-  expect(screen.queryByText(/Controlled documents/i)).not.toBeInTheDocument();
-  expect(screen.queryByText(/Waves Pest Control policies, working procedures/i)).not.toBeInTheDocument();
-  expect(screen.queryByLabelText(/In force at/i)).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /History filter/i })).not.toBeInTheDocument();
-  expect(await screen.findByRole('button', { name: /Vehicle Policy/ })).toHaveClass('tf-docs-row');
-  const search = screen.getByRole('searchbox', { name: 'Search documents' });
-  expect(search.closest('.tf-docs-filter-grid')).not.toBeNull();
-  expect(search).toHaveClass('tf-input');
-  expect(search).toHaveAttribute('inputmode', 'search');
-  expect(search).not.toHaveAttribute('placeholder');
-  expect(search.parentElement.querySelector('[data-icon="waves-face"]')).toHaveAttribute('aria-hidden', 'true');
-  expect(screen.queryByText('Search documents')).not.toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText('Document type'), { target: { value: 'form' } });
-  expect(screen.getByText('No issued documents are available for this view.')).toBeInTheDocument();
-  expect(screen.queryByText('Vehicle Policy')).not.toBeInTheDocument();
+test('the office also sees drafts, overdue reviews and who has signed', async () => {
+  openLibrary({ office: true, answers: { list: { documents: [HANDBOOK, PAY, VEHICLE] } } });
+  await screen.findByRole('region', { name: 'Policies' });
+  await screen.findByRole('region', { name: 'Signatures' });
+  expect(rowsIn('Policies')).toEqual(['Pay policyDraft, Admins only', 'Vehicle policyReview overdue']);
+  const person = screen.getByRole('button', { name: /Technician A/ });
+  expect(person).toHaveTextContent('1 of 2 signed');
+  fireEvent.click(person);
+  expect(screen.getByText('Employee handbook: not signed')).toBeInTheDocument();
+  expect(screen.getByText('Vehicle policy: signed Dec 1, 2026')).toBeInTheDocument();
 });
 
-test('admin manage view tucks the In force at picker behind a collapsible History filter toggle', async () => {
-  request.mockImplementation(path => {
-    if (path === '/people') return Promise.resolve({ self_id: 'admin-1', people: [], can_manage: true });
-    if (path === '/onboarding-status') return Promise.resolve({ people: [] });
-    if (path === '/starters') return Promise.resolve({ starters: [] });
-    return Promise.resolve({ documents: [] });
-  });
-  render(<MemoryRouter initialEntries={['/']}><Library manage /></MemoryRouter>);
-  const search = screen.getByRole('searchbox', { name: 'Search documents' });
-  expect(search).toHaveStyle({ minHeight: '44px', fontSize: '16px', paddingLeft: '40px' });
-  expect(search).toHaveAttribute('enterkeyhint', 'search');
-  expect(search).not.toHaveAttribute('placeholder');
-  expect(search).not.toHaveClass('tf-input');
-  expect(screen.getByLabelText('Document type')).toHaveStyle({ fontSize: '16px' });
-  const toggle = await screen.findByRole('button', { name: 'History filter' });
-  expect(screen.getByTestId('staff-document-library').querySelector('[class*="tf-"]')).toBeNull();
-  expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  expect(screen.queryByLabelText(/In force at/i)).not.toBeInTheDocument();
+test('the office writes a document, and revises the latest version of one', async () => {
+  openLibrary({ office: true });
+  fireEvent.click(await screen.findByRole('button', { name: 'New' }));
+  expect(screen.getByRole('heading', { name: 'New controlled document' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(await screen.findByRole('button', { name: /Vehicle policy/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Create revision' }));
+  expect(screen.getByRole('heading', { name: 'Create a revision' })).toBeInTheDocument();
+});
 
-  fireEvent.click(toggle);
-  const input = screen.getByLabelText(/In force at/i);
-  fireEvent.change(input, { target: { value: '2026-12-01T09:00' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Hide history filter' }));
-  expect(screen.queryByLabelText(/In force at/i)).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'History filter (active)' })).toBeInTheDocument();
-
-  fireEvent.click(screen.getByRole('button', { name: 'Clear date' }));
-  expect(screen.getByRole('button', { name: 'History filter' })).toBeInTheDocument();
+test('the office opens the shared policy values, the uploaded files, and the documents in force on a date', async () => {
+  openLibrary({ office: true, uploads: <p>Old files</p>, answers: { '/policy-values': { revisions: [] } } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Shared policy values' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Uploaded files' }));
+  expect(screen.getByText('Old files')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'In force on a date' }));
+  fireEvent.change(screen.getByLabelText('In force on (Eastern)'), { target: { value: '2026-12-01T09:00' } });
+  // The list says so at its top, and leaves out what is to be signed today.
+  expect(screen.getByText('In force Dec 1, 2026, 9:00 AM')).toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'To sign' })).not.toBeInTheDocument();
+  await waitFor(() => expect(paths()).toContain('/?search=&at=2026-12-01T09%3A00'));
+  fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+  expect(await screen.findByRole('region', { name: 'To sign' })).toBeInTheDocument();
 });

@@ -48,7 +48,7 @@ export async function request(path, body, signal) {
   const response = await adminFetch(`/tech/staff-documents${path}`, {
     method: body === undefined ? 'GET' : 'POST', signal,
     body,
-  });
+  }).catch((failure) => { throw failure.name === 'AbortError' ? failure : new Error('Check your connection and try again.'); });
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
     throw new Error(payload.error || 'Unable to load staff documents.');

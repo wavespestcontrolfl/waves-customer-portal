@@ -34,10 +34,12 @@ export function RowCard({ title, ordered = false, className, children }) {
   );
 }
 
-/** A row that opens something: a pop-up, a file with `href`, or its own `children` with `expanded`. With neither it only names something. */
-export function OpenRow({ name, note, href, onOpen, expanded, children }) {
+/** A row that opens something: a pop-up, a file with `href`, or its own `children` with `expanded`. With neither it only names
+ *  something, and can end in an `action` button. */
+export function OpenRow({ name, note, href, onOpen, action, expanded, children }) {
   const inside = <>
     <span className="min-w-0 flex-1 break-words">{name}{note && <span className="block text-14 font-normal text-ink-secondary u-nums">{note}</span>}</span>
+    {action}
     {(href || onOpen) && <ChevronRight size={18} aria-hidden className={cn("shrink-0 text-ink-secondary", expanded && "rotate-90")} />}
   </>;
   // Safari does not focus a tapped button, and what it opens gives focus back on closing.

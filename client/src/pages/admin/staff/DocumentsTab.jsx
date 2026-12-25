@@ -71,8 +71,6 @@ function DocumentsTab({
   confirm,
   showToast,
   mobileActionTarget,
-  initialShowUpload,
-  onRevealUpload,
 }) {
   const isMobile = useIsMobile();
   const [docs, setDocs] = useState([]);
@@ -88,7 +86,7 @@ function DocumentsTab({
   // shows the other view's action while the next read is on its way.
   const [showArchived, setShowArchived] = useState(false);
   const [docsArchived, setDocsArchived] = useState(false);
-  const [showUpload, setShowUpload] = useState(Boolean(initialShowUpload));
+  const [showUpload, setShowUpload] = useState(false);
   const [editingDoc, setEditingDoc] = useState(null);
 
   // Pull techs once for the filter and the upload/edit "Assigned to" lists. Reusing
@@ -179,10 +177,7 @@ function DocumentsTab({
     }
   };
 
-  const openUpload = () => {
-    setShowUpload(true);
-    onRevealUpload?.();
-  };
+  const openUpload = () => setShowUpload(true);
   const filterFields = (
     <>
       {techs.length > 0 && (
