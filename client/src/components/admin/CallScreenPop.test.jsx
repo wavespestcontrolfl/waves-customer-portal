@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act, cleanup, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import CallScreenPop from './CallScreenPop';
 
@@ -89,6 +89,7 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
     navGuardMock.allow = true;
     fieldLockMock.navigationBusy = false;
     sessionStorage.clear();
+    localStorage.clear();
     Object.keys(socketHandlers).forEach((k) => delete socketHandlers[k]);
   });
 
@@ -133,19 +134,19 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
 
     renderPop();
 
-    const p1 = await screen.findByText('1. Open appointments for this customer');
-    const p2 = screen.getByText('2. Previous context and open questions');
+    const p1 = await screen.findByText('Visits', { selector: 'h3' });
+    const p2 = screen.getByText('Questions', { selector: 'h3' });
     expect(Boolean(p1.compareDocumentPosition(p2) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
 
-    expect(screen.getByText(/Quarterly Pest · Adam · On site/)).toBeInTheDocument();
-    expect(screen.getByText(/#1 Best · \+4m/)).toBeInTheDocument();
+    expect(screen.getByText(/On site · Quarterly Pest · Adam/)).toBeInTheDocument();
+    expect(screen.getByText(/\+4 min drive/)).toBeInTheDocument();
     expect(screen.getByText(/Can you spray the pool cage too\?/)).toBeInTheDocument();
     expect(screen.getByText(/Balance due: \$100\.00/)).toBeInTheDocument();
 
     // Switch property -> re-fetches with ?propertyId=prop-2
     fireEvent.click(screen.getByRole('button', { name: 'Rental Condo' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('propertyId=prop-2'), expect.any(Object)));
-    expect(await screen.findByText('No upcoming appointments booked.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Visits' })).toBeNull());
 
     // Click best slot -> navigates to booking modal URL preserving propertyId=prop-2 and techId=t1, and minimizes drawer
     fireEvent.click(screen.getByTestId('screen-pop-slot'));
@@ -174,7 +175,7 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
     });
 
     renderPop();
-    await screen.findByText(/Quarterly Pest · Adam · On site/);
+    await screen.findByText(/On site · Quarterly Pest · Adam/);
 
     // Unsaved leave guard blocks navigation and keeps drawer open
     navGuardMock.allow = false;
@@ -193,9 +194,9 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
     await act(async () => {
       socketHandlers['dispatch:call_screen_pop']({ call_id: 'call-2', state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Jane Caller' });
     });
-    expect(screen.queryByText(/Quarterly Pest · Adam · On site/)).toBeNull();
+    expect(screen.queryByText(/On site · Quarterly Pest · Adam/)).toBeNull();
     expect(screen.getByText('Loading caller context...')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Book by Address' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Book' })).toBeDisabled();
 
     // Dismissing while call-2 fetch is still in flight prevents late response from resurrecting call-2
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss call screen-pop' }));
@@ -280,9 +281,10 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
 
     renderPop({ initialUrl: `/admin/schedule?callPop=${newCallerDetail.call_id}`, isMobile: true });
 
-    expect(await screen.findByText(/Call ended, finish booking/)).toBeInTheDocument();
+    const endedDrawer = await screen.findByTestId('call-screen-pop-drawer');
+    expect(await within(endedDrawer).findByText('Call ended')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Enter address to see 5 best slots' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Book by Address' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Book' })).toBeInTheDocument();
     // callPop query param stripped cleanly
     expect(screen.getByTestId('current-url').textContent).toBe('/admin/schedule');
 
@@ -302,14 +304,40 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
     expect(await screen.findByTestId('call-screen-pop-drawer')).toBeInTheDocument();
   });
 
-  it('uses theme-aware CSS surface tokens instead of hardcoded white hex on the drawer', async () => {
+  it('slides every caller fact through the phone bar, counting visits and questions separately', async () => {
     global.fetch = vi.fn(async (url) => {
       if (url.endsWith('/active')) return { ok: true, json: async () => ({ ok: true, enabled: true, calls: [{ call_id: EXISTING_DETAIL.call_id, state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Tom Miller' }] }) };
       return { ok: true, json: async () => ({ ok: true, enabled: true, call: EXISTING_DETAIL }) };
     });
     renderPop({ isMobile: true });
-    const drawer = await screen.findByTestId('call-screen-pop-drawer');
-    expect(drawer.style.background).toContain('var(--surface-primary');
-    expect(drawer.style.color).toContain('var(--text-primary');
+    await screen.findByText('Questions', { selector: 'h3' });
+    const facts = [...document.querySelectorAll('[data-ticker-primary] .schedule-status-item')].map((el) => el.textContent);
+    expect(facts[0]).toMatch(/^Live call \d+:\d\d$/);
+    expect(facts.slice(1)).toEqual(['Tom Miller', '1240 Palm Ct, Bradenton, 34211', '1 visit', '2 questions']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize call screen-pop' }));
+    expect(screen.queryByTestId('call-screen-pop-drawer')).toBeNull();
+    fireEvent.click(screen.getByTestId('call-screen-pop-facts'));
+    expect(screen.getByTestId('call-screen-pop-drawer')).toBeInTheDocument();
+  });
+
+  it('keeps a dismissed call dismissed after the app restarts and when the same call signals again', async () => {
+    global.fetch = vi.fn(async (url) => {
+      if (url.endsWith('/active')) return { ok: true, json: async () => ({ ok: true, enabled: true, calls: [{ call_id: EXISTING_DETAIL.call_id, state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Tom Miller' }] }) };
+      return { ok: true, json: async () => ({ ok: true, enabled: true, call: EXISTING_DETAIL }) };
+    });
+    const { unmount } = renderPop({ isMobile: true });
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss call screen-pop' }));
+    const signalAgain = () => act(async () => {
+      socketHandlers['dispatch:call_screen_pop']({ call_id: EXISTING_DETAIL.call_id, state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Tom Miller' });
+    });
+    await signalAgain();
+    expect(screen.queryByTestId('call-screen-pop-bar')).toBeNull();
+
+    unmount();
+    sessionStorage.clear();
+    renderPop({ isMobile: true });
+    await signalAgain();
+    expect(screen.queryByTestId('call-screen-pop-bar')).toBeNull();
   });
 });
