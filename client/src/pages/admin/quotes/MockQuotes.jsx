@@ -2,7 +2,8 @@
 import { useState } from "react";
 import LeadSourceCell from "../../../components/admin/LeadSourceCell";
 import SliderCard from "../../../components/dashboard/SliderCard";
-import { Card, SearchInput, Select } from "../../../components/ui";
+import { GmailMark, MapsMark, PhoneMark } from "../../../components/admin/brandMarks";
+import { Badge, Button, Card, SearchInput, Select } from "../../../components/ui";
 import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT } from "../../../components/dashboard/chartPrimitives";
 import { resultSlides, speedSlides } from "./quote-slides";
 const ms = ["07", "08", "09", "10", "11", "12"].map((m) => `2026-${m}-01`);
@@ -30,7 +31,8 @@ const PEOPLE = [
   ["Sample Person E", "New", "Mosquito", null, "Asked yesterday", "google_ads", "Google Ads"],
   ["Sample Person F", "Sent", "Pest Control + Lawn Care", "$148 a month", "Opened 3 times", "google_business", "Google Business Profile"],
 ];
-const Stage = ({ name, stage }) => <Select aria-label={`Stage for ${name}`} defaultValue={stage}>{["New", "Contacted", "Sent", "Won", "Lost"].map((s) => <option key={s}>{s}</option>)}</Select>;
+const ICE = "!rounded-[10px] !border-[var(--waves-ice-border)] !bg-[var(--waves-ice)] font-medium !text-[var(--waves-navy)]";
+const Stage = ({ name, stage }) => <Select className={ICE} aria-label={`Stage for ${name}`} defaultValue={stage}>{["New", "Contacted", "Sent", "Won", "Lost"].map((s) => <option key={s}>{s}</option>)}</Select>;
 export function MockDashboard() {
   const [q, setQ] = useState("");
   const shown = SLIDES.filter((s) => s.name.includes(q.trim().toLowerCase()));
@@ -38,9 +40,19 @@ export function MockDashboard() {
     <div className="grid gap-3">
       <div className="flex gap-2">
         <SearchInput className="flex-1" value={q} onChange={(e) => setQ(e.target.value)} />
-        <span className="w-[132px] shrink-0"><Select aria-label="Time" defaultValue="6 months">{["This month", "30 days", "90 days", "6 months", "This year", "Last year"].map((s) => <option key={s}>{s}</option>)}</Select></span>
+        <span className="w-[132px] shrink-0"><Select className={ICE} aria-label="Time" defaultValue="6 months">{["This month", "30 days", "90 days", "6 months", "This year", "Last year"].map((s) => <option key={s}>{s}</option>)}</Select></span>
       </div>
       <div className="grid gap-3 md:grid-cols-2">{shown.map((slide) => <SliderCard key={slide.name} slides={[slide]} />)}</div>
+    </div>
+  );
+}
+const NEXT = ["Call", "Send", "Text", "Call", "Call", "Book"];
+function Opened() {
+  const line = (Mark, words) => <div className="flex items-center gap-2 text-14 text-ink-primary"><Mark size={20} />{words}</div>;
+  return (
+    <div className="mt-2 grid gap-3">
+      <div className="grid grid-cols-3 gap-2 md:flex">{["Call", "Text", "Edit", "Book", "Link", "History"].map((w) => <Button key={w} variant="primary">{w}</Button>)}</div>
+      <div className="grid gap-2">{line(PhoneMark, "(941) 555-0100")}{line(GmailMark, "sample@example.com")}{line(MapsMark, "100 Example St, Bradenton")}</div>
     </div>
   );
 }
@@ -51,15 +63,19 @@ export default function MockQuotes() {
       <SearchInput value={q} onChange={(e) => setQ(e.target.value)} />
       <Card className="p-0">
         {PEOPLE.map(([name, stage, service, price, last, kind, label], i) => (
-          <div key={name} className={`grid gap-1 px-4 py-3 md:grid-cols-[1fr_1.3fr_1.1fr_1.2fr_auto] md:items-center md:gap-4 ${i ? "border-t border-hairline border-zinc-200" : ""}`}>
-            <div className="flex items-center justify-between gap-2 md:block">
-              <span className="text-16 font-semibold text-[var(--waves-navy)]">{name}</span>
-              <span className="w-[140px] shrink-0 md:hidden"><Stage name={name} stage={stage} /></span>
+          <div key={name} className={`px-4 py-3 ${i ? "border-t border-hairline border-zinc-200" : ""}`}>
+            <div className="grid gap-1 md:grid-cols-[1.1fr_1.3fr_1fr_1.2fr_140px_90px] md:items-center md:gap-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2 text-16 font-semibold text-[var(--waves-navy)]">{name}{i === 0 && <Badge tone="alert">Urgent</Badge>}</span>
+                <span className="w-[130px] shrink-0 md:hidden"><Stage name={name} stage={stage} /></span>
+              </div>
+              <div className="text-14"><span className="font-medium text-ink-primary">{service}</span>{price && <span className="u-nums font-semibold text-ink-primary">{`, ${price}`}</span>}</div>
+              <div className="text-14 text-ink-secondary">{last}</div>
+              <div className="flex items-center justify-between gap-2 text-14 text-ink-secondary"><LeadSourceCell compact evidence={{ kind, label }} /><span className="w-[84px] md:hidden"><Button variant="primary" className="w-full">{NEXT[i]}</Button></span></div>
+              <span className="hidden md:block"><Stage name={name} stage={stage} /></span>
+              <span className="hidden md:block"><Button variant="primary" className="w-full">{NEXT[i]}</Button></span>
             </div>
-            <div className="text-14"><span className="font-medium text-ink-primary">{service}</span>{price && <span className="u-nums font-semibold text-ink-primary">{`, ${price}`}</span>}</div>
-            <div className="text-14 text-ink-secondary">{last}</div>
-            <div className="text-14 text-ink-secondary"><LeadSourceCell compact evidence={{ kind, label }} /></div>
-            <span className="hidden w-[140px] md:block"><Stage name={name} stage={stage} /></span>
+            {i === 1 && <Opened />}
           </div>
         ))}
       </Card>
