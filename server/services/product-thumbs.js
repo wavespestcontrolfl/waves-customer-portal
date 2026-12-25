@@ -31,7 +31,8 @@ const ALSO = {
   'dylox-6-2': ['dylox 6 2 g'],
   tritek: ['tritek spray oil emulsion'],
   'artavia-2-sc': ['artavia 2 sc azoxy'],
-  'talak-7-9-f': ['atticus talak 7 9 f'],
+  // The catalog's "Atticus Talak" is Talak 7.9 F (EPA 91234-145).
+  'talak-7-9-f': ['atticus talak 7 9 f', 'atticus talak'],
   gunner: ['atticus gunner'],
   'indicate-5': ['brandt indicate 5'],
   'dylox-420-sl': ['dylox 420 sl t o'],
