@@ -15456,10 +15456,9 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       throw Object.assign(httpError(422, DISCOUNT_PRICE_REQUIRED_MESSAGE), { code: 'DISCOUNT_PRICE_REQUIRED' });
     }
     const propertyId = req.body.propertyId;
-    if (propertyId !== undefined) {
-      if (typeof propertyId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(propertyId)) {
-        throw httpError(422, 'Choose a saved customer address.');
-      }
+    if (propertyId !== undefined
+      && (typeof propertyId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(propertyId))) {
+      throw httpError(422, 'Choose a saved customer address.');
     }
     await require('../services/same-day-fee').refuseSameDayFeeDiscount(db, req.params.id, req.body);
     // Before the series planner: a shared stop moved 'together' leaves it no date on the body to plan.
