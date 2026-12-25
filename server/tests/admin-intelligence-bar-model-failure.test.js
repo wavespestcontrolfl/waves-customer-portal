@@ -500,7 +500,7 @@ describe('round 4 fixes (#6368)', () => {
 
   test('the too-many-steps fallback does not count as a model answer', () => {
     const src = require('fs').readFileSync(require('path').join(__dirname, '../routes/admin-intelligence-bar.js'), 'utf8');
-    expect(src).toMatch(/if \(!noReply\) \{\n\s+\/\/ Deliberate fire-and-forget/);
+    expect(src).toMatch(/if \(!limits\.noReply\) \{\n\s+\/\/ Deliberate fire-and-forget/);
   });
 
   test('a failed request with photos says to attach them again', async () => {

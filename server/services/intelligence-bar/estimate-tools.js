@@ -1534,14 +1534,14 @@ function unknownServiceKeysError(services = {}) {
 // (pricing-engine/retired-sale-catalog.js) — never a local copy. Uses the
 // POSITIVE (allowlist) predicate, same as the other two new-sale boundaries
 // property-lookup-v2.js and public-quote.js (codex P1 round 3 pre-push):
-// the negative isRetiredTreeShrubTier only flags the two explicitly-retired
-// keys ('light'/'premium') and would silently pass a malformed/hallucinated
+// the negative isRetiredTreeShrubTier only flags the two retired
+// keys ('light'/'enhanced'/'premium') and would silently pass a malformed/hallucinated
 // tier value (a typo, or an LLM-invented tier) straight through to pricing.
 function retiredTreeShrubTierError(services = {}) {
   const tier = services?.treeShrub?.tier;
   if (tier === undefined || tier === null || tier === '') return null;
   if (isSellableTreeShrubTier(tier)) return null;
-  return `Tree & Shrub tier '${tier}' is not a currently sold program and cannot be quoted on a new draft. Use 'standard' (6x, mandated default) or 'enhanced' (9x, upsell) — or omit tier for the mandated 'standard' default.`;
+  return `Tree & Shrub tier '${tier}' is not a currently sold program and cannot be quoted on a new draft. Use 'standard' (6x) or omit tier for the same default.`;
 }
 
 function optionalBoundedNumber(value, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) {

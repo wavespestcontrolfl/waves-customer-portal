@@ -2604,6 +2604,7 @@ describe('executeMerge', () => {
         }
         return [];
       }
+      if (table === 'autopay_log' && q.called('first')) return { id: 'log-1' };
       if (table === 'customer_merge_journal') return [{ id: 'j1' }];
       if (table === 'referral_promoters' && q.called('first')) return null;
       if (q.called('update')) return 1;
@@ -3768,6 +3769,15 @@ describe('inheritedAutopayRestrictions (pure rule shared by executeMerge and the
       NOW,
     )).toEqual({ autopay_enabled: false, auto_apply_account_credit: false, autopay_paused_until: '2026-12-01T00:00:00Z', autopay_pause_reason: 'disputed charge' });
   });
+  it('a record that never had Auto Pay leaves the winner\'s alone; its live pause still wins', () => {
+    const winner = { autopay_enabled: true };
+    const untouched = { autopay_enabled: false };
+    expect(dedupe.inheritedAutopayRestrictions(winner, untouched, NOW, { loserHadAutopay: false })).toEqual({});
+    expect(dedupe.inheritedAutopayRestrictions(winner, { ...untouched, autopay_paused_until: '2026-12-01T00:00:00Z' }, NOW, { loserHadAutopay: false }))
+      .toEqual({ autopay_paused_until: '2026-12-01T00:00:00Z' });
+    // never the other way: nothing turns the winner's Auto Pay on
+    expect(dedupe.inheritedAutopayRestrictions({ autopay_enabled: false }, { autopay_enabled: true }, NOW, { loserHadAutopay: true })).toEqual({});
+  });
   it('a shorter or expired loser pause does not shorten the winner\'s', () => {
     expect(dedupe.inheritedAutopayRestrictions({ autopay_paused_until: '2026-12-01T00:00:00Z' }, { autopay_paused_until: '2026-10-01T00:00:00Z' }, NOW)).toEqual({});
     expect(dedupe.inheritedAutopayRestrictions({}, { autopay_paused_until: '2026-01-01T00:00:00Z', autopay_pause_reason: 'old' }, NOW)).toEqual({});
@@ -4283,6 +4293,7 @@ describe('dbLevelMergeConflict (the executor\'s DB-dependent refusals, shared wi
     installDb((table, q) => {
       if (table === 'customers') return sibling;
       if (table === 'customer_properties') return primary;
+      if (table === 'automation_enrollments') return [];
       return artifacts[q.args('where')[0].customer_id] ? { id: 'row-1' } : null;
     });
   }

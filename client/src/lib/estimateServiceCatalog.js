@@ -79,7 +79,7 @@ export const ESTIMATE_SERVICES = [
 
   { key: 'svcTs', plan: true, label: 'Tree and shrub care', group: 'Trees and palms', lines: ['tree_shrub'], details: true,
     say: ['tree and shrub', 'trees and shrubs', 'tree shrub', 'trees', 'shrubs', 'shrub', 'bushes', 'hedges', 'ornamentals', 'landscape beds'],
-    change: { field: 'tsTier', label: 'How many a year?', options: [{ value: 'standard', label: '6', count: 6 }, { value: 'enhanced', label: '9', count: 9 }] },
+    change: { field: 'tsTier', label: 'How many a year?', options: [{ value: 'standard', label: '6', count: 6 }] },
     commercial: { lines: ['commercial_tree_shrub'], change: null } },
   { key: 'svcInjection', plan: true, label: 'Palm injection', group: 'Trees and palms', lines: ['palm_injection'], details: true,
     say: ['palm', 'palms', 'palm injections', 'palm tree', 'palm trees', 'inject the palms'], ask: [PALMS] },

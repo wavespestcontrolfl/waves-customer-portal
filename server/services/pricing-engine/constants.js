@@ -679,16 +679,13 @@ const SHADE_RULES = {
 //     instead of silently pricing zero trees.
 //   - The 6-visit Standard program is the MANDATED default (matches the
 //     "10/10 SWFL Tree & Shrub Protocol" six_x cadence in
-//     server/config/protocols.json). Light (4x, protocol four_x) was
+//     server/config/protocols.json). The office may also sell 4 visits
+//     as four_x (owner 2026-12-22). Light (the old, cheaper 4x) was
 //     RETIRED for new sales 2026-09-24 (hidden: true below) and is priced
-//     only to replay the grandfathered quarterly plan. The 9x Enhanced tier was
-//     retired in v4.5 and UN-RETIRED as an UPSELL (owner directive
-//     2026-07-23): every-6-weeks coverage for heavy-pressure/high-value
-//     landscapes, never auto-recommended — Standard stays the default and
-//     recommendation. Visits 7-9 are lighter foliar insect/disease apps, so
-//     Enhanced material runs 1.25x the Standard annual budget
-//     (enhancedFactor), not 1.5x — fert and Snapshot stay on their own
-//     calendar. The 12x Premium tier REMAINS retired; legacy `premium`
+//     only to replay the grandfathered quarterly plan. The 9x Enhanced tier
+//     is RETIRED for new sales too (owner 2026-12-24, replacing his
+//     2026-07-23 upsell order); it stays here so saved 9x data still prices.
+//     Its material runs 1.25x the Standard annual budget (enhancedFactor). The 12x Premium tier REMAINS retired; legacy `premium`
 //     requests map to `standard` with a warning. See
 //     service-pricing.js#normalizeTreeShrubTier.
 // ============================================================
@@ -717,7 +714,8 @@ const TREE_SHRUB = {
     // includeHiddenTiers anchor call is needed anywhere.
     light:     { label: 'Light', frequency: 4, monthlyFloor: r(22), hidden: true },
     standard:  { label: '6x applications/yr', frequency: 6, monthlyFloor: r(35) },
-    enhanced:  { label: '9x applications/yr', frequency: 9, monthlyFloor: r(48) },
+    // Off new quotes (owner 2026-12-24); hidden the same way as light. Lawn's 9x is a separate table and stays sold.
+    enhanced:  { label: '9x applications/yr', frequency: 9, monthlyFloor: r(48), hidden: true },
     // 4 visits a year, sold by the office only (owner 2026-12-22). Its own key,
     // not a revival of `light`: it carries the full product budget (no
     // lightFactor). officeOnly: staff quoting accepts it, and every public,

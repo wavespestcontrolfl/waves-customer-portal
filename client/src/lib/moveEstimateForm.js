@@ -47,8 +47,8 @@ function movedServices(base, inputs) {
       if (inputs[key] !== undefined && inputs[key] !== null && inputs[key] !== "") form[key] = inputs[key];
     }
   }
-  // A saved retired Tree & Shrub program (4x light) opens as the standard program.
-  if (form.svcTs && !["enhanced", "four_x"].includes(form.tsTier)) form.tsTier = "standard";
+  // A saved retired Tree & Shrub program (4x light, 9x) opens as the standard program.
+  if (form.svcTs && form.tsTier !== "four_x") form.tsTier = "standard";
   return form;
 }
 

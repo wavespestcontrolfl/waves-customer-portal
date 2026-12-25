@@ -35,7 +35,24 @@ const mockResolveLeadForUpdate = jest.fn();
 const mockPreviewBulkLeadUpdate = jest.fn();
 
 jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({
-  messages: { create: (...args) => mockMessagesCreate(...args) },
+  messages: {
+    create: (...args) => mockMessagesCreate(...args),
+    // The streamed form of the same call: each text block arrives in two pieces, then the same message.
+    stream: (...args) => {
+      const listeners = [];
+      return {
+        on: (event, listener) => { if (event === 'text') listeners.push(listener); },
+        finalMessage: async () => {
+          const message = await mockMessagesCreate(...args);
+          for (const { text = '' } of message.content) {
+            const half = Math.ceil(text.length / 2);
+            for (const piece of [text.slice(0, half), text.slice(half)].filter(Boolean)) listeners.forEach(listener => listener(piece));
+          }
+          return message;
+        },
+      };
+    },
+  },
 })));
 
 jest.mock('../models/db', () => jest.fn(() => ({ insert: mockDbInsert })));
@@ -426,6 +443,134 @@ describe('offer_choices on /query', () => {
       expect(body.pendingActions).toHaveLength(1);
       expect(body.response).toBe('The AI sent back an empty reply twice. Ask again. 1 card waits for your Confirm.');
       expect(mockMessagesCreate.mock.calls.at(-1)[0].tool_choice).toEqual({ type: 'none' });
+    });
+  });
+
+  describe('the answer as it is written (answer-stream.js)', () => {
+    const LONG = 'The last visit was on July 9. '.repeat(10).trim();
+    const askStreamed = async (turns, prompt = 'When was the last visit?') => {
+      scriptModelTurns(turns);
+      let type; let lines;
+      await withServer(async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/admin/intelligence-bar/query`, { method: 'POST', body: JSON.stringify({ prompt, context: 'customers' }),
+          headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json', Accept: 'application/x-ndjson, application/json' } });
+        type = res.headers.get('content-type');
+        lines = (await res.text()).trim().split('\n').map(line => JSON.parse(line));
+      });
+      return { type, lines };
+    };
+    const written = lines => lines.filter(line => line.text).map(line => line.text).join('');
+
+    test('the words come first; the last line is the same reply a client without streaming gets', async () => {
+      const { type, lines } = await askStreamed([[{ type: 'text', text: LONG }]]);
+      expect(type).toContain('application/x-ndjson');
+      expect(lines.length).toBeGreaterThan(2);
+      expect(written(lines)).toBe(LONG);
+      scriptModelTurns([[{ type: 'text', text: LONG }]]);
+      await withServer(async (baseUrl) => {
+        const plain = await postQuery(baseUrl, { prompt: 'When was the last visit?', context: 'customers' });
+        expect(lines.at(-1)).toEqual({ status: 200, body: plain.body });
+      });
+    });
+
+    test('a notice added after the model finished is in the last line, which replaces the words shown', async () => {
+      const claim = `${LONG} It is awaiting your Confirm on the card below.`;
+      const { lines } = await askStreamed([[{ type: 'text', text: claim }]]);
+      expect(written(lines)).toBe(claim);
+      expect(lines.at(-1).body.response).toContain("didn't create a confirmation card");
+    });
+
+    test('words before a step are held back when short and taken back when long; the server mark is never shown', async () => {
+      const short = await askStreamed([[{ type: 'text', text: 'Let me look.' }, lookup()], [{ type: 'text', text: LONG }]]);
+      expect(written(short.lines)).toBe(LONG);
+      expect(short.lines.some(line => line.reset)).toBe(false);
+      const long = await askStreamed([[{ type: 'text', text: `${LONG} I will look.` }, lookup()], [{ type: 'text', text: 'Done.' }]]);
+      expect(written(long.lines.slice(long.lines.findIndex(line => line.reset)))).toBe('Done.');
+      const card = await askStreamed([[{ type: 'text', text: 'CARDS_FINISH_THIS' },
+        { type: 'tool_use', id: 'tu_write', name: 'update_customer', input: { customer_id: 'c1', updates: { city: 'Venice' } } }]], 'Set the city');
+      expect(JSON.stringify(card.lines)).not.toContain('CARDS_FINISH_THIS');
+      expect((card.lines.at(-1).body || card.lines.at(-1)).pendingActions).toHaveLength(1);
+    });
+
+    test('the model failing after words were shown still gets the plain failure answer as the last line', async () => {
+      const Sdk = require('@anthropic-ai/sdk');
+      Sdk.mockImplementationOnce(() => ({ messages: { stream: () => {
+        let listener;
+        return { on: (event, fn) => { if (event === 'text') listener = fn; },
+          finalMessage: async () => { listener(LONG); throw Object.assign(new Error('Overloaded'), { status: 529 }); } };
+      } } }));
+      const { lines } = await askStreamed([]);
+      expect(lines[0].text).toBe(LONG);
+      expect(lines.at(-1)).toMatchObject({ status: 200, body: { modelFailure: expect.anything() } });
+      expect(lines.at(-1).body.response).not.toContain(LONG);
+    });
+
+    test.each(['application/x-ndjson', 'application/json'])('a cut-off turn runs none of its calls (%s): no card, no save, and the bar asks once more', async (Accept) => {
+      scriptModelTurns([[]]);
+      mockMessagesCreate.mockReset()
+        .mockResolvedValueOnce({ stop_reason: 'max_tokens', usage: {}, content: [
+          { type: 'tool_use', id: 'tu_1', name: 'update_customer', input: { customer_id: 'c1', updates: { city: 'Venice' } } },
+          { type: 'tool_use', id: 'tu_2', name: 'update_customer', input: { customer_id: 'c1', updates: {} } }] })
+        .mockResolvedValue({ stop_reason: 'end_turn', usage: {}, content: [{ type: 'text', text: 'That was too long. Ask for one change at a time.' }] });
+      let body;
+      await withServer(async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/admin/intelligence-bar/query`, { method: 'POST', body: JSON.stringify({ prompt: 'Change both', context: 'customers' }),
+          headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json', Accept } });
+        const last = JSON.parse((await res.text()).trim().split('\n').at(-1));
+        body = last.body || last;
+      });
+      expect(mockCreatePendingAction).not.toHaveBeenCalled();
+      expect(body.pendingActions || []).toHaveLength(0);
+      expect(body.response).toBe('That was too long. Ask for one change at a time.');
+      expect(mockMessagesCreate).toHaveBeenCalledTimes(2);
+    });
+
+    test('a refusal before any words is an ordinary reply with its own status', async () => {
+      await withServer(async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/admin/intelligence-bar/query`, { method: 'POST', body: JSON.stringify({ prompt: ' ' }),
+          headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json', Accept: 'application/x-ndjson' } });
+        expect(res.status).toBe(400);
+        expect(res.headers.get('content-type')).toContain('application/json');
+      });
+    });
+  });
+
+  describe('a card that says it all ends the question (card-ending.js)', () => {
+    const write = { type: 'tool_use', id: 'tu_write', name: 'update_customer', input: { customer_id: 'c1', updates: { city: 'Venice' } } };
+    const mark = { type: 'text', text: 'CARDS_FINISH_THIS' };
+    const closing = [{ type: 'text', text: 'The model closed it.' }];
+    const ask = async (turns) => {
+      scriptModelTurns(turns);
+      let body;
+      await withServer(async (baseUrl) => { ({ body } = await postQuery(baseUrl, { prompt: 'Set the city', context: 'customers' })); });
+      return { body, turns: mockMessagesCreate.mock.calls.length };
+    };
+
+    test('one AI turn: the card and fixed words, and the card still waits for its Confirm', async () => {
+      const { body, turns } = await ask([[mark, write], closing]);
+      expect(turns).toBe(1);
+      expect(body.response).toBe('Check the card, then tap Confirm.');
+      expect(body.pendingActions).toHaveLength(1);
+      expect(body.conversationHistory.at(-1).content).toContain('Check the card, then tap Confirm.');
+      expect(mockClaimForConfirm).not.toHaveBeenCalled();
+    });
+
+    test('no mark, or a lookup beside the card: the closing turn runs as before', async () => {
+      expect(await ask([[write], closing])).toMatchObject({ turns: 2, body: { response: 'The model closed it.' } });
+      expect(await ask([[mark, write, lookup()], closing])).toMatchObject({ turns: 2, body: { response: 'The model closed it.' } });
+    });
+
+    test('a card that was refused is explained by the model, never by the fixed words', async () => {
+      mockCreatePendingAction.mockRejectedValue(new Error('Synthetic refusal'));
+      const { body, turns } = await ask([[mark, write], closing]);
+      expect(turns).toBe(2);
+      expect(body.response).toBe('The model closed it.');
+      expect(body.pendingActions).toHaveLength(0);
+    });
+
+    test('the mark never reaches the operator', async () => {
+      const { body } = await ask([[{ type: 'text', text: 'CARDS_FINISH_THIS\nNothing to change.' }]]);
+      expect(body.response).toBe('Nothing to change.');
     });
   });
 

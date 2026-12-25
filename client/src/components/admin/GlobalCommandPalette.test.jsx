@@ -1666,3 +1666,88 @@ it('skips the admin-only threads and tasks probes when opened by a technician', 
   await screen.findByLabelText('Ask Waves AI');
   expect(fetchMock.mock.calls.some(([url]) => /\/intelligence-bar\/(threads\/latest|tasks)/.test(String(url)))).toBe(false);
 });
+
+describe('the answer as it is written, and the named customer (AskCustomerCard.jsx, askStream.js)', () => {
+  const person = { customer_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Synthetic Person', phone: null, today: [], last_visit: null, last_bill: null };
+  // A reply the test writes line by line.
+  function streamed() {
+    let push; let finish;
+    const chunks = []; const waiting = [];
+    const next = () => new Promise((resolve) => { chunks.length ? resolve(chunks.shift()) : waiting.push(resolve); });
+    const put = (chunk) => { waiting.length ? waiting.shift()(chunk) : chunks.push(chunk); };
+    push = (part) => put({ done: false, value: new TextEncoder().encode(`${JSON.stringify(part)}\n`) });
+    finish = () => put({ done: true });
+    return { push, finish, response: { ok: true, status: 200, headers: new Map([['Content-Type', 'application/x-ndjson']]), body: { getReader: () => ({ read: next }) } } };
+  }
+  const serve = (found, reply) => fetchMock.mockImplementation(async (url) => {
+    if (url.endsWith('/customer-card')) return ok(found);
+    if (url.endsWith('/query')) return reply;
+    if (url.includes('/threads/latest')) return ok({ thread: null });
+    return ok({ actions: [], tasks: [], threads: [] });
+  });
+
+  const cardReads = () => fetchMock.mock.calls.filter(([url]) => url.endsWith('/customer-card')).map(([, options]) => JSON.parse(options.body));
+
+  it('shows the card and the words while the question runs, then keeps the saved reply', async () => {
+    const stream = streamed();
+    serve({ card: person }, stream.response);
+    await mount();
+    submit('What did we do at Synthetic Person?');
+    expect(await screen.findByRole('region', { name: 'Synthetic Person' })).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Thinking' })).toBeInTheDocument();
+    await act(async () => stream.push({ text: 'Gel bait on Jul 9' }));
+    expect(await screen.findByText('Gel bait on Jul 9')).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Thinking' })).toBeNull();
+    await act(async () => { stream.push({ status: 200, body: { response: 'Gel bait on Jul 9. Notice added.', conversationHistory: [] } }); stream.finish(); });
+    expect(await screen.findByText('Gel bait on Jul 9. Notice added.')).toBeInTheDocument();
+    expect(screen.queryByText('Gel bait on Jul 9')).toBeNull();
+    expect(screen.getByRole('region', { name: 'Synthetic Person' })).toBeInTheDocument();
+  });
+
+  it('a dropped connection keeps the question and its request key, so asking again never runs it twice', async () => {
+    const stream = streamed();
+    serve({}, stream.response);
+    await mount();
+    submit('Text them we are on our way');
+    await act(async () => { stream.push({ text: 'Half an ans' }); stream.finish(); });
+    expect(await screen.findByText(/The connection dropped/)).toBeInTheDocument();
+    expect(screen.queryByText('Half an ans')).toBeNull();
+    serve({}, ok({ response: 'The saved answer', conversationHistory: [] }));
+    fireEvent.keyDown(screen.getByLabelText('Ask Waves AI'), { key: 'Enter' });
+    expect(await screen.findByText('The saved answer')).toBeInTheDocument();
+    const keys = fetchMock.mock.calls.filter(([url]) => url.endsWith('/query')).map(([, options]) => JSON.parse(options.body).request_key);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
+  });
+
+  it('a failed question takes its customer off the screen', async () => {
+    serve({ card: person }, { ok: false, status: 500, json: async () => ({ error: 'down' }) });
+    await mount();
+    submit('What did we do at Synthetic Person?');
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/query'))).toBe(true));
+    await waitFor(() => expect(screen.queryByRole('status', { name: 'Thinking' })).toBeNull());
+    expect(screen.queryByRole('region', { name: 'Synthetic Person' })).toBeNull();
+  });
+
+  it('a person picked after the answer gets their card, and nothing is asked again', async () => {
+    serve({ choices: [{ customer_id: 'one', name: 'Alex Sample', address: '1 Test Way' }, { customer_id: 'two', name: 'Alec Sample', address: '' }] },
+      ok({ response: 'I found no one by that name.', conversationHistory: [] }));
+    await mount();
+    submit('When was Alix last sprayed?');
+    const name = await screen.findByRole('button', { name: /Alex Sample/ });
+    serve({ card: person }, ok({}));
+    fireEvent.change(screen.getByLabelText('Ask Waves AI'), { target: { value: 'My next question' } });
+    fireEvent.click(name);
+    expect(await screen.findByRole('region', { name: 'Synthetic Person' })).toBeInTheDocument();
+    expect(cardReads().at(-1)).toEqual({ customer_id: 'one' });
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/query'))).toHaveLength(1);
+    expect(screen.getByLabelText('Ask Waves AI')).toHaveValue('My next question');
+  });
+
+  it('a reply that already changed something reads the card again', async () => {
+    serve({ card: person }, ok({ response: 'Done.', taskId: 'task-a', taskState: 'completed', receipts: [{ id: 'r1', tool: 'update_customer', outcome: 'success' }], pendingActions: [], conversationHistory: [] }));
+    await mount();
+    submit('Change the phone for Synthetic Person');
+    await waitFor(() => expect(cardReads()).toHaveLength(2));
+  });
+});

@@ -86,10 +86,10 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
     const map = await mapped({ stations: slice.stations, nextStationNumberByProgram: slice.nextStationNumberByProgram, image: moved });
     expect(map.stations.map((station) => [map.stationPhoto.pins[station.id].cx, map.stationPhoto.pins[station.id].cy, station.staleMark])).toEqual([[0.3, 0.5, false], [0.6, 0.95, false]]);
     expect(map.stations.some((station) => 'savedImage' in station)).toBe(false);
-    // Another home: neither the photo nor its pins.
+    // Another home, or a photo that can't be loaded: neither the photo nor its pins.
     const away = { ...image, center: { lat: 27.4405, lng: -82.46 } };
     const other = await require('../services/termite-stations').loadStationsForPropertyMap(trx, customerId, away);
-    expect((await mapped({ stations: other.stations, nextStationNumberByProgram: other.nextStationNumberByProgram, image: away })).stationPhoto).toBeNull();
+    expect((await mapped({ stations: other.stations, nextStationNumberByProgram: other.nextStationNumberByProgram, image: away }))).toMatchObject({ stationPhoto: null, stations: [{ geometryImage: null, staleMark: true }, { geometryImage: null, staleMark: true }] });
   });
 
   test('the technician\'s arrangement replaces the plan and keeps its photo', async () => {
@@ -202,10 +202,13 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
       expect(result('We installed two bait stations. The stations will be checked every quarter.').bodySource).toBe('technician_report');
       expect(result('We inspected the outside walls in 2026. We installed 2 bait stations.').bodySource).toBe('technician_report');
       for (const wrong of ['We found heavy activity at the stations.', 'We checked 2 bait stations and all is well.', 'All stations were inspected.', 'We installed 8 bait stations.', 'We installed eight new rodent bait stations.',
-        'We installed bait stations around the house, 8 in total.', 'Bait stations installed: 8.', 'We installed 2 bait stations. We checked them all.', 'We installed 2 bait stations. All were checked.', 'We installed 2 bait stations. No activity was found in the stations.', 'No bait stations were installed.', 'We serviced 2 exterior rodent bait stations.',
+        'We installed bait stations around the house, 8 in total.', 'Bait stations installed: 8.', 'We installed 2 bait stations. We checked them all.', 'We installed 2 bait stations. All were checked.', 'We installed 2 bait stations. No activity was found in the stations.', 'No bait stations were installed.', 'We were unable to install the bait stations today.', 'We will install the bait stations next week.', 'We couldn’t get the bait stations installed.', 'Thank you for having us today.', 'We serviced 2 exterior rodent bait stations.',
         'We installed 2 bait stations. All bait was intact, with no consumption.']) {
         expect(result(wrong)).toEqual(copy.todaysResult);
       }
+      // Termites seen in the mulch are said as recorded, not as feeding at a station put in today.
+      const seenLive = StationPlan.reportSnapshot({ ...facts, projectType: 'termite_bait_station', values: { stations_checked: '2', termite_activity: 'Active termites present' } }, sent);
+      expect(seenLive.findings.find((item) => item.fieldKey === 'termite_activity').customerValueLabel).toBe('Active termites present');
       // One written for a pest visit finished with it stays on that visit's report.
       expect(result(own, { body: { finishedWith: 'pest' } })).toEqual(copy.todaysResult);
       // Any other visit's is built as always.
@@ -246,10 +249,13 @@ test('a customer map shows our photo only when the stations were placed on it', 
 
 test('after an address change the old home\'s photo and pins are not shown as the new one\'s', async () => {
   const stationRows = [{ id: 1, program: 'rodent', station_number: 1, is_active: true, geometry_image: spot(0.4) }];
-  const context = buildStationMapCurrentContext({
-    stationRows, satelliteMap: { available: true, live: { url: 'live.png' } }, imageContext: { ...image, center: { lat: 27.5, lng: -82.46 } }, photos: await photosByProgram(stationRows), program: 'rodent',
+  const photos = await photosByProgram(stationRows);
+  const context = (lat, over = photos) => buildStationMapCurrentContext({
+    stationRows, satelliteMap: { available: true, live: { url: 'live.png' } }, imageContext: { ...image, center: { lat, lng: -82.46 } }, photos: over, program: 'rodent',
   });
-  expect(context.available).toBe(false);
+  expect(context(27.44).available).toBe(true);
+  // Across town, next door, and here with a photo that would not load: no pin is moved to Google's picture.
+  expect([context(27.5), context(27.4402), context(27.44, { rodent: null })].map((map) => map.available)).toEqual([false, false, false]);
 });
 
 test('the report of the visit that installed the stations says installed', () => {

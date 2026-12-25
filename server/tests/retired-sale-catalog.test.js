@@ -18,9 +18,10 @@ const {
 const constants = require('../services/pricing-engine/constants');
 
 describe('RETIRED_SALE_SERVICE_KEYS', () => {
-  test('contains tree_shrub_quarterly, lawn_care_quarterly, german_roach_initial, and lawn_care_recurring', () => {
+  test('contains tree_shrub_quarterly, tree_shrub_6week, lawn_care_quarterly, german_roach_initial, and lawn_care_recurring', () => {
     expect([...RETIRED_SALE_SERVICE_KEYS]).toEqual([
       'tree_shrub_quarterly',
+      'tree_shrub_6week',
       'lawn_care_quarterly',
       'german_roach_initial',
       'lawn_care_recurring',
@@ -53,16 +54,16 @@ describe('RETIRED_SALE_SERVICE_KEYS', () => {
 });
 
 describe('isRetiredTreeShrubTier', () => {
-  test('light (hidden) and premium (removed alias) are retired', () => {
+  test('light and enhanced (hidden) and premium (removed alias) are retired', () => {
     expect(isRetiredTreeShrubTier('light')).toBe(true);
     expect(isRetiredTreeShrubTier('LIGHT')).toBe(true);
     expect(isRetiredTreeShrubTier(' light ')).toBe(true);
     expect(isRetiredTreeShrubTier('premium')).toBe(true);
+    expect(isRetiredTreeShrubTier('enhanced')).toBe(true);
   });
 
-  test('the sold tiers are not retired', () => {
+  test('the sold tier is not retired', () => {
     expect(isRetiredTreeShrubTier('standard')).toBe(false);
-    expect(isRetiredTreeShrubTier('enhanced')).toBe(false);
   });
 
   test('an unknown value is not "retired" (it was never a tier at all)', () => {
@@ -91,15 +92,15 @@ describe('four_x is office only', () => {
   });
 
   test('no other key becomes quotable by staff', () => {
-    expect(['standard', 'enhanced', 'light', 'premium', 'gold', '', undefined, ['four_x'], '__proto__'].filter(isStaffTreeShrubTier)).toEqual(['standard', 'enhanced']);
+    expect(['standard', 'enhanced', 'light', 'premium', 'gold', '', undefined, ['four_x'], '__proto__'].filter(isStaffTreeShrubTier)).toEqual(['standard']);
     expect(['standard', 'enhanced', 'light', 'premium', ['four_x'], '__proto__'].filter(isOfficeOnlyTreeShrubTier)).toEqual([]);
   });
 });
 
 describe('isSellableTreeShrubTier', () => {
-  test('only the sold tiers are sellable', () => {
+  test('only the sold tier is sellable', () => {
     expect(isSellableTreeShrubTier('standard')).toBe(true);
-    expect(isSellableTreeShrubTier('enhanced')).toBe(true);
+    expect(isSellableTreeShrubTier('enhanced')).toBe(false);
     expect(isSellableTreeShrubTier(' Standard ')).toBe(true);
     expect(isSellableTreeShrubTier('light')).toBe(false);
     expect(isSellableTreeShrubTier('premium')).toBe(false);
@@ -139,10 +140,18 @@ describe('retiredSaleKeyForLabel — free-text labels', () => {
     }
   });
 
+  test('a 9-visit shrub label is the retired 6-week row; lawn 9x is not (owner 2026-12-24)', () => {
+    for (const label of ['Every 6 Weeks Tree & Shrub Care', 'Tree & Shrub (9 visits)', 'T&S 9x', 'Tree & Shrub Care (Enhanced)', 'Trees and Shrubs every 42 days']) {
+      expect(retiredSaleKeyForLabel(label)).toBe('tree_shrub_6week');
+      expect(labelMayNameRetiredSale(label)).toBe(true);
+    }
+    expect(retiredSaleKeyForLabel('Lawn Care (9 visits)')).toBeNull();
+  });
+
   test('a current-cadence label or another family is not the retired row', () => {
     for (const label of [
       'Bi-Monthly Trees & Shrubs',
-      'Every 6 Weeks Tree & Shrub Care',
+      'Tree & Shrub Care (6x)',
       'Quarterly Pest Control',
       'Trees & Shrubs',
       'Enhanced Lawn Care (9x)',
@@ -171,8 +180,14 @@ describe('retiredSaleKeyForLabel — free-text labels', () => {
   });
 });
 
+test('"9 apps" is the retired 9-visit shrub plan, and lawn at 9 is not', () => {
+  const { retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
+  expect(retiredSaleKeyForLabel('Tree & Shrub Care, 9 apps')).toBe('tree_shrub_6week');
+  expect(retiredSaleKeyForLabel('Lawn Care, 9 apps')).toBeNull();
+});
+
 describe('client mirror of the label matcher (codex r30)', () => {
-  test('client/src/constants/retiredSaleLabels.js carries the same five regexes', () => {
+  test('client/src/constants/retiredSaleLabels.js carries the same regexes', () => {
     const fs = require('fs');
     const path = require('path');
     const read = (file) => fs.readFileSync(path.join(__dirname, '..', '..', file), 'utf8');
@@ -182,6 +197,7 @@ describe('client mirror of the label matcher (codex r30)', () => {
     for (const name of [
       'TREE_SHRUB_LABEL_RE',
       'QUARTERLY_CADENCE_RE',
+      'NINE_VISIT_CADENCE_RE',
       'LIGHT_TIER_RE',
       'LAWN_CARE_LABEL_RE',
       'BIMONTHLY_CADENCE_RE',

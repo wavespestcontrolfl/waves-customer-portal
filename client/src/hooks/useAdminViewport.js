@@ -8,8 +8,7 @@ import { useEffect } from "react";
  *
  * --admin-vh is the LAYOUT-TOP → VISUAL-BOTTOM extent (offsetTop + height),
  * NOT the bare visual height: every consumer (.admin-shell-v2 / .admin-main
- * heights in AdminLayoutV2, .admin-auth-page min-height in index.css) is
- * anchored at layout y=0 with overflow hidden, so when iOS PANS the visual
+ * heights in AdminLayoutV2) is anchored at layout y=0 with overflow hidden, so when iOS PANS the visual
  * viewport down to keep a lower focused field visible (offsetTop > 0), a
  * bare-height extent would leave the bottom offsetTop px of the visible
  * range outside the shell and clip the focused form content.
@@ -51,7 +50,7 @@ export function syncAdminViewportVars() {
   // document y=0, so that scroll lifted its bottom edge off the keyboard and
   // left blank page below it. --admin-shell-vh adds the document scroll while
   // the keyboard is up, bounded by the keyboard height. Only the shell uses
-  // it: fixed panels and the auth pages keep --admin-vh.
+  // it: fixed panels keep --admin-vh, and the auth pages follow neither.
   const pageTop = usable && Number.isFinite(vv.pageTop) ? vv.pageTop : window.scrollY + offsetTop;
   const documentScroll = keyboardOpen
     ? Math.min(Math.max(0, pageTop - offsetTop), layoutH - height)

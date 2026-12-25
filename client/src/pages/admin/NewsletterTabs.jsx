@@ -35,7 +35,7 @@ import { Exhibit } from "../../components/dashboard/exhibits";
 import { MIN_BASE } from "../../lib/chartHeadlines";
 import { newsletterHeadline } from "../../lib/salesHeadlines";
 import { formatETDate } from "../../lib/timezone";
-import { CHART_PRIMARY, CHART_PRIOR, CHART_WAITING, CHART_WARN, SplitBar } from "../../components/dashboard/chartPrimitives";
+import { BarList, CHART_PRIMARY, CHART_PRIOR, CHART_WAITING, CHART_WARN, ChartFigures, SplitBar } from "../../components/dashboard/chartPrimitives";
 import { SectionCreateButton } from "../../components/admin/AdminMobileActionSlot";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function formatEtDateTime(value) {
@@ -219,158 +219,18 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
   }, [fresh, sendsData]);
   const shown = fresh ? sendsData || lastLoaded : null;
   const sends = shown?.sends || [];
-  const aggregate = shown?.aggregate;
   const loading = !fresh || (sendsLoading && !shown);
   const readFailed = fresh && !sendsLoading && !sendsData;
-  // Per-send variant breakdown (a vs b counts) — fetched lazily when the
-  // operator expands an A/B row, then cached.
-  const [variantStats, setVariantStats] = useState({});
-  const [expandedId, setExpandedId] = useState(null);
-  // Per-send quiz-results panel — fetched lazily when the operator expands a
-  // quiz row, then cached. Independent of the A/B panel (a send can have both).
-  const [quizResults, setQuizResults] = useState({});
-  const [quizOpenId, setQuizOpenId] = useState(null);
-  const [feedbackResults, setFeedbackResults] = useState({});
-  const [feedbackOpenId, setFeedbackOpenId] = useState(null);
+  // The campaign whose record is open. It is found in the list on every read, so its figures stay current.
+  const [recordId, setRecordId] = useState(null);
+  const record = recordId && sends.find((send) => send.id === recordId);
   const { cancelSchedule, deleteDraft, resumeSend, dialog } = useSendActions(sends, onRefresh);
-
-  // Toggle the A/B breakdown panel. First open lazy-loads /sends/:id (the
-  // detail endpoint includes variantStats); subsequent toggles read from
-  // the cache. A failed read is cached as { error: true }, so the panel
-  // shows it with a retry (retry=true re-reads without toggling), and
-  // reopening a failed panel reads again. The feedback and quiz panels
-  // below work the same way.
-  const toggleVariants = async (id, retry = false) => {
-    if (!retry) {
-      if (expandedId === id) {
-        setExpandedId(null);
-        return;
-      }
-      setExpandedId(id);
-      if (variantStats[id] && !variantStats[id].error) return;
-    }
-    setVariantStats((prev) => ({ ...prev, [id]: undefined }));
-    try {
-      const d = await adminFetch(`/admin/newsletter/sends/${id}`);
-      setVariantStats((prev) => ({ ...prev, [id]: d.variantStats || {} }));
-    } catch {
-      setVariantStats((prev) => ({ ...prev, [id]: { error: true } }));
-    }
-  };
-
-  // Toggle the reaction-feedback panel. First open lazy-loads /sends/:id
-  // (the detail endpoint includes the 👍/😐/👎 rollup); subsequent toggles
-  // read from the cache.
-  const toggleFeedback = async (id, retry = false) => {
-    if (!retry) {
-      if (feedbackOpenId === id) {
-        setFeedbackOpenId(null);
-        return;
-      }
-      setFeedbackOpenId(id);
-      if (feedbackResults[id] && !feedbackResults[id].error) return;
-    }
-    setFeedbackResults((prev) => ({ ...prev, [id]: undefined }));
-    try {
-      const d = await adminFetch(`/admin/newsletter/sends/${id}`);
-      setFeedbackResults((prev) => ({
-        ...prev,
-        [id]: {
-          feedback: d.feedback || null,
-        },
-      }));
-    } catch {
-      setFeedbackResults((prev) => ({
-        ...prev,
-        [id]: {
-          error: true,
-        },
-      }));
-    }
-  };
-
-  // Toggle the quiz-results panel. First open lazy-loads the aggregated answer
-  // breakdown; subsequent toggles read from the cache.
-  const toggleQuiz = async (id, retry = false) => {
-    if (!retry) {
-      if (quizOpenId === id) {
-        setQuizOpenId(null);
-        return;
-      }
-      setQuizOpenId(id);
-      if (quizResults[id] && !quizResults[id].error) return;
-    }
-    setQuizResults((prev) => ({ ...prev, [id]: undefined }));
-    try {
-      const d = await adminFetch(`/admin/newsletter/sends/${id}/quiz-results`);
-      setQuizResults((prev) => ({
-        ...prev,
-        [id]: d,
-      }));
-    } catch {
-      setQuizResults((prev) => ({
-        ...prev,
-        [id]: {
-          error: true,
-        },
-      }));
-    }
-  };
   return (
     <UiSurface density="comfortable" className="space-y-4">
       {dialog}
+      {record && <CampaignRecord key={record.id} send={record} onClose={() => setRecordId(null)} />}
       <Card className="p-0 overflow-hidden">
-        {" "}
-        <div className="flex items-center justify-between p-4 border-b border-hairline border-zinc-200 flex-wrap gap-2">
-          {" "}
-          <div>
-            {" "}
-            <h3 className="text-16 font-medium text-zinc-900">
-              Past sends
-            </h3>{" "}
-          </div>{" "}
-          <span className="text-ui-body text-ink-tertiary u-nums">
-            {sends.length} campaign{sends.length === 1 ? "" : "s"}
-          </span>{" "}
-        </div>
-        {aggregate && aggregate.campaignCount > 0 && (
-          <div className="border-b border-hairline border-zinc-200">
-            <OpenRates sends={sends} />
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-px bg-zinc-200">
-              <AggStat
-                label="Delivery"
-                value={pctLabel(aggregate.rates.deliveryRate)}
-              />
-              <AggStat
-                label="Open"
-                value={pctLabel(aggregate.rates.openRate)}
-              />
-              <AggStat
-                label="Click"
-                value={pctLabel(aggregate.rates.clickRate)}
-              />
-              <AggStat
-                label="Bounce"
-                value={pctLabel(aggregate.rates.bounceRate)}
-                alert={aggregate.rates.bounceRate > 0.02}
-              />
-              <AggStat
-                label="Unsub"
-                value={pctLabel(aggregate.rates.unsubscribeRate)}
-              />
-              <AggStat
-                label="Complaint"
-                value={pctLabel(aggregate.rates.complaintRate)}
-                alert={aggregate.rates.complaintRate > 0.001}
-              />
-            </div>
-            <p className="text-ui-body text-ink-tertiary px-4 py-1.5 u-nums">
-              Pooled across {aggregate.campaignCount} sent campaign
-              {aggregate.campaignCount === 1 ? "" : "s"} · open/click over
-              delivered, bounce over recipients
-            </p>
-          </div>
-        )}
+        <OpenRates sends={sends} />
         {readFailed && shown && (
           <ActionFeedback error onRetry={onRefresh} className="mx-4 mt-3">
             Campaigns could not be refreshed. This list may be out of date.
@@ -390,197 +250,134 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
             No campaigns yet.
           </div>
         ) : (
-          <div className="space-y-0">
-            {sends.map((s) => {
-              const pct = s.recipient_count
-                ? Math.round((s.delivered_count / s.recipient_count) * 100)
-                : 0;
-              const isAb = !!s.subject_b;
-              const isOpen = expandedId === s.id;
-              const hasQuiz = s.has_quiz === true;
-              const quizIsOpen = quizOpenId === s.id;
-              return (
-                <div
-                  key={s.id}
-                  className="border-b border-hairline border-zinc-200"
-                >
-                  {" "}
-                  <div className="px-4 py-3 flex flex-col lg:flex-row lg:items-start gap-3 lg:gap-4">
-                    {" "}
-                    <div className="flex-1 min-w-0">
-                      {" "}
-                      <div className="flex items-center gap-2 mb-1 flex-wrap">
-                        {" "}
-                        <span className="text-14 font-medium text-zinc-900 truncate">
-                          {s.subject}
-                        </span>
-                        {isAb && (
-                          <Button
-                            type="button"
-                            onClick={() => toggleVariants(s.id)}
-                            className=""
-                            title={
-                              isOpen
-                                ? "Hide A/B breakdown"
-                                : "Show A/B breakdown"
-                            }
-                            variant="ghost"
-                            aria-label={
-                              isOpen
-                                ? "Hide A/B breakdown"
-                                : "Show A/B breakdown"
-                            }
-                          >
-                            A/B {isOpen ? "▾" : "▸"}
-                          </Button>
-                        )}
-                        {hasQuiz && s.status === "sent" && (
-                          <Button
-                            type="button"
-                            onClick={() => toggleQuiz(s.id)}
-                            className=""
-                            title={
-                              quizIsOpen
-                                ? "Hide quiz results"
-                                : "Show quiz results"
-                            }
-                            variant="ghost"
-                            aria-label={
-                              quizIsOpen
-                                ? "Hide quiz results"
-                                : "Show quiz results"
-                            }
-                          >
-                            Quiz {quizIsOpen ? "▾" : "▸"}
-                          </Button>
-                        )}
-                        {s.status === "sent" && (
-                          <Button
-                            type="button"
-                            onClick={() => toggleFeedback(s.id)}
-                            className=""
-                            title={
-                              feedbackOpenId === s.id
-                                ? "Hide reader feedback"
-                                : "Show reader feedback"
-                            }
-                            variant="ghost"
-                            aria-label={
-                              feedbackOpenId === s.id
-                                ? "Hide reader feedback"
-                                : "Show reader feedback"
-                            }
-                          >
-                            Feedback {feedbackOpenId === s.id ? "▾" : "▸"}
-                          </Button>
-                        )}
-                        {s.segment_filter && (
-                          <Badge tone="neutral">Segmented</Badge>
-                        )}
-                        <StatusChip status={s.status} />{" "}
-                      </div>{" "}
-                      <div className="text-ui-body text-ink-tertiary">
-                        {s.created_by_name || "Admin"} ·{" "}
-                        {s.status === "scheduled" && s.scheduled_for
-                          ? `scheduled for ${formatEtDateTime(s.scheduled_for)}`
-                          : s.sent_at
-                            ? formatEtDateTime(s.sent_at)
-                            : "draft (not sent)"}
-                      </div>
-                      {isAb && (
-                        <div className="text-ui-body text-ink-tertiary mt-0.5 truncate">
-                          B: {s.subject_b}
-                        </div>
-                      )}
-                    </div>{" "}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:flex lg:items-center gap-3 lg:gap-5 text-ui-body flex-shrink-0">
-                      {s.status === "draft" && (
-                        <Button
-                          type="button"
-                          onClick={() => deleteDraft(s.id)}
-                          className="max-lg:col-span-full max-lg:justify-self-start"
-                          variant="ghost"
-                        >
-                          Delete
-                        </Button>
-                      )}
-                      {(s.status === "failed" || s.sending_stale || (s.status === "sent" && s.correctable)) && (
-                        <Button
-                          type="button"
-                          onClick={() => resumeSend(s)}
-                          className="max-lg:col-span-full max-lg:justify-self-start"
-                        >
-                          {s.sending_stale ? "Recover stalled send" : "Resume"}
-                        </Button>
-                      )}
-                      {s.status === "scheduled" ? (
-                        <Button
-                          type="button"
-                          onClick={() => cancelSchedule(s.id)}
-                          className="max-lg:col-span-full max-lg:justify-self-start"
-                          variant="ghost"
-                        >
-                          Cancel schedule
-                        </Button>
-                      ) : (
-                        <>
-                          {" "}
-                          <Stat
-                            label="Sent"
-                            value={s.recipient_count || 0}
-                          />{" "}
-                          <Stat
-                            label="Delivered"
-                            value={`${s.delivered_count || 0} (${pct}%)`}
-                          />{" "}
-                          <Stat
-                            label="Open"
-                            value={pctLabel(s.rates?.openRate)}
-                          />{" "}
-                          <Stat
-                            label="Click"
-                            value={pctLabel(s.rates?.clickRate)}
-                          />{" "}
-                          <Stat
-                            label="Bounced"
-                            value={s.bounced_count || 0}
-                            alert={s.bounced_count > 0}
-                          />{" "}
-                          <Stat
-                            label="Unsub"
-                            value={s.unsubscribed_count || 0}
-                          />{" "}
-                        </>
-                      )}
-                    </div>{" "}
-                  </div>
-                  {isAb && isOpen && (
-                    <VariantBreakdown
-                      stats={variantStats[s.id]}
-                      subjectA={s.subject}
-                      subjectB={s.subject_b}
-                      onRetry={() => toggleVariants(s.id, true)}
-                    />
-                  )}
-                  {hasQuiz && quizIsOpen && (
-                    <QuizResultsBreakdown
-                      data={quizResults[s.id]}
-                      onRetry={() => toggleQuiz(s.id, true)}
-                    />
-                  )}
-                  {feedbackOpenId === s.id && (
-                    <FeedbackBreakdown
-                      data={feedbackResults[s.id]}
-                      onRetry={() => toggleFeedback(s.id, true)}
-                    />
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          <ul className="m-0 list-none p-0">
+            {sends.map((s) => (
+              <CampaignRow key={s.id} send={s}
+                onOpen={(event) => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  setRecordId(s.id);
+                }}
+                onDelete={() => deleteDraft(s.id)} onResume={() => resumeSend(s)} onCancel={() => cancelSchedule(s.id)}
+              />
+            ))}
+          </ul>
         )}
       </Card>
     </UiSurface>
+  );
+}
+
+// Over 2% of a send bounced, or over 0.1% of it was marked as spam: the two rates that put the sending address
+// at risk. A handful of addresses says nothing about a rate.
+const manyBounced = (s) => s.recipient_count >= MIN_BASE && s.rates?.bounceRate > 0.02;
+const manySpam = (s) => s.delivered_count >= MIN_BASE && s.rates?.complaintRate > 0.001;
+const sendDay = (at) => formatETDate(at, { month: "short", day: "numeric", year: "numeric" });
+// What a campaign's row says under its subject: where it stands, or when it went out and how many opened it
+// (as a count when the send was too small for a rate). A red fact is one that needs a look.
+function sendFacts(s) {
+  if (s.sending_stale) return [{ text: "Stalled", alert: true }];
+  if (s.status === "sending") return [{ text: "Sending…" }];
+  if (s.status === "failed") return [{ text: "Failed", alert: true }];
+  if (s.status === "scheduled") return [{ text: s.scheduled_for ? `Scheduled for ${formatEtDateTime(s.scheduled_for)}` : "Scheduled" }];
+  // A draft says when it was drafted, so an old one can be told from the current one.
+  if (s.status === "draft") return [{ text: "Draft" }, s.created_at && { text: sendDay(s.created_at) }].filter(Boolean);
+  return [
+    s.sent_at && { text: sendDay(s.sent_at) },
+    s.rates?.openRate != null && { text: s.delivered_count >= MIN_BASE ? `${Math.round(s.rates.openRate * 100)}% opened` : `${s.opened_count || 0} of ${s.delivered_count} opened` },
+    manyBounced(s) && { text: `${pctLabel(s.rates.bounceRate)} bounced`, alert: true },
+    manySpam(s) && { text: `${pctLabel(s.rates.complaintRate)} marked as spam`, alert: true },
+  ].filter(Boolean);
+}
+
+// A campaign has a record once there is something in it: it went out, it has a second subject, or it stopped
+// part way with addresses already queued (a worker that stops mid-send can leave recipient_count at 0).
+const hasRecord = (s) => s.status === "sent" || s.recipient_count > 0 || Boolean(s.subject_b)
+  || (["failed", "sending"].includes(s.status) && !s.resume_sends_to_all);
+
+// One campaign: its subject and its facts, then the one action it offers. A tap opens its record when
+// it has one. A subject is never cut short: most run past one line on a phone, so it wraps.
+function CampaignRow({ send: s, onOpen, onDelete, onResume, onCancel }) {
+  const Name = hasRecord(s) ? "button" : "div";
+  return (
+    <li className="flex items-center gap-2 border-b border-hairline border-zinc-200 pr-4 last:border-b-0">
+      <Name {...(Name === "button" ? { type: "button", onClick: onOpen } : {})}
+        className="u-focus-ring flex min-h-[64px] min-w-0 flex-1 flex-col justify-center border-0 bg-transparent px-4 py-2 text-left">
+        <span className="block w-full text-14 font-medium text-zinc-900 [overflow-wrap:anywhere]">{s.subject || "No subject"}</span>
+        <span className="block text-14 text-ink-secondary u-nums">
+          {sendFacts(s).map((fact, i) => (
+            <React.Fragment key={fact.text}>
+              {i > 0 && " · "}
+              <span className={fact.alert ? "text-alert-fg" : undefined}>{fact.text}</span>
+            </React.Fragment>
+          ))}
+          {!hasRecord(s) && s.segment_filter && " · Segmented"}
+        </span>
+      </Name>
+      {s.status === "draft" && <Button variant="ghost" onClick={onDelete}>Delete</Button>}
+      {(s.status === "failed" || s.sending_stale || (s.status === "sent" && s.correctable)) && (
+        <Button onClick={onResume}>{s.sending_stale ? "Recover" : "Resume"}</Button>
+      )}
+      {s.status === "scheduled" && <Button variant="ghost" onClick={onCancel}>Cancel schedule</Button>}
+    </li>
+  );
+}
+
+// One read for a campaign's record. A failed read is { error: true }; `retry` reads again.
+function useRecordRead(path) {
+  const [data, setData] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!path) return undefined;
+    let current = true;
+    setData(null);
+    adminFetch(path).then((d) => current && setData(d), () => current && setData({ error: true }));
+    return () => {
+      current = false;
+    };
+  }, [path, attempt]);
+  return [data, () => setAttempt((n) => n + 1)];
+}
+
+const ofWhole = (part, whole) => `${part || 0}${whole > 0 ? ` · ${Math.round(((part || 0) / whole) * 100)}%` : ""}`;
+
+// A campaign's record: its figures as bars, then the A/B split, the quiz answers and the readers'
+// reactions. The figures come with the row; the rest is read when the record opens, and a part with
+// nothing in it leaves itself out.
+function CampaignRecord({ send: s, onClose }) {
+  const [detail, retryDetail] = useRecordRead(`/admin/newsletter/sends/${s.id}`);
+  const [quiz, retryQuiz] = useRecordRead(s.has_quiz ? `/admin/newsletter/sends/${s.id}/quiz-results` : null);
+  return (
+    <Dialog open onClose={onClose}>
+      <DialogHeader>
+        <DialogTitle>{s.subject}</DialogTitle>
+      </DialogHeader>
+      <DialogBody className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2 text-ui-body text-ink-secondary">
+          {formatEtDateTime(s.sent_at)}
+          {s.segment_filter && <Badge tone="neutral">Segmented</Badge>}
+        </div>
+        <BarList label="Results" rows={[
+          { label: "Sent", amount: s.recipient_count, value: s.recipient_count },
+          { label: "Delivered", amount: s.delivered_count, value: ofWhole(s.delivered_count, s.recipient_count) },
+          { label: "Opened", amount: s.opened_count, value: ofWhole(s.opened_count, s.delivered_count) },
+          { label: "Clicked", amount: s.clicked_count, value: ofWhole(s.clicked_count, s.delivered_count) },
+        ]} />
+        <ChartFigures items={[
+          ["Bounced", s.bounced_count, manyBounced(s) && "text-alert-fg"],
+          ["Unsubscribed", s.unsubscribed_count],
+          ["Marked as spam", s.complained_count, manySpam(s) && "text-alert-fg"],
+        ]} />
+        {(!detail || (s.has_quiz && !quiz)) && <div className="text-ui-body text-ink-tertiary">Loading…</div>}
+        {detail?.error && <ActionFeedback error onRetry={retryDetail}>The rest of this campaign could not be loaded.</ActionFeedback>}
+        <VariantBreakdown stats={detail?.variantStats} subjectA={s.subject} subjectB={s.subject_b} />
+        {quiz?.error && <ActionFeedback error onRetry={retryQuiz}>The quiz answers could not be loaded.</ActionFeedback>}
+        <QuizResultsBreakdown data={quiz} />
+        <FeedbackBreakdown data={detail} />
+      </DialogBody>
+      <DialogFooter>
+        <Button variant="ghost" onClick={onClose}>Close</Button>
+      </DialogFooter>
+    </Dialog>
   );
 }
 
@@ -590,39 +387,14 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
 // counts (labeled via the server quiz config), total responses, and the
 // response rate over recipients. Monochrome bars (zinc) — this is data, not
 // an alert, so no decorative color.
-// A failed panel read, with a retry, so it never reads as "loading" or "none".
-function BreakdownReadError({ what, onRetry }) {
+function QuizResultsBreakdown({ data }) {
+  if (!(data?.totalResponses > 0)) return null;
   return (
-    <ActionFeedback error onRetry={onRetry} className="mx-5 mb-3 -mt-2">
-      Couldn't load {what}.
-    </ActionFeedback>
-  );
-}
-
-function QuizResultsBreakdown({ data, onRetry }) {
-  if (!data) {
-    return (
-      <div className="px-5 pb-3 -mt-2 text-ui-body text-ink-tertiary">
-        Loading quiz results…
-      </div>
-    );
-  }
-  if (data.error) {
-    return <BreakdownReadError what="quiz results" onRetry={onRetry} />;
-  }
-  if (!data.totalResponses) {
-    return (
-      <div className="px-5 pb-3 -mt-2 text-ui-body text-ink-tertiary">
-        No quiz responses yet — they appear as recipients tap an answer.
-      </div>
-    );
-  }
-  return (
-    <div className="px-5 pb-4 -mt-1 space-y-3">
+    <div className="space-y-3">
       <div className="text-ui-body text-ink-secondary u-nums">
         {data.totalResponses} response{data.totalResponses === 1 ? "" : "s"} ·{" "}
         {data.responseRate}% of {data.totalRecipients} recipient
-        {data.totalRecipients === 1 ? "" : "s"} · tagged for segmentation
+        {data.totalRecipients === 1 ? "" : "s"}
       </div>
       {data.quizzes.map((q) => {
         const max = Math.max(1, ...q.answers.map((a) => a.count));
@@ -697,28 +469,11 @@ const FEEDBACK_MISSING_LABELS = {
   "family-activities": "Family activities",
   "home-tips": "Home tips",
 };
-function FeedbackBreakdown({ data, onRetry }) {
-  if (!data) {
-    return (
-      <div className="px-5 pb-3 -mt-2 text-ui-body text-ink-tertiary">
-        Loading reader feedback…
-      </div>
-    );
-  }
-  if (data.error) {
-    return <BreakdownReadError what="reader feedback" onRetry={onRetry} />;
-  }
-  const reactions = data.feedback?.reactions || {};
-  const missing = data.feedback?.missing || {};
+function FeedbackBreakdown({ data }) {
+  const reactions = data?.feedback?.reactions || {};
+  const missing = data?.feedback?.missing || {};
   const total = Object.values(reactions).reduce((sum, n) => sum + n, 0);
-  if (!total) {
-    return (
-      <div className="px-5 pb-3 -mt-2 text-ui-body text-ink-tertiary">
-        No reactions yet — they appear as readers tap 👍 / 😐 / 👎 in the
-        footer.
-      </div>
-    );
-  }
+  if (!total) return null;
   const max = Math.max(
     1,
     ...FEEDBACK_REACTION_LABELS.map((r) => reactions[r.key] || 0),
@@ -731,7 +486,7 @@ function FeedbackBreakdown({ data, onRetry }) {
     }))
     .filter((m) => m.count > 0);
   return (
-    <div className="px-5 pb-4 -mt-1 space-y-3">
+    <div className="space-y-3">
       <div className="text-ui-body text-ink-secondary u-nums">
         {total} reaction{total === 1 ? "" : "s"}
       </div>
@@ -762,7 +517,7 @@ function FeedbackBreakdown({ data, onRetry }) {
       {missingEntries.length > 0 && (
         <div className="border-hairline border-zinc-200 rounded-sm p-3 bg-white">
           <div className="text-ui-body font-medium text-zinc-900 mb-2">
-            👎 follow-up — what was missing
+            What was missing
           </div>
           <div className="space-y-1 text-ui-body text-ink-secondary">
             {missingEntries.map((m) => (
@@ -786,27 +541,10 @@ function FeedbackBreakdown({ data, onRetry }) {
 // most ESPs use; falls back to no-winner when both rates are within
 // half a percentage point.
 
-function VariantBreakdown({ stats, subjectA, subjectB, onRetry }) {
-  if (!stats) {
-    return (
-      <div className="px-5 pb-3 -mt-2 text-ui-body text-ink-tertiary">
-        Loading variant breakdown…
-      </div>
-    );
-  }
-  if (stats.error) {
-    return <BreakdownReadError what="the A/B breakdown" onRetry={onRetry} />;
-  }
-  const a = stats.a;
-  const b = stats.b;
-  if (!a && !b) {
-    return (
-      <div className="px-5 pb-3 -mt-2 text-ui-body text-ink-tertiary">
-        No A/B delivery rows yet — open rates appear once SendGrid events
-        arrive.
-      </div>
-    );
-  }
+function VariantBreakdown({ stats, subjectA, subjectB }) {
+  const a = stats?.a;
+  const b = stats?.b;
+  if (!a && !b && !subjectB) return null;
   const openRate = (v) => (v && v.delivered ? v.opened / v.delivered : null);
   const aRate = openRate(a);
   const bRate = openRate(b);
@@ -815,7 +553,7 @@ function VariantBreakdown({ stats, subjectA, subjectB, onRetry }) {
     winner = aRate > bRate ? "a" : "b";
   }
   return (
-    <div className="px-5 pb-4 -mt-1 grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
       {" "}
       <VariantCell
         letter="A"
@@ -845,12 +583,12 @@ function VariantCell({ letter, subject, stats, rate, isWinner }) {
       {" "}
       <div className="flex items-center gap-2 mb-1 flex-wrap">
         {" "}
-        <span className="text-ui-body uppercase tracking-label text-ink-secondary">
+        <span className="text-ui-body text-ink-secondary">
           Variant {letter}
         </span>
         {isWinner && <Badge tone="strong">Winner</Badge>}
       </div>{" "}
-      <div className="text-ui-body text-zinc-900 mb-2 truncate" title={subject}>
+      <div className="text-ui-body text-zinc-900 mb-2 [overflow-wrap:anywhere]">
         {subject || <em className="text-ink-tertiary">(missing)</em>}
       </div>
       {!stats ? (
@@ -864,7 +602,7 @@ function VariantCell({ letter, subject, stats, rate, isWinner }) {
           <Stat label="Delivered" value={stats.delivered} />{" "}
           <Stat
             label="Opens"
-            value={`${stats.opened}${rate != null ? ` (${(rate * 100).toFixed(0)}%)` : ""}`}
+            value={`${stats.opened}${rate != null ? ` · ${(rate * 100).toFixed(0)}%` : ""}`}
           />{" "}
           <Stat label="Clicks" value={stats.clicked} />{" "}
         </div>
@@ -872,23 +610,11 @@ function VariantCell({ letter, subject, stats, rate, isWinner }) {
     </div>
   );
 }
-function StatusChip({ status }) {
-  if (status === "sent") return <Badge tone="strong">Sent</Badge>;
-  if (status === "sending") return <Badge tone="neutral">Sending…</Badge>;
-  if (status === "scheduled") return <Badge tone="neutral">Scheduled</Badge>;
-  if (status === "failed") return <Badge tone="alert">Failed</Badge>;
-  return <Badge tone="neutral">Draft</Badge>;
-}
-function Stat({ label, value, alert }) {
+function Stat({ label, value }) {
   return (
     <div className="text-right">
       {" "}
-      <div
-        className={cn(
-          "u-nums font-medium",
-          alert ? "text-alert-fg" : "text-zinc-900",
-        )}
-      >
+      <div className="u-nums font-medium text-zinc-900">
         {value}
       </div>{" "}
       <div className="text-ui-body text-ink-tertiary">{label}</div>{" "}
@@ -901,23 +627,6 @@ function Stat({ label, value, alert }) {
 function pctLabel(rate) {
   if (rate === null || rate === undefined) return "—";
   return `${(rate * 100).toFixed(1)}%`;
-}
-
-// Centered tile for the History aggregate summary strip.
-function AggStat({ label, value, alert }) {
-  return (
-    <div className="bg-white px-3 py-2 text-center">
-      <div
-        className={cn(
-          "u-nums text-16 font-medium",
-          alert ? "text-alert-fg" : "text-zinc-900",
-        )}
-      >
-        {value}
-      </div>
-      <div className="text-ui-body text-ink-tertiary">{label}</div>
-    </div>
-  );
 }
 
 // ── Subscribers ───────────────────────────────────────────────────

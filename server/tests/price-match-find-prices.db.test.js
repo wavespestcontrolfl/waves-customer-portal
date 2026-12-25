@@ -11,7 +11,7 @@ const { saveReadings } = require('../services/price-scan/price-watch');
 const migrations = ['20261224070000_approved_product_generics', '20261224090000_approved_generics_buy_ok', '20261224093000_approved_generics_own_product']
   .map((name) => require(`../models/migrations/${name}`));
 
-const TABLES = ['emails', 'email_attachments', 'products_catalog', 'product_aliases', 'vendors', 'vendor_pricing', 'price_snapshots', 'siteone_price_readings'];
+const TABLES = ['emails', 'email_attachments', 'products_catalog', 'product_aliases', 'vendors', 'vendor_pricing', 'price_snapshots', 'siteone_price_readings', 'price_match_list'];
 
 describeDb('finding a better price', () => {
   const schema = `find_prices_${randomUUID().replace(/-/g, '')}`;
@@ -141,6 +141,32 @@ describeDb('finding a better price', () => {
     const later = await find({ q: 'Zorvex SC' });
     expect(later.result.paid.map((line) => line.price).sort()).toEqual([100, 90]);
     expect(offer(later, 99).lessThanPaid).toBe(-9);
+  });
+
+  test('what the list for Mark would say: the item we buy, and the cheapest price he can match', async () => {
+    await buy('100000001-001', '2026-12-10', [['Zorvex SC 78 oz.', 100]]);
+    const { ask, offers } = (await find({ q: 'Zorvex SC' })).result;
+    expect(ask).toMatchObject({ offerId: offers[0].id, key: ids.brand, name: 'Zorvex SC, 78 oz', itemNumber: null, seenPrice: 100, wantedPrice: 86, wantedFrom: 'SiteOne' });
+    // SiteOne's number and its higher price of today come with a reading.
+    await saveReadings(new Map([['70001', { status: 'found', title: 'Zorvex SC 78 oz.', price: 104, uom: 'EA' }]]), { conn: knex, now });
+    expect((await find({ q: 'Zorvex SC' })).result.ask).toMatchObject({ itemNumber: '70001', seenPrice: 104 });
+  });
+
+  test('nothing to ask Mark: never bought, SiteOne already asks less for the same thing, another seller, a guessed delivery', async () => {
+    const askNow = async () => (await find({ q: 'Zorvex SC' })).result.ask;
+    expect(await askNow()).toBeNull(); // never bought
+    await buy('100000001-001', '2026-12-10', [['Zorvex SC 78 oz.', 100]]);
+    await knex('approved_product_generics').del();
+    await knex('vendor_pricing').where({ product_id: ids.generic }).del();
+    expect(offer(await find({ q: 'Zorvex SC' }), 99)).toMatchObject({ lessThanPaid: 1 });
+    expect(await askNow()).toBeNull(); // SiteOne's own new price
+    await buy('100000002-001', '2026-12-09', [['Zorvex SC 20 oz.', 40]]);
+    expect(await askNow()).toBeNull(); // the same when we buy it in two sizes, and each goes by its invoice title
+    await keep(ids.brand, ids.market, 50, { seller_name: 'Somebody LLC' });
+    await keep(ids.brand, ids.guess, 40, { shipping: { amount: 5, basis: 'estimated' } });
+    expect(await askNow()).toBeNull();
+    await price(ids.brand, ids.store, 80);
+    expect(await askNow()).toMatchObject({ wantedPrice: 80, wantedFrom: 'Synthetic Store' });
   });
 
   test('a generic bought under the product of its brand goes by its own name', async () => {

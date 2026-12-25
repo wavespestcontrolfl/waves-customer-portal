@@ -102,7 +102,10 @@ const { gapReportPromptLine, createGapCollector } = require('../services/agent-g
 const ToolAdditions = require('../services/intelligence-bar/tool-additions');
 const { likelyTools } = require('../services/intelligence-bar/likely-tools');
 const { currentStopHint } = require('../services/intelligence-bar/current-stop-hint');
+const { customerCard } = require('../services/intelligence-bar/customer-card');
 const TurnLimits = require('../services/intelligence-bar/turn-limits');
+const CardEnding = require('../services/intelligence-bar/card-ending');
+const AnswerStream = require('../services/intelligence-bar/answer-stream');
 const { isUserFeatureEnabled } = require('../services/feature-flags');
 const { approvedAgentEstimateMemoryPrompt } = require('../services/agent-estimate-memory');
 const { agentEstimatePreviewFingerprint } = require('../services/agent-estimate-preview');
@@ -3831,7 +3834,7 @@ const SYSTEM_PROMPT = `You are the Waves Intelligence Bar — a natural language
 BUSINESS CONTEXT:
 - Waves Pest Control serves Southwest Florida (Manatee, Sarasota, Charlotte counties)
 - Markets: Bradenton/Parrish, Sarasota/Lakewood Ranch, Venice/North Port, Port Charlotte
-- Service types: Pest Control (quarterly), Lawn Care (monthly), Mosquito Barrier (every 3 weeks), Tree & Shrub Care (6x/yr bi-monthly default; 9x every-6-weeks upsell — quarterly is retired for new sales, existing quarterly plans only), Termite (annual), Rodent Control, WDO Inspections
+- Service types: Pest Control (quarterly), Lawn Care (monthly), Mosquito Barrier (every 3 weeks), Tree & Shrub Care (6x/yr bi-monthly; the office can also quote 4x/yr in the estimate builder; 9x is no longer sold), Termite (annual), Rodent Control, WDO Inspections
 - WaveGuard loyalty tiers: Bronze (1 service), Silver (2 services), Gold (3 services), Platinum (4+ services)
 - A tier change never reprices any visit; never say it does. To apply a discount or a new price to a customer's upcoming visits, use reprice_future_visits when it is in your tools: one service, the new dollar price per visit (ask for the dollar price; it takes no percentage). For one property of a multi-property account pass its property_id; for one visit (including one en-route or on-site in-progress visit before completion) pass its appointment_id. For an already-completed visit with no invoice, use create_invoice to draft an invoice at a set amount.
 - Resolve active technicians from live tool results; never assume a historic roster is current.
@@ -4242,7 +4245,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
 - The card shows the exact effect set the operator is approving; a different target, amount, recipient, or effect is a NEW proposal — never assume an earlier approval carries over.
 - Re-query current records when asked about a confirmed write. Never infer execution from earlier assistant prose.`;
     }
-    if (platformEnabled && context !== 'tech') systemPrompt += MultiCard.PROMPT;
+    if (platformEnabled && context !== 'tech') systemPrompt += MultiCard.PROMPT + CardEnding.PROMPT;
     // Last, so every shared prefix above stays cacheable across logins. With
     // the platform off nothing commits directly, so the owner block must
     // stay card-aware (Codex r2 P1 on #5563).
@@ -4417,7 +4420,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
         tools,
         ...turn.toolChoice,
         messages: requestMessages,
-      }, ToolAdditions.requestOptions(requestMessages)), { laneId: context === 'tech' ? 'ib_tech' : 'ib_admin' })
+      }, ToolAdditions.requestOptions(requestMessages), res.answer), { laneId: context === 'tech' ? 'ib_tech' : 'ib_admin' })
         // Tagged here so the catch below can tell a failed MODEL call from any other error.
         .catch(err => { throw ModelFailure.tagModelCallError(err); });
       // Cache-hit visibility: cache_read > 0 on repeat queries / later rounds
@@ -4442,7 +4445,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
       if (activeTask) await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token });
 
       if (toolUses.length === 0) {
-        finalResponse = textBlocks.map(t => t.text).join('\n');
+        finalResponse = CardEnding.withoutMark(textBlocks.map(t => t.text).join('\n'));
         // A terminal turn with neither a tool call nor usable text (a
         // thinking-only or refused reply) answers nothing — the `!finalResponse`
         // fallback further down still serves the operator a message, but that
@@ -4715,13 +4718,12 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
 
       currentMessages = appendRoundMessages(currentMessages, response, results);
       if (activeTask) await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, messages: currentMessages });
+      finalResponse = CardEnding.closingWords(limits, pendingProposals.length, { text: textBlocks, round, activity: toolActivity, results, readBack: dictatedNote });
     }
-    // finalResponse is still null only when every round was tool_use and the
-    // loop ran out — fail the round that ended it (Codex r12 on #4884).
-    const { stepLimitReached, noReply } = limits;
-    if (finalResponse === null && stepLimitReached) ledgerCallRejected(lastToolResponse, 'tool_loop_exhausted');
+    // Still null only when every round was tool_use and the loop ran out: fail the round that ended it (#4884).
+    if (finalResponse === null && limits.stepLimitReached) ledgerCallRejected(lastToolResponse, 'tool_loop_exhausted');
     // No answer: the real reason, and what was done. Buttons already offered keep a plain question.
-    if (noReply) finalResponse = limits.closing({ choices: offeredChoices, cards: pendingProposals.length, saved: directActionIds.length, uncertain: directOutcomeUncertain, partial: directOutcomePartial });
+    if (limits.noReply) finalResponse = limits.closing({ choices: offeredChoices, cards: pendingProposals.length, saved: directActionIds.length, uncertain: directOutcomeUncertain, partial: directOutcomePartial });
     // Gap reports: records only when this reply says the bar could not do
     // something. Awaited — flush() never rejects and writes nothing on an
     // ordinary request. `ask` is the tech-bar's fallback signal (no
@@ -4923,7 +4925,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     // The request finished on a model answer: a standing "model not answering"
     // bell is cleared here, never after a middle round a later round may still fail.
     // Only a real model answer (not the too-many-steps or empty-reply fallback) clears it.
-    if (!noReply) {
+    if (!limits.noReply) {
       // Deliberate fire-and-forget: the answer never waits on the bell close.
       void ModelFailure.closeFailureBellOnRecovery({ lane: context === 'tech' ? 'tech' : 'admin', answeredSince: attemptStartedAt })
         .catch(closeErr => logger.error(`[intelligence-bar] model failure bell close failed (code=${closeErr?.code || closeErr?.name || 'error'})`));
@@ -4941,7 +4943,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     // A failed MODEL call (the tag is set only around messages.create) is
     // answered plainly, recorded as a gap and rung once an hour. Anything else
     // takes the ordinary error path.
-    if (ModelFailure.isModelCallError(err) && !res.headersSent
+    if (ModelFailure.isModelCallError(err) && !res.writableEnded
         && await answerModelFailure(req, res, { err, activeTask, pendingProposals: requestPendingProposals, failureTurn })) return;
     if (activeTask) {
       try { await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, ...stoppedTask(err, activeTask, requestPendingProposals, failureTurn) }); }
@@ -5136,7 +5138,7 @@ async function runQueryWithConcurrency(req, res, next) {
     });
   }
   try {
-    return await runQuery(req, res, next);
+    return await runQuery(req, res, AnswerStream.failStream(res, next));
   } catch (err) {
     return next(err);
   } finally {
@@ -5144,7 +5146,13 @@ async function runQueryWithConcurrency(req, res, next) {
   }
 }
 
-router.post('/query', ibQueryLimiter, startFreshWhenThreadIdle, runQueryWithConcurrency);
+// A client that shows the answer as it is written gets it in pieces; every other one gets one JSON reply (answer-stream.js).
+router.post('/query', ibQueryLimiter, AnswerStream.streamWhenAsked, startFreshWhenThreadIdle, runQueryWithConcurrency);
+
+// The named customer's card, shown while the answer is written. Reads only, no AI (customer-card.js).
+router.post('/customer-card', async (req, res) => {
+  res.json(await customerCard({ req, prompt: req.body?.prompt, customerId: req.body?.customer_id }));
+});
 
 // Operator-chosen knowledge gap: the client offers this after a knowledge
 // search came back empty, with the search text in an editable box. Nothing

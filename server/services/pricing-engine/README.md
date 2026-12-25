@@ -49,7 +49,7 @@ Single source of truth for what this engine prices, how, and with what constants
 |---|---|---|---|
 | Pest Control | ✅ quarterly / bimonthly / monthly | ✅ | ✅ |
 | Lawn Care | ✅ enhanced 9x / premium 12x (standard 6x is a hidden internal anchor; basic 4x retired) | ✅ per-treatment | ✅ |
-| Tree & Shrub | ✅ standard/enhanced (light retired 2026-09-24) | — | ✅ |
+| Tree & Shrub | ✅ standard 6x, office-only 4x `four_x` (light retired 2026-09-24, 9x 2026-12-24) | — | ✅ |
 | Palm Injection | ✅ (see the treatment table in §6; public quote is assessment-only) | — | ❌ flat credit in V1 only; $0 under `GATE_PALM_PRICING_V2` |
 | Mosquito | ✅ Seasonal/Monthly | ✅ treatable area | ✅ |
 | Termite Bait | ✅ quarterly monitoring billed per application | install only | ✅ |
@@ -164,11 +164,11 @@ allocation and before final discounts. Database pricing config (`global_margin_t
 | Tier (sold) | Freq | Floor (monthly, pre-discount) |
 |---|---|---|
 | Standard (default) | 6x | $35 |
-| Enhanced (upsell) | 9x | $48 |
+| Office only (`four_x`) | 4x | $22 |
 
-Material is a bottom-up model (`TREE_SHRUB.materialModel` in `constants.js`), not a flat $/sqft rate. Light (4x, $22 floor) remains in `constants.js` only to replay the grandfathered quarterly plan — it is not a sales tier.
+Material is a bottom-up model (`TREE_SHRUB.materialModel` in `constants.js`), not a flat $/sqft rate. Light (4x, $22 floor) and Enhanced (9x, $48 floor) remain in `constants.js` only to replay saved data; neither is a sales tier.
 
-The 6-visit Standard program is the mandated default and the pre-selected/auto-recommended tier (matches the protocol `six_x` cadence). Light (4x/Quarterly; the protocol's `four_x` text was removed 2026-10-09) is RETIRED for new sales (owner directive 2026-09-24: "remove quarterly tree and shrub care from the estimates and services") — `TREE_SHRUB.tiers.light.hidden` drops it from every offering surface, mirroring lawn's 6x/bi-monthly retirement; it stays priceable only for the one grandfathered existing quarterly customer's plan. `tier: "premium"` (12x) is likewise retired and normalizes to Standard with a warning. Enhanced (9x) is a live, customer-selectable upsell (un-retired 2026-07-23), never auto-recommended.
+The 6-visit Standard program is the mandated default and the pre-selected/auto-recommended tier (matches the protocol `six_x` cadence). Light (4x/Quarterly; the protocol's `four_x` text was removed 2026-10-09) is RETIRED for new sales (owner directive 2026-09-24: "remove quarterly tree and shrub care from the estimates and services") — `TREE_SHRUB.tiers.light.hidden` drops it from every offering surface, mirroring lawn's 6x/bi-monthly retirement; it stays priceable only for the one grandfathered existing quarterly customer's plan. `tier: "premium"` (12x) is likewise retired and normalizes to Standard with a warning. Enhanced (9x) is RETIRED for new sales the same way (owner 2026-12-24, replacing the 2026-07-23 upsell order).
 
 **Standard positioning:** six core seasonal applications across the year.
 

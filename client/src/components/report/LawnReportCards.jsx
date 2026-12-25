@@ -2,6 +2,7 @@ import { COLORS, FONTS } from '../../theme-brand';
 import { DOC_EYEBROW } from '../../theme-doc';
 import { estimateInnerBox, ESTIMATE_CARD_BORDER } from '../estimate/cardStyles';
 import { SectionCard, SectionTitle, TEXT, BODY } from './photoReportCard';
+import LawnPhotoCards from './LawnPhotoCards';
 
 const BORDER = ESTIMATE_CARD_BORDER;
 const SEVERITY_DOT = { mild: COLORS.green, moderate: COLORS.orange, severe: COLORS.red };
@@ -89,7 +90,9 @@ function PlanCard({ report }) {
 
 // What the lawn read found, as the customer reads it. No header, price or call
 // to action, so the same cards fit wherever the read is shown.
-export default function LawnReportCards({ report }) {
+export default function LawnReportCards({ report, hidePhotos = false }) {
+  // A report made of photo cards (staff-created) prints those and nothing below.
+  if (report.cards) return <LawnPhotoCards cards={report.cards} withHeadline hidePhotos={hidePhotos} />;
   const findings = Array.isArray(report.findings) ? report.findings : [];
   return (
     <>

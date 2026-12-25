@@ -7,7 +7,7 @@
  * One row per customer and day (linked_day_groups) is looked at whenever its next_check_at comes due: at once when a job
  * is held, then every 30 seconds while a linked job is open. So every way a job stops being open counts, the same one:
  * closed, cancelled, moved, skipped, no-show or unlinked. Nothing is sent by the clock: a group still waiting when its
- * day ends stays until the office sends it (send_requested_at).
+ * day ends stays until the office sends it (send_requested_at), and the office is told the next morning (linked-day-alerts.js).
  *
  * Billing order: ONE transaction puts every job's lines on one invoice and marks each job billed on it. Then the first
  * job (the anchor) carries on with its own saved close-out and finds that invoice, so account credit, Auto Pay, the
@@ -21,6 +21,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const LinkedDayJobs = require('./linked-day-jobs');
 const Messages = require('./linked-day-messages');
+const Alerts = require('./linked-day-alerts');
 const { completionStatusForService } = require('./completion-attempts');
 const { acquireScheduledInvoiceMintLock } = require('./scheduled-invoice-mint');
 const { etDateString } = require('../utils/datetime-et');
@@ -52,6 +53,8 @@ async function resume(job, role, { context = {}, body = {} } = {}) {
     actor: await savedActor(submission), capturedCompletedAt: submission.capturedCompletedAt || null,
   }, null, { ...context, role, free, requestHash: job.request_hash });
   if (result?.status !== 200) throw new Error(`${role} close-out of visit ${job.scheduled_service_id} answered ${result?.status} (${result?.body?.code})`);
+  // Before the job counts as done, so a failed alert is tried again.
+  if (role === 'solo') await Alerts.reportUnsentInvoice(job.scheduled_service_id);
   if (role !== 'hold') await setJobs(db, [job.scheduled_service_id], { submission: null });
 }
 
@@ -65,6 +68,25 @@ async function letGo(trx, ids) {
 }
 
 /**
+ * The office said yes to prices (none, for a job that had none) that are not the same any more, to a bill that Auto Pay
+ * would now charge, or its invoice was voided: nothing goes out on that yes, and Send is there again. `jobs` are the day's as they are now. Not once the
+ * shared invoice is made, nor for a job alone that has its invoice.
+ */
+async function askAgain(trx, { id }, jobs = []) {
+  const group = await trx('linked_day_groups').where({ id }).first('id', 'customer_id', 'send_requested_at', 'anchor_service_id');
+  if (!group.send_requested_at || group.anchor_service_id) return false;
+  const confirmed = await jobsOf(group, trx).whereIn('state', ['held', 'releasing', 'solo']).whereNotNull('submission')
+    .whereNotExists(trx('invoices as i').whereRaw('i.scheduled_service_id = linked_day_jobs.scheduled_service_id').whereNotIn('i.status', ['void', 'canceled', 'cancelled']));
+  const saidYesTo = (row) => (row.amount == null ? null : Number(row.amount));
+  const changed = confirmed.some((row) => jobs.some((job) => String(job.id) === String(row.scheduled_service_id) && LinkedDayJobs.sendPrice(job) !== saidYesTo(row)));
+  const newlyCharged = confirmed.some((row) => parsed(row.submission).saidAutopay === false) && (await LinkedDayJobs.autopayOf(trx, group.customer_id)).autopay;
+  if (!changed && !newlyCharged) return false;
+  await setJobs(trx, confirmed.map((row) => row.scheduled_service_id), { state: 'held', amount: null });
+  await trx('linked_day_groups').where({ id }).update({ status: 'open', send_requested_at: null, send_requested_by: null });
+  return true;
+}
+
+/**
  * What goes out now, decided under the day's lock, so no Link, Unlink or close-out can change it meanwhile. Moves the
  * jobs that go together to 'releasing' and the ones that go alone to 'solo'. True = still waiting for an open job.
  */
@@ -72,17 +94,20 @@ const decide = (groupId) => db.transaction(async (trx) => {
   const peek = await trx('linked_day_groups').where({ id: groupId }).first(...GROUP_COLUMNS);
   await LinkedDayJobs.lockDay(trx, peek.customer_id, peek.day);
   const group = await trx('linked_day_groups').where({ id: groupId }).forUpdate().first();
-  if (group.status !== 'open') return false;
   const [day] = await LinkedDayJobs.loadDays(trx, [peek.day], peek.customer_id);
+  if (await askAgain(trx, group, day?.jobs)) return true;
+  if (group.status !== 'open') return false;
   const held = await jobsOf(group, trx).join('scheduled_services as s', 's.id', 'linked_day_jobs.scheduled_service_id')
-    .where('linked_day_jobs.state', 'held').select('linked_day_jobs.scheduled_service_id as id', 's.status');
+    .where('linked_day_jobs.state', 'held').select('linked_day_jobs.scheduled_service_id as id', 'linked_day_jobs.closed_at', 's.status');
+  // Closed since step() looked: its own work (report, photos) ends first.
+  if (held.some((h) => h.status === 'completed' && !h.closed_at)) throw waiting('a close-out is still running');
   const finished = held.filter((h) => h.status === 'completed').map((h) => h.id);
   await letGo(trx, held.filter((h) => h.status !== 'completed').map((h) => h.id));
   const together = finished.filter((id) => day?.linked.has(String(id)));
   const stillOpen = Boolean(day?.jobs.some((job) => day.linked.has(String(job.id)) && job.status !== 'completed'));
   // A day that is over sends nothing by itself, not even one job left on its own.
-  const waits = !group.send_requested_at && (peek.day === etDateString() ? together.length > 0 && stillOpen : finished.length > 0);
-  if (waits && peek.day !== etDateString()) return true;
+  if (!group.send_requested_at && peek.day !== etDateString()) return finished.length > 0;
+  const waits = !group.send_requested_at && together.length > 0 && stillOpen;
   const alone = waits || together.length > 1 ? finished.filter((id) => !together.includes(id)) : finished;
   await setJobs(trx, alone, { state: 'solo' });
   if (waits) return true;
@@ -97,7 +122,7 @@ const decide = (groupId) => db.transaction(async (trx) => {
 
 /** One job's lines at its own accepted price: [] = nothing owed (prepaid, free), null = it must bill by itself. */
 async function linesOf(trx, job, member, customer, tagHome) {
-  const price = job.billsAlone || job.status !== 'completed' ? null : LinkedDayJobs.jobPrice(job);
+  const price = job.billsAlone || job.status !== 'completed' || LinkedDayJobs.repriced(job) ? null : LinkedDayJobs.jobPrice(job);
   if (price == null) return null;
   if (price === 0) return { lineItems: [], net: 0 };
   const built = await require('./visit-completion-invoice').buildMemberLines({
@@ -121,6 +146,7 @@ async function lockMembers(trx, group) {
   const [day] = await LinkedDayJobs.loadDays(trx, [group.day], group.customer_id);
   const jobs = (day?.jobs || []).filter((job) => ids.includes(job.id));
   const homes = new Set(jobs.map((job) => job.property_id).filter(Boolean));
+  if (await askAgain(trx, group, jobs)) return null;
   const members = [];
   for (const job of jobs) {
     const record = records.find((row) => row.scheduled_service_id === job.id);
@@ -157,9 +183,10 @@ async function startOverIfVoided(group) {
   });
 }
 
-/** Once per group: which jobs share the bill, and the bill. One billable job needs no shared invoice: its own close-out makes it. */
+/** Once per group: which jobs share the bill, and the bill. One billable job needs no shared invoice: its own close-out makes it. True = the office has to say yes again. */
 const makeInvoice = (group) => db.transaction(async (trx) => {
   const members = await lockMembers(trx, group);
+  if (!members) return true;
   const current = await trx('linked_day_groups').where({ id: group.id }).forUpdate().first('anchor_service_id', 'lease_token');
   if (current.lease_token !== group.lease_token) throw waiting('another worker has this group');
   if (current.anchor_service_id) return;
@@ -212,6 +239,7 @@ async function sendTogether(groupId) {
   await shareTextStatus(anchor, jobs);
   await Messages.textContacts(group.customer_id, anchor, reports);
   await Messages.emailReports(group, { count: jobs.length, url, recordId: anchor.service_record_id });
+  await Alerts.reportUnsentInvoice(anchor.scheduled_service_id);
   await db.transaction(async (trx) => {
     await setJobs(trx, jobs.map((job) => job.scheduled_service_id), { state: 'sent' });
     await trx('linked_day_groups').where({ id: group.id }).update({ status: 'sent', sent_at: new Date() });
@@ -224,14 +252,14 @@ const letGoSoloReopened = (group) => db.transaction(async (trx) => {
   await letGo(trx, reopened.map((job) => job.id));
 });
 
-/** Everything that can happen to one group now. True = look again soon. */
+/** Everything that can happen to one group now. Returns when to look again, or null. */
 async function step(group) {
   // A close-out cut short by a restart finishes first, still quiet.
   for (const job of await jobsOf(group).where({ state: 'held' }).whereNull('closed_at')) await resume(job, 'hold');
-  const waits = await decide(group.id);
+  let waits = await decide(group.id);
   if ((await db('linked_day_groups').where({ id: group.id }).first('status')).status === 'releasing') {
     await startOverIfVoided(group);
-    await makeInvoice(group);
+    waits = await makeInvoice(group) || waits;
   }
   await letGoSoloReopened(group);
   // One job that cannot go out by itself yet never keeps the others from the customer.
@@ -240,7 +268,8 @@ async function step(group) {
   for (const job of await jobsOf(group).where({ state: 'solo' }).whereNotNull('submission')) await attempt(resume(job, 'solo'));
   await attempt(sendTogether(group.id));
   if (failures.length) throw failures[0];
-  return waits && group.day === etDateString();
+  if (!waits) return null;
+  return group.day === etDateString() ? later(WAIT_MS) : Alerts.remindOffice(group);
 }
 
 async function claim(id) {
@@ -261,10 +290,13 @@ async function release(id) {
   const group = await claim(id);
   if (!group) return;
   try {
-    await finish(group, await step(group) ? later(WAIT_MS) : null, { tries: 0, last_error: null });
+    const next = await step(group);
+    if (!next) await Alerts.settle(group);
+    await finish(group, next, { tries: 0, last_error: null });
   } catch (err) {
     const tries = err.wait ? group.tries : group.tries + 1;
     if (!err.wait) logger.error(`[linked-day] group ${id} not sent yet (try ${tries}): ${err.code || err.message}`);
+    await Alerts.reportFailure(group, tries);
     await finish(group, later(err.wait ? WAIT_MS : Math.min(30 * 60000, 60000 * 2 ** tries)), { tries, last_error: String(err.message).slice(0, 500) });
   }
 }

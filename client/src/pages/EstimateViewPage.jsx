@@ -788,12 +788,11 @@ function expiredCardDates({ extensionEligible, requestState, expiresAt, sentAt }
   return { expired, sent: sentAt ? shortEt(sentAt) : null };
 }
 
-function ExpiredCardCopy({ dates, selfServe }) {
+function ExpiredCardCopy({ dates }) {
   return (
     <div style={{ fontSize: 16, color: ESTIMATE_BODY, marginTop: 12, lineHeight: 1.5 }}>
       Your estimate{dates.sent ? ` from ${dates.sent}` : ''} expired on {dates.expired}.
-      {selfServe ? ' Tap below to reopen it for 7 days at the same price.' : ' Tap below to ask our office for more time.'}
-      {' '}Questions? Call us at{' '}
+      {' '}Tap below to reopen it for 7 days. Questions? Call us at{' '}
       <a href={`tel:${WAVES_PHONE_TEL}`} style={{ color: COLORS.blueDark }}>{WAVES_PHONE_DISPLAY}</a>.
     </div>
   );
@@ -804,28 +803,23 @@ function notFoundHeadline({ extended, expired }) {
   return expired ? 'Your estimate expired' : 'Estimate unavailable';
 }
 
-function extensionButtonLabel({ expired, selfServe, sending }) {
+function extensionButtonLabel({ expired, sending }) {
   if (!expired) return sending ? 'Extending…' : 'Request an extension';
-  if (selfServe) return sending ? 'Reopening…' : 'Reopen my estimate';
-  return sending ? 'Sending…' : 'Ask for more time';
+  return sending ? 'Reopening…' : 'Reopen my estimate';
 }
 
 // extensionEligible comes from the /data 404 body: the server only sets it
 // when the token maps to a real, published estimate that died of expiry (and
 // the GATE_ESTIMATE_EXTENSION_REQUEST gate is on) — so garbage URLs never
-// grow a button that can only fail. First click self-serves a 7-day
-// extension (the server texts the refreshed link too); once the lifetime
-// auto-grant is used, later clicks just notify the office. onExtended lets
-// the parent re-fetch /data — the link is live again after an auto-grant.
+// grow a button that can only fail. Every click self-serves a 7-day
+// extension (the server texts the refreshed link too). onExtended lets
+// the parent re-fetch /data — the link is live again after a reopen.
 //
-// expiresAt / sentAt / extensionSelfServe also come from that eligible 404 body.
-// With an expiry date the card says plainly that the estimate expired (and
-// when it was sent) instead of the generic "link may have expired" copy, and
-// words the button for what it does: a self-serve reopen when the server says a
-// tap wins the lifetime auto-grant (extensionSelfServe), an office request
-// otherwise.
-function NotFoundCard({ token = null, extensionEligible = false, onExtended = null, expiresAt, sentAt, extensionSelfServe }) {
-  // idle | sending | extended | requested | failed. Terminal states render
+// expiresAt / sentAt also come from that eligible 404 body. With an expiry
+// date the card says plainly that the estimate expired (and when it was sent)
+// instead of the generic "link may have expired" copy.
+function NotFoundCard({ token = null, extensionEligible = false, onExtended = null, expiresAt, sentAt }) {
+  // idle | sending | extended | failed. Terminal states render
   // even if a parent re-fetch flips extensionEligible off (a successful
   // auto-grant makes the estimate viewable again, which does exactly that).
   const [requestState, setRequestState] = useState('idle');
@@ -843,14 +837,11 @@ function NotFoundCard({ token = null, extensionEligible = false, onExtended = nu
       const r = await fetch(`${API_BASE}/estimates/${token}/extension-request`, { method: 'POST' });
       if (!r.ok) throw new Error(`extension_request_failed_${r.status}`);
       const body = await r.json().catch(() => ({}));
-      if (body.autoExtended === true) {
-        setNewExpiresAt(body.expiresAt || null);
-        setSmsSent(body.smsSent === true);
-        setEmailSent(body.emailSent === true);
-        setRequestState('extended');
-      } else {
-        setRequestState('requested');
-      }
+      if (body.autoExtended !== true) throw new Error('extension_not_granted');
+      setNewExpiresAt(body.expiresAt || null);
+      setSmsSent(body.smsSent === true);
+      setEmailSent(body.emailSent === true);
+      setRequestState('extended');
     } catch {
       setRequestState('failed');
     }
@@ -877,8 +868,8 @@ function NotFoundCard({ token = null, extensionEligible = false, onExtended = nu
   const extendedNow = requestState === 'extended';
 
   // The expired framing shows only while the request is still open to a tap
-  // (idle / sending / failed); the extended and requested outcomes keep their
-  // own copy. Dates are ET like every other estimate-expiry surface.
+  // (idle / sending / failed); the extended outcome keeps its own copy. Dates
+  // are ET like every other estimate-expiry surface.
   const expiredDates = expiredCardDates({ extensionEligible, requestState, expiresAt, sentAt });
   const expiredHeadline = Boolean(expiredDates);
 
@@ -892,7 +883,7 @@ function NotFoundCard({ token = null, extensionEligible = false, onExtended = nu
         {notFoundHeadline({ extended: extendedNow, expired: expiredHeadline })}
       </h1>
       {expiredHeadline ? (
-        <ExpiredCardCopy dates={expiredDates} selfServe={extensionSelfServe === true} />
+        <ExpiredCardCopy dates={expiredDates} />
       ) : !extendedNow ? (
         <div style={{ fontSize: 16, color: ESTIMATE_BODY, marginTop: 12, lineHeight: 1.5 }}>
           This link may have expired or isn't valid. Call us at{' '}
@@ -928,10 +919,6 @@ function NotFoundCard({ token = null, extensionEligible = false, onExtended = nu
               </button>
             ) : null}
           </>
-        ) : requestState === 'requested' ? (
-          <div style={{ fontSize: 16, color: ESTIMATE_BODY, marginTop: 20, lineHeight: 1.5, fontWeight: 600 }}>
-            Request sent — we've let our office know you'd like more time on this estimate. We'll reach out shortly.
-          </div>
         ) : (
           <>
             <button
@@ -952,7 +939,7 @@ function NotFoundCard({ token = null, extensionEligible = false, onExtended = nu
                 opacity: requestState === 'sending' ? 0.8 : 1,
               }}
             >
-              {extensionButtonLabel({ expired: expiredHeadline, selfServe: extensionSelfServe === true, sending: requestState === 'sending' })}
+              {extensionButtonLabel({ expired: expiredHeadline, sending: requestState === 'sending' })}
             </button>
             {requestState === 'failed' ? (
               <div style={{ fontSize: 14, color: ESTIMATE_BODY, marginTop: 10, lineHeight: 1.5 }}>
@@ -7342,7 +7329,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       const notFoundBody = await r.json().catch(() => ({}));
       setExtensionEligible(notFoundBody?.extensionRequestEligible === true);
       setExpiredInfo(notFoundBody?.extensionRequestEligible === true && notFoundBody?.expiresAt
-        ? { expiresAt: notFoundBody.expiresAt, sentAt: notFoundBody.sentAt || null, extensionSelfServe: notFoundBody.extensionSelfServe === true }
+        ? { expiresAt: notFoundBody.expiresAt, sentAt: notFoundBody.sentAt || null }
         : null);
       setNotFound(true);
       setLoadError(false);
@@ -9869,7 +9856,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           extensionEligible={extensionEligible && !readOnlyPreview}
           expiresAt={expiredInfo?.expiresAt || null}
           sentAt={expiredInfo?.sentAt || null}
-          extensionSelfServe={expiredInfo?.extensionSelfServe === true}
           onExtended={() => {
             // Refresh semantics, NOT a first load: the initial 404 never
             // marked the view counted, so a bare loadEstimate() would flip
@@ -11054,7 +11040,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         {data.propertyGroup ? <PropertyGroupSwitcher group={data.propertyGroup} preview={readOnlyPreview} /> : null}
         {/* aiPanelBlock below renders the Ask bar on this branch (regulated
             certificate surfaces excepted), so the action follows that. */}
-        {data.returnVisit ? <ReturnVisitStrip returnVisit={data.returnVisit} showAsk={!isRegulatedCertificateSurface} /> : null}<CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} />
+        {data.returnVisit ? <ReturnVisitStrip returnVisit={data.returnVisit} showAsk={!isRegulatedCertificateSurface} /> : null}<CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} hidePhotos={walkthroughState.generalItems.length > 0} />
         {data.consultationOffer ? <ConsultationOfferSection consultationOffer={data.consultationOffer} /> : null}
         {data.assessmentFirst ? <AssessmentFirstSection assessmentFirst={data.assessmentFirst} /> : null}
         <EstimatePromoCode promoCode={data.promoCode} token={token} staffView={readOnlyPreview} />
@@ -11650,7 +11636,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       {(ctaPhase === 'review' || (ctaPhase === 'submitting' && inlineCardIntent)) && reservation ? (
         reviewContent
       ) : (
-        <><CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} />
+        <><CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} hidePhotos={walkthroughState.renderedCount > 0} />
           {/* One-time mode toggle — only rendered when admin opted this
               estimate into the one-time option AND there's a non-zero
               one-time price to offer. Default mode is 'recurring' so

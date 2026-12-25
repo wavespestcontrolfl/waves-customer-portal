@@ -288,7 +288,7 @@ describe('estimate v2 service toggle adapter', () => {
     expect(mosquito.detail).toContain('4 Bti dunk tablets (+$16/yr)');
   });
 
-  test('persists the sold tree & shrub tiers for the public estimate slider (Light/4x retired 2026-09-24)', () => {
+  test('persists the sold tree & shrub tier for the public estimate (Light/4x retired 2026-09-24, 9x 2026-12-24)', () => {
     const input = translateV2CallToV1Input(
       {
         ...baseProfile(),
@@ -302,10 +302,8 @@ describe('estimate v2 service toggle adapter', () => {
 
     const mapped = mapV1ToLegacyShape(generateEstimate(input));
 
-    // Light (4x/quarterly) is retired for new sales — dropped from this
-    // ladder entirely, same as the 6x lawn tier's retirement dropped it from
-    // R.lawn. Only Standard (mandated default) and Enhanced (upsell) remain.
-    expect(mapped.results.ts.map((row) => row.name)).toEqual(['Standard', 'Enhanced']);
+    // Light (4x/quarterly) and Enhanced (9x) are retired for new sales and
+    // dropped from this ladder entirely, as lawn's 6x is from R.lawn.
     expect(mapped.results.ts).toEqual([
       expect.objectContaining({
         name: 'Standard',
@@ -314,17 +312,7 @@ describe('estimate v2 service toggle adapter', () => {
         isSelected: true,
         v: 6,
       }),
-      expect.objectContaining({
-        name: 'Enhanced',
-        tier: 'enhanced',
-        selected: false,
-        isSelected: false,
-        recommended: false,
-        v: 9,
-      }),
     ]);
-    // The Enhanced 9x upsell outprices Standard (offered, never recommended).
-    expect(mapped.results.ts[1].mo).toBeGreaterThan(mapped.results.ts[0].mo);
   });
 
   test('does not double-bill recurring German roach initial when standalone German roach is also selected', () => {

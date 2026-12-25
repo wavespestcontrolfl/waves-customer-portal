@@ -165,10 +165,10 @@ function endingSoon(quotes, lines, { bought, today, soon }) {
 }
 
 /** What went up, and which quoted prices end soon. Items we buy come first, by what the rise costs in a year. */
-async function runPriceWatch({ conn = dbModule, now = new Date() } = {}) {
+async function runPriceWatch({ conn = dbModule, now = new Date(), items: loaded } = {}) {
   const today = etDateString(now);
   const [{ items }, account, quotes, numbers] = await Promise.all([
-    loadItems({ conn, now, eachSize: true }), newestByItem(conn, 'account', today), newestByItem(conn, 'quote', today), siteOneItemNumbers(conn),
+    loaded ? { items: loaded } : loadItems({ conn, now, eachSize: true }), newestByItem(conn, 'account', today), newestByItem(conn, 'quote', today), siteOneItemNumbers(conn),
   ]);
   const bought = boughtFinder(items, numbers);
   const oldest = etDateString(addETDays(now, -READING_MAX_AGE_DAYS));

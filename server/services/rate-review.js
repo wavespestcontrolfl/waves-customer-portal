@@ -1494,16 +1494,22 @@ const APPLICATION_LINES_SQL = `CASE WHEN jsonb_typeof(COALESCE(i.line_items::jso
                          ELSE 0 END`;
 
 // How an invoice belongs to a visit `s` (with `sr.service_record_id`, the visit's latest service record) and which visits an
-// invoice `i` covers: directly, through its service record, as a combined first-application invoice, or as a completion-packet
-// member. One definition for the rate review and the production share (production-share.js), so both read the same links.
+// invoice `i` covers: directly, through its service record, as a combined first-application invoice, as a completion-packet
+// member, or as one of the customer's linked jobs of that day (linked-day-release.js). One definition for the rate review and the production share (production-share.js), so both read the same links.
 const VISIT_INVOICE_LINK_SQL = `(i.scheduled_service_id = s.id
                -- an invoice linked only through its service record (invoice.js linkedScheduledServiceId)
                OR (i.service_record_id IS NOT NULL AND i.service_record_id = sr.service_record_id)
                OR s.first_application_invoice_id = i.id
-               OR EXISTS (SELECT 1 FROM visit_completion_packet_items pm2 WHERE pm2.invoice_id = i.id AND pm2.scheduled_service_id = s.id))`;
+               OR EXISTS (SELECT 1 FROM visit_completion_packet_items pm2 WHERE pm2.invoice_id = i.id AND pm2.scheduled_service_id = s.id)
+               OR EXISTS (SELECT 1 FROM linked_day_jobs ldj WHERE ldj.invoice_id = i.id AND ldj.scheduled_service_id = s.id))`;
 const INVOICE_MEMBER_IDS_SQL = `SELECT pm.scheduled_service_id AS id FROM visit_completion_packet_items pm WHERE pm.invoice_id = i.id
             UNION
+            SELECT ldj.scheduled_service_id FROM linked_day_jobs ldj WHERE ldj.invoice_id = i.id
+            UNION
             SELECT b.id FROM scheduled_services b WHERE b.first_application_invoice_id = i.id`;
+// What member `m` counts for on invoice `i`: a linked job's billed amount, frozen when the invoice was made, else its price.
+const MEMBER_AMOUNT_JOIN_SQL = 'LEFT JOIN linked_day_jobs lm ON lm.scheduled_service_id = m.id AND lm.invoice_id = i.id';
+const MEMBER_WEIGHT_SQL = 'COALESCE(lm.amount, m.estimated_price, m.primary_line_price)';
 
 async function loadCompletedVisitRows(dbh, customerIds, { sinceYmd }) {
   if (!customerIds.length) return [];
@@ -1568,14 +1574,14 @@ async function loadCompletedVisitRows(dbh, customerIds, { sinceYmd }) {
         -- split unknowable and the whole invoice contributes nothing — never its total to the anchor
         LEFT JOIN LATERAL (
           SELECT CASE
-              WHEN count(*) FILTER (WHERE COALESCE(m.estimated_price, m.primary_line_price) > 0) < count(*) THEN 0
-              WHEN sum(COALESCE(m.estimated_price, m.primary_line_price)) > 0
-                THEN COALESCE(s.estimated_price, s.primary_line_price, 0) / sum(COALESCE(m.estimated_price, m.primary_line_price))
+              WHEN count(*) FILTER (WHERE ${MEMBER_WEIGHT_SQL} > 0) < count(*) THEN 0
+              WHEN sum(${MEMBER_WEIGHT_SQL}) > 0
+                THEN COALESCE((SELECT own.amount FROM linked_day_jobs own WHERE own.scheduled_service_id = s.id AND own.invoice_id = i.id), s.estimated_price, s.primary_line_price, 0) / sum(${MEMBER_WEIGHT_SQL})
               ELSE 0 END AS fraction
           FROM (
             ${INVOICE_MEMBER_IDS_SQL}
           ) mem
-          JOIN scheduled_services m ON m.id = mem.id
+          JOIN scheduled_services m ON m.id = mem.id ${MEMBER_AMOUNT_JOIN_SQL}
           HAVING count(*) > 1
         ) share ON true
         WHERE ${VISIT_INVOICE_LINK_SQL}
@@ -3313,6 +3319,8 @@ module.exports = {
   REFUND_BASE_SQL,
   VISIT_INVOICE_LINK_SQL,
   INVOICE_MEMBER_IDS_SQL,
+  MEMBER_AMOUNT_JOIN_SQL,
+  MEMBER_WEIGHT_SQL,
   depositCreditSql,
   lockBatch,
   LEDGER_FAMILIES_FOR_LINE,

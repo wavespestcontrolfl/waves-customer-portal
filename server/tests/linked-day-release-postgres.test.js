@@ -260,6 +260,17 @@ postgres('linked jobs of one day: one invoice, one charge, one text, one email (
     expect((await listOf()).services).toHaveLength(3);
   });
 
+  test('a job priced at its close and edited while it waited is not on the shared invoice', async () => {
+    const review = (i, amountCents) => mockPg('service_records').where({ scheduled_service_id: f.jobs[i] }).update({
+      structured_notes: mockPg.raw("coalesce(structured_notes::jsonb, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ completionPricing: { amountCents } })]),
+    });
+    await close(0); await close(1); await close(2);
+    await review(0, 10000); await review(1, 5000); // the first still costs what was reviewed
+    await sweep();
+    expect((await invoices()).map((bill) => Number(bill.subtotal))).toContain(140);
+    expect((await listOf()).services).toHaveLength(2);
+  });
+
   test('a job the office made free while it waited is billed by nobody: alone, on a shared bill, or when all are free', async () => {
     const free = (i) => mockPg('visit_billing_dispositions').insert({ scheduled_service_id: f.jobs[i], disposition: 'intentionally_free', reason: 'Fixture' });
     await autopay();
@@ -400,6 +411,59 @@ postgres('linked jobs of one day: one invoice, one charge, one text, one email (
     await mockPg('estimates').where({ id: estimate.id }).del();
   });
 
+  test('a customer with no text: the draft invoice is brought to the office, once', async () => {
+    const raised = () => mockPg('notifications').whereRaw("metadata->>'dedupeKey' like 'linked-jobs-unsent:%'").whereRaw("metadata->'subject'->>'id' = ?", [f.customerId]);
+    for (const i of [0, 1, 2]) await close(i, randomUUID(), { sendCompletionSms: undefined });
+    await sweep(); await sweep();
+    expect((await invoices()).map((bill) => bill.status)).toEqual(['draft']);
+    expect((await group()).status).toBe('sent');
+    expect((await raised()).map((row) => [row.title, row.link])).toEqual([[expect.stringContaining('Send Fixture Linked the same-day invoice'), `/admin/invoices?invoice=${(await invoices())[0].id}`]]);
+    const { closeSentInvoices } = require('../services/linked-day-alerts');
+    await closeSentInvoices();
+    expect((await raised())[0].metadata.autoCleared).toBeUndefined();
+    await invoices().update({ status: 'sending' }); // a send in progress, which may still fail
+    await closeSentInvoices();
+    expect((await raised())[0].metadata.autoCleared).toBeUndefined();
+    await invoices().update({ status: 'sent' });
+    await closeSentInvoices();
+    expect((await raised())[0].metadata.autoCleared).toBe(true);
+    await raised().del();
+  });
+
+  test('the same for a job that went out on its own', async () => {
+    const raised = () => mockPg('notifications').whereRaw("metadata->>'dedupeKey' like 'linked-jobs-unsent:%'").whereRaw("metadata->'subject'->>'id' = ?", [f.customerId]);
+    await close(0, randomUUID(), { sendCompletionSms: undefined });
+    await mockPg('scheduled_services').whereIn('id', f.jobs.slice(1)).update({ status: 'cancelled' });
+    await sweep();
+    expect((await invoices()).map((bill) => bill.status)).toEqual(['draft']);
+    expect(await raised()).toHaveLength(1);
+    await raised().del();
+  });
+
+  test('a job whose close-out is still running holds the others back', async () => {
+    await close(0); await close(1); await close(2);
+    // It commits its hold after the sweep looked for unfinished ones and before the sweep takes the day's lock.
+    const LinkedDayJobs = require('../services/linked-day-jobs');
+    const { lockDay } = LinkedDayJobs;
+    const closedAt = (at) => mockPg('linked_day_jobs').where({ scheduled_service_id: f.jobs[2] }).update({ closed_at: at });
+    jest.spyOn(LinkedDayJobs, 'lockDay').mockImplementationOnce(async (...args) => { await closedAt(null); return lockDay(...args); });
+    await sweep(); await nothingWentOut();
+    expect(await group()).toMatchObject({ status: 'open', tries: 0 });
+    await closedAt(new Date());
+    await sweep();
+    expect(texts()).toHaveLength(1);
+  });
+
+  test('an email that is refused is tried again, and its error never keeps the address', async () => {
+    await close(0); await close(1); await close(2);
+    sendTemplate.mockRejectedValueOnce(Object.assign(new Error(`rejected ${f.customerId}@example.invalid`), { code: 'PROVIDER' }));
+    await sweep();
+    expect((await group()).last_error).toBe('The reports email was not accepted (PROVIDER)');
+    await sweep();
+    expect((await group()).status).toBe('sent');
+    expect(texts()).toHaveLength(1);
+  });
+
   test('a second tap with other details is refused, not answered as saved', async () => {
     const key = randomUUID();
     await close(0, key);
@@ -517,9 +581,12 @@ postgres('linked jobs of one day: one invoice, one charge, one text, one email (
     await mockPg('scheduled_services').whereIn('id', f.jobs).update({ scheduled_date: yesterday });
     await mockPg('scheduled_services').whereIn('id', f.jobs.slice(1)).update({ status: 'cancelled' });
     await sweep(); await nothingWentOut();
-    await mockPg('linked_day_groups').where({ customer_id: f.customerId }).update({ send_requested_at: new Date(), next_check_at: new Date() });
+    const { stamp, send, jobs } = await boxNow();
+    expect([send.jobs.length, send.left, send.total, jobs.map((j) => j.canChange)]).toEqual([1, [], 100, [false]]);
+    await require(SERVICE).requestSend(office, f.jobs[0], { stamp });
     await sweep();
     expect((await invoices()).map((bill) => Number(bill.subtotal))).toEqual([100]);
+    await alerts().del();
   });
 
   test('nothing goes out by the clock: after the day, only the office sends; the job still open bills later by itself', async () => {
@@ -533,18 +600,326 @@ postgres('linked jobs of one day: one invoice, one charge, one text, one email (
     await nothingWentOut();
     expect((await group()).next_check_at).toBeNull();
     await mockPg('scheduled_services').where({ id: f.jobs[2] }).update({ status: 'confirmed' });
-    await mockPg('linked_day_groups').where({ customer_id: f.customerId }).update({ send_requested_at: new Date(), next_check_at: new Date() });
+    await require(SERVICE).requestSend(office, f.jobs[0], { stamp: (await boxNow()).stamp });
     await sweep();
     expect((await invoices()).map((bill) => Number(bill.subtotal))).toEqual([160.5]);
     expect(texts()[0].body).toContain('your 2 Waves services on Friday, January 2 are done.');
   });
 
-  test('voiding the shared invoice makes every job billable again', async () => {
+  const SERVICE = '../services/linked-day-jobs';
+  const office = { techRole: 'admin' };
+  const boxNow = async (who = office) => (await require(SERVICE).readBox(who, f.jobs[0])).box;
+  const alerts = () => mockPg('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'dedupeKey' like 'linked-jobs-%'").whereRaw("metadata::text like ?", [`%${f.customerId}%`]);
+
+  test("the office's Send: the finished jobs go out now, the open one bills later by itself, and a second tap sends nothing more", async () => {
+    expect((await boxNow()).send).toBeNull();
+    await close(0); await close(1); await sweep(); await nothingWentOut();
+    const { stamp, send } = await boxNow();
+    expect(send).toEqual({ jobs: ['12 Test Palm Ave', '48 Test Shell St'], left: ['12 Test Palm Ave'], invoices: 1, total: 160.5, to: 'Fixture Linked', autopay: false, drafts: 0 });
+    expect((await boxNow({ techRole: 'technician', technicianId: f.techId })).send).toBeUndefined();
+    await expect(require(SERVICE).requestSend(office, f.jobs[0], { stamp: `${stamp}x` })).rejects.toMatchObject({ status: 409 });
+    expect((await require(SERVICE).requestSend(office, f.jobs[0], { stamp })).box).toMatchObject({ send: null });
+    await expect(require(SERVICE).requestSend(office, f.jobs[0], { stamp })).rejects.toMatchObject({ status: 409 });
+    await releaseDueGroups();
+    expect((await invoices()).map((bill) => Number(bill.subtotal))).toEqual([160.5]);
+    expect(texts()).toHaveLength(1);
+    await close(2); await sweep();
+    expect((await invoices()).map((bill) => Number(bill.subtotal))).toEqual([160.5, 40]);
+    expect(texts()).toHaveLength(2);
+  });
+
+  test('the morning after, the office is told once, also with the gate off; Send still works and closes the alert', async () => {
+    await close(0); await close(1); await sweep();
+    const yesterday = etDateString(addETDays(new Date(), -1));
+    await mockPg('linked_day_groups').where({ customer_id: f.customerId }).update({ service_date: yesterday });
+    await mockPg('linked_day_choices').whereIn('scheduled_service_id', f.jobs).update({ service_date: yesterday });
+    await mockPg('scheduled_services').whereIn('id', f.jobs).update({ scheduled_date: yesterday });
+    process.env.GATE_LINKED_JOBS_ONE_INVOICE = 'false';
+    const clock = jest.spyOn(Date, 'now');
+    try {
+      const { remindOffice } = require('../services/linked-day-alerts');
+      const row = { ...(await group()), day: yesterday };
+      clock.mockReturnValue(new Date(`${today}T05:30:00Z`).getTime()); // before 7 AM in Florida
+      expect(await remindOffice(row)).toEqual(require('../utils/datetime-et').parseETDateTime(`${today}T07:00`));
+      expect(await alerts()).toEqual([]);
+      clock.mockReturnValue(new Date(`${today}T18:00:00Z`).getTime());
+      expect(await remindOffice(row)).toBeNull();
+      expect(await remindOffice(row)).toBeNull();
+      clock.mockRestore();
+      expect((await alerts()).map((a) => [a.title, a.link])).toEqual([['Billing — Send 2 finished jobs to Fixture Linked', expect.stringContaining(`date=${yesterday}&appointment=${f.jobs[0]}`)]]);
+      await nothingWentOut();
+      const { stamp } = await boxNow();
+      await require(SERVICE).requestSend(office, f.jobs[0], { stamp });
+      await sweep();
+      expect(await invoices()).toHaveLength(1);
+      expect((await alerts())[0].metadata.autoCleared).toBeTruthy();
+    } finally {
+      clock.mockRestore();
+      process.env.GATE_LINKED_JOBS_ONE_INVOICE = 'true';
+      await alerts().del();
+    }
+  });
+
+  test('three failed tries tell the office once', async () => {
+    await close(0); await close(1); await close(2);
+    const key = process.env.DATA_HYGIENE_VAULT_KEY;
+    delete process.env.DATA_HYGIENE_VAULT_KEY;
+    try {
+      await sweep(); await sweep();
+      expect(await alerts()).toEqual([]);
+      await sweep(); await sweep();
+      expect((await alerts()).map((a) => a.title)).toEqual(['Billing — Check the same-day invoice for Fixture Linked']);
+    } finally { process.env.DATA_HYGIENE_VAULT_KEY = key; await alerts().del(); }
+  });
+
+  test('a job alone that failed three times is never said to need its invoice voided; a day missed for long is told at once, at any hour', async () => {
+    const { reportFailure, remindOffice } = require('../services/linked-day-alerts');
+    await close(0);
+    await mockPg('linked_day_jobs').where({ scheduled_service_id: f.jobs[0] }).update({ state: 'solo' });
+    const row = { ...(await group()), day: today };
+    await reportFailure(row, 3);
+    expect((await alerts())[0].body).toMatch(/^Not sent after 3 tries/);
+    expect((await alerts())[0].body).not.toMatch(/void/i);
+    await alerts().del();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(new Date(`${today}T05:30:00Z`).getTime());
+    try { expect(await remindOffice({ ...row, day: etDateString(addETDays(new Date(`${today}T17:00:00Z`), -3)) })).toBeNull(); } finally { clock.mockRestore(); }
+    expect(await alerts()).toHaveLength(1);
+    await alerts().del();
+  });
+
+  test('three failed tries after the bill is done never say to void it', async () => {
+    await close(0); await close(1); await close(2);
+    sendTemplate.mockImplementation(async () => { throw new Error('Synthetic email outage'); });
+    try {
+      await sweep(); await sweep(); await sweep();
+      expect(texts()).toHaveLength(1);
+      expect((await alerts()).map((a) => a.title)).toEqual(['Billing — Check the same-day reports for Fixture Linked']);
+      expect((await alerts())[0].body).not.toMatch(/void/i);
+    } finally { sendTemplate.mockReset(); await alerts().del(); }
+  });
+
+  test('Send is refused when a price, Auto Pay or a job changed after its question was shown, a close-out being saved that moment included', async () => {
+    await close(0); await close(1);
+    const { stamp } = await boxNow();
+    const refused = async (table, id, change, back) => {
+      await mockPg(table).where({ id }).update(change);
+      await expect(require(SERVICE).requestSend(office, f.jobs[0], { stamp })).rejects.toMatchObject({ status: 409, code: 'jobs_changed' });
+      await mockPg(table).where({ id }).update(back);
+    };
+    await refused('scheduled_services', f.jobs[1], { estimated_price: 75 }, { estimated_price: 60.5 });
+    await autopay();
+    await refused('customers', f.customerId, { updated_at: new Date() }, { autopay_enabled: false });
+    expect((await boxNow()).stamp).toBe(stamp);
+    const { id } = await group();
+    const saving = await mockPg.transaction();
+    await saving('linked_day_groups').where({ id }).update({ updated_at: new Date() });
+    await saving('scheduled_services').where({ id: f.jobs[2] }).update({ status: 'completed' });
+    await saving('linked_day_jobs').insert({ scheduled_service_id: f.jobs[2], group_id: id, state: 'held', idempotency_key: 'k', request_hash: 'h' });
+    const sent = require(SERVICE).requestSend(office, f.jobs[0], { stamp }).then(() => 'sent', (err) => err.code);
+    await new Promise((done) => { setTimeout(done, 500); });
+    await saving.commit();
+    expect(await sent).toBe('jobs_changed');
+    expect((await group()).send_requested_at).toBeNull();
+  });
+
+  test('a price edited after Send goes out only on a new yes, whether the release had begun or not', async () => {
+    await close(0); await close(1);
+    for (const begun of [false, true]) {
+      await require(SERVICE).requestSend(office, f.jobs[0], { stamp: (await boxNow()).stamp });
+      if (begun) {
+        await mockPg('linked_day_jobs').whereIn('scheduled_service_id', f.jobs).update({ state: 'releasing' });
+        await mockPg('linked_day_groups').where({ customer_id: f.customerId }).update({ status: 'releasing' });
+      }
+      await mockPg('scheduled_services').where({ id: f.jobs[1] }).update({ estimated_price: begun ? 80 : 75 });
+      await sweep();
+      await nothingWentOut();
+      expect((await boxNow()).send.total).toBe(begun ? 180 : 175);
+    }
+    await require(SERVICE).requestSend(office, f.jobs[0], { stamp: (await boxNow()).stamp });
+    await sweep();
+    expect((await invoices()).map((bill) => Number(bill.total))).toEqual([180]);
+  });
+
+  test('the same for one finished job on its own', async () => {
+    await close(0);
+    await require(SERVICE).requestSend(office, f.jobs[0], { stamp: (await boxNow()).stamp });
+    await mockPg('scheduled_services').where({ id: f.jobs[0] }).update({ estimated_price: 130 });
+    await sweep();
+    await nothingWentOut();
+    expect((await boxNow()).send.total).toBe(130);
+  });
+
+  test('a job alone that failed after Send, and one without a price, need a new yes once their price is another', async () => {
+    await close(0);
+    await require(SERVICE).requestSend(office, f.jobs[0], { stamp: (await boxNow()).stamp });
+    // Its close-out was cut short before the invoice was made.
+    await mockPg('linked_day_jobs').where({ scheduled_service_id: f.jobs[0] }).update({ state: 'solo' });
+    await mockPg('linked_day_groups').where({ customer_id: f.customerId }).update({ status: 'sent' });
+    await mockPg('scheduled_services').where({ id: f.jobs[0] }).update({ estimated_price: 130 });
+    await sweep();
+    await nothingWentOut();
+    expect((await boxNow()).send.total).toBe(130);
+    await mockPg('scheduled_services').where({ id: f.jobs[0] }).update({ estimated_price: null });
+    await require(SERVICE).requestSend(office, f.jobs[0], { stamp: (await boxNow()).stamp });
+    await mockPg('scheduled_services').where({ id: f.jobs[0] }).update({ estimated_price: 140 });
+    await sweep();
+    await nothingWentOut();
+    await require(SERVICE).requestSend(office, f.jobs[0], { stamp: (await boxNow()).stamp });
+    await sweep(); await sweep();
+    expect((await invoices()).map((bill) => Number(bill.total))).toEqual([140]);
+  });
+
+  test('the same when it is the only job left of the day', async () => {
+    await close(0);
+    await require(SERVICE).requestSend(office, f.jobs[0], { stamp: (await boxNow()).stamp });
+    await mockPg('linked_day_jobs').where({ scheduled_service_id: f.jobs[0] }).update({ state: 'solo' });
+    await mockPg('linked_day_groups').where({ customer_id: f.customerId }).update({ status: 'sent' });
+    await mockPg('scheduled_services').whereIn('id', f.jobs.slice(1)).update({ status: 'cancelled' });
+    await mockPg('scheduled_services').where({ id: f.jobs[0] }).update({ estimated_price: 130 });
+    await sweep();
+    await nothingWentOut();
+    expect(await group()).toMatchObject({ status: 'open', send_requested_at: null });
+  });
+
+  test('Auto Pay turned on after Send charges nothing until the office says yes to that', async () => {
+    await close(0); await close(1);
+    await require(SERVICE).requestSend(office, f.jobs[0], { stamp: (await boxNow()).stamp });
+    await autopay();
+    await sweep();
+    await nothingWentOut();
+    expect((await boxNow()).send.autopay).toBe(true);
+    await require(SERVICE).requestSend(office, f.jobs[0], { stamp: (await boxNow()).stamp });
+    await sweep();
+    expect(await invoices()).toHaveLength(1);
+    expect(Stripe.chargeInvoiceWithSavedCard).toHaveBeenCalledTimes(1);
+  });
+
+  test('Send waits while Auto Pay cannot be read, and asks again when a setup fee came on since', async () => {
+    await close(0); await close(1);
+    await require(SERVICE).requestSend(office, f.jobs[0], { stamp: (await boxNow()).stamp });
+    const outage = jest.spyOn(require('../services/autopay-eligibility'), 'customerOnAutopay').mockImplementation(async (_, { failClosed } = {}) => {
+      if (failClosed) throw new Error('Synthetic outage');
+      return false;
+    });
+    try { await sweep(); await nothingWentOut(); } finally { outage.mockRestore(); }
+    expect((await group()).send_requested_at).not.toBeNull();
+    await mockPg('scheduled_services').where({ id: f.jobs[1] }).update({ pending_setup_fee: 99 });
+    await sweep();
+    await nothingWentOut();
+    expect((await boxNow()).send).toMatchObject({ invoices: 2, total: null });
+  });
+
+  test('a job alone that has its invoice already is not asked about again when its price is edited', async () => {
+    await close(0);
+    const { submission } = await mockPg('linked_day_jobs').where({ scheduled_service_id: f.jobs[0] }).first('submission');
+    await require(SERVICE).requestSend(office, f.jobs[0], { stamp: (await boxNow()).stamp });
+    await sweep();
+    // Cut short after the invoice, before it counted as done.
+    await mockPg('linked_day_jobs').where({ scheduled_service_id: f.jobs[0] }).update({ submission: JSON.stringify(submission) });
+    await mockPg('linked_day_groups').where({ customer_id: f.customerId }).update({ next_check_at: new Date() });
+    await mockPg('scheduled_services').where({ id: f.jobs[0] }).update({ estimated_price: 130 });
+    await sweep();
+    expect((await group()).send_requested_at).not.toBeNull();
+    expect((await invoices()).map((bill) => Number(bill.total))).toEqual([100]);
+    expect(texts()).toHaveLength(1);
+  });
+
+  test('a text asked for by a prepaid job carries the shared invoice too', async () => {
+    await close(0); await close(1, randomUUID(), { sendCompletionSms: undefined });
+    await mockPg('scheduled_services').where({ id: f.jobs[0] }).update({ prepaid_amount: 100, prepaid_method: 'cash' });
+    expect((await boxNow()).send).toMatchObject({ invoices: 1, total: 60.5, drafts: 0 });
+  });
+
+  test('Send says when the invoice will stay a draft, and counts a job repriced since its close on its own', async () => {
+    await close(0); await close(1, randomUUID(), { sendCompletionSms: undefined });
+    expect((await boxNow()).send).toMatchObject({ invoices: 1, drafts: 0 });
+    await mockPg('service_records').where({ scheduled_service_id: f.jobs[1] }).update({
+      structured_notes: mockPg.raw("coalesce(structured_notes::jsonb, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ completionPricing: { amountCents: 5000 } })]),
+    });
+    // No text was asked for on the second, and it goes out at its reviewed price.
+    expect((await boxNow()).send).toMatchObject({ invoices: 2, drafts: 1, total: 150 });
+    await mockPg('notification_prefs').insert({ customer_id: f.customerId, sms_enabled: false }).onConflict('customer_id').merge();
+    expect((await boxNow()).send).toMatchObject({ invoices: 2, drafts: 2 });
+  });
+
+  test('a draft-invoice alert that could not be saved is tried again for a job that went out on its own', async () => {
+    const raised = () => mockPg('notifications').whereRaw("metadata->>'dedupeKey' like 'linked-jobs-unsent:%'").whereRaw("metadata->'subject'->>'id' = ?", [f.customerId]);
+    await close(0, randomUUID(), { sendCompletionSms: undefined });
+    await mockPg('scheduled_services').whereIn('id', f.jobs.slice(1)).update({ status: 'cancelled' });
+    const failing = jest.spyOn(require('../services/notification-service'), 'notifyAdmin').mockRejectedValueOnce(new Error('Synthetic outage'));
+    await sweep();
+    failing.mockRestore();
+    expect(await raised()).toHaveLength(0);
+    await sweep();
+    expect(await raised()).toHaveLength(1);
+    expect(await invoices()).toHaveLength(1);
+    await raised().del();
+  });
+
+  test('what Send promises: no invoice and no charge when nothing is owed, and Auto Pay only with a card it can use', async () => {
+    await close(0); await close(1);
+    expect((await boxNow()).send).toMatchObject({ invoices: 1, total: 160.5, autopay: false });
+    await autopay();
+    expect((await boxNow()).send).toMatchObject({ invoices: 1, autopay: true });
+    await mockPg('scheduled_services').where({ id: f.jobs[0] }).update({ prepaid_amount: 100, prepaid_method: 'cash' });
+    expect((await boxNow()).send).toMatchObject({ invoices: 1, total: 60.5 });
+    await mockPg('visit_billing_dispositions').insert({ scheduled_service_id: f.jobs[1], disposition: 'intentionally_free', reason: 'Fixture' });
+    expect((await boxNow()).send).toMatchObject({ invoices: 0, total: 0, autopay: false });
+  });
+
+  test('with the gate off the box shows only while a job waits, and nothing links any more', async () => {
+    await close(0); await close(1);
+    process.env.GATE_LINKED_JOBS_ONE_INVOICE = 'false';
+    try {
+      const box = await boxNow();
+      expect(box.jobs.map((job) => job.canChange)).toEqual([false, false, false]);
+      await expect(require(SERVICE).setLink(office, f.jobs[0], { jobId: f.jobs[1], linked: false, stamp: box.stamp })).rejects.toMatchObject({ status: 409 });
+      await require(SERVICE).requestSend(office, f.jobs[0], { stamp: box.stamp });
+      await sweep();
+      expect(await invoices()).toHaveLength(1);
+      expect(await boxNow()).toBeNull();
+    } finally { process.env.GATE_LINKED_JOBS_ONE_INVOICE = 'true'; }
+  });
+
+  // The daily check's own total of finished work without an invoice.
+  const unbilled = async () => {
+    const { items } = await require('../services/morning-ops-audit-checks')._private.checkYesterdayCloseout(mockPg, new Date());
+    return items.find((item) => item.key.startsWith('unbilled-completed:'))?.dollarImpact || 0;
+  };
+
+  test('a waiting job is no closeout gap and is not counted as unbilled, until it is overdue', async () => {
+    const before = await unbilled();
+    await close(0);
+    const status = await require('../services/closeout-status').getCloseoutStatus(f.jobs[0]);
+    expect(status.facts.completion).toMatchObject({ state: 'pending', reason: 'waiting_linked_jobs' });
+    const { closeoutIssuesForVisit } = require('../services/closeout-alerts');
+    const unsent = { ...status, facts: { ...status.facts, reportDelivery: { state: 'pending', reason: 'delivery_never_enqueued' } } };
+    expect(closeoutIssuesForVisit(unsent)).toEqual([]);
+    // What the field work left open still shows.
+    expect(closeoutIssuesForVisit({ ...unsent, facts: { ...unsent.facts, application: { state: 'pending', reason: 'missing' } } }).map((issue) => issue.fact)).toEqual(['application']);
+    expect(closeoutIssuesForVisit({ ...unsent, facts: { ...unsent.facts, completion: { state: 'done' } } }).map((issue) => issue.fact)).toContain('reportDelivery');
+    expect(await unbilled()).toBe(before);
+    await mockPg('linked_day_groups').where({ customer_id: f.customerId }).update({ service_date: etDateString(addETDays(new Date(), -2)) });
+    expect(await unbilled()).toBe(before + 100);
+  });
+
+  test('every job on the shared invoice is found on it by the forgotten-money list', async () => {
+    await close(0); await close(1); await close(2); await sweep();
+    const [bill] = await invoices();
+    const link = require('../services/forgotten-money-net')._private.VISIT_INVOICE_LINK_SQL;
+    const { rows } = await mockPg.raw(`select s.id, i.id as invoice_id from scheduled_services s join invoices i on ${link} where s.customer_id = ?`, [f.customerId]);
+    expect(rows.map((row) => [row.id, row.invoice_id]).sort()).toEqual(f.jobs.map((id) => [id, bill.id]).sort());
+  });
+
+  test('voiding the shared invoice makes every job billable again, and the daily check counts them all', async () => {
+    const before = await unbilled();
     await close(0); await close(1); await close(2); await sweep();
     const [bill] = await invoices();
     const { assertScheduledInvoiceNotBilledElsewhere: check } = require('../services/scheduled-invoice-mint');
     await expect(check(mockPg, f.jobs[1])).rejects.toThrow(/billed on invoice/);
+    expect(await unbilled()).toBe(before);
     await mockPg('invoices').where({ id: bill.id }).update({ status: 'void' });
+    expect(await unbilled()).toBe(before + 200.5);
     await expect(check(mockPg, f.jobs[1])).resolves.toBeUndefined();
   });
 
