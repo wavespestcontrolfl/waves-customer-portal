@@ -40,6 +40,7 @@ import {
   detectCompetitor,
 } from "./EstimatePage";
 import { LeadsSection } from "./LeadsTabs";
+import MockQuotes from "./quotes/MockQuotes";
 import { HoldUntilFresh, useKeepLastList } from "../../hooks/usePhoneListReturn";
 import { readLastList } from "../../lib/adminReadCache";
 import RowActionsMenu from "../../components/admin/RowActionsMenu";
@@ -942,11 +943,7 @@ function PipelineCommandHeader({
       variant="workspace"
       title="Quotes"
       icon={Users}
-      sections={PIPELINE_SECTIONS}
-      activeKey={activeTab}
-      onSectionChange={onTabChange}
-      ariaLabel="Quotes section"
-      action={action}
+      actions={[{ label: "New lead", icon: Plus, onClick: onNewLead, variant: "secondary" }, { label: "Create estimate", icon: FilePlus2, onClick: () => onTabChange("new"), variant: "primary" }]}
     />
   );
 }
@@ -4222,7 +4219,7 @@ function EstimatesWorkspace() {
       {/* Unmount immediately on prefill. Otherwise the queue consumes the builder's
           leadId as a legacy notification before the tab effect can run. */}
       {activeTab === "leads" && !hasIncoming && (
-        <LeadsSection newLeadRequest={newLeadRequest} />
+        <MockQuotes />
       )}
       {activeTab === "estimates" &&
         (isMobile ? (
