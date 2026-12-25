@@ -204,8 +204,7 @@ max_tokens for field speed.
   page-level embed. The former admin embeds were retired. The dedicated
   `AgentEstimatePage` uses `useIntelligenceBar` with `buildPageData` and
   imports `AttachIcon` from `IntelligenceBarShell` — retain that hook and
-  shared module. `TechIntelligenceBar` and `WdoIntelligenceBar` remain
-  separate, active surfaces.
+  shared module. `WdoIntelligenceBar` remains a separate, active surface.
 - **Some tools spawn their own Claude calls.** `run_price_lookup`,
   `draft_sms_reply` — they call Claude internally for content generation.
   Flag such tools `sonnetBacked` so contract-test smoke skips them.

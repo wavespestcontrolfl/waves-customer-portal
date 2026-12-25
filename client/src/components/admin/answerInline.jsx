@@ -2,8 +2,8 @@
  * Inline text in an Ask answer: bold and Markdown links, [label](target).
  * client/src/components/admin/answerInline.jsx
  *
- * One renderer for every Ask bar: the palette (GlobalCommandPalette), the
- * page bar (IntelligenceBarShell) and the field bar (TechIntelligenceBar).
+ * One renderer for every Ask bar: the palette (GlobalCommandPalette) and the
+ * page bar (IntelligenceBarShell).
  * The server asks the model to lead with a record link: an /admin path opens
  * in the app (a plain click also calls onNavigate, so a bar can close); an
  * https link opens in a new tab. Any other target (http:, javascript:, data:,
