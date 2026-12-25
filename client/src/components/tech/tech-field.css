@@ -22,7 +22,7 @@
   --tf-gold-ink: var(--waves-gold-ink, #04395e);
   --tf-on-ocean: #ffffff;
   /* Tokens for the inline-styled field panels (VisitBriefPanel, VisualNotesPanel,
-     the protocol, lawn-diagnostic and social-post tools). Each reads
+     the protocol and social-post tools). Each reads
      var(--tfx-*, <the same light value>). */
   --tfx-bg: var(--surface-page, #f3f7fa);
   --tfx-card: var(--surface-primary, #ffffff);
@@ -414,46 +414,21 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 }
 
 /* Controls shared by the field tools, within the technician workspace. */
-.tech-field :is(.tf-lawn-fields, .tf-tool-page) :is(input, select, textarea):focus-visible,
+.tech-field .tf-tool-page :is(input, select, textarea):focus-visible,
 .tech-field-portal.tech-estimate-sheet :is(button, input, a):focus-visible,
 .tech-sales-sheet :is(button, input, select, textarea, a):focus-visible {
   outline: 2px solid var(--tf-ocean);
   outline-offset: 2px;
 }
 
-/* Lawn Diagnostic */
-.tf-lawn-page, .tf-tool-page { max-width: 720px; margin-inline: auto; }
-.tf-lawn-page .tf-page-heading > button, .tf-tool-page .tf-page-heading > button { flex-shrink: 0; }
+/* Field tools with a page of their own */
+.tf-tool-page { max-width: 720px; margin-inline: auto; }
+.tf-tool-page .tf-page-heading > button { flex-shrink: 0; }
 .tf-lawn-add { width: 100%; }
 .tf-page h2.tf-lawn-section-title { margin-bottom: 10px; }
-.tf-lawn-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin-bottom: 12px; }
-.tf-lawn-photo { position: relative; }
-.tf-lawn-photo-img { display: block; width: 100%; height: 96px; object-fit: cover; border-radius: 10px; border: 1px solid var(--tf-line); }
 .tf-lawn-photo-remove { position: absolute; top: 0; right: 0; width: 48px; height: 48px; display: inline-flex; align-items: flex-start; justify-content: flex-end; padding: 4px; border: 0; border-radius: 10px; background: transparent; cursor: pointer; }
 .tf-lawn-photo-remove span { width: 26px; height: 26px; border-radius: 999px; background: rgba(15, 23, 42, 0.78); color: #ffffff; font-size: 16px; font-weight: 700; line-height: 26px; text-align: center; }
-.tf-lawn-toggle { width: 100%; justify-content: flex-start; padding-inline: 6px; text-align: left; color: var(--tf-ink); }
-.tf-lawn-fields { display: grid; gap: 8px; margin-top: 12px; }
-.tf-lawn-fields .tf-input { min-width: 0; margin-top: 0; }
-.tf-lawn-city-row { display: grid; grid-template-columns: minmax(0, 1fr) 72px 104px; gap: 8px; }
-@media (max-width: 380px) {
-  .tf-lawn-city-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .tf-lawn-city-row > :first-child { grid-column: 1 / -1; }
-}
 .tf-lawn-submit { width: 100%; }
-.tf-lawn-diag-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
-.tf-page p.tf-lawn-summary { margin: 0 0 12px; font-size: 14px; line-height: 1.55; color: var(--tf-body); }
-.tf-lawn-findings { display: grid; gap: 8px; }
-.tf-lawn-finding { padding: 10px 12px; border: 1px solid var(--tf-line); border-left: 4px solid var(--tf-ocean); border-radius: 10px; background: var(--tfx-bg); }
-.tf-lawn-finding[data-severity="mild"] { border-left-color: var(--tf-ok-ink, #065f46); }
-.tf-lawn-finding[data-severity="moderate"] { border-left-color: var(--tfx-amber); }
-.tf-lawn-finding[data-severity="severe"] { border-left-color: var(--tfx-red); }
-.tf-lawn-finding-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 8px; }
-.tf-lawn-finding-name { font-size: 16px; font-weight: 700; color: var(--tf-ink); }
-.tf-page p.tf-lawn-confirm { margin-top: 6px; font-size: 14px; font-weight: 600; color: var(--tfx-amber); }
-.tf-lawn-watering { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--tf-line); }
-.tf-lawn-eyebrow { font-size: 14px; font-weight: 700; color: var(--tf-ink); margin-bottom: 4px; }
-.tf-lawn-ready { border-color: var(--tf-ok-border, #a7f3d0); }
-.tf-lawn-link { word-break: break-all; color: var(--tf-ocean); font-size: 14px; }
 .tf-lawn-actions { display: grid; gap: 8px; }
 
 /* An error beside its Retry. */

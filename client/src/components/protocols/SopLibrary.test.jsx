@@ -78,6 +78,8 @@ it("lists the services of one view under their headings, and keeps them while th
   expect(screen.getByRole("region", { name: "General" })).toHaveTextContent("AppointmentNo SOP");
   type("mosquito");
   expect(screen.queryByText("German Roach Service")).toBeNull();
+  rerender(library("tool=Mix", "all")); // a pop-up over the list does not start it over
+  expect(box()).toHaveValue("mosquito");
   rerender(library("view=pest", "pest"));
   expect(box()).toHaveValue("");
   expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["Photos", "Cockroach", "Mosquito"]);
