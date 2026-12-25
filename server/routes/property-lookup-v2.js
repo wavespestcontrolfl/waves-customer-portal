@@ -6264,7 +6264,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
   // tier reaches the engine as a custom-quote line. The tier and the light-sanitation choice are sent: the
   // price is one per tier, and staff discount on the estimate itself.
   if (sel.has('RODENT_DEAD_ANIMAL')) {
-    services.deadAnimalRemoval = { tier: o.deadAnimalAccess || undefined, sanitation: o.deadAnimalSanitation };
+    services.deadAnimalRemoval = { tier: o.deadAnimalAccess || undefined, sanitation: o.deadAnimalSanitation, sameDayDate: o.deadAnimalSameDayDate };
   }
 
   // Features — normalize v2's UPPERCASE enum shape to v1's lowercase boolean/string shape

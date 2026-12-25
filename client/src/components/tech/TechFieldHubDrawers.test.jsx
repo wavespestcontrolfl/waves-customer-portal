@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import TechFieldShell from './TechFieldShell';
@@ -16,34 +16,18 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
     ok: true,
     json: async () => ({
-      date: '2026-11-28',
-      stopCount: 4,
-      totalLawnSqft: 12000,
-      estimatedRigLoads: {
-        tank_110_1: { gallons: 24, fullTanks: 0.22 },
-        tank_110_2: { gallons: null, treeShrubStops: 1 },
-        flowzone_4_gal: { gallons: 3, fills: 1 },
-        bg_1_gal: { gallons: 0.5, fills: 1 },
-      },
+      stopServiceLines: { 'row:two': 'mosquito' },
       walesOrder: [{ step: 1, code: 'PREFILL', label: 'Pre-fill tank 25-50%' }],
       rinsateRules: ['Never dump on storm drains.'],
-      routeWarnings: [],
-      calculators: {
-        spreaderCatalog: {
-          spreader: 'LESCO rotary',
-          firstUseRule: 'First-use weigh test: weigh product in and out.',
-          handheldRule: 'LESCO 5 lb handheld uses a 1-5 dial.',
-          rows: [
-            { productMatch: 'LESCO 10-0-22', lbPer1000: 4.5, setting: 12, settingLabel: '#12', basis: 'tested', basisLabel: 'Field tested' },
-            { productMatch: 'Heritage G', lbPer1000: 2, setting: 10.5, settingLabel: '#10½', basis: 'label_number', basisLabel: 'Label number' },
-            { productMatch: 'Heritage G', lbPer1000: 3, setting: 13.5, settingLabel: '#13½', basis: 'label_number', basisLabel: 'Label number' },
-          ],
-          weighTestOnly: [{ productMatch: 'Snapshot 2.5TG', reason: 'Weigh bed dose (1 lb = 3 cups).' }],
-          noNumber: [{ productMatch: 'Advion Insect Granule', reason: 'Hand shaker on tunnel spots only.' }],
-        },
-      },
+      calculators: { bedGranularProducts: {}, soilDrenchProducts: {} },
       products: [
-        { id: 'p1', name: 'CrossCheck Plus', epaRegNumber: '279-3206', signalWord: 'CAUTION', activeIngredient: 'Bifenthrin', sdsUrl: '/labels/crosscheck-sds.pdf' },
+        {
+          id: 'p1', name: 'CrossCheck Plus', epaRegNumber: '279-3206', signalWord: 'CAUTION', activeIngredient: 'Bifenthrin', sdsUrl: '/labels/crosscheck-sds.pdf',
+          useSiteRates: [
+            { site: 'pest', siteLabel: 'Pest band', serviceLines: ['pest'], basis: 'per_gallon', unit: 'fl oz', defaultRate: 0.5 },
+            { site: 'mosquito', siteLabel: 'Mosquito leaves', serviceLines: ['mosquito'], basis: 'per_gallon', unit: 'fl oz', defaultRate: 0.5 },
+          ],
+        },
         { id: 'p2', name: 'TruFuel 50:1 Pre-Mixed Fuel + Oil (2-cycle)', category: 'supplies', epaRegNumber: null, signalWord: 'DANGER', activeIngredient: null, sdsUrl: null },
       ],
     }),
@@ -55,10 +39,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderFieldShell() {
+function renderFieldShell(path = '/admin/today') {
   return render(
     <TechNavigationLock>
-      <MemoryRouter initialEntries={['/admin/today']}>
+      <MemoryRouter initialEntries={[path]}>
         <Routes>
           <Route path="/admin/today" element={<TechFieldShell techRole="technician" />}>
             <Route index element={<div>Today route</div>} />
@@ -93,40 +77,14 @@ it('renders verified 24/7 hospitals and core emergency contacts in Today SOS whe
   expect(screen.getByText('AdventHealth Port Charlotte')).toBeInTheDocument();
 });
 
-it('keeps a single keyboard stop and follows the selected Mix tool across both ends', async () => {
-  renderFieldShell();
+it('opens the same Mix pop-up as SOPs, on the open visit\'s own service', async () => {
+  renderFieldShell('/admin/today?visit=row%3Atwo');
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Mix' }));
-  await screen.findByText(/12,000 measured lawn sq ft/i);
-  const tabs = screen.getAllByRole('tab');
-  expect(tabs).toHaveLength(5);
-  tabs[0].focus();
-  for (const [key, index] of [['ArrowLeft', 4], ['ArrowRight', 0], ['End', 4], ['Home', 0], ['ArrowRight', 1]]) {
-    fireEvent.keyDown(document.activeElement, { key });
-    expect(tabs[index]).toHaveFocus();
-    expect(screen.getByRole('tab', { selected: true })).toBe(tabs[index]);
-    expect(tabs.filter((tab) => tab.tabIndex === 0)).toEqual([tabs[index]]);
-  }
-});
-
-it('opens the Mix drawer with morning route loads and offline top-off/spreader tabs', async () => {
-  renderFieldShell();
-  fireEvent.click(screen.getByRole('button', { name: 'Mix' }));
-  expect(screen.getByRole('dialog', { name: 'Mix and Calculators' })).toBeInTheDocument();
-  await waitFor(() => expect(screen.getByText(/12,000 measured lawn sq ft/i)).toBeInTheDocument());
-
-  fireEvent.click(screen.getByRole('tab', { name: 'Top-Off' }));
-  expect(screen.getByText(/Add 60 gal water \+ 45 units product/i)).toBeInTheDocument();
-
-  fireEvent.click(screen.getByRole('tab', { name: 'Spreader & T&S' }));
-  expect(screen.getByText(/135 lb total → 3 whole 50-lb bag/i)).toBeInTheDocument();
-  expect(screen.getByText(/LESCO #12 \(field tested\)/i)).toBeInTheDocument();
-  expect(screen.getByText(/1\.3 lb/i)).toBeInTheDocument();
-
-  const prodSelect = screen.getByLabelText('Granular product');
-  fireEvent.change(prodSelect, { target: { value: 'Snapshot 2.5TG' } });
-  expect(screen.getByText(/Weigh bed dose \(1 lb = 3 cups\)/i)).toBeInTheDocument();
-
-  fireEvent.change(prodSelect, { target: { value: 'Heritage G' } });
-  expect(screen.getByText(/No dial number at 4\.5 lb\/1,000/i)).toBeInTheDocument();
-  expect(screen.getByText(/#10½ at 2 lb \(Label number\)/i)).toBeInTheDocument();
+  const mix = await screen.findByRole('dialog', { name: 'Mix' });
+  await within(mix).findByRole('region', { name: 'Guides' });
+  fireEvent.change(within(mix).getByRole('combobox', { name: 'Product' }), { target: { value: 'p1' } });
+  expect(within(mix).getByRole('combobox', { name: 'Use' })).toHaveDisplayValue('Mosquito leaves');
+  fireEvent.click(within(mix).getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 });

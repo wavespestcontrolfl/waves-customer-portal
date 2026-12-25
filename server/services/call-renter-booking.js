@@ -123,5 +123,5 @@ async function addRenterNoteToVisit(trx, row, { renterBooking = false, skip = fa
 
 module.exports = {
   RENTER_VISIT_NOTE, staffOnCall, renterApprovalOpen, renterAgreedTimeWithStaff, renterVisitNote, renterCardExtraction, settleRenterCard,
-  addRenterNoteToVisit,
+  addRenterNoteToVisit, speakersKnown,
 };

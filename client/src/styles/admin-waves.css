@@ -66,10 +66,8 @@ html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-fiel
 }
 
 .admin-shell-v2 :is(.ui-command-title h1, .ui-record-title) { color: var(--waves-navy); }
-@media (min-width: 768px) {
-  .admin-shell-v2 .md\:bg-surface-page { background-color: var(--surface-page); }
-}
-.admin-shell-v2 .ui-card.rounded-md:not(.tech-field *) { border-radius: 14px; border-color: var(--border-default); }
+.admin-shell-v2 .ui-card.rounded-md:not(.tech-field *),
+html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-card.rounded-md:not(.tech-field *) { border-radius: 14px; border-color: var(--border-default); }
 .admin-shell-v2 .admin-waves-panel {
   background: var(--surface-primary);
   border: 1px solid var(--border-default);

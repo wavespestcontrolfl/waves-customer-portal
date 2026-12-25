@@ -171,6 +171,13 @@ postgres('agent-gap-reports against PostgreSQL', () => {
     expect(week).toMatchObject({ times_seen_in_window: 2, times_seen_total: 4 });
     const month = (await listGapReports({ days: 30 })).groups.flatMap((g) => g.gaps).find((g) => g.gap_id === gap.id);
     expect(month.times_seen_in_window).toBe(4);
+    // An exact window (the weekly report's) counts the sightings inside it only, whenever it is read.
+    const { listRecentGaps } = require('../services/agent-gap-reports');
+    const at = (days) => new Date(old.getTime() + days * 24 * 60 * 60 * 1000);
+    const exact = async (window) => (await listRecentGaps(window)).find((g) => String(g.id) === String(gap.id))?.seen_in_window;
+    expect(await exact({ start: at(-1), end: at(1) })).toBe(2);
+    expect(await exact({ start: at(1), end: at(2) })).toBeUndefined();
+    expect(await exact({ start: at(-1), end: old })).toBeUndefined(); // the end belongs to the next report
   });
 
   test('a gap busy this week outranks one with more lifetime hits but fewer this week', async () => {

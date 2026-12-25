@@ -70,7 +70,7 @@
     {"id":"44dc0ba73b790618ad1a3c12","module":"shared admin","ui":{"file":"client/src/components/schedule/JobCardLawnGrass.jsx","line":99,"handler":"save"},"operation":{"method":"PUT","endpoint":"/admin/customers/:param/turf-profile","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"CKu_UdD3Wahe64oqXZlCaF4KQMEyvnH4LqMcuIdibfM","evidence":["client/src/components/schedule/JobCardLawnGrass.test.jsx","client/src/pages/admin/SchedulePage.job-card-lawn-grass.test.jsx"],"exception":{"review":"Job card grass type and lawn size (owner 2026-12-21): traced against the existing save in server/routes/admin-customer-turf-profile.js (lawn_sqft is dropped for a technician; confirmed_as_of refuses a grass check of a yard that changed) and run on a local database as office and as technician.","reason":"Saves the grass type or lawn size of the lawn visit on screen. No Intelligence Bar tool writes a turf profile, so it stays unsupported/unverified; it is not claimed as covered."}},
     {"id":"b899a55253095a82e73cdca3","module":"shared admin","ui":{"file":"client/src/components/tech/CustomerMessages.jsx","line":26,"handler":"useCustomerMessages"},"operation":{"method":"GET","endpoint":"/admin/dispatch/:param/customer-messages","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"ioaEwNzgSHcHWP3hfQHG2wQVpLDejqR50zGLLXTSW9c","evidence":["server/tests/admin-dispatch-pest-recap-context-wrap-up.test.js","client/src/components/tech/CustomerMessages.test.jsx"],"exception":{"review":"Complete sheet field clarity (owner 2026-12-21, PR #10222): source review plus route ownership and reassignment tests and client RTL tests.","reason":"Read-only lookup of the customer's already screened recent reports and messages for the visit being completed; zero mutations. Intelligence Bar parity remains unsupported and unverified."}},
     {"id":"fe708fc7a634f38bc1b6d1ad","module":"FieldNotices.jsx","ui":{"file":"client/src/pages/admin/FieldNotices.jsx","line":21,"handler":"useTechLine"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"vvGrXGGTSjdbR3_M_V0uYf9rj0bGsEdbUBk1ypzq8RA","evidence":["client/src/pages/admin/FieldNotices.test.jsx"],"exception":{"review":"Technician notices above Schedule (owner 2026-12-21, PR #10270): the same GET /tech/line read the Today page makes, traced to the tech line route, which answers for the signed-in technician only.","reason":"Read-only: asks whether this technician has their own Waves line, so a text card can offer Reply. Sends nothing, writes nothing and claims no Intelligence Bar capability."}},
-    {"id":"f61f247807a27bd45932036d","module":"shared admin","ui":{"file":"client/src/components/tech/UnfinishedVisits.jsx","line":50,"handler":"UnfinishedVisits"},"operation":{"method":"GET","endpoint":"/admin/schedule","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"TDHyrOYdyftW7scT9EuhDxZllsNHoQsaLxiB6MyKUhk","evidence":["client/src/pages/admin/FieldNotices.test.jsx","client/src/pages/tech/TechFieldHome.unfinished.test.jsx"],"exception":{"review":"Technician layout (owner 2026-12-21): the same GET /admin/schedule read the Today page makes, traced to admin-schedule.js loadUnfinishedPriorVisits, which scopes a technician to their own assigned visits.","reason":"Read-only: lists the technician's visits from earlier days that are still open, each linking to its completion sheet. Writes nothing and claims no Intelligence Bar capability."}},
+    {"id":"065d937b50472fe2f2731b29","module":"shared admin","ui":{"file":"client/src/components/tech/UnfinishedVisits.jsx","line":58,"handler":"useUnfinishedVisits"},"operation":{"method":"GET","endpoint":"/admin/schedule","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"TDHyrOYdyftW7scT9EuhDxZllsNHoQsaLxiB6MyKUhk","evidence":["client/src/pages/admin/FieldNotices.test.jsx","client/src/pages/tech/TechFieldHome.unfinished.test.jsx"],"exception":{"review":"Technician layout (owner 2026-12-21): the same GET /admin/schedule read the Today page makes, traced to admin-schedule.js loadUnfinishedPriorVisits, which scopes a technician to their own assigned visits.","reason":"Read-only: lists the technician's visits from earlier days that are still open, each linking to its completion sheet. Writes nothing and claims no Intelligence Bar capability."}},
     {"id":"e7d77e001d0615f0ec2d42af","module":"AuthenticatedCallAudio.jsx","ui":{"file":"client/src/components/admin/AuthenticatedCallAudio.jsx","line":153,"handler":"fetchRecording"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"uO7EZpg19LQklMn881rflDb_WCzIGdwDvHpUXkZN2TU","evidence":["client/src/pages/admin/OwnLineMissedCalls.test.jsx","server/tests/tech-line-calls-postgres.test.js"],"exception":{"review":"Technician's own Waves number (owner 2026-12-21): the office path is unchanged (admin-only call audio); a technician's path is GET /tech/line/missed-calls/:id/voicemail, limited to their own number.","reason":"Read-only audio playback. Writes nothing and claims no Intelligence Bar capability."}},
     {"id":"10668b5a5df987d064228013","module":"DispatchPageV2.jsx","ui":{"file":"client/src/pages/admin/DispatchPageV2.jsx","line":568,"handler":"useTechnicianSender"},"operation":{"method":"GET","endpoint":"/admin/communications/sender","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"3CjNRL0Yetse9jCfqsD199Tbze3Qo5mDA_ugs3fNxA8","evidence":["client/src/pages/admin/DispatchPageV2.message-in-place.test.jsx"],"exception":{"review":"Technician's own Waves number (owner 2026-12-21): the same GET /admin/communications/sender read the Messages composer makes, with the server's technician limits.","reason":"Read-only: names the number a technician's text will leave from. Sends nothing and claims no Intelligence Bar capability."}},
     {"id":"d8a0e9883789fd6396eddf34","module":"OwnLineMissedCalls.jsx","ui":{"file":"client/src/pages/admin/OwnLineMissedCalls.jsx","line":13,"handler":"OwnLineMissedCalls"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"3oNSHuMUNqQk2_QdDAJJ5btY3Mczxcln66xbzKD3FSg","evidence":["client/src/pages/admin/OwnLineMissedCalls.test.jsx","server/tests/tech-line-calls-postgres.test.js"],"exception":{"review":"Technician's own Waves number (owner 2026-12-21): traced to GET /tech/line/missed-calls, which returns calls to the signed-in technician's own number only.","reason":"Read-only list of the technician's own missed calls and voicemails. Writes nothing and claims no Intelligence Bar capability."}},
@@ -103,28 +103,15 @@
     {"id":"59c71b2d526cda8f5c7601e0","module":"shared admin","ui":{"file":"client/src/components/tech/GateNavigationPanel.jsx","line":176,"handler":"finish"},"operation":{"method":"POST","endpoint":"/admin/community-gates/visits/:param/track","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"f1nLNl0-yOLO-FfvtMHLGofq_Spk9DjBnJErJu5nKAM","evidence":["client/src/components/tech/GateNavigationPanel.test.jsx","client/src/lib/directionsHref.test.js"],"exception":{"review":"Field gate-first navigation, offline inside track, and parked gate report UI (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Technician field-only parked gate issue report and opt-in active-visit inside-path track upload over /admin/community-gates/visits/:visitId/(report|track); no Intelligence Bar chat parity claim."}},
     {"id":"dec2340fe71c70d9492e0810","module":"shared admin","ui":{"file":"client/src/components/tech/FollowUpVisitCard.jsx","line":25,"handler":"adopt"},"operation":{"method":"GET","endpoint":"/admin/dispatch/:param/followup-visit-line","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"4xLNypHAmvYrzBGNDY5rvL7t4JBCxieS-yPfU91KCDI","tools":[],"evidence":["client/src/components/tech/FollowUpVisitCard.test.jsx","server/tests/post-visit-followup-attached-visit.test.js"],"exception":{"review":"Complete Service follow-up visit card (owner 2026-12-20 build): source review, Vitest RTL and Jest tests, and desktop/mobile light/dark visual verification.","reason":"Admin-only read of the server-written visit line for a visit just booked from the Follow-Up & Review composer (GET /admin/dispatch/:serviceId/followup-visit-line); a composer-internal preview read with no Intelligence Bar chat parity claim."}},
     {"id":"d1ffd4c64743c8dce598317a","module":"shared admin","ui":{"file":"client/src/components/tech/GateNavigationPanel.jsx","line":93,"handler":"submit"},"operation":{"method":"POST","endpoint":"/admin/community-gates/visits/:param/report","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"jxlI8FKq3vaAJs_2cPow3IDTZyFf86b0GnkLYPCv0uM","evidence":["client/src/components/tech/GateNavigationPanel.test.jsx","client/src/lib/directionsHref.test.js"],"exception":{"review":"Field gate-first navigation, offline inside track, and parked gate report UI (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Technician field-only parked gate issue report and opt-in active-visit inside-path track upload over /admin/community-gates/visits/:visitId/(report|track); no Intelligence Bar chat parity claim."}},
-    {"id":"0445713ad53dcc53b0e8938b","module":"CommunityGatesPanel.jsx","ui":{"file":"client/src/components/admin/CommunityGatesPanel.jsx","line":381,"handler":"scanGps"},"operation":{"method":"POST","endpoint":"/admin/community-gates/mine","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"95pv6Mp1-UQ0co7hOycPlP3DEz77MG8PXMts9upwiyU","evidence":["client/src/components/admin/CommunityGatesPanel.test.jsx","client/src/pages/admin/NeighborhoodGateCodesPage.test.jsx"],"exception":{"review":"Community entrance/exit gate review UI and 14-day dispatch gate coverage strip (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Visual map pin review, 1-click entrance/exit/resident-only triage, GPS scan trigger, and 14-day dispatch gate coverage banner over /admin/community-gates; no Intelligence Bar chat parity claim."}},
-    {"id":"2ca32ee387af491a8ddde044","module":"CommunityGatesPanel.jsx","ui":{"file":"client/src/components/admin/CommunityGatesPanel.jsx","line":385,"handler":"addGate"},"operation":{"method":"POST","endpoint":"/admin/community-gates/neighborhoods/:param/gates","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"i3ABCh2M31sy7rJHZZo6RtMU0oVMdW3deMuDQz1xNWg","evidence":["client/src/components/admin/CommunityGatesPanel.test.jsx","client/src/pages/admin/NeighborhoodGateCodesPage.test.jsx"],"exception":{"review":"Community entrance/exit gate review UI and 14-day dispatch gate coverage strip (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Visual map pin review, 1-click entrance/exit/resident-only triage, GPS scan trigger, and 14-day dispatch gate coverage banner over /admin/community-gates; no Intelligence Bar chat parity claim."}},
-    {"id":"450309c4e0e29492f17917ab","module":"CommunityGatesPanel.jsx","ui":{"file":"client/src/components/admin/CommunityGatesPanel.jsx","line":387,"handler":"deleteGate"},"operation":{"method":"DELETE","endpoint":"/admin/community-gates/gates/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"W4SEU4x06b5mnzuSYsLtssh-E1413M2oB6Y1JcM-FxQ","evidence":["client/src/components/admin/CommunityGatesPanel.test.jsx","client/src/pages/admin/NeighborhoodGateCodesPage.test.jsx"],"exception":{"review":"Community entrance/exit gate review UI and 14-day dispatch gate coverage strip (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Visual map pin review, 1-click entrance/exit/resident-only triage, GPS scan trigger, and 14-day dispatch gate coverage banner over /admin/community-gates; no Intelligence Bar chat parity claim."}},
-    {"id":"5b3847de7505bb26429054db","module":"CommunityGatesPanel.jsx","ui":{"file":"client/src/components/admin/CommunityGatesPanel.jsx","line":352,"handler":"CommunityGatesPanel"},"operation":{"method":"GET","endpoint":"/admin/community-gates","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"CeHVhZTj-3JcPCBst89KJeY_Wp-lTJohhHTb5C0Dwp4","evidence":["client/src/components/admin/CommunityGatesPanel.test.jsx","client/src/pages/admin/NeighborhoodGateCodesPage.test.jsx"],"exception":{"review":"Community entrance/exit gate review UI and 14-day dispatch gate coverage strip (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Visual map pin review, 1-click entrance/exit/resident-only triage, GPS scan trigger, and 14-day dispatch gate coverage banner over /admin/community-gates; no Intelligence Bar chat parity claim."}},
-    {"id":"8500918a6854cff2108af2c1","module":"CommunityGatesPanel.jsx","ui":{"file":"client/src/components/admin/CommunityGatesPanel.jsx","line":41,"handler":"apiJson"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"NuAhqfCDQQ1wcb0GAAHctF9rmAO8nSFmhKbEyk0hQi8","evidence":["client/src/components/admin/CommunityGatesPanel.test.jsx","client/src/pages/admin/NeighborhoodGateCodesPage.test.jsx"],"exception":{"review":"Community entrance/exit gate review UI and 14-day dispatch gate coverage strip (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Visual map pin review, 1-click entrance/exit/resident-only triage, GPS scan trigger, and 14-day dispatch gate coverage banner over /admin/community-gates; no Intelligence Bar chat parity claim."}},
-    {"id":"b1e5390fd015f8c0936cb2a5","module":"CommunityGatesPanel.jsx","ui":{"file":"client/src/components/admin/CommunityGatesPanel.jsx","line":384,"handler":"patchGate"},"operation":{"method":"PATCH","endpoint":"/admin/community-gates/gates/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"TiYYajvjbqS7lvQoRoRxuJOKlUBYSrps6mExhDLN8aw","evidence":["client/src/components/admin/CommunityGatesPanel.test.jsx","client/src/pages/admin/NeighborhoodGateCodesPage.test.jsx"],"exception":{"review":"Community entrance/exit gate review UI and 14-day dispatch gate coverage strip (owner 2026-12-19 option 1): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Visual map pin review, 1-click entrance/exit/resident-only triage, GPS scan trigger, and 14-day dispatch gate coverage banner over /admin/community-gates; no Intelligence Bar chat parity claim."}},
-    {"id":"1e0d3e1579874a626df3adad","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":323,"handler":"useProtocolCatalog"},"operation":{"method":"GET","endpoint":"/admin/protocols/programs","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"q3iRcs69dZYeWg6r7jbR11BgGvlIJZ-3U36O8vpvtVA","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/protocols/programs, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
-    {"id":"6336a6c92fdaa511cab7add1","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":115,"handler":"LawnSection"},"operation":{"method":"GET","endpoint":"/admin/equipment-systems/calibrations","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"bjTFsdbCVFW_0kbhpAMqyct6rpSOxfWd0KGk68W8Goo","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/equipment-systems/calibrations, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
-    {"id":"8ce1e62e7cb6ba4d0d4a1351","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":127,"handler":"LawnSection"},"operation":{"method":"GET","endpoint":"/admin/protocols/lawn-mix","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"6_cJspO3YCta1cEs40k_y44LHMkLw9BOgaO5jnYQbzE","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/protocols/lawn-mix, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
     {"id":"33037ac10cb0494fce0dd9a1","module":"shared admin","ui":{"file":"client/src/components/schedule/TimePromiseChoice.jsx","line":58,"handler":"useSmsPreview"},"operation":{"method":"POST","endpoint":"/admin/schedule/sms-preview","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"Ggt0hjGfaimIPgxhev82T02HaVElu0hLG9eWWS_V0w0","evidence":["server/tests/save-sms-preview.test.js","client/src/components/schedule/TimePromiseChoice.test.jsx"],"exception":{"review":"Save-screen time-promise guard & server SMS preview (owner 2026-12-19 \"build both\", $0/mo): source review plus backend preview/burst-guard unit tests and client RTL tests.","reason":"Dark-gated (GATE_SAVE_TIME_PROMISE_GUARD, default OFF) read-only admin-only outgoing SMS preview (POST /admin/schedule/sms-preview, requireAdmin) rendered inline inside Edit/Reschedule/Create appointment modals; zero mutations and no Intelligence Bar parity claim."}},
     {"id":"9cd4b9ef6cf33da0ce6fd618","module":"Customer360ContactAccessCard.jsx","ui":{"file":"client/src/components/admin/Customer360ContactAccessCard.jsx","line":219,"handler":"useContactAccessList"},"operation":{"method":"GET","endpoint":"/admin/customers/:param/contact-access","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"C4mNFpf55UGOjaudjeqfozoqXNtcjbuB8ldMiKbNOeE","evidence":["server/tests/contact-full-access.test.js","client/src/components/admin/Customer360ContactAccessCard.test.jsx"],"exception":{"review":"Full-access added contacts UI (owner 2026-12-18 \"ok do your picks\", PR #9606 backend + PR 2b UI): source review plus backend route/service guard tests and client RTL tests.","reason":"Dark-gated (GATE_CONTACT_FULL_ACCESS, default OFF) read-only Customer 360 contact app-access summary guarded by requireAdmin; zero mutations and no Intelligence Bar parity claim."}},
-    {"id":"b0b8e46c510e12b559ae2182","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":279,"handler":"useSearchPrefetch"},"operation":{"method":"GET","endpoint":"/admin/protocols/programs","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"2z5Hh0787RMN1BtaK-GyfxDZX4xAPLEILgc2U1x-hxE","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/protocols/programs, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
-    {"id":"b761b830ed91cfa8056b3a8d","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolGlancePanel.jsx","line":339,"handler":"useProtocolCatalog"},"operation":{"method":"GET","endpoint":"/admin/protocols/programs","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"VZWirfCum1jF2MY2fF-1Db0cZozuQEjTMrBwXLso_OU","evidence":["client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Protocols glance card Part 1 (owner 2026-12-18 \"go build\", $0/mo): source review, client Vitest suite, and Playwright 1440px/390px visual check.","reason":"Read-only protocol reference GET (/admin/protocols/programs, requireTechOrAdmin); zero mutations, zero prices shown, and no new Intelligence Bar action."}},
     {"id":"f5844aae8f9afdc6de3559a2","module":"Customer360ContactAccessCard.jsx","ui":{"file":"client/src/components/admin/Customer360ContactAccessCard.jsx","line":270,"handler":"handleSave"},"operation":{"method":"PUT","endpoint":"/admin/customers/:param/contact-access","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"L9laZTbCVDtzFXgutGb3r2W6ZMS-_7F9GeowBs21rQk","evidence":["server/tests/contact-full-access.test.js","client/src/components/admin/Customer360ContactAccessCard.test.jsx"],"exception":{"review":"Full-access added contacts UI (owner 2026-12-18 \"ok do your picks\", PR #9606 backend + PR 2b UI): source review plus backend route/service guard tests and client RTL tests.","reason":"Dark-gated (GATE_CONTACT_FULL_ACCESS, default OFF) admin-only contact access grant/revoke behind an explicit Customer 360 dialog requiring primary-holder callback/email verification and note; deliberately excluded from Intelligence Bar."}},
-    {"id":"d49c0dadc4be617f9736e50c","module":"ForgottenMoneyStrip.jsx","ui":{"file":"client/src/pages/admin/ForgottenMoneyStrip.jsx","line":171,"handler":"ForgottenMoneyStrip"},"operation":{"method":"GET","endpoint":"/admin/schedule/forgotten-money","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"nL8pTf96hU-6fisi8DokLLeYPzL3i35xmdMJ9x76_gU","evidence":["server/tests/forgotten-money-net.test.js","client/src/pages/admin/ForgottenMoneyStrip.test.jsx"],"exception":{"review":"Daily forgotten-money Schedule net (owner 2026-12-18): source review plus server SQL/bell unit tests, client RTL tests, and Playwright 1440px/390px visual check.","reason":"Read-only admin-only lookup (GET /admin/schedule/forgotten-money, requireAdmin) surfacing unclosed on-site visits, dropped confirmed phone bookings, and unsent promised quotes on Schedule; zero mutations and no Intelligence Bar parity claim."}},
     {"id":"dad1973ab61fa7a75adb43c0","module":"FieldFindingSendSection.jsx","ui":{"file":"client/src/components/admin/FieldFindingSendSection.jsx","line":23,"handler":"postFieldFindingPhotoSetting"},"operation":{"method":"POST","endpoint":"/admin/estimates/:param/field-finding-photo","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"DeW1Q-vSkDYpaxgEbjOw9c63T0L6Idj0ZDTdyssWwqA","evidence":["server/tests/field-finding-publication.test.js","client/src/components/estimate/FieldFindingPhotoCard.test.jsx","client/src/components/admin/EstimateSendDialog.test.jsx"],"exception":{"review":"Send an estimate PR 2B (owner 2026-12-18 \"ok go\"): source review plus backend gate/privacy/takedown guard tests and client RTL interaction tests.","reason":"Admin-only visual photo visibility toggle, neutral caption selection, and instant post-send photo takedown (GATE_FIELD_FINDING_ESTIMATE_PHOTOS, default OFF) requiring visual photo inspection before exposing a yard photo to a customer; outside Intelligence Bar text tool scope."}},
     {"id":"876b7a0e21e3ab8eedbc287f","module":"ReferralPartnersCard.jsx","ui":{"file":"client/src/components/admin/ReferralPartnersCard.jsx","line":74,"handler":"handleAdd"},"operation":{"method":"POST","endpoint":"/admin/communications/referral-partners","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"UIytdogEP4pTyMk2S-BiEGZAAVsg0rDiDaIVz41Qc80","evidence":["server/tests/referral-partners.test.js","client/src/components/admin/ReferralPartnersQuickLinks.test.jsx"],"exception":{"review":"Referral partners Quick Links CRUD (owner 2026-12-18): source review plus server validation/route tests and client RTL tests.","reason":"Admin-only Settings > Link Library CRUD for maintaining local referral partners; Settings management form is deliberately outside Intelligence Bar text tool scope."}},
     {"id":"556e16dad1ebbcdb94d4f1b0","module":"ReferralPartnersCard.jsx","ui":{"file":"client/src/components/admin/ReferralPartnersCard.jsx","line":90,"handler":"handlePatch"},"operation":{"method":"PATCH","endpoint":"/admin/communications/referral-partners/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"cjYExs_eu4muPFsNIxIINx7mYIIQO29J5KGY2sXd0J4","evidence":["server/tests/referral-partners.test.js","client/src/components/admin/ReferralPartnersQuickLinks.test.jsx"],"exception":{"review":"Referral partners Quick Links CRUD (owner 2026-12-18): source review plus server validation/route tests and client RTL tests.","reason":"Admin-only Settings > Link Library active/opt-in toggle for referral partners; Settings management form is deliberately outside Intelligence Bar text tool scope."}},
     {"id":"db0098037163172fccc71942","module":"ReferralPartnersCard.jsx","ui":{"file":"client/src/components/admin/ReferralPartnersCard.jsx","line":105,"handler":"handleRemove"},"operation":{"method":"DELETE","endpoint":"/admin/communications/referral-partners/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"yz8r-p4IRrdQfy61RpdZhfGN72yCMGWYwEJYFRSyx30","evidence":["server/tests/referral-partners.test.js","client/src/components/admin/ReferralPartnersQuickLinks.test.jsx"],"exception":{"review":"Referral partners Quick Links CRUD (owner 2026-12-18): source review plus server validation/route tests and client RTL tests.","reason":"Admin-only Settings > Link Library deletion for referral partners; destructive Settings CRUD is deliberately excluded from Intelligence Bar."}},
     {"id":"66ae58c40a28c88d6f0b3db9","module":"PartnerHeadsUpBar.jsx","ui":{"file":"client/src/components/admin/PartnerHeadsUpBar.jsx","line":33,"handler":"handleSend"},"operation":{"method":"POST","endpoint":"/admin/communications/referral-partners/:param/notify","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"1WkZBG3Emio968PxmorOjOuqTJPIF1DpQMQ4Z7Rq1PQ","evidence":["server/tests/referral-partners.test.js","client/src/components/admin/ReferralPartnersQuickLinks.test.jsx"],"exception":{"review":"Referral partners double-text heads-up bar (owner 2026-12-18): source review plus server gate/PII-free guard tests and client RTL interaction tests.","reason":"Dark-gated (GATE_PARTNER_REFERRAL_TEXTS, default OFF) explicit-click partner SMS send with server-built zero-customer-PII wording and per-partner opt-in check. External SMS send is deliberately excluded from Intelligence Bar."}},
     {"id":"f4ee79c318fe97d285ac5f31","module":"shared admin","ui":{"file":"client/src/components/tech/FastCompleteWrapUp.jsx","line":117,"handler":"makeFieldFindingPhotoUploader"},"operation":{"method":"POST","endpoint":"/admin/dispatch/:param/field-finding-photo","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"4etgB-4vm2DVf7o_kt1gOoZSktlJpYAW4VX-bu-RHIQ","evidence":["server/tests/admin-dispatch-field-finding-photo.test.js","server/tests/field-finding-photo.test.js","client/src/components/tech/SendEstimateBar.test.jsx"],"exception":{"review":"Send an estimate bar PR 1 (owner 2026-12-18 \"ok go\"): source review plus backend ownership/EXIF-strip unit tests and client RTL interaction tests.","reason":"Multipart binary yard-finding photo upload (EXIF-stripped JPEG saved to service-photos/field-findings/<serviceId>/<photoId>.jpg, never service_photos) from phone camera/gallery inside Complete Service; binary photo upload is outside Intelligence Bar text tool scope."}},
-    {"id":"4787f1e7e1afbbd48df3098b","module":"StaleVisitsCard.jsx","ui":{"file":"client/src/pages/admin/dashboard/StaleVisitsCard.jsx","line":165,"handler":"loadPage"},"operation":{"method":"GET","endpoint":"/admin/command-center/stale-visits","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"McprzqTFuH0Nbo_CEsgdAU5aRcDp2ko02QkePj2did0","evidence":["server/tests/admin-audit-pack3a-eod-reconcile.test.js","client/src/pages/admin/dashboard/StaleVisitsCard.test.jsx"],"exception":{"review":"Admin audit Pack 3a EOD reconciliation (owner 2026-12-17 ok go): source review plus route unit tests and client RTL pagination tests.","reason":"Read-only pagination and sort toggle on the dashboard Stale visits card over /admin/command-center/stale-visits; zero mutations and no Intelligence Bar parity claim."}},
     {"id":"ab7d0bb10fe88baeed403358","module":"shared admin","ui":{"file":"client/src/components/tech/InspectionPdfPreviewButton.jsx","line":92,"handler":"PdfPreviewModal"},"operation":{"method":"POST","endpoint":"/admin/dispatch/:param/standard-wording","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"lpIhlltvJ9b6sN8lbM4osWBswHoRcnosogGlpzkLDKc","evidence":["server/tests/rodent-inspection-report-preview.test.js","client/src/components/report/RodentInspectionPdfSections.test.jsx"],"exception":{"review":"Phase 1B-B Rodent Inspection exact PDF preview (owner 2026-12-16): source review plus server snapshot preview unit tests and client RTL tests.","reason":"Read-only authoritative typed-report snapshot preview for rendering ServiceReportDocument inside FastCompleteSheet before sending; visual PDF preview workflow is outside Intelligence Bar text tool scope."}},
     {"id":"dc9e3573fb4f3c61b4e57eba","module":"shared admin","ui":{"file":"client/src/components/tech/FastCompleteReport.jsx","line":189,"handler":"useStagedPhotoAiDraft"},"operation":{"method":"POST","endpoint":"/admin/dispatch/:param/photo-analysis/draft","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"l8I3LYS5fpkuOkyCiPbET6n74v_gRWb3O2HYuZ3wDAA","evidence":["server/tests/photo-analysis-draft-route.test.js","client/src/components/schedule/NoteBoxPhotos.inline-captions.test.jsx"],"exception":{"review":"Phase 1B-A Rodent Inspection photo pipeline (owner 2026-12-16): source review plus route unit tests and client RTL tests.","reason":"Drafts customer-facing captions from staged field photos inside FastCompleteSheet on explicit Describe with AI tap using the owner-approved Gemini 4 Neon photo-analysis endpoint; visual photo-captioning workflow is outside Intelligence Bar text tool scope."}},
     {"id":"b48de7051ca0e12a2112c780","module":"exclusion-studio","ui":{"file":"client/src/components/admin/exclusion-studio/useExclusionStudioState.js","line":30,"handler":"useStudioImagery"},"operation":{"method":"POST","endpoint":"/admin/exclusion-imagery","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"hTgIA2TJwGVd6q8LuBvXS14MZxYDCY9_Xa6j7kyUcYk","evidence":["server/tests/admin-exclusion-imagery.test.js","client/src/components/admin/exclusion-studio/ExclusionStudioModal.test.jsx"],"exception":{"review":"Exclusion Studio canvas UI (owner ruling 2026-12-15 \"ok go\", PR #9527 backend + PR 3c UI): source review plus route/service guard tests and client RTL interaction tests.","reason":"Read-only $0 county/USGS aerial tile and non-billable starter wall outline lookup for the interactive Exclusion Studio touch canvas; zero mutations and visual-canvas-only outside Intelligence Bar text tool scope."}},
@@ -2688,33 +2675,6 @@
       },
       "baselineFingerprint": "_mCVxexuz9vTnmtBDZ9YGsxnP3iD6LPxS_JHvW58Q_U",
       "status": "unmapped"
-    },
-    {
-      "id": "0e992bf46f1831283de2c736",
-      "module": "OnHoldStrip.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/OnHoldStrip.jsx",
-        "line": 34,
-        "handler": "release"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/schedule/:param/hold/release",
-        "resolution": "literal_or_template"
-      },
-      "fingerprint": "qobUox6D9fn9xWF2d8j1Yz_k-4mSvF3IN36KPS-21fA",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "qobUox6D9fn9xWF2d8j1Yz_k-4mSvF3IN36KPS-21fA",
-      "tools": [],
-      "evidence": [
-        "client/src/components/schedule/VisitHoldControls.test.jsx",
-        "client/src/pages/admin/OnHoldStrip.test.jsx",
-        "server/tests/visit-hold-postgres.test.js"
-      ],
-      "exception": {
-        "review": "Visit on hold (GATE_VISIT_HOLD; owner 2026-11-27 \"build hold\"). Release hold on the office's On hold list. Writes the visit's hold columns only. Route in server/routes/admin-schedule.js; gate off answers 404 { enabled: false } and both apps hide the action.",
-        "reason": "Marks one visit \"customer will call\" or lifts that mark. It texts and emails no customer and moves no visit. No Intelligence Bar capability is claimed."
-      }
     },
     {
       "id": "0e9b08a3b8b635569017eeaf",
@@ -5664,26 +5624,6 @@
       },
       "baselineFingerprint": "ja08Ku4CcoAVNFL9IZuWKOaL9wdR_eAH-ewn19UHH7A",
       "status": "unmapped"
-    },
-    {
-      "id": "20a97444db5aa25c353406e2",
-      "module": "NeighborhoodGateCodesPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 555,
-        "handler": "previewMerge"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/neighborhood-access/:param/merge",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "nkRlkH-UysExPr98GvMcYmcZGPo5oGxO6ERo2r-8Ru0",
-      "exception": {
-        "review": "Gate codes page Merge into preview (previewMerge): POST /api/admin/neighborhood-access/:id/merge with dryRun true runs the merge in a transaction that is rolled back and answers the counts (homes, gate entries, duplicates); writes nothing; admin-only router, ids logged only. The merge itself and Undo merge go through the page's existing mutate write. Covered by NeighborhoodGateCodesPage.test.jsx and neighborhood-merge-postgres.test.js.",
-        "reason": "Office directory: neighborhood gate codes are staff-only raw access codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them, and a merge is an office decision (owner ruling 2026-10-25: no merge without a person)."
-      }
     },
     {
       "id": "20eee77901c7b99bf25e5b29",
@@ -9088,7 +9028,7 @@
       "tools": [],
       "evidence": [
         "client/src/components/schedule/VisitHoldControls.test.jsx",
-        "client/src/pages/admin/OnHoldStrip.test.jsx",
+        "client/src/pages/admin/FollowUpsPage.test.jsx",
         "server/tests/visit-hold-postgres.test.js"
       ],
       "exception": {
@@ -9485,26 +9425,6 @@
       "status": "unmapped"
     },
     {
-      "id": "370b34fe85a6863fb9374613",
-      "module": "NeighborhoodGateCodesPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 637,
-        "handler": "NeighborhoodGateCodesPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/neighborhood-access/unplaced",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "MqYNK7Hmslct-Yf-i9o0ikZXcipUo685QRu-2okJ3GA",
-      "exception": {
-        "review": "Gate codes page Homes not placed (loadUnplaced): GET /api/admin/neighborhood-access/unplaced lists live homes with no neighborhood (customer name, address, our ZIP, the county lot's ZIP and community, whether a gate code is saved; never a code), read only, admin-only router. Link to the county's community goes through the page's existing mutate (the office pick PUT /properties/:id/neighborhood). Covered by NeighborhoodGateCodesPage.test.jsx and neighborhood-unplaced-postgres.test.js.",
-        "reason": "Office directory: neighborhood gate codes are staff-only raw access codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them, and placing a home is an office decision (owner ruling 2026-10-26: nothing links by itself)."
-      }
-    },
-    {
       "id": "370f3df3e04610dbb1082001",
       "module": "Customer360ProfileV2.jsx",
       "ui": {
@@ -9604,23 +9524,6 @@
       "status": "unmapped"
     },
     {
-      "id": "377a1bd971545fc2b78d7154",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/staffDocuments/DocumentEditor.jsx",
-        "line": 15,
-        "handler": "DocumentEditor"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/timetracking/documents",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "ddvafbCSpljz64e1MLGKvjJL4I6IPLYEOOneKNlIrkI",
-      "baselineSource": "f4b3490f50c86e2dba2a1f282d5d79a8db0d0d74",
-      "status": "unmapped"
-    },
-    {
       "id": "3784abeb3775c7514e021b90",
       "module": "AgentShadowDraftsPage.jsx",
       "ui": {
@@ -9659,26 +9562,6 @@
       "exception": {
         "review": "PR #5446 (auto-routed verdict binding): the calls-tab route-feedback POST now also sends routeDecisionRevision (the decision row's xmin, which changes on every update) beside routeDecisionId; the server rejects a stale displayed decision with 409 and the tab reloads the call.",
         "reason": "Same existing request, method and handler; the payload gains the displayed decision id and its revision (the row's xmin) so the server can refuse a verdict on a decision refreshed or superseded since it rendered (409 STALE_ROUTE_DECISION). No new Intelligence Bar tool or verified capability is introduced: this site remains unsupported/unverified."
-      }
-    },
-    {
-      "id": "379ff4acd5a50cf9e069180c",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/dispatch/TechOutSection.jsx",
-        "line": 179,
-        "handler": "onTechOutAlertsChange"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/tech-out/:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "rdUSpmGrD2tW2GiMnfh5yuO1sDYoZxhm_yvHXPdaKBA",
-      "exception": {
-        "review": "PR #4759 tech-out auto-move (Codex r2 P2): the TechDrawer re-reads GET /admin/tech-out/:technicianId when an overflow card for the shown technician appears, changes or resolves, and merges ONLY absence.parked_open_count into the open absence so the live parked count and the auto-assign button never go stale.",
-        "reason": "GET-only status read behind a dark gate; same endpoint the section already reads on open. It adds no Intelligence Bar tool or verified domain capability; the underlying admin endpoint is recorded and stays unsupported/unverified until an IB adapter is mapped by hand."
       }
     },
     {
@@ -11804,22 +11687,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "AYxGMKlKNZqaPN6WFb7rkFcQycS4gqtSumdU-tE2dIM",
-      "status": "unmapped"
-    },
-    {
-      "id": "46d1c18cd3d17c240ba7b24c",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/dispatch/TechDrawer.jsx",
-        "line": 130,
-        "handler": "TechDrawer"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/dispatch/techs/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "mG0pnxKBtCYltYdQpeSiwle9QuVhaejBNg4iwgp8DF4",
       "status": "unmapped"
     },
     {
@@ -16593,26 +16460,6 @@
       "status": "unmapped"
     },
     {
-      "id": "62b05ade6a8b293f6ce29b3d",
-      "module": "NeighborhoodGateCodesPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 561,
-        "handler": "NeighborhoodGateCodesPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/neighborhood-access/merge-suggestions",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "o5p-UA8G7LOU2Y22-M3fLDTBeort5pvTk6RLZh_xbGg",
-      "exception": {
-        "review": "Gate codes page Possible duplicates (loadSuggestions): GET /api/admin/neighborhood-access/merge-suggestions lists pairs of entries whose names read as one community (names, counties, home and entry counts; never a code), read only, admin-only router. Merge and Not the same go through the page's existing mutate and previewMerge sites. Covered by NeighborhoodGateCodesPage.test.jsx, neighborhood-merge-postgres.test.js and neighborhood-merge-suggestions.test.js.",
-        "reason": "Office directory: neighborhood gate codes are staff-only raw access codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them, and a merge is an office decision (owner ruling 2026-10-25: no merge without a person)."
-      }
-    },
-    {
       "id": "631ccf15822ac3e1d45916b1",
       "module": "shared admin",
       "ui": {
@@ -16814,26 +16661,6 @@
       "exception": {
         "review": "PR #4786 quarterly Tree & Shrub retirement (Codex r28 P2): the lead appointment form's catalog load adds sellable=true to GET /admin/services so the retired-for-sale row (tree_shrub_quarterly) is not offered for a lead booking, which is always a new sale; same read-only catalog read, one query flag added.",
         "reason": "GET-only catalog read for the picker; the lead-to-appointment write route independently refuses a retired row through service-library retiredServicesNotHeldBy, so the flag only spares the operator a 409. No Intelligence Bar tool or verified domain capability is added; parity remains unsupported and unverified."
-      }
-    },
-    {
-      "id": "64479810ae34dfbce96e277b",
-      "module": "NeighborhoodGateCodesPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 275,
-        "handler": "foundDecision"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/access-codes:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Qcc--azYI6tkqe6aCfKjOsyAy1we8hQK1eFSMCoHlos",
-      "exception": {
-        "review": "Gate codes page Found in messages (foundDecision): POST /api/admin/access-codes/:id/accept or /:id/dismiss on a code found in a text; admin-only router, ids and error codes logged only, never a code. Covered by NeighborhoodGateCodesPage.test.jsx.",
-        "reason": "Office section: access codes a customer gives are staff-only raw codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them."
       }
     },
     {
@@ -21029,7 +20856,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "dj9bjy5UVIPDjZdRscOxKGsxb7BDs0PUDUbIeG4HIgk",
       "exception": {
-        "review": "GATE_TECH_REWARDS_SCOREBOARD tech scoreboard v2 (Monthly Scorecard PR 8), 2026-11-29: traced in-session against server/routes/tech-rewards-scoreboard.js and services/tech-scorecard-v2-scoreboard.js; supports optional ?month=YYYY-MM; server/tests/tech-rewards-scoreboard-route.test.js covers the dark gate (404 before any read) and 403 for another technician's id, tech-scorecard-v2-scoreboard-postgres.test.js covers the own-only monthly snapshot, Scoreboard.test.jsx covers month switching and gate off.",
+        "review": "GATE_TECH_REWARDS_SCOREBOARD tech scoreboard v2 (Monthly Scorecard PR 8), 2026-11-29: traced in-session against server/routes/tech-rewards-scoreboard.js and services/tech-scorecard-v2-scoreboard.js; supports optional ?month=YYYY-MM; server/tests/tech-rewards-scoreboard-route.test.js covers the dark gate (404 before any read) and 403 for another technician's id, tech-scorecard-v2-scoreboard-postgres.test.js covers the own-only monthly snapshot, ScoreboardPage.test.jsx covers month switching and gate off.",
         "reason": "Read-only technician Scoreboard v2 fetch (GET /tech/rewards-scoreboard with optional ?month=YYYY-MM) behind GATE_TECH_REWARDS_SCOREBOARD; a 404 hides the Scoreboard tab. Performs no domain write action. Intelligence Bar action support remains unverified, with no tool parity claim."
       }
     },
@@ -23071,26 +22898,6 @@
       "status": "unmapped"
     },
     {
-      "id": "8954c0e21bf4c248d8f17ff3",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/hooks/useDispatchAlerts.js",
-        "line": 250,
-        "handler": "useDispatchAlerts"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/dispatch/not-closed-out/:param/:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_exception",
-      "reviewedFingerprint": "4Ty25tPESFQupZpkAIWFJiqQEclpYAHfLefm92le7as",
-      "exception": {
-        "review": "Not-closed-out worklist (missed-visit worklist rulings, owner 2026-10-03): request and routes traced in-session against server/routes/admin-dispatch.js POST /not-closed-out/:logId/confirm-miss and /dismiss (requireAdmin) and server/services/not-closed-out.js; server tests not-closed-out.test.js, client tests AlertCard.test.jsx.",
-        "reason": "Admin-only dispatcher decision on one Action Queue card (was this visit a miss / not a miss). It settles one reschedule_log row and closes the card; no customer contact, no money, no schedule change. The decision needs the dispatcher looking at the visit, so it stays on the card and is not offered as an Intelligence Bar tool."
-      }
-    },
-    {
       "id": "89948c50c4170551ff517aff",
       "module": "shared admin",
       "ui": {
@@ -23215,26 +23022,6 @@
       },
       "baselineFingerprint": "dqEsd-kfCYQnxTwH2xXMtmPu8Pefhq1HiHfcK3xLJc8",
       "status": "unmapped"
-    },
-    {
-      "id": "8a57327d0deada099d9e04af",
-      "module": "NeighborhoodGateCodesPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 213,
-        "handler": "mutate"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "YVlHQTBPlGAjRdXvdJk3eNYZ9rQ7gAtM1Lc1F-WDG4Y",
-      "exception": {
-        "review": "Gate Codes page writes (mutate): add an entry (POST /:neighborhoodId/entries) or confirm / retire / edit one (PATCH /entries/:id) on the admin-only router; logs ids only, never a code. Covered by NeighborhoodGateCodesPage.test.jsx and admin-neighborhood-access-postgres.test.js.",
-        "reason": "Office directory: neighborhood gate codes are staff-only raw access codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them."
-      }
     },
     {"id":"e5c09701d379dc0f61729650","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamForm.jsx","line":222,"handler":"linkGoogleSignin"},"operation":{"method":"PUT","endpoint":"/admin/timetracking/technicians/:param/google-signin","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"P5hAbMe0hZDQOkHklBLsepFf1Z3XEeD2rishS_Z6itE","exception":{"review":"Moved from client/src/pages/admin/staff/TeamTab.jsx (8a71eba3c8c369db6ebe6183) to client/src/pages/admin/staff/TeamForm.jsx when the Add/Edit technician form became a dialog in the new admin look (2026-12-21); the method, endpoint and request body do not change. Earlier review: Staff Sign in with Google (GATE_STAFF_GOOGLE_SIGNIN, owner \"yes\" to the recommended plan 2026-11-02): the staff sign-in page asks the server whether Google sign-in is on (GET /admin/auth/google/status), sends the browser to GET /admin/auth/google/start with the SHA-256 of a page secret (Waves Admin 1.7+ runs it in Apple's sign-in sheet instead), returns to /admin/login with the one-time result and POSTs /admin/auth/google/finish with the secret; the Team tab links or clears a staff member's company Google account through PUT /admin/timetracking/technicians/:id/google-signin (admin only, the owner row only from the owner login). Tests: server staff-google-signin-postgres.test.js; client AdminLoginPage.test.jsx, TimeTrackingTeam.test.jsx. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition.","reason":"Choosing which Google account can sign in as a staff member is a staff identity change kept on the Team tab; the Intelligence Bar does not change who can sign in. Parity remains unsupported and unverified."}},
     {
@@ -30066,7 +29853,7 @@
       "reviewedFingerprint": "gtTXwshn9x6ucI9BiD2wUC5pzbic7jDIsrAQSgWjCGM",
       "tools": [],
       "evidence": [
-        "client/src/components/dispatch/TechDrawer.arrival-window.test.jsx"
+        "client/src/components/dispatch/JobDrawer.visit-extras.test.jsx"
       ],
       "permission": "Existing adminAuthenticate + requireAdmin on GET /api/admin/dispatch/planned-arrivals (server/routes/admin-dispatch.js).",
       "approval": "None: read-only display helper for dispatch job and technician drawers.",
@@ -30369,26 +30156,6 @@
       },
       "baselineFingerprint": "mkEWg5GxLQXTY2bn4urpe5SJWPaF8VLZyrAiTvXJk8Q",
       "status": "unmapped"
-    },
-    {
-      "id": "b5baeb366e524990bd5e87a1",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/dispatch/TechOutSection.jsx",
-        "line": 188,
-        "handler": "handleTechIsBack"
-      },
-      "operation": {
-        "method": "DELETE",
-        "endpoint": "/admin/tech-out/:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "D2tcF4j_XY5-yYLj1MrgMfDxVjg2VKVOwLdMQ68GYR0",
-      "exception": {
-        "review": "PR #4678 tech out today (GATE_TECH_OUT_REDISTRIBUTE, dark): dispatch-board TechDrawer section reads/marks/clears a technician absence through /api/admin/tech-out/:technicianId.",
-        "reason": "Operator-only dispatch action behind a dark gate. It adds no Intelligence Bar tool or verified domain capability; the underlying admin endpoint is recorded and stays unsupported/unverified until an IB adapter is mapped by hand."
-      }
     },
     {
       "id": "b5cba6efe7bc71e07313a9a9",
@@ -32523,26 +32290,6 @@
       "status": "unmapped"
     },
     {
-      "id": "c119fa74b5aed792fd5476cb",
-      "module": "NeighborhoodGateCodesPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 32,
-        "handler": "api"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "NuAhqfCDQQ1wcb0GAAHctF9rmAO8nSFmhKbEyk0hQi8",
-      "exception": {
-        "review": "Gate Codes page fetch helper (api): every call goes to the admin-only /api/admin/neighborhood-access router (adminAuthenticate + requireAdmin, 404 while the gate is off). Covered by NeighborhoodGateCodesPage.test.jsx and admin-neighborhood-access-postgres.test.js.",
-        "reason": "Office directory: neighborhood gate codes are staff-only raw access codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them."
-      }
-    },
-    {
       "id": "c128807c7df14732e094f099",
       "module": "_DesignSystemFlagsPage.jsx",
       "ui": {
@@ -32573,26 +32320,6 @@
       },
       "baselineFingerprint": "h9gNTP0v8sAQm57otIeZORgZNnk9HTs_t5crapLLxqI",
       "status": "unmapped"
-    },
-    {
-      "id": "c13f2190dd0057460c575477",
-      "module": "NeighborhoodGateCodesPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 282,
-        "handler": "searchCustomers"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/customers",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Dyxkj-ZH9Urxse3NA486rb49XsKJVOeyB9vbuqTfELc",
-      "exception": {
-        "review": "Gate codes page Found in messages customer search (searchCustomers): GET /api/admin/customers?search= lists up to 8 customers for the office to pick one to link a code from an unknown number; the same read the schedule and document pickers use (read only, admin only); the link itself is the existing foundDecision POST. Covered by NeighborhoodGateCodesPage.test.jsx.",
-        "reason": "Office section: picking the customer for a code texted from an unknown number is an office click, and access codes are staff-only raw codes that must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them."
-      }
     },
     {
       "id": "c162071186a90464afe1e454",
@@ -33221,7 +32948,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "SSZ7XoD3_2NeGTVn6yn3ir4-nQ9pkKbp_5grBEFVPbE",
       "exception": {
-        "review": "GATE_TECH_REWARDS_SCOREBOARD tech scoreboard availability (Tech Rewards Plan D5-4), 2026-11-20: traced in-session against server/routes/tech-rewards-scoreboard.js GET /availability; server/tests/tech-rewards-scoreboard-route.test.js covers the staff-login requirement, the answer with the gate on and off, and that no board is read; Scoreboard.test.jsx covers the fail-closed states.",
+        "review": "GATE_TECH_REWARDS_SCOREBOARD tech scoreboard availability (Tech Rewards Plan D5-4), 2026-11-20: traced in-session against server/routes/tech-rewards-scoreboard.js GET /availability; server/tests/tech-rewards-scoreboard-route.test.js covers the staff-login requirement, the answer with the gate on and off, and that no board is read; useTechScoreboardAvailability.test.js covers the fail-closed states.",
         "reason": "Read-only availability request (GET /tech/rewards-scoreboard/availability) the Staff page makes on every load so the Scoreboard tab shows only with the GATE_TECH_REWARDS_SCOREBOARD gate on. It returns one boolean and performs no domain action. Intelligence Bar action support remains unverified, with no tool parity claim."
       }
     },
@@ -33768,22 +33495,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "GcEgi03no-R8M6VnkH2KftxawtniBtPwDP_Sqhmj5v8",
-      "status": "unmapped"
-    },
-    {
-      "id": "c892d8e91b046659d5ad9074",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/hooks/useDispatchAlerts.js",
-        "line": 67,
-        "handler": "useDispatchAlerts"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/dispatch/alerts",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "55zvqqYjAIk5qoKKWiN-MfuDIlcfN1IygjKDpyHy9Qw",
       "status": "unmapped"
     },
     {
@@ -35110,22 +34821,6 @@
       }
     },
     {
-      "id": "d18df3785855b957eeb5f075",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/hooks/useDispatchAlerts.js",
-        "line": 166,
-        "handler": "useDispatchAlerts"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/dispatch/alerts/resolve-all",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "paI8u7-bYZoa1RdefR2YamDdy4h4vCq3YzhGzW9L3i4",
-      "status": "unmapped"
-    },
-    {
       "id": "d19af6752a4516c6afc01f23",
       "module": "TriageInboxTabV2.jsx",
       "ui": {
@@ -35185,26 +34880,6 @@
       "exception": {
         "review": "Tax worksheets (GATE_TAX_WORKSHEETS removed 2026-11-07, now always on under GATE_BANK_IMPORT); server/tests/admin-tax-worksheets-routes.test.js + tax-worksheets.test.js + client SalesTaxTab.test.jsx + Form1099Tab.test.jsx",
         "reason": "New admin Tax > Reports > Sales tax and 1099s request site (the DR-15 sheet, the 1099-NEC list, and Mark filed through the filing calendar PUT /filings/:id under /admin/tax). The Intelligence Bar has no sales-tax or 1099 tool yet: parity unverified, not claimed. Admin-only, under GATE_BANK_IMPORT. Read-only except Mark filed, which changes only the filing calendar row; nothing is sent or paid."
-      }
-    },
-    {
-      "id": "d204f074be03af9013604a53",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/dispatch/TechOutSection.jsx",
-        "line": 139,
-        "handler": "handleConfirmMarkOut"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/tech-out/:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Z467GyW5d4BfEnBqHjpMJcFc6dPWdIroDgda0iWM8F4",
-      "exception": {
-        "review": "PR #4678 tech out today (GATE_TECH_OUT_REDISTRIBUTE, dark): dispatch-board TechDrawer section reads/marks/clears a technician absence through /api/admin/tech-out/:technicianId.",
-        "reason": "Operator-only dispatch action behind a dark gate. It adds no Intelligence Bar tool or verified domain capability; the underlying admin endpoint is recorded and stays unsupported/unverified until an IB adapter is mapped by hand."
       }
     },
     {
@@ -35453,22 +35128,6 @@
         "resolution": "local_export"
       },
       "baselineFingerprint": "SBMez_bNgaPgcTlUQWo4ounE4KQHdOHvoPee8nefTL4",
-      "status": "unmapped"
-    },
-    {
-      "id": "d3a3b909cb44b0036a387934",
-      "module": "DispatchBoardPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/DispatchBoardPage.jsx",
-        "line": 113,
-        "handler": "DispatchBoardPage"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/dispatch/jobs/:param/assign",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "UxCzgcaz2M3uivZsZciJTCgp4OfP-sD2dZGiOoNlGiA",
       "status": "unmapped"
     },
     {
@@ -36041,26 +35700,6 @@
       "status": "unmapped"
     },
     {
-      "id": "d775b1ef04d8d6220a8e8304",
-      "module": "NeighborhoodGateCodesPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 244,
-        "handler": "NeighborhoodGateCodesPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/access-codes/found",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "rN74LsUf-bE2kdHW_sDf5vlyvC7FcwX5P6PmgSTks8c",
-      "exception": {
-        "review": "Gate codes page Found in messages list: GET /api/admin/access-codes/found (read only; the tab is hidden on 404 section off or 403 not admin). Covered by NeighborhoodGateCodesPage.test.jsx.",
-        "reason": "Office section: access codes a customer gives are staff-only raw codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them."
-      }
-    },
-    {
       "id": "d77cbc8ade0f4912a939297b",
       "module": "RateReviewPage.jsx",
       "ui": {
@@ -36133,26 +35772,6 @@
       },
       "baselineFingerprint": "NuAhqfCDQQ1wcb0GAAHctF9rmAO8nSFmhKbEyk0hQi8",
       "status": "unmapped"
-    },
-    {
-      "id": "d7c19ad2f2ea7ff52dcaeb55",
-      "module": "NeighborhoodGateCodesPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 186,
-        "handler": "NeighborhoodGateCodesPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/neighborhood-access",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "8etDIfIepVtukWf9OfIFmMCeZ-JmcBN2FUMaDYM79dc",
-      "exception": {
-        "review": "Gate Codes page list: GET /api/admin/neighborhood-access (search, Needs confirm filter, paging), read only. Covered by NeighborhoodGateCodesPage.test.jsx and admin-neighborhood-access-postgres.test.js.",
-        "reason": "Office directory: neighborhood gate codes are staff-only raw access codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them."
-      }
     },
     {
       "id": "d7fa0ce7747b69c517e2badd",
@@ -36292,33 +35911,6 @@
       "status": "unmapped"
     },
     {
-      "id": "d87290d77346d0c586a36ddd",
-      "module": "OnHoldStrip.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/OnHoldStrip.jsx",
-        "line": 17,
-        "handler": "OnHoldStrip"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/schedule/on-hold",
-        "resolution": "literal_or_template"
-      },
-      "fingerprint": "lS-8QyIEDVua7CsTt4uWTMHDMoOsKy9seOt1pO9DZ58",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "lS-8QyIEDVua7CsTt4uWTMHDMoOsKy9seOt1pO9DZ58",
-      "tools": [],
-      "evidence": [
-        "client/src/components/schedule/VisitHoldControls.test.jsx",
-        "client/src/pages/admin/OnHoldStrip.test.jsx",
-        "server/tests/visit-hold-postgres.test.js"
-      ],
-      "exception": {
-        "review": "Visit on hold (GATE_VISIT_HOLD; owner 2026-11-27 \"build hold\"). Read of the held visits for the office list. Changes nothing. Route in server/routes/admin-schedule.js; gate off answers 404 { enabled: false } and both apps hide the action.",
-        "reason": "Marks one visit \"customer will call\" or lifts that mark. It texts and emails no customer and moves no visit. No Intelligence Bar capability is claimed."
-      }
-    },
-    {
       "id": "d87945da2e60c085c35069c8",
       "module": "SocialMediaPage.jsx",
       "ui": {
@@ -36402,26 +35994,6 @@
       },
       "baselineFingerprint": "CSzKPvLao48sYWI2VsPJ_KRcgtjcluxGzc77Mo04e7A",
       "status": "unmapped"
-    },
-    {
-      "id": "d8df8b4eb2ca0804e6bc9624",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/dispatch/TechOutSection.jsx",
-        "line": 81,
-        "handler": "TechOutSection"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/tech-out/:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "iQlUbZZR42-E80iBmwhYLQkLVBtQURVs2eBNpMaSocQ",
-      "exception": {
-        "review": "PR #4678 tech out today (GATE_TECH_OUT_REDISTRIBUTE, dark): dispatch-board TechDrawer section reads/marks/clears a technician absence through /api/admin/tech-out/:technicianId.",
-        "reason": "Operator-only dispatch action behind a dark gate. It adds no Intelligence Bar tool or verified domain capability; the underlying admin endpoint is recorded and stays unsupported/unverified until an IB adapter is mapped by hand."
-      }
     },
     {
       "id": "d8f6c566532afef65893f420",
@@ -37483,7 +37055,7 @@
       "tools": [],
       "evidence": [
         "client/src/components/schedule/VisitHoldControls.test.jsx",
-        "client/src/pages/admin/OnHoldStrip.test.jsx",
+        "client/src/pages/admin/FollowUpsPage.test.jsx",
         "server/tests/visit-hold-postgres.test.js"
       ],
       "exception": {
@@ -39735,26 +39307,6 @@
       "status": "unmapped"
     },
     {
-      "id": "ebe4a26095cd200c2575cada",
-      "module": "NeighborhoodGateCodesPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/NeighborhoodGateCodesPage.jsx",
-        "line": 552,
-        "handler": "NeighborhoodGateCodesPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/neighborhood-access",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "SfW2pgr88y8IWOHuVkGp9ocyQ-VGsXssEbP70Ar8PDY",
-      "exception": {
-        "review": "Gate codes page Merge into search (searchNeighborhoods): GET /api/admin/neighborhood-access?q=&limit=8&picker=1, the same read only list the Customer 360 neighborhood picker uses, to pick the entry to merge into. Covered by NeighborhoodGateCodesPage.test.jsx.",
-        "reason": "Office directory: neighborhood gate codes are staff-only raw access codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them, and a merge is an office decision (owner ruling 2026-10-25: no merge without a person)."
-      }
-    },
-    {
       "id": "ebfd9c83c9bc5426f0b0e433",
       "module": "SEOPage.jsx",
       "ui": {
@@ -39850,21 +39402,20 @@
       }
     },
     {
-      "id": "ec74e99d3fc0a1a936d6646b",
-      "module": "shared admin",
+      "id": "04a2de006c4e34b1a8459935",
+      "module": "followUps",
       "ui": {
-        "file": "client/src/hooks/useDispatchAlerts.js",
-        "line": 156,
-        "handler": "useDispatchAlerts"
+        "file": "client/src/pages/admin/followUps/useRowActions.js",
+        "line": 11,
+        "handler": "resolveAlert"
       },
       "operation": {
         "method": "PATCH",
         "endpoint": "/admin/dispatch/alerts/:param/resolve",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "pZfbf4J6P0mwMWWtZ9kXtQbgUxWMB3ZtFMlC8t0bAfw",
       "status": "partially_verified",
-      "reviewedFingerprint": "pZfbf4J6P0mwMWWtZ9kXtQbgUxWMB3ZtFMlC8t0bAfw",
+      "reviewedFingerprint": "sxUCszXEmVmkAJKxi4jq0Pka5s7o_flW8mMfll01uOs",
       "tools": [
         "resolve_dispatch_alert"
       ],
@@ -39877,19 +39428,14 @@
       ],
       "remainingScopes": [
         {
-          "scope": "clearing the whole queue (the Clear all button, POST /admin/dispatch/alerts/resolve-all)",
-          "reason": "Bulk resolve stays on the board; the bar refuses and resolves one alert at a time."
-        },
-        {
           "scope": "a Visit not closed out card",
-          "reason": "It is settled by This was a miss or Not a miss on the board, which record a decision; a bare resolve records nothing."
+          "reason": "It is settled by Missed, Undo or Done on Schedule > Follow-ups, which record a decision; a bare resolve records nothing."
         }
       ],
       "review": "server/services/intelligence-bar/dispatch-alert-tools.js",
       "evidence": [
         "server/tests/intelligence-bar-dispatch-alert.test.js",
         "server/tests/intelligence-bar-dispatch-alert-postgres.test.js",
-        "server/tests/dispatch-alerts-resolve-all.test.js",
         "server/tests/intelligence-bar-write-gate-contract.test.js"
       ]
     },
@@ -42478,26 +42024,6 @@
       }
     },
     {
-      "id": "fb9ec4ddeb7f3fc47e0cb9db",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/dispatch/TechOutSection.jsx",
-        "line": 293,
-        "handler": "handleAutoAssign"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/tech-out/:param/auto-assign",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "IT2BJIPAcEZmOSGoKtcWQ7MIGTiMArgrZXq2Ecyhk5g",
-      "exception": {
-        "review": "PR #4759 tech-out auto-move (GATE_TECH_OUT_AUTO_MOVE, dark; needs GATE_TECH_OUT_REDISTRIBUTE): the TechDrawer \"Auto-assign parked stops\" button posts /api/admin/tech-out/:technicianId/auto-assign, which moves each open tech_out_overflow alert's stop to another eligible technician at the same date and window through SmartRebooker.reschedule.",
-        "reason": "Operator-only dispatch action behind a dark gate. It adds no Intelligence Bar tool or verified domain capability; the underlying admin endpoint is recorded and stays unsupported/unverified until an IB adapter is mapped by hand."
-      }
-    },
-    {
       "id": "fba5f1c0ad36adfad63bfee0",
       "module": "CallLogTabV2.jsx",
       "ui": {
@@ -43283,46 +42809,6 @@
       }
     },
     {
-      "id": "73f3373d877298c08df9dcf4",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/tech/TechMixSafetySection.jsx",
-        "line": 68,
-        "handler": "runCheck"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/product-mix-rules/check",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "9ZB3ATQvATIXUGodUC2tHNL3NDGdaB7SBNVgFg2EQtI",
-      "exception": {
-        "review": "Tech Field Reference -> Mix safety tank checker: GET /api/admin/product-mix-rules/check?productIds=... checks 2 to 5 products for pair compatibility warnings. Read only; technician-or-admin staff auth.",
-        "reason": "Read-only technician tank-mix check on selected products. Writes nothing, sends nothing, and all verdicts are warning-only. No Intelligence Bar tool is added."
-      }
-    },
-    {
-      "id": "fcb52708818b674908244e4b",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/tech/TechMixSafetySection.jsx",
-        "line": 166,
-        "handler": "TechMixSafetySection"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/product-mix-rules",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "xaKFE0DtmIOde-Fr-4lqcMV-oeZodQvOg-gWeu9cwBM",
-      "exception": {
-        "review": "Tech Field Reference -> Mix safety tab: GET /api/admin/product-mix-rules loads active tank mix rules, product picker list, and product groups. Read only; technician-or-admin staff auth; zero cost fields returned.",
-        "reason": "Read-only technician safety reference lookup of owner-defined mix rules. Writes nothing, sends nothing, blocks nothing (warnings only). No Intelligence Bar tool is added."
-      }
-    },
-    {
       "id": "85203e37e28212f2147c7885",
       "module": "Customer360ProfileV2.jsx",
       "ui": {
@@ -43837,8 +43323,6 @@
     {"id":"e1c8a8c0feea17f8e24e8973","module":"ReviewPraiseCardInline.jsx","ui":{"file":"client/src/components/admin/ReviewPraiseCardInline.jsx","line":110,"handler":"PraiseCardItem"},"operation":{"method":"GET","endpoint":"/admin/reviews/praise-cards/:param/approve","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"2N4y2wWJG-jWiL0CiiHxSmOdwPz2qx1rJ5B0wZ9Ef9k","evidence":["server/tests/review-praise-card.test.js","client/src/components/admin/ReviewPraiseCardInline.test.jsx"],"exception":{"review":"Owner 2026-12-18 (do all + flipoped and go): admin-only inline 1-tap praise review approval card behind dark GATE_REVIEW_PRAISE_CARD.","reason":"Interactive customer-comms approval card inside Messages & Customer 360 with unpaid-bill/open-stop warnings and server-locked link; stays interactive in thread rather than an Intelligence Bar command."}},
     {"id":"3e8e80b0c508327c87497599","module":"EstimateWalkthroughPhotosPanel.jsx","ui":{"file":"client/src/components/admin/EstimateWalkthroughPhotosPanel.jsx","line":26,"handler":"apiJson"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"1d_wW2iLYm413a-7S88LWhuNFPHxjyphg17WF5pN4vw","evidence":["client/src/components/admin/EstimateWalkthroughPhotosPanel.test.jsx","client/src/components/estimate/WalkthroughPhotosStrip.test.jsx"],"exception":{"review":"Site walkthrough photo admin uploader & caption editor (owner 2026-12-18 \"build now\"): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Interactive multipart photo upload, caption editing, ordering, and explicit publish controls on Admin Estimates over dark-gated /admin/estimates/:id/walkthrough-photos; no Intelligence Bar chat parity claim."}},
     {"id":"eb6b394facae3d4f6741951b","module":"EstimateWalkthroughPhotosPanel.jsx","ui":{"file":"client/src/components/admin/EstimateWalkthroughPhotosPanel.jsx","line":300,"handler":"EstimateWalkthroughPhotosPanel"},"operation":{"method":"GET","endpoint":"/admin/estimates/:param/walkthrough-photos","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"S97zyRZQ1ItJWxvTmaORQkNnRkNR3-WDMyfjYLvOAg4","evidence":["client/src/components/admin/EstimateWalkthroughPhotosPanel.test.jsx","client/src/components/estimate/WalkthroughPhotosStrip.test.jsx"],"exception":{"review":"Site walkthrough photo admin uploader & caption editor (owner 2026-12-18 \"build now\"): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Interactive multipart photo upload, caption editing, ordering, and explicit publish controls on Admin Estimates over dark-gated /admin/estimates/:id/walkthrough-photos; no Intelligence Bar chat parity claim."}},
-    {"id":"bfee0bc66f842dfc08c973de","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolIntelligenceBar.jsx","line":41,"handler":"downloadServicePdf"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"gwd_XWEf0Ro71MakbUVU7DU4PayYWOJNn_Y9t91JPxc","evidence":["server/tests/admin-protocols-service-library.test.js","client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Technician service SOP library, read-only GET /admin/protocols/programs, December 19, 2026.","reason":"A signed-in staff member explicitly selects a service and saves the matching PDF in the browser. The conversational assistant cannot initiate browser downloads."}},
-    {"id":"fac70b3db68771f9f6e90720","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolIntelligenceBar.jsx","line":30,"handler":"useLibraryData"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"OUGX_aj0IgDuzl3xwdfk6O4VdIug1dkOceFoJ8CBF9Y","evidence":["server/tests/admin-protocols-service-library.test.js","client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Technician service SOP library, read-only GET /admin/protocols/programs, December 19, 2026.","reason":"The Protocols bar reads a service list, a visit, and reviewed label sources directly. No free-form assistant tool calls or automatic prompts are added."}},
     {"id":"7de70a99120eb461dd9a22ba","module":"shared admin","ui":{"file":"client/src/components/protocols/sopDownload.js","line":7,"handler":"downloadSopPdf"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_exception","reviewedFingerprint":"1xxoJH3vCuR9TWEy58mH24yU4bUaEcuW7_jTU9I-P58","exception":{"review":"SOP on the job (owner 2026-12-21 \"yes build\"): the SOP on a technician visit, \"This step is wrong\" reports and the office list. Staff only.","reason":"Downloads an SOP as a PDF. Moved here from ProtocolIntelligenceBar.jsx. It sends nothing to a customer, charges nothing and calls no AI. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
     {"id":"198e80394825c030d8ed8a41","module":"shared admin","ui":{"file":"client/src/components/protocols/VisitSop.jsx","line":25,"handler":"send"},"operation":{"method":"POST","endpoint":"/admin/protocols/visit-sop/:param/reports","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"67WLAzKKO4WtkiesV0VmZR6nBmUg8uB0CpUOFIc_MTQ","exception":{"review":"SOP on the job (owner 2026-12-21 \"yes build\"): the SOP on a technician visit, \"This step is wrong\" reports and the office list. Staff only.","reason":"Reports one step of an SOP to the office with a note. It never edits an SOP. It sends nothing to a customer, charges nothing and calls no AI. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
     {"id":"c315c7f1206a84883aab6d3e","module":"shared admin","ui":{"file":"client/src/components/protocols/VisitSop.jsx","line":59,"handler":"VisitSopSheet"},"operation":{"method":"GET","endpoint":"/admin/protocols/visit-sop/:param","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"9Lq5FkegrxRUm7MIF5H_1JRhiollBrFP4I78CW2j3Vc","exception":{"review":"SOP on the job (owner 2026-12-21 \"yes build\"): the SOP on a technician visit, \"This step is wrong\" reports and the office list. Staff only.","reason":"Read-only SOP for one visit. It sends nothing to a customer, charges nothing and calls no AI. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
@@ -47273,14 +46757,6 @@
           "line": 5399,
           "method": "GET",
           "path": "/alerts",
-          "guards": [
-            "requireAdmin"
-          ]
-        },
-        {
-          "line": 5488,
-          "method": "POST",
-          "path": "/alerts/resolve-all",
           "guards": [
             "requireAdmin"
           ]

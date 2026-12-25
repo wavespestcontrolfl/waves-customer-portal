@@ -239,15 +239,6 @@
     "client/src/components/tech/TechEstimateSheet.jsx": {
       "raw-hex-color": 10
     },
-    "client/src/components/tech/TechInstantAnswers.jsx": {
-      "raw-hex-color": 6
-    },
-    "client/src/components/tech/TechIntelligenceBar.jsx": {
-      "raw-hex-color": 9
-    },
-    "client/src/components/tech/TechMixSafetySection.jsx": {
-      "raw-hex-color": 1
-    },
     "client/src/components/tech/TechMyEstimates.jsx": {
       "raw-hex-color": 4
     },
@@ -262,9 +253,6 @@
     },
     "client/src/components/tech/TechServicePhotosModal.jsx": {
       "browser-popup": 1
-    },
-    "client/src/components/tech/TechSnapId.jsx": {
-      "raw-hex-color": 22
     },
     "client/src/components/tech/TechTimeTrackingCard.jsx": {
       "raw-hex-color": 9

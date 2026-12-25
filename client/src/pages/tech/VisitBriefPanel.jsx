@@ -36,6 +36,7 @@ import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 import { DEAD_ASSIGNMENT_STATUSES, stopPropertyAlerts, TERMINAL_STATUSES } from './routeStops';
 import { withPassLinks } from './passLinks';
 import CustomerAskedSection from './CustomerAskedSection';
+import DoOnSiteSection from './DoOnSiteSection';
 import VisitBriefOnSiteSection from './VisitBriefOnSiteSection';
 import LineTextBox from '../../components/tech/LineTextBox';
 import { canRecordConsultationOutcome } from '../../lib/consultationVisit';
@@ -194,7 +195,7 @@ function useGateCodeActions(gate) {
 }
 
 function GateAlertControl({ alert, actions }) {
-  if (alert.reportedWrong) return <span style={{ color: DARK.muted, flexShrink: 0 }}>Reported wrong</span>;
+  if (alert.failedHere) return <span style={{ color: DARK.muted, flexShrink: 0 }}>Reported wrong</span>;
   return (
     <button type="button" disabled={actions.busy} onClick={() => actions.markWrong(alert)} style={{ ...gateBtnStyle, flexShrink: 0, opacity: actions.busy ? 0.6 : 1 }}>
       Wrong code
@@ -1578,7 +1579,7 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
         />
       )}
       {line && <SetTextReplySection line={line} service={service} visitIds={stop.services.map((m) => m.id).filter(Boolean)} request={request} />}
-      <HomeSections stop={stop} byService={byService} request={request} onSaved={onRetry} onInfoChanged={() => { onRetry?.(); onGateChanged?.(); }} />
+      <DoOnSiteSection memberBits={memberBits} style={{ margin: '16px 0 6px' }} /><HomeSections stop={stop} byService={byService} request={request} onSaved={onRetry} onInfoChanged={() => { onRetry?.(); onGateChanged?.(); }} />
       <CustomerAskedSection memberBits={memberBits} />
       <AccessFlagsSection members={accessFlags} grouped={stop.services.length > 1} request={request} onChanged={onRetry} />
       <AccessSection alerts={alerts} access={access} gate={gateVisit ? { visitId: gateVisit.id, request, onChanged: onGateChanged, confirm } : null} leadAlertsShown={leadAlertsShown} />

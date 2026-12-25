@@ -165,7 +165,7 @@ const CATEGORY_BELL_ALLOWLIST = new Set([
 // owner plan A 2026-10-30). The dark GATE_PAYROLL_MERCURY_STATUS is the switch; once on, the item must reach the owner,
 // who can still silence the category here.
 // access_codes: the one standing row for the access codes waiting on
-// Customers → Gate codes (services/access-code-found-bell.js, owner ruling
+// Schedule → Gates (services/access-code-found-bell.js, owner ruling
 // 2026-10-24). Same treatment.
 // estimate_stuck: a customer stuck booking from an estimate, back on an expired one, or still deciding with a reason
 // (services/estimate-stuck-alert.js,

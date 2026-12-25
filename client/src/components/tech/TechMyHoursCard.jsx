@@ -1,7 +1,12 @@
+// admin-ui-standard: v1
+// My hours (owner 2026-11-04, D5 A): the technician's own week, this week and past weeks. No pay, rates or revenue come from the
+// route. Nothing is read until it is opened.
 import { useCallback, useRef, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { etDateString, formatETDateOnly, formatETTime } from '../../lib/timezone';
+import { InfoSheet, OpenRow, RowCard } from '../protocols/SheetRows';
+import { ActionFeedback, Button, UiSurface } from '../ui';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -14,35 +19,16 @@ async function request(path) {
   return data;
 }
 
-// ---------------------------------------------------------------------------
-// My hours (owner 2026-11-04, D5 A): the technician's own week, this week and
-// past weeks, read from GET /api/tech/timetracking/my-hours. Daily hours, the
-// week's totals and the entries. No pay, rates or revenue come from the route.
-// The card reads nothing until it is opened.
-// ---------------------------------------------------------------------------
-function hoursLabel(minutes) {
+export function hoursLabel(minutes) {
   const total = Math.round(Number(minutes) || 0);
-  const h = Math.floor(total / 60);
-  const m = total % 60;
-  return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m`;
+  return total >= 60 ? `${Math.floor(total / 60)} h ${total % 60} m` : `${total} m`;
 }
 
-const ENTRY_LABEL = { shift: 'Shift', job: 'Job', break: 'Break', drive: 'Drive', admin_time: 'Admin time' };
-
-function weekLabel(weekStart, weekEnd) {
-  const opts = { month: 'short', day: 'numeric' };
-  return `${formatETDateOnly(weekStart, opts)} to ${formatETDateOnly(weekEnd, opts)}`;
-}
-
-function entryLine(entry) {
-  const start = formatETTime(entry.clockIn);
-  const end = entry.clockOut ? formatETTime(entry.clockOut) : 'now';
-  const label = ENTRY_LABEL[entry.type] || 'Entry';
-  const detail = entry.serviceType && entry.type === 'job' ? ` · ${entry.serviceType}` : '';
-  const minutes = entry.minutes == null ? '' : ` · ${hoursLabel(entry.minutes)}`;
-  const edited = entry.edited ? ' · edited by the office' : '';
-  return `${label}${detail}: ${start} to ${end}${minutes}${edited}`;
-}
+const ENTRY = { shift: 'Shift', job: 'Job', break: 'Break', drive: 'Drive', admin_time: 'Admin time' };
+const jobsLabel = (count) => `${count} ${count === 1 ? 'job' : 'jobs'}`;
+const shortDay = (day, more) => formatETDateOnly(day, { month: 'short', day: 'numeric', ...more });
+const dayName = (day) => shortDay(day, { weekday: 'short' });
+const dayOf = (entry) => etDateString(new Date(entry.clockIn));
 
 export function useMyHours() {
   const [open, setOpen] = useState(false);
@@ -77,67 +63,100 @@ export function useMyHours() {
   return { open, toggle, data, loading, error, load, retry: () => load(requestedWeekRef.current) };
 }
 
-// One week of the technician's hours, with the weeks before it.
-export function MyHoursWeek({ data, loading, error, load, retry }) {
-  const entriesOn = (date) => (data.entries || []).filter((entry) => etDateString(new Date(entry.clockIn)) === date);
+// What the week adds up to. What is zero is left out, but not the two that pay goes by.
+function totalsOf({ totals, week }) {
+  return [
+    ['On shift', totals.shiftMinutes],
+    totals.jobCount > 0 && [jobsLabel(totals.jobCount), totals.jobMinutes],
+    totals.driveMinutes > 0 && ['Drive', totals.driveMinutes],
+    totals.breakMinutes > 0 && ['Breaks', totals.breakMinutes],
+    totals.unpaidMealMinutes > 0 && ['Unpaid lunch', totals.unpaidMealMinutes],
+    week && ['Regular', week.regularMinutes],
+    week && ['Overtime', week.overtimeMinutes],
+  ].filter(Boolean);
+}
 
+function dayNote({ firstClockIn, lastClockOut, jobCount }) {
+  const hours = firstClockIn && (lastClockOut ? `${formatETTime(firstClockIn)} to ${formatETTime(lastClockOut)}` : `From ${formatETTime(firstClockIn)}`);
+  return [hours, jobCount > 0 && jobsLabel(jobCount)].filter(Boolean).join(', ');
+}
+
+function EntryRow({ entry }) {
+  const from = `${formatETTime(entry.clockIn)} to ${entry.clockOut ? formatETTime(entry.clockOut) : 'now'}`;
+  return (
+    <OpenRow name={(entry.type === 'job' && entry.serviceType) || ENTRY[entry.type] || 'Entry'} note={entry.edited ? `${from}, edited by the office` : from}
+      value={entry.minutes == null ? null : hoursLabel(entry.minutes)} />
+  );
+}
+
+function Days({ data, onOpen }) {
+  const listed = new Set(data.entries.map(dayOf));
+  return (
+    <RowCard>
+      {data.days.map((day) => (
+        <OpenRow key={day.date} name={dayName(day.date)} note={dayNote(day)} value={hoursLabel(day.shiftMinutes)}
+          onOpen={listed.has(day.date) ? () => onOpen(day.date) : undefined} />
+      ))}
+    </RowCard>
+  );
+}
+
+// An approved week keeps its hours, also when its days no longer add up to them.
+function Week({ data, onOpen }) {
+  const anyDay = data.days.length > 0;
+  if (!anyDay && !(data.week?.shiftMinutes > 0)) return <p className="m-0 text-ink-secondary">No hours this week.</p>;
   return (
     <>
-      {error && (
-        <div role="alert" className="tf-alert tf-error">
-          <span>{error}</span>
-          <button type="button" disabled={loading} onClick={retry} className="tf-button">Retry</button>
+      <RowCard>{totalsOf(data).map(([name, minutes]) => <OpenRow key={name} name={name} value={hoursLabel(minutes)} />)}</RowCard>
+      {anyDay && <Days data={data} onOpen={onOpen} />}
+      {data.entriesTruncated && <p className="m-0">Only the first entries of this week are listed.</p>}
+    </>
+  );
+}
+
+// One week of the technician's hours, with the weeks before it. A day opens what it is made of.
+export function MyHoursWeek({ data, loading, error, load, retry }) {
+  const [day, setDay] = useState(null);
+  const entries = data?.entries.filter((entry) => dayOf(entry) === day) || [];
+  return (
+    <>
+      {error && <ActionFeedback error onRetry={retry}>{error}</ActionFeedback>}
+      {!data && loading && <ActionFeedback>Loading</ActionFeedback>}
+      {data && (
+        <div className="flex items-center justify-between gap-1">
+          <Button variant="ghost" aria-label="Previous week" disabled={loading} onClick={() => load(data.prevWeekStart)}><ChevronLeft aria-hidden="true" size={18} /></Button>
+          <span className="font-medium u-nums">{shortDay(data.weekStart)} to {shortDay(data.weekEnd)}</span>
+          <Button variant="ghost" aria-label="Next week" disabled={loading || !data.nextWeekStart} onClick={() => load(data.nextWeekStart)}><ChevronRight aria-hidden="true" size={18} /></Button>
         </div>
       )}
-      {loading && !data && <div role="status" className="tf-muted">Loading hours…</div>}
-      {data && (
-        <>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-            <button type="button" disabled={loading} onClick={() => load(data.prevWeekStart)} className="tf-button tf-ghost">Earlier</button>
-            <div style={{ flex: 1, textAlign: 'center', fontWeight: 600 }}>{weekLabel(data.weekStart, data.weekEnd)}</div>
-            <button type="button" disabled={loading || !data.nextWeekStart} onClick={() => load(data.nextWeekStart)} className="tf-button tf-ghost">Later</button>
-          </div>
-          <div style={{ fontWeight: 600, marginBottom: 4 }}>
-            Week total: {hoursLabel(data.totals.shiftMinutes)} on shift · {data.totals.jobCount} jobs
-          </div>
-          <div className="tf-muted" style={{ marginBottom: 8 }}>
-            Jobs {hoursLabel(data.totals.jobMinutes)} · Drive {hoursLabel(data.totals.driveMinutes)} · Breaks {hoursLabel(data.totals.breakMinutes)}
-            {data.totals.unpaidMealMinutes > 0 ? ` · Unpaid lunch ${hoursLabel(data.totals.unpaidMealMinutes)}` : ''}
-            {data.week ? ` · Regular ${hoursLabel(data.week.regularMinutes)} · Overtime ${hoursLabel(data.week.overtimeMinutes)}` : ''}
-          </div>
-          {data.days.length === 0 && <div className="tf-muted">No hours recorded this week.</div>}
-          {data.days.map((day) => (
-            <details key={day.date} style={{ borderTop: '1px solid var(--tf-line)', padding: '10px 0' }}>
-              <summary style={{ cursor: 'pointer' }}>
-                {formatETDateOnly(day.date, { weekday: 'short', month: 'short', day: 'numeric' })}: {hoursLabel(day.shiftMinutes)} · {day.jobCount} jobs
-                {day.firstClockIn ? ` · ${formatETTime(day.firstClockIn)}${day.lastClockOut ? ` to ${formatETTime(day.lastClockOut)}` : ''}` : ''}
-              </summary>
-              <ul className="tf-muted" style={{ margin: '6px 0 0', paddingLeft: 18 }}>
-                {entriesOn(day.date).map((entry) => <li key={entry.id}>{entryLine(entry)}</li>)}
-                {entriesOn(day.date).length === 0 && <li>No entries.</li>}
-              </ul>
-            </details>
-          ))}
-          {data.entriesTruncated && <div className="tf-muted" style={{ marginTop: 8 }}>Only the first entries of this week are listed.</div>}
-        </>
+      {data && <Week data={data} onOpen={setDay} />}
+      {entries.length > 0 && (
+        <InfoSheet title={dayName(day)} onClose={() => setDay(null)}>
+          <RowCard>{entries.map((entry) => <EntryRow key={entry.id} entry={entry} />)}</RowCard>
+        </InfoSheet>
       )}
     </>
   );
 }
 
+// On Today it opens under its own button.
 export default function TechMyHoursCard({ children }) {
   const hours = useMyHours();
   const { open, toggle } = hours;
   return (
-    <section className="tf-card" aria-label="My hours">
-      <button type="button" onClick={toggle} aria-expanded={open} className="tf-tool" style={{ minHeight: 52, padding: '8px 14px' }}>
-        <span><strong>My hours</strong></span>
-        <ChevronDown size={20} aria-hidden="true" style={open ? { transform: 'rotate(180deg)' } : undefined} />
-      </button>
+    <section aria-label="My hours">
+      <div className="tf-card">
+        <button type="button" onClick={toggle} aria-expanded={open} className="tf-tool" style={{ minHeight: 52, padding: '8px 14px' }}>
+          <span><strong>My hours</strong></span>
+          <ChevronDown size={20} aria-hidden="true" style={open ? { transform: 'rotate(180deg)' } : undefined} />
+        </button>
+      </div>
       {open && (
-        <div style={{ padding: '0 14px 14px' }}>
-          <MyHoursWeek {...hours} />
-          {children}
+        <div className="tf-existing">
+          <UiSurface density="comfortable" className="space-y-5 pb-3 text-16 text-zinc-900">
+            <MyHoursWeek {...hours} />
+            {children}
+          </UiSurface>
         </div>
       )}
     </section>

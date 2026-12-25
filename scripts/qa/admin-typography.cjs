@@ -37,7 +37,7 @@ const visit = {id:'sample', customerName:'Avery Sample', address:'1 Example Lane
   technicianId:'tech', technicianName:'Alex', scheduledDate:date, status:'confirmed', windowStart:'08:00', windowEnd:'09:00'};
 createRoot(document.getElementById('root')).render(h(Fragment, null,
   h(Header, {title:'Schedule', icon:CalendarDays, variant:'workspace', actions:[{label:'Add appointment',icon:Plus,onClick:()=>{}}]}),
-  h(List,{mode:'day',compactDay:true,date,services:[visit],onOpenStopMenu:()=>{},onReschedule:()=>{}}),
+  h(List,{compactDay:true,date,services:[visit],onOpenStopMenu:()=>{},onReschedule:()=>{}}),
   h('div',{id:'legacy', className:'mt-4 flex gap-2'}, h(Button,{variant:'secondary'},'Go back'), h(Button,{variant:'secondary',size:'sm'},'View details')),
   h('div',{className:'staff-inbox-sms mt-4'},
     h(Button,{className:'staff-inbox-new-text','aria-expanded':false},'New text'))

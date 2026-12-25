@@ -41,7 +41,6 @@ const INSIDE_ITS_OWN_WAY = [
 const STILL_BESIDE = [
   "components/dashboard/AiChartsPanel.jsx",
   "components/tech/FastCompleteParts.jsx",
-  "components/tech/TechIntelligenceBar.jsx",
 ];
 
 describe("DictationButton data-own-mic coverage guard", () => {

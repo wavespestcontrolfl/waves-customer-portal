@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { BrowserRouter, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import TimeTrackingPage from "./TimeTrackingPage";
 import NewsletterPage from "./NewsletterPage";
 import AccountingPage from "./AccountingPage";
 
-vi.mock("../../components/staffDocuments/Library", () => ({ default: () => null }));
 vi.mock("../../hooks/useRenderedTabBeacon", () => ({ default: () => {} }));
 
 beforeEach(() => {
@@ -16,7 +15,7 @@ beforeEach(() => {
   localStorage.setItem("waves_admin_user", JSON.stringify({ id: "fixture", role: "admin" }));
   vi.stubGlobal("fetch", vi.fn(async (url) => Response.json({
     available: String(url).endsWith("/staff-documents/availability"),
-    documents: [], technicians: [], entries: [], allTechs: [], subscribers: [], sends: [], counts: {},
+    documents: [], technicians: [], entries: [], allTechs: [], subscribers: [], sends: [], counts: {}, people: [], can_manage: true,
   })));
 });
 
@@ -30,7 +29,7 @@ afterEach(() => {
 it.each([
   ["team", /Add technician/],
   ["entries", /Add missed shift/i],
-  ["documents", /^Upload$/],
+  ["documents", /^New$/],
   // Subscribers has two up there, Add and Import; Add is the one looked for.
   ["subscribers", /^Add$/],
 ])("places one mobile action before the %s navigation", async (tab, name) => {
@@ -41,17 +40,6 @@ it.each([
   const nav = screen.getByRole("navigation", { name: newsletter ? "Newsletter section" : "Staff section" });
   const button = await screen.findByRole("button", { name });
   expect(button.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  if (tab === "documents") {
-    fireEvent.click(button);
-    expect(await screen.findByRole("textbox", { name: "Title" })).toBeVisible();
-    // The open form has its own Upload; behind it the page offers one.
-    const form = screen.getByRole("dialog");
-    expect(screen.getAllByRole("button", { name }).filter((b) => !form.contains(b))).toHaveLength(1);
-    fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
-    fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
-    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "archived" } });
-    expect(screen.queryByRole("button", { name })).toBeNull();
-  }
 });
 
 it("keeps the roster creation action hidden for technicians", async () => {
@@ -61,15 +49,21 @@ it("keeps the roster creation action hidden for technicians", async () => {
   expect(screen.queryByRole("button", { name: /Add technician/ })).toBeNull();
 });
 
-it("keeps one upload action for an empty library on a phone and on a desktop", async () => {
+it("offers one Upload for the uploaded files, on a phone and on a desktop, and none in the archive", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ available: false, documents: [], technicians: [] })));
   render(<MemoryRouter initialEntries={["/?tab=documents"]}><TimeTrackingPage /></MemoryRouter>);
   expect(await screen.findByText("No documents yet")).toBeVisible();
   expect(screen.getAllByRole("button", { name: /^Upload$/ })).toHaveLength(1);
   vi.stubGlobal("innerWidth", 1280);
   fireEvent(window, new Event("resize"));
-  expect(await screen.findByRole("button", { name: "Upload" })).toBeVisible();
-  expect(screen.getAllByRole("button", { name: /^Upload$/ })).toHaveLength(1);
+  fireEvent.click(await screen.findByRole("button", { name: "Upload" }));
+  expect(await screen.findByRole("textbox", { name: "Title" })).toBeVisible();
+  // The open form has its own Upload; behind it the page offers one.
+  const form = screen.getByRole("dialog");
+  expect(screen.getAllByRole("button", { name: /^Upload$/ }).filter((b) => !form.contains(b))).toHaveLength(1);
+  fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "archived" } });
+  await waitFor(() => expect(screen.queryByRole("button", { name: /^Upload$/ })).toBeNull());
 });
 
 it("moves only the active ledger action above the tabs on phones", async () => {

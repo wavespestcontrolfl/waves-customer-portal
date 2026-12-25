@@ -250,7 +250,7 @@ it('the 7 PM alert lists each visit with its own Finish, and only counts what Un
   expect(within(notice).getAllByRole('button', { name: 'Finish' })).toHaveLength(3);
   expect(notice).toHaveTextContent('Again ExampleTue, Dec 1');
   expect(notice).not.toHaveTextContent(/Below|Done/);
-  expect(notice).toHaveTextContent('1 from earlier days: see Unfinished visit below.');
+  expect(notice).toHaveTextContent('1 from earlier days, listed on this page.');
   fireEvent.click(within(notice).getAllByRole('button', { name: 'Finish' })[1]);
   expect(where()).toBe(url('&completeService=v2&completeSheet=1'));
 });

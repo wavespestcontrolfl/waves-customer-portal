@@ -1,6 +1,6 @@
 'use strict';
 
-// The two lawn how-to guides in the technician Field Reference. The steps are a knowledge_base article at a fixed path, written
+// The two lawn how-to guides in SOPs. The steps are a knowledge_base article at a fixed path, written
 // and approved by the owner; until one exists the guide says so. The numbers are read live on every load from the spreader
 // sheet and the sprayer calibrations, each marked field tested or not. Never write a dial number into the steps.
 const db = require('../models/db');

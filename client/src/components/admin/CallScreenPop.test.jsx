@@ -153,6 +153,15 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
     expect(screen.queryByTestId('call-screen-pop-drawer')).toBeNull();
   });
 
+  it('names who else is at the home, with the role, and which way it runs', async () => {
+    const home_people = [{ name: 'Pat Renter', role: 'Tenant', is_home: true }, { name: 'Grace Owner', role: 'Tenant', is_home: false }];
+    global.fetch = vi.fn(async (url) => (url.endsWith('/active')
+      ? { ok: true, json: async () => ({ ok: true, enabled: true, calls: [{ call_id: EXISTING_DETAIL.call_id, state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Tom Miller' }] }) }
+      : { ok: true, json: async () => ({ ok: true, enabled: true, call: { ...EXISTING_DETAIL, home_people } }) }));
+    renderPop();
+    expect((await screen.findAllByTestId('screen-pop-home-person')).map((row) => row.textContent)).toEqual(['Tenant: Pat Renter', 'Tenant at the home of Grace Owner']);
+  });
+
   it('clears previous caller details on call switch, blocks navigation when guarded/busy, and invalidates pending fetches on dismiss', async () => {
     let resolveSecond;
     const secondPromise = new Promise((r) => { resolveSecond = r; });

@@ -985,6 +985,7 @@ app.use('/api/admin/customers/:customerId/consumer-notices', require('./routes/a
 app.use('/api/admin/customers/:customerId/documents', require('./routes/admin-customer-documents'));
 app.use('/api/admin/customers', adminCustomerRoutes);
 app.use('/api/admin/customer-duplicates', require('./routes/admin-customer-duplicates'));
+app.use('/api/admin/home-people', require('./routes/admin-home-people'));
 app.use('/api/admin/neighborhood-access', require('./routes/admin-neighborhood-access'));
 app.use('/api/admin/community-gates', require('./routes/admin-community-gates'));
 app.use('/api/admin/payroll', require('./routes/admin-payroll'));

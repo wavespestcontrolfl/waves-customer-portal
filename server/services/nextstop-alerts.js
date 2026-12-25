@@ -24,7 +24,8 @@ const { mowingAlertText } = require('../utils/mowing-schedule');
  *   (neighborhood-access.js neighborhoodGateEntriesForVisits), used only when
  *   the customer has no neighborhood gate code of their own
  * @param {boolean} args.neighborhoodActions   tag each neighborhood CODE alert
- *   with its directory entry (neighborhoodEntryId, neighborhoodEntryCode, reportedWrong) so the field
+ *   with its directory entry (neighborhoodEntryId, neighborhoodEntryCode, reportedWrong, and failedHere when this
+ *   very visit reported it) so the field
  *   screen can offer "Wrong code" on it
  * @returns {Array<{type: string, text: string}>}
  */
@@ -54,6 +55,7 @@ function compilePropertyAlerts({
         alert.neighborhoodEntryId = e.id;
         alert.neighborhoodEntryCode = e.code;
         alert.reportedWrong = !!e.flagged_wrong_at;
+        alert.failedHere = e.failed_here;
       }
       alerts.push(alert);
     }

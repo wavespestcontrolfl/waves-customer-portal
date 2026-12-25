@@ -8,7 +8,7 @@ import TechTruckCheckCard from './TechTruckCheckCard';
 import { lastCheckedLabel } from './useTruckKit';
 
 afterEach(cleanup);
-const mount = (kit) => render(<MemoryRouter><TechTruckCheckCard kit={kit} base="/admin/today" visitSearch="?visit=stop-1" /></MemoryRouter>);
+const mount = (kit) => render(<MemoryRouter><TechTruckCheckCard kit={kit} /></MemoryRouter>);
 const kit = (overrides = {}) => ({ enabled: true, truck: { id: 'v1', name: 'Synthetic truck' }, kit: [{ id: 'e1' }, { id: 'e2' }], lastCheck: null, due: true, ...overrides });
 
 describe('TechTruckCheckCard', () => {
@@ -21,12 +21,12 @@ describe('TechTruckCheckCard', () => {
     expect(screen.queryByText('Truck check due')).not.toBeInTheDocument();
   });
 
-  it('names the truck, says when it was last checked and links to the check keeping the open visit', () => {
+  it('names the truck, says when it was last checked and opens the check on the Truck tab', () => {
     mount(kit());
     expect(screen.getByText('Truck check due')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Synthetic truck' })).toBeInTheDocument();
     expect(screen.getByText('Never checked · 2 items on the list')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Check' })).toHaveAttribute('href', '/admin/today/truck-check?visit=stop-1');
+    expect(screen.getByRole('link', { name: 'Check' })).toHaveAttribute('href', '/admin/dispatch?tab=truck&check=1');
   });
 });
 

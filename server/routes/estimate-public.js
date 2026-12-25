@@ -1,9 +1,10 @@
 const express = require('express');
+const { otherDayRefusal, sameDayFeeIdentity, stampSameDayFee, splitSameDayFee, soldSameDayFee, isSameDayFeeLine } = require('../services/same-day-fee');
 const router = express.Router();
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const config = require('../config');
-const { isDeadRodentLine, deadRodentKeyForText } = require('../services/pricing-engine/dead-rodent-lines');
+const { isDeadRodentLine, deadRodentKeyForText, SAME_DAY_FEE_KEY } = require('../services/pricing-engine/dead-rodent-lines');
 const db = require('../models/db');
 const { dayOnlyIds, dayOnlyFields } = require('../services/time-display');
 const { createDefaultCustomerRows } = require('../services/customer-default-rows');
@@ -2657,17 +2658,17 @@ function buildEstimateInvoiceModeDraft({
     // Only itemize when the rows reconcile to the billed amount; else keep one line.
     const billableRows = (Array.isArray(oneTimeList) ? oneTimeList : [])
       .map((row) => ({
-        description: String(row?.label || row?.name || '').trim(),
+        ...sameDayFeeIdentity(row), description: String(row?.label || row?.name || '').trim(),
         unit_price: roundInvoiceAmount(row?.price),
       }))
       .filter((row) => row.description && Number(row.unit_price) > 0);
     const rowsTotal = billableRows.reduce((sum, row) => Math.round((sum + row.unit_price) * 100) / 100, 0);
     const itemize = billableRows.length > 1 && Math.abs(rowsTotal - amount) < 0.01;
     const lineItems = itemize
-      ? billableRows.map((row) => ({ description: row.description, quantity: 1, unit_price: row.unit_price }))
-      : [{ description: serviceLabel, quantity: 1, unit_price: amount }];
+      ? billableRows.map((row) => ({ quantity: 1, ...row }))
+      : splitSameDayFee([{ description: serviceLabel, quantity: 1, unit_price: amount }], { ...soldSameDayFee(estimate), total: amount });
     const title = itemize
-      ? `${billableRows.map((row) => row.description).join(' + ')} — one-time service`
+      ? `${billableRows.filter((row) => !isSameDayFeeLine(row)).map((row) => row.description).join(' + ')} — one-time service`
       : `${serviceLabel} — one-time service`;
     return {
       invoiceKind: 'one_time',
@@ -10614,7 +10615,7 @@ function sanitizeAcceptContactFields(body = {}) {
 
 function validateAcceptPreflightConflicts({
   treatTodayAssessmentId, slotId, existingAppointmentId, preflightMultiHour,
-  estimate, estData, billByInvoice, isCommercialAccept, paymentMethodPreference,
+  estimate, estData, billByInvoice, isCommercialAccept, paymentMethodPreference, serviceMode,
 }) {
   const onsiteSvc = require('../services/onsite-assessment-treat-today');
   const check = onsiteSvc.validateTreatTodayAcceptRequest({
@@ -10625,7 +10626,7 @@ function validateAcceptPreflightConflicts({
   if (treatTodayAssessmentId && preflightMultiHour?.multiHourOfficeSchedule) {
     return { status: 409, body: { error: 'Your tech has left — please pick a day below.', code: 'ONSITE_ASSESSMENT_UNAVAILABLE' } };
   }
-  return null;
+  return otherDayRefusal(estimate, serviceMode);
 }
 
 async function retireDroppedSetupIntentOnStaffQuoteChange(estimate, body) {
@@ -11033,7 +11034,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           ? { firstVisitService: req.body.firstVisitService.trim().toLowerCase() } : {}),
       })
       : { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
-    const treatTodayMultiHourErr = validateAcceptPreflightConflicts({ treatTodayAssessmentId, slotId: '', existingAppointmentId: '', preflightMultiHour, estimate, estData, billByInvoice, isCommercialAccept, paymentMethodPreference });
+    const treatTodayMultiHourErr = validateAcceptPreflightConflicts({ treatTodayAssessmentId, slotId: '', existingAppointmentId: '', preflightMultiHour, estimate, estData, billByInvoice, isCommercialAccept, paymentMethodPreference, serviceMode: preflightServiceMode });
     if (treatTodayMultiHourErr) return res.status(treatTodayMultiHourErr.status).json(treatTodayMultiHourErr.body);
     if (slotId && preflightMultiHour.multiHourOfficeSchedule) {
       return res.status(409).json(buildMultiHourHoldRefusalBody(preflightMultiHour));
@@ -13764,7 +13765,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
             .where((builder) => {
               builder.whereNull('source_estimate_id').orWhere('source_estimate_id', estimate.id);
             })
-            .update(updates);
+            .update(stampSameDayFee(updates, { estimate: acceptedEstimateForScheduling, serviceMode: treatAsOneTime ? 'one_time' : serviceMode, visitDate: lockedAdoptRow.scheduled_date, adopted: lockedAdoptRow }));
           assertExistingAppointmentUpdateApplied(updatedCount);
           reservationCommitted = true;
           await writeAdoptedAreaAddOnRows(trx, {
@@ -21961,7 +21962,7 @@ function normalizeOneTimeBreakdown(estData) {
         ...(Number(item.areaSqFt) > 0 ? { areaSqFt: Number(item.areaSqFt) } : {}),
         ...(Number(item.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(item.onSiteMinutes)) } : {}),
         ...(item.isCommercial === true ? { isCommercial: true } : {}),
-        ...(item.commercialPricingMode ? { commercialPricingMode: item.commercialPricingMode } : {}),
+        ...require('../services/pricing-engine/v1-legacy-mapper').presentFields(item, ['commercialPricingMode', 'sameDayDate']),
         treatments: Number.isInteger(item.treatments) && item.treatments > 0 ? item.treatments : null,
         warrantyType: item.warrantyType || null,
         warrantyLabel: item.warrantyLabel || null,
@@ -24660,16 +24661,17 @@ function serviceLabelForCategory(category, fallback = null) {
 // Fee/adjustment/discount rows (and blank rows) are not services: they never
 // classify to a category, and a scoped glass release must not treat them as
 // unclassified services either.
+const NON_SERVICE_ONE_TIME_KEYS = new Set(['manual_discount', 'waveguard_setup', 'rodent_bundle_discount', SAME_DAY_FEE_KEY]);
 function isNonServiceOneTimeItem(item = {}) {
   const name = item?.name || item?.label || item?.service || '';
   const service = String(item?.service || '').toLowerCase();
   if (!name && !service) return true;
   // Discount rows (manual_discount, negative adjustments) take money off —
   // they can't be an out-of-scope service.
-  if (item?.kind === 'discount' || service === 'manual_discount') return true;
+  if (item?.kind === 'discount' || NON_SERVICE_ONE_TIME_KEYS.has(service)) return true;
   // Label-based WaveGuard check too: legacy saved rows carry only a
   // "WaveGuard Setup" label without service: 'waveguard_setup'.
-  if (service === 'waveguard_setup' || service === 'rodent_bundle_discount' || isWaveGuardSetupOneTimeItem(item)) return true;
+  if (isWaveGuardSetupOneTimeItem(item)) return true;
   // A POSITIVE one_time_adjustment is the residual "Other one-time services"
   // charge normalizeOneTimeBreakdown mints when the saved one-time total
   // exceeds the classified rows — that's real unclassified work, so it stays

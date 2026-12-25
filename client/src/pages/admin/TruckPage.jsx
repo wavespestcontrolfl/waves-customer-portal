@@ -1,9 +1,9 @@
 // admin-ui-standard: v1
 // What each truck needs for a day (owner 2026-12-24), as the Truck tab of Schedule: stops for gas and orders, what is low, what to bring and what to load.
 // A technician sees their own truck; the office sees every one and opens one. With one truck out there is nothing to pick, so it is open.
-import { useEffect } from 'react';
+import { useState } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router-dom';
-import { useStaffChatRead } from '../../components/admin/StaffChat';
+import useStaffMessageLink from '../../components/admin/useStaffMessageLink';
 import MobileDayStrip from '../../components/schedule/MobileDayStrip';
 import OrderCart from '../../components/schedule/OrderCart';
 import { StockOrdersProvider } from '../../components/schedule/StockOrders';
@@ -11,20 +11,13 @@ import { ActionFeedback, Button, UiSurface, buttonStyles } from '../../component
 import useIsMobile from '../../hooks/useIsMobile';
 import { getAdminUser } from '../../lib/adminAuth';
 import { etDateString } from '../../lib/timezone';
+import TruckCheck from './truck/TruckCheck';
 import { TruckFirst, TruckList, TruckNeeds, truckName } from './truck/TruckViews';
 import useTruckDay from './truck/useTruckDay';
 
 function withParams(params, changes) {
   const kept = [...params].filter(([key]) => !(key in changes));
   return new URLSearchParams([...kept, ...Object.entries(changes).filter(([, value]) => value)]);
-}
-
-// The owner's thread with a technician, where Message office is on for this login.
-function useMessageLink(enabled) {
-  const { data, load } = useStaffChatRead(enabled ? '/admin/staff-chat/threads' : null);
-  useEffect(() => { void load(); }, [load]);
-  const ids = new Set((data?.threads || []).map((thread) => thread.technicianId));
-  return (technicianId) => (ids.has(technicianId) ? `/admin/communications#tab=sms&staff=${encodeURIComponent(technicianId)}` : null);
 }
 
 function TruckTitle({ row, messageHref, onBack }) {
@@ -43,7 +36,7 @@ function TruckTitle({ row, messageHref, onBack }) {
 const officeRow = (rows, openId, wide) => rows.find((row) => row.technicianId === openId) || (wide || rows.length === 1 ? rows[0] : null) || null;
 
 function OfficeTrucks({ rows, openId, onOpen, wide, later, plan }) {
-  const messageLink = useMessageLink(true);
+  const messageLink = useStaffMessageLink();
   const row = officeRow(rows, openId, wide);
   const only = rows.length === 1;
   if (!rows.length) return <div className="text-ink-secondary">No stops.</div>;
@@ -85,17 +78,23 @@ export default function TruckPage({ renderHubHeader }) {
   const { rows, day, later, gasPrices, pickDay, error, reload, recheck } = useTruckDay();
   const plan = { date: day, gasPrices, onChange: reload };
   const change = (changes) => setParams((had) => withParams(had, changes), { replace: true });
+  const [checked, setChecked] = useState(false);
+  const openCheck = () => { setChecked(false); change({ check: '1' }); };
+  const closeCheck = () => change({ check: null });
 
   return (
     <UiSurface density="comfortable" className="min-h-full text-14 text-zinc-900 pb-36 md:pb-6">
-      {renderHubHeader({})}
+      {renderHubHeader({ actions: [{ label: 'Check', onClick: openCheck }] })}
       <StockOrdersProvider isAdmin={isAdmin} onStale={recheck}>
         {day && <MobileDayStrip date={day} min={etDateString()} onSelect={pickDay} />}
+        {checked && <ActionFeedback className="mb-4">Truck check saved.</ActionFeedback>}
         <LoadState rows={rows} error={error} reload={reload} />
         {rows && isAdmin && <OfficeTrucks rows={rows} openId={params.get('tech')} onOpen={(tech) => change({ tech })} wide={wide} later={later} plan={plan} />}
         {rows && !isAdmin && <TechnicianTruck row={rows[0]} later={later} plan={plan} />}
         <OrderCart />
       </StockOrdersProvider>
+      {/* A link can open it too: the reminder that a check is due, and old links to its former page. */}
+      {params.get('check') === '1' && <TruckCheck isAdmin={isAdmin} onClose={closeCheck} onSaved={() => { setChecked(true); closeCheck(); reload(); }} />}
     </UiSurface>
   );
 }

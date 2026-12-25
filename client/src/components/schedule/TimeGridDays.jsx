@@ -743,7 +743,6 @@ export default function TimeGridDays({
   onCreateSlot,
   onStatsChange,  // receives aggregated stats (totalCount, completedCount, …) for the visible range
   refreshKey = 0, // bump to force a week-fetch refresh from the parent
-  hideUnassignedRail = false,
 }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -1042,16 +1041,14 @@ export default function TimeGridDays({
         onDragEnd={onDragEnd}
       >
         <div className="flex" style={{ maxHeight: '70vh' }}>
-          {!hideUnassignedRail && (
-            <UnassignedRail
-              items={unassignedList}
-              onEdit={onEdit}
-              onTreatmentPlan={onTreatmentPlan}
-              onViewCustomer={onViewCustomer} owesCompletion={owesCompletion}
-              collapsed={unassignedCollapsed}
-              onToggleCollapsed={() => setUnassignedCollapsed((v) => !v)}
-            />
-          )}
+          <UnassignedRail
+            items={unassignedList}
+            onEdit={onEdit}
+            onTreatmentPlan={onTreatmentPlan}
+            onViewCustomer={onViewCustomer} owesCompletion={owesCompletion}
+            collapsed={unassignedCollapsed}
+            onToggleCollapsed={() => setUnassignedCollapsed((v) => !v)}
+          />
           {/* min-w-0 lets the flex item shrink below its intrinsic content
               width so overflow-auto can actually scroll horizontally; without
               it the inner grid pushes past the parent (which has overflow-

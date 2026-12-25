@@ -473,7 +473,7 @@
     },
     {
       "endpoint": "/admin/customers/:id/timeline",
-      "reviewed": "Handler + customer-history.listCustomerTimeline: one select per event source (interaction, sms, voice, legacy call, service, invoice, estimate, payment, scheduled service, review, activity), each read-only, merged and cut to limit (default 50, max 100); the cursor is not offered because a query value is capped at 200 characters. credential_table call_log and customers are explicit-column selects here. Event descriptions are free text and are withheld by the key-name default; event titles (a fixed label, a service name, an interaction subject line or an activity action) are returned. Handler and every followed function read end to end. Keep mode (Codex #6366 round 3): the row lists the response keys it keeps and every other key is dropped, so a new column or an operator-entered text field never reaches the model; the older free-text declarations are retired on this row.",
+      "reviewed": "Handler + customer-history.listCustomerTimeline: one select per event source (interaction, sms, voice, legacy call, service, invoice, estimate, payment, scheduled service, review, activity), each read-only, merged and cut to limit (default 50, max 100); the cursor is not offered because a query value is capped at 200 characters. credential_table call_log and customers are explicit-column selects here. Event descriptions are free text and are withheld by the key-name default; event titles (a fixed label, a service name, an interaction subject line or an activity action) are returned. Handler and every followed function read end to end. Keep mode (Codex #6366 round 3): the row lists the response keys it keeps and every other key is dropped, so a new column or an operator-entered text field never reaches the model; the older free-text declarations are retired on this row. Re-read 2026-12-24: an email source and a last-visit-day option were added for get_customer_history; both apply only when the caller names them, and this route names neither, so its response is unchanged.",
       "scope": "customer",
       "scopeParam": "id",
       "params": {
@@ -515,7 +515,7 @@
         "services/customer-history.js#config.query",
         "services/customer-history.js#source.load"
       ],
-      "hash": "662b0fe9a13212ae18b5fbfb6eb38732"
+      "hash": "a0fc72dd32f74d8eb71fbd2b0347be3a"
     },
     {
       "endpoint": "/admin/discounts",
@@ -618,7 +618,7 @@
     },
     {
       "endpoint": "/admin/dispatch/alerts",
-      "reviewed": "Handler: dispatch_alerts joined to technician, job and customer with an explicit column list; limit default 50, max 200; unresolved by default. The payload column is system-written JSON. Handler and every followed function read end to end. Keep mode (Codex #6366 round 3): the row lists the response keys it keeps and every other key is dropped, so a new column or an operator-entered text field never reaches the model; the older free-text declarations are retired on this row. Re-reviewed 2026-12-02 (Account Integrity Phase 3, GATE_INTEGRITY_PROPOSAL_BUTTONS): with the gate on, enrichUnbilledArrivedAlerts reads scheduled_services (explicit schedule/prepay coverage columns for findBillingCoveredVisits, plus VISIT_BUSY_RETRY fallback and route-level try/catch fallback returning base alerts on DB errors) + invoices + billing_lane fields (read-only covered IDs check; effect_call:mark writes only to the local covered Map, and credential_table:invoices / credential_table:scheduled_services / unresolved callees stay strictly read-only ID checks with Keep mode dropping all extra keys) to attach numeric unbilled_arrived_amount and closeout_url on matching visit_not_closed_out cards. Re-read 2026-12-19 (Billing Recovery, paid prepay years): annual-prepay-renewals firstActivationTermEnd can now throw a failed read instead of returning it, only for a caller that asks coverageRowsForTerm for `activationWindow`. findBillingCoveredVisits does not ask for it, so this read, its tables and its response are unchanged. Re-reviewed 2026-12-22 (#10599): recurringServiceKey moved to services/estimates/recurring-service-key.js, read end to end: it matches text on the row it is given and returns a service key; no query, write, outside call or new response field. Signals unchanged.",
+      "reviewed": "Handler: dispatch_alerts joined to technician, job and customer with an explicit column list; limit default 50, max 200; unresolved by default. The payload column is system-written JSON. Handler and every followed function read end to end. Keep mode (Codex #6366 round 3): the row lists the response keys it keeps and every other key is dropped, so a new column or an operator-entered text field never reaches the model; the older free-text declarations are retired on this row. Re-reviewed 2026-12-02 (Account Integrity Phase 3, GATE_INTEGRITY_PROPOSAL_BUTTONS): with the gate on, enrichUnbilledArrivedAlerts reads scheduled_services (explicit schedule/prepay coverage columns for findBillingCoveredVisits, plus VISIT_BUSY_RETRY fallback and route-level try/catch fallback returning base alerts on DB errors) + invoices + billing_lane fields (read-only covered IDs check; effect_call:mark writes only to the local covered Map, and credential_table:invoices / credential_table:scheduled_services / unresolved callees stay strictly read-only ID checks with Keep mode dropping all extra keys) to attach numeric unbilled_arrived_amount and closeout_url on matching visit_not_closed_out cards. Re-read 2026-12-19 (Billing Recovery, paid prepay years): annual-prepay-renewals firstActivationTermEnd can now throw a failed read instead of returning it, only for a caller that asks coverageRowsForTerm for `activationWindow`. findBillingCoveredVisits does not ask for it, so this read, its tables and its response are unchanged. Re-reviewed 2026-12-22 (#10599): recurringServiceKey moved to services/estimates/recurring-service-key.js, read end to end: it matches text on the row it is given and returns a service key; no query, write, outside call or new response field. Signals unchanged. Re-reviewed 2026-12-25 (the alerts as rows on Schedule's Follow-ups): each open follow_up_needed row gets followup_due and followup_settled from services/followup-due-alerts.js withFollowupState, read end to end. It reads dispatch_alerts, scheduled_services, services, customers and scheduled_service_addons with explicit columns, then compares days and service names in memory (services/protocol-matcher.js; its hasToken asks whether a word is in a service name, no login token); a failed read returns the list as it was. No write, no outside call. The row also names the visit's customer and status, and offset reads later pages. Kept for the bar: the visit's status and the two follow-up answers. Re-reviewed 2026-12-25 (an unfinished visit on Follow-ups): withFollowupState also answers for open visit_incomplete rows, followup_settled 'booked' once a new visit was made for them, else null. The same reads carry a few more columns (the alert's type, the property, the series and the parent visit), compared in memory by `finishes`. The walk now ends one step further, at matchesTerm and isPestPrimaryCompanion of protocol-matcher.js and normalizeServiceKey and matchesMistingSystemName of utils/mosquito-misting-system.js, all four read end to end: text comparison only. The handler's row also names the visit's property. No write, no outside call; the kept keys are the same.",
       "scope": "broad",
       "office": true,
       "query": [
@@ -637,6 +637,7 @@
         "alerts.*.tech_id",
         "alerts.*.tech_name",
         "alerts.*.job_id",
+        "alerts.*.job_status",
         "alerts.*.customer_first_name",
         "alerts.*.customer_last_name",
         "alerts.*.address",
@@ -646,13 +647,17 @@
         "alerts.*.window_end",
         "alerts.*.created_at",
         "alerts.*.resolved_at",
-        "alerts.*.resolved_by"
+        "alerts.*.resolved_by",
+        "alerts.*.followup_due",
+        "alerts.*.followup_settled"
       ],
       "acceptSignals": [
+        "credential_link:hasToken",
         "credential_table:invoices",
         "credential_table:scheduled_services"
       ],
       "signals": [
+        "credential_link:hasToken",
         "credential_table:invoices",
         "credential_table:scheduled_services",
         "effect_call:mark"
@@ -665,9 +670,15 @@
         "services/annual-prepay-renewals.js#rowSeriesRootId (depth limit)",
         "services/annual-prepay-renewals.js#singleDistinctString (depth limit)",
         "services/estimates/recurring-service-key.js#keyByRules (depth limit)",
-        "services/recurring-appointment-seeder.js#isMistingSystemIdentity (depth limit)"
+        "services/followup-due-alerts.js#INTERNAL_TEST_CUSTOMERS.includes",
+        "services/protocol-matcher.js#hasToken (depth limit)",
+        "services/protocol-matcher.js#isPestPrimaryCompanion (depth limit)",
+        "services/protocol-matcher.js#matchesTerm (depth limit)",
+        "services/recurring-appointment-seeder.js#isMistingSystemIdentity (depth limit)",
+        "utils/mosquito-misting-system.js#matchesMistingSystemName (depth limit)",
+        "utils/mosquito-misting-system.js#normalizeServiceKey (depth limit)"
       ],
-      "hash": "00dc502cce7f58d1fbe3bb123140dfb9"
+      "hash": "651df15199493596bf0feb7b2a5f1653"
     },
     {
       "endpoint": "/admin/dispatch/board",
@@ -1033,7 +1044,7 @@
         "utils/address-normalizer.js#titleCaseWords (depth limit)",
         "utils/estimate-claim-sql.js#dbc"
       ],
-      "hash": "4c414ab32b665f4ffbb1b4799ecb51f8"
+      "hash": "5750c8d7942766f3c3fba0185e83934b"
     },
     {
       "endpoint": "/admin/estimates/source-performance",

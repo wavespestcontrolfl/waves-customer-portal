@@ -28,6 +28,7 @@ const { QUARANTINE_WHERE_SQL } = require('./live-call-transcription');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { isCollectibleOwnInvoice, invoiceAmountDue } = require('./invoice-helpers');
 const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
+const { listHomePeople } = require('./home-people');
 const { staleAiRowSql } = require('./call-commitments');
 const { outboundIsAnswer, DRAFT_REPLY_TYPES, NON_ACTIONABLE_INBOUND_TYPES, inboundNeedsResponse } = require('./sms-response-policy');
 
@@ -45,7 +46,7 @@ const parseMeta = (raw) => (raw && typeof raw === 'object' ? raw : (() => { try 
 const cleanText = (v, max = 160) => (v == null ? null : redactAccessCodes(scrubPans(String(v))).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max).trim() || null);
 const phoneLast10 = (raw) => { const d = String(raw || '').replace(/\D/g, ''); return d.length === 11 && d.startsWith('1') ? d.slice(1) : (d.length >= 10 ? d.slice(-10) : null); };
 const safeRead = (label, fn, fallback) => Promise.resolve().then(fn).catch((err) => { logger.warn(`[call-screen-pop] ${label} unreadable: ${Object(err).code || Object(err).name || 'error'}`); return fallback; });
-const formatAddress = (row) => (row ? cleanText([row.address_line1 || row.address, row.city, row.zip].map((s) => String(s || '').trim()).filter(Boolean).join(', '), 140) : null);
+const formatAddress = (row) => (row ? cleanText([row.address_line1 || row.address, row.address_line2, row.city, row.zip].map((s) => String(s || '').trim()).filter(Boolean).join(', '), 140) : null);
 
 function callStateOf(call, nowMs) {
   const meta = parseMeta(call.metadata);
@@ -79,7 +80,7 @@ async function resolveCallerIdentity(call, conn) {
         .where({ customer_id: customer.id, active: true })
         .orderBy('is_primary', 'desc')
         .limit(10)
-        .select('id', 'label', 'address_line1', 'city', 'zip', 'latitude', 'longitude'), []);
+        .select('id', 'label', 'address_line1', 'address_line2', 'city', 'zip', 'latitude', 'longitude', 'address_key'), []);
       const name = [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim() || 'Customer';
       return {
         caller_type: properties.length > 1 ? 'multi_property' : 'existing',
@@ -332,6 +333,13 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
   };
 }
 
+// Who else is at the picked home: a name and a role, nothing of theirs. A tie to another of this customer's homes is left off.
+async function loadPeopleAtHome(customerId, selectedProp, conn) {
+  const people = await safeRead('home_people', () => listHomePeople(customerId, conn), []);
+  return people.filter((p) => !selectedProp || !p.addressKey || p.addressKey === selectedProp.address_key)
+    .map(({ name, roleLabel, isHome }) => ({ name: cleanText(name, 80), role: roleLabel, is_home: isHome }));
+}
+
 function buildLeadPriorityData(lead) {
   const openQuestions = [];
   if (lead.transcript_summary) {
@@ -355,13 +363,14 @@ function buildLeadPriorityData(lead) {
   };
 }
 
-function buildCallerSummary(identity, callRow) {
+// The card's address is the picked home's: the people named under it live there.
+function buildCallerSummary(identity, callRow, selectedProp) {
   const customer = identity.customer ? {
     id: identity.customer.id,
     name: identity.customer.display_name,
     stage: identity.customer.pipeline_stage || null,
     tier: identity.customer.waveguard_tier || null,
-    address: identity.customer.address,
+    address: selectedProp ? formatAddress(selectedProp) : identity.customer.address,
     lawn_sqft: Number(identity.customer.property_sqft) > 0 ? Math.round(Number(identity.customer.property_sqft)) : null,
   } : null;
   const lead = identity.lead ? {
@@ -393,11 +402,15 @@ async function buildScreenPopForCall(callRow, { propertyId = null, now = new Dat
 
   let priorityData = buildNewCallerPriorityData();
   if (identity.customer) {
-    priorityData = await loadCustomerPriorityData(identity.customer, { callId: callRow.id, selectedProp, conn: db, now, findSlotsFn, guardSlotsFn });
+    const [loaded, homePeople] = await Promise.all([
+      loadCustomerPriorityData(identity.customer, { callId: callRow.id, selectedProp, conn: db, now, findSlotsFn, guardSlotsFn }),
+      loadPeopleAtHome(identity.customer.id, selectedProp, db),
+    ]);
+    priorityData = { ...loaded, home_people: homePeople };
   } else if (identity.lead) {
     priorityData = buildLeadPriorityData(identity.lead);
   }
-  const { customer, lead, callerName } = buildCallerSummary(identity, callRow);
+  const { customer, lead, callerName } = buildCallerSummary(identity, callRow, selectedProp);
   return {
     call_id: callRow.id,
     state: callStateOf(callRow, now.getTime()),

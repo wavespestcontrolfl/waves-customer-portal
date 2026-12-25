@@ -10,16 +10,12 @@ export function outstandingLabel(count) {
   return count === 1 ? 'Sign 1 document to finish setup' : `Sign ${count} documents to finish setup`;
 }
 
-// The first outstanding document, opened in the reader. A form or procedure starts the member's
+// The first outstanding document, opened in Staff > Team > Documents. A form or procedure starts the member's
 // own record there; nothing is pre-created.
-export function onboardingLink(base, visitSearch, item) {
-  const params = new URLSearchParams(visitSearch);
-  params.set('document', item.document_id);
-  params.set('version', item.version_id);
-  return `${base}/documents?${params}`;
-}
+export const onboardingLink = (item) => `/admin/timetracking?${new URLSearchParams({ tab: 'documents', document: item.document_id, version: item.version_id })}`;
 
-export default function OnboardingCard({ available, base, visitSearch = '' }) {
+// What is left to sign: none while staff documents are unavailable, the server says onboarding is off, or the read failed.
+export function useOutstandingDocuments(available) {
   const [outstanding, setOutstanding] = useState([]);
   useEffect(() => {
     setOutstanding([]);
@@ -30,13 +26,18 @@ export default function OnboardingCard({ available, base, visitSearch = '' }) {
       .catch(() => { if (!controller.signal.aborted) setOutstanding([]); });
     return () => controller.abort();
   }, [available]);
+  return outstanding;
+}
+
+export default function OnboardingCard({ available }) {
+  const outstanding = useOutstandingDocuments(available);
   if (!available || !outstanding.length) return null;
   return <section className="tf-card" data-testid="onboarding-card" aria-label="Finish setup" style={{ marginBottom: 12 }}>
     <div className="tf-card-top" style={{ fontSize: 14 }}><ClipboardCheck aria-hidden="true" />Finish setup</div>
     <div className="tf-card-main">
       <h2>{outstandingLabel(outstanding.length)}</h2>
       <p className="tf-muted">Next: {outstanding[0].title}</p>
-      <div className="tf-actions"><Link className="tf-button tf-primary" to={onboardingLink(base, visitSearch, outstanding[0])}>Open</Link></div>
+      <div className="tf-actions"><Link className="tf-button tf-primary" to={onboardingLink(outstanding[0])}>Open</Link></div>
     </div>
   </section>;
 }

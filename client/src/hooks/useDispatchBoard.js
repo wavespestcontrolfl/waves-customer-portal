@@ -4,12 +4,13 @@
  * then subscribes to:
  *   - dispatch:tech_status → patches techs map (status/lat/lng/job)
  *   - dispatch:job_update  → patches jobs array (status/tech/window)
+ *   - dispatch:alert, dispatch:alert_resolved → only for the parked count of
+ *     an open technician pop-up (TECH_OUT_ALERTS_EVENT)
  *
  * Internal state for techs is a Map keyed by tech.id so updates are
  * O(1) and don't recreate the array. The exposed `techs` value is a
- * fresh array derived from the Map on each broadcast, so React.memo
- * on <TechCard> can rely on per-tech reference identity (only the
- * tech that actually changed gets a new object).
+ * fresh array derived from the Map on each broadcast; only the tech
+ * that actually changed gets a new object.
  *
  * Jobs is an array (DispatchMap iterates over it for pin rendering).
  * On dispatch:job_update we replace the matching slot in place; the
@@ -27,7 +28,7 @@
  *     board fields.
  *
  * Cleanup contract: the useEffect that wires the socket MUST return
- * a function that calls socket.off for BOTH events AND
+ * a function that calls socket.off for ALL events AND
  * socket.disconnect(). Forgetting either causes a memory leak on
  * every navigation away from the dispatch board, plus potential
  * duplicate broadcasts if the board is re-mounted while the prior
@@ -117,10 +118,24 @@ function boardJobFromPayload(payload) {
 }
 
 // Window event the board hook re-emits for every dispatch:tech_absence
-// broadcast, so components with their own state for one technician (the
-// TechDrawer's TechOutSection) can refetch without prop threading. detail =
+// broadcast, so a component with its own list of who works that day (the
+// JobDrawer's assignment list) can refetch without prop threading. detail =
 // the broadcast payload ({ tech_id, date, out, absence_id }).
 export const TECH_ABSENCE_EVENT = 'waves:tech-absence-changed';
+// The same for a stop that waits because its technician is out: its alert appeared or changed (detail.tech_id), or some alert was
+// settled (null: that broadcast names neither its kind nor its technician).
+export const TECH_OUT_ALERTS_EVENT = 'waves:tech-out-alerts-changed';
+function relayTechOutAlerts(socket) {
+  const tell = (techId) => window.dispatchEvent(new CustomEvent(TECH_OUT_ALERTS_EVENT, { detail: { tech_id: techId } }));
+  const handleAlert = (alert) => { if (alert?.type === 'tech_out_overflow') tell(alert.tech_id); };
+  const handleResolved = () => tell(null);
+  socket.on('dispatch:alert', handleAlert);
+  socket.on('dispatch:alert_resolved', handleResolved);
+  return () => {
+    socket.off('dispatch:alert', handleAlert);
+    socket.off('dispatch:alert_resolved', handleResolved);
+  };
+}
 // Minimum gap between roster re-reads triggered by pings from a tech the
 // roster does not carry (see handleTechStatus).
 export const UNKNOWN_TECH_REFETCH_MS = 60_000;
@@ -190,8 +205,7 @@ export function useDispatchBoard() {
   const applyTechStatus = useCallback((payload) => {
     if (!payload || !payload.tech_id) return;
     // Patch in place via a fresh Map (React notices via reference
-    // change). The tech object itself is replaced so React.memo on
-    // the matching <TechCard> sees a new prop reference.
+    // change). The tech object itself is replaced too.
     setBoardState((prevState) => {
       const prev = prevState.techsMap;
       const existing = prev.get(payload.tech_id);
@@ -509,7 +523,7 @@ export function useDispatchBoard() {
     function handleTechAbsence(payload) {
       if (!payload || !payload.tech_id) return;
       refreshTechs();
-      // Relay to the open drawer (TechOutSection) — see TECH_ABSENCE_EVENT.
+      // Relay to the open JobDrawer — see TECH_ABSENCE_EVENT.
       try { window.dispatchEvent(new CustomEvent(TECH_ABSENCE_EVENT, { detail: payload })); } catch { /* non-DOM env */ }
     }
 
@@ -533,7 +547,7 @@ export function useDispatchBoard() {
     }
     socket.on('connect', handleConnect);
     socket.on('disconnect', handleDisconnect);
-    const unbindTokenExpiry = bindStaffSocketTokenExpiry(socket, token, handleDisconnect);
+    const unbind = [bindStaffSocketTokenExpiry(socket, token, handleDisconnect), relayTechOutAlerts(socket)];
 
     // Cleanup: remove ALL handlers AND disconnect. Any one missing leaks.
     return () => {
@@ -542,7 +556,7 @@ export function useDispatchBoard() {
       socket.off('dispatch:tech_absence', handleTechAbsence);
       socket.off('connect', handleConnect);
       socket.off('disconnect', handleDisconnect);
-      unbindTokenExpiry();
+      unbind.forEach((off) => off());
       socket.disconnect();
     };
   }, [refreshTechs, applyTechStatus, applyJobUpdate, requestResync, markMaybeStale, socketAuthEpoch]);
@@ -556,7 +570,7 @@ export function useDispatchBoard() {
     );
   }, [techsMap]);
 
-  // Jobs lookup by ID, used by <TechCard> for current_job_id → address.
+  // Jobs lookup by ID, for a tech's current_job_id → address.
   const jobsById = useMemo(() => {
     const m = new Map();
     for (const j of jobs) m.set(j.id, j);

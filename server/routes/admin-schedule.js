@@ -8318,22 +8318,18 @@ router.get('/week', async (req, res, next) => {
       weekKeyByCatalogId,
       weekPointerByKey,
       weekPointerLookupFailed,
-      absentTechs,
       monthlyDuesPromise,
       paymentMethodsLoaderForGap,
     } = await loadWeekViewBatches({
       db,
       services: allServices,
       traceGateOn,
-      dateFrom: weekDates[0],
-      dateTo: weekDates[weekDates.length - 1],
       weekDates,
       now: weekNow,
       loadAddonsByServiceId,
       loadProjectCompletionContextByServiceId,
       loadBatchCheckoutInvoices,
       deferredPrepayHoldCustomerIds: AnnualPrepayRenewals.deferredPrepayHoldCustomerIds,
-      absentTechDays,
     });
 
     for (const { dateStr, dayOfWeek, dayNum } of calendarDays) {
@@ -8620,15 +8616,6 @@ router.get('/week', async (req, res, next) => {
       for (const day of days) day.rainChance = null;
     }
 
-    // Techs marked out per day, so the mobile week list offers no open hour
-    // the booking check would refuse. Unreadable = nothing hidden.
-    if (absentTechs) {
-      for (const day of days) {
-        const suffix = `:${day.date}`;
-        day.outTechIds = [...absentTechs].filter((k) => k.endsWith(suffix)).map((k) => k.slice(0, -suffix.length));
-      }
-    }
-
     // The neighborhood's pinned gate per visit, as the day feed carries it
     // (owner 2026-10-24, #6653): the mobile dispatch list and appointment
     // sheet route Directions through it before the house. One lookup for the
@@ -8639,12 +8626,9 @@ router.get('/week', async (req, res, next) => {
 
     await attachScheduleFeedExtras(req, days.flatMap((day) => day.services));
     sanitizeTechScheduleRows(req, days.flatMap((day) => day.services));
-    // Coworker absences are the office's view; the caller's own stays.
-    if (isTechnicianRequest(req)) for (const day of days) if (day.outTechIds) day.outTechIds = day.outTechIds.filter((id) => id === req.technicianId);
-    await require('../services/scheduling/schedule-feed-reminders').attachWeekRemindersAndBlocks({ conn: db, days, req });
     await require('../services/community-gates').recheckTechWeekGateGuidance(db, req, weekGateVisits, days);
     await recheckTechWeekNotesAndAlerts(db, req, days, weekTechAlertCandidates);
-    res.json({ startDate, days, visitCloseout: visitCloseoutEnabled, bookingHours: require('../services/scheduling/policy').schedulingPolicyForDisplay() });
+    res.json({ startDate, days, visitCloseout: visitCloseoutEnabled });
   } catch (err) { next(err); }
 });
 
@@ -10853,7 +10837,7 @@ async function scheduleCreateHandler(req, res, next) {
       multiServiceSplit = applySplitBookingPrimaryIfActive(insertData, multiServiceSplit, cols, pricing, {
         stampPricingRegimeMarker, discountStackingEnabled: discountStackingLive(),
       });
-      const adminCreateInsert = await completeScheduledServiceInsert(insertData, { trx, cols, source: { sourceAction: 'admin_manual' } });
+      const adminCreateInsert = await completeScheduledServiceInsert(require('../services/same-day-fee').stampStaffSameDayFee(insertData, lockedLinkedEstimate, pricing), { trx, cols, source: { sourceAction: 'admin_manual' } });
       [svc] = await trx('scheduled_services').insert(adminCreateInsert).returning('*');
       approvalRows.push(svc);
       if (separateProgram) {
@@ -15456,13 +15440,12 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       throw Object.assign(httpError(422, DISCOUNT_PRICE_REQUIRED_MESSAGE), { code: 'DISCOUNT_PRICE_REQUIRED' });
     }
     const propertyId = req.body.propertyId;
-    if (propertyId !== undefined) {
-      if (typeof propertyId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(propertyId)) {
-        throw httpError(422, 'Choose a saved customer address.');
-      }
+    if (propertyId !== undefined
+      && (typeof propertyId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(propertyId))) {
+      throw httpError(422, 'Choose a saved customer address.');
     }
-    // Before the series planner: a shared stop moved 'together' leaves no
-    // date on the body for it to plan.
+    await require('../services/same-day-fee').refuseSameDayFeeEdit(db, req.params.id, req.body);
+    // Before the series planner: a shared stop moved 'together' leaves it no date on the body to plan.
     const comboMovePlan = await planComboEditMove(req);
     if (comboMovePlan?.separated) discloseComboSeparation(res);
     const seriesMovePlan = await planCollectiveEditDateMove(req);
@@ -21165,7 +21148,7 @@ router.post('/:id/invoice', async (req, res, next) => {
     // caller of this endpoint, and any client older than this slice) skips
     // the check entirely — byte-identical to before.
     const expectedDiscountStacking = req.body?.expected_discount_stacking;
-    const invoiceExtraLines = await buildValidatedCheckoutExtraLines(extras, amount);
+    const invoiceExtraLines = require('../services/same-day-fee').refuseCheckoutDiscount(svc, await buildValidatedCheckoutExtraLines(extras, amount));
 
     const extrasTotal = invoiceExtraLines.reduce((s, e) => s + e.amount, 0);
     if (!(amount > 0) && extrasTotal <= 0) {

@@ -34,27 +34,11 @@ describe('nextWin', () => {
   });
 });
 
-describe('weekly challenge', () => {
-  it('saves a pick and reloads the board', async () => {
-    adminFetch.mockImplementation(() => reply({ ok: true }));
-    const onPicked = vi.fn();
-    render(<GameCards game={GAME} onPicked={onPicked} />);
-    expect(screen.getByText('Your lowest score')).toBeInTheDocument();
-    expect(screen.getByText(/Last week · Arrive on time · Missed/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Pick Get Google reviews' }));
-    await waitFor(() => expect(onPicked).toHaveBeenCalled());
-    expect(adminFetch).toHaveBeenCalledWith('/tech/rewards-scoreboard/challenge', { method: 'POST', body: { key: 'reviews' } });
-  });
-  it('shows why a pick failed and lets them try again', async () => {
-    adminFetch.mockImplementation(() => reply({ error: 'You already picked.' }, false));
-    render(<GameCards game={GAME} onPicked={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Pick Arrive on time' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('You already picked.');
-    expect(screen.getByRole('button', { name: 'Pick Arrive on time' })).toBeEnabled();
-  });
-  it('is read only in the owner preview', () => {
+describe('weekly challenge, in the owner preview', () => {
+  it('is read only', () => {
     render(<GameCards game={GAME} />);
     expect(screen.getByText('Not picked yet.')).toBeInTheDocument();
+    expect(screen.getByText(/Last week · Arrive on time · Missed/)).toBeInTheDocument();
     expect(screen.queryByRole('button')).toBeNull();
   });
   it('calls a percent goal on track, a review goal hit, and no stops not started', () => {

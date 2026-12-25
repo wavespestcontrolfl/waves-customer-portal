@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ navigationBusy: vi.fn(), socketEvent: null }));
 vi.mock('socket.io-client', () => ({ io: () => ({ on: (_event, callback) => { mocks.socketEvent = callback; }, off: vi.fn(), disconnect: vi.fn() }) }));
 vi.mock('../../hooks/useFeatureFlag', () => ({ useFeatureFlag: (key) => key === 'pest-recap-v1', useFeatureFlagReady: () => ({ enabled: false, ready: true }) }));
-vi.mock('../../components/tech/TechIntelligenceBar', () => ({ default: () => <div>Field assistant</div> }));
 vi.mock('../../components/tech/TechNoticeFeed', () => ({ default: ({ inlineScheduleChanges, placement, onReplySending }) => <div data-testid="floating-notices" data-inline={String(Boolean(inlineScheduleChanges))} data-placement={placement}>
   <button onClick={() => onReplySending(true)}>Card reply sending</button>
   <button onClick={() => onReplySending(false)}>Card reply settled</button>
@@ -56,10 +55,7 @@ let fetchMock;
 let followThrough;
 
 function InventoryDestination() { return <div data-testid="inventory-location">{useLocation().search}</div>; }
-function ReferenceDestination() {
-  const { search } = useLocation();
-  return <h1>Reference for {new URLSearchParams(search).get('visit')}</h1>;
-}
+function ScheduleDestination() { return <div data-testid="schedule-location">{useLocation().search}</div>; }
 
 function mount(path = '/admin/today', { role = 'technician', techRole = null } = {}) {
   localStorage.setItem('waves_admin_token', 'fixture-only');
@@ -67,11 +63,11 @@ function mount(path = '/admin/today', { role = 'technician', techRole = null } =
   return render(<MemoryRouter initialEntries={[path]}><Routes>
     <Route path="/admin/today" element={<Outlet context={{ setNavigationBusy: mocks.navigationBusy, techRole }} />}>
       <Route index element={<TechHomePage />} />
-      <Route path="reference" element={<ReferenceDestination />} />
       <Route path="tools" element={<TechHomePage section="tools" />} />
       <Route path="more" element={<TechHomePage section="more" />} />
     </Route>
     <Route path="/admin/inventory" element={<InventoryDestination />} />
+    <Route path="/admin/dispatch" element={<ScheduleDestination />} />
   </Routes></MemoryRouter>);
 }
 
@@ -155,11 +151,10 @@ describe('Tech field workspace uses the existing route workflow', () => {
     }
   });
 
-  it.each(['row:two', 'visit:group'])('opens Protocols directly for %s without changing the target', async (key) => {
-    rows = [row('one', { visit: { id: 'group' } }), row('two', { visit: { id: 'group' } })];
-    mount(`/admin/today?visit=${encodeURIComponent(key)}`);
-    fireEvent.click(await screen.findByRole('button', { name: 'Protocols' }));
-    expect(await screen.findByRole('heading', { name: `Reference for ${key}` })).toBeInTheDocument();
+  it('opens SOPs from a visit', async () => {
+    mount('/admin/today?visit=row%3Atwo');
+    fireEvent.click(await screen.findByRole('button', { name: 'All SOPs' }));
+    expect((await screen.findByTestId('schedule-location')).textContent).toBe('?tab=protocols');
   });
 
   it('opens the job card for the selected visit from the Today visit, and closes it', async () => {
@@ -340,7 +335,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
     await act(async () => { mocks.socketEvent(); });
     expect(await screen.findByText('Route connection unavailable')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'On site' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Protocols' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'All SOPs' })).not.toBeInTheDocument();
     scheduleFails = false;
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('button', { name: 'On site' })).toBeEnabled();
@@ -351,7 +346,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
     await screen.findByText('Property brief for two');
     fireEvent.click(screen.getByRole('button', { name: 'Start contact action' }));
     expect(mocks.navigationBusy).toHaveBeenLastCalledWith(true);
-    expect(screen.getByRole('button', { name: 'Protocols' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'All SOPs' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Today' })).toBeDisabled();
   });
 
@@ -529,12 +524,20 @@ describe('Tech field workspace uses the existing route workflow', () => {
     mount('/admin/today/tools');
     expect(await screen.findByRole('heading', { name: 'Tools' })).toBeInTheDocument();
     const reference = screen.getByRole('region', { name: 'Reference' });
-    expect(reference).toContainElement(screen.getByRole('button', { name: /Protocols/ }));
-    expect(reference).toContainElement(screen.getByRole('button', { name: /ID guide and scripts/ }));
+    expect(reference).toContainElement(screen.getByRole('button', { name: /^SOPs/ }));
     expect(screen.getByRole('region', { name: 'Field work' })).toContainElement(screen.getByRole('button', { name: /Lawn Diagnostic/ }));
     expect(screen.queryByRole('button', { name: /Field Estimator/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Social Post/ })).not.toBeInTheDocument();
     expect(screen.queryByText('Messages')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [/Lawn Diagnostic/, '?tab=protocols&view=lawn&tool=Diagnose'],
+    [/^SOPs/, '?tab=protocols'],
+  ])('%s in Tools opens on SOPs (owner 2026-12-24)', async (row, search) => {
+    mount('/admin/today/tools?visit=one');
+    fireEvent.click(await screen.findByRole('button', { name: row }));
+    expect((await screen.findByTestId('schedule-location')).textContent).toBe(search);
   });
 
   it('Order list in Tools opens the shared list, where a technician asks for a product (owner 2026-12-21)', async () => {

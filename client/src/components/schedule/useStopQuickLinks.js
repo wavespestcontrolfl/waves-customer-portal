@@ -4,7 +4,7 @@ import { CUSTOMER_LINK_NOTES } from '../../lib/composerLinks';
 
 const IDLE = { pending: null, error: '', notice: '' };
 
-// The ⋯ stop menu's Quick links (owner 2026-12-03): mints one customer link for the tapped visit and hands it to
+// The stop menu's Quick links (owner 2026-12-03): mints one customer link for the tapped visit and hands it to
 // the message sheet, where nothing goes out until the person presses Send. One request at a time; reset (the menu
 // closing) aborts it and drops a late answer. A link that comes back for another customer record is refused. A
 // newer link of the same kind carries the one it replaces (address and line), so the sheet swaps it in place.

@@ -13,6 +13,7 @@
 const db = require('../models/db');
 const { fitAction, fullName } = require('./admin-alert-names');
 const { customerDuplicatePairs } = require('./duplicate-pairs');
+const { duplicateButtons } = require('./duplicate-alert-buttons');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
 const { etDateString, addETDays, formatETDayDate, dateOnlyString } = require('../utils/datetime-et');
 
@@ -27,8 +28,8 @@ const money = (value) => `$${Number(value).toLocaleString('en-US', { minimumFrac
 const isTest = (name) => INTERNAL_TEST_CUSTOMERS.includes(name.toLowerCase());
 const customerLink = (id) => `/admin/customers?customerId=${id}`;
 
-function item({ id, area, name, templates, why, link, subject, doneWhen, refs }) {
-  const spec = { area, severity: 'needs-you', who: 'person', action: fitAction(area, name, templates), why, link, subject, doneWhen };
+function item({ id, area, name, templates, why, link, subject, doneWhen, refs, buttons }) {
+  const spec = { area, severity: 'needs-you', who: 'person', action: fitAction(area, name, templates), why, link, subject, doneWhen, ...(buttons ? { buttons } : {}) };
   return { id, spec, metadata: refs };
 }
 
@@ -51,7 +52,7 @@ function customerItem(pair) {
     id: pair.id, area: 'Customers', name: names[0],
     templates: [...(sameName ? [] : [(who) => `${who} and ${names[1]} may be one customer`]), (who) => `${who} may be in twice`],
     why: whyOf(pair), link: '/admin/customers/duplicates', subject: { type: 'customer', id: String(pair.winner.id) },
-    doneWhen: 'pair_answered', refs: { duplicateCustomerIds: pair.id.split(':') },
+    doneWhen: 'pair_answered', refs: { duplicateCustomerIds: pair.id.split(':') }, buttons: duplicateButtons(pair),
   });
 }
 
@@ -67,7 +68,7 @@ async function loadNeighborhoods() {
   return suggestions.map(({ source, target }) => item({
     id: [source.id, target.id].sort().join(':'), area: 'Customers', name: source.name,
     templates: [(name) => `${name} and ${target.name} may be one place`, (name) => `${name} may be listed twice`],
-    why: `The other neighborhood is ${target.name}.`, link: '/admin/dispatch?tab=gate-codes',
+    why: `The other neighborhood is ${target.name}.`, link: '/admin/dispatch?tab=gate-codes&view=review',
     subject: { type: 'check', id: `neighborhood:${source.id}` }, doneWhen: 'pair_answered', refs: { neighborhoodIds: [source.id, target.id].sort() },
   }));
 }
@@ -146,7 +147,7 @@ const group = (area, one, many, link) => ({ area, action: (n) => plural(n, one, 
 
 const LIMITED = [
   { prefix: 'neighborhood-duplicate:', category: 'customer', load: loadNeighborhoods, done: 'Merged, or marked as different places',
-    group: group('Customers', 'neighborhood may be listed twice', 'neighborhoods may be listed twice', '/admin/dispatch?tab=gate-codes') },
+    group: group('Customers', 'neighborhood may be listed twice', 'neighborhoods may be listed twice', '/admin/dispatch?tab=gate-codes&view=review') },
   { prefix: 'visit-billed-twice:', category: 'billing', load: loadBilledTwice, done: 'Only one bill is left for the visit',
     group: group('Billing', 'more visit may be billed twice', 'more visits may be billed twice', '/admin/invoices') },
   { prefix: 'visit-booked-twice:', category: 'schedule', load: loadBookedTwice, done: 'Only one is booked, or it is now in the morning email',
@@ -159,7 +160,7 @@ const LIMITED = [
 const dailyLimit = { rings: DAILY_LIMIT, prefixes: LIMITED.map(({ prefix }) => prefix) };
 
 const DUPLICATE_KINDS = [
-  { prefix: 'customer-duplicate:', category: 'customer', load: loadCustomers, backlog: true, done: 'Merged, or marked as not a duplicate',
+  { prefix: 'customer-duplicate:', category: 'customer', load: loadCustomers, backlog: true, done: 'Merged, tied to one home, or marked as not a duplicate',
     group: group('Customers', 'possible duplicate to review', 'possible duplicates to review', '/admin/customers/duplicates') },
   ...LIMITED.map((kind) => ({ ...kind, backlog: true, dailyLimit })),
 ];

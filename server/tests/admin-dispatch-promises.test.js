@@ -148,7 +148,7 @@ describe('GET /:serviceId/promises', () => {
     // The total counts every open visit promise, so the card can say when
     // only the newest are shown.
     expect(res.body).toEqual({ available: true, promises: PROMISES, total: 3 });
-    expect(loadVisitPromises).toHaveBeenCalledWith(expect.anything(), { customerId: 'cust-1', include: [] });
+    expect(loadVisitPromises).toHaveBeenCalledWith(expect.anything(), { customerId: 'cust-1', include: [], forTechnician: true });
   });
 
   test('older promises a restored draft marked are asked for by id', async () => {
@@ -158,6 +158,6 @@ describe('GET /:serviceId/promises', () => {
     loadVisitPromises.mockResolvedValue({ promises: PROMISES, total: 14 });
     const ids = ['00000000-0000-4000-8000-000000000100', '00000000-0000-4000-8000-000000000101'];
     await invoke({ serviceId: 'svc-1' }, { techRole: 'technician', technicianId: 'tech-1' }, { include: ` ${ids.join(' , ')} ` });
-    expect(loadVisitPromises).toHaveBeenCalledWith(expect.anything(), { customerId: 'cust-1', include: ids });
+    expect(loadVisitPromises).toHaveBeenCalledWith(expect.anything(), { customerId: 'cust-1', include: ids, forTechnician: true });
   });
 });

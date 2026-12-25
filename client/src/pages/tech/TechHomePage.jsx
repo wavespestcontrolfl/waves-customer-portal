@@ -2,10 +2,8 @@
 //
 // Tech portal home page (/tech). Mobile-first; the dashboard a tech
 // sees when they open the app on their phone in the field. Renders
-// the day's route, quick actions (start service, complete service,
-// mark en-route, notice acknowledge), and the
-// TechIntelligenceBar (read-only Claude-powered Q&A scoped to
-// tech-tools).
+// the day's route and quick actions (start service, complete service,
+// mark en-route, notice acknowledge).
 //
 // Endpoints:
 //   GET   /api/tech/services?date=…           (today's route)
@@ -96,7 +94,8 @@ import TechTreatmentZoneModal from '../../components/tech/TechTreatmentZoneModal
 import { zoneModalProps } from '../../components/tech/zoneModalProps';
 import TechTimeTrackingCard from '../../components/tech/TechTimeTrackingCard';
 import TechFollowThroughCards from '../../components/tech/TechFollowThroughCards';
-import TechTruckCheckCard from '../../components/tech/TechTruckCheckCard';
+import TechTruckCheckCard, { TRUCK_CHECK_LINK } from '../../components/tech/TechTruckCheckCard';
+import { DIAGNOSE_LINK, SOPS_LINK } from '../../components/protocols/sopGroups';
 import useTruckKit from '../../components/tech/useTruckKit';
 import FieldLeadModal from '../../components/tech/FieldLeadModal';
 import TechEstimateSheet from '../../components/tech/TechEstimateSheet';
@@ -108,7 +107,6 @@ import {
   bindStaffSocketTokenExpiry,
   clearStaffDeviceData,
   getAdminAuthToken,
-  getAdminDisplayName,
   getAdminUser,
   subscribeAdminTokenRefresh,
 } from '../../lib/adminAuth';
@@ -715,9 +713,6 @@ export default function TechHomePage({ section = 'today' }) {
   // station visit also opens the sheet, which carries the station checks (as
   // on admin Dispatch).
   const stationSheetOn = stationMapKnownOn(stationMap);
-  // The verified profile's name first: the timecard signature pre-fill must
-  // not fall back to a stale or missing stored copy.
-  const techName = staff?.name || getAdminDisplayName('Tech');
   // Login persists `waves_admin_user` as JSON ({ id, name, email, role }).
   // Use it to scope `schedule` to this tech's own jobs — /api/admin/schedule
   // returns the whole route board (not tech-filtered), so without this
@@ -968,7 +963,7 @@ export default function TechHomePage({ section = 'today' }) {
   // unconditionally — cheap, correct.
   //
   // Cleanup: socket.off + socket.disconnect on unmount, matching the
-  // pattern in useDispatchAlerts / useDispatchBoard / TrackPage.
+  // pattern in useDispatchBoard / TrackPage.
   // Either alone leaks on every navigation away from the tech home.
   const [socketAuthEpoch, setSocketAuthEpoch] = useState(0);
   useEffect(() => subscribeAdminTokenRefresh(() => setSocketAuthEpoch((n) => n + 1)), []);
@@ -1279,15 +1274,14 @@ export default function TechHomePage({ section = 'today' }) {
     if (navigationBusy) return;
     setSearchParams((params) => { params.delete('visit'); return params; });
   };
-  const openProtocolsReference = () => {
-    if (!navigationBusy) navigate(`${base}/reference${visitSearch}`);
+  const openSops = () => {
+    if (!navigationBusy) navigate(SOPS_LINK);
   };
   const fieldTools = [
-    { group: 'reference', label: 'Protocols', description: 'Mix amounts, safety rules, and full SOPs', icon: 'reference', onClick: openProtocolsReference },
-    { group: 'reference', label: 'ID guide and scripts', description: 'Pest ID photos, customer scripts, and equipment checklists', icon: 'protocol', onClick: () => navigate(`${base}/protocols${visitSearch}`) },
-    ...truckCheckTool(truckKit.data, () => navigate(`${base}/truck-check${visitSearch}`)),
+    { group: 'reference', label: 'SOPs', description: 'Steps, mix amounts, pest ID, scripts and checklists', icon: 'reference', onClick: openSops },
+    ...truckCheckTool(truckKit.data, () => navigate(TRUCK_CHECK_LINK)),
     { label: 'Order list', description: 'Ask for a product that is running low', icon: 'order', onClick: () => navigate('/admin/inventory?tab=restock') },
-    { label: 'Lawn Diagnostic', description: 'Inspect and document lawn conditions', icon: 'lawn', onClick: () => navigate(`${base}/lawn-diagnostic${visitSearch}`) },
+    { label: 'Lawn Diagnostic', description: 'Inspect and document lawn conditions', icon: 'lawn', onClick: () => navigate(DIAGNOSE_LINK) },
     projectReportTool({ saved, projectServices, loading, onClick: handleProjectQuickAction }),
     ...(estimateSetup ? [{ label: 'Estimates', description: 'Quote a customer or a new person, and see your estimates', icon: 'estimate', onClick: () => setEstimateTarget({ service: null }) }] : []),
     ...(currentRole === 'admin' ? [{ label: 'Field Estimator', description: 'Create an estimate in the office pipeline', icon: 'estimate', onClick: () => navigate(`${base}/estimate`) }] : []),
@@ -1342,10 +1336,10 @@ export default function TechHomePage({ section = 'today' }) {
           reminders={<CalendarRemindersStrip date={todayET} role={techRole} staff={staff} refreshKey={remindersRefreshKey} inlineIds={techInlineReminders.inlineIds} onRemindersChange={setRemindersState} onMutate={() => refreshRoute()} onEdit={setEditingReminder} request={sheetRequest} />}
           backgroundHolds={backgroundHoldsStrip} unfinishedPriorVisits={filterPriorVisitsForTech(unfinishedPriorVisits, currentTechId)} heldVisits={techRole === 'admin' ? <TechHeldVisits /> : null}
           timeClock={<TechTimeTrackingCard nextStop={fieldNextStop?.primary} visitDone={myServices.some((s) => s.status === 'completed')} />} hideTimeClock={techRole === 'admin'}
-          truckCheck={<TechTruckCheckCard kit={truckKit.data} base={base} visitSearch={visitSearch} />} toolGaps={toolGapsOf(truckKit.data)}
-          onboarding={<OnboardingCard available={documentsAvailable} base={base} visitSearch={visitSearch} />}
-          timecardSignoff={<div className="tf-existing"><TimecardSignoffCard techName={techName} /></div>}
-          timekeeping={<MoreResources documentsAvailable={documentsAvailable} base={base} visitSearch={visitSearch} />}
+          truckCheck={<TechTruckCheckCard kit={truckKit.data} />} toolGaps={toolGapsOf(truckKit.data)}
+          onboarding={<OnboardingCard available={documentsAvailable} />}
+          timecardSignoff={<div className="tf-existing"><TimecardSignoffCard /></div>}
+          timekeeping={<MoreResources documentsAvailable={documentsAvailable} />}
           visit={selectedVisitKey && section === 'today' ? (
             <TechFieldVisit
               stop={selectedVisit} targetService={selectedTargetService} loading={loading} error={scheduleError}
@@ -1355,7 +1349,7 @@ export default function TechHomePage({ section = 'today' }) {
               onMove={(svc) => openQuickMove(svc, quickMoveReasonForStop({ service: svc, notice: readyAlertFor(svc?.id)?.notice || null, todayET }))}
               onManage={(svc) => setDetailService(svc)}
               arrivalBanner={<VisitArrivalBanner alert={readyAlertFor(selectedTargetService?.id)} onOpenActions={setDetailService} onDismiss={trackingFeed.dismiss} />}
-              onJobCard={setJobCardService} onProtocols={openProtocolsReference} backgroundHolds={backgroundHoldsStrip}
+              onJobCard={setJobCardService} onProtocols={openSops} backgroundHolds={backgroundHoldsStrip}
             >
               {selectedVisit && <div className="tf-existing"><VisitBriefPanel
                 stop={selectedVisit} detail={stopDetail[selectedVisit.primary.id]} leadAlertsShown
@@ -1801,13 +1795,13 @@ function ProjectServicePicker({ services, recoveryServiceIds, onClose, onSelect 
   );
 }
 
-function MoreResources({ documentsAvailable, base, visitSearch }) {
+function MoreResources({ documentsAvailable }) {
   return (
     <>
       {documentsAvailable && (
         <section className="tf-tools-group" aria-label="Resources">
           <div className="tf-card tf-tool-group-card">
-            <Link className="tf-tool" to={`${base}/documents${visitSearch}`}>
+            <Link className="tf-tool" to="/admin/timetracking?tab=documents">
               <span className="tf-tool-icon" aria-hidden="true"><FileText size={20} /></span>
               <span><strong>Staff documents</strong></span>
               <ChevronRight size={20} aria-hidden="true" />

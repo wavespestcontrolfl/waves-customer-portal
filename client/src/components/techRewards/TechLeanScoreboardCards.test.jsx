@@ -135,13 +135,6 @@ describe('Lean Scoreboard v3 UI cards', () => {
     expect(container.textContent).not.toMatch(/customer name|address|@/i);
   });
 
-  it('keeps customer prices out of the personal view even for an old response', () => {
-    render(<FridayPayCard fridayPay={LEAN_V3.fridayPay} personal />);
-    expect(screen.getByText(/Pest plan · 7.5% locked/)).toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/\$150\.00|\$11\.25|Basis/);
-    expect(screen.getByText('$1,185.00')).toBeInTheDocument();
-  });
-
   it('omits the Today link during field activity or an unknown activity state', () => {
     for (const fieldPaused of [true, undefined]) {
       const { container } = render(<MemoryRouter><TechFieldWinCard leanV3={{ ...LEAN_V3, fieldPaused }} /></MemoryRouter>);

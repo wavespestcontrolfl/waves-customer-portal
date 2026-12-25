@@ -1,8 +1,9 @@
 // admin-ui-standard: v1
 import React, { useEffect, useRef, useState } from "react";
-import { Button, Card, SearchInput } from "../../components/ui";
+import { dayLabel } from "../../components/admin/customer360/activity";
+import { OpenRow, RowCard } from "../../components/protocols/SheetRows";
+import { ActionFeedback, Button, SearchInput } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
-import { formatETDateOnly } from "../../lib/timezone";
 
 const EMPTY = { reports: [], hasMore: false };
 
@@ -43,38 +44,45 @@ function useReportArchive(search) {
   return { ...page, status, more, retry: () => setReload(n => n + 1) };
 }
 
-function ReportRow({ report }) {
-  const date = formatETDateOnly(report.serviceDate, { month: "short", day: "numeric", year: "numeric" });
-  return <li>
-    <a href={report.reportUrl} target="_blank" rel="noopener noreferrer" className="block no-underline">
-      <Card className="p-3">
-        <div className="text-14 font-medium text-ink-primary break-words">{report.customerName}</div>
-        <div className="text-14 text-ink-secondary break-words">{[report.serviceType, date].filter(Boolean).join(" · ")}</div>
-        {report.address && <div className="text-14 text-ink-secondary break-words">{report.address}</div>}
-      </Card>
-    </a>
-  </li>;
+// The reports come newest first, so each day is one run of them.
+function byDay(reports) {
+  const days = [];
+  for (const report of reports) {
+    if (days.at(-1)?.day !== report.serviceDate) days.push({ day: report.serviceDate, reports: [] });
+    days.at(-1).reports.push(report);
+  }
+  return days;
+}
+
+function ReportRow({ report: { customerName, serviceType, address, reportUrl } }) {
+  return <OpenRow name={customerName} href={reportUrl} note={<>
+    {serviceType && <span className="block">{serviceType}</span>}
+    {address && <span className="block">{address}</span>}
+  </>} />;
 }
 
 export default function ReportArchivePanel() {
   const [search, setSearch] = useState("");
   const { reports, hasMore, status, more, retry } = useReportArchive(search.trim());
-  return <div className="space-y-3 font-sans text-14">
-    <form role="search" aria-label="Past service reports" onSubmit={e => e.preventDefault()}>
-      <SearchInput aria-label="Search reports" value={search} density="comfortable" className="min-h-12"
-        onChange={e => setSearch(e.target.value)} />
-    </form>
-    {status === "loading" && <p role="status" className="text-ink-secondary">Loading reports…</p>}
-    {status === "error" && <div role="alert" className="space-y-2 text-ink-primary">
-      <p>Could not load reports.</p>
-      <Button variant="primary" density="comfortable" className="min-h-12 w-full" onClick={retry}>Retry</Button>
-    </div>}
-    {status === "ready" && !reports.length && <p className="text-ink-secondary">No reports found.</p>}
-    {status !== "loading" && <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0 lg:grid-cols-2">
-      {reports.map(r => <ReportRow key={r.id} report={r} />)}
-    </ul>}
-    {status === "moreError" && <p role="alert" className="text-ink-primary">Could not load more reports.</p>}
-    {hasMore && status !== "loading" && <Button variant="primary" density="comfortable" className="min-h-12 w-full"
-      disabled={status === "more"} onClick={more}>{status === "more" ? "Loading…" : "Load"}</Button>}
-  </div>;
+  return (
+    <div className="space-y-5">
+      <form role="search" aria-label="Past service reports" onSubmit={(event) => event.preventDefault()}>
+        <SearchInput aria-label="Search reports" value={search} className="min-h-12" onChange={(event) => setSearch(event.target.value)} />
+      </form>
+      {status === "loading" && <ActionFeedback>Loading</ActionFeedback>}
+      {status === "error" && <ActionFeedback error onRetry={retry}>Could not load the reports.</ActionFeedback>}
+      {status === "ready" && !reports.length && <ActionFeedback>{search.trim() ? "No matches." : "No reports."}</ActionFeedback>}
+      {status !== "loading" && reports.length > 0 && (
+        <div className="lg:columns-2 lg:gap-6">
+          {byDay(reports).map(({ day, reports: rows }) => (
+            <RowCard key={day} title={dayLabel(day)} className="mb-5 break-inside-avoid">
+              {rows.map((report) => <ReportRow key={report.id} report={report} />)}
+            </RowCard>
+          ))}
+        </div>
+      )}
+      {status === "moreError" && <ActionFeedback error>Could not load more reports.</ActionFeedback>}
+      {hasMore && status !== "loading" && <Button className="w-full" disabled={status === "more"} onClick={more}>Load</Button>}
+    </div>
+  );
 }

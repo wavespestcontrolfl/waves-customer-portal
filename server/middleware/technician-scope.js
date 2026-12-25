@@ -157,9 +157,9 @@ const TECHNICIAN_ALLOW_LIST = [
   // Mix safety rules (owner 2026-11-27): the tech reads them for the tank (no customer data). Writes are requireAdmin.
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/product-mix-rules(\/check)?$/ },
   // Neighborhood gate codes from a visit (owner 2026-10-03): add a code that
-  // worked, or report one wrong. The router pins both to a visit on the
+  // worked, or say one on file worked or is wrong. The router pins both to a visit on the
   // technician's own route; the directory itself stays admin-only.
-  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/neighborhood-access\/visits\/[^/]+\/entries(\/[^/]+\/wrong)?$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/neighborhood-access\/visits\/[^/]+\/entries(\/[^/]+\/(worked|wrong))?$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/community-gates\/visits\/[^/]+\/(report|track)$/ },
   // Pay at the visit (owner: card on file, pay after the first visit).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/invoices\/[^/]+$/ },

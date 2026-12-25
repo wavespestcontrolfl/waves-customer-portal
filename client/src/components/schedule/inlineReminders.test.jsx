@@ -168,7 +168,6 @@ describe('Inline reminder rendering across schedule views', () => {
     const onStatus = vi.fn();
     render(
       <MobileDispatchList
-        mode="day"
         date="2099-12-09"
         services={SERVICES}
         technicians={[TECH_1]}
@@ -323,7 +322,6 @@ describe('lead callback schedule blocks rendered inline on calendar views', () =
     const onEdit = vi.fn();
     render(
       <MobileDispatchList
-        mode="day"
         date="2099-12-09"
         services={[]}
         technicians={[TECH_1]}

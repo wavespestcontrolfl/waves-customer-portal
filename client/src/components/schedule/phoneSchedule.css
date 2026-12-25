@@ -1,30 +1,4 @@
 .admin-phone-days { margin-inline: -8px; }
-.phone-day-tools {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  color: var(--waves-ocean);
-}
-.phone-day-tools button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 44px;
-  min-width: 44px;
-  padding: 0 7px;
-  border-radius: 10px;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  color: inherit;
-  font-size: 14px;
-  font-weight: 500;
-}
-.phone-day-tools button:active { background: var(--waves-ice); }
-.phone-day-tools button[aria-expanded="true"] {
-  background: var(--waves-ice);
-  color: var(--waves-ocean);
-}
 /* The day list slides sideways to the next day. Clip, not hidden, so its totals row still sticks. It fills
    the screen under the day picker, so a day with few visits can be swiped too. */
 .phone-day-swipe { min-height: calc(100vh - 280px); margin-inline: -16px; padding-inline: 16px; overflow-x: clip; }
@@ -106,7 +80,6 @@
 }
 @keyframes phone-drive-pulse { 0% { transform: scale(1); opacity: .6; } 70%, 100% { transform: scale(1.4); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .phone-drive-car::after { animation: none; } }
-[data-compact-day="true"] { background: transparent; }
 [data-compact-day="true"] .open-hour-book { color: var(--waves-ocean); }
 [data-compact-day="true"] section > header {
   border: 1px solid var(--border-default);
@@ -136,8 +109,8 @@
 .phone-stop-actions::-webkit-scrollbar { display: none; }
 .phone-stop-actions > :is(a, button) {
   box-sizing: border-box;
-  flex: 0 0 120px;
-  width: 120px;
+  flex: 0 0 100px;
+  width: 100px;
   justify-content: center;
   white-space: nowrap;
   scroll-snap-align: start;
@@ -162,17 +135,10 @@
    on press and eases back in 120ms. Nothing scales, slides or starts by itself. */
 .stop-action-btn { transition-duration: 120ms; }
 @media (prefers-reduced-motion: reduce) { .stop-action-btn { transition: none; } }
-:is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button[aria-haspopup="dialog"] {
-  flex: 0 0 46px;
-  min-width: 46px;
-  width: 46px;
-  padding: 0;
-}
 @media (max-width: 359px) {
   .admin-phone-days { margin-inline: -12px; }
   [data-compact-day="true"] .open-hour-row { padding-inline: 6px !important; gap: 6px !important; }
   .phone-stop-actions { gap: 6px; }
-  :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button[aria-haspopup="dialog"] { flex: 0 0 44px; min-width: 44px; width: 44px; padding: 0; }
 }
 
 .schedule-status-header,

@@ -133,11 +133,11 @@ function MoreVisits({ page, total, more, onMore }) {
   );
 }
 
-// The same box as Waves AI above the page: the face alone at rest; "Search", the
-// plus and the mic once it is tapped.
+// The same box as Waves AI above the page, but it says "Search" and shows its mic
+// before it is tapped (owner 2026-12-24). The plus joins once it is in use.
 const SEARCH_WORDS = { channel: 'search' };
 
-function VisitSearchBox({ inputRef, autoFocus, query, setQuery, onType, inUse, onClear }) {
+function VisitSearchBox({ inputRef, query, setQuery, onType, inUse, onClear }) {
   const { askPhotoRef } = useIntelligenceBarActions();
   const [note, setNote] = useState(null);
   useEffect(() => { if (!inUse) setNote(null); }, [inUse]);
@@ -157,7 +157,7 @@ function VisitSearchBox({ inputRef, autoFocus, query, setQuery, onType, inUse, o
           className="ask-bar__search"
           data-own-mic="true"
           ref={inputRef}
-          autoFocus={autoFocus}
+          restHint="Search"
           value={query}
           onChange={(e) => onType(e.target.value)}
           aria-label="Search"
@@ -167,12 +167,12 @@ function VisitSearchBox({ inputRef, autoFocus, query, setQuery, onType, inUse, o
             <X size={18} aria-hidden />
           </button>
         )}
-        <AskBarTools shown={inUse} addAttachments={sendPhoto}>
+        <AskBarTools shown addAttachments={inUse ? sendPhoto : undefined}>
           <DictationButton
             title="Tap to talk"
             size={38}
             dictationContext={SEARCH_WORDS}
-            onAppend={(words) => setQuery((prev) => (prev ? `${prev.trimEnd()} ${words}` : words))}
+            onAppend={(words) => onType((prev) => (prev ? `${prev.trimEnd()} ${words}` : words))}
           />
         </AskBarTools>
       </div>
@@ -181,7 +181,7 @@ function VisitSearchBox({ inputRef, autoFocus, query, setQuery, onType, inUse, o
   );
 }
 
-export default function ScheduleClientSearch({ onSelect, className, autoFocus = false }) {
+export default function ScheduleClientSearch({ onSelect, className }) {
   const [query, setQuery] = useState('');
   const { results, total, page, loading, error, more, loadMore } = useUpcomingVisits(query);
   const [open, setOpen] = useState(false);
@@ -205,7 +205,7 @@ export default function ScheduleClientSearch({ onSelect, className, autoFocus = 
     inputRef.current?.focus();
   }, []);
 
-  // Typing brings the results back after a press outside put them away.
+  // Typed or spoken words bring the results back after a press outside put them away.
   const type = (text) => { setQuery(text); setOpen(true); };
 
   function handleSelect(svc) {
@@ -231,7 +231,7 @@ export default function ScheduleClientSearch({ onSelect, className, autoFocus = 
 
   return (
     <div ref={containerRef} className={cn('relative scroll-mt-4', className)} onFocus={() => setOpen(true)} onBlur={onBlur}>
-      <VisitSearchBox inputRef={inputRef} autoFocus={autoFocus} query={query} setQuery={setQuery} onType={type}
+      <VisitSearchBox inputRef={inputRef} query={query} setQuery={setQuery} onType={type}
         inUse={open || Boolean(query)} onClear={clear} />
 
       {showPanel && (

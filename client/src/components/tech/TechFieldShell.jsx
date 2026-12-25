@@ -3,7 +3,7 @@ import { Link, matchPath, Outlet, useLocation, useNavigate } from 'react-router-
 import { useTechNavigationLock } from './TechNavigationLock';
 import { useTechBasePath } from './techBasePath';
 import TechEmergencySosDrawer from './TechEmergencySosDrawer';
-import TechMixCalcDrawer from './TechMixCalcDrawer';
+import MixSheet from '../protocols/MixSheet';
 import { MessageOfficeButton, MessageOfficeSheet, useMessageOffice } from './MessageOffice';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { dispatchVoiceCommand, normalizeVoiceCommand, useGlassesVoiceCommands, WAVES_VOICE_COMMANDS, WAVES_VOICE_EVENT } from './wavesVoiceCommands';
@@ -106,15 +106,13 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
   const messageOffice = useMessageOffice({ active: techRole === 'technician' });
   const openHelp = useSpokenHelp(messageOffice, setSosOpen);
   const [voiceCard, setVoiceCard] = useShellVoiceCommands({ base, pathname, visitKey, navigationBusy, navigate, openHelp });
-  const documentsRoute = Boolean(matchPath(`${base}/documents`, pathname));
   const todayRoute = Boolean(matchPath(base, pathname));
   const toolsRoute = Boolean(matchPath(`${base}/tools`, pathname));
   const moreRoute = Boolean(matchPath(`${base}/more`, pathname));
   const visit = new URLSearchParams(search).get('visit');
   const visitSearch = visit ? `?visit=${encodeURIComponent(visit)}` : '';
-  const legacyTool = ['protocols', 'lawn-diagnostic', 'social-post'].map(tool => `${base}/${tool}`).some(path => matchPath(path, pathname));
-  const section = moreRoute || documentsRoute ? 'more'
-    : todayRoute ? 'today' : 'tools';
+  const legacyTool = matchPath(`${base}/social-post`, pathname);
+  const section = moreRoute ? 'more' : todayRoute ? 'today' : 'tools';
   return (
     <div className="tech-field" ref={rootRef}>
       <MessageOfficeButton chat={messageOffice} />
@@ -139,13 +137,11 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
         <VoiceAnswerBanner card={voiceCard} onClose={() => setVoiceCard(null)} />
         {visit && !todayRoute && <Link className="tf-button tf-return-visit" data-tools={toolsRoute} to={`${base}${visitSearch}`} onClick={(event) => { if (navigationBusy) event.preventDefault(); }}>Visit</Link>}
         <div className={legacyTool ? 'tf-existing' : undefined}>
-          {documentsRoute && !documentsAvailable
-            ? <p>Staff documents are unavailable.</p>
-            : <Outlet context={{ techRole, staffProfile, documentsAvailable, setNavigationBusy }} />}
+          <Outlet context={{ techRole, staffProfile, documentsAvailable, setNavigationBusy }} />
         </div>
       </div>
       <MessageOfficeSheet chat={messageOffice} stopKey={visitKey} />
-      <TechMixCalcDrawer open={mixOpen} onClose={() => setMixOpen(false)} serviceId={visitKey} reporterId={staffProfile?.id || null} />
+      {mixOpen && <MixSheet visit={visitKey} onClose={() => setMixOpen(false)} />}
       <TechEmergencySosDrawer open={sosOpen} onClose={() => setSosOpen(false)} serviceId={visitKey} reporterId={staffProfile?.id || null} />
     </div>
   );

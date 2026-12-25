@@ -9,6 +9,7 @@ import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { accessLinesOf } from '../../lib/schedule-access';
 import { formatETDateOnly } from '../../lib/timezone';
 import CustomerAskedSection from '../../pages/tech/CustomerAskedSection';
+import DoOnSiteSection, { noteWithoutOnSite } from '../../pages/tech/DoOnSiteSection';
 import PastVisitsSection from '../../pages/tech/PastVisitsSection';
 import VisitTextsSection from '../../pages/tech/VisitTextsSection';
 import { fmtMoney, stopCollectSummary, visitMoneySummary } from '../../pages/tech/visitBrief';
@@ -129,9 +130,9 @@ function noteWithoutAsked(note, asked) {
 
 function visitRows(memberBits) {
   const asked = memberBits.flatMap((m) => m.facts?.customer_asked?.items || []).map((item) => item.text).filter(Boolean);
-  return serviceRows(memberBits, ({ service }) => (service.propertyAlerts || [])
+  return serviceRows(memberBits, (member) => (member.service.propertyAlerts || [])
     .filter((a) => a?.text && (a.type === 'note' || a.type === 'mowing'))
-    .map(({ type, text }) => (type === 'note' ? { label: 'Visit', text: noteWithoutAsked(text, asked) } : { label: 'Mowing', text }))
+    .map(({ type, text }) => (type === 'note' ? { label: 'Visit', text: noteWithoutAsked(noteWithoutOnSite(text, member), asked) } : { label: 'Mowing', text }))
     .filter((row) => row.text)
     .map((row) => ({ key: `${row.label}: ${row.text}`, clamp: true, ...row })));
 }
@@ -226,6 +227,7 @@ export function StopBrief({ services, onOpenDetails }) {
   const rows = briefRows(services, memberBits, byService);
   return (
     <div className="stop-brief" data-testid="stop-brief">
+      <DoOnSiteSection memberBits={memberBits} style={{ padding: '10px 12px 8px', borderBottom: '1px solid var(--border-default)' }} />
       {rows.length > 0 && <dl>
         {rows.map(({ key, label, text, source, warn, clamp }) => (
           <div key={key} className={warn ? 'stop-brief-row stop-brief-row--warn' : 'stop-brief-row'}>

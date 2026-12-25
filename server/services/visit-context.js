@@ -6,6 +6,7 @@
  *   why      the summary of the call that booked this visit, else of the newest call since the last completed service, else
  *            what the customer's lead asked for. At most two sentences.
  *   waiting  what the customer asked for by text or email that is still open (visit-loops-facts.js, each channel under its own gate).
+ *   do_on_site  what the visit needs before or during the work (visit-do-on-site.js).
  *   emails   the inbox's own one-line summary of the customer's newest emails since the last completed service (owner
  *            2026-12-23), at most two and one per thread, without an email `waiting` already lists.
  *
@@ -86,6 +87,12 @@ async function whyHere(svc, dbh, codes) {
   return lead ? pick('lead', lead.created_at, lead.transcript_summary) || pick('lead', lead.created_at, lead.service_interest) : null;
 }
 
+async function onSiteRows(svc, dbh, codes, why) {
+  const [booked] = await safely('booking call', [], () => bookingCall(svc, dbh));
+  const extraction = booked?.v2_extraction_status === 'valid' ? booked.ai_extraction_enriched : null;
+  return require('./visit-do-on-site').doOnSiteRows(svc, { extraction, why, mayShow: (text) => mayShow(text, codes) });
+}
+
 async function waitingItems(svc, dbh, codes) {
   const { customerWaiting } = await require('./visit-loops-facts').loadCommitments({ conn: dbh, customerId: svc.customer_id, now: new Date() });
   return customerWaiting.filter((row) => row.description && mayShow(row.description, codes))
@@ -129,9 +136,10 @@ async function visitContextFacts(svc, dbh) {
     safely('premises proof', false, () => require('./reservice-property-scope').accountProvesSinglePremises(dbh, svc.customer_id)),
   ]);
   const emails = await safely('emails', [], () => recentEmails(svc, dbh, codes, waiting));
-  if (!why && !waiting.length && !emails.length) return null;
+  const doOnSite = await safely('do on site', [], () => onSiteRows(svc, dbh, codes, why?.text));
+  if (!why && !waiting.length && !emails.length && !doOnSite.length) return null;
   // A call, text or email names no home: with several, it may be about another one, and the screen says so.
-  return { why, waiting: waiting.map(({ text, since, source }) => ({ text, since, source })), emails, account_wide: !single };
+  return { why, waiting: waiting.map(({ text, since, source }) => ({ text, since, source })), emails, account_wide: !single, ...(doOnSite.length && { do_on_site: doOnSite }) };
 }
 
 // Both blocks of customer words the Visit Brief route shows; a failed or empty one leaves its key out.

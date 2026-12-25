@@ -39,6 +39,7 @@ describe('visit gear', () => {
     // What fastens, marks and cleans belongs to exclusion and sanitation.
     expect(VISIT_GEAR['rodent/3'].keys).toEqual(expect.arrayContaining(['driver', 'marker']));
     expect(VISIT_GEAR['rodent/8'].keys).toContain('bleach');
+    expect(keys('Dead Rodent Removal & Sanitation')).toEqual(['bleach', 'respirator', 'safety_glasses', 'headlamp', 'gloves']);
     const both = gearFor({ services: [{ name: 'Quarterly Pest Control' }, { name: 'Rodent Bait Station Service' }], required: [[tool('flashlight')], []], products: [] });
     expect(both).toEqual([
       { key: 'flashlight', name: 'Flashlight', checklist: 'flashlight label' },

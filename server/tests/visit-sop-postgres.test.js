@@ -74,6 +74,8 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     expect(await savedFor(id)).toMatchObject({ revision: sop.revision, reason: null });
     const kept = await mockPg('sop_revisions').where({ revision: sop.revision }).first();
     expect(kept.content.primaryLines).toEqual(sop.primaryLines);
+    expect(kept.content.gear).toEqual(sop.gear);
+    expect(sop.gear.map((item) => item.name)).toContain('B&G sprayer');
     expect(kept.content.generatedDate).toBeUndefined();
     const { saved_at: first } = await savedFor(id);
     await saveVisitSop(id);

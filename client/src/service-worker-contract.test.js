@@ -14,13 +14,22 @@ const claimIds = response => response.headers.get('x-waves-build').split(',').ma
 function fakeCache() {
   const store = new Map();
   const asRequest = (key) => (typeof key === 'string' ? { url: `https://portal.test${key}` } : key);
+  // Like the browser: an entry whose response says "Vary: Origin" answers only a request with the
+  // Origin header it was stored with, unless the caller ignores Vary.
+  const origins = new Map();
+  const originOf = (key) => asRequest(key).headers?.get('origin') ?? null;
+  const variesFrom = (hit, key) => /\borigin\b/i.test(hit?.headers?.get?.('vary') || '') && (origins.get(asRequest(key).url) ?? null) !== originOf(key);
   return {
     store,
     gate: null, // a test may park keys() (the prune's first step) on a promise
     // Like the browser, every match hands out a fresh Response over the
     // stored body — the caller's text()/clone() never lock the stored copy.
     matchGate: null, // a test may park match() (the asset batch's first step)
-    async match(key) { if (this.matchGate) await this.matchGate; const hit = store.get(asRequest(key).url); return hit && hit.clone(); },
+    async match(key, { ignoreVary = false } = {}) {
+      if (this.matchGate) await this.matchGate;
+      const hit = store.get(asRequest(key).url);
+      return !ignoreVary && variesFrom(hit, key) ? undefined : hit && hit.clone();
+    },
     deleteGate: null, // a test may park delete() (the prune's last step)
     failPut: null, // a test may make put() reject for some URLs (quota)
     putGate: null, // a test may park put() for some URLs on a promise
@@ -30,6 +39,7 @@ function fakeCache() {
       if (this.failPut && this.failPut(url)) { const e = new Error('Quota exceeded'); e.name = 'QuotaExceededError'; throw e; }
       // The real put reads the whole body before it stores: a stalled one hangs here.
       if (response.body && response.body.gate) await response.body.gate;
+      origins.set(url, originOf(key));
       store.set(url, response);
     },
     async delete(key) { if (this.deleteGate) await this.deleteGate; return store.delete(asRequest(key).url); },
@@ -139,11 +149,11 @@ function loadWorker(cache, { locks, cacheNames = [], cachesByName = {}, now, cli
   vm.runInContext(`${source}\n;this.__exports = { cacheCompleteShellResponse, pruneStaleAssets, buildIdOf, shellAssetUrls };`, sandbox);
   // Simulate the page requesting a URL: returns the handler's response after
   // its extend-lifetime work has settled (unless the caller wants to hold it).
-  async function dispatchFetch(pathname, { mode = 'no-cors', settle = true, method = 'GET' } = {}) {
+  async function dispatchFetch(pathname, { mode = 'no-cors', settle = true, method = 'GET', headers } = {}) {
     const pending = [];
     let responded;
     listeners.fetch({
-      request: { url: `https://portal.test${pathname}`, method, mode, destination: mode === 'navigate' ? 'document' : 'script' },
+      request: { url: `https://portal.test${pathname}`, method, mode, headers: new Headers(headers), destination: mode === 'navigate' ? 'document' : 'script' },
       respondWith(promise) { responded = promise; },
       waitUntil(promise) { pending.push(promise); },
     });
@@ -2671,5 +2681,43 @@ describe('admin isolated shell slow-network fallback', () => {
     expect(await (await cache.match(ADMIN_SHELL_URL)).text()).toBe(oldAdminHtml);
     expect(await cache.match('/assets/TodayShell-OLD.js')).toBeTruthy();
     expect(await cache.match('/assets/TodayShell-NEW.js')).toBeUndefined();
+  });
+});
+
+// The server answers every file with "Vary: Origin". A page asks for its scripts with an Origin
+// header, and the worker asks without one, so the cache kept each one's files from the other:
+// opened with no signal, the app stayed blank.
+describe('files the server answers with "Vary: Origin"', () => {
+  const page = { mode: 'cors', headers: { origin: 'https://portal.test' } };
+  const varied = (body) => new FakeResponse(body, { headers: { Vary: 'Origin' } });
+  const noSignal = async () => { throw new TypeError('Failed to fetch'); };
+
+  it('gives a page its scripts with no signal, from the files the worker stored', async () => {
+    const worker = loadWorker(fakeCache());
+    worker.setFetch(async (request) => varied(`asset:${request.url}`));
+    await worker.cacheCompleteShellResponse(fakeResponse(shellHtml(['/assets/index-AAA.js'])));
+
+    worker.setFetch(noSignal);
+    const { response } = await worker.dispatchFetch('/assets/index-AAA.js', page);
+    expect(await response.text()).toBe('asset:/assets/index-AAA.js');
+  });
+
+  it('finds the file a page asked for when the worker looks for it by its path', async () => {
+    const cache = fakeCache();
+    const worker = loadWorker(cache);
+    worker.setFetch(async (request) => varied(`asset:${request.url}`));
+    await worker.dispatchFetch('/assets/Chunk-AAA.js', page);
+
+    expect(await (await cache.match('/assets/Chunk-AAA.js')).text()).toBe('asset:https://portal.test/assets/Chunk-AAA.js');
+  });
+
+  it('gives a page the file an older worker stored with its Vary header', async () => {
+    const cache = fakeCache();
+    await cache.put('/assets/index-AAA.js', varied('saved before'));
+    const worker = loadWorker(cache);
+    worker.setFetch(noSignal);
+
+    const { response } = await worker.dispatchFetch('/assets/index-AAA.js', page);
+    expect(await response.text()).toBe('saved before');
   });
 });

@@ -120,11 +120,11 @@ describe('Newsletter events list', () => {
 
   it('shows an event as its name, when and where, and a mark only for what needs a look', async () => {
     stubInbox(() => response({ events: [
-      // 03:00 UTC on Jan 2 is still Jan 1 in Florida.
-      event(0, { startAt: '2030-01-02T03:00:00.000Z', city: 'Venice', venueName: 'Example Park', eventUrl: 'https://example.invalid/e/0',
+      // 03:00 UTC on Jan 2 is still Jan 1 in Florida. Towns come as the feeds stored them: lowercase codes.
+      event(0, { startAt: '2030-01-02T03:00:00.000Z', city: 'venice', venueName: 'Example Park', eventUrl: 'https://example.invalid/e/0',
         freshnessStatus: 'fresh_one_time', freshnessScore: 91, sourceName: 'Example feed', approvedVia: 'auto_curation' }),
-      event(1, { city: 'Sarasota', freshnessStatus: 'stale_recurring', eventUrl: 'javascript:alert(1)' }),
-      event(2, { adminStatus: 'approved', freshnessStatus: 'needs_review' }),
+      event(1, { city: 'st-petersburg', freshnessStatus: 'stale_recurring', eventUrl: 'javascript:alert(1)' }),
+      event(2, { city: 'lakewood ranch', adminStatus: 'approved', freshnessStatus: 'needs_review' }),
     ], counts: {} }));
     openEvents();
     await screen.findByText('Event 0');
@@ -132,10 +132,10 @@ describe('Newsletter events list', () => {
     expect(row('Event 0')).toHaveTextContent('Event 0Tue, Jan 1 · Venice · Example Park');
     // The name and its facts are one link, tall enough to tap.
     expect(within(row('Event 0')).getByRole('link', { name: 'Event 0 Tue, Jan 1 · Venice · Example Park' })).toHaveAttribute('href', 'https://example.invalid/e/0');
-    expect(row('Event 1')).toHaveTextContent('Event 1StaleNo date · Sarasota');
+    expect(row('Event 1')).toHaveTextContent('Event 1StaleNo date · St Petersburg');
     // A link that is not http(s) is not offered.
     expect(within(row('Event 1')).queryByRole('link')).not.toBeInTheDocument();
-    expect(row('Event 2')).toHaveTextContent('Event 2Needs reviewNo date');
+    expect(row('Event 2')).toHaveTextContent('Event 2Needs reviewNo date · Lakewood Ranch');
     // The queue already says which state its rows are in, and nobody acts on a score, a feed name or how a row got here.
     expect(row('Event 0').parentElement).not.toHaveTextContent(/pending|Approved|One-Time|Score|91|Example feed|Auto|Held/);
     ['Approve', 'Feature', 'Reject'].forEach((name) => expect(within(row('Event 0')).getByRole('button', { name })).toBeInTheDocument());

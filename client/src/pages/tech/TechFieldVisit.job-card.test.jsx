@@ -54,6 +54,6 @@ describe('Job card action on the Today visit', () => {
     cleanup();
     renderVisit({ stop: { ...stop, services: [{ ...SERVICE, serviceType: 'Lawn Care' }] }, onProtocols: () => {} });
     fireEvent.click(screen.getByRole('button', { name: 'Guides' }));
-    expect(screen.getByRole('status')).toHaveTextContent('/admin/today/reference?section=articles&visit=row%3A1');
+    expect(screen.getByRole('status')).toHaveTextContent('/admin/dispatch?tab=protocols&view=lawn&category=guides');
   });
 });

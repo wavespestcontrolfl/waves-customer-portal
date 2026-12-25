@@ -566,7 +566,8 @@ async function getStaleVisits(now = new Date(), { limit = STALE_VISIT_LIST_LIMIT
   );
   const listQuery = base()
     .leftJoin('customers as c', 's.customer_id', 'c.id')
-    .select('s.id', 's.customer_id', 's.service_type', 's.scheduled_date', 's.status', 's.source_estimate_id', 'c.first_name', 'c.last_name');
+    .leftJoin('technicians as t', 's.technician_id', 't.id')
+    .select('s.id', 's.customer_id', 's.technician_id', 's.service_type', 's.scheduled_date', 's.status', 's.source_estimate_id', 'c.first_name', 'c.last_name', 't.name as tech_name');
   if (safeSort === 'oldest') {
     listQuery.orderBy('s.scheduled_date', 'asc').orderBy('s.id', 'asc');
   } else {
@@ -594,7 +595,7 @@ async function getStaleVisits(now = new Date(), { limit = STALE_VISIT_LIST_LIMIT
       sourceRecordId: row.id,
       href: dispatchVisitHref(scheduledDate, row.id),
       customer: { id: row.customer_id, name, href: customerHref(row.customer_id) },
-      employee: null,
+      employee: employee(row),
       occurredAt: scheduledDate,
       metadata: {
         serviceType: row.service_type,

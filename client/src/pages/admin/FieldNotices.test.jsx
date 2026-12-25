@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -18,7 +18,11 @@ const answers = {};
 const VISIT = { id: "visit-9", date: "2026-12-22", status: "confirmed", customerName: "Jordan Example" };
 const Where = () => { const l = useLocation(); return <output>{l.pathname + l.search}</output>; };
 const moved = vi.fn();
-const openNotices = async () => fireEvent.click(await screen.findByRole("button", { name: /^Later \d+/ }));
+const toDo = (count) => screen.findByRole("button", { name: `${count} to do` });
+const openToDo = async (count) => fireEvent.click(await toDo(count));
+const row = (name) => within(screen.getByText(name).closest("li"));
+const WEEK = (weekStart, reviewToken) => ({ pending: true, weekStart, reviewToken, weekly: { week_start: weekStart, status: "pending", total_shift_minutes: 2400 } });
+const LATE_VISIT = { id: "visit-7", status: "on_site", scheduledDate: "2026-12-20", windowStart: "09:00:00", customerName: "Riley Example", serviceType: "Pest" };
 const show = (props, at = "/admin/dispatch", Cards = FieldNotices) => render(
   <MemoryRouter initialEntries={[at]}><Routes>
     <Route element={<><Outlet context={{ user: { id: "tech-1", name: "Taylor Sample", role: "technician" } }} /><Where /></>}>
@@ -37,18 +41,61 @@ beforeEach(() => {
 });
 afterEach(() => { lock.navigationBusy = false; cleanup(); vi.unstubAllGlobals(); });
 
-it("shows a text to the technician's line, a due truck check, a document to sign and last week's hours", async () => {
+it("shows a text to the technician's line at once, and one line for what waits, a row each", async () => {
   answers["/tech/notifications"] = { notifications: [{ id: "n1", type: "tech_line_sms", message: "Text", created_at: new Date().toISOString(),
     payload: { headline: "Text on your line", customer_name: "Avery Example", body: "Gate is open", from: "+15555550100" } }] };
   answers["/tech/truck-check"] = { truck: { id: "t1", name: "Truck 2" }, kit: [], due: true, lastCheck: null };
   answers["/staff-documents/availability"] = { available: true };
-  answers["/staff-documents/onboarding"] = { enabled: true, documents: [{ document_id: "d1", version_id: "v1", title: "Handbook" }] };
-  answers["/timetracking/pending-signoff"] = { pending: true, weekStart: "2026-12-14", weekly: { week_start: "2026-12-14", total_shift_minutes: 2400 } };
+  answers["/staff-documents/onboarding"] = { enabled: true, documents: [{ document_id: "d1", version_id: "v1", title: "Handbook" }, { document_id: "d2", version_id: "v2", title: "Vehicle agreement" }] };
+  answers["/timetracking/pending-signoff"] = WEEK("2026-12-14", "t1");
+  answers["/admin/schedule?date="] = { services: [], unfinishedPriorVisits: [LATE_VISIT] };
   show();
   expect(await screen.findByText("Gate is open")).toBeInTheDocument();
-  expect(await screen.findByRole("link", { name: "Check" })).toHaveAttribute("href", "/admin/today/truck-check");
-  expect(await screen.findByRole("link", { name: "Open" })).toBeInTheDocument();
-  expect(await screen.findByRole("button", { name: "Sign" })).toBeInTheDocument();
+  const line = await toDo(5);
+  expect(line).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("Handbook")).toBeNull();
+  fireEvent.click(line);
+  expect(line).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+    "Riley ExampleNot closed out, Dec 20Close", "TimecardWeek of Dec 14Sign", "HandbookSign", "Vehicle agreementSign", "Truck checkCheck"]);
+  expect(screen.getByRole("link", { name: "Sign Handbook" })).toHaveAttribute("href", "/admin/timetracking?tab=documents&document=d1&version=v1");
+  expect(screen.getByRole("link", { name: "Check truck" })).toHaveAttribute("href", "/admin/dispatch?tab=truck&check=1");
+  fireEvent.click(line);
+  expect(screen.queryByText("Handbook")).toBeNull();
+  expect(screen.getByText("Gate is open")).toBeInTheDocument();
+});
+
+it("signs the timecard in a pop-up; the row leaves, or names the next week that waits", async () => {
+  answers["/timetracking/pending-signoff"] = WEEK("2026-12-07", "t1");
+  show();
+  await openToDo(1);
+  fireEvent.click(row("Timecard").getByRole("button", { name: "Sign timecard" }));
+  const week = within(await screen.findByRole("dialog", { name: "Timecard" }));
+  expect(week.getByText("Week of Dec 7. Review and attest these hours.")).toBeInTheDocument();
+  expect(week.getByRole("button", { name: "Sign" })).toBeDisabled();
+  fireEvent.change(week.getByLabelText("Type your full name (first and last) to sign"), { target: { value: " Taylor Sample " } });
+  answers["/timetracking/pending-signoff"] = WEEK("2026-12-14", "t2");
+  fireEvent.click(week.getByRole("button", { name: "Sign" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const [, sent] = fetch.mock.calls.find(([url]) => String(url).includes("/sign-week"));
+  expect(JSON.parse(sent.body)).toEqual({ weekStart: "2026-12-07", signature: "Taylor Sample", reviewToken: "t1" });
+  expect(await screen.findByText("Week of Dec 14")).toBeInTheDocument();
+  fireEvent.click(row("Timecard").getByRole("button", { name: "Sign timecard" }));
+  expect(await screen.findByText("Week of Dec 14. Review and attest these hours.")).toBeInTheDocument();
+  expect(screen.getByLabelText("Type your full name (first and last) to sign")).toHaveValue("");
+  answers["/timetracking/pending-signoff"] = { weekly: null, weekStart: null };
+  fireEvent.change(screen.getByLabelText("Type your full name (first and last) to sign"), { target: { value: "Taylor Sample" } });
+  fireEvent.click(screen.getByRole("button", { name: "Sign" }));
+  await waitFor(() => expect(screen.queryByText("Timecard")).toBeNull());
+  expect(screen.queryByRole("button", { name: /to do$/ })).toBeNull();
+});
+
+it("has no row for a week that is signed, approved or held up by a dispute: there is nothing to sign", async () => {
+  answers["/timetracking/pending-signoff"] = { ...WEEK("2026-12-14", "t1"), pending: false };
+  show();
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes("pending-signoff"))).toBe(true));
+  await new Promise((r) => setTimeout(r, 50));
+  expect(screen.queryByRole("button", { name: /to do$/ })).toBeNull();
 });
 
 it("opens the visit an arrival warning is about", async () => {
@@ -64,24 +111,25 @@ it("keeps the page while a reply is sending: no notice button or link leaves it"
   answers["/tech/notifications"] = { notifications: [{ id: "n2", type: "follow_through_tracking", message: "Window ends soon",
     created_at: new Date().toISOString(), payload: { visit_id: "visit-9", customer_name: "Jordan Example", stage: 1 }, visits: [VISIT] }] };
   answers["/tech/truck-check"] = { truck: { id: "t1", name: "Truck 2" }, kit: [], due: true, lastCheck: null };
+  answers["/timetracking/pending-signoff"] = WEEK("2026-12-14", "t1");
   show();
+  await openToDo(2);
   fireEvent.click(await screen.findByRole("button", { name: "Open" }));
-  fireEvent.click(await screen.findByRole("link", { name: "Check" }));
+  fireEvent.click(await screen.findByRole("link", { name: "Check truck" }));
+  expect(screen.getByRole("button", { name: "Sign timecard" })).toBeDisabled();
   expect(screen.getByText("/admin/dispatch")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Open" })).toBeInTheDocument();
 });
 
-it("lists the technician's open visits from earlier days, each with a way to finish it", async () => {
-  answers["/admin/schedule?date="] = { services: [], unfinishedPriorVisits: [{ id: "visit-7", status: "on_site",
-    scheduledDate: "2026-12-20", windowStart: "09:00:00", customerName: "Riley Example", serviceType: "Pest" }] };
+it("lists the technician's open visits from earlier days, the one they are at first: the name opens it, Close finishes it", async () => {
+  answers["/admin/schedule?date="] = { services: [], unfinishedPriorVisits: [{ ...LATE_VISIT, id: "visit-6", status: "en_route", customerName: "Morgan Example" }, LATE_VISIT] };
   show();
-  await openNotices();
-  expect(await screen.findByText("Unfinished visit")).toBeInTheDocument();
-  expect(screen.getByText("Marked on site · 9:00 AM")).toBeInTheDocument();
-  expect(screen.getByText("Sun, Dec 20")).toBeInTheDocument();
+  await openToDo(2);
+  expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Riley ExampleNot closed out, Dec 20Close", "Morgan ExampleNot closed out, Dec 20Close"]);
+  expect(screen.getByRole("link", { name: /^Riley Example/ })).toHaveAttribute("href", "/admin/dispatch?tab=schedule&date=2026-12-20&appointment=visit-7");
   // It leaves when it is finished, never by an X.
   expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Finish" }));
+  fireEvent.click(screen.getByRole("link", { name: "Close Riley Example" }));
   expect(await screen.findByText("/admin/dispatch?tab=schedule&date=2026-12-20&completeService=visit-7&completeSheet=1")).toBeInTheDocument();
 });
 
@@ -89,9 +137,10 @@ it("shows only the time clock when nothing waits", async () => {
   const { container } = show();
   await waitFor(() => expect(fetch).toHaveBeenCalled());
   await new Promise((r) => setTimeout(r, 50));
-  const line = container.querySelector(".tf-landing-notices");
-  expect(line.children).toHaveLength(1);
-  expect(line.firstElementChild).toBe(screen.getByRole("region", { name: "Time clock" }));
+  expect(screen.getAllByRole("region")).toEqual([screen.getByRole("region", { name: "Time clock" })]);
+  expect(screen.queryByRole("button", { name: /to do$/ })).toBeNull();
+  // Takes no room (`empty:hidden`).
+  expect(container.querySelector(".tf-landing-notices")).toBeEmptyDOMElement();
 });
 
 it("follows the technician's own stops with the clock, not a teammate's", async () => {
@@ -132,22 +181,20 @@ it("opens the rain move options from a storm warning, and refreshes the schedule
   expect(moved).toHaveBeenCalledTimes(1);
 });
 
-it("shows a customer's text at once, above one line that folds what can wait and counts the unfinished visits in it", async () => {
+it("shows a customer's text at once; what can wait is counted with the rows and opens under them", async () => {
   const now = new Date().toISOString();
   answers["/tech/notifications"] = { notifications: [
     { id: "n2", type: "tech_line_sms", message: "Text", created_at: now, payload: { headline: "Text on your line", customer_name: "Jordan Example", body: "Gate is open", from: "+15555550100" } },
     { id: "n3", type: "tech_clock_notice", message: "Your shift was closed at 5 PM", created_at: now, payload: { headline: "Shift closed" } }] };
-  answers["/admin/schedule?date="] = { services: [], unfinishedPriorVisits: [{ id: "visit-7", status: "on_site",
-    scheduledDate: "2026-12-20", windowStart: "09:00:00", customerName: "Riley Example", serviceType: "Pest" }] };
+  answers["/admin/schedule?date="] = { services: [], unfinishedPriorVisits: [LATE_VISIT] };
   show();
-  const line = await screen.findByRole("button", { name: "Later 2" });
+  const line = await toDo(2);
   expect(line).toHaveAttribute("aria-expanded", "false");
-  expect(screen.getByText("Gate is open").compareDocumentPosition(line)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(screen.getByText("Gate is open")).toBeInTheDocument();
   expect(screen.queryByText("Your shift was closed at 5 PM")).toBeNull();
   expect(screen.queryByText("Riley Example")).toBeNull();
   fireEvent.click(line);
-  expect(line.compareDocumentPosition(screen.getByText("Your shift was closed at 5 PM"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  expect(screen.getByText("Riley Example")).toBeInTheDocument();
+  expect(screen.getByText("Riley Example").compareDocumentPosition(screen.getByText("Your shift was closed at 5 PM"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   fireEvent.click(line);
   expect(screen.queryByText("Your shift was closed at 5 PM")).toBeNull();
   expect(screen.getByText("Gate is open")).toBeInTheDocument();
@@ -159,7 +206,7 @@ it("never folds a leave-now or no-arrival alert away", async () => {
     created_at: new Date().toISOString(), payload: { visit_id: "visit-9", customer_name: "Jordan Example", stage: 1 }, visits: [VISIT] }] };
   show();
   expect(await screen.findByText("Jordan Example")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /^Later/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /to do$/ })).toBeNull();
 });
 
 it("has no score line: the Scoreboard tab has the score", async () => {

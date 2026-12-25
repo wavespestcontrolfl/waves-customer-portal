@@ -217,7 +217,7 @@ function callBookingPriceNote(priceInfo) {
     const high = `$${Number(priceInfo.rangeHigh).toFixed(2)}`;
     return `Price range quoted on call: ${low}–${high} (booked at ${amount}).`;
   }
-  if (priceInfo.source === 'transcript') return `Price quoted on call: ${amount}.`;
+  if (priceInfo.source === 'transcript') return `Price quoted on call: ${amount}${priceInfo.visitFields?.same_day_fee ? ', same-day fee included' : ''}.`;
   if (priceInfo.source === WDO_TABLE_SOURCE) return `Price by home size and construction: ${amount}.`;
   return `Price from service catalog: ${amount}.`;
 }

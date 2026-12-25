@@ -16,8 +16,7 @@ export function effectiveDuration(svc) {
 // Planned minutes only: a visit without them adds 0.
 export const plannedMinutes = (svc) => (typeof svc.estimatedDuration === 'number' ? svc.estimatedDuration : 0);
 
-// Totals for a loaded range of days, shared by the desktop grid and the phone
-// week list so both show the same numbers. startDate and dayCount let the page
+// Totals for a loaded range of days. startDate and dayCount let the page
 // reject totals that belong to a range it has already left.
 // A visit without a price adds 0: a placeholder would inflate the revenue.
 export function rangeTotals({ startDate, dayCount, services, minutesOf = effectiveDuration }) {

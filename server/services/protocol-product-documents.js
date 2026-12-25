@@ -131,7 +131,7 @@ function referenceFor(row, catalog, isTree) {
   if (!isTree) return null;
   const alias = treeNames.find(a => a.short === row.product && (a.epa || null) === (row.epa || null));
   const p = alias && treeDocument(alias, catalog);
-  return p && { sections: labelSections(p), labelUrl: p.label_url, sdsUrl: p.sds_url, formulation: p.formulation };
+  return p && { id: p.id, sections: labelSections(p), labelUrl: p.label_url, sdsUrl: p.sds_url, formulation: p.formulation };
 }
 
 function catalogLabel(p) {

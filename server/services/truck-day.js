@@ -129,6 +129,22 @@ const pickups = (conn) => readPickups(conn).catch((err) => {
   return [];
 });
 
+// Technician id -> gallons to fill for the visits still to do, by the sprayer's key in visit-gear.js: the mix plan's estimate. A lawn
+// with no size on file is not in the gallons, so it is counted beside them. A failed read never holds up the page: it names no gallons.
+async function sprayWater(technicianIds, { conn, date }) {
+  const { buildRouteMixPlan } = require('./tech-mix-plan');
+  try {
+    const plans = await Promise.all(technicianIds.map((technicianId) => buildRouteMixPlan(conn, { technicianId, date })));
+    return Object.fromEntries(plans.map(({ estimatedRigLoads: loads, missingLawnSqftStops }, index) => [technicianIds[index], {
+      gallons: { lawn_spray_gun: loads.tank_110_1.gallons, backpack_sprayer: loads.flowzone_4_gal.gallons, bg_sprayer: loads.bg_1_gal.gallons },
+      lawnsNotMeasured: missingLawnSqftStops,
+    }]));
+  } catch (err) {
+    logger.warn(`[truck-day] spray water not read: ${err.message}`);
+    return {};
+  }
+}
+
 /**
  * `technicianId`: only that technician's truck and visits. Null (the office): every truck. `day`: a day to look ahead at; a past one,
  * or none, is the next route. Gas and orders to pick up are true now, so they go with the next route only.
@@ -143,8 +159,8 @@ async function truckDay({ technicianId = null, day = null, now = new Date(), con
   ]);
   const holders = [...new Set([...trucks.map((truck) => truck.technician_id), ...visits.map((visit) => visit.technician_id)].filter(Boolean))];
   const { addedStops } = require('./truck-stops');
-  const [gas, missingGateCodes, waiting, added] = await Promise.all([isNext ? gasByTechnician(holders, { conn, now }) : {}, visitsMissingGateCode(visits, conn), isNext ? pickups(conn) : [], addedStops({ technicianId, date, conn })]);
-  return { date, trucks: await Promise.all(trucks.map((truck) => truckRow(truck, { conn, date }))), gas, missingGateCodes, gearPhotos: gearPhotos(), pickups: waiting, addedStops: added, gasPrices: require('./gas-stations').available() };
+  const [gas, missingGateCodes, waiting, added, water] = await Promise.all([isNext ? gasByTechnician(holders, { conn, now }) : {}, visitsMissingGateCode(visits, conn), isNext ? pickups(conn) : [], addedStops({ technicianId, date, conn }), sprayWater(holders, { conn, date })]);
+  return { date, trucks: await Promise.all(trucks.map((truck) => truckRow(truck, { conn, date }))), gas, missingGateCodes, water, gearPhotos: gearPhotos(), pickups: waiting, addedStops: added, gasPrices: require('./gas-stations').available() };
 }
 
 module.exports = { truckDay, _test: { gasOf, visitsMissingGateCode, resetGas: () => { gasRead = null; } } };

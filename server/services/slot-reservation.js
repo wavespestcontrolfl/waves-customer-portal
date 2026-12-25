@@ -32,6 +32,7 @@
 const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
 const db = require('../models/db');
 const logger = require('./logger');
+const { stampSameDayFee } = require('./same-day-fee');
 const { DEAD_RODENT_NAMES, deadRodentKeyForText } = require('./pricing-engine/dead-rodent-lines');
 const { assertAssignableTechnician, shiftExcluding, NOT_ASSIGNABLE } = require('./technician-eligibility');
 const estimateSlotAvailability = require('./estimate-slot-availability');
@@ -2758,7 +2759,7 @@ async function commitReservation({
     if (paymentMethodPreference) {
       updates.payment_method_preference = paymentMethodPreference;
     }
-    require('./member-free-wasp-usage').stampCommittedVisitPrice(updates, estimatedPrice, estimate);
+    require('./member-free-wasp-usage').stampCommittedVisitPrice(stampSameDayFee(updates, { estimate, serviceMode, visitDate: scheduledDate }), estimatedPrice, estimate);
     if (windowEnd) {
       updates.window_end = windowEnd;
       updates.estimated_duration_minutes = effectiveDurationMinutes;

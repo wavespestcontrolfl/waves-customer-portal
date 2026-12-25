@@ -76,6 +76,18 @@ describeDb('finding a better price', () => {
     expect(other.result.offers.map((o) => o.price)).toEqual([86, 99]);
   });
 
+  test('a live deal email that names the item comes with its prices and changes none of them', async () => {
+    const before = await find({ q: 'Zorvex SC' });
+    expect(before.result.deals).toEqual([]);
+    await knex('emails').insert({
+      gmail_id: randomUUID(), gmail_thread_id: randomUUID(), from_address: 'domyown@e.domyown.com', from_name: 'DoMyOwn', received_at: new Date('2026-12-26T18:00:00Z'), subject: 'Winter sale',
+      body_html: `<style>${'x'.repeat(30000)}</style><p>SALE: 10% OFF</p><p>Zorvex SC</p>`, authentication_results: 'mx.google.com; dkim=pass header.i=@e.domyown.com; spf=pass smtp.mailfrom=b@e.domyown.com; dmarc=pass header.from=e.domyown.com',
+    });
+    const { result } = await find({ q: 'Zorvex SC' });
+    expect(result.deals).toMatchObject([{ store: 'DoMyOwn', subject: 'Winter sale', receivedOn: '2026-12-26', namesItem: true }]);
+    expect([result.offers, result.best]).toEqual([before.result.offers, before.result.best]);
+  });
+
   test('found by EPA number, by SiteOne number and by a tap on one match; several matches are listed, none is guessed', async () => {
     expect((await find({ q: '99999-1' })).result.product.name).toBe('Zorvex SC');
     expect((await find({ q: '70001' })).result.product.name).toBe('Zorvex SC');

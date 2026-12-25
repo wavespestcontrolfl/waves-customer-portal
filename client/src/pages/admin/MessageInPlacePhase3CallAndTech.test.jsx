@@ -17,7 +17,6 @@ vi.mock("../../hooks/useFeatureFlag", () => ({
   useFeatureFlagReady: () => ({ enabled: false, ready: true }),
 }));
 vi.mock("../../components/admin/AuthenticatedCallAudio", () => ({ default: () => null }));
-vi.mock("../../components/tech/TechIntelligenceBar", () => ({ default: () => null }));
 vi.mock("../../components/tech/TechNoticeFeed", () => ({ default: () => null }));
 vi.mock("../../components/tech/TechTimeTrackingCard", () => ({ default: () => null }));
 vi.mock("../../components/tech/TechServicePhotosModal", () => ({ default: () => null }));

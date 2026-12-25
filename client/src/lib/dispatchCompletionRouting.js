@@ -63,9 +63,9 @@ export function invoicedSheetResponse(service, response) {
 // returning from the payment flow keeps the full form, whose body marks the
 // invoice as handled, unless GATE_FAST_COMPLETE_INVOICED_VISITS is on for the
 // row: the sheets then post that same mark (refusesInvoicedVisit below).
-// So does a row with no `propertyId` key (the mobile week list's rows carry no
-// premise): the sheet checks the routed premise against the live visit, and
-// without it a cached row moved to another property could complete unnoticed.
+// So does a row with no `propertyId` key: the sheet checks the routed premise
+// against the live visit, and without it a cached row moved to another property
+// could complete unnoticed.
 export function shouldOpenTreeShrubFastComplete(service) {
   return isTreeShrubFastCompleteEligible(service)
     && service != null && "propertyId" in service
@@ -160,9 +160,8 @@ function refusesInvoicedVisit(service) {
 // visit). It is the shared pest rule, with this page's guards on top: not a
 // typed or combined profile (their forms keep the Dispatch completion panel),
 // not a visit returning from the payment flow, and not a row with no
-// `propertyId` key (the mobile week list), all on the same terms as the lawn
-// sheet above. The sheet's own "Full form" button hands the visit to the full
-// form.
+// `propertyId` key, all on the same terms as the lawn sheet above. The sheet's
+// own "Full form" button hands the visit to the full form.
 export function shouldOpenPestFastComplete(service) {
   const profile = service?.completionProfile;
   return isFastCompleteReportEligible(service)
@@ -219,7 +218,7 @@ export function isProjectBackedCompletion(service) {
   // the leftover link as project-backed dead-ended the post-payment punches
   // (and the row button) on visits the server would happily complete. The
   // link heuristic only backstops rows whose payload carries no profile
-  // (e.g. week-list rows).
+  // (e.g. week feed rows).
   if (profile && typeof profile.projectBacked === "boolean") {
     return !!(profile.projectBacked || profile.requiresProject);
   }

@@ -549,15 +549,4 @@ router.get('/insights', requireAdmin, async (req, res) => {
   }
 });
 
-// POST /api/dispatch/sync
-router.post('/sync', requireAdmin, async (req, res) => {
-  res.json({
-    ok: true,
-    synced: 0,
-    bridge: { synced: 0, date: req.body?.date || null },
-    techs: { synced: 0 },
-    message: 'Canonical dispatch is live; no legacy sync required.',
-  });
-});
-
 module.exports = router;

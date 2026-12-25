@@ -156,14 +156,14 @@ of the native app.
 ### Truck & tool-kit assignment (Day-1 onboarding)
 
 Assign the hire's truck and equipment kit before their first shift so
-**Tools → Truck check** loads their vehicle instead of showing an unassigned
-empty state:
+**Schedule → Truck → Check** loads their vehicle instead of saying that no
+truck is assigned to them:
 
 1. Open **Equipment → Assets** in Waves Admin and assign the technician to
    their vehicle.
 2. Add or verify every tool, sprayer, spreader, and safety item riding on that
    truck under **Equipment → Assets** so it appears on the technician's
-   pre-shift/weekly **Truck check**.
+   pre-shift/weekly truck check.
 
 ### Lawn assessment photo framing (Day-1 training)
 

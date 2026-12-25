@@ -37,9 +37,8 @@ vi.mock('../../components/schedule/CreateAppointmentModal', () => ({
     return <div role="dialog">New booking for {props.defaultDate}</div>;
   },
 }));
-vi.mock('../../components/schedule/MobileDispatchList', () => ({ default: ({ mode, held, services = [], onEdit, onProtocol }) => <div>
+vi.mock('../../components/schedule/MobileDispatchList', () => ({ default: ({ held, services = [], onEdit }) => <div data-testid="mobile-day">
   {services.map((service) => <button key={service.id} data-list-held={held} aria-label={`Open mobile ${service.customerName}`} onClick={() => onEdit(service)}>Mobile visit</button>)}
-  {onProtocol && <button onClick={() => onProtocol({ id: `${mode}-visit` })}>Protocol from {mode} list</button>}
 </div> }));
 const projectModalState = vi.hoisted(() => ({ props: null }));
 vi.mock('../../components/tech/CreateProjectModal', () => ({
@@ -70,7 +69,7 @@ it.each([
   vi.mocked(adminFetch).mockImplementation(async (url) => url.includes('/schedule?')
     ? { ...schedulePayload('2026-09-30'), services: [visit] } : {});
   render(<MemoryRouter initialEntries={[`/admin/dispatch?date=2026-09-30&appointment=service-one&moveVisit=${moveId}`]}>
-    <DispatchPageV2 activeTab="board" />
+    <DispatchPageV2 />
   </MemoryRouter>);
   if (eligible) expect(await screen.findByText('Move visit service-one')).toBeInTheDocument();
   else expect(await screen.findByText('Complete details unlinked')).toBeInTheDocument();
@@ -108,7 +107,7 @@ it('retries a generic schedule load failure when feedback=1 and recovers', async
   });
   render(
     <MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30&feedback=1']}>
-      <DispatchPageV2 activeTab="board" />
+      <DispatchPageV2 />
     </MemoryRouter>,
   );
 
@@ -131,7 +130,7 @@ it.each(['', '&feedback=0'])(
     ));
     render(
       <MemoryRouter initialEntries={[`/admin/dispatch?date=2026-09-30${feedbackQuery}`]}>
-        <DispatchPageV2 activeTab="board" />
+        <DispatchPageV2 />
       </MemoryRouter>,
     );
 
@@ -152,7 +151,7 @@ it.each([
   ['2026-12-30', 'Dec 28 – Jan 1, 2027', '2027-01-06', 'Jan 4 – Jan 8, 2027'],
 ])('navigates adjacent workweeks from %s with matching date headings', async (date, heading, nextDate, nextHeading) => {
   vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
-  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date='+date]}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date='+date]}><DispatchPageV2 /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', {name:'5-Day'}));
   expect(screen.getByText(heading)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', {name:'Next', exact:true}));
@@ -168,7 +167,7 @@ it.each([
   ['Day', '2026-10-01'], ['Week', '2026-10-07'], ['Month', '2026-10-30'],
 ])('preserves %s navigation across a month boundary', async (mode, nextDate) => {
   vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
-  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-30']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-30']}><DispatchPageV2 /></MemoryRouter>);
   fireEvent.click((await screen.findAllByRole('button', {name:mode, exact:true}))[0]);
   fireEvent.click(screen.getByRole('button', {name:'Next', exact:true}));
   (await screen.findAllByRole('button', {name:mode, exact:true}))[0];
@@ -181,7 +180,7 @@ it.each([
   ['Week', 'Open 7-day visit'],
 ])('opens an enabled unsubmitted combined visit from the desktop %s calendar', async (mode, entryName) => {
   vi.mocked(adminFetch).mockResolvedValue({ services: [enabledVisit], technicians: [], products: [], types: [] });
-  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 /></MemoryRouter>);
   fireEvent.click((await screen.findAllByRole('button', { name: mode, exact: true }))[0]);
   fireEvent.click(await screen.findByRole('button', { name: entryName }));
   expect(await screen.findByText('Visit closeout visit-one')).toBeInTheDocument();
@@ -189,14 +188,14 @@ it.each([
 
 it("carries the truck's minutes from the closeout link into a combined visit", async () => {
   vi.mocked(adminFetch).mockResolvedValue({ services: [enabledVisit], technicians: [], products: [], types: [] });
-  render(<MemoryRouter initialEntries={[`/admin/dispatch?tab=schedule&date=2026-09-12&completeService=${enabledVisit.id}&completeSheet=1&onSiteMinutes=34`]}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={[`/admin/dispatch?tab=schedule&date=2026-09-12&completeService=${enabledVisit.id}&completeSheet=1&onSiteMinutes=34`]}><DispatchPageV2 /></MemoryRouter>);
   expect(await screen.findByText('Visit closeout visit-one')).toHaveAttribute('data-minutes', '34');
 });
 
 it('keeps a standalone row in the normal editor when the legacy gate marks every row enabled', async () => {
   localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
   vi.mocked(adminFetch).mockResolvedValue({ services: [enabledStandalone], technicians: [], products: [], types: [] });
-  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'Open standalone day' }));
   expect(await screen.findByText('Editing service service-standalone')).toBeInTheDocument();
   expect(screen.queryByText(/Visit closeout/)).not.toBeInTheDocument();
@@ -221,7 +220,7 @@ it('keeps a reopened draft open when a cancelled booking finishes in the backgro
   const setOpenCreateHandler = vi.fn();
   render(
     <MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}>
-      <DispatchPageV2 activeTab="board" setOpenCreateHandler={setOpenCreateHandler} />
+      <DispatchPageV2 setOpenCreateHandler={setOpenCreateHandler} />
     </MemoryRouter>,
   );
   await screen.findByText(/First day/);
@@ -265,7 +264,7 @@ it('discards a refresh response after its date is no longer displayed', async ()
   const setOpenCreateHandler = vi.fn();
   render(
     <MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}>
-      <DispatchPageV2 activeTab="board" setOpenCreateHandler={setOpenCreateHandler} />
+      <DispatchPageV2 setOpenCreateHandler={setOpenCreateHandler} />
     </MemoryRouter>,
   );
   await screen.findByText(/First day/);
@@ -287,61 +286,53 @@ vi.mock('../../components/schedule/MobileDayStrip', () => ({ default: () => <div
 it('a technician gets no revenue chip on the Schedule tab (owner D2 A, 2026-11-04)', async () => {
   localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
   vi.mocked(adminFetch).mockResolvedValue({ services: [{ id: 's1', status: 'confirmed', estimatedPrice: 1234, customerName: 'Pat Example', windowStart: '09:00', windowEnd: '10:00', scheduledDate: '2026-09-12' }], technicians: [], products: [], types: [] });
-  const { container } = render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  const { container } = render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 /></MemoryRouter>);
   await screen.findByText(/services/);
   expect(container.textContent).not.toMatch(/\$1,234/);
   expect(container.textContent).not.toMatch(/revenue/);
 });
 
+// On a computer both stay above the day (owner 2026-12-24); on a phone Block is on each stop.
+it.each([['admin', true], ['technician', false]])('shows Block Time and Rain-Out Route on a wide screen to %s: %s', async (role, shown) => {
+  localStorage.setItem('waves_admin_user', JSON.stringify({ role }));
+  vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [], rainoutBatchMover: true });
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 /></MemoryRouter>);
+  await screen.findByText(/services/);
+  for (const name of ['Block Time', 'Rain-Out Route']) expect(Boolean(screen.queryByRole('button', { name }))).toBe(shown);
+});
+
 it('an admin still sees the revenue chip on the Schedule tab', async () => {
   localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
   vi.mocked(adminFetch).mockResolvedValue({ services: [{ id: 's1', status: 'confirmed', estimatedPrice: 1234, customerName: 'Pat Example', windowStart: '09:00', windowEnd: '10:00', scheduledDate: '2026-09-12' }], technicians: [], products: [], types: [] });
-  const { container } = render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  const { container } = render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 /></MemoryRouter>);
   await screen.findByText(/services/);
   expect(container.textContent).toMatch(/\$1,234\s*revenue/);
 });
 
-it('keeps the mobile board Day and Week switches available', async () => {
-  vi.stubGlobal('innerWidth', 390);
+it.each(['Week', 'Month', 'List', '5-Day'])('a phone shows the day alone, and %s left open on a wide screen is still there on it', async (name) => {
+  const width = (px) => { vi.stubGlobal('innerWidth', px); act(() => { window.dispatchEvent(new Event('resize')); }); };
+  width(1440);
   vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
-  render(<MemoryRouter><DispatchPageV2 activeTab="board" /></MemoryRouter>);
-  expect(await screen.findByRole('button', { name: 'Week', exact: true })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Day', exact: true })).toBeInTheDocument();
-});
-
-it('a phone opens Month, stays on it and returns to Day', async () => {
-  vi.stubGlobal('innerWidth', 390);
-  vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
-  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('button', { name: 'Month', exact: true }));
-  expect(await screen.findByText(/Month date:/)).toHaveTextContent('2026-09-12');
-  expect(screen.getByRole('button', { name: 'Month', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  expect(screen.queryByRole('button', { name: '5-Day', exact: true })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Day', exact: true }));
-  await waitFor(() => expect(screen.queryByText(/Month date:/)).not.toBeInTheDocument());
-});
-
-it('a phone opens List with its own search in place of the date controls', async () => {
-  vi.stubGlobal('innerWidth', 390);
-  vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
-  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('button', { name: 'List', exact: true }));
-  expect(await screen.findByRole('button', { name: 'List', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  expect(screen.queryByRole('button', { name: 'Next', exact: true })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Week', exact: true }));
-  expect(await screen.findByRole('button', { name: 'Next', exact: true })).toBeInTheDocument();
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name, exact: true }));
+  width(390);
+  expect(await screen.findByTestId('mobile-day')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /^(Day|5-Day|Week|Month|List)$/ })).toBeNull();
+  width(1440);
+  expect(await screen.findByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.queryByTestId('mobile-day')).toBeNull();
 });
 
 // The List row has no note; the sheet must get the day feed's row, or saving a note there replaces the stored one.
-it.each([['phone admin', 390, 'admin'], ['phone technician', 390, 'technician'], ['desktop technician', 1440, 'technician']])('List opens the full visit for a %s, never the partial row', async (_who, width, role) => {
-  localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'sample', role }));
-  vi.stubGlobal('innerWidth', width);
+it('List opens the full visit for a technician, never the partial row', async () => {
+  localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'sample', role: 'technician' }));
+  vi.stubGlobal('innerWidth', 1440);
   const row = { id: 'service-one', customerName: 'Fixture', scheduledDate: '2026-09-30', status: 'confirmed' };
   let fullVisits = [];
   fetch.mockImplementation(async (url) => ({ ok: true, json: async () => String(url).includes('/schedule/list') ? { services: [row], total: 1 } : { alerts: [] } }));
   vi.mocked(adminFetch).mockImplementation(async (url) => url === '/admin/schedule?date=2026-09-30'
     ? { services: fullVisits, technicians: [] } : { services: [], technicians: [], products: [], types: [] });
-  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 activeTab="board" /><ScheduleSaveNotice /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 /><ScheduleSaveNotice /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'List', exact: true }));
   const open = await screen.findByRole('button', { name: /Open appointment: Fixture/ });
   fireEvent.click(open);
@@ -359,19 +350,10 @@ it('List opens the editor in place for the office on desktop', async () => {
   const row = { ...enabledStandalone, customerName: 'Fixture', scheduledDate: '2026-09-30', status: 'confirmed' };
   fetch.mockImplementation(async (url) => ({ ok: true, json: async () => String(url).includes('/schedule/list') ? { services: [row], total: 1 } : { alerts: [] } }));
   vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
-  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'List', exact: true }));
   fireEvent.click(await screen.findByRole('button', { name: /Open appointment: Fixture/ }));
   expect(await screen.findByText('Editing service service-standalone')).toBeInTheDocument();
-});
-
-it('the mobile Week list opens the Protocol panel, as the Day list does', async () => {
-  vi.stubGlobal('innerWidth', 390);
-  vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
-  render(<MemoryRouter><DispatchPageV2 activeTab="board" /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('button', { name: 'Week', exact: true }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Protocol from week list' }));
-  expect(await screen.findByText('Protocol panel week-visit on null')).toBeInTheDocument();
 });
 
 async function openSavedReport(loadTypes = () => ({ types: {} })) {
@@ -379,7 +361,7 @@ async function openSavedReport(loadTypes = () => ({ types: {} })) {
   const service = { id: 'wdo-service', customerName: 'WDO customer', status: 'confirmed', scheduledDate: '2026-09-12', completionProfile: { projectBacked: true, projectType: 'wdo_inspection' } };
   vi.mocked(adminFetch).mockImplementation(async (url) => url === '/admin/projects/types'
     ? loadTypes() : { services: [service], technicians: [], products: [], types: [] });
-  render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-12']}><DispatchPageV2 /></MemoryRouter>);
 
   fireEvent.click(await screen.findByRole('button', { name: 'Open mobile WDO customer' }));
   await screen.findByRole('dialog', { name: 'Project report fixture' });
@@ -394,7 +376,7 @@ it('opens a WDO saved for later on its own form again, and in the report editor 
   vi.stubGlobal('innerWidth', 390);
   const service = { id: 'wdo-service', customerName: 'WDO customer', status: 'confirmed', scheduledDate: '2026-09-12', completionProfile: { projectBacked: true, projectType: 'wdo_inspection' }, linkedProject: { id: 'saved-wdo', status: 'draft' } };
   vi.mocked(adminFetch).mockResolvedValue({ services: [service], technicians: [], products: [], types: {} });
-  render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-12']}><DispatchPageV2 /></MemoryRouter>);
   const openVisit = async () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Open mobile WDO customer' }));
     await screen.findByRole('dialog', { name: 'Project report fixture' });
@@ -441,7 +423,7 @@ it('recovers a failed day load when a late booking refresh succeeds', async () =
   });
   const setOpenCreateHandler = vi.fn();
   render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}>
-    <DispatchPageV2 activeTab="board" setOpenCreateHandler={setOpenCreateHandler} />
+    <DispatchPageV2 setOpenCreateHandler={setOpenCreateHandler} />
   </MemoryRouter>);
   await screen.findByText(/Recovered schedule/);
   await waitFor(() => expect(setOpenCreateHandler).toHaveBeenCalled());
@@ -470,7 +452,7 @@ it.each(['success', 'failure', 'new-failure'])('keeps the latest same-day outcom
   });
   const setOpenCreateHandler = vi.fn();
   render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}>
-    <DispatchPageV2 activeTab="board" setOpenCreateHandler={setOpenCreateHandler} />
+    <DispatchPageV2 setOpenCreateHandler={setOpenCreateHandler} />
   </MemoryRouter>);
   await screen.findByText(/Current schedule/);
   await waitFor(() => expect(setOpenCreateHandler).toHaveBeenCalled());
@@ -499,7 +481,7 @@ it('opens the selected visit from the target day instead of editing the partial 
     };
     return schedulePayload('2026-09-30', 'Earlier day');
   });
-  render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}><DispatchPageV2 /></MemoryRouter>);
   await screen.findByText(/Earlier day/);
   fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'House' } });
   fireEvent.click(await screen.findByRole('button', { name: /Quarterly service.*22 Sample Way/ }));
@@ -517,7 +499,7 @@ it('preserves a consumed missing-appointment message during background refresh',
   const setOpenCreateHandler = vi.fn();
   render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}>
     <MissingAppointmentLink />
-    <DispatchPageV2 activeTab="board" setOpenCreateHandler={setOpenCreateHandler} />
+    <DispatchPageV2 setOpenCreateHandler={setOpenCreateHandler} />
   </MemoryRouter>);
   await screen.findByText(/Current schedule/);
   await waitFor(() => expect(setOpenCreateHandler).toHaveBeenCalled());
@@ -544,7 +526,7 @@ it('shows a held visit above the stops and Book it opens the new-appointment mod
     if (url === '/admin/customers/cust-1?view=booking') return { customer: { id: 'cust-1', firstName: 'Pat', lastName: 'Sample', phone: '+19415550100', address: { line1: '12 Test Lane', city: 'Bradenton', zip: '34205' } } };
     return { services: [], technicians: [], products: [], types: [] };
   });
-  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 /></MemoryRouter>);
   expect(await screen.findByText('From calls, not on the calendar')).toBeInTheDocument();
   expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/held-visits?date=2026-10-14');
   // An off-hour slot is not prefilled: the form must make the person pick a time, and the agreed time rides in the notes.
@@ -580,7 +562,7 @@ it('only the newest Book it click opens the form when an earlier customer lookup
     if (url === '/admin/customers/cust-fast?view=booking') return { customer: { id: 'cust-fast', firstName: 'Fast', lastName: 'Sample' } };
     return { services: [], technicians: [], products: [], types: [] };
   });
-  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 /></MemoryRouter>);
   const buttons = await screen.findAllByRole('button', { name: 'Book' });
   fireEvent.click(buttons[0]);
   fireEvent.click(buttons[1]);
@@ -606,7 +588,7 @@ it('a Book it lookup still pending when the day changes does not open the form',
     if (url === '/admin/customers/cust-slow?view=booking') { await slow; return { customer: { id: 'cust-slow', firstName: 'Slow', lastName: 'Sample' } }; }
     return { services: [], technicians: [], products: [], types: [] };
   });
-  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'Book' }));
   fireEvent.click(screen.getByRole('button', { name: 'Next', exact: true }));
   await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/held-visits?date=2026-10-15'));
@@ -627,7 +609,7 @@ it('Dismiss on a held row tells the server and the row leaves the strip', async 
     if (url === '/admin/schedule/held-visits/call-dismiss/dismiss') return { success: true, closedBells: 1 };
     return { services: [], technicians: [], products: [], types: [] };
   });
-  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
   fireEvent.click(screen.getByRole('button', { name: 'Yes, dismiss' }));
   await waitFor(() => expect(screen.queryByText('From calls, not on the calendar')).not.toBeInTheDocument());
@@ -647,7 +629,7 @@ it.each([['5-Day', 5], ['Week', 7]])('a %s grid change reloads quietly: a failed
     return Promise.resolve({});
   });
   const scheduleCalls = () => vi.mocked(adminFetch).mock.calls.filter(([url]) => url === '/admin/schedule?date=2026-09-30').length;
-  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-30']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-30']}><DispatchPageV2 /></MemoryRouter>);
   fireEvent.click((await screen.findAllByRole('button', { name: mode, exact: true }))[0]);
   await screen.findByText('Grid date: 2026-09-30');
   const before = scheduleCalls();
@@ -664,7 +646,7 @@ it('switches the desktop Day board between Grid and Route, remembers it, and ope
   const visit = { ...enabledVisit, customerName: 'Rae Route', status: 'confirmed', windowStart: '09:00', windowEnd: '10:00' };
   vi.mocked(adminFetch).mockResolvedValue({ services: [visit], technicians: [], products: [], types: [] });
   try {
-    render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 /></MemoryRouter>);
     fireEvent.click((await screen.findAllByRole('button', { name: 'Day', exact: true }))[0]);
     // Grid is the default.
     expect(await screen.findByRole('button', { name: 'Open day visit' })).toBeInTheDocument();
@@ -691,7 +673,7 @@ it.each([
     : { services: [], technicians: [], products: [], types: [] });
   render(
     <MemoryRouter initialEntries={[`/admin/dispatch?tab=schedule&customer=acct-2${params}`]}>
-      <DispatchPageV2 activeTab="schedule" />
+      <DispatchPageV2 />
     </MemoryRouter>,
   );
   await screen.findByRole('dialog');
@@ -708,7 +690,7 @@ it('leaves the schedule usable and clears the message link when the account does
   render(
     <MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&customer=acct-2&chooseTime=1']}>
       <CurrentQuery />
-      <DispatchPageV2 activeTab="schedule" />
+      <DispatchPageV2 />
     </MemoryRouter>,
   );
   await screen.findByText('?tab=schedule');
@@ -726,7 +708,7 @@ it('opens the New appointment modal prefilled from live-call ?book=1&date=&windo
   });
   render(
     <MemoryRouter initialEntries={['/admin/dispatch?book=1&date=2026-12-02&windowStart=09:00&customer=cust-live-1']}>
-      <DispatchPageV2 activeTab="board" />
+      <DispatchPageV2 />
     </MemoryRouter>,
   );
   expect(await screen.findByRole('dialog')).toHaveTextContent('New booking for 2026-12-02');
@@ -743,7 +725,7 @@ it('still opens the New appointment modal on ?book=1 when no customer is passed 
   });
   render(
     <MemoryRouter initialEntries={['/admin/dispatch?book=1&date=2026-12-03&windowStart=11:00&customer=cust-missing']}>
-      <DispatchPageV2 activeTab="board" />
+      <DispatchPageV2 />
     </MemoryRouter>,
   );
   expect(await screen.findByRole('dialog')).toHaveTextContent('New booking for 2026-12-03');
@@ -751,66 +733,38 @@ it('still opens the New appointment modal on ?book=1 when no customer is passed 
   expect(appointmentModalState.props.defaultCustomer).toBeNull();
 });
 
-vi.mock('../../components/protocols/ProtocolGlancePanel', () => ({ default: () => <div>Protocol library</div> }));
-
 it('keeps the selected week when another workspace unmounts the calendar', async () => {
   localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
   vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
   const calendarRef = React.createRef();
-  const page = (tab) => (
+  const page = (shown) => (
     <MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}>
-      {tab && <DispatchPageV2 activeTab={tab} calendarRef={calendarRef} />}
+      {shown && <DispatchPageV2 calendarRef={calendarRef} />}
     </MemoryRouter>
   );
-  const { rerender } = render(page('board'));
+  const { rerender } = render(page(true));
   fireEvent.click(await screen.findByRole('button', { name: 'Week' }));
   fireEvent.click(screen.getByRole('button', { name: 'Next' }));
   await screen.findByText('Grid date: 2026-10-07');
-  rerender(page(null));
-  rerender(page('board'));
+  rerender(page(false));
+  rerender(page(true));
   await screen.findByText('Grid date: 2026-10-07');
 });
 
-it('ignores direct booking and appointment parameters on a Protocols link', async () => {
-  localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
-  vi.mocked(adminFetch).mockResolvedValue(schedulePayload('2026-09-30', 'Sample visit'));
-  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=protocols&date=2026-09-30&customer=a&book=1&appointment=z']}>
-    <DispatchPageV2 activeTab="protocols" />
-  </MemoryRouter>);
-  await screen.findByText('Protocol library');
-  expect(adminFetch.mock.calls.some(([url]) => url.includes('/customers/'))).toBe(false);
-  expect(screen.queryByRole('dialog')).toBeNull();
-  expect(fetch.mock.calls.some(([url]) => String(url).includes('recurring-alerts'))).toBe(false);
-});
-
-it('discards a pending booking lookup when the user opens Protocols', async () => {
+it('discards a pending booking lookup when another workspace unmounts the calendar', async () => {
   localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
   const booking = deferred();
   vi.mocked(adminFetch).mockImplementation((url) => url.includes('/customers/')
     ? booking.promise : Promise.resolve(schedulePayload('2026-09-30', 'Sample visit')));
-  const page = (tab) => <MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30&customer=a&book=1']}>
-    <DispatchPageV2 activeTab={tab} />
+  function Where() { return <output>{useLocation().search}</output>; }
+  const page = (shown) => <MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30&customer=a&book=1']}>
+    <Where />{shown && <DispatchPageV2 />}
   </MemoryRouter>;
-  const { rerender } = render(page('board'));
+  const { rerender } = render(page(true));
   await waitFor(() => expect(adminFetch.mock.calls.some(([url]) => url.includes('/customers/'))).toBe(true));
-  rerender(page('protocols'));
+  rerender(page(false));
   await act(async () => { booking.resolve({ customer: { id: 'a' } }); });
-  await screen.findByText('Protocol library');
-  expect(screen.queryByRole('dialog')).toBeNull();
-});
-
-it('keeps a delayed sync result off a different day', async () => {
-  localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
-  vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
-  const sync = deferred();
-  vi.mocked(fetch).mockImplementation((url) => String(url).includes('/dispatch/sync')
-    ? sync.promise : Promise.resolve({ ok: true, json: async () => ({ alerts: [] }) }));
-  render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}><DispatchPageV2 activeTab="protocols" /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('button', { name: /Sync AI Data/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
-  await act(async () => { sync.resolve({ ok: true, json: async () => ({ message: 'Previous sync result' }) }); });
-  expect(screen.queryByText('Previous sync result')).toBeNull();
-  expect(screen.getByRole('button', { name: /Sync AI Data/ })).toBeEnabled();
+  expect(screen.getByRole('status')).toHaveTextContent('?date=2026-09-30&customer=a&book=1');
 });
 
 it.each(['customerId', 'customer_id'])('opens Customer 360 from a %s name and keeps appointment actions separate', async (key) => {
@@ -822,7 +776,7 @@ it.each(['customerId', 'customer_id'])('opens Customer 360 from a %s name and ke
     return <output>{location.pathname}{location.search}</output>;
   }
   render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-12']}>
-    <CurrentPath /><DispatchPageV2 activeTab="board" />
+    <CurrentPath /><DispatchPageV2 />
   </MemoryRouter>);
   await screen.findByRole('button', { name: 'Appointment details for Fixture' });
   fireEvent.click(screen.getByRole('button', { name: 'Open customer' }));
@@ -834,7 +788,7 @@ it('opens appointment details separately without navigating to the customer', as
   localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'sample', role: 'admin' }));
   const visit = { ...enabledStandalone, customerId: 'fixture', customerName: 'Fixture' };
   vi.mocked(adminFetch).mockResolvedValue({ ...schedulePayload('2026-09-12'), services: [visit] });
-  render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-12']}><DispatchPageV2 /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'Appointment details for Fixture' }));
   expect(await screen.findByText('Complete details unlinked')).toBeInTheDocument();
 });
@@ -843,7 +797,7 @@ it('keeps technicians in the schedule sidebar without office visit buttons', asy
   localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'sample', role: 'technician' }));
   const visit = { ...enabledStandalone, customer_id: 'tech-customer', customerName: 'Tech fixture' };
   vi.mocked(adminFetch).mockResolvedValue({ ...schedulePayload('2026-09-12'), services: [visit] });
-  render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-12']}><DispatchPageV2 /></MemoryRouter>);
   await screen.findByText('Schedule visits Tech fixture');
   expect(screen.queryByRole('button', { name: /Appointment details for/ })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Open customer' }));
@@ -866,7 +820,7 @@ it.each([
     return <output>{location.pathname}{location.search}</output>;
   }
   render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-12']}>
-    <CurrentPath /><DispatchPageV2 activeTab="board" />
+    <CurrentPath /><DispatchPageV2 />
   </MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'List' }));
   const name = await screen.findByText('List fixture');
@@ -890,7 +844,7 @@ it('shows the last copy of today with its visits, says it is held, and reports a
   localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'sample', role: 'admin' }));
   vi.stubGlobal('innerWidth', 390);
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
-  const show = () => render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  const show = () => render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}><DispatchPageV2 /></MemoryRouter>);
   const isDay = (url) => url.includes('/schedule?');
   vi.mocked(adminFetch).mockImplementation(async (url) => isDay(url) ? schedulePayload('2026-09-30', 'Old Fixture') : {});
   const first = show();
@@ -919,7 +873,7 @@ it('swipes to the next day on a phone, whose list loaded ahead, and asks the ser
     asked.push(date);
     return { date, services: [{ id: date, customerName: `Fixture ${date}`, status: 'confirmed' }], technicians: [] };
   });
-  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 /></MemoryRouter>);
   const visit = await screen.findByRole('button', { name: 'Open mobile Fixture 2026-10-14' });
   await waitFor(() => expect(asked).toEqual(['2026-10-14', '2026-10-15', '2026-10-13']), { timeout: 3000 });
   fireEvent.touchStart(visit, { touches: [{ clientX: 300, clientY: 300 }] });

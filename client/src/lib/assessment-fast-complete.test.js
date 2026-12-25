@@ -57,7 +57,7 @@ describe("assessment Fast Complete routing (GATE_ASSESSMENT_FAST_COMPLETE)", () 
     expect(fastCompleteSheetFor(assessment(overrides))).not.toBe("assessment");
   });
 
-  it("a row with no propertyId key (the mobile week list) stays on the full form", () => {
+  it("a row with no propertyId key stays on the full form", () => {
     const { propertyId: _omit, ...weekRow } = assessment();
     expect(isAssessmentFastCompleteEligible(weekRow)).toBe(true);
     expect(shouldOpenAssessmentFastComplete(weekRow)).toBe(false);

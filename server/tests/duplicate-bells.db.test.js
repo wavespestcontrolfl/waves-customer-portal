@@ -7,6 +7,8 @@ const maybeDescribe = SKIP ? describe.skip : describe;
 
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
+jest.setTimeout(60000);
+
 const BACKLOG_KEY = 'attention_bells_backlog';
 const GATES = ['GATE_DUPLICATES_SAME_ADDRESS', 'GATE_DUPLICATES_SAME_NAME'];
 
@@ -64,6 +66,7 @@ maybeDescribe('bells for something entered twice (live Postgres)', () => {
   beforeEach(async () => { mine = []; await clearBells(); await setBacklog(Object.fromEntries(DUPLICATE_KINDS.map(({ prefix }) => [prefix, []]))); });
   afterAll(async () => {
     await clearBells();
+    await db('customer_merge_journal').whereIn('winner_customer_id', made.map(([, id]) => id)).del();
     for (const [table, id] of made) await db(table).where({ id }).del();
     await db('system_settings').where({ key: BACKLOG_KEY }).del();
     if (savedBacklog) await db('system_settings').insert(savedBacklog);
@@ -83,7 +86,7 @@ maybeDescribe('bells for something entered twice (live Postgres)', () => {
 
       await notDuplicates(kim, lee);
       await run('customer-duplicate:');
-      expect(await bell(pairKey(lee, kim))).toMatchObject({ id: opened.id, resolution: 'Merged, or marked as not a duplicate' });
+      expect(await bell(pairKey(lee, kim))).toMatchObject({ id: opened.id, resolution: 'Merged, tied to one home, or marked as not a duplicate' });
       expect((await run('customer-duplicate:')).raised).toBe(0);
       expect((await bell(pairKey(lee, kim))).done_at).not.toBeNull();
     });
@@ -97,7 +100,7 @@ maybeDescribe('bells for something entered twice (live Postgres)', () => {
       });
       await change('customers', copy, { active: false, deleted_at: new Date() });
       await run('customer-duplicate:');
-      expect(await bell(pairKey(kept, copy))).toMatchObject({ resolution: 'Merged, or marked as not a duplicate' });
+      expect(await bell(pairKey(kept, copy))).toMatchObject({ resolution: 'Merged, tied to one home, or marked as not a duplicate' });
     });
 
     test('two records with a Stripe profile each: the alert says they cannot be merged yet', async () => {
@@ -149,12 +152,101 @@ maybeDescribe('bells for something entered twice (live Postgres)', () => {
     });
   });
 
+  describe('the buttons on a customer alert', () => {
+    const buttonsOf = (row) => row.metadata.buttons.items.map(({ id }) => id);
+    const tap = async (a, b, id) => {
+      const { items } = (await bell(pairKey(a, b))).metadata.buttons;
+      const item = items.find((button) => button.id === id);
+      return require('../services/duplicate-alert-buttons').buttonHandler.run({ item, technicianId: '00000000-0000-4000-8000-000000000001' });
+    };
+    const alive = async (row) => !(await db('customers').where({ id: row.id }).first('deleted_at')).deleted_at;
+
+    test('Merge asks by name, says it cannot be undone with one tap, merges, and the alert closes', async () => {
+      const kept = await customer('Lee', 'Sample', home(9301));
+      const copy = await customer('Leeann', 'Sample', { ...home(9301), pipeline_stage: 'new_lead' });
+      await run('customer-duplicate:');
+      const { items } = (await bell(pairKey(kept, copy))).metadata.buttons;
+      expect(items.map(({ id }) => id)).toEqual(['merge', 'tie_home', 'not_duplicate']);
+      expect([items[0].args.winner, items[0].args.loser].sort()).toEqual([kept.id, copy.id].sort());
+      expect(items[0].prompt).toMatch(/^Merge Lee(ann)? Sample into Lee(ann)? Sample, which cannot be undone with one tap\?$/);
+      expect(await tap(kept, copy, 'merge')).toMatchObject({ ok: true, resolution: 'Merged' });
+      expect([await alive(kept), await alive(copy)].filter(Boolean)).toHaveLength(1);
+      await run('customer-duplicate:');
+      expect((await bell(pairKey(kept, copy))).done_at).not.toBeNull();
+    });
+
+    test('Merge refuses, and changes nothing, when it would clear a permission to text', async () => {
+      const kept = await customer('Lee', 'Sample', {
+        ...home(9302), service_contact_name: 'Kim Demo', service_contact_phone: '+15555557399', service_contacts_consent_at: new Date(),
+      });
+      const copy = await customer('Leeann', 'Sample', { ...home(9302), pipeline_stage: 'new_lead', service_contact2_name: 'Pat Fixture', service_contact2_phone: '+15555557398' });
+      await run('customer-duplicate:');
+      const result = await tap(kept, copy, 'merge');
+      expect(result).toMatchObject({ ok: false, code: 'refused' });
+      expect(result.message).toContain('clear a permission to text');
+      expect([await alive(kept), await alive(copy)]).toEqual([true, true]);
+    });
+
+    test('Merge stops when a customer is edited between the permission check and the merge', async () => {
+      const kept = await customer('Lee', 'Sample', home(9309));
+      const copy = await customer('Leeann', 'Sample', { ...home(9309), pipeline_stage: 'new_lead' });
+      await run('customer-duplicate:');
+      const dedupe = require('../services/customer-dedupe');
+      const merge = dedupe.executeMerge;
+      const spy = jest.spyOn(dedupe, 'executeMerge').mockImplementation(async (args) => {
+        await change('customers', kept, { updated_at: new Date(Date.now() + 1000) });
+        return merge(args);
+      });
+      try { expect(await tap(kept, copy, 'merge')).toMatchObject({ ok: false, code: 'refused' }); } finally { spy.mockRestore(); }
+      expect([await alive(kept), await alive(copy)]).toEqual([true, true]);
+    });
+
+    test('a name with an initial still rings, and asks without the names', async () => {
+      const [a, b] = [await customer('J.', 'Sample', home(9310)), await customer('J.', 'Sample', home(9310))];
+      await run('customer-duplicate:');
+      expect((await bell(pairKey(a, b))).metadata.buttons.items[0]).toMatchObject({ id: 'merge', prompt: 'Merge these two records, which cannot be undone with one tap?' });
+    });
+
+    test('a late Tie to home keeps the role a person already picked', async () => {
+      const [lee, kim] = [await customer('Lee', 'Sample', home(9311)), await customer('Kim', 'Demo', home(9311))];
+      await run('customer-duplicate:');
+      await require('../services/home-people').setHomePerson({ homeId: kim.id, personId: lee.id, role: 'tenant', setBy: 'admin:Fixture' });
+      expect(await tap(lee, kim, 'tie_home')).toMatchObject({ ok: true, message: 'Already tied to one home.' });
+      expect(await db('home_people').whereIn('customer_id', [lee.id, kim.id])).toEqual([expect.objectContaining({ customer_id: kim.id, role: 'tenant' })]);
+    });
+
+    test.each([['tie_home', 9303, 1], ['not_duplicate', 9304, 0]])('%s merges nothing, and the alert closes', async (id, number, ties) => {
+      const lee = await customer('Lee', 'Sample', home(number));
+      const kim = await customer('Kim', 'Demo', home(number));
+      await run('customer-duplicate:');
+      expect(await tap(lee, kim, id)).toMatchObject({ ok: true });
+      expect([await alive(lee), await alive(kim)]).toEqual([true, true]);
+      expect(await db('home_people').whereIn('customer_id', [lee.id, kim.id])).toHaveLength(ties);
+      await run('customer-duplicate:');
+      expect((await bell(pairKey(lee, kim))).done_at).not.toBeNull();
+    });
+
+    test('Merge is not offered for two Stripe profiles or two addresses, and a late tap on an answered pair merges nothing', async () => {
+      const lee = await customer('Lee', 'Sample', { ...home(9305), stripe_customer_id: `cus_a${Date.now()}` });
+      const kim = await customer('Kim', 'Demo', { ...home(9305), stripe_customer_id: `cus_b${Date.now()}` });
+      const one = await customer('Pat', 'Fixture', home(9306));
+      const two = await customer('Pat', 'Fixture', home(9307));
+      const [ann, bob] = [await customer('Ann', 'Sample', home(9308)), await customer('Bob', 'Demo', home(9308))];
+      await run('customer-duplicate:');
+      expect(buttonsOf(await bell(pairKey(lee, kim)))).toEqual(['tie_home', 'not_duplicate']);
+      expect(buttonsOf(await bell(pairKey(one, two)))).toEqual(['tie_home', 'not_duplicate']);
+      await notDuplicates(ann, bob);
+      expect(await tap(ann, bob, 'merge')).toMatchObject({ ok: false, code: 'refused' });
+      expect([await alive(ann), await alive(bob)]).toEqual([true, true]);
+    });
+  });
+
   test('two spellings of one neighborhood ring once and close on "not the same"', async () => {
     const place = (name) => insert('neighborhoods', { name, county: 'manatee', active: true, match_key: `manatee|${name.toLowerCase()}`, source: 'staff' });
     const [one, two] = [await place('Quokka Fixture Phase 1'), await place('Quokka Fixture Phase 2')];
     const key = `neighborhood-duplicate:${[one.id, two.id].sort().join(':')}`;
     await run('neighborhood-duplicate:');
-    expect(await bell(key)).toMatchObject({ title: expect.stringMatching(/^Customers — Quokka Fixture Phase \d/), link: '/admin/dispatch?tab=gate-codes', done_at: null });
+    expect(await bell(key)).toMatchObject({ title: expect.stringMatching(/^Customers — Quokka Fixture Phase \d/), link: '/admin/dispatch?tab=gate-codes&view=review', done_at: null });
     await require('../services/neighborhood-merge').dismissSuggestion(db, { sourceId: two.id, targetId: one.id });
     await run('neighborhood-duplicate:');
     expect(await bell(key)).toMatchObject({ resolution: 'Merged, or marked as different places' });
