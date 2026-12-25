@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { FieldDocumentBody, FieldFooter, FieldMasthead, FieldTitle } from '../FieldDocument';
 import { etDatetimeLocalValue } from '../../lib/timezone';
 import SheetRows, { OpenRow, RowCard } from '../protocols/SheetRows';
-import { ActionFeedback, Button, Checkbox, Field, Input, Select, Switch } from '../ui';
+import { ActionFeedback, Button, Checkbox, Field, Input, Select, Switch, cn } from '../ui';
 import DocumentRecord from './DocumentRecord';
 import { FormCard, SignatureName } from './FormParts';
 import { dateLabel, downloadPdfBlob, request, reviewLabel, signedNameValid } from './common';
@@ -85,8 +85,24 @@ function ReadOnly({ inForce, onVersion }) {
   );
 }
 
-function DocumentRows({ document, version, versions, sections, manage, busy, onVersion, onRequired }) {
+function SectionLinks({ sections, className }) {
+  return (
+    <nav aria-label="Sections" className={cn('flex px-4', className)}>
+      {sections.map(({ id, number, title }) => <a key={id} href={`#${id}`} className="inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-2 u-focus-ring">{number}. {title}</a>)}
+    </nav>
+  );
+}
+
+// Up to eight sections are links right away. A longer list would push the document off the screen, so one row opens it.
+function SectionRow({ sections }) {
   const [listed, setListed] = useState(false);
+  if (sections.length <= 8) {
+    return <li className="border-t border-hairline border-zinc-200 py-1 first:border-t-0"><SectionLinks sections={sections} className="flex-wrap gap-x-4" /></li>;
+  }
+  return <OpenRow name="Sections" expanded={listed} onOpen={() => setListed(!listed)}><SectionLinks sections={sections} className="flex-col pb-2" /></OpenRow>;
+}
+
+function DocumentRows({ document, version, versions, sections, manage, busy, onVersion, onRequired }) {
   return (
     <RowCard>
       {versions.length > 1 && (
@@ -96,11 +112,7 @@ function DocumentRows({ document, version, versions, sections, manage, busy, onV
           </Select></Field>
         </li>
       )}
-      <OpenRow name="Sections" expanded={listed} onOpen={() => setListed(!listed)}>
-        <nav aria-label="Sections" className="flex flex-col px-4 pb-2">
-          {sections.map(({ id, number, title }) => <a key={id} href={`#${id}`} className="inline-flex min-h-11 items-center text-zinc-900 u-focus-ring">{number}. {title}</a>)}
-        </nav>
-      </OpenRow>
+      <SectionRow sections={sections} />
       {manage && <OpenRow name="Required at onboarding"
         action={<Switch aria-label="Required at onboarding" disabled={busy} checked={document.onboarding_required === true} onChange={onRequired} />} />}
     </RowCard>

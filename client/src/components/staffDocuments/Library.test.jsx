@@ -63,7 +63,6 @@ test('the authored procedure uses Field presentation while staff controls remain
   detail.version.content_hash = 'a'.repeat(64); detail.version.effective_at = '2020-01-01T12:00:00Z'; detail.current_version_id = 'v1';
   const { container } = render(<DocumentReader {...props(detail)} />);
   const authored = container.querySelector('.staff-document-reader-body');
-  fireEvent.click(screen.getByRole('button', { name: 'Sections' }));
   const clauseNav = screen.getByRole('navigation', { name: 'Sections' });
   expect(clauseNav.querySelector('a').getAttribute('href')).toBe('#scope');
   expect(authored).toHaveTextContent('Waves Pest Control');
@@ -77,6 +76,19 @@ test('the authored procedure uses Field presentation while staff controls remain
   // One version: nothing to choose from.
   expect(screen.queryByLabelText('Version')).not.toBeInTheDocument();
   expect(screen.getByAltText('Waves Pest Control')).toBeInTheDocument();
+});
+
+test('the sections of a short document are links at once; a long one lists them behind one row', () => {
+  const sections = (count) => Array.from({ length: count }, (_, i) => ({ id: `s${i + 1}`, number: i + 1, title: `Part ${i + 1}`, html: '<p>Text</p>' }));
+  const issued = (count) => { const detail = draft(); detail.version.content_hash = 'issued'; detail.current_version_id = 'v1'; detail.rendered.sections = sections(count); return detail; };
+  const links = () => screen.getAllByRole('link').map((link) => link.getAttribute('href'));
+  const { rerender } = render(<DocumentReader {...props(issued(8))} />);
+  expect(links()).toEqual(['#s1', '#s2', '#s3', '#s4', '#s5', '#s6', '#s7', '#s8']);
+  expect(screen.queryByRole('button', { name: 'Sections' })).not.toBeInTheDocument();
+  rerender(<DocumentReader {...props(issued(9))} />);
+  expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Sections' }));
+  expect(links()).toHaveLength(9);
 });
 
 test('historical policies retain acknowledgment exports and cannot accept a new signature', () => {
@@ -227,7 +239,7 @@ test('what is still to sign comes first and once, then each kind of document, an
 
   fireEvent.click(screen.getByRole('button', { name: 'Sign Employee handbook' }));
   await waitFor(() => expect(paths()).toContain('/handbook?version=handbook-v1'));
-  expect(await screen.findByRole('button', { name: 'Sections' })).toBeInTheDocument();
+  expect(await screen.findByRole('navigation', { name: 'Sections' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Spill response' }));
   await waitFor(() => expect(paths()).toContain('/spill?version=spill-v1'));
