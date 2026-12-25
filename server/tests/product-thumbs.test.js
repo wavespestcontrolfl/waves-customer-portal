@@ -18,7 +18,7 @@ test.each([
 ])('%s shows %s', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
 
 test.each([
-  ['ALOFT LC G INSECTICIDE', 'aloft-lc-g'], ['Artavia 2 SC (Azoxy)', 'artavia-2-sc'], ['Atticus Talak 7.9 F', 'talak-7-9-f'],
+  ['ALOFT LC G INSECTICIDE', 'aloft-lc-g'], ['Artavia 2 SC (Azoxy)', 'artavia-2-sc'], ['Atticus Talak 7.9 F', 'talak-7-9-f'], ['Atticus Talak', 'talak-7-9-f'], ['Tekko Trio', 'tekko-trio'],
   ['Bifen XTS', 'bifen-xts'], ['Delta Dust', 'delta-dust'], ['Adjourn SC', 'adjourn-sc'], ['Atticus Gunner', 'gunner'],
   ['BRANDT Indicate 5', 'indicate-5'], ['Conserve SC', 'conserve-sc'], ['Cyper TC', 'cyper-tc'],
   ['Dylox 420 SL T&O Insecticide', 'dylox-420-sl'], ['Endurant PR Turf Colorant', 'endurant-pr'],
@@ -167,7 +167,7 @@ test.each([
   'TriStar 30 SG', 'AzProp G Select', 'Azoxy D Select', 'Surf-AC 820', 'Turflon Ester', 'Alligare Triclopyr 3', 'DiPel DF', 'Vulcan Black Nitrile Gloves (box)',
 ])('%s stays without a picture', (name) => { expect(productThumb(name)).toBeNull(); });
 
-test.each(['Acelepryn G', 'Dismiss South', 'Atticus Talak', 'Termidor HE', '', null])('%s has no picture', (name) => {
+test.each(['Acelepryn G', 'Dismiss South', 'Termidor HE', '', null])('%s has no picture', (name) => {
   expect(productThumb(name)).toBeNull();
 });
 
