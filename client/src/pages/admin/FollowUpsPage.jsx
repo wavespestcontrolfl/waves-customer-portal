@@ -7,9 +7,11 @@ import { withOfficeFields } from '../../components/schedule/useHydratedOfficeSer
 import { ActionFeedback, UiSurface } from '../../components/ui';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { adminFetch } from '../../utils/admin-fetch';
-import { HeldVisits, MissedBookings, QuotesToSend, StuckCharges, VisitsToBill, VisitsToClose } from './followUps/FollowUpLists';
+import { FollowUpsToBook, HeldVisits, MissedBookings, QuotesToSend, StuckCharges, VisitsToBill, VisitsToClose } from './followUps/FollowUpLists';
+import openAlerts from './followUps/openAlerts';
 import openVisits from './followUps/openVisits';
 import useOfficeList, { readPages } from './followUps/useOfficeList';
+import useRowActions from './followUps/useRowActions';
 
 const RescheduleModal = withOfficeFields(lazyPanel(
   () => import('./SchedulePage').then((m) => ({ default: m.RescheduleModal })),
@@ -19,6 +21,7 @@ const RescheduleModal = withOfficeFields(lazyPanel(
 const REFRESH_MS = 120000;
 const askVisits = () => readPages('/admin/command-center/stale-visits', ['visits']);
 const askMoney = () => readPages('/admin/schedule/forgotten-money', ['stuckOnSite', 'droppedBookings', 'forgottenQuotes']);
+const askAlerts = () => readPages('/admin/dispatch/alerts', ['alerts']);
 // Holds can be switched off on the server: then there is no such list, and nothing failed.
 const askHeld = () => adminFetch('/admin/schedule/on-hold').catch((error) => {
   if (error.details?.enabled === false) return { visits: [] };
@@ -26,68 +29,53 @@ const askHeld = () => adminFetch('/admin/schedule/on-hold').catch((error) => {
 });
 
 const toMove = (row) => ({
-  id: row.id, customerId: row.customerId, customerName: row.customerName, serviceType: row.serviceType,
-  scheduledDate: row.scheduledDate, windowStart: row.windowStart, windowEnd: row.windowEnd,
+  id: row.id, customerId: row.customerId, customerName: row.customerName || row.name, serviceType: row.serviceType || row.service,
+  scheduledDate: row.scheduledDate || row.day, windowStart: row.windowStart, windowEnd: row.windowEnd,
   technicianId: row.technicianId, estimatedDuration: row.estimatedDuration, heldAt: row.heldAt,
 });
 
 // What did not load, each with the list to ask again.
-function notLoaded({ visits, money, held }) {
+function notLoaded({ visits, alerts, money, held }) {
   return [
     [visits.failed, visits.data ? 'Open visits are not up to date.' : 'Open visits did not load.', visits],
     [visits.data?.invoiceStatusUnavailable, 'Invoices did not load.', visits],
     [visits.data?.unbilledCompletedError, visits.data?.unbilledCompletedError, visits],
     [visits.data?.ambiguousChargesError, visits.data?.ambiguousChargesError, visits],
+    [alerts.failed, alerts.data ? 'Follow-ups to book are not up to date.' : 'Follow-ups to book did not load.', alerts],
     [money.failed, money.data ? 'Missed bookings and quotes are not up to date.' : 'Missed bookings and quotes did not load.', money],
     [held.failed, held.data ? 'Visits on hold are not up to date.' : 'Visits on hold did not load.', held],
   ].filter(([failed]) => failed);
 }
 
-function useRelease(onReleased) {
-  const [busyId, setBusyId] = useState(null);
-  const [failed, setFailed] = useState(null);
-  const release = async ({ id }) => {
-    setBusyId(id);
-    setFailed(null);
-    try {
-      await adminFetch(`/admin/schedule/${id}/hold/release`, { method: 'POST', body: JSON.stringify({}) });
-      await onReleased();
-    } catch (error) {
-      setFailed({ id, message: error.status ? error.message : 'Check your connection and try again.' });
-    } finally {
-      setBusyId(null);
-    }
-  };
-  return { busyId, failed, release };
-}
-
-function Lists({ visits, money, held, onMove, onChanged }) {
-  const { busyId, failed, release } = useRelease(onChanged);
-  const { recent, older } = openVisits(visits.data || {}, money.data || {});
+function Lists({ visits, alerts, money, held, onMove, onChanged }) {
+  const act = useRowActions(onChanged);
+  const { flagged, toBook } = openAlerts(alerts.data || {});
+  const { recent, older } = openVisits(visits.data || {}, money.data || {}, flagged);
   const { droppedBookings = [], forgottenQuotes = [] } = money.data || {};
   const { unbilledCompleted = [], ambiguousCharges = [] } = visits.data || {};
   const heldRows = held.data?.visits || [];
-  const failures = notLoaded({ visits, money, held });
-  const any = [recent, older, heldRows, droppedBookings, forgottenQuotes, unbilledCompleted, ambiguousCharges, failures].some((rows) => rows.length);
+  const failures = notLoaded({ visits, alerts, money, held });
+  const any = [recent, older, toBook, heldRows, droppedBookings, forgottenQuotes, unbilledCompleted, ambiguousCharges, failures].some((rows) => rows.length);
   if (!any) return <ActionFeedback>Nothing to follow up.</ActionFeedback>;
   return (
     <>
       {failures.map(([, text, list]) => <ActionFeedback key={text} error onRetry={list.read} className="mb-4">{text}</ActionFeedback>)}
       <div className="lg:columns-2 lg:gap-6">
-        <VisitsToClose title="Not closed out" rows={recent} />
-        <HeldVisits rows={heldRows} busyId={busyId} failed={failed} onMove={onMove} onRelease={release} />
+        <VisitsToClose title="Not closed out" rows={recent} act={act} onMove={onMove} />
+        <FollowUpsToBook rows={toBook} act={act} />
+        <HeldVisits rows={heldRows} act={act} onMove={onMove} />
         <MissedBookings rows={droppedBookings} />
         <QuotesToSend rows={forgottenQuotes} />
         <VisitsToBill rows={unbilledCompleted} />
         <StuckCharges rows={ambiguousCharges} />
-        <VisitsToClose title="Older, not closed out" rows={older} />
+        <VisitsToClose title="Older, not closed out" rows={older} act={act} onMove={onMove} />
       </div>
     </>
   );
 }
 
 export default function FollowUpsPage() {
-  const lists = { visits: useOfficeList(askVisits), money: useOfficeList(askMoney), held: useOfficeList(askHeld) };
+  const lists = { visits: useOfficeList(askVisits), alerts: useOfficeList(askAlerts), money: useOfficeList(askMoney), held: useOfficeList(askHeld) };
   const refresh = () => Promise.all(Object.values(lists).map((list) => list.read()));
   useVisiblePageRefresh(refresh, { intervalMs: REFRESH_MS });
   const [moving, setMoving] = useState(null);

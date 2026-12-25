@@ -23,6 +23,7 @@ vi.mock('./SchedulePage', () => ({
 const VISITS = '/admin/command-center/stale-visits';
 const MONEY = '/admin/schedule/forgotten-money';
 const HELD = '/admin/schedule/on-hold';
+const ALERTS = '/admin/dispatch/alerts';
 
 const late = (id, name, day, over = {}) => ({
   id: `${id}_stale_visit`, sourceRecordId: id, href: `/admin/dispatch?tab=schedule&date=${day}&appointment=${id}`,
@@ -38,13 +39,28 @@ const heldVisit = (id, name, day, over = {}) => ({
   technicianId: 't1', estimatedDuration: 45, heldAt: '2026-12-23T15:00:00Z', holdNote: null, daysOnHold: 2, cancelRisk: false, ...over,
 });
 
+// An open alert as the list answers it: a column date is a time stamp there, and a time has its seconds.
+const alert = (id, type, name, day, over = {}, payload = {}) => {
+  const [first, last] = name.split(' ');
+  return {
+    id, type, severity: 'info', tech_id: 't1', job_id: `v-${id}`, tech_name: 'Tech One', customer_first_name: first, customer_last_name: last,
+    customer_id: `c-${id}`, job_status: 'completed', service_type: 'Cockroach Treatment', scheduled_date: `${day}T00:00:00.000Z`,
+    window_start: '09:00:00', window_end: '10:30:00', created_at: `${day}T22:00:00Z`, resolved_at: null, payload, ...over,
+  };
+};
+const flagged = (id, name, day, over = {}, payload = {}) => alert(id, 'visit_not_closed_out', name, day,
+  { job_status: 'confirmed', service_type: 'Quarterly Pest Control', severity: 'warn', ...over },
+  { source: 'missed_appointment_check', log_id: `log-${id}`, scheduled_date: day, miss_confirmed: false, ...payload });
+const followUp = (id, name, day, due, over = {}, payload = {}) => alert(id, 'follow_up_needed', name, day, { followup_due: due, followup_settled: null, ...over }, payload);
+
 const nothing = () => ({
   [VISITS]: { visits: [], reviewWindowDays: 7, unbilledCompleted: [], ambiguousCharges: [] },
   [MONEY]: { summary: {}, stuckOnSite: [], droppedBookings: [], forgottenQuotes: [] },
   [HELD]: { enabled: true, visits: [] },
+  [ALERTS]: { alerts: [], total: 0 },
 });
 let answers;
-let release;
+let write;
 
 function Where() {
   const { pathname, search, hash } = useLocation();
@@ -54,14 +70,19 @@ function Where() {
 const open = () => render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&view=follow-ups']}><FollowUpsPage /><Where /></MemoryRouter>);
 const section = (name) => screen.getByRole('region', { name });
 const rowsOf = (name) => within(section(name)).getAllByRole('listitem').map((row) => row.textContent);
+const buttonsIn = (name) => within(section(name)).queryAllByRole('button').map((button) => button.getAttribute('aria-label'));
+const linkTo = (name) => {
+  const url = new URL(screen.getByRole('link', { name }).getAttribute('href'), 'https://staff.example');
+  return [url.pathname, Object.fromEntries(url.searchParams)];
+};
 const asked = (path) => adminFetch.mock.calls.filter(([url]) => url.split('?')[0] === path).length;
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-25T15:00:00Z'), toFake: ['Date'] });
   answers = nothing();
-  release = vi.fn(async () => ({ success: true }));
+  write = vi.fn(async () => ({ success: true }));
   adminFetch.mockReset().mockImplementation(async (url, options) => {
-    if (options?.method === 'POST') return release(url);
+    if (options?.method) return write(`${options.method} ${url}`, JSON.parse(options.body || '{}'));
     const [path] = url.split('?');
     const answer = typeof answers[path] === 'function' ? answers[path](url) : answers[path];
     if (answer instanceof Error) throw answer;
@@ -134,7 +155,7 @@ describe('Follow-ups', () => {
     answers[HELD].visits = [heldVisit('h2', 'Past Sample', '2026-12-24')];
     fireEvent.click(screen.getByRole('button', { name: 'Release Ahead Sample' }));
     await waitFor(() => expect(screen.queryByText('Ahead Sample')).toBeNull());
-    expect(release).toHaveBeenCalledWith('/admin/schedule/h1/hold/release');
+    expect(write.mock.calls).toEqual([['POST /admin/schedule/h1/hold/release', {}]]);
     expect(screen.getByText('Past Sample')).toBeVisible();
   });
 
@@ -143,7 +164,7 @@ describe('Follow-ups', () => {
     ['a lost connection in plain words', new TypeError('Failed to fetch'), 'Check your connection and try again.'],
   ])('says %s in the row that was tapped', async (_what, error, words) => {
     answers[HELD].visits = [heldVisit('h1', 'Ahead Sample', '2026-12-29'), heldVisit('h2', 'Other Sample', '2026-12-30')];
-    release.mockRejectedValue(error);
+    write.mockRejectedValue(error);
     open();
     fireEvent.click(await screen.findByRole('button', { name: 'Release Ahead Sample' }));
     const said = await screen.findByRole('alert');
@@ -216,5 +237,148 @@ describe('Follow-ups', () => {
     expect(screen.getByRole('alert').textContent).toBe('Invoices did not load.Retry');
     expect(within(section('Older, not closed out')).getAllByRole('listitem')).toHaveLength(230);
     expect(adminFetch.mock.calls.map(([url]) => url).filter((url) => url.startsWith(VISITS))).toEqual([`${VISITS}?limit=200&offset=0`, `${VISITS}?limit=200&offset=200`]);
+  });
+
+  describe('a visit the evening check found open', () => {
+    it('is the same row as in the other lists, with Missed under Close; today\'s stands there too', async () => {
+      answers[VISITS].visits = [late('v-a', 'Sam Sample', '2026-12-22'), late('v-z', 'No Flag', '2026-12-21')];
+      answers[ALERTS].alerts = [
+        flagged('a', 'Sam Sample', '2026-12-22'),
+        flagged('b', 'Kim Sample', '2026-12-25', { job_status: 'on_site', unbilled_arrived_amount: 135 }),
+        // Closed a minute ago: nothing is left to do.
+        flagged('c', 'Done Sample', '2026-12-24', { job_status: 'completed' }),
+      ];
+      open();
+      await screen.findByText('Kim Sample');
+      expect(rowsOf('Not closed out')).toEqual([
+        'Kim SampleQuarterly Pest ControlToday, Tech One, on site, $135.00CloseMissed',
+        'Sam SampleQuarterly Pest ControlDec 22, Tech OneCloseMissed',
+        'No FlagQuarterly Pest ControlDec 21, Tech OneClose',
+      ]);
+      expect(linkTo('Close Kim Sample')).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-25', completeService: 'v-b' }]);
+      expect(linkTo(/^Kim Sample/)).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-25', appointment: 'v-b' }]);
+    });
+
+    it('Missed says so in the row, which then moves in the usual pop-up; Undo takes it back', async () => {
+      answers[ALERTS].alerts = [flagged('a', 'Sam Sample', '2026-12-24')];
+      open();
+      answers[ALERTS] = { alerts: [flagged('a', 'Sam Sample', '2026-12-24', {}, { miss_confirmed: true })] };
+      fireEvent.click(await screen.findByRole('button', { name: 'Missed Sam Sample' }));
+      expect(await screen.findByRole('button', { name: 'Undo Sam Sample' })).toBeVisible();
+      expect(rowsOf('Not closed out')).toEqual(['Sam SampleQuarterly Pest ControlYesterday, Tech OneMissedMoveUndo']);
+      fireEvent.click(screen.getByRole('button', { name: 'Move Sam Sample' }));
+      expect(await screen.findByText('Sam Sample 2026-12-24 09:00:00')).toBeVisible();
+      answers[ALERTS] = { alerts: [] };
+      fireEvent.click(screen.getByRole('button', { name: 'Undo Sam Sample' }));
+      expect(await screen.findByText('Nothing to follow up.')).toBeVisible();
+      expect(write.mock.calls.map(([call]) => call)).toEqual(['POST /admin/dispatch/not-closed-out/log-a/confirm-miss', 'POST /admin/dispatch/not-closed-out/log-a/dismiss']);
+    });
+
+    it('a no-show is booked again, and Done closes it', async () => {
+      answers[ALERTS].alerts = [flagged('a', 'Sam Sample', '2026-12-23', { job_status: 'no_show' }, { miss_confirmed: true }), flagged('b', 'Pat Sample', '2026-12-22', { job_status: 'no_show' })];
+      open();
+      await screen.findByText('Sam Sample');
+      expect(rowsOf('Not closed out')).toEqual([
+        'Sam SampleQuarterly Pest ControlDec 23, Tech OneNo-showBookDone',
+        // Nobody has said yet whether it was missed.
+        'Pat SampleQuarterly Pest ControlDec 22, Tech OneNo-showBookMissedDone',
+      ]);
+      expect(linkTo('Book Sam Sample')).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-25', book: '1', customer: 'c-a', chooseTime: '1', techId: 't1' }]);
+      fireEvent.click(screen.getByRole('button', { name: 'Done Sam Sample' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Done Pat Sample' }));
+      await waitFor(() => expect(write.mock.calls).toEqual([
+        ['POST /admin/dispatch/not-closed-out/log-a/done', {}],
+        // Done with one that was not missed: the server records just that.
+        ['POST /admin/dispatch/not-closed-out/log-b/dismiss', {}],
+      ]));
+    });
+
+    it('goes when someone else settled it first', async () => {
+      answers[ALERTS].alerts = [flagged('a', 'Sam Sample', '2026-12-24')];
+      write.mockRejectedValue(Object.assign(new Error('This visit was already settled.'), { status: 404 }));
+      open();
+      answers[ALERTS] = { alerts: [] };
+      fireEvent.click(await screen.findByRole('button', { name: 'Missed Sam Sample' }));
+      expect(await screen.findByText('Nothing to follow up.')).toBeVisible();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+  });
+
+  describe('Follow-ups to book', () => {
+    const program = { source: 'typed_completion', followupPolicy: 'alert', followupDays: 14 };
+    const later = followUp('p', 'Pat Sample', '2026-12-16', '2026-12-30', {}, { ...program, suggestedFollowupDate: '2026-12-30' });
+
+    it('lists the ones nobody booked yet, the soonest first, with what the technician wrote', async () => {
+      answers[ALERTS].alerts = [
+        later,
+        followUp('s', 'Sam Sample', '2026-12-10', '2026-12-24', {}, { note: 'Check the attic traps' }),
+        followUp('b', 'Booked Sample', '2026-12-10', '2026-12-24', { followup_settled: 'booked' }),
+        alert('i', 'visit_incomplete', 'Kim Sample', '2026-12-23', {}, { incompleteReason: 'Gate locked', note: 'Back yard not treated' }),
+        // The server could not read when it is due.
+        followUp('n', 'New Sample', '2026-12-24', undefined, { tech_name: null }),
+        alert('c', 'customer_concern', 'Other Sample', '2026-12-23'),
+      ];
+      open();
+      await screen.findByText('Pat Sample');
+      expect(rowsOf('Follow-ups to book')).toEqual([
+        'Kim SampleCockroach TreatmentNot finished Dec 23, Tech OneGate lockedBack yard not treatedBookDone',
+        'Sam SampleCockroach TreatmentDue yesterday, Tech OneCheck the attic trapsBookDone',
+        'New SampleCockroach TreatmentVisit was yesterdayBookDone',
+        'Pat SampleCockroach TreatmentDue Dec 30, Tech OneBookDone',
+      ]);
+      expect(linkTo(/^Pat Sample/)).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-16', appointment: 'v-p' }]);
+    });
+
+    it('books the one the closeout offered in one tap, and shows the visit', async () => {
+      answers[ALERTS].alerts = [later];
+      write.mockResolvedValue({ success: true, alreadyScheduled: false, appointment: { id: 'new-1', scheduledDate: '2026-12-30', status: 'pending' } });
+      open();
+      fireEvent.click(await screen.findByRole('button', { name: 'Book Pat Sample' }));
+      await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/admin/dispatch?tab=schedule&date=2026-12-30&appointment=new-1'));
+      expect(write.mock.calls).toEqual([['POST /admin/dispatch/v-p/schedule-followup', { date: '2026-12-30' }]]);
+    });
+
+    it.each([
+      ['a refusal', Object.assign(new Error('Book this follow-up with a valid window.'), { status: 409, code: 'followup_window_invalid' }), true],
+      ['money on its way', Object.assign(new Error('Wait for settlement.'), { status: 409, code: 'followup_prior_invoice_pending_settlement' }), false],
+      ['a lost connection', new TypeError('Failed to fetch'), false],
+    ])('says why after %s; only a refusal leaves the usual form', async (_what, error, form) => {
+      answers[ALERTS].alerts = [later];
+      write.mockRejectedValue(error);
+      open();
+      fireEvent.click(await screen.findByRole('button', { name: 'Book Pat Sample' }));
+      expect((await screen.findByRole('alert')).textContent).toBe(error.status ? error.message : 'Check your connection and try again.');
+      await waitFor(() => expect(buttonsIn('Follow-ups to book')).toEqual(form ? ['Done Pat Sample'] : ['Book Pat Sample', 'Done Pat Sample']));
+      if (form) expect(linkTo('Book Pat Sample')).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-30', book: '1', customer: 'c-p', chooseTime: '1', techId: 't1' }]);
+    });
+
+    it.each([
+      ['a day that is over', '2026-12-24', program],
+      ['a project', '2026-12-30', { ...program, source: 'project_completion' }],
+      ['what a technician asked for', '2026-12-30', { note: 'Look again' }],
+    ])('opens the usual form for %s', async (_what, due, payload) => {
+      answers[ALERTS].alerts = [followUp('s', 'Sam Sample', '2026-12-10', due, {}, { ...payload, ...(payload.followupPolicy && { suggestedFollowupDate: due }) })];
+      open();
+      await screen.findByText('Sam Sample');
+      expect(linkTo('Book Sam Sample')[1]).toMatchObject({ book: '1', customer: 'c-s', date: due < '2026-12-25' ? '2026-12-25' : due });
+      expect(buttonsIn('Follow-ups to book')).toEqual(['Done Sam Sample']);
+    });
+
+    it('Done takes it off the list', async () => {
+      answers[ALERTS].alerts = [later];
+      open();
+      await screen.findByText('Pat Sample');
+      answers[ALERTS] = { alerts: [] };
+      fireEvent.click(screen.getByRole('button', { name: 'Done Pat Sample' }));
+      expect(await screen.findByText('Nothing to follow up.')).toBeVisible();
+      expect(write.mock.calls).toEqual([['PATCH /admin/dispatch/alerts/p/resolve', {}]]);
+    });
+
+    it('says when it did not load', async () => {
+      answers[ALERTS] = new Error('down');
+      open();
+      expect((await screen.findByRole('alert')).textContent).toBe('Follow-ups to book did not load.Retry');
+      expect(screen.queryByText('Nothing to follow up.')).toBeNull();
+    });
   });
 });
