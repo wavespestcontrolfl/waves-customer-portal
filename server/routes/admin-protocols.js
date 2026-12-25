@@ -78,6 +78,7 @@ const { buildTruckCardsPayload } = require('../services/truck-cards-data');
 const {
   listFieldProducts,
   loadFieldProduct,
+  STEP_ID,
   listFieldServices,
   loadFieldServiceDetail,
   pdfFilenameForService,
@@ -2399,6 +2400,9 @@ async function attachMixRateLabelLinks(programData) {
   };
 }
 
+// An SOP is a service's, or a program step's of no service.
+const isSopId = (id) => UUID_RE.test(id) || STEP_ID.test(id);
+
 function validLibrarySelection({ serviceId, month, visit, grass }) {
   return [serviceId, month, visit, grass].every(value => value == null || typeof value === 'string')
     && (visit == null || /^[1-9]\d?$/.test(visit));
@@ -2436,7 +2440,7 @@ async function handleServiceLibraryQuery(req, res, protocols) {
     return true;
   }
   if (pdf === '1' || serviceId != null) {
-    if (!UUID_RE.test(serviceId)) {
+    if (!isSopId(serviceId)) {
       res.status(400).json({ error: 'Valid serviceId is required.' });
       return true;
     }
