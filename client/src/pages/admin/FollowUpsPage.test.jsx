@@ -205,10 +205,15 @@ describe('Follow-ups', () => {
     answers[VISITS] = (url) => {
       const offset = Number(new URLSearchParams(url.split('?')[1]).get('offset'));
       // A row closed meanwhile moves the second page by one, so it starts with a row the first page had.
-      return { reviewWindowDays: 7, visits: all.slice(offset && offset - 1, offset + 200), ...(offset ? {} : { unbilledCompleted: [], ambiguousCharges: [] }) };
+      // The second page could not read its invoices.
+      return {
+        reviewWindowDays: 7, visits: all.slice(offset && offset - 1, offset + 200), invoiceStatusUnavailable: offset > 0,
+        ...(offset ? {} : { unbilledCompleted: [], ambiguousCharges: [] }),
+      };
     };
     open();
     await screen.findByText('Person 229');
+    expect(screen.getByRole('alert').textContent).toBe('Invoices did not load.Retry');
     expect(within(section('Older, not closed out')).getAllByRole('listitem')).toHaveLength(230);
     expect(adminFetch.mock.calls.map(([url]) => url).filter((url) => url.startsWith(VISITS))).toEqual([`${VISITS}?limit=200&offset=0`, `${VISITS}?limit=200&offset=200`]);
   });

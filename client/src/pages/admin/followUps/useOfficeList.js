@@ -13,6 +13,8 @@ export async function readPages(path, lists) {
   for (let offset = PAGE; lists.some((key) => page[key]?.length === PAGE); offset += PAGE) {
     page = await readPage(offset);
     for (const key of lists) all[key] = once([...(all[key] || []), ...(page[key] || [])]);
+    // The rows of that page lack their invoices.
+    all.invoiceStatusUnavailable ||= page.invoiceStatusUnavailable;
   }
   return all;
 }
