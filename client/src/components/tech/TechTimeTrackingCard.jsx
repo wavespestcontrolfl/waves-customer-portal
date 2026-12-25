@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 import { formatETTime } from '../../lib/timezone';
-import TechMyHoursCard from './TechMyHoursCard';
+import TechMyHoursCard, { hoursLabel } from './TechMyHoursCard';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -55,11 +55,6 @@ export function punchClock(path, { location = false, after = null } = {}) {
 
 function customerLabel(service) {
   return service?.customerName || service?.customer_name || 'next stop';
-}
-
-export function hoursLabel(minutes) {
-  const total = Math.round(Number(minutes) || 0);
-  return total >= 60 ? `${Math.floor(total / 60)} h ${total % 60} m` : `${total} m`;
 }
 
 function shiftLine({ clockedIn, onBreak, shiftStart, todaySummary }, nextStop) {
