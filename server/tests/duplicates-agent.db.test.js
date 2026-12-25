@@ -108,6 +108,7 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     ['the other one rents from the person', { note: 'Grace rents from Marlon since May.', quote: 'Grace rents from Marlon since May.' }, 'no_quote'],
     ['the person is the son of the owner', { role: 'owner', note: "Marlon is the owner's son.", quote: "Marlon is the owner's son." }, 'no_quote'],
     ['two sentences speak of two things', { role: 'household', note: 'Grace is the mother of Edgar. Marlon is the landlord.', quote: 'Grace is the mother of Edgar. Marlon is the landlord.' }, 'no_quote'],
+    ['the roommate is a former one', { role: 'household', note: 'Grace said her former roommate Marlon moved out last month.', quote: 'her former roommate Marlon moved out last month' }, 'no_quote'],
     ['the line says what they were', { note: 'Marlon was the tenant before moving out.', quote: 'Marlon was the tenant before moving out.' }, 'no_quote'],
     ['the saved address has no street', { streets: ['', ''] }, 'two_addresses'],
     ['the line gives them a tenant of their own', { note: 'Marlon called about his tenant.', quote: 'Marlon called about his tenant.' }, 'no_quote'],

@@ -25,7 +25,7 @@ const plain = (text) => String(text || '').replace(/\s+/g, ' ').trim().toLowerCa
 // says it any other way is left for a person. A guard only: two blind readings already agreed on who is who.
 const NOW = '(?<!former |previous |past |prior |old |ex )';
 const ROLE_WORDS = {
-  household: 'wife|husband|spouse|partner|fianc\\S*|girlfriend|boyfriend|mother|father|mom|dad|son|daughter|brother|sister|roommate',
+  household: `${NOW}(?:wife|husband|spouse|partner|fianc\\S*|girlfriend|boyfriend|mother|father|mom|dad|son|daughter|brother|sister|roommate)`,
   owner: `${NOW}(?:landlord|homeowner|owner)`,
   tenant: `${NOW}(?:tenant|renter)`,
   property_manager: 'property manager', realtor: 'realtor|real estate agent|listing agent|broker', lender: 'lender|loan officer|loan processor|mortgage officer',
