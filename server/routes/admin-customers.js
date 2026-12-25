@@ -1205,7 +1205,7 @@ function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines 
       || manualHitsRecurring
       || recManualHitsRecurring;
   } catch { parentRecurringDiscounted = false; }
-  const schedulableOneTimeList = oneTimeList.filter(isSchedulableOneTimeEstimateLine);
+  const schedulableOneTimeList = require('../services/same-day-fee').foldSameDayFee(oneTimeList).filter(isSchedulableOneTimeEstimateLine);
   const monthlyTotal = Number(estimate.monthly_total || 0);
   const annualTotal = Number(estimate.annual_total || 0);
   const hasRecurringEstimateTotal = monthlyTotal > 0 || annualTotal > 0;

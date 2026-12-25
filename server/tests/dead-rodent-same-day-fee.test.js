@@ -107,3 +107,41 @@ describe('booking the visit', () => {
     expect(stampStaffSameDayFee(visit('Dead Rodent Removal', '2026-12-25'), null)).toEqual(visit('Dead Rodent Removal', '2026-12-25'));
   });
 });
+
+describe('review round 1', () => {
+  const sameDay = require('../services/same-day-fee');
+  const { etDateString } = require('../utils/datetime-et');
+  const selling = (sameDayDate) => ({ id: 'e9', estimate_data: { result: mapV1ToLegacyShape(quote({ tier: 'reachable', sanitation: 'light', sameDayDate })) } });
+
+  test('approving after the day has passed is refused, even with no time picked; on the day it is not', () => {
+    expect(sameDay.expiredSameDayFeeRefusal(selling('2026-01-05'), 'one_time')).toEqual({
+      status: 409, body: { code: 'SAME_DAY_FEE_OTHER_DAY', error: expect.stringContaining('Monday, January 5') },
+    });
+    expect(sameDay.expiredSameDayFeeRefusal(selling(etDateString()), 'one_time')).toBeNull();
+    expect(sameDay.expiredSameDayFeeRefusal(selling('2026-01-05'), 'recurring')).toBeNull();
+    expect(sameDay.expiredSameDayFeeRefusal(selling(undefined), 'one_time')).toBeNull();
+  });
+
+  test('the accept route asks before it writes anything', () => {
+    const src = require('node:fs').readFileSync(require.resolve('../routes/estimate-public'), 'utf8');
+    const check = src.indexOf('paymentMethodPreference, serviceMode: preflightServiceMode }');
+    expect(check).toBeGreaterThan(0);
+    expect(check).toBeLessThan(src.indexOf('buildEstimateInvoiceModeDraft({', src.indexOf('const invoiceDraft')));
+  });
+
+  test('the office books one visit at the full price, never the fee as a second service', () => {
+    const items = selling(TODAY).estimate_data.result.oneTime;
+    const rows = [...(items.items || []), ...(items.specItems || [])];
+    const booked = sameDay.foldSameDayFee(rows).filter(require('../routes/admin-customers')._private.isSchedulableOneTimeEstimateLine);
+    expect(booked.map((row) => [row.service, row.price])).toEqual([['rodent_dead_animal_sanitation', 669]]);
+    expect(rows.find((row) => row.service === 'rodent_dead_animal_sanitation').price).toBe(594);
+    const plain = [{ service: 'rodent_dead_animal_removal', price: 199 }];
+    expect(sameDay.foldSameDayFee(plain)).toBe(plain);
+  });
+
+  test('the fee is flat: nobody can type over it or raise it', () => {
+    const line = feeRows(quote({ tier: 'reachable', sameDayDate: TODAY }))[0];
+    expect(line.priceOverridable).not.toBe(true);
+    expect(line.priceRaisable).not.toBe(true);
+  });
+});

@@ -1,5 +1,5 @@
 const express = require('express');
-const { stampSameDayFee, splitSameDayFee, soldSameDayFee, isSameDayFeeLine } = require('../services/same-day-fee');
+const { expiredSameDayFeeRefusal, stampSameDayFee, splitSameDayFee, soldSameDayFee, isSameDayFeeLine } = require('../services/same-day-fee');
 const router = express.Router();
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
@@ -2666,7 +2666,7 @@ function buildEstimateInvoiceModeDraft({
     const itemize = billableRows.length > 1 && Math.abs(rowsTotal - amount) < 0.01;
     const lineItems = itemize
       ? billableRows.map((row) => ({ description: row.description, quantity: 1, unit_price: row.unit_price }))
-      : splitSameDayFee([{ description: serviceLabel, quantity: 1, unit_price: amount }], soldSameDayFee(estimate));
+      : splitSameDayFee([{ description: serviceLabel, quantity: 1, unit_price: amount }], { ...soldSameDayFee(estimate), total: amount });
     const title = itemize
       ? `${billableRows.filter((row) => !isSameDayFeeLine(row)).map((row) => row.description).join(' + ')} — one-time service`
       : `${serviceLabel} — one-time service`;
@@ -10615,7 +10615,7 @@ function sanitizeAcceptContactFields(body = {}) {
 
 function validateAcceptPreflightConflicts({
   treatTodayAssessmentId, slotId, existingAppointmentId, preflightMultiHour,
-  estimate, estData, billByInvoice, isCommercialAccept, paymentMethodPreference,
+  estimate, estData, billByInvoice, isCommercialAccept, paymentMethodPreference, serviceMode,
 }) {
   const onsiteSvc = require('../services/onsite-assessment-treat-today');
   const check = onsiteSvc.validateTreatTodayAcceptRequest({
@@ -10626,7 +10626,7 @@ function validateAcceptPreflightConflicts({
   if (treatTodayAssessmentId && preflightMultiHour?.multiHourOfficeSchedule) {
     return { status: 409, body: { error: 'Your tech has left — please pick a day below.', code: 'ONSITE_ASSESSMENT_UNAVAILABLE' } };
   }
-  return null;
+  return expiredSameDayFeeRefusal(estimate, serviceMode);
 }
 
 async function retireDroppedSetupIntentOnStaffQuoteChange(estimate, body) {
@@ -11034,7 +11034,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           ? { firstVisitService: req.body.firstVisitService.trim().toLowerCase() } : {}),
       })
       : { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
-    const treatTodayMultiHourErr = validateAcceptPreflightConflicts({ treatTodayAssessmentId, slotId: '', existingAppointmentId: '', preflightMultiHour, estimate, estData, billByInvoice, isCommercialAccept, paymentMethodPreference });
+    const treatTodayMultiHourErr = validateAcceptPreflightConflicts({ treatTodayAssessmentId, slotId: '', existingAppointmentId: '', preflightMultiHour, estimate, estData, billByInvoice, isCommercialAccept, paymentMethodPreference, serviceMode: preflightServiceMode });
     if (treatTodayMultiHourErr) return res.status(treatTodayMultiHourErr.status).json(treatTodayMultiHourErr.body);
     if (slotId && preflightMultiHour.multiHourOfficeSchedule) {
       return res.status(409).json(buildMultiHourHoldRefusalBody(preflightMultiHour));
