@@ -44,6 +44,7 @@ const logger = require('../services/logger');
 const StripeService = require('../services/stripe');
 const { getAvailableSlots, findEstimateSlots, invalidateEstimate, MAX_SLOT_HORIZON_DAYS } = require('../services/estimate-slot-availability');
 const { addETDays, etDateString } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 const slotReservation = require('../services/slot-reservation');
 // Office alert when a customer gets stuck booking, plus the search and hold records (fire-and-forget, never throws).
 const stuckAlert = require('../services/estimate-stuck-alert');
@@ -568,11 +569,13 @@ function multiHourScheduleRefusal(estimate, { serviceMode = 'recurring', selecte
 // the first service the customer picked. A one-time hold on a quote that no longer offers one-time is judged on the plan.
 function heldVisitRefusal(estimate, hold) {
   const { inferHeldReservationServiceMode } = require('../services/pricing-engine/service-duration');
-  return multiHourScheduleRefusal(estimate, {
-    serviceMode: (estimate.show_one_time_option && inferHeldReservationServiceMode(hold)) || resolveSlotServiceMode(estimate),
-    firstVisitService: hold.reservation_service_mix ? undefined : slotReservation.heldFirstVisitServiceForRow(hold),
-    browse: false,
-  });
+  const serviceMode = (estimate.show_one_time_option && inferHeldReservationServiceMode(hold)) || resolveSlotServiceMode(estimate);
+  return require('../services/same-day-fee').otherDayRefusal(estimate, serviceMode, dateOnlyString(hold.scheduled_date))
+    || multiHourScheduleRefusal(estimate, {
+      serviceMode,
+      firstVisitService: hold.reservation_service_mix ? undefined : slotReservation.heldFirstVisitServiceForRow(hold),
+      browse: false,
+    });
 }
 
 router.get('/:token/available-slots', async (req, res) => {
@@ -971,6 +974,7 @@ router.post('/:token/reserve', reserveLimiter, async (req, res) => {
           return (await lockedContactReviewRefusal(row, trx))
             || lockedAreaAddOnRuleRefusal(row, requestedServiceMode)
             || (await lockedAreaAddOnLimitRefusal(row, trx, date))
+            || require('../services/same-day-fee').otherDayRefusal(row, resolveSlotServiceMode(row, requestedServiceMode), date)
             || multiHourScheduleRefusal(row, {
               serviceMode: resolveSlotServiceMode(row, requestedServiceMode),
               selectedFrequency: slotOpts.selectedFrequency,

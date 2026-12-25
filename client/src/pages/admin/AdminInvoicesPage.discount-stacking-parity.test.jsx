@@ -29,7 +29,9 @@
 import { describe, expect, test } from "vitest";
 import {
   computeInvoiceLineDiscountTotal,
+  discountableLineAmount,
   invoiceDiscountItemTerm,
+  repriceAllFreshDiscounts,
 } from "./AdminInvoicesPage.jsx";
 
 let nextId = 0;
@@ -153,5 +155,27 @@ describe("AdminInvoicesPage discount preview — gate OFF stays additive, byte-i
       stackingEnabled: false,
     });
     expect(total).toBe(16.65);
+  });
+});
+
+// Server half: dead-rodent-same-day-fee-invoice.test.js saves the same invoice at $609.60 with $59.40 off.
+describe("the same-day fee takes no discount in the preview either", () => {
+  const ten = discountRow({ id: "ten", amount: 10 });
+  const invoice = (forLine) => [
+    { client_id: "work", _kind: "service", description: "Dead Rodent Removal & Sanitation", quantity: 1, unit_price: 594 },
+    { client_id: "fee", _kind: "service", description: "Same-Day Service Fee", quantity: 1, unit_price: 75 },
+    { client_id: "off", _kind: "discount", discount_id: "ten", discount_for: forLine, description: "Ten off", quantity: 1, unit_price: -1, amount: -1 },
+  ];
+  const args = (forLine) => ({ lineItems: invoice(forLine), availableDiscounts: [ten], stackingEnabled: true });
+
+  test("10% off the whole invoice is $59.40, in the total and on its row", () => {
+    expect(computeInvoiceLineDiscountTotal(args(null))).toBe(59.4);
+    expect(repriceAllFreshDiscounts(args(null)).find((i) => i.client_id === "off").unit_price).toBe(-59.4);
+  });
+
+  test("a discount put on the fee itself is worth nothing, however the office renamed the line", () => {
+    expect(computeInvoiceLineDiscountTotal(args("fee"))).toBe(0);
+    expect(discountableLineAmount({ description: "Came out today", service_key: "dead_rodent_same_day_fee", quantity: 1, unit_price: 75 })).toBe(0);
+    expect(discountableLineAmount({ description: "Dead Rodent Removal", quantity: 1, unit_price: 199 })).toBe(199);
   });
 });

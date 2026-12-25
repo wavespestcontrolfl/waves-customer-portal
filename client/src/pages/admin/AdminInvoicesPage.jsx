@@ -744,6 +744,17 @@ export function invoiceDocumentTerms(items, serviceLineItems, discountRowById, p
     });
 }
 
+// The same-day fee takes no discount (owner 2026-12-24): the client half of server/services/same-day-fee.js isSameDayFeeLine,
+// so a preview never takes off what the save will not.
+const SAME_DAY_FEE_NAME = "Same-Day Service Fee";
+export function discountableLineAmount(line) {
+  const isFee = line?.service_key === "dead_rodent_same_day_fee" || [line?.category, line?.description].includes(SAME_DAY_FEE_NAME);
+  return isFee ? 0 : Math.max(0, invoiceLineAmount(line));
+}
+const noDiscountWords = (line) => (invoiceLineAmount(line) > 0 && line.description
+  ? "The same-day fee takes no discount"
+  : "Choose a service and enter a price before applying a discount");
+
 // The form's discount total: additive (pre-lane, byte-identical) when the
 // gate is off; compounded (client/src/lib/discountStack.js — the parity-
 // tested mirror of the server engine) when it is on. GATE_DISCOUNT_STACKING
@@ -777,7 +788,7 @@ export function computeInvoiceLineDiscountTotal({
   );
   const serviceLineItems = items.filter((i) => i._kind !== "discount");
   const lines = serviceLineItems.map((line) => ({
-    gross: Math.max(0, invoiceLineAmount(line)),
+    gross: discountableLineAmount(line),
     terms: items
       .filter((i) => i._kind === "discount" && i.discount_for === line.client_id)
       .map((i) => invoiceDiscountItemTerm(i, discountRowById, persistedClientIds)),
@@ -838,7 +849,7 @@ export function repriceLineWithNewDiscountPick({
       .filter((i) => i._kind === "discount" && i.discount_for === line.client_id)
       .map((i) => invoiceDiscountItemTerm(i, discountRowById, persistedClientIds));
     return {
-      gross: Math.max(0, invoiceLineAmount(line)),
+      gross: discountableLineAmount(line),
       terms: line.client_id === parentClientId ? [...terms, newTerm] : terms,
     };
   });
@@ -899,7 +910,7 @@ export function repriceAllFreshDiscounts({
     items.filter((i) => i._kind === "discount" && i.discount_for === line.client_id)
   ));
   const lines = serviceLineItems.map((line, lineIdx) => ({
-    gross: Math.max(0, invoiceLineAmount(line)),
+    gross: discountableLineAmount(line),
     terms: lineDiscountItemsByLine[lineIdx].map((i) => invoiceDiscountItemTerm(i, discountRowById, persistedClientIds)),
   }));
   const documentItems = items.filter((i) => i._kind === "discount" && !i.discount_for);
@@ -5697,11 +5708,9 @@ function CreateInvoice({
   const addDiscountToLine = async (lineIdx, discount) => {
     const parent = lineItems[lineIdx];
     if (!parent || parent._kind === "discount") return;
-    const baseAmount = Math.max(0, lineAmount(parent));
+    const baseAmount = discountableLineAmount(parent);
     if (!parent.description || baseAmount <= 0) {
-      showToast(
-        "Choose a service and enter a price before applying a discount",
-      );
+      showToast(noDiscountWords(parent));
       return;
     }
     // undefined = the discount has its own figure; null = no valid one was typed.
