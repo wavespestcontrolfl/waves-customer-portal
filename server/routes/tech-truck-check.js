@@ -1,7 +1,7 @@
 /**
  * Tech API for the truck check (docs/tool-inventory-tracker-scope.md).
  *
- *   GET  /api/tech/truck-check   the signed-in technician's truck, its kit, the last check, due
+ *   GET  /api/tech/truck-check   the signed-in technician's truck, its kit with each item's stock picture, the last check, due
  *   POST /api/tech/truck-check   body { results: [{ equipmentId, state, note? }] } — one check
  *
  * The truck is resolved from the login (services/truck-kit.js), never from the
@@ -11,6 +11,7 @@ const express = require('express');
 const router = express.Router();
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const truckKit = require('../services/truck-kit');
+const { productThumb } = require('../services/product-thumbs');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 
@@ -19,7 +20,9 @@ const ERROR_STATUS = { no_truck: 404, invalid_results: 400, kit_changed: 409, am
 router.get('/', async (req, res, next) => {
   try {
     res.set('Cache-Control', 'private, no-store');
-    res.json(await truckKit.truckKitStatus(req.technicianId));
+    const status = await truckKit.truckKitStatus(req.technicianId);
+    // The picture Equipment shows. Only here: the service also answers Ask Waves and the clock-in check, which have no use for it.
+    res.json({ ...status, kit: status.kit.map((item) => ({ ...item, photoUrl: productThumb(item.name) })) });
   } catch (err) {
     const status = ERROR_STATUS[err.code];
     if (!status) return next(err);
