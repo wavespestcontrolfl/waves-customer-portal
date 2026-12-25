@@ -7,12 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 
 vi.mock("../../components/admin/AdminCommandHeader", () => ({
-  default: ({ sections, activeKey, onSectionChange, ariaLabel, actions = [], beforeSections, secondarySections = [], secondaryAriaLabel }) => (
+  default: ({ sections, activeKey, onSectionChange, ariaLabel, actions = [], beforeSections, secondarySections = [], secondaryActiveKey, onSecondaryChange, secondaryAriaLabel }) => (
     <div>
       {beforeSections}
       {secondarySections.length > 0 && (
         <nav aria-label={secondaryAriaLabel}>
-          {secondarySections.map(({ key, label }) => <button key={key} type="button">{label}</button>)}
+          {secondarySections.map(({ key, label }) => (
+            <button key={key} type="button" aria-current={secondaryActiveKey === key ? "page" : undefined} onClick={() => onSecondaryChange(key)}>{label}</button>
+          ))}
         </nav>
       )}
       <nav aria-label={ariaLabel}>
@@ -72,8 +74,9 @@ vi.mock("./DispatchBoardPage", () => ({
   default: () => <div>Dispatch board workspace</div>,
 }));
 
+vi.mock("./FollowUpsPage", () => ({ default: () => <div>Office follow-ups</div> }));
+
 vi.mock("./DispatchPageV2", () => ({
-  ScheduleFollowUps: () => <div>Office follow-ups</div>,
   default: ({ activeTab, onToday }) => <><div>Dispatch workspace: {activeTab}</div><button onClick={() => onToday([{ id: "visit-1" }])}>Route read</button></>,
 }));
 
@@ -140,17 +143,40 @@ describe("AdminDispatchPage", () => {
     expect(screen.getByTestId("clock-stops")).toHaveTextContent("visit-1");
   });
 
-  it.each(["follow-ups", "on-hold"])("opens %s separately from the calendar for admins", async (view) => {
+  it.each(["follow-ups", "on-hold"])("opens %s under the Schedule tabs instead of the calendar, with nothing to create there", async (view) => {
     renderSchedule(`/admin/dispatch?tab=schedule&view=${view}`);
     expect(await screen.findByText("Office follow-ups")).toBeVisible();
     expect(screen.queryByText(/Dispatch workspace/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Schedule" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Follow-ups" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("button", { name: "Add Appointment" })).toBeNull();
   });
 
-  it("keeps the office lists unmounted for technicians following a saved link", async () => {
+  it("goes from the calendar to Follow-ups and back, and a visit's link stays behind", async () => {
+    renderSchedule("/admin/dispatch?tab=schedule&date=2026-12-22&appointment=visit-1");
+    expect(await screen.findByText("Dispatch workspace: board")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Calendar" })).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByRole("button", { name: "Follow-ups" }));
+    expect(await screen.findByText("Office follow-ups")).toBeVisible();
+    expect(screen.getByTestId("location-search").textContent).toBe("/admin/dispatch?tab=schedule&date=2026-12-22&view=follow-ups");
+    fireEvent.click(screen.getByRole("button", { name: "Calendar" }));
+    expect(await screen.findByText("Dispatch workspace: board")).toBeVisible();
+    expect(screen.getByTestId("location-search").textContent).toBe("/admin/dispatch?tab=schedule&date=2026-12-22");
+  });
+
+  it("calls the calendar Day on a phone, which shows one day", () => {
+    vi.stubGlobal("innerWidth", 390);
+    renderSchedule("/admin/dispatch?tab=schedule");
+    expect(screen.getByRole("navigation", { name: "Schedule view" }).textContent).toBe("DayFollow-ups");
+    vi.unstubAllGlobals();
+  });
+
+  it("gives a technician no second row, and a saved link to it opens their route", async () => {
     localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
     renderSchedule("/admin/dispatch?tab=schedule&view=follow-ups");
     expect(await screen.findByText("Dispatch workspace: board")).toBeVisible();
     expect(screen.queryByText("Office follow-ups")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Schedule view" })).toBeNull();
   });
 
   it("redirects legacy Automation links to Agent Ops with run, query, and hash intact", async () => {

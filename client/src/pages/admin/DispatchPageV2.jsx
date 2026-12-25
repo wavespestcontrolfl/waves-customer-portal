@@ -52,7 +52,7 @@ import { lazyPanel } from "../../components/LazyPanel";
 import { buildOnSiteMessageTarget } from "../../components/schedule/OnSiteContactRow";
 import { createPortal } from "react-dom";
 import { VisitDetailsContext } from "../../components/schedule/VisitDetailsButton";
-import { Link, useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
+import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import {
   DispatchOfflineBanner,
   blockOfflineEnRoute,
@@ -101,15 +101,12 @@ import { wrapUpSheetFields } from "../../lib/completion-billing-facts";
 import { accessSheetFields } from "../../lib/schedule-access";
 import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBannerV2";
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
-import ForgottenMoneyStrip from "./ForgottenMoneyStrip";
-import { OverdueVisits } from "./dashboard/StaleVisitsCard";
 import DispatchStagedHoldStrip, {
   confirmEnRoute,
   shouldMarkCompletionStatusDone,
   useCompleteServiceDeepLink,
   useScheduleHolds,
 } from "../../components/schedule/DispatchStagedHoldStrip";
-import OnHoldStrip from "./OnHoldStrip";
 import CalendarRemindersStrip, { ReminderModal, patchCalendarReminder } from "../../components/schedule/CalendarRemindersStrip";
 import { computeDispatchInlineIds, mergeScheduleFeedReminders } from "../../components/schedule/inlineReminders";
 import ScheduleBlockModal from "../../components/schedule/ScheduleBlockModal";
@@ -489,38 +486,6 @@ function stripBookingLinkParams(searchParams) {
   const next = new URLSearchParams(searchParams);
   for (const key of BOOKING_LINK_QUERY_KEYS) next.delete(key);
   return next;
-}
-
-const holdRowToReschedule = (row) => ({
-  id: row.id, customerId: row.customerId, customerName: row.customerName, serviceType: row.serviceType,
-  scheduledDate: row.scheduledDate, windowStart: row.windowStart, windowEnd: row.windowEnd,
-  technicianId: row.technicianId, estimatedDuration: row.estimatedDuration, heldAt: row.heldAt,
-});
-
-// Opened from Notifications. Keep the calendar unmounted so visit links
-// start on the requested date and no date changes poll these office lists.
-export function ScheduleFollowUps() {
-  const [moving, setMoving] = useState(null);
-  const [refreshKey, setRefreshKey] = useState(0);
-  return (
-    <section className="mx-auto max-w-3xl text-14 text-ink-secondary">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h1 className="m-0 text-xl font-semibold text-zinc-900">Schedule follow-ups</h1>
-        <Link className="text-14 u-focus-ring" to="/admin/dispatch?tab=schedule">Back to Schedule</Link>
-      </div>
-      <ForgottenMoneyStrip enabled refreshKey={refreshKey} />
-      <OverdueVisits refreshKey={refreshKey} />
-      <OnHoldStrip enabled refreshKey={refreshKey} onReschedule={(row) => setMoving(holdRowToReschedule(row))} />
-      {moving && (
-        <Suspense fallback={<div role="status">Opening visit…</div>}>
-          <RescheduleModal service={moving} onClose={() => setMoving(null)} onRescheduled={() => {
-            setMoving(null);
-            setRefreshKey((k) => k + 1);
-          }} />
-        </Suspense>
-      )}
-    </section>
-  );
 }
 
 // Hold automatic out-of-date tab reloads while any visit completion, closeout,

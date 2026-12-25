@@ -2,6 +2,7 @@
 // What every SOP screen is made of: a heading over a card of rows, and the frame of a pop-up.
 import React, { useState } from "react";
 import { ChevronRight } from "lucide-react";
+import { Link } from "react-router-dom";
 import { Button, Card, Sheet, SheetBody, SheetHeader, UiSurface, cn } from "../ui";
 
 const LINE = "border-t border-hairline border-zinc-200 first:border-t-0";
@@ -35,22 +36,31 @@ export function RowCard({ title, ordered = false, className, children }) {
   );
 }
 
-/** A row that opens something: a pop-up, a file with `href`, or its own `children` with `expanded`. With neither it only names
- *  something, and can end in an `action` button or a `value`, as an amount beside its product. */
-export function OpenRow({ name, note, value, href, onOpen, action, expanded, children }) {
-  const inside = <>
-    <span className="min-w-0 flex-1 break-words">{name}{note && <span className="block text-14 font-normal text-ink-secondary u-nums">{note}</span>}</span>
-    {value && <span className="max-w-[55%] shrink-0 text-balance text-right u-nums">{value}</span>}
-    {action}
-    {(href || onOpen) && <ChevronRight size={18} aria-hidden className={cn("shrink-0 text-ink-secondary", expanded && "rotate-90")} />}
-  </>;
+const NAME = "min-w-0 flex-1 break-words";
+
+// What the row itself is: a link to a file, a link inside the app, a button, or nothing to tap.
+function frameOf({ href, to, action, onOpen, expanded }) {
+  if (href) return ["a", { href, target: "_blank", rel: "noopener noreferrer" }];
+  if (to && !action) return [Link, { to }];
   // Safari does not focus a tapped button, and what it opens gives focus back on closing.
   const open = (event) => { event.currentTarget.focus({ preventScroll: true }); onOpen(); };
+  return onOpen ? ["button", { type: "button", "aria-expanded": expanded, onClick: open }] : ["div", null];
+}
+
+/** A row that opens something: a page of the app with `to`, a file with `href`, a pop-up, or its own `children` with `expanded`. With
+ *  none of them it only names something. It can end in a `value`, as an amount beside its product, or in an `action` button; then `to` is
+ *  its name's. */
+export function OpenRow({ name, note, value, href, to, onOpen, action, expanded, children }) {
+  const [Frame, props] = frameOf({ href, to, action, onOpen, expanded });
+  const text = <>{name}{note && <span className="block text-14 font-normal text-ink-secondary u-nums">{note}</span>}</>;
   return (
     <li className={LINE}>
-      {href ? <a href={href} target="_blank" rel="noopener noreferrer" className={ROW}>{inside}</a>
-        : onOpen ? <button type="button" aria-expanded={expanded} className={ROW} onClick={open}>{inside}</button>
-          : <div className={ROW}>{inside}</div>}
+      <Frame className={ROW} {...props}>
+        {to && action ? <Link to={to} className={cn(NAME, "text-inherit no-underline u-focus-ring")}>{text}</Link> : <span className={NAME}>{text}</span>}
+        {value && <span className="max-w-[55%] shrink-0 text-balance text-right u-nums">{value}</span>}
+        {action}
+        {Frame !== "div" && <ChevronRight size={18} aria-hidden className={cn("shrink-0 text-ink-secondary", expanded && "rotate-90")} />}
+      </Frame>
       {expanded && children}
     </li>
   );

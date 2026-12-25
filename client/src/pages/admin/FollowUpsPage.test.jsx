@@ -1,0 +1,215 @@
+// @vitest-environment jsdom
+// The Follow-ups view of Schedule: every list open, one card each (owner 2026-12-24).
+import React from 'react';
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { adminFetch } from '../../utils/admin-fetch';
+import FollowUpsPage from './FollowUpsPage';
+
+vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn() }));
+// The visit's own fields, read before the move opens.
+vi.mock('../../lib/adminFetch', () => ({ adminFetch: vi.fn(async () => ({ ok: true, json: async () => ({ office: { customerAskedTime: null } }) })) }));
+vi.mock('./SchedulePage', () => ({
+  RescheduleModal: ({ service, onRescheduled }) => (
+    <div role="dialog" aria-label="Move">
+      <span>{service.customerName} {service.scheduledDate} {service.windowStart}</span>
+      <button type="button" onClick={onRescheduled}>Moved</button>
+    </div>
+  ),
+}));
+
+const VISITS = '/admin/command-center/stale-visits';
+const MONEY = '/admin/schedule/forgotten-money';
+const HELD = '/admin/schedule/on-hold';
+
+const late = (id, name, day, over = {}) => ({
+  id: `${id}_stale_visit`, sourceRecordId: id, href: `/admin/dispatch?tab=schedule&date=${day}&appointment=${id}`,
+  customer: { id: `c-${id}`, name }, employee: { id: 't1', name: 'Tech One', role: 'technician' },
+  metadata: { serviceType: 'Quarterly Pest Control', status: 'confirmed', scheduledDate: day, invoiceStatus: 'none' }, ...over,
+});
+const started = (id, name, day) => ({
+  id, customerName: name, serviceType: 'Rodent Trapping', scheduledDate: day, estimatedPrice: 117, invoiceStatus: null,
+  link: `/admin/dispatch?tab=schedule&date=${day}&appointment=${id}`,
+});
+const heldVisit = (id, name, day, over = {}) => ({
+  id, customerId: `c-${id}`, customerName: name, serviceType: 'Monthly Lawn Care', scheduledDate: day, windowStart: '09:00', windowEnd: '11:00',
+  technicianId: 't1', estimatedDuration: 45, heldAt: '2026-12-23T15:00:00Z', holdNote: null, daysOnHold: 2, cancelRisk: false, ...over,
+});
+
+const nothing = () => ({
+  [VISITS]: { visits: [], reviewWindowDays: 7, unbilledCompleted: [], ambiguousCharges: [] },
+  [MONEY]: { summary: {}, stuckOnSite: [], droppedBookings: [], forgottenQuotes: [] },
+  [HELD]: { enabled: true, visits: [] },
+});
+let answers;
+let release;
+
+function Where() {
+  const { pathname, search, hash } = useLocation();
+  return <output data-testid="where">{pathname + search + hash}</output>;
+}
+
+const open = () => render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&view=follow-ups']}><FollowUpsPage /><Where /></MemoryRouter>);
+const section = (name) => screen.getByRole('region', { name });
+const rowsOf = (name) => within(section(name)).getAllByRole('listitem').map((row) => row.textContent);
+const asked = (path) => adminFetch.mock.calls.filter(([url]) => url.split('?')[0] === path).length;
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date('2026-12-25T15:00:00Z'), toFake: ['Date'] });
+  answers = nothing();
+  release = vi.fn(async () => ({ success: true }));
+  adminFetch.mockReset().mockImplementation(async (url, options) => {
+    if (options?.method === 'POST') return release(url);
+    const [path] = url.split('?');
+    const answer = typeof answers[path] === 'function' ? answers[path](url) : answers[path];
+    if (answer instanceof Error) throw answer;
+    return structuredClone(answer);
+  });
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+describe('Follow-ups', () => {
+  it('shows every list open, in one order, each row with its facts once', async () => {
+    answers[VISITS] = {
+      reviewWindowDays: 7,
+      visits: [
+        late('v1', 'Sam Sample', '2026-12-22', { metadata: { serviceType: 'Rodent Trapping', status: 'on_site', scheduledDate: '2026-12-22', invoiceStatus: 'draft' } }),
+        late('v2', 'Pat Sample', '2026-12-24', { employee: null }),
+        late('v3', 'Old Sample', '2026-11-02'),
+      ],
+      unbilledCompleted: [{ id: 'b1', customerName: 'Bill Sample', serviceType: 'Cockroach Treatment', scheduledDate: '2026-12-16', estimatedPrice: 149, href: '/admin/dispatch?tab=schedule&date=2026-12-16&appointment=b1' }],
+      ambiguousCharges: [{ id: 'a1', invoiceNumber: 'WPC-900', customerName: 'Card Sample', amount: 129, href: '/admin/invoices?invoice=inv-9' }],
+    };
+    answers[MONEY] = {
+      stuckOnSite: [started('v1', 'Sam Sample', '2026-12-22')],
+      droppedBookings: [{ callLogId: 'k1', callerName: 'Call Sample', serviceName: 'General Pest', callAt: '2026-12-23T15:00:00Z', confirmedStartAt: '2026-12-26T15:00:00Z', link: '/admin/communications#tab=calls&call=k1' }],
+      forgottenQuotes: [
+        { callLogId: 'k2', callerName: 'Quote Sample', serviceName: 'Termite Inspection', callAt: '2026-12-21T15:00:00Z', hasDraftEstimate: true, link: '/admin/communications#tab=calls&call=k2' },
+        { callLogId: 'k3', callerName: 'New Sample', serviceName: 'Lawn Care', callAt: '2026-12-24T15:00:00Z', hasDraftEstimate: false, link: '/admin/communications#tab=calls&call=k3' },
+      ],
+    };
+    answers[HELD].visits = [heldVisit('h1', 'Hold Sample', '2026-12-29', { holdNote: 'Away until January', cancelRisk: true })];
+    open();
+    await screen.findByText('Sam Sample');
+    expect(screen.getAllByRole('region').map((part) => part.getAttribute('aria-label')))
+      .toEqual(['Not closed out', 'On hold', 'Missed bookings', 'Quotes to send', 'To bill', 'Stuck charges', 'Older, not closed out']);
+    // The newest day first, and a visit both lists know is one row.
+    expect(rowsOf('Not closed out')).toEqual([
+      'Pat SampleQuarterly Pest ControlYesterdayClose',
+      'Sam SampleRodent TrappingDec 22, Tech One, on site, $117.00, invoice draftClose',
+    ]);
+    expect(rowsOf('On hold')).toEqual(['Hold SampleMonthly Lawn CareHeld 2 days, was Dec 29Away until JanuaryLikely to cancelMoveRelease']);
+    expect(rowsOf('Missed bookings')).toEqual(['Call SampleGeneral PestTomorrow, 10:00 AM']);
+    expect(rowsOf('Quotes to send')).toEqual(['Quote SampleTermite InspectionPromised Dec 21, has a draft', 'New SampleLawn CarePromised yesterday']);
+    expect(rowsOf('To bill')).toEqual(['Bill SampleCockroach TreatmentDec 16$149.00', 'Billing recovery']);
+    expect(rowsOf('Stuck charges')).toEqual(['Check Stripe before charging again. Nothing is retried on its own.', 'Card SampleWPC-900$129.00']);
+    expect(rowsOf('Older, not closed out')).toEqual(['Old SampleQuarterly Pest ControlNov 2, Tech OneClose']);
+    // Nothing on the page waits behind a button.
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Move', 'Release']);
+  });
+
+  it('opens the visit from its name and the finish form from Close, inside the app', async () => {
+    answers[VISITS].visits = [late('v1', 'Sam Sample', '2026-12-22')];
+    open();
+    fireEvent.click(await screen.findByRole('link', { name: /^Sam Sample/ }));
+    expect(screen.getByTestId('where').textContent).toBe('/admin/dispatch?tab=schedule&date=2026-12-22&appointment=v1');
+    fireEvent.click(screen.getByRole('link', { name: 'Close Sam Sample' }));
+    expect(screen.getByTestId('where').textContent).toBe('/admin/dispatch?tab=schedule&date=2026-12-22&completeService=v1');
+  });
+
+  it('keeps a started visit that only the money list knows', async () => {
+    answers[MONEY].stuckOnSite = [started('v9', 'Gate Sample', '2026-12-20')];
+    open();
+    await screen.findByText('Gate Sample');
+    expect(rowsOf('Not closed out')).toEqual(['Gate SampleRodent TrappingDec 20, on site, $117.00Close']);
+  });
+
+  it('releases a visit whose day is still ahead; one whose day is over can only move', async () => {
+    answers[HELD].visits = [heldVisit('h1', 'Ahead Sample', '2026-12-25'), heldVisit('h2', 'Past Sample', '2026-12-24')];
+    open();
+    await screen.findByText('Ahead Sample');
+    expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Move Ahead Sample', 'Release Ahead Sample', 'Move Past Sample']);
+    answers[HELD].visits = [heldVisit('h2', 'Past Sample', '2026-12-24')];
+    fireEvent.click(screen.getByRole('button', { name: 'Release Ahead Sample' }));
+    await waitFor(() => expect(screen.queryByText('Ahead Sample')).toBeNull());
+    expect(release).toHaveBeenCalledWith('/admin/schedule/h1/hold/release');
+    expect(screen.getByText('Past Sample')).toBeVisible();
+  });
+
+  it.each([
+    ['why the server refused', Object.assign(new Error('That time was booked.'), { status: 409 }), 'That time was booked.'],
+    ['a lost connection in plain words', new TypeError('Failed to fetch'), 'Check your connection and try again.'],
+  ])('says %s in the row that was tapped', async (_what, error, words) => {
+    answers[HELD].visits = [heldVisit('h1', 'Ahead Sample', '2026-12-29'), heldVisit('h2', 'Other Sample', '2026-12-30')];
+    release.mockRejectedValue(error);
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Release Ahead Sample' }));
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toBe(words);
+    expect(said.closest('li').textContent).toContain('Ahead Sample');
+    expect(screen.getByRole('button', { name: 'Release Ahead Sample' })).toBeEnabled();
+  });
+
+  it('moves a held visit in the usual pop-up and reads the lists again', async () => {
+    answers[HELD].visits = [heldVisit('h1', 'Hold Sample', '2026-12-29')];
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Move Hold Sample' }));
+    expect(await screen.findByText('Hold Sample 2026-12-29 09:00')).toBeVisible();
+    answers[HELD].visits = [];
+    fireEvent.click(screen.getByRole('button', { name: 'Moved' }));
+    expect(await screen.findByText('Nothing to follow up.')).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('says there is nothing only when every list answered', async () => {
+    answers[HELD] = Object.assign(new Error('Holds are off'), { status: 404, details: { enabled: false } });
+    open();
+    expect(screen.getByText('Loading')).toBeVisible();
+    expect(await screen.findByText('Nothing to follow up.')).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+    cleanup();
+    answers[MONEY] = new Error('down');
+    open();
+    expect((await screen.findByRole('alert')).textContent).toBe('Missed bookings and quotes did not load.Retry');
+    expect(screen.queryByText('Nothing to follow up.')).toBeNull();
+  });
+
+  it('asks again for the list that failed, and keeps the rows it had when a later read fails', async () => {
+    answers[VISITS] = new Error('down');
+    open();
+    expect((await screen.findByRole('alert')).textContent).toBe('Open visits did not load.Retry');
+    answers[VISITS] = { ...nothing()[VISITS], visits: [late('v1', 'Sam Sample', '2026-12-22')] };
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Sam Sample')).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect([asked(VISITS), asked(MONEY), asked(HELD)]).toEqual([2, 1, 1]);
+    answers[VISITS] = new Error('down');
+    fireEvent(window, new Event('focus'));
+    expect((await screen.findByRole('alert')).textContent).toBe('Open visits are not up to date.Retry');
+    expect(screen.getByText('Sam Sample')).toBeVisible();
+  });
+
+  it('says which part of the open visits is missing', async () => {
+    answers[VISITS] = { ...nothing()[VISITS], invoiceStatusUnavailable: true, unbilledCompletedError: 'Unbilled completed stops could not be loaded.', ambiguousChargesError: 'Stuck card charges could not be loaded.' };
+    open();
+    await screen.findAllByRole('alert');
+    expect(screen.getAllByRole('alert').map((part) => part.textContent))
+      .toEqual(['Invoices did not load.Retry', 'Unbilled completed stops could not be loaded.Retry', 'Stuck card charges could not be loaded.Retry']);
+    expect(screen.queryByText('Nothing to follow up.')).toBeNull();
+  });
+
+  it('reads every page of a long list, without a button and without a row twice', async () => {
+    const all = Array.from({ length: 230 }, (_, i) => late(`v${i}`, `Person ${i}`, '2026-10-01'));
+    answers[VISITS] = (url) => {
+      const offset = Number(new URLSearchParams(url.split('?')[1]).get('offset'));
+      // A row closed meanwhile moves the second page by one, so it starts with a row the first page had.
+      return { reviewWindowDays: 7, visits: all.slice(offset && offset - 1, offset + 200), ...(offset ? {} : { unbilledCompleted: [], ambiguousCharges: [] }) };
+    };
+    open();
+    await screen.findByText('Person 229');
+    expect(within(section('Older, not closed out')).getAllByRole('listitem')).toHaveLength(230);
+    expect(adminFetch.mock.calls.map(([url]) => url).filter((url) => url.startsWith(VISITS))).toEqual([`${VISITS}?limit=200&offset=0`, `${VISITS}?limit=200&offset=200`]);
+  });
+});

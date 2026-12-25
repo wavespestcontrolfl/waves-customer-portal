@@ -20,8 +20,6 @@ vi.mock('../../components/schedule/MobileDayStrip', () => ({ default: () => null
 vi.mock('../../components/schedule/RecurringAlertsBannerV2', () => ({ default: () => null }));
 vi.mock('../../components/schedule/CalendarRemindersStrip', () => ({ default: () => null, ReminderModal: () => null, patchCalendarReminder: vi.fn() }));
 vi.mock('./HeldVisitsStrip', () => ({ default: () => null, heldVisitFormDefaults: () => ({}) }));
-vi.mock('./ForgottenMoneyStrip', () => ({ default: () => null }));
-vi.mock('./OnHoldStrip', () => ({ default: () => null }));
 vi.mock('../../components/schedule/BatchRainOutSheet', () => ({ default: () => null }));
 
 const TODAY = etDateString();

@@ -33,6 +33,8 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/EquipmentPage.jsx',
   'components/EquipmentPicture.jsx',
   'pages/admin/truck/TruckCheck.jsx',
+  'pages/admin/FollowUpsPage.jsx',
+  'pages/admin/followUps/FollowUpLists.jsx',
   'components/admin/AccessCodePanels.jsx',
   'components/protocols/DiagnoseSheet.jsx',
   'components/protocols/DiagnosisReport.jsx',
