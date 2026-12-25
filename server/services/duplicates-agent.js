@@ -32,13 +32,31 @@ const ROLE_WORDS = {
 // A line with both an owner and a tenant does not say which of the two is which.
 const fitsRole = (words, role) => (role === 'other' ? Object.values(ROLE_WORDS).some((said) => said.test(words))
   : ROLE_WORDS[role].test(words) && !(['owner', 'tenant'].includes(role) && OWNER.test(words) && TENANT.test(words)));
+const NEAR = 3; // words between the name and the role word
+const NOT_SO = /\b(not|never|no longer|nor|isn't|wasn't|isn’t|wasn’t)\b/i;
+const THEIRS = new Set(['s', 'his', 'her', 'their', 'my', 'our']);
+
+// "the tenant Marlon" and "Marlon, the new tenant" say it; "Marlon's tenant", "Marlon called about his tenant" and "not the tenant" do not.
+function saysItOf(words, firstName, role) {
+  const said = words.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const names = plain(firstName).split(' ').filter(Boolean);
+  if (NOT_SO.test(words)) return false;
+  return said.some((name, at) => names.includes(name) && said.some((_word, i) => {
+    if (i === at || Math.abs(i - at) > NEAR || !fitsRole(said.slice(i, i + 2).join(' '), role)) return false;
+    return i < at || !said.slice(at, i + 1).some((between) => THEIRS.has(between));
+  }));
+}
+
 const NOTES = [
   { table: 'call_log', columns: ['call_summary', 'ai_summary', 'lead_synopsis'] },
   { table: 'leads', columns: ['transcript_summary', 'lead_synopsis'] },
 ];
 
 const plain = (text) => String(text || '').replace(/\s+/g, ' ').trim().toLowerCase();
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const refuse = (code, message) => { throw new HomePeopleError(code, message); };
+// Lower case, as the database keeps them: a pair's own answer is looked up by the two ids in order.
+const idOf = (value) => { const id = plain(value); return UUID.test(id) ? id : refuse('gone', 'That is not a customer.'); };
 
 /** The agent's newest run since `since`: { ranAt, readPairs, model, write, ties }, or null when it did not run. */
 async function latestAgentRun(since, conn = db) {
@@ -51,10 +69,10 @@ async function latestAgentRun(since, conn = db) {
 // tenant proves nothing); for two of one family, either of them.
 async function quoteBacksIt(trx, people, { personId, quote, role }) {
   const words = plain(quote);
-  const said = new Set(words.split(/[^\p{L}\p{N}]+/u));
-  const named = people.filter((person) => role === 'household' || person.id === personId)
-    .some((person) => plain(person.first_name).split(' ').some((name) => name && said.has(name)));
-  if (words.length < MIN_QUOTE || !named || !fitsRole(words, role)) return false;
+  const backed = role === 'household'
+    ? !NOT_SO.test(words) && people.some((person) => words.split(/[^\p{L}\p{N}]+/u).includes(plain(person.first_name)))
+    : saysItOf(words, people.find((person) => person.id === personId)?.first_name, role);
+  if (words.length < MIN_QUOTE || !backed || !fitsRole(words, role)) return false;
   for (const { table, columns } of NOTES) {
     const rows = await trx(table).whereIn('customer_id', people.map((person) => person.id)).select(columns);
     if (rows.some((row) => columns.some((column) => plain(row[column]).includes(words)))) return true;
@@ -89,8 +107,9 @@ async function writeTie({ homeId, personId, role, quote }, conn) {
 async function applyAgentTies(run, conn = db) {
   const result = { tied: 0, refused: [], failed: 0 };
   if (run?.write !== true || run.model !== 'ok' || !Array.isArray(run.ties)) return result;
-  for (const tie of run.ties.slice(0, MAX_TIES)) {
+  for (const proposed of run.ties.slice(0, MAX_TIES)) {
     try {
+      const tie = { ...proposed, homeId: idOf(proposed.homeId), personId: idOf(proposed.personId) };
       const standing = await conn('home_people').whereNull('removed_at').whereIn('customer_id', [tie.homeId, tie.personId])
         .whereIn('person_customer_id', [tie.homeId, tie.personId]).first('id');
       if (standing) continue;

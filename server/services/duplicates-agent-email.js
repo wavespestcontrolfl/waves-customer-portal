@@ -102,7 +102,7 @@ async function activeSince(conn, ids, since) {
 // Many at once ring as one counted alert (attention-bells.js), which moves to the time it last rang.
 async function groupRang(conn, kind, span) {
   const row = await conn('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'dedupeKey' = ?", [`attention-group:${kind.prefix.slice(0, -1)}`])
-    .modify(within('created_at', span)).first('id');
+    .modify(within(conn.raw("COALESCE((metadata->>'rungAt')::timestamptz, created_at)"), span)).first('id');
   return Boolean(row);
 }
 
@@ -118,7 +118,7 @@ async function readKind(conn, kind, { since, upTo, now }) {
     words: KIND_WORDS[kind.prefix], fresh: [...rung.values()].filter((alert) => alert.first_at > since && alert.first_at <= upTo).length,
     grouped: await groupRang(conn, kind, { since, upTo }),
     taps: taps.map((item) => ({ title: `${item.spec.action[0].toUpperCase()}${item.spec.action.slice(1)}`, detail: `${item.spec.why} Waiting since ${day(rung.get(item.id).first_at)}.`, link: item.spec.link, at: rung.get(item.id).first_at })),
-    waiting: items.length - taps.length,
+    waiting: items.length - taps.length, group: kind.group, onPage: kind.prefix === 'customer-duplicate:',
     // A pair that had gone quiet and is back is worth an email by itself.
     woke: (await activeSince(conn, oldIds, since)).size > 0,
   };
@@ -174,12 +174,14 @@ function verdictOf({ run, broken, taps, settled }) {
 
 function composeDuplicatesEmail({ now, run, settled, mistakes, codes, soFar, kinds, broken }) {
   const taps = kinds.flatMap((kind) => kind.taps).sort((a, b) => a.at - b.at);
-  const waiting = kinds.reduce((sum, kind) => sum + kind.waiting, 0);
+  const waiting = kinds.find((kind) => kind.onPage)?.waiting || 0;
+  // The other kinds wait elsewhere, each behind its own link.
+  const elsewhere = kinds.filter((kind) => !kind.onPage && kind.waiting).map(({ waiting: left, group }) => ({ title: group.action(left), link: group.link }));
   const verdict = verdictOf({ run, broken, taps, settled });
   const fresh = kinds.filter((kind) => kind.fresh || kind.grouped);
   const sections = [
     { heading: 'Could not check', items: broken.map((title) => ({ title })), note: broken.length ? 'It tries again tomorrow. Tell Claude if this shows up twice.' : null },
-    { heading: `Needs your answer${taps.length > MAX_TAPS ? ` (${MAX_TAPS} of ${taps.length}, oldest first)` : ''}`, items: taps.slice(0, MAX_TAPS),
+    { heading: `Needs your answer${taps.length > MAX_TAPS ? ` (${MAX_TAPS} of ${taps.length}, oldest first)` : ''}`, items: [...taps.slice(0, MAX_TAPS), ...elsewhere],
       note: waiting ? `${waiting} more ${waiting === 1 ? 'waits' : 'wait'} on the Duplicates page.` : null },
     { heading: 'Done for you', items: settled, note: settled.length ? 'Wrong? Open it, find the name under People at this home, and pick Not at this home.' : null },
     { heading: mistakes.length ? 'Corrected by a person' : 'Its record', items: mistakes, note: soFar },

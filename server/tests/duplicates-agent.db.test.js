@@ -97,6 +97,9 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     ['the line names only the other one', { note: 'Grace called about her tenant next door.', quote: 'Grace called about her tenant next door' }, 'no_quote'],
     ['two condos have no unit saved', { propertyType: 'condo' }, 'two_addresses'],
     ['the saved address has no street', { streets: ['', ''] }, 'two_addresses'],
+    ['the line gives them a tenant of their own', { note: 'Marlon called about his tenant.', quote: 'Marlon called about his tenant.' }, 'no_quote'],
+    ['the line is about the tenant of the person', { note: "Marlon's tenant pays for the visit.", quote: "Marlon's tenant pays for the visit." }, 'no_quote'],
+    ['the line says they are not', { note: 'Marlon is not the tenant.', quote: 'Marlon is not the tenant.' }, 'no_quote'],
     ['their notes say nothing', { note: null }, 'no_quote'],
     ['they have one name, like a father and son', { names: [['Grace', 'Agentfixture'], ['Grace', 'Agentfixture']] }, 'same_name'],
     ['they have two addresses', { streets: ['7900 Example Agent Way', '7901 Example Agent Way'] }, 'two_addresses'],
@@ -113,6 +116,16 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     const result = await Agent.applyAgentTies(run([{ ...scrap, quote: 'the tenant' }, gone, { ...badRole, role: 'boss' }, good]));
     expect(result).toEqual({ tied: 1, refused: ['no_quote', 'gone', 'bad_role'], failed: 0 });
     expect(await live(good)).toBeTruthy();
+  });
+
+  test('an answer a person gave stands, however the ids are written', async () => {
+    const tie = await pair();
+    const [a, b] = [tie.homeId, tie.personId].sort();
+    await db('customer_duplicate_dismissals').insert({ customer_id_a: a, customer_id_b: b, reason: null, created_by: 'admin:Fixture' });
+    for (const [homeId, personId] of [[a.toUpperCase(), b], [a, b.toUpperCase()]]) {
+      expect(await Agent.applyAgentTies(run([{ ...tie, homeId, personId, role: 'other', quote: QUOTE }]))).toMatchObject({ tied: 0 });
+    }
+    expect(await live(tie)).toBeUndefined();
   });
 
   test('with writing off, a failed reading, or no run, it writes nothing', async () => {
@@ -204,8 +217,10 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
 
   test('a link that could not be saved, or a run that read nothing, never reads as all fine', async () => {
     const tie = await pair();
-    await leaveRun(run([{ ...tie, homeId: 'not-an-id' }]));
+    await leaveRun(run([tie]));
+    const spy = jest.spyOn(require('../services/customer-address-match'), 'pairCustomersAtSameAddress').mockImplementation(() => { throw new Error('made-up failure'); });
     const failed = await Email.runDuplicatesEmail({ mailer: mailer() });
+    spy.mockRestore();
     expect(failed.subject).toContain('1 check could not run');
     expect(failed.text).toMatch(/Could not check\n- Saving 1 link/);
     await clearMail();
@@ -226,10 +241,12 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
 
   test('many new ones at once, rung as one alert, are named as new', async () => {
     await leaveRun(run([]));
-    await db('notifications').insert({ recipient_type: 'admin', category: 'customer', title: 'x', body: 'y', metadata: JSON.stringify({ opsJob: 'x', dedupeKey: 'attention-group:home-saved-twice', itemKeys: ['a', 'b'] }) });
+    await db('notifications').insert({ recipient_type: 'admin', category: 'customer', title: 'x', body: 'y', created_at: new Date(Date.now() - 9 * 864e5), metadata: JSON.stringify({ dedupeKey: 'attention-group:home-saved-twice', itemKeys: ['a', 'b'], rungAt: new Date().toISOString() }) });
+    jest.spyOn(kinds.find((kind) => kind.prefix === 'home-saved-twice:'), 'load').mockResolvedValue([{ id: 'a' }, { id: 'b' }]);
     const { text } = await Email.runDuplicatesEmail({ mailer: mailer() });
     await db('notifications').whereRaw("metadata->>'dedupeKey' = 'attention-group:home-saved-twice'").del();
     expect(text).toContain('- Homes saved twice: several, in one alert');
+    expect(text).toMatch(/- 2 more homes are saved twice\n {2}Open: \S+\/admin\/customers\n/);
   });
 
   test('a pair nobody answered goes quiet after two weeks, until one of them calls', async () => {
