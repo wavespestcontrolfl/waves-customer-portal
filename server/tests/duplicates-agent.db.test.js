@@ -113,8 +113,8 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     expect(await live(corrected)).toMatchObject({ role: 'household', source: 'person' });
     const { text } = await Email.runDuplicatesEmail({ mailer: mailer() });
     expect(text.match(/a person changed it/g)).toHaveLength(2);
-    expect(text).toContain('Of 2 ties so far, people changed 2.');
-    expect(text).not.toContain('Settled by the agent');
+    expect(text).toContain('So far: 2 links made, 2 corrected by a person.');
+    expect(text).not.toContain('Done for you');
   });
 
   test('a busy day: writes the ties, then names them with the reason, and lists what needs a tap', async () => {
@@ -125,10 +125,10 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     await leaveRun(run([tie], { readPairs: 2 }));
     const post = mailer();
     const { subject, text, html } = await Email.runDuplicatesEmail({ mailer: post });
-    expect(subject).toMatch(/: 1 needs your tap, 1 settled$/);
-    expect(text).toContain('Marlon Otherfixture, at the home of Grace Agentfixture');
-    expect(text).toContain(`Tenant. Our notes say: "${QUOTE}"`);
-    expect(text).toMatch(/Needs your tap\n- .*Waitfixture/);
+    expect(subject).toMatch(/: 1 needs your answer, 1 done for you$/);
+    expect(text).toContain('Linked Marlon Otherfixture to the home of Grace Agentfixture: tenant');
+    expect(text).toContain(`They are still two customers. Our notes say: "${QUOTE}"`);
+    expect(text).toMatch(/Needs your answer\n- .*Waitfixture/);
     expect(text).toContain('- Customers: 1');
     expect(html).toContain(`customerId=${tie.homeId}`);
     expect(post.sendOne).toHaveBeenCalledWith(expect.objectContaining({ to: 'contact@wavespestcontrol.com', subject }));
@@ -145,7 +145,7 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     await leaveRun(run([]));
     const { text } = await Email.runDuplicatesEmail({ mailer: mailer() });
     await db('neighborhoods').where({ id: neighborhoodId }).del();
-    expect(text).toMatch(/Gate codes tried by staff\n- Fixture Bay: 1 code did not work\n.*\n- Fixture Bay: 1 code worked/);
+    expect(text).toMatch(/Gate codes tried by staff\n- Fixture Bay: 1 code did not work\n.*\n- Fixture Bay: 1 code worked\n/);
     expect(text).not.toMatch(/737373|848484/);
   });
 
@@ -168,7 +168,7 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     jest.spyOn(kinds[0], 'load').mockRejectedValue(new Error('made-up failure'));
     const { subject, text } = await Email.runDuplicatesEmail({ mailer: mailer() });
     expect(subject).toContain('1 check did not run');
-    expect(text).toMatch(/Did not run\n- Customers/);
+    expect(text).toMatch(/Could not check\n- Customers/);
     expect(text).not.toContain('Nothing new was entered twice');
   });
 

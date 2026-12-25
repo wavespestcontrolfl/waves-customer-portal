@@ -50,20 +50,20 @@ async function tieRows(conn, narrow) {
 }
 
 const settledSince = async (conn, since) => (await tieRows(conn, (q) => q.whereNull('h.removed_at').where('h.created_at', '>', since))).map((tie) => ({
-  title: `${tie.person}, at the home of ${tie.home}`,
-  detail: `${ROLES[tie.role]}. Our notes say: "${tie.quote}"`, link: customerLink(tie.customer_id), action: 'Undo',
+  title: `Linked ${tie.person} to the home of ${tie.home}: ${ROLES[tie.role].toLowerCase()}`,
+  detail: `They are still two customers. Our notes say: "${tie.quote}"`, link: customerLink(tie.customer_id), action: `Open ${tie.home}`,
 }));
 
 // Graded from what people did. A tie a merge ended counts only when the two it called different people were merged together.
 const mistakesSince = async (conn, since) => (await tieRows(conn, (q) => q.where('h.removed_at', '>', since)
   .whereRaw("(h.removed_by <> 'merge' OR h.customer_id = h.person_customer_id)"))).map((tie) => (tie.customer_id === tie.person_customer_id
-  ? { title: `${tie.home}: merged into one customer`, detail: 'The agent had said they were two people.', link: customerLink(tie.customer_id) }
-  : { title: `${tie.person} and ${tie.home}: a person changed it`, detail: `The agent had said ${ROLES[tie.role].toLowerCase()}.`, link: customerLink(tie.customer_id) }));
+  ? { title: `${tie.home}: merged into one customer`, detail: 'The agent had them as two people. A person fixed it.', link: customerLink(tie.customer_id) }
+  : { title: `${tie.person}, at the home of ${tie.home}`, detail: `The agent had put down "${ROLES[tie.role].toLowerCase()}". A person changed it.`, link: customerLink(tie.customer_id) }));
 
 async function recordSoFar(conn) {
   const { rows: [row] } = await conn.raw(`SELECT count(*)::int AS made, count(*) FILTER (WHERE removed_at IS NOT NULL
     AND (removed_by <> 'merge' OR customer_id = person_customer_id))::int AS wrong FROM home_people WHERE source = 'agent'`);
-  return row.made ? `Of ${count(row.made, 'tie')} so far, people changed ${row.wrong || 'none'}.` : null;
+  return row.made ? `So far: ${count(row.made, 'link')} made, ${row.wrong || 'none'} corrected by a person.` : null;
 }
 
 // What staff found out at the gates, one line per neighborhood and answer. Never the code itself.
@@ -71,7 +71,7 @@ async function gateCodesSince(conn, since) {
   const rows = await conn('gate_code_results as r').join('neighborhood_access as e', 'e.id', 'r.neighborhood_access_id').join('neighborhoods as n', 'n.id', 'e.neighborhood_id')
     .where('r.tried_at', '>', since).groupBy('n.id', 'n.name', 'r.worked').orderBy(['r.worked', 'n.name'])
     .select('n.id', 'n.name', 'r.worked', conn.raw('count(DISTINCT e.id)::int AS codes'));
-  return rows.map((row) => ({ title: `${row.name}: ${count(row.codes, 'code')} ${row.worked ? 'worked' : 'did not work'}`, link: `/admin/dispatch?tab=gate-codes&neighborhood=${row.id}` }));
+  return rows.map((row) => ({ title: `${row.name}: ${count(row.codes, 'code')} ${row.worked ? 'worked' : 'did not work'}`, link: row.worked ? null : `/admin/dispatch?tab=gate-codes&neighborhood=${row.id}`, action: 'Open its codes' }));
 }
 
 // Each alert this kind has rung, by pair: when it first rang, and whether a person marked it done.
@@ -100,7 +100,7 @@ async function readKind(conn, kind, { since, now }) {
   const taps = items.filter((item) => rung.has(item.id) && !rung.get(item.id).done && !isQuiet(item));
   return {
     words: KIND_WORDS[kind.prefix], fresh: [...rung.values()].filter((alert) => alert.first_at > since).length,
-    taps: taps.map((item) => ({ title: item.spec.action, detail: `${item.spec.why} Since ${day(rung.get(item.id).first_at)}.`, link: item.spec.link, at: rung.get(item.id).first_at })),
+    taps: taps.map((item) => ({ title: `${item.spec.action[0].toUpperCase()}${item.spec.action.slice(1)}`, detail: `${item.spec.why} Waiting since ${day(rung.get(item.id).first_at)}.`, link: item.spec.link, at: rung.get(item.id).first_at })),
     waiting: items.length - taps.length,
   };
 }
@@ -137,13 +137,13 @@ async function loadEmail(conn, now, since) {
 function agentLine(run) {
   if (!run) return 'The agent did not run this morning, so nothing new was settled. The office Mac may be off.';
   if (run.model !== 'ok') return `The agent ran at ${formatETTime(new Date(run.ranAt))} but read nothing: ${run.model}.`;
-  return `The agent read ${count(run.readPairs, 'open pair')} at ${formatETTime(new Date(run.ranAt))}${run.write ? '' : '. Writing is off, so it only watched'}.`;
+  return `The agent checked ${count(run.readPairs, 'possible duplicate')} at ${formatETTime(new Date(run.ranAt))}${run.write ? '' : '. Writing is off, so it only watched'}.`;
 }
 
 // The first line: what is wrong comes before what is new.
 function verdictOf({ run, broken, taps, settled }) {
-  const wrong = [run ? null : 'the agent did not run', broken.length ? `${count(broken.length, 'check')} did not run` : null];
-  const news = [taps.length ? `${taps.length} need${taps.length === 1 ? 's' : ''} your tap` : null, settled.length ? `${settled.length} settled` : null];
+  const wrong = [run ? null : 'the agent did not run', broken.length ? `${count(broken.length, 'check')} could not run` : null];
+  const news = [taps.length ? `${taps.length} need${taps.length === 1 ? 's' : ''} your answer` : null, settled.length ? `${settled.length} done for you` : null];
   return [...wrong, ...news].filter(Boolean).join(', ') || 'all fine';
 }
 
@@ -153,27 +153,27 @@ function composeDuplicatesEmail({ now, run, settled, mistakes, codes, soFar, kin
   const verdict = verdictOf({ run, broken, taps, settled });
   const fresh = kinds.filter((kind) => kind.fresh);
   const sections = [
-    { heading: 'Settled by the agent', items: settled, note: settled.length ? 'To undo one, open it and press Remove under People at this home.' : null },
-    { heading: `Needs your tap${taps.length > MAX_TAPS ? ` (${MAX_TAPS} of ${taps.length}, oldest first)` : ''}`, items: taps.slice(0, MAX_TAPS),
-      note: waiting ? `${count(waiting, 'older one')} ${waiting === 1 ? 'waits' : 'wait'} on the Duplicates page.` : null },
-    { heading: 'What the agent got wrong', items: mistakes, note: soFar },
+    { heading: 'Could not check', items: broken.map((title) => ({ title })), note: broken.length ? 'It tries again tomorrow. Tell Claude if this shows up twice.' : null },
+    { heading: `Needs your answer${taps.length > MAX_TAPS ? ` (${MAX_TAPS} of ${taps.length}, oldest first)` : ''}`, items: taps.slice(0, MAX_TAPS),
+      note: waiting ? `${count(waiting, 'older one')} also ${waiting === 1 ? 'waits' : 'wait'} on the Duplicates page.` : null },
+    { heading: 'Done for you', items: settled, note: settled.length ? 'Wrong? Open it, find the name under People at this home, and pick Not at this home.' : null },
+    { heading: 'Corrected by a person', items: mistakes, note: soFar },
     { heading: 'Gate codes tried by staff', items: codes, note: null },
-    { heading: 'New since the last email', items: fresh.map((kind) => ({ title: `${kind.words}: ${kind.fresh}` })), note: fresh.length || broken.length ? null : 'Nothing new was entered twice.' },
-    { heading: 'Did not run', items: broken.map((title) => ({ title })), note: null },
+    { heading: 'New possible duplicates', items: fresh.map((kind) => ({ title: `${kind.words}: ${kind.fresh}` })), note: fresh.length || broken.length ? null : 'Nothing new was entered twice.' },
   ].filter(({ items, note }) => items.length || note);
   const top = `${verdict[0].toUpperCase()}${verdict.slice(1)}.`;
   return {
     subject: `Duplicates ${day(now)}: ${verdict}`,
-    text: [top, agentLine(run), ...sections.flatMap(({ heading, items, note }) => ['', heading, ...items.map(itemText), ...(note ? [note] : [])]), '', `Open the list: ${portal('/admin/customers/duplicates')}`].join('\n'),
+    text: [top, agentLine(run), ...sections.flatMap(({ heading, items, note }) => ['', heading, ...items.map(itemText), ...(note ? [note] : [])]), '', `See all possible duplicates: ${portal('/admin/customers/duplicates')}`].join('\n'),
     html: [`<div style="max-width:600px;${FONT}"><p style="font-size:18px;margin:0 0 8px;"><strong>${esc(top)}</strong></p><p style="margin:0;color:#475569;">${esc(agentLine(run))}</p>`,
-      ...sections.map(({ heading, items, note }) => `<h3 style="margin:20px 0 8px;font-size:16px;">${esc(heading)}</h3>${items.map(itemHtml).join('')}${note ? `<p style="margin:0;color:#475569;">${esc(note)}</p>` : ''}`),
-      `<p style="margin:20px 0 0;"><a href="${esc(portal('/admin/customers/duplicates'))}" style="color:#065A8C;">Open the list</a></p></div>`].join('\n'),
+      ...sections.map(({ heading, items, note }) => `<h3 style="margin:24px 0 12px;padding-top:16px;border-top:1px solid #cbd5e1;font-size:20px;">${esc(heading)}</h3>${items.map(itemHtml).join('')}${note ? `<p style="margin:0;color:#475569;">${esc(note)}</p>` : ''}`),
+      `<p style="margin:20px 0 0;"><a href="${esc(portal('/admin/customers/duplicates'))}" style="color:#065A8C;">See all possible duplicates</a></p></div>`].join('\n'),
     worthSending: !run || [broken, settled, mistakes, codes, fresh].some((list) => list.length),
   };
 }
 
 const itemText = ({ title, detail, link, action = 'Open' }) => [`- ${title}`, detail ? `  ${detail}` : null, link ? `  ${action}: ${portal(link)}` : null].filter(Boolean).join('\n');
-const itemHtml = ({ title, detail, link, action = 'Open' }) => `<p style="margin:0 0 12px;"><strong>${esc(title)}</strong>${detail ? `<br><span style="color:#475569;">${esc(detail)}</span>` : ''}${link ? ` <a href="${esc(portal(link))}" style="color:#065A8C;">${action}</a>` : ''}</p>`;
+const itemHtml = ({ title, detail, link, action = 'Open' }) => `<p style="margin:0 0 12px;"><strong>${esc(title)}</strong>${detail ? `<br><span style="color:#475569;">${esc(detail)}</span>` : ''}${link ? `<br><a href="${esc(portal(link))}" style="color:#065A8C;display:inline-block;padding:8px 0;">${esc(action)}</a>` : ''}</p>`;
 
 const isMonday = (now) => new Date(`${etDateString(now)}T12:00:00Z`).getUTCDay() === 1;
 
