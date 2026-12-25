@@ -4713,7 +4713,12 @@
         "resolution": "unresolved"
       },
       "baselineFingerprint": "h9gNTP0v8sAQm57otIeZORgZNnk9HTs_t5crapLLxqI",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "DHFnzxr7dj3e2fjrsrkrx8rtFFtBDk3B3yJZuO2FT3k",
+      "exception": {
+        "review": "docs/intelligence-bar-platform-implementation.md#transport-exceptions",
+        "reason": "The bar's own fetch wrapper (it can also ask for the answer as it is written). Transport, not a domain action: each endpoint it calls has its own row."
+      }
     },
     {
       "id": "1b08ddf94f337948f9d3cc60",
@@ -24301,7 +24306,7 @@
       "approval": "requires_action_review",
       "inputsAndEffects": "requires_action_review",
       "baselineSource": "4322d6203563083feac3d4980bddba313f6c38de",
-      "reviewedFingerprint": "5_msqDzPtXu_tk-qQNv0xYDy1MjJcUHtiVyOEj4pKA0",
+      "reviewedFingerprint": "jdz0dzciadneEdKWHRL_7M3sMEizP8EcwnWY2ORyMwY",
       "exception": {
         "review": "docs/intelligence-bar-platform-implementation.md#transport-exceptions",
         "reason": "IB client transport is not an application domain capability. Exposing query/approval/receipt/session credentials as model tools would cross the confirmation boundary. Concrete domain actions remain separate census rows."

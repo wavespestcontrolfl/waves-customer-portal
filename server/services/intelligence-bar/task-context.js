@@ -246,6 +246,10 @@ function namesTargetCustomer(clause, customer) {
   return new RegExp(`\\b(?:${PERSON_SELECTOR_SOURCE}|(?:${READ_SELECTOR_SOURCE})(?:\\s+me)?(?:\\s+(?:${READ_OBJECT_WORDS}))*(?:\\s+(?:with|from|of|to|between))?)$`).test(before);
 }
 
+// A first or last name said on its own. "John" in "text John Smith" is not one: a surname came with it.
+const loneNames = (prompt, words) => explicitSingleNames(prompt).filter(name => words.some((word, i) => word === name
+  && (!words[i + 1] || AFTER_SINGLE_NAME.has(words[i + 1]))));
+
 async function namedCustomers(prompt, ownerDirectScope = false) {
   const lookupLimit = customerLookupLimit(ownerDirectScope);
   const normalized = normalizeName(withoutContacts(targetClause(prompt)));
@@ -256,8 +260,7 @@ async function namedCustomers(prompt, ownerDirectScope = false) {
   }
   // A single-name request must be explicit and an EXACT unique match,
   // never the first fuzzy result or a name mentioned by an old assistant turn.
-  const singleNames = explicitSingleNames(prompt).filter(name => words.some((word, i) => word === name
-    && (!words[i + 1] || AFTER_SINGLE_NAME.has(words[i + 1]))));
+  const singleNames = loneNames(prompt, words);
   if (!phrases.length && !singleNames.length) return { matches: [], complete: true };
   // phone rides along so a read's name + phone selectors can be checked
   // against the same row before task scope narrows it (Codex r5 P2).
@@ -1740,4 +1743,4 @@ async function validateComposeRecipient(params, context) {
   return null;
 }
 
-module.exports = { choiceLabels, safeChoiceCity, UUID_RE, pageIds, typedCustomerIds, customerLookupLimit, targetClause, resolve, validateRecordTarget, validateSenderBlock, validateComposeRecipient, prepareReadInput, ownerDirectContext, customerById, customerTarget, namedCustomers, namesRequested, bulkLeadSelection };
+module.exports = { withoutContacts, choiceLabels, safeChoiceCity, UUID_RE, pageIds, typedCustomerIds, customerLookupLimit, targetClause, resolve, validateRecordTarget, validateSenderBlock, validateComposeRecipient, prepareReadInput, ownerDirectContext, customerById, customerTarget, namedCustomers, loneNames, normalizeName, normalizedStoredName, namesRequested, bulkLeadSelection };

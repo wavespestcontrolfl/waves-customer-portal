@@ -87,8 +87,8 @@ function publicCards(contract) {
   const visitOf = visitLines(contract);
   const findings = cards.findings
     .filter((finding) => Array.isArray(finding?.action_ids) && Array.isArray(finding.photos) && !Object.keys(findingViolations(finding, ctx)).length)
-    .map((finding) => ({
-      id: String(finding.id),
+    .map((finding, index) => ({
+      id: `card-${index + 1}`,
       title: finding.title,
       see: finding.see,
       could_be: finding.could_be,
@@ -100,11 +100,19 @@ function publicCards(contract) {
     intro: lineOr('intro'),
     dated: `Assessed ${formatETDay(noon(cards.assessed_on))}, ${formatETDate(noon(cards.assessed_on))}, ${cards.assessed_on.slice(0, 4)}`,
     findings,
-    // A finding the checks left off is not a healthy lawn.
-    healthy: !cards.findings.length,
+    // Said only when the read saw a healthy lawn. No finding, or one the checks left off, is not that.
+    healthy: cards.healthy === true && !cards.findings.length,
     sod: sodTimeline(sod, cards),
     tips: tipLines(cards.tip_ids, sod, cards),
   };
+}
+
+/** Cards an estimate's frozen copy holds, checked again by today's rules: a line that no longer passes is left off. */
+function recheckCards(report, contract) {
+  const ctx = { grass: contract?.cards?.grass, hasSod: Boolean(contract?.new_sod) };
+  const lineOr = (field) => (report.cards[field] && !lineViolations(field, report.cards[field], ctx).length ? report.cards[field] : null);
+  const findings = report.cards.findings.filter((finding) => !Object.keys(findingViolations(finding, ctx)).length);
+  return { ...report, cards: { ...report.cards, headline: lineOr('headline'), intro: lineOr('intro'), findings } };
 }
 
 /** What a card report adds to the public payload; {} for any other, and for any assessment staff did not create. */
@@ -133,4 +141,4 @@ async function withCardPhotos(report, { diagnosticId, knex }) {
   return { ...report, cards: { ...report.cards, photo_urls: urls } };
 }
 
-module.exports = { cardFields, withCardPhotos, visitLine, visitLines, sodTimeline };
+module.exports = { cardFields, recheckCards, withCardPhotos, visitLine, visitLines, sodTimeline };

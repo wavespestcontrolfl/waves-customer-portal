@@ -63,6 +63,11 @@ describe('the fixed checks', () => {
     ['could_be', 'This is large patch and can spread.'],
     ['could_be', 'We found large patch that may spread.'],
     ['could_be', 'This large patch may spread.'],
+    ['could_be', 'The chinch bugs in your lawn can spread quickly.'],
+    ['could_be', 'Chinch bugs can spread quickly.'],
+    ['could_be', 'It could be weeds that Blindside controls.'],
+    ['could_be', 'It could be a fungus velista stops.'],
+    ['see', 'Tan spots show where Dimension went down.'],
     ['could_be', 'It might look like dry soil, yet we found chinch bugs.'],
     ['intro', 'We control the weeds.'],
     ['intro', 'We’re on it.'],
@@ -116,4 +121,13 @@ describe('the fixed checks', () => {
   test('sod is named only when it is on file', () => {
     expect(lineViolations('title', 'Tan spots in your sod', { grass: 'st_augustine', hasSod: false })).toEqual(['sod_not_on_file']);
   });
+});
+
+// The page's half of the naming gate (lawn-diagnostic-public.test.js holds the other): no cause is ever stated.
+test.each(['chinch bugs', 'large patch', 'gray leaf spot', 'grubs', 'sod webworms', 'a leaf fungus', 'drought', 'nutsedge'])('%s is printed as a possibility or not at all', (cause) => {
+  const { lineViolations } = require('../services/lawn-cards/checks');
+  const codes = (field, line) => lineViolations(field, line, { grass: 'st_augustine', hasSod: true });
+  [`This is ${cause}.`, `You have ${cause}.`, `The lawn has ${cause} and may thin out.`, `It could be dry soil, and there is ${cause} too.`, `We found ${cause}.`].forEach((line) => expect(codes('could_be', line)).not.toEqual([]));
+  ['headline', 'intro', 'title', 'see'].forEach((field) => expect(codes(field, `It could be ${cause}`)).not.toEqual([]));
+  expect(codes('could_be', `It could be ${cause}. A close look can tell.`)).toEqual([]);
 });

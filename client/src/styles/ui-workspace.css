@@ -384,7 +384,7 @@ button.ui-talk-bar__finish:hover:not(:disabled) { background-color: var(--waves-
 .ask-bar__quiet:hover { background-color: var(--surface-hover, #eef5fa); }
 .ask-bar__links { display: flex; gap: 4px; padding: 0 6px 4px; }
 .ask-bar__wait { display: grid; gap: 8px; padding: 10px 0 4px; }
-.ask-bar__wait > i { height: 12px; border-radius: 6px; background-color: var(--surface-hover, #e3eef6); }
+.ask-bar__wait > i { height: 12px; border-radius: 6px; background-color: var(--border-default, #d7e4ef); }
 .ask-bar__wait > i:nth-child(2) { width: 80%; }
 .ask-bar__wait > i:nth-child(3) { width: 55%; }
 @media (prefers-reduced-motion: no-preference) {

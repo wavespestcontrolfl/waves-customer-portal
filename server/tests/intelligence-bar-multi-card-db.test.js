@@ -107,6 +107,17 @@ suite('several confirm cards in one answer (scripted model)', () => {
     expect(await notesOf(customers[1])).toBe('Original note 1');
   }, 30000);
 
+  test('two cards that finish the ask end it with no closing AI turn, and both still wait for their own Confirm', async () => {
+    mockModel.mockResolvedValueOnce(tools('discover_capabilities', { query: 'update customer send sms bulk update' }, 'discover'))
+      .mockResolvedValueOnce({ content: [{ type: 'text', text: 'CARDS_FINISH_THIS' }, edit(customers[0], 'First'), edit(customers[1], 'Second')], usage: {} });
+    const result = await api('/query', request());
+    expect(mockModel).toHaveBeenCalledTimes(2);
+    expect(result.body.response).toBe('Check the 2 cards, then tap Confirm on each one.');
+    expect(result.body.pendingActions).toHaveLength(2);
+    expect(result.body.taskState).toBe('awaiting_approval');
+    expect(await notesOf(customers[0])).toBe('Original note 0');
+  }, 30000);
+
   test('confirming one card leaves the other pending and valid, and each saves only its own customer', async () => {
     script(edit(customers[0], 'First saved'), edit(customers[1], 'Second saved'));
     const result = await api('/query', request());

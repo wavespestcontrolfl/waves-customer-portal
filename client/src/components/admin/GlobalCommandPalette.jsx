@@ -64,8 +64,10 @@ function IntelligenceTaskCard(props) {
   );
 }
 import { createRequestIdentity, definitiveFailure, ibSessionId } from "../../utils/ibSession";
+import { STREAM_TYPE, isStreamed, readAskStream } from "../../utils/askStream";
 import { retainTaskReceipt } from "../../utils/ibTaskReceipts";
 import ToolActivityList from "./ToolActivityList";
+import AskCustomerCard, { useAskLive } from "./AskCustomerCard";
 import { renderAnswerInline } from "./answerInline";
 import { usesOfficeMessages } from "../../hooks/useStaffRole";
 import KnowledgeGapPrompt, { useKnowledgeGaps } from "./KnowledgeGapPrompt";
@@ -146,14 +148,18 @@ const submitButtonStyle = {
 // growing and scrolls internally.
 const composerMaxHeight = () => Math.min(148, window.innerHeight * 0.4);
 
-function adminFetch(path, options = {}) {
+// `onWords`: the answer so far, for a reply that comes as it is written (askStream.js).
+function adminFetch(path, { onWords, ...options } = {}) {
   return fetch(`${API_BASE}${path}`, {
     headers: {
       Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
       "Content-Type": "application/json",
+      ...(onWords ? { Accept: `${STREAM_TYPE}, application/json` } : {}),
     },
     ...options,
-  }).then(async (r) => {
+  }).then(async (http) => {
+    const streamed = isStreamed(http) ? await readAskStream(http, onWords) : null;
+    const r = streamed ? { ok: streamed.status < 400, status: streamed.status, json: async () => streamed.body } : http;
     if (!r.ok) {
       const body = await r.json().catch(() => ({}));
       const err = new Error(body.message || body.error || `HTTP ${r.status}`);
@@ -372,6 +378,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const [loading, setLoading] = useState(false);
   const { prompt, setPrompt, sentRef, dictationUsedRef, pastedRef } = useAskText(askDraft, loading);
   const [response, setResponse] = useState(null);
+  const live = useAskLive(adminFetch); // the customer card and the words so far
   const [pendingActions, setPendingActions] = useState([]);
   // Tap-to-answer buttons from the live reply (payload `choices`, server
   // offer_choices): plain strings, each both the button text and the text a
@@ -495,9 +502,8 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   useEffect(() => {
     threadEpochRef.current += 1;
     pageResetsRef.current += 1;
-    submittingRef.current = false;
-    setLoading(false);
-    setActiveTask(null);
+    submittingRef.current = false; setLoading(false);
+    setActiveTask(null); live.clear(); // a late card read never lands on the next page
     setChoices(null);
     // With threads on, the visible reply stays with the thread it belongs to:
     // clearing it would look like a new conversation while the next prompt
@@ -566,7 +572,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     setActiveTask(null);
     try { localStorage.removeItem(dismissedThreadKey()); } catch { /* storage unavailable */ }
     setQuestion(lastTurnText(hist, "user"));
-    setResponse(lastTurnText(hist, "assistant"));
+    live.clear(); setResponse(lastTurnText(hist, "assistant"));
     return true;
   }, [holdThread]);
 
@@ -740,7 +746,8 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     setToolActivity(Array.isArray(data.toolActivity) ? data.toolActivity : []);
     knowledgeGaps.load(data.knowledgeMisses, taskId);
     setConversationHistory(data.conversationHistory || []);
-  }, [startNewConversation]);
+    live.changed(data.receipts);
+  }, [startNewConversation, live.changed]);
 
   const submit = useCallback(
     async (text, selectedTarget, about) => {
@@ -763,7 +770,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       knowledgeGaps.reset();
       const earlier = { onScreen: Boolean(activeTask || pendingActions.length), question };
       setQuestion(q);
-      setPanelOpen(true);
+      setPanelOpen(true); const onWords = live.ask(q, selectedTarget);
 
       // The request key outlives a dropped response: the same request
       // resubmitted replays the saved task instead of running it again.
@@ -773,6 +780,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
         const data = await adminFetch("/admin/intelligence-bar/query", {
           method: "POST",
           body: JSON.stringify({ ...request, ...identity }),
+          onWords,
         });
         requestIdentity.settle(identity);
         answered = true;
@@ -801,6 +809,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
           answered = true;
         }
         if (threadEpochRef.current === epoch) {
+          live.clear(); // the failed question's customer never sits above an earlier question's card
           // The earlier request's cards are back on screen, so its question is too: a Confirm never sits under the words
           // of a request that failed. Those are still in the box.
           if (earlier.onScreen && !err.details?.threadRolledOver) setQuestion(earlier.question);
@@ -821,10 +830,11 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
         }
       }
     },
-    [prompt, loading, attachments, queryPayloadFor, applyServerReply, showQueryError, holdThread, resetAttachments, location.pathname, ibPageData, activeTask, pendingActions.length, question],
+    [prompt, loading, attachments, queryPayloadFor, applyServerReply, showQueryError, holdThread, resetAttachments, location.pathname, ibPageData, activeTask, pendingActions.length, question, live.ask, live.clear],
   );
 
-  const refreshTask = async (id = activeTask?.taskId, operation, candidate, options) => {
+  const activeTaskId = activeTask?.taskId;
+  const refreshTask = async (id = activeTaskId, operation, candidate, options) => {
     const silent = Boolean(options?.silent);
     if (!id || submittingRef.current) return;
     const epoch = silent ? options.epoch : ++threadEpochRef.current;
@@ -833,7 +843,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       || (silent && (submittingRef.current || Boolean(taskSyncRef.current.pending)));
     if (!silent) {
       submittingRef.current = true;
-      setLoading(true);
+      setLoading(true); live.follow(candidate, id === activeTaskId);
       // Cleared when the refresh starts, like submit: a failed refresh must not
       // bring the old buttons back under its error.
       setChoices(null);
@@ -854,7 +864,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       holdThread(data.threadId || null, data.threadSeq, taskLoadReopens(data, held, operation));
       if (!silent) setShowThreads(false);
     } catch (err) {
-      if (!isStale()) setResponse(`Status unavailable: ${err.message}`);
+      if (!isStale()) { live.clear(); setResponse(`Status unavailable: ${err.message}`); }
     } finally {
       if (!silent && threadEpochRef.current === epoch) { submittingRef.current = false; setLoading(false); }
     }
@@ -890,7 +900,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   });
 
   const actionEpoch = threadEpochRef.current;
-  const activeTaskId = activeTask?.taskId;
   const onActionResolved = (action, decision, body) => {
     if (body?.outcome === 'awaiting_approval') return;
     if (body?.success && body?.result?.verification?.persisted) {
@@ -903,7 +912,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     setPendingActions(previous => previous.map(item => item.id === action.id
       ? { ...item, receipt: body, resolvedStatus: decision === 'cancel' && (body.cancelled || body.outcome === 'canceled') ? 'cancelled' : undefined } : item));
     if (threadEpochRef.current !== actionEpoch) return;
-    setActiveTask(task => retainTaskReceipt(task, action, decision, body));
+    setActiveTask(task => retainTaskReceipt(task, action, decision, body)); live.refresh();
     if (activeTaskId) void reconcileTask(activeTaskId, actionEpoch);
   };
   // A tap is the operator's next message: the same submit a typed prompt
@@ -973,12 +982,9 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       try { localStorage.setItem(dismissedThreadKey(), threadId); } catch { /* storage unavailable */ }
     }
     threadEpochRef.current += 1; // invalidate any inflight thread resume
-    submittingRef.current = false;
-    setLoading(false);
-    startNewConversation();
-    setResponse(null);
-    dictationUsedRef.current = false;
-    pastedRef.current = false;
+    submittingRef.current = false; setLoading(false);
+    startNewConversation(); setResponse(null); live.clear();
+    dictationUsedRef.current = false; pastedRef.current = false;
     setPrompt("");
     setPanelOpen(false);
     setShowThreads(false);
@@ -1012,14 +1018,13 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
 
   const fold = () => { setPanelOpen(false); setShowThreads(false); };
   // A followed answer link also closes the customer record open over the page: it would cover the page the link opened.
-  const followLink = () => { fold(); closeRecordRef?.current?.(); };
+  const answerLinks = { onNavigate: () => { fold(); closeRecordRef?.current?.(); }, canCall: usesOfficeMessages(user) };
   // Escape folds the answer and leaves the box. An open customer record under
   // it stays open (data-modal-escape-owned, see useModalFocus).
   const onBarKeyDown = (e) => {
     if (e.key !== "Escape") return;
     e.stopPropagation();
-    fold();
-    setOpen(false);
+    fold(); setOpen(false);
     document.activeElement?.blur?.();
   };
 
@@ -1063,14 +1068,15 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       {attachmentNotice && <div role="status" className="ask-bar__note">{attachmentNotice}</div>}
       <VoiceWaiting off={[!open, isTechnician, loading, showThreads]} currentTask={activeTask} onResolved={onActionResolved} />
       {panelShown && (
-        <AskBarPanel title={showThreads ? "Previous conversations" : question} loading={loading} onFold={fold}>
+        <AskBarPanel title={showThreads ? "Previous conversations" : question} typed={prompt} loading={loading} onFold={fold} words={live.words} links={answerLinks}
+          card={<AskCustomerCard shown={live.shown} hidden={showThreads} running={loading} task={activeTask} asked={[choices, pendingActions]} onPick={live.pick} {...answerLinks} />}>
           {showThreads ? <>
             {savedTasks.length > 0 && <SavedTasks tasks={savedTasks} onOpen={refreshTask} />}
             <ThreadList threads={threads} loading={threadsLoading} failed={historyFailed} openError={threadOpenError}
               onRetry={loadThreads} onOpen={openThread} />
           </> : <>
             {taskCard}
-            <IntelligenceResponse response={response} activity={toolActivity} task={activeTask} onNavigate={followLink} canCall={usesOfficeMessages(user)} />
+            <IntelligenceResponse response={response} activity={toolActivity} task={activeTask} {...answerLinks} />
             <ChoiceButtons choices={shownChoices} onChoose={chooseAnswer} disabled={choicesDisabled} />
             {!activeTask && <PendingActionsCard actions={pendingActions} variant="light" onResolved={onActionResolved} />}
             <KnowledgeGapPrompt gaps={knowledgeGaps.gaps} update={knowledgeGaps.update} save={saveKnowledgeGap} variant="light" />
@@ -1097,18 +1103,22 @@ function barHint(panelShown, inUse) {
   return inUse ? "Waves AI" : undefined;
 }
 
+const NO_ACTIVITY = [];
 // What unfolds under the box. `admin-palette-dialog` gives the legacy inline
 // colors inside it their dark theme (admin-dark.css).
-function AskBarPanel({ title, loading, onFold, children }) {
+function AskBarPanel({ title, typed, loading, onFold, card, words, links, children }) {
   return (
-    <div className="ask-bar__panel admin-palette-dialog" aria-live="polite">
+    <div className="ask-bar__panel admin-palette-dialog" aria-live="polite" aria-busy={loading}>
       <div className="ask-bar__title">
-        <span>{title}</span>
+        {!(loading && title === typed.trim()) && <span>{title}</span>}{/* still in the box above */}
         {!loading && (
           <button type="button" className="ask-bar__quiet u-focus-ring" aria-label="Close answer" onClick={onFold}><X size={20} aria-hidden /></button>
         )}
       </div>
-      {loading ? <div role="status" aria-label="Thinking" className="ask-bar__wait"><i /><i /><i /></div> : children}
+      {card}
+      {loading && !words && <div role="status" aria-label="Thinking" className="ask-bar__wait"><i /><i /><i /></div>}
+      {loading && words && <IntelligenceResponse response={words} activity={NO_ACTIVITY} {...links} />}
+      {!loading && children}
     </div>
   );
 }

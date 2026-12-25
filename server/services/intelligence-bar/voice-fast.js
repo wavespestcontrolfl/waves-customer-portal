@@ -531,4 +531,4 @@ function readBack({ name, input }, preview, card) {
   return `${sentence}${message} Nothing changes until you confirm.`;
 }
 
-module.exports = { run, record, readBack, ground, modelInput, screenRecord, LANE, SCHEMA, SYSTEM, ACTIONS };
+module.exports = { run, soundOf, record, readBack, ground, modelInput, screenRecord, LANE, SCHEMA, SYSTEM, ACTIONS };
