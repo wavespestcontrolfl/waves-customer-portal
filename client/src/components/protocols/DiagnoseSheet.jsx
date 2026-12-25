@@ -2,6 +2,7 @@
 // Up to five photos of one lawn, read together: what it likely is and what to check on the ground (owner 2026-12-24). Photos are
 // never kept. A read is paid, so it starts only with Diagnose, once for all the photos.
 import React, { useEffect, useRef, useState } from "react";
+import { X } from "lucide-react";
 import { fileToImagePart } from "../../utils/ibImages";
 import { ActionFeedback, Button } from "../ui";
 import DiagnosisReport, { postDiagnosis } from "./DiagnosisReport";
@@ -54,13 +55,19 @@ function useDiagnosis() {
   return { photos, ...state, add, remove, diagnose };
 }
 
+// Each comes off with the × in its corner (owner 2026-12-24).
 function Photos({ photos, onRemove }) {
   return (
     <ul aria-label="Photos" className="m-0 grid list-none grid-cols-3 gap-3 p-0">
       {photos.map(({ id, previewUrl }, i) => (
-        <li key={id}>
+        <li key={id} className="relative">
           <img src={previewUrl} alt={`Photo ${i + 1}`} className="block aspect-square w-full rounded-[14px] object-cover" />
-          {onRemove && <Button variant="ghost" className="w-full" aria-label={`Remove photo ${i + 1}`} onClick={() => onRemove(id)}>Remove</Button>}
+          {onRemove && (
+            <button type="button" aria-label={`Remove photo ${i + 1}`} onClick={() => onRemove(id)}
+              className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center border-0 bg-transparent p-0 text-zinc-900 u-focus-ring">
+              <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-full bg-white"><X size={18} /></span>
+            </button>
+          )}
         </li>
       ))}
     </ul>
@@ -98,7 +105,7 @@ export default function DiagnoseSheet({ onClose }) {
     <InfoSheet title="Diagnose" onClose={onClose}>
       {/* No capture on the input, so a phone offers its camera and its photos. */}
       <input ref={input} type="file" accept="image/*" multiple aria-label="Photos to diagnose" hidden onChange={onFiles} />
-      {photos.length < MAX && <Button className="w-full" variant={waiting ? "ghost" : "primary"} loading={busy === "add"} disabled={Boolean(busy)} onClick={() => input.current.click()}>Add photo</Button>}
+      {photos.length < MAX && <Button className="w-full" loading={busy === "add"} disabled={Boolean(busy)} onClick={() => input.current.click()}>Add photo</Button>}
       {photos.length > 0 && <Photos photos={photos} onRemove={!busy && remove} />}
       {waiting && <Button className="w-full" loading={busy === "read"} disabled={Boolean(busy)} onClick={diagnose}>{busy === "read" ? "Reading" : "Diagnose"}</Button>}
       {error && <ActionFeedback error>{error}</ActionFeedback>}

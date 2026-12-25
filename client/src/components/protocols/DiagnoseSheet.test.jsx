@@ -68,6 +68,8 @@ it("drops the answer with another photo or one less, because it is for those pho
   expect(screen.queryByRole("region", { name: "Likely" })).toBeNull();
   await diagnose();
   expect(sent("/analyze")[1].photos).toHaveLength(3);
+  // An × in its corner, so no word on it.
+  expect(button("Remove photo 2").textContent).toBe("");
   fireEvent.click(button("Remove photo 2"));
   expect(photos()).toEqual(["a", "c"]);
   expect(screen.queryByRole("region", { name: "Likely" })).toBeNull();
