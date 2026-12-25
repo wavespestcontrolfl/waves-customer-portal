@@ -118,29 +118,20 @@ describeDb('Pest ID photos (PostgreSQL)', () => {
     expect(await guidePhotos('guide:spreader')).toEqual([]);
   });
 
-  test('links to our protocols only when they name it', async () => {
-    expect((await add()).photo.protocolTerm).toMatch(/chinch/);
-    expect((await add({ subject: 'doveweed' })).photo.protocolTerm).toBeNull();
-    // The live lawn program, not the retired one, and never a list the Field Reference does not show.
-    const gate = jest.spyOn(require('../config/feature-gates'), 'lawnV13Live').mockReturnValue(true);
-    try {
-      expect((await add({ subject: 'gray-leaf-spot' })).photo.protocolTerm).toBe('gray leaf spot');
-      expect((await add({ subject: 'magnesium-deficiency-turf' })).photo.protocolTerm).toBeNull();
-      expect((await add({ subject: 'iron-deficiency-turf' })).photo.protocolTerm).toBeNull(); // only the shrub and palm programs treat iron
-    } finally { gate.mockRestore(); }
-  });
-
-  test('links to the step of our protocols that says it', async () => {
+  test('links to the step of our protocols that says it, and only when one does', async () => {
     const linkOf = async (subject) => (await add({ subject })).photo.protocol;
     expect(await linkOf('ghost-ant')).toEqual({ program: 'pest', visit: 3 });
     expect(await linkOf('mud-dauber')).toEqual({ program: 'field_nonchemical', visit: 1 }); // a step comes before another program's note
     expect(await linkOf('raccoon')).toEqual({ program: 'rodent' }); // only a note says it, so every step does
+    expect(await linkOf('chinch-bug')).toMatchObject({ program: 'lawn' });
     expect(await linkOf('doveweed')).toBeNull();
-    // A step a month: this month when its SOP says it, else the next month that does.
+    // The live lawn program, not the retired one. A step a month: this month when its SOP says it, else the next month that does.
     const gate = jest.spyOn(require('../config/feature-gates'), 'lawnV13Live').mockReturnValue(true);
     try {
       expect(await linkOf('gray-leaf-spot')).toEqual({ program: 'lawn', month: new Date().toLocaleString('en-US', { month: 'short', timeZone: 'America/New_York' }) });
       expect(await linkOf('anthracnose')).toEqual({ program: 'tree_shrub', month: 'Feb' });
+      expect(await linkOf('magnesium-deficiency-turf')).toBeNull();
+      expect(await linkOf('iron-deficiency-turf')).toBeNull(); // only the shrub and palm programs treat iron
     } finally { gate.mockRestore(); }
   });
 

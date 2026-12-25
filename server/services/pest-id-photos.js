@@ -54,8 +54,8 @@ function protocolPlaces() {
   return Object.fromEntries(Object.entries(LINE_PROGRAMS)
     .map(([line, keys]) => [line, keys.flatMap((key) => programs(all[key]).map((program) => placesIn(key, program)))]));
 }
-// The longest of the entry's names that our protocols use, and where. Null when they do not cover it.
-function inProtocols(entry, places) {
+// Where our protocols say the longest of the entry's names they use. Null when they do not cover it.
+function protocolOf(entry, places) {
   // An entry of no service (palm diseases, wildlife) is looked up in every program.
   const own = places[entry.service?.line] ?? Object.values(places).flat();
   const texts = [...own.flatMap(({ steps }) => steps), ...own.flatMap(({ notes }) => notes || [])];
@@ -63,9 +63,9 @@ function inProtocols(entry, places) {
   for (const name of names.sort((a, b) => b.length - a.length)) {
     const word = new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`);
     const place = texts.find(({ text }) => word.test(text));
-    if (place) return { protocolTerm: name, protocol: place.protocol };
+    if (place) return place.protocol;
   }
-  return { protocolTerm: null, protocol: null };
+  return null;
 }
 
 // One picture that cannot be read costs that picture, never the page around it.
@@ -82,7 +82,7 @@ async function shape(row, places = protocolPlaces()) {
   return {
     id: row.id, subject: row.subject, name: entry.common_name, line: entry.service?.line || null, caption: row.description, approved: Boolean(row.approved_at),
     looksLike: entry.traits || [], confusedWith: catalog.lookAlikes(row.subject).filter((other) => other.node).map((other) => ({ subject: other.slug, name: other.node.common_name || other.node.label, difference: other.difference })),
-    handCheck: checks || notes, fieldNotes: checks ? notes : null, ...inProtocols(entry, places), photoUrl: await viewUrl(row),
+    handCheck: checks || notes, fieldNotes: checks ? notes : null, protocol: protocolOf(entry, places), photoUrl: await viewUrl(row),
   };
 }
 const shapeAll = async (rows, places = protocolPlaces()) => (await Promise.all(rows.map((row) => shape(row, places)))).filter(Boolean);

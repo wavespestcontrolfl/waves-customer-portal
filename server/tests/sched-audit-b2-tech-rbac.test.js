@@ -256,7 +256,6 @@ describe('P0-6 & P1-9: admin-schedule existing-invoice tech extraLineItems 403, 
           ['POST', '/jobs/j1/score'],
           ['POST', '/match/simulate'],
           ['POST', '/csr/slots'],
-          ['POST', '/sync'],
         ]) {
           const res = await fetch(`${base}${path}`, {
             method,

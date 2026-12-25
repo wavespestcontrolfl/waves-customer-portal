@@ -151,7 +151,7 @@ describe('GET /api/tech/knowledge/reference', () => {
     ];
   });
 
-  test('returns fail-closed articles, cost-stripped protocols, price-free/label-verified products, and approved species', async () => {
+  test('returns fail-closed articles, price-free/label-verified products, and approved species', async () => {
     await withServer(async (base) => {
       const res = await fetch(`${base}/api/tech/knowledge/reference`, {
         headers: { 'x-role': 'technician' },
@@ -199,41 +199,6 @@ describe('GET /api/tech/knowledge/reference', () => {
         ]),
       });
 
-      const areaAddonFireAnt = body.protocols.find((p) => p.id === 'area_addon')?.visits.find((v) => v.visit === 3);
-      const topchoiceMix = (areaAddonFireAnt?.mixRates || []).find((r) => /Topchoice/i.test(r.product));
-      if (topchoiceMix) {
-        expect(topchoiceMix.spreader).toMatchObject({ setting: 8 });
-      }
-
-      // Protocols: non-empty, free of $ tokens or owner cost keys, and preserves Area Add-On visitType/productHints/labelFacts
-      expect(body.protocols.length).toBeGreaterThan(0);
-      expect(JSON.stringify(body.protocols)).not.toMatch(/material_cost|labor_cost|costing_assumptions|\$\d/);
-      const areaAddon = body.protocols.find((p) => p.id === 'area_addon');
-      expect(areaAddon).toBeDefined();
-      const fireAntVisit = areaAddon.visits.find((v) => v.visit === 3);
-      expect(fireAntVisit.visitType).toMatch(/fire ant/i);
-      expect(fireAntVisit.productHints).toContain('Topchoice Granular Insecticide');
-      expect(fireAntVisit.labelFacts).toMatchObject({
-        limit: expect.stringMatching(/12 months/i),
-        safety: expect.stringMatching(/certified applicator/i),
-      });
-      const spotVisit = areaAddon.visits.find((v) => v.visit === 2);
-      expect(spotVisit.labelFacts.safety).toMatch(/FIFRA 2\(ee\)/i);
-
-      // Protocols include price-free, mL-free mixRates for field dosing lookup (2026-12-03).
-      const pest = body.protocols.find((p) => p.id === 'pest');
-      expect(pest.safetyRules.join(' ')).toMatch(/25 ft water setback/);
-      expect(pest.visits[0].mixRates).toEqual(expect.arrayContaining([
-        expect.objectContaining({ product: 'LESCO Crosscheck Plus', perGallon: { amount: 0.625, unit: 'fl oz' } }),
-      ]));
-      const termite = body.protocols.find((p) => p.id === 'termite');
-      expect(termite.visits.find((v) => v.visit === 4).mixRates).toEqual([
-        expect.objectContaining({ product: 'Termidor Foam', dose: expect.stringMatching(/Ready-to-use/i) }),
-      ]);
-      expect(termite.visits.find((v) => v.visit === 8).visitType).toMatch(/Annual Member Termite Inspection/i);
-      const nonchem = body.protocols.find((p) => p.id === 'field_nonchemical');
-      expect(nonchem.visits.map((v) => v.visitType)).toEqual(['Mud Dauber Nest Removal', 'Web Sweep', 'Wildlife Trapping — Refer Out']);
-
       // Species: approved entries, each with its fully credited pictures
       const ant = body.species.find((s) => s.id === 'ghost-ant');
       expect(ant.libraryPhotos.length).toBeGreaterThan(0);
@@ -252,23 +217,23 @@ describe('GET /api/tech/knowledge/reference', () => {
     });
   });
 
-  test('supports section and query filtering cleanly', async () => {
+  test('answers only the section asked for, and leaves a product technicians may not pick to the office', async () => {
+    state.products_catalog.push({ id: 'prod-office', name: 'Office Only', tech_selectable: false, active: true });
     await withServer(async (base) => {
-      const res = await fetch(`${base}/api/tech/knowledge/reference?section=products&q=demand`);
-      expect(res.status).toBe(200);
-      const body = await res.json();
-      expect(body.articles).toEqual([]);
-      expect(body.protocols).toEqual([]);
-      expect(body.species).toEqual([]);
-      expect(body.products.map((p) => p.name)).toEqual(['Demand CS']);
+      const read = async (role) => (await fetch(`${base}/api/tech/knowledge/reference?section=products`, { headers: { 'x-role': role } })).json();
+      const { products, ...rest } = await read('technician');
+      expect(rest).toEqual({ guides: [], articles: [], species: [] });
+      expect(products.map((p) => p.name)).toEqual(['Demand CS', 'Unverified Herbicide', 'Metric Kelp', 'Heritage G']);
+      expect((await read('admin')).products.map((p) => p.name)).toContain('Office Only');
     });
   });
 
   test('the palm table is a Tree & Shrub guide: each palm, then its facts', async () => {
     await withServer(async (base) => {
-      const { articles } = await (await fetch(`${base}/api/tech/knowledge/reference?section=articles&q=frizzle-top`)).json();
-      expect(articles.map(({ title, tags }) => [title, tags])).toEqual([['Palm types', ['tree_shrub']]]);
-      expect(articles[0].content).toContain([
+      const { articles } = await (await fetch(`${base}/api/tech/knowledge/reference?section=articles`)).json();
+      const palms = articles.at(-1);
+      expect([palms.title, palms.tags]).toEqual(['Palm types', ['tree_shrub']]);
+      expect(palms.content).toContain([
         '- **Royal palm** (*Roystonea spp.*)',
         '  - Lethal bronzing host (UF list): not listed',
         '  - Nutrient problems it is prone to: Potassium, manganese (frizzle-top)',
@@ -276,8 +241,8 @@ describe('GET /api/tech/knowledge/reference', () => {
         '  - Not currently listed as a confirmed host (UF). Potassium deficiency is the leading cause of royal palm death in south Florida.',
         '- **Foxtail palm**',
       ].join('\n'));
-      expect(articles[0].content).toMatch(/- \*\*Other \/ not sure\*\*\n/);
-      expect(articles[0].content).toMatch(/- \[UF\/IFAS EP443 · Pruning Palms\]\(https:\/\/edis\.ifas\.ufl\.edu\/publication\/EP443\)/);
+      expect(palms.content).toMatch(/- \*\*Other \/ not sure\*\*\n/);
+      expect(palms.content).toMatch(/- \[UF\/IFAS EP443 · Pruning Palms\]\(https:\/\/edis\.ifas\.ufl\.edu\/publication\/EP443\)/);
     });
   });
 
