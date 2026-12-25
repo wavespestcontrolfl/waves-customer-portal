@@ -1,0 +1,22 @@
+[
+  {
+    "id": "6139ad4615bd78e867f0131a",
+    "module": "CallScreenPop.jsx",
+    "ui": {
+      "file": "client/src/components/admin/CallScreenPop.jsx",
+      "line": 171,
+      "handler": "History"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/pipeline",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_exception",
+    "reviewedFingerprint": "sIyLiPYzOqchYkGDs6RCED5BxrcCndLfk0nbzqxKfCY",
+    "exception": {
+      "review": "client/src/components/admin/CallScreenPop.test.jsx; docs/design/decisions/2026-12-25-call-bar-one-sliding-line.md",
+      "reason": "Opens the caller's open quote on the Quotes page. Navigation inside the portal, the same link the call card had before: it reads and changes nothing."
+    }
+  }
+]
