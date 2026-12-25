@@ -2658,9 +2658,8 @@ function buildEstimateInvoiceModeDraft({
     // Only itemize when the rows reconcile to the billed amount; else keep one line.
     const billableRows = (Array.isArray(oneTimeList) ? oneTimeList : [])
       .map((row) => ({
-        description: String(row?.label || row?.name || '').trim(),
+        ...sameDayFeeIdentity(row), description: String(row?.label || row?.name || '').trim(),
         unit_price: roundInvoiceAmount(row?.price),
-        ...sameDayFeeIdentity(row),
       }))
       .filter((row) => row.description && Number(row.unit_price) > 0);
     const rowsTotal = billableRows.reduce((sum, row) => Math.round((sum + row.unit_price) * 100) / 100, 0);
