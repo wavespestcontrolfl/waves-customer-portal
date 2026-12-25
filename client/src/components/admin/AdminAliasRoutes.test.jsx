@@ -145,6 +145,11 @@ describe("App's existing admin aliases", () => {
     expect(adminRoutes).toContain('<Route path="today/truck-check" element={<Navigate to="/admin/dispatch?tab=truck&check=1" replace />} />');
     expect(isPathAdminOnly("/admin/today/truck-check")).toBe(false);
   });
+
+  it("opens an old Lawn Diagnostic link as the pop-up on the Lawn SOPs, for a technician too", () => {
+    expect(adminRoutes).toContain('<Route path="today/lawn-diagnostic" element={<Navigate to="/admin/dispatch?tab=protocols&view=lawn&tool=Diagnose" replace />} />');
+    expect(isPathAdminOnly("/admin/today/lawn-diagnostic")).toBe(false);
+  });
 });
 
 describe("App's /admin index and catch-all", () => {

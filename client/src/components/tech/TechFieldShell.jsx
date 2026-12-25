@@ -111,7 +111,7 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
   const moreRoute = Boolean(matchPath(`${base}/more`, pathname));
   const visit = new URLSearchParams(search).get('visit');
   const visitSearch = visit ? `?visit=${encodeURIComponent(visit)}` : '';
-  const legacyTool = ['protocols', 'lawn-diagnostic', 'social-post'].map(tool => `${base}/${tool}`).some(path => matchPath(path, pathname));
+  const legacyTool = ['protocols', 'social-post'].map(tool => `${base}/${tool}`).some(path => matchPath(path, pathname));
   const section = moreRoute ? 'more' : todayRoute ? 'today' : 'tools';
   return (
     <div className="tech-field" ref={rootRef}>
