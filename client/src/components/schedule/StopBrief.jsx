@@ -227,7 +227,7 @@ export function StopBrief({ services, onOpenDetails }) {
   const rows = briefRows(services, memberBits, byService);
   return (
     <div className="stop-brief" data-testid="stop-brief">
-      <DoOnSiteSection memberBits={memberBits} style={{ padding: '10px 12px 6px', borderBottom: '1px solid var(--border-subtle)' }} />
+      <DoOnSiteSection memberBits={memberBits} style={{ padding: '10px 12px 8px', borderBottom: '1px solid var(--border-default)' }} />
       {rows.length > 0 && <dl>
         {rows.map(({ key, label, text, source, warn, clamp }) => (
           <div key={key} className={warn ? 'stop-brief-row stop-brief-row--warn' : 'stop-brief-row'}>
