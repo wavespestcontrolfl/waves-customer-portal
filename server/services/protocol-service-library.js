@@ -1,7 +1,8 @@
 const { createHash } = require('node:crypto');
 const PDFDocument = require('pdfkit');
 const { MATCH_RULES, matchServiceProtocol, monthVisit, followupVisitMatch } = require('./protocol-matcher');
-const { addonProgramKey, procedureOnlySpec, noProtocolNote, BILLING_ONLY_KEYS: billing } = require('./job-card');
+const { addonProgramKey, procedureOnlySpec, noProtocolNote, isTankMixable, normalizeSprayerKey, BILLING_ONLY_KEYS: billing } = require('./job-card');
+const { gearForVisit } = require('./visit-gear');
 const { lawnProtocols, lawnV13AnyGrassTrack } = require('./lawn-program');
 const { treeShrubFieldGuide } = require('./tree-shrub-field-guide');
 const { matchFieldChecklist } = require('./protocol-field-checklists');
@@ -96,12 +97,15 @@ async function listFieldServices(db, protocols, options) {
 // by registration number alone cannot establish product or formulation.
 function lawnProducts(step) {
   // Only accept names explicitly spelled out by the program. No fuzzy product substitutions.
-  const names = [...lines(step.primary), ...lines(step.secondary)].map(line => line.split(' — ')[0].trim());
-  return [...new Set(names)].map(product => ({ product, requireMatch: true }));
+  const names = value => lines(value).map(line => line.split(' — ')[0].trim());
+  const planned = new Set(names(step.primary));
+  return [...new Set([...planned, ...names(step.secondary)])].map(product => ({ product, requireMatch: true, optional: !planned.has(product) }));
 }
 
 const identity = ['id', 'name', 'formulation', 'epa_reg_number'];
 const documents = [...identity, 'label_url', 'sds_url', 'label_rate_review'];
+// What says how a product goes down: the spreader, the sprayer or by hand.
+const gearColumns = ['application_method', 'category', 'rate_unit'];
 const selectable = { active: true, tech_selectable: true };
 
 async function listFieldProducts(db) {
@@ -121,20 +125,22 @@ async function loadFieldProduct(db, id) {
   return product;
 }
 
+const namedBy = row => p => p.name.trim().toLowerCase() === row.product.trim().toLowerCase()
+  && (!row.epa || row.epa === p.epa_reg_number);
+
 async function productSources(db, rows, isTree, labelCheck) {
-  if (!rows.length) return [];
-  const catalog = await db('products_catalog').where({ active: true }).select(documents);
+  if (!rows.length) return { products: [], catalog: [] };
+  const catalog = await db('products_catalog').where({ active: true }).select([...documents, ...gearColumns]);
   const refs = [];
   const matched = rows.map((row, i) => {
-    const candidates = catalog.filter(p => p.name.trim().toLowerCase() === row.product.trim().toLowerCase()
-      && (!row.epa || row.epa === p.epa_reg_number));
+    const candidates = catalog.filter(namedBy(row));
     if (!candidates.length || archivedReference(candidates[0])) {
       refs[i] = referenceFor(row, catalog, isTree);
       return null;
     }
     return candidates.length === 1 ? candidates[0] : null;
   });
-  return withDirections(rows, matched, refs, labelCheck);
+  return { products: await withDirections(rows, matched, refs, labelCheck), catalog };
 }
 
 function validDirection(d, pageCount) {
@@ -171,12 +177,27 @@ async function withDirections(rows, matched, refs = [], labelCheck = true) {
     const directions = source && Number.isInteger(review.source.pageCount) && Array.isArray(review.directions)
       ? review.directions.filter(d => validDirection(d, review.source.pageCount))
         .map(d => fieldDirection(d, source)) : [];
-    return { product: clean(row.product), epa: row.epa || p?.epa_reg_number, ...documentFields(p, refs[i]), directions };
+    return { id: p?.id || refs[i]?.id, product: clean(row.product), epa: row.epa || p?.epa_reg_number, ...documentFields(p, refs[i]), directions };
   }).filter(Boolean);
 }
 
 function uniqueSources(sources) {
   return [...new Map(sources.map(r => [JSON.stringify([r.product, r.epa]), r])).values()];
+}
+
+// The equipment visit-gear.js names for a booked visit of this service, from the SOP's own products. Never fatal: [] when not read.
+async function sopGear(db, service, sources, catalog) {
+  const products = sources.flatMap(row => {
+    const listed = catalog.find(namedBy(row)) || referenceFor(row, catalog, service.programKey === 'tree_shrub');
+    const product = catalog.find(p => p.id === listed?.id);
+    if (!product && row.requireMatch) return [];
+    const { sprayers = [], condition = '', optional } = row;
+    return [{ product: product || { name: row.product }, sprayers: sprayers.map(normalizeSprayerKey), tank: isTankMixable(product),
+      selected: !optional && !/^(if you find|backup|optional)/i.test(condition) }];
+  });
+  const gear = await gearForVisit({ conn: db, products, facts: { serviceId: service.id, serviceType: service.name, serviceKey: service.serviceKey,
+    serviceCategory: service.category, isLawn: service.isLawn, protocolVisit: service.checklist ? null : `${service.programKey}/${service.visitNumber}` } });
+  return (gear || []).map(({ key, name }) => ({ key, name }));
 }
 
 async function loadFieldServiceDetail(db, protocols, serviceId, options) {
@@ -185,18 +206,20 @@ async function loadFieldServiceDetail(db, protocols, serviceId, options) {
   const { program, step, ...service } = resolveServiceProtocol(row, protocols, options);
   if (!service.available) return { service, available: false, unavailableReason: service.unavailableReason };
   const guide = service.programKey === 'tree_shrub' && treeShrubFieldGuide(step);
-  const sources = guide?.mixRates || step.mixRates || (service.isLawn ? lawnProducts(step) : []);
+  const sources = service.procedureOnly ? [] : guide?.mixRates || step.mixRates || (service.isLawn ? lawnProducts(step) : []);
   // A product may appear once per application method. List its documents once.
-  const products = service.procedureOnly ? [] : await productSources(db, uniqueSources(sources), Boolean(guide), options.labelCheck);
+  const { products, catalog } = await productSources(db, uniqueSources(sources), Boolean(guide), options.labelCheck);
   const body = { service, products, grass: service.isLawn ? program.name : null,
     effectiveDate: step.effective_date || program.effective_date || null, primaryLines: lines(step.primary).map(asInstruction),
     secondaryLines: lines(step.secondary).map(asInstruction),
     safetyRules: (program.safety_rules || []).map(clean).filter(Boolean), mainGoal: clean(step.main_goal),
     notes: [...lines(step.notes), ...(program.notes || []).map(clean).filter(Boolean)] };
   // The revision is the SOP's own wording. The quoted label directions come and go with EPA's answer, so they are not part of it.
-  const wording = { ...body, products: products.map(p => ({ ...p, directions: [] })) };
+  // Neither are the catalog id and the equipment, which only say what to picture.
+  const wording = { ...body, products: products.map(({ id: _id, ...p }) => ({ ...p, directions: [] })) };
   const revision = createHash('sha256').update(JSON.stringify(wording)).digest('hex').slice(0, 10);
-  return { ...body, available: true, revision, generatedDate: etDateString(), labels: pdfLabels(service, revision) };
+  return { ...body, gear: await sopGear(db, service, sources, catalog), available: true, revision, generatedDate: etDateString(),
+    labels: pdfLabels(service, revision) };
 }
 
 function pdfFilenameForService({ service, revision, generatedDate }) {

@@ -46,6 +46,7 @@ const { activeProtocolProducts } = require('../services/lawn-protocol-retired');
 const { fertilizerSafetyRules } = require('../services/lawn-fertilizer-safety');
 const jobCard = require('../services/job-card');
 const { loadVisitSop } = require('../services/visit-sop');
+const { withGearPhotos } = require('../services/visit-gear');
 const { programToRead, visitToRead } = require('../config/protocol-step-instructions');
 const stepReports = require('../services/sop-step-reports');
 const { currentStockOutlook } = require('../services/procurement/stock-outlook');
@@ -1082,6 +1083,12 @@ function unmatchedPricedProtocolLines(items) {
 function protocolCatalogForViewer(req, payload) {
   if (viewerSeesPricing(req)) return { ...payload, viewerRole: 'admin' };
   return { ...deepStripPriceTokens(stripOwnerOnlyProtocolCostFields(payload)), viewerRole: 'technician' };
+}
+
+// A SOP, with the stock picture of each piece of its equipment. Added for the screen only: a saved SOP never holds a picture.
+function sopForViewer(req, sop) {
+  const shown = protocolCatalogForViewer(req, sop);
+  return shown.gear ? { ...shown, gear: withGearPhotos(shown.gear) } : shown;
 }
 
 function stripLawnMixItemPricing(item) {
@@ -2313,7 +2320,7 @@ router.get('/visit-sop/:serviceId', async (req, res, next) => {
     res.setHeader('Cache-Control', 'private, no-store');
     if (sop.available && req.query.pdf === '1') return await sendSopPdf(res, sop);
     const service = sop.available && { ...sop.service, pdfUrl: `/api/admin/protocols/visit-sop/${serviceId}?pdf=1` };
-    res.json(protocolCatalogForViewer(req, service ? { ...sop, service } : sop));
+    res.json(sopForViewer(req, service ? { ...sop, service } : sop));
   } catch (err) { next(err); }
 });
 
@@ -2446,7 +2453,7 @@ async function handleServiceLibraryQuery(req, res, protocols) {
       await sendSopPdf(res, detail);
       return true;
     }
-    res.json(protocolCatalogForViewer(req, detail));
+    res.json(sopForViewer(req, detail));
     return true;
   }
   const list = await listFieldServices(db, protocols, { month, grass });
