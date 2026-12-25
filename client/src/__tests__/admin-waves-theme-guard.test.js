@@ -51,6 +51,8 @@ const MIGRATED_ADMIN_FILES = [
   'components/protocols/SopLibrary.jsx',
   'components/protocols/SopStepReports.jsx',
   'components/protocols/VisitSop.jsx',
+  'components/staffDocuments/DocumentReader.jsx',
+  'components/staffDocuments/FormParts.jsx',
   'components/staffDocuments/Library.jsx',
   'components/staffDocuments/OnboardingStatus.jsx',
   'components/staffDocuments/useStaffRead.js',
