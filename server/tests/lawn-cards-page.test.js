@@ -1,14 +1,12 @@
-// The customer's page of a card report: what it prints, and the reports without cards.
+// The customer's page of a card report: what it prints, the staff edits on it, and the reports without cards.
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../models/db', () => jest.fn());
 const mockSign = jest.fn(async (key, ttl) => `https://signed.example/${key}?ttl=${ttl}`);
 jest.mock('../services/photos', () => ({ CUSTOMER_DWELL_TTL_SECONDS: 86400, getViewUrl: (...args) => mockSign(...args) }));
 
 const { buildPublicLawnReport } = require('../routes/public-lawn-diagnostic')._test;
-const { visitLine, withCardPhotos } = require('../services/lawn-cards/page');
-
-const { describeEdits, planDraft } = require('../services/assessment-staff-edits');
-const { attachRefusal } = require('../services/estimate-photo-assessment');
+const { visitLine, withCardPhotos, recheckCards } = require('../services/lawn-cards/page');
+const { asIfReleased, describeEdits, planDraft } = require('../services/assessment-staff-edits');
 
 const SOD = { laid_on: '2026-11-11', days_since: 43, covers: 'whole', area: null, still_rooting: true, recorded: 'staff' };
 const FINDINGS = [
@@ -30,6 +28,7 @@ const row = ({ cards = {}, sod = SOD, edits = null } = {}) => ({
   },
 });
 const pageOf = (input) => buildPublicLawnReport(row(input)).cards;
+const plan = (body, input) => planDraft({ type: 'lawn', row: row(input), body, buildPreview: buildPublicLawnReport });
 
 test('first-visit lines are the code’s own words, and an unknown id prints nothing', () => {
   expect(visitLine(['check_roots', 'check_moisture', 'check_insects'])).toBe('We check whether the sod has rooted, how damp the soil is, and whether insects are at the soil line.');
@@ -54,7 +53,7 @@ test('the sod timeline follows the program holds', () => {
 test('the page checks stored lines again: a finding that fails is left off', () => {
   const page = pageOf({ cards: { headline: 'your lawn for $55 a visit', findings: [{ ...FINDINGS[0], see: 'We guarantee it.' }, FINDINGS[1]] } });
   expect(page.headline).toBeNull();
-  expect(page.findings.map(({ id }) => id)).toEqual(['f2']);
+  expect(page.findings.map(({ title }) => title)).toEqual([FINDINGS[1].title]);
 });
 
 test('a stored action the sod holds stop is not printed, whatever the report says', () => {
@@ -81,7 +80,7 @@ test('stored cards of the wrong shape never read as a healthy lawn or break the 
 
 test('a tip this lawn was not offered is not printed, and a broken sod record drops the sod parts only', () => {
   expect(pageOf({ cards: { tip_ids: ['mow_high', 'sharp_blade'] } }).tips).toEqual(['Ask whoever mows to keep the blade sharp.']);
-  expect(pageOf({ sod: {} })).toMatchObject({ sod: null, tips: ['Skip store-bought weed killer and weed-and-feed for now.'], findings: [{ id: 'f2' }] });
+  expect(pageOf({ sod: {} })).toMatchObject({ sod: null, tips: ['Skip store-bought weed killer and weed-and-feed for now.'], findings: [{ id: 'card-1', title: FINDINGS[1].title }] });
 });
 
 test('only an assessment our staff created prints cards', () => {
@@ -94,9 +93,14 @@ test('only an assessment our staff created prints cards', () => {
   });
 });
 
-test('only a report with no finding says the lawn is healthy', () => {
-  expect(pageOf({ cards: { findings: [] } }).healthy).toBe(true);
-  expect(pageOf({ cards: { findings: [{ ...FINDINGS[0], see: 'We guarantee it.' }] } })).toMatchObject({ findings: [], healthy: false });
+test('only a read that saw a healthy lawn says so', () => {
+  expect(pageOf({ cards: { findings: [], healthy: true } }).healthy).toBe(true);
+  expect(pageOf({ cards: { findings: [] } }).healthy).toBe(false);
+  expect(pageOf({ cards: { findings: [{ ...FINDINGS[0], see: 'We guarantee it.' }], healthy: true } })).toMatchObject({ findings: [], healthy: false });
+});
+
+test('a stored id never reaches the customer', () => {
+  expect(pageOf({ cards: { findings: [{ ...FINDINGS[1], id: 'gate code 4411' }] } }).findings[0].id).toBe('card-1');
 });
 
 test('the season line goes, and nothing internal is on the page', () => {
@@ -122,8 +126,37 @@ test('only this assessment’s shown photos are signed', async () => {
   expect(await withCardPhotos({ findings: [] }, {})).toEqual({ findings: [] });
 });
 
-test('until cards can be edited and shown on an estimate, staff are offered neither', () => {
-  expect(describeEdits('lawn', row())).toBeNull();
-  expect(planDraft({ type: 'lawn', row: row(), body: { summary: 'Better words.' }, buildPreview: buildPublicLawnReport }).error).toMatch(/no customer report to edit/);
-  expect(attachRefusal({ customer_id: 'c1', report_contract: row().report_contract }, { customer_id: 'c1' })).toMatch(/cannot go on an estimate yet/);
+test('an estimate’s frozen cards are checked again by today’s rules', () => {
+  const report = buildPublicLawnReport(row());
+  expect(recheckCards(report, row().report_contract)).toEqual(report);
+  const stale = { ...report, cards: { ...report.cards, intro: 'We will treat it.', findings: [{ ...report.cards.findings[0], see: 'We guarantee it.' }, report.cards.findings[1]] } };
+  expect(recheckCards(stale, row().report_contract).cards).toMatchObject({ intro: null, findings: [report.cards.findings[1]] });
+});
+
+describe('staff edits', () => {
+  test('a reworded and a hidden card reach the page only once released', () => {
+    const { draft } = plan({ headline: 'your sod is settling in', hidden_cards: ['f2'], cards: { f1: { title: 'Tan spots out front' } } });
+    expect(draft).toEqual({ headline: 'your sod is settling in', hidden_cards: ['f2'], cards: { f1: { title: 'Tan spots out front' } } });
+    const edited = row({ edits: { draft } });
+    expect(buildPublicLawnReport(edited).cards.findings).toHaveLength(2);
+    expect(describeEdits('lawn', edited)).toMatchObject({ kind: 'cards', unreleased: true, cards: [{ id: 'f1', title: 'Tan spots out front', hidden: false }, { id: 'f2', hidden: true }] });
+    const sent = buildPublicLawnReport(asIfReleased(edited)).cards;
+    expect(sent.headline).toBe('your sod is settling in');
+    expect(sent.findings.map(({ title }) => title)).toEqual(['Tan spots out front']);
+  });
+
+  test('a broken stored card is left out of the editor, never an error', () => {
+    const broken = (findings) => row({ cards: { findings } });
+    expect(describeEdits('lawn', broken([null, 'x', { ...FINDINGS[0], id: undefined }, { ...FINDINGS[0], see: undefined }, { ...FINDINGS[0], could_be: 5 }, FINDINGS[1]])).cards.map(({ id }) => id)).toEqual(['f2']);
+    expect(describeEdits('lawn', broken(undefined)).cards).toEqual([]);
+    expect(plan({ cards: { f2: { title: 'Dark spots on a blade' } } }, { cards: { findings: [null, FINDINGS[1]] } }).error).toBeUndefined();
+  });
+
+  test('staff words pass the same checks, and hiding every card is refused', () => {
+    expect(plan({ cards: { f1: { see: 'We will spray it for $20.' } } }).error).toMatch(/^Reword “What we see” on card 1:/);
+    expect(plan({ cards: { f2: { could_be: 'This is large patch.' } } }).error).toMatch(/possibility/);
+    expect(plan({ hidden_cards: ['f1', 'f2'] }).error).toMatch(/leaves nothing to report/);
+    expect(plan({ hidden_cards: ['f9'] }).error).toMatch(/no longer on this assessment/);
+    expect(plan({})).toEqual({ draft: null });
+  });
 });

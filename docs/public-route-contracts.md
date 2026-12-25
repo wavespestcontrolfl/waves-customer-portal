@@ -6172,7 +6172,7 @@ a cause (its `confidence` is still `null`). Optional `cards` (owner 2026-12-24
 photo cards (nothing writes them yet; a stored card
 report keeps rendering with the gate off). `{ headline, intro, dated, findings:
 [{ id, title, see, could_be, visit, photos }], healthy,
-sod, tips, photo_urls }` (`healthy` is true only when the assessment had no finding): `visit`,
+sod, tips, photo_urls }` (`healthy` is true only when the read saw a healthy lawn and had no finding): `visit`,
 `sod` and `tips` are fixed copy in `server/services/lawn-cards/` picked by stored
 ids; the written lines are screened again at egress and one that fails is left
 off; `photo_urls` are signed links to this diagnostic's own customer-visible

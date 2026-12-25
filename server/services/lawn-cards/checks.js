@@ -9,6 +9,7 @@
 
 const { findDisallowedWalkthroughReason } = require('../estimate-walkthrough-sanitizer');
 const { SUMMARY_CAUSE_RE, scrubCustomerText } = require('../lawn-diagnostic-report');
+const { PRODUCT_CLASS } = require('../../config/lawn-expectations');
 const { lawnResultTimingViolation } = require('../service-report/report-writer-rules');
 
 const LIMITS = Object.freeze({ headline: 80, intro: 260, title: 70, see: 320, could_be: 320 });
@@ -30,6 +31,15 @@ const RULES = Object.freeze([
   ['blame', /\b(?:your fault|neglect\w*|poorly|badly (?:installed|laid|mowed)|careless\w*|installer)\b/i],
 ]);
 
+// Every product the lawn program logs, by the word people say: "blindside", "velista". A name that is also an everyday word is
+// left to OTHER_NAMES, which refuses any capitalized name inside a sentence.
+const MAKERS = new Set(['lesco', 'atticus', 'quali-pro']);
+const EVERYDAY = new Set(['three-way', 'dismiss', 'dimension', 'high', 'black', 'green', 'elite', 'chelated', 'arena', 'torque', 'barricade', 'headway', 'medallion', 'recognition', 'dispatch', 'drive', 'certainty', 'tenacity', 'moisture']);
+const PRODUCT_WORDS = [...new Set([...PRODUCT_CLASS.keys()].map((name) => name.split(' ').find((word) => !MAKERS.has(word))))]
+  .filter((word) => /^[a-z][a-z-]{3,}$/.test(word) && !EVERYDAY.has(word));
+const PRODUCT_NAMES = new RegExp(`\\b(?:${[...MAKERS, ...PRODUCT_WORDS].join('|')})\\b`, 'i');
+const OTHER_NAMES = /(?<=[a-z,;:’'"”)]\s+["“(]?)(?!(?:St|Augustine|Bermuda|Bahia|Zoysia|Florida|January|February|March|April|May|June|July|August|September|October|November|December)\b|(?:Bermuda|Bahia|Zoysia)grass)[A-Z][a-z]{2,}/;
+
 const CAUSES = /\b(?:chinch|sod webworms?|armyworms?|webworms?|caterpillars?|grubs?|mole crickets?|mealybugs?|nematodes?|insects?|pests?|fung(?:us|al|i)|disease[sd]?|large patch|brown patch|gr[ae]y leaf spot|take-?all|root rot|pythium|rhizoctonia|dollar spot|fairy ring|rust|virus|mosaic|chlorosis|deficien\w*|drought|dormant|dormancy)\b/i;
 const namesCause = (line) => CAUSES.test(line) || SUMMARY_CAUSE_RE.test(line);
 const NAMED_PLANTS = /\b(?:bermuda(?:grass)?|zoysia|bahia(?:grass)?|centipede(?:grass)?|torpedo ?grass|crab ?grass|goose ?grass|nut ?sedge|sedges?|kyllinga|dollarweed|pennywort|clover|spurge|doveweed|chamberbitter|oxalis)\b/gi;
@@ -40,6 +50,9 @@ const MENTIONS_SOD = /\b(?:re)?sod(?:ded)?\b(?!\s*webworm)/i;
 const POINTS = /\b(?:we|you|they|it|this|that|these|those|there|here|which)\b/i;
 // Words that state something. "Chinch bugs are present and may spread" and "it could be dry soil, and chinch bugs are present" both state a cause.
 const STATES = /\b(?:is|are|was|were|has|have|had|attack(?:s|ed)?|(?<!\bthe\s)caus(?:e|es|ed)|kill(?:s|ed)?|eats?|lives?|feeds?|spreads?|damages?\s+(?:the|your|this|it))\b|['’](?:s|re|ve)\b/i;
+// "The chinch bugs in your lawn can spread", "chinch bugs can spread quickly": a named cause may only be said to look like or bring this.
+const PLACED = /\b(?:the|your|our)\b/i;
+const CAUSE_VERB = /^\s*(?:(?:also|often|sometimes|all|both|each)\s+)*(?:look|cause|leave|be|show|make|do|brown|turn|explain|bring)\b/i;
 const JOINS_HEDGE = /\b(?:and|or|but|also|then)\s*$/i;
 // A new thought inside a sentence: ", which can spread" does not hedge what came before it.
 const CLAUSE_BREAK = /(?<=[.!?;:])\s+|\s+[-–—]+\s*|—|,?\s+(?=(?:which|but|so|because|and\s+(?:it|they|this|that|these|you|we))\b)/i;
@@ -57,6 +70,7 @@ function lineViolations(field, value, ctx = {}) {
   // The scrubber rewrites product names, contact details, addresses and "confirmed" claims: a line it would change fails.
   if (scrubCustomerText(line) !== line.replace(/\s{2,}/g, ' ')) found.push('scrubbed');
   RULES.forEach(([code, rule]) => { if (rule.test(line)) found.push(code); });
+  if (PRODUCT_NAMES.test(line) || OTHER_NAMES.test(line)) found.push('product_name');
   if (lawnResultTimingViolation(line, { carePlanExempt: false })) found.push('result_timing');
   if (!ctx.hasSod && MENTIONS_SOD.test(line)) found.push('sod_not_on_file');
   return [...found, ...causeViolations(field, line, ctx)];
@@ -69,8 +83,9 @@ function statesIt(clause, names) {
   const hedge = clause.match(HEDGE);
   if (!hedge) return true;
   const before = clause.slice(0, hedge.index);
-  const after = clause.slice(hedge.index + hedge[0].length).replace(/^\s+\w+/, '');
-  return (names(before) && (STATES.test(before) || POINTS.test(before) || JOINS_HEDGE.test(before))) || (names(after) && (STATES.test(after) || POINTS.test(after)))
+  const rest = clause.slice(hedge.index + hedge[0].length);
+  const after = rest.replace(/^\s+\w+/, '');
+  return (names(before) && (!CAUSE_VERB.test(rest) || [STATES, POINTS, PLACED, JOINS_HEDGE].some((rule) => rule.test(before)))) || (names(after) && (STATES.test(after) || POINTS.test(after)))
     || after.split(/\band\b/i).slice(1).some(names);
 }
 
