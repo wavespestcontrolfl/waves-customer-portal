@@ -81,10 +81,15 @@ async function setHomePerson({ homeId, personId, role, source = 'person', setBy,
       customer_id: homeId, person_customer_id: personId, role, source, set_by: setBy, quote,
       evidence: evidence ? JSON.stringify(evidence) : null, updated_at: now(trx),
     };
-    const live = history.find((row) => !row.removed_at);
+    let live = history.find((row) => !row.removed_at);
     if (live && onlyNew) refuse('already_tied', 'These two are already tied to one home.');
     // A new role at the same home keeps the address it was tied at, or that nobody said which, whatever changed since.
-    if (live?.customer_id !== homeId) values.address_key = await sharedAddress(trx, homeId, personId);
+    values.address_key = live?.customer_id === homeId ? live.address_key : await sharedAddress(trx, homeId, personId);
+    if (live && live.source === 'agent' && source === 'person') {
+      // A person corrected the agent: its own row stays, ended, so its mistakes can be counted.
+      await trx('home_people').where({ id: live.id }).update({ removed_at: now(trx), removed_by: setBy, updated_at: now(trx) });
+      live = null;
+    }
     const [row] = live
       ? await trx('home_people').where({ id: live.id }).update(values).returning('*')
       : await trx('home_people').insert(values).returning('*');
