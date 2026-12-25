@@ -620,7 +620,7 @@ const entryOf = (out, id) => {
 };
 
 /**
- * What the office's visit cards and edit window need: Map<id, { customerAskedTime, told }>. Rows carry at least id,
+ * What the office's visit cards and edit window need: Map<id, { customerAskedTime, autoDispatchLocked, told }>. Rows carry at least id,
  * scheduled date (`scheduled_date` or `scheduledDate`) and status. ONE bulk read of the CURRENT intent (`customer_asked_time` judged by currentIntent) for every row,
  * and ONE bulk resolvePromises read for the open visits of the next TOLD_HORIZON_DAYS days (never per row).
  * `told` = { level: 'none' | 'day' | 'hour', dayOnly, date, window } (toldOf). A failed read leaves that field out: the office
@@ -639,7 +639,7 @@ async function loadOfficeToldFields(conn, rows, now = new Date()) {
     const slotRows = (extra) => `EXISTS (SELECT 1 FROM reschedule_log WHERE reschedule_log.scheduled_service_id = scheduled_services.id
       AND new_date IS NOT NULL AND ${require('./auto-dispatch/eligibility').SLOT_CHANGED_SQL}${extra})`;
     const stored = await conn('scheduled_services').whereIn('id', list.map((r) => r.id)).select(
-      'id', 'customer_id', 'property_id', 'customer_asked_time', 'customer_asked_time_at',
+      'id', 'customer_id', 'property_id', 'customer_asked_time', 'customer_asked_time_at', 'auto_dispatch_locked',
       conn.raw(`${slotRows('')} AS has_slot_change`),
       conn.raw(`${slotRows(' AND reschedule_log.created_at > scheduled_services.customer_asked_time_at')} AS slot_after_intent`),
     );
@@ -647,6 +647,8 @@ async function loadOfficeToldFields(conn, rows, now = new Date()) {
       const newest = r.has_slot_change ? { after_intent: r.slot_after_intent === true } : null;
       const intent = currentIntent(r, newest);
       entry(r.id).customerAskedTime = intent === true ? true : intent === false ? false : null;
+      // The staff lock, the other half of the forms' one lock switch: a feed that lacks it must not open the switch on Off.
+      entry(r.id).autoDispatchLocked = r.auto_dispatch_locked === true;
     }
     visitsForReminders = stored.map((r) => ({ id: r.id, customer_id: r.customer_id, property_id: r.property_id }));
   } catch { /* no pre-fill: the box starts unchecked */ }

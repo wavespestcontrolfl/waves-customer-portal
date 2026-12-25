@@ -1865,6 +1865,7 @@ async function attachOfficeToldFields(req, rows) {
       if (saveGuardEnabled) row.saveTimePromiseGuard = true;
       if (!found) continue;
       if (found.customerAskedTime !== undefined) row.customerAskedTime = found.customerAskedTime;
+      if (found.autoDispatchLocked !== undefined) row.autoDispatchLocked = found.autoDispatchLocked;
       if (found.told) row.told = found.told;
       if (found.reminder24hOn !== undefined) row.reminder24hOn = found.reminder24hOn;
     }

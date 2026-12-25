@@ -74,9 +74,9 @@ describe('loadOfficeToldFields', () => {
     expect(loadPromiseLevels).not.toHaveBeenCalled();
     expect(resolvePromises.mock.calls[0][1]).toEqual(['s1', 's2', 's3']);
     expect(conn.calls).toEqual(['scheduled_services']);
-    expect(out.get('s1')).toEqual({ customerAskedTime: false, told: { level: 'day', dayOnly: true, date: null, window: null } });
-    expect(out.get('s2')).toEqual({ customerAskedTime: true, told: { level: 'hour', dayOnly: false, date: '2026-11-13', window: '9:00 AM - 11:00 AM' } });
-    expect(out.get('s3')).toEqual({ customerAskedTime: null, told: { level: 'none', dayOnly: false, date: null, window: null } });
+    expect(out.get('s1')).toEqual({ customerAskedTime: false, autoDispatchLocked: false, told: { level: 'day', dayOnly: true, date: null, window: null } });
+    expect(out.get('s2')).toEqual({ customerAskedTime: true, autoDispatchLocked: false, told: { level: 'hour', dayOnly: false, date: '2026-11-13', window: '9:00 AM - 11:00 AM' } });
+    expect(out.get('s3')).toEqual({ customerAskedTime: null, autoDispatchLocked: false, told: { level: 'none', dayOnly: false, date: null, window: null } });
   });
 
   test('the badge shows what the customer was told: a 09:00 promise on a 30-minute visit reads 9:00 AM - 11:00 AM', async () => {
@@ -108,8 +108,8 @@ describe('loadOfficeToldFields', () => {
     ];
     const out = await loadOfficeToldFields(conn, rows, NOW);
     expect(resolvePromises.mock.calls[0][1]).toEqual(['in', 'camel']);
-    expect(out.get('far')).toEqual({ customerAskedTime: true });
-    expect(out.get('past')).toEqual({ customerAskedTime: false });
+    expect(out.get('far')).toEqual({ customerAskedTime: true, autoDispatchLocked: false });
+    expect(out.get('past')).toEqual({ customerAskedTime: false, autoDispatchLocked: false });
     expect(out.get('done')).toBeUndefined();
   });
 
@@ -132,7 +132,7 @@ describe('loadOfficeToldFields', () => {
     resolvePromises.mockRejectedValue(new Error('boom'));
     const conn = fakeConn({ stored: [{ id: 's1', customer_asked_time: true }] });
     const out = await loadOfficeToldFields(conn, [row('s1', '2026-11-12')], NOW);
-    expect(out.get('s1')).toEqual({ customerAskedTime: true });
+    expect(out.get('s1')).toEqual({ customerAskedTime: true, autoDispatchLocked: false });
   });
 
   test('a failed intent read leaves the box unset; the badge still comes', async () => {
@@ -170,7 +170,7 @@ describe('attachOfficeToldFields (the admin schedule payload)', () => {
     const rows = [{ id: 'a', scheduledDate: soon(3), status: 'confirmed' }, { id: 'b', scheduledDate: soon(4), status: 'confirmed' }];
     await attachOfficeToldFields({ techRole: 'admin' }, rows);
     expect(resolvePromises).toHaveBeenCalledTimes(1);
-    expect(rows[0]).toMatchObject({ customerAskedTime: true, told: { level: 'day', dayOnly: true, window: null } });
+    expect(rows[0]).toMatchObject({ customerAskedTime: true, autoDispatchLocked: false, told: { level: 'day', dayOnly: true, window: null } });
     expect(rows[1]).toMatchObject({ customerAskedTime: false, told: { level: 'hour', dayOnly: false, window: '9:00 AM - 11:00 AM' } });
   });
 
@@ -179,6 +179,7 @@ describe('attachOfficeToldFields (the admin schedule payload)', () => {
     await attachOfficeToldFields({ techRole: 'technician' }, rows);
     expect(rows[0]).not.toHaveProperty('told');
     expect(rows[0]).not.toHaveProperty('customerAskedTime');
+    expect(rows[0]).not.toHaveProperty('autoDispatchLocked');
     expect(resolvePromises).not.toHaveBeenCalled();
   });
 

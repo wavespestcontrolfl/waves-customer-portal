@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { lockSeed } from './AutoDispatchLockSwitch';
 import { needsOfficeFields, withOfficeFields } from './useHydratedOfficeService';
 
 const Probe = ({ service }) => (
@@ -99,6 +100,13 @@ describe('withOfficeFields', () => {
     render(<Sheet service={{ id: 'v2' }} />);
     await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(2));
     expect(asText()).toBe('undefined|-|undefined');
+  });
+
+  it('a row from a feed without the staff lock opens with it (Codex on PR #11245)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => reply({ visit: null, office: { customerAskedTime: null, autoDispatchLocked: true } })));
+    const Locked = withOfficeFields(({ service }) => <div data-testid="lock">{String(lockSeed(service))}</div>, { block: true });
+    render(<Locked service={{ id: 'v1', windowStart: '08:00' }} />);
+    expect((await screen.findByTestId('lock')).textContent).toBe('true');
   });
 
   it('no request: a row that carries the fields, or a technician\'s sheet', async () => {

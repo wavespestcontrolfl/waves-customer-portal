@@ -206,7 +206,7 @@ describe('GET /:id/visit-summary (the fallback read for a row from any other fee
   test('{visit, office} with customerAskedTime, told and reminder24hOn', async () => {
     const soon = new Date(Date.now() + 4 * 86400000);
     const tables = {
-      scheduled_services: [{ id: 'v1', customer_id: 'c-default', scheduled_date: soon.toISOString().slice(0, 10), status: 'confirmed', customer_asked_time: true, customer_asked_time_at: null, has_slot_change: false, slot_after_intent: false }],
+      scheduled_services: [{ id: 'v1', customer_id: 'c-default', scheduled_date: soon.toISOString().slice(0, 10), status: 'confirmed', customer_asked_time: true, customer_asked_time_at: null, auto_dispatch_locked: true, has_slot_change: false, slot_after_intent: false }],
       customers: [{ id: 'c-default', account_id: 'a1', is_primary_profile: true }],
       notification_prefs: [],
     };
@@ -216,7 +216,7 @@ describe('GET /:id/visit-summary (the fallback read for a row from any other fee
     resolvePromises.mockResolvedValue(new Map([['v1', { start_at: soon.toISOString() }]]));
     const reply = await run();
     expect(reply.visit).toBeNull();
-    expect(reply.office).toMatchObject({ customerAskedTime: true, reminder24hOn: true, told: { level: 'hour', dayOnly: false } });
+    expect(reply.office).toMatchObject({ customerAskedTime: true, autoDispatchLocked: true, reminder24hOn: true, told: { level: 'hour', dayOnly: false } });
     expect(resolvePromises).toHaveBeenCalledTimes(1);
   });
 
