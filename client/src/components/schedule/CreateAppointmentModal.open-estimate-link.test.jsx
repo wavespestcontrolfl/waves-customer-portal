@@ -16,6 +16,7 @@ vi.mock('../../hooks/useDiscountStacking', () => ({
   ensureStackingFresh: vi.fn(async () => ({ enabled: true, known: true })),
 }));
 import CreateAppointmentModal, { pickAutoScheduleEstimate } from './CreateAppointmentModal.jsx';
+import { withoutUnlinkedFee } from './useLinkedEstimate.js';
 import { isRecentOpenEstimate, openEstimateLinkNotice, recentOpenEstimates } from './openEstimateLink.js';
 
 const NOW = new Date('2026-11-23T15:00:00Z').getTime();
@@ -219,6 +220,27 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     fireEvent.click(submit);
     await waitFor(() => expect(posts(fetcher)).toHaveLength(1));
     expect(posts(fetcher)[0].sourceEstimateId).toBe('est-1');
+  });
+
+  // Owner 2026-12-24: the $75 belongs to the estimate and its day.
+  const rodentQuote = quote({ lines: [{ name: 'Dead Rodent Removal', serviceId: 'svc-rodent', price: 274, sameDayFee: 75, cadence: 'one_time', duration: 90 }] });
+  it('taking the estimate off takes its same-day fee off the price; with the estimate the price keeps it', async () => {
+    const kept = await submitLinked([rodentQuote]);
+    await waitFor(() => expect(posts(kept)).toHaveLength(1));
+    expect(posts(kept)[0]).toMatchObject({ sourceEstimateId: 'est-1', estimatedPrice: 274 });
+    cleanup();
+    const unlinked = await submitLinked([rodentQuote], () => fireEvent.change(document.querySelector('option[value="est-1"]').closest('select'), { target: { value: '' } }));
+    await waitFor(() => expect(posts(unlinked)).toHaveLength(1));
+    expect(posts(unlinked)[0].sourceEstimateId).toBeUndefined();
+    expect(posts(unlinked)[0].estimatedPrice).toBe(199);
+  });
+
+  it('a price staff typed stays as typed, and other lines are left alone', () => {
+    const line = { price: '274', base_price: 274, sameDayFee: 75, sourceEstimateId: 'est-1' };
+    expect(withoutUnlinkedFee([line], null)[0]).toMatchObject({ price: '199', base_price: 199 });
+    expect(withoutUnlinkedFee([{ ...line, price: '250' }], null)[0].price).toBe('250');
+    const same = [line, { price: '50', base_price: 50 }];
+    expect(withoutUnlinkedFee(same, 'est-1')).toBe(same);
   });
 
   // Owner 2026-12-22: the office 4x shrub program.
