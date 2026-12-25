@@ -257,9 +257,6 @@
     "client/src/components/tech/TechServicePhotosModal.jsx": {
       "browser-popup": 1
     },
-    "client/src/components/tech/TechSnapId.jsx": {
-      "raw-hex-color": 22
-    },
     "client/src/components/tech/TechTimeTrackingCard.jsx": {
       "raw-hex-color": 9
     },
