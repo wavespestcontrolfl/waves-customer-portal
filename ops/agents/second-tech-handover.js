@@ -105,9 +105,9 @@
 //            whole (addon_other_line: the scheduler copies the parent row's add-ons
 //            onto each new visit); the add-on lines that move join the capability check.
 //   TRAINING a WDO inspection stays with --from until the hire has the WDO license category, and an
-//            Arborjet (palm / tree injection) visit until he is trained. The app has no record of
-//            either per technician, so TRAINING_LINES names those services here and each reads as a
-//            line of its own that no run moves. Counted in the dry run. Other termite work moves.
+//            Arborjet (palm / tree injection) visit until he is trained: until the clearance is On for
+//            --to (Staff > Skills), each reads as a line of its own that no run moves. Counted in the
+//            dry run. Once On, it moves with its own line. Other termite work moves.
 //   ONE-TIME an open visit of --from in no recurring series (its own parent row, if any, is not
 //            recurring): it moves by the same visit rules, technician only. One on a target day off,
 //            or of a weekend customer, stays; it does not make its customer a weekend customer.
@@ -174,6 +174,7 @@ const { isEnabled } = require(path.join(root, 'config', 'feature-gates'));
 const { whereVisitRowLive } = require(path.join(root, 'services', 'customer-lifecycle-guard'));
 const { normalizeZip } = require(path.join(root, 'services', 'territory'));
 const { stateOf } = require(path.join(root, 'services', 'technician-capabilities'));
+const { clearanceFor } = require(path.join(root, 'services', 'auto-dispatch', 'service-category'));
 const { addressKey } = require(path.join(root, 'services', 'customer-property-address-keys'));
 const weekendMoves = require('./second-tech-handover-weekend');
 
@@ -185,12 +186,12 @@ const MOVABLE_LINES = [...WEEKEND_MOVE_LINES, 'lawn', 'exclusion'];
 const defaultLines = (weekendMove) => (weekendMove ? WEEKEND_MOVE_LINES : MOVABLE_LINES);
 // A full day for a hired technician (owner 2026-11-22: 12 stops). Stops past it stay with --from (DAY TARGET in the header).
 const DAY_STOP_TARGET = 12;
-// Work the hire may not do yet, read BEFORE the service line. The app records no per-technician WDO category or Arborjet
-// training (technician_capabilities knows only the whole termite and lawn lines), so each is a line of its own that no run
-// moves: the other-line rules then hold the series, the visit, and a visit with such an add-on. Delete an entry once he is cleared.
+// Work the hire may not do until cleared (the app's own rule: service-category.js clearanceFor), read BEFORE the service
+// line. While --to is not cleared it is a line of its own that no run moves: the other-line rules then hold the series,
+// the visit, and a visit with such an add-on.
 const TRAINING_LINES = {
-  wdo: { key: /^wdo/, name: /\bwdo\b|wood[- ]?destroy/i, needs: 'the WDO license category' },
-  arborjet: { key: /^palm_injection/, name: /arborjet|\b(?:palm|tree|trunk)\b.*\binject/i, needs: 'Arborjet training' },
+  wdo: { needs: 'the WDO license category' },
+  arborjet: { needs: 'Arborjet training' },
 };
 const OPEN_STATUSES = ['pending', 'confirmed', 'rescheduled'];
 const STOPPED_TRACK_STATES = ['en_route', 'on_property', 'complete', 'cancelled'];
@@ -224,14 +225,6 @@ const dayOf = (value) => (value == null ? null : String(value).slice(0, 10));
 const OFF_DAY_CUSTOMER_DAYS = 91;
 // Series skip reasons that keep a whole customer: the plan also says how many customers.
 const CUSTOMER_SKIPS = new Set(['termite_bait_customer', 'off_day_customer']);
-
-/** 'wdo' | 'arborjet' | null: the TRAINING_LINES entry a service falls under, by its catalog row, its key snapshot or its name. */
-function trainingLineOf({ catalog, serviceKey, serviceType }) {
-  if (catalog && catalog.category === 'wdo') return 'wdo';
-  const keys = [catalog && catalog.service_key, serviceKey].filter(Boolean);
-  const hit = Object.entries(TRAINING_LINES).find(([, t]) => keys.some((k) => t.key.test(k)) || t.name.test(String(serviceType || '')));
-  return hit ? hit[0] : null;
-}
 
 /** First solo day when --start is not given: the next Monday after today, ET. */
 function defaultStart(now = new Date()) {
@@ -979,8 +972,16 @@ async function planWithWeekend(db, input, { weekendMove, now, lockNeighbors }) {
   return buildPlan({ ...input, weekendMove, weekend: decisions });
 }
 
+/** The clearances `toId` holds: a row that is On. No row, or no --to yet, is not cleared. */
+async function clearedLines(db, toId) {
+  if (!toId) return new Set();
+  const rows = await db('technician_capabilities').where({ technician_id: toId }).whereIn('service_category', Object.keys(TRAINING_LINES))
+    .select('service_category', 'capability_level', 'active');
+  return new Set(rows.filter((r) => stateOf(r) === 'qualified').map((r) => r.service_category));
+}
+
 /** The line of a row, read once per service. */
-function lineReader(db) {
+function lineReader(db, cleared) {
   const cache = new Map();
   // The line of a row's own service (a series' current template, or one visit), read once per service. Work the hire is not
   // cleared for reads as its own line (TRAINING_LINES).
@@ -989,7 +990,8 @@ function lineReader(db) {
     if (!cache.has(key)) {
       const service = { serviceId: row.service_id, serviceKey: row.service_key_snapshot, serviceType: row.service_type };
       const catalog = row.service_id ? await db('services').where({ id: row.service_id }).first('service_key', 'category') : null;
-      cache.set(key, trainingLineOf({ ...service, catalog }) || (await serviceLineFor(db, service)).line || null);
+      const clearance = clearanceFor({ ...service, catalog });
+      cache.set(key, clearance && !cleared.has(clearance) ? clearance : (await serviceLineFor(db, service)).line || null);
     }
     return cache.get(key);
   };
@@ -1012,7 +1014,7 @@ async function planHandover(db, {
   for (const ids of chunks(serviceIds, 1000)) {
     for (const r of await db('services').whereIn('id', ids).select('id', 'service_key')) catalogKeys.set(r.id, r.service_key);
   }
-  const lineOf = lineReader(db);
+  const lineOf = lineReader(db, await clearedLines(db, to));
   for (const p of parents) {
     p.catalog_key = (p.service_id && catalogKeys.get(p.service_id)) || null;
     p.line = await lineOf(p);
@@ -1286,7 +1288,7 @@ async function main() {
 }
 
 module.exports = {
-  assertRunFlags, MOVABLE_LINES, WEEKEND_MOVE_LINES, DAY_STOP_TARGET, defaultLines, trainingLineOf, PlanError, offCapabilityLines, OPEN_STATUSES, STOPPED_TRACK_STATES, TERMITE_BAIT_KEYS,
+  assertRunFlags, MOVABLE_LINES, WEEKEND_MOVE_LINES, DAY_STOP_TARGET, defaultLines, PlanError, offCapabilityLines, OPEN_STATUSES, STOPPED_TRACK_STATES, TERMITE_BAIT_KEYS,
   parseArgs, defaultStart, seriesTechnicianId, isOpenVisit, isGroupedVisit, isBaitSeries, isTermiteBaitAddon,
   buildPlan, planIdOf, planHandover, printPlan, readOnlyConn, tlsFor, connectionFields, scramPlusOnly,
 };

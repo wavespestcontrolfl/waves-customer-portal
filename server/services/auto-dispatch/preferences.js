@@ -21,6 +21,7 @@ const {
   defaultTimeWindow,
   timeWindowForPreferenceKey,
   classifyServiceCategory,
+  clearanceFor,
 } = require('./service-category');
 const { toDateStr } = require('./dates');
 const { withDryTime } = require('./dry-time');
@@ -68,6 +69,8 @@ function normalizePreferences(prefs, serviceType) {
     has_explicit_prefs: !!(explicitDay || explicitTime || blackout),
     strict: false,
     service_category: classifyServiceCategory(serviceType),
+    // The category with the clearance beside it (WDO, Arborjet), for the capability read (candidate-slots.js).
+    capability_categories: [classifyServiceCategory(serviceType), clearanceFor({ serviceType })].filter(Boolean),
     raw_snapshot: prefs
       ? {
           preferred_day: prefs.preferred_day || null,
@@ -83,7 +86,7 @@ function normalizePreferences(prefs, serviceType) {
 // change before that transaction ends (apply.js move guard).
 // `serviceId` / `serviceKey`: the visit's catalog identity (scheduled_services.service_id /
 // service_key_snapshot). With GATE_TECH_JOB_TYPE_CHECKS on they set service_category from
-// the service library first (technician-capabilities.categoriesForServices); without them,
+// the service library first (technician-capabilities.capabilitiesForServices); without them,
 // or with the gate off, the category is read from the name as before.
 async function getCustomerSchedulingPreferences(customerId, serviceType, conn = db, { lock = false, serviceId = null, serviceKey = null, propertyId = null } = {}) {
   // No try/catch: a real read error must propagate so the orchestrator skips this
@@ -107,10 +110,11 @@ async function getCustomerSchedulingPreferences(customerId, serviceType, conn = 
   }
   const normalized = mowingDays.withMowingRule(normalizePreferences(prefs, serviceType), prefs);
   if (serviceId || serviceKey) {
-    const [category] = await require('../technician-capabilities').categoriesForServices(
+    const [categories] = await require('../technician-capabilities').capabilitiesForServices(
       conn, [{ service_type: serviceType, service_id: serviceId, service_key: serviceKey }],
     );
-    normalized.service_category = category;
+    [normalized.service_category] = categories;
+    normalized.capability_categories = categories;
   }
   // Every caller (pass 1, the pass-2 changed check, the proofreader's locked re-read)
   // gets the same transformed prefs, so none sees a spurious change.

@@ -133,17 +133,20 @@ describe('the catalog category table (one table, shared with the service-line ma
   });
 });
 
-describe('categoriesForServices', () => {
+// The category alone; the clearance beside it is in technician-clearances.test.js.
+const categoriesOf = async (conn, rows) => (await capabilities.capabilitiesForServices(conn, rows)).map(([category]) => category);
+
+describe('capabilitiesForServices', () => {
   test('gate off: the name only, and the catalog is never read even when ids are passed', async () => {
     const conn = fakeConn({ catalog: CATALOG });
-    expect(await capabilities.categoriesForServices(conn, [PALM, TOP_DRESS])).toEqual(['general', 'general']);
+    expect(await categoriesOf(conn, [PALM, TOP_DRESS])).toEqual(['general', 'general']);
     expect(conn).not.toHaveBeenCalled();
   });
 
   test('gate on: the catalog category wins over the name (palm and top dress read lawn)', async () => {
     process.env.GATE_TECH_JOB_TYPE_CHECKS = 'true';
     const conn = fakeConn({ catalog: CATALOG });
-    expect(await capabilities.categoriesForServices(conn, [PALM, TOP_DRESS])).toEqual(['lawn', 'lawn']);
+    expect(await categoriesOf(conn, [PALM, TOP_DRESS])).toEqual(['lawn', 'lawn']);
     expect(conn.asked).toEqual(['services']);
   });
 
@@ -158,20 +161,20 @@ describe('categoriesForServices', () => {
       { service_type: 'Visit', service_id: '33333333-3333-4333-8333-333333333333', service_key: 'b' },
       { service_type: 'Visit', service_key: 'a' },
     ];
-    expect(await capabilities.categoriesForServices(conn, rows)).toEqual(['termite', 'mosquito', 'termite']);
+    expect(await categoriesOf(conn, rows)).toEqual(['termite', 'mosquito', 'termite']);
   });
 
   test('gate on: a catalog row that names no category (other, inspection) falls to the name', async () => {
     process.env.GATE_TECH_JOB_TYPE_CHECKS = 'true';
     const conn = fakeConn({ catalog: [{ id: SERVICE_ID, service_key: 'k', category: 'other' }] });
-    expect(await capabilities.categoriesForServices(conn, [{ service_type: 'Mosquito Misting', service_id: SERVICE_ID }]))
+    expect(await categoriesOf(conn, [{ service_type: 'Mosquito Misting', service_id: SERVICE_ID }]))
       .toEqual(['mosquito']);
   });
 
   test('gate on: a name-only row makes no catalog read and uses the regex', async () => {
     process.env.GATE_TECH_JOB_TYPE_CHECKS = 'true';
     const conn = fakeConn({ catalog: CATALOG });
-    expect(await capabilities.categoriesForServices(conn, [{ service_type: 'Rodent Exclusion' }, { service_type: 'Quarterly Pest' }]))
+    expect(await categoriesOf(conn, [{ service_type: 'Rodent Exclusion' }, { service_type: 'Quarterly Pest' }]))
       .toEqual(['exclusion', 'general']);
     expect(conn).not.toHaveBeenCalled();
   });
@@ -181,7 +184,7 @@ describe('categoriesForServices', () => {
     // A technician set Off for exclusion and On for trapping must not be offered a sealing job.
     const conn = fakeConn({ catalog: CATALOG });
     const rows = ['rodent_inspection', 'rodent_wire_mesh', 'rodent_bird_box', 'rodent_general_one_time', 'rodent_trapping'].map((key) => ({ service_type: key }));
-    expect(await capabilities.categoriesForServices(conn, rows)).toEqual(['exclusion', 'exclusion', 'exclusion', 'exclusion', 'rodent']);
+    expect(await categoriesOf(conn, rows)).toEqual(['exclusion', 'exclusion', 'exclusion', 'exclusion', 'rodent']);
     expect(conn).not.toHaveBeenCalled();
   });
 
@@ -195,26 +198,26 @@ describe('categoriesForServices', () => {
       { service_type: 'Rodent Exclusion & Trapping Service', service_id: SERVICE_ID },
       { service_type: 'Rodent Trapping Follow-Up Visit Service', service_key_snapshot: 'rodent_trapping_followup' },
     ];
-    expect(await capabilities.categoriesForServices(conn, rows)).toEqual(['exclusion', 'rodent']);
+    expect(await categoriesOf(conn, rows)).toEqual(['exclusion', 'rodent']);
   });
 
   test('gate on: a service_id that is not a UUID is never sent to the database', async () => {
     process.env.GATE_TECH_JOB_TYPE_CHECKS = 'true';
     const conn = fakeConn({ catalog: CATALOG });
-    expect(await capabilities.categoriesForServices(conn, [{ service_type: 'Top Dress', service_id: 'not-a-uuid' }])).toEqual(['general']);
+    expect(await categoriesOf(conn, [{ service_type: 'Top Dress', service_id: 'not-a-uuid' }])).toEqual(['general']);
     expect(conn).not.toHaveBeenCalled();
   });
 
   test('gate on: an unreadable catalog falls to the name and does not throw', async () => {
     process.env.GATE_TECH_JOB_TYPE_CHECKS = 'true';
     const conn = fakeConn({ catalogError: new Error('boom') });
-    expect(await capabilities.categoriesForServices(conn, [PALM])).toEqual(['general']);
+    expect(await categoriesOf(conn, [PALM])).toEqual(['general']);
   });
 
   test('on a transaction the catalog read rides a savepoint', async () => {
     process.env.GATE_TECH_JOB_TYPE_CHECKS = 'true';
     const conn = fakeConn({ catalog: CATALOG, transaction: true });
-    await capabilities.categoriesForServices(conn, [PALM]);
+    await categoriesOf(conn, [PALM]);
     expect(conn.transaction).toHaveBeenCalledTimes(1);
   });
 });
@@ -293,7 +296,7 @@ describe('capabilityOffWarningsFor (the office warning, never a block)', () => {
     expect(await capabilityOffWarningsFor('t-1', [PALM, TOP_DRESS], { conn })).toHaveLength(1);
     const two = fakeConn({ catalog: CATALOG, off: [{ service_category: 'lawn' }, { service_category: 'termite' }] });
     expect(await capabilityOffWarningsFor('t-1', [PALM, { service_type: 'WDO Inspection' }], { conn: two }))
-      .toEqual(['Tech Two is set to Off for Lawn, tree & shrub work.', 'Tech Two is set to Off for Termite / WDO work.']);
+      .toEqual(['Tech Two is set to Off for Lawn, tree & shrub work.', 'Tech Two is set to Off for Termite work.']);
   });
 
   test('gate on: no technician, no service, or a failed read gives [] (an advisory line never blocks a save)', async () => {

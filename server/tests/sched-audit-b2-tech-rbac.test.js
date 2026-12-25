@@ -477,6 +477,7 @@ describe('P1-2 & P2: visit-hold alert cleanup, release guards, job-status holdFe
       jest.doMock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
       jest.doMock('../services/technician-capabilities', () => ({
         stateOf: jest.fn(() => 'on'),
+        capabilitiesForServices: jest.fn(async () => [['general']]),
         inactiveCapabilitiesForServices: jest.fn(async () => [{ technician_id: 'tech-a' }]),
       }));
       jest.doMock('../services/technician-eligibility', () => ({

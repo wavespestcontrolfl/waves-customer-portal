@@ -55,7 +55,7 @@ const {
   classifyServiceCategory, lineForCatalogRow, CATALOG_CATEGORY_LINES, CAPABILITY_CATEGORIES,
 } = require('../auto-dispatch/service-category');
 const { isAssignable, isOffDay, absentTechDays } = require('../technician-eligibility');
-const { stateOf } = require('../technician-capabilities');
+const { stateOf, capabilitiesForServices } = require('../technician-capabilities');
 const { dateOnlyString } = require('../../utils/datetime-et');
 const { commitPromiseOf } = require('../../utils/trx-commit-promise');
 const { requestedFamiliesIn, unnamedRequestParts } = require('../../utils/lead-service-interest');
@@ -223,26 +223,32 @@ async function assessmentLineFor(conn, { customerId = null, leadId = null, stric
  * Why `techId` may not take `line` work on `date`, or null when it may:
  * not_assignable | absent | off_day | capability_off. Reads only.
  */
-async function unfitReason(db, techId, line, date, { techs, absent, capabilities }) {
+async function unfitReason(db, techId, line, date, { techs, absent, capabilities, needs }) {
   if (!techId) return 'not_assignable';
   const tech = techs.get(techId);
   if (!isAssignable(tech)) return 'not_assignable';
   if (date && absent.has(`${techId}:${date}`)) return 'absent';
   if (date && isOffDay(tech, date)) return 'off_day';
-  if (stateOf(capabilities.get(`${techId}:${line}`) || null) === 'off') return 'capability_off';
+  if (needs.some((need) => stateOf(capabilities.get(`${techId}:${need}`) || null) === 'off')) return 'capability_off';
   return null;
 }
 
-/** What the fit tests read for the home and gap technician: their rows, absences that day, capability for the line. */
-async function loadFitContext(db, { ids, line, day }) {
+/**
+ * What the fit tests read for the home and gap technician: their rows, absences that day, capability for the line
+ * and for the clearance the service needs (WDO, Arborjet).
+ */
+async function loadFitContext(db, { ids, line, day, service }) {
+  const [[, ...clearances]] = await capabilitiesForServices(db, [service]);
+  const needs = [line, ...clearances];
   const techRows = await db('technicians').whereIn('id', ids)
     .select('id', 'name', 'employment_status', 'field_dispatchable', 'work_days');
-  const capRows = await db('technician_capabilities').whereIn('technician_id', ids).where({ service_category: line })
+  const capRows = await db('technician_capabilities').whereIn('technician_id', ids).whereIn('service_category', needs)
     .select('technician_id', 'service_category', 'capability_level', 'active');
   const absent = day
     ? await absentTechDays(db, { dateFrom: day, dateTo: day, technicianIds: ids, includeOffDays: false })
     : new Set();
   return {
+    needs,
     techs: new Map(techRows.map((r) => [r.id, r])),
     absent,
     capabilities: new Map(capRows.map((r) => [`${r.technician_id}:${r.service_category}`, r])),
@@ -280,7 +286,9 @@ async function resolveLineTechnician(conn, { serviceId = null, serviceKey = null
   const { homeId, gapId } = entry;
 
   const day = date ? dateOnlyString(date) : null;
-  const ctx = await loadFitContext(db, { ids: [homeId, gapId].filter(Boolean), line, day });
+  const ctx = await loadFitContext(db, {
+    ids: [homeId, gapId].filter(Boolean), line, day, service: { service_type: serviceType, service_id: serviceId, service_key: serviceKey },
+  });
 
   const homeWhy = await unfitReason(db, homeId, line, day, ctx);
   if (!homeWhy) return { line, lineFrom, homeId, gapId, technicianId: homeId, reason: 'home' };
@@ -428,7 +436,9 @@ async function pickLineTechnician(conn, opts = {}) {
   const test = {
     line,
     day,
-    ctx: await loadFitContext(db, { ids: order, line, day }),
+    ctx: await loadFitContext(db, {
+      ids: order, line, day, service: { service_type: opts.serviceType, service_id: opts.serviceId, service_key: opts.serviceKey },
+    }),
     listed: Array.isArray(opts.candidateIds) ? new Set(opts.candidateIds.map(String)) : null,
     probe: opts.checkFree ? freeProbeFor(day, opts) : null,
   };
