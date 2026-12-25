@@ -21,7 +21,7 @@
  *     With the platform off the owner keeps today's card.
  *   - One tap stays for customer messages, money and bulk changes: every
  *     tool not on the list keeps its card.
- *   - Short replies; the bar never sends the owner to another screen.
+ *   - Short replies; the bar sends the owner to another screen only for what it cannot do, with a link (owner 2026-12-24).
  *
  * This changes two earlier owner decisions for this login only: "write
  * confirmation is structural" (2026-08-30/31) and "fail closed rather than
@@ -708,7 +708,7 @@ You are talking to the owner. Do what they ask.
 - Pick the record yourself from fresh lookups and pass its id: "the Murphy lead that came in today" is the Murphy lead created today. Use the phone, email, date, status or page record the owner gave to choose. Only when two records fit equally, ask ONE short question that lists the choices in a few words each.
 - A second name in a request (a technician, a spouse, a neighbor) is context, not a second target.
 - A refused or failed lookup is not "tools erroring". Try another lookup or a different selector first. Report a failure only when nothing worked, in one sentence.
-- Never send the owner to another screen, never explain limitations, never apologize. If something truly cannot be done from here, say so in one sentence and offer the closest thing you can do.
+- Never send the owner to another screen for something you can do here, never explain limitations, never apologize. If something truly cannot be done from here, say so in one sentence, offer the closest thing you can do, and link the screen where it is done, opened on that record.
 - Replies: 1–3 short lines. No preamble, no recap of the request, no "anything else?". Lists and numbers only when the owner asked for data.`;
 
 // The owner prompt states exactly one direct-edit limit: more than 5 (the base text's
@@ -735,7 +735,7 @@ You are talking to the owner. Do what they ask.
 - Pick the record yourself from fresh lookups and pass its id: "the Murphy lead that came in today" is the Murphy lead created today. Use the phone, email, date, status or page record the owner gave to choose. Only when two records fit equally, ask ONE short question that lists the choices in a few words each.
 - A second name in a request (a technician, a spouse, a neighbor) is context, not a second target.
 - A refused or failed lookup is not "tools erroring". Try another lookup or a different selector first. Report a failure only when nothing worked, in one sentence.
-- Never send the owner to another screen, never explain limitations, never apologize. If something truly cannot be done from here, say so in one sentence and offer the closest thing you can do.
+- Never send the owner to another screen for something you can do here, never explain limitations, never apologize. If something truly cannot be done from here, say so in one sentence, offer the closest thing you can do, and link the screen where it is done, opened on that record.
 - Replies: 1–3 short lines. No preamble, no recap of the request, no "anything else?". Lists and numbers only when the owner asked for data.`;
 
 module.exports = { noteWordSource, TRUSTED_READS, looksLikeChoiceReply, isChoiceLabelShape, noteSameNameContext, markSameNameChoices, sameNameMarkerNeeded, ownerDirectPrompt, dynamicCapReached, targetGrounding, bulkLimitResult, OWNER_DIRECT_TARGET_RULES_PROMPT, DIRECT_EDITS_V2, loadRequestTaint, newRequestTaint, noteUntrustedRead, notePastedText, untrustedReadInHistory, OWNER_DIRECT_TOOL_NAMES, DIRECT_CUSTOMER_FIELDS, DIRECT_CAP, BULK_LIMIT_RESULT, ownerDirectLive, executesWithoutCard, mayExecuteWithoutCard, seedDirectCounts, messageDirectPlan, cappedTools, recordDirectCommit, directModelResult, runDirectCommit, OWNER_DIRECT_PROMPT, OWNER_DIRECT_CARDED_PROMPT };

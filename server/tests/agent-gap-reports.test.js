@@ -895,20 +895,28 @@ describe('agent-gap-reports', () => {
     test('running out of steps writes one row, keyed on source + code only, and replaces the refusal row', async () => {
       const collector = collectorFor();
       collector.toolResult('update_customer', REFUSED, true, { round: 10 });
-      await collector.flush({ reply: 'too many steps', stepLimitReached: true, noReply: true });
+      await collector.flush({ reply: 'too many steps', ending: 'tool_loop_exhausted' });
       expect(insertedRows).toHaveLength(1);
       expect(insertedRows[0]).toMatchObject({ kind: 'blocked', closest_tool: 'update_customer' });
       expect(insertedRows[0].summary).toMatch(/used all its steps/);
       const other = collectorFor();
       other.toolResult('get_invoice', { error: 'Database unavailable' }, true, { round: 10 });
-      await other.flush({ reply: 'x', stepLimitReached: true, noReply: true });
+      await other.flush({ reply: 'x', ending: 'tool_loop_exhausted' });
       expect(insertedRows[1].fingerprint).toBe(insertedRows[0].fingerprint);
+    });
+
+    test.each([['answer_time_limit', /60 second limit/], ['same_step_failed', /same step failed twice/], ['empty_reply', /empty reply twice/]])('a question that ended with no answer writes one row: %s', async (ending, words) => {
+      const collector = collectorFor();
+      collector.toolResult('update_customer', REFUSED, true, { round: 3 });
+      await collector.flush({ reply: "I can't do that from here.", ending });
+      expect(insertedRows).toHaveLength(1);
+      expect(insertedRows[0]).toMatchObject({ kind: 'blocked', summary: expect.stringMatching(words), closest_tool: 'update_customer' });
     });
 
     test('running out of steps with a prose decline still writes one row', async () => {
       const collector = collectorFor();
       collector.toolResult('no_such_tool', { error: 'Capability is not implemented', code: 'capability_unimplemented' }, true, { round: 11 });
-      await collector.flush({ reply: "I can't do that from here.", ask: 'do the thing', stepLimitReached: true, noReply: true });
+      await collector.flush({ reply: "I can't do that from here.", ask: 'do the thing', ending: 'tool_loop_exhausted' });
       expect(insertedRows).toHaveLength(1);
       expect(insertedRows[0].kind).toBe('blocked');
       expect(insertedRows[0].summary).toMatch(/used all its steps/);
@@ -916,14 +924,14 @@ describe('agent-gap-reports', () => {
 
     test('the tech bar keeps its prose record at the step limit (it writes no exhaustion row)', async () => {
       const collector = collectorFor({ source: 'tech-bar' });
-      await collector.flush({ reply: "I can't do that from here.", ask: 'log the bait station count', stepLimitReached: true });
+      await collector.flush({ reply: "I can't do that from here.", ask: 'log the bait station count' });
       expect(insertedRows).toHaveLength(1);
       expect(insertedRows[0]).toMatchObject({ kind: 'missing_capability', source: 'tech-bar' });
     });
 
     test('with no tool at all, running out of steps still records', async () => {
       const collector = collectorFor();
-      await collector.flush({ reply: 'x', stepLimitReached: true, noReply: true });
+      await collector.flush({ reply: 'x', ending: 'tool_loop_exhausted' });
       expect(insertedRows).toHaveLength(1);
       expect(insertedRows[0].closest_tool).toBeNull();
     });
@@ -931,7 +939,7 @@ describe('agent-gap-reports', () => {
     test('a long request whose last tool round only succeeded is finished, not exhausted', async () => {
       const collector = collectorFor();
       collector.toolResult('get_invoice', { rows: [] }, false, { round: 10 });
-      await collector.flush({ reply: 'All done: the visit moved to Friday.', stepLimitReached: true, noReply: false });
+      await collector.flush({ reply: 'All done: the visit moved to Friday.' });
       expect(insertedRows).toHaveLength(0);
     });
 
@@ -939,21 +947,21 @@ describe('agent-gap-reports', () => {
       const collector = collectorFor();
       collector.toolResult('get_invoice', { error: 'Database unavailable' }, true, { round: 10 });
       collector.toolResult('update_customer', { pending_confirmation: true }, false, { round: 10, wrote: true });
-      await collector.flush({ reply: 'Confirm the card.', stepLimitReached: true, noReply: false });
+      await collector.flush({ reply: 'Confirm the card.' });
       expect(insertedRows).toHaveLength(0);
     });
 
     test('step limit + a by-design refusal + a report is a finished request: no row', async () => {
       const collector = collectorFor();
       collector.toolResult('update_customer', { error: 'Only the owner can do that', code: 'permission_denied' }, true, { round: 10 });
-      await collector.flush({ reply: 'That is limited to the owner account.', stepLimitReached: true, noReply: false });
+      await collector.flush({ reply: 'That is limited to the owner account.' });
       expect(insertedRows).toHaveLength(0);
     });
 
     test('step limit + a recordable refusal + a report writes the refusal row, not an exhaustion row', async () => {
       const collector = collectorFor();
       collector.toolResult('update_customer', REFUSED, true, { round: 10 });
-      await collector.flush({ reply: 'I could not pick the customer.', stepLimitReached: true, noReply: false });
+      await collector.flush({ reply: 'I could not pick the customer.' });
       expect(insertedRows).toHaveLength(1);
       expect(insertedRows[0].summary).toContain('target_clarification_required');
       expect(insertedRows[0].summary).not.toMatch(/used all its steps/);
@@ -962,7 +970,7 @@ describe('agent-gap-reports', () => {
     test('with no final answer at all, exhaustion records even when the last round wrote', async () => {
       const collector = collectorFor();
       collector.toolResult('update_customer', { pending_confirmation: true }, false, { round: 10, wrote: true });
-      await collector.flush({ reply: 'too many steps', stepLimitReached: true, noReply: true });
+      await collector.flush({ reply: 'too many steps', ending: 'tool_loop_exhausted' });
       expect(insertedRows).toHaveLength(1);
       expect(insertedRows[0].summary).toMatch(/used all its steps/);
     });
@@ -1022,7 +1030,7 @@ describe('agent-gap-reports', () => {
     test('the tech bar keeps its own rule: no refusal or step-limit rows', async () => {
       const collector = load().createGapCollector({ source: 'tech-bar' });
       collector.toolResult('update_customer', REFUSED, true, { round: 0 });
-      await collector.flush({ reply: 'Which one?', stepLimitReached: true });
+      await collector.flush({ reply: 'Which one?' });
       expect(insertedRows).toHaveLength(0);
     });
 
@@ -1030,7 +1038,7 @@ describe('agent-gap-reports', () => {
       process.env.AGENT_GAP_REPORTS = 'off';
       const collector = collectorFor();
       collector.toolResult('update_customer', REFUSED, true, { round: 0 });
-      await collector.flush({ reply: 'x', stepLimitReached: true });
+      await collector.flush({ reply: 'x' });
       expect(insertedRows).toHaveLength(0);
     });
 

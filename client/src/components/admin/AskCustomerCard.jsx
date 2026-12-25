@@ -105,14 +105,16 @@ function WhichCustomer({ choices, onPick }) {
   );
 }
 
-const asksWho = (task) => task?.taskState === "needs_information" && task.candidates?.length > 0;
+/** The finished request is about somebody else, or itself asks which customer is meant. */
+const notTheirs = (task, card) => (task?.taskState === "needs_information" && task.candidates?.length > 0)
+  || Boolean(card && task?.taskTarget?.customer_id && task.taskTarget.customer_id !== card.customer_id);
 /**
  * `asked` (answer buttons, cards) and the open request's own (`task`) are on screen already: "Which customer?" is never
- * asked beside one. While that request asks which customer is meant, no card is shown: it could be the other one's.
+ * asked beside one.
  */
 export default function AskCustomerCard({ shown, hidden, running, task, asked = [], onPick, onNavigate, canCall }) {
-  if (!shown || hidden || (!running && asksWho(task))) return null;
-  const { card, choices } = shown;
+  const { card, choices } = shown || {};
+  if (!shown || hidden || (!running && notTheirs(task, card))) return null;
   const busy = running || [task?.receipts, task?.pendingActions, ...asked].some((list) => list?.length);
   if (!card) return busy ? null : <WhichCustomer choices={choices} onPick={onPick} />;
   const id = encodeURIComponent(card.customer_id);
