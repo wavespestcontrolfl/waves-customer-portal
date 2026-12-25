@@ -121,7 +121,7 @@ describe('Pack 3a — admin-command-center pagination, sort, invoice badge & EOD
                   return [{ count: 120, recent_count: 4 }];
                 }
                 return [
-                  { id: 'v-old', customer_id: 'c-1', service_type: 'Lawn Care', scheduled_date: '2026-11-01', status: 'pending', source_estimate_id: null, first_name: 'Sam', last_name: 'Backlog' },
+                  { id: 'v-old', customer_id: 'c-1', service_type: 'Lawn Care', scheduled_date: '2026-11-01', status: 'pending', source_estimate_id: null, first_name: 'Sam', last_name: 'Backlog', technician_id: 't-1', tech_name: 'Tech One' },
                   { id: 'v-comb', customer_id: 'c-2', service_type: 'Mosquito', scheduled_date: '2026-11-02', status: 'confirmed', source_estimate_id: 'est-1', first_name: 'Pat', last_name: 'Combined' },
                 ];
               });
@@ -174,6 +174,8 @@ describe('Pack 3a — admin-command-center pagination, sort, invoice badge & EOD
           expect(page.sort).toBe('oldest');
           expect(page.hasMore).toBe(true);
           expect(page.invoiceStatusUnavailable).toBe(false);
+          // Whose visit it is, and nobody for one that was never assigned.
+          expect(page.visits.map((visit) => visit.employee)).toEqual([{ id: 't-1', name: 'Tech One', role: 'technician' }, null]);
           expect(page.visits[0].metadata).toMatchObject({ invoiceId: 'inv-draft-1', invoiceStatus: 'draft' });
           expect(page.visits[1].metadata).toMatchObject({ invoiceId: 'inv-comb-1', invoiceStatus: 'paid' });
           const listCalls = callsByTable.filter((x) => x.table === 'scheduled_services as s')[1].calls;
