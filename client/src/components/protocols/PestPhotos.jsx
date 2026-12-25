@@ -1,47 +1,52 @@
 // admin-ui-standard: v1
-// Pest ID pictures the owner approved. The facts are the Pest ID entry's own; our protocols are linked, never copied here. Rows
-// start closed, so a long list stays short on a phone. A look-alike's picture sits beside its own when there is one.
+// Pest ID pictures the owner approved. One opens its facts: they are the Pest ID entry's own, and our protocols are linked, never copied here.
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { ChevronRight } from "lucide-react";
 import { adminFetch } from "../../lib/adminFetch";
-import "./protocol-glance.css";
+import { Section } from "../schedule/SlideParts";
+import { Slide } from "../schedule/SlideRow";
+import { Button, Card, Sheet, SheetBody, SheetHeader, UiSurface } from "../ui";
+import SheetRows from "./SheetRows";
 
-function Picture({ card }) {
-  return <figure className="m-0 min-w-0">
-    <img src={card.photoUrl} alt={card.name} loading="lazy" className="block aspect-square w-full rounded-[10px] object-cover" />
-    <figcaption className="pt-1 text-[14px] font-bold">{card.name}</figcaption>
-    {card.caption && <p className="m-0 text-[14px]">{card.caption}</p>}
-  </figure>;
+// A look-alike's own picture sits under its difference, when there is one.
+function LookAlike({ other }) {
+  return <>
+    {other.name}: {other.difference}
+    {other.photoUrl && <img src={other.photoUrl} alt={other.name} loading="lazy" className="mt-2 block max-h-40 max-w-full rounded-[10px]" />}
+  </>;
 }
 
-function LookAlikes({ card }) {
-  return card.confusedWith.map((other) => <div key={other.subject} className="space-y-2">
-    <p className="m-0"><strong className="font-bold">Confused with {other.name}: </strong>{other.difference}</p>
-    {other.photoUrl && <div className="max-w-[160px]"><Picture card={other} /></div>}
-  </div>);
-}
-
-export function PestPhoto({ card, referencePath }) {
-  return <details className="pg-tile">
-    <summary className="flex min-h-[72px] cursor-pointer items-center gap-3 p-2 font-bold">
-      <img src={card.photoUrl} alt="" loading="lazy" className="h-14 w-14 shrink-0 rounded-[10px] object-cover" />{card.name}
-    </summary>
-    <div className="space-y-3 p-3">
-      <div className="max-w-[320px]"><Picture card={card} /></div>
-      {card.looksLike.length > 0 && <div><strong className="font-bold">How to tell</strong><ul className="m-0 pl-5">{card.looksLike.map((line) => <li key={line}>{line}</li>)}</ul></div>}
-      <LookAlikes card={card} />
-      {card.handCheck && <p className="m-0"><strong className="font-bold">Hand check: </strong>{card.handCheck}</p>}
-      {card.fieldNotes && <p className="m-0"><strong className="font-bold">Field notes: </strong>{card.fieldNotes}</p>}
-      {card.protocolTerm
-        ? <Link className="inline-flex min-h-[44px] items-center font-bold pg-link underline" to={`${referencePath}?q=${encodeURIComponent(card.protocolTerm)}`}>What our protocol says</Link>
-        : <p className="m-0">Not named in our protocols. Ask Adam before treating.</p>}
-    </div>
-  </details>;
+export function PestPhotoSheet({ card, referencePath, onClose }) {
+  return (
+    <Sheet open swipeToClose onClose={onClose} width="lg" ariaLabel={card.name}>
+      <SheetHeader className="gap-3">
+        <div className="min-w-0">
+          <h2 className="m-0 break-words text-18 font-medium text-zinc-900">{card.name}</h2>
+          {card.caption && <div className="text-14 text-ink-secondary">{card.caption}</div>}
+        </div>
+        <Button variant="ghost" density="comfortable" onClick={onClose} className="shrink-0">Close</Button>
+      </SheetHeader>
+      <SheetBody>
+        <UiSurface density="comfortable" className="space-y-5 text-16 text-zinc-900">
+          <img src={card.photoUrl} alt={card.name} className="block max-h-[420px] max-w-full rounded-[14px]" />
+          <SheetRows title="Look for" lines={card.looksLike} />
+          <SheetRows title="Not to be confused with" lines={card.confusedWith.map((other) => <LookAlike key={other.subject} other={other} />)} />
+          <SheetRows title="Hand check" lines={[card.handCheck]} />
+          <SheetRows title="Field notes" lines={[card.fieldNotes]} />
+          {card.protocolTerm
+            ? <Card><Link className="flex min-h-12 items-center justify-between gap-3 px-4 font-medium text-zinc-900 no-underline u-focus-ring" to={`${referencePath}?q=${encodeURIComponent(card.protocolTerm)}`}>Our protocol<ChevronRight size={18} aria-hidden /></Link></Card>
+            : <p className="m-0">Not named in our protocols. Ask Adam before treating.</p>}
+        </UiSurface>
+      </SheetBody>
+    </Sheet>
+  );
 }
 
 /** The approved pictures for one SOP's service line. Nothing approved: nothing shows. A failed load says so. */
 export default function SopPhotos({ line, referencePath = "/admin/today/reference" }) {
   const [state, setState] = useState({ cards: [] });
+  const [open, setOpen] = useState(null);
   useEffect(() => {
     const controller = new AbortController();
     adminFetch(`/admin/protocols/photos?line=${line}`, { signal: controller.signal })
@@ -56,8 +61,10 @@ export default function SopPhotos({ line, referencePath = "/admin/today/referenc
   }, [line]);
   if (state.failed) return <p role="status" className="m-0">Photos did not load.</p>;
   if (!state.cards.length) return null;
-  return <section aria-label="Photo ID" className="space-y-3">
-    <h3 className="m-0 text-[16px] font-bold pg-heading">Photo ID</h3>
-    {state.cards.map((card) => <PestPhoto key={card.id} card={card} referencePath={referencePath} />)}
-  </section>;
+  return <>
+    <Section title="Photos">
+      {state.cards.map((card) => <Slide key={card.id} picture={<img src={card.photoUrl} alt="" loading="lazy" className="slide-photo" />} name={card.name} note={card.caption} onOpen={() => setOpen(card)} />)}
+    </Section>
+    {open && <PestPhotoSheet card={open} referencePath={referencePath} onClose={() => setOpen(null)} />}
+  </>;
 }

@@ -235,7 +235,7 @@ function useFieldLibrary({ month, grass, stage, selection, productId, onCatalogK
 }
 
 // Same request as the PDF without pdf=1, so the screen and the file carry one revision.
-function SopViewer({ service, query, inField, busy, download, onClose, setPageMessage }) {
+function SopViewer({ service, query, busy, download, onClose, setPageMessage }) {
   const [reload, setReload] = useState(0);
   const [message, setMessage] = useState("");
   const detail = useLibraryData(query + "&reload=" + reload);
@@ -247,7 +247,7 @@ function SopViewer({ service, query, inField, busy, download, onClose, setPageMe
   }, [detail.error]);
   // The page shows it too, for a download that fails after this sheet closes.
   const report = text => { setMessage(text); setPageMessage(text); };
-  return <ServiceSopSheet {...{ service, inField, detail, retry, onClose, message }} saving={busy === service.id} busy={!!busy}
+  return <ServiceSopSheet {...{ service, detail, retry, onClose, message }} saving={busy === service.id} busy={!!busy}
     onDownload={() => download(service, query, report)} />;
 }
 
@@ -283,7 +283,7 @@ function ServiceDownloads({ visible, selected, pick, params, setMessage }) {
   }
   return <div ref={list} className="grid grid-cols-1 lg:grid-cols-2 gap-2">
     {visible.map(s => <ServiceRow key={s.id} {...{ s, selected, pick, busy }} onDownload={() => download(s, params(s), setMessage)}
-      onView={e => setViewing({ service: s, query: params(s), inField: Boolean(e.currentTarget.closest(".tech-field")) })} />)}
+      onView={() => setViewing({ service: s, query: params(s) })} />)}
     {viewing && <SopViewer {...viewing} {...{ busy, download }} setPageMessage={setMessage} onClose={() => setViewing(null)} />}
   </div>;
 }
