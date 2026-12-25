@@ -183,6 +183,9 @@ test.each([
   "Agent: It's $594 for today. | Caller: What's the same-day fee you're taking off? | Agent: The same-day fee is $75. | Caller: Thank you.",
   "Agent: It's $594 plus $75 for same day. | Caller: Okay. | Agent: Can I get your address? | Caller: No, I can't do that.",
   "Agent: It's $594 plus $75 for same day. | Caller: Okay. | Agent: Can I get your address? | Caller: That's too much for me.",
+  "Agent: It's $594. There's a $75 same-day fee if you need another visit today. | Caller: Okay.",
+  "Agent: It's $594, plus $75 for an additional job today. | Caller: Okay.",
+  "Agent: It's $594 plus $75 for same day. | Caller: Okay. | Agent: What is your address? | Caller: 12 Fixture Street. | Agent: Actually, my manager says that doesn't apply to you.",
 ])('a charge nobody agreed to: %s', (call) => {
   expect(book(594, call.split(' | ').join('\n')).price).toBe(594);
 });
@@ -190,6 +193,15 @@ test.each([
 test('a price that already holds the fee is marked, however the amount is punctuated', () => {
   const priced = book(669, 'Agent: The same-day fee is $75, bringing that to $669.\nCaller: Okay.');
   expect(priced).toMatchObject({ price: 669, visitFields: { same_day_fee: 75 } });
+});
+
+test.each([
+  ["It's $669 with the same-day fee.", true], ["It's $669, including the $75 same-day fee.", true], ["It's $594 plus $75 for same day.", true],
+  ["It's $669. We won't charge a same-day fee.", false], ["It's $669 without the same-day fee.", false], ["It's $669.", false],
+])('a price of $669 is never changed, and is marked only when staff said the fee is in it: %s', (said, marked) => {
+  const priced = book(669, `Agent: ${said}\nCaller: Okay.`);
+  expect(priced.price).toBe(669);
+  expect(priced.visitFields).toEqual(marked ? { same_day_fee: 75 } : undefined);
 });
 
 test('who said it must be known: a call Waves placed needs a staff introduction, and the label switch must be on', () => {
