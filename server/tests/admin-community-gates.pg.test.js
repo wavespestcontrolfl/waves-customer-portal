@@ -325,4 +325,19 @@ postgres('admin-community-gates routes and dispatchGateCoverage', () => {
       else process.env.GATE_VISIT_HOLD = prevGate;
     }
   });
+
+  test('the coverage names every neighborhood whose visits have no verified entrance, most visits first', async () => {
+    const waiting = [];
+    for (let i = 0; i < 25; i += 1) waiting.push(await seedCommunity(`Synthetic Waiting ${i}`));
+    await trx('community_gates').insert(waiting.map((id) => ({
+      neighborhood_id: id, label: 'Seen gate', entry_ok: true, exit_ok: true, status: 'observed',
+      access_kind: 'unknown', lat: 27.48, lng: -82.44, source: 'bouncie',
+    })));
+    for (const id of [...waiting, waiting[24]]) await seedVisit({ neighborhoodId: id, techId: tech1.id, scheduledDate: '2027-02-04' });
+
+    const { unverifiedCommunities } = await dispatchGateCoverage(trx, { fromDate: '2027-02-01', days: 14 });
+    const named = unverifiedCommunities.filter(({ id }) => waiting.includes(id));
+    expect(named).toHaveLength(25);
+    expect(named[0]).toEqual({ id: waiting[24], name: 'Synthetic Waiting 24', visitCount: 2 });
+  });
 });

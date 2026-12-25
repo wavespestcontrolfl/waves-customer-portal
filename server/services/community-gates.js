@@ -450,7 +450,7 @@ async function dispatchGateCoverage(conn, { fromDate = etDateString(), days = 14
   }
   const unverifiedCommunities = [...unverifiedCounts.entries()]
     .map(([id, visitCount]) => ({ id, name: hoodByRoot.get(id).name, visitCount }))
-    .sort((a, b) => b.visitCount - a.visitCount).slice(0, 20);
+    .sort((a, b) => b.visitCount - a.visitCount);
   return { fromDate: startDate, toDate, totalVisits: visits.length, gatedVisits, verifiedVisits, unverifiedCommunities };
 }
 
