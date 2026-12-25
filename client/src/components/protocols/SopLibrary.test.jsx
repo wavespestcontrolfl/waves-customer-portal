@@ -61,6 +61,11 @@ const SPECIES = [
   }),
   entry("honey-bee", "Honey Bee (swarm) (Apis mellifera)"),
 ];
+const FACTS = [
+  { id: "a", burnOrSiteWarning: "Keep off when hot.", restrictedUse: true, techSelectable: false, signalWord: "Caution", reentry: "Keep pets off until dry.", reiHours: 12, rainFreeHours: 1, maxWindMph: 15,
+    pollinatorPrecautions: "Toxic to bees.", activeIngredient: "Bifenthrin", moaGroup: "Group 3A" },
+  { id: "b", techSelectable: true, restrictedUse: false, signalWord: null, reiHours: null, rainFreeHours: null, maxWindMph: null },
+];
 const CARDS = [["Ghost ant", "pest_control"], ["Chinch bug", "lawn"]].map(([name, line], id) => ({ id, name, line, photoUrl: `https://photos.example/${id}.jpg`, looksLike: ["Small"], confusedWith: [] }));
 
 let grasses;
@@ -73,6 +78,7 @@ const sop = (id) => ({
   safetyRules: [`Rule of ${id}`], primaryLines: [`Step of ${id}`], secondaryLines: [], notes: [],
 });
 beforeEach(() => {
+  window.localStorage.clear();
   grasses = []; answers = {}; sheets = { guides: {}, scripts: [], equipment: [] };
   adminFetch.mockReset().mockImplementation(async (url) => {
     const { pathname, searchParams: q } = new URL(url, "https://example.test");
@@ -80,6 +86,7 @@ beforeEach(() => {
     if (pathname.endsWith("/scripts")) return answers.scripts?.() || reply({ scripts: sheets.scripts });
     if (pathname.endsWith("/equipment")) return reply({ checklists: sheets.equipment });
     if (q.get("section") === "articles") return answers.guides?.() || reply(sheets.guides);
+    if (q.get("section") === "products") return answers.facts?.() || reply({ products: FACTS });
     if (q.get("section") === "species") return answers.species?.() || reply({ species: SPECIES });
     if (pathname.includes("/species/")) return answers.entry?.() || reply({ entry: { ...SPECIES.find(({ id }) => pathname.endsWith(`/${id}`)), lookAlikes: [{ id: "x", name: "White-footed ant", difference: "Black all over.", photo: { id: "other" } }] } });
     if (q.has("services")) return answers.catalog?.() || reply({ services: SERVICES, products: PRODUCTS.map(({ directions, ...p }) => p), references: [REFERENCE], grassTracks: grasses });
@@ -214,6 +221,34 @@ it("opens the one service that dictated words name, and lists the rest", async (
   expect(screen.getByText("Monthly Mosquito Service")).toBeVisible();
   expect(screen.getByText("Monthly Lawn Care")).toBeVisible();
   expect(box()).toHaveValue("monthly");
+});
+
+it("says how to use a product safely before its rates, also without signal", async () => {
+  answers.facts = () => reply({}, false);
+  show();
+  await row("German Roach Service");
+  const look = async (words, name) => { type(words); fireEvent.click(await row(name)); return within(screen.getByRole("dialog")); };
+  const lines = (sheet, name) => within(sheet.getByRole("region", { name })).getAllByRole("listitem").map((line) => line.textContent);
+  let product = await look("Training A", /^Training A/);
+  expect(await product.findByText("Could not load Safety. Check the label.")).toBeVisible();
+  answers = {};
+  fireEvent.click(product.getByRole("button", { name: "Retry" }));
+  expect(await product.findByRole("region", { name: "Safety" })).toBeVisible();
+  expect(lines(product, "Safety")).toEqual(["Keep off when hot.", "Restricted Use Pesticide (RUP) — check license and label before applying.", "Office only — hidden from residential technician pickers.",
+    "Signal word: Caution", "Keep pets off until dry.", "Re-entry: 12 hours", "Rain-free: 1 hour", "Wind: at most 15 mph", "Toxic to bees."]);
+  expect(lines(product, "Active ingredient")).toEqual(["Bifenthrin", "MOA Group 3A"]);
+  expect(product.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual(["Safety", "Active ingredient", "Rates", "Label pages"]);
+  fireEvent.click(product.getByRole("button", { name: "Close" }));
+  answers.facts = () => { throw new TypeError("Failed to fetch"); };
+  product = await look("Training A", /^Training A/);
+  expect(await product.findByText("Safety is not up to date.")).toBeVisible();
+  expect(lines(product, "Safety")).toHaveLength(9);
+  fireEvent.click(product.getByRole("button", { name: "Close" }));
+  answers = {};
+  // Nothing on file: no empty card.
+  product = await look("Training B", /^Training B/);
+  await product.findByRole("region", { name: "Rates" });
+  expect(product.getAllByRole("region")).toHaveLength(1);
 });
 
 it("opens a label on file from its EPA number with no product lookup", async () => {

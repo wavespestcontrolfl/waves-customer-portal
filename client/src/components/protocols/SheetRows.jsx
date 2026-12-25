@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 // What every SOP screen is made of: a heading over a card of rows, and the frame of a pop-up.
 import React, { useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Button, Card, Sheet, SheetBody, SheetHeader, UiSurface, cn } from "../ui";
 
@@ -66,6 +66,15 @@ export function OpenRow({ picture, name, note, value, href, to, onOpen, action, 
       </Frame>
       {expanded && children}
     </li>
+  );
+}
+
+/** The × that takes a row off a list, as its `action`. */
+export function TakeOff({ label, onClick }) {
+  return (
+    <button type="button" aria-label={label} onClick={onClick} className="-mr-3 flex h-11 w-11 shrink-0 items-center justify-center border-0 bg-transparent p-0 text-zinc-900 u-focus-ring">
+      <X size={18} aria-hidden />
+    </button>
   );
 }
 

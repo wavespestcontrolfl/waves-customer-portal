@@ -2,9 +2,9 @@
 // The pay, PTO, holiday and equipment terms that documents share. Issuing them makes a new version of every document that uses them.
 import { useState } from 'react';
 import { etDatetimeLocalValue } from '../../lib/timezone';
-import SheetRows, { InfoSheet, OpenRow, RowCard } from '../protocols/SheetRows';
+import SheetRows, { InfoSheet, OpenRow, RowCard, TakeOff } from '../protocols/SheetRows';
 import { ActionFeedback, Button, Checkbox, Field, Input, Select, Textarea, cn } from '../ui';
-import { FormCard, FormPage, ListSection, TakeOff, useSave } from './FormParts';
+import { FormCard, FormPage, ListSection, useSave } from './FormParts';
 import { dateLabel, request } from './common';
 import useStaffRead from './useStaffRead';
 
