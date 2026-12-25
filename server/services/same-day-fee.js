@@ -7,6 +7,7 @@ const { dateOnlyString } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
 
 const cents = (value) => Math.round(Number(value) * 100);
+const refusal = (message, code) => Object.assign(new Error(message), { status: 409, statusCode: 409, code, isOperational: true });
 
 /** The fee a stored estimate sells: { amount, date }, or null. */
 function soldSameDayFee(estimate) {
@@ -39,9 +40,7 @@ function stampSameDayFee(updates, { estimate, serviceMode, visitDate, adopted = 
   // A plan's first visit is priced on its own; the fee is only ever inside a one-time visit's price.
   const fee = serviceMode === 'one_time' ? soldSameDayFee(estimate) : null;
   if (!fee) return updates;
-  if (dateOnlyString(visitDate) !== fee.date) {
-    throw Object.assign(new Error(otherDayWords(fee)), { status: 409, statusCode: 409, code: OTHER_DAY_CODE, isOperational: true });
-  }
+  if (dateOnlyString(visitDate) !== fee.date) throw refusal(otherDayWords(fee), OTHER_DAY_CODE);
   for (const column of OLD_PRICE_COLUMNS) if (adopted[column] != null) updates[column] = null;
   updates.same_day_fee = fee.amount;
   return updates;
@@ -66,7 +65,6 @@ function sameDayFeeDates(estimate, serviceMode, { dateFrom, dateTo } = {}) {
   return { dateFrom: asked && dateFrom > fee.date ? dateFrom : fee.date, dateTo: asked && dateTo < fee.date ? dateTo : fee.date };
 }
 
-const refusal = (message, code) => Object.assign(new Error(message), { status: 409, statusCode: 409, code, isOperational: true });
 const ONE_VISIT = 'This visit\'s price includes the same-day fee, which is for one visit. Book the repeating service on its own.';
 const NO_DISCOUNT = 'This visit\'s price includes the same-day fee, which takes no discount. Put the discount on the estimate or on the invoice.';
 
