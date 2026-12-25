@@ -198,6 +198,27 @@ it("a change in the pop-up reads the list behind it again", async () => {
   expect(rawAdminFetch.mock.calls.filter(([path]) => path.endsWith("/merge-suggestions"))).toHaveLength(2);
 });
 
+it("after a merge the neighborhood that is left opens, and the list is read again", async () => {
+  const LEFT_ID = "7c0f3c52-1b7e-4b2d-8f10-3a9b6f1c2d44";
+  const left = { ...ALL.neighborhoods[1], id: LEFT_ID, county: "Manatee", propertyCount: 4, mergedIn: [{ mergeId: "m1", name: "Synthetic Oaks" }], properties: [] };
+  rawAdminFetch.mockImplementation((path, options) => {
+    if (path.endsWith("/merge")) return response(JSON.parse(options.body).dryRun ? { homes: 3, entries: 1, duplicatesRetired: 0 } : { mergeId: "m1" });
+    if (path.includes("picker=1") || path.includes(`neighborhood=${LEFT_ID}`)) return response({ total: 1, neighborhoods: [left] });
+    return withOne(path);
+  });
+  renderPage(`/?neighborhood=${ONE_ID}`);
+  const popUp = await screen.findByRole("dialog", { name: "Synthetic Oaks" });
+  await screen.findByText("Sample Pines");
+  const before = listReads().length;
+  fireEvent.click(within(popUp).getByRole("button", { name: "Edit" }));
+  fireEvent.change(within(popUp).getByRole("searchbox", { name: "Merge into" }), { target: { value: "pines" } });
+  fireEvent.click(await within(popUp).findByRole("button", { name: /Sample Pines/ }));
+  await within(popUp).findByText(/3 homes and 1 entrance move to Sample Pines/);
+  fireEvent.click(within(popUp).getByRole("button", { name: "Merge" }));
+  expect(await screen.findByRole("dialog", { name: "Sample Pines" })).toHaveTextContent("also Synthetic Oaks");
+  expect(listReads()).toHaveLength(before + 1);
+});
+
 it("a second link on the open page shows that neighborhood, never the one before it", async () => {
   const OTHER_ID = "7c0f3c52-1b7e-4b2d-8f10-3a9b6f1c2d44";
   rawAdminFetch.mockImplementation((path) => (path.includes(`neighborhood=${OTHER_ID}`) ? new Promise(() => {}) : withOne(path)));

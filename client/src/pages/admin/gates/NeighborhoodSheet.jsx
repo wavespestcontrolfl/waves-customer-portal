@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
-// One neighborhood: its entrances with their codes, and the homes in it (owner 2026-12-24). Edit opens the boxes of its entrances.
+// One neighborhood: its entrances with their codes, and the homes in it (owner 2026-12-24). Edit opens the boxes of its entrances, its
+// other names, and the merge into another one.
 import { useCallback, useState } from 'react';
 import { InfoSheet, OpenRow, RowCard } from '../../../components/protocols/SheetRows';
 import { ActionFeedback, Button } from '../../../components/ui';
@@ -7,6 +8,7 @@ import { useAdminDialogs } from '../../../hooks/useAdminDialogs';
 import { adminFetch } from '../../../utils/admin-fetch';
 import useOfficeList from '../followUps/useOfficeList';
 import EntranceForms from './EntranceForms';
+import { MergeInto, OtherNames } from './MergeParts';
 import { KINDS, reason, whyConfirm } from './gateWords';
 
 // There is none once it was merged into another one, or switched off.
@@ -72,8 +74,9 @@ function ReadState({ list: { data, failed, read } }) {
 const noteOf = ({ county, mergedIn }) => [county && `${county} County`, mergedIn.length > 0 && `also ${mergedIn.map(({ name }) => name).join(' and ')}`]
   .filter(Boolean).join(', ');
 
-/** `adding` opens it on a new entrance. `onChanged` hears of every change, so the list behind it can be read again. */
-export default function NeighborhoodSheet({ id, adding = false, onClose, onChanged }) {
+/** `adding` opens it on a new entrance. `onChanged` hears of every change, so the list behind it can be read again. `onMerged` hears of
+ *  the neighborhood this one was merged into. */
+export default function NeighborhoodSheet({ id, adding = false, onClose, onChanged, onMerged }) {
   const list = useOfficeList(useCallback(() => readHood(id), [id]));
   const [editing, setEditing] = useState(adding);
   const [unsaved, setUnsaved] = useState(false);
@@ -81,12 +84,17 @@ export default function NeighborhoodSheet({ id, adding = false, onClose, onChang
   const hood = list.data?.hood;
   const changed = () => { onChanged(); return list.read(); };
   const done = () => setEditing(false);
-  const leave = async (then) => { if (!unsaved || await ask('Leave without saving?', { confirmLabel: 'Leave' })) then(); };
+  const sure = (action) => !unsaved || ask(`${action} without saving?`, { confirmLabel: action });
+  const leave = async (then) => { if (await sure('Leave')) then(); };
   return (
     <InfoSheet title={hood?.name || 'Neighborhood'} note={hood && noteOf(hood)} swipeToClose={!editing} onClose={() => leave(onClose)}>
       {dialog}
       <ReadState list={list} />
-      {hood && editing && <EntranceForms hood={hood} adding={adding || !hood.entries.length} ask={ask} onUnsaved={setUnsaved} onChanged={changed} onDone={done} onBack={() => leave(done)} />}
+      {hood && editing && <>
+        <EntranceForms hood={hood} adding={adding || !hood.entries.length} ask={ask} onUnsaved={setUnsaved} onChanged={changed} onDone={done} onBack={() => leave(done)} />
+        <OtherNames merges={hood.mergedIn} ask={ask} onChanged={changed} />
+        <MergeInto hood={hood} sure={() => sure('Merge')} onMerged={onMerged} />
+      </>}
       {hood && !editing && <>
         <Button className="w-full" onClick={() => setEditing(true)}>{hood.entries.length ? 'Edit' : 'Add'}</Button>
         <Entrances entries={hood.entries} onChanged={changed} />

@@ -38,3 +38,5 @@ export function bodyOf({ gateLabel, accessType, code, instructions, gateLocation
 export const isChanged = (form, had) => Boolean(form) && JSON.stringify(bodyOf(form)) !== JSON.stringify(bodyOf(had));
 
 export const reason = (error) => (error.status ? error.message : 'Check your connection and try again.');
+
+export const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
