@@ -45,7 +45,7 @@ function LibrarySop({ service, visit, linkedMonth, grass, grassPick, onMessage, 
   const query = new URLSearchParams({ serviceId: service.id, month, grass, ...(visit && !service.isMonthly && { visit }) }).toString();
   const detail = useLibraryData(waiting ? "" : query);
   const { saving, message, download } = useSopDownload(onMessage);
-  return <ServiceSopSheet {...{ service, choice, saving, message, ...sheet }} busy={saving} detail={waiting ? null : detail} retry={detail.retry}
+  return <ServiceSopSheet {...{ service, choice, saving, message, ...sheet }} detail={waiting ? null : detail} retry={detail.retry}
     onDownload={() => download(`${LIBRARY_API}${query}&pdf=1`)} />;
 }
 

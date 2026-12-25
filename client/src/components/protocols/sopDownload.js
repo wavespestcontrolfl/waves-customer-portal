@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { adminFetch } from "../../lib/adminFetch";
 
-export const DOWNLOAD_ERROR = "Could not download this file. Try again.";
+const DOWNLOAD_ERROR = "Could not download this file. Try again.";
 
-export async function downloadSopPdf(path) {
+async function downloadSopPdf(path) {
   const res = await adminFetch(path);
   const filename = res.headers.get("Content-Disposition")?.match(/filename="([^"]+\.pdf)"/i)?.[1];
   if (!res.ok || !filename || !res.headers.get("Content-Type")?.startsWith("application/pdf")) throw new Error();

@@ -65,7 +65,7 @@ function SopBody({ detail, retry, ...content }) {
 
 // `choice` is what the SOP is picked by, its grass and month. Until it says one, `detail` is null. `onProduct` opens a product's own
 // pop-up, in the library only.
-export default function ServiceSopSheet({ service, choice, detail, retry, onClose, onDownload, onProduct, saving, busy, message, after = null }) {
+export default function ServiceSopSheet({ service, choice, detail, retry, onClose, onDownload, onProduct, saving, message, after = null }) {
   const sop = detail?.data?.available ? detail.data : null;
   const visit = sop && [!choice && sop.grass, !choice && sop.service.month, sop.service.visitTitle !== service.name && sop.service.visitTitle].filter(Boolean).join(" · ");
   return (
@@ -73,7 +73,7 @@ export default function ServiceSopSheet({ service, choice, detail, retry, onClos
       {message && <p role="alert" className="m-0">{message}</p>}
       {choice}
       {detail && <SopBody detail={detail} retry={retry} onProduct={onProduct} download={
-        <Button variant="primary" disabled={busy} onClick={onDownload} className="min-h-12 w-full sm:w-auto">{saving ? "Saving…" : "Download"}</Button>} />}
+        <Button variant="primary" disabled={saving} onClick={onDownload} className="min-h-12 w-full sm:w-auto">{saving ? "Saving…" : "Download"}</Button>} />}
       {after}
     </InfoSheet>
   );
