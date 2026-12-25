@@ -7,10 +7,11 @@
 // download Schedule.
 export const FIELD_VIEW_ASSETS_ID = 'field-view-assets';
 
-// The two modules /admin/dispatch loads: App.jsx's route and the page inside it.
+// The modules /admin/dispatch loads: App.jsx's route, the page inside it, and a technician's clock above that.
 export const FIELD_VIEW_MODULES = Object.freeze([
   '/src/pages/admin/AdminDispatchPage.jsx',
   '/src/pages/admin/DispatchPageV2.jsx',
+  '/src/pages/admin/FieldNotices.jsx',
 ]);
 
 // Build time: the chunk of each module, every chunk it imports statically and
@@ -80,6 +81,7 @@ export const ADMIN_CORE_MODULES = Object.freeze([
   '/src/pages/tech/TechHomePage.jsx',
   '/src/pages/admin/AdminDispatchPage.jsx',
   '/src/pages/admin/DispatchPageV2.jsx',
+  '/src/pages/admin/FieldNotices.jsx',
   '/src/pages/admin/EstimatesPageV2.jsx',
   '/src/pages/admin/EstimateToolViewV2.jsx',
   '/src/pages/admin/MorePage.jsx',

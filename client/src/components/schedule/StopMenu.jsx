@@ -43,7 +43,7 @@ function OwnStopMenu({ setup, ...menu }) {
   const [tool, setTool] = useState(null);
   const close = useCallback(() => setTool(null), []);
   const { dayActions, ownStop } = menu;
-  const actions = ownStop ? { ...dayActions, tools: toolsFor(dayActions.visit, setup, setTool) } : dayActions;
+  const actions = ownStop && dayActions ? { ...dayActions, tools: toolsFor(dayActions.visit, setup, setTool) } : dayActions;
   return (
     <>
       <QuickActionMenu {...menu} dayActions={actions} />
@@ -56,8 +56,8 @@ function OwnStopMenu({ setup, ...menu }) {
 }
 
 export default function StopMenu({ staffId, ...menu }) {
-  const { visit } = menu.dayActions || {};
-  const ownStop = Boolean(staffId && visit && String(visit.technicianId ?? '') === String(staffId));
+  // Asked of the stop, not of the day's actions: those come back with the signal, and an open screen of the menu must stay.
+  const ownStop = Boolean(staffId && menu.service && String(menu.service.technicianId ?? '') === String(staffId));
   const used = useRef(false);
   if (ownStop) used.current = true;
   if (!used.current) return <QuickActionMenu {...menu} />;

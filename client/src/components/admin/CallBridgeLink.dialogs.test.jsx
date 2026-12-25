@@ -59,6 +59,16 @@ it("closes a standalone customer header callback when the profile changes", asyn
   }
 }, 20000);
 
+it("with no signal says so, before it asks", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValueOnce(false);
+  render(<CallBridgeLink phone={phone} />);
+  fireEvent.click(button("Call " + phone));
+  expect(await screen.findByText("No signal. The call was not started.")).toBeInTheDocument();
+  await act(async () => fireEvent.click(button("OK")));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it("requires the current contact's approval and cancels when the button leaves", async () => {
   const view = render(<CallBridgeLink phone={phone} />);
   const open = () => fireEvent.click(button("Call " + phone));

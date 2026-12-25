@@ -101,6 +101,15 @@ test('offline, the prompt says the device is offline, not that the portal has a 
   expect(reload).not.toHaveBeenCalled();
 });
 
+// Schedule's Truck and SOPs draw the tabs themselves (AdminDispatchPage.jsx). Without their code, the tabs still show.
+test('a part that draws the tabs above it keeps them over its prompt', async () => {
+  const Truck = lazyPanel(missingChunk);
+  renderPage(() => <Truck renderHubHeader={() => <nav aria-label="Schedule section" />} />);
+  const prompt = await screen.findByText(CONNECTION);
+  const tabs = screen.getByRole('navigation', { name: 'Schedule section' });
+  expect(tabs.compareDocumentPosition(prompt)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
 // A part that draws its own dialog, such as Today's job card: in its place,
 // the prompt would sit out of view with no way to close it.
 test('a part that draws its own dialog shows its prompt in a dialog of that name, whose Close or Escape calls the part\'s own onClose and never reloads', async () => {

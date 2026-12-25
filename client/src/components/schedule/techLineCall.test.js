@@ -31,6 +31,15 @@ it.each([["the check fails", () => adminFetch.mockRejectedValue(new Error("down"
     expect(dial).not.toHaveBeenCalled();
   });
 
+it("with no signal says so, and asks nothing", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValueOnce(false);
+  const dial = vi.fn();
+  await callFromTechLine(visit, "+15555550101", "Avery", dial);
+  expect(showAdminDialog.mock.calls.map(([words]) => words)).toEqual(["No signal. The call was not started."]);
+  expect(adminFetch).not.toHaveBeenCalled();
+  expect(dial).not.toHaveBeenCalled();
+});
+
 it("dials from the phone only for a technician who holds no line", async () => {
   adminFetch.mockResolvedValue({ line: null });
   const dial = vi.fn();

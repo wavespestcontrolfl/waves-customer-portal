@@ -2,11 +2,14 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
-import { cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DispatchPageV2 from './DispatchPageV2';
+import ScheduleSaveNotice, { clearScheduleSaveNotices } from '../../components/schedule/ScheduleSaveNotice';
+import { patchCalendarReminder } from '../../components/schedule/CalendarRemindersStrip';
 import { adminFetch } from '../../utils/admin-fetch';
 import { etDateString } from '../../lib/timezone';
+import { saveOfflineScheduleSnapshot } from '../../lib/adminOfflineCore';
 
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn(), isRateLimitError: () => false }));
 let mobileViewport = true;
@@ -16,12 +19,16 @@ vi.mock('../../hooks/useFeatureFlag', () => ({
   useFeatureFlagReady: () => ({ enabled: false, ready: true, known: true }),
 }));
 vi.mock('../../components/admin/AuthenticatedCallAudio', () => ({ default: () => null }));
-vi.mock('../../components/schedule/MobileDayStrip', () => ({ default: () => <div>Day strip</div> }));
+vi.mock('../../components/schedule/MobileDayStrip', () => ({ default: ({ onSelect }) => <button type="button" onClick={() => onSelect('2030-01-09')}>Day strip</button> }));
 vi.mock('../../components/schedule/RecurringAlertsBannerV2', () => ({ default: () => null }));
-vi.mock('../../components/schedule/CalendarRemindersStrip', () => ({ default: () => null, ReminderModal: () => null, patchCalendarReminder: vi.fn() }));
+let reminders = [];
+vi.mock('../../components/schedule/CalendarRemindersStrip', () => ({
+  default: function Strip({ onRemindersChange }) { React.useEffect(() => { onRemindersChange({ reminders, active: reminders, busyId: null }); }, [onRemindersChange]); return <div data-testid="reminders" />; },
+  ReminderModal: () => null, patchCalendarReminder: vi.fn(),
+}));
 vi.mock('./HeldVisitsStrip', () => ({ default: () => null, heldVisitFormDefaults: () => ({}) }));
 vi.mock('../../components/schedule/BatchRainOutSheet', () => ({ default: () => null }));
-vi.mock('../../components/schedule/TimeGridDay', () => ({ default: () => <div data-testid="day-grid">Day grid</div> }));
+vi.mock('../../components/schedule/TimeGridDay', () => ({ default: ({ onReassignReminder }) => <button type="button" data-testid="day-grid" onClick={() => onReassignReminder?.('r1', 'tech-1')}>Day grid</button> }));
 vi.mock('./SchedulePage', () => ({
   CompletionPanel: ({ service }) => <div data-testid="completion-panel">Completion for {service.id}</div>,
   EditServiceModal: ({ service }) => <div data-testid="edit-service-modal">Edit modal for {service.id}</div>,
@@ -52,16 +59,21 @@ const ACTIVE_STOP = {
   propertyAlerts: [{ type: 'gate', text: 'Gate: #4812' }],
 };
 
-function renderPage({ role = 'technician', date = TODAY, isMobile = true, onToday } = {}) {
+// `saved`: the stops this phone kept of today while it had signal.
+function renderPage({ role = 'technician', date = TODAY, isMobile = true, onToday, onCreate, saved, link = '' } = {}) {
   mobileViewport = isMobile;
   localStorage.clear();
   const user = role ? { id: `staff-${role}`, role } : null;
   if (user) localStorage.setItem('waves_admin_user', JSON.stringify(user));
+  if (saved) {
+    localStorage.setItem('waves_admin_token', 'fixture-token');
+    saveOfflineScheduleSnapshot({ staffId: user.id, role, date: TODAY, scheduleData: { ...DAY, services: saved } });
+  }
   return render(
-    <MemoryRouter initialEntries={[`/admin/dispatch?date=${date}`]}>
+    <MemoryRouter initialEntries={[`/admin/dispatch?date=${date}${link}`]}>
       <Routes>
         <Route element={<Outlet context={user ? { user } : {}} />}>
-          <Route path="/admin/dispatch" element={<DispatchPageV2 onToday={onToday} />} />
+          <Route path="/admin/dispatch" element={<DispatchPageV2 onToday={onToday} setOpenCreateHandler={onCreate} />} />
         </Route>
       </Routes>
     </MemoryRouter>,
@@ -74,29 +86,32 @@ const NEXT = {
     { type: 'chemical', text: 'No spray near the pond.' }],
 };
 const LATER = { ...NEXT, id: 'visit-2', customerName: 'Lee Sample', windowStart: '12:00', windowEnd: '13:00', propertyAlerts: [] };
+const DAY = { date: TODAY, technicians: [{ id: 'tech-1', name: 'Adam' }], techSummary: [], rainoutBatchMover: true };
 let appointments;
+
+async function answer(url) {
+  if (String(url).startsWith('/admin/schedule?date=')) return { ...DAY, services: appointments };
+  if (String(url).startsWith('/admin/communications')) {
+    return { messages: [], customer: { id: ACTIVE_STOP.customerId, phone: ACTIVE_STOP.customerPhone } };
+  }
+  return { products: [] };
+}
 
 beforeEach(() => {
   appointments = [ACTIVE_STOP];
+  reminders = [];
   localStorage.clear();
   sessionStorage.clear();
   vi.stubGlobal('scrollTo', vi.fn());
   vi.stubGlobal('matchMedia', () => ({ matches: mobileViewport, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ alerts: [] }) })));
-  adminFetch.mockImplementation(async (url) => {
-    if (String(url).startsWith('/admin/schedule?date=')) {
-      return { date: TODAY, services: appointments, technicians: [{ id: 'tech-1', name: 'Adam' }], techSummary: [], rainoutBatchMover: true };
-    }
-    if (String(url).startsWith('/admin/communications')) {
-      return { messages: [], customer: { id: ACTIVE_STOP.customerId, phone: ACTIVE_STOP.customerPhone } };
-    }
-    return { products: [] };
-  });
+  adminFetch.mockImplementation(answer);
 });
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
 });
 
@@ -258,5 +273,136 @@ describe('Today on a phone', () => {
     const form = within(await screen.findByRole('dialog', { name: 'Schedule Block & Reminder' }));
     expect(['Who', 'Date', 'Start (ET)', 'End (ET)'].map((label) => form.getByLabelText(label).value)).toEqual(['tech-1', '2030-01-09', '10:00', '10:30']);
     expect(screen.queryByRole('tab', { name: 'Appointment' })).toBeNull();
+  });
+});
+
+describe('A phone that gets no answer', () => {
+  const line = () => screen.findByTestId('dispatch-offline-banner');
+  const unanswered = ({ signal }) => {
+    adminFetch.mockRejectedValue(new TypeError('No answer from Waves.'));
+    return vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(signal);
+  };
+
+  it.each(['admin', 'technician'])('shows the stops it saved in the same cards under one line, with nothing to book or move, for %s', async (role) => {
+    unanswered({ signal: false });
+    renderPage({ role, saved: [{ ...NEXT, technicianId: `staff-${role}` }] });
+    const stop = await row('visit-1');
+    expect(document.querySelector('[data-compact-day="true"]')).toBeInTheDocument();
+    expect([...stop.getByRole('button', { name: /^More actions/ }).parentElement.children].map((el) => el.textContent))
+      .toEqual(['Map', 'En route', 'Call', 'Text', 'Brief', 'Protocol', 'More']);
+    expect((await line()).textContent).toMatch(/^No signalSaved \d+:\d\d [AP]M$/);
+    expect(screen.queryByRole('button', { name: /open hour/ })).toBeNull();
+    expect(screen.queryByText(/open hrs|left$|Weather/)).toBeNull();
+    expect(screen.queryByTestId('reminders')).toBeNull();
+    fireEvent.click(stop.getByRole('button', { name: /^More actions/ }));
+    expect(within(await screen.findByRole('dialog', { name: 'Actions for Jordan Brooks' })).queryByRole('button', { name: /^Technician/ })).toBeNull();
+  });
+
+  it('offers no technician for a stop that has none on the saved copy', async () => {
+    unanswered({ signal: false });
+    renderPage({ role: 'admin', saved: [{ ...NEXT, technicianId: null, technicianName: null }] });
+    const stop = await row('visit-1');
+    expect(stop.getByText('Map')).toBeVisible();
+    expect(stop.queryByRole('button', { name: 'Assign technician' })).toBeNull();
+  });
+
+  it('keeps the days over one it did not save, and shows that day once the signal is back, under the search being typed', async () => {
+    const onLine = unanswered({ signal: false });
+    const onCreate = vi.fn();
+    renderPage({ date: '2030-01-09', onCreate });
+    expect((await line()).textContent).toBe('No signalNot loaded');
+    expect(screen.getByText('Day strip')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Today' })).toBeVisible();
+    expect(screen.queryByText(/Failed to load/)).toBeNull();
+    expect(onCreate).toHaveBeenLastCalledWith(null);
+    const search = screen.getByRole('searchbox', { name: 'Search' });
+    fireEvent.change(search, { target: { value: 'S' } });
+    onLine.mockReturnValue(true);
+    adminFetch.mockImplementation(async (url) => ({ ...(await answer(url)), date: '2030-01-09' }));
+    act(() => { window.dispatchEvent(new Event('online')); });
+    await row('svc-active');
+    expect(screen.getByRole('searchbox', { name: 'Search' })).toBe(search);
+    expect(search).toHaveValue('S');
+    expect(onCreate).toHaveBeenLastCalledWith(expect.any(Function));
+    expect(screen.queryByTestId('dispatch-offline-banner')).toBeNull();
+    expect(screen.getByTestId('reminders')).toBeInTheDocument();
+  });
+
+  it('with signal says No connection, and reads the day again by itself', async () => {
+    unanswered({ signal: true });
+    renderPage({ saved: [{ ...NEXT, technicianId: 'staff-technician' }] });
+    expect((await line()).textContent).toMatch(/^No connectionSaved /);
+    adminFetch.mockImplementation(answer);
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await row('svc-active');
+    expect(screen.queryByTestId('dispatch-offline-banner')).toBeNull();
+  });
+
+  it.each([
+    ['Retry', () => fireEvent.click(screen.getByRole('button', { name: 'Retry' }))],
+    ['itself when the person is back', () => act(() => { window.dispatchEvent(new Event('focus')); })],
+  ])('keeps the days over one that failed, which comes back by %s', async (_, back) => {
+    adminFetch.mockRejectedValue(new Error('Request failed (500)'));
+    renderPage();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load schedule: Request failed (500)');
+    expect(screen.getByText('Day strip')).toBeVisible();
+    expect(screen.queryByTestId('dispatch-offline-banner')).toBeNull();
+    adminFetch.mockImplementation(answer);
+    back();
+    await row('svc-active');
+  });
+
+  it('has no reminders on the saved copy, which could not change them', async () => {
+    reminders = [{ id: 'r1', status: 'active', reminderDate: TODAY, reminderTime: '09:00', title: 'Restock' }];
+    renderPage({ saved: [] });
+    expect(await screen.findByText('Restock')).toBeVisible();
+    unanswered({ signal: true });
+    act(() => { window.dispatchEvent(new Event('online')); });
+    await line();
+    expect(screen.queryByText('Restock')).toBeNull();
+  });
+
+  it('keeps the stops under a link to a visit the saved copy does not have', async () => {
+    unanswered({ signal: false });
+    renderPage({ role: 'admin', saved: [NEXT], link: '&appointment=added-since' });
+    expect(await screen.findByRole('dialog', { name: 'Could not load this visit' })).toBeVisible();
+    await row('visit-1');
+  });
+
+  it('keeps what was done on the saved copy when the next read gets no answer', async () => {
+    const read = () => adminFetch.mock.calls.filter(([url]) => String(url).startsWith('/admin/schedule?date=')).length;
+    unanswered({ signal: true });
+    renderPage({ role: 'admin', saved: [NEXT] });
+    await line();
+    adminFetch.mockImplementation(async (url) => { if (String(url).endsWith('/status')) return {}; throw new TypeError('No answer from Waves.'); });
+    fireEvent.click(screen.getByRole('button', { name: 'Tech En Route' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Tech En Route' })).toBeNull());
+    const before = read();
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(read()).toBe(before + 1);
+    expect(screen.queryByRole('button', { name: 'Tech En Route' })).toBeNull();
+  });
+
+  it('shows the saved day as saved while it is read again, without the numbers it does not know', async () => {
+    unanswered({ signal: true });
+    renderPage({ role: 'admin', saved: [NEXT] });
+    await line();
+    fireEvent.click(screen.getByText('Day strip'));
+    await screen.findByText(/Failed to load/);
+    adminFetch.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+    await row('visit-1');
+    expect((await line()).textContent).toMatch(/^No connectionSaved /);
+    expect(screen.queryByText(/open hrs|left$/)).toBeNull();
+  });
+
+  it('says that a reminder was not given to someone else, over the day', async () => {
+    patchCalendarReminder.mockRejectedValueOnce(new TypeError('No answer from Waves.'));
+    render(<ScheduleSaveNotice />);
+    renderPage({ role: 'admin', isMobile: false });
+    fireEvent.click(await screen.findByTestId('day-grid'));
+    expect(await screen.findByText('The reminder was not saved: No answer from Waves.')).toBeVisible();
+    expect(screen.getByTestId('day-grid')).toBeVisible();
+    clearScheduleSaveNotices();
   });
 });

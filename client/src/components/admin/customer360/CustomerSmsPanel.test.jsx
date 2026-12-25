@@ -311,6 +311,19 @@ describe("CustomerSmsPanel", () => {
     expect(onSent).not.toHaveBeenCalled();
   });
 
+  it("sends nothing with no signal, says so, and keeps the draft", async () => {
+    adminFetch.mockImplementation(async (path) => (path.includes("/comms") ? { comms: [] } : {}));
+    render(<CustomerSmsPanel customer={CUSTOMER_A} open onClose={vi.fn()} />);
+    const box = await screen.findByLabelText(/Message to Avery Sample/);
+    fireEvent.change(box, { target: { value: "On my way" } });
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("No signal. The text was not sent.")).toBeInTheDocument();
+    expect(adminFetch.mock.calls.filter(([p]) => p === "/admin/communications/sms")).toEqual([]);
+    expect(box).toHaveValue("On my way");
+    onLine.mockRestore();
+  });
+
   it("clears the draft and reloads the thread after a successful send", async () => {
     let loads = 0;
     adminFetch.mockImplementation(async (path) => {

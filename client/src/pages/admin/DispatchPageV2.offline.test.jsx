@@ -2,7 +2,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router-dom';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DispatchPageV2 from './DispatchPageV2';
 import { adminFetch } from '../../utils/admin-fetch';
@@ -11,8 +11,8 @@ import { saveOfflineScheduleSnapshot } from '../../lib/adminOfflineCore';
 
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn(), isRateLimitError: () => false }));
 vi.mock('../../components/schedule/TimeGridDay', () => ({
-  default: ({ services = [] }) => (
-    <div data-testid="day-grid">{services.map((s) => s.customerName).join(', ')}</div>
+  default: ({ services = [], showOpenHours, allowBulkActions, onCreateSlot }) => (
+    <div data-testid="day-grid" data-books={Boolean(showOpenHours || allowBulkActions || onCreateSlot)}>{services.map((s) => s.customerName).join(', ')}</div>
   ),
 }));
 vi.mock('../../components/schedule/TimeGridDays', () => ({
@@ -91,6 +91,16 @@ describe('DispatchPageV2 offline day-view fallback', () => {
     expect(await screen.findByTestId('dispatch-offline-banner')).toBeInTheDocument();
     expect(screen.getByTestId('day-grid')).toHaveTextContent('Oak Lane Test');
     expect(screen.queryByTestId('week-grid')).not.toBeInTheDocument();
+    // It cannot be booked on, and does not know the day's numbers.
+    expect(screen.getByTestId('day-grid').dataset.books).toBe('false');
+    expect(screen.queryByRole('button', { name: 'Block Time' })).toBeNull();
+    expect(screen.queryByText(/revenue/)).toBeNull();
+    // A view picked after that stays when the next read finds the same copy.
+    fireEvent.click(screen.getByRole('button', { name: 'Week' }));
+    const reads = vi.mocked(adminFetch).mock.calls.length;
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(vi.mocked(adminFetch).mock.calls.length).toBeGreaterThan(reads);
+    expect(screen.getByTestId('week-grid')).toBeInTheDocument();
   });
 
   it('switches the desktop week back to day view when offline fallback activates', async () => {
@@ -118,6 +128,7 @@ describe('DispatchPageV2 offline day-view fallback', () => {
     );
 
     expect(await screen.findByTestId('week-grid')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Block Time' })).toBeInTheDocument();
 
     offline = true;
     window.dispatchEvent(new Event('online'));

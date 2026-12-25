@@ -100,8 +100,8 @@ describe('Offline Core Mode hard blocks and schedule snapshot fallback', () => {
     setNavigatorOnline(false);
     const notify = vi.fn();
     expect(blockOfflineEnRoute(notify)).toBe(true);
-    expect(notify).toHaveBeenCalledWith(expect.stringMatching(/Offline.*On my way/i), {
-      title: 'Offline', confirmLabel: 'OK', cancelLabel: null,
+    expect(notify).toHaveBeenCalledWith('En route was not sent.', {
+      title: 'No signal', confirmLabel: 'OK', cancelLabel: null,
     });
     expect(adminFetch).not.toHaveBeenCalled();
   });
@@ -152,7 +152,7 @@ describe('Offline Core Mode hard blocks and schedule snapshot fallback', () => {
         adminFetch('/admin/dispatch/products/catalog'),
       ]),
     });
-    expect(res.offlineSnapshotAt).toBeTruthy();
+    expect(res.scheduleData.savedAt).toBeTruthy();
     expect(accessLinesOf(res.scheduleData.services[0])).toMatchObject([{ label: 'Gate', value: '#2468' }]);
   });
 

@@ -23,7 +23,7 @@ beforeEach(() => {
   adminFetch.mockReset();
   adminFetch.mockImplementation(async (path, init) => (init ? { success: true, ...answers.post } : answers[path.split('/').pop()] || { lines: [], low: [], readAt: '2026-12-23T10:00:00Z' }));
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 const mount = (isAdmin, children = null) => render(
   <MemoryRouter initialEntries={['/admin/schedule']}><StockOrdersProvider isAdmin={isAdmin} onStale={vi.fn()}>{children}<OrderCart /></StockOrdersProvider></MemoryRouter>,
 );
@@ -181,6 +181,19 @@ describe('a cart that did not load', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('button', { name: /^Cart 1/ })).toBeTruthy();
     expect(screen.queryByText('The cart did not load.')).toBeNull();
+  });
+
+  it('says nothing with no signal, and loads when the signal is back', async () => {
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    adminFetch.mockRejectedValueOnce(new TypeError('No answer from Waves.'));
+    tech([line('a', 'Synthetic spray')]);
+    mount(false);
+    await act(async () => {});
+    expect(adminFetch).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('The cart did not load.')).toBeNull();
+    onLine.mockReturnValue(true);
+    act(() => { window.dispatchEvent(new Event('online')); });
+    expect(await screen.findByRole('button', { name: 'Cart 1' })).toBeTruthy();
   });
 
   it('loads by itself after a read that failed', async () => {

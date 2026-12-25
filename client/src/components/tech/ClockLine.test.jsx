@@ -150,6 +150,23 @@ it('does not take an answer that was cut off for "Off the clock"', async () => {
   expect(await screen.findByText('Since 8:02 AM')).toBeInTheDocument();
 });
 
+it('stays away with no signal, keeps the rows under it, and comes back with the signal', async () => {
+  status = clock();
+  const answers = fetch.getMockImplementation();
+  const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  fetch.mockRejectedValue(new TypeError('No answer from Waves.'));
+  render(<ClockLine services={[STOP]}><button type="button">3 to do</button></ClockLine>);
+  const card = screen.getByRole('region', { name: 'Time clock' });
+  await act(async () => {});
+  expect(fetch).toHaveBeenCalled();
+  expect(card.textContent).toBe('3 to do');
+  onLine.mockReturnValue(true);
+  fetch.mockImplementation(answers);
+  act(() => { window.dispatchEvent(new Event('online')); });
+  await line();
+  expect(card.textContent).toBe('Off the clockStart3 to do');
+});
+
 it('says nothing when the phone comes back with no signal, and reads the clock once there is some', async () => {
   status = clock();
   render(<ClockLine services={[STOP]} />);

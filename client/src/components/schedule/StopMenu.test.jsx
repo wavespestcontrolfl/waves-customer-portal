@@ -52,6 +52,15 @@ it('has no Estimate while the tool is off, and reads its setup once, only for an
   expect(setup.reads).toBe(1);
 });
 
+it('keeps an open menu when the saved copy gives way to the day', () => {
+  const { rerender } = render(menu(VISIT, { dayActions: null }));
+  const open = screen.getByRole('dialog');
+  expect(shown()).toEqual([]);
+  rerender(menu(VISIT));
+  expect(screen.getByRole('dialog')).toBe(open);
+  expect(shown()).toEqual(TOOLS);
+});
+
 it.each([['Photos', 'Photos v1'], ['Zone', 'Zone v1 true h1'], ['Flag', 'Flag v1']])('opens %s for the stop, and it stays when the menu closes', async (name, dialog) => {
   const onClose = vi.fn();
   const { rerender } = render(menu(VISIT, { onClose }));

@@ -93,7 +93,7 @@ function schedulePayload(date, customerName) {
   };
 }
 
-it('retries a generic schedule load failure when feedback=1 and recovers', async () => {
+it('retries a day that did not load', async () => {
   let scheduleLoads = 0;
   let finishRetry;
   vi.mocked(adminFetch).mockImplementation((url) => {
@@ -106,7 +106,7 @@ it('retries a generic schedule load failure when feedback=1 and recovers', async
     return Promise.resolve({});
   });
   render(
-    <MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30&feedback=1']}>
+    <MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}>
       <DispatchPageV2 />
     </MemoryRouter>,
   );
@@ -120,24 +120,16 @@ it('retries a generic schedule load failure when feedback=1 and recovers', async
   expect(await screen.findByText(/Recovered visit/)).toBeInTheDocument();
 });
 
-it.each(['', '&feedback=0'])(
-  'preserves the static generic schedule error when feedback is not exactly 1: %s',
-  async (feedbackQuery) => {
-    vi.mocked(adminFetch).mockImplementation((url) => (
-      url === '/admin/schedule?date=2026-09-30'
-        ? Promise.reject(new Error('Network unavailable'))
-        : Promise.resolve({ products: [] })
-    ));
-    render(
-      <MemoryRouter initialEntries={[`/admin/dispatch?date=2026-09-30${feedbackQuery}`]}>
-        <DispatchPageV2 />
-      </MemoryRouter>,
-    );
-
-    expect(await screen.findByText('Failed to load schedule: Network unavailable')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
-  },
-);
+it('keeps the date controls over a day that did not load', async () => {
+  vi.mocked(adminFetch).mockImplementation((url) => (
+    url === '/admin/schedule?date=2026-09-30' ? Promise.reject(new Error('Network unavailable')) : Promise.resolve(schedulePayload('2026-10-01', 'Next day visit'))
+  ));
+  render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}><DispatchPageV2 /></MemoryRouter>);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load schedule: Network unavailable');
+  expect(screen.queryByRole('button', { name: 'Block Time' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  expect(await screen.findByText(/Next day visit/)).toBeInTheDocument();
+});
 
 
 vi.mock('../../components/schedule/TimeGridDays', () => ({ default: ({ date, dayCount, onEdit, onChange }) => <div>Grid date: {date}<button onClick={() => onEdit(enabledVisit)}>Open {dayCount}-day visit</button><button onClick={() => onChange()}>Grid changed {dayCount}</button></div> }));
@@ -494,7 +486,7 @@ function MissingAppointmentLink() {
   return <button onClick={() => navigate('/admin/dispatch?date=2026-09-30&appointment=missing')}>Missing appointment link</button>;
 }
 
-it('preserves a consumed missing-appointment message during background refresh', async () => {
+it('says over the day that a linked visit is gone, also after a background refresh', async () => {
   vi.mocked(adminFetch).mockResolvedValue(schedulePayload('2026-09-30', 'Current schedule'));
   const setOpenCreateHandler = vi.fn();
   render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}>
@@ -507,9 +499,10 @@ it('preserves a consumed missing-appointment message during background refresh',
   const lateRefresh = appointmentModalState.props.onCreated;
   act(() => appointmentModalState.props.onClose());
   fireEvent.click(screen.getByRole('button', { name: 'Missing appointment link' }));
-  await screen.findByText(/That appointment is no longer on this date/);
+  await screen.findByRole('dialog', { name: 'Visit not on this day' });
   await act(async () => lateRefresh({}, { background: true }));
-  expect(screen.getByText(/That appointment is no longer on this date/)).toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: 'Visit not on this day' })).toBeInTheDocument();
+  expect(screen.getByText(/Current schedule/)).toBeInTheDocument();
 });
 
 it('shows a held visit above the stops and Book it opens the new-appointment modal on its day, time and customer', async () => {
