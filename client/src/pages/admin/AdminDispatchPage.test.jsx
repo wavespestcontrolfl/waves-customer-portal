@@ -226,6 +226,14 @@ describe("AdminDispatchPage", () => {
     expect(screen.getByRole("button", { name: "Board" })).toHaveAttribute("aria-current", "page");
   });
 
+  it.each(["admin", "technician"])("has no Resources tab, and an old link to it opens SOPs (%s)", async (role) => {
+    localStorage.setItem("waves_admin_user", JSON.stringify({ role }));
+    renderSchedule("/admin/dispatch?tab=resources");
+    expect(await screen.findByText("SOPs workspace")).toBeInTheDocument();
+    expect(screen.getByTestId("location-search").textContent).toBe("/admin/dispatch?tab=protocols");
+    expect(screen.queryByRole("button", { name: "Resources" })).not.toBeInTheDocument();
+  });
+
   it("gives a technician Schedule, SOPs and Reports only and falls retired deep links back to Schedule", async () => {
     localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
     renderSchedule("/admin/dispatch?tab=revenue");

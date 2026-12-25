@@ -524,7 +524,6 @@ const TECH_SCHEDULE_LINKS = [
   { id: "scheduleScoreboard", path: "/admin/dispatch?tab=scoreboard", label: "Scoreboard", icon: Star },
   { id: "scheduleProtocols", path: "/admin/dispatch?tab=protocols", label: "SOPs", icon: ClipboardList },
   { id: "scheduleReports", path: "/admin/dispatch?tab=reports", label: "Reports", icon: FileText },
-  { id: "scheduleResources", path: "/admin/dispatch?tab=resources", label: "Resources", icon: BookOpen },
 ];
 const MOBILE_SYSTEM_IDS = ["agents", "settings"];
 

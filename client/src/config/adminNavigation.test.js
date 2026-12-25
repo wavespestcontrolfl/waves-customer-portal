@@ -137,7 +137,7 @@ describe("getAdminMobileMenu", () => {
     expect(menu.quickAccess).toBeUndefined();
     expect(menu.businessGroups.map(({ id }) => id)).toEqual(["fieldOps", "team"]);
     expect(menu.businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id)).toEqual([
-      "scheduleTruck", "scheduleProtocols", "scheduleReports", "scheduleResources", "jobs", "equipment", "knowledge",
+      "scheduleTruck", "scheduleProtocols", "scheduleReports", "jobs", "equipment", "knowledge",
     ]);
     expect(menu.businessGroups.find(({ id }) => id === "team").items.map(({ id }) => id)).toEqual(["staff"]);
     expect(menu.systemLinks.map(({ id }) => id)).toEqual(["settings"]);
@@ -145,12 +145,11 @@ describe("getAdminMobileMenu", () => {
 
   it("lists the Schedule sections for a technician, with Scoreboard only while it is on", () => {
     const field = (role, options) => getAdminMobileMenu(role, options).businessGroups.find(({ id }) => id === "fieldOps").items;
-    expect(field("technician", { scoreboard: true }).slice(0, 5).map(({ label, path }) => [label, path])).toEqual([
+    expect(field("technician", { scoreboard: true }).slice(0, 4).map(({ label, path }) => [label, path])).toEqual([
       ["Truck", "/admin/dispatch?tab=truck"],
       ["Scoreboard", "/admin/dispatch?tab=scoreboard"],
       ["SOPs", "/admin/dispatch?tab=protocols"],
       ["Reports", "/admin/dispatch?tab=reports"],
-      ["Resources", "/admin/dispatch?tab=resources"],
     ]);
     expect(field("admin", { scoreboard: true }).some(({ id }) => id.startsWith("schedule"))).toBe(false);
   });
@@ -371,7 +370,7 @@ describe("shared Field item list", () => {
     expect(moreFieldOps).toEqual(expected);
     expect(phoneDefaultFieldOps).toEqual(expected);
     expect(techPhoneFieldOps).toEqual([
-      "scheduleTruck", "scheduleProtocols", "scheduleReports", "scheduleResources", "jobs", "equipment", "knowledge",
+      "scheduleTruck", "scheduleProtocols", "scheduleReports", "jobs", "equipment", "knowledge",
     ]);
   });
 });
