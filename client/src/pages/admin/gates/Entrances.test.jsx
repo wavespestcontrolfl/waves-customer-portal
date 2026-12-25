@@ -29,6 +29,7 @@ beforeEach(() => {
     { id: 'n1', name: 'Oak Lakes', county: 'Manatee', gates: [pin({ medianDwellSec: 110, laneNote: 'Right lane' }), pin({ id: 'g2', label: 'North gate', accessKind: 'resident_only', status: 'restricted', entryOk: false, exitOk: false })] },
     { id: 'n2', name: 'Pine Lakes', county: 'Sarasota', gates: [pin({ id: 'g3', label: 'Pine gate', status: 'observed', observedDays: 6, medianDwellSec: 40 }), pin({ id: 'g4', label: 'Back gate', accessKind: 'open_exit', entryOk: false })] },
     { id: 'n3', name: 'Quiet Cove', county: 'Sarasota', gates: [] },
+    { id: 'n4', name: 'Palm Village', county: 'Manatee', gates: [] },
   ];
   coming = [{ id: 'n4', name: 'Palm Village', visitCount: 1 }, { id: 'n2', name: 'Pine Lakes', visitCount: 4 }];
   answers = {
@@ -198,14 +199,61 @@ it('a search finds a neighborhood, an entrance, or what it says', async () => {
   const names = () => cards().map(([name]) => name);
   rerender(<Page words="PALM" />);
   expect(names()).toEqual(['No entrance']);
-  rerender(<Page words="resident" />);
-  expect(names()).toEqual(['Oak Lakes']);
-  rerender(<Page words="not verified" />);
-  expect(names()).toEqual(['Pine Lakes']);
+  rerender(<Page words="oak" />);
+  expect(cards()).toEqual([['Oak Lakes', 'Main gateGuardhouse, 2 min waitRight lane', 'North gateResident only']]);
+  rerender(<Page words="sarasota" />);
+  expect(names()).toEqual(['No entrance', 'Pine Lakes']);
+  rerender(<Page words="right lane" />);
+  expect(cards()).toEqual([['Oak Lakes', 'Main gateGuardhouse, 2 min waitRight lane']]);
   rerender(<Page words="zzz" />);
   expect(screen.getByText('Nothing matches.')).toBeInTheDocument();
   // The list is whole, so a search asks the server nothing.
   expect(calls('list')).toHaveLength(1);
+});
+
+it.each([
+  ['Verified', [['Pine Lakes', 'Back gateExit only'], ['Oak Lakes', 'Main gateGuardhouse, 2 min waitRight lane']]],
+  ['not verified', [['Pine Lakes', 'Pine gateGuardhouse, 40 sec waitNot verified, seen 6 daysVerify']]],
+  ['resident', [['Oak Lakes', 'North gateResident only']]],
+  ['disputed', [['Quiet Cove', 'South gateGuardhouseDisputedVerify']]],
+  ['closed', [['Quiet Cove', 'West gateGuardhouseClosed for nowVerify']]],
+])('a search for the status "%s" shows the entrances that have it, and no others', async (words, found) => {
+  hoods[2].gates = [pin({ id: 'g5', label: 'South gate', status: 'disputed' }), pin({ id: 'g6', label: 'West gate', status: 'temp_closed' })];
+  render(<Page words={words} />);
+  await waitFor(() => expect(cards()).toEqual(found));
+});
+
+it('a neighborhood without an entrance is found by its name, also with no visit coming up', async () => {
+  const { rerender } = render(<Page />);
+  await loaded();
+  expect(screen.queryByText('Quiet Cove')).toBeNull();
+  rerender(<Page words="cove" />);
+  expect(cards()).toEqual([['No entrance', 'Quiet CoveAdd']]);
+  tap('Add to Quiet Cove');
+  expect((await sheet()).getByText('Quiet Cove')).toBeInTheDocument();
+});
+
+it.each([
+  ['another entrance', /^Main gate/],
+  ['a new entrance', 'Add to Palm Village'],
+])('an answer that comes after its pop-up was closed leaves %s open, with what was typed', async (_name, next) => {
+  let answer;
+  answers.PATCH = () => new Promise((resolve) => { answer = resolve; });
+  render(<Page />);
+  await loaded();
+  tap(/^Pine gate/);
+  let popUp = await sheet();
+  tap('Verify', popUp);
+  await waitFor(() => expect(calls('PATCH')).toHaveLength(1));
+  tap('Close', popUp);
+  await closed();
+  tap(next);
+  popUp = await sheet();
+  type(popUp, 'Name', 'Front gate');
+  await act(async () => answer({}));
+  await waitFor(() => expect(calls('list')).toHaveLength(2));
+  await act(async () => {});
+  expect(popUp.getByLabelText('Name')).toHaveValue('Front gate');
 });
 
 it('a list that did not load says so, with Retry', async () => {

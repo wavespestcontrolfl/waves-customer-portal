@@ -39,9 +39,9 @@ function PinFields({ form, onChange, badPoint }) {
   );
 }
 
-/** `pin` is null for a new entrance of `hood`. `onDone` closes it after a change was saved and the list was read again. */
+/** Without `pin` it is a new entrance of `hood`. `onDone` closes it after a change was saved and the list was read again. */
 export default function PinSheet({ hood, pin, onChanged, onDone, onClose }) {
-  const [start] = useState(() => pinForm(pin || undefined));
+  const [start] = useState(() => pinForm(pin));
   const [form, setForm] = useState(start);
   const [state, setState] = useState({}); // { busy, failed, badPoint }: the button that was tapped, or why it did not work
   const { ask, dialog } = useAdminDialogs();

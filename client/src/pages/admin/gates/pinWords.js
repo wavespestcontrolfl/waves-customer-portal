@@ -47,6 +47,12 @@ export function pinState(pin) {
   return [PIN_STATES[pin.status] || 'Resident only', pin.observedDays > 0 && `seen ${plural(pin.observedDays, 'day', 'days')}`].filter(Boolean).join(', ');
 }
 
+/** Whether a search finds it: by what its row says, or by its status, also Verified, which the row leaves out. */
+export function pinFits(pin, asked) {
+  const status = PIN_STATES[pin.status] || 'Resident only';
+  return status.toLowerCase().startsWith(asked) || [pin.label, pinNote(pin), pin.laneNote].join(' ').toLowerCase().includes(asked);
+}
+
 /** "27.4512, -82.4112" as Google Maps copies it, or null. */
 export function pointOf(text) {
   const numbers = text.split(',').map((part) => (part.trim() ? Number(part) : NaN));

@@ -8,7 +8,7 @@ import useOfficeList, { readPages } from '../followUps/useOfficeList';
 import ListState from './ListState';
 import PinSheet, { changePin } from './PinSheet';
 import { plural, reason } from './gateWords';
-import { ANSWERS, pinNote, pinState, waitsForOffice } from './pinWords';
+import { ANSWERS, pinFits, pinNote, pinState, waitsForOffice } from './pinWords';
 
 const askEntrances = () => readPages('/admin/community-gates', ['communities']);
 // Finds entrances in where the vans drove, seven months back.
@@ -59,18 +59,18 @@ function PinRow({ pin, onOpen, onChanged }) {
   );
 }
 
-const says = ({ name, county, gates }) => [name, county, ...gates.flatMap((pin) => [pin.label, pinNote(pin), pinState(pin), pin.laneNote])].join(' ').toLowerCase();
-
 // What the answer holds, for `words`: neighborhoods with entrances, the ones their visits wait for first, and those that have none.
+// A neighborhood that is found by its own name shows all it has, else the entrances that fit. One without any waits for a search until
+// it has visits coming up.
 function sorted(data, words) {
+  const asked = words.toLowerCase();
   const coming = data?.coverage?.unverifiedCommunities || [];
   const visits = new Map(coming.map(({ id, visitCount }) => [id, visitCount]));
-  const all = (data?.communities || []).filter(({ gates }) => gates.length > 0);
-  const has = new Set(all.map(({ id }) => id));
-  const asked = words.toLowerCase();
+  const all = [...(data?.communities || [])].sort((a, b) => (visits.get(b.id) || 0) - (visits.get(a.id) || 0))
+    .map((hood) => ({ ...hood, visits: visits.get(hood.id), named: `${hood.name} ${hood.county || ''}`.toLowerCase().includes(asked) }));
   return {
-    hoods: all.filter((hood) => says(hood).includes(asked)).sort((a, b) => (visits.get(b.id) || 0) - (visits.get(a.id) || 0)),
-    without: coming.filter(({ id, name }) => !has.has(id) && name.toLowerCase().includes(asked)),
+    hoods: all.map((hood) => (hood.named ? hood : { ...hood, gates: hood.gates.filter((pin) => pinFits(pin, asked)) })).filter(({ gates }) => gates.length > 0),
+    without: all.filter((hood) => !hood.gates.length && hood.named && (asked || hood.visits)),
   };
 }
 
@@ -79,8 +79,10 @@ export default function Entrances({ words, version, scan, addTo, onAddTo }) {
   const list = useOfficeList(askEntrances, version);
   const [open, setOpen] = useState(null); // { hood, pin }
   const { hoods, without } = sorted(list.data, words);
-  const close = () => { setOpen(null); onAddTo(null); };
-  const shown = addTo ? { hood: addTo, pin: null } : open;
+  const shown = addTo || open;
+  const { hood = shown, pin } = shown || {};
+  // Only the pop-up that asks: a late answer must not close the one that was opened after it.
+  const close = () => [setOpen, onAddTo].forEach((set) => set((now) => (now === shown ? null : now)));
   return (
     <>
       {scan.said && <ActionFeedback className="mb-4">{scan.said}</ActionFeedback>}
@@ -89,8 +91,8 @@ export default function Entrances({ words, version, scan, addTo, onAddTo }) {
       <div className="lg:columns-2 lg:gap-6">
         {without.length > 0 && (
           <RowCard title="No entrance" className="mb-5 break-inside-avoid">
-            {without.map(({ id, name, visitCount }) => (
-              <OpenRow key={id} name={name} note={`${plural(visitCount, 'visit', 'visits')} in 14 days`}
+            {without.map(({ id, name, visits }) => (
+              <OpenRow key={id} name={name} note={visits && `${plural(visits, 'visit', 'visits')} in 14 days`}
                 action={<Button aria-label={`Add to ${name}`} onClick={() => onAddTo({ id, name })}>Add</Button>} />
             ))}
           </RowCard>
@@ -101,7 +103,7 @@ export default function Entrances({ words, version, scan, addTo, onAddTo }) {
           </RowCard>
         ))}
       </div>
-      {shown && <PinSheet key={shown.pin?.id || shown.hood.id} {...shown} onChanged={list.read} onDone={close} onClose={close} />}
+      {shown && <PinSheet key={pin?.id || hood.id} hood={hood} pin={pin} onChanged={list.read} onDone={close} onClose={close} />}
     </>
   );
 }
