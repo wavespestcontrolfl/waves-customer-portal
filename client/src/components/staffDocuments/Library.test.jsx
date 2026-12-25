@@ -294,11 +294,11 @@ test('the office also sees drafts, overdue reviews and who has signed', async ()
 test('the office writes a document, and revises the latest version of one', async () => {
   openLibrary({ office: true });
   fireEvent.click(await screen.findByRole('button', { name: 'New' }));
-  expect(screen.getByRole('heading', { name: 'New controlled document' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByRole('heading', { name: 'New document' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
   fireEvent.click(await screen.findByRole('button', { name: /Vehicle policy/ }));
   fireEvent.click(await screen.findByRole('button', { name: 'Revise' }));
-  expect(screen.getByRole('heading', { name: 'Create a revision' })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'New version' })).toBeInTheDocument();
 });
 
 test('the office opens the shared policy values, the uploaded files, and the documents in force on a date', async () => {

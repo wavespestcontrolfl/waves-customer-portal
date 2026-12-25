@@ -9535,23 +9535,6 @@
       "status": "unmapped"
     },
     {
-      "id": "377a1bd971545fc2b78d7154",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/staffDocuments/DocumentEditor.jsx",
-        "line": 15,
-        "handler": "DocumentEditor"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/timetracking/documents",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "ddvafbCSpljz64e1MLGKvjJL4I6IPLYEOOneKNlIrkI",
-      "baselineSource": "f4b3490f50c86e2dba2a1f282d5d79a8db0d0d74",
-      "status": "unmapped"
-    },
-    {
       "id": "3784abeb3775c7514e021b90",
       "module": "AgentShadowDraftsPage.jsx",
       "ui": {

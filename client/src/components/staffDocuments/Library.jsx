@@ -3,13 +3,13 @@
 // the office and technicians. The office also writes them here and sees who has signed.
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ChevronLeft } from 'lucide-react';
 import { etDateString, etDatetimeLocalToISO, formatETDate } from '../../lib/timezone';
 import { AdminMobileAction } from '../admin/AdminMobileActionSlot';
 import { OpenRow, RowCard } from '../protocols/SheetRows';
 import { ActionFeedback, Button, Input, SearchInput, UiSurface } from '../ui';
 import DocumentEditor from './DocumentEditor';
 import DocumentReader from './DocumentReader';
+import { BackButton } from './FormParts';
 import OnboardingStatus from './OnboardingStatus';
 import PolicyValuesEditor from './PolicyValuesEditor';
 import { dateLabel } from './common';
@@ -17,7 +17,9 @@ import useStaffRead from './useStaffRead';
 
 const KINDS = [['policy', 'Policies'], ['procedure', 'Procedures'], ['form', 'Forms']];
 const GROUP = 'mb-5 break-inside-avoid';
-const emptyDraft = () => ({ key: '', kind: 'procedure', access: 'staff', source: { title: '', body: '## Purpose {#purpose}\nWrite the procedure here.', metadata: { owner_role: null, review_on: null, citations: [], fields: [] } } });
+// It shows how a section starts. A document with [TO WRITE] left in it cannot be issued.
+const STARTER = '## Purpose {#purpose}\n[TO WRITE: what this is for]\n\n## Steps {#steps}\n[TO WRITE: what to do]';
+const emptyDraft = () => ({ key: '', kind: 'procedure', access: 'staff', source: { title: '', body: STARTER, metadata: { owner_role: null, review_on: null, citations: [], fields: [] } } });
 
 // Each thing that did not load, once, with one Retry for all of it.
 function ReadErrors({ reads }) {
@@ -25,10 +27,6 @@ function ReadErrors({ reads }) {
   return [...new Set(failed.map(({ error }) => error))].map((text) => (
     <ActionFeedback key={text} error onRetry={() => failed.filter(({ error }) => error === text).forEach(({ retry }) => retry())}>{text}</ActionFeedback>
   ));
-}
-
-function BackButton({ onClick }) {
-  return <Button variant="ghost" className="gap-1 !px-2" onClick={onClick}><ChevronLeft size={18} aria-hidden />Documents</Button>;
 }
 
 // What only the office acts on.
@@ -155,7 +153,7 @@ export default function StaffDocumentLibrary({ manage = false, uploads = null, m
   };
   const saved = (text) => { setMessage(text); setReload((n) => n + 1); };
   const views = {
-    draft: () => <DocumentEditor initial={panel.draft} onClose={() => show(null)} onSaved={(document, version) => { open(document, version); saved('Draft revision saved.'); }} />,
+    draft: () => <DocumentEditor initial={panel.draft} onClose={() => show(null)} onSaved={(document, version) => { open(document, version); saved('Draft saved.'); }} />,
     values: () => <PolicyValuesEditor onClose={() => show(null)} onSaved={(text) => { show(null); saved(text); }} />,
     uploads: () => <><div><BackButton onClick={() => show(null)} /></div>{uploads}</>,
     document: () => <OpenDocument {...{ detail, profile, office }} onOpen={open} onPanel={show} onMessage={setMessage} onSaved={saved} />,
