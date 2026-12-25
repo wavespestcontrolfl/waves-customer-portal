@@ -2,7 +2,7 @@
 // What the forms on a staff document are made of: a page with its way back, a heading over a card to fill in, a list that is being
 // written, and a name typed as a signature.
 import { Children, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, X } from 'lucide-react';
+import { ChevronLeft } from 'lucide-react';
 import { useAdminDialogs } from '../../hooks/useAdminDialogs';
 import { RowCard } from '../protocols/SheetRows';
 import { Button, Card, CardBody, Field, Input } from '../ui';
@@ -70,15 +70,6 @@ export function ListSection({ title, addLabel, onAdd, children }) {
       </div>
       {Children.count(children) > 0 && <RowCard>{children}</RowCard>}
     </section>
-  );
-}
-
-/** The × that takes a row off such a list. */
-export function TakeOff({ label, onClick }) {
-  return (
-    <button type="button" aria-label={label} onClick={onClick} className="-mr-3 flex h-11 w-11 shrink-0 items-center justify-center border-0 bg-transparent p-0 text-zinc-900 u-focus-ring">
-      <X size={18} aria-hidden />
-    </button>
   );
 }
 

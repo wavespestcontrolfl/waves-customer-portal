@@ -34,6 +34,11 @@ function PalmsAndBeds({ products }) {
 }
 
 const LOW_TANK = "Under 10 gallons left in the 110 gallon rig: spray it out before topping off.";
+const HERBICIDE_SPRAYER = "FlowZone #1 is for turf herbicides only. Plain water rinse will not clear Celsius, Blindside, or Certainty. Use FlowZone #2 or #3 for non-herbicide mixes.";
+const JAR_TEST = [
+  "A jar test proves physical mixing only — not plant safety or label legality.",
+  "The mix rules do not catch air temperature heat limits, spray-water pH, and wait days after an oil or sulfur spray. Check every label.",
+];
 
 /** What to keep of the server's mix plan. */
 export const pickGuides = ({ walesOrder, rinsateRules, calculators, stopServiceLines }) => ({
@@ -50,7 +55,8 @@ export default function MixGuides({ guides, plants }) {
   return (
     <RowCard title="Guides">
       {row("Mixing order", "The label comes first", <Lines of="ol" lines={guides.order} />)}
-      {row("Leftover mix", "Never on driveways, curbs, swales or storm drains", <Lines lines={guides.leftover} />)}
+      {row("Jar test", null, <Lines lines={JAR_TEST} />)}
+      {row("Leftover mix", "Never on driveways, curbs, swales or storm drains", <Lines lines={[...guides.leftover, HERBICIDE_SPRAYER]} />)}
       {plants && row("Palms and beds", null, <PalmsAndBeds products={guides.beds} />)}
       {plants && row("Soil drench", "By trunk or by height, as the label says", <Lines lines={guides.drench} />)}
     </RowCard>

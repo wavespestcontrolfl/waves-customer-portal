@@ -1,13 +1,16 @@
 // admin-ui-standard: v1
-// One product of the SOP library: its picture, label and SDS, its reviewed rates in the label's own words, and the label's pages.
+// One product of the SOP library: its picture, label and SDS, how to use it safely, its reviewed rates in the label's own words, and the
+// label's pages.
 import React, { useState } from "react";
 import { EPA_REG_PATTERN } from "../../lib/product-label";
 import { ProductPicture } from "../schedule/SlideParts";
 import { ActionFeedback, Card, CardBody } from "../ui";
 import { matchingProducts } from "./fieldProductSearch";
+import { counted } from "./mixUses";
 import { DocLink, ProductLinks } from "./ServiceSopSheet";
 import SheetRows, { InfoSheet, OpenRow, RowCard } from "./SheetRows";
 import useLibraryData from "./useLibraryData";
+import useProducts from "./useProducts";
 
 export const productNote = ({ formulation, epa, archived }) => [formulation, EPA_REG_PATTERN.test(epa || "") && `EPA ${epa}`, archived && "Archived"].filter(Boolean).join(" · ");
 
@@ -49,6 +52,27 @@ function Rates({ product, question }) {
   );
 }
 
+// What the catalog has from its label. A label document of no product has none of it.
+function LabelFacts({ id }) {
+  const { data, error, retry } = useProducts();
+  const facts = data?.find((product) => product.id === id) || {};
+  return <>
+    {error && <ActionFeedback error onRetry={retry}>{data ? "Safety is not up to date." : "Could not load Safety. Check the label."}</ActionFeedback>}
+    <SheetRows title="Safety" lines={[
+      facts.burnOrSiteWarning,
+      facts.restrictedUse && "Restricted Use Pesticide (RUP) — check license and label before applying.",
+      facts.techSelectable === false && "Office only — hidden from residential technician pickers.",
+      facts.signalWord && `Signal word: ${facts.signalWord}`,
+      facts.reentry,
+      facts.reiHours && `Re-entry: ${counted(facts.reiHours, "hours")}`,
+      facts.rainFreeHours && `Rain-free: ${counted(facts.rainFreeHours, "hours")}`,
+      facts.maxWindMph && `Wind: at most ${facts.maxWindMph} mph`,
+      facts.pollinatorPrecautions,
+    ]} />
+    <SheetRows title="Active ingredient" lines={[facts.activeIngredient, facts.moaGroup && `MOA ${facts.moaGroup}`]} />
+  </>;
+}
+
 /** `product` as the search or an SOP names it. An SOP's product and a label document are whole; the search's asks for the rest. */
 export default function ProductSheet({ product, question = "", onClose }) {
   const whole = product.directions || product.documentOnly;
@@ -63,6 +87,7 @@ export default function ProductSheet({ product, question = "", onClose }) {
           <span className="slide-picture"><ProductPicture productId={product.id} /></span>
           <span className="min-w-0 flex-1"><ProductLinks product={full} /></span>
         </CardBody></Card>
+        <LabelFacts id={product.id} />
         <Rates product={full} question={question} />
         {full.labelUrl && full.sections?.length > 0 && <RowCard title="Label pages">
           {full.sections.map(({ title, page }) => <OpenRow key={page} name={title} note={`Page ${page}`} href={`${full.labelUrl}#page=${page}`} />)}

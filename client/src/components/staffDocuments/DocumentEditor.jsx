@@ -4,10 +4,10 @@ import { useState } from 'react';
 import { formatETDateOnly } from '../../lib/timezone';
 import useOfficeList from '../../pages/admin/followUps/useOfficeList';
 import { adminFetch } from '../../utils/admin-fetch';
-import { OpenRow } from '../protocols/SheetRows';
+import { OpenRow, TakeOff } from '../protocols/SheetRows';
 import { ActionFeedback, Button, Field, Input, Select, Textarea } from '../ui';
 import { CitationSheet, FieldSheet } from './DraftSheets';
-import { FormCard, FormPage, ListSection, TakeOff, useSave } from './FormParts';
+import { FormCard, FormPage, ListSection, useSave } from './FormParts';
 import { request } from './common';
 import { FIELD_KINDS, kindOf, putCitation, putField, sectionsOf, slugOf } from './draftParts';
 

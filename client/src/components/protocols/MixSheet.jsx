@@ -1,27 +1,23 @@
 // admin-ui-standard: v1
-// How much of a product goes in the sprayer, the spreader or the bucket (owner 2026-12-24). The rates are the catalog's, by use. The
-// sizes stay from one product to the next: they are for the same tank.
+// How much of a product goes in the sprayer, the spreader or the bucket, and what may go in with it (owner 2026-12-24). The rates are
+// the catalog's, by use. The sizes stay from one product to the next: they are for the same tank.
 import React, { useState } from "react";
 import useSavedAnswer from "../../hooks/useSavedAnswer";
 import { adminFetch } from "../../lib/adminFetch";
 import { ProductPhotoById } from "../ProductPhoto";
 import { ActionFeedback, Button, Select } from "../ui";
 import MixGuides, { NumberField, pickGuides } from "./MixGuides";
+import MixWith, { ProductSelect } from "./MixWith";
 import { ProductLinks } from "./ServiceSopSheet";
 import SheetRows, { InfoSheet, OpenRow, RowCard } from "./SheetRows";
-import { byWater, counted, dialFor, firstUse, fits, groupProducts, hasRate, mixOf, noDial, rateLimits, sizeOf, usesOf } from "./mixUses";
+import { byWater, counted, dialFor, firstUse, fits, hasRate, mixOf, noDial, rateLimits, sizeOf, usesOf } from "./mixUses";
+import useProducts from "./useProducts";
 
 const SPRAYERS = { 1: "1 gallon B&G", 3: "3 gallon mist blower", 4: "4 gallon backpack", 100: "100 gallon rig", 110: "110 gallon rig", other: "Other amount" };
 const SIZE_NAMES = { sqft: "Lawn (sq ft)", bedSqft: "Beds (sq ft)", dbhIn: "Trunk (inches)", shrubHeightFt: "Height (ft)" };
 const PER = { per_1000: "per 1,000 sq ft", per_100_bed: "per 100 sq ft", per_gallon: "per gallon", per_dbh_in: "per inch", per_shrub_ft: "per foot" };
 
-const option = ({ id, name }) => <option key={id} value={id}>{name}</option>;
-const ProductSelect = ({ products, lines, value, onChange }) => (
-  <Select aria-label="Product" value={value} onChange={(event) => onChange(event.target.value)}>
-    <option value="">Product</option>
-    {groupProducts(products, lines).map(([title, rows]) => (title ? rows.length > 0 && <optgroup key={title} label={title}>{rows.map(option)}</optgroup> : rows.map(option)))}
-  </Select>
-);
+const cautions = ({ burnOrSiteWarning, compatibilityNotes }) => [burnOrSiteWarning, compatibilityNotes];
 
 function Size({ size, sizes, onSizes }) {
   const field = (label, name, help) => <NumberField label={label} help={help} value={sizes[name]} onChange={(value) => onSizes({ [name]: value })} />;
@@ -84,7 +80,7 @@ function UseMix({ product, use, lines, sizes, onSizes }) {
     </RowCard>
     {spreader && <Dial spreader={spreader} rate={Number(rate)} />}
     <SheetRows title="Safety" lines={[
-      product.burnOrSiteWarning,
+      ...cautions(product),
       product.labelVerified === false && "Label not verified. Check the rate on the container before mixing.",
       !fits(use, lines) && "This rate is for another service.",
       use.note,
@@ -115,7 +111,7 @@ function ProductMix({ product, lines, ...sizes }) {
   if (!uses.length) return <>
     <SheetRows title="Rate" lines={[product.rateNote || "Check the label.", noDial(product.spreader), links]} />
     <ReportRate product={product} />
-    <SheetRows title="Safety" lines={[product.burnOrSiteWarning]} />
+    <SheetRows title="Safety" lines={cautions(product)} />
   </>;
   return <>
     {(uses.length > 1 || !use || picked) && <Select aria-label="Use" value={use?.site || ""} onChange={(event) => setPicked(event.target.value)}>
@@ -123,34 +119,39 @@ function ProductMix({ product, lines, ...sizes }) {
       {uses.map(({ site, siteLabel }) => <option key={site} value={site}>{siteLabel}</option>)}
     </Select>}
     {use ? <UseMix key={JSON.stringify(use)} product={product} use={use} lines={lines} {...sizes} />
-      : <SheetRows title="Rate" lines={["No rate on file for this service. Check the label.", product.burnOrSiteWarning, links]} />}
+      : <SheetRows title="Rate" lines={["No rate on file for this service. Check the label.", ...cautions(product), links]} />}
   </>;
 }
 
-const pickProducts = ({ products }) => products.filter(({ category }) => category !== "supplies");
+const pickRules = ({ rules }) => rules;
 
-/** What it reads, and the service lines it is for: from a visit that visit's own, else the ones it was opened for. */
+/** What it reads, whether all of it came, and the service lines it is for: from a visit that visit's own, else the ones it was opened for. */
 function useMix(asked, visit) {
-  const products = useSavedAnswer("/tech/knowledge/reference?section=products", "waves_tech_inventory_mix_products_v1", pickProducts);
+  const products = useProducts();
+  const rules = useSavedAnswer("/admin/product-mix-rules", "waves_mix_rules_v1", pickRules);
   const guides = useSavedAnswer("/tech/mix-plan", "waves_mix_guides_v1", pickGuides);
+  const answers = [products, rules, guides];
   const own = guides.data?.visits?.[visit];
-  return { products, guides, lines: own ? [own] : asked };
+  const failed = answers.some(({ error }) => error) && (answers.every(({ data }) => data) ? "Not up to date." : "Could not load everything.");
+  return { products: products.data, rules: rules.data || [], guides: guides.data, failed, retry: () => answers.forEach((answer) => answer.retry()), lines: own ? [own] : asked };
 }
 
 /** `lines` are the service lines it was opened for: the first one's rates open first, and another service's only once picked. */
 export default function MixSheet({ lines: asked = [], visit, onClose }) {
-  const { products, guides, lines } = useMix(asked, visit);
+  const { products, rules, guides, failed, retry, lines } = useMix(asked, visit);
   const [productId, setProductId] = useState("");
   const [sizes, setSizes] = useState({ sprayer: "4", gallons: "4", sqft: "", bedSqft: "", dbhIn: "", shrubHeightFt: "" });
-  const product = products.data?.find(({ id }) => id === productId);
-  const failed = products.error || guides.error;
+  const product = products?.find(({ id }) => id === productId);
   return (
     <InfoSheet title="Mix" onClose={onClose}>
-      {failed && <ActionFeedback error onRetry={() => { products.retry(); guides.retry(); }}>{products.data && guides.data ? "Not up to date." : "Could not load everything."}</ActionFeedback>}
-      {!products.data && !failed && <ActionFeedback>Loading</ActionFeedback>}
-      {products.data && <ProductSelect products={products.data} lines={lines} value={productId} onChange={setProductId} />}
-      {product && <ProductMix key={product.id} product={product} lines={lines} sizes={sizes} onSizes={(next) => setSizes((had) => ({ ...had, ...next }))} />}
-      {guides.data && <MixGuides guides={guides.data} plants={!lines.length || lines.includes("tree_shrub")} />}
+      {failed && <ActionFeedback error onRetry={retry}>{failed}</ActionFeedback>}
+      {!products && !failed && <ActionFeedback>Loading</ActionFeedback>}
+      {products && <ProductSelect label="Product" products={products} lines={lines} value={productId} onChange={setProductId} />}
+      {product && <React.Fragment key={product.id}>
+        <ProductMix product={product} lines={lines} sizes={sizes} onSizes={(next) => setSizes((had) => ({ ...had, ...next }))} />
+        <MixWith product={product} products={products} lines={lines} rules={rules} />
+      </React.Fragment>}
+      {guides && <MixGuides guides={guides} plants={!lines.length || lines.includes("tree_shrub")} />}
     </InfoSheet>
   );
 }
