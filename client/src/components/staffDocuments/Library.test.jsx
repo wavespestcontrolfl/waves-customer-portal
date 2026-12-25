@@ -33,7 +33,7 @@ test('a delayed successful list request preserves an inaccessible-document error
 test('effective-date changes invalidate approval and ignore stale wording responses', async () => {
   const previews = [];
   request.mockImplementation((path, body) => path.endsWith('/preview') ? new Promise(resolve => previews.push({ body, resolve })) : Promise.resolve({}));
-  render(<DocumentReader {...props(draft())} />);
+  const { rerender } = render(<DocumentReader {...props(draft())} />);
   const approve = screen.getByLabelText('I reviewed the wording, authority, owner, citations and next-review date.');
   const issue = screen.getByRole('button', { name: 'Issue version 1' });
   expect(screen.getByText('Draft — no issued hash')).toBeInTheDocument();
@@ -51,6 +51,10 @@ test('effective-date changes invalidate approval and ignore stale wording respon
   expect(screen.queryByText('Stale wording')).not.toBeInTheDocument();
   fireEvent.click(approve); fireEvent.click(issue);
   await waitFor(() => expect(request).toHaveBeenCalledWith('/doc/issue', { version_id: 'v1', effective_at: '2099-01-03T09:00', preview_hash: 'final' }));
+  // Read again once issued: the page shows the version itself, no longer the preview.
+  const issued = draft(); issued.version.content_hash = 'issued'; issued.current_version_id = 'v1'; issued.rendered = wording('Issued wording');
+  rerender(<DocumentReader {...props(issued)} />);
+  expect(screen.getByText('Issued wording')).toBeInTheDocument();
 });
 
 test('the authored procedure uses Field presentation while staff controls remain outside it', () => {
@@ -59,7 +63,9 @@ test('the authored procedure uses Field presentation while staff controls remain
   detail.version.content_hash = 'a'.repeat(64); detail.version.effective_at = '2020-01-01T12:00:00Z'; detail.current_version_id = 'v1';
   const { container } = render(<DocumentReader {...props(detail)} />);
   const authored = container.querySelector('.staff-document-reader-body');
-  const clauseNav = screen.getByRole('navigation', { name: 'Document clauses' });
+  fireEvent.click(screen.getByRole('button', { name: 'Sections' }));
+  const clauseNav = screen.getByRole('navigation', { name: 'Sections' });
+  expect(clauseNav.querySelector('a').getAttribute('href')).toBe('#scope');
   expect(authored).toHaveTextContent('Waves Pest Control');
   expect(authored).toHaveTextContent('Controlled staff document');
   expect(authored).toHaveTextContent('procedure · v1 · Issued');
@@ -68,7 +74,8 @@ test('the authored procedure uses Field presentation while staff controls remain
   expect(authored).toContainElement(screen.getByText('Current wording'));
   expect(authored.querySelector('details#scope')).toHaveTextContent('1. Scope');
   expect(clauseNav.closest('.staff-document-reader-body')).toBeNull();
-  expect(screen.getByLabelText('Version history').closest('.staff-document-reader-body')).toBeNull();
+  // One version: nothing to choose from.
+  expect(screen.queryByLabelText('Version')).not.toBeInTheDocument();
   expect(screen.getByAltText('Waves Pest Control')).toBeInTheDocument();
 });
 
@@ -76,9 +83,47 @@ test('historical policies retain acknowledgment exports and cannot accept a new 
   const detail = draft(); detail.version.content_hash = 'old'; detail.current_version_id = 'v2';
   detail.acknowledgments = [{ id: 'ack', technician_id: 'tech', signed_name: 'QA Staff', acknowledged_at: '2020-01-01T12:00:00Z' }];
   render(<DocumentReader {...props(detail)} />);
-  expect(screen.getByRole('button', { name: 'Export signed acknowledgment' })).toBeEnabled();
-  expect(screen.queryByRole('button', { name: 'Sign acknowledgment' })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Open current version' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Signed PDF, QA Staff' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: 'Sign' })).not.toBeInTheDocument();
+  expect(screen.getByText('This version is read-only.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Current version' })).toBeEnabled();
+});
+
+test('a policy is signed with a full name and the box ticked, and a failure is said by the button', async () => {
+  request.mockRejectedValueOnce(new Error('Check your connection and try again.')).mockResolvedValueOnce({});
+  const detail = draft(); detail.version.content_hash = 'issued'; detail.current_version_id = 'v1'; detail.rendered.acknowledgment_statement = 'My typed name is my signature.';
+  const onSaved = vi.fn();
+  const { container } = render(<DocumentReader {...props(detail)} manage={false} onSaved={onSaved} />);
+  expect(screen.getByText('My typed name is my signature.')).toBeInTheDocument();
+  const sign = screen.getByRole('button', { name: 'Sign' }); const name = screen.getByLabelText('Full name');
+  fireEvent.click(screen.getByLabelText('I acknowledge version 1 shown above.'));
+  fireEvent.change(name, { target: { value: 'Sample' } });
+  // Not while it is typed: only once the person has left the box.
+  expect(screen.queryByText('Enter your first and last name.')).not.toBeInTheDocument();
+  fireEvent.blur(name);
+  expect(screen.getByText('Enter your first and last name.')).toBeInTheDocument();
+  expect(sign).toBeDisabled();
+  fireEvent.change(name, { target: { value: ' Sample Person ' } });
+  expect(screen.queryByText('Enter your first and last name.')).not.toBeInTheDocument();
+  fireEvent.click(sign);
+  const failure = await screen.findByRole('alert');
+  expect(failure).toHaveTextContent('Check your connection and try again.');
+  expect(container.querySelector('.staff-document-reader-body').compareDocumentPosition(failure) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(sign);
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith('Your acknowledgment was saved for this version.'));
+  expect(request).toHaveBeenLastCalledWith('/versions/v1/acknowledge', { content_hash: 'issued', signed_name: 'Sample Person', accepted: true });
+});
+
+test('the office sees every signature, a technician only their own', () => {
+  const detail = draft(); detail.version.content_hash = 'issued'; detail.current_version_id = 'v1';
+  detail.acknowledgments = [{ id: 'a1', technician_id: 'tech', technician_name: 'QA Staff', signed_name: 'QA Staff', acknowledged_at: '2026-12-01T15:00:00Z' },
+    { id: 'a2', technician_id: 'other', technician_name: 'QA Other', signed_name: 'Q. Other', acknowledged_at: '2026-12-02T15:00:00Z' }];
+  const { rerender } = render(<DocumentReader {...props(detail)} />);
+  const signed = () => rowsIn('Signed');
+  expect(signed()).toEqual(['QA StaffDec 1, 2026, 10:00 AMPDF', 'QA OtherSigned as Q. Other, Dec 2, 2026, 10:00 AMPDF']);
+  rerender(<DocumentReader {...props(detail)} manage={false} />);
+  expect(signed()).toEqual(['QA StaffDec 1, 2026, 10:00 AMPDF']);
+  expect(screen.queryByRole('button', { name: 'Revise' })).not.toBeInTheDocument();
 });
 
 test('historical form records remain readable and exportable with editing disabled', () => {
@@ -98,7 +143,7 @@ test('draft PDF export uses the selected effective time and exact reviewed wordi
   render(<DocumentReader {...props(draft())} />);
   fireEvent.change(screen.getByLabelText('Effective date and time (Eastern)'), { target: { value: '2099-01-03T09:00' } });
   await screen.findByText('Future terms');
-  fireEvent.click(screen.getByRole('button', { name: 'Export PDF', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'PDF' }));
   await screen.findByRole('alert');
   const [path] = request.mock.calls.find(([path]) => path.includes('/pdf?'));
   const query = new URLSearchParams(path.split('?')[1]);
@@ -182,7 +227,7 @@ test('what is still to sign comes first and once, then each kind of document, an
 
   fireEvent.click(screen.getByRole('button', { name: 'Sign Employee handbook' }));
   await waitFor(() => expect(paths()).toContain('/handbook?version=handbook-v1'));
-  expect(await screen.findByLabelText('Version history')).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Sections' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Spill response' }));
   await waitFor(() => expect(paths()).toContain('/spill?version=spill-v1'));
@@ -240,7 +285,7 @@ test('the office writes a document, and revises the latest version of one', asyn
   expect(screen.getByRole('heading', { name: 'New controlled document' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   fireEvent.click(await screen.findByRole('button', { name: /Vehicle policy/ }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Create revision' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Revise' }));
   expect(screen.getByRole('heading', { name: 'Create a revision' })).toBeInTheDocument();
 });
 

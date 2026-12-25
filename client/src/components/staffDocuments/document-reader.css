@@ -1,32 +1,9 @@
 .staff-document-reader {
   display: grid;
-  min-width: 0;
-  gap: 20px;
-}
-
-.staff-document-reader-chrome,
-.staff-document-reader-actions {
-  box-sizing: border-box;
   width: min(100%, 816px);
-  margin: 0 auto;
   min-width: 0;
-}
-
-.staff-document-reader-version {
-  margin-top: 18px;
-}
-
-.staff-clause-toc {
-  margin-top: 16px;
-  border-top: 1px solid var(--field-rule, #D5DEE5);
-  padding-top: 12px;
-}
-
-.staff-clause-toc > summary {
-  cursor: pointer;
-  font-weight: 600;
-  color: var(--field-navy, #04395E);
-  padding: 6px 0;
+  margin: 0 auto;
+  gap: 20px;
 }
 
 .staff-document-reader-body {
@@ -227,10 +204,6 @@ html[data-glass-theme] .staff-document-reader-body .field-section-heading {
 }
 
 @media screen and (max-width: 700px) {
-  .staff-document-reader {
-    gap: 16px;
-  }
-
   .staff-document-reader-body {
     border-radius: 0;
     border-right: 0;
