@@ -10013,8 +10013,7 @@ export default function Customer360ProfileV2({
         customerId={customerId}
         accountProperties={accountProperties}
         onSelectCustomer={guardedSelectCustomer}
-        homePeople={<HomePeopleSection key={`people-${customerId}`} customerId={customerId} neighbors={addressNeighbors} canEdit={isAdmin} request={adminFetch}
-          stageLabels={STAGE_LABELS} onSelectCustomer={guardedSelectCustomer} />}
+        homePeople={<HomePeopleSection key={`people-${customerId}`} customerId={customerId} neighbors={addressNeighbors} canEdit={isAdmin} request={adminFetch} stageLabels={STAGE_LABELS} onSelectCustomer={guardedSelectCustomer} />}
         addressReview={isAdmin ? (
           <CustomerGeocodeReviewPanel
             key={customerId}

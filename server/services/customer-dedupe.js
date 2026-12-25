@@ -4508,7 +4508,6 @@ async function executeMerge({ winnerId, loserId, performedBy, performedById = nu
     // Open email-change verification codes belong solely to the retired profile —
     // void them before the sweep (table is in REPOINT_EXCLUDED_TABLES).
     await voidOpenEmailChangeRequestsBeforeSweep(trx, loser.id, winner.id);
-    // Lock any live moves and expire pending standalone Auto Pay links before the sweep.
     await prepareCustomerMovesAndCardRequestsBeforeSweep(trx, loser.id);
     // The loser's open pin suggestion (and its bell) is retired, not moved: it names the retired profile.
     await retirePinSuggestionsBeforeSweep(trx, loser.id);
@@ -5228,12 +5227,10 @@ async function executeMerge({ winnerId, loserId, performedBy, performedById = nu
         // ({ status, slot, phone_key }) — the undo refuses a partial restore
         // that would lift that phone's text hold (see revertMerge).
         loser_phone_carry: predictedBackfills.phoneCarry.status === 'not_applicable' ? undefined : predictedBackfills.phoneCarry,
-        // Loser customer_dunning_schedules episodes renumbered above the
-        // winner's ([{ id, from, to }]; absent when none were). Audit only:
-        // the undo moves those rows back by id and keeps the new numbers.
+        // Loser customer_dunning_schedules episodes renumbered above the winner's ([{ id, from, to }]; absent
+        // when none were). Audit only: the undo moves those rows back by id and keeps the new numbers.
         dunning_episode_renumbers: dunningEpisodeRenumbers.length ? dunningEpisodeRenumbers : undefined,
-        // Ties to a home the merge ended and answers it carried over (home-people.js), for the undo.
-        home_ties: homeTies,
+        home_ties: homeTies, // what home-people.js puts back at the undo
       }),
       winner_backfills: JSON.stringify(backfills),
       tier: mode === 'auto' ? 'green' : 'manual',
@@ -7111,10 +7108,8 @@ async function revertMerge({ journalId, performedBy, performedById }) {
       // this undo itself as activity on other journals sharing the row.
       // No re-entry hazard: this journal is stamped undone_at below (a
       // second revert refuses, and the /merges mirrors skip undone rows);
-      // a LATER undo of a DIFFERENT journal that recorded the same row
-      // reads the bump as post-merge activity and refuses — fail-closed,
-      // exactly the untouched-merges contract (an interleaved undo IS
-      // activity).
+      // a LATER undo of a DIFFERENT journal that recorded the same row reads the bump as post-merge activity and refuses —
+      // fail-closed, exactly the untouched-merges contract (an interleaved undo IS activity).
       // A tie to a home has no such reader (its writers lock both customers first), so it keeps its own time.
       if (ACTIVITY_CHECKED_TABLES.has(plan.table) && plan.table !== 'home_people') repointPayload.updated_at = trx.fn.now();
       const count = await trx(plan.table)
