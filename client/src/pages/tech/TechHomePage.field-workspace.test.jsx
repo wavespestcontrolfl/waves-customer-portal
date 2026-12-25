@@ -55,6 +55,7 @@ let fetchMock;
 let followThrough;
 
 function InventoryDestination() { return <div data-testid="inventory-location">{useLocation().search}</div>; }
+function ScheduleDestination() { return <div data-testid="schedule-location">{useLocation().search}</div>; }
 function ReferenceDestination() {
   const { search } = useLocation();
   return <h1>Reference for {new URLSearchParams(search).get('visit')}</h1>;
@@ -71,6 +72,7 @@ function mount(path = '/admin/today', { role = 'technician', techRole = null } =
       <Route path="more" element={<TechHomePage section="more" />} />
     </Route>
     <Route path="/admin/inventory" element={<InventoryDestination />} />
+    <Route path="/admin/dispatch" element={<ScheduleDestination />} />
   </Routes></MemoryRouter>);
 }
 
@@ -534,6 +536,12 @@ describe('Tech field workspace uses the existing route workflow', () => {
     expect(screen.queryByRole('button', { name: /Field Estimator/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Social Post/ })).not.toBeInTheDocument();
     expect(screen.queryByText('Messages')).not.toBeInTheDocument();
+  });
+
+  it('Lawn Diagnostic in Tools opens Diagnose on the Lawn SOPs (owner 2026-12-24)', async () => {
+    mount('/admin/today/tools?visit=one');
+    fireEvent.click(await screen.findByRole('button', { name: /Lawn Diagnostic/ }));
+    expect(await screen.findByTestId('schedule-location')).toHaveTextContent('?tab=protocols&view=lawn&tool=Diagnose');
   });
 
   it('Order list in Tools opens the shared list, where a technician asks for a product (owner 2026-12-21)', async () => {

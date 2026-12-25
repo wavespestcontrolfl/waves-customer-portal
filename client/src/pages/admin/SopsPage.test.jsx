@@ -95,3 +95,19 @@ it("offers Diagnose on Lawn only, between Mix and Identify", () => {
     expect(screen.queryByRole("button", { name: "Diagnose" })).toBeNull();
   }
 });
+
+it("opens a tool from a link, and takes it out of the address when it closes", () => {
+  show("tab=protocols&view=lawn&tool=Diagnose", false);
+  expect(screen.getByRole("dialog")).toHaveTextContent("Diagnose a lawn");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent(/^\?tab=protocols&view=lawn$/);
+});
+
+it("opens nothing for a tool this view or this login does not have", () => {
+  for (const search of ["tab=protocols&tool=Diagnose", "tab=protocols&view=lawn&tool=Identify"]) {
+    show(search, false);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    cleanup();
+  }
+});

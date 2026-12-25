@@ -488,8 +488,8 @@ export default function ProtocolGlancePanel(props) {
   if (!params || (params.has("program") && !params.has("serviceKey") && !params.has("serviceId"))) {
     return <ProgramReference {...props} />;
   }
-  // A new link starts the list over. The view is a filter on it, not a new link.
-  const link = new URLSearchParams([...params].filter(([key]) => key !== "view")).toString();
+  // A new link starts the list over. The view is a filter on it and an open tool lies over it: neither is a new link.
+  const link = new URLSearchParams([...params].filter(([key]) => !["view", "tool"].includes(key))).toString();
   // The field reference page names no view, and still lists its services the older way.
   return props.view ? <SopLibrary key={link} {...props} /> : <ProtocolIntelligenceBar key={link} {...props} />;
 }

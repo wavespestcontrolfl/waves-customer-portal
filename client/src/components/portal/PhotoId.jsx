@@ -110,8 +110,7 @@ function errorMessageFor(err, fallback) {
 }
 
 // ---- shared photo pipeline (mirrors the public-funnel client contract:
-// downscale to <=1600px JPEG before upload — see PhotoAssessmentsPage.jsx /
-// TechLawnDiagnosticPage.jsx) --------------------------------------------
+// downscale to <=1600px JPEG before upload — see PhotoAssessmentsPage.jsx) --
 
 const EXT_MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', heic: 'image/heic', heif: 'image/heif' };
 function mimeFromName(name) {
