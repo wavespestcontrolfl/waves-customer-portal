@@ -8,49 +8,15 @@ import { useAdminDialogs } from '../../../hooks/useAdminDialogs';
 import { adminFetch } from '../../../utils/admin-fetch';
 import useOfficeList from '../followUps/useOfficeList';
 import EntranceForms from './EntranceForms';
+import EntranceRow from './EntranceRow';
 import { MergeInto, OtherNames } from './MergeParts';
-import { KINDS, reason, whyConfirm } from './gateWords';
 
 // There is none once it was merged into another one, or switched off.
 const readHood = (id) => adminFetch(`/admin/neighborhood-access?neighborhood=${id}`).then(({ neighborhoods }) => ({ hood: neighborhoods[0] }));
-const confirmEntrance = (id) => adminFetch(`/admin/neighborhood-access/entries/${id}`, { method: 'PATCH', body: JSON.stringify({ action: 'confirm' }) });
-
-// What stands at the end of a row: the code, or a few words. More of them, or words beside a button, read better under the name.
-const endOf = ({ code, instructions }, why) => code || (!why && instructions?.length <= 40 ? instructions : null);
 
 function Entrances({ entries, onChanged }) {
-  const [state, setState] = useState({}); // { busy, failed, why }
-  const confirmIt = async (id) => {
-    setState({ busy: id });
-    try {
-      await confirmEntrance(id);
-      await onChanged();
-      setState({});
-    } catch (error) {
-      setState({ failed: id, why: reason(error) });
-    }
-  };
   if (!entries.length) return null;
-  return (
-    <RowCard title="Entrances">
-      {entries.map((entry) => {
-        const { id, gateLabel, accessType, instructions, markedWrongAt } = entry;
-        const why = whyConfirm(entry);
-        const end = endOf(entry, why);
-        return (
-          <OpenRow key={id} name={gateLabel} value={end} expanded={state.failed === id}
-            note={<>
-              {KINDS[accessType]}
-              {instructions && instructions !== end && <span className="block whitespace-pre-line">{instructions}</span>}
-              {why && <span className={markedWrongAt ? 'block text-alert-fg' : 'block'}>{why}</span>}
-            </>}
-            action={why && <Button aria-label={`Confirm ${gateLabel}`} loading={state.busy === id} disabled={Boolean(state.busy)} onClick={() => confirmIt(id)}>Confirm</Button>}>
-            <ActionFeedback error className="px-4 pb-3">{`Not confirmed. ${state.why}`}</ActionFeedback>
-          </OpenRow>
-        );
-      })}
-    </RowCard>
-  );
+  return <RowCard title="Entrances">{entries.map((entry) => <EntranceRow key={entry.id} entry={entry} onChanged={onChanged} />)}</RowCard>;
 }
 
 function Homes({ homes }) {

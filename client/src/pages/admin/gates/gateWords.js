@@ -7,10 +7,12 @@ export const KINDS = { keypad: 'Keypad', callbox: 'Call box', guard: 'Guard', pa
 
 const dayOf = (time) => dayLabel(etDateString(new Date(time)));
 
+export const NOT_CONFIRMED = 'Not confirmed';
+
 /** Why a code waits for the office, or null. A second code on file matters only while one of the two is not confirmed. */
 export function whyConfirm({ status, markedWrongAt, markedWrongBy, conflict, stale, lastConfirmedAt }) {
   if (markedWrongAt) return `Reported wrong by ${markedWrongBy}, ${dayOf(markedWrongAt)}`;
-  if (status === 'needs_confirm') return conflict ? 'Not confirmed, and another code is on file' : 'Not confirmed';
+  if (status === 'needs_confirm') return conflict ? 'Not confirmed, and another code is on file' : NOT_CONFIRMED;
   if (stale) return lastConfirmedAt ? `Last confirmed ${dayOf(lastConfirmedAt)}` : 'Never confirmed';
   return null;
 }
