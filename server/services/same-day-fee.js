@@ -4,6 +4,7 @@
 const { SAME_DAY_FEE_KEY, SAME_DAY_FEE_NAME, deadRodentKeyForText } = require('./pricing-engine/dead-rodent-lines');
 const { storedEstimateContainer } = require('./estimate-result-container');
 const { dateOnlyString } = require('../utils/date-only');
+const { etDateString } = require('../utils/datetime-et');
 
 const cents = (value) => Math.round(Number(value) * 100);
 
@@ -18,6 +19,15 @@ function soldSameDayFee(estimate) {
 
 const spokenDay = (date) => new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
 
+const OTHER_DAY_CODE = 'SAME_DAY_FEE_OTHER_DAY';
+const otherDayWords = (fee) => `This price includes a same-day fee for a visit on ${spokenDay(fee.date)}. For another day, please contact our office for an updated estimate.`;
+
+/** Approving a price with the fee once its day has passed, with or without a time picked: the refusal to answer, or null. */
+function expiredSameDayFeeRefusal(estimate, serviceMode) {
+  const fee = serviceMode === 'one_time' ? soldSameDayFee(estimate) : null;
+  return fee && fee.date !== etDateString() ? { status: 409, body: { error: otherDayWords(fee), code: OTHER_DAY_CODE } } : null;
+}
+
 /**
  * Adds same_day_fee to a visit being booked from this estimate. Another day is refused, never booked with the fee and never
  * booked with it quietly taken off: the price the customer accepted is for that day.
@@ -27,9 +37,7 @@ function stampSameDayFee(updates, { estimate, serviceMode, visitDate }) {
   const fee = serviceMode === 'one_time' ? soldSameDayFee(estimate) : null;
   if (!fee) return updates;
   if (dateOnlyString(visitDate) !== fee.date) {
-    throw Object.assign(new Error(`This price includes a same-day fee for a visit on ${spokenDay(fee.date)}. For another day, please contact our office for an updated estimate.`), {
-      status: 409, statusCode: 409, code: 'SAME_DAY_FEE_OTHER_DAY', isOperational: true,
-    });
+    throw Object.assign(new Error(otherDayWords(fee)), { status: 409, statusCode: 409, code: OTHER_DAY_CODE, isOperational: true });
   }
   updates.same_day_fee = fee.amount;
   return updates;
@@ -57,11 +65,27 @@ function stampStaffSameDayFee(visit, estimate) {
   }
 }
 
-/** The fee as its own line: taken out of the line that holds it, so the total does not move. */
+const ROW_PRICES = ['priceAfterDiscount', 'amountAfterDiscount', 'totalAfterDiscount', 'manualFinalOneTime', 'price', 'amount', 'total'];
+
+/** The sold rows as the office books them: the fee is never a visit of its own, so its dollars ride the dead rodent row. */
+function foldSameDayFee(rows) {
+  const fee = rows.find((row) => row?.service === SAME_DAY_FEE_KEY);
+  if (!fee) return rows;
+  const work = rows.find((row) => row !== fee && deadRodentKeyForText([row?.service, row?.name, row?.label].join(' ')));
+  const withFee = (row) => ({ ...row, ...Object.fromEntries(ROW_PRICES.filter((key) => Number(row[key]) > 0).map((key) => [key, (cents(row[key]) + cents(fee.price)) / 100])) });
+  return rows.filter((row) => row !== fee).map((row) => (row === work ? withFee(row) : row));
+}
+
+/**
+ * The fee as its own line: taken out of the line that holds it, so the total does not move. That is the dead rodent line, or
+ * the one line that bills the whole visit (`total`) under another service's name.
+ */
 function splitSameDayFee(lineItems, sold) {
   const fee = cents(sold?.amount);
   if (!(fee > 0) || lineItems.some(isSameDayFeeLine)) return lineItems;
-  const at = lineItems.findIndex((line) => isDeadRodentInvoiceLine(line) && Number(line.quantity ?? 1) === 1 && cents(line.unit_price) > fee);
+  const holds = (line) => Number(line.quantity ?? 1) === 1 && cents(line.unit_price) > fee;
+  const named = lineItems.findIndex((line) => isDeadRodentInvoiceLine(line) && holds(line));
+  const at = named >= 0 ? named : lineItems.findIndex((line) => holds(line) && cents(line.unit_price) === cents(sold.total));
   if (at < 0) return lineItems;
   const rest = (cents(lineItems[at].unit_price) - fee) / 100;
   // The rest of the line (its property, its address) is the fee's too; its own id is not.
@@ -70,13 +94,14 @@ function splitSameDayFee(lineItems, sold) {
   return [...lineItems.slice(0, at), { ...lineItems[at], unit_price: rest, amount: rest }, feeLine, ...lineItems.slice(at + 1)];
 }
 
-/** An invoice for a visit prints the visit's fee as its own line. Only a dead rodent line can hold one, so no other invoice is looked up. */
+/** An invoice for a visit prints the visit's fee as its own line. */
 async function withVisitSameDayFee(database, visitId, lineItems) {
-  if (!visitId || !lineItems.some(isDeadRodentInvoiceLine)) return lineItems;
-  const visit = await database('scheduled_services').where({ id: visitId }).first('same_day_fee');
-  return splitSameDayFee(lineItems, { amount: visit?.same_day_fee });
+  if (!visitId || !lineItems.length) return lineItems;
+  const visit = await database('scheduled_services').where({ id: visitId }).first('same_day_fee', 'estimated_price');
+  return splitSameDayFee(lineItems, { amount: visit?.same_day_fee, total: visit?.estimated_price });
 }
 
 module.exports = {
-  soldSameDayFee, stampSameDayFee, stampStaffSameDayFee, sameDayFeeDates, splitSameDayFee, withVisitSameDayFee, isSameDayFeeLine, sameDayFeeTotal,
+  expiredSameDayFeeRefusal, foldSameDayFee, soldSameDayFee, stampSameDayFee, stampStaffSameDayFee, sameDayFeeDates, splitSameDayFee,
+  withVisitSameDayFee, isSameDayFeeLine, sameDayFeeTotal,
 };

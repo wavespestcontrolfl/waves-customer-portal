@@ -59,10 +59,15 @@ test('a visit without the fee keeps one line', async () => {
   expect(lines).toEqual([['Dead Rodent Removal & Sanitation', 594]]);
 });
 
-test('another service is billed as before, without looking up a fee', async () => {
-  const { lines, looked } = await bill({ lineItems: [line(120, 'Quarterly Pest Control')] });
-  expect(lines).toEqual([['Quarterly Pest Control', 120]]);
-  expect(looked).toEqual([]);
+test('a visit billed as one line under another service name still shows the fee', async () => {
+  const { lines, invoice } = await bill({ visit: { ...VISIT, estimated_price: '506.00' }, lineItems: [line(506, 'One-Time Pest Control')] });
+  expect(lines).toEqual([['One-Time Pest Control', 431], ['Same-Day Service Fee', 75]]);
+  expect(Number(invoice.total)).toBe(506);
+});
+
+test('a second invoice on the visit, for something else, holds no fee', async () => {
+  const { lines } = await bill({ visit: { ...VISIT, estimated_price: '669.00' }, lineItems: [line(120, 'Gutter Cleaning')] });
+  expect(lines).toEqual([['Gutter Cleaning', 120]]);
 });
 
 test('the fee line stays with the property its work was billed to', () => {

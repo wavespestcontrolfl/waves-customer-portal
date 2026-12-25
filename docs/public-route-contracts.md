@@ -1343,7 +1343,8 @@ An estimate that sells the $75 same-day fee on a dead rodent job (owner 2026-12-
 day, the day the customer contacted us. For its one-time choice, `available-slots` holds
 only that day's times (none once it has passed; no new field), and
 `PUT /api/estimates/:token/accept` with a visit on any other day answers `409 { error, code: 'SAME_DAY_FEE_OTHER_DAY' }`,
-where `error` names the day and says to contact the office. Nothing is booked or charged,
+where `error` names the day and says to contact the office. Once that day has passed, every
+one-time accept of it answers the same 409, with or without a time picked. Nothing is booked or charged,
 and the page shows `error` as it does for its other coded refusals. Any other estimate:
 byte-identical.
 `/book`'s self-booking offers (`/api/booking/availability`, `/find-slots`,

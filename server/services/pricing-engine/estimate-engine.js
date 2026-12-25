@@ -4,6 +4,7 @@
 // into a complete customer estimate
 // ============================================================
 const { GLOBAL, WAVEGUARD, URGENCY, TREE_SHRUB, PEST, LAWN_PRICING_V2, TERMITE, PALM } = require('./constants');
+const { SAME_DAY_FEE_KEY } = require('./dead-rodent-lines');
 const { termiteAnnualPlanSelectionEnabled } = require('../../config/feature-gates');
 const { resolveLawnCostPlusBasis } = require('./lawn-cost-plus-knobs');
 
@@ -462,12 +463,12 @@ function roundMoney(value) {
 // An override is keyed by service, so it must name exactly one line: a key
 // several lines share (every area add-on is `area_addon`) would reprice the
 // siblings too. Area add-ons stay out even alone: the add-on table prices
-// them and a booked visit re-checks the sold add-on price.
+// them and a booked visit re-checks the sold add-on price. The same-day fee is a flat charge.
 function linePriceOverrideEligible(item, serviceLineCounts) {
   if (!item || typeof item !== 'object') return false;
   if (item.annual || item.quoteRequired || item.requiresCustomQuote) return false;
   if (item.retainerBilling || item.trapOnlyRetainerBilling) return false;
-  if (item.service === 'area_addon' || serviceLineCounts.get(item.service) > 1) return false;
+  if (['area_addon', SAME_DAY_FEE_KEY].includes(item.service) || serviceLineCounts.get(item.service) > 1) return false;
   if (item.service === 'pest_initial_roach' || item.priceOverridden === true) return false;
   return (Number(item.price) > 0) || (Number(item.total) > 0);
 }
