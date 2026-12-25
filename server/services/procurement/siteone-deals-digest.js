@@ -8,6 +8,11 @@
  * lists each deal with its deadline and the products from our own catalog that
  * it names. Zero deals = no bell, one info line.
  *
+ * Stores that email sales (STORE_SENDERS) are read by a stricter rule, isStoreDeal: their
+ * newsletters say "deals" and "offers" in every footer. Price Match asks dealsForProduct for
+ * the live deals on one product. Store mail never gets the paid end-date read below, and is
+ * not in SENDER_DOMAINS, which also decides who the inbox robot may block or unsubscribe.
+ *
  * A sender must also pass Gmail's SPF/DKIM check for its own domain (a typed From
  * header proves nothing), and quarantined, SPAM, TRASH or spam rows are skipped.
  *
@@ -52,6 +57,11 @@ const MAKER_DOMAINS = [
   'adama.com', 'amvac.com', 'liphatech.com', 'ensystex.com', 'valent.com', 'lesco.com',
 ];
 const SENDER_DOMAINS = [SITEONE_DOMAIN, ...MAKER_DOMAINS];
+// Stores whose promo mail we get, by the name the vendors table gives them.
+const STORE_SENDERS = { 'domyown.com': 'DoMyOwn', 'sprayerdepot.com': 'Sprayer Depot', 'gemplers.com': 'Gemplers', 'turfsigns.com': 'Turf Signs' };
+const STORE_DOMAINS = Object.keys(STORE_SENDERS);
+// A store newsletter's sale lines start after its styles and menus.
+const STORE_HTML_CHARS = 100000;
 
 // Order, cart, account, support-case and auto-reply mail is never a deal, whatever words it
 // carries. A support case notice starts with its case ID, after any RE:/FW: ("Case: CS0012345
@@ -95,11 +105,14 @@ function senderDomain(address) {
   return at === -1 ? '' : addr.slice(at + 1).trim().replace(/[>\s.]+$/, '');
 }
 
-/** True for siteone.com, a maker domain, or a subdomain of one. siteone.com.evil.example is not. */
-function isDealSenderDomain(address) {
+/** The listed domain an address belongs to (itself or a subdomain of it), or undefined. */
+function listedDomain(address, domains) {
   const d = senderDomain(address);
-  return !!d && SENDER_DOMAINS.some((base) => d === base || d.endsWith(`.${base}`));
+  return domains.find((base) => d === base || d.endsWith(`.${base}`));
 }
+
+/** True for siteone.com, a maker domain, or a subdomain of one. siteone.com.evil.example is not. */
+const isDealSenderDomain = (address) => !!listedDomain(address, SENDER_DOMAINS);
 
 const decodeEntities = (s) => s
   .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
@@ -135,7 +148,7 @@ function labelsOf(email) {
 const isHeldBack = (email) => !!email.quarantined_at
   || email.classification === 'spam'
   || labelsOf(email).some((label) => HELD_LABELS.includes(label));
-const isAuthenticatedSender = (email) => isDealSenderDomain(email.from_address)
+const isAuthenticatedSender = (email, domains = SENDER_DOMAINS) => !!listedDomain(email.from_address, domains)
   && hasAlignedAuth(email.authentication_results, senderDomain(email.from_address), { strict: true });
 
 /**
@@ -153,6 +166,26 @@ function isDealEmail(email) {
   const hits = dealWordsIn(bodyPlainText(email));
   return (hits >= 1 && !!email.has_attachments) || hits >= 2;
 }
+
+// ---- store sales ------------------------------------------------------------
+
+const AMOUNT_OFF = /(?:\$\s?\d[\d,.]*|\b\d{1,2}\s?%)\s*off\b/i;
+// "5% off orders $250+", "$5 OFF Your Next Purchase": good for whatever we buy there.
+const WHOLE_ORDER_OFF = new RegExp(`${AMOUNT_OFF.source}\\s+(?:(?:your|all|any|entire|next|first)\\s+)*(?:purchases?|orders?)\\b`, 'i');
+const STORE_ORDER_SUBJECT = /\border\s*#|\b(?:has )?shipped\b|\bdelivered\b/i;
+const PROMO_CODE = /\b(?:code|coupon):?\s+([A-Z0-9]{4,20})\b/g;
+
+const dealText = (email) => `${email.subject || ''}\n${bodyPlainText(email)}`;
+
+/** Is this email a sale at a store we get promos from? It must state an amount off. */
+function isStoreDeal(email) {
+  const subject = String(email.subject || '');
+  return isAuthenticatedSender(email, STORE_DOMAINS) && !isHeldBack(email) && email.classification !== 'vendor_invoice'
+    && !TRANSACTIONAL_SUBJECT.test(subject) && !STORE_ORDER_SUBJECT.test(subject) && AMOUNT_OFF.test(dealText(email));
+}
+
+const readStoreDeals = async (conn, since, now) => (await candidateEmailQuery(conn, since, now, { domains: STORE_DOMAINS, htmlChars: STORE_HTML_CHARS }))
+  .filter(isStoreDeal);
 
 // ---- deadlines -------------------------------------------------------------
 
@@ -311,17 +344,17 @@ function dealLine(email, products, aiRead) {
  * excerpts under their own column names. label_ids is jsonb; jsonb_exists, never the
  * "?" operator, which knex reads as a binding.
  */
-function candidateEmailQuery(conn, since, now) {
+function candidateEmailQuery(conn, since, now, { domains = SENDER_DOMAINS, htmlChars = HTML_CHARS } = {}) {
   return conn('emails')
     .select(
       'id', 'from_address', 'from_name', 'subject', 'has_attachments', 'received_at', 'classification',
       'authentication_results', 'label_ids', 'quarantined_at',
       conn.raw('left(body_text, ?) as body_text', [BODY_CHARS]),
-      conn.raw('left(body_html, ?) as body_html', [HTML_CHARS]),
+      conn.raw('left(body_html, ?) as body_html', [htmlChars]),
     )
     .where('received_at', '>=', since)
     .where('received_at', '<', now)
-    .where((qb) => { for (const domain of SENDER_DOMAINS) qb.orWhere('from_address', 'ilike', `%${domain}%`); })
+    .where((qb) => { for (const domain of domains) qb.orWhere('from_address', 'ilike', `%${domain}%`); })
     .where((qb) => qb.where('authentication_results', 'ilike', '%dkim=pass%').orWhere('authentication_results', 'ilike', '%spf=pass%'))
     .whereNull('quarantined_at')
     .whereRaw("COALESCE(classification, '') NOT IN ('spam', 'vendor_invoice')")
@@ -329,6 +362,41 @@ function candidateEmailQuery(conn, since, now) {
     .whereRaw("NOT jsonb_exists(COALESCE(label_ids::jsonb, '[]'::jsonb), ?)", ['TRASH'])
     .orderBy('received_at', 'desc')
     .limit(MAX_CANDIDATE_ROWS);
+}
+
+// ---- live deals for one product (Price Match) --------------------------------
+
+const DEAL_DAYS = 30;
+const NO_END_DAYS = 14; // a deal that states no end counts this long
+const PRICE_MATCH_SUBJECT = /\bprice[\s-]match/i; // Mark's own answers: the owner's list has those
+
+function toProductDeal(email, names) {
+  const text = dealText(email);
+  const store = STORE_SENDERS[listedDomain(email.from_address, STORE_DOMAINS)];
+  return {
+    store: store || (listedDomain(email.from_address, [SITEONE_DOMAIN]) ? 'SiteOne' : clip(email.from_name, 60) || senderDomain(email.from_address)),
+    subject: clip(email.subject, SUBJECT_CLIP), receivedOn: etDateString(new Date(email.received_at)), endsOn: extractOfferEndDate(text, email.received_at),
+    codes: [...new Set([...text.matchAll(PROMO_CODE)].map((m) => m[1]))],
+    namesItem: matchProducts(text, names).length > 0, wholeOrder: Boolean(store) && WHOLE_ORDER_OFF.test(text),
+  };
+}
+
+/**
+ * The live deal emails about a product, newest first: one that names it (any of `names`), or a
+ * store's offer on a whole order when that store is one of `stores`. An email can name a product
+ * that is not itself on sale, and its codes are untested: this says what to look at, never a saving.
+ */
+async function dealsForProduct({ names, stores }, { conn, now = new Date() }) {
+  const since = new Date(now.getTime() - DEAL_DAYS * 86400000);
+  const [suppliers, shops] = await Promise.all([candidateEmailQuery(conn, since, now), readStoreDeals(conn, since, now)]);
+  const states = (email) => dealWordsIn(String(email.subject || '')) > 0 || AMOUNT_OFF.test(dealText(email));
+  const offered = suppliers.filter((email) => isDealEmail(email) && !PRICE_MATCH_SUBJECT.test(email.subject || '') && states(email));
+  const [today, noEndSince] = [etDateString(now), etDateString(new Date(now.getTime() - NO_END_DAYS * 86400000))];
+  const isLive = ({ endsOn, receivedOn }) => (endsOn ? endsOn >= today : receivedOn >= noEndSince);
+  const sold = new Set(stores.map((store) => store.toLowerCase()));
+  return [...offered, ...shops].sort((a, b) => new Date(b.received_at) - new Date(a.received_at))
+    .map((email) => toProductDeal(email, names))
+    .filter((deal) => isLive(deal) && (deal.namesItem || (deal.wholeOrder && sold.has(deal.store.toLowerCase()))));
 }
 
 // ---- the week's paid AI pass -----------------------------------------------
@@ -375,8 +443,7 @@ async function runSiteOneDealsDigest({ now = new Date(), db, notify, aiEndDates 
   const capped = rows.length >= MAX_CANDIDATE_ROWS;
   if (capped) logger.warn(`[siteone-deals] candidate cap of ${MAX_CANDIDATE_ROWS} emails reached; older mail this week was not read`);
   const scanned = rows.length;
-  const deals = rows
-    .filter(isDealEmail)
+  const deals = [...rows.filter(isDealEmail), ...await readStoreDeals(conn, since, now)]
     .sort((a, b) => new Date(b.received_at) - new Date(a.received_at));
 
   if (!deals.length) {
@@ -400,7 +467,7 @@ async function runSiteOneDealsDigest({ now = new Date(), db, notify, aiEndDates 
   let endDates = new Map();
   let keepSavedBell = false;
   if (require('../../config/feature-gates').siteOneDealAiEndDateLive?.() === true) {
-    if (aiEndDates === true && await claimAiPass(conn, now)) endDates = await require('./siteone-deal-end-date').readDealEndDates(conn, deals);
+    if (aiEndDates === true && await claimAiPass(conn, now)) endDates = await require('./siteone-deal-end-date').readDealEndDates(conn, deals.filter(isDealEmail));
     else keepSavedBell = true;
   }
 
@@ -408,8 +475,8 @@ async function runSiteOneDealsDigest({ now = new Date(), db, notify, aiEndDates 
   const count = deals.length;
   const result = await raise('system', {
     area: 'Inventory',
-    action: `review ${count} SiteOne ${count === 1 ? 'deal' : 'deals'} this week`,
-    why: 'SiteOne and product-maker emails with promos, rebates or price changes; details are in the full text.',
+    action: `review ${count} supplier ${count === 1 ? 'deal' : 'deals'} this week`,
+    why: 'Supplier emails with promos, rebates or price changes; details are in the full text.',
     severity: 'needs-you',
     link: '/admin/communications#tab=email',
     subject: { type: 'check', id: dedupeKey },
@@ -488,6 +555,6 @@ async function runSiteOneDealsCatchUp({ now = new Date(), db, notify } = {}) {
 
 module.exports = {
   weekIsMissing, runSiteOneDealsCatchUp, scheduledTickFor,
-  runSiteOneDealsDigest, isDealEmail, extractDeadline, extractOfferEndDate, matchProducts, isDealSenderDomain,
+  runSiteOneDealsDigest, isDealEmail, extractDeadline, extractOfferEndDate, matchProducts, isDealSenderDomain, isStoreDeal, dealsForProduct,
   candidateEmailQuery, MAX_CANDIDATE_ROWS, BODY_CHARS, HTML_CHARS, claimAiPass, AI_PASS_KEY,
 };

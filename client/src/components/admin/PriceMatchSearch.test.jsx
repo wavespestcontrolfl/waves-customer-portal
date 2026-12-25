@@ -81,3 +81,15 @@ it("says when nothing has that name, and shows a failed search as failed, not as
   expect(screen.getByText("Server is down")).toBeInTheDocument();
   expect(screen.queryByText(/Nothing in inventory/)).toBeNull();
 });
+
+it("shows a deal email beside the prices as something to check, never as a saving", async () => {
+  adminFetch.mockResolvedValue({ matches: [], result: result({ deals: [
+    { store: "DoMyOwn", subject: "Winter sale", receivedOn: "2026-12-22", endsOn: null, codes: [], namesItem: true, wholeOrder: false },
+    { store: "Sprayer Depot", subject: "Cyber Monday", receivedOn: "2026-11-30", endsOn: "2026-12-01", codes: ["BFCM5", "BFCM8"], namesItem: false, wholeOrder: true },
+  ] }) });
+  await ask("zorvex");
+  const [named, order] = within(screen.getByRole("list", { name: "Deals" })).getAllByRole("listitem");
+  expect(named).toHaveTextContent("Deal email from DoMyOwn, Dec 22: Winter saleNames this item. Check that the sale covers it. No end date given. Not counted in the prices below.");
+  expect(order).toHaveTextContent("For a whole order. Check its terms. Ends Dec 1. Not tested: codes BFCM5, BFCM8. Not counted in the prices below.");
+  expect(lines()[0]).toHaveTextContent("$99.00 delivered");
+});

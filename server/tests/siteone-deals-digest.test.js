@@ -13,7 +13,7 @@ jest.mock('../services/procurement/siteone-deal-end-date', () => ({ readDealEndD
 const logger = require('../services/logger');
 const { composeAdminAlert } = require('../services/admin-alert-compose');
 const {
-  runSiteOneDealsDigest, isDealEmail, extractDeadline, matchProducts, isDealSenderDomain,
+  runSiteOneDealsDigest, isDealEmail, extractDeadline, matchProducts, isDealSenderDomain, isStoreDeal, dealsForProduct,
   candidateEmailQuery, MAX_CANDIDATE_ROWS, BODY_CHARS, HTML_CHARS,
 } = require('../services/procurement/siteone-deals-digest');
 
@@ -204,6 +204,75 @@ describe('matchProducts', () => {
   });
 });
 
+// Shaped like the real store mail: the footer of every DoMyOwn newsletter says "deals", "offers" and "discount".
+const FOOTER = 'Great deals. Offers may not be combined with any other coupons, discounts, offers, or promotions. 90-Day Returns.';
+const storeMail = (over = {}) => email({ from_address: 'domyown@e.domyown.com', from_name: 'DoMyOwn', subject: 'Winter Rodent Control', body_text: `SALE: 10% OFF Demand CS $87.31 $97.31 ${FOOTER}`, ...over });
+
+describe('isStoreDeal', () => {
+  test.each([
+    ['a stated percent off', {}],
+    ['a stated dollar amount off, in the subject', { subject: "Here's $5 OFF Your Next Purchase of $50 or more.", body_text: FOOTER }],
+    ['Sprayer Depot codes', { from_address: 'sales@sprayerdepot.com', body_text: '5% off orders $250+ with code BFCM5' }],
+  ])('sale: %s', (_label, over) => expect(isStoreDeal(storeMail(over))).toBe(true));
+
+  test.each([
+    ['a newsletter that only says deals and offers', { body_text: `Advion Ant Bait Gel $24.57 ${FOOTER}` }],
+    ['an order notice with an ad in it', { from_address: 'orders@sprayerdepot.com', subject: 'Your Order #SO1 Has Shipped!', body_text: '5% off your next order' }],
+    ['a spoofed sender', { authentication_results: SPOOFED }],
+    ['a trashed row', { label_ids: ['TRASH'] }],
+    ['a lookalike domain', { from_address: 'x@domyown.com.evil.example' }],
+    ['a store not on the list', { from_address: 'x@mg.homedepot.com' }],
+  ])('no sale: %s', (_label, over) => expect(isStoreDeal(storeMail(over))).toBe(false));
+
+  test('a store is not a feed that decides who the inbox robot may block or unsubscribe', () => {
+    expect(isDealSenderDomain('domyown@e.domyown.com')).toBe(false);
+    expect(isDealEmail(storeMail())).toBe(false);
+  });
+});
+
+describe('dealsForProduct', () => {
+  const now = new Date('2026-12-28T15:00:00Z');
+  const sent = (day) => new Date(`${day}T15:00:00Z`);
+  // The SQL keeps the dates; the fake does the same, and hands every row to both reads.
+  const conn = (rows) => Object.assign(() => {
+    const kept = [];
+    const chain = { then: (ok, no) => Promise.resolve(rows.filter((row) => kept.every((keep) => keep(row)))).then(ok, no) };
+    for (const method of ['select', 'whereNull', 'whereRaw', 'orderBy', 'limit']) chain[method] = () => chain;
+    chain.where = (column, op, value) => { if (value) kept.push((row) => (op === '>=' ? row[column] >= value : row[column] < value)); return chain; };
+    return chain;
+  }, { raw: () => null });
+  const ask = (rows, { names = ['Demand CS'], stores = ['SiteOne', 'DoMyOwn'] } = {}) => dealsForProduct({ names, stores }, { conn: conn(rows), now });
+
+  test('an email that names the product, with its end date', async () => {
+    expect(await ask([storeMail({ received_at: sent('2026-12-22'), body_text: '10% off Demand CS through January 4' })])).toEqual([
+      { store: 'DoMyOwn', subject: 'Winter Rodent Control', receivedOn: '2026-12-22', endsOn: '2027-01-04', codes: [], namesItem: true, wholeOrder: false },
+    ]);
+  });
+
+  test('an offer on a whole order counts only for a store that sells the item; its codes are listed once', async () => {
+    const codes = storeMail({ from_address: 'sales@sprayerdepot.com', subject: 'Cyber Monday', received_at: sent('2026-12-27'), body_text: '5% off orders $250+ with code BFCM5. 8% off orders $750+ with code BFCM8. Use code BFCM5.' });
+    expect(await ask([codes])).toEqual([]);
+    expect(await ask([codes], { stores: ['Sprayer Depot'] })).toMatchObject([{ store: 'Sprayer Depot', codes: ['BFCM5', 'BFCM8'], namesItem: false, wholeOrder: true }]);
+  });
+
+  test('a sale on other items of a store that sells this one is not shown', async () => {
+    expect(await ask([storeMail({ received_at: sent('2026-12-27') })], { names: ['Taurus SC'] })).toEqual([]);
+  });
+
+  test('a deal that ended, or gave no end date over two weeks ago, is not shown', async () => {
+    expect(await ask([
+      storeMail({ received_at: sent('2026-12-20'), body_text: '10% off Demand CS, ends December 24' }),
+      storeMail({ received_at: sent('2026-12-10') }),
+    ])).toEqual([]);
+  });
+
+  test("SiteOne's promo that names it is shown; Mark's price-match answer and a plain mention are not", async () => {
+    const siteOne = (subject, day) => email({ subject, received_at: sent(day), body_text: 'Demand CS. See our deals and offers.' });
+    const found = await ask([siteOne('Pest Specials', '2026-12-20'), siteOne('RE: Price-match request: 3 items (up to 16% per unit)', '2026-12-21'), siteOne('Need CEUs?', '2026-12-22')]);
+    expect(found.map((deal) => [deal.store, deal.subject])).toEqual([['SiteOne', 'Pest Specials']]);
+  });
+});
+
 describe('runSiteOneDealsDigest', () => {
   const now = new Date('2026-11-02T13:00:00Z'); // Monday 8:00 AM ET
 
@@ -267,10 +336,10 @@ describe('runSiteOneDealsDigest', () => {
     const [category, spec, opts] = notify.mock.calls[0];
     expect(category).toBe('system');
     expect(spec).toMatchObject({
-      area: 'Inventory', action: 'review 2 SiteOne deals this week', severity: 'needs-you', link: '/admin/communications#tab=email', who: 'person',
+      area: 'Inventory', action: 'review 2 supplier deals this week', severity: 'needs-you', link: '/admin/communications#tab=email', who: 'person',
     });
     expect(() => composeAdminAlert(spec)).not.toThrow();
-    expect(composeAdminAlert(spec).headline).toBe('Inventory — review 2 SiteOne deals this week');
+    expect(composeAdminAlert(spec).headline).toBe('Inventory — review 2 supplier deals this week');
     expect(opts).toMatchObject({ bell: true, dedupeKey: 'siteone-deals:2026-11-02', refreshOnDedupe: true });
     expect(opts.detail.split('\n')).toEqual([
       'Oct 31 · news@ec.siteone.com · Controller trade in and Agronomic EOP · deadline not stated · your products: none named',
@@ -282,6 +351,18 @@ describe('runSiteOneDealsDigest', () => {
     expect(calls.wheres).toContainEqual(['emails', 'received_at', '<', now]);
     expect(calls.selects[0]).toEqual(expect.arrayContaining(['authentication_results', 'label_ids', 'quarantined_at']));
     expect(calls.wheres).toContainEqual(['products_catalog', { active: true }, undefined, undefined]);
+  });
+
+  test('a store sale is in the bell, and never in the paid end-date read', async () => {
+    const gates = require('../config/feature-gates');
+    const gate = jest.spyOn(gates, 'siteOneDealAiEndDateLive').mockReturnValue(true);
+    mockReadEndDates.mockReset().mockResolvedValue(new Map());
+    const { db } = fakeDb({ emails: [...weekEmails(), storeMail({ id: 20, received_at: new Date('2026-11-01T15:00:00Z') })] });
+    const notify = jest.fn().mockResolvedValue({ id: 99 });
+    expect(await runSiteOneDealsDigest({ now, db, notify, aiEndDates: true })).toMatchObject({ deals: 3 });
+    expect(notify.mock.calls[0][2].detail.split('\n')[0]).toBe('Nov 1 · DoMyOwn · Winter Rodent Control · deadline not stated · your products: Demand CS');
+    expect(mockReadEndDates.mock.calls[0][1].map((deal) => deal.id).sort()).toEqual([10, 11]);
+    gate.mockRestore();
   });
 
   test('reaching the candidate cap logs a warning and adds a line to the bell', async () => {
@@ -325,7 +406,7 @@ describe('runSiteOneDealsDigest', () => {
     const notify = jest.fn().mockResolvedValue({ id: 1 });
     await runSiteOneDealsDigest({ now: new Date('2026-11-04T18:00:00Z'), db, notify }); // Wednesday
     expect(notify.mock.calls[0][2].dedupeKey).toBe('siteone-deals:2026-11-02');
-    expect(notify.mock.calls[0][1].action).toBe('review 1 SiteOne deal this week');
+    expect(notify.mock.calls[0][1].action).toBe('review 1 supplier deal this week');
   });
 
   test('zero deals -> no notify, one info line', async () => {

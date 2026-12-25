@@ -65,7 +65,22 @@ function Offer({ offer, best, ask, list }) {
   );
 }
 
-function Result({ result: { product, offers, best, paid, ask }, list }) {
+// A deal email to look at before buying. It changes no price here: the code is untested, and the item may not be in the sale.
+function Deal({ deal: { store, subject, receivedOn, endsOn, codes, namesItem } }) {
+  return (
+    <li>
+      <p className="break-words text-ui-body text-ink-primary u-nums">Deal email from {store}, {day(receivedOn)}: {subject}</p>
+      <Quiet>
+        {namesItem ? "Names this item. Check that the sale covers it." : "For a whole order. Check its terms."}
+        {endsOn ? ` Ends ${day(endsOn)}.` : " No end date given."}
+        {codes.length > 0 && ` Not tested: ${codes.length > 1 ? "codes" : "code"} ${codes.join(", ")}.`}
+        {" Not counted in the prices below."}
+      </Quiet>
+    </li>
+  );
+}
+
+function Result({ result: { product, offers, best, paid, ask, deals = [] }, list }) {
   const onlyGenerics = offers.length > 0 && offers.every((offer) => offer.generic) && !product.genericOf.length;
   return (
     <Card className="min-w-0 overflow-hidden">
@@ -74,6 +89,7 @@ function Result({ result: { product, offers, best, paid, ask }, list }) {
         {product.genericOf.length > 0 && <Quiet>Approved generic for {product.genericOf.join(" and ")}</Quiet>}
         {paid.map((line) => <Quiet key={`${line.title} ${line.on}`}>We last paid SiteOne {money(line.price)}{line.perOz ? ` (${money(line.perOz)} an oz)` : ""} for {line.name} on {day(line.on)}</Quiet>)}
         {!paid.length && <Quiet>Not on a SiteOne invoice this year</Quiet>}
+        {deals.length > 0 && <ul className="m-0 grid list-none gap-2 p-0 py-2" aria-label="Deals">{deals.map((deal) => <Deal key={`${deal.store} ${deal.receivedOn} ${deal.subject}`} deal={deal} />)}</ul>}
         {!offers.length && <Quiet>We have no price for {product.name} from the last 90 days that we could buy at.</Quiet>}
         {onlyGenerics && <Quiet>No other current price on file for {product.name} itself</Quiet>}
         {offers.length > 0 && !best && <Quiet>No clear best price yet. See the note on each one.</Quiet>}
