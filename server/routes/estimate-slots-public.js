@@ -984,11 +984,7 @@ router.post('/:token/reserve', reserveLimiter, async (req, res) => {
         },
       });
       stuckAlert.noteHoldStarted(req, estimate, { scheduledServiceId, expiresAt });
-      return res.status(201).json({
-        scheduledServiceId,
-        expiresAt,
-        slotConfirmed: { slotId },
-      });
+      return res.status(201).json({ scheduledServiceId, expiresAt, slotConfirmed: { slotId } });
     } catch (svcErr) {
       if (svcErr.code === 'INVALID_SLOT_ID') {
         return res.status(400).json({ error: 'invalid slotId format' });
