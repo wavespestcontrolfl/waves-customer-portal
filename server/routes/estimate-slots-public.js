@@ -966,8 +966,7 @@ router.post('/:token/reserve', reserveLimiter, async (req, res) => {
         ...slotOpts,
         // The same blocking states the checks above refuse, re-judged on the LOCKED row inside the service
         // (an estimate that turned trenching-review or contact_review after the pre-transaction read must
-        // not consume capacity).
-        // The add-on yearly limits are judged on the SELECTED slot's day (`date`), not on today.
+        // not consume capacity). The add-on yearly limits and the same-day fee are judged on the SELECTED slot's day (`date`).
         revalidateEstimate: async (row, trx, { date } = {}) => {
           // The add-on gate and the one-time-only rule are re-judged on the LOCKED row too: an estimate revised to carry an
           // add-on (or a gate turned off) after the pre-transaction read must not take a hold the accept would refuse.
