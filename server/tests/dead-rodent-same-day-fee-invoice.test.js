@@ -75,3 +75,28 @@ test('the fee line stays with the property its work was billed to', () => {
   const [work, fee] = splitSameDayFee([{ ...line(669), amount: 669, property_id: 'p2' }], { amount: 75 });
   expect([work.property_id, fee.property_id, work.client_id, fee.client_id]).toEqual(['p2', 'p2', 'v', undefined]);
 });
+
+test.each([
+  ['a $700 credit', { discount_type: 'fixed_amount', amount: 700 }, undefined],
+  ['a $700 credit, stacking on', { discount_type: 'fixed_amount', amount: 700 }, 'true'],
+  ['a free service', { discount_type: 'free_service', amount: 0 }, undefined],
+])('%s never reaches the fee', async (_name, discount, gate) => {
+  if (gate) process.env.GATE_DISCOUNT_STACKING = gate;
+  const { invoice } = await bill({ discounts: [{ ...PERCENT, ...discount }] });
+  expect(Number(invoice.discount_amount)).toBe(594);
+  expect(Number(invoice.total)).toBe(75);
+});
+
+test('a combined invoice splits the fee out of the visit that holds it', () => {
+  expect(require('fs').readFileSync(require.resolve('../services/visit-completion-invoice'), 'utf8'))
+    .toMatch(/billed\.flatMap\(\(\{ member, lineItems: own \}\) => splitSameDayFee\(own, \{ amount: member\.same_day_fee, total: member\.estimated_price \}\)\)/);
+});
+
+test('an office edit cannot discount the fee either: a credit past the work, or one put on the fee line', async () => {
+  setup({ visit: VISIT, discounts: [PERCENT] });
+  const { calculateUpdateFinancials } = InvoiceService._internals || require('../services/invoice');
+  const fee = { client_id: 'fee', description: 'Came out today', category: 'Same-Day Service Fee', quantity: 1, unit_price: 75 };
+  const edit = (discount) => calculateUpdateFinancials({ lineItems: [line(199, 'Dead Rodent Removal'), fee, { quantity: 1, ...discount }], customer: { id: 'c1' }, invoice: { customer_id: 'c1', line_items: '[]' } });
+  expect(await edit({ description: 'Credit', unit_price: -200 })).toMatchObject({ discount_amount: 199, total: 75 });
+  expect(await edit({ description: 'Ten off', unit_price: -7.5, discount_id: 'd10', discount_for: 'fee' })).toMatchObject({ discount_amount: 0, total: 274 });
+});

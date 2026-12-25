@@ -4,6 +4,7 @@
 // and member links share the caller's transaction. No delivery or charge here.
 const db = require('../models/db');
 const InvoiceService = require('./invoice');
+const { splitSameDayFee } = require('./same-day-fee');
 const {
   acquireScheduledInvoiceMintLock, assertScheduledInvoiceNotBilledElsewhere, TERMINAL_INVOICE_STATUSES,
 } = require('./scheduled-invoice-mint');
@@ -590,7 +591,7 @@ async function mintPacketInvoiceInner({ packet, visit, members, customer, trx })
     retained.get(family).lineItems.push(...lineItems);
   }
   const offers = [];
-  const lineItems = billed.flatMap((entry) => entry.lineItems);
+  const lineItems = billed.flatMap(({ member, lineItems: own }) => splitSameDayFee(own, { amount: member.same_day_fee, total: member.estimated_price }));
   for (const group of retained.values()) {
     const offer = await InvoiceService.applyRetentionOfferUnderSavepoint({
       customerId: customer.id, scheduledServiceId: group.member.id, lineItems: group.lineItems, trx,

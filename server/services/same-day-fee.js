@@ -49,7 +49,10 @@ function stampSameDayFee(updates, { estimate, serviceMode, visitDate, adopted = 
 
 // The office can edit an invoice, and the edit keeps the line's category.
 const isSameDayFeeLine = (line) => [line?.service_key, line?.service].includes(SAME_DAY_FEE_KEY) || [line?.category, line?.description].includes(SAME_DAY_FEE_NAME);
-const sameDayFeeTotal = (lines) => lines.filter(isSameDayFeeLine).reduce((sum, line) => sum + cents(line.amount), 0) / 100;
+// Kept on the invoice line, so a line the office renames is still the fee.
+const sameDayFeeIdentity = (row) => (isSameDayFeeLine(row) ? { category: SAME_DAY_FEE_NAME, service_key: SAME_DAY_FEE_KEY } : {});
+/** What a discount on an invoice can reach: its subtotal without the fee. */
+const discountableTotal = (subtotal, lines) => (cents(subtotal) - lines.filter(isSameDayFeeLine).reduce((sum, line) => sum + cents(line.amount), 0)) / 100;
 const isDeadRodentInvoiceLine = (line) => Boolean(deadRodentKeyForText([line.service_key, line.category, line.description].join(' ')));
 
 /**
@@ -64,6 +67,7 @@ function sameDayFeeDates(estimate, serviceMode, { dateFrom, dateTo } = {}) {
 }
 
 const refusal = (message, code) => Object.assign(new Error(message), { status: 409, statusCode: 409, code, isOperational: true });
+const ONE_VISIT = 'This visit\'s price includes the same-day fee, which is for one visit. Book the repeating service on its own.';
 const NO_DISCOUNT = 'This visit\'s price includes the same-day fee, which takes no discount. Put the discount on the estimate or on the invoice.';
 
 /**
@@ -85,17 +89,36 @@ function stampStaffSameDayFee(visit, estimate, pricing = {}) {
     err.message = `${err.message.split('. ')[0]}. To book another day, take the fee off the estimate first.`;
     throw err;
   }
-  if (visit.same_day_fee && (pricing.appointmentDiscount || pricing.primaryDiscount)) throw refusal(NO_DISCOUNT, 'SAME_DAY_FEE_NO_DISCOUNT');
+  if (!visit.same_day_fee) return visit;
+  if (visit.is_recurring) throw refusal(ONE_VISIT, 'SAME_DAY_FEE_ONE_VISIT');
+  if (pricing.appointmentDiscount || pricing.primaryDiscount) throw refusal(NO_DISCOUNT, 'SAME_DAY_FEE_NO_DISCOUNT');
+  assertPriceHoldsFee(pricing.primaryBase ?? visit.estimated_price, estimate);
   return visit;
 }
 
-/** The office adding a discount to a booked visit that holds the fee. */
-async function refuseSameDayFeeDiscount(database, visitId, { discountId, discountType } = {}) {
-  if (!discountId && !discountType) return;
-  const visit = await database('scheduled_services').where({ id: visitId }).first('same_day_fee');
-  if (visit?.same_day_fee) throw refusal(NO_DISCOUNT, 'SAME_DAY_FEE_NO_DISCOUNT');
+/** A booking sent with a price from before the fee (or before any other change to the estimate) is not stamped as holding it. */
+function assertPriceHoldsFee(price, estimate) {
+  const { acceptanceServiceLists, parseEstimateDataSafe } = require('../routes/estimate-public');
+  const { oneTimeList } = acceptanceServiceLists(parseEstimateDataSafe(estimate));
+  const sold = foldSameDayFee(oneTimeList).filter(isWorkRow).flatMap((row) => ROW_PRICES.map((key) => row[key])).concat(estimate.onetime_total);
+  if (price != null && sold.some((amount) => amount != null && cents(amount) === cents(price))) return;
+  throw refusal('This price does not match the estimate, which includes a same-day fee. Reload the estimate, or change the price on the estimate first.', 'SAME_DAY_FEE_PRICE_CHANGED');
 }
 
+/** The office changing a booked visit that holds the fee: no discount, and no turning it into a repeating service. */
+async function refuseSameDayFeeEdit(database, visitId, { discountId, discountType, isRecurring } = {}) {
+  if (!discountId && !discountType && !isRecurring) return;
+  const visit = await database('scheduled_services').where({ id: visitId }).first('same_day_fee');
+  if (visit?.same_day_fee) throw isRecurring ? refusal(ONE_VISIT, 'SAME_DAY_FEE_ONE_VISIT') : refusal(NO_DISCOUNT, 'SAME_DAY_FEE_NO_DISCOUNT');
+}
+
+/** Checkout at the visit works on the whole price, fee included, so a discount added there is refused too. */
+function refuseCheckoutDiscount(visit, extraLines) {
+  if (Number(visit.same_day_fee) > 0 && extraLines.some((line) => Number(line.amount) < 0)) throw refusal(NO_DISCOUNT, 'SAME_DAY_FEE_NO_DISCOUNT');
+  return extraLines;
+}
+
+const isWorkRow = (row) => Boolean(deadRodentKeyForText([row?.service, row?.name, row?.label].join(' ')));
 const ROW_PRICES = ['priceBeforeDiscount', 'priceAfterDiscount', 'amountAfterDiscount', 'totalAfterDiscount', 'manualFinalOneTime', 'price', 'amount', 'total'];
 
 /**
@@ -105,9 +128,8 @@ const ROW_PRICES = ['priceBeforeDiscount', 'priceAfterDiscount', 'amountAfterDis
 function foldSameDayFee(rows) {
   const fee = rows.find((row) => row?.service === SAME_DAY_FEE_KEY);
   if (!fee) return rows;
-  const isWork = (row) => Boolean(deadRodentKeyForText([row?.service, row?.name, row?.label].join(' ')));
   const withFee = (row) => ({ ...row, ...Object.fromEntries(ROW_PRICES.filter((key) => row[key] != null && row[key] !== '' && Number.isFinite(Number(row[key]))).map((key) => [key, (cents(row[key]) + cents(fee.price)) / 100])) });
-  return rows.filter((row) => row?.service !== SAME_DAY_FEE_KEY).map((row) => (isWork(row) ? withFee(row) : row));
+  return rows.filter((row) => row?.service !== SAME_DAY_FEE_KEY).map((row) => (isWorkRow(row) ? withFee(row) : row));
 }
 
 /**
@@ -124,7 +146,7 @@ function splitSameDayFee(lineItems, sold) {
   const rest = (cents(lineItems[at].unit_price) - fee) / 100;
   // The rest of the line (its property, its address) is the fee's too; its own id is not.
   const { client_id: _own, ...held } = lineItems[at];
-  const feeLine = { ...held, description: SAME_DAY_FEE_NAME, quantity: 1, unit_price: fee / 100, amount: fee / 100, category: SAME_DAY_FEE_NAME, service_key: SAME_DAY_FEE_KEY };
+  const feeLine = { ...held, description: SAME_DAY_FEE_NAME, quantity: 1, unit_price: fee / 100, amount: fee / 100, ...sameDayFeeIdentity({ service_key: SAME_DAY_FEE_KEY }) };
   return [...lineItems.slice(0, at), { ...lineItems[at], unit_price: rest, amount: rest }, feeLine, ...lineItems.slice(at + 1)];
 }
 
@@ -136,6 +158,6 @@ async function withVisitSameDayFee(database, visitId, lineItems) {
 }
 
 module.exports = {
-  refuseSameDayFeeDiscount, otherDayRefusal, foldSameDayFee, soldSameDayFee, stampSameDayFee, stampStaffSameDayFee, sameDayFeeDates, splitSameDayFee,
-  withVisitSameDayFee, isSameDayFeeLine, sameDayFeeTotal,
+  refuseSameDayFeeEdit, refuseCheckoutDiscount, otherDayRefusal, foldSameDayFee, soldSameDayFee, stampSameDayFee, stampStaffSameDayFee, sameDayFeeDates, splitSameDayFee,
+  withVisitSameDayFee, isSameDayFeeLine, sameDayFeeIdentity, discountableTotal,
 };

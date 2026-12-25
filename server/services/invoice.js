@@ -1,6 +1,6 @@
 const crypto = require("crypto");
 const { isDeepStrictEqual } = require("node:util");
-const { withVisitSameDayFee, isSameDayFeeLine, sameDayFeeTotal } = require("./same-day-fee");
+const { withVisitSameDayFee, isSameDayFeeLine, discountableTotal } = require("./same-day-fee");
 const db = require("../models/db");
 const { applyListSearch } = require("./list-search-sql");
 
@@ -3347,7 +3347,7 @@ async function calculateUpdateFinancials({
           };
         }
 
-        const parentAmount = Math.max(0, Number(parent.amount) || 0);
+        const parentAmount = isSameDayFeeLine(parent) ? 0 : Math.max(0, Number(parent.amount) || 0);
         const resolved = resolveLineItemDiscount(row, item, parentAmount);
         const dollars = resolved.dollars;
         item.quantity = 1;
@@ -3368,10 +3368,7 @@ async function calculateUpdateFinancials({
     0,
   );
 
-  const discountAmount = Math.min(
-    subtotal,
-    Math.round(lineItemDiscountAmount * 100) / 100,
-  );
+  const discountAmount = Math.min(discountableTotal(subtotal, items), Math.round(lineItemDiscountAmount * 100) / 100);
   const afterDiscount = subtotal - discountAmount;
   const isCommercial =
     customer?.property_type === "commercial" ||
@@ -7181,14 +7178,14 @@ const InvoiceService = {
           // rule is written instead of a second, independently-buggy copy.
           // This fix is UNCONDITIONAL (both gate states); only the
           // COMPOUNDING above is gated.
-          dollars = percentageDiscountDollars(subtotal - sameDayFeeTotal(items), amt, d.max_discount_dollars);
+          dollars = percentageDiscountDollars(discountableTotal(subtotal, items), amt, d.max_discount_dollars);
         } else if (
           d.discount_type === "fixed_amount" ||
           d.discount_type === "variable_amount"
         ) {
           dollars = amt;
         } else if (d.discount_type === "free_service") {
-          dollars = subtotal;
+          dollars = discountableTotal(subtotal, items);
         }
         return { row: d, dollars: Math.round(dollars * 100) / 100 };
       });
@@ -7220,7 +7217,7 @@ const InvoiceService = {
               dollars: Math.round(Math.abs(Number(item.amount) || 0) * 100) / 100,
             };
           }
-          const parentAmount = Math.max(0, Number(parent.amount) || 0);
+          const parentAmount = isSameDayFeeLine(parent) ? 0 : Math.max(0, Number(parent.amount) || 0);
           const resolved = resolveLineItemDiscount(row, item, parentAmount);
           const dollars = resolved.dollars;
           item.quantity = 1;
@@ -7253,17 +7250,13 @@ const InvoiceService = {
     let scaledManualDiscounts = manualDiscounts;
     let scaledLineItemDiscounts = lineItemDiscounts;
     let discountAmount = uncappedDiscount;
-    if (uncappedDiscount > subtotal && uncappedDiscount > 0) {
-      const factor = subtotal / uncappedDiscount;
-      scaledManualDiscounts = manualDiscounts.map((m) => ({
-        ...m,
-        dollars: Math.round(m.dollars * factor * 100) / 100,
-      }));
-      scaledLineItemDiscounts = lineItemDiscounts.map((m) => ({
-        ...m,
-        dollars: Math.round(m.dollars * factor * 100) / 100,
-      }));
-      // Absorb cents-rounding remainder so the audit rows sum to exactly subtotal.
+    // The same-day fee takes no discount, so the cap is the work, not the fee.
+    const discountCap = discountableTotal(subtotal, items);
+    if (uncappedDiscount > discountCap && uncappedDiscount > 0) {
+      const scale = (m) => ({ ...m, dollars: Math.round(m.dollars * (discountCap / uncappedDiscount) * 100) / 100 });
+      scaledManualDiscounts = manualDiscounts.map(scale);
+      scaledLineItemDiscounts = lineItemDiscounts.map(scale);
+      // Absorb cents-rounding remainder so the audit rows sum to exactly the cap.
       // Apply the remainder to the row with the most headroom — never the smallest —
       // so a -0.01 adjustment can't drive a near-zero row negative and then
       // decrement discounts.total_discount_given via .increment() in
@@ -7274,7 +7267,7 @@ const InvoiceService = {
             scaledLineItemDiscounts.reduce((s, m) => s + m.dollars, 0)) *
             100,
         ) / 100;
-      const remainder = Math.round((subtotal - scaledSum) * 100) / 100;
+      const remainder = Math.round((discountCap - scaledSum) * 100) / 100;
       if (remainder !== 0) {
         let targetIdx = -1;
         let targetGroup = "manual";
@@ -7307,7 +7300,7 @@ const InvoiceService = {
           };
         }
       }
-      discountAmount = subtotal;
+      discountAmount = discountCap;
     }
 
     // Line-item discounts label with their RESOLVED names (owner 2026-07-11:
