@@ -21,7 +21,10 @@ exports.up = async function up(knex) {
       IF EXISTS (SELECT 1 FROM invoices i
         WHERE i.customer_id = OLD.customer_id
           AND (i.scheduled_service_id = OLD.id OR (i.scheduled_service_id IS NULL
-            AND i.notes LIKE 'Auto-generated from accepted estimate #' || OLD.source_estimate_id::text || '%'))
+            AND i.notes LIKE 'Auto-generated from accepted estimate #' || OLD.source_estimate_id::text || '%')
+            -- One invoice for several visits is linked to the first; the others point at it from these two tables.
+            OR i.id IN (SELECT p.invoice_id FROM visit_completion_packet_items p WHERE p.scheduled_service_id = OLD.id
+              UNION SELECT d.invoice_id FROM visit_billing_dispositions d WHERE d.scheduled_service_id = OLD.id))
           AND i.status NOT IN ('void', 'refunded', 'canceled', 'cancelled', 'paid', 'prepaid')
           AND i.line_items::text LIKE '%Same-Day Service Fee%') THEN
         RAISE EXCEPTION USING ERRCODE = 'WVFEE', MESSAGE = 'This visit cannot move to another day yet: its unpaid invoice includes the same-day fee. The office has to correct the invoice first.';

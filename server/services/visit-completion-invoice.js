@@ -4,7 +4,7 @@
 // and member links share the caller's transaction. No delivery or charge here.
 const db = require('../models/db');
 const InvoiceService = require('./invoice');
-const { splitSameDayFee } = require('./same-day-fee');
+const { withVisitSameDayFee } = require('./same-day-fee');
 const {
   acquireScheduledInvoiceMintLock, assertScheduledInvoiceNotBilledElsewhere, TERMINAL_INVOICE_STATUSES,
 } = require('./scheduled-invoice-mint');
@@ -331,7 +331,8 @@ async function buildMemberLines(member, customer, trx, checkedEligibility = unde
     fallbackAmount: amount, fallbackDescription: member.service_type, database: trx,
   });
   if (!built.lineItems.length) return office('member_lines_missing', member.id);
-  return built;
+  // Here and not at the invoice: a combined invoice only knows its first visit.
+  return { ...built, lineItems: await withVisitSameDayFee(trx, member.id, built.lineItems) };
 }
 
 // The member's series parent's LIVE setup-fee claim, or null: scheduled_services.
@@ -591,7 +592,7 @@ async function mintPacketInvoiceInner({ packet, visit, members, customer, trx })
     retained.get(family).lineItems.push(...lineItems);
   }
   const offers = [];
-  const lineItems = billed.flatMap(({ member, lineItems: own }) => splitSameDayFee(own, { amount: member.same_day_fee, total: member.estimated_price }));
+  const lineItems = billed.flatMap((entry) => entry.lineItems);
   for (const group of retained.values()) {
     const offer = await InvoiceService.applyRetentionOfferUnderSavepoint({
       customerId: customer.id, scheduledServiceId: group.member.id, lineItems: group.lineItems, trx,
