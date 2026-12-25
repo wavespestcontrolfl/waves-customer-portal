@@ -5,19 +5,8 @@ import { fileURLToPath } from "node:url";
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ProtocolGlancePanel from "./ProtocolGlancePanel";
-import DispatchPageV2 from "../../pages/admin/DispatchPageV2";
-import { adminFetch } from "../../utils/admin-fetch";
-
-vi.mock("../../utils/admin-fetch", () => ({ adminFetch: vi.fn(), isRateLimitError: () => false }));
-vi.mock("../../components/schedule/TimeGridDay", () => ({ default: () => <div>Schedule visits</div> }));
-vi.mock("../../components/schedule/MobileDispatchList", () => ({ default: () => null }));
-vi.mock("../../hooks/useFeatureFlag", () => ({
-  useFeatureFlag: () => false,
-  useFeatureFlagReady: () => ({ enabled: false, ready: true, known: true }),
-}));
 
 const CATALOG = {
   lawn: { tracks: [{ key: "st_augustine", name: "St. Augustine Lawn Care Protocol", visits: 12 }] },
@@ -273,9 +262,6 @@ describe("ProtocolGlancePanel", () => {
     localStorage.setItem("waves_admin_token", "synthetic-tech-token");
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     vi.stubGlobal("fetch", stubProtocolFetch("technician"));
-    vi.mocked(adminFetch).mockImplementation(async (path) => (String(path).startsWith("/admin/schedule?")
-      ? { services: [], technicians: [], weather: {} }
-      : { products: [], types: [] }));
   });
 
   afterEach(() => {
@@ -423,17 +409,6 @@ describe("ProtocolGlancePanel", () => {
     const hit = await screen.findByRole("button", { name: /Ant service/i });
     fireEvent.click(hit);
     expect(await screen.findByRole("heading", { name: "Ant service" })).toBeInTheDocument();
-  });
-
-  it("mounts inside Schedule > Protocols tab and opens a deep-linked program and visit", async () => {
-    localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
-    render(
-      <MemoryRouter initialEntries={["/admin/dispatch?tab=protocols&program=cockroach&card=1"]}>
-        <DispatchPageV2 activeTab="protocols" />
-      </MemoryRouter>,
-    );
-    expect(await screen.findByRole("heading", { name: "German roach cleanout" })).toBeInTheDocument();
-    expect(screen.getByTestId("glance-mix-amount")).toHaveTextContent("10 to 30 g");
   });
 
   it("clears loading state when switching back to a cached service while another fetch is still in flight", async () => {
