@@ -92,7 +92,11 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     ['the line is about somebody else', { note: 'Another caller asked if the tenant next door pays for the visit.', quote: 'the tenant next door pays for the visit' }, 'no_quote'],
     ['the line does not fit the role', { note: 'Grace said her husband Marlon is home on service days.', quote: 'her husband Marlon is home on service days' }, 'no_quote'],
     ['the line says tenant and the role is owner', { role: 'owner' }, 'no_quote'],
-    ['the line has an owner and a tenant in it', { note: 'Grace is the owner and Marlon is the tenant.', quote: 'Grace is the owner and Marlon is the tenant' }, 'no_quote'],
+    ['the line calls the other one the owner', { role: 'owner', note: 'Grace is the owner and Marlon is the tenant.', quote: 'Grace is the owner and Marlon is the tenant' }, 'no_quote'],
+    ['the husband in the line is a third person', { role: 'household', note: 'Grace said her husband Edgar will be home.', quote: 'Grace said her husband Edgar will be home' }, 'no_quote'],
+    ['the person only called the tenant', { note: 'Marlon called the tenant about ants.', quote: 'Marlon called the tenant about ants' }, 'no_quote'],
+    ['the new tenant is put down as a past resident', { role: 'past_resident', note: 'Marlon is the new tenant there.', quote: 'Marlon is the new tenant there' }, 'no_quote'],
+    ['the former tenant is put down as the tenant', { note: 'The former tenant Marlon called.', quote: 'The former tenant Marlon called' }, 'no_quote'],
     ['a record has no last name and the line names nobody', { names: [['Grace', 'Agentfixture'], ['Marlon', null]], note: 'The tenant next door pays for the visit.', quote: 'The tenant next door pays for the visit.' }, 'no_quote'],
     ['the line names only the other one', { note: 'Grace called about her tenant next door.', quote: 'Grace called about her tenant next door' }, 'no_quote'],
     ['two condos have no unit saved', { propertyType: 'condo' }, 'two_addresses'],
@@ -119,6 +123,16 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     const result = await Agent.applyAgentTies(run([{ ...scrap, quote: 'the tenant' }, gone, { ...badRole, role: 'boss' }, good]));
     expect(result).toEqual({ tied: 1, refused: ['no_quote', 'gone', 'bad_role'], failed: 0 });
     expect(await live(good)).toBeTruthy();
+  });
+
+  test.each([
+    ['tenant', 'Grace is the owner and Marlon is the new tenant.'], ['household', 'Grace said her husband Marlon will be home.'],
+    ['household', 'Marlon, her husband, will be home.'], ['owner', 'Marlon owns the house Grace asked about.'], ['past_resident', 'Marlon moved out in September.'],
+    ['property_manager', 'The property manager is Marlon, call them first.'], ['lender', 'Marlon, loan officer at Example Bank, asked for the report.'], ['other', 'Her realtor Marlon will meet us there.'],
+  ])('writes a %s tie from "%s"', async (role, note) => {
+    const tie = { ...await pair({ note }), role, quote: note };
+    expect(await Agent.applyAgentTies(run([tie]))).toEqual({ tied: 1, refused: [], failed: 0 });
+    expect(await live(tie)).toMatchObject({ role });
   });
 
   test('an answer a person gave stands, however the ids are written', async () => {

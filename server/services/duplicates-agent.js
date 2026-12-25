@@ -7,8 +7,7 @@
  *
  * The model's word is never enough. A tie is written only when both readings agreed with high confidence (the Mac sends no
  * others) and, on the records as they are now, under lock: both exist, they share a saved address, their names differ, the
- * quoted line names one of them and says how they are related in words that fit the role, and is in their own call or lead
- * notes word for word, and no person has answered the pair (home-people.js).
+ * quoted line is in their own call or lead notes word for word and calls that person by name what the tie says they are, and no person has answered the pair (home-people.js).
  * It never merges, never says "same person", and never touches a contact, a bill, a visit or a permission to text.
  */
 
@@ -20,34 +19,43 @@ const { ROLES, HomePeopleError, setHomePerson } = require('./home-people');
 const AGENT = 'duplicates-agent';
 const MAX_TIES = 25;
 const MIN_QUOTE = 15;
-// The quote has to say who they are to each other, in words that fit the role: a true line about spiders proves nothing.
-const FAMILY = /\b(wife|husband|spouse|partner|fianc\w*|girlfriend|boyfriend|mother|father|mom|dad|parents?|son|daughter|brother|sister|roommate)\b/i;
-const TENANT = /\b(tenants?|renters?|rents|renting)\b/i;
-const OWNER = /\b(landlord|owners?|owns)\b/i;
-const ROLE_WORDS = {
-  household: FAMILY, owner: OWNER, tenant: TENANT,
-  property_manager: /\bproperty manage\w*/i, realtor: /\b(realtor|agent|broker|buyers?|sellers?)\b/i, lender: /\b(lender|loan|mortgage|bank)\b/i,
-  past_resident: /\b(moved|former|previous|past|sold|new (tenant|owner)|used to live)\b/i,
-};
-// A line with both an owner and a tenant does not say which of the two is which.
-const fitsRole = (words, role) => (role === 'other' ? Object.values(ROLE_WORDS).some((said) => said.test(words))
-  : ROLE_WORDS[role].test(words) && !(['owner', 'tenant'].includes(role) && OWNER.test(words) && TENANT.test(words)));
-const NEAR = 3; // words between the name and the role word
-const NOT_SO = /\b(not|never|no longer|nor|isn't|wasn't|isn’t|wasn’t)\b/i;
-const THEIRS = new Set(['s', 'his', 'her', 'their', 'my', 'our']);
+const plain = (text) => String(text || '').replace(/\s+/g, ' ').trim().toLowerCase();
 
-// "the tenant Marlon" and "Marlon, the new tenant" say it; "Marlon's tenant", "Marlon called about his tenant"
-// and "Grace, the tenant, called Marlon" do not. A guard only: two blind readings already agreed on who is who.
-function saysItOf(words, person, other, role) {
-  const said = words.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const placesOf = ({ first_name: name }) => said.flatMap((word, at) => (plain(name).split(' ').includes(word) ? [at] : []));
-  const others = placesOf(other);
-  return placesOf(person).some((at) => said.some((_word, i) => {
-    const far = Math.abs(i - at);
-    if (!far || far > NEAR || !fitsRole(said.slice(i, i + 2).join(' '), role)) return false;
-    if (others.some((place) => Math.abs(i - place) <= far)) return false;
-    return i < at || !said.slice(at, i + 1).some((between) => THEIRS.has(between));
-  }));
+// What a line must call the person, right beside their first name: "the tenant Marlon", "Marlon, the new tenant". A line that
+// says it any other way is left for a person. A guard only: two blind readings already agreed on who is who.
+const NOW = '(?<!former |previous |past |prior |old |ex )';
+const ROLE_WORDS = {
+  household: 'wife|husband|spouse|partner|fianc\\S*|girlfriend|boyfriend|mother|father|mom|dad|son|daughter|brother|sister|roommate',
+  owner: `${NOW}(?:landlord|homeowner|owner)|owns`,
+  tenant: `${NOW}(?:tenant|renter)|rents|is renting`,
+  property_manager: 'property manager', realtor: 'realtor|real estate agent|listing agent|broker', lender: 'lender|loan officer|loan processor|mortgage officer',
+  past_resident: '(?:former|previous|past|prior) (?:tenant|renter|owner|resident)|moved out|used to live',
+};
+const NAME_FIRST = '(?:(?:is|was|who|the|a|an|new|current|has|had|already) )*';
+const ROLE_FIRST = '(?:(?:is|named|the|mr|mrs|ms) )*';
+const NOT_SO = /\b(not|never|no longer|nor|isn't|wasn't|isn’t|wasn’t)\b/i;
+
+const wordsOf = (text) => plain(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ');
+const firstNameOf = (person) => wordsOf(person.first_name).split(' ')[0];
+
+// One sentence calls this person that. "Marlon's tenant" says it of somebody else.
+function callsThem(sentence, person, role) {
+  const name = firstNameOf(person);
+  if (!name) return false;
+  const said = role === 'other' ? Object.values(ROLE_WORDS).join('|') : ROLE_WORDS[role];
+  const theirs = role === 'household' ? '(?:his |her |their )?' : '';
+  return new RegExp(`(?:^| )(?:${name} (?!s )${NAME_FIRST}${theirs}(?:${said})|(?:${said}) ${ROLE_FIRST}${name}(?! s(?: |$)))(?= |$)`, 'u').test(` ${wordsOf(sentence)} `);
+}
+
+// The line ties the two together: it calls one of them that (for a role, the person who has it), and the other is named in
+// it too or is the customer whose note this is.
+function backs(words, noteOf, people, { personId, role }) {
+  const names = (person) => ` ${wordsOf(words)} `.includes(` ${firstNameOf(person)} `);
+  return people.some((person) => {
+    if (role !== 'household' && person.id !== personId) return false;
+    const other = people.find(({ id }) => id !== person.id);
+    return (other.id === noteOf || (firstNameOf(other) && names(other))) && words.split(/[.!?;]/).some((sentence) => callsThem(sentence, person, role));
+  });
 }
 
 // The line is in the note, and nothing from the start of its sentence denies it.
@@ -63,7 +71,6 @@ const NOTES = [
   { table: 'leads', columns: ['transcript_summary', 'lead_synopsis'] },
 ];
 
-const plain = (text) => String(text || '').replace(/\s+/g, ' ').trim().toLowerCase();
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const refuse = (code, message) => { throw new HomePeopleError(code, message); };
 // Lower case, as the database keeps them: a pair's own answer is looked up by the two ids in order.
@@ -76,17 +83,13 @@ async function latestAgentRun(since, conn = db) {
   return row ? { ranAt: row.created_at, ...row.metadata.run } : null;
 }
 
-// Word for word, in the two customers' own notes. The line names the person who has the role (a line about somebody else's
-// tenant proves nothing); for two of one family, either of them.
-async function quoteBacksIt(trx, people, { personId, quote, role }) {
-  const words = plain(quote);
-  const backed = role === 'household'
-    ? people.some((person) => words.split(/[^\p{L}\p{N}]+/u).includes(plain(person.first_name)))
-    : saysItOf(words, people.find((person) => person.id === personId), people.find((person) => person.id !== personId), role);
-  if (words.length < MIN_QUOTE || !backed || !fitsRole(words, role)) return false;
+// Word for word, in the two customers' own notes, and saying how the two are related.
+async function quoteBacksIt(trx, people, tie) {
+  const words = plain(tie.quote);
+  if (words.length < MIN_QUOTE) return false;
   for (const { table, columns } of NOTES) {
-    const rows = await trx(table).whereIn('customer_id', people.map((person) => person.id)).select(columns);
-    if (rows.some((row) => columns.some((column) => saidPlainly(row[column], words)))) return true;
+    const rows = await trx(table).whereIn('customer_id', people.map((person) => person.id)).select('customer_id', ...columns);
+    if (rows.some((row) => backs(words, row.customer_id, people, tie) && columns.some((column) => saidPlainly(row[column], words)))) return true;
   }
   return false;
 }
