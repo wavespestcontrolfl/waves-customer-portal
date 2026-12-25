@@ -9,9 +9,8 @@
  *
  * Internal state for techs is a Map keyed by tech.id so updates are
  * O(1) and don't recreate the array. The exposed `techs` value is a
- * fresh array derived from the Map on each broadcast, so React.memo
- * on <TechCard> can rely on per-tech reference identity (only the
- * tech that actually changed gets a new object).
+ * fresh array derived from the Map on each broadcast; only the tech
+ * that actually changed gets a new object.
  *
  * Jobs is an array (DispatchMap iterates over it for pin rendering).
  * On dispatch:job_update we replace the matching slot in place; the
@@ -206,8 +205,7 @@ export function useDispatchBoard() {
   const applyTechStatus = useCallback((payload) => {
     if (!payload || !payload.tech_id) return;
     // Patch in place via a fresh Map (React notices via reference
-    // change). The tech object itself is replaced so React.memo on
-    // the matching <TechCard> sees a new prop reference.
+    // change). The tech object itself is replaced too.
     setBoardState((prevState) => {
       const prev = prevState.techsMap;
       const existing = prev.get(payload.tech_id);
@@ -572,7 +570,7 @@ export function useDispatchBoard() {
     );
   }, [techsMap]);
 
-  // Jobs lookup by ID, used by <TechCard> for current_job_id → address.
+  // Jobs lookup by ID, for a tech's current_job_id → address.
   const jobsById = useMemo(() => {
     const m = new Map();
     for (const j of jobs) m.set(j.id, j);
