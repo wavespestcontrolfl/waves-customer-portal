@@ -166,9 +166,11 @@ async function confirmationSent(conn, { id, callId }) {
   if (!commitment || !call || commitment.human_state) return false;
   const proof = await resolveFulfillment(conn, { ...commitment, kind: 'send_appointment_confirmation' }, call);
   if (!proof) return false;
-  // With PROMISE_EVIDENCE_CLOSE off the ledger also answers with a text still waiting to go out: only a sent one counts here.
+  // With PROMISE_EVIDENCE_CLOSE off the ledger also answers with a text still waiting to go out, or one to another customer on
+  // the same phone: only this customer's sent text counts here.
   if (proof.record_type !== 'sms_log') return true;
-  return Boolean(await conn('sms_log').where({ id: proof.record_id }).whereIn('status', ['sent', 'delivered']).first('id'));
+  if (!call.customer_id) return false;
+  return Boolean(await conn('sms_log').where({ id: proof.record_id, customer_id: call.customer_id }).whereIn('status', ['sent', 'delivered']).first('id'));
 }
 
 async function withoutConfirmationTexts(conn, open, { forTechnician }) {

@@ -9,7 +9,7 @@ const { doOnSiteRows } = require('../services/visit-do-on-site');
 const { RENTER_VISIT_NOTE } = require('../services/call-renter-booking');
 
 const said = (extraction, extra = {}) => ({ extraction, mayShow: () => true, ...extra });
-const SMELL = { service_request: { pests_observed: [{ pest_type: 'rat', location_on_property: 'Strongest near the master bedroom, attic or wall' }] } };
+const SMELL = { service_request: { pests_observed: [{ pest_type: 'rodents_rats', location_on_property: 'Strongest near the master bedroom, attic or wall' }] } };
 const dead = (extra = {}) => ({ service_type: 'Dead Rodent Removal', estimated_price: null, notes: 'Booked via phone call.', ...extra });
 const labels = (rows) => rows.map((row) => row.label);
 
@@ -56,6 +56,13 @@ test('a landlord who pays is named by role, never by name or phone, and one who 
 test('a place the screens refuse, or one the Why line already says, is left out', () => {
   expect(labels(doOnSiteRows(dead(), said(SMELL, { mayShow: () => false })))).not.toContain('Where');
   expect(labels(doOnSiteRows(dead(), said(SMELL, { why: 'Dead rat smell, strongest near the master bedroom, attic or wall.' })))).not.toContain('Where');
+});
+
+test('another pest on the same call never gives the place', () => {
+  const ants = { pest_type: 'ants_general', location_on_property: 'Kitchen counter' };
+  const where = (pests_observed) => doOnSiteRows(dead(), said({ service_request: { pests_observed } })).find((row) => row.label === 'Where')?.text;
+  expect(where([ants, { pest_type: 'rodents_rats', location_on_property: 'Attic' }])).toBe('Attic');
+  expect(where([ants, { location_on_property: 'Garage' }])).toBeUndefined();
 });
 
 test('only the staff brief reads it', () => {

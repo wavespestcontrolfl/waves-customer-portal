@@ -28,9 +28,10 @@ function approvalRow(svc, x) {
 
 const plain = (text) => String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
-// The first place the caller named, unless the visit's Why already says it.
+// The place the caller gave for the rodent, unless the visit's Why already says it. Another pest's place is never shown.
+const RODENT_RE = /rodent|\brats?\b|mouse|mice/i;
 function placeRow(x, { mayShow, why }) {
-  const places = (x.service_request?.pests_observed || []).map((p) => String(p?.location_on_property || '').replace(/\s+/g, ' ').trim());
+  const places = (x.service_request?.pests_observed || []).filter((p) => RODENT_RE.test(String(p?.pest_type || '').replace(/_/g, ' '))).map((p) => String(p?.location_on_property || '').replace(/\s+/g, ' ').trim());
   const place = places.find((text) => text && text.length <= MAX_PLACE_CHARS && mayShow(text));
   return place && !plain(why).includes(plain(place)) ? { label: 'Where', text: place } : null;
 }

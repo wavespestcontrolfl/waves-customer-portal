@@ -606,11 +606,11 @@ describe('a promised confirmation text (owner 2026-12-24)', () => {
   const PROMISE = 'Agent will send an SMS appointment confirmation';
   const TEXT = { kind: 'sms_sent', record_type: 'sms_log', record_id: 's1' };
   const row = (description, extra = {}) => ({ id: ID(1), call_log_id: ID(50), description, call_started_at: '2026-12-24T20:10:00Z', ...extra });
-  const listed = async (description, { stored = {}, proof = null, textStatus = 'delivered', ...opts } = {}) => {
+  const listed = async (description, { stored = {}, proof = null, textStatus = 'delivered', textCustomer = 'cust-1', ...opts } = {}) => {
     CallCommitments.listOpenCommitments.mockResolvedValue([row(description)]);
     SmsActions.listSmsCommitments.mockResolvedValue([]);
     if (proof instanceof Error) CallCommitments.resolveFulfillment.mockRejectedValue(proof); else CallCommitments.resolveFulfillment.mockResolvedValue(proof);
-    const db = (table) => (table === 'sms_log' ? { where: () => ({ whereIn: (_c, ok) => ({ first: async () => (ok.includes(textStatus) ? { id: 's1' } : undefined) }) }) } : { ...LIST_DB(table), where: () => ({ first: async () => (table === 'call_commitments' ? { id: ID(1), kind: 'other', party: 'waves', ...stored } : { id: ID(50) }) }) });
+    const db = (table) => (table === 'sms_log' ? { where: (by) => ({ whereIn: (_c, ok) => ({ first: async () => (ok.includes(textStatus) && by.customer_id === textCustomer ? { id: 's1' } : undefined) }) }) } : { ...LIST_DB(table), where: () => ({ first: async () => (table === 'call_commitments' ? { id: ID(1), kind: 'other', party: 'waves', ...stored } : { id: ID(50), customer_id: 'cust-1' }) }) });
     return (await VisitPromises.loadVisitPromises(db, { customerId: 'cust-1', ...opts })).promises;
   };
 
@@ -622,7 +622,7 @@ describe('a promised confirmation text (owner 2026-12-24)', () => {
 
   test('the office stops seeing it once the text is on record, judged as an appointment confirmation', async () => {
     expect(await listed(PROMISE, { proof: TEXT })).toEqual([]);
-    expect(CallCommitments.resolveFulfillment).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ kind: 'send_appointment_confirmation' }), { id: ID(50) });
+    expect(CallCommitments.resolveFulfillment).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ kind: 'send_appointment_confirmation' }), { id: ID(50), customer_id: 'cust-1' });
   });
 
   test('the office keeps it while it is unsent, unreadable, or reopened by a person, and never gets the call id', async () => {
@@ -631,6 +631,8 @@ describe('a promised confirmation text (owner 2026-12-24)', () => {
     expect(await listed(PROMISE, { proof: new Error('down') })).toEqual(shown);
     // A text held for quiet hours is a hint, not a sent text.
     expect(await listed(PROMISE, { proof: TEXT, textStatus: 'scheduled' })).toEqual(shown);
+    // Another customer who shares the phone got one.
+    expect(await listed(PROMISE, { proof: TEXT, textCustomer: 'cust-2' })).toEqual(shown);
     expect(await listed(PROMISE, { proof: { kind: 'email_sent', record_type: 'email_message', record_id: 'm1' } })).toEqual([]);
     const kept = await listed(PROMISE, { proof: TEXT, stored: { human_state: 'confirmed' } });
     expect(kept).toEqual(shown);
