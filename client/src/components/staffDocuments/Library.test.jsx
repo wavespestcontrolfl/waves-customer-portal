@@ -146,8 +146,8 @@ test('historical form records remain readable and exportable with editing disabl
   fireEvent.change(screen.getByLabelText('Saved records'), { target: { value: 'record' } });
   expect(screen.getByLabelText('Evidence')).toHaveValue('QA evidence');
   expect(screen.getByLabelText('Evidence')).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Export record PDF' })).toBeEnabled();
-  expect(screen.queryByRole('button', { name: 'Complete record' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Record PDF' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: 'Complete' })).not.toBeInTheDocument();
 });
 
 test('draft PDF export uses the selected effective time and exact reviewed wording', async () => {
@@ -167,8 +167,8 @@ test('admins can save an assigned record but only its owner can complete it', ()
   const detail = draft(); detail.document.staff_kind = 'form'; detail.rendered.kind = 'form'; detail.version.content_hash = 'issued'; detail.current_version_id = 'v1';
   render(<DocumentReader {...props(detail)} people={[{ id: 'tech', name: 'QA Staff' }, { id: 'other', name: 'QA Other' }]} />);
   fireEvent.change(screen.getByLabelText('Record owner'), { target: { value: 'other' } });
-  expect(screen.getByRole('button', { name: 'Save open record' })).toBeEnabled();
-  expect(screen.getByRole('button', { name: 'Complete record' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Complete' })).toBeDisabled();
   expect(screen.getByText('The assigned owner must complete this record.')).toBeInTheDocument();
 });
 
@@ -178,7 +178,7 @@ test('admin-only records offer only administrators as owners', () => {
   render(<DocumentReader {...props(detail)} people={[{ id: 'tech', name: 'QA Admin', role: 'admin' }, { id: 'other', name: 'QA Technician', role: 'technician' }]} />);
   const owners = screen.getByLabelText('Record owner');
   expect(Array.from(owners.options, option => option.value)).toEqual(['tech']);
-  expect(screen.getByRole('button', { name: 'Complete record' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Complete' })).toBeEnabled();
 });
 
 test('an admin can mark the document required at onboarding, and the page reloads', async () => {
