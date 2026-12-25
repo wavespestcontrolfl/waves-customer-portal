@@ -312,19 +312,19 @@ postgres('neighborhood gate codes from a visit', () => {
       expect((await loadFailingCodes(trx)).map((bell) => bell.id)).not.toContain(id);
     });
 
-    test('two services at one stop are one visit: one answer, and no alert', async () => {
+    test('two services for one customer on one day are one stop: one answer, and no alert; another day is a new one', async () => {
       const n = await neighborhood('Cypress Row');
       const id = await entry(n, { code: '6565' });
       const first = await visit(n);
-      const [group] = await trx('service_visits').insert({ customer_id: first.customer_id, scheduled_date: TODAY, stop_base_key: `fixture-${first.id}`, created_by: 'test' }).returning('id');
       const [second] = await trx('scheduled_services').insert({
         customer_id: first.customer_id, property_id: first.property_id, technician_id: tech.id, scheduled_date: TODAY, service_type: 'Lawn Care', status: 'confirmed',
       }).returning('*');
-      await trx('scheduled_services').whereIn('id', [first.id, second.id]).update({ visit_id: group.id });
       await wrong(first.id, id);
       expect((await neighborhoodGateEntriesForVisits(trx, [second])).get(second.id)[0].failed_here).toBe(true);
       await wrong(second.id, id);
       expect((await loadFailingCodes(trx)).map((bell) => bell.id)).not.toContain(id);
+      await trx('scheduled_services').where({ id: first.id }).update({ scheduled_date: etDateString(addETDays(new Date(), -1)) });
+      expect((await loadFailingCodes(trx)).map((bell) => bell.id)).toContain(id);
     });
 
     test('one failure after the office confirmed a code does not ring again', async () => {
