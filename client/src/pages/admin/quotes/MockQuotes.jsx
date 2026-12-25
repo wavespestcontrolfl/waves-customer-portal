@@ -1,5 +1,6 @@
 // MOCKUP ONLY: made-up people and numbers.
 import { useState } from "react";
+import ActionSlider from "../../../components/admin/ActionSlider";
 import LeadSourceCell from "../../../components/admin/LeadSourceCell";
 import SliderCard from "../../../components/dashboard/SliderCard";
 import { GmailMark, MapsMark, PhoneMark } from "../../../components/admin/brandMarks";
@@ -24,12 +25,12 @@ const SLIDES = [
   { name: "services pest lawn rodent", say: "Pest Control wins 68%", whole: 100, rows: [row("Pest Control", 68, CHART_BAR, "68% of 100"), row("Lawn Care", 56, CHART_BAR_SOFT, "56% of 50"), row("Rodent", 52, CHART_BAR_SOFT, "52% of 29")] },
 ];
 const PEOPLE = [
-  ["Sample Person A", "New", "Pest Control", null, "Asked 12 minutes ago", "google_business", "Google Business Profile"],
-  ["Sample Person B", "Contacted", "Lawn Care", "Draft, $89 a month", "Called this morning", "website", "Website"],
-  ["Sample Person C", "Sent", "Pest Control", "$64 a month", "Opened yesterday", "referral", "Referral"],
-  ["Sample Person D", "Sent", "Rodent", "$425 one time", "Not opened, sent 4 days ago", "website", "Website"],
-  ["Sample Person E", "New", "Mosquito", null, "Asked yesterday", "google_ads", "Google Ads"],
-  ["Sample Person F", "Sent", "Pest Control + Lawn Care", "$148 a month", "Opened 3 times", "google_business", "Google Business Profile"],
+  ["Sample Person A", "New", "Pest Control", null, "Asked Dec 25, 6:18 PM", "google_business", "Google Business Profile"],
+  ["Sample Person B", "Contacted", "Lawn Care", "Draft, $89 a month", "Called Dec 25, 9:42 AM", "website", "Website"],
+  ["Sample Person C", "Sent", "Pest Control", "$64 a month", "Opened Dec 24, 3:05 PM", "referral", "Referral"],
+  ["Sample Person D", "Sent", "Rodent", "$425 one time", "Sent Dec 21, 11:30 AM, not opened", "website", "Website"],
+  ["Sample Person E", "New", "Mosquito", null, "Asked Dec 24, 1:12 PM", "google_ads", "Google Ads"],
+  ["Sample Person F", "Sent", "Pest + Lawn Care", "$148 a month", "Opened 3 times, last Dec 25, 4:50 PM", "google_business", "Google Business Profile"],
 ];
 const ICE = "!rounded-[10px] !border-[var(--waves-ice-border)] !bg-[var(--waves-ice)] font-medium !text-[var(--waves-navy)]";
 const Stage = ({ name, stage }) => <Select className={ICE} aria-label={`Stage for ${name}`} defaultValue={stage}>{["New", "Contacted", "Sent", "Won", "Lost"].map((s) => <option key={s}>{s}</option>)}</Select>;
@@ -47,21 +48,15 @@ export function MockDashboard() {
   );
 }
 const NEXT = ["Call", "Send", "Text", "Call", "Call", "Book"];
-function Opened() {
-  const line = (Mark, words) => <div className="flex items-center gap-2 text-14 text-ink-primary"><Mark size={20} />{words}</div>;
-  return (
-    <div className="mt-2 grid gap-3">
-      <div className="grid grid-cols-3 gap-2 md:flex">{["Call", "Text", "Edit", "Book", "Link", "History"].map((w) => <Button key={w} variant="primary">{w}</Button>)}</div>
-      <div className="grid gap-2">{line(PhoneMark, "(941) 555-0100")}{line(GmailMark, "sample@example.com")}{line(MapsMark, "100 Example St, Bradenton")}</div>
-    </div>
-  );
-}
+const line = (Mark, words) => <div className="flex items-center gap-2 text-14 font-normal text-ink-primary"><Mark size={20} />{words}</div>;
+const Contact = () => <div className="grid gap-2 py-1 md:col-span-full">{line(PhoneMark, "(941) 555-0100")}{line(GmailMark, "sample@example.com")}{line(MapsMark, "100 Example St, Bradenton")}</div>;
+const Actions = () => <ActionSlider className="mt-3" label="Actions for Sample Person B" actions={["Call", "Text", "Edit", "Book", "Link", "History"].map((w) => ({ key: w, label: w }))} />;
 export default function MockQuotes() {
   const [q, setQ] = useState("");
   return (
-    <div className="grid gap-3">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
       <SearchInput value={q} onChange={(e) => setQ(e.target.value)} />
-      <Card className="p-0">
+      <Card className="min-w-0 p-0">
         {PEOPLE.map(([name, stage, service, price, last, kind, label], i) => (
           <div key={name} className={`px-4 py-3 ${i ? "border-t border-hairline border-zinc-200" : ""}`}>
             <div className="grid gap-1 md:grid-cols-[1.1fr_1.3fr_1fr_1.2fr_140px_90px] md:items-center md:gap-4">
@@ -69,13 +64,15 @@ export default function MockQuotes() {
                 <span className="flex items-center gap-2 text-16 font-semibold text-[var(--waves-navy)]">{name}{i === 0 && <Badge tone="alert">Urgent</Badge>}</span>
                 <span className="w-[130px] shrink-0 md:hidden"><Stage name={name} stage={stage} /></span>
               </div>
+              {i === 1 && <div className="md:hidden"><Contact /></div>}
               <div className="text-14"><span className="font-medium text-ink-primary">{service}</span>{price && <span className="u-nums font-semibold text-ink-primary">{`, ${price}`}</span>}</div>
               <div className="text-14 text-ink-secondary">{last}</div>
               <div className="flex items-center justify-between gap-2 text-14 text-ink-secondary"><LeadSourceCell compact evidence={{ kind, label }} /><span className="w-[84px] md:hidden"><Button variant="primary" className="w-full">{NEXT[i]}</Button></span></div>
               <span className="hidden md:block"><Stage name={name} stage={stage} /></span>
               <span className="hidden md:block"><Button variant="primary" className="w-full">{NEXT[i]}</Button></span>
+              {i === 1 && <div className="hidden md:col-span-full md:block"><Contact /></div>}
             </div>
-            {i === 1 && <Opened />}
+            {i === 1 && <Actions />}
           </div>
         ))}
       </Card>
