@@ -96,6 +96,7 @@ async function activeSince(conn, ids, since) {
   const { rows } = await conn.raw(`SELECT DISTINCT customer_id AS id FROM (
       SELECT customer_id, created_at FROM call_log WHERE direction = 'inbound'
       UNION ALL SELECT customer_id, last_inbound_at FROM conversations UNION ALL SELECT customer_id, created_at FROM leads
+        WHERE deleted_at IS NULL AND lead_type IS DISTINCT FROM 'tech_spot_flag'
       UNION ALL SELECT customer_id, received_at FROM emails WHERE from_address NOT ILIKE '%@wavespestcontrol.com'
       UNION ALL SELECT customer_id, created_at FROM scheduled_services
         WHERE COALESCE(recurring_parent_id, parent_service_id, followup_source_service_id, rides_parent_id) IS NULL

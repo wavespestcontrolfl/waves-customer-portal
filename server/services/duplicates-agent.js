@@ -27,11 +27,11 @@ const NOW = '(?<!former |previous |past |prior |old |ex )';
 const ROLE_WORDS = {
   household: 'wife|husband|spouse|partner|fianc\\S*|girlfriend|boyfriend|mother|father|mom|dad|son|daughter|brother|sister|roommate',
   owner: `${NOW}(?:landlord|homeowner|owner)|owns`,
-  tenant: `${NOW}(?:tenant|renter)|rents|is renting`,
+  tenant: `${NOW}(?:tenant|renter)|rents from|is renting from`,
   property_manager: 'property manager', realtor: 'realtor|real estate agent|listing agent|broker', lender: 'lender|loan officer|loan processor|mortgage officer',
-  past_resident: '(?:former|previous|past|prior) (?:tenant|renter|owner|resident)|moved out|used to live',
+  past_resident: '(?:former|previous|past|prior) (?:tenant|renter|owner|resident)|(?:(?:has|already) )*moved out|used to live',
 };
-const NAME_FIRST = '(?:(?:,|is|who|the|a|an|new|current|has|already) )*';
+const NAME_FIRST = '(?:(?:,|is|who|the|a|an|new|current) )*';
 const ROLE_FIRST = '(?:(?:is|named|the|mr|mrs|ms) )*';
 const NOT_SO = /\b(not|never|no longer|nor|isn't|wasn't|isn’t|wasn’t)\b/i;
 
@@ -68,8 +68,8 @@ function backs(sentences, noteOf, people, { personId, role }) {
 }
 
 const NOTES = [
-  { table: 'call_log', columns: ['call_summary', 'ai_summary', 'lead_synopsis'] },
-  { table: 'leads', columns: ['transcript_summary', 'lead_synopsis'] },
+  { table: 'call_log', live: {}, columns: ['call_summary', 'ai_summary', 'lead_synopsis'] },
+  { table: 'leads', live: { deleted_at: null }, columns: ['transcript_summary', 'lead_synopsis'] },
 ];
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -88,8 +88,8 @@ async function latestAgentRun(since, conn = db) {
 async function quoteBacksIt(trx, people, tie) {
   const words = plain(tie.quote);
   if (words.length < MIN_QUOTE) return false;
-  for (const { table, columns } of NOTES) {
-    const rows = await trx(table).whereIn('customer_id', people.map((person) => person.id)).select('customer_id', ...columns);
+  for (const { table, live, columns } of NOTES) {
+    const rows = await trx(table).whereIn('customer_id', people.map((person) => person.id)).where(live).select('customer_id', ...columns);
     if (rows.some((row) => columns.some((column) => backs(sentencesOf(row[column], words), row.customer_id, people, tie)))) return true;
   }
   return false;

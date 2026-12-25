@@ -103,6 +103,8 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     ['two apartments have no unit saved', { propertyType: 'apartment' }, 'two_addresses'],
     ['two units of a small building have no unit saved', { propertyType: 'multi_family' }, 'two_addresses'],
     ['a comma stands between the other one\'s role and the name', { note: 'Grace is the tenant, Marlon is the owner.', quote: 'Grace is the tenant, Marlon is the owner.' }, 'no_quote'],
+    ['the person is the one with a tenant', { note: 'Marlon has a new tenant named Grace.', quote: 'Marlon has a new tenant named Grace.' }, 'no_quote'],
+    ['the person rents it out', { note: 'Marlon rents to Grace since May.', quote: 'Marlon rents to Grace since May.' }, 'no_quote'],
     ['the line says what they were', { note: 'Marlon was the tenant before moving out.', quote: 'Marlon was the tenant before moving out.' }, 'no_quote'],
     ['the saved address has no street', { streets: ['', ''] }, 'two_addresses'],
     ['the line gives them a tenant of their own', { note: 'Marlon called about his tenant.', quote: 'Marlon called about his tenant.' }, 'no_quote'],
@@ -139,6 +141,16 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     const tie = { ...await pair({ note }), role, quote: note };
     expect(await Agent.applyAgentTies(run([tie]))).toEqual({ tied: 1, refused: [], failed: 0 });
     expect(await live(tie)).toMatchObject({ role });
+  });
+
+  test('a deleted lead is no proof', async () => {
+    const tie = { ...await pair({ note: null }), quote: 'The tenant Marlon lets us in.' };
+    const [lead] = await db('leads').insert({ customer_id: tie.homeId, first_name: 'Grace', phone: '+15555570001', lead_synopsis: tie.quote, deleted_at: new Date() }).returning('id');
+    const first = await Agent.applyAgentTies(run([tie]));
+    await db('leads').where({ id: lead.id }).update({ deleted_at: null });
+    const second = await Agent.applyAgentTies(run([tie]));
+    await db('leads').where({ id: lead.id }).del();
+    expect([first.tied, second.tied]).toEqual([0, 1]);
   });
 
   test('an answer a person gave stands, however the ids are written', async () => {
