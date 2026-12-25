@@ -37,6 +37,8 @@ const MIGRATED_ADMIN_FILES = [
   'components/protocols/FieldSheets.jsx',
   'components/protocols/IdentifySheet.jsx',
   'components/protocols/LawnGuide.jsx',
+  'components/protocols/MixGuides.jsx',
+  'components/protocols/MixSheet.jsx',
   'components/protocols/PestIdList.jsx',
   'components/protocols/PestPhotoForm.jsx',
   'components/protocols/PestPhotoLibrary.jsx',
