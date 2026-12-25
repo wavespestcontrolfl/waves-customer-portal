@@ -1,18 +1,12 @@
-import { useEffect, useState } from "react";
-import { adminFetch } from "../../utils/admin-fetch";
-import { dayScriptApplies, ASKED_TIME_LABEL } from "./dayOnlyPromise";
-import { AskedTimeBoxLegacy } from "./DayOnlyPromiseLegacy";
-import { isCollectivePreview } from "./seriesMove";
-import { Checkbox, Field, Select } from "../ui";
+// The move controls of Edit appointment and Reschedule (owner 2026-12-24, "less is more"): the lock switch, then whether this
+// move texts the customer. While GATE_SAVE_TIME_PROMISE_GUARD is on (`saveTimePromiseGuard` on the row) the text choice starts
+// empty and the save waits for it, so a move never goes out untold by accident.
+import AutoDispatchLockSwitch from "./AutoDispatchLockSwitch";
 
-const MOVE_CHOICES = [
-  { value: "none", label: "Don\u2019t text \u2014 I already told them", hint: "Skips the move text. Day-before reminder still goes out." },
-  { value: "agreed_time", label: "Text the agreed time & lock it", hint: "Includes this arrival window and locks this visit from auto-dispatch." },
-  { value: "day_only", label: "Text the day only (flexible window)", hint: "Tells the customer we\u2019ll text their arrival window the day before." },
+const TEXT_CHOICES = [
+  { value: "sms", label: "Text customer" },
+  { value: "none", label: "Don\u2019t text" },
 ];
-
-const DAY_OVERRIDE_HINT = "Visit is today, tomorrow, or on the same day, so the text will include the arrival window.";
-const PICK_PROMPT = "Select one option above before saving.";
 
 export function moveTimePromiseBlocked({ service, moveNotifyOffered, picked }) {
   return service?.saveTimePromiseGuard === true && Boolean(moveNotifyOffered) && !picked;
@@ -35,317 +29,33 @@ export function submitRescheduleBlocked(alreadySending, service, picked) {
   return Boolean(alreadySending) || rescheduleTimePromiseBlocked({ service, picked });
 }
 
-function firstWord(name) {
-  return String(name || "").trim().split(/\s+/)[0] || "";
-}
-
-function sliceStr(val, len) {
-  return val ? String(val).slice(0, len) : "";
-}
-
-function buildPreviewPayload(mode, choice, slot = {}, ctx = {}) {
-  const s = slot || {};
-  const c = ctx || {};
-  return {
-    kind: mode,
-    serviceId: c.serviceId || null,
-    customerId: c.customerId || null,
-    firstName: c.firstName || "",
-    serviceType: c.serviceType || "", comboMove: c.comboMove || undefined,
-    date: sliceStr(s.date, 10),
-    originalDate: sliceStr(s.originalDate, 10) || undefined,
-    windowStart: sliceStr(s.start, 5),
-    timePromiseMode: choice === "agreed_time" ? "agreed_time" : "day_only",
-    reminder24hOn: s.reminder24hOn,
-  };
-}
-
-function useSmsPreview(enabled, payload) {
-  const [state, setState] = useState({ body: null, disabled: false, loading: false });
-  const key = enabled && payload.date && payload.windowStart ? JSON.stringify(payload) : "";
-
-  useEffect(() => {
-    if (!key) {
-      setState({ body: null, disabled: false, loading: false });
-      return undefined;
-    }
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      setState((prev) => ({ ...prev, loading: true }));
-      adminFetch("/admin/schedule/sms-preview", { method: "POST", body: key })
-        .then((res) => !cancelled && setState({ body: res?.body || null, disabled: res?.disabled === true, loading: false }))
-        .catch(() => !cancelled && setState({ body: null, disabled: false, loading: false }));
-    }, 120);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [key]);
-
-  return state;
-}
-
-function ChoiceRow({ idPrefix, opt, selected, disabled, note, onSelect }) {
+export default function MoveNotificationSection({
+  service, notificationType, setNotificationType, locked, setLocked, disabled, picked = true, onPicked = null,
+}) {
+  const waiting = service?.saveTimePromiseGuard === true && !picked;
   return (
-    <label
-      htmlFor={`${idPrefix}-${opt.value}`}
-      className={`flex items-start gap-2.5 rounded-[14px] border border-solid px-3 py-2.5 min-h-12 text-14
-        ${selected ? "border-[var(--waves-ocean)] bg-[var(--waves-ice)]" : "border-[var(--border-default)] bg-[var(--surface-primary)]"}
-        ${disabled ? "cursor-default" : "cursor-pointer"}`}
-    >
-      <input
-        id={`${idPrefix}-${opt.value}`}
-        type="radio"
-        name={`${idPrefix}-choice`}
-        value={opt.value}
-        checked={selected}
-        disabled={disabled}
-        onChange={onSelect}
-        className="mt-0.5 h-[18px] w-[18px] shrink-0 accent-[var(--waves-ocean)]"
-      />
-      <span className="min-w-0 [overflow-wrap:anywhere]">
-        <span className="block font-semibold text-[color:var(--text-primary)]">{opt.label}</span>
-        <span className="block mt-0.5 text-ink-secondary leading-snug">{note}</span>
-      </span>
-    </label>
-  );
-}
-
-function PreviewBox({ idPrefix, loading, body, disabled = false, label = "Outgoing text preview" }) {
-  let content = "Pick a date and time to preview the outgoing text.";
-  if (loading) content = "Loading exact text...";
-  else if (body) content = <span className="whitespace-pre-line text-[color:var(--text-primary)]">{body}</span>;
-  else if (disabled) content = "No outgoing text will send because this SMS template is disabled.";
-  return (
-    <div
-      data-testid={`${idPrefix}-preview`}
-      className="mt-3 rounded-[14px] border border-solid border-[var(--border-default)] bg-[var(--surface-primary)] px-3 py-2.5 text-14 leading-normal text-ink-secondary [overflow-wrap:anywhere]"
-    >
-      <div className="mb-1 font-semibold text-[color:var(--waves-ocean)]">
-        {label}
+    <div>
+      <AutoDispatchLockSwitch checked={locked} onChange={setLocked} disabled={disabled} />
+      <div role="group" aria-label="Text the customer about this move" className="mb-3.5 grid grid-cols-2 gap-2">
+        {TEXT_CHOICES.map(({ value, label }) => {
+          const selected = !waiting && notificationType === value;
+          return (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={selected}
+              disabled={disabled}
+              onClick={() => { setNotificationType(value); onPicked?.(); }}
+              className={`min-h-12 rounded-[14px] border border-solid px-3 py-2 text-16 font-semibold text-[color:var(--text-primary)] disabled:opacity-50
+                ${selected ? "border-[var(--waves-ocean)] bg-[var(--waves-ice)]" : "border-[var(--border-default)] bg-[var(--surface-primary)]"}`}
+            >
+              {label}
+            </button>
+          );
+        })}
+        {waiting && <p data-testid="move-text-required" className="col-span-2 m-0 text-14 text-ink-secondary">Pick one to save.</p>}
       </div>
-      {content}
     </div>
-  );
-}
-
-function SkipTextLockRow({ idPrefix, checked, onChange, disabled }) {
-  return (
-    <label
-      htmlFor={`${idPrefix}-lock`}
-      className={`mt-2 flex min-h-12 items-center gap-2 rounded-[14px] border border-solid border-[var(--border-default)] bg-[var(--surface-primary)] px-3 py-2 text-14 text-[color:var(--text-primary)] ${disabled ? "cursor-default" : "cursor-pointer"}`}
-    >
-      <input
-        id={`${idPrefix}-lock`}
-        type="checkbox"
-        checked={Boolean(checked)}
-        disabled={disabled}
-        onChange={(e) => onChange?.(e.target.checked)}
-        className="h-[18px] w-[18px] shrink-0 accent-[var(--waves-ocean)]"
-      />
-      <span>
-        Lock this arrival window from auto-dispatch (we agreed on this time)
-      </span>
-    </label>
-  );
-}
-
-function choiceNote(opt, dayApplies) {
-  return opt.value === "day_only" && !dayApplies ? DAY_OVERRIDE_HINT : opt.hint;
-}
-
-function resolveChoiceFlags(props) {
-  const choice = props.choice;
-  return {
-    showPreview: !props.hidePreview && (choice === "agreed_time" || choice === "day_only"),
-    showSkipLock: choice === "none" && Boolean(props.onLockChange),
-    showRequired: Boolean(props.requireSelection) && !choice,
-    dayApplies: props.slot ? dayScriptApplies(props.slot) : true,
-  };
-}
-
-export default function TimePromiseChoice(props) {
-  const idPrefix = props.idPrefix || "time-promise";
-  const mode = props.mode || "move";
-  const { showPreview, showSkipLock, showRequired, dayApplies } = resolveChoiceFlags(props);
-  const preview = useSmsPreview(showPreview, buildPreviewPayload(mode, props.choice, props.slot, props.previewContext));
-
-  return (
-    <fieldset
-      data-testid={`${idPrefix}-group`}
-      className="min-w-0 mb-3.5 rounded-[14px] border border-solid border-[var(--border-default)] bg-[var(--surface-page)] p-3"
-    >
-      <legend className="px-1 text-14 font-semibold text-[color:var(--text-primary)]">Did we agree on a time? (outgoing text)</legend>
-      <div style={{ display: "grid", gap: 8, marginTop: 6 }}>
-        {MOVE_CHOICES.map((opt) => (
-          <ChoiceRow
-            key={opt.value}
-            idPrefix={idPrefix}
-            opt={opt}
-            selected={props.choice === opt.value}
-            disabled={Boolean(props.disabled)}
-            note={choiceNote(opt, dayApplies)}
-            onSelect={() => props.onChoice?.(opt.value)}
-          />
-        ))}
-      </div>
-      {showSkipLock && <SkipTextLockRow idPrefix={idPrefix} checked={props.lockChecked} onChange={props.onLockChange} disabled={props.disabled} />}
-      {showRequired && <div data-testid={`${idPrefix}-required`} className="mt-2 text-14 text-ink-secondary">{PICK_PROMPT}</div>}
-      {showPreview && <PreviewBox idPrefix={idPrefix} loading={preview.loading} body={preview.body} disabled={preview.disabled} />}
-    </fieldset>
-  );
-}
-
-function applyMoveChoice(next, setNotificationType, setCustomerAskedTime, onPicked) {
-  onPicked?.();
-  if (next === "none") {
-    setNotificationType("none");
-    setCustomerAskedTime(false);
-    return;
-  }
-  setNotificationType("sms");
-  setCustomerAskedTime(next === "agreed_time");
-}
-
-function previewContextForService(service, serviceTypeOverride) {
-  return {
-    serviceId: service.id,
-    customerId: service.customerId || service.customer_id,
-    firstName: firstWord(service.customerName),
-    serviceType: serviceTypeOverride || service.serviceType,
-  };
-}
-
-export function EditMoveNotificationSection({
-  service, form, seriesPreview, reminder24hOn, notificationType, setNotificationType,
-  customerAskedTime, setCustomerAskedTime, saving, comboMove, labelStyle, inputStyle,
-  picked = true, onPicked = null,
-}) {
-  const slot = { date: form.scheduledDate, start: form.windowStart, reminder24hOn, originalDate: service.scheduledDate };
-  if (service.saveTimePromiseGuard === true) {
-    const mode = isCollectivePreview(seriesPreview?.preview) ? "series_move" : "move";
-    const resolvedChoice = notificationType !== "sms" ? "none" : (customerAskedTime ? "agreed_time" : "day_only");
-    return (
-      <TimePromiseChoice
-        idPrefix="edit-appt-time-promise"
-        mode={mode}
-        choice={picked ? resolvedChoice : ""}
-        onChoice={(next) => applyMoveChoice(next, setNotificationType, setCustomerAskedTime, onPicked)}
-        disabled={saving}
-        slot={slot}
-        previewContext={{ ...previewContextForService(service, form.serviceType), comboMove }}
-        lockChecked={customerAskedTime}
-        onLockChange={setCustomerAskedTime}
-        requireSelection
-      />
-    );
-  }
-  return (
-    <>
-      <AskedTimeBoxLegacy id="edit-appt-asked-time" checked={customerAskedTime} onChange={setCustomerAskedTime} disabled={saving} style={{ marginBottom: 14 }} slot={slot} />
-      <div style={{ marginBottom: 14 }}>
-        <label style={labelStyle}>Client booking notifications</label>
-        <select value={notificationType} onChange={(e) => setNotificationType(e.target.value)} className="font-medium" style={inputStyle}>
-          <option value="none">Don&rsquo;t send a notification</option>
-          <option value="sms">Text message</option>
-        </select>
-        <div className="mt-1.5 text-14 text-ink-secondary">
-          This save moves the appointment. This controls the immediate reschedule text; automated reminders will follow the new appointment time.
-        </div>
-      </div>
-    </>
-  );
-}
-
-function resolveSlotInput({ seriesConfirm, option, date, start, service }) {
-  if (seriesConfirm?.body) {
-    return {
-      date: seriesConfirm.body.newDate,
-      start: seriesConfirm.body.newWindow?.start || service?.windowStart || "",
-      isSeries: isCollectivePreview(seriesConfirm.preview),
-    };
-  }
-  if (option) {
-    return { date: option.date, start: option.suggestedWindow?.start || "", isSeries: false };
-  }
-  return { date, start, isSeries: false };
-}
-
-export function RescheduleSlotPreview({
-  service, notificationType, customerAskedTime, seriesConfirm = null, option = null, date = "", start = "",
-  idPrefix = "reschedule-slot", label = "Outgoing text preview",
-}) {
-  const svc = service || {};
-  const resolved = resolveSlotInput({ seriesConfirm, option, date, start, service: svc });
-  const active = svc.saveTimePromiseGuard === true && notificationType === "sms" && Boolean(resolved.date) && Boolean(resolved.start);
-  const mode = resolved.isSeries ? "series_move" : "move";
-  const choice = customerAskedTime ? "agreed_time" : "day_only";
-  const slot = { date: resolved.date, start: resolved.start, originalDate: svc.scheduledDate, reminder24hOn: svc.reminder24hOn };
-  const preview = useSmsPreview(active, buildPreviewPayload(mode, choice, slot, previewContextForService(svc)));
-  if (!active) return null;
-  return <PreviewBox idPrefix={idPrefix} loading={preview.loading} body={preview.body} disabled={preview.disabled} label={label} />;
-}
-
-export function RescheduleNotificationSection({
-  service, notificationType, setNotificationType, customerAskedTime, setCustomerAskedTime, sending,
-  timePromise = null,
-}) {
-  if (service.saveTimePromiseGuard === true) {
-    const picked = timePromise ? timePromise.picked : true;
-    const resolvedChoice = notificationType !== "sms" ? "none" : (customerAskedTime ? "agreed_time" : "day_only");
-    return (
-      <TimePromiseChoice
-        idPrefix="reschedule-time-promise"
-        mode="move"
-        choice={picked ? resolvedChoice : ""}
-        onChoice={(next) => applyMoveChoice(next, setNotificationType, setCustomerAskedTime, timePromise?.onPicked)}
-        disabled={sending}
-        hidePreview
-        lockChecked={customerAskedTime}
-        onLockChange={setCustomerAskedTime}
-        requireSelection
-      />
-    );
-  }
-  return (
-    <>
-      <Field label="Client booking notifications" help="This controls the immediate reschedule text. Automated reminders will follow the new appointment time.">
-        <Select value={notificationType} onChange={(event) => setNotificationType(event.target.value)} disabled={sending}>
-          <option value="none">Don&rsquo;t send a notification</option>
-          <option value="sms">Text message</option>
-        </Select>
-      </Field>
-      <div>
-        <Checkbox
-          id="reschedule-asked-time"
-          label={ASKED_TIME_LABEL}
-          checked={customerAskedTime === true}
-          onChange={(event) => setCustomerAskedTime?.(event.target.checked)}
-          disabled={sending}
-        />
-      </div>
-    </>
-  );
-}
-
-// New Appointment (owner 2026-12-24): one switch. On, the visit stays at this
-// time and the confirmation text names it; off, auto-dispatch may move it.
-export function CreateTimeLockSwitch({ checked, onChange, disabled }) {
-  const on = checked === true;
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label="Lock from auto-dispatch"
-      disabled={disabled}
-      onClick={() => onChange(!on)}
-      className={`mb-3.5 flex w-full min-h-12 items-center justify-between gap-3 rounded-[14px] border border-solid px-3 py-2 text-16 font-semibold text-[color:var(--text-primary)] disabled:opacity-50
-        ${on ? "border-[var(--waves-ocean)] bg-[var(--waves-ice)]" : "border-[var(--border-default)] bg-[var(--surface-primary)]"}`}
-    >
-      <span>Lock from auto-dispatch</span>
-      <span>{on ? "On" : "Off"}</span>
-    </button>
   );
 }
 

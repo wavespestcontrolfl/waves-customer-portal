@@ -16,3 +16,9 @@ describe('autoDispatchBoxPatch (merged where the edit route builds its update)',
     expect(autoDispatchBoxPatch()).toEqual({});
   });
 });
+
+test('releaseAskedTimePatch clears the recorded ask only for an explicit true', () => {
+  const { releaseAskedTimePatch } = require('../services/auto-dispatch/staff-edit-lock');
+  expect(releaseAskedTimePatch(true)).toEqual({ customer_asked_time: null, customer_asked_time_at: null });
+  for (const value of [undefined, false, null, 'true', 1]) expect(releaseAskedTimePatch(value)).toEqual({});
+});

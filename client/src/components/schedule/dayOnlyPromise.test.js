@@ -1,71 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import {
-  ASKED_TIME_CHECKED_HINT, DAY_PROMISE_CUTOFF_HOURS, PHONE_SCRIPT_HINT, askedTimeCreateFields, askedTimeHint, askedTimeMoveFields,
-  dayScriptApplies, startsBeyondCutoff, toldBadgeText,
-} from './dayOnlyPromise';
+import { askedTimeCreateFields, toldBadgeText } from './dayOnlyPromise';
 
 describe('day-only promise words and request fields', () => {
-  // 2026-11-10 9:00 AM ET (14:00Z) is "now"; Nov is EST, so the ET wall clock is UTC-5.
-  const NOW = new Date('2026-11-10T14:00:00Z');
-  const OK = { date: '2026-11-12', start: '09:00', reminder24hOn: true };
-
-  it('the cutoff is the server\'s 24.25 hours', () => {
-    expect(DAY_PROMISE_CUTOFF_HOURS).toBe(24.25);
-  });
-
-  it('the helper line is the phone script only while the box is off, the slot is beyond the cutoff and the reminder will go out', () => {
-    expect(askedTimeHint(false, OK, NOW)).toBe(PHONE_SCRIPT_HINT);
-    expect(askedTimeHint(undefined, OK, NOW)).toBe(PHONE_SCRIPT_HINT);
-    expect(askedTimeHint(true, OK, NOW)).toBe(ASKED_TIME_CHECKED_HINT);
-    expect(PHONE_SCRIPT_HINT).toBe("Promise the day only: 'We'll text your arrival window the day before.'");
-    expect(ASKED_TIME_CHECKED_HINT).toBe('Tell the customer this time.');
-  });
-
-  it('inside the cutoff, with the reminder off, with an unknown answer, or with no slot: "Tell the customer this time."', () => {
-    // Tomorrow (Wed 11-11) always names the time, beyond the 24.25 h cutoff too (9:30 AM, 5:00 PM): the day before is today.
-    expect(askedTimeHint(false, { ...OK, date: '2026-11-11', start: '09:15' }, NOW)).toBe(ASKED_TIME_CHECKED_HINT);
-    expect(askedTimeHint(false, { ...OK, date: '2026-11-11', start: '09:30' }, NOW)).toBe(ASKED_TIME_CHECKED_HINT);
-    expect(askedTimeHint(false, { ...OK, date: '2026-11-11', start: '17:00' }, NOW)).toBe(ASKED_TIME_CHECKED_HINT);
-    // The cutoff alone: at 11:50 PM ET, 24.25 h later is 12:05 AM two days on (not beyond it; the server uses <=), 12:15 is.
-    const LATE = new Date('2026-11-11T04:50:00Z');
-    expect(askedTimeHint(false, { ...OK, date: '2026-11-12', start: '00:05' }, LATE)).toBe(ASKED_TIME_CHECKED_HINT);
-    expect(askedTimeHint(false, { ...OK, date: '2026-11-12', start: '00:15' }, LATE)).toBe(PHONE_SCRIPT_HINT);
-    expect(askedTimeHint(false, { ...OK, date: '2026-11-10', start: '15:00' }, NOW)).toBe(ASKED_TIME_CHECKED_HINT);
-    expect(askedTimeHint(false, { ...OK, reminder24hOn: false }, NOW)).toBe(ASKED_TIME_CHECKED_HINT);
-    expect(askedTimeHint(false, { ...OK, reminder24hOn: undefined }, NOW)).toBe(ASKED_TIME_CHECKED_HINT);
-    expect(askedTimeHint(false, { ...OK, reminder24hOn: null }, NOW)).toBe(ASKED_TIME_CHECKED_HINT);
-    expect(askedTimeHint(false, { ...OK, start: '' }, NOW)).toBe(ASKED_TIME_CHECKED_HINT);
-    expect(askedTimeHint(false, { ...OK, date: '' }, NOW)).toBe(ASKED_TIME_CHECKED_HINT);
-    expect(askedTimeHint(false, { ...OK, timeChosen: false }, NOW)).toBe(ASKED_TIME_CHECKED_HINT);
-    expect(askedTimeHint(false, undefined, NOW)).toBe(ASKED_TIME_CHECKED_HINT);
-    expect(startsBeyondCutoff(undefined, NOW)).toBe(false);
-    expect(dayScriptApplies(null, NOW)).toBe(false);
-  });
-
-  it('a MOVE hint follows dayOnlyMoveDecision: a same-date re-time names the window, only a change of date can be the day', () => {
-    const move = { ...OK, originalDate: '2026-11-12' }; // beyond the cutoff, reminder on, same date as the visit already has
-    expect(askedTimeHint(false, move, NOW)).toBe(ASKED_TIME_CHECKED_HINT);
-    expect(askedTimeHint(false, { ...move, originalDate: '2026-11-12T00:00:00.000Z' }, NOW)).toBe(ASKED_TIME_CHECKED_HINT);
-    expect(askedTimeHint(false, { ...move, originalDate: '2026-11-11' }, NOW)).toBe(PHONE_SCRIPT_HINT);
-    expect(askedTimeHint(false, { ...move, originalDate: undefined }, NOW)).toBe(PHONE_SCRIPT_HINT); // the booking window has none
-  });
-
-  it('the cutoff is judged on the ET wall clock across a DST change', () => {
-    // 2026-11-01 01:30 ET fell back; a visit on 11-03 at 10:00 ET from 11-02 08:00 ET is 26+ hours out (EST), beyond the cutoff.
-    expect(startsBeyondCutoff({ date: '2026-11-03', start: '10:00' }, new Date('2026-11-02T13:00:00Z'))).toBe(true);
-  });
-
   it('the create request carries customerAskedTime only when the box is checked', () => {
     expect(askedTimeCreateFields(true)).toEqual({ customerAskedTime: true });
     expect(askedTimeCreateFields(false)).toEqual({});
     expect(askedTimeCreateFields(undefined)).toEqual({});
-  });
-
-  it('a move request carries true or false when enabled, nothing otherwise', () => {
-    expect(askedTimeMoveFields(true, true)).toEqual({ customerAskedTime: true });
-    expect(askedTimeMoveFields(true, false)).toEqual({ customerAskedTime: false });
-    expect(askedTimeMoveFields(true, undefined)).toEqual({ customerAskedTime: false });
-    expect(askedTimeMoveFields(false, true)).toEqual({});
   });
 
   it('levels day / hour / none map to the badge text, from the promise not the visit\'s window', () => {

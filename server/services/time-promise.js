@@ -545,7 +545,13 @@ function isCustomerMoveSurface(options) {
 function moveIntentColumns(conn, options, { slotChanged = true, series = false, anchor = false, assessment = false } = {}) {
   if (slotChanged !== true) return {};
   const asked = moveIntentFor(options, { series, anchor, assessment });
-  return asked === undefined ? {} : intentColumns(conn, asked);
+  return { ...(asked === undefined ? {} : intentColumns(conn, asked)), ...staffLockRelease(options, { series, anchor }) };
+}
+
+/** The reschedule form's lock switch turned off (options.releaseStaffLock): the staff lock is cleared by the same UPDATE. A
+ *  series move clears it on the anchor only, the visit the office was looking at. */
+function staffLockRelease(options, { series, anchor }) {
+  return options?.releaseStaffLock === true && (!series || anchor === true) ? { auto_dispatch_locked: false } : {};
 }
 
 /** The visit's start time from its ET date and window start, or null. */

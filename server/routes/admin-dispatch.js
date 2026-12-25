@@ -7313,6 +7313,7 @@ async function planVisitMoveForStaff({ serviceId, newDate, newWindow, notifyCust
   // GATE_DAY_ONLY_PROMISE part B2/B3: the office's "customer asked for this time" (or day only) for the new slot. The rebooker writes it
   // in the same UPDATE that moves each visit (per member of a grouped stop), so it belongs to this move alone.
   rescheduleOptions.customerAskedTime = body?.customerAskedTime === true;
+  if (actor.techRole === 'admin' && body?.releaseStaffLock === true) rescheduleOptions.releaseStaffLock = true;
   rescheduleOptions.notifyRequested = notifyCustomer !== false;
   if (operationKey) rescheduleOptions.operationKey = operationKey;
   const expectVisit = body.expectVisit;
@@ -7631,6 +7632,7 @@ router.post('/:serviceId/reschedule', async (req, res, next) => {
         // GATE_DAY_ONLY_PROMISE: the office's "customer asked for this time" for the anchor's new slot, as the single move
         // passes it; the series writer records it on the anchor only.
         customerAskedTime: req.body?.customerAskedTime === true,
+        ...(req.techRole === 'admin' && req.body?.releaseStaffLock === true ? { releaseStaffLock: true } : {}),
         notifyRequested: notifyCustomer !== false,
         ...(operationKey ? { operationKey } : {}),
         // Staff surface: occupancy clashes commit with a warning instead of

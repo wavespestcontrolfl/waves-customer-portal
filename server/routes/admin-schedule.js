@@ -1,5 +1,5 @@
 const { recurringDispatchDuePatch } = require('../services/scheduling/recurring-dispatch-due');
-const { autoDispatchBoxPatch } = require('../services/auto-dispatch/staff-edit-lock');
+const { autoDispatchBoxPatch, releaseAskedTimePatch } = require('../services/auto-dispatch/staff-edit-lock');
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
@@ -15552,7 +15552,10 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       }
     }
     // A flipped "Keep auto-dispatch off this visit" box is a change in itself.
-    const updates = { ...autoDispatchBoxPatch({ now: autoDispatchLocked, was: autoDispatchLockedWas }) };
+    const updates = {
+      ...autoDispatchBoxPatch({ now: autoDispatchLocked, was: autoDispatchLockedWas }),
+      ...releaseAskedTimePatch(req.body.releaseAskedTime),
+    };
     // A catalog preset (the modal's Discount select) posts its id so the row
     // keeps the discount's identity — name on the invoice line, service
     // filters, and the catalog's own type/amount as the authority. Without

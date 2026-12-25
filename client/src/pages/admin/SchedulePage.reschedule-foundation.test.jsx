@@ -22,7 +22,7 @@ it('keeps the duration and notification choice when rescheduling through labeled
   const dialog = screen.getByRole('dialog', { name: 'Reschedule service' });
   expect(dialog).toHaveAttribute('data-ui-density', 'comfortable');
   fireEvent.change(screen.getByLabelText('Notes (optional)'), { target: { value: 'Fixture note' } });
-  expect(screen.getByLabelText('Client booking notifications')).toHaveValue('none');
+  expect(screen.getByRole('button', { name: 'Don\u2019t text' })).toHaveAttribute('aria-pressed', 'true');
   fireEvent.click(screen.getByRole('button', { name: /Pick Custom Date/ }));
   fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2035-01-03' } });
   fireEvent.change(screen.getByLabelText('Start Time'), { target: { value: '10:00' } });

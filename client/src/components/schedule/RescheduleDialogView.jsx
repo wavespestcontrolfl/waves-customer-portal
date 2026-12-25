@@ -20,8 +20,8 @@ import { formatETDateOnly } from "../../lib/timezone";
 import AvailabilityStrip, { stripCoversRouteWarning } from "./AvailabilityStrip";
 import SlotConflictNotice from "./SlotConflictNotice";
 import { seriesMoveSummary } from "./seriesMove";
-import { askedTimeHint, toldBadgeText } from "./dayOnlyPromise";
-import { RescheduleNotificationSection, RescheduleSlotPreview } from "./TimePromiseChoice";
+import { toldBadgeText } from "./dayOnlyPromise";
+import MoveNotificationSection from "./TimePromiseChoice";
 
 function isMoveDisabled(timePromise, sending) {
   return timePromise ? timePromise.actionDisabled : Boolean(sending);
@@ -32,27 +32,6 @@ function ToldBadge({ service }) {
   const text = toldBadgeText(service.told, service.scheduledDate);
   if (!text) return null;
   return <Badge className="ml-2 align-middle" data-testid="told-badge">{text}</Badge>;
-}
-
-// The phone-script line for ONE slot, from the same rule as the Edit window (askedTimeHint: box off, a
-// different date than the visit's own, more than 24.25 h out, 24-hour reminder on; else "Tell the customer this time.").
-// `option` is a suggestion ({ date, suggestedWindow: { start } }); without it `date` and `start` are the custom picker's slot.
-function OptionHint({ checked, service, option, date, start, notificationType, testId = "option-hint", previewIdPrefix }) {
-  const slot = {
-    date: option ? option.date : date,
-    start: option ? option.suggestedWindow?.start : start,
-    reminder24hOn: service.reminder24hOn,
-    originalDate: service.scheduledDate,
-  };
-  return (
-    <>
-      <p data-testid={testId} className="mt-1 text-ui-body text-ink-secondary">{askedTimeHint(checked, slot)}</p>
-      <RescheduleSlotPreview
-        service={service} notificationType={notificationType} customerAskedTime={checked}
-        option={option} date={date} start={start} idPrefix={previewIdPrefix}
-      />
-    </>
-  );
 }
 
 function CurrentVisit({ service }) {
@@ -81,9 +60,8 @@ export default function RescheduleDialogView({
   setNotes,
   notificationType,
   setNotificationType,
-  // The "Customer asked for this time" box.
-  customerAskedTime,
-  setCustomerAskedTime,
+  locked,
+  setLocked,
   sending,
   timePromise,
   seriesConfirm,
@@ -124,7 +102,11 @@ export default function RescheduleDialogView({
           <Field label="Notes (optional)">
             <Input value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Additional context..." />
           </Field>
-          <RescheduleNotificationSection service={service} notificationType={notificationType} setNotificationType={setNotificationType} customerAskedTime={customerAskedTime} setCustomerAskedTime={setCustomerAskedTime} sending={sending} timePromise={timePromise} />
+          <MoveNotificationSection
+            service={service} notificationType={notificationType} setNotificationType={setNotificationType}
+            locked={locked} setLocked={setLocked} disabled={sending}
+            picked={timePromise ? timePromise.picked : true} onPicked={timePromise?.onPicked}
+          />
           {seriesConfirm && (
             <Card data-testid="series-move-confirm"><CardBody>
               <h3 className="text-ui-body font-medium mb-2">Move to {seriesConfirmDate || seriesConfirm.body.newDate}?</h3>
@@ -143,7 +125,6 @@ export default function RescheduleDialogView({
                   {seriesMoveSummary(seriesConfirm.preview)}
                 </p>
               </div>
-              <RescheduleSlotPreview service={service} notificationType={notificationType} customerAskedTime={customerAskedTime} seriesConfirm={seriesConfirm} idPrefix="reschedule-series-confirm" label="Outgoing series text preview" />
               <div className="grid grid-cols-2 gap-2 mt-3 sm:flex">
                 <Button onClick={confirmSeriesMove} disabled={isMoveDisabled(timePromise, sending)}>{sending ? "Moving…" : "Move visit + later visits"}</Button>
                 <Button variant="ghost" onClick={clearSeriesConfirm} disabled={sending}>Back</Button>
@@ -173,7 +154,6 @@ export default function RescheduleDialogView({
                         : ` · ${option.currentLoad} jobs · ${option.sameAreaServices} same area`}
                       {option.dayAlreadyLate ? " · already late" : ""}
                     </div>
-                    <OptionHint checked={customerAskedTime} service={service} option={option} notificationType={notificationType} previewIdPrefix={`reschedule-option-${index}`} />
                   </div>
                   <Button className="w-full sm:w-auto" onClick={() => handleReschedule(option)} disabled={isMoveDisabled(timePromise, sending)}>
                     {notificationType === "sms" ? "Move and text customer" : "Move here"}
@@ -200,9 +180,6 @@ export default function RescheduleDialogView({
                       })}
                   </Select>
                 </Field>
-                <div className="sm:col-span-2">
-                  <OptionHint checked={customerAskedTime} service={service} date={manualDate} start={manualTime} notificationType={notificationType} testId="asked-time-hint" previewIdPrefix="reschedule-manual" />
-                </div>
                 <Button className="sm:col-span-2" onClick={handleManualReschedule} disabled={isMoveDisabled(timePromise, sending) || !manualDate}>{manualSubmitLabel(manualConflicts)}</Button>
               </div>
             )}
