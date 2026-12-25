@@ -174,10 +174,10 @@ describe('dismiss', () => {
   // column. An operator typing exactly that word would record a verdict
   // findDuplicateGroups reads as an undo suppression (pair stays visible
   // and mergeable) instead of a real "not a duplicate" — reserved, refused.
-  test('refuses the reserved undo-merge sentinel as a free-text reason (400, nothing written)', async () => {
+  test.each(['  undo_merge ', 'home_tie'])('refuses the reserved system reason "%s" as a free-text reason (400, nothing written)', async (reason) => {
     const db = require('../models/db');
     db.transaction = jest.fn();
-    const res = await post('/dismiss', { customerIdA: LOSER, customerIdB: WINNER, reason: '  undo_merge ' });
+    const res = await post('/dismiss', { customerIdA: LOSER, customerIdB: WINNER, reason });
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/reserved/);
     expect(db.transaction).not.toHaveBeenCalled();

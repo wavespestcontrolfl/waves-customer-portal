@@ -26,11 +26,13 @@ const express = require('express');
 const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
+const { ANSWER: HOME_TIE_REASON } = require('../services/home-people');
 const { duplicatesSameAddressLive, duplicatesSameNameLive } = require('../config/feature-gates');
 const {
   findDuplicateGroups, findSameAddressGroups, SAME_ADDRESS_KIND, findSameNameGroups, SAME_NAME_KIND, duplicatePairEligibility, executeMerge, revertMerge, recordLinkedProperty, acquirePairAdjudicationLock,
   REVERT_FINANCIAL_TABLES, CONSENT_CRITICAL_TABLES,
   countActivityRows, activityColumnsFor, UNDO_MERGE_DISMISSAL_REASON, movedPrefUndoRefusals,
+  predictWinnerBackfills,
 } = require('../services/customer-dedupe');
 
 const router = express.Router();
@@ -47,6 +49,21 @@ function performedBy(req) {
 // above is journal/audit-column material, never log material).
 function performedById(req) {
   return req.technicianId || (req.technician && req.technician.id) || null;
+}
+
+// Says on each pair when merging it would clear the kept customer's permission to text their contacts: the merge's own
+// prediction, over the full rows the queue does not select.
+async function markClearedTextPermission(groups) {
+  const ids = groups.flatMap((g) => [g.winner.id, ...g.candidates.map((c) => c.customer.id)]);
+  if (!ids.length) return;
+  const rows = new Map((await db('customers').whereIn('id', ids).select('*')).map((row) => [String(row.id), row]));
+  for (const { winner, candidates } of groups) {
+    for (const candidate of candidates) {
+      const [kept, other] = [rows.get(String(winner.id)), rows.get(String(candidate.customer.id))];
+      if (!kept?.service_contacts_consent_at || !other) continue;
+      if (predictWinnerBackfills(kept, other).backfills.service_contacts_consent_at === null) candidate.evidence = { ...candidate.evidence, clears_text_permission: true };
+    }
+  }
 }
 
 router.get('/', async (req, res) => {
@@ -104,6 +121,13 @@ router.get('/', async (req, res) => {
         payload.sameNameGroups = [];
         payload.sameNameError = 'Could not load same-name duplicates';
       }
+    }
+    const listed = [payload.groups, payload.sameAddressGroups, payload.sameNameGroups].flatMap((list) => list || []);
+    try {
+      await markClearedTextPermission(listed);
+    } catch (err) {
+      for (const candidate of listed.flatMap((g) => g.candidates)) candidate.evidence = { ...candidate.evidence, clears_text_permission: 'unknown' };
+      logger.error(`[admin-customer-duplicates] text permission check failed: ${err.message}`);
     }
     res.json(payload);
   } catch (err) {
@@ -713,8 +737,8 @@ router.post('/dismiss', async (req, res) => {
   // reads as an undo suppression — the pair would stay visible and
   // mergeable instead of leaving the queue. Reserved, refused up front.
   const reasonText = reason == null ? '' : String(reason).trim();
-  if (reasonText === UNDO_MERGE_DISMISSAL_REASON) {
-    return res.status(400).json({ error: `"${UNDO_MERGE_DISMISSAL_REASON}" is a reserved system reason — describe why these are different people instead` });
+  if ([UNDO_MERGE_DISMISSAL_REASON, HOME_TIE_REASON].includes(reasonText)) {
+    return res.status(400).json({ error: `"${reasonText}" is a reserved system reason — describe why these are different people instead` });
   }
   try {
     // Under the pair's adjudication lock: a confirmed-card merge of this
