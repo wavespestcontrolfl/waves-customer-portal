@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import DaySwipe, { dayBeside } from './DaySwipe';
+import PageSwipe from '../admin/PageSwipe';
 import { HoldUntilFresh } from '../../hooks/usePhoneListReturn';
 import { forgetLastLists, keepLastList } from '../../lib/adminReadCache';
 
@@ -140,6 +141,15 @@ it('swipes on from a day that is still updating, while its buttons stay locked',
   drag(visit(), [300, 300], [100, 300]);
   release(visit());
   expect(picked.mock.calls).toEqual([['2026-12-25']]);
+});
+
+it('changes only the day on a page that swipes too', () => {
+  const openSection = vi.fn();
+  render(<PageSwipe sections={['schedule', 'truck']} active="schedule" onSelect={openSection}><Page /></PageSwipe>);
+  drag(visit(), [300, 300], [100, 300]);
+  release(visit());
+  expect(picked.mock.calls).toEqual([['2026-12-25']]);
+  expect(openSection).not.toHaveBeenCalled();
 });
 
 it('loads the days on both sides once this one is fresh', () => {
