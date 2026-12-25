@@ -28,9 +28,8 @@ export function useClock() {
 const minutesOf = (tech) => (MOVING.includes(tech.status) && tech.eta_minutes != null ? `${tech.eta_minutes} min` : null);
 const line = (...words) => words.filter(Boolean).join(', ').replace(/^./, (letter) => letter.toUpperCase());
 
-/** "On site", "En route, 12 min", "Off", "Out". `place` ends it when no minutes do. */
+/** "On site", "En route, 12 min", "Off". `place` ends it when no minutes do. */
 export function doing(tech, place) {
-  if (tech.out_today) return 'Out';
   return line(tech.off_today && 'off', STATUS[tech.status] || (tech.off_today ? null : 'idle'), minutesOf(tech) || place);
 }
 
@@ -40,7 +39,8 @@ export const stopOf = (tech, job) => (job && (!tech.out_today || tech.status ===
 /** "On site, 1204 Sample St", "En route, 12 min", "Out, still at 1204 Sample St". */
 export function whereabouts(tech, job) {
   const place = street(stopOf(tech, job));
-  return tech.out_today && place ? `Out, still at ${place}` : doing(tech, place);
+  if (tech.out_today) return place ? `Out, still at ${place}` : 'Out';
+  return doing(tech, place);
 }
 
 /** The minutes to a stop come from the last position, so an old one is said. */

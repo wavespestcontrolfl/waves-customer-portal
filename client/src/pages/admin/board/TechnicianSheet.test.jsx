@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const { adminFetch, section } = vi.hoisted(() => ({ adminFetch: vi.fn(), section: {} }));
 vi.mock('../../../utils/admin-fetch', () => ({ adminFetch }));
-vi.mock('../../../components/dispatch/TechOutSection', () => ({ default: (props) => { section.now = props; return null; } }));
+vi.mock('./OutToday', () => ({ default: (props) => { section.now = props; return <section aria-label="Out today" />; } }));
 
 import TechnicianSheet from './TechnicianSheet';
 
@@ -68,8 +68,7 @@ it.each([
   ['on the way with an old position', { status: 'en_route', eta_minutes: 12, location_updated_at: null }, 'En route, 12 minSample at, at Sample StNo GPS'],
   ['idle', { status: 'idle', current_job_id: null }, 'Idle'],
   ['off today', { status: 'idle', current_job_id: null, off_today: true }, 'Off'],
-  ['out', { status: 'idle', out_today: true }, 'Out'],
-  ['out and finishing a stop', { out_today: true }, 'OutStill at Sample at, at Sample St'],
+  ['out and finishing a stop', { out_today: true }, 'On siteSample at, at Sample St'],
 ])('%s', async (_name, patch, words) => {
   render(sheet(patch));
   expect(lines('Now')).toEqual([words]);
@@ -78,9 +77,8 @@ it.each([
 
 it('a stop they were on the way to when they were marked out is one of those still to come', async () => {
   render(sheet({ status: 'en_route', out_today: true }));
-  expect(lines('Now')).toEqual(['Out']);
   await reached();
-  expect(lines('Next')).toEqual(['Sample at9:00–10:00 AM', 'Sample late1:00–3:00 PM', 'Sample early9:00–10:00 AM']);
+  expect(lines('Stops')).toEqual(['Sample at9:00–10:00 AM', 'Sample late1:00–3:00 PM', 'Sample early9:00–10:00 AM']);
 });
 
 it('follows the board while it is open, and asks for the order again only when a stop of theirs changes', async () => {
@@ -153,7 +151,18 @@ it('marking them out reads the board again', async () => {
   const onAbsenceChanged = vi.fn();
   render(sheet({}, { onAbsenceChanged }));
   await reached();
-  expect(section.now).toMatchObject({ techId: 't1', techName: 'Tech One' });
-  section.now.onChanged('t1');
-  expect(onAbsenceChanged.mock.calls).toEqual([[]]);
+  expect(section.now.tech).toMatchObject({ id: 't1', name: 'Tech One' });
+  section.now.onChanged();
+  expect(onAbsenceChanged).toHaveBeenCalledTimes(1);
+});
+
+it('marking them out comes last; for someone who is out, why they are comes first and stands for Now', async () => {
+  const parts = () => screen.getAllByRole('region').map((part) => part.getAttribute('aria-label'));
+  const { rerender } = render(sheet());
+  await reached();
+  expect(parts()).toEqual(['Now', 'Next', 'Out today']);
+  rerender(sheet({ out_today: true }));
+  expect(parts()).toEqual(['Now', 'Out today', 'Stops']);
+  rerender(sheet({ status: 'idle', current_job_id: null, out_today: true }));
+  expect(parts()).toEqual(['Out today', 'Stops']);
 });
