@@ -46,7 +46,7 @@ export default function CountControl({ item, technicianId, onSaved }) {
   if (!item.unit) return null;
   return (
     <>
-      <Button variant="secondary" aria-label={`Count ${item.name}`} onClick={() => setOpen(true)}>Count</Button>
+      <Button variant="primary" aria-label={`Count ${item.name}`} onClick={() => setOpen(true)}>Count</Button>
       {open && <CountDialog item={item} technicianId={technicianId} onClose={() => setOpen(false)} onSaved={onSaved} />}
     </>
   );
