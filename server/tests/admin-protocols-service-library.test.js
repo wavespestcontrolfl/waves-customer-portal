@@ -258,6 +258,9 @@ describe('Field product reference', () => {
     expect(catalog.json.mock.calls[0][0].products).toEqual([
       { id: productId, product: 'Training A', formulation: 'liquid', epa: '123-456' },
     ]);
+    stubDb([], [{ ...product, active_ingredient: 'Bifenthrin 7.9%', category: 'insecticide', moa_group: 'Group 3A' }]);
+    expect((await callPrograms({ services: '1', includeProducts: '1' })).json.mock.calls[0][0].products[0].searchAlias).toBe('Bifenthrin 7.9% · insecticide · Group 3A');
+    stubDb([], [inactive, hidden, product]);
     for (const id of [inactive.id, hidden.id, SVC_UNAVAILABLE.id]) {
       expect((await callPrograms({ productId: id })).statusCode).toBe(404);
     }

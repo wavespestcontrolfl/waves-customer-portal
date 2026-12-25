@@ -127,10 +127,12 @@ const gearColumns = ['application_method', 'category', 'rate_unit'];
 const selectable = { active: true, tech_selectable: true };
 
 async function listFieldProducts(db) {
-  const rows = await db('products_catalog').where(selectable).select([...identity, 'label_url']);
+  const rows = await db('products_catalog').where(selectable).select([...identity, 'label_url', 'active_ingredient', 'category', 'moa_group']);
   const aliases = searchAliases(rows);
+  // What else someone types for a product: its other name, what is in it, and its kind.
+  const alias = p => [aliases.get(p.id), p.active_ingredient, p.category, p.moa_group].filter(Boolean).join(' · ');
   return rows.map(p => ({ id: p.id, product: clean(p.name), epa: p.epa_reg_number, formulation: p.formulation,
-    ...(aliases.has(p.id) && { searchAlias: aliases.get(p.id) }), ...(archivedReference(p) && { archived: true }) }))
+    ...(alias(p) && { searchAlias: alias(p) }), ...(archivedReference(p) && { archived: true }) }))
     .sort((a, b) => a.product.localeCompare(b.product));
 }
 
