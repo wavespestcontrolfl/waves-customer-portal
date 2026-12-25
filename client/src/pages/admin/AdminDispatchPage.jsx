@@ -96,7 +96,6 @@ function DispatchTabContent({ calendarRef, onToday, tab, followUps, setOpenCreat
   if (tab === TABS.REPORTS) return <UiSurface density="comfortable" className="min-h-full text-14 text-zinc-900 pb-36 md:pb-6"><ReportArchivePanel /></UiSurface>;
   return (
     <DispatchPageV2
-      activeTab="board"
       calendarRef={calendarRef}
       setOpenCreateHandler={setOpenCreateHandler}
       onToday={onToday}

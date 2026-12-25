@@ -33,7 +33,7 @@ it.each([
   vi.mocked(adminFetch).mockImplementation(async path => path.startsWith('/admin/schedule?')
     ? { services: [], technicians: [], weather }
     : { products: [], types: [] });
-  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-05']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-05']}><DispatchPageV2 /></MemoryRouter>);
   const spray = await screen.findByText(`Spray: ${assessment}`);
   expect(spray).not.toHaveClass('uppercase');
   expect(spray).not.toHaveClass('tracking-label');
@@ -48,7 +48,7 @@ it('hands dayWeather into MobileDispatchList on mobile and omits the separate de
   vi.mocked(adminFetch).mockImplementation(async (path) => (path.startsWith('/admin/schedule?')
     ? { services: [], technicians: [], weather: { temp: 57, windSpeed: 5, rainProbability: 0 } }
     : { products: [], types: [] }));
-  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-05']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-05']}><DispatchPageV2 /></MemoryRouter>);
   await screen.findByTestId('mobile-dispatch-mock');
   expect(screen.queryByTestId('schedule-weather-bar')).toBeNull();
   const latest = mobileListProps.mock.calls.at(-1)?.[0];

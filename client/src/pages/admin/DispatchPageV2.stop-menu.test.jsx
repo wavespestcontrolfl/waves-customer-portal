@@ -65,7 +65,7 @@ function renderDispatch(role) {
     <MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-12']}>
       <Routes>
         <Route element={<Outlet context={{ user: staffUser }} />}>
-          <Route path="/admin/dispatch" element={<DispatchPageV2 activeTab="board" setOpenCreateHandler={(open) => { openCreate = open; }} />} />
+          <Route path="/admin/dispatch" element={<DispatchPageV2 setOpenCreateHandler={(open) => { openCreate = open; }} />} />
         </Route>
       </Routes>
     </MemoryRouter>,

@@ -84,7 +84,7 @@ describe('DispatchPageV2 offline day-view fallback', () => {
 
     render(
       <MemoryRouter initialEntries={['/admin/dispatch']}>
-        <DispatchPageV2 activeTab="board" />
+        <DispatchPageV2 />
       </MemoryRouter>,
     );
 
@@ -113,7 +113,7 @@ describe('DispatchPageV2 offline day-view fallback', () => {
 
     render(
       <MemoryRouter initialEntries={['/admin/dispatch']}>
-        <DispatchPageV2 activeTab="board" />
+        <DispatchPageV2 />
       </MemoryRouter>,
     );
 

@@ -76,7 +76,7 @@ function renderDispatch({ role = 'admin', initialPath = '/admin/dispatch?date=20
       <LocationProbe />
       <Routes>
         <Route element={<Outlet context={staffUser ? { user: staffUser } : {}} />}>
-          <Route path="/admin/dispatch" element={<DispatchPageV2 activeTab="board" />} />
+          <Route path="/admin/dispatch" element={<DispatchPageV2 />} />
           <Route path="/admin/communications" element={<div>Communications route</div>} />
         </Route>
       </Routes>
@@ -196,7 +196,7 @@ describe('DispatchPageV2 message in place (Phase 1)', () => {
         <LocationProbe />
         <Routes>
           <Route element={<Outlet context={{ user: { id: 'tech-1', role: 'technician' } }} />}>
-            <Route path="/admin/dispatch" element={<DispatchPageV2 activeTab="board" />} />
+            <Route path="/admin/dispatch" element={<DispatchPageV2 />} />
           </Route>
         </Routes>
       </MemoryRouter>,

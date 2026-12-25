@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
-// Technician allow-list (owner 2026-10-02): POST /dispatch/sync ("Sync AI
-// Data") is owner-only, so a technician's dispatch sub-tabs do not offer it.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router-dom';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DispatchPageV2 from './DispatchPageV2';
 import { adminFetch } from '../../utils/admin-fetch';
@@ -28,29 +26,6 @@ afterEach(() => {
   localStorage.clear();
 });
 
-function mount(role) {
-  localStorage.setItem('waves_admin_user', JSON.stringify({ role }));
-  render(
-    <MemoryRouter initialEntries={['/admin/dispatch?tab=protocols&date=2026-09-05']}>
-      <DispatchPageV2 activeTab="protocols" />
-    </MemoryRouter>,
-  );
-}
-
-describe('dispatch Sync AI Data', () => {
-  it('is offered to an admin on a non-board sub-tab', async () => {
-    mount('admin');
-    expect(await screen.findByRole('button', { name: /Sync AI Data/ })).toBeInTheDocument();
-  });
-
-  it('is not offered to a technician', async () => {
-    mount('technician');
-    await screen.findAllByText(/./);
-    await vi.waitFor(() => expect(adminFetch).toHaveBeenCalled());
-    expect(screen.queryByRole('button', { name: /Sync AI Data/ })).not.toBeInTheDocument();
-  });
-});
-
 // The held-visits strip and the recurring-series alerts read office-only
 // routes; a technician's schedule never asks for them (it would get a 403).
 describe('office-only schedule strips', () => {
@@ -58,7 +33,7 @@ describe('office-only schedule strips', () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role }));
     render(
       <MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-05']}>
-        <DispatchPageV2 activeTab="board" />
+        <DispatchPageV2 />
       </MemoryRouter>,
     );
   }
