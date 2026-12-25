@@ -70,6 +70,11 @@ test.each(REMOVED)('%s is not mounted', (route) => {
   expect(mounted.has(route)).toBe(false);
 });
 
+// The Event Sources panel was its only caller; it went with the Events look.
+test('GET /events/sources is not mounted', () => {
+  expect(mounted.has('GET /events/sources')).toBe(false);
+});
+
 test.each(KEPT)('%s stays mounted for History, Subscribers and the Events inbox', (route) => {
   expect(mounted.has(route)).toBe(true);
 });
