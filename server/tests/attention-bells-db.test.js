@@ -191,6 +191,42 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     expect(await bell('attention-group:needs-estimate')).toMatchObject({ resolution: 'All of them are done' });
   });
 
+  describe('a scheduled invoice nothing will send again', () => {
+    const { STALE_SEND_PARK_ERROR } = require('../services/invoice-helpers');
+    const parked = { scheduled_send_at: null, scheduled_send_error: STALE_SEND_PARK_ERROR, scheduled_send_attempts: 1 };
+    const gaveUp = { scheduled_send_at: new Date(), scheduled_send_error: 'provider error', scheduled_send_attempts: 5 };
+    const scheduled = (patch) => insert('invoices', {
+      customer_id: customer.id, invoice_number: `FIX-${require('crypto').randomUUID().slice(0, 18)}`, token: require('crypto').randomUUID(), status: 'scheduled', total: 120, ...patch,
+    });
+
+    test.each([
+      ['parked partway through a send, then sent', parked, { status: 'sent' }, '$120.00 may have reached them already, so check before you send it again.'],
+      ['failed five times, then scheduled again', gaveUp, { scheduled_send_attempts: 0, scheduled_send_error: null }, '$120.00 failed to send 5 times.'],
+      ['failed five times, then voided', gaveUp, { status: 'void' }, '$120.00 failed to send 5 times.'],
+    ])('%s', async (_name, state, settle, why) => {
+      const invoice = await scheduled(state);
+      const opened = await opensThenClears('invoice-unsent:', invoice.id, () => change('invoices', invoice, settle), 'Invoice was sent, scheduled again or closed');
+      expect(opened).toMatchObject({ category: 'billing', title: "Billing — Pat Fixture's invoice did not send", body: why, link: `/admin/invoices?invoice=${invoice.id}` });
+    });
+
+    test.each([
+      ['still has tries left', { scheduled_send_at: new Date(), scheduled_send_error: 'provider error', scheduled_send_attempts: 4 }],
+      ['waits on a chemical review', { ...gaveUp, scheduled_send_error: 'chemical_addon_review:1' }],
+      ['is archived', { ...parked, archived_at: new Date() }],
+    ])('one that %s does not ring', async (_name, state) => {
+      const invoice = await scheduled(state);
+      await run('invoice-unsent:');
+      expect(await bell(`invoice-unsent:${invoice.id}`)).toBeUndefined();
+    });
+
+    test('one whose customer hold already has its own bell does not ring twice', async () => {
+      const invoice = await scheduled(parked);
+      await insert('notifications', { recipient_type: 'admin', category: 'billing', title: 'Hold', metadata: JSON.stringify({ dedupeKey: `hold-claim-stranded:${invoice.id}` }) });
+      await run('invoice-unsent:');
+      expect(await bell(`invoice-unsent:${invoice.id}`)).toBeUndefined();
+    });
+  });
+
   test('an invoice 31 days late: clears once paid; one 20 days late does not ring', async () => {
     const invoice = (number, days) => insert('invoices', {
       customer_id: customer.id, invoice_number: number, token: number, status: 'sent', total: 180, due_date: etDateString(addETDays(new Date(), -days)),

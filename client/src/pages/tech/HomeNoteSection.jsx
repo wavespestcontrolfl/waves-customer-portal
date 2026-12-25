@@ -292,7 +292,7 @@ function useNoteEditing({ request, services, route, stopKey, memberId, note: { l
   };
 }
 
-export default function HomeNoteSection({ request, path, stopKey, services, byService, onSaved, serviceId = null }) {
+export default function HomeNoteSection({ request, path, stopKey, services, byService, onSaved, onDraft, serviceId = null }) {
   const { picked, wrongCustomer } = briefView(services, byService);
   const fed = Boolean(services);
   const draft = usePinnedDraft(services, stopKey, wrongCustomer);
@@ -306,6 +306,8 @@ export default function HomeNoteSection({ request, path, stopKey, services, bySe
   const moved = movedToOtherCustomer(pin, picked?.customerId);
   useEffect(() => { if (moved) drop(); }, [moved, drop]);
   useEffect(() => drop, [fed, path, serviceId, drop]);
+  const drafting = Boolean(draft.text);
+  useEffect(() => { onDraft?.(drafting); return () => onDraft?.(false); }, [drafting, onDraft]);
 
   const onPhotos = useCallback((photos) => { setLoad((prev) => ({ ...prev, photos })); onSaved?.(); }, [setLoad, onSaved]);
   const photos = useHomePhotos({ request, route: saveRouteFor(services, { route, memberId, customerId }), customerId, homeKey, onPhotos });

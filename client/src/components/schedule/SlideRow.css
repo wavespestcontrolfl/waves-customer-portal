@@ -25,6 +25,7 @@
 /* Above a slide that opens as a whole, so its own links still work. */
 .slide-action { position: relative; }
 .slide-action > * { width: 100%; }
+.slide-action > * + * { margin-top: 8px; }
 .slide-action > div { justify-content: space-between; }
 @media (min-width: 1024px) {
   .slide-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); overflow: visible; }
