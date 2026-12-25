@@ -211,10 +211,10 @@ export class PageErrorBoundary extends Component {
   }
 }
 
-// The Alerts page was retired 2026-12-24: its work is in Notifications, and the board's cards stay on the Schedule board.
+// The Alerts page was retired 2026-12-24: its work is in Notifications, and what its Dispatch tab held is on Schedule's Follow-ups.
 function AlertsRedirect() {
-  const board = new URLSearchParams(useLocation().search).get('tab') === 'dispatch';
-  return <Navigate to={board ? '/admin/dispatch?tab=board' : '/admin/dashboard?bell=open'} replace />;
+  const dispatch = new URLSearchParams(useLocation().search).get('tab') === 'dispatch';
+  return <Navigate to={dispatch ? '/admin/dispatch?tab=schedule&view=follow-ups' : '/admin/dashboard?bell=open'} replace />;
 }
 
 function ScheduleRedirect() {

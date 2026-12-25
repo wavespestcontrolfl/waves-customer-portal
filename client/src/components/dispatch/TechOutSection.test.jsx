@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render as renderPlain, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TechOutSection from './TechOutSection';
-import { TECH_ABSENCE_EVENT } from '../../hooks/useDispatchBoard';
-import { TECH_OUT_ALERTS_EVENT } from '../../hooks/useDispatchAlerts';
+import { TECH_ABSENCE_EVENT, TECH_OUT_ALERTS_EVENT } from '../../hooks/useDispatchBoard';
+
+const render = (ui) => renderPlain(ui, { wrapper: MemoryRouter });
+// The one line about parked stops, which opens the list that holds them.
+const parkedLink = (name) => screen.findByRole('link', { name });
 
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn());
@@ -92,11 +96,10 @@ describe('out today', () => {
     fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ enabled: true, absence }) });
   });
 
-  it('shows the parked-count primary line and the Action Queue hint', async () => {
+  it('links the number of parked stops to the list that holds them', async () => {
     render(<TechOutSection techId="tech-1" techName="Tech One" />);
     expect(await screen.findByText('Out today · Emergency')).toBeInTheDocument();
-    expect(screen.getByText('1 stop parked in the Action Queue — decide who to move')).toBeInTheDocument();
-    expect(screen.getByText(/Parked stops are in the Action Queue as/)).toBeInTheDocument();
+    expect(await parkedLink('1 parked stop in Follow-ups')).toHaveAttribute('href', '/admin/dispatch?tab=schedule&view=follow-ups');
   });
 
   it('park-only foundation: never renders moved / failed stat cells or a moved list (the server does not emit them in this version)', async () => {
@@ -114,11 +117,10 @@ describe('out today', () => {
     });
     render(<TechOutSection techId="tech-1" techName="Tech One" />);
     expect(await screen.findByText('Out today · Sick')).toBeInTheDocument();
-    expect(screen.getByText('2 stops parked in the Action Queue — decide who to move')).toBeInTheDocument();
+    expect(await parkedLink('2 parked stops in Follow-ups')).toBeInTheDocument();
     expect(screen.queryByText('moved')).toBeNull();
     expect(screen.queryByText('failed')).toBeNull();
     expect(screen.queryByText(/→ /)).toBeNull();
-    expect(screen.getByText(/Parked stops are in the Action Queue as/)).toBeInTheDocument();
   });
 
   it('clears the absence via DELETE on "Tech is back" and refetches', async () => {
@@ -404,6 +406,7 @@ describe('auto-assign parked stops (GATE_TECH_OUT_AUTO_MOVE)', () => {
     render(<TechOutSection techId="tech-1" techName="Tech One" />);
     await screen.findByText('Out today · Emergency');
     expect(screen.queryByRole('button', { name: 'Auto-assign parked stops' })).toBeNull();
+    expect(screen.queryByText(/parked/)).toBeNull();
   });
 
   it('shows the button when the gate is on and stops are parked; POSTs and shows moved/left-parked counts', async () => {
@@ -428,7 +431,7 @@ describe('auto-assign parked stops (GATE_TECH_OUT_AUTO_MOVE)', () => {
     });
 
     expect(await screen.findByText('Moved 1 stop automatically.')).toBeInTheDocument();
-    expect(screen.getByText('1 stop parked in the Action Queue — decide who to move')).toBeInTheDocument();
+    expect(await parkedLink('1 parked stop in Follow-ups')).toBeInTheDocument();
     expect(onChanged).toHaveBeenCalledWith('tech-1');
 
     const postCall = fetch.mock.calls[1];
@@ -437,10 +440,10 @@ describe('auto-assign parked stops (GATE_TECH_OUT_AUTO_MOVE)', () => {
     expect(JSON.parse(postCall[1].body)).toEqual({ date: expect.any(String) });
   });
 
-  it('another dispatcher resolving an overflow card refreshes the parked count; other techs are ignored', async () => {
+  it('an alert about a stop of this technician refreshes the parked count; other technicians are ignored', async () => {
     fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ enabled: true, absence: outAbsence(), auto_move_enabled: true }) });
     render(<TechOutSection techId="tech-1" techName="Tech One" />);
-    expect(await screen.findByText('2 stops parked in the Action Queue — decide who to move')).toBeInTheDocument();
+    expect(await parkedLink('2 parked stops in Follow-ups')).toBeInTheDocument();
 
     await act(async () => {
       window.dispatchEvent(new CustomEvent(TECH_OUT_ALERTS_EVENT, { detail: { tech_id: 'tech-9' } }));
@@ -451,19 +454,19 @@ describe('auto-assign parked stops (GATE_TECH_OUT_AUTO_MOVE)', () => {
     await act(async () => {
       window.dispatchEvent(new CustomEvent(TECH_OUT_ALERTS_EVENT, { detail: { tech_id: 'tech-1' } }));
     });
-    expect(await screen.findByText('1 stop parked in the Action Queue — decide who to move')).toBeInTheDocument();
+    expect(await parkedLink('1 parked stop in Follow-ups')).toBeInTheDocument();
   });
 
-  it('a card resolved before the board knew whose it was (tech_id null) still refreshes the open drawer\'s count', async () => {
+  it('a settled alert that names nobody (tech_id null) still refreshes the open pop-up\'s count', async () => {
     fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ enabled: true, absence: outAbsence(), auto_move_enabled: true }) });
     render(<TechOutSection techId="tech-1" techName="Tech One" />);
-    await screen.findByText('2 stops parked in the Action Queue — decide who to move');
+    await parkedLink('2 parked stops in Follow-ups');
 
     fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ enabled: true, absence: outAbsence({ parked_open_count: 1 }), auto_move_enabled: true }) });
     await act(async () => {
       window.dispatchEvent(new CustomEvent(TECH_OUT_ALERTS_EVENT, { detail: { tech_id: null } }));
     });
-    expect(await screen.findByText('1 stop parked in the Action Queue — decide who to move')).toBeInTheDocument();
+    expect(await parkedLink('1 parked stop in Follow-ups')).toBeInTheDocument();
   });
 
   it('a run with per-stop failures says so instead of a clean zero', async () => {
@@ -479,7 +482,7 @@ describe('auto-assign parked stops (GATE_TECH_OUT_AUTO_MOVE)', () => {
   it('a slow count read for a previous selection never overwrites the count a newer status read brought', async () => {
     fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ enabled: true, absence: outAbsence(), auto_move_enabled: true }) });
     const { rerender } = render(<TechOutSection techId="tech-1" techName="Tech One" />);
-    await screen.findByText('2 stops parked in the Action Queue — decide who to move');
+    await parkedLink('2 parked stops in Follow-ups');
 
     // A count-only read for tech-1 starts and stalls…
     let releaseCount;
@@ -498,7 +501,7 @@ describe('auto-assign parked stops (GATE_TECH_OUT_AUTO_MOVE)', () => {
     await act(async () => {
       releaseCount({ ok: true, json: async () => ({ enabled: true, absence: outAbsence({ parked_open_count: 5 }), auto_move_enabled: true }) });
     });
-    expect(screen.queryByText(/5 stops parked/)).toBeNull();
+    expect(screen.queryByText(/5 parked stops/)).toBeNull();
   });
 
   it('a count refresh landing mid-auto-assign does not discard the run\'s own result', async () => {

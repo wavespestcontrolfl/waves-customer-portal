@@ -2,7 +2,7 @@
 /**
  * <AdminDispatchPage>— top-level dispatcher surface at /admin/dispatch.
  * Dispatch workspaces, rendered as one centered pill:
- *   - "Board"        — phase 2 dispatch board (map + roster)
+ *   - "Board"        — today's roster and map (owner-only)
  *   - "Schedule"     — DispatchPageV2's schedule grid
  *   - "Truck"        — what each truck needs today
  *   - "SOPs"         — every service's SOP, by All, Lawn, Tree & Shrub and Pest
@@ -80,15 +80,6 @@ const TAB_LIST = [
   // 2026-11-02, Scores/Capacity/Scorecard 2026-12-19 consolidation): old
   // ?tab= links fall back cleanly to Board (admin) or Schedule (technician).
 ];
-const SHELL_HEIGHT_CLASS = {
-  [TABS.BOARD]: "h-full min-h-0",
-  [TABS.SCHEDULE]: "min-h-full",
-  [TABS.TRUCK]: "min-h-full",
-  [TABS.PROTOCOLS]: "min-h-full",
-  [TABS.GATE_CODES]: "min-h-full",
-  [TABS.REPORTS]: "min-h-full",
-  [TABS.SCOREBOARD]: "min-h-full",
-};
 
 const PLAIN_PANELS = {
   [TABS.REPORTS]: ReportArchivePanel,
@@ -97,16 +88,16 @@ const PLAIN_PANELS = {
 
 // These draw the Schedule header themselves, with their own views as its second row.
 const HUB_PAGES = {
+  [TABS.BOARD]: DispatchBoardPage,
   [TABS.GATE_CODES]: NeighborhoodGateCodesPage,
   [TABS.TRUCK]: TruckPage,
   [TABS.PROTOCOLS]: SopsPage,
 };
 
-function DispatchTabContent({ calendarRef, onToday, tab, followUps, checking, handleOpenCloseout, setOpenCreateHandler, renderHeader, isAdmin }) {
+function DispatchTabContent({ calendarRef, onToday, tab, followUps, checking, setOpenCreateHandler, renderHeader, isAdmin }) {
   const HubPage = HUB_PAGES[tab];
   if (HubPage) return <HubPage renderHubHeader={renderHeader} isAdmin={isAdmin} />;
   if (followUps) return <FollowUpsPage />;
-  if (tab === TABS.BOARD) return <DispatchBoardPage onOpenCloseout={handleOpenCloseout} />;
   if (checking) return <p role="status" className="p-4 text-14">Loading scoreboard…</p>;
   const Panel = PLAIN_PANELS[tab];
   if (Panel) return <UiSurface density="comfortable" className="min-h-full text-14 text-zinc-900 pb-36 md:pb-6"><Panel /></UiSurface>;
@@ -230,15 +221,6 @@ export default function AdminDispatchPage() {
     setSearchParams(next, { replace: true });
   };
 
-  const handleOpenCloseout = useCallback((alert) => {
-    if (!alert?.job_id) return;
-    const next = new URLSearchParams({ tab: TABS.SCHEDULE });
-    const rawDate = String(alert.scheduled_date || alert.payload?.scheduled_date || "").slice(0, 10);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) next.set("date", rawDate);
-    next.set("completeService", String(alert.job_id));
-    setSearchParams(next);
-  }, [setSearchParams]);
-
   // Report the tab that actually renders, including a tabless/invalid URL's
   // Board fallback. Tab selection follows the URL on every navigation.
   useRenderedTabBeacon("/admin/dispatch", tab, [searchParams]);
@@ -267,7 +249,7 @@ export default function AdminDispatchPage() {
 
   return (
     <PageSwipe sections={tabList.map((item) => item.key)} active={tab} onSelect={setTab} disabled={fieldBusy}
-      className={`flex flex-col max-w-[1300px] mx-auto ${SHELL_HEIGHT_CLASS[tab]}`}
+      className="flex flex-col max-w-[1300px] mx-auto min-h-full"
     ><MobileActionScope>
       {ownsHeader && renderHeader()}{" "}
       <AboveTab role={verifiedRole} tab={followUps ? null : tab} today={today} onToday={onToday} onVisitMoved={() => setVisitMoves((n) => n + 1)} />
@@ -288,7 +270,6 @@ export default function AdminDispatchPage() {
             calendarRef={calendarRef} onToday={onToday}
             tab={tab} followUps={followUps}
             checking={checking}
-            handleOpenCloseout={handleOpenCloseout}
             setOpenCreateHandler={setOpenCreateHandler}
             renderHeader={renderHeader}
             isAdmin={isAdmin}
