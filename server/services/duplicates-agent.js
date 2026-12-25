@@ -22,13 +22,16 @@ const MAX_TIES = 25;
 const MIN_QUOTE = 15;
 // The quote has to say who they are to each other, in words that fit the role: a true line about spiders proves nothing.
 const FAMILY = /\b(wife|husband|spouse|partner|fianc\w*|girlfriend|boyfriend|mother|father|mom|dad|parents?|son|daughter|brother|sister|family|roommate)\b/i;
-const RENTING = /\b(tenants?|renters?|rent(s|ed|ing)?|landlord|owners?|owns)\b/i;
+const TENANT = /\b(tenants?|renters?|rents|renting)\b/i;
+const OWNER = /\b(landlord|owners?|owns)\b/i;
 const ROLE_WORDS = {
-  household: FAMILY, owner: RENTING, tenant: RENTING,
+  household: FAMILY, owner: OWNER, tenant: TENANT,
   property_manager: /\bproperty manage\w*/i, realtor: /\b(realtor|agent|broker|buyers?|sellers?)\b/i, lender: /\b(lender|loan|mortgage|bank)\b/i,
   past_resident: /\b(moved|former|previous|past|sold|new (tenant|owner)|used to live)\b/i,
 };
-const fitsRole = (words, role) => (role === 'other' ? Object.values(ROLE_WORDS) : [ROLE_WORDS[role]]).some((said) => said?.test(words));
+// A line with both an owner and a tenant does not say which of the two is which.
+const fitsRole = (words, role) => (role === 'other' ? Object.values(ROLE_WORDS).some((said) => said.test(words))
+  : ROLE_WORDS[role].test(words) && !(['owner', 'tenant'].includes(role) && OWNER.test(words) && TENANT.test(words)));
 const NOTES = [
   { table: 'call_log', columns: ['call_summary', 'ai_summary', 'lead_synopsis'] },
   { table: 'leads', columns: ['transcript_summary', 'lead_synopsis'] },
@@ -48,7 +51,7 @@ async function latestAgentRun(since, conn = db) {
 async function quoteBacksIt(trx, people, { quote, role }) {
   const words = plain(quote);
   const said = new Set(words.split(/[^\p{L}\p{N}]+/u));
-  const named = people.some((person) => [person.first_name, person.last_name].some((name) => said.has(plain(name))));
+  const named = people.some((person) => [person.first_name, person.last_name].some((name) => plain(name) && said.has(plain(name))));
   if (words.length < MIN_QUOTE || !named || !fitsRole(words, role)) return false;
   for (const { table, columns } of NOTES) {
     const rows = await trx(table).whereIn('customer_id', people.map((person) => person.id)).select(columns);

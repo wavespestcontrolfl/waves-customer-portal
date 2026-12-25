@@ -20,6 +20,7 @@ const { PERSON_DONE_BY_SQL } = require('./notification-service')._private;
 const { latestAgentRun, applyAgentTies } = require('./duplicates-agent');
 
 const MARKER = 'duplicates-agent-email';
+const REACHED = `${MARKER}:read-up-to`; // Everything before this has been told.
 const TO = 'contact@wavespestcontrol.com';
 const FROM = { fromEmail: process.env.SENDGRID_FROM_EMAIL || TO, fromName: process.env.SENDGRID_FROM_NAME || 'Waves Pest Control' };
 const switchedOff = () => ['1', 'true', 'on'].includes(String(process.env.DUPLICATES_EMAIL_DISABLED || '').toLowerCase());
@@ -86,9 +87,11 @@ async function rungAlerts(conn, prefix) {
 }
 
 // Two customers nobody has answered go quiet after two weeks, until one of them calls, writes, asks for a quote or books.
+// A call or a text from us does not count.
 async function activeSince(conn, ids, since) {
   const { rows } = await conn.raw(`SELECT DISTINCT customer_id AS id FROM (
-      SELECT customer_id, created_at FROM call_log UNION ALL SELECT customer_id, created_at FROM leads
+      SELECT customer_id, created_at FROM call_log WHERE direction = 'inbound'
+      UNION ALL SELECT customer_id, last_inbound_at FROM conversations UNION ALL SELECT customer_id, created_at FROM leads
       UNION ALL SELECT customer_id, created_at FROM emails UNION ALL SELECT customer_id, created_at FROM scheduled_services
     ) seen WHERE customer_id = ANY(?::uuid[]) AND created_at > ?`, [ids, since]);
   return new Set(rows.map((row) => row.id));
@@ -133,7 +136,6 @@ async function loadEmail(conn, now, since) {
   const broken = [];
   const run = await part(broken, 'The agent\'s run', () => latestAgentRun(parseETDateTime(`${etDateString(now)}T00:00`), conn));
   const written = run && await part(broken, 'Saving its links', () => applyAgentTies(run, conn));
-  if (written?.failed) broken.push(`Saving ${count(written.failed, 'link')}`);
   // The database's clock stamps the rows, so it sets the cutoff too (1 ms on: a Date drops the microseconds).
   const { rows: [clock] } = await conn.raw('SELECT clock_timestamp() AS at');
   const span = { since, upTo: new Date(Math.max(now, clock.at.getTime() + 1)) };
@@ -146,7 +148,10 @@ async function loadEmail(conn, now, since) {
     const read = await part(broken, KIND_WORDS[kind.prefix], () => readKind(conn, kind, { ...span, now }));
     if (read) kinds.push(read);
   }
-  return { now, upTo: span.upTo, run, settled: settled || [], mistakes: mistakes || [], codes: codes || [], soFar, kinds, broken };
+  // A part that broke is read again tomorrow from the same point, even if the other parts then say a thing twice.
+  const readUpTo = broken.length ? since : span.upTo;
+  if (written?.failed) broken.push(`Saving ${count(written.failed, 'link')}`);
+  return { now, readUpTo, run, settled: settled || [], mistakes: mistakes || [], codes: codes || [], soFar, kinds, broken };
 }
 
 function agentLine(run) {
@@ -204,14 +209,16 @@ async function runDuplicatesEmail({ now = new Date(), conn = db, mailer = sendgr
   const marker = await conn('ops_email_send_state').where({ email_key: MARKER }).first('last_sent_at');
   if (marker?.last_sent_at && etDateString(new Date(marker.last_sent_at)) === today) return { skipped: 'already_sent' };
   // Since the last email, so a day it did not come is not lost; the first one looks back a day.
-  const facts = await loadEmail(conn, now, marker?.last_sent_at || addETDays(now, -1));
+  const reached = await conn('ops_email_send_state').where({ email_key: REACHED }).first('last_sent_at');
+  const facts = await loadEmail(conn, now, reached?.last_sent_at || addETDays(now, -1));
   const email = composeDuplicatesEmail(facts);
   const skipped = heldBack(email, now, mailer);
   if (skipped) return { skipped, ...email };
   await mailer.sendOne({ ...FROM, to: TO, subject: email.subject, html: email.html, text: email.text, categories: ['ops', MARKER], suppressErrorLog: true })
     // The provider's own words can hold an address, and the job log keeps this message.
     .catch((err) => { throw new Error(`send failed (${err.code || err.status || err.name})`); });
-  await conn('ops_email_send_state').insert({ email_key: MARKER, last_sent_at: facts.upTo, updated_at: now }).onConflict('email_key').merge({ last_sent_at: facts.upTo, updated_at: now });
+  await conn('ops_email_send_state').insert([{ email_key: MARKER, last_sent_at: now, updated_at: now }, { email_key: REACHED, last_sent_at: facts.readUpTo, updated_at: now }])
+    .onConflict('email_key').merge(['last_sent_at', 'updated_at']);
   logger.info(`[duplicates-email] sent (${today})`);
   return { sent: true, ...email };
 }

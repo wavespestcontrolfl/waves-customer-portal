@@ -38,12 +38,12 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
   });
   const clear = async () => {
     await db('notifications').whereRaw("metadata->>'opsJob' = 'duplicates-agent' OR metadata->>'dedupeKey' LIKE 'customer-duplicate:%'").del();
-    await db('ops_email_send_state').where({ email_key: 'duplicates-agent-email' }).del();
+    await db('ops_email_send_state').whereRaw("starts_with(email_key, 'duplicates-agent-email')").del();
     await db('customer_duplicate_dismissals').whereIn('customer_id_a', made).orWhereIn('customer_id_b', made).del();
     await db('call_log').whereIn('customer_id', made).del();
     await db('customers').whereIn('id', made).del();
   };
-  const clearMail = () => db('ops_email_send_state').where({ email_key: 'duplicates-agent-email' }).del();
+  const clearMail = () => db('ops_email_send_state').whereRaw("starts_with(email_key, 'duplicates-agent-email')").del();
   afterEach(async () => {
     jest.restoreAllMocks();
     delete process.env.DUPLICATES_EMAIL_DISABLED;
@@ -87,11 +87,14 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     ['the line is there but says nothing of who they are', { note: 'Grace reported an excessive amount of spider webs on the patio.', quote: 'an excessive amount of spider webs on the patio' }, 'no_quote'],
     ['the line is about somebody else', { note: 'Another caller asked if the tenant next door pays for the visit.', quote: 'the tenant next door pays for the visit' }, 'no_quote'],
     ['the line does not fit the role', { note: 'Grace said her husband Marlon is home on service days.', quote: 'her husband Marlon is home on service days' }, 'no_quote'],
+    ['the line says tenant and the role is owner', { role: 'owner' }, 'no_quote'],
+    ['the line has an owner and a tenant in it', { note: 'Grace is the owner and Marlon is the tenant.', quote: 'Grace is the owner and Marlon is the tenant' }, 'no_quote'],
+    ['a record has no last name and the line names nobody', { names: [['Grace', 'Agentfixture'], ['Marlon', null]], note: 'The tenant next door pays for the visit.', quote: 'The tenant next door pays for the visit.' }, 'no_quote'],
     ['their notes say nothing', { note: null }, 'no_quote'],
     ['they have one name, like a father and son', { names: [['Grace', 'Agentfixture'], ['Grace', 'Agentfixture']] }, 'same_name'],
     ['they have two addresses', { streets: ['7900 Example Agent Way', '7901 Example Agent Way'] }, 'two_addresses'],
   ])('writes nothing when %s', async (_why, about, code) => {
-    const tie = { ...await pair(about), ...(about.quote && { quote: about.quote }) };
+    const tie = { ...await pair(about), ...(about.quote && { quote: about.quote }), ...(about.role && { role: about.role }) };
     expect(await Agent.applyAgentTies(run([tie]))).toEqual({ tied: 0, refused: [code], failed: 0 });
     expect(await live(tie)).toBeUndefined();
     expect(await db('customer_duplicate_dismissals').whereIn('customer_id_a', [tie.homeId, tie.personId])).toEqual([]);
@@ -182,6 +185,16 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     expect(text).not.toContain('Nothing new was entered twice');
   });
 
+  test('what a broken check missed is told the next day', async () => {
+    const tie = await pair();
+    await leaveRun(run([tie]));
+    const spy = jest.spyOn(kinds[0], 'load').mockRejectedValue(new Error('made-up failure'));
+    await Email.runDuplicatesEmail({ mailer: mailer() });
+    spy.mockRestore();
+    const next = new Date(Date.now() + 24 * 3600 * 1000);
+    expect((await Email.runDuplicatesEmail({ now: next, mailer: mailer() })).text).toContain('Linked Marlon Otherfixture');
+  });
+
   test('a link that could not be saved, or a run that read nothing, never reads as all fine', async () => {
     const tie = await pair();
     await leaveRun(run([{ ...tie, homeId: 'not-an-id' }]));
@@ -218,7 +231,10 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     await db('notifications').insert({ recipient_type: 'admin', category: 'customer', title: 'x', body: 'y', created_at: new Date(Date.now() - 20 * 864e5), metadata: JSON.stringify({ dedupeKey: `customer-duplicate:${id}` }) });
     await leaveRun(run([]));
     expect((await Email.runDuplicatesEmail({ mailer: mailer() })).text).not.toMatch(/Quiet(fixture|other)/);
-    await db('ops_email_send_state').where({ email_key: 'duplicates-agent-email' }).del();
+    await db('ops_email_send_state').whereRaw("starts_with(email_key, 'duplicates-agent-email')").del();
+    await db('call_log').insert({ customer_id: old.personId, direction: 'outbound', status: 'completed', from_phone: '+15555570002', to_phone: '+15555570001' });
+    expect((await Email.runDuplicatesEmail({ mailer: mailer() })).text).not.toMatch(/Quiet(fixture|other)/);
+    await db('ops_email_send_state').whereRaw("starts_with(email_key, 'duplicates-agent-email')").del();
     await db('call_log').insert({ customer_id: old.personId, direction: 'inbound', status: 'completed', from_phone: '+15555570001', to_phone: '+15555570002' });
     expect((await Email.runDuplicatesEmail({ mailer: mailer() })).text).toMatch(/Quiet(fixture|other)/);
   });
@@ -226,7 +242,7 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
   test('daily at first; later a quiet day sends nothing, except on Mondays', async () => {
     const quiet = async (iso) => {
       const now = new Date(iso);
-      await db('ops_email_send_state').where({ email_key: 'duplicates-agent-email' }).del();
+      await db('ops_email_send_state').whereRaw("starts_with(email_key, 'duplicates-agent-email')").del();
       await db('notifications').whereRaw("metadata->>'opsJob' = 'duplicates-agent'").del();
       await leaveRun(run([]), new Date(now.getTime() - 600000));
       const { sent, skipped } = await Email.runDuplicatesEmail({ now, mailer: mailer() });
