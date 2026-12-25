@@ -23,7 +23,7 @@ function treeShrubFieldGuide(visit) {
   };
 }
 
-/** The palm table as a guide of its own, in the shape of the field reference's articles: each palm with its facts under it. */
+/** The palm table as a guide of its own, in the shape of the staff articles beside it: each palm with its facts under it. */
 function palmTypesGuide() {
   const { title, intro, planNote, countNote, feedingNote, columns, rows, selfCleaningNote, otherHosts, sources } = reference.palmTypes;
   const list = (lines) => lines.map((line) => `- ${line}`);

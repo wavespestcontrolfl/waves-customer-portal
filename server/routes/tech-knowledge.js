@@ -10,12 +10,8 @@ const {
   technicianKnowledgeRow,
   technicianText,
 } = require('../services/knowledge/technician-categories');
-const {
-  deepStripPriceTokens,
-  stripOwnerOnlyProtocolCostFields,
-} = require('../services/protocol-reader');
 const { baseQuantityUnit, normalizeInventoryUnit } = require('../services/inventory-units');
-const { spreaderForMixRow, spreaderInfoForProduct } = require('../services/spreader-settings');
+const { spreaderInfoForProduct } = require('../services/spreader-settings');
 const { resolveProductUseSites } = require('../services/product-use-rates');
 const { photoFile } = require('../services/species-library-photos');
 const { approvedStaffEntry, lookAlikesOf, staffEntry } = require('../services/species-staff-entry');
@@ -34,12 +30,7 @@ function withoutMlLabelRate(content) {
   )).join('\n');
 }
 
-function matchesQuery(fields, query) {
-  if (!query) return true;
-  return fields.some((field) => String(field || '').toLowerCase().includes(query));
-}
-
-async function loadReferenceArticles(query) {
+async function loadReferenceArticles() {
   const rows = await applyTechnicianKbScope(db('knowledge_base'))
     .where((b) => b.whereNull('source').orWhereNotIn('source', RETIRED_MIRROR_SOURCES))
     .whereNotIn('path', GUIDE_PATHS) // shown once, as a guide with its live numbers
@@ -59,8 +50,7 @@ async function loadReferenceArticles(query) {
       tags: typeof row.tags === 'string' ? safeJsonArray(row.tags) : (Array.isArray(row.tags) ? row.tags : []),
       updatedAt: row.updated_at || null,
     }))
-    .concat(palmTypesGuide())
-    .filter((item) => matchesQuery([item.title, item.category, item.summary, item.content, item.tags.join(' ')], query));
+    .concat(palmTypesGuide());
 }
 
 function safeJsonArray(raw) {
@@ -72,123 +62,6 @@ function safeJsonArray(raw) {
   }
 }
 
-function extractProductHints(visit) {
-  const meta = visit?.lineMeta;
-  if (!meta || typeof meta !== 'object') return [];
-  const hints = [];
-  for (const entry of Object.values(meta)) {
-    if (Array.isArray(entry?.catalogProductHints)) {
-      for (const hint of entry.catalogProductHints) {
-        const text = clean(hint);
-        if (text) hints.push(text);
-      }
-    }
-  }
-  return [...new Set(hints)];
-}
-
-function formatVisitLabelFacts(facts) {
-  if (!facts || typeof facts !== 'object') return null;
-  const out = {
-    rate: facts.rate ? withoutMlLabelRate(clean(facts.rate)) : null,
-    area: clean(facts.area) || null,
-    limit: clean(facts.limit) || null,
-    safety: clean(facts.safety) || null,
-    requiresGrass: clean(facts.requiresGrass) || null,
-  };
-  return Object.values(out).some(Boolean) ? out : null;
-}
-
-function formatVisitMixRates(mixRates) {
-  if (!Array.isArray(mixRates) || !mixRates.length) return [];
-  return mixRates
-    .filter((row) => row && clean(row.product))
-    .map((row) => {
-      const pg = row.perGallon && !isMlUnit(row.perGallon.unit) && Number(row.perGallon.amount) > 0
-        ? {
-          amount: Number(row.perGallon.amount),
-          ...(Number(row.perGallon.amountMax) > Number(row.perGallon.amount) ? { amountMax: Number(row.perGallon.amountMax) } : {}),
-          unit: clean(row.perGallon.unit),
-        }
-        : null;
-      const spreader = spreaderForMixRow(row);
-      return {
-        product: clean(row.product),
-        ...(clean(row.generic) ? { generic: clean(row.generic) } : {}),
-        ...(clean(row.where) ? { where: clean(row.where) } : {}),
-        ...(pg ? { perGallon: pg } : {}),
-        ...(Array.isArray(row.sprayers) && row.sprayers.length ? { sprayers: row.sprayers.map(clean).filter(Boolean) } : {}),
-        ...(clean(row.dose) ? { dose: withoutMlLabelRate(clean(row.dose)) } : {}),
-        ...(spreader ? { spreader } : {}),
-        ...(clean(row.sprayVolume) ? { sprayVolume: withoutMlLabelRate(clean(row.sprayVolume)) } : {}),
-        ...(clean(row.limit) ? { limit: clean(row.limit) } : {}),
-        ...(clean(row.epa) ? { epa: clean(row.epa) } : {}),
-      };
-    });
-}
-
-function formatProtocolVisit(v) {
-  const mixRates = formatVisitMixRates(v.mixRates);
-  return {
-    visit: v.visit,
-    month: v.month || null,
-    visitType: clean(v.visit_type) || null,
-    mainGoal: clean(v.main_goal) || null,
-    productHints: extractProductHints(v),
-    primary: withoutMlLabelRate(v.primary || ''),
-    secondary: withoutMlLabelRate(v.secondary || ''),
-    notes: withoutMlLabelRate(v.notes || ''),
-    labelFacts: formatVisitLabelFacts(v.labelFacts),
-    ...(mixRates.length ? { mixRates } : {}),
-  };
-}
-
-function walkProtocolTree(node, keyPath, acc) {
-  for (const [key, value] of Object.entries(node || {})) {
-    if (!value || typeof value !== 'object') continue;
-    const fullKey = keyPath ? `${keyPath}.${key}` : key;
-    if (Array.isArray(value.visits)) {
-      const safe = deepStripPriceTokens(stripOwnerOnlyProtocolCostFields(value));
-      acc.push({
-        id: fullKey,
-        title: safe.name || fullKey,
-        category: keyPath ? keyPath.split('.')[0] : key,
-        notes: Array.isArray(safe.notes) ? safe.notes.map(clean).filter(Boolean) : (safe.notes ? [clean(safe.notes)] : []),
-        safetyRules: Array.isArray(safe.safety_rules) ? safe.safety_rules.map(clean).filter(Boolean) : [],
-        visits: safe.visits.map(formatProtocolVisit),
-      });
-    } else {
-      walkProtocolTree(value, fullKey, acc);
-    }
-  }
-}
-
-function visitSearchBlob(v) {
-  const lf = v.labelFacts || {};
-  const mix = (v.mixRates || []).map((r) => [r.product, r.generic, r.where, r.dose, r.sprayVolume, r.limit, r.epa].filter(Boolean).join(' ')).join(' ');
-  return [
-    v.visitType, v.mainGoal, (v.productHints || []).join(' '),
-    v.primary, v.secondary, v.notes, mix,
-    lf.rate, lf.area, lf.limit, lf.safety,
-  ].filter(Boolean).join(' ');
-}
-
-function loadReferenceProtocols(query) {
-  const protocols = {
-    ...require('../config/protocols.json'),
-    lawn: require('../services/lawn-program').lawnProtocols(),
-  };
-  const items = [];
-  walkProtocolTree(protocols, '', items);
-  return items.filter((item) => matchesQuery([
-    item.title,
-    item.category,
-    item.notes.join(' '),
-    item.safetyRules.join(' '),
-    item.visits.map(visitSearchBlob).join(' '),
-  ], query));
-}
-
 function canonicalRainFreeHours(p) {
   const rainfastMins = p.rainfast_minutes != null && p.rainfast_minutes !== '' ? Number(p.rainfast_minutes) : null;
   if (Number.isFinite(rainfastMins) && rainfastMins > 0) return Number((rainfastMins / 60).toFixed(2));
@@ -196,8 +69,8 @@ function canonicalRainFreeHours(p) {
   return Number.isFinite(legacyHours) && legacyHours > 0 ? legacyHours : null;
 }
 
-function productRateFields(p, serviceLine = null) {
-  const resolved = resolveProductUseSites(p, { serviceLine });
+function productRateFields(p) {
+  const resolved = resolveProductUseSites(p);
   const rateAllowed = Boolean(p.label_verified_at) && !isMlUnit(p.default_unit) && p.default_rate != null && p.default_rate !== '';
   return {
     defaultRate: rateAllowed ? p.default_rate : null,
@@ -224,7 +97,7 @@ function formatReferenceProductSafety(p) {
   };
 }
 
-function formatReferenceProduct(p, serviceLine = null) {
+function formatReferenceProduct(p) {
   const spreader = spreaderInfoForProduct(p.name);
   const netBagWeightLb = p.net_bag_weight_lb != null ? Number(p.net_bag_weight_lb) : null;
   return {
@@ -235,7 +108,7 @@ function formatReferenceProduct(p, serviceLine = null) {
     moaGroup: p.moa_group || null,
     formulation: p.formulation || null,
     signalWord: p.signal_word || null,
-    ...productRateFields(p, serviceLine),
+    ...productRateFields(p),
     ...(spreader ? { spreader } : {}),
     netBagWeightLb,
     burnOrSiteWarning: p.burn_or_site_warning ? technicianText(p.burn_or_site_warning) : null,
@@ -246,7 +119,7 @@ function formatReferenceProduct(p, serviceLine = null) {
   };
 }
 
-async function loadReferenceProducts(query, { isAdmin = false, serviceLine = null } = {}) {
+async function loadReferenceProducts(isAdmin) {
   const rows = await db('products_catalog')
     .where({ active: true })
     .orderBy('name', 'asc')
@@ -263,69 +136,36 @@ async function loadReferenceProducts(query, { isAdmin = false, serviceLine = nul
 
   return rows
     .filter((p) => p && clean(p.name) && (isAdmin || p.tech_selectable !== false))
-    .map((p) => formatReferenceProduct(p, serviceLine))
-    .filter((item) => matchesQuery([
-      item.name,
-      item.category,
-      item.activeIngredient,
-      item.moaGroup,
-      item.signalWord,
-      item.burnOrSiteWarning,
-      item.spreader ? 'spreader dial' : null,
-      ...(item.spreader?.rows || []).map((r) => `${r.settingLabel} ${r.lbPer1000} lb ${r.basisLabel}`),
-      item.spreader?.weighTestOnly?.reason,
-      item.spreader?.noNumber?.reason,
-    ], query));
+    .map(formatReferenceProduct);
 }
 
-async function loadReferenceSpecies(query) {
+async function loadReferenceSpecies() {
   // Pictures are extra: the list still answers when they cannot be read.
   const photos = await approvedPhotos().catch((err) => { logger.warn(`[tech-knowledge] Pest ID pictures not read: ${err.message}`); return []; });
   const catalog = require('../services/species-catalog');
   const { isApproved } = require('../services/species-catalog-approval');
   return catalog.listEntries()
     .filter(isApproved)
-    .map((e) => staffEntry(e, photos))
-    .filter((item) => matchesQuery([
-      item.title, item.category, item.verdict, item.whatItMeans, item.techNotes, item.aliases.join(' '), ...item.fieldChecks,
-    ], query));
+    .map((e) => staffEntry(e, photos));
 }
 
-// Tech field Q&A & mobile Field Reference — Staff-authenticated, mobile-optimized responses.
+// Tech field Q&A and what SOPs shows beside the services. Staff only.
 router.use(adminAuthenticate, requireTechOrAdmin);
 
-// GET /api/tech/knowledge/reference?q=&section=
-// Returns tech-safe approved SOPs, cost-stripped protocols, price-free/label-verified products,
-// and approved species ID entries for the mobile Field Reference screen.
+// GET /api/tech/knowledge/reference?section=articles|products|species
+// What SOPs shows beside the services: guides and articles staff may read, products without prices (a rate only from a checked
+// label), and approved Pest ID entries. No section answers all of them.
 router.get('/reference', async (req, res, next) => {
   try {
-    const query = clean(req.query.q).toLowerCase();
     const section = clean(req.query.section).toLowerCase();
-    const want = (name) => !section || section === 'all' || section === name;
-
-    const isAdmin = req.techRole === 'admin';
-    const serviceLine = clean(req.query.serviceLine).toLowerCase() || null;
-    const [articles, products, guides] = await Promise.all([
-      want('articles') ? loadReferenceArticles(query) : Promise.resolve([]),
-      want('products') ? loadReferenceProducts(query, { isAdmin, serviceLine }) : Promise.resolve([]),
-      want('articles') ? loadLawnGuides() : Promise.resolve([]),
+    const read = (name, load) => (!section || section === name ? load() : []);
+    const [guides, articles, products, species] = await Promise.all([
+      read('articles', loadLawnGuides),
+      read('articles', loadReferenceArticles),
+      read('products', () => loadReferenceProducts(req.techRole === 'admin')),
+      read('species', loadReferenceSpecies),
     ]);
-    const protocols = want('protocols') ? loadReferenceProtocols(query) : [];
-    const species = want('species') ? await loadReferenceSpecies(query) : [];
-
-    res.json({
-      guides,
-      articles,
-      protocols,
-      products,
-      species,
-      counts: {
-        articles: articles.length,
-        protocols: protocols.length,
-        products: products.length,
-        species: species.length,
-      },
-    });
+    res.json({ guides, articles, products, species });
   } catch (err) { next(err); }
 });
 
