@@ -87,6 +87,9 @@ export default function EntranceForms({ hood: { id, entries }, adding, ask, onUn
     }
   };
 
+  // Its empty Name would hold back Save for the others.
+  const dropNew = async () => { if (!added || await ask('Drop the new entrance?', { confirmLabel: 'Drop' })) setDraft(NEW); };
+
   const failure = (key) => state.failed === key && <ActionFeedback error>{state.why}</ActionFeedback>;
   return (
     <form onSubmit={save}>
@@ -105,6 +108,7 @@ export default function EntranceForms({ hood: { id, entries }, adding, ask, onUn
           <FormCard title="New entrance">
             <EntranceFields form={drafts[NEW]} onChange={(form) => setDraft(NEW, form)} />
             <Checkbox id="entrance-unconfirmed" label="I have not seen this work" checked={drafts[NEW].unconfirmed} onChange={(event) => setDraft(NEW, { ...drafts[NEW], unconfirmed: event.target.checked })} />
+            {entries.length > 0 && <div><Button variant="ghost" aria-label="Cancel new entrance" onClick={dropNew}>Cancel</Button></div>}
           </FormCard>
         ) : <Button className="w-full" onClick={() => setDraft(NEW, start)}>Add</Button>}
         {failure('save')}

@@ -139,6 +139,28 @@ it('Save sends only what was changed, the entrance that gives up the map point f
   expect(onChanged).toHaveBeenCalledTimes(1);
 });
 
+it('a new entrance comes off again, so the others can be saved', async () => {
+  await open();
+  tap('Edit');
+  type('Main gate', 'Code', '#1234');
+  tap('Add');
+  tap('Cancel new entrance');
+  await screen.findByRole('button', { name: 'Add' });
+  // What was typed in it is asked about first.
+  tap('Add');
+  type('New entrance', 'Name', 'North gate');
+  tap('Cancel new entrance');
+  tap('Cancel', within(await screen.findByRole('dialog', { name: 'Confirmation' })));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull());
+  expect(card('New entrance').getByLabelText('Name')).toHaveValue('North gate');
+  tap('Cancel new entrance');
+  tap('Drop', within(await screen.findByRole('dialog', { name: 'Confirmation' })));
+  await screen.findByRole('button', { name: 'Add' });
+  tap('Save');
+  await screen.findByRole('button', { name: 'Edit' });
+  expect(sent().map(([, path]) => path)).toEqual([ENTRY('e1')]);
+});
+
 it('an entrance nobody touched is not sent', async () => {
   await open();
   tap('Edit');
@@ -247,6 +269,8 @@ it('a neighborhood without an entrance offers Add, with the boxes open and its f
   expect(screen.queryByRole('region', { name: 'Entrances' })).toBeNull();
   tap('Add');
   expect(card('New entrance').getByLabelText('Name')).toHaveValue('Main gate');
+  // Back is the way out when there is no other entrance.
+  expect(screen.queryByRole('button', { name: 'Cancel new entrance' })).toBeNull();
   type('New entrance', 'Code', '2468');
   tap('Save');
   await waitFor(() => expect(sent()).toEqual([['POST', `/admin/neighborhood-access/${ID}/entries`, { gate_label: 'Main gate', access_type: 'keypad', gate_location: null, code: '2468' }]]));
