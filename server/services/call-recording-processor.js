@@ -22825,7 +22825,7 @@ const CallRecordingProcessor = {
                   : null;
                 const bookedPriceInfo = preInsertSplit
                   ? { ...rawBookedPriceInfo, price: preInsertSplit.totalPrice }
-                  : phoneSameDayPrice(rawBookedPriceInfo, { serviceType, scheduledDate, callAt: callStartedAt(call) || call.created_at, transcript: transcription });
+                  : phoneSameDayPrice(rawBookedPriceInfo, { serviceType, scheduledDate, callAt: callStartedAt(call) || call.created_at, transcript: transcription, outbound: isOutboundCall(call) });
                 // codex P1: resolveCallBookingPropertyLinkage returns a null
                 // address with holdReason set when the on-file proof was
                 // rejected (computed against a different customer than
